@@ -311,7 +311,8 @@ impl<'a> Ground<'a> {
         // It gets on top of loose snow before it presses that down.
         let highest = to.1 + self.loose_snow(to.0);
         let top = (from.1.max(highest) + self.gait.tall - 0.02).ceil() as i32;
-        let above = if highest > from.1 + STEP { from.0.y + 1..top } else { 0..0 };
+        // Also as it steps up, its head is still over where it was.
+        let above = if highest > from.1 { from.0.y + 1..top } else { 0..0 };
         let there = to.0.y + i32::from(to.2.filled(to.0.y) < 1.0)..top;
         let above = above.filter(move |y| from.2.filled(*y) > 0.0).map(move |y| from.0.with_y(y));
         above.chain(there.filter(move |y| to.2.filled(*y) > 0.0).map(move |y| to.0.with_y(y)))
@@ -359,10 +360,12 @@ impl<'a> Ground<'a> {
                 let column = self.column(p);
                 let Some(h) = column.floor(p.y) else { return false };
                 let before = last.map_or(h, |l| l.1);
+                let rises = |(q, l): (IVec3, f32)| h <= l || self.has_room(q, h, &self.column(q));
+                let rises = last.is_none_or(rises);
                 *last = Some((p, h));
                 let same = (h - before).abs() <= STEP && self.is_water(p) == wet && self.cost(p).is_some();
                 // With its head where it was, as it steps down.
-                same && self.has_room(p, h.max(before), &column)
+                same && rises && self.has_room(p, h.max(before), &column)
             })
         })
     }
@@ -617,6 +620,7 @@ impl Ground<'_> {
             if let Some(h) = there.floor(to.y).filter(|h| (h - height).abs() <= STEP)
                 && let Some(cost) = self.cost(to)
                 && self.has_room(to, h.max(height), &there)
+                && self.has_room(from, h.max(height), &here)
             {
                 go(to, h, 14 + cost);
             }
@@ -842,5 +846,33 @@ impl Sim {
             animal.looked[aim as usize] = 0;
         }
         Some(found)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    #[test]
+    fn nobody_steps_up_with_its_head_under_a_branch() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let (here, side) = (IVec3::new(3, made::GROUND + 20, 3), IVec3::X);
+        for p in columns((-2..=4).flat_map(|x| (-2..=2).map(move |z| here + IVec3::new(x, 0, z))), 1, 3) {
+            world.set(p, if p.y < here.y { Block::Stone } else { Block::Air });
+        }
+        // There's only one way out, up half a block.
+        for p in [here - IVec3::X, here + IVec3::Z, here - IVec3::Z].into_iter().flat_map(|p| columns([p], 0, 2)) {
+            world.set(p, Block::Stone);
+        }
+        world.set(here + side, Block::Slab);
+        let wolf = Animal::at(Kind::Wolf, center(here));
+        let goals = PlaceSet::from_iter([here + side * 3]);
+        assert!(wolf.could_reach(&world, &goals));
+        world.set(here + IVec3::Y, Block::SpruceLeaves);
+        assert!(!wolf.could_reach(&world, &goals));
+        // A hare is low enough.
+        assert!(Animal::at(Kind::Hare, center(here)).could_reach(&world, &goals));
     }
 }

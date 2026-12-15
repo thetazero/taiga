@@ -282,7 +282,7 @@ impl Sim {
         let wanted = match flock {
             _ if let Some(wanted) = follows => wanted,
             Some(to) if self.joins(goose, to) => goose.walk(&self.world, SWIMS),
-            _ => goose.wander_by_water(&self.world, SWIMS, &mut self.animals.random),
+            _ => goose.wander_by_water(&self.world, self.ticks, SWIMS, &mut self.animals.random),
         };
         goose.step(&self.world, wanted, goose.hops);
         if calls {

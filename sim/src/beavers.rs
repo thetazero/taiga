@@ -130,8 +130,8 @@ impl Animal {
     }
 
     /// Go in and out of the water.
-    pub(crate) fn wander_by_water(&mut self, world: &World, speed: f32, random: &mut Random) -> Vec3 {
-        if self.sets_off() {
+    pub(crate) fn wander_by_water(&mut self, world: &World, ticks: u32, speed: f32, random: &mut Random) -> Vec3 {
+        if self.sets_off(ticks) {
             let here = world.is_lake(self.pos);
             let near = |far: f32| ways().any(|way| world.is_lake(self.pos + ahead(way) * far) != here);
             // Where it's far from the shore, it goes back there.
@@ -144,7 +144,7 @@ impl Animal {
                 2.0 * there.count() as f32 + 0.5 * ahead(way).dot(ahead(self.heading))
             };
             self.heading = Self::best_way(score, random).unwrap_or(self.heading);
-            self.stroll(world, random);
+            self.stroll(world, ticks, random);
         }
         self.walk(world, speed)
     }

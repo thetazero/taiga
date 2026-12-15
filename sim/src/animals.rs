@@ -18,7 +18,7 @@ use crate::item::{Cure, Item, Meat};
 use crate::lodges::Den;
 use crate::metal::Tool;
 use crate::noise::hash01;
-use crate::paths::{self, AIMS, Aim, FEARS_FIRE, Route, Through, chew_time};
+use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, chew_time};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
@@ -88,6 +88,8 @@ const FLEEING_TURNS: f32 = 0.3;
 /// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
 const STROLLS: (f32, f32) = (3.0, 8.0);
 const RESTS: (f32, f32) = (2.2, 5.0);
+/// Ticks until it gives up on getting there, as when it fell into a hole on the way.
+const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
 const PROWLS: f32 = 6.0;
 /// Seconds that prey can run before it tires.
@@ -811,34 +813,46 @@ impl Animal {
     }
 
     /// Go about, now this way, now that, and rest in between.
-    pub(crate) fn wander(&mut self, world: &World, speed: f32, random: &mut Random) -> Vec3 {
+    pub(crate) fn wander(&mut self, world: &World, ticks: u32, speed: f32, random: &mut Random) -> Vec3 {
         if self.kind == Kind::Beaver {
-            return self.wander_by_water(world, speed, random);
+            return self.wander_by_water(world, ticks, speed, random);
         }
-        if self.sets_off() {
+        if self.sets_off(ticks) {
             self.heading += random.between(-1.5, 1.5);
-            self.stroll(world, random);
+            self.stroll(world, ticks, random);
         }
         self.walk(world, speed)
     }
 
-    /// Whether it has been where it went for long enough.
-    pub(crate) fn sets_off(&mut self) -> bool {
+    /// Whether it has been where it went for long enough, or where it gave up on getting there.
+    pub(crate) fn sets_off(&mut self, ticks: u32) -> bool {
         if self.is_under_way(Aim::Anywhere) {
-            return false;
+            // Ticks start over when a world is loaded.
+            let on_time = ticks + 1..=ticks + STROLL_TICKS;
+            if self.route.as_ref().is_some_and(|r| on_time.contains(&r.until)) {
+                return false;
+            }
+            self.route = None;
         }
         self.until_turn -= TICK;
         self.until_turn <= 0.0
     }
 
+    /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
+    fn knows_way(&self, ticks: u32) -> bool {
+        let goes = |r: &Route| matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Mother) && r.next().is_some();
+        let is_new = |r: &Route| ticks < r.until.saturating_add(LOOKS_QUICKLY);
+        self.route.as_ref().is_some_and(|r| goes(r) && is_new(r))
+    }
+
     /// Set off about the way it's heading.
-    pub(crate) fn stroll(&mut self, world: &World, random: &mut Random) {
+    pub(crate) fn stroll(&mut self, world: &World, ticks: u32, random: &mut Random) {
         let far = random.between(STROLLS.0, STROLLS.1);
         let (from, ahead) = (self.pos, Vec3::new(self.heading.sin(), 0.0, -self.heading.cos()));
         let gait = self.gait();
         // Of water, those that don't mind it have seen to that.
         let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
-        self.pick(world, &gait, Aim::Anywhere, u32::MAX, |p, way| {
+        self.pick(world, &gait, Aim::Anywhere, ticks + STROLL_TICKS, |p, way| {
             let to = (paths::center(p) - from).with_y(0.0);
             let wet = dreads && world.at(p).is_some_and(Block::is_water);
             -to.distance(ahead * far) - 0.3 * way - if wet { 20.0 } else { 0.0 }
@@ -1244,7 +1258,9 @@ impl Sim {
             self.speak_idly(animal, sound, every);
         }
         let speed = if animal.fear > 0.0 { animal.speed() } else { 1.5 };
-        let leaving = self.turn_out(animal, speed);
+        // Its way may go through its burrow, and it isn't to be sent back then.
+        let knows_way = animal.fear <= 0.0 && animal.knows_way(self.ticks);
+        let leaving = if knows_way { None } else { self.turn_out(animal, speed) };
         let calm = animal.fear <= 0.0 && leaving.is_none();
         let follows = if calm { self.follow_feeder(animal, threats).or_else(|| self.follow(animal)) } else { None };
         let wants_crops = wants_crops && animal.fear <= 0.0 && leaving.is_none() && follows.is_none();
@@ -1310,7 +1326,7 @@ impl Sim {
         } else {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             // In harness, it stands and waits.
-            if animal.pull.is_some() { Vec3::ZERO } else { animal.wander(&self.world, 1.2, random) }
+            if animal.pull.is_some() { Vec3::ZERO } else { animal.wander(&self.world, self.ticks, 1.2, random) }
         };
         animal.step(&self.world, wanted, animal.hops);
     }
@@ -1521,7 +1537,7 @@ impl Sim {
             wolf.flee(&self.world, from, speed * 0.8, random)
         } else {
             // There may be something to hunt elsewhere.
-            wolf.wander(&self.world, if wolf.food < PECKISH { 3.0 } else { 1.8 }, random)
+            wolf.wander(&self.world, self.ticks, if wolf.food < PECKISH { 3.0 } else { 1.8 }, random)
         };
         wolf.step(&self.world, wanted, wolf.hops);
         None
@@ -1677,7 +1693,8 @@ impl Sim {
                 };
                 return None;
             }
-            if let Some(seen) = seen.filter(|_| !bear.hibernating) {
+            // When it's starving, it has no time to.
+            if let Some(seen) = seen.filter(|_| !bear.hibernating && bear.food > RESTLESS) {
                 self.speak(bear, seen.pos.distance(bear.pos));
                 bear.turn_to(seen.pos - bear.pos);
                 bear.step(&self.world, Vec3::ZERO, false);
@@ -2041,5 +2058,51 @@ impl World {
             self.set(lying, Block::Air);
             lying += IVec3::Y;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Input, made};
+
+    #[test]
+    fn a_hare_is_not_sent_back_on_its_way_through_its_burrow() {
+        let mut sim = made::sim(1, 3);
+        (sim.animals.spawning, sim.time) = (false, DAY / 2.0);
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        let near = sim.player.pos + Vec3::X * 20.0;
+        let (home, bed) = sim.settle(Kind::Hare, near).expect("there's room");
+        let mut hare = Animal { food: 1.0, home: Some(home), ..Animal::at(Kind::Hare, paths::center(home)) };
+        let gait = hare.gait();
+        hare.pick(&sim.world, &gait, Aim::Anywhere, sim.ticks + STROLL_TICKS, |p, _| -paths::center(p).distance(bed));
+        sim.animals.all.push(hare);
+        let gets_to = |sim: &mut Sim, to: Point| {
+            (0..15 * 60).any(|_| {
+                sim.tick(&Input::default());
+                sim.animals.all[0].pos.distance(to) < 0.6
+            })
+        };
+        assert!(gets_to(&mut sim, bed));
+        // And out again.
+        assert!(gets_to(&mut sim, paths::center(home)));
+    }
+
+    #[test]
+    fn a_stroll_that_gets_nowhere_is_given_up() {
+        let mut world = made::world(1, 1);
+        let top = world.prepare(0, 0);
+        let (mut hare, mut random) = (Animal::at(Kind::Hare, top), Random(1));
+        for start in [0, 5000] {
+            hare.stroll(&world, start, &mut random);
+            assert!(hare.is_under_way(Aim::Anywhere));
+            hare.until_turn = 0.0;
+            assert!(!hare.sets_off(start) && !hare.sets_off(start + STROLL_TICKS - 1));
+            assert!(hare.clone().sets_off(start + STROLL_TICKS));
+        }
+        // Loaded again, where ticks start over.
+        assert!(hare.sets_off(0));
     }
 }
