@@ -871,7 +871,7 @@ impl Sim {
                 }
                 return;
             }
-            if block == Block::Bellows {
+            if block == Block::Bellows && !self.holds_turner() {
                 return self.pump(pos);
             }
             if block == Block::Chest && self.world.buried(pos) < 8 {
@@ -881,7 +881,7 @@ impl Sim {
                 }
                 return;
             }
-            if block.holds_things() && self.world.buried(pos) < 8 {
+            if self.holds_things_at(pos) && self.world.buried(pos) < 8 {
                 return self.use_stored(Holder::Block(pos), block, pos, pressed);
             }
             if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
@@ -987,8 +987,7 @@ impl Sim {
         }
         // For as long as the button is held.
         if block == Block::Mill && item.is_grain() {
-            // Its upper stone has to be out of the snow.
-            if self.world.buried(pos) < 4 && self.inventory.take(item, 1) {
+            if self.world.mill_is_clear(pos) && self.inventory.take(item, 1) {
                 self.inventory.add(Item::Flour, 1);
                 self.hands.until_next_use = GRIND_INTERVAL;
                 self.hands.swing = Some(0.0);
@@ -1273,17 +1272,23 @@ impl Sim {
         bottom.map_or_else(Vec::new, |p| vec![(p, Block::Door), (p + IVec3::Y, Block::DoorTop)])
     }
 
+    /// Whether an axle or a wheel is in hand. It's put against bellows, rather than pumping them.
+    fn holds_turner(&self) -> bool {
+        matches!(self.inventory.held(), Some(Item::Block(block)) if block.turner().is_some())
+    }
+
     /// Whether the button uses the block that's looked at, rather than what's in hand. See `use_held`.
     fn is_used(&self, Target { pos, .. }: Target, pressed: bool) -> bool {
         let Some(at) = self.world.at(pos) else { return false };
         let picks = (pressed || self.hands.picking) && (at.is_litter() || at.is_picked());
         let gives_eggs = at.eggs().is_some_and(|eggs| eggs > 0 || !pressed);
-        let is_for_hands = at.toggled().is_some() || at.holds_things() || at == Block::Chest || picks || gives_eggs;
+        let is_for_hands =
+            at.toggled().is_some() || self.holds_things_at(pos) || at == Block::Chest || picks || gives_eggs;
         if is_for_hands && self.world.buried(pos) < 8 {
             return true;
         }
         let covers = self.inventory.held() == Some(Item::Block(Block::Snow1));
-        if at == Block::Bellows || (at.bed().is_some() && !covers) || at.combs().is_some() {
+        if (at == Block::Bellows && !self.holds_turner()) || (at.bed().is_some() && !covers) || at.combs().is_some() {
             return true;
         }
         let slots = self.inventory.slots();

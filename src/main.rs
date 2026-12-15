@@ -8,6 +8,7 @@ mod book;
 mod bow;
 mod clicks;
 mod climbing;
+mod cogs;
 mod cold;
 mod cover;
 mod crates;

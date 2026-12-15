@@ -191,6 +191,7 @@ fn stored(s: &food::Stored) -> Stored {
         worn: s.worn.clone(),
         smoked: s.smoked,
         dried: s.dried,
+        ground: s.ground,
         hung_under_roof: s.hung.map(|h| h == Hung::UnderRoof),
         charcoal: s.charcoal,
     }
@@ -736,6 +737,7 @@ fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
         room: s.room,
         smoked: s.smoked,
         dried: s.dried,
+        ground: s.ground,
         charcoal: s.charcoal,
         ..food::Stored::new(item)
     };

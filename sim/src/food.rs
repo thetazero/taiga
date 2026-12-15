@@ -21,6 +21,8 @@ pub const RACK_HOLDS: u32 = 10;
 /// How much is taken from one at a time, and what part of it once the button is held, if that's more.
 pub const HANDFUL: u32 = 5;
 pub(crate) const ARMFUL: u32 = 8;
+/// How much grain is put in a mill that an axle drives.
+pub const MILL_HOLDS: u32 = 20;
 /// How many ingots a cast makes at a time.
 pub const CAST_HOLDS: u32 = 4;
 /// How warm what's put in one is, in degrees, and about how many seconds it takes to get as warm as the air.
@@ -237,7 +239,7 @@ impl Pile {
     }
 }
 
-/// What's in a crate, a cast or a pot, or on a rack: one kind of thing, but for charcoal.
+/// What's in a crate, a cast, a pot or a mill, or on a rack: one kind of thing, but for charcoal.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Stored {
     pub item: Item,
@@ -248,6 +250,8 @@ pub struct Stored {
     pub smoked: f32,
     /// How far along drying it is, 0 to 1.
     pub dried: f32,
+    /// How far along grinding it is, 0 to 1, if it's in a mill.
+    pub ground: f32,
     /// How it hung when last seen, if it's on a rack.
     pub(crate) hung: Option<Hung>,
     /// How warm it is itself, if it's in a cast or a pot.
@@ -261,7 +265,7 @@ pub struct Stored {
 /// What things are stored in.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Holder {
-    /// A crate, a rack, a cast or a pot.
+    /// A crate, a rack, a cast, a pot or a mill.
     Block(IVec3),
     /// Which crate on which sled.
     Sled(usize, usize),
@@ -296,6 +300,7 @@ impl Stored {
             room: None,
             smoked: 0.0,
             dried: 0.0,
+            ground: 0.0,
             hung: None,
             temperature: COLD,
             charcoal: 0,
@@ -303,12 +308,13 @@ impl Stored {
         }
     }
 
-    /// What's added hasn't been drying, in the smoke or in the heat yet.
+    /// What's added hasn't been drying, ground, in the smoke or in the heat yet.
     fn add(&mut self, batch: Batch) {
         let before = self.pile.count() as f32;
         let share = before / (before + batch.count as f32);
         self.smoked *= share;
         self.dried *= share;
+        self.ground *= share;
         self.temperature = COLD + (self.temperature - COLD) * share;
         self.pile.add(batch);
     }
@@ -375,6 +381,23 @@ impl Stored {
         if self.dried >= 1.0 {
             (self.item, self.smoked, self.dried) = (dried, 0.0, 0.0);
         }
+    }
+
+    /// Grind as much as this many pieces of it. Returns whether there was grain to grind.
+    pub(crate) fn grind(&mut self, pieces: f32) -> bool {
+        if !self.item.is_grain() {
+            return false;
+        }
+        self.ground += pieces / self.pile.count() as f32;
+        if self.ground >= 1.0 {
+            (self.item, self.ground) = (Item::Flour, 0.0);
+        }
+        true
+    }
+
+    /// What it's becoming in a mill, and how far along that is, 0 to 1.
+    pub fn grinding(&self) -> Option<(Item, f32)> {
+        self.item.is_grain().then_some((Item::Flour, self.ground))
     }
 
     /// Leave it in a crate, a cast or a pot, or on a rack, for a while.
@@ -582,7 +605,7 @@ impl Sim {
         }
     }
 
-    /// Put what's in hand in a crate, a cast or a pot, or on a rack: of tools, only that one. Returns whether it's for
+    /// Put what's in hand in a crate, a cast, a pot or a mill, or on a rack: of tools, only that one. Returns whether it's for
     /// that, even if it's full. In a cast, charcoal goes with ore that needs it, whichever is there first.
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
         let Some(held) = self.inventory.held() else { return false };
@@ -590,10 +613,12 @@ impl Sim {
         let item = if held == LIT_TORCH { TORCH } else { held };
         // Sleds and boats have crates.
         let block = if let Holder::Block(p) = holder { self.world.at(p) } else { None };
+        let is_driven = matches!(holder, Holder::Block(p) if self.world.driven_from(p).is_some());
         let fits = match block {
             Some(Block::Rack) => item.can_hang(),
             Some(Block::Cast) => item.melts_into().is_some() || item == Item::Charcoal,
             Some(Block::Pot) => item.chars_into().is_some(),
+            Some(Block::Mill) => item.is_grain() && is_driven,
             _ => true,
         };
         let has = self.stored_in(holder);
@@ -617,6 +642,7 @@ impl Sim {
             Some(Block::Rack) => RACK_HOLDS.saturating_sub(stored.pile.count()),
             Some(Block::Cast) => CAST_HOLDS.saturating_sub(stored.pile.count()),
             Some(Block::Pot) => POT_HOLDS.saturating_sub(stored.pile.count()),
+            Some(Block::Mill) => MILL_HOLDS.saturating_sub(stored.pile.count()),
             _ => stored.room(),
         };
         if room > 0 {
@@ -656,6 +682,15 @@ impl Sim {
         let p = self.target()?.pos;
         let block = self.world.at(p).filter(|b| b.holds_things() && self.world.buried(p) < 8)?;
         Some((block, self.crates.get(&p)?))
+    }
+
+    /// Whether something can be put in what's there, or taken out. A mill that nothing drives is turned by hand, and only
+    /// has what's left from when it was driven.
+    pub(crate) fn holds_things_at(&self, p: IVec3) -> bool {
+        match self.world.at(p) {
+            Some(Block::Mill) => self.crates.contains_key(&p) || self.world.driven_from(p).is_some(),
+            block => block.is_some_and(Block::holds_things),
+        }
     }
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
@@ -726,6 +761,22 @@ mod tests {
     const HUNG: Around = Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false };
     const CRATE: Around = Around { block: Some(Block::Crate), ..HUNG };
     const RAW: Item = Item::Meat(Meat::Game, Cure::Raw);
+
+    #[test]
+    fn grain_in_a_mill_is_flour_once_all_of_it_is_ground() {
+        let mut stored = Stored::new(Item::Grain);
+        assert!(stored.pile.count() == 0);
+        stored.add(Batch { rot: 0.2, count: 4 });
+        assert!(stored.grind(2.0));
+        assert_eq!(stored.grinding(), Some((Item::Flour, 0.5)));
+        // More of it takes longer.
+        stored.add(Batch { rot: 0.2, count: 4 });
+        assert_eq!(stored.grinding(), Some((Item::Flour, 0.25)));
+        assert!(stored.grind(6.0));
+        assert_eq!((stored.item, stored.pile.count(), stored.pile.rot()), (Item::Flour, 8, 0.2));
+        assert!(!stored.grind(1.0));
+        assert_eq!(stored.grinding(), None);
+    }
 
     /// Five of something, left somewhere for this long, second by second.
     fn left(item: Item, around: Around, seconds: f32) -> Stored {
