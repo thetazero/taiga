@@ -10,6 +10,7 @@ use std::sync::Arc;
 use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
 use taiga_sim::generate::{Species, TREE_CELL};
+use taiga_sim::torus::AROUND;
 use taiga_sim::{Block, ChunkPos, Land};
 
 /// How far you can see at most, in blocks.
@@ -74,8 +75,10 @@ impl TilePos {
     }
 
     fn contains(self, chunk: ChunkPos) -> bool {
-        let at = |v: i32| (v * taiga_sim::chunk::SIZE).div_euclid(self.width());
-        (at(chunk.x), at(chunk.z)) == (self.x, self.z)
+        // From whichever way around the chunk is known.
+        let is_in =
+            |v: i32, tile: i32| (v * taiga_sim::chunk::SIZE - tile * self.width()).rem_euclid(AROUND) < self.width();
+        is_in(chunk.x, self.x) && is_in(chunk.z, self.z)
     }
 
     fn distance(self, from: Vec2) -> f32 {
@@ -423,6 +426,18 @@ fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiles_contain_chunks_from_any_way_around() {
+        for level in 0..=COARSEST_LEVEL {
+            let at = |x: i32| TilePos { level, x: x.div_euclid(CELLS * (FINEST << level)), z: 0 };
+            for x in [-15_900, 16_100, 40, -40] {
+                let is_in = |lap: i32| at(x).contains(ChunkPos::of_block(x + lap * AROUND, 8));
+                assert!(is_in(-1) && is_in(0) && is_in(1), "{level} {x}");
+                assert!(!at(x).contains(ChunkPos::of_block(x + at(x).width(), 8)), "{level} {x}");
+            }
+        }
+    }
 
     /// Walking along, whatever has been made so far, nothing is drawn twice and,
     /// once something has been drawn somewhere, there's never a hole there.

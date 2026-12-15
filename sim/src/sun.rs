@@ -9,6 +9,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::winteriness;
 use crate::hands::march;
 use crate::heat::{AIR_RESISTANCE, Hit, hit_by};
+use crate::torus::AROUND;
 use crate::world::Lookup;
 use crate::{Block, DAY, Point, Weather, World};
 use glam::{IVec3, Vec3};
@@ -158,6 +159,9 @@ pub(crate) fn rays(
     // How far along x and z they go for each block up.
     let slope = sun / sun.y;
     let through = move |x: i32, z: i32| Vec3::new((x as f32 + moved[0]) * apart, 0.0, (z as f32 + moved[1]) * apart);
+    // Those that are a lap apart are one.
+    let around = (AROUND as f32 / apart) as i32;
+    debug_assert!(around as f32 * apart == AROUND as f32);
     for cube in cubes {
         let low = (cube * SIZE).as_vec3();
         let high = low + SIZE as f32;
@@ -183,7 +187,7 @@ pub(crate) fn rays(
                     (from, to) = (from.max(a.min(b)), to.min(a.max(b)));
                 }
                 if from < to {
-                    let heights = found.entry((x, z)).or_insert((from, to));
+                    let heights = found.entry((x.rem_euclid(around), z.rem_euclid(around))).or_insert((from, to));
                     *heights = (heights.0.min(from), heights.1.max(to));
                 }
             }
@@ -209,6 +213,15 @@ mod tests {
         assert!(heat(1.0, 13.0) > heat(1.0, 9.0) && heat(1.0, 9.0) > 0.0);
         assert!(heat(1.0, 13.0) > 2.0 * heat(14.0, 13.0) && heat(14.0, 13.0) > 0.0);
         assert_eq!((heat(1.0, 0.0), heat(14.0, 7.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn rays_go_through_cubes_across_the_seam_once() {
+        let sun = Vec3::new(0.8, 0.3, 0.2).normalize();
+        let half = AROUND / SIZE / 2;
+        let count = |cubes: [i32; 2]| rays(cubes.into_iter().map(|x| IVec3::X * x), sun, 2.0, [0.3, 0.6]).count();
+        assert!(count([half - 1, -half]) < count([0, 5]));
+        assert!(count([half - 1, -half]).abs_diff(count([0, 1])) < 20);
     }
 
     #[test]

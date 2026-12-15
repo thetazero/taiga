@@ -1798,8 +1798,8 @@ impl Sim {
     fn bite(&mut self, wolf: &Animal) -> bool {
         let (body, from) = (self.player.body(), wolf.middle());
         let (hurts, reach) = wolf.kind.bite();
-        let nearest = from.clamp(body.min(), body.max());
-        if from.distance(nearest) > reach || !is_clear(&self.world, from, nearest.into()) {
+        let nearest = body.nearest(from);
+        if from.distance(nearest) > reach || !is_clear(&self.world, from, nearest) {
             return false;
         }
         self.hurt_player(hurts, if wolf.kind == Kind::Bear { KILLED_BY_BEAR } else { KILLED_BY_WOLVES });

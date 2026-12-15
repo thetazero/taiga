@@ -180,7 +180,7 @@ pub(crate) struct Flow {
     centers: Vec<ChunkPos>,
     sources: Vec<Source>,
     /// Where rivers are just past what's near, and whether they come in.
-    crossings: Vec<(Vec2, bool)>,
+    crossings: Vec<(Flat, bool)>,
     steps: u32,
     /// Where something was changed that may let water by, or hold it, and whether water was put there.
     pub touched: Vec<(IVec3, bool)>,
@@ -715,9 +715,9 @@ impl World {
                     let to = run.to.floor().as_ivec2();
                     let at = IVec3::new(to.x, self.land.level(to.x, to.y), to.y);
                     flow.sources.push(Source::River(at, flows * PART));
-                    flow.crossings.push((run.from, true));
+                    flow.crossings.push((run.from.into(), true));
                 }
-                (true, false) => flow.crossings.push((run.to, false)),
+                (true, false) => flow.crossings.push((run.to.into(), false)),
                 _ => {}
             }
         }
@@ -725,9 +725,9 @@ impl World {
             let middle = |p: IVec3| Vec2::new(p.x as f32 + 0.5, p.z as f32 + 0.5);
             if is_near(middle(to)) {
                 flow.sources.push(Source::River(to, flows * PART));
-                flow.crossings.push((middle(from), true));
+                flow.crossings.push((middle(from).into(), true));
             } else {
-                flow.crossings.push((middle(to), false));
+                flow.crossings.push((middle(to).into(), false));
             }
         }
         // In the same order each time.
@@ -870,7 +870,7 @@ impl World {
         let at = column.as_vec2();
         // Where one only just leaves and comes back, it has to be able to leave.
         let order =
-            |a: &&(Vec2, bool), b: &&(Vec2, bool)| a.0.distance(at).total_cmp(&b.0.distance(at)).then(a.1.cmp(&b.1));
+            |a: &&(Flat, bool), b: &&(Flat, bool)| a.0.distance(at).total_cmp(&b.0.distance(at)).then(a.1.cmp(&b.1));
         let nearest = flow.crossings.iter().min_by(order);
         nearest.is_some_and(|&(p, comes_in)| comes_in && p.distance(at) < 24.0)
     }
@@ -1027,6 +1027,17 @@ mod tests {
             let by = IVec3::new(lap, 0, 0);
             let fills = sim.world.fills_around(ChunkPos::of_block(p.x + lap, p.z));
             assert_eq!(fills.iter().map(|(&p, &fill)| (p, fill)).collect::<Vec<_>>(), [(p + by, 7)]);
+        }
+    }
+
+    #[test]
+    fn rivers_come_in_by_crossings_from_any_way_around() {
+        let sim = made::sim(1, 1);
+        let crossings = vec![(Flat::new(16_005.0, 3.0), true), (Flat::new(16_040.0, 3.0), false)];
+        let flow = Flow { crossings, ..Flow::default() };
+        for lap in [0, -AROUND] {
+            let comes_in = |x: i32| sim.world.comes_in(&flow, IVec2::new(x + lap, 3));
+            assert_eq!([16_000, 16_035, 15_900].map(comes_in), [true, false, false]);
         }
     }
 

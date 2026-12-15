@@ -109,6 +109,11 @@ impl Body {
         self.min().cmplt(cell + 1.0).all() && self.max().cmpgt(cell).all()
     }
 
+    /// The point of it that's the closest to another.
+    pub fn nearest(&self, to: Point) -> Point {
+        to.near(self.pos).raw().clamp(self.min(), self.max()).into()
+    }
+
     /// How far along a ray it's hit, if it is.
     pub fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
         let from = from.near(self.pos).raw();
