@@ -450,9 +450,8 @@ pub const TIME: f32 = 41.0;
 /// how much their armor helps: a row of it, which the best armor fills.
 fn pelts_and_armor(ui: &mut Painter, sim: &Sim) {
     let inventory = &sim.inventory;
-    // In the color of what's worn.
-    let armor = inventory.at(ARMOR).map_or(Item::Armor(Metal::Iron), |(armor, _)| armor);
-    pips(ui, ui.size.y - 96.0, armor, inventory.protection());
+    // Always iron's picture, whatever metal is worn.
+    pips(ui, ui.size.y - 96.0, Item::Armor(Metal::Iron), inventory.protection());
     pips(ui, ui.size.y - 80.0, Item::Leather, inventory.insulation());
 }
 
