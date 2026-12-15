@@ -171,30 +171,6 @@ fn a_fire_indoors_draws_it_up_to_the_wall() {
 }
 
 #[test]
-fn they_appear_in_the_worst_storms_and_stay_when_saved() {
-    for (cold, appears) in [(-60.0..-41.0, true), (-39.0..-20.0, false)] {
-        let mut sim = common::new(4);
-        let (seed, at) = (sim.world.seed(), sim.player.pos);
-        // Every second that it's that cold, in a few winters.
-        let seconds = (0..(24.0 * DAY * 4.0) as i32).map(f64::from);
-        let mut times = seconds.filter(|t| cold.contains(&Weather::new(seed, *t).outdoors(at)));
-        sim.time = times.next().expect("it's that cold at some time");
-        let mut sim = common::load(&sim.save(), 4).expect("it was just saved");
-        for time in times.take(if appears { 3000 } else { 200 }) {
-            sim.time = time;
-            run(&mut sim, 1.0);
-            if !sim.walkers.is_empty() {
-                break;
-            }
-        }
-        assert_eq!(!sim.walkers.is_empty(), appears, "at {cold:?}");
-        let loaded = common::load(&sim.save(), 4).expect("it was just saved");
-        let seen = |sim: &Sim| sim.walkers.iter().map(|w| (w.pos, w.yaw, w.formed)).collect::<Vec<_>>();
-        assert_eq!(seen(&sim), seen(&loaded));
-    }
-}
-
-#[test]
 fn a_fire_draws_it_and_a_bigger_one_keeps_it_farther_away() {
     let mut near = Vec::new();
     for across in [1, 3] {

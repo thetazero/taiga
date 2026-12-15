@@ -290,6 +290,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::climate::YEAR;
+    use crate::{Input, Weather, made};
 
     #[test]
     fn the_colder_it_is_the_more_appear() {
@@ -306,5 +308,38 @@ mod tests {
             there += appear(-60.0, there as usize);
         }
         assert!((4.0..10.0).contains(&there), "{there}");
+    }
+
+    #[test]
+    fn they_appear_in_the_worst_storms_and_stay_when_saved() {
+        let mut sim = made::sim(1, 4);
+        // Every second that it's that cold, in a few winters.
+        let times = |sim: &Sim, cold: std::ops::Range<f32>| {
+            let (seed, at) = (sim.world.seed(), sim.player.pos);
+            let seconds = (0..(4.0 * YEAR) as i32).map(f64::from);
+            seconds.filter(move |t| cold.contains(&Weather::new(seed, *t).outdoors(at)))
+        };
+        // There has to be snow as far away as they rise.
+        sim.time = times(&sim, -60.0..-41.0).next().expect("it's that cold at some time");
+        let mut sim = made::load(&sim.save(), 4).expect("it was just saved");
+        sim.animals.spawning = false;
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        for time in times(&sim, -39.0..-20.0).take(200) {
+            sim.time = time;
+            sim.raise_walker();
+        }
+        assert!(sim.walkers.is_empty(), "it isn't cold enough");
+        for time in times(&sim, -60.0..-41.0).take(3000) {
+            sim.time = time;
+            sim.raise_walker();
+            if !sim.walkers.is_empty() {
+                break;
+            }
+        }
+        let seen = |sim: &Sim| sim.walkers.iter().map(|w| (w.pos, w.yaw, w.formed)).collect::<Vec<_>>();
+        assert_eq!(seen(&sim).len(), 1);
+        assert_eq!(seen(&made::load(&sim.save(), 1).expect("it was just saved")), seen(&sim));
     }
 }

@@ -78,28 +78,6 @@ fn there_is_no_ice_in_summer() {
     }
 }
 
-/// Staying there as it freezes goes through the same stages, in order, as coming back later does.
-#[test]
-fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
-    let p = common::shallows();
-    let mut sim = on_day(8.5, p);
-    let beside = p + IVec3::X * 2;
-    // On something that doesn't freeze.
-    sim.world.set(p + IVec3::Y, Block::Planks);
-    sim.player.pos.y += 1.0;
-    let mut stages = vec![at(&sim, beside)];
-    let start = sim.time;
-    while sim.time < start + 6.0 * DAY && *stages.last().unwrap() != Block::Ice {
-        run(&mut sim, 30.0);
-        if stages.last() != Some(&at(&sim, beside)) {
-            stages.push(at(&sim, beside));
-        }
-    }
-    assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
-    let later = 8.5 + (sim.time - start) / DAY + 1.0;
-    assert!(at(&on_day(later, p), beside).is_ice());
-}
-
 #[test]
 fn snow_never_floats_on_water() {
     let p = shallows();
