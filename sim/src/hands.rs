@@ -1,5 +1,6 @@
 //! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires and engines.
 
+use crate::bees::out_of_combs;
 use crate::block::Stairs;
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
@@ -327,7 +328,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         _ if let Some(combs) = block.combs() => {
             let built = u32::from(block.is_beehive());
-            vec![(Item::Block(Block::Beehive), built), (Item::Honey, combs.into())]
+            let mut given = vec![(Item::Block(Block::Beehive), built)];
+            given.extend(out_of_combs(combs.into()));
+            given
         }
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
@@ -945,10 +948,12 @@ impl Sim {
             if block.combs().is_some() {
                 // So does this.
                 if pressed {
-                    let honey = self.take_honey(pos);
-                    if honey > 0 {
+                    let combs = self.take_comb(pos);
+                    if combs > 0 {
                         self.block_noise(Sound::PickUp, block, pos);
-                        self.inventory.add(Item::Honey, honey);
+                        for (item, count) in out_of_combs(combs) {
+                            self.inventory.add(item, count);
+                        }
                     }
                 }
                 return;

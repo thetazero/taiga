@@ -53,7 +53,7 @@ impl Item {
             Item::Stick | Item::Charcoal => 0.05,
             Item::Berries(_) | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
             Item::Flour => 0.02,
-            Item::Egg | Item::RoastEgg => 0.02,
+            Item::Egg | Item::RoastEgg | Item::Wax => 0.02,
             Item::Feather
             | Item::DriedMushroom
             | Item::DriedBerries(_)
