@@ -794,9 +794,9 @@ impl Block {
         matches!(self, Block::Peat | Block::CoalSeam)
     }
 
-    /// Whether things can be put in or on it.
+    /// Whether things can be put in or on it: in a mill, only while an axle drives it.
     pub fn holds_things(self) -> bool {
-        matches!(self, Block::Crate | Block::Rack | Block::Chest | Block::Cast | Block::Pot)
+        matches!(self, Block::Crate | Block::Rack | Block::Chest | Block::Cast | Block::Pot | Block::Mill)
     }
 
     pub fn is_campfire(self) -> bool {

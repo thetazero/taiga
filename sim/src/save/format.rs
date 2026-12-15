@@ -171,6 +171,7 @@ saved! {
         worn: Vec<u32>,
         smoked: f32,
         dried: f32,
+        ground: f32,
         hung_under_roof: Option<bool>,
         /// What's in a cast with it.
         charcoal: u32,
