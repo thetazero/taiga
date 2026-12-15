@@ -34,6 +34,7 @@ mod models;
 mod precipitation;
 mod render;
 mod scenes;
+mod scout;
 mod screenshot;
 mod settings;
 mod shelter;
@@ -42,6 +43,7 @@ mod sleds;
 mod smoke;
 mod sounds;
 mod spear;
+mod staging;
 mod stress;
 mod textures;
 mod thermal;
@@ -52,7 +54,7 @@ const SEED: u32 = 1;
 
 const USAGE: &str = "\
 usage: taiga
-       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--time FRAMES] [--hud play|inventory|map|pause|menu|new|named|taken|load|join|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X,Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--friends X,Z,YAW,PITCH,stand|walk|crouch|creep|dig|use[,ITEM...];...]
+       taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--warmth WARMTH] [--asleep SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--time FRAMES] [--hud play|inventory|map|pause|menu|new|named|taken|load|join|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X[@Y],Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--friends X[@Y],Z,YAW,PITCH,stand|walk|crouch|creep|dig|use[,ITEM...];...] [--friends-cast SECONDS] [--boats X,Z,YAW,wood|hide,LAYOUT;...] [--last-put BLOCK,X,Y,Z,X,Y,Z;...|@FILE] [--last-wait SECONDS] [--walker-last true] [--moment HOUR] [--ground X,Z,X,Z] [--write FILE] [--globe-far DISTANCE]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
        (writes every sound to a file)
@@ -123,10 +125,13 @@ fn main() {
         }
         return;
     }
+    if scout::run(&args) {
+        return;
+    }
     match screenshot::Options::parse(&args) {
         Some(mut options) => screenshot::take(&mut options),
         None => {
-            eprintln!("{USAGE}\n       {}", house::USAGE);
+            eprintln!("{USAGE}\n       {}\n       {}", scout::USAGE, house::USAGE);
             std::process::exit(2);
         }
     }
