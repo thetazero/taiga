@@ -369,6 +369,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made;
 
     fn crop(sown: Sown, lit: bool) -> Crop {
         Crop { sown, lit, ..Crop::default() }
@@ -415,5 +416,30 @@ mod tests {
         assert_eq!((bush.block(), bush.growth), (Berry::Raspberry.bush(false), 0.0));
         bush.grow(5.0, sown.ripens());
         assert!(bush.block().is_ripe_bush());
+    }
+
+    #[test]
+    fn what_grows_in_a_room_stays_loaded() {
+        let mut sim = made::sim(1, 1);
+        let p = IVec3::new(900, 60, 900);
+        let mut kept = |crop: Crop| {
+            sim.crops.insert(p, crop);
+            sim.keep_loaded();
+            kept_around(p).filter(|pos| sim.world.kept.contains(pos)).count()
+        };
+        let alive = Crop { indoors: true, ..crop(Sown::Barley, true) };
+        assert_eq!(kept(alive), kept_around(p).count());
+        assert_eq!(kept(Crop { indoors: false, ..alive }), 0);
+        assert_eq!(kept(Crop { chill: FREEZES, ..alive }), 0, "there's nothing left to wait for");
+    }
+
+    #[test]
+    fn what_grows_in_a_room_waits_until_that_is_loaded() {
+        let sim = made::sim(1, 1);
+        let p = IVec3::new(900, 60, 900);
+        let before = Crop { indoors: true, growth: 50.0, ..crop(Sown::Barley, true) };
+        let mut after = before;
+        after.tick(&sim.world, &sim.heat, &sim.weather(), p, 10.0);
+        assert!(after.indoors && (after.growth, after.chill) == (before.growth, before.chill));
     }
 }

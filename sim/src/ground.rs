@@ -333,3 +333,23 @@ impl Sim {
         self.world.know_far_ground(&columns);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::climate::YEAR;
+
+    #[test]
+    fn it_follows_the_seasons_less_and_later_the_deeper_it_is() {
+        let year = Past::new(1, 2.0 * YEAR).ground(Vec3::new(0.0, 60.0, 0.0), false).history;
+        // How much it changes, and when it's the coldest.
+        let [top, middle, deep] = [0.5, 5.5, 20.5].map(|depth| {
+            let all: Vec<_> = year.iter().map(|&layers| Column { top: 0, layers }.at_depth(depth)).collect();
+            let coldest = (0..all.len()).min_by(|&a, &b| all[a].total_cmp(&all[b])).unwrap();
+            let warmest = all.iter().copied().max_by(f32::total_cmp).unwrap();
+            (warmest - all[coldest], coldest)
+        });
+        assert!(top.0 > 2.0 * middle.0 && middle.0 > 2.0 * deep.0 && top.0 > 15.0, "{top:?} {middle:?} {deep:?}");
+        assert!(top.1 < middle.1, "{top:?} {middle:?}");
+    }
+}
