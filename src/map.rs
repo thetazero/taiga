@@ -857,6 +857,49 @@ pub fn draw_geothermal(land: &Land, hot: &[IVec2], width: usize) -> Vec<[u8; 4]>
     pixels
 }
 
+/// How far apart the arrows on the map of the weather are, in pixels.
+const ARROWS: usize = 25;
+
+/// The weather of the whole world: clouds from thin to thick, with blue where it rains, white where it snows, and red where
+/// it storms, darker the harder. Arrows go the way that the wind does, longer where it's stronger.
+pub fn draw_weather(seed: u32, time: f64, width: usize) -> Vec<[u8; 4]> {
+    let texel = AROUND as f32 / width as f32;
+    let weather = taiga_sim::Weather::new(seed, time);
+    let place = |x: usize, z: usize| (Vec2::new(x as f32, z as f32) + 0.5) * texel - AROUND as f32 / 2.0;
+    let at = |p: Vec2| weather.at(Vec3::new(p.x, WATER_LEVEL as f32, p.y));
+    let mut pixels = each_pixel(width, |x, z| {
+        let p = place(x, z);
+        let is_wet = generate::glimpse(seed, p.x as i32, p.y as i32).is_wet();
+        let ground = if is_wet { Vec3::new(34.0, 52.0, 84.0) } else { Vec3::new(58.0, 70.0, 52.0) };
+        let here = at(p);
+        ground
+            .lerp(Vec3::splat(150.0), here.clouds * 0.65)
+            .lerp(Vec3::new(70.0, 125.0, 215.0), here.rain * 0.85)
+            .lerp(Vec3::splat(240.0), here.snowfall * 0.85)
+            .lerp(Vec3::new(225.0, 95.0, 85.0), here.storm * 0.75)
+            .lerp(Vec3::new(110.0, 15.0, 50.0), here.severity * 0.8)
+    });
+    for (x, z) in
+        (0..width * width).map(|i| (i % width, i / width)).filter(|(x, z)| x % ARROWS == 12 && z % ARROWS == 12)
+    {
+        let goes = at(place(x, z)).goes() * 14.0;
+        let steps = goes.length().ceil() as usize * 2;
+        for i in 0..=steps {
+            let part = i as f32 / steps.max(1) as f32;
+            let to = Vec2::new(x as f32, z as f32) + goes * (part - 0.5);
+            // They get thinner toward where the wind goes.
+            let wide = 1.8 * (1.0 - part) + 0.3;
+            for (dx, dz) in (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx, dz))) {
+                if Vec2::new(dx as f32, dz as f32).length() <= wide {
+                    let around = |v: f32, by: i32| (v.round() as i32 + by).rem_euclid(width as i32) as usize;
+                    pixels[around(to.y, dz) * width + around(to.x, dx)] = [20, 20, 25, 255];
+                }
+            }
+        }
+    }
+    pixels
+}
+
 /// A square this many pixels wide, given the color of each.
 fn each_pixel(width: usize, pixel: impl Fn(usize, usize) -> Vec3 + Sync) -> Vec<[u8; 4]> {
     let threads = std::thread::available_parallelism().map_or(THREADS, usize::from);

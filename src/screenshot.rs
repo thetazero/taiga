@@ -791,9 +791,10 @@ pub fn take(options: &mut Options) {
         viewer.settle(&sim);
     }
     if let Some(progress) = options.dig {
-        while sim.hands.progress < progress {
+        let done = |sim: &Sim| sim.carcass_in_reach().map_or(sim.hands.progress, |i| sim.animals.all[i].cut);
+        while done(&sim) < progress {
             sim.tick(&Input { dig: true, ..Default::default() });
-            assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
+            assert!(done(&sim) > 0.0, "there's nothing to dig, or it broke");
         }
     }
     if let Some(seconds) = options.asleep {
@@ -1162,6 +1163,12 @@ pub fn take_geothermal(file: &str, seed: u32) {
 pub fn take_world(file: &str, seed: u32, hour: f64) {
     let land = taiga_sim::Land::new(seed);
     let pixels = crate::map::draw_world(&land, hour / 24.0 * DAY, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw the weather of the whole world, after so many hours.
+pub fn take_weather(file: &str, seed: u32, hour: f64) {
+    let pixels = crate::map::draw_weather(seed, hour / 24.0 * DAY, WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 

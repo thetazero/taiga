@@ -9,7 +9,6 @@ use crate::chunk::{Chunk, ChunkPos};
 use crate::engines::Engine;
 use crate::heat::is_indoors;
 use crate::places::{PlaceSet, Places};
-use crate::wind::WAY;
 use crate::{Block, Sim, TICK, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -137,9 +136,9 @@ impl Power {
         self.drag += WATER_PUSH * full * paddle.length_squared() as f32;
     }
 
-    /// Add what wind does that blows this hard on sails, of which that share is out in it.
-    fn add_wind(&mut self, axis: IVec3, blowing: f32, share: f32) {
-        self.push += WIND_PUSH * share * SAIL_SPEED * blowing * WAY.dot(axis.as_vec3());
+    /// Add what wind does that blows this way and hard on sails, of which that share is out in it.
+    fn add_wind(&mut self, axis: IVec3, blows: Vec3, share: f32) {
+        self.push += WIND_PUSH * share * SAIL_SPEED * blows.dot(axis.as_vec3());
         // Air holds them back all the same when it's still.
         self.drag += WIND_PUSH;
     }
@@ -280,7 +279,7 @@ impl World {
                     let across = IVec3::Y.cross(axis);
                     let tips = [across, -across, IVec3::Y, -IVec3::Y].map(|way| p + way * SAILS as i32);
                     let share = tips.iter().filter(|&&tip| !is_indoors(self, tip)).count() as f32 / tips.len() as f32;
-                    power.add_wind(axis, weather.blowing(p.as_vec3() + 0.5), share);
+                    power.add_wind(axis, weather.blows(p.as_vec3() + 0.5), share);
                 }
                 Turner::Engine(size) => {
                     if engines.get(&p).is_some_and(Engine::burns) {
@@ -354,11 +353,12 @@ mod tests {
     fn wind_turns_sails_that_face_it() {
         let of = |axis: IVec3, blowing: f32, share: f32| {
             let mut power = Power { rubs: 0.3, inertia: 15.0, ..Power::default() };
-            power.add_wind(axis, blowing, share);
+            power.add_wind(axis, Vec3::X * blowing, share);
             settles(power)
         };
         assert!(of(IVec3::X, 1.0, 1.0) > 1.0);
         assert!(of(IVec3::Z, 1.0, 1.0) < 0.3 * of(IVec3::X, 1.0, 1.0));
+        assert!((of(IVec3::X, -1.0, 1.0) + of(IVec3::X, 1.0, 1.0)).abs() < 1e-3, "it turns the other way");
         assert_eq!((of(IVec3::X, 0.0, 1.0), of(IVec3::X, 1.0, 0.0)), (0.0, 0.0));
     }
 

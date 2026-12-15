@@ -7,7 +7,7 @@ use crate::textures::FUR;
 use crate::thermal;
 use glam::{Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
-use taiga_sim::animals::{DYING, Kind};
+use taiga_sim::animals::Kind;
 use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Sim, TICK};
 
@@ -65,7 +65,10 @@ const TIED: f32 = 14.0;
 const FLASH: f32 = 0.3;
 /// How much of it is bloody when it's nearly dead, 0 to 1.
 const BLOODY: f32 = 0.2;
-/// Seconds that a dying animal takes to fall over, and to shrink into its meat in the end.
+/// And once it's about to be cut up.
+const CUT: f32 = 0.6;
+/// Seconds that a dead animal takes to get as cold as what's around it, to fall over, and to shrink away in the end.
+const COOLS: f32 = 240.0;
 const FALLS: f32 = 0.5;
 const SHRINKS: f32 = 0.4;
 
@@ -659,7 +662,7 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
 pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     let mut pos = deer.previous_pos.lerp(deer.pos, t).raw();
     if deer.asleep {
-        pos.y = on_snow(sim, pos) - lies(deer.kind) / 16.0;
+        pos.y = sim.world.on_snow(pos.into()) - lies(deer.kind) / 16.0;
     }
     let half = trunk(deer.kind).0 * girth(deer.kind, fatness(deer)) + STRAP_THICK;
     let turn = Mat3::from_rotation_y(-deer.yaw);
@@ -854,17 +857,10 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
     (min, max)
 }
 
-/// The top of the snow at a point, or the point if it's higher: the dead lie on snow that the living sink into.
-pub fn on_snow(sim: &Sim, pos: Vec3) -> f32 {
-    let cell = pos.floor();
-    let layers = sim.world.snow_at(cell.as_ivec3()).map_or(0, |s| s.0);
-    pos.y.max(cell.y + f32::from(layers) / 8.0)
-}
-
 /// How much of an animal is red, 0 to 1.
 pub fn redness(animal: &Animal) -> f32 {
     let hurt = (1.0 - animal.health / animal.life.health(animal.kind)).clamp(0.0, 1.0);
-    (hurt * BLOODY).max(1.0 - animal.since_hit / FLASH)
+    (hurt * BLOODY).max(1.0 - animal.since_hit / FLASH).max(CUT * animal.cut)
 }
 
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
@@ -877,7 +873,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let flying = animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead();
     let stays_on_top = matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Beaver) || animal.kind.flies();
     if (stays_on_top || animal.asleep) && !flying {
-        pos.y = on_snow(sim, pos);
+        pos.y = sim.world.on_snow(pos.into());
     }
     let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
     if floats {
@@ -898,7 +894,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
     // In the cell that its feet are in, even if they've sunk a bit.
     let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
-    let ground = pos.with_y(on_snow(sim, pos));
+    let ground = pos.with_y(sim.world.on_snow(pos.into()));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
     let level = turn * Mat3::from_rotation_z(roll * side);
     // An owl sits upright, but doesn't fly like that.
@@ -1058,12 +1054,14 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let (min, max) = boxes.add(min.into(), max.into(), Joint::Body);
         add_box(out, min / 16.0 - hip, max / 16.0 - hip, fur, light, |p| pos + turn * (hip + swung * p));
     }
-    let left = ((DYING - dead_for) / SHRINKS).clamp(0.0, 1.0);
+    // The dead cool down.
+    let warmth = (1.0 - dead_for / COOLS).max(0.0);
+    let left = (if animal.is_dead() { animal.gone_in() / SHRINKS } else { 1.0 }).clamp(0.0, 1.0);
     for vertex in &mut out[start..] {
         vertex.pos = pos.lerp(vertex.pos.into(), size).to_array();
         // Fish are as cold as the water.
         if !animal.kind.swims() {
-            vertex.level[3] = thermal::BODY;
+            vertex.level[3] = (f32::from(thermal::BODY) * warmth) as u8;
         }
         vertex.level[2] = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
         if left < 1.0 {

@@ -58,6 +58,8 @@ pub enum Sound {
     Strike,
     /// The player is.
     Bite,
+    /// A carcass is cut up.
+    Cut,
     /// The player eats.
     Eat,
     /// A tool, weapon or armor is worn out.

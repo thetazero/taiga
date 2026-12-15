@@ -1,13 +1,12 @@
 //! What ice dragons look like, and the ice that they throw and the cold that they breathe. Unlike `animals`, they're made of
 //! parts that bend: a neck, a tail and wings.
 
-use crate::animals::{on_snow, redness};
+use crate::animals::redness;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::{self, DRAGON};
 use glam::{Affine3A, EulerRot, Quat, Vec3};
 use std::f32::consts::TAU;
-use taiga_sim::animals::DYING;
 use taiga_sim::dragons::{Strike, beats, reach};
 use taiga_sim::noise::hash01;
 use taiga_sim::{Animal, Block, Sim, TICK};
@@ -311,8 +310,8 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, dragon: &Ani
     let size = dragon.life.size(dragon.kind);
     let time = ((sim.time + f64::from(TICK * t)) % 10_000.0) as f32;
     let pose = Pose::of(dragon, t, time);
-    if dragon.asleep {
-        pos.y = on_snow(sim, pos);
+    if dragon.asleep || dragon.is_dead() {
+        pos.y = sim.world.on_snow(pos.into());
     }
     let shade = if sim.world.sees_sky((pos + Vec3::Y * size).floor().as_ivec3()) { 1.0 } else { 0.72 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.8 * size) };
@@ -326,7 +325,7 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, dragon: &Ani
     [-1.0, 1.0].into_iter().for_each(|side| parts.wing(place * body, side, &pose));
     parts.legs(place * body, dragon, &pose);
     let red = (redness(dragon).clamp(0.0, 1.0) * 255.0) as u8;
-    let left = if dragon.is_dead() { ((DYING - dragon.dead_for) / SHRINKS).clamp(0.0, 1.0) } else { 1.0 };
+    let left = if dragon.is_dead() { (dragon.gone_in() / SHRINKS).clamp(0.0, 1.0) } else { 1.0 };
     for vertex in &mut out[start..] {
         vertex.level[2] = red;
         if left < 1.0 {

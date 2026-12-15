@@ -89,6 +89,7 @@ fn a_hearth_with_a_chimney_is_a_fireplace() {
     // How much warmer than outdoors the room and the back of the hearth are, and that a while after the fire went out.
     let warms = |of: Block| {
         let (mut sim, feet) = room(Block::SpruceLog);
+        sim.forced_weather = taiga_sim::Forced::named("overcast");
         let fire = fireplace(&mut sim, feet, of);
         light(&mut sim, fire, 300.0);
         pass(&mut sim, 280.0, &Input::default());

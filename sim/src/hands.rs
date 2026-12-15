@@ -1,5 +1,6 @@
 //! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires and engines.
 
+use crate::bees::out_of_combs;
 use crate::block::Stairs;
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
@@ -327,7 +328,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         _ if let Some(combs) = block.combs() => {
             let built = u32::from(block.is_beehive());
-            vec![(Item::Block(Block::Beehive), built), (Item::Honey, combs.into())]
+            let mut given = vec![(Item::Block(Block::Beehive), built)];
+            given.extend(out_of_combs(combs.into()));
+            given
         }
         Block::Mushroom => vec![(Item::Mushroom, 1)],
         Block::Pebbles => vec![(Item::Rock, 2)],
@@ -409,7 +412,7 @@ impl Sim {
         let target = self.look(reach, !in_water)?;
         let pos = target.pos;
         let distance = eye.distance(pos.as_vec3() + 0.5);
-        let is_behind_animal = self.animals.all.iter().any(|a| a.hit(eye, dir).is_some_and(|at| at < distance));
+        let is_behind_animal = self.animals.living().any(|a| a.hit(eye, dir).is_some_and(|at| at < distance));
         let is_behind_sled = self.sled_before(Some(target), distance).is_some();
         let is_behind_boat = self.boat_to_dig(Some(target), distance).is_some();
         (!is_behind_animal && !is_behind_sled && !is_behind_boat).then_some(pos)
@@ -552,10 +555,21 @@ impl Sim {
             self.strike(i);
         }
         self.hands.needs = None;
+        let carcass = self.carcass_in_reach().filter(|_| dig && !aims);
         let sled = self.sled_in_reach().filter(|_| dig && !aims);
         let boat = self.boat_to_dig(self.target_block(), REACH).filter(|_| dig && !aims);
         match target {
             _ if animal.is_some() || self.hands.lifted => (self.hands.digging, self.hands.progress) = (None, 0.0),
+            _ if carcass.is_some() => {
+                (self.hands.digging, self.hands.progress) = (None, 0.0);
+                if let Some(i) = carcass {
+                    let slices = self.hands.until_dig_sound <= 0.0;
+                    if slices {
+                        self.hands.until_dig_sound = DIG_SOUND;
+                    }
+                    self.cut_up(i, slices);
+                }
+            }
             _ if sled.is_some() => {
                 if let Some((i, part)) = sled {
                     self.dig_sled(i, part);
@@ -934,10 +948,12 @@ impl Sim {
             if block.combs().is_some() {
                 // So does this.
                 if pressed {
-                    let honey = self.take_honey(pos);
-                    if honey > 0 {
+                    let combs = self.take_comb(pos);
+                    if combs > 0 {
                         self.block_noise(Sound::PickUp, block, pos);
-                        self.inventory.add(Item::Honey, honey);
+                        for (item, count) in out_of_combs(combs) {
+                            self.inventory.add(item, count);
+                        }
                     }
                 }
                 return;

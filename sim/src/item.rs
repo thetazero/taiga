@@ -26,6 +26,7 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
+    Knife,
     /// One of metal.
     Tool(Tool, Metal),
     /// Worn over clothes.
@@ -102,6 +103,8 @@ pub enum Item {
     RoastEgg,
     /// A comb of it, out of bees' nests.
     Honey,
+    /// What those combs are built of.
+    Wax,
     /// Of clay, to be fired into a pot.
     UnfiredPot,
     /// Of copper. The other `Vessel` is a block.
@@ -111,6 +114,9 @@ pub enum Item {
     Cheese,
     /// Of birds.
     Feather,
+    /// Of animals.
+    Fat,
+    Bone,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -132,6 +138,7 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
+            Item::Knife => "stone knife",
             Item::Tool(tool, metal) => metal.tool_name(tool),
             Item::Armor(metal) => metal.armor_name(),
             Item::Nugget(metal) => metal.nugget_name(),
@@ -189,12 +196,15 @@ impl Item {
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::Honey => "honey",
+            Item::Wax => "wax",
             Item::UnfiredPot => "unfired pot",
             Item::Bucket => "copper bucket",
             Item::Milk(Vessel::Pot) => "pot of milk",
             Item::Milk(Vessel::Bucket) => "bucket of milk",
             Item::Cheese => "cheese",
             Item::Feather => "feather",
+            Item::Fat => "fat",
+            Item::Bone => "bone",
             Item::Rotten => "rotten food",
         }
     }
@@ -217,6 +227,7 @@ impl Item {
             Item::Shovel,
             Item::Hoe,
             Item::Spear,
+            Item::Knife,
             Item::Bow,
             Item::Arrow,
             Item::FishingRod,
@@ -264,12 +275,15 @@ impl Item {
             Item::Egg,
             Item::RoastEgg,
             Item::Honey,
+            Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,
             Item::Charcoal,
             Item::Coal,
             Item::Cheese,
             Item::Feather,
+            Item::Fat,
+            Item::Bone,
             Item::Rotten,
         ];
         items
@@ -1350,7 +1364,7 @@ macro_rules! metal_tools {
         }),*]
     };
     ($metal:ident) => {
-        metal_tools!($metal: Axe Pick Shovel Hoe Spear Sword)
+        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword)
     };
 }
 
@@ -1432,6 +1446,11 @@ const SIMPLE: &[Recipe] = &[
     },
     Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(One(Item::BirchBark), 1), (One(Item::Stick), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rock), 1)] },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Knife, 1),
+        needs: &[(One(Item::Stick), 1), (One(Item::Fiber), 1), (One(Item::Rock), 1)],
+    },
     Recipe { group: Group::Tools, makes: (Item::Bow, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rawhide), 1)] },
     Recipe {
         group: Group::Tools,

@@ -53,6 +53,8 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting() {
     click(&mut sim);
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (2, Some(Block::Hive)));
+    // Each comb gives wax too.
+    assert_eq!(sim.inventory.count(Item::Wax), 2);
     // It's food, which keeps.
     sim.vitals.food = 50.0;
     assert!(Item::Honey.food().is_some() && Item::Honey.keeps() > BERRIES.keeps());
@@ -108,7 +110,7 @@ fn nests_are_saved_and_do_not_come_back_once_broken() {
     }
     assert!(!sim.world.at(p).unwrap().is_hive() && sim.hives[0].gone && sim.hives[0].angry > 0.0);
     common::fetch(&mut sim);
-    assert_eq!(sim.inventory.count(Item::Honey), 2);
+    assert_eq!([Item::Honey, Item::Wax].map(|item| sim.inventory.count(item)), [2; 2]);
     wait(&mut sim, 3.0);
     let mut loaded = load(&sim.save(), 2).unwrap();
     wait(&mut loaded, 3.0);
@@ -121,7 +123,8 @@ fn a_nest_comes_down_with_its_tree() {
     sim.world.set(p - IVec3::Z, Block::Air);
     wait(&mut sim, 1.1);
     assert!(sim.hives[0].gone && sim.world.at(p) == Some(Block::Air));
-    assert!(sim.drops.iter().any(|d| d.item == Item::Honey && d.batch.count == 2));
+    let dropped = |item: Item| sim.drops.iter().any(|d| d.item == item && d.batch.count == 2);
+    assert!(dropped(Item::Honey) && dropped(Item::Wax));
 }
 
 #[test]

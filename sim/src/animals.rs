@@ -10,7 +10,7 @@ use crate::dragons::{self, Attack, Strike};
 use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, TREE};
 use crate::ecology::{appetite, bear_is_desperate, feast, would_hunt};
 use crate::fish;
-use crate::food::{Batch, Holder};
+use crate::food::Holder;
 use crate::forage::Plant;
 use crate::geese::Flock;
 use crate::hands::march;
@@ -129,8 +129,6 @@ pub(crate) const SWIMS: f32 = 0.35;
 /// How deep they're in the water then, in blocks, and how much of a small one is at most.
 const DEEP: f32 = 0.3;
 const SUBMERGED: f32 = 0.4;
-/// Seconds from an animal's death until only its meat is left.
-pub const DYING: f32 = 2.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Kind {
@@ -294,6 +292,28 @@ impl Kind {
     /// Whether the player gets any off a grown one.
     pub(crate) fn has_meat(self) -> bool {
         self.meat(1.0).1 > 0
+    }
+
+    /// Given how fat it is, too. Those that are small or lean have none worth taking.
+    fn fat(self, food: f32) -> u32 {
+        match self {
+            Kind::Goose | Kind::Salmon | Kind::Wolf => 1,
+            Kind::Beaver => 2,
+            Kind::Deer => (food * 2.0).round() as u32,
+            Kind::Bear => 1 + (food * 6.0).round() as u32,
+            _ => 0,
+        }
+    }
+
+    fn bones(self) -> u32 {
+        match self {
+            Kind::Goose | Kind::Pike | Kind::Beaver => 2,
+            Kind::Wolf => 3,
+            Kind::Deer => 4,
+            Kind::Bear => 6,
+            Kind::IceDragon => 8,
+            _ => 1,
+        }
     }
 
     /// Its skin, and how many it gives: fur, of those that have the thickest.
@@ -477,7 +497,9 @@ pub struct Animal {
     /// Seconds until a jay screams again if it sees a predator, the player, and an owl or eagle that sits.
     pub(crate) until_scream: [f32; 3],
     /// Whether a predator killed it, and left nothing.
-    eaten: bool,
+    pub(crate) eaten: bool,
+    /// How far it's cut up, 0 to 1, if it's dead.
+    pub cut: f32,
     pub(crate) on_ground: bool,
     /// The loose snow that a beaver is on.
     pub(crate) treading: Option<IVec3>,
@@ -538,7 +560,7 @@ const LOOKS_HIT: f32 = 5.0;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
-pub(crate) const ANIMAL: usize = 33;
+pub(crate) const ANIMAL: usize = 34;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
@@ -551,7 +573,7 @@ impl Animal {
         let time = |v: f32| (v * TIME_STEPS).round() as i32;
         let [p, before, v] = [self.pos.raw(), self.previous_pos.raw(), self.velocity].map(|v| v.to_array().map(fine));
         let home_at = home.unwrap_or_default().to_array();
-        let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some()];
+        let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some(), self.eaten];
         let is = is.iter().enumerate().map(|(i, is)| i32::from(*is) << i).sum();
         // It's alive as long as there's any health left.
         let health = (self.health * STEPS).ceil() as i32;
@@ -575,7 +597,8 @@ impl Animal {
             attack.map_or([0; 3], |a| a.way.to_array().map(fine)),
         ];
         let mut all = [0; ANIMAL];
-        all.copy_from_slice(row.as_flattened());
+        all[..33].copy_from_slice(row.as_flattened());
+        all[33] = fine(self.cut);
         all
     }
 
@@ -583,7 +606,7 @@ impl Animal {
     pub(crate) fn of_row(row: &[i32; ANIMAL]) -> Option<Self> {
         let fine = |v: i32| v as f32 / STEPS;
         let time = |v: i32| v as f32 / TIME_STEPS;
-        let (parts, _) = row.as_chunks::<3>();
+        let (parts, &[cut]) = row.as_chunks::<3>() else { return None };
         let [[kind, tag, is], by, p, v, [yaw, walked, airborne], rest @ ..] = parts else { return None };
         let [[since_hit, dead_for, leap], [health, food, milk], [age, id, mother], home, rest @ ..] = rest else {
             return None;
@@ -612,6 +635,8 @@ impl Animal {
             in_nest: is(2),
             leap: is(4).then(|| time(*leap)),
             home: is(5).then(|| IVec3::from_array(*home)),
+            eaten: is(6),
+            cut: fine(cut),
             carries: (carries != Block::Air).then_some(carries),
             attack: match strike {
                 Some(strike) => Some(Attack { strike: strike?, time: attacks, way }),
@@ -672,6 +697,7 @@ impl Animal {
             travels: false,
             until_scream: [0.0; 3],
             eaten: false,
+            cut: 0.0,
             on_ground: false,
             treading: None,
             blocked: false,
@@ -706,16 +732,20 @@ impl Animal {
         }
     }
 
-    /// What's left of it when it's dead: its meat, its skin and its feathers. The young give little.
-    pub fn gives(&self) -> [(Item, u32); 3] {
+    /// What it's cut up into when it's dead: its meat, its fat, its bones, its skin and its feathers. The young give
+    /// little.
+    pub fn gives(&self) -> [(Item, u32); 5] {
         let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
         let (feather, feathers) = self.kind.feathers();
+        let (fat, bones) = (self.kind.fat(self.food), self.kind.bones());
         if !self.is_young() {
-            return [(meat, meats), (skin, skins), (feather, feathers)];
+            return [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers)];
         }
         // Of what's small anyway, there's only some on those that are half grown.
         let some = meats > 1 || (meats == 1 && self.life.grown_up() > 0.5);
-        [(meat, if some { meats.div_ceil(4) } else { 0 }), (skin, skins / 4), (feather, feathers / 3)]
+        let meats = if some { meats.div_ceil(4) } else { 0 };
+        let (fat, bones) = (fat / 4, bones.div_ceil(4));
+        [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins / 4), (feather, feathers / 3)]
     }
 
     /// What it's like from afar.
@@ -1011,7 +1041,7 @@ impl Animals {
         }
     }
 
-    fn living(&self) -> impl Iterator<Item = &Animal> {
+    pub(crate) fn living(&self) -> impl Iterator<Item = &Animal> {
         self.all.iter().filter(|a| !a.is_dead())
     }
 
@@ -1172,12 +1202,10 @@ impl Sim {
             if animal.is_dead() {
                 animal.dead_for += TICK;
                 self.drop_log(animal);
-                // It slides to a stop.
-                animal.step(&self.world, Vec3::ZERO, false);
-                if animal.dead_for >= DYING && !animal.eaten {
-                    for (item, count) in animal.gives() {
-                        self.drop_item(item, Batch { rot: 0.0, count }, animal.pos + Vec3::Y * 0.2);
-                    }
+                if !self.hangs(animal) {
+                    animal.bites = None;
+                    // It slides to a stop.
+                    animal.step(&self.world, Vec3::ZERO, false);
                 }
             } else if animal.fights() {
                 let walked = animal.walked;
@@ -1233,9 +1261,9 @@ impl Sim {
         let far = &mut self.animals.ecology.roamers;
         let spawning = self.animals.spawning;
         all.retain(|a| {
-            // However far it is, so that its meat isn't lost.
+            // However far it is, so that it isn't lost.
             if a.is_dead() {
-                return a.dead_for < DYING;
+                return a.gone_in() > 0.0;
             }
             // The land around tame ones stays loaded.
             let gone = if a.kind == Kind::IceDragon { sees_dragons } else { GONE };

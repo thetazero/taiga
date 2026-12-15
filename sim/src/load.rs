@@ -42,7 +42,9 @@ impl Item {
             Item::Coal => 0.65,
             // As a nugget makes an ingot.
             Item::Nugget(_) | Item::Ingot(_) => INGOT,
-            Item::Hide | Item::Fur | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
+            Item::Hide | Item::Fur | Item::Fat | Item::Bone | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => {
+                0.1
+            }
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,
             Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
@@ -51,7 +53,7 @@ impl Item {
             Item::Stick | Item::Charcoal => 0.05,
             Item::Berries(_) | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
             Item::Flour => 0.02,
-            Item::Egg | Item::RoastEgg => 0.02,
+            Item::Egg | Item::RoastEgg | Item::Wax => 0.02,
             Item::Feather
             | Item::DriedMushroom
             | Item::DriedBerries(_)

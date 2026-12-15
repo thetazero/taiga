@@ -90,6 +90,11 @@ pub struct Hive {
     pub(crate) shown: bool,
 }
 
+/// What so many combs give.
+pub(crate) fn out_of_combs(combs: u32) -> [(Item, u32); 2] {
+    [(Item::Honey, combs), (Item::Wax, combs)]
+}
+
 impl Hive {
     pub fn new(place: IVec3, side: IVec3, honey: f32) -> Self {
         Self {
@@ -324,8 +329,8 @@ impl Sim {
                 // It comes down with its tree.
                 let count = hive.combs().into();
                 self.world.show_hive(p, self.world.left_without(p));
-                if count > 0 {
-                    self.drop_item(Item::Honey, Batch { rot: 0.0, count }, hive.middle());
+                for (item, count) in out_of_combs(count).into_iter().filter(|given| given.1 > 0) {
+                    self.drop_item(item, Batch { rot: 0.0, count }, hive.middle());
                 }
             }
             (hive.gone, hive.out) = (true, false);
@@ -403,7 +408,7 @@ impl Sim {
     }
 
     /// Take a comb of honey out of a nest, which stays. Returns how many were taken.
-    pub(crate) fn take_honey(&mut self, p: IVec3) -> u32 {
+    pub(crate) fn take_comb(&mut self, p: IVec3) -> u32 {
         let block = self.world.at(p).unwrap_or_default();
         let combs = block.combs().unwrap_or(0);
         if combs == 0 {

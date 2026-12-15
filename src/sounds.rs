@@ -534,6 +534,15 @@ fn bite(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A blade goes through skin.
+fn cut(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.3);
+    let pitch = random.between(1300.0, 1900.0);
+    add(&mut out, 0.0, &swish(random, 0.16, pitch), 0.8);
+    add(&mut out, 0.02, &crunch(random, 0.12, 18, (500.0, 1800.0), 0.005), 0.6);
+    out
+}
+
 /// Something's chewed a few times.
 fn eat(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.8);
@@ -772,8 +781,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp,
-        Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
+        Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Cut, Eat, Snap, Howl, Growl,
+        Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap, Roar, WingBeat, ColdBreath]);
     all.push(Seet);
@@ -815,6 +824,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Dip => splash(random, 0.3, 8),
         Sound::Strike => strike(random),
         Sound::Bite => bite(random),
+        Sound::Cut => cut(random),
         Sound::Eat => eat(random),
         Sound::Snap => snap(random),
         Sound::Howl => howl(random),
@@ -869,6 +879,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Dip => (0.5, 32.0),
         Sound::Strike => (0.6, 32.0),
         Sound::Bite => (0.9, 32.0),
+        Sound::Cut => (0.4, 16.0),
         Sound::Eat => (0.5, 16.0),
         Sound::Snap => (0.6, 16.0),
         Sound::Howl => (0.8, 130.0),
