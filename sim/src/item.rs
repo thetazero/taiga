@@ -1402,6 +1402,12 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Rails), 4),
         needs: &[(One(PLANKS), 2), (One(Item::Stick), 4)],
     },
+    // Of sticks, so that it's there before there's an axe.
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::Ladder), 3),
+        needs: &[(One(Item::Stick), 6), (One(Item::Fiber), 3)],
+    },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Fence), 2),
