@@ -102,6 +102,8 @@ pub enum Item {
     RoastEgg,
     /// A comb of it, out of bees' nests.
     Honey,
+    /// What those combs are built of.
+    Wax,
     /// Of clay, to be fired into a pot.
     UnfiredPot,
     /// Of copper. The other `Vessel` is a block.
@@ -189,6 +191,7 @@ impl Item {
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::Honey => "honey",
+            Item::Wax => "wax",
             Item::UnfiredPot => "unfired pot",
             Item::Bucket => "copper bucket",
             Item::Milk(Vessel::Pot) => "pot of milk",
@@ -264,6 +267,7 @@ impl Item {
             Item::Egg,
             Item::RoastEgg,
             Item::Honey,
+            Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,
             Item::Charcoal,

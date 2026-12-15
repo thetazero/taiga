@@ -1047,6 +1047,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
     ),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
     (Item::Coal, ["", "  xXX   ", " xXxxXx ", "xXxxxxXx", "xxxxXxxx", " xxXXxxx", "  xxxx  ", ""]),
+    (Item::Wax, ["", "", "   ccc  ", "  cFFFt ", " cFFFFt ", " FFFFtt ", " tttttt ", ""]),
     (Item::Cheese, ["", "", "    cc  ", "  ccccc ", " ccccccc", "tttttttt", "tcttttct", "tttttttt"]),
     (Item::Flax, [" H t H t", " tHt tH ", "  tTtt  ", "  BBBB  ", "  tTtt  ", "  tTtt  ", " tT tTt ", " t  t t "]),
     (Item::Linen, ["", "", " TTTTTT ", "TccccccT", "TTTTTTTT", "TccccccT", "TTTTTTTT", ""]),
