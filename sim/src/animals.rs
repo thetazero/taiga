@@ -892,6 +892,7 @@ impl Biter {
     }
 }
 
+#[derive(Debug)]
 pub(crate) struct Random(pub u32);
 
 impl Random {

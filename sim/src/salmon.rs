@@ -368,8 +368,36 @@ mod tests {
         let mut climbed = 0;
         let mut most = Vec::new();
         // Most stay at spawning grounds for a while, so it may take minutes.
-        for _ in 0..5 * 60 * 60 {
+        let mut told = String::new();
+        for step in 0..150 * 60 {
             wait(&mut sim);
+            if step < 5 || step % 120 == 0 {
+                for i in [0, 4, 10] {
+                    let a = &sim.animals.all[i];
+                    let at = a.pos - Point::from(Vec3::new(x as f32, 0.0, z as f32));
+                    let p = a.pos.xz().raw();
+                    let land = &sim.world.land;
+                    let all = rivers::stretches(land.seed, lakes::basin(land.seed, p.x, p.y).id);
+                    let river = river_at(&all, p);
+                    let from = river.map(|i| Flat::from(all[i].from) - Flat::from(Vec2::new(x as f32, z as f32)));
+                    let way = sim.salmon_way(a).map(|w| Flat::from(w) - Flat::from(Vec2::new(x as f32, z as f32)));
+                    let current = sim.world.current(a.middle());
+                    let c = a.pos.floor().as_ivec3();
+                    told += &format!(
+                        "\nDIAG s{step} f{i} {at:.3} v{:.3} h{:.4} head{:.3} turn{:.3} cur{current:.3} way{way:.1?} r{river:?} {from:.3?} g{} up{} top{} fill{:.2} fear{:.1} rnd{:?}",
+                        a.velocity,
+                        a.habit,
+                        a.heading,
+                        a.until_turn,
+                        at_grounds(land, p),
+                        is_up(land, p),
+                        sim.world.water_top(c.x, c.z),
+                        sim.world.fill(c),
+                        a.fear,
+                        sim.animals.random
+                    );
+                }
+            }
             let swims = sim.animals.all.iter().filter(|a| a.leap.is_none());
             climbed = climbed.max(swims.filter(|a| a.pos.y > (WATER_LEVEL + 2) as f32).count());
             assert!(sim.animals.all.iter().all(|a| !a.is_dead()));
@@ -380,13 +408,13 @@ mod tests {
         let (o, all) = (Vec3::new(x as f32, 0.0, z as f32), &sim.animals.all);
         let at: Vec<_> = all.iter().map(|a| (a.pos - Point::from(o)).round().to_array()).collect();
         let first = most.iter().map(|t| (t - (RUN.0 + 1.1) * DAY).round()).collect::<Vec<_>>();
-        format!("DIAG {n} at {x} {z}: {climbed} {first:?} {} fish {at:?}", wet.len())
+        format!("DIAG {n} at {x} {z}: {climbed} {first:?} {} fish {at:?}{told}", wet.len())
     }
 
     #[test]
     fn diag_falls() {
         let all: Vec<_> = std::thread::scope(|s| {
-            let all: Vec<_> = (0..10).map(|n| s.spawn(move || try_out(n))).collect();
+            let all: Vec<_> = (0..2).map(|n| s.spawn(move || try_out(n))).collect();
             all.into_iter().map(|t| t.join().unwrap_or_default()).collect()
         });
         panic!("{}", all.join("\n"));
