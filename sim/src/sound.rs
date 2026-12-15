@@ -42,6 +42,8 @@ pub enum Sound {
     Groan,
     /// Bellows blow.
     Pump,
+    /// A steam engine lets out steam.
+    Chuff,
     /// Something the player wears is worn out.
     Tear,
     /// A spear is thrown.
@@ -130,6 +132,8 @@ impl Material {
                 Material::Stone
             }
             Block::Pot => Material::Stone,
+            // It rings, if not quite like that.
+            _ if block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
             Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,

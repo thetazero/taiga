@@ -8,6 +8,7 @@ pub(crate) use told::NewsKnown;
 
 use crate::bees::Hive;
 use crate::chunk::{Chunk, SIZE};
+use crate::engines::Engine;
 use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
@@ -130,6 +131,7 @@ same! {
     falling_blocks: Vec<FallingBlock>,
     creaks: Vec<Creak>,
     shafts: Vec<Shaft>,
+    engines: Places<IVec3, Engine>,
     winters: u32,
     won: bool,
     sleep: Option<Sleep>,
@@ -172,6 +174,7 @@ const _: fn(Sim) = |sim| {
         falling_blocks: _,
         creaks: _,
         shafts: _,
+        engines: _,
         winters: _,
         won: _,
         sleep: _,
@@ -464,6 +467,8 @@ impl Teller {
 /// How exact a client elsewhere knows how long flames last, a part of a second, and how the player is, of 100.
 const FLAME_STEPS: f32 = 8.0;
 const VITALS_STEPS: f32 = 32.0;
+/// The same for how much fuel is in an engine, in seconds.
+const ENGINE_STEP: f32 = 30.0;
 
 impl News {
     /// Leave out what isn't seen, for a client elsewhere, and what changes all the time though nobody sees it.
@@ -477,6 +482,9 @@ impl News {
         }
         for torch in same.torches.iter_mut().flat_map(|torches| torches.0.values_mut()) {
             torch.left = burns(torch.left, torches::FADES);
+        }
+        for engine in same.engines.iter_mut().flat_map(|engines| engines.0.values_mut()) {
+            engine.fuel = part(engine.fuel, 1.0 / ENGINE_STEP);
         }
         same.hands.iter_mut().for_each(|hands| hands.0.thin());
         same.drops.iter_mut().flat_map(|drops| &mut drops.0).for_each(|drop| drop.age = 0.0);
