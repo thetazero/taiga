@@ -34,8 +34,7 @@
   h1 + p { margin-top: 20px; line-height: 24px; text-wrap: balance; }
   nav { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap); }
   nav a { width: calc(104 * var(--dot)); padding: calc(7 * var(--dot)) 0 calc(6 * var(--dot)); text-indent: var(--dot); background: var(--button); color: inherit; text-decoration: none; }
-  nav a:hover, nav a.yours { background: var(--pointed-at); }
-  nav:has(a:hover) a.yours:not(:hover) { background: var(--button); }
+  nav a:hover { background: var(--pointed-at); }
   a:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 
   /* Heat is on the left of the bar. */
@@ -128,9 +127,6 @@
   heat.querySelector('input').addEventListener('input', ({ target }) => heat.style.setProperty('--at', `${target.value}%`));
 
   const links = [...document.querySelectorAll('[data-system]')];
-  // Phones say they're Linux or like a Mac.
-  const system = /Android|iPhone|iPad/.test(navigator.userAgent) ? null : /Windows|Mac|Linux/.exec(navigator.userAgent)?.[0].toLowerCase();
-  links.filter(link => link.dataset.system === system).forEach(link => link.classList.add('yours'));
 
   // The files are named after the version, so ask GitHub for the latest one's. Until it answers, or if it doesn't, the links go to the release's page.
   fetch('https://api.github.com/repos/thetazero/taiga/releases/latest')
