@@ -11,6 +11,7 @@ use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
 use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
+use taiga_sim::torches::TorchKind;
 use taiga_sim::water::FULL;
 use taiga_sim::{Block, Chunk, ChunkPos, World, wind};
 
@@ -852,18 +853,22 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
 fn add_torch(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, torch: Torch) {
     let (foot, turn) = shape::torch_pose(torch);
     let base = (origin + p).as_vec3() + foot;
-    torch_boxes(&mut mesh.solid, torch.lit, plain_light(blocks, p), |p| base + turn * p);
+    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, plain_light(blocks, p), |p| base + turn * p);
 }
 
-/// A torch, from the middle of its bottom, upright.
-pub fn torch_boxes(out: &mut Vec<Vertex>, lit: bool, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let layers = [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)];
-    for ((min, max), layer) in shape::TORCH.into_iter().zip(layers) {
+/// A torch or a candle, from the middle of its bottom, upright.
+pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let layers = match kind {
+        TorchKind::Torch => [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)],
+        TorchKind::Candle => [textures::layer(Block::Candle, 0), textures::CHAR],
+    };
+    for ((min, max), layer) in kind.parts().into_iter().zip(layers) {
         add_box(out, min, max, layer, light, &place);
     }
     // Its end glows.
     if lit {
-        let (min, max) = (Vec3::new(-0.06, shape::TORCH_TIP, -0.06), Vec3::new(0.06, shape::TORCH_TIP + 0.02, 0.06));
+        let (half, tip) = (kind.parts()[1].1.x * 0.8, kind.tip());
+        let (min, max) = (Vec3::new(-half, tip, -half), Vec3::new(half, tip + 0.02, half));
         add_box(out, min, max, textures::EMBERS, light, &place);
     }
 }

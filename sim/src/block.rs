@@ -1,3 +1,4 @@
+use crate::torches::TorchKind;
 use crate::{COALS, FADES};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -359,6 +360,9 @@ blocks! {
     IronRailsX = "iron rails along x",
     SteelRails = "steel rails",
     SteelRailsX = "steel rails along x",
+    /// It only stands on things. Otherwise it's like a torch: see `TorchKind`.
+    Candle = "candle",
+    LitCandle = "lit candle",
 }
 
 /// What's built in several shapes of the same thing.
@@ -479,9 +483,10 @@ impl EngineSize {
     }
 }
 
-/// A torch that's been put somewhere.
+/// A torch that's been put somewhere, or a candle.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Torch {
+    pub kind: TorchKind,
     pub lit: bool,
     /// Where what it's on is.
     pub on: IVec3,
@@ -490,24 +495,30 @@ pub struct Torch {
 impl Torch {
     const PLACES: [IVec3; 5] = [IVec3::NEG_Y, WAYS[0], WAYS[1], WAYS[2], WAYS[3]];
 
-    /// None on a ceiling.
+    /// None on a ceiling, or for a candle on a wall.
     pub(crate) fn block(self) -> Option<Block> {
         let i = Self::PLACES.iter().position(|&on| on == self.on)?;
-        let first = if self.lit { Block::LitTorch } else { Block::Torch };
-        Some(Block::ALL[first as usize + i])
+        match self.kind {
+            TorchKind::Torch => Some(if self.lit { Block::LitTorch } else { Block::Torch }.plus(i as u8)),
+            TorchKind::Candle => (i == 0).then_some(if self.lit { Block::LitCandle } else { Block::Candle }),
+        }
     }
 }
 
 impl Block {
+    /// The torch or candle that it is.
     pub fn torch(self) -> Option<Torch> {
+        if matches!(self, Block::Candle | Block::LitCandle) {
+            return Some(Torch { kind: TorchKind::Candle, lit: self == Block::LitCandle, on: IVec3::NEG_Y });
+        }
         let count = Torch::PLACES.len();
         let i = (self as usize).checked_sub(Block::Torch as usize).filter(|&i| i < 2 * count)?;
-        Some(Torch { lit: i >= count, on: Torch::PLACES[i % count] })
+        Some(Torch { kind: TorchKind::Torch, lit: i >= count, on: Torch::PLACES[i % count] })
     }
 
     /// How bright a light it is, 0 to 1.
     pub fn glow(self) -> f32 {
-        if self.torch().is_some_and(|t| t.lit) { 0.8 } else { self.fire() }
+        self.torch().filter(|t| t.lit).map_or(self.fire(), |t| 0.8 * t.kind.brightness())
     }
 
     pub fn bed(self) -> Option<Bed> {
@@ -581,7 +592,9 @@ impl Block {
             None if self.turner().is_some() => self.turned(IVec3::Z),
             None if self.is_ladder() => Block::Ladder,
             None if self.is_campfire() => Block::Campfire,
-            None if self.torch().is_some() => Block::Torch,
+            None if let Some(torch) = self.torch() => {
+                Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
+            }
             None if self.is_beehive() => Block::Beehive,
             None => self,
         }

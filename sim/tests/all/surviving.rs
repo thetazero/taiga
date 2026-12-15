@@ -3,7 +3,7 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
-use taiga_sim::torches::Placed;
+use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
 
 const EVENING: f32 = 18.0;
@@ -260,6 +260,7 @@ fn walls_do_not_look_cold_as_soon_as_a_door_opens() {
 fn windows_let_heat_out() {
     let warmth = |block: Block| {
         let mut sim = at_hour(23.0);
+        sim.forced_weather = taiga_sim::Forced::named("clear");
         let feet = build(&mut sim, CABIN, Block::SpruceLog, Block::Dirt);
         sim.world.set(feet + IVec3::new(-1, 1, 1), block);
         let fire = feet + IVec3::new(2, 0, 2);
@@ -915,9 +916,10 @@ fn saves_and_loads() {
     let (before, after) = (save.lines(), loaded.save().lines());
     let differs = before.iter().zip(&after).find(|(a, b)| a != b);
     assert!(differs.is_none() && before.len() == after.len(), "{differs:?}");
-    let warm = sim.heat.felt();
+    // Gusts blow the same in both.
+    wait(&mut sim, 0.1);
     wait(&mut loaded, 0.1);
-    assert!((loaded.heat.felt() - warm).abs() < 1.0);
+    assert!((loaded.heat.felt() - sim.heat.felt()).abs() < 1.0);
     assert_eq!(loaded.player.pos, sim.player.pos);
     assert_eq!(loaded.heat.room().unwrap().fires.len(), 1);
 }
@@ -1073,7 +1075,7 @@ fn animals(kind: Kind, count: usize) -> impl Fn(&mut Sim, IVec3) {
 
 fn torch(sim: &mut Sim, feet: IVec3) {
     sim.world.set(feet, Block::LitTorch);
-    sim.torches.insert(feet, Placed { left: 240.0, lit: true });
+    sim.torches.insert(feet, Placed { kind: TorchKind::Torch, left: 240.0, lit: true });
 }
 
 #[test]
@@ -1107,7 +1109,7 @@ fn unlit_torches_and_fish_give_no_heat() {
     let unlit = cabin_with(false, |sim, feet| {
         rat()(sim, feet);
         sim.world.set(feet, Block::Torch);
-        sim.torches.insert(feet, Placed { left: 240.0, lit: false });
+        sim.torches.insert(feet, Placed { kind: TorchKind::Torch, left: 240.0, lit: false });
     });
     let fish = cabin_with(false, |sim, feet| {
         rat()(sim, feet);

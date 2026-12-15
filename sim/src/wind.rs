@@ -8,21 +8,19 @@ use crate::places::Places;
 use crate::shape::Hung;
 use crate::torus::AROUND;
 use crate::{Block, Chunk, ChunkPos, Point, Sim, Sound, TICK, Weather, World};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{DVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::TAU;
 
-/// Which way it blows.
-pub const WAY: Vec3 = Vec3::new(0.984, 0.0, 0.178);
-/// Gusts are waves that add up: how many of each there are around the world, along x and z; how fast they go, in blocks
-/// per second; and how much of a gust they are.
-const WAVES: [(i32, i32, f64, f32); 5] = [
-    (173, 41, 13.0, 0.3),
-    (281, -97, 15.0, 0.25),
-    (419, 163, 14.0, 0.2),
-    (607, -251, 17.0, 0.15),
-    (149, 211, 12.0, 0.1),
-];
+/// Gusts are waves that add up. There are some that go each way, at all times, and those that go about the way the wind does
+/// are what's felt: that way, nothing jumps as it turns.
+const WAYS: usize = 15;
+/// What they're like, in turn: how many there are around the world, how fast they go, in blocks per second, and how much of a
+/// gust they are. Any that are next to each other, this many, have one of each.
+const WAVES: [(f32, f64, f32); 5] =
+    [(178.0, 13.0, 0.3), (450.0, 14.0, 0.2), (258.0, 12.0, 0.1), (297.0, 15.0, 0.25), (657.0, 17.0, 0.15)];
+/// How much they are all together, if each has an equal part of what they are at most.
+const WHOLE: f32 = 0.474;
 /// How hard it blows between gusts, next to the average, and in the strongest.
 const LULL: f32 = 0.45;
 const GUST: f32 = 1.6;
@@ -53,15 +51,25 @@ const STIFFEST: f32 = 110.0;
 const LEAST_STIFF: f32 = 1.2;
 
 /// The waves that gusts are made of: how far along each is per block along x and z, in radians, how far along it is at
-/// x and z of 0, and how much of a gust it is.
-pub fn waves(time: f64) -> [[f32; 4]; WAVES.len()] {
-    WAVES.map(|(x, z, speed, part)| {
-        let turn = |n: i32| f64::from(n) * TAU / f64::from(AROUND);
-        let (x, z) = (turn(x), turn(z));
-        // They all go the way the wind does.
-        let passed = (time * speed * (x * f64::from(WAY.x) + z * f64::from(WAY.z))).rem_euclid(TAU);
-        [x as f32, z as f32, -passed as f32, part]
-    })
+/// x and z of 0, and how much of a gust it is. `way` is the one that the wind blows.
+pub fn waves(time: f64, way: Vec2) -> [[f32; 4]; WAVES.len()] {
+    let between = TAU as f32 / WAYS as f32;
+    let nearest = (way.to_angle() / between).round() as i32;
+    let mut waves = std::array::from_fn(|i| {
+        let number = (nearest + i as i32 - WAVES.len() as i32 / 2).rem_euclid(WAYS as i32) as usize;
+        let goes = Vec2::from_angle(number as f32 * between);
+        let (count, speed, part) = WAVES[number % WAVES.len()];
+        // As many as fit around the world.
+        let wave = (goes * count).round().as_dvec2() * TAU / f64::from(AROUND);
+        let passed = (time * speed * wave.length()).rem_euclid(TAU);
+        // None of it is left once it's one of those on the other end.
+        let edge = (between * WAVES.len() as f32 / 2.0).cos();
+        let felt = part * (goes.dot(way) - edge).max(0.0);
+        [wave.x as f32, wave.y as f32, -passed as f32, felt]
+    });
+    let all = waves.iter().map(|w: &[f32; 4]| w[3] * w[3]).sum::<f32>().sqrt();
+    waves.iter_mut().for_each(|w| w[3] *= WHOLE / all);
+    waves
 }
 
 /// How hard it blows at a place, next to the average. The shader does this too.
@@ -74,7 +82,7 @@ impl Weather {
     /// How hard it blows at a place right now, next to the average there.
     pub fn gust(&self, p: impl Into<Vec3>) -> f32 {
         let p = p.into();
-        gust(&waves(self.time), p.x, p.z)
+        gust(&waves(self.time, self.at(p).way), p.x, p.z)
     }
 
     /// The same, from 0 between gusts to 1 in the strongest.
@@ -85,8 +93,15 @@ impl Weather {
 
     /// How hard the wind blows at a place right now, in gusts.
     pub fn blowing(&self, p: impl Into<Vec3>) -> f32 {
+        self.blows(p).length()
+    }
+
+    /// The same, and which way.
+    pub(crate) fn blows(&self, p: impl Into<Vec3>) -> Vec3 {
         let p = p.into();
-        self.at(p).wind * self.gust(p)
+        let here = self.at(p);
+        let blowing = here.way * here.wind * gust(&waves(self.time, here.way), p.x, p.z);
+        Vec3::new(blowing.x, 0.0, blowing.y)
     }
 }
 
@@ -193,6 +208,15 @@ impl Moved {
     }
 }
 
+/// How far what's in the air where the player is has gone since the world was opened, along x and z.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Drifted {
+    /// Near the ground, if wind of 1 goes by a block a second.
+    pub air: DVec2,
+    /// Where clouds are, in blocks.
+    pub clouds: DVec2,
+}
+
 impl Sim {
     pub(crate) fn tick_wind(&mut self) {
         let mut moved = std::mem::take(&mut self.moved);
@@ -214,13 +238,13 @@ impl Sim {
         moved.doors.retain(|p, _| is_near(p) && self.world.at(*p).is_some_and(|b| b.is_door() && !b.is_door_top()));
 
         let weather = self.weather();
-        let winds: Vec<_> = self.positions().into_iter().map(|at| (at, weather.at(at).wind)).collect();
-        let waves = waves(self.time);
+        let winds: Vec<_> = self.positions().into_iter().map(|at| (at, weather.at(at))).collect();
+        let winds: Vec<_> = winds.into_iter().map(|(at, w)| (at, w.way * w.wind, waves(self.time, w.way))).collect();
         let blowing = |p: IVec3| {
             // That of whoever is the closest.
             let far = |at: Point| at.distance_squared(p.as_vec3());
-            let wind = winds.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0))).map_or(0.0, |w| w.1);
-            wind * gust(&waves, p.x as f32, p.z as f32)
+            let closest = winds.iter().min_by(|a, b| far(a.0).total_cmp(&far(b.0)));
+            closest.map_or(Vec2::ZERO, |(_, wind, waves)| wind * gust(waves, p.x as f32, p.z as f32))
         };
         let mut noises = Vec::new();
         for (&p, door) in &mut moved.doors {
@@ -231,7 +255,7 @@ impl Sim {
             }
         }
         for (&p, trunk) in &mut moved.trunks {
-            if let Some(gave) = trunk.tick(p, blowing(p)) {
+            if let Some(gave) = trunk.tick(p, blowing(p).length()) {
                 let middle = p.as_vec3() + Vec3::new(0.5, trunk.logs as f32 / 2.0, 0.5);
                 noises.push((Sound::Groan, middle, (0.4 + gave / 8.0).min(1.0)));
             }
@@ -243,10 +267,33 @@ impl Sim {
     }
 
     /// Which way, and how hard, the wind pushes on something by a wall, where it swirls.
-    fn push(&self, p: IVec3, blowing: f32) -> Vec3 {
+    fn push(&self, p: IVec3, blowing: Vec2) -> Vec3 {
         let place = place_hash01(0x317, p.x, p.z) * 100.0;
         let swirl = |salt: u32| noise(salt, (self.time * 2.3).rem_euclid(1e5) as f32, place);
-        (WAY + 2.2 * Vec3::new(swirl(0x318), 0.0, swirl(0x319))) * blowing * blowing
+        let hard = blowing.length();
+        (Vec3::new(blowing.x, 0.0, blowing.y) + 2.2 * hard * Vec3::new(swirl(0x318), 0.0, swirl(0x319))) * hard
+    }
+
+    /// What's in the air where the player is goes with the wind for this many seconds. If it's long, they slept or it's
+    /// another world, and then nothing shows how far it went.
+    pub(crate) fn drift_on(&mut self, seconds: f64) {
+        if (0.0..1.0).contains(&seconds) {
+            self.drifted = self.drifted_after(seconds);
+        }
+    }
+
+    /// How far what's in the air has gone, `t` (0 to 1) of the way from the last tick to this one. It's drawn by that.
+    pub fn drifted(&self, t: f32) -> Drifted {
+        self.drifted_after(f64::from(t * TICK))
+    }
+
+    fn drifted_after(&self, seconds: f64) -> Drifted {
+        let at = self.player.pos.raw();
+        let goes = self.weather().at(at).goes();
+        Drifted {
+            air: self.drifted.air + goes.as_dvec2() * seconds,
+            clouds: self.drifted.clouds + (goes * crate::air::SPEED + crate::air::aloft(at.z)).as_dvec2() * seconds,
+        }
     }
 
     /// Doors that have swung, `t` (0 to 1) of the way from the last tick to this one.
@@ -318,7 +365,7 @@ mod tests {
 
     #[test]
     fn gusts_cross_the_land() {
-        let at = |time: f64, x: f32| gust(&waves(time), x, 50.0);
+        let at = |time: f64, x: f32| gust(&waves(time, Vec2::X), x, 50.0);
         let all: Vec<_> = (0..2000).map(|i| at(f64::from(i) * 0.1, 10.0)).collect();
         let mean = all.iter().sum::<f32>() / all.len() as f32;
         let (least, most) = all.iter().fold((9.0f32, 0.0f32), |(a, b), &v| (a.min(v), b.max(v)));

@@ -26,6 +26,7 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
+    Knife,
     /// One of metal.
     Tool(Tool, Metal),
     /// Worn over clothes.
@@ -116,6 +117,9 @@ pub enum Item {
     Cheese,
     /// Of birds.
     Feather,
+    /// Of animals.
+    Fat,
+    Bone,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -137,6 +141,7 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
+            Item::Knife => "stone knife",
             Item::Tool(tool, metal) => metal.tool_name(tool),
             Item::Armor(metal) => metal.armor_name(),
             Item::Nugget(metal) => metal.nugget_name(),
@@ -203,6 +208,8 @@ impl Item {
             Item::Milk(Vessel::Bucket) => "bucket of milk",
             Item::Cheese => "cheese",
             Item::Feather => "feather",
+            Item::Fat => "fat",
+            Item::Bone => "bone",
             Item::Rotten => "rotten food",
         }
     }
@@ -225,6 +232,7 @@ impl Item {
             Item::Shovel,
             Item::Hoe,
             Item::Spear,
+            Item::Knife,
             Item::Bow,
             Item::Arrow,
             Item::FishingRod,
@@ -281,6 +289,8 @@ impl Item {
             Item::Coal,
             Item::Cheese,
             Item::Feather,
+            Item::Fat,
+            Item::Bone,
             Item::Rotten,
         ];
         items
@@ -341,7 +351,7 @@ impl Item {
         }
     }
 
-    /// How often it can be used before it's worn out, if it's a tool, a torch, armor or clothes.
+    /// How often it can be used before it's worn out, if it's a tool, a torch, a candle, armor or clothes.
     pub fn durability(self) -> Option<u32> {
         match self {
             // In arrows.
@@ -353,7 +363,7 @@ impl Item {
             // In seconds in the cold: 2.5 days.
             _ if self.worn_in().is_some() => Some(2400),
             // In seconds.
-            TORCH | LIT_TORCH => Some(TORCH_LASTS),
+            _ if let Some((kind, _)) = self.torch() => Some(kind.lasts()),
             _ => self.tool_lasts(),
         }
     }
@@ -488,8 +498,8 @@ const WITH_CURSOR: usize = ON_CURSOR + 1;
 pub const ICE: Item = Item::Block(Block::IceLayer1);
 pub const TORCH: Item = Item::Block(Block::Torch);
 pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
-/// How long a torch burns, in seconds.
-pub const TORCH_LASTS: u32 = 240;
+pub const CANDLE: Item = Item::Block(Block::Candle);
+pub const LIT_CANDLE: Item = Item::Block(Block::LitCandle);
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
 /// except for tools, clothes and armor, which have one each. None are ever zero.
@@ -785,7 +795,7 @@ impl Inventory {
     pub(crate) fn add_to(&mut self, slot: usize, item: Item, batches: Vec<Batch>, worn: u32) {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
             if let Some(chest) = &mut self.chest {
-                chest.add_to(i, in_chest(item), batches, worn);
+                chest.add_to(i, Item::put_out(item), batches, worn);
             }
             return;
         }
@@ -860,7 +870,8 @@ impl Inventory {
     fn swap_with_chest(&mut self, own: usize, theirs: usize) {
         let Some(chest) = self.chest() else { return };
         let weight = |slot: usize| {
-            self.at(slot).map_or(0.0, |(item, count)| in_chest(item).weight() * count as f32) + self.bait_weight(slot)
+            self.at(slot).map_or(0.0, |(item, count)| Item::put_out(item).weight() * count as f32)
+                + self.bait_weight(slot)
         };
         let heavier = weight(own) - weight(theirs);
         if heavier > 0.0 && chest.weight() + heavier > CHEST_HOLDS + 0.001 {
@@ -881,7 +892,7 @@ impl Inventory {
     /// Whether some of an item can be added to what's in a slot.
     fn accepts(&self, slot: usize, item: Item) -> bool {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
-            return self.chest().is_some_and(|c| c.accepts(i, in_chest(item)));
+            return self.chest().is_some_and(|c| c.accepts(i, Item::put_out(item)));
         }
         fits_in(slot, item) && self.slots[slot].is_none_or(|s| s.0 == item && !item.is_single())
     }
@@ -928,7 +939,7 @@ impl Inventory {
     /// How many more of an item the open chest can hold.
     fn room_in_chest(&self, item: Item) -> u32 {
         // Not one less for rounding.
-        let room = |chest: &Inventory| (CHEST_HOLDS - chest.weight()) / in_chest(item).weight() + 0.01;
+        let room = |chest: &Inventory| (CHEST_HOLDS - chest.weight()) / Item::put_out(item).weight() + 0.01;
         self.chest().map_or(0, |chest| room(chest).max(0.0) as u32)
     }
 
@@ -1139,34 +1150,36 @@ impl Inventory {
         self.take(tool, 1).then_some(uses)
     }
 
-    /// Light one of the torches in a slot. It stays there, and the others go elsewhere. Returns whether there's one,
+    /// Light one of the torches or candles in a slot. It stays there, and the others go elsewhere. Returns whether there's one,
     /// and room.
     pub(crate) fn light_torch(&mut self, slot: usize) -> bool {
-        let Some((TORCH, count)) = self.slots[slot] else { return false };
-        let (lit, empty) = (self.find(LIT_TORCH), self.empty());
+        let Some((unlit, count)) = self.slots[slot] else { return false };
+        let Some((kind, false)) = unlit.torch() else { return false };
+        let burning = kind.item(true);
+        let (lit, empty) = (self.find(burning), self.empty());
         if lit.is_none() && count > 1 && empty.is_none() {
             return false;
         }
-        let uses = self.take_used(TORCH).unwrap_or(0);
+        let uses = self.take_used(unlit).unwrap_or(0);
         if lit.is_none() {
-            let others = self.slots[slot].replace((LIT_TORCH, 1));
+            let others = self.slots[slot].replace((burning, 1));
             if let Some(empty) = empty.filter(|_| others.is_some()) {
                 self.slots[empty] = others;
             }
         } else {
-            self.add(LIT_TORCH, 1);
+            self.add(burning, 1);
         }
-        self.add_wear(LIT_TORCH, uses);
+        self.add_wear(burning, uses);
         true
     }
 
-    /// Put out all torches.
+    /// Put out all torches and candles.
     pub(crate) fn douse_torches(&mut self) {
         for i in 0..WITH_CURSOR {
-            let Some((LIT_TORCH, count)) = self.slots[i] else { continue };
-            let unlit = self.find(TORCH).filter(|_| i != ON_CURSOR);
-            self.slots[i] = Some((TORCH, count));
-            if let Some(to) = unlit {
+            let Some((item, count)) = self.slots[i].filter(|s| s.0.put_out() != s.0) else { continue };
+            let others = self.find(item.put_out()).filter(|_| i != ON_CURSOR);
+            self.slots[i] = Some((item.put_out(), count));
+            if let Some(to) = others {
                 self.shift(i, to, count);
             }
         }
@@ -1236,11 +1249,6 @@ impl Inventory {
         self.swap(from, self.selected);
         true
     }
-}
-
-/// What something is in a chest: torches go out.
-fn in_chest(item: Item) -> Item {
-    if item == LIT_TORCH { TORCH } else { item }
 }
 
 /// Whether something can be in a slot.
@@ -1361,7 +1369,7 @@ macro_rules! metal_tools {
         }),*]
     };
     ($metal:ident) => {
-        metal_tools!($metal: Axe Pick Shovel Hoe Spear Sword)
+        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword)
     };
 }
 
@@ -1442,7 +1450,13 @@ const SIMPLE: &[Recipe] = &[
         needs: &[(One(Item::Rawhide), 1), (One(Item::Stick), 4)],
     },
     Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(One(Item::BirchBark), 1), (One(Item::Stick), 1)] },
+    Recipe { group: Group::Tools, makes: (CANDLE, 6), needs: &[(One(Item::Wax), 1), (One(Item::Linen), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rock), 1)] },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Knife, 1),
+        needs: &[(One(Item::Stick), 1), (One(Item::Fiber), 1), (One(Item::Rock), 1)],
+    },
     Recipe { group: Group::Tools, makes: (Item::Bow, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rawhide), 1)] },
     Recipe {
         group: Group::Tools,

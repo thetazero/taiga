@@ -8,7 +8,7 @@ use crate::milk::Vessel;
 use crate::places::Places;
 use crate::sleds::SledPart;
 use crate::torus::off;
-use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Point, Sim, TORCH, Weather, World};
+use crate::{Berry, Block, Cure, DAY, Heat, Item, Metal, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -625,7 +625,7 @@ impl Sim {
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
         let Some(held) = self.inventory.held() else { return false };
         // It goes out.
-        let item = if held == LIT_TORCH { TORCH } else { held };
+        let item = held.put_out();
         // Sleds and boats have crates.
         let block = if let Holder::Block(p) = holder { self.world.at(p) } else { None };
         let is_driven = matches!(holder, Holder::Block(p) if self.world.driven_from(p).is_some());

@@ -1,18 +1,18 @@
-//! Torches: they light up the dark for a while, held or on a wall, until they've burned down or get wet.
+//! Torches: they light up the dark for a while, held or on a wall, until they've burned down or get wet. Candles are the
+//! same, but dimmer, and last far longer. What's said here of torches goes for both. Neither gives off smoke.
 
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::climate::Local;
 use crate::food::Batch;
-use crate::item::{LIT_TORCH, OFF_HAND, TORCH, TORCH_LASTS};
-use crate::{Block, Inventory, Item, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::heat::TORCH_HEAT;
+use crate::item::{CANDLE, LIT_CANDLE, LIT_TORCH, OFF_HAND, TORCH};
+use crate::{Block, DAY, Inventory, Item, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How much rain or snow it takes to put a torch out.
 const WET: f32 = 0.05;
-/// How many layers of snow around one do.
-const BURIED: u8 = 6;
 /// Ticks between looks at the weather.
 const WEATHER_TICKS: u32 = 15;
 /// How long before it's gone a torch starts to fade, in seconds.
@@ -20,9 +20,86 @@ pub(crate) const FADES: f32 = 20.0;
 /// How much bark comes off a birch.
 const BARK: u32 = 3;
 
+/// What burns like a torch.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum TorchKind {
+    Torch,
+    Candle,
+}
+
+impl TorchKind {
+    pub const ALL: [Self; 2] = [TorchKind::Torch, TorchKind::Candle];
+
+    pub fn item(self, lit: bool) -> Item {
+        match self {
+            TorchKind::Torch => [TORCH, LIT_TORCH][usize::from(lit)],
+            TorchKind::Candle => [CANDLE, LIT_CANDLE][usize::from(lit)],
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        self.item(false).name()
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
+    /// How long one burns, in seconds.
+    pub fn lasts(self) -> u32 {
+        match self {
+            TorchKind::Torch => 240,
+            TorchKind::Candle => 2 * DAY as u32,
+        }
+    }
+
+    /// How bright one is, next to a torch.
+    pub fn brightness(self) -> f32 {
+        match self {
+            TorchKind::Torch => 1.0,
+            TorchKind::Candle => 0.5,
+        }
+    }
+
+    /// The heat one gives off, per second.
+    fn heat(self) -> f32 {
+        match self {
+            TorchKind::Torch => TORCH_HEAT,
+            TorchKind::Candle => TORCH_HEAT / 10.0,
+        }
+    }
+
+    /// Whether wolves fear it. The flame of a candle is too small.
+    fn scares(self) -> bool {
+        self == TorchKind::Torch
+    }
+
+    /// How many layers of snow around one put it out.
+    fn buried(self) -> u8 {
+        match self {
+            TorchKind::Torch => 6,
+            TorchKind::Candle => 3,
+        }
+    }
+}
+
+impl Item {
+    /// Which it is, if it's one, and whether it burns.
+    pub fn torch(self) -> Option<(TorchKind, bool)> {
+        let Item::Block(block) = self else { return None };
+        block.torch().map(|torch| (torch.kind, torch.lit))
+    }
+
+    /// The same, but not burning, as where it's put away.
+    pub fn put_out(self) -> Self {
+        self.torch().map_or(self, |(kind, _)| kind.item(false))
+    }
+}
+
 /// A torch on the ground or on a wall.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Placed {
+    pub kind: TorchKind,
     /// How long it can still burn, in seconds.
     pub left: f32,
     pub lit: bool,
@@ -31,12 +108,16 @@ pub struct Placed {
 impl Placed {
     /// How often it has been used, as a tool.
     fn uses(self) -> u32 {
-        (TORCH_LASTS - 1).min((TORCH_LASTS as f32 - self.left).max(0.0) as u32)
+        (self.kind.lasts() - 1).min((self.kind.lasts() as f32 - self.left).max(0.0) as u32)
     }
 
     /// How high its flame is, 0 to 1.
     pub fn flame(self) -> f32 {
         if self.lit { flame(self.left) } else { 0.0 }
+    }
+
+    pub(crate) fn heat(self) -> f32 {
+        self.kind.heat() * self.flame()
     }
 }
 
@@ -57,20 +138,32 @@ impl World {
 }
 
 impl Inventory {
-    /// How high the flame of a torch that's in hand is, 0 to 1.
-    pub fn flame(&self) -> f32 {
-        if self.holds(LIT_TORCH) { flame((TORCH_LASTS - self.uses(LIT_TORCH)) as f32) } else { 0.0 }
+    /// How high the flame of one that's in hand is, 0 to 1.
+    pub fn flame(&self, kind: TorchKind) -> f32 {
+        let lit = kind.item(true);
+        if self.holds(lit) { flame((kind.lasts() - self.uses(lit)) as f32) } else { 0.0 }
+    }
+
+    /// How bright the brightest that's in hand is, 0 to 1.
+    pub fn torchlight(&self) -> f32 {
+        TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(0.0, f32::max)
+    }
+
+    /// The heat that the hottest in hand gives off, per second.
+    pub(crate) fn torch_heat(&self) -> f32 {
+        TorchKind::ALL.into_iter().map(|kind| kind.heat() * self.flame(kind)).fold(0.0, f32::max)
     }
 }
 
 impl Sim {
     /// How bright the flame is of the torch in the player's hand, 0 to 1.
     pub fn held_flame(&self) -> f32 {
-        self.inventory.flame()
+        self.inventory.torchlight()
     }
 
     /// Put a torch on what's looked at. Returns what it is there, and where.
     pub(crate) fn put_torch(&mut self, item: Item, target: Target) -> Option<(IVec3, Block)> {
+        let (kind, lit) = item.torch()?;
         let target = self.place_at(target);
         let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
         let pos = if replaces { target.pos } else { target.front };
@@ -79,26 +172,25 @@ impl Sim {
             return None;
         }
         // On the ground, if not on what's looked at.
-        let on = [target.pos - pos, IVec3::NEG_Y]
+        let block = [target.pos - pos, IVec3::NEG_Y]
             .into_iter()
-            .find(|&on| on != IVec3::ZERO && self.world.holds_torch(pos, on));
-        let lit = item == LIT_TORCH;
-        let block = on.and_then(|on| Torch { lit, on }.block())?;
+            .filter(|&on| on != IVec3::ZERO && self.world.holds_torch(pos, on))
+            .find_map(|on| Torch { kind, lit, on }.block())?;
         let uses = self.inventory.take_used(item)?;
         self.world.set(pos, block);
-        self.torches.insert(pos, Placed { left: (TORCH_LASTS - uses) as f32, lit });
+        self.torches.insert(pos, Placed { kind, left: (kind.lasts() - uses) as f32, lit });
         Some((pos, block))
     }
 
     /// Light the torch in a slot at a block, or the block with it. Returns whether they go together.
     pub(crate) fn use_torch(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
-        let item = self.inventory.slots()[slot].map(|s| s.0);
+        let held = self.inventory.slots()[slot].and_then(|s| s.0.torch());
         let torch = block.torch();
-        let done = match item {
-            Some(TORCH) if block.fire() > 0.0 || torch.is_some_and(|t| t.lit) => {
+        let done = match held {
+            Some((_, false)) if block.fire() > 0.0 || torch.is_some_and(|t| t.lit) => {
                 pressed && self.inventory.light_torch(slot)
             }
-            Some(LIT_TORCH) if torch.is_some_and(|t| !t.lit) => pressed && self.set_lit(pos, true),
+            Some((_, true)) if torch.is_some_and(|t| !t.lit) => pressed && self.set_lit(pos, true),
             _ => return false,
         };
         if done {
@@ -112,25 +204,28 @@ impl Sim {
         let Some(torch) = self.world.at(pos).and_then(Block::torch) else { return false };
         let Some(block) = (Torch { lit, ..torch }).block() else { return false };
         self.world.set(pos, block);
-        self.torches.entry(pos).or_insert(Placed { left: TORCH_LASTS as f32, lit }).lit = lit;
+        self.torches.entry(pos).or_insert(Placed { kind: torch.kind, left: torch.kind.lasts() as f32, lit }).lit = lit;
         true
     }
 
     /// The torch that was here falls down, and goes out.
     pub(crate) fn drop_torch(&mut self, pos: IVec3) {
         if let Some(torch) = self.torches.remove(&pos) {
-            self.drop_worn(TORCH, Batch { rot: 0.0, count: 1 }, torch.uses(), pos.as_vec3() + 0.5);
+            self.drop_worn(torch.kind.item(false), Batch { rot: 0.0, count: 1 }, torch.uses(), pos.as_vec3() + 0.5);
         }
     }
 
     /// Those that the player carries burn down, and water and rain put them out. `look_at_weather` is whether rain may do that now.
     fn tick_carried_torches(&mut self, look_at_weather: bool) {
-        if self.inventory.count(LIT_TORCH) > 0 {
+        let burning =
+            TorchKind::ALL.map(|kind| kind.item(true)).into_iter().filter(|&lit| self.inventory.count(lit) > 0);
+        let burning: Vec<_> = burning.collect();
+        if !burning.is_empty() {
             let rained_on = look_at_weather && is_wet(&self.weather().at(self.player.pos)) && !self.is_under_roof();
             if rained_on || self.world.at(self.player.head()).is_some_and(Block::is_water) {
                 self.inventory.douse_torches();
             } else if self.ticks.is_multiple_of(TICK_RATE as u32) {
-                self.inventory.wear(LIT_TORCH, 1);
+                burning.into_iter().for_each(|lit| self.inventory.wear(lit, 1));
             }
         }
     }
@@ -161,7 +256,7 @@ impl Sim {
                 self.drop_torch(p);
             } else if torch.lit && look_at_weather {
                 let rained_on = is_wet(&weather.at(p.as_vec3())) && !self.is_covered(p);
-                if rained_on || self.world.buried(p) >= BURIED {
+                if rained_on || self.world.buried(p) >= torch.kind.buried() {
                     self.set_lit(p, false);
                 }
             }
@@ -170,9 +265,13 @@ impl Sim {
 
     /// Where torches scare wolves.
     pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Point> {
-        let placed =
-            self.torches.iter().filter(|t| t.1.lit).map(|(p, _)| Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
-        placed.chain(self.those_up().filter(|p| p.inventory.holds(LIT_TORCH)).map(|p| p.player.pos))
+        let placed = self
+            .torches
+            .iter()
+            .filter(|t| t.1.lit && t.1.kind.scares())
+            .map(|(p, _)| Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        let holds = |p: &Inventory| TorchKind::ALL.into_iter().any(|kind| kind.scares() && p.holds(kind.item(true)));
+        placed.chain(self.those_up().filter(move |p| holds(p.inventory)).map(|p| p.player.pos))
     }
 
     /// Peel the bark off a birch. Returns whether there was any.
@@ -190,5 +289,36 @@ impl Sim {
     /// The slots of what's in the player's hands.
     pub(crate) fn hand_slots(&self) -> [usize; 2] {
         [self.inventory.selected(), OFF_HAND]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn candles_are_dimmer_and_last_longer() {
+        let [torch, candle] = TorchKind::ALL;
+        assert!(f64::from(candle.lasts()) > DAY && candle.lasts() > 5 * torch.lasts());
+        assert!(candle.brightness() < torch.brightness() && candle.heat() < torch.heat());
+        assert!(Block::LitCandle.glow() > 0.0 && Block::LitCandle.glow() < Block::LitTorch.glow());
+    }
+
+    #[test]
+    fn candles_do_not_hang_on_walls() {
+        let candle = |on| Torch { kind: TorchKind::Candle, lit: true, on }.block();
+        assert_eq!((candle(IVec3::NEG_Y), candle(IVec3::X)), (Some(Block::LitCandle), None));
+    }
+
+    #[test]
+    fn each_is_lit_and_put_out_as_itself() {
+        for kind in TorchKind::ALL {
+            let mut inventory = Inventory::default();
+            inventory.add(kind.item(false), 1);
+            assert!(inventory.light_torch(0) && inventory.flame(kind) > 0.9);
+            inventory.douse_torches();
+            assert_eq!(inventory.slots()[0], Some((kind.item(false), 1)));
+            assert_eq!(TorchKind::named(kind.name()), Some(kind));
+        }
     }
 }

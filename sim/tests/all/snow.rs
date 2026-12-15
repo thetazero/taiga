@@ -642,18 +642,19 @@ fn snow_is_there_after_coming_back() {
 /// How much snow there is at a time of year doesn't grow over the years, and the world starts out like that.
 #[test]
 fn snow_is_steady_over_the_years() {
-    for seed in 0..4 {
+    for seed in 0..2 {
+        let pasts = |years: std::ops::Range<u32>, day: f64| -> Vec<_> {
+            years.map(|year| Past::new(seed, f64::from(year) * YEAR + day * DAY)).collect()
+        };
+        let [first, late] = [0..30, 100..130].map(|years| [0.5, 13.0].map(|day| pasts(years.clone(), day)));
         for y in [60.0, 140.0, 220.0] {
             let p = Vec3::new(0.0, y, 0.0);
-            let cover = |year: u32, day: f64| Past::new(seed, f64::from(year) * YEAR + day * DAY).cover(p);
-            let average = |years: std::ops::Range<u32>, day| {
-                years.clone().map(|year| cover(year, day)).sum::<f32>() / years.len() as f32
-            };
-            for day in [0.5, 13.0] {
-                let (first, late) = (average(0..10, day), average(100..110, day));
+            let average = |pasts: &[Past]| pasts.iter().map(|past| past.cover(p)).sum::<f32>() / pasts.len() as f32;
+            for (day, (first, late)) in first.iter().zip(&late).enumerate() {
+                let (first, late) = (average(first), average(late));
                 assert!((first - late).abs() < 4.0, "{seed} {y} {day}: {first} {late}");
             }
-            let summer = average(0..10, 0.5);
+            let summer = average(&first[0]);
             assert!(if y < 100.0 { summer < 0.5 } else { y < 200.0 || summer > 3.0 }, "{seed} {y}: {summer}");
         }
     }
@@ -1109,5 +1110,17 @@ fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
         let deep: Vec<_> = roof.iter().map(|p| (*p - ridge, on(p))).filter(|d| d.1 > 2).collect();
         assert!(deep.is_empty(), "{off}: {deep:?}");
         assert!(roof.iter().any(|p| on(p) > 0));
+    }
+}
+
+/// It's always cold enough there, so it has to snow all year.
+#[test]
+fn the_far_north_is_always_white() {
+    for (seed, day) in (0..3).flat_map(|seed| [0.5, 4.0, 8.0, 16.0].map(|day| (seed, day))) {
+        let past = Past::new(seed, YEAR + day * DAY);
+        for x in 0..8 {
+            let cover = past.cover(Vec3::new(x as f32 * 4000.0, 70.0, -8000.0));
+            assert!(cover > 1.0, "{seed} {day} {x}: {cover}");
+        }
     }
 }

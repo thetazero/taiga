@@ -64,7 +64,7 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
     let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.3) };
     // Nothing weighs it down once the bait is gone, so it lies flat.
-    let turn = if line.on.is_none() { Quat::from_rotation_z(1.45) } else { Quat::IDENTITY };
+    let turn = if line.on.is_none() && !line.caught { Quat::from_rotation_z(1.45) } else { Quat::IDENTITY };
     let time = sim.time as f32 % 1000.0;
     match line.bitten {
         Some(bitten) => pos.y -= DIPS * (bitten * 10.0).min(1.0) * (0.8 + 0.2 * (bitten * 25.0).sin()),
@@ -72,10 +72,9 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
         None => {}
     }
     paint_float(&mut out, lit, |p| pos + turn * p);
-    if let Some((item, _)) = line.on.filter(|_| !line.floats || line.caught) {
+    if let Some((item, _)) = line.on.filter(|_| !line.floats) {
         // It hangs from it.
-        let scale = if line.caught { 0.6 } else { BLOCK };
-        Model::of(item).paint(&mut out, lit, |p| pos - Vec3::Y * (0.2 + scale / 2.0) + p * scale);
+        Model::of(item).paint(&mut out, lit, |p| pos - Vec3::Y * (0.2 + BLOCK / 2.0) + p * BLOCK);
     }
     let to = pos + turn * Vec3::Y * 0.3;
     // It's slack, unless something pulls at it.

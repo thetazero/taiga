@@ -2,6 +2,7 @@
 //! graphics; the renderer reads it.
 
 pub mod action;
+mod air;
 pub mod animals;
 pub mod background;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod boulders;
 mod bow;
 pub mod burrows;
 mod by_chunk;
+mod carcasses;
 pub mod caves;
 pub mod charcoal;
 pub mod chests;
@@ -125,8 +127,8 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
-    ALL_SLOTS, ARMOR, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
@@ -274,6 +276,8 @@ pub struct Sim {
     left_at: Option<(Point, glam::Vec3)>,
     /// What the wind moves.
     moved: wind::Moved,
+    /// See `drifted`.
+    drifted: wind::Drifted,
     /// Axles and the wheels on them.
     pub shafts: Vec<turning::Shaft>,
     /// Steam engines, by the block that their axle is in.
@@ -354,6 +358,7 @@ impl Sim {
             moves: 0,
             left_at: None,
             moved: wind::Moved::default(),
+            drifted: wind::Drifted::default(),
             shafts: Vec::new(),
             engines: Places::default(),
             ticks: 0,
@@ -394,6 +399,7 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
+        self.drift_on(f64::from(TICK));
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
         self.world.pass_weather(&weather, &self.heat);
@@ -650,12 +656,12 @@ impl Sim {
             let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, in_burrow: false };
             // Held up next to the head.
             let at = p.player.pos + glam::Vec3::Y * 1.5;
-            let held = Warm { heat: heat::TORCH_HEAT * p.inventory.flame(), flame: Some(at), ..body };
+            let held = Warm { heat: p.inventory.torch_heat(), flame: Some(at), ..body };
             [body, held]
         });
         let torches = self.torches.iter().map(|(&p, t)| {
             let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame: flame.map(Point::from), in_burrow: false }
+            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), in_burrow: false }
         });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();

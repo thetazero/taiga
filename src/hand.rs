@@ -11,8 +11,8 @@ use crate::textures::{CLOTH, FUR, LINEN, TANNED, WARM_FUR};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
-use taiga_sim::shape::TORCH_TIP;
-use taiga_sim::{Item, LIT_TORCH, Point, Sim, TORCH};
+use taiga_sim::torches::TorchKind;
+use taiga_sim::{Item, Point, Sim};
 
 /// Where the hand and the elbow are, as seen from the eye: right, up and back, in blocks.
 const HAND: Vec3 = Vec3::new(0.64, -0.47, -0.95);
@@ -55,8 +55,15 @@ const DOWN: Vec3 = Vec3::new(0.0, -0.7, 0.0);
 /// How much of that way hands go that hold something.
 const SWAYS: f32 = 0.3;
 
-/// How far up its stick a torch is held, and how much smaller it's drawn.
-pub const GRIP: f32 = 0.14;
+/// How far up its stick a torch is held, or a candle.
+pub fn grip_of(kind: TorchKind) -> f32 {
+    match kind {
+        TorchKind::Torch => 0.14,
+        TorchKind::Candle => 0.04,
+    }
+}
+
+/// How much smaller they're drawn.
 pub const TORCH_SCALE: f32 = 0.7;
 
 /// `t` (0 to 1) of the way from the last tick to this one. `wider` is as in `in_world`.
@@ -142,19 +149,20 @@ fn are_seen(sim: &Sim) -> bool {
     sim.sleep.is_none() && sim.death.is_none() && !sim.player.is_spectating()
 }
 
-/// The tips of the burning torches in the player's hands, as seen from the eye.
-pub fn torch_tips(sim: &Sim, t: f32) -> Vec<Vec3> {
-    let tip = |swing: f32| {
+/// The tips of the burning torches and candles in the player's hands, as seen from the eye.
+pub fn torch_tips(sim: &Sim, t: f32) -> Vec<(Vec3, TorchKind)> {
+    let tip = |kind: TorchKind, swing: f32| {
         let (hand, turn) = swung(swing);
-        hand + turn * torch_pose() * Vec3::Y * (TORCH_TIP - GRIP) * TORCH_SCALE
+        hand + turn * torch_pose() * Vec3::Y * (kind.tip() - grip_of(kind)) * TORCH_SCALE
     };
     let mut tips = Vec::new();
     if are_seen(sim) {
-        if sim.inventory.off_hand() == Some(LIT_TORCH) {
-            tips.push((tip(0.0) + sways(sim, true, t)) * Vec3::new(-1.0, 1.0, 1.0));
+        let burning = |item: Option<Item>| item.and_then(Item::torch).filter(|torch| torch.1).map(|torch| torch.0);
+        if let Some(kind) = burning(sim.inventory.off_hand()) {
+            tips.push(((tip(kind, 0.0) + sways(sim, true, t)) * Vec3::new(-1.0, 1.0, 1.0), kind));
         }
-        if sim.inventory.held() == Some(LIT_TORCH) {
-            tips.push(tip(sim.hands.swing(t)) + sways(sim, false, t));
+        if let Some(kind) = burning(sim.inventory.held()) {
+            tips.push((tip(kind, sim.hands.swing(t)) + sways(sim, false, t), kind));
         }
     }
     tips
@@ -252,9 +260,9 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
         vertex.level[3] = thermal::MITTEN;
     }
 
-    if let Some(TORCH | LIT_TORCH) = held {
+    if let Some((kind, burns)) = held.and_then(Item::torch) {
         let pose = turn * torch_pose() * TORCH_SCALE;
-        torch_boxes(out, held == Some(LIT_TORCH), lit, |p| hand + pose * (p - Vec3::Y * GRIP));
+        torch_boxes(out, kind, burns, lit, |p| hand + pose * (p - Vec3::Y * grip_of(kind)));
     } else if let Some(spear) = spear {
         let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim);
         let pose = Quat::from_rotation_arc(Vec3::Y, way.normalize());
