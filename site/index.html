@@ -16,7 +16,7 @@
      wider than others: --pixel is how big one of those is. The right and the bottom of letters are empty, for what's in
      the middle of something. The colors are those of the game's menus. */
   @font-face { font-family: taiga; src: url(font.woff2) format("woff2"); font-display: block; }
-  :root { --space: #050609; --white: #f0f0eb; --shade: #0a0e12a5; --button: #22262be6; --pointed-at: #46503c; --yellow: #ffd66e; --gap: 8px; --pixel: 1px; }
+  :root { --space: #050609; --white: #f0f0eb; --button: #22262be6; --pointed-at: #46503c; --yellow: #ffd66e; --gap: 8px; --pixel: 1px; }
   * { box-sizing: border-box; margin: 0; }
   body { --dot: round(down, 2px, var(--pixel)); background: var(--space); color: var(--white); font: 16px/1 taiga, monospace; font-size: calc(8 * var(--dot)); }
   main { display: grid; gap: var(--gap); }
@@ -26,12 +26,10 @@
   .pair { display: grid; gap: var(--gap); grid-template-columns: 7fr 5fr; height: min(50vw, 90vh); }
   .pair + .pair { grid-template-columns: 5fr 7fr; }
   .pair figure { height: 100%; min-height: 0; }
-  figcaption { position: absolute; left: 24px; bottom: 24px; padding: 8px 10px; background: var(--shade); line-height: 24px; pointer-events: none; }
 
   .space { position: relative; overflow: hidden; height: 100vh; height: 100svh; min-height: 560px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; padding: 6vh 16px 5vh; text-align: center; }
-  .space video { position: absolute; z-index: -1; top: 53%; left: 50%; translate: -50% -50%; height: auto; aspect-ratio: 16 / 9; width: max(100%, min(177.8vh, 175vw)); max-width: none; }
+  .space video { position: absolute; z-index: -1; top: 51%; left: 50%; translate: -50% -50%; height: auto; aspect-ratio: 16 / 9; width: max(100%, min(177.8vh, 175vw)); max-width: none; }
   h1 { --dot: round(down, 12px, var(--pixel)); font-size: calc(8 * var(--dot)); font-weight: 400; text-indent: var(--dot); text-shadow: calc(var(--dot) / 2) calc(var(--dot) / 2) #000c; }
-  h1 + p { margin-top: 20px; line-height: 24px; text-wrap: balance; }
   nav { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--gap); }
   nav a { width: calc(104 * var(--dot)); padding: calc(7 * var(--dot)) 0 calc(6 * var(--dot)); text-indent: var(--dot); background: var(--button); color: inherit; text-decoration: none; }
   nav a:hover { background: var(--pointed-at); }
@@ -49,25 +47,21 @@
   .walker { margin: 12vh 0; }
   /* Back in space. */
   footer { padding: 14vh 16px; text-align: center; }
-  footer p { margin-bottom: 32px; line-height: 24px; }
 
   @media (min-width: 1100px) {
     body { --dot: round(down, 3px, var(--pixel)); }
     h1 { --dot: round(down, 16px, var(--pixel)); }
-    figcaption { left: 32px; bottom: 32px; padding: 12px 14px; }
     nav a { width: calc(88 * var(--dot)); }
   }
-  /* Or the words would be on the world. */
+  /* Or the name would be on the world. */
   @media (max-height: 800px) and (min-width: 701px) {
     .space { padding-top: 4vh; }
-    .space video { top: 57%; }
+    .space video { top: 52%; }
     h1 { --dot: round(down, 10px, var(--pixel)); }
-    h1 + p { --dot: round(down, 2px, var(--pixel)); margin-top: 12px; font-size: calc(8 * var(--dot)); }
   }
   @media (max-width: 700px) {
     .pair, .pair + .pair { grid-template-columns: 1fr; height: auto; }
     .pair figure, .whole { aspect-ratio: 4 / 3; }
-    figcaption { left: 12px; bottom: 12px; }
     .space { padding: 10vh 16px 7vh; }
     nav { flex-direction: column; align-items: center; }
     h1 { --dot: round(down, 8px, var(--pixel)); }
@@ -81,7 +75,6 @@
     </video>
     <div>
       <h1>TAIGA</h1>
-      <p>A block game. Survive the winter.</p>
     </div>
     <nav aria-label="Download">
       <a data-system="windows" href="https://github.com/thetazero/taiga/releases/latest">Windows</a>
@@ -89,27 +82,25 @@
       <a data-system="linux" href="https://github.com/thetazero/taiga/releases/latest">Linux</a>
     </nav>
   </header>
-  <figure class="whole"><img src="pictures/rain.webp" srcset="pictures/rain-small.webp 1200w, pictures/rain.webp 2560w" alt="Two people row to a wooden house on a lake, in the rain"><figcaption>Build a home</figcaption></figure>
+  <figure class="whole"><img src="pictures/rain.webp" srcset="pictures/rain-small.webp 1200w, pictures/rain.webp 2560w" alt="Two people row to a wooden house on a lake, in the rain"></figure>
   <div class="pair">
-    <figure><img loading="lazy" src="pictures/boats.webp" srcset="pictures/boats-small.webp 1200w, pictures/boats.webp 2560w" alt="Three boats on a lake under cliffs, at sunset"><figcaption>Cross the lake</figcaption></figure>
-    <figure><img loading="lazy" src="pictures/salmon.webp" srcset="pictures/salmon-small.webp 1200w, pictures/salmon.webp 2560w" alt="Salmon leap up a waterfall in the rain"><figcaption>Catch salmon</figcaption></figure>
+    <figure><img loading="lazy" src="pictures/boats.webp" srcset="pictures/boats-small.webp 1200w, pictures/boats.webp 2560w" alt="Three boats on a lake under cliffs, at sunset"></figure>
+    <figure><img loading="lazy" src="pictures/salmon.webp" srcset="pictures/salmon-small.webp 1200w, pictures/salmon.webp 2560w" alt="Salmon leap up a waterfall in the rain"></figure>
   </div>
   <div class="pair">
-    <figure><img loading="lazy" src="pictures/greenhouse.webp" srcset="pictures/greenhouse-small.webp 1200w, pictures/greenhouse.webp 2560w" alt="Crops and a fire in a greenhouse, with a snowstorm outside"><figcaption>Grow food</figcaption></figure>
-    <figure><img loading="lazy" src="pictures/ice.webp" srcset="pictures/ice-small.webp 1200w, pictures/ice.webp 2560w" alt="Two people fish through a hole in the ice, as it snows"><figcaption>Fish through the ice</figcaption></figure>
+    <figure><img loading="lazy" src="pictures/greenhouse.webp" srcset="pictures/greenhouse-small.webp 1200w, pictures/greenhouse.webp 2560w" alt="Crops and a fire in a greenhouse, with a snowstorm outside"></figure>
+    <figure><img loading="lazy" src="pictures/ice.webp" srcset="pictures/ice-small.webp 1200w, pictures/ice.webp 2560w" alt="Two people fish through a hole in the ice, as it snows"></figure>
   </div>
   <figure class="whole heat">
     <img loading="lazy" src="pictures/house.webp" srcset="pictures/house-small.webp 1200w, pictures/house.webp 2560w" alt="The house in the snow, with a smoking chimney">
     <img loading="lazy" src="pictures/house-heat.webp" srcset="pictures/house-heat-small.webp 1200w, pictures/house-heat.webp 2560w" alt="The same, by how warm everything is: the house glows, and all around it is cold">
     <i></i>
     <input type="range" min="0" max="100" step="any" value="50" aria-label="How much to show by how warm it is">
-    <figcaption>Keep the heat in</figcaption>
   </figure>
   <figure class="whole walker"><img loading="lazy" src="pictures/walker.webp" srcset="pictures/walker-small.webp 1200w, pictures/walker.webp 2560w" alt="Someone with a torch in a blizzard. A tall, pale figure stands where the light ends."></figure>
-  <figure class="whole"><img loading="lazy" src="pictures/buried.webp" srcset="pictures/buried-small.webp 1200w, pictures/buried.webp 2560w" alt="The house is buried in snow up to its roof, and someone digs"><figcaption>Dig yourself out</figcaption></figure>
+  <figure class="whole"><img loading="lazy" src="pictures/buried.webp" srcset="pictures/buried-small.webp 1200w, pictures/buried.webp 2560w" alt="The house is buried in snow up to its roof, and someone digs"></figure>
   <figure class="whole tall"><img loading="lazy" src="pictures/lights.webp" srcset="pictures/lights-small.webp 1200w, pictures/lights.webp 2560w" alt="Northern lights over the house, which wolves look at from the ice"></figure>
   <footer>
-    <p>Make it to spring.</p>
     <nav aria-label="Download">
       <a data-system="windows" href="https://github.com/thetazero/taiga/releases/latest">Windows</a>
       <a data-system="mac" href="https://github.com/thetazero/taiga/releases/latest">Mac</a>
