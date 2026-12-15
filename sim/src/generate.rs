@@ -6,6 +6,7 @@ use crate::caves;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::latitude;
 use crate::copper;
+use crate::craters;
 use crate::iron;
 use crate::lakes::{self, Basin};
 use crate::mountains::{self, Mountain};
@@ -163,7 +164,13 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
     let land = |bx, bz| if (bx, bz) == (x, z) { here } else { lie(seed, bx as f32, bz as f32) };
     let shaped = rivers::shape(seed, x, z, land, shore.basin, |bx, bz| {
         let (fx, fz) = (bx as f32, bz as f32);
-        if (bx, bz) == (x, z) { shore.is_lake(seed, fx, fz) } else { Shore::new(seed, fx, fz).is_lake(seed, fx, fz) }
+        let (is_lake, lie) = if (bx, bz) == (x, z) {
+            (shore.is_lake(seed, fx, fz), here)
+        } else {
+            let shore = Shore::new(seed, fx, fz);
+            (shore.is_lake(seed, fx, fz), lie_by(seed, fx, fz, &shore))
+        };
+        is_lake || craters::is_flooded(seed, fx, fz, lie)
     });
     let (mut height, open) = rugged(seed, fx, fz, &shore, shaped.away, shaped.height);
     if shaped.away > ISLAND_REACH {
@@ -245,12 +252,18 @@ pub(crate) fn lie(seed: u32, x: f32, z: f32) -> f32 {
 
 fn lie_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     let height = smooth_by(seed, x, z, shore);
-    if shore.from < 0.0 { height } else { lakes::shape(seed, x, z, height) }
+    if shore.from < 0.0 { height } else { craters::shape(seed, x, z, lakes::shape(seed, x, z, height)) }
 }
 
 /// The same, without the hollows of smaller lakes.
 pub(crate) fn lie_without_hollows(seed: u32, x: f32, z: f32) -> f32 {
     smooth_by(seed, x, z, &Shore::new(seed, x, z))
+}
+
+/// The same, without craters either. `None` in big lakes and the ocean.
+pub(crate) fn dry_land(seed: u32, x: f32, z: f32) -> Option<f32> {
+    let shore = Shore::new(seed, x, z);
+    (!shore.is_lake(seed, x, z)).then(|| smooth_by(seed, x, z, &shore))
 }
 
 /// How far land is over the lakes, before it sinks, without bogs.
@@ -316,7 +329,7 @@ fn range_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
 /// Make mountains rugged, so far from water, given how high it is without that. Also returns from which y up to which
 /// it's open under a bridge.
 fn rugged(seed: u32, x: f32, z: f32, shore: &Shore, away: f32, height: f32) -> (f32, Option<[i32; 2]>) {
-    let near = smoothstep(8.0, 27.0, away);
+    let near = smoothstep(8.0, 27.0, away) * craters::spares(seed, x, z);
     let range = range_by(seed, x, z, shore);
     if near == 0.0 || range == 0.0 {
         return (height, None);
@@ -484,6 +497,9 @@ fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
     if let Some(spring) = column.spring {
         return Ground::new(spring.block(), Block::Stone);
     }
+    if craters::is_core(seed, x, z) {
+        return Ground::new(Block::Stone, Block::Stone);
+    }
     let up = y - WATER_LEVEL;
     let above_water = y - column.level;
     let bog = if up <= 1 && sunk(fz) < 0.2 { bog(seed, fx, fz, &Shore::new(seed, fx, fz)) } else { 0.0 };
@@ -572,7 +588,10 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
     let (x, z) = (wrap(x), wrap(z));
     let (fx, fz) = (x as f32, z as f32);
     let shore = Shore::new(seed, fx, fz);
-    let height = smooth_by(seed, fx, fz, &shore);
+    let mut height = smooth_by(seed, fx, fz, &shore);
+    if shore.from >= 0.0 {
+        height = craters::shape(seed, fx, fz, height);
+    }
     let height = rugged(seed, fx, fz, &shore, f32::INFINITY, height).0.max(island(seed, fx, fz, &shore));
     let height = seabed(height, sunk(fz)).clamp(8.0, HEIGHT as f32 - 24.0);
     let up = height - WATER_LEVEL as f32;
@@ -650,6 +669,7 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             }
             let copper = copper::ore(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CopperOre));
             let iron = iron::ore(seed, ox + x, oz + z, top).into_iter();
+            let iron = iron.chain(craters::ore(seed, ox + x, oz + z, top));
             for (y, ore) in copper.chain(iron.map(|y| (y, Block::IronOre))) {
                 if chunk.get(x, y, z) == Block::Stone {
                     chunk.set(x, y, z, ore);
