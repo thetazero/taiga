@@ -29,6 +29,7 @@ pub mod copper;
 mod courses;
 pub mod craters;
 pub mod crops;
+pub mod driving;
 mod drops;
 pub mod ecology;
 pub mod engines;
@@ -438,6 +439,7 @@ impl Sim {
         self.tick_wind();
         self.tick_shafts();
         self.tick_engines();
+        self.tick_driven();
         self.burn();
         self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {

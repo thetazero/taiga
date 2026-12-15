@@ -289,6 +289,7 @@ impl World {
                 }
             }
         }
+        power.rubs += shaft.drives(self).filter_map(|driven| driven.block.drags()).sum::<f32>();
         Some(power)
     }
 }

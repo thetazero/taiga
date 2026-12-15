@@ -10,7 +10,7 @@ pub const BLOWN: f32 = 4.0;
 /// Seconds between strokes while the button is held.
 pub(crate) const STROKE: f32 = 0.6;
 /// Seconds in which a fire settles back.
-const SETTLES: f32 = 3.0;
+pub(crate) const SETTLES: f32 = 3.0;
 
 /// How hard a fire is blown on, 0 to 1.
 fn blown(all: &Places<IVec3, f32>, fire: IVec3) -> f32 {
@@ -34,15 +34,21 @@ impl Sim {
 
     /// A stroke of the bellows at a cell.
     pub(crate) fn pump(&mut self, bellows: IVec3) {
-        for fire in SIDES.map(|side| bellows + side) {
-            if self.world.at(fire).is_some_and(|b| b.fire() > 0.0) {
-                // It only starts to settle once the next stroke is late.
-                self.blown.insert(fire, SETTLES + STROKE + TICK);
-            }
-        }
+        // They only start to settle once the next stroke is late.
+        self.blow(bellows, SETTLES + STROKE + TICK);
         self.hands.until_next_use = STROKE;
         self.hands.swing = Some(0.0);
         self.make_noise(Sound::Pump, bellows.as_vec3() + 0.5);
+    }
+
+    /// Blow on the fires next to bellows, so that they settle in so many seconds, if it isn't longer already.
+    pub(crate) fn blow(&mut self, bellows: IVec3, settles: f32) {
+        for fire in SIDES.map(|side| bellows + side) {
+            if self.world.at(fire).is_some_and(|b| b.fire() > 0.0) {
+                let left = self.blown.entry(fire).or_insert(0.0);
+                *left = left.max(settles);
+            }
+        }
     }
 
     pub(crate) fn settle_fires(&mut self) {

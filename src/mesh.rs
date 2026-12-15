@@ -6,6 +6,7 @@ use glam::{IVec3, Mat3, Vec3};
 use std::sync::Arc;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::driving::driven_from;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
@@ -780,13 +781,16 @@ fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, track: &
     }
 }
 
-/// Two stones, the lower one darker, with a hole and a handle.
+/// Two stones, the lower one darker, with a hole and a handle. If an axle drives it, all but the lower one is drawn by
+/// `cogs.rs`.
 fn add_mill(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
     let [stone, wood] = [Block::Mill, Block::SpruceLog].map(|block| textures::layer(block, 0));
     let looks = [(stone, 0.75), (stone, 0.75), (stone, 1.0), (stone, 1.0), (textures::CHAR, 1.0), (wood, 1.0)];
-    for (part, (layer, shade)) in shape::mill().into_iter().zip(looks) {
+    let is_driven = driven_from(Block::Mill, |to| blocks.get(p + to)).is_some();
+    let still = if is_driven { 2 } else { looks.len() };
+    for (part, (layer, shade)) in shape::mill(is_driven).into_iter().zip(looks).take(still) {
         add_box(&mut mesh.solid, part.min, part.max, layer, light.times(shade), |p| base + p);
     }
 }
