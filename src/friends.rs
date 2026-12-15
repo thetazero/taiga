@@ -140,7 +140,7 @@ impl Pose {
     /// Be on a ladder instead, as far as they hold on to it. They look this way, and hands may be `busy`, 0 to 1.
     fn climb(&mut self, hold: &Hold, yaw: f32, busy: [f32; 2]) {
         let (firm, feet) = (climbing::smooth(hold.firm), self.pos.y);
-        let middle = hold.top.near(self.pos).raw() - hold.on.as_vec3() * CLIMBS_OUT;
+        let middle = hold.top.near(self.pos) - hold.on.as_vec3() * CLIMBS_OUT;
         self.pos = self.pos.lerp(middle.with_y(feet), firm);
         let turns = climbing::turns(yaw, climbing::yaw(hold)) * firm;
         self.turn = Mat3::from_rotation_y(PI - yaw - turns);
