@@ -5,7 +5,7 @@ use crate::chunk::HEIGHT;
 use crate::climate::Local;
 use crate::food::Batch;
 use crate::item::{LIT_TORCH, OFF_HAND, TORCH, TORCH_LASTS};
-use crate::{Block, Inventory, Item, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::{Block, Inventory, Item, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -169,8 +169,9 @@ impl Sim {
     }
 
     /// Where torches scare wolves.
-    pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Vec3> {
-        let placed = self.torches.iter().filter(|t| t.1.lit).map(|(p, _)| p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Point> {
+        let placed =
+            self.torches.iter().filter(|t| t.1.lit).map(|(p, _)| Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
         placed.chain(self.those_up().filter(|p| p.inventory.holds(LIT_TORCH)).map(|p| p.player.pos))
     }
 

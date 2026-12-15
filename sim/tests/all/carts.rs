@@ -3,7 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
-use taiga_sim::{Block, Input, Item, Player, Sim, Sled};
+use taiga_sim::{Block, Input, Item, Player, Point, Sim, Sled};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const RAILS: Item = Item::Block(Block::Rails);
@@ -102,11 +102,11 @@ fn carts_are_made_loaded_pushed_and_saved() {
     hold(&mut sim, Item::Block(Block::Crate));
     let deck = |sim: &Sim| sim.sleds[0].pos + Vec3::Y * 0.34;
     let at = deck(&sim);
-    use_at(&mut sim, at);
+    use_at(&mut sim, at.raw());
     sim.inventory.add(LOG, 20);
     hold(&mut sim, LOG);
     let at = sim.sleds[0].pos + sim.sleds[0].turned(1.0) * sim.sleds[0].crate_at(0) + Vec3::Y * 0.4;
-    use_at(&mut sim, at);
+    use_at(&mut sim, at.raw());
     assert_eq!(sim.inventory.count(LOG), 0);
 
     let start = sim.sleds[0].pos;
@@ -115,7 +115,7 @@ fn carts_are_made_loaded_pushed_and_saved() {
     let pushed = sim.sleds[0].pos;
     assert!(start.z - pushed.z > 3.0 && (pushed - start).with_z(0.0).length() < 0.01, "{start} to {pushed}");
     walk(&mut sim, Vec2::ZERO, 1.0);
-    assert!(sim.sleds[0].pos.z < pushed.z - 1.0, "it goes on by itself");
+    assert!(sim.sleds[0].pos.z - pushed.z < -1.0, "it goes on by itself");
 
     let saved = common::load(&sim.save(), 4).unwrap();
     assert_eq!(saved.world.at(first), Some(Block::Rails));
@@ -139,7 +139,7 @@ fn pushed(rails: bool, snow: u8) -> f32 {
     put_cart(&mut sim, first - IVec3::Z, true);
     sim.player.yaw = 0.0;
     walk(&mut sim, Vec2::Y, 3.0);
-    first.z as f32 - 0.5 - sim.sleds[0].pos.z
+    -(sim.sleds[0].pos.z - first.z) - 0.5
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn carts_push_each_other() {
     for i in [1, 2, 4] {
         put_cart(&mut sim, first - IVec3::Z * i, true);
     }
-    let end = (first.z - 11) as f32;
+    let end = first.z - 11;
     let left = |sim: &Sim| sim.sleds[2].pos.z - end;
     sim.player.yaw = 0.0;
     for _ in 0..100 {
@@ -189,10 +189,10 @@ fn carts_roll_down_and_around() {
     }
     sim.player.pos.x += 4.0;
     put_cart(&mut sim, down - IVec3::new(0, 0, 1), false);
-    sim.sleds[0].pos = down.as_vec3() + Vec3::new(0.5, 0.0, -0.3);
+    sim.sleds[0].pos = (down.as_vec3() + Vec3::new(0.5, 0.0, -0.3)).into();
     walk(&mut sim, Vec2::ZERO, 2.0);
     let cart = &sim.sleds[0];
-    let to = cart.pos - down.as_vec3();
+    let to = cart.pos - Point::from(down.as_vec3());
     assert!(to.x > 2.0 && (to.z + 2.5).abs() < 0.01 && to.y < -0.8, "{to}");
     // It turned along with them.
     assert!(cart.yaw.cos().abs() < 0.01 && cart.pitch.abs() < 0.01, "{} {}", cart.yaw, cart.pitch);

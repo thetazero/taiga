@@ -1,15 +1,15 @@
 use crate::common;
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::nests::Nest;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Player, Sim, Sound};
+use taiga_sim::{Animal, Block, Cure, DAY, Flat, Input, Item, Meat, Player, Point, Sim, Sound};
 
 const NOON: f64 = 0.5 * DAY;
 /// How far from the middle of the pond the player is.
 const SHORE: f32 = 34.0;
 
 /// A big pond, with the player on its shore. Returns its middle, on the water.
-fn pond() -> (Sim, Vec3) {
+fn pond() -> (Sim, Point) {
     let mut sim = common::new(5);
     sim.animals.spawning = false;
     sim.collapses = false;
@@ -29,10 +29,10 @@ fn pond() -> (Sim, Vec3) {
     sim.player = Player::at(middle - Vec3::X * SHORE);
     sim.time = NOON;
     tick(&mut sim, 30);
-    (sim, middle)
+    (sim, middle.into())
 }
 
-fn add(sim: &mut Sim, at: Vec2) {
+fn add(sim: &mut Sim, at: Flat) {
     let pos = sim.world.place_to_float(at).expect("there's open water");
     sim.animals.all.push(Animal::at(Kind::Goose, pos));
 }
@@ -78,7 +78,7 @@ fn geese_fly_from_the_player_to_other_water() {
     let start = sim.animals.all[0].pos;
     sim.player.pos = start + Vec3::X * 2.0;
     tick(&mut sim, 1);
-    sim.player = Player::at(middle - Vec3::X * SHORE);
+    sim.player = Player::at(middle - Point::from(Vec3::X * SHORE));
     let landed = (0..12 * 60).any(|_| {
         tick(&mut sim, 1);
         let goose = &sim.animals.all[0];
@@ -140,7 +140,7 @@ fn geese_fly_south_in_autumn() {
     let flying: Vec<_> = sim.animals.flocks.iter().flat_map(|f| &f.geese).collect();
     assert_eq!(flying.len(), 5);
     for goose in flying {
-        assert!(goose.velocity.z > 0.0 && goose.pos.z > middle.z + 10.0, "{middle} {}", goose.pos);
+        assert!(goose.velocity.z > 0.0 && goose.pos.z - middle.z > 10.0, "{middle} {}", goose.pos);
         assert!(goose.pos.y > middle.y + 5.0, "{middle} {}", goose.pos);
     }
 }

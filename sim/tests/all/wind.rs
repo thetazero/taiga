@@ -1,6 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Input, PlayerId, Sim, Sound, Vitals, Weather, climate};
+use taiga_sim::{Block, Input, PlayerId, Point, Sim, Sound, Vitals, Weather, climate};
 
 /// On a wide floor in wind about as hard as this, with nothing else around.
 fn windy(wind: std::ops::Range<f32>) -> (Sim, IVec3) {
@@ -17,7 +17,7 @@ fn windy(wind: std::ops::Range<f32>) -> (Sim, IVec3) {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Planks } else { Block::Air });
         }
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim, feet)
 }
 

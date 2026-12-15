@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::ice::Water;
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, DAY, Input, Item, Sim, made};
+use taiga_sim::{Block, DAY, Input, Item, Point, Sim, made};
 
 const LATE_SUMMER: f64 = 1.5;
 const WINTER: f64 = 11.0;
@@ -25,7 +25,7 @@ fn on_day(day: f64, p: IVec3) -> Sim {
 }
 
 fn go(sim: &mut Sim, p: IVec3) {
-    sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.01, 0.5);
+    sim.player.pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.01, 0.5));
     sim.player.velocity = Vec3::ZERO;
 }
 

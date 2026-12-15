@@ -8,7 +8,7 @@ use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::shape::Part;
 use crate::sleds::{Loaded, angle};
-use crate::{Block, Input, Material, Player, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -167,9 +167,9 @@ pub enum Dragged {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Boat {
     /// The middle of its bottom.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     /// Which way its bow is, like the player's.
     pub yaw: f32,
     pub previous_yaw: f32,
@@ -202,7 +202,8 @@ pub struct Boat {
 }
 
 impl Boat {
-    pub fn at(pos: Vec3, yaw: f32) -> Self {
+    pub fn at(pos: impl Into<Point>, yaw: f32) -> Self {
+        let pos = pos.into();
         Self {
             pos,
             previous_pos: pos,
@@ -270,23 +271,23 @@ impl Boat {
     }
 
     /// Where it's drawn, and its yaw, `t` (0 to 1) of the way from the last tick to this one.
-    pub fn drawn(&self, t: f32) -> (Vec3, f32) {
+    pub fn drawn(&self, t: f32) -> (Point, f32) {
         let turned = angle(self.yaw - self.previous_yaw);
         (self.previous_pos.lerp(self.pos, t) + Vec3::Y * self.lift, self.previous_yaw + turned * t)
     }
 
     /// Where a point on it is in the world.
-    pub fn place(&self, p: Vec3) -> Vec3 {
+    pub fn place(&self, p: Vec3) -> Point {
         self.pos + Vec3::Y * self.lift + self.turn(self.yaw) * p
     }
 
     /// Where a point in the world is on it, if it didn't lean.
-    fn local(&self, p: Vec3) -> Vec3 {
+    fn local(&self, p: Point) -> Vec3 {
         Quat::from_rotation_y(self.yaw) * (p - self.pos - Vec3::Y * self.lift)
     }
 
     /// How high someone who's here stands in it, if they're over or under its hull.
-    fn deck(&self, p: Vec3) -> Option<f32> {
+    fn deck(&self, p: Point) -> Option<f32> {
         let at = self.local(p);
         let along = at.z + self.len() as f32 / 2.0;
         if self.water >= 1.0 || along < 0.0 {
@@ -456,7 +457,7 @@ impl Boat {
 
     /// How much of its weight is felt here.
     fn friction(&self, world: &World) -> f32 {
-        let below = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
+        let below = (self.pos + Vec3::NEG_Y * 0.1).floor().as_ivec3();
         let slides = |p: IVec3| world.layers_at(p).is_some() || world.at(p).is_some_and(Block::is_ice);
         match () {
             _ if self.afloat => IN_WATER,
@@ -626,7 +627,7 @@ impl Boat {
             let moved = self.free_distance(world, axis, by[axis]);
             if fast && moved != by[axis] {
                 for (i, mut body) in self.bodies() {
-                    body.pos[axis] += by[axis] + 2.0 * GAP * by[axis].signum();
+                    body.pos.go(axis, by[axis] + 2.0 * GAP * by[axis].signum());
                     let is_rock = |p: &IVec3| {
                         let rock = |b: Block| b.is_rock() || b.is_any_ice() || b.is_spring();
                         world.at(*p).is_some_and(rock)
@@ -636,7 +637,7 @@ impl Boat {
                     }
                 }
             }
-            self.pos[axis] += moved;
+            self.pos.go(axis, moved);
             let icy = self.in_ice(world);
             if !icy.is_empty() {
                 self.pos = start;
@@ -644,7 +645,7 @@ impl Boat {
                     torn |= self.tear(i);
                 }
             }
-            let is_blocked = (self.pos[axis] - start[axis]).abs() < 0.5 * by[axis].abs();
+            let is_blocked = (self.pos - start)[axis].abs() < 0.5 * by[axis].abs();
             if is_blocked {
                 if paddled[axis] * by[axis] > 0.0 && paddled[axis].abs() > 0.5 * paddled.length() {
                     self.speed *= 0.2;
@@ -714,14 +715,14 @@ impl Boat {
                 self.pos.y += self.free_distance(world, 1, CLIMBS);
                 let further = self.free_distance(world, axis, by[axis]);
                 if further.abs() > moved.abs() {
-                    self.pos[axis] += further;
+                    self.pos.go(axis, further);
                     self.pos.y += self.free_distance(world, 1, low.y - self.pos.y);
                     self.lift -= self.pos.y - low.y;
                     continue;
                 }
                 self.pos = low;
             }
-            self.pos[axis] += moved;
+            self.pos.go(axis, moved);
         }
         if !self.in_ice(world).is_empty() {
             self.pos = start;
@@ -729,7 +730,7 @@ impl Boat {
     }
 
     /// How far along a ray it's hit, and where.
-    fn hit(&self, from: Vec3, direction: Vec3) -> Option<(f32, BoatPart)> {
+    fn hit(&self, from: Point, direction: Vec3) -> Option<(f32, BoatPart)> {
         let back = self.turn(self.yaw).inverse();
         let (from, direction) = (back * (from - self.pos - Vec3::Y * self.lift), back * direction);
         let mut boxes = Vec::new();
@@ -796,12 +797,12 @@ impl Boat {
     }
 
     /// Where the middle of a section is in the world, if it doesn't lean.
-    fn middle_of(&self, section: usize) -> Vec3 {
-        self.pos - self.forward() * self.along(section)
+    fn middle_of(&self, section: usize) -> Point {
+        self.pos + self.forward() * -self.along(section)
     }
 
     /// Whether a section of it is right here.
-    fn has_section_at(&self, p: Vec3) -> bool {
+    fn has_section_at(&self, p: Point) -> bool {
         (0..self.len()).map(|s| self.middle_of(s) - p).any(|d| d.with_y(0.0).length() < 0.5 && d.y.abs() < HEIGHT)
     }
 
@@ -836,7 +837,7 @@ impl Boat {
             other.turn_around();
         }
         let (len, more) = (self.len(), other.len());
-        let pos = (self.pos * len as f32 + other.pos * more as f32) / (len + more) as f32;
+        let pos = self.pos + (other.pos - self.pos) * more as f32 / (len + more) as f32;
         // On the higher ground of the two.
         self.pos = pos.with_y(self.pos.y.max(other.pos.y));
         self.water = self.water.max(other.water);
@@ -849,7 +850,7 @@ impl Boat {
     }
 
     /// Where the next piece of keel would go at an end.
-    fn next(&self, at_bow: bool) -> Vec3 {
+    fn next(&self, at_bow: bool) -> Point {
         let way = if at_bow { self.forward() } else { -self.forward() };
         self.pos + way * (self.len() as f32 + 1.0) / 2.0
     }
@@ -862,7 +863,7 @@ impl Boat {
             return false;
         }
         let at = if at_bow { 0 } else { self.len() };
-        self.pos = (self.pos * self.len() as f32 + pos) / (self.len() + 1) as f32;
+        self.pos += (pos - self.pos) / (self.len() + 1) as f32;
         self.sections.insert(at, Section::default());
         if at_bow {
             self.rowers.iter_mut().for_each(|(_, (s, _))| *s += 1);
@@ -1048,7 +1049,7 @@ impl Sim {
         let to = boat.pos + Vec3::Y * boat.lift + Quat::from_rotation_y(-boat.yaw) * stood;
         let (by, turned) = (to - self.player.pos, angle(boat.yaw - boat.previous_yaw));
         for axis in [1, 0, 2] {
-            self.player.pos[axis] += self.player.free_distance(&self.world, axis, by[axis]);
+            self.player.pos.go(axis, self.player.free_distance(&self.world, axis, by[axis]));
         }
         self.player.turn_along(turned);
     }
@@ -1115,17 +1116,17 @@ impl Sim {
         boat.rowers.retain(|r| r.0 != id);
         let boat = &*boat;
         let seat = boat.place(boat.room_at(s, n));
-        let is_free = |p: &Vec3| {
+        let is_free = |p: &Point| {
             let player = Player::at(*p);
             !player.is_stuck(&self.world)
         };
-        let is_dry = |p: &Vec3| {
+        let is_dry = |p: &Point| {
             let cell = p.floor().as_ivec3();
             let stands = |p: IVec3| self.world.standing_height(p.x, p.y, p.z);
             let is_wet = |p: IVec3| self.world.at(p).is_some_and(Block::is_water);
             stands(cell - IVec3::Y) == 1.0 && !is_wet(cell) && !boat.overlaps(cell)
         };
-        let middle = seat.floor() + Vec3::new(0.5, 0.0, 0.5);
+        let middle = Point::from(seat.floor()) + Vec3::new(0.5, 0.0, 0.5);
         let around = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
         let near = around.map(|d| middle + d.as_vec3()).map(|p| {
             // On top of snow.
@@ -1137,7 +1138,7 @@ impl Sim {
         let aside = boat.sections[s].width as f32 / 2.0 + 0.5;
         let end = boat.len() as f32 / 2.0 + 0.5;
         let wet = [(aside, boat.along(s)), (-aside, boat.along(s)), (0.0, -end), (0.0, end)];
-        let wet = wet.map(|(x, z)| boat.place(Vec3::new(x, 0.0, z)) - Vec3::Y * 0.4);
+        let wet = wet.map(|(x, z)| boat.place(Vec3::new(x, 0.0, z)) + Vec3::NEG_Y * 0.4);
         let wet = wet.into_iter().find(is_free);
         let above = (0..3).map(|y| seat + Vec3::Y * y as f32).find(is_free);
         let stands = boat.deck(seat).map(|y| seat.with_y(y)).filter(is_free).filter(|_| dry.is_none());
@@ -1197,7 +1198,7 @@ impl Sim {
         let on_plant = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
         let cell = if on_plant { target.pos } else { target.front };
         let at = cell.as_vec3() + Vec3::new(0.5, GAP, 0.5);
-        let is_near = |p: Vec3| (p - at).with_y(0.0).length() < 0.75 && (p.y - at.y).abs() < 1.1;
+        let is_near = |p: Point| (p - at.into()).with_y(0.0).length() < 0.75 && (p.y - at.y).abs() < 1.1;
         for i in 0..self.boats.len() {
             let yaw = self.boats[i].yaw;
             let turns = if self.boats[i].is_bare() { 4 } else { 1 };
@@ -1218,7 +1219,7 @@ impl Sim {
             self.boats[i].yaw = yaw;
         }
         // The ground beside a keel is in the same cell as it.
-        if self.boats.iter().any(|b| b.has_section_at(at)) {
+        if self.boats.iter().any(|b| b.has_section_at(at.into())) {
             return;
         }
         let way = self.player.way();
@@ -1413,7 +1414,7 @@ impl Sim {
     fn spot_by_player(&self, i: usize) -> Option<IVec3> {
         let middle = self.player.pos.floor().as_ivec3();
         let around = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(self.player.pos);
+        let far = |p: &IVec3| self.player.pos.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         let spots = around.map(|d| middle + d).filter(|p| self.takes_crate(*p) && !self.boats[i].overlaps(*p));
         spots.filter(|p| far(p) < LOADS_FROM).min_by(|a, b| far(a).total_cmp(&far(b)))
     }

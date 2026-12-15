@@ -1,6 +1,7 @@
 //! The seasons, and the weather they bring. A year starts in late summer, when the player does.
 
 use crate::DAY;
+use crate::Point;
 use crate::generate::WATER_LEVEL;
 use crate::noise::{hash01, noise, noise_around, smoothstep};
 use crate::torus::AROUND;
@@ -270,7 +271,8 @@ impl Weather {
         Self { forced, strength: forced.map_or(self.strength, |f| f.strength), ..self }
     }
 
-    pub fn at(&self, p: Vec3) -> Local {
+    pub fn at(&self, p: impl Into<Vec3>) -> Local {
+        let p = p.into();
         // It comes with the wind, along x.
         let around = f64::from(AROUND);
         let x = ((f64::from(p.x) - self.time * DRIFT).rem_euclid(around) / LOCAL) as f32;
@@ -335,7 +337,8 @@ impl Weather {
     }
 
     /// The temperature outdoors.
-    pub fn outdoors(&self, p: Vec3) -> f32 {
+    pub fn outdoors(&self, p: impl Into<Vec3>) -> f32 {
+        let p = p.into();
         self.at(p).temperature
     }
 }
@@ -346,8 +349,8 @@ pub fn under_clouds(p: Vec3) -> Vec3 {
 }
 
 /// How much warmer a place usually is than the lowlands where the player starts, in degrees.
-pub(crate) fn warmth(p: Vec3) -> f32 {
-    latitude_warmth(p.z) - altitude_chill(p.y)
+pub(crate) fn warmth(p: Point) -> f32 {
+    latitude_warmth(p.z.raw()) - altitude_chill(p.y)
 }
 
 /// How strong the storms of a front are, 0 to 1, by its number.

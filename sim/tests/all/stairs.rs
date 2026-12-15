@@ -159,7 +159,7 @@ fn walks_over_corners() {
                 assert!(!sim.player.is_stuck(&sim.world));
                 sim.player.pos.y > feet.y as f32 + 0.99
             });
-            assert!(walked, "{way} {inner}: {}", sim.player.pos - feet.as_vec3());
+            assert!(walked, "{way} {inner}: {}", sim.player.pos - feet.as_vec3().into());
         }
     }
 }

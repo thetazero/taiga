@@ -10,8 +10,8 @@ use crate::heat::{FIRE_HEAT, Warm};
 use crate::noise::hash01;
 use crate::paths::{self, Route};
 use crate::player::GRAVITY;
-use crate::{Block, ChunkPos, Material, Sim, Sound, TICK, TICK_RATE, World};
-use glam::{IVec3, Vec3, Vec3Swizzles};
+use crate::{Block, ChunkPos, Material, Point, Sim, Sound, TICK, TICK_RATE, World};
+use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
@@ -60,9 +60,9 @@ const PATH_TICKS: u32 = 40;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Walker {
     /// The middle of its bottom.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     /// Radians, like the player's.
     pub yaw: f32,
     /// How much of it there is, 0 to 1: it rises out of the snow, and sinks into it as it melts.
@@ -87,7 +87,8 @@ pub struct Walker {
 
 impl Walker {
     /// One that has just appeared.
-    pub fn at(pos: Vec3) -> Self {
+    pub fn at(pos: impl Into<Point>) -> Self {
+        let pos = pos.into();
         let pos = pos + Vec3::Y * GAP;
         Self {
             pos,
@@ -108,16 +109,11 @@ impl Walker {
         self.previous_pos = self.pos;
     }
 
-    /// It looks for one anew.
-    pub(crate) fn forget_way(&mut self) {
-        (self.route, self.until_path) = (None, 0);
-    }
-
     fn body(&self) -> Body {
         Body { pos: self.pos, width: WIDTH, height: STOOPS, sinks: 0 }
     }
 
-    fn middle(&self) -> Vec3 {
+    fn middle(&self) -> Point {
         self.pos + Vec3::Y * STOOPS / 2.0
     }
 
@@ -128,7 +124,7 @@ impl Walker {
     }
 
     /// Which way to go to get to a point.
-    fn way_to(&mut self, world: &World, to: Vec3) -> Vec3 {
+    fn way_to(&mut self, world: &World, to: Point) -> Vec3 {
         if self.until_path == 0 {
             self.until_path = PATH_TICKS;
             let found = paths::to_warmth(world, (self.pos, WIDTH), (STOOPS, CLIMBS), to);
@@ -162,7 +158,7 @@ impl Walker {
                     above.free_distance(world, axis, move_by).abs() > free.abs()
                 });
             }
-            self.pos[axis] += free;
+            self.pos.go(axis, free);
         }
         self.falls = if climbs { -CLIMB_SPEED } else { (self.falls + GRAVITY * TICK).min(50.0) };
         let down = -self.falls * TICK;
@@ -191,12 +187,12 @@ fn appear(outdoors: f32, nearby: usize) -> f32 {
 }
 
 /// Something that gives off heat: where it is, and how much.
-type Source = (Vec3, f32);
+type Source = (Point, f32);
 
 impl Sim {
     /// What draws walkers, also through walls.
     fn sources(&self) -> Vec<Source> {
-        let middle = |p: IVec3| p.as_vec3() + 0.5;
+        let middle = |p: IVec3| Point::from(p.as_vec3() + 0.5);
         let fires = self.fires.keys().map(|&p| (middle(p), self.fire_heat(p)));
         // What's in a burrow is hidden from it.
         let others = self.warm().filter(|w| !w.in_burrow).map(|w| (middle(w.pos), w.heat));
@@ -204,7 +200,7 @@ impl Sim {
     }
 
     /// How warm a place feels to a walker.
-    fn warmth_for_walker(&self, p: Vec3) -> f32 {
+    fn warmth_for_walker(&self, p: Point) -> f32 {
         let radiation = self.heat.warm_radiation_at(&self.world, p) + self.world.sun_on_body(&self.weather(), p);
         self.temperature(p.floor().as_ivec3()) + radiation
     }
@@ -274,7 +270,7 @@ impl Sim {
         let place = (0..TRIES).find_map(|i| {
             let way = glam::Vec2::from_angle(random(1 + 2 * i) * std::f32::consts::TAU);
             let at = self.player.pos.xz() + way * (AWAY[0] + (AWAY[1] - AWAY[0]) * random(2 + 2 * i));
-            let place = self.open_snow(at.x.floor() as i32, at.y.floor() as i32)?;
+            let place = self.open_snow(at.x.floor() as i32, at.z.floor() as i32)?;
             let is_cold = weather.outdoors(place) < APPEARS;
             (is_cold && self.warmth_for_walker(Walker::at(place).middle()) < MELTS - WARY).then_some(place)
         });
@@ -282,12 +278,12 @@ impl Sim {
     }
 
     /// The top of the ground in a column, if it's loaded, with nothing but snow on it.
-    fn open_snow(&self, x: i32, z: i32) -> Option<Vec3> {
+    fn open_snow(&self, x: i32, z: i32) -> Option<Point> {
         let chunk = self.world.chunk(ChunkPos::of_block(x, z))?;
         let top = IVec3::new(x, chunk.top(x.rem_euclid(SIZE), z.rem_euclid(SIZE)), z);
         let is_open = self.world.is_ground(top) || self.world.at(top).is_some_and(Block::is_snow);
         let snowy = self.world.snow_on(top) > 0 || self.world.at(top).is_some_and(Block::is_snow);
-        (is_open && snowy).then(|| (top + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+        (is_open && snowy).then(|| (top + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.0, 0.5)).map(Point::from)
     }
 }
 

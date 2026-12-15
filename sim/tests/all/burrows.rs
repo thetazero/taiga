@@ -29,7 +29,7 @@ fn wait(sim: &mut Sim, seconds: u32) {
 fn add(sim: &mut Sim, kind: Kind) {
     let (x, z) = (sim.player.pos.x + 14.0, sim.player.pos.z);
     let y = sim.world.land.ground(x.floor() as i32, z.floor() as i32);
-    sim.animals.all.push(Animal::at(kind, Vec3::new(x, y as f32 + 1.5, z)));
+    sim.animals.all.push(Animal::at(kind, (sim.player.pos + Vec3::X * 14.0).with_y(y as f32 + 1.5)));
 }
 
 fn burrow(sim: &Sim) -> &Burrow {

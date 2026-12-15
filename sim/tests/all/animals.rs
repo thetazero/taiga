@@ -4,7 +4,7 @@ use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, RECIPES, Sim, Sound};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, RECIPES, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
@@ -39,7 +39,7 @@ fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
             sim.world.set(feet + IVec3::new(x, y, z), block);
         }
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim, feet)
 }
 
@@ -301,7 +301,7 @@ fn hunting_gives_meat_to_roast() {
     sim.inventory.add(Item::Spear, 1);
     for _ in 0..3 {
         // It doesn't get away.
-        sim.animals.all[0].pos = feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5);
+        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
         sim.player.pitch = -0.4;
         sim.tick(&Input { dig: true, ..Default::default() });
         for _ in 0..40 {
@@ -361,7 +361,7 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     sim.player.pitch = -0.7;
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!((sim.inventory.count(RAT_MEAT), sim.inventory.count(ROAST_RAT)), (0, 1));
@@ -394,7 +394,7 @@ fn a_spear_only_works_in_hand() {
     add(&mut sim, Kind::Deer, feet, 0.0, -2.0);
     sim.inventory.add(Item::Spear, 1);
     let hit = |sim: &mut Sim| {
-        sim.animals.all[0].pos = feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5);
+        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
         sim.player.pitch = -0.4;
         let before = sim.animals.all[0].health;
         sim.tick(&Input { dig: true, ..Default::default() });
@@ -442,11 +442,11 @@ fn escapes(fence: Block, snow: f32) -> bool {
     let y = (0..8).find(|y| !sim.world.at(pen + IVec3::Y * *y).unwrap().is_solid()).unwrap();
     add(&mut sim, Kind::Deer, pen + IVec3::Y * y, 0.0, 0.0);
     // Next to the pen.
-    sim.player.pos = pen.as_vec3() + Vec3::new(0.5, 4.0, 5.0);
+    sim.player.pos = Point::from(pen.as_vec3() + Vec3::new(0.5, 4.0, 5.0));
     let mut out = false;
     for _ in 0..600 {
         sim.tick(&Input::default());
-        let from = (sim.animals.all.first().expect("it's near").pos - pen.as_vec3() - 0.5).with_y(0.0).abs();
+        let from = (sim.animals.all.first().expect("it's near").pos - pen.as_vec3().into() - 0.5).with_y(0.0).abs();
         out |= from.max_element() > 3.6;
     }
     out
@@ -482,7 +482,7 @@ fn a_gate_opens_and_closes() {
         for _ in 0..90 {
             sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
         }
-        sim.player.pos.z - gate.z as f32
+        sim.player.pos.z - gate.z
     };
     assert_eq!(press(&mut sim), Some(Block::Gate));
     let start = sim.player.pos;
@@ -491,7 +491,7 @@ fn a_gate_opens_and_closes() {
     assert_eq!(press(&mut sim), Some(Block::OpenGate));
     // It doesn't close on the player, nor on one right over it.
     for y in [0.0, 1.2] {
-        sim.player.pos = gate.as_vec3() + Vec3::new(0.5, y + 0.001, 0.8);
+        sim.player.pos = Point::from(gate.as_vec3() + Vec3::new(0.5, y + 0.001, 0.8));
         sim.player.pitch = -1.5;
         press(&mut sim);
         assert_eq!(sim.world.at(gate), Some(Block::OpenGate));
@@ -510,7 +510,7 @@ fn a_gate_opens_and_closes() {
 }
 
 /// Where there are trees, with nobody else around.
-fn forest() -> (Sim, Vec3) {
+fn forest() -> (Sim, Point) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     while !sim.world.is_settled() {
@@ -521,15 +521,15 @@ fn forest() -> (Sim, Vec3) {
 }
 
 /// Birds on the ground around a point.
-fn add_birds(sim: &mut Sim, kind: Kind, start: Vec3, distance: f32) {
+fn add_birds(sim: &mut Sim, kind: Kind, start: Point, distance: f32) {
     for i in 0..8 {
         let at = start.xz() + Vec2::from_angle(i as f32) * distance;
-        let ground = sim.world.land.ground(at.x.floor() as i32, at.y.floor() as i32);
-        sim.animals.all.push(Animal::at(kind, Vec3::new(at.x, ground as f32 + 1.0, at.y)));
+        let ground = sim.world.land.ground(at.x.floor() as i32, at.z.floor() as i32);
+        sim.animals.all.push(Animal::at(kind, at.with_y(ground as f32 + 1.0)));
     }
 }
 
-fn in_tree(sim: &Sim, pos: Vec3) -> bool {
+fn in_tree(sim: &Sim, pos: Point) -> bool {
     let p = pos.floor().as_ivec3();
     (1..=2).any(|dy| sim.world.at(p - IVec3::Y * dy).is_some_and(|b| b.is_leaves() || b.is_log()))
 }
@@ -565,7 +565,8 @@ fn snowy_night(sim: &Sim) -> f64 {
     let (seed, pos) = (sim.world.seed(), sim.player.pos);
     let nights =
         (0..10).flat_map(|year| (10..20).map(move |day| f64::from(year) * YEAR + f64::from(day) * DAY + NIGHT));
-    let suits = |t: &f64| Weather::new(seed, *t).outdoors(pos) < -12.0 && Past::new(seed, *t).cover(pos) > 9.0;
+    let suits =
+        |t: &f64| Weather::new(seed, *t).outdoors(pos.raw()) < -12.0 && Past::new(seed, *t).cover(pos.raw()) > 9.0;
     nights.into_iter().find(suits).expect("there's one")
 }
 
@@ -581,7 +582,7 @@ fn on_cold_night(sim: &Sim) -> Sim {
 }
 
 /// Let grouse go to sleep there.
-fn add_grouse(sim: &mut Sim, start: Vec3) {
+fn add_grouse(sim: &mut Sim, start: Point) {
     add_birds(sim, Kind::Grouse, start, 12.0);
     sim.animals.all.iter_mut().for_each(|a| a.food = 0.8);
     assert!(wait(sim, 60));
@@ -857,7 +858,7 @@ fn a_thrown_spear_hurts_and_can_be_fetched() {
     sim.player.look(0.0, -0.05);
     // Not before it's let go of.
     for _ in 0..60 {
-        sim.animals.all[0].pos = feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5);
+        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5));
         sim.tick(&Input { dig: true, ..Default::default() });
     }
     assert!(sim.drops.is_empty() && sim.inventory.count(Item::Spear) == 1);
@@ -867,7 +868,7 @@ fn a_thrown_spear_hurts_and_can_be_fetched() {
         if !sim.drops[0].flying {
             break;
         }
-        sim.animals.all[0].pos = feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5);
+        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -9.5));
         sim.tick(&Input::default());
     }
     assert_eq!(sim.animals.all[0].health, Kind::Wolf.health() - 30.0);
@@ -923,7 +924,7 @@ fn a_thrown_spear_sticks_in_the_ground_but_not_in_walls() {
         let spear = &sim.drops[0];
         assert!(!spear.flying && spear.points.is_none() == wall);
         assert!((spear.pos.y - feet.y as f32).abs() < 0.01, "{}", spear.pos.y);
-        assert!(!wall || spear.pos.z > feet.z as f32 - 4.0);
+        assert!(!wall || spear.pos.z - feet.z > -4.0);
         let loaded = common::load(&sim.save(), 3).unwrap();
         assert_eq!(loaded.drops[0].points.is_some(), !wall);
     }
@@ -984,12 +985,12 @@ fn deer_are_hunted_with_a_bow() {
     sim.animals.all.push(Animal::at(Kind::Deer, there));
     sim.player.look(0.0, -0.05);
     for shots in 1..=2 {
-        sim.animals.all[0].pos = there;
+        sim.animals.all[0].pos = there.into();
         hold(&mut sim, 1.2);
         assert_eq!(sim.inventory.count(Item::Arrow), 4 - shots);
         assert!(sim.drops.last().is_some_and(|d| d.item == Item::Arrow && d.flying));
         while sim.drops.iter().any(|d| d.flying) {
-            sim.animals.all[0].pos = there;
+            sim.animals.all[0].pos = there.into();
             sim.tick(&Input::default());
         }
         assert_eq!(sim.animals.all[0].is_dead(), shots == 2);
@@ -1013,7 +1014,7 @@ fn a_bow_shoots_farther_the_more_it_is_drawn() {
         // It sticks in the ground, also after loading.
         assert!(!arrow.flying && arrow.points.is_some());
         assert!(common::load(&sim.save(), 3).unwrap().drops[0].points.is_some());
-        Some(feet.z as f32 - arrow.pos.z)
+        Some(-(arrow.pos.z - feet.z))
     };
     // A quick click doesn't shoot.
     assert_eq!(far(0.1), None);
@@ -1096,11 +1097,11 @@ fn fat_bears_give_more_meat() {
 fn geese_can_be_shot_out_of_a_flock() {
     let (mut sim, feet) = archer();
     let there = feet.as_vec3() + Vec3::new(0.5, 1.2, -7.5);
-    sim.add_flock(there, 3, true, None);
+    sim.add_flock(there.into(), 3, true, None);
     sim.player.look(0.0, 0.0);
     hold(&mut sim, 1.2);
     while sim.drops.iter().any(|d| d.flying) {
-        sim.animals.flocks[0].geese.iter_mut().for_each(|g| g.pos = there);
+        sim.animals.flocks[0].geese.iter_mut().for_each(|g| g.pos = there.into());
         sim.tick(&Input::default());
     }
     assert_eq!(sim.animals.flocks[0].geese.len(), 2);
@@ -1203,7 +1204,7 @@ fn birds_fly_out_of_a_house_by_the_door() {
             (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
             sim.tick(&Input::default());
             let bird = &sim.animals.all[0];
-            out |= (bird.pos - feet.as_vec3()).xz().abs().max_element() > 4.0;
+            out |= (bird.pos - feet.as_vec3().into()).xz().abs().max_element() > 4.0;
         }
         assert_eq!(out, open);
     }
@@ -1232,7 +1233,7 @@ fn animals_know_which_crops_they_can_get_to() {
                 sim.animals.all[0].food = 0.3;
                 sim.tick(&Input::default());
                 let animal = &sim.animals.all[0];
-                farthest = farthest.max((animal.pos - feet.as_vec3()).xz().length());
+                farthest = farthest.max((animal.pos - feet.as_vec3().into()).xz().length());
                 jumps += usize::from(animal.velocity.y > 8.0);
                 eaten |= !sim.world.at(feet).unwrap().is_crop();
             }
@@ -1252,7 +1253,7 @@ fn go_down(sim: &mut Sim, feet: IVec3) {
             sim.world.set(mine + p, if inside { Block::Air } else { Block::Stone });
         }
     }
-    sim.player.pos = mine.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(mine.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
 }
 
 #[test]

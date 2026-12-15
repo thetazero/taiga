@@ -26,4 +26,9 @@ fn main() {
         bytes.for_each(|b| hash = (hash ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
     }
     println!("cargo:rustc-env=TAIGA_VERSION={hash}");
+    // What to call it. Only a release has a number.
+    println!("cargo:rerun-if-env-changed=TAIGA_RELEASE");
+    let release = std::env::var("TAIGA_RELEASE").ok().filter(|release| !release.is_empty());
+    let name = release.unwrap_or_else(|| format!("dev-{:08x}", hash >> 32));
+    println!("cargo:rustc-env=TAIGA_VERSION_NAME={name}");
 }

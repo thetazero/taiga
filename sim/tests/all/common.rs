@@ -37,7 +37,7 @@ pub fn shallows() -> IVec3 {
     let shore = |i: i32| lake() - IVec3::X * (made::LAKE as i32 - 8) + IVec3::X * made::LAKES * i;
     let ice = |p: IVec3, day: f64| {
         let mut sim = new(1);
-        (sim.time, sim.player.pos) = (day * DAY, p.as_vec3() + Vec3::Y);
+        (sim.time, sim.player.pos) = (day * DAY, (p.as_vec3() + Vec3::Y).into());
         let mut sim = load(&sim.save(), 1).expect("it was just saved");
         sim.world.prepare(p.x, p.z);
         sim.world.at(p)

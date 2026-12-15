@@ -4,12 +4,12 @@
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::climate::{YEAR, latitude};
 use crate::ecology::Roamer;
-use crate::hash::HashSet;
 use crate::noise::place_hash01;
 use crate::paths::{Aim, Through};
+use crate::places::PlaceSet;
 use crate::senses::Creature;
-use crate::{DAY, Sim, Sound, TICK, World};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use crate::{DAY, Flat, Point, Sim, Sound, TICK, World};
+use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
@@ -80,18 +80,18 @@ pub(crate) fn return_at(time: f64) -> bool {
     day_of_year(time) >= RETURN.0
 }
 
-fn square(p: Vec2) -> (i32, i32) {
-    let p = (p / TOGETHER).floor().as_ivec2();
+fn square(p: Flat) -> (i32, i32) {
+    let p = (p.near(Flat::ZERO).raw() / TOGETHER).floor().as_ivec2();
     (p.x, p.y)
 }
 
 /// Whether those that live here stay all year: that's where others fly to.
-pub(crate) fn winters_here(p: Vec2) -> bool {
-    latitude(p.y) > WARM
+pub(crate) fn winters_here(p: Flat) -> bool {
+    latitude(p.z.raw()) > WARM
 }
 
 /// Whether those that live here have left.
-pub(crate) fn have_left(seed: u32, kind: Kind, p: Vec2, time: f64) -> bool {
+pub(crate) fn have_left(seed: u32, kind: Kind, p: Flat, time: f64) -> bool {
     if winters_here(p) {
         return false;
     }
@@ -123,23 +123,31 @@ pub struct Flock {
     /// The first one leads.
     pub geese: Vec<Animal>,
     /// Where the one that leads should be.
-    lead: Vec3,
+    lead: Point,
     heading: Vec2,
     speed: f32,
     /// How high it flies.
     cruise: f32,
     /// The water where it lands, if it does.
-    goal: Option<Vec3>,
+    goal: Option<Point>,
     until_call: f32,
 }
 
 impl Flock {
     /// What a client elsewhere is told of one.
     pub(crate) fn seen(geese: Vec<Animal>) -> Self {
-        Self { geese, lead: Vec3::ZERO, heading: Vec2::ZERO, speed: 0.0, cruise: 0.0, goal: None, until_call: 0.0 }
+        Self {
+            geese,
+            lead: Vec3::ZERO.into(),
+            heading: Vec2::ZERO,
+            speed: 0.0,
+            cruise: 0.0,
+            goal: None,
+            until_call: 0.0,
+        }
     }
 
-    fn new(mut geese: Vec<Animal>, lead: Vec3, heading: Vec2, speed: f32, goal: Option<Vec3>) -> Self {
+    fn new(mut geese: Vec<Animal>, lead: Point, heading: Vec2, speed: f32, goal: Option<Point>) -> Self {
         for (i, goose) in geese.iter_mut().enumerate() {
             (goose.asleep, goose.flight) = (false, None);
             // They don't all beat their wings at once.
@@ -149,7 +157,7 @@ impl Flock {
     }
 
     /// Where one flies, in a V.
-    fn place(&self, i: usize) -> Vec3 {
+    fn place(&self, i: usize) -> Point {
         let row = i.div_ceil(2) as f32;
         let side = if i.is_multiple_of(2) { row } else { -row };
         let offset = self.heading.perp() * side * BESIDE - self.heading * row * BEHIND;
@@ -157,7 +165,7 @@ impl Flock {
     }
 
     /// Where it lands, along x and z.
-    pub(crate) fn lands(&self) -> Option<Vec2> {
+    pub(crate) fn lands(&self) -> Option<Flat> {
         self.goal.map(|g| g.xz())
     }
 
@@ -192,8 +200,8 @@ impl Flock {
 
 impl World {
     /// Open water for a goose to fly to, away from something.
-    fn water_to_land_on(&self, pos: Vec3, from: Vec3, mut random: impl FnMut() -> f32) -> Option<Vec3> {
-        let away = (pos.z - from.z).atan2(pos.x - from.x);
+    fn water_to_land_on(&self, pos: Point, from: Point, mut random: impl FnMut() -> f32) -> Option<Point> {
+        let away = pos.angle_from(from);
         (0..PLACES).find_map(|i| {
             // At worst, past it.
             let aside = if i < PLACES / 2 { 0.9 } else { PI };
@@ -206,13 +214,13 @@ impl World {
 
 impl Sim {
     /// Whether a goose gets to another.
-    fn joins(&self, goose: &mut Animal, other: Vec3) -> bool {
-        let goal = || HashSet::from_iter([self.world.cell_under(other)]);
+    fn joins(&self, goose: &mut Animal, other: Point) -> bool {
+        let goal = || PlaceSet::from_iter([self.world.cell_under(other)]);
         self.finds_way(goose, Aim::Flock, (Through::Nothing, true), goal) == Some(true)
     }
 
     /// `others` is where geese are.
-    pub(crate) fn tick_goose(&mut self, goose: &mut Animal, threats: &[Creature], others: &[Vec3]) {
+    pub(crate) fn tick_goose(&mut self, goose: &mut Animal, threats: &[Creature], others: &[Point]) {
         if goose.flight.is_some() {
             return goose.fly(&self.world);
         }
@@ -263,12 +271,12 @@ impl Sim {
         goose.until_voice -= TICK;
         let calls = goose.until_voice <= 0.0;
         // Not itself.
-        let distance = |p: &Vec3| p.xz().distance(goose.pos.xz());
+        let distance = |p: &Point| p.xz().distance(goose.pos.xz());
         let near: Vec<_> = others.iter().filter(|p| (0.01..KEEPS_TO).contains(&distance(p))).collect();
         // To all of them, so that they don't part in pairs.
-        let middle = near.iter().copied().sum::<Vec3>() / near.len().max(1) as f32;
+        let middle = Point::middle_of(near.iter().map(|p| **p));
         let close = if goose.following { COMES_CLOSE } else { CLOSE };
-        let flock = Some(middle).filter(|to| !near.is_empty() && distance(to) > close);
+        let flock = middle.filter(|to| distance(to) > close);
         let follows = self.follow(goose);
         goose.following |= flock.is_some() && !goose.is_young();
         let wanted = match flock {
@@ -320,7 +328,7 @@ impl Sim {
     }
 
     /// They each fly the rest of the way. Any that can't are there right away, which isn't seen from afar.
-    fn land_flock(&mut self, geese: Vec<Animal>, goal: Vec3) {
+    fn land_flock(&mut self, geese: Vec<Animal>, goal: Point) {
         for mut goose in geese {
             let random = &mut self.animals.random;
             let mut spot = || {
@@ -343,7 +351,7 @@ impl Sim {
     }
 
     /// A flock that comes from somewhere and flies south, or north, or to land on some water.
-    pub fn add_flock(&mut self, from: Vec3, count: usize, south: bool, goal: Option<Vec3>) {
+    pub fn add_flock(&mut self, from: Point, count: usize, south: bool, goal: Option<Point>) {
         let heading = if south { Vec2::Y } else { Vec2::NEG_Y };
         let mut flock = Flock::new(Vec::new(), from, heading, SPEED, goal);
         if let Some(goal) = goal {
@@ -360,8 +368,8 @@ impl Sim {
     }
 
     /// How high a flock flies in a column.
-    fn flock_height(&self, p: Vec2) -> f32 {
-        let IVec3 { x, z, .. } = Vec3::new(p.x, 0.0, p.y).floor().as_ivec3();
+    fn flock_height(&self, p: Flat) -> f32 {
+        let IVec3 { x, z, .. } = p.with_y(0.0).floor().as_ivec3();
         self.world.land.ground(x, z).max(self.world.land.level(x, z)) as f32 + HIGH
     }
 
@@ -371,10 +379,10 @@ impl Sim {
             let player = self.whereabouts().nearest(at).unwrap_or(at);
             let aside = self.animals.random.between(-60.0, 60.0);
             // From out of sight.
-            let from = Vec2::new(at.x + aside, at.y.max(player.y) + SEEN * 0.8);
-            let level = self.world.land.level(at.x.floor() as i32, at.y.floor() as i32);
-            let goal = Vec3::new(at.x, level as f32 + 1.0, at.y);
-            self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y), FLOCK, false, Some(goal));
+            let from = at + Vec2::new(aside, (player.z - at.z).max(0.0) + SEEN * 0.8);
+            let level = self.world.land.level(at.x.floor() as i32, at.z.floor() as i32);
+            let goal = at.with_y(level as f32 + 1.0);
+            self.add_flock(from.with_y(self.flock_height(from)), FLOCK, false, Some(goal.into()));
         }
     }
 
@@ -384,24 +392,24 @@ impl Sim {
         let (night, late) = (self.is_night(), all_left(time));
         let leaves = |kind: Kind, p: Vec2, tame: bool| {
             let now = late || night == kind.is_songbird();
-            kind.species().migrates && now && !tame && have_left(seed, kind, p, time)
+            kind.species().migrates && now && !tame && have_left(seed, kind, p.into(), time)
         };
         let mut flocks: BTreeMap<_, Vec<Animal>> = BTreeMap::new();
-        let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz(), a.life.tame));
+        let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz().raw(), a.life.tame));
         near.for_each(|goose| flocks.entry((goose.kind as u32, square(goose.pos.xz()))).or_default().push(goose));
         let players = self.whereabouts();
         // Songbirds that are farther off aren't seen.
         let far = |r: &mut Roamer| {
-            r.kind == Kind::Goose && leaves(r.kind, r.pos, r.life.tame) && players.distance(r.pos) < SEEN
+            r.kind == Kind::Goose && leaves(r.kind, r.pos.raw(), r.life.tame) && players.distance(r.pos) < SEEN
         };
         for r in self.animals.ecology.roamers.extract_if(.., far) {
-            let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.y.floor() as i32);
-            let mut goose = Animal::at(Kind::Goose, Vec3::new(r.pos.x, level as f32 + 1.0, r.pos.y));
+            let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.z.floor() as i32);
+            let mut goose = Animal::at(Kind::Goose, r.pos.with_y(level as f32 + 1.0));
             (goose.food, goose.health, goose.life) = (r.food, r.health, r.life);
             flocks.entry((r.kind as u32, square(r.pos))).or_default().push(goose);
         }
         for geese in flocks.into_values() {
-            let middle = geese.iter().map(|g| g.pos).sum::<Vec3>() / geese.len() as f32;
+            let Some(middle) = Point::middle_of(geese.iter().map(|g| g.pos)) else { continue };
             if geese[0].kind == Kind::Goose {
                 self.make_noise(Sound::Wings, middle);
             }
@@ -424,7 +432,7 @@ impl Sim {
         let aside = random.between(-ASIDE, ASIDE);
         let seen_by = players.0[(random.next() * players.0.len() as f32) as usize % players.0.len()];
         let from = seen_by + Vec2::new(aside, if south { -SEEN } else { SEEN });
-        self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y), count, south, None);
+        self.add_flock(from.with_y(self.flock_height(from)), count, south, None);
     }
 }
 

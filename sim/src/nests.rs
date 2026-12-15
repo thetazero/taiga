@@ -5,12 +5,13 @@
 
 use crate::animals::{Animal, Kind};
 use crate::ecology::Roamer;
+use crate::places::same;
 use crate::raptors;
 use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Sim, TICK, World};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use crate::{Block, ChunkPos, DAY, Flat, Point, Sim, TICK, World};
+use glam::{IVec3, Vec2, Vec3};
 
 /// The most eggs in a nest.
 pub const CLUTCH: u8 = 4;
@@ -53,7 +54,7 @@ pub struct Nest {
     /// What its mother is known by: see `Life`.
     pub mother: u32,
     /// Its x and z, or about where it'll be, and its cell, once that's known.
-    pub pos: Vec2,
+    pub pos: Flat,
     pub place: Option<IVec3>,
     /// Whether it's more than a place.
     pub built: bool,
@@ -64,7 +65,7 @@ pub struct Nest {
 }
 
 impl Nest {
-    pub fn new(kind: Kind, mother: u32, pos: Vec2) -> Self {
+    pub fn new(kind: Kind, mother: u32, pos: Flat) -> Self {
         Self { kind, mother, pos, place: None, built: false, eggs: Vec::new(), shown: false }
     }
 
@@ -132,8 +133,8 @@ impl Animal {
 }
 
 /// The middle of a nest, where a bird sits.
-fn middle(p: IVec3) -> Vec3 {
-    p.as_vec3() + Vec3::new(0.5, 0.06, 0.5)
+fn middle(p: IVec3) -> Point {
+    Point::from(p.as_vec3() + Vec3::new(0.5, 0.06, 0.5))
 }
 
 impl World {
@@ -166,7 +167,7 @@ impl World {
                 free(p) && sturdy && SIDES.iter().any(|&side| in_tree(p + side))
             }),
             Site::Treetop => {
-                let top = self.treetop(Vec2::new(x as f32 + 0.5, z as f32 + 0.5))?.floor().as_ivec3();
+                let top = self.treetop(Vec2::new(x as f32 + 0.5, z as f32 + 0.5).into())?.floor().as_ivec3();
                 (free(top) && self.is(top - IVec3::Y, |b| b.is_solid() && !b.is_shed())).then_some(top)
             }
         }
@@ -184,7 +185,7 @@ impl Sim {
     /// A place for a nest.
     fn find_place(&mut self, nest: &Nest, others: &[IVec3]) -> Option<IVec3> {
         let site = nest.kind.nests()?;
-        let (x, z) = (nest.pos.x.floor() as i32, nest.pos.y.floor() as i32);
+        let (x, z) = (nest.pos.x.floor() as i32, nest.pos.z.floor() as i32);
         self.world.chunk(ChunkPos::of_block(x, z))?;
         let players = self.positions();
         let (world, random) = (&self.world, &mut self.animals.random);
@@ -277,7 +278,8 @@ impl Sim {
     pub(crate) fn take_eggs(&mut self, p: IVec3) -> (u32, u32) {
         let Some(eggs) = self.world.at(p).and_then(Block::eggs) else { return (0, 0) };
         let mut feathers = 0;
-        if let Some(nest) = self.animals.ecology.nests.iter_mut().find(|n| n.place == Some(p)) {
+        if let Some(nest) = self.animals.ecology.nests.iter_mut().find(|n| n.place.is_some_and(|place| same(place, p)))
+        {
             feathers = if nest.kind == Kind::Goose { eggs.into() } else { 0 };
             nest.eggs.clear();
         }
@@ -326,7 +328,7 @@ impl Sim {
     }
 
     /// Where a chick is in its nest, if that's loaded.
-    pub(crate) fn in_nest(&self, chick: &Roamer) -> Option<Vec3> {
+    pub(crate) fn in_nest(&self, chick: &Roamer) -> Option<Point> {
         if !chick.nestles() {
             return None;
         }

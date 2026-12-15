@@ -2,7 +2,7 @@ use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
-use taiga_sim::{Animal, Block, DAY, Input, Item, RECIPES, Sim, Weather};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Point, RECIPES, Sim, Weather};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {
@@ -29,7 +29,7 @@ fn cabin(hour: f32) -> (Sim, IVec3) {
         let inside = (0..4).contains(&x) && (0..2).contains(&y) && (0..4).contains(&z);
         sim.world.set(feet + IVec3::new(x, y, z), if inside { Block::Air } else { Block::Planks });
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     sim.tick(&Input::default());
     (sim, feet)
 }
@@ -219,7 +219,7 @@ fn a_bed_is_in_the_way() {
     for _ in 0..60 {
         sim.tick(&walk);
     }
-    assert!(sim.player.pos.z < feet.z as f32 + 1.0 && sim.player.pos.y < feet.y as f32 + 0.1, "{}", sim.player.pos);
+    assert!(sim.player.pos.z - feet.z < 1.0 && sim.player.pos.y < feet.y as f32 + 0.1, "{}", sim.player.pos);
     // The ceiling is too low to jump.
     for z in 0..3 {
         sim.world.set(feet + IVec3::new(0, 2, z), Block::Air);
@@ -227,7 +227,7 @@ fn a_bed_is_in_the_way() {
     for _ in 0..60 {
         sim.tick(&Input { jump: true, ..walk });
     }
-    assert!(sim.player.pos.z > feet.z as f32 + 1.0, "they can't jump onto it");
+    assert!(sim.player.pos.z - feet.z > 1.0, "they can't jump onto it");
 }
 
 /// Dead, and back again.
@@ -289,15 +289,15 @@ fn the_last_bed_used_is_yours() {
     let other = corner + IVec3::new(3, 0, 1);
     sim.world.set(other, Block::BedSouth);
     sim.world.set(other + IVec3::Z, Block::BedHeadSouth);
-    sim.player.pos = corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5);
+    sim.player.pos = Point::from(corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5));
     lie_down(&mut sim);
     die(&mut sim);
-    let x = sim.player.pos.x - corner.x as f32;
+    let x = sim.player.pos.x - corner.x;
     assert!(x >= 2.0, "{x}");
     // It's gone, so the other one.
     sim.world.set(other, Block::Air);
     die(&mut sim);
-    let x = sim.player.pos.x - corner.x as f32;
+    let x = sim.player.pos.x - corner.x;
     assert!(x < 2.0, "{x}");
 }
 

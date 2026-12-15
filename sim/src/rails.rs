@@ -4,7 +4,7 @@
 
 use crate::block::WAYS;
 use crate::body::{Body, GAP};
-use crate::{Block, World};
+use crate::{Block, Point, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::FRAC_PI_2;
 
@@ -179,8 +179,8 @@ pub(crate) struct Spot {
 
 impl Spot {
     /// Where the bottom of wheels is there.
-    pub fn pos(&self) -> Vec3 {
-        self.cell.as_vec3() + self.track.place(self.leg, self.out) + Vec3::Y * (RAIL + GAP)
+    pub fn pos(&self) -> Point {
+        (self.cell.as_vec3() + self.track.place(self.leg, self.out) + Vec3::Y * (RAIL + GAP)).into()
     }
 
     /// Which way the rails go there, the one of the two that's closer to another direction, and how far up they go in a block.
@@ -192,7 +192,7 @@ impl Spot {
 
 /// How far something got.
 pub(crate) struct Rolled {
-    pub pos: Vec3,
+    pub pos: Point,
     /// Which way it went at the end.
     pub way: Vec3,
     /// Whether it may go on: nothing is in its way, and there are more rails.
@@ -205,12 +205,12 @@ impl World {
     }
 
     /// Where on rails something is, if it is.
-    pub(crate) fn on_rails(&self, pos: Vec3) -> Option<Spot> {
+    pub(crate) fn on_rails(&self, pos: Point) -> Option<Spot> {
         let cell = (pos + Vec3::Y * 0.05).floor().as_ivec3();
         // What's at the top of a slope is in the cell above.
         [cell, cell - IVec3::Y].into_iter().find_map(|cell| {
             let track = self.track(cell)?;
-            let (leg, out) = track.nearest(pos - cell.as_vec3());
+            let (leg, out) = track.nearest(pos - Point::from(cell.as_vec3()));
             let spot = Spot { cell, track, leg, out };
             ((spot.pos().y - pos.y).abs() < OFF).then_some(spot)
         })
@@ -361,9 +361,9 @@ mod tests {
             world.set(base + IVec3::from(p) - IVec3::Y, Block::Stone);
             world.set(base + IVec3::from(p), Block::of_rails(way));
         }
-        let pos = world.on_rails(base.as_vec3() + Vec3::new(0.5, RAIL, 0.5)).unwrap().pos();
+        let pos = world.on_rails((base.as_vec3() + Vec3::new(0.5, RAIL, 0.5)).into()).unwrap().pos();
         let rolled = world.roll(Body { pos, width: 0.9, height: 0.9, sinks: 0 }, way, far).unwrap();
-        (rolled.pos - base.as_vec3() - Vec3::new(0.5, RAIL + GAP, 0.5), rolled)
+        (rolled.pos - Point::from(base.as_vec3()) - Vec3::new(0.5, RAIL + GAP, 0.5), rolled)
     }
 
     #[test]

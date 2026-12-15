@@ -654,7 +654,7 @@ pub fn standing(kind: Kind, young: Option<f32>) -> Vec<Vertex> {
 
 /// Where a sled is tied to a deer that pulls it, on its left and its right.
 pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
-    let mut pos = deer.previous_pos.lerp(deer.pos, t);
+    let mut pos = deer.previous_pos.lerp(deer.pos, t).raw();
     if deer.asleep {
         pos.y = on_snow(sim, pos) - lies(deer.kind) / 16.0;
     }
@@ -863,7 +863,7 @@ fn redness(animal: &Animal) -> f32 {
 
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
     let start = out.len();
-    let mut pos = animal.previous_pos.lerp(animal.pos, t);
+    let mut pos = animal.previous_pos.lerp(animal.pos, t).raw();
     // Snow would hide it, and it's light enough to stay on top.
     let flying = animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead();
     let stays_on_top = matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Beaver) || animal.kind.flies();
@@ -918,7 +918,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     };
     let bend = Vec3::Z * bends / 16.0;
     // Even at rest, a bit.
-    let wags = animal.walked * 7.0 + sim.time as f32 * 2.0 + animal.pos.x;
+    let wags = animal.walked * 7.0 + sim.time as f32 * 2.0 + animal.pos.x.raw();
     let wag = Mat3::from_rotation_y(if animal.is_dead() { 0.0 } else { wags.sin() * 0.4 });
     // A beaver's goes up and down while it walks or swims.
     let tail = Vec3::new(0.0, 2.0, TAIL) / 16.0;

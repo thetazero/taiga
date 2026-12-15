@@ -21,6 +21,8 @@ use std::time::Duration;
 pub const PORT: u16 = 24_543;
 /// Players can only play together with the same version of the game.
 const VERSION: &str = env!("TAIGA_VERSION");
+/// What players know it by, like 0.3.0.
+const VERSION_NAME: &str = env!("TAIGA_VERSION_NAME");
 /// How long to wait for someone to say something at first, and later. They say nothing now and then so that it's known
 /// that they're still there.
 const GREETING: Duration = Duration::from_secs(6);
@@ -37,6 +39,7 @@ const WINDOW: u32 = 22;
 
 #[derive(Serialize, Deserialize)]
 struct Hello {
+    /// From `told_version`. Other versions of the game have to understand this, so it stays one text.
     version: String,
     player: PlayerId,
 }
@@ -67,6 +70,18 @@ impl From<String> for Refusal {
     fn from(why: String) -> Self {
         Self::Other(why)
     }
+}
+
+/// The version of the game, and what it's called.
+fn told_version(version: &str, name: &str) -> String {
+    format!("{version} {name}")
+}
+
+/// Why someone who said this can't join a world of the version `needed`, which is called `name`. None if they can.
+fn wrong_version(said: &str, needed: &str, name: &str) -> Option<String> {
+    // The first releases didn't say what they're called.
+    let (version, theirs) = said.split_once(' ').unwrap_or((said, "an older one"));
+    (version != needed).then(|| format!("it needs version {name}, and you have {theirs}"))
 }
 
 /// How many letters a password can have.
@@ -302,8 +317,8 @@ fn let_in(
     let mut writer = Writer::new(stream.try_clone()?)?;
     let mut reader = Reader::new(stream.try_clone()?, MOST_ASKED)?;
     let hello: Hello = reader.receive()?;
-    if hello.version != VERSION {
-        return writer.send(&Welcome::Refused("that world is of another version of the game".into()));
+    if let Some(why) = wrong_version(&hello.version, VERSION, VERSION_NAME) {
+        return writer.send(&Welcome::Refused(why));
     }
     // Before anything else is told of the world.
     if let Some(password) = password {
@@ -361,7 +376,7 @@ pub(crate) fn join(address: &str, player: PlayerId, password: Option<&str>) -> R
     let greet = || -> io::Result<_> {
         prepare(&stream)?;
         let mut writer = Writer::new(stream.try_clone()?)?;
-        writer.send(&Hello { version: VERSION.into(), player })?;
+        writer.send(&Hello { version: told_version(VERSION, VERSION_NAME), player })?;
         let mut reader = Reader::new(stream.try_clone()?, MOST_TOLD)?;
         let mut welcome: Welcome = reader.receive()?;
         if let (Welcome::Prove(with), Some(password)) = (&welcome, password) {
@@ -397,6 +412,15 @@ mod tests {
         assert!(["", "snow é 1", "Snow é 1 "].iter().all(|wrong| !is_proof(&proof(wrong, &with), "Snow é 1", &with)));
         // Whoever overheard it can't use it again.
         assert!(!is_proof(&proof("Snow é 1", &with), "Snow é 1", &other));
+    }
+
+    #[test]
+    fn those_on_another_version_are_told_which_they_need() {
+        let why = |said: &str| wrong_version(said, "12", "0.4.0");
+        assert_eq!(why(&told_version("11", "0.3.0")).unwrap(), "it needs version 0.4.0, and you have 0.3.0");
+        assert_eq!(why("11").unwrap(), "it needs version 0.4.0, and you have an older one");
+        // Only what's in it counts, not what it's called.
+        assert!(why(&told_version("12", "dev-1a2b3c4d")).is_none());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, OFF_HAND, Sim, TORCH};
+use taiga_sim::{Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, OFF_HAND, Point, Sim, TORCH};
 
 const PLANKS: Item = Item::Block(Block::Planks);
 
@@ -17,7 +17,7 @@ fn by_chest() -> (Sim, IVec3) {
     }
     let p = feet + IVec3::new(0, 0, -2);
     sim.world.set(p, Block::Chest);
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     let to: Vec3 = (p.as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
     (sim, p)

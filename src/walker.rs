@@ -26,7 +26,7 @@ const ARM: ([f32; 3], [f32; 3]) = ([0.25, 0.65, -0.08], [0.39, 2.36, 0.08]);
 pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for walker in &sim.walkers {
-        let pos = walker.previous_pos.lerp(walker.pos, t);
+        let pos = walker.previous_pos.lerp(walker.pos, t).raw();
         let turn = Mat3::from_rotation_y(-walker.yaw);
         let lit = Lit { shade: SHADE, level: lights.at(pos + Vec3::Y) };
         let tall = Vec3::new(1.0, walker.height / TALL, 1.0);

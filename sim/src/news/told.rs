@@ -6,6 +6,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::hash::HashMap;
 use crate::land::{LandKnown, LandNews, pack, unpack};
 use crate::net::Message;
+use crate::places::Places;
 use crate::water::Surface;
 use crate::wire::{Expect, In, Out, Rows, to_bytes};
 use crate::world::Change;
@@ -66,7 +67,7 @@ struct Known {
     rest: Vec<u8>,
 }
 
-type Layers = Option<Arc<HashMap<IVec3, u8>>>;
+type Layers = Option<Arc<Places<IVec3, u8>>>;
 
 /// The server keeps them packed, as its own are changing. A client has them anyway.
 enum Blocks {

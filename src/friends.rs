@@ -9,7 +9,7 @@ use crate::{bow, fishing, spear, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::shape::TORCH_TIP;
-use taiga_sim::{Item, LIT_TORCH, Sim, Someone, TICK, TORCH};
+use taiga_sim::{Item, LIT_TORCH, Point, Sim, Someone, TICK, TORCH};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
@@ -102,7 +102,7 @@ impl Pose {
         let (eats, mut inwards) = (usize::from(hands.eats_from_off_hand), [0.0; 2]);
         arms[eats] = mix(arms[eats], up + BITES * hands.chew(t), at_mouth);
         inwards[eats] = inward * at_mouth;
-        let mut pos = player.previous_pos.lerp(player.pos, t);
+        let mut pos = player.previous_pos.lerp(player.pos, t).raw();
         let mut legs = [swings, -swings];
         if player.seated {
             // On the seat, with the legs along the bottom.
@@ -192,7 +192,7 @@ fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
 }
 
 /// All of them, and the player if they're in bed, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for who in seen(sim).filter(|p| p.player.pos.distance(eye) < SEEN) {
         paint_one(&mut out, sim, lights, &who, false, t);
@@ -269,17 +269,17 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
 }
 
 /// The tips of the burning torches in their hands, and how high the flames are.
-pub fn torch_tips(sim: &Sim, t: f32) -> impl Iterator<Item = (Vec3, f32)> {
+pub fn torch_tips(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
     seen(sim).filter(|p| p.sleep.is_none()).flat_map(move |who| {
         let (pose, high) = (Pose::of(sim, &who, t), who.inventory.flame());
         let hands = [who.inventory.held(), who.inventory.off_hand()];
         let burning = [false, true].into_iter().zip(hands).filter(|(_, item)| *item == Some(LIT_TORCH));
-        burning.map(|(is_left, _)| (pose.torch_tip(is_left), high)).collect::<Vec<_>>()
+        burning.map(|(is_left, _)| (pose.torch_tip(is_left).into(), high)).collect::<Vec<_>>()
     })
 }
 
 /// Where the nearest torches in hands are, from the eye, and how bright. The player's own is first, if they're `playing`.
-pub fn torches(sim: &Sim, eye: Vec3, playing: bool, t: f32) -> [Vec4; TORCHES] {
+pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] {
     let mut torches = [Vec4::ZERO; TORCHES];
     torches[0].w = if playing { sim.held_flame() } else { 0.0 };
     let mut others: Vec<_> = torch_tips(sim, t).map(|(tip, high)| (tip - eye).extend(high)).collect();

@@ -12,15 +12,17 @@ use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
+use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId, chunks_from};
 use crate::structure::{Creak, FallingBlock};
+use crate::torus::wrap;
 use crate::water::{Flowing, Surface};
 use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::world::Change;
 use crate::{
-    Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, Player, Sim, Sled, Sleep,
-    Vitals, Walker, Waypoint, World, food, torches, water,
+    Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, Player, Point, Sim, Sled,
+    Sleep, Vitals, Walker, Waypoint, World, food, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -113,10 +115,10 @@ same! {
     since_hurt: f32,
     inventory: Inventory,
     hands: Hands,
-    fires: HashMap<IVec3, f32>,
-    blown: HashMap<IVec3, f32>,
-    torches: HashMap<IVec3, torches::Placed>,
-    crates: HashMap<IVec3, food::Stored>,
+    fires: Places<IVec3, f32>,
+    blown: Places<IVec3, f32>,
+    torches: Places<IVec3, torches::Placed>,
+    crates: Places<IVec3, food::Stored>,
     open_chest: Option<IVec3>,
     sleds: Vec<Sled>,
     walkers: Vec<Walker>,
@@ -193,7 +195,6 @@ const _: fn(Sim) = |sim| {
         stride: _,
         bed: _,
         treading: _,
-        window: _,
         ticks: _,
     } = sim;
 };
@@ -205,9 +206,9 @@ pub(crate) struct ChunkNews {
     blocks: Arc<Chunk>,
     /// Whether it has the snow it should have.
     snowed: bool,
-    buried: Option<Arc<HashMap<IVec3, u8>>>,
-    fills: Option<Arc<HashMap<IVec3, u8>>>,
-    stripped: HashSet<IVec3>,
+    buried: Option<Arc<Places<IVec3, u8>>>,
+    fills: Option<Arc<Places<IVec3, u8>>>,
+    stripped: PlaceSet<IVec3>,
 }
 
 impl World {
@@ -276,7 +277,7 @@ pub enum Question {
 pub enum Answer {
     Warmth(IVec3, Option<Vec<Option<f32>>>),
     Temperature(f32),
-    Stress(ChunkPos, HashMap<IVec3, f32>),
+    Stress(ChunkPos, Places<IVec3, f32>),
     StressOfPlacing(Vec<(IVec3, Block)>, f32),
     Surfaces(Vec<Surface>),
     Flowing(Option<Flowing>),
@@ -297,7 +298,8 @@ impl Sim {
             }
             Question::Surfaces => {
                 let here = self.player.pos.floor().as_ivec3();
-                let is_seen = |s: &Surface| (s.x - here.x).abs().max((s.z - here.z).abs()) <= water::SHOWN as i32 / 2;
+                let is_seen =
+                    |s: &Surface| wrap(s.x - here.x).abs().max(wrap(s.z - here.z).abs()) <= water::SHOWN as i32 / 2;
                 Answer::Surfaces(self.world.surfaces().filter(is_seen).collect())
             }
             Question::Flowing(p) => {
@@ -372,7 +374,7 @@ impl Teller {
         let centers = if is_first { Vec::new() } else { vec![ChunkPos::containing(sim.player.pos)] };
         let near = (sim.world.load_radius() + 2).pow(2);
         let is_near = |pos: ChunkPos| is_first || chunks_from(&centers, pos) <= near;
-        let is_seen = |p: Vec3| is_near(ChunkPos::containing(p));
+        let is_seen = |p: Point| is_near(ChunkPos::containing(p));
         let (chunks, unloaded, changes) = self.tell_chunks(&sim.world, &centers, is_near, most);
         // That comes with how it was made, as it's mostly still the same.
         let land = sim.world.land.news(&mut self.land, chunks.iter().map(|chunk| chunk.pos), most);

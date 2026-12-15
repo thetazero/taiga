@@ -5,7 +5,7 @@ use crate::light::Lights;
 use glam::{DVec3, IVec2, IVec3, Vec3, Vec4};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::climate::under_clouds;
-use taiga_sim::{ChunkPos, Sim};
+use taiga_sim::{ChunkPos, Point, Sim};
 
 /// What falls the same way.
 struct Kind {
@@ -60,9 +60,9 @@ pub struct Precipitation {
 }
 
 impl Precipitation {
-    pub fn around(sim: &Sim, lights: &Lights, eye: Vec3, time: f64, underwater: bool) -> Self {
+    pub fn around(sim: &Sim, lights: &Lights, eye: Point, time: f64, underwater: bool) -> Self {
         // Over the clouds, what falls under them is still seen.
-        let here = sim.weather().at(under_clouds(sim.player.pos));
+        let here = sim.weather().at(under_clouds(sim.player.pos.raw()));
         let strengths = [here.snowfall, here.storm, here.severity, here.rain, here.rain];
         // Seen from below the water, they'd be as clear as if there were none in between.
         let count = |i: usize| if underwater { 0 } else { (KINDS[i].count * strengths[i]) as u32 };
@@ -86,11 +86,11 @@ impl Precipitation {
 }
 
 /// The GPU's numbers aren't precise enough for how long the world has been there, so this does that part.
-fn fallen(kind: &Kind, time: f64, eye: Vec3) -> [Vec4; PACES] {
+fn fallen(kind: &Kind, time: f64, eye: Point) -> [Vec4; PACES] {
     let splash = (time / SPLASH_TIME).rem_euclid(SPLASHES_REPEAT) as f32;
     std::array::from_fn(|i| {
         let pace = kind.paces[0] + (kind.paces[1] - kind.paces[0]) * i as f32 / (PACES - 1) as f32;
-        let moved = (kind.fall * pace).as_dvec3() * time - eye.as_dvec3();
+        let moved = (kind.fall * pace).as_dvec3() * time - eye.raw().as_dvec3();
         (moved / f64::from(kind.size)).rem_euclid(DVec3::ONE).as_vec3().extend(splash)
     })
 }
@@ -106,8 +106,8 @@ fn ground(sim: &Sim, lights: &Lights, corner: IVec2) -> Vec<[u8; 4]> {
             y += 1;
         }
         let (p, block) = (IVec3::new(at.x, y, at.y), chunk.get(x, y, z));
-        let is_stepped =
-            sim.world.is_lower_step(p, p.as_vec3() + 0.25) || sim.world.is_lower_step(p, p.as_vec3() + 0.75);
+        let is_stepped = sim.world.is_lower_step(p, Point::from(p.as_vec3() + 0.25))
+            || sim.world.is_lower_step(p, Point::from(p.as_vec3() + 0.75));
         let height = match block {
             _ if block.is_water() => sim.world.fill(p),
             _ if is_stepped => 0.5,
@@ -130,7 +130,7 @@ mod tests {
         // After years, which the GPU's numbers would be far too coarse for.
         let (kind, time) = (&KINDS[2], 1e7);
         let eye = Vec3::new(-300.0, 60.0, 5000.0);
-        let place = |eye: Vec3| (fallen(kind, time, eye)[3].truncate() + eye / kind.size).fract_gl();
+        let place = |eye: Vec3| (fallen(kind, time, eye.into())[3].truncate() + eye / kind.size).fract_gl();
         let off = (place(eye) - place(eye + Vec3::new(7.0, 0.5, -3.0)) + 0.5).fract_gl() - 0.5;
         assert!(off.length() < 1e-3, "{off}");
     }

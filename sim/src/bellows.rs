@@ -1,7 +1,7 @@
 //! Bellows: while they're pumped, the fires next to them burn faster, and give off that much more heat.
 
-use crate::hash::HashMap;
 use crate::heat::SIDES;
+use crate::places::Places;
 use crate::{Block, Sim, Sound, TICK};
 use glam::IVec3;
 
@@ -13,12 +13,12 @@ pub(crate) const STROKE: f32 = 0.6;
 const SETTLES: f32 = 3.0;
 
 /// How hard a fire is blown on, 0 to 1.
-fn blown(all: &HashMap<IVec3, f32>, fire: IVec3) -> f32 {
+fn blown(all: &Places<IVec3, f32>, fire: IVec3) -> f32 {
     all.get(&fire).map_or(0.0, |left| (left / SETTLES).min(1.0))
 }
 
 /// How many times as fast as usual a fire burns.
-pub(crate) fn burns(all: &HashMap<IVec3, f32>, fire: IVec3) -> f32 {
+pub(crate) fn burns(all: &Places<IVec3, f32>, fire: IVec3) -> f32 {
     1.0 + (BLOWN - 1.0) * blown(all, fire)
 }
 

@@ -11,13 +11,14 @@ use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::drops::Drop;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
+use crate::places::{PlaceSet, same};
 use crate::players::Crowd;
 use crate::senses::Creature;
-use crate::{Block, ChunkPos, DAY, Item, Land, Sim, Sound, TICK, World, fish};
-use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
+use crate::{Block, ChunkPos, DAY, Flat, Item, Land, Point, Sim, Sound, TICK, World, fish};
+use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::LazyLock;
@@ -235,12 +236,12 @@ impl Lodge {
         (lodge.stack.len() >= 5).then_some(lodge)
     }
 
-    pub(crate) fn xz(&self) -> Vec2 {
-        self.middle.as_vec3().xz() + 0.5
+    pub(crate) fn xz(&self) -> Flat {
+        Flat::from(self.middle.as_vec3().xz() + 0.5)
     }
 
     /// Whether beavers here could live in it.
-    pub(crate) fn is_home(&self, pos: Vec2) -> bool {
+    pub(crate) fn is_home(&self, pos: Flat) -> bool {
         self.xz().distance(pos) < HOME
     }
 
@@ -297,7 +298,7 @@ impl Lodge {
     }
 
     /// The way from where a beaver sleeps to the pile, or else up to the surface.
-    fn way(&self, habit: f32, to_pile: bool) -> [Vec3; 5] {
+    fn way(&self, habit: f32, to_pile: bool) -> [Point; 5] {
         let (out, side) = (self.out.as_vec3(), Vec3::new(-self.out.z as f32, 0.0, self.out.x as f32));
         let middle = self.middle.as_vec3() + Vec3::new(0.5, GAP, 0.5);
         let outside = middle + out * OUTSIDE as f32;
@@ -307,11 +308,11 @@ impl Lodge {
             outside + Vec3::Y * -0.46
         };
         [
-            middle - out * 0.65 + side * (habit - 0.5) * 2.0,
-            middle + out,
-            middle + out - Vec3::Y * 1.9,
-            outside - Vec3::Y * 1.9,
-            end,
+            Point::from(middle - out * 0.65 + side * (habit - 0.5) * 2.0),
+            Point::from(middle + out),
+            Point::from(middle + out - Vec3::Y * 1.9),
+            Point::from(outside - Vec3::Y * 1.9),
+            end.into(),
         ]
     }
 
@@ -321,11 +322,11 @@ impl Lodge {
     }
 }
 
-fn length(way: &[Vec3]) -> f32 {
+fn length(way: &[Point]) -> f32 {
     way.windows(2).map(|w| w[0].distance(w[1])).sum()
 }
 
-fn along(way: &[Vec3], mut far: f32) -> Vec3 {
+fn along(way: &[Point], mut far: f32) -> Point {
     for w in way.windows(2) {
         let long = w[0].distance(w[1]);
         if far <= long {
@@ -360,7 +361,7 @@ static PLACES: LazyLock<Vec<IVec2>> = LazyLock::new(|| {
 
 /// A beaver without a lodge that looks for a place for one.
 pub(crate) struct Search {
-    pub pos: Vec2,
+    pub pos: Flat,
     /// Whether it'll be as if it had long lived there.
     pub old: bool,
     /// How many of `PLACES` it looked at.
@@ -370,7 +371,7 @@ pub(crate) struct Search {
 }
 
 impl Search {
-    pub fn new(pos: Vec2, old: bool) -> Self {
+    pub fn new(pos: Flat, old: bool) -> Self {
         Self { pos, old, looked_at: 0, known: Known::default() }
     }
 }
@@ -384,24 +385,12 @@ pub struct Lodges {
     /// Whether the world has had them before, so that new ones don't turn up in sight.
     pub(crate) known: bool,
     /// What's yet to be put into the world: the lodges that are new or changed.
-    pub(crate) dirty: HashSet<IVec3>,
+    pub(crate) dirty: PlaceSet<IVec3>,
 }
 
 impl Lodges {
-    /// Move everything to where it's the closest to the player: see `torus`.
-    pub(crate) fn turn(&mut self, point: impl Fn(Vec2) -> Vec2, cell: impl Fn(IVec3) -> IVec3) {
-        self.searches.iter_mut().for_each(|s| s.pos = point(s.pos));
-        for lodge in &mut self.all {
-            let by = cell(lodge.middle) - lodge.middle;
-            lodge.middle += by;
-            lodge.felled.iter_mut().for_each(|p| *p += IVec2::new(by.x, by.z));
-            lodge.trees.iter_mut().chain(&mut lodge.stack).for_each(|p| *p += by);
-        }
-        self.dirty = std::mem::take(&mut self.dirty).into_iter().map(cell).collect();
-    }
-
     /// The lodge where a beaver here lives.
-    pub(crate) fn home(&self, pos: Vec2) -> Option<usize> {
+    pub(crate) fn home(&self, pos: Flat) -> Option<usize> {
         let near = (0..self.all.len()).filter(|&i| !self.all[i].dry && self.all[i].is_home(pos));
         near.min_by(|&a, &b| self.all[a].xz().distance(pos).total_cmp(&self.all[b].xz().distance(pos)))
     }
@@ -476,7 +465,7 @@ impl Lodges {
         &mut self,
         land: &Land,
         time: f64,
-        unseen: impl Fn(Vec2) -> bool,
+        unseen: impl Fn(Flat) -> bool,
         mut random: impl FnMut() -> f32,
     ) {
         for i in 0..self.all.len() {
@@ -546,8 +535,8 @@ fn gives_way(here: Block, work: Block) -> bool {
 }
 
 /// What's different about the land where beavers felled a tree.
-fn without_tree(land: &Land, tree: &Tree, felled: &HashSet<(i32, i32)>) -> Vec<(IVec3, Block)> {
-    let leaves = land.leaves(tree, |other| !felled.contains(&(other.x, other.z)));
+fn without_tree(land: &Land, tree: &Tree, felled: &PlaceSet<IVec2>) -> Vec<(IVec3, Block)> {
+    let leaves = land.leaves(tree, |other| !felled.contains(&IVec2::new(other.x, other.z)));
     let trunk = (1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z));
     let mut cells: HashMap<_, _> = leaves.into_iter().chain(trunk).map(|p| (p, Block::Air)).collect();
     cells.insert(IVec3::new(tree.x, tree.y + 1, tree.z), Block::Stump);
@@ -643,7 +632,7 @@ impl World {
     }
 
     /// Put a lodge, its pile and its stumps into the world, or change them.
-    fn show_lodge(&mut self, lodge: &Lodge, felled: &HashSet<(i32, i32)>, is_new: bool, now: bool) {
+    fn show_lodge(&mut self, lodge: &Lodge, felled: &PlaceSet<IVec2>, is_new: bool, now: bool) {
         let land = self.land.clone();
         if is_new {
             for (p, block) in lodge.blocks(&land) {
@@ -659,7 +648,7 @@ impl World {
         }
         for tree in &lodge.felled {
             let base = land.grown_tree(tree.x.div_euclid(TREE_CELL), tree.y.div_euclid(TREE_CELL));
-            let base = base.filter(|t| (t.x, t.z) == (tree.x, tree.y));
+            let base = base.filter(|t| same(IVec2::new(t.x, t.z), *tree));
             // It may have grown since, or only then.
             let grown = self.grown_tree_in(tree.x, tree.y).filter(|_| now);
             let Some(tree) = grown.or(base) else { continue };
@@ -689,7 +678,7 @@ impl Sim {
         if dirty.is_empty() {
             return;
         }
-        let felled: HashSet<_> = lodges.all.iter().flat_map(|l| l.felled.iter().map(|t| (t.x, t.y))).collect();
+        let felled: PlaceSet<_> = lodges.all.iter().flat_map(|l| l.felled.iter().copied()).collect();
         for lodge in lodges.all.iter_mut().filter(|l| dirty.contains(&l.middle)) {
             // The top of it.
             let top = lodge.middle + IVec3::Y * 2;
@@ -729,7 +718,7 @@ impl Sim {
     }
 
     /// Where a beaver that's come near a player is, if it's in its lodge: which it is if it's asleep, and in winter.
-    pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Vec3)> {
+    pub(crate) fn in_lodge(&self, animal: &Animal) -> Option<(Den, Point)> {
         let lodges = &self.animals.ecology.lodges;
         let lodge = &lodges.all[lodges.home(animal.pos.xz())?];
         let in_bed = self.season() == Season::Winter || animal.kind.sleeps(self.hour(), animal.habit);
@@ -742,13 +731,13 @@ impl Sim {
         let lodges = &self.animals.ecology.lodges.all;
         // It may have been loaded there.
         if animal.den.is_none()
-            && let Some(lodge) = lodges.iter().find(|l| !l.dry && l.middle.as_vec3().distance(animal.pos) < 8.0)
+            && let Some(lodge) = lodges.iter().find(|l| !l.dry && animal.pos.distance(l.middle.as_vec3()) < 8.0)
         {
             let way = lodge.way(animal.habit, false);
             let inside = length(&way[..4]) as i32 * 4;
             let distance = |far: f32| along(&way, far).distance(animal.pos);
             let nearest = (0..=inside).map(|i| i as f32 / 4.0).min_by(|a, b| distance(*a).total_cmp(&distance(*b)));
-            let from = animal.pos - lodge.middle.as_vec3() - Vec3::new(0.5, 0.0, 0.5);
+            let from = animal.pos - lodge.middle.as_vec3().into() - Vec3::new(0.5, 0.0, 0.5);
             let in_room = from.with_y(0.0).abs().max_element() < 1.6 && (-0.8..2.0).contains(&from.y);
             let far = nearest.filter(|&far| in_room || (far > 2.0 && distance(far) < 0.7));
             animal.den = far.map(|far| Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
@@ -782,7 +771,7 @@ impl Sim {
         };
         if den.to_pile && den.far >= end - 0.05 && den.wait < -EATS - end / SWIMS && !scared {
             // It's been long enough. It goes back.
-            den.wait = RESTS.0 + (RESTS.1 - RESTS.0) * hash01(self.ticks, animal.pos.x as i32, 0);
+            den.wait = RESTS.0 + (RESTS.1 - RESTS.0) * hash01(self.ticks, animal.pos.x.raw() as i32, 0);
         }
         let way = if den.to_pile { way } else { to_surface };
         let speed = if scared { DARTS } else { SWIMS } * TICK;
@@ -1012,6 +1001,7 @@ impl Kind {
 mod tests {
     use super::*;
     use crate::made;
+    use glam::Vec2;
 
     #[test]
     fn beavers_live_where_there_is_water_now() {
@@ -1019,7 +1009,7 @@ mod tests {
         let land = sim.world.land.clone();
         let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
         let mut lodges = Lodges::default();
-        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake, false)], &Vec2::ZERO.into());
+        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake.into(), false)], &Vec2::ZERO.into());
         let pos = lodges.all[0].xz();
         assert!(lodges.home(pos).is_some());
 

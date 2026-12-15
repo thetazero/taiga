@@ -116,7 +116,7 @@ fn big_fish_get_at_bait_in_a_corner() {
     let mut sim = fishing_for(Kind::Pike, MEAT);
     let line = sim.line.as_mut().unwrap();
     let float = line.pos.floor().as_ivec3();
-    (line.pos.x, line.pos.z) = (float.x as f32 + 0.99, float.z as f32 + 0.99);
+    (line.pos.x, line.pos.z) = ((float.x as f32 + 0.99).into(), (float.z as f32 + 0.99).into());
     for y in -5..=0 {
         for side in [IVec3::X, IVec3::Z] {
             sim.world.set(float + side + IVec3::Y * y, Block::Stone);
@@ -209,7 +209,7 @@ fn fish_bite_through_a_hole_in_ice() {
     }
     sim.player.look(0.0, -0.7);
     click(&mut sim);
-    assert!(bites(&mut sim, 60, quietly), "{}", sim.line.unwrap().pos - feet.as_vec3());
+    assert!(bites(&mut sim, 60, quietly), "{}", sim.line.unwrap().pos - feet.as_vec3().into());
 }
 
 #[test]

@@ -1,11 +1,11 @@
 use crate::common::{self, load};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::ecology::Ecology;
 use taiga_sim::nests::{CLUTCH, FLEDGES, HATCHES, Nest};
 use taiga_sim::species::Site;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, Crowd, DAY, Input, Item, Sim};
+use taiga_sim::{Animal, Block, Crowd, DAY, Flat, Input, Item, Point, Sim};
 
 /// Noon, once the snow is gone.
 const THAWED: f64 = 21.5 * DAY;
@@ -18,8 +18,8 @@ fn wait(sim: &mut Sim, seconds: u32) {
     }
 }
 
-fn nest(kind: Kind, pos: Vec2, eggs: usize, time: f64) -> Nest {
-    let mut nest = Nest::new(kind, MOTHER.id, pos);
+fn nest(kind: Kind, pos: impl Into<Flat>, eggs: usize, time: f64) -> Nest {
+    let mut nest = Nest::new(kind, MOTHER.id, pos.into());
     nest.eggs = vec![time; eggs];
     nest
 }
@@ -49,7 +49,7 @@ fn at_nest(kind: Kind, eggs: usize) -> (Sim, IVec3) {
 /// The player stands by a nest on the ground and looks at it.
 fn look_at(sim: &mut Sim, p: IVec3) {
     let at = p.as_vec3() + Vec3::new(0.5, 0.1, 0.5);
-    sim.player.pos = at + Vec3::new(0.0, 0.4, 1.0);
+    sim.player.pos = Point::from(at + Vec3::new(0.0, 0.4, 1.0));
     sim.player.previous_pos = sim.player.pos;
     let to = (at - sim.player.eye(1.0)).normalize();
     (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
@@ -74,7 +74,11 @@ fn birds_lay_eggs_everywhere() {
     e.advance(&Vec2::ZERO.into(), 20.0 * DAY, &Crowd::default());
     e.advance(&Vec2::ZERO.into(), THAWED, &Crowd::default());
     for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some() && !k.is_raptor() && *k != Kind::Goose) {
-        let far = e.nests.iter().filter(|n| n.kind == kind && !n.eggs.is_empty() && n.pos.length() > 150.0).count();
+        let far = e
+            .nests
+            .iter()
+            .filter(|n| n.kind == kind && !n.eggs.is_empty() && n.pos.distance(Vec2::ZERO) > 150.0)
+            .count();
         // These have only just come back, to the few trees that they like.
         let few = matches!(kind, Kind::Warbler | Kind::Chaffinch | Kind::Robin);
         assert!(far > if few { 0 } else { 3 }, "{kind:?} {far}");
@@ -138,7 +142,7 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
             break;
         }
     }
-    let in_nest = |p2: &Vec3| p2.distance(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5)) < 0.5;
+    let in_nest = |p2: &Point| p2.distance(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5)) < 0.5;
     assert_eq!(hers(&sim).iter().filter(|p| in_nest(p)).count(), 2, "{:?}", hers(&sim));
     // She may have laid another since.
     let time = sim.time;
@@ -161,7 +165,7 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
 fn a_bird_comes_back_to_its_eggs() {
     let (mut sim, p) = at_nest(Kind::Jay, 2);
     let far = sim.player.pos + Vec3::new(45.0, 0.0, 5.0);
-    let pos = sim.world.prepare(far.x as i32, far.z as i32);
+    let pos = sim.world.prepare(far.x.floor() as i32, far.z.floor() as i32);
     let mut mother = Animal::at(Kind::Jay, pos);
     mother.life = MOTHER;
     sim.animals.all.push(mother);

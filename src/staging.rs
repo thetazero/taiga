@@ -65,7 +65,7 @@ impl Moored {
     /// Put it on the water. `rowers` are who's left to sit in the boats.
     pub fn launch(&self, sim: &mut Sim, rowers: &mut impl Iterator<Item = PlayerId>) {
         sim.world.prepare(self.at.x.floor() as i32, self.at.y.floor() as i32);
-        let place = sim.world.place_to_float(self.at).expect("there's no water for the boat");
+        let place = sim.world.place_to_float(self.at.into()).expect("there's no water for the boat");
         let mut boat = Boat::at(place, self.yaw.to_radians());
         boat.sections = self.sections.clone();
         boat.rowers =

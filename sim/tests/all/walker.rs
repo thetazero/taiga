@@ -106,7 +106,7 @@ fn walls_and_closed_doors_stop_it() {
         for _ in 0..40 {
             run(&mut sim, 0.5);
             let Some(walker) = sim.walkers.first() else { break };
-            let d = (walker.pos - middle(feet)).abs();
+            let d = (walker.pos - middle(feet).into()).abs();
             got_in |= d.x < 2.5 && d.z < 2.5;
         }
         assert_eq!(got_in, gets_in, "{bottom:?}");

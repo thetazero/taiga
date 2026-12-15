@@ -5,7 +5,7 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::CRATE_HOLDS;
 use taiga_sim::sleds::{CRATES, Loaded, Puller};
-use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Sim, Sled, Vessel};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim, Sled, Vessel};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -40,8 +40,8 @@ fn walk(sim: &mut Sim, walk: Vec2, seconds: f32) -> f32 {
     (sim.player.pos - start).with_y(0.0).length()
 }
 
-fn look_at(sim: &mut Sim, p: Vec3) {
-    let to = (p - sim.player.eye(1.0)).normalize();
+fn look_at(sim: &mut Sim, p: impl Into<Point>) {
+    let to = (p.into() - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
 }
 
@@ -202,7 +202,7 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
     }
     let sled = &sim.sleds[0];
     assert!(sled.pulled.is_some() && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
-    assert!(sled.pos.z < middle.z as f32);
+    assert!(sled.pos.z - middle.z < 0.0);
 }
 
 /// On a lake on a day, with a sled and nothing else by them.
@@ -210,7 +210,7 @@ fn on_ice(day: f64) -> (Sim, IVec3) {
     let p = common::shallows();
     let mut sim = common::new(3);
     sim.time = day * DAY;
-    sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.01, 0.5);
+    sim.player.pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.01, 0.5));
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.world.prepare(p.x, p.z);
@@ -307,7 +307,7 @@ fn sleds_glide_over_the_edges_of_steps() {
     take_rope(&mut sim);
     let glides = sim.slows();
     // Its middle is over the edge.
-    sim.sleds[0].pos.x = middle.x as f32 + 1.2;
+    sim.sleds[0].pos.x = (middle.x as f32 + 1.2).into();
     walk(&mut sim, Vec2::ZERO, 0.1);
     assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
     assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
@@ -380,13 +380,13 @@ fn hauled(snow: Option<Block>, by_deer: bool, seconds: f32) -> f32 {
         hold(&mut sim, Some(Item::Fiber));
     }
     // Along z, where it's open the farthest.
-    sim.player.pos = sim.sleds[0].pos - Vec3::Z * 2.0;
+    sim.player.pos = Point::from(sim.sleds[0].pos - Point::from(Vec3::Z * 2.0));
     let start = sim.sleds[0].pos;
     (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
     for _ in 0..(seconds * 60.0) as u32 {
         // Not out of its sight, nor off the open ground.
         let waits = by_deer && sim.player.pos.distance(sim.animals.all[0].pos) > 6.0;
-        let ahead = sim.player.pos.z > middle.z as f32 - 18.0 && !waits;
+        let ahead = sim.player.pos.z - middle.z > -18.0 && !waits;
         walk(&mut sim, if ahead { Vec2::Y } else { Vec2::ZERO }, 0.017);
     }
     assert!(sim.sleds[0].pulled.is_some());

@@ -2,11 +2,11 @@
 
 use crate::animals::Kind;
 use crate::climate::YEAR;
-use crate::hash::HashSet;
 use crate::noise::hash01;
 use crate::paths::{Aim, Through};
-use crate::{Animal, DAY, Sim};
-use glam::{Vec2, Vec3, Vec3Swizzles};
+use crate::places::PlaceSet;
+use crate::{Animal, DAY, Flat, Point, Sim};
+use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How many days a year has.
@@ -48,8 +48,8 @@ impl Default for Life {
 
 impl Life {
     /// Of a grown animal that turned up here. They aren't all the same age.
-    pub(crate) fn grown(kind: Kind, at: Vec2) -> Self {
-        let share = hash01(0xA6E, (at.x * 16.0) as i32, (at.y * 16.0) as i32);
+    pub(crate) fn grown(kind: Kind, at: Flat) -> Self {
+        let share = hash01(0xA6E, (at.x.raw() * 16.0) as i32, (at.z.raw() * 16.0) as i32);
         let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * share;
         Self { age, ..Self::default() }
     }
@@ -111,7 +111,7 @@ impl Animal {
     }
 
     /// Where its mother is, if it's young and too far from her.
-    pub(crate) fn strayed_from(&self) -> Option<Vec3> {
+    pub(crate) fn strayed_from(&self) -> Option<Point> {
         let close = if self.following { COMES_CLOSE } else { STAYS_CLOSE };
         self.mother_at.filter(|m| self.is_young() && m.xz().distance(self.pos.xz()) > close)
     }
@@ -123,7 +123,7 @@ impl Sim {
         let mother = animal.strayed_from();
         animal.following = mother.is_some();
         let mother = mother?;
-        let goal = || HashSet::from_iter([self.world.cell_under(mother)]);
+        let goal = || PlaceSet::from_iter([self.world.cell_under(mother)]);
         if self.finds_way(animal, Aim::Mother, (Through::Nothing, true), goal) != Some(true) {
             return None;
         }

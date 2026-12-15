@@ -18,16 +18,17 @@ use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::YEAR;
-use crate::ecology::Roamer;
+use crate::ecology::{AreaPos, Roamer};
 use crate::food::{self, Hung};
 use crate::generate::Species;
 use crate::hash::{HashMap, HashSet};
 use crate::ice::{self, Melting};
+use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
 use crate::torus::{wrap, wrap_chunk};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Point, Sim, Sown, World, young};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -70,10 +71,10 @@ struct Parts {
     blocks: Option<Arc<crate::chunk::Chunk>>,
     snowed: Option<f64>,
     waters: Option<Arc<Vec<ice::Water>>>,
-    buried: Option<Arc<HashMap<IVec3, u8>>>,
-    fills: Option<Arc<HashMap<IVec3, u8>>>,
-    cut: Option<Arc<HashMap<IVec3, f64>>>,
-    taken: Option<Arc<HashSet<IVec3>>>,
+    buried: Option<Arc<Places<IVec3, u8>>>,
+    fills: Option<Arc<Places<IVec3, u8>>>,
+    cut: Option<Arc<Places<IVec3, f64>>>,
+    taken: Option<Arc<PlaceSet<IVec3>>>,
     growing: Option<Arc<Vec<saplings::Growing>>>,
     tended: Option<i64>,
 }
@@ -96,7 +97,7 @@ fn wrapped(p: IVec3) -> IVec3 {
 
 impl Parts {
     fn chunk(&self) -> Chunk {
-        fn sorted<V: Copy>(map: &Option<Arc<HashMap<IVec3, V>>>) -> Vec<(u32, V)> {
+        fn sorted<V: Copy>(map: &Option<Arc<Places<IVec3, V>>>) -> Vec<(u32, V)> {
             let mut all: Vec<_> = map.iter().flat_map(|m| m.iter()).map(|(p, v)| (within(*p), *v)).collect();
             all.sort_unstable_by_key(|v| v.0);
             all
@@ -221,7 +222,7 @@ impl Sim {
             ..Dropped::default()
         };
         let inventory = without_line(&self.inventory, self.line.as_ref());
-        drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, p.pos)));
+        drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, p.pos.raw())));
         let mut guests = Vec::new();
         for p in self.others.iter().chain(&self.away) {
             let (guest, inventory) = guest(p);
@@ -233,15 +234,15 @@ impl Sim {
             age: d.age.max(0.0),
             worn: d.worn,
             points: d.points.filter(|_| !d.flying),
-            ..dropped(d.item, d.batch, d.pos)
+            ..dropped(d.item, d.batch, d.pos.raw())
         }));
         // What blocks that are falling will give. Leaves may give no sticks.
         let falling = self.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f.middle(), g)));
-        drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p)));
+        drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p.raw())));
 
         let ecology = &self.animals.ecology;
         let mut roamers: Vec<_> =
-            ecology.roamers.iter().map(|r| roamer(r.kind, r.pos, r.food, r.health, r.life)).collect();
+            ecology.roamers.iter().map(|r| roamer(r.kind, r.pos.raw(), r.food, r.health, r.life)).collect();
         roamers.iter_mut().zip(&ecology.roamers).for_each(|(saved, r)| {
             (saved.hibernating, saved.carries) = (r.hibernating, r.carries.map(|b| b.name().into()));
         });
@@ -249,7 +250,7 @@ impl Sim {
         for flock in &self.animals.flocks {
             let at = flock.lands().into_iter();
             roamers.extend(
-                at.flat_map(|at| flock.geese.iter().map(move |g| roamer(g.kind, at, g.food, g.health, g.life))),
+                at.flat_map(|at| flock.geese.iter().map(move |g| roamer(g.kind, at.raw(), g.food, g.health, g.life))),
             );
         }
         let world = &self.world;
@@ -260,7 +261,7 @@ impl Sim {
             version: VERSION,
             seed: world.seed(),
             time: self.time,
-            pos: p.body.unwrap_or(p.pos),
+            pos: p.body.unwrap_or(p.pos).raw(),
             yaw: p.yaw,
             pitch: p.pitch,
             // So that loading doesn't break a fall.
@@ -299,7 +300,7 @@ impl Sim {
                 .sleds
                 .iter()
                 .map(|s| Sled {
-                    pos: s.pos,
+                    pos: s.pos.raw(),
                     yaw: s.yaw,
                     wheels: s.wheels,
                     rolling: s.rolling,
@@ -311,7 +312,11 @@ impl Sim {
                 .collect(),
             boats: self.boats.iter().map(|b| boat(b, self.id)).collect(),
             drops,
-            walkers: self.walkers.iter().map(|w| SavedWalker { pos: w.pos, yaw: w.yaw, formed: w.formed }).collect(),
+            walkers: self
+                .walkers
+                .iter()
+                .map(|w| SavedWalker { pos: w.pos.raw(), yaw: w.yaw, formed: w.formed })
+                .collect(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
             animals: self
                 .animals
@@ -319,7 +324,7 @@ impl Sim {
                 .iter()
                 .map(|a| SavedAnimal {
                     kind: a.kind.name().into(),
-                    pos: a.pos,
+                    pos: a.pos.raw(),
                     yaw: a.yaw,
                     health: a.health,
                     food: a.food,
@@ -343,8 +348,8 @@ impl Sim {
             areas: ecology
                 .areas
                 .iter()
-                .map(|(&at, a)| Area {
-                    at,
+                .map(|(at, a)| Area {
+                    at: at.saved(),
                     greens: a.plants[0].eaten,
                     berries: a.plants[1].eaten,
                     moss: a.plants[2].eaten,
@@ -366,7 +371,7 @@ impl Sim {
                 .map(|n| Nest {
                     kind: n.kind.name().into(),
                     mother: n.mother,
-                    pos: n.pos,
+                    pos: n.pos.raw(),
                     y: n.place.map(|p| p.y),
                     built: n.built,
                     eggs: n.eggs.clone(),
@@ -450,7 +455,6 @@ impl Sim {
     /// Once everything has been loaded.
     fn loaded(&mut self) {
         self.world.time = self.time;
-        self.turn_to_player();
         self.clear_cursor();
         self.keep_loaded();
         // First what's been generated. The rest takes longer.
@@ -477,7 +481,7 @@ impl Sim {
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
         self.time = state.time;
         // That's a bit over the ground.
-        (self.player.pos, self.player.previous_pos) = (state.pos, state.pos);
+        (self.player.pos, self.player.previous_pos) = (in_the_middle(state.pos), in_the_middle(state.pos));
         (self.player.yaw, self.player.pitch, self.player.velocity.y) = (state.yaw, state.pitch, state.falling);
         (self.vitals.health, self.vitals.warmth, self.vitals.food) = (state.health, state.warmth, state.food);
         if let Some(death) = &state.death {
@@ -539,7 +543,13 @@ impl Sim {
             }
         }
         for &SavedWalker { pos, yaw, formed } in &state.walkers {
-            self.walkers.push(crate::Walker { pos, previous_pos: pos, yaw, formed, ..crate::Walker::at(pos) });
+            self.walkers.push(crate::Walker {
+                pos: pos.into(),
+                previous_pos: pos.into(),
+                yaw,
+                formed,
+                ..crate::Walker::at(pos)
+            });
         }
         for h in &state.heat {
             self.heat.restore(h.section, h.temperatures.clone());
@@ -555,7 +565,8 @@ impl Sim {
             let Some(kind) = known(Kind::named(&a.kind), &a.kind, unclear) else { continue };
             let mut animal = Animal::at(kind, a.pos);
             (animal.food, animal.hibernating, animal.asleep) = (a.food, a.hibernating, a.asleep);
-            (animal.pos, animal.previous_pos, animal.yaw, animal.health) = (a.pos, a.pos, a.yaw, a.health);
+            (animal.pos, animal.previous_pos, animal.yaw, animal.health) =
+                (a.pos.into(), a.pos.into(), a.yaw, a.health);
             animal.life = self.load_life(&a.life);
             animal.carries = carried(&a.carries, unclear);
             self.animals.all.push(animal);
@@ -567,7 +578,7 @@ impl Sim {
             let carries = carried(&r.carries, unclear);
             self.animals.ecology.roamers.push(Roamer {
                 kind,
-                pos,
+                pos: pos.into(),
                 food,
                 health,
                 hibernating,
@@ -585,8 +596,9 @@ impl Sim {
         let ecology = &mut self.animals.ecology;
         for a in &state.areas {
             let Area { greens, berries, trees, water, tidbits, .. } = *a;
-            ecology.add_area(a.at, a.snow, crate::ecology::Eaten { greens, berries, trees, water, tidbits });
-            ecology.add_moss(a.at, a.moss);
+            let at = AreaPos::new(a.at.0, a.at.1);
+            ecology.add_area(at, a.snow, crate::ecology::Eaten { greens, berries, trees, water, tidbits });
+            ecology.add_moss(at, a.moss);
         }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
@@ -599,7 +611,7 @@ impl Sim {
             let Some(kind) = known(Kind::named(&n.kind).filter(|k| k.nests().is_some()), &n.kind, unclear) else {
                 continue;
             };
-            let mut nest = crate::nests::Nest::new(kind, n.mother, n.pos);
+            let mut nest = crate::nests::Nest::new(kind, n.mother, n.pos.into());
             nest.place = n.y.map(|y| IVec3::new(n.pos.x.floor() as i32, y, n.pos.y.floor() as i32));
             (nest.built, nest.eggs) = (n.built, n.eggs.clone());
             ecology.last_id = ecology.last_id.max(n.mother);
@@ -778,7 +790,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
     let inventory = without_line(&p.inventory, p.line.as_ref());
     let guest = Guest {
         id: p.id.0,
-        pos: p.player.body.unwrap_or(p.player.pos),
+        pos: p.player.body.unwrap_or(p.player.pos).raw(),
         yaw: p.player.yaw,
         pitch: p.player.pitch,
         falling: p.player.velocity.y.min(0.0),
@@ -797,9 +809,14 @@ fn guest(p: &Person) -> (Guest, Inventory) {
     (guest, inventory)
 }
 
+/// Those who have been around the world many times have the same coordinates as anyone else there once they're back.
+fn in_the_middle(pos: Vec3) -> Point {
+    Point::from(pos).near(Point::ZERO)
+}
+
 fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
-    let mut p = Person::new(PlayerId(g.id), g.pos);
-    (p.player.pos, p.player.previous_pos) = (g.pos, g.pos);
+    let mut p = Person::new(PlayerId(g.id), in_the_middle(g.pos));
+    p.player.previous_pos = p.player.pos;
     (p.player.yaw, p.player.pitch, p.player.velocity.y) = (g.yaw, g.pitch, g.falling);
     (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
     if let Some(death) = &g.death {
@@ -828,7 +845,7 @@ fn boat(b: &crate::Boat, player: PlayerId) -> Boat {
         room: s.room.iter().map(|f| f.as_ref().map(fitting)).collect(),
     };
     Boat {
-        pos: b.pos,
+        pos: b.pos.raw(),
         yaw: b.yaw,
         dragged_by_bow: b.dragged.filter(|d| d.0 == player).map(|d| d.1 == Dragged::ByBow),
         water: b.water,

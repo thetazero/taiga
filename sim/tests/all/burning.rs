@@ -20,7 +20,7 @@ fn by_fire(lit: bool) -> (Sim, IVec3) {
 }
 
 fn stand(sim: &mut Sim, at: Vec3, seconds: u32) {
-    sim.player.pos = at;
+    sim.player.pos = at.into();
     for _ in 0..seconds * 60 {
         sim.tick(&Input::default());
     }

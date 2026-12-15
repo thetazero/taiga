@@ -2,14 +2,14 @@ use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, Sim};
 
 const GAME: Item = Item::Meat(Meat::Game, Cure::Raw);
 const YOUNG: Life = Life { age: 1.0, id: 0, mother: 7, tame: false, milk: 0.0 };
 const MOTHER: Life = Life { age: 40.0, id: 7, mother: 0, tame: false, milk: 0.0 };
 
 /// A wide floor at this hour, with the player up on a pillar if they're `away`.
-fn flat(hour: f64, away: bool) -> (Sim, Vec3) {
+fn flat(hour: f64, away: bool) -> (Sim, Point) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
@@ -24,11 +24,11 @@ fn flat(hour: f64, away: bool) -> (Sim, Vec3) {
     if away {
         (0..24).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Stone));
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, if away { 24.001 } else { 0.001 }, 0.5);
-    (sim, feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5))
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, if away { 24.001 } else { 0.001 }, 0.5));
+    (sim, Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5)))
 }
 
-fn add(sim: &mut Sim, kind: Kind, pos: Vec3, life: Life) {
+fn add(sim: &mut Sim, kind: Kind, pos: Point, life: Life) {
     let mut animal = Animal::at(kind, pos);
     (animal.life, animal.health, animal.food) = (life, life.health(kind), 0.6);
     sim.animals.all.push(animal);
@@ -46,7 +46,7 @@ fn the_young_follow_their_mother() {
     for kind in Kind::ALL.into_iter().filter(|k| !k.swims() && !k.flies() && *k != Kind::Beaver) {
         let (mut sim, middle) = flat(if matches!(kind, Kind::Rat | Kind::Wolf) { 19.0 } else { 12.0 }, true);
         add(&mut sim, kind, middle + Vec3::X * 12.0, MOTHER);
-        add(&mut sim, kind, middle - Vec3::new(8.0, 0.0, 8.0), YOUNG);
+        add(&mut sim, kind, Point::from(middle - Vec3::new(8.0, 0.0, 8.0).into()), YOUNG);
         // A wolf's mother would leave.
         for _ in 0..40 {
             sim.animals.all[0].pos = middle + Vec3::X * 12.0;

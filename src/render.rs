@@ -33,8 +33,9 @@ use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
+use taiga_sim::torus::near;
 use taiga_sim::wind::{self, Leaf};
-use taiga_sim::{Block, ChunkPos, Land, Sim, TICK, climate};
+use taiga_sim::{Block, ChunkPos, Flat, Land, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
 /// How the player's hands are seen, in degrees, whatever the field of view is.
@@ -147,11 +148,12 @@ impl Camera {
     /// in the world, rather than its being only the view behind a menu.
     pub fn of_player(sim: &Sim, lights: &Lights, field_of_view: f32, t: f32, playing: bool) -> Self {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
-        let eye = sim.eye(t);
+        let seen_from = sim.eye(t);
+        let eye = seen_from.raw();
         let underwater = sim.world.is_in_water(eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
-        let here = weather.at(climate::under_clouds(sim.player.pos));
+        let here = weather.at(climate::under_clouds(sim.player.pos.raw()));
         // Over the clouds, it's always clear.
         let under = sky::under_clouds(eye.y);
         let clouds = here.clouds * under;
@@ -178,31 +180,31 @@ impl Camera {
             wind: here.wind,
             gusts: wind::waves(sim.time + f64::from(t * TICK)),
             doors: sim.swung_doors(t),
-            precipitation: Precipitation::around(sim, lights, eye, sim.time + f64::from(t * TICK), underwater),
-            flames: flames::paint(sim, eye, wider, t),
-            smoke: smoke::paint(sim, lights, eye, t),
+            precipitation: Precipitation::around(sim, lights, seen_from, sim.time + f64::from(t * TICK), underwater),
+            flames: flames::paint(sim, seen_from, wider, t),
+            smoke: smoke::paint(sim, lights, seen_from, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
-            torches: friends::torches(sim, eye, playing, t),
+            torches: friends::torches(sim, seen_from, playing, t),
             animals: [
                 animals::paint(sim, lights, t),
-                friends::paint(sim, lights, eye, t),
+                friends::paint(sim, lights, seen_from, t),
                 walker::paint(sim, lights, t),
             ]
             .concat(),
             items: [
-                crates::paint(sim, lights, eye),
-                drops::paint(sim, lights, eye, t),
-                sleds::paint(sim, lights, eye, t),
-                if playing { fishing::paint(sim, lights, eye, wider, t) } else { Vec::new() },
+                crates::paint(sim, lights, seen_from),
+                drops::paint(sim, lights, seen_from, t),
+                sleds::paint(sim, lights, seen_from, t),
+                if playing { fishing::paint(sim, lights, seen_from, wider, t) } else { Vec::new() },
                 friends::lines(sim, lights, t),
-                boats::paint(sim, lights, eye, t),
-                flames::sparks(sim, eye, t),
-                falling::paint(sim, lights, eye, t),
-                bees::paint(sim, lights, eye, t),
+                boats::paint(sim, lights, seen_from, t),
+                flames::sparks(sim, seen_from, t),
+                falling::paint(sim, lights, seen_from, t),
+                bees::paint(sim, lights, seen_from, t),
             ]
             .concat(),
-            lids: boats::lids(sim, eye, t),
+            lids: boats::lids(sim, seen_from, t),
             hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
         }
     }
@@ -587,7 +589,7 @@ impl Renderer {
                 self.lights.0.insert(pos, mesh.light.clone());
             }
         }
-        if let Some(map) = self.cover.update(sim.time, player.pos) {
+        if let Some(map) = self.cover.update(sim.time, player.pos.raw()) {
             write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
             self.cover_corner = map.corner();
         }
@@ -601,7 +603,7 @@ impl Renderer {
         // them to load in while walking.
         let most = ((radius - 3) * SIZE) as f32;
         let missing = nearby.iter().filter(|pos| !self.chunks.contains_key(pos));
-        let reach = missing.map(|&pos| distance_to(pos, player.pos)).fold(most, f32::min);
+        let reach = missing.map(|&pos| distance_to(pos, player.pos.raw())).fold(most, f32::min);
         self.near_distance = reach.min(self.near_distance + NEAR_GROWTH);
         self.near_settled = self.near_distance == most;
 
@@ -681,7 +683,7 @@ impl Renderer {
 
     /// Draw the land that the map will show when it's opened here, unless that's done already. Doesn't block.
     pub fn prepare_map(&mut self, sim: &Sim) {
-        let map = map::Map::new(sim.player.pos, glam::Vec2::ZERO);
+        let map = map::Map::new(sim.player.pos.raw(), glam::Vec2::ZERO);
         self.draw_land(map.seen(&hud::Layout::new(self.size)), sim, false);
     }
 
@@ -727,6 +729,7 @@ impl Renderer {
         let breaking = self.breaking.as_ref();
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
+        let eye_block = camera.eye.floor().as_ivec3();
         let globals = Globals {
             view_proj: from_eye,
             unproject,
@@ -743,7 +746,7 @@ impl Renderer {
                 f32::from(textures::FALLING),
                 (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan(),
             ),
-            breaking: breaking.map_or(Vec4::ZERO, |b| b.pos.as_vec3().extend(b.progress)),
+            breaking: breaking.map_or(Vec4::ZERO, |b| near(b.pos, eye_block).as_vec3().extend(b.progress)),
             breaking_layers: [
                 textures::CRACKS.into(),
                 crumbling.into(),
@@ -774,7 +777,11 @@ impl Renderer {
             gusts: camera.gusts,
             doors: std::array::from_fn(|i| {
                 let Some(door) = camera.doors.get(i) else { return [Vec4::ZERO; 2] };
-                [door.at.as_vec3().extend(door.high as f32), Vec4::new(door.hinge.x, door.hinge.y, door.turn, 0.0)]
+                let hinge = Flat::from(door.hinge).near(camera.eye.xz());
+                [
+                    near(door.at, eye_block).as_vec3().extend(door.high as f32),
+                    Vec4::new(hinge.x.raw(), hinge.z.raw(), door.turn, 0.0),
+                ]
             }),
             aurora: Vec4::new(camera.sky.aurora, camera.sky.aurora_time, climate::CLOUDS.start, climate::CLOUDS.end),
             fallen: camera.precipitation.fallen,
@@ -806,7 +813,7 @@ impl Renderer {
         // Those past where the far view starts wouldn't show.
         let is_shown = |pos| {
             let is_near = distance_to(pos, camera.eye) < self.near_distance;
-            is_near && is_visible(bounds(pos), &view_proj) && !camera.is_hidden(bounds(pos))
+            is_near && is_visible(bounds(pos, camera.eye), &view_proj) && !camera.is_hidden(bounds(pos, camera.eye))
         };
         let mut visible: Vec<_> = self.chunks.iter().filter(|(pos, _)| is_shown(**pos)).collect();
         // Nearest first, so that the GPU can skip what they hide.
@@ -1013,14 +1020,14 @@ fn upload<V: bytemuck::NoUninit>(
 
 /// How far a chunk is, horizontally, at its nearest.
 fn distance_to(chunk: ChunkPos, from: Vec3) -> f32 {
-    let (min, max) = bounds(chunk);
+    let (min, max) = bounds(chunk, from);
     let nearest = from.clamp(min, max);
     (nearest - from).with_y(0.0).length()
 }
 
-/// The box a chunk is inside.
-fn bounds(chunk: ChunkPos) -> (Vec3, Vec3) {
-    let min = IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE);
+/// The box a chunk is inside, as seen from somewhere: it may have been loaded from another way around the world.
+fn bounds(chunk: ChunkPos, from: Vec3) -> (Vec3, Vec3) {
+    let min = near(IVec3::new(chunk.x * SIZE, 0, chunk.z * SIZE), from.as_ivec3());
     (min.as_vec3(), (min + IVec3::new(SIZE, HEIGHT, SIZE)).as_vec3())
 }
 

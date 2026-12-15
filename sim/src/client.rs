@@ -2,15 +2,15 @@
 //! this.
 
 use crate::hands::{Button, Use};
-use crate::hash::HashMap;
 use crate::net::Refusal;
 use crate::news::{Answer, ChunkNews, News, Question};
+use crate::places::Places;
 use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
-use crate::{Action, Chest, Forced, Input, Inventory, Player, PlayerId, Sim, TICK, Waypoint};
-use glam::{IVec2, IVec3, Vec3};
+use crate::{Action, Chest, Forced, Input, Inventory, Player, PlayerId, Point, Sim, TICK, Waypoint};
+use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
 
@@ -44,7 +44,7 @@ pub struct Seen {
     ahead: Vec<Change>,
     /// Where the player really is, and was a tick ago, while they're somewhere else to be drawn: see `show`. Adding to that
     /// and taking it off again would round, which could put them over an edge that they're right at.
-    real: Option<(Vec3, Vec3)>,
+    real: Option<(Point, Point)>,
 }
 
 /// What `Sim::foresee` can change.
@@ -52,10 +52,10 @@ struct Own {
     player: Player,
     inventory: Inventory,
     open_chest: Option<IVec3>,
-    chests: HashMap<IVec3, Chest>,
+    chests: Places<IVec3, Chest>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
-    torches: HashMap<IVec3, Placed>,
+    torches: Places<IVec3, Placed>,
     /// The chunks that something was placed in.
     chunks: Vec<ChunkNews>,
 }
@@ -450,6 +450,7 @@ mod tests {
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
     use crate::{Block, ChunkPos, Item, Move, UNNAMED, climate, made};
+    use glam::Vec3;
     use std::sync::mpsc::{Receiver, Sender, channel};
 
     /// A server and a client with nothing between them, and one that's told everything in bytes.
@@ -1026,7 +1027,7 @@ mod tests {
             self.client.frame(input, paused, seconds.min(0.1) as f32, |_| ());
             self.to_server.extend(self.sent.try_iter().map(|request| (end + self.delay, request)));
             let Player { pos, previous_pos, .. } = self.client.player;
-            self.drawn.push((end, -previous_pos.lerp(pos, self.client.between()).z));
+            self.drawn.push((end, -previous_pos.lerp(pos, self.client.between()).z.raw()));
         }
 
         fn frames(&mut self, rate: f64, seconds: f64, input: Input) {
@@ -1158,8 +1159,8 @@ mod tests {
         input: Input,
         paused: bool,
         /// Where they were in each frame, where the others were, and how many seconds a frame takes.
-        drawn: Vec<Vec3>,
-        others: Vec<Vec<Vec3>>,
+        drawn: Vec<Point>,
+        others: Vec<Vec<Point>>,
     }
 
     /// News as it gets to a client elsewhere, by what both sides know.
@@ -1174,7 +1175,7 @@ mod tests {
             (now + self.delay + self.uneven * f64::from(luck)).max(after)
         }
 
-        fn at(&self) -> Vec3 {
+        fn at(&self) -> Point {
             self.client.player.previous_pos.lerp(self.client.player.pos, self.client.between())
         }
     }
@@ -1275,11 +1276,12 @@ mod tests {
         }
 
         /// Where the server has someone.
-        fn pos(&self, id: u64) -> Vec3 {
+        fn pos(&self, id: u64) -> Point {
             self.server.sim.someone(PlayerId(id)).unwrap().player.pos
         }
 
-        fn put(&mut self, id: u64, pos: Vec3) {
+        fn put(&mut self, id: u64, pos: impl Into<Point>) {
+            let pos = pos.into();
             let sim = &mut self.server.sim;
             sim.as_player(PlayerId(id), |sim| {
                 sim.player.pos = sim.world.prepare(pos.x.floor() as i32, pos.z.floor() as i32) + Vec3::Y * 0.01;
@@ -1289,7 +1291,7 @@ mod tests {
     }
 
     /// The most that something moved from one frame to the next, along the ground.
-    fn fastest(places: &[Vec3]) -> f32 {
+    fn fastest(places: &[Point]) -> f32 {
         places.windows(2).map(|w| (w[1] - w[0]).with_y(0.0).length()).fold(0.0, f32::max)
     }
 
@@ -1306,7 +1308,7 @@ mod tests {
             let drawn = &friend.drawn[from..];
             // They set off at once, and nothing ever puts them back or ahead.
             assert!(drawn[10].distance(drawn[0]) > 0.2, "{delay}: {} after 10 frames", drawn[10].distance(drawn[0]));
-            assert!(drawn.windows(2).all(|w| w[1].z < w[0].z + 1e-3), "{delay}: they go back");
+            assert!(drawn.windows(2).all(|w| w[1].z - w[0].z < 1e-3), "{delay}: they go back");
             let step = fastest(&drawn[120..]);
             let usual = drawn[120].distance(drawn[300]) / 180.0;
             assert!(step < usual * 1.6, "{delay}: {step} in a frame, {usual} usually");
@@ -1344,7 +1346,7 @@ mod tests {
         party.all[1].input = Input::default();
         party.play(10.0);
         let at = party.server.sim.sleds[0].pos;
-        assert!(start.z - at.z > 4.0, "{start} to {at}");
+        assert!((at - Point::from(start)).z < -4.0, "{start} to {at}");
         for friend in &party.all {
             assert_eq!(friend.client.sleds[0], party.server.sim.sleds[0]);
         }
@@ -1582,7 +1584,7 @@ mod tests {
                 }
                 let top = (feet.y + cells[cells.len() - 1] + 1) as f32;
                 party.play(1.0 + 4.0 * delay.unwrap_or(0.0));
-                let sides = |pos: Vec3| (pos - from).with_y(0.0).length();
+                let sides = |pos: Point| (pos - from).with_y(0.0).length();
                 for at in [party.pos(id), party.all[who].client.player.pos] {
                     assert!((at.y - top).abs() < 0.01 && sides(at) < 0.01, "{delay:?} {cells:?}: {from} to {at}");
                 }
@@ -1619,7 +1621,7 @@ mod tests {
         party.server.sim.as_player(PlayerId(1), |sim| sim.player.velocity += Vec3::new(8.0, 3.0, 0.0));
         let before = party.pos(1).x;
         party.play(1.0);
-        assert!(party.pos(1).x > before + 0.5, "{} from {before}", party.pos(1).x);
+        assert!(party.pos(1).x - before > 0.5, "{} from {before}", party.pos(1).x);
         party.all[1].input = Input::default();
         party.play(1.5);
         assert!(party.all[1].client.player.pos.distance(party.pos(1)) < 1e-3);
@@ -1720,7 +1722,7 @@ mod tests {
         party.play(0.5);
         let yaw = party.all[1].client.player.yaw;
         party.all[1].client.act(Action::Look { right: -yaw, up: 0.0 });
-        let gone = |party: &Party| start.z as f32 - party.pos(1).z;
+        let gone = |party: &Party| -(party.pos(1).z - start.z);
         party.all[1].input = WALK;
         party.play(2.0);
         assert!(
@@ -1754,12 +1756,12 @@ mod tests {
         for part in 1..=12 {
             let by = around / 2.0 * part as f32 / 12.0;
             let (a, b) = (party.pos(0), party.pos(1));
-            party.put(0, home.with_x(a.x - around / 24.0));
-            party.put(1, home.with_x(b.x + around / 24.0));
+            party.put(0, Point { x: a.x + -around / 24.0, ..home });
+            party.put(1, Point { x: b.x + around / 24.0, ..home });
             party.play(0.5);
-            let apart = (party.pos(1).x - party.pos(0).x).abs();
+            let apart = (party.pos(1) - party.pos(0)).x.abs();
             let wanted = (2.0 * by).min(around - 2.0 * by);
-            assert!((crate::torus::closest(party.pos(1).x, party.pos(0).x) - party.pos(0).x).abs() < wanted + 20.0);
+            assert!(apart < wanted + 20.0, "they're {apart} apart");
             assert!(part < 12 || apart < 20.0, "they're {apart} apart");
         }
         party.play(1.0);

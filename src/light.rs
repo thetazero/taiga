@@ -4,6 +4,7 @@ use glam::{IVec3, Vec3};
 use std::sync::{Arc, LazyLock};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::hash::HashMap;
+use taiga_sim::places::Places;
 use taiga_sim::{Block, Chunk, ChunkPos, shape};
 
 /// How bright it is at a fire or under the open sky. It's less by `STEP` for each block from there, or
@@ -114,7 +115,7 @@ pub struct Light {
     /// Whether there are any stairs or slabs.
     pub has_cut: bool,
     /// What stairs that turn a corner fill, relative to the middle chunk.
-    corners: HashMap<IVec3, u8>,
+    corners: Places<IVec3, u8>,
 }
 
 impl Light {

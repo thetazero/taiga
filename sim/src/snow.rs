@@ -4,12 +4,14 @@
 use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashSet;
 use crate::heat::Heat;
-use crate::noise::{hash, hash01, noise_over};
+use crate::noise::{hash, noise_over, place_hash01};
+use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
 use crate::slides::Slopes;
-use crate::{Block, DAY, TICK, TICK_RATE, Weather, World, sun};
+use crate::torus::wrap_cell;
+use crate::{Block, DAY, Point, TICK, TICK_RATE, Weather, World, sun};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use std::sync::LazyLock;
 
@@ -231,7 +233,7 @@ impl World {
     }
 
     /// All of those in a chunk.
-    pub fn buried_in(&self, pos: ChunkPos) -> HashMap<IVec3, u8> {
+    pub fn buried_in(&self, pos: ChunkPos) -> Places<IVec3, u8> {
         self.buried.get(&pos).cloned().unwrap_or_default()
     }
 
@@ -344,8 +346,8 @@ impl World {
     }
 
     /// The loose snow under someone's feet, and how many layers it is.
-    pub(crate) fn snow_underfoot(&self, feet: Vec3) -> Option<(IVec3, u8)> {
-        [feet, feet - Vec3::Y * 0.1].into_iter().find_map(|p| {
+    pub(crate) fn snow_underfoot(&self, feet: Point) -> Option<(IVec3, u8)> {
+        [feet, feet + Vec3::NEG_Y * 0.1].into_iter().find_map(|p| {
             let p = p.floor().as_ivec3();
             let (layers, packed) = self.layers_at(p)?;
             (!packed).then_some((p, layers))
@@ -463,7 +465,8 @@ impl World {
         }
         let seed = self.seed();
         let turn = |p: &ChunkPos| {
-            let group = hash(seed, p.x.div_euclid(GROUP), p.z.div_euclid(GROUP)) % (TURN / GROUP_TURN);
+            let group = hash(seed, wrap_cell(p.x.div_euclid(GROUP), GROUP), wrap_cell(p.z.div_euclid(GROUP), GROUP))
+                % (TURN / GROUP_TURN);
             group * GROUP_TURN + (p.x.rem_euclid(GROUP) * GROUP + p.z.rem_euclid(GROUP)) as u32
         };
         let now: Vec<_> = self
@@ -506,9 +509,9 @@ impl World {
     }
 
     /// The top of the middle of a chunk.
-    fn middle(&self, pos: ChunkPos) -> Vec3 {
+    fn middle(&self, pos: ChunkPos) -> Point {
         let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
-        IVec3::new(x, self.highest(x, z), z).as_vec3()
+        IVec3::new(x, self.highest(x, z), z).as_vec3().into()
     }
 
     /// The lowest and the highest that columns of a chunk reach.
@@ -597,7 +600,7 @@ impl World {
                 // It isn't its turn yet.
                 Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
                 Some(from) => {
-                    let middle = under_clouds(self.middle(pos));
+                    let middle = under_clouds(self.middle(pos).raw());
                     let spells = Past::since(self.seed(), from, self.time).spells(middle);
                     // Turns that differ, so that it isn't always the same columns that get more.
                     let mut turn = self.snow_tick() / TURN;
@@ -737,7 +740,7 @@ impl World {
 
     /// Log what's different in a chunk: once, and once for each of its edges and corners where something is,
     /// which the chunks there show too.
-    pub(crate) fn log_changes_since(&mut self, pos: ChunkPos, blocks: &Chunk, buried: &HashMap<IVec3, u8>) {
+    pub(crate) fn log_changes_since(&mut self, pos: ChunkPos, blocks: &Chunk, buried: &Places<IVec3, u8>) {
         let origin = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let Some(chunk) = self.chunks.get(&pos) else { return };
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
@@ -745,7 +748,7 @@ impl World {
         let buried_now = self.buried_in(pos);
         for p in buried.keys().chain(buried_now.keys()) {
             if buried.get(p) != buried_now.get(p) {
-                changed.insert((p.x - origin.x, p.z - origin.z));
+                changed.insert((p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE)));
             }
         }
         let part = |v: i32| if v == 0 || v == SIZE - 1 { v } else { SIZE / 2 };
@@ -757,7 +760,7 @@ impl World {
 
     /// Where snow blows in under roofs in and around a chunk, and the ground in front of openings where it
     /// doesn't drift. It's all the same whether they're caves, houses or holes that were dug.
-    fn openings(&self, pos: ChunkPos, heights: &Heights) -> (Vec<Inside>, HashSet<IVec3>) {
+    fn openings(&self, pos: ChunkPos, heights: &Heights) -> (Vec<Inside>, PlaceSet<IVec3>) {
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let is_near = |p: IVec3, margin: i32| {
             let p = p - corner;
@@ -792,8 +795,8 @@ impl World {
         let mut edge: Vec<_> = starts.map(|&floor| Step { floor, from: floor, shut: false }).collect();
         // In order, so that it's the same every time.
         edge.sort_unstable_by_key(|s| (s.floor.x, s.floor.z));
-        let mut seen = HashSet::default();
-        let (mut insides, mut windswept) = (Vec::new(), HashSet::default());
+        let mut seen = PlaceSet::default();
+        let (mut insides, mut windswept) = (Vec::new(), PlaceSet::default());
         for (i, share) in UNDER_ROOFS.into_iter().enumerate() {
             let mut next = Vec::new();
             for step in edge {
@@ -861,7 +864,7 @@ impl World {
 
     /// Which columns get part of a layer first, where snow isn't in the open, 0 to 1.
     fn patch_inside(&self, p: IVec3, turn: u32) -> f32 {
-        (hash01(self.seed() ^ 0x1CF, p.x, p.z) + turn as f32 * 0.618_034).rem_euclid(1.0)
+        (place_hash01(self.seed() ^ 0x1CF, p.x, p.z) + turn as f32 * 0.618_034).rem_euclid(1.0)
     }
 
     /// Melt the snow in a chunk that's under something, from the top of each pile of it. Returns whether there was any.

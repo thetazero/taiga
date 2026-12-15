@@ -1,7 +1,7 @@
 use crate::common;
 use glam::IVec3;
 use taiga_sim::grass::{STAGE, STAGES};
-use taiga_sim::{Block, ChunkPos, Input, Item, Sim};
+use taiga_sim::{Block, ChunkPos, Input, Item, Point, Sim};
 
 const RADIUS: i32 = 4;
 
@@ -281,7 +281,7 @@ fn cutting_snowy_grass_leaves_snow() {
         let p = found.unwrap();
         let layers = sim.world.at(p).unwrap().snowy_grass().unwrap();
         for _ in 0..30 {
-            sim.player.pos = p.as_vec3() + glam::Vec3::new(0.5, 2.5, 0.5);
+            sim.player.pos = Point::from(p.as_vec3() + glam::Vec3::new(0.5, 2.5, 0.5));
             sim.player.velocity = glam::Vec3::ZERO;
             sim.player.pitch = -1.55;
             if is_snowy(&sim, p) {

@@ -14,7 +14,7 @@ use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
     ALL_SLOTS, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, HOTBAR, Inventory, Item, OFF_HAND,
-    ON_CURSOR, SLOTS, Season, Sim,
+    ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -310,11 +310,11 @@ fn beside_crosshair(ui: &mut Painter, text: &str) {
 }
 
 /// The edges of a part of a block that face the eye.
-fn outline(ui: &mut Painter, eye: Vec3, part: Part, view_proj: &Mat4) {
+fn outline(ui: &mut Painter, eye: Point, part: Part, view_proj: &Mat4) {
     let (center, half) = ((part.min + part.max) / 2.0, (part.max - part.min) / 2.0 + 0.002);
     for (out, right, up, _) in FACES {
         let face = center + out.as_vec3() * half;
-        if (eye - face).dot(out.as_vec3()) <= 0.0 {
+        if (eye - face.into()).dot(out.as_vec3()) <= 0.0 {
             continue;
         }
         let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| face + (right * r + up * u).as_vec3() * half);
@@ -325,12 +325,12 @@ fn outline(ui: &mut Painter, eye: Vec3, part: Part, view_proj: &Mat4) {
 }
 
 /// The outline of whatever is drawn, which needn't be like a box at all.
-fn outline_drawn(ui: &mut Painter, eye: Vec3, faces: &[mesh::Vertex], view_proj: &Mat4) {
+fn outline_drawn(ui: &mut Painter, eye: Point, faces: &[mesh::Vertex], view_proj: &Mat4) {
     let mut edges: Vec<[Vec3; 2]> = Vec::new();
     for face in faces.chunks_exact(4) {
         let [start, right, up] = [0, 1, 3].map(|i| Vec3::from(face[i].pos));
         let (right, up) = (right - start, up - start);
-        if (eye - start).dot(right.cross(up)) > 0.0 {
+        if (eye - start.into()).dot(right.cross(up)) > 0.0 {
             edges.extend(picture_edges(face).into_iter().map(|e| e.map(|p| start + right * p.x + up * p.y)));
         }
     }
@@ -387,13 +387,13 @@ fn picture_edges(face: &[mesh::Vertex]) -> Vec<[Vec2; 2]> {
 }
 
 /// The outline of each scattered piece, as seen from the eye.
-fn outline_litter(ui: &mut Painter, eye: Vec3, litter: Litter, view_proj: &Mat4) {
+fn outline_litter(ui: &mut Painter, eye: Point, litter: Litter, view_proj: &Mat4) {
     let place = |p: Vec3| litter.corner() + p / GRID as f32;
     let filled = |cell: IVec3| litter.piece_in(cell).is_some();
     let cells = (0..GRID.pow(3)).map(|i| IVec3::new(i % GRID, i / GRID % GRID, i / GRID / GRID));
     for cell in cells.filter(|&c| filled(c)) {
         let center = cell.as_vec3() + 0.5;
-        let faces_eye = |out: IVec3| (eye - place(center + out.as_vec3() * 0.5)).dot(out.as_vec3()) > 0.0;
+        let faces_eye = |out: IVec3| (eye - place(center + out.as_vec3() * 0.5).into()).dot(out.as_vec3()) > 0.0;
         for (out, right, up, _) in FACES {
             if filled(cell + out) || !faces_eye(out) {
                 continue;
@@ -404,7 +404,7 @@ fn outline_litter(ui: &mut Painter, eye: Vec3, litter: Litter, view_proj: &Mat4)
                     continue;
                 }
                 let middle = center + (out + side).as_vec3() * 0.502;
-                let to_eye = eye - place(middle);
+                let to_eye = eye - place(middle).into();
                 if litter.is_hit(place(middle), to_eye.normalize_or_zero(), to_eye.length()) {
                     continue;
                 }

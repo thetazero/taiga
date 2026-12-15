@@ -128,7 +128,16 @@ mod tests {
     fn after_a_day(food: f32, tame: bool) -> (f32, f32) {
         let deer = |life, food| {
             let kind = Kind::Deer;
-            Roamer { kind, pos: Vec2::ZERO, food, health: 1.0, hibernating: false, life, near: None, carries: None }
+            Roamer {
+                kind,
+                pos: Vec2::ZERO.into(),
+                food,
+                health: 1.0,
+                hibernating: false,
+                life,
+                near: None,
+                carries: None,
+            }
         };
         let mother = deer(Life { id: 1, tame, ..Life::default() }, food);
         let mut all = [mother, deer(Life { age: 0.0, mother: 1, tame, ..Life::default() }, 0.9)];
@@ -149,7 +158,16 @@ mod tests {
     fn only_those_with_young_that_live_make_milk() {
         let deer = |life, health| {
             let kind = Kind::Deer;
-            Roamer { kind, pos: Vec2::ZERO, food: 0.9, health, hibernating: false, life, near: None, carries: None }
+            Roamer {
+                kind,
+                pos: Vec2::ZERO.into(),
+                food: 0.9,
+                health,
+                hibernating: false,
+                life,
+                near: None,
+                carries: None,
+            }
         };
         let mother = deer(Life { id: 1, tame: true, ..Life::default() }, 1.0);
         let fawn = |mother, health| deer(Life { age: 0.0, mother, tame: true, ..Life::default() }, health);

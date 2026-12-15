@@ -3,7 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
-use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, Need, RECIPES, Sim};
+use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, Need, Point, RECIPES, Sim};
 
 const RADIUS: i32 = 4;
 const DIG: Input = Input { dig: true, ..IDLE };
@@ -30,8 +30,8 @@ fn run(sim: &mut Sim, ticks: u32, input: &Input) {
     }
 }
 
-fn look_at(sim: &mut Sim, p: Vec3) {
-    let to = (p - sim.player.eye(1.0)).normalize();
+fn look_at(sim: &mut Sim, p: impl Into<Point>) {
+    let to = (p.into() - sim.player.eye(1.0)).normalize();
     sim.player.pitch = to.y.asin();
     sim.player.yaw = to.x.atan2(-to.z);
 }
@@ -61,7 +61,7 @@ fn stand_next_to(sim: &mut Sim, p: IVec3) -> IVec3 {
             }
         }
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     run(sim, 30, &IDLE);
     look_at(sim, p.as_vec3() + 0.5);
     feet

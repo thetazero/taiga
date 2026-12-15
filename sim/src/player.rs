@@ -1,6 +1,6 @@
 use crate::body::{Body, GAP, STEP};
 use crate::chunk;
-use crate::{Block, TICK, World, load};
+use crate::{Block, Point, TICK, World, load};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -56,9 +56,9 @@ pub struct Input {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Player {
     /// The middle of the bottom of the player.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where they were a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     pub velocity: Vec3,
     /// Radians; 0 looks along -z, and more turns right.
     pub yaw: f32,
@@ -82,11 +82,12 @@ pub struct Player {
     /// Whether they stand in a boat, or jumped up from it.
     pub(crate) aboard: bool,
     /// Where their body waits while they only look around the world, flying through anything.
-    pub body: Option<Vec3>,
+    pub body: Option<Point>,
 }
 
 impl Player {
-    pub fn at(pos: Vec3) -> Self {
+    pub fn at(pos: impl Into<Point>) -> Self {
+        let pos = pos.into();
         // Not exactly on the ground, which could round to inside it.
         let pos = pos + Vec3::Y * GAP;
         Self {
@@ -168,7 +169,7 @@ impl Player {
         self.velocity = Vec3::ZERO;
     }
 
-    pub fn eye(&self, t: f32) -> Vec3 {
+    pub fn eye(&self, t: f32) -> Point {
         self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched - self.rise)
     }
 
@@ -293,10 +294,10 @@ impl Player {
             if axis != 1 && crouches && self.velocity.y <= 0.0 {
                 moved = self.up_to_edge(world, axis, moved);
             }
-            self.pos[axis] += moved;
+            self.pos.go(axis, moved);
             // Too shallow to swim, or they only just fell in.
             if axis == 1 && !swimming && self.velocity.y < -SINK_SPEED {
-                let wet = world.water_between(self.pos, moved.abs());
+                let wet = world.water_between(self.pos.raw(), moved.abs());
                 self.velocity.y = (self.velocity.y + WATER_DRAG * wet).min(-SINK_SPEED);
             }
             if moved != wanted[axis] {
@@ -341,9 +342,9 @@ impl Player {
             self.pos = start;
             return moved;
         }
-        self.pos[axis] += further;
+        self.pos.go(axis, further);
         self.pos.y += self.free_distance(world, 1, start.y - self.pos.y);
-        self.pos[axis] = start[axis];
+        self.pos.go(axis, (start - self.pos)[axis]);
         self.rise += self.pos.y - start.y;
         further
     }
@@ -358,7 +359,7 @@ impl Player {
     fn up_to_edge(&self, world: &World, axis: usize, distance: f32) -> f32 {
         let is_held = |distance: f32| {
             let mut there = self.clone();
-            there.pos[axis] += distance;
+            there.pos.go(axis, distance);
             there.is_held(world)
         };
         if is_held(distance) || !is_held(0.0) {

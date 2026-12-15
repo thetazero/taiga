@@ -88,19 +88,6 @@ impl<V: Clone> ByChunk<V> {
         self.all.retain(|pos, _| keep(pos));
     }
 
-    /// Move chunks, and what's in those that moved. They're still the same to a save.
-    pub fn turn(&mut self, to: impl Fn(ChunkPos) -> ChunkPos, mut turn: impl FnMut(&mut V)) {
-        if self.all.keys().any(|&pos| to(pos) != pos) {
-            for (pos, v) in &mut self.all {
-                if to(*pos) != *pos {
-                    turn(Arc::make_mut(v));
-                }
-            }
-            self.all = std::mem::take(&mut self.all).into_iter().map(|(pos, v)| (to(pos), v)).collect();
-        }
-        self.dirty = std::mem::take(&mut self.dirty).into_iter().map(to).collect();
-    }
-
     /// Which chunks this changed for since this was last asked.
     pub fn take_dirty(&mut self) -> HashSet<ChunkPos> {
         std::mem::take(&mut self.dirty)

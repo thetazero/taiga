@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 use taiga_sim::heat::lets_air_by;
 use taiga_sim::noise::hash01;
 use taiga_sim::shape;
-use taiga_sim::{Block, Sim, TICK};
+use taiga_sim::{Block, Point, Sim, TICK};
 
 /// How far off flames are drawn, in blocks, and sparks.
 const SEEN: f32 = 160.0;
@@ -18,8 +18,8 @@ const SPARKS: i32 = 9;
 const LAST: f64 = 1.6;
 
 /// Those that have flames.
-fn fires(sim: &Sim, eye: Vec3, seen: f32) -> impl Iterator<Item = IVec3> {
-    let burns = move |p: &IVec3| p.as_vec3().distance(eye) < seen && sim.world.at(*p).is_some_and(Block::has_flames);
+fn fires(sim: &Sim, eye: Point, seen: f32) -> impl Iterator<Item = IVec3> {
+    let burns = move |p: &IVec3| eye.distance(p.as_vec3()) < seen && sim.world.at(*p).is_some_and(Block::has_flames);
     sim.fires.keys().copied().filter(burns)
 }
 
@@ -51,11 +51,11 @@ impl Flame {
 
 /// The boxes that flames are in, `t` (0 to 1) of the way from the last tick to this one. The shader draws what's in
 /// them. `wider` is as in `hand::in_world`.
-pub fn paint(sim: &Sim, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
     let campfire =
         |p: IVec3| Flame { corner: p.as_vec3(), high: sim.flames(p), size: 1.0, blown: sim.blown(p), held: false };
     let mut flames: Vec<_> = fires(sim, eye, SEEN).map(campfire).collect();
-    for (p, placed) in sim.torches.iter().filter(|(p, _)| p.as_vec3().distance(eye) < SEEN) {
+    for (p, placed) in sim.torches.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
         if let Some(torch) = sim.world.at(*p).and_then(Block::torch).filter(|t| t.lit) {
             let (foot, turn) = shape::torch_pose(torch);
             let tip = p.as_vec3() + foot + turn * Vec3::Y * shape::TORCH_TIP;
@@ -63,10 +63,10 @@ pub fn paint(sim: &Sim, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
         }
     }
     for (tip, high) in friends::torch_tips(sim, t).filter(|(tip, _)| tip.distance(eye) < SEEN) {
-        flames.push(Flame::of_torch(tip, high, TORCH_SIZE * hand::TORCH_SCALE, false));
+        flames.push(Flame::of_torch(tip.raw(), high, TORCH_SIZE * hand::TORCH_SCALE, false));
     }
     // Farthest first, so that nearer ones go on top.
-    flames.sort_by_key(|f| Reverse((f.corner.distance_squared(eye) * 16.0) as i32));
+    flames.sort_by_key(|f| Reverse((eye.distance_squared(f.corner) * 16.0) as i32));
     let held =
         |tip| Flame::of_torch(hand::in_world(sim, eye, tip, wider, t), sim.held_flame(), HELD_SIZE * wider, true);
     flames.extend(hand::torch_tips(sim, t).into_iter().map(held));
@@ -85,7 +85,7 @@ pub fn paint(sim: &Sim, eye: Vec3, wider: f32, t: f32) -> Vec<Vertex> {
 }
 
 /// Where the sparks are, `t` (0 to 1) of the way from the last tick to this one.
-pub fn sparks(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn sparks(sim: &Sim, eye: Point, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     let mut out = Vec::new();
     for fire in fires(sim, eye, SPARKS_SEEN) {

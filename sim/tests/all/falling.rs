@@ -1,6 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Input, Sim};
+use taiga_sim::{Block, Input, Point, Sim};
 
 /// A player on flat, open ground of dirt, and the cell they stand in.
 fn flat() -> (Sim, IVec3) {
@@ -26,7 +26,7 @@ fn fill(sim: &mut Sim, feet: IVec3, ys: std::ops::Range<i32>, block: Block) {
 
 /// How much health it takes to fall from so far above a cell.
 fn fall(sim: &mut Sim, feet: IVec3, height: f32) -> f32 {
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, height, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, height, 0.5));
     sim.player.velocity = Vec3::ZERO;
     sim.vitals.health = 100.0;
     sim.death = None;
@@ -100,7 +100,7 @@ fn deep_loose_snow_softens_a_fall() {
 #[test]
 fn loading_does_not_break_a_fall() {
     let (mut sim, feet) = flat();
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 25.0, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 25.0, 0.5));
     sim.player.velocity.y = 0.0;
     while sim.player.pos.y > feet.y as f32 + 2.0 {
         sim.tick(&Input::default());

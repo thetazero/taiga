@@ -3,8 +3,8 @@
 use crate::animals::{Animal, Kind, Random};
 use crate::fish;
 use crate::paths::{self, Aim};
-use crate::{Block, Land, Sim, TICK, World};
-use glam::{IVec3, Vec2, Vec3};
+use crate::{Block, Flat, Land, Point, Sim, TICK, World};
+use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
 /// How far their feet are above the bottom of the topmost block of water while they swim: their back is out of it.
@@ -67,7 +67,7 @@ pub(crate) fn shore(land: &Land, x: i32, z: i32, width: i32) -> f32 {
 
 impl World {
     /// Whether there's a lake or river in a column, also if it's frozen.
-    fn is_lake(&self, p: Vec3) -> bool {
+    fn is_lake(&self, p: Point) -> bool {
         let p = p.floor().as_ivec3();
         let top = p.with_y(self.water_top(p.x, p.z));
         self.at(top).is_some_and(|b| b.is_water() || b.is_ice())
@@ -76,15 +76,15 @@ impl World {
     /// Whether beavers get as far as this from water.
     pub(crate) fn is_by_water(&self, p: IVec3) -> bool {
         let p = p.as_vec3() + 0.5;
-        ways().any(|way| [0.25, 0.5, 1.0].iter().any(|far| self.is_lake(p + ahead(way) * EATS * far)))
+        ways().any(|way| [0.25, 0.5, 1.0].iter().any(|far| self.is_lake(Point::from(p + ahead(way) * EATS * far))))
     }
 
     /// Somewhere for a beaver or a goose to swim, in a column.
-    pub fn place_to_float(&self, at: Vec2) -> Option<Vec3> {
-        let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
+    pub fn place_to_float(&self, at: Flat) -> Option<Point> {
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let p = IVec3::new(x, self.water_top(x, z), z);
         let wet = self.at(p).is_some_and(Block::is_water);
-        wet.then(|| p.as_vec3() + Vec3::new(0.5, FLOATS, 0.5))
+        wet.then(|| p.as_vec3() + Vec3::new(0.5, FLOATS, 0.5)).map(Point::from)
     }
 }
 
@@ -160,7 +160,7 @@ impl Animal {
             };
             self.heading = Self::best_way(score, random).unwrap_or(self.heading);
             let (pos, way) = (self.pos, ahead(self.heading));
-            let gait = self.gait().fleeing(pos - away, pos);
+            let gait = self.gait().fleeing(Point::from(pos - away.into()), pos);
             self.pick(world, &gait, Aim::Away, u32::MAX, |p, far| (paths::center(p) - pos).dot(way) - 0.3 * far);
             self.until_turn = FLEEING_TURNS;
         }
@@ -221,7 +221,7 @@ mod tests {
             sim.ticks += 1;
             beaver.step(&sim.world, way * 1.5, true);
             sim.push_through_snow(&mut beaver);
-            (beaver.pos - surface.as_vec3() - 0.5).dot(way) > 4.0
+            (beaver.pos - surface.as_vec3().into() - 0.5).dot(way) > 4.0
         })?;
         let is_packed = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.1);
         let trail = columns().filter(|c| (1..=6).any(|y| is_packed(surface + *c + IVec3::Y * y))).count();

@@ -3,8 +3,8 @@
 use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
 use crate::chunk::SIZE;
 use crate::players::PlayerId;
-use crate::{Block, ChunkPos, Item, Sim, Someone, TICK, World};
-use glam::{Vec2, Vec3};
+use crate::{Block, ChunkPos, Item, Point, Sim, Someone, TICK, World};
+use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
 /// How far off predators smell prey that's in the open, in blocks, and how much less far for each block over it.
@@ -28,9 +28,9 @@ pub(crate) struct Creature {
     pub kind: Option<Kind>,
     /// Which of all animals it is, if it isn't a player.
     pub index: Option<usize>,
-    pub pos: Vec3,
+    pub pos: Point,
     /// What others see of it.
-    pub seen_at: Vec3,
+    pub seen_at: Point,
     /// How far off it's heard, in blocks.
     pub noise: f32,
     /// Whether it's a player who's crouched.
@@ -82,7 +82,7 @@ impl Creature {
 pub(crate) struct Foe {
     pub who: Who,
     /// Where it was when it was last noticed.
-    pub at: Vec3,
+    pub at: Point,
     /// Seconds until it's forgotten.
     pub left: f32,
 }
@@ -103,7 +103,7 @@ impl Animal {
     }
 
     /// Be angry at someone for at least this many seconds.
-    pub(crate) fn anger_at(&mut self, who: Who, at: Vec3, seconds: f32) {
+    pub(crate) fn anger_at(&mut self, who: Who, at: Point, seconds: f32) {
         let left = self.foe.filter(|f| f.who == who).map_or(0.0, |f| f.left);
         self.foe = Some(Foe { who, at, left: left.max(seconds) });
     }
@@ -111,7 +111,7 @@ impl Animal {
 
 impl World {
     /// How far off something here is smelled, in blocks. What's over it keeps the smell in.
-    pub(crate) fn scent(&self, at: Vec3) -> f32 {
+    pub(crate) fn scent(&self, at: Point) -> f32 {
         let p = at.floor().as_ivec3();
         let Some(chunk) = self.chunk(ChunkPos::of_block(p.x, p.z)) else { return SMELLS };
         let top = chunk.top(p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
@@ -124,7 +124,7 @@ impl World {
 
 impl Sim {
     /// Whether a predator notices something that's heard this far: it hears, smells or sees it.
-    pub(crate) fn notices(&self, hunter: &Animal, at: Vec3, noise: f32) -> bool {
+    pub(crate) fn notices(&self, hunter: &Animal, at: Point, noise: f32) -> bool {
         let from = hunter.middle();
         let distance = from.distance(at);
         let heard = distance < noise * hunter.hears() * hunter.kind.wary();

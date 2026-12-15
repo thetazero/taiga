@@ -12,7 +12,7 @@ use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::rails::{pulls_down, resists};
 use crate::shape::Part;
-use crate::{Block, Player, Sim, Sound, TICK, Target, World};
+use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -86,9 +86,9 @@ impl Loaded {
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Sled {
     /// The middle of its bottom.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     /// Which way its front is, like the player's.
     pub yaw: f32,
     pub previous_yaw: f32,
@@ -118,7 +118,8 @@ pub enum SledPart {
 }
 
 impl Sled {
-    pub fn at(pos: Vec3, yaw: f32) -> Self {
+    pub fn at(pos: impl Into<Point>, yaw: f32) -> Self {
+        let pos = pos.into();
         Self {
             pos,
             previous_pos: pos,
@@ -173,7 +174,7 @@ impl Sled {
     }
 
     /// Where it's drawn, and its yaw, `t` (0 to 1) of the way from the last tick to this one.
-    pub fn drawn(&self, t: f32) -> (Vec3, f32) {
+    pub fn drawn(&self, t: f32) -> (Point, f32) {
         let turned = angle(self.yaw - self.previous_yaw);
         (self.previous_pos.lerp(self.pos, t) + Vec3::Y * (self.lift - self.rise), self.previous_yaw + turned * t)
     }
@@ -221,7 +222,7 @@ impl Sled {
     }
 
     /// How far along a ray it's hit, and where.
-    fn hit(&self, from: Vec3, direction: Vec3) -> Option<(f32, SledPart)> {
+    fn hit(&self, from: Point, direction: Vec3) -> Option<(f32, SledPart)> {
         let back = self.turned(1.0).inverse();
         let (from, direction) = (back * (from - self.pos - Vec3::Y * self.lift), back * direction);
         let size = self.crate_size();
@@ -242,7 +243,7 @@ impl Sled {
             // Its wheels are small, and sink in.
             return world.on_rails(self.pos).map_or(ON_GROUND, |spot| resists(world.buried(spot.cell)));
         }
-        let (cell, below) = (self.cell(), (self.pos - Vec3::Y * 0.1).floor().as_ivec3());
+        let (cell, below) = (self.cell(), (self.pos + Vec3::NEG_Y * 0.1).floor().as_ivec3());
         let on = |x: i32, z: i32| {
             let at = |p: IVec3| IVec3::new(x, p.y, z);
             match [at(cell), at(below)].into_iter().find_map(|p| world.layers_at(p)) {
@@ -263,7 +264,7 @@ impl Sled {
 
     /// How far it would sink into loose snow.
     fn snow_over(&self, world: &World) -> f32 {
-        let below = (self.pos - Vec3::Y * 0.1).floor().as_ivec3();
+        let below = (self.pos + Vec3::NEG_Y * 0.1).floor().as_ivec3();
         let top = |p: IVec3| Some(p.y as f32 + f32::from(world.layers_at(p).filter(|s| !s.1)?.0) / 8.0);
         [self.cell(), below].into_iter().find_map(top).map_or(0.0, |top| (top - self.pos.y).clamp(0.0, 0.5))
     }
@@ -397,7 +398,7 @@ impl Sled {
     }
 
     /// Go after who's at a point, if they have its rope, unless they've got too far. Returns how much weight they feel.
-    fn be_pulled(&mut self, world: &World, who: Puller, at: Vec3, moved: Vec3, weight: f32) -> Option<f32> {
+    fn be_pulled(&mut self, world: &World, who: Puller, at: Point, moved: Vec3, weight: f32) -> Option<f32> {
         if self.pulled != Some(who) {
             return None;
         }
@@ -458,14 +459,14 @@ impl Sled {
     fn go(&mut self, world: &World, by: Vec3, around: bool) {
         let turns: &[f32] = if around { &[0.0, 0.8, -0.8, 1.4, -1.4] } else { &[0.0] };
         let slid = |turn: f32| self.slid(world, Quat::from_rotation_y(turn) * by);
-        let is_far = |p: &Vec3| (*p - self.pos).with_y(0.0).length() > 0.5 * by.length();
+        let is_far = |p: &Point| (*p - self.pos).with_y(0.0).length() > 0.5 * by.length();
         let to = turns.iter().map(|&turn| slid(turn)).find(is_far).unwrap_or_else(|| slid(0.0));
         self.rise += (to.y - self.pos.y).max(0.0);
         self.pos = to;
     }
 
     /// Where it gets to.
-    fn slid(&self, world: &World, by: Vec3) -> Vec3 {
+    fn slid(&self, world: &World, by: Vec3) -> Point {
         let mut body = self.body();
         for axis in [0, 2] {
             let moved = body.free_distance(world, axis, by[axis]);
@@ -474,13 +475,13 @@ impl Sled {
                 raised.pos.y += body.free_distance(world, 1, CLIMBS);
                 let further = raised.free_distance(world, axis, by[axis]);
                 if further.abs() > moved.abs() {
-                    raised.pos[axis] += further;
+                    raised.pos.go(axis, further);
                     raised.pos.y += raised.free_distance(world, 1, body.pos.y - raised.pos.y);
                     body = raised;
                     continue;
                 }
             }
-            body.pos[axis] += moved;
+            body.pos.go(axis, moved);
         }
         body.pos
     }
@@ -606,7 +607,7 @@ impl Sim {
     pub(crate) fn place_sled(&mut self, target: Target, wheels: bool) {
         let at = |p: IVec3| p.as_vec3() + Vec3::new(0.5, GAP, 0.5);
         let mut sled = Sled { wheels, ..Sled::at(at(target.front), self.player.yaw) };
-        let rails = self.world.on_rails(at(target.pos)).filter(|_| wheels);
+        let rails = self.world.on_rails(at(target.pos).into()).filter(|_| wheels);
         let is_free = if let Some(rails) = rails {
             sled.pos = rails.pos();
             sled.hold_still();
@@ -686,7 +687,7 @@ impl Sim {
         let sled = &self.sleds[i];
         let middle = sled.cell();
         let around = (-2..=2).flat_map(|x| (-1..=1).flat_map(move |y| (-2..=2).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3, from: Vec3| (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).distance(from);
+        let far = |p: &IVec3, from: Point| from.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         let is_free = |p: &IVec3| self.takes_crate(*p) && far(p, sled.pos.with_y(p.y as f32)) > 1.2;
         let spots = around.map(|d| middle + d).filter(is_free);
         spots.min_by(|a, b| far(a, self.player.pos).total_cmp(&far(b, self.player.pos)))

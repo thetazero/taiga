@@ -14,7 +14,7 @@ fn by_spring(tier: Tier, day: f64) -> (Sim, IVec3) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.time = day * DAY;
-    sim.player.pos = Vec3::new(spring.x as f32 + 0.5, spring.y as f32 + 1.01, spring.z as f32 + 0.5);
+    sim.player.pos = Vec3::new(spring.x as f32 + 0.5, spring.y as f32 + 1.01, spring.z as f32 + 0.5).into();
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
     sim.world.prepare(spring.x, spring.z);
@@ -100,7 +100,7 @@ fn ponds_fill_holes() {
 #[test]
 fn springs_and_rivers_are_heard_but_not_ponds() {
     let (sim, spring) = by_spring(Tier::Large, 0.5);
-    let heard = sim.world.running_water(spring.as_vec3());
+    let heard = sim.world.running_water(spring.as_vec3().into());
     assert!(heard.iter().any(|(p, _)| p.distance_squared(spring) < 64), "{heard:?}");
     assert!(heard.iter().all(|(p, loud)| p.y > WATER_LEVEL && (0.0..=1.0).contains(loud)));
     // All along the river that comes from it.
@@ -116,6 +116,6 @@ fn springs_and_rivers_are_heard_but_not_ponds() {
     let (x, z) = made::POND.into();
     sim.world.prepare(x, z);
     let middle = IVec3::new(x, sim.world.land.level(x, z), z);
-    let heard = sim.world.running_water(middle.as_vec3());
+    let heard = sim.world.running_water(middle.as_vec3().into());
     assert!(heard.iter().all(|(p, _)| p.distance_squared(middle) > 6 * 6), "{middle} {heard:?}");
 }

@@ -2,7 +2,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::songs::Song;
-use taiga_sim::{Animal, Block, DAY, Input, Sim, Sound, TICK_RATE};
+use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, Sound, TICK_RATE};
 
 /// On a late spring day, at this hour.
 fn spring(hour: f64) -> f64 {
@@ -32,7 +32,7 @@ fn perch(sim: &mut Sim, birds: &[(Kind, f32)]) {
     let mut tops: Vec<_> = columns.filter_map(top).collect();
     sim.animals.all.clear();
     for &(kind, distance) in birds {
-        let off = |t: &Vec3| (t.distance(sim.player.pos) - distance).abs();
+        let off = |t: &Vec3| (sim.player.pos.distance(*t) - distance).abs();
         let i = (0..tops.len()).min_by(|&a, &b| off(&tops[a]).total_cmp(&off(&tops[b]))).unwrap();
         let at = tops[i];
         tops.retain(|t| t.distance(at) > 3.0);
@@ -43,7 +43,7 @@ fn perch(sim: &mut Sim, birds: &[(Kind, f32)]) {
 }
 
 /// All that songbirds sing in so many seconds at this time of day: when, where and what.
-fn listen(sim: &mut Sim, seconds: u32, input: &Input) -> Vec<(f32, Vec3, Sound)> {
+fn listen(sim: &mut Sim, seconds: u32, input: &Input) -> Vec<(f32, Point, Sound)> {
     let (mut heard, time) = (Vec::new(), sim.time);
     for tick in 0..seconds * TICK_RATE as u32 {
         (sim.vitals, sim.time) = (Default::default(), time);
@@ -55,7 +55,7 @@ fn listen(sim: &mut Sim, seconds: u32, input: &Input) -> Vec<(f32, Vec3, Sound)>
     heard
 }
 
-fn songs(heard: &[(f32, Vec3, Sound)]) -> Vec<(f32, Vec3, Song)> {
+fn songs(heard: &[(f32, Point, Sound)]) -> Vec<(f32, Point, Song)> {
     let song = |&(when, at, sound): &_| if let Sound::Song(song) = sound { Some((when, at, song)) } else { None };
     heard.iter().filter_map(song).collect()
 }
@@ -74,7 +74,7 @@ const EACH: [(Kind, f32); 8] = [
 #[test]
 fn each_sings_only_its_own_song_and_waits_for_its_own_kind() {
     let mut sim = woods(spring(7.0), &EACH);
-    let mut last = [(-100.0, Vec3::ZERO); 4];
+    let mut last = [(-100.0, Point::ZERO); 4];
     let mut count = [0; 4];
     for tick in 0..180 * TICK_RATE as u32 {
         sim.vitals = Default::default();
@@ -121,7 +121,7 @@ fn they_fall_silent_and_scold_whoever_runs_under_them() {
             sim.player.pos = feet;
         }
     }
-    let near = |at: Vec3| at.distance(feet) < 14.0;
+    let near = |at: Point| at.distance(feet) < 14.0;
     assert!(heard.iter().any(|h| matches!(h.2, Sound::Scold(..))), "{heard:?}");
     let late = songs(&heard[heard.len() / 3..]);
     assert!(late.iter().filter(|s| near(s.1)).count() <= 1, "{late:?}");

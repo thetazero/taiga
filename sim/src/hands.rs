@@ -7,7 +7,8 @@ use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
 use crate::metal::{Metal, Tool};
-use crate::noise::hash;
+use crate::noise::place_hash;
+use crate::places::same;
 use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::SledPart;
@@ -269,7 +270,7 @@ fn wears_tools(block: Block) -> bool {
 
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     // From half of them.
-    let some_fiber = || vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))];
+    let some_fiber = || vec![(Item::Fiber, u32::from(place_hash(0xF1B, p.x, p.z).is_multiple_of(2)))];
     match block {
         Block::Air => vec![],
         // How thick ice on water is, `gather` knows.
@@ -279,7 +280,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.torch().is_some() => vec![],
         // Wild barley is some of the grass that's going to seed.
         Block::TallGrass5 | Block::TallGrassTop5 => {
-            vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2))), (Item::Fiber, 2)]
+            vec![(Item::Grain, u32::from(place_hash(0xBA, p.x, p.z).is_multiple_of(2))), (Item::Fiber, 2)]
         }
         Block::TallGrass4 | Block::TallGrassTop4 => vec![(Item::Fiber, 2)],
         Block::TallGrass3 => vec![(Item::Fiber, 1)],
@@ -294,7 +295,10 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
         Block::LooseDirt => vec![],
         Block::Lodge => {
-            vec![(Item::Stick, 1), (Item::Block(Block::Mud), u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))]
+            vec![
+                (Item::Stick, 1),
+                (Item::Block(Block::Mud), u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3))),
+            ]
         }
         Block::Branches => vec![(Item::Stick, 2)],
         Block::Stump => vec![(Item::Stick, 1)],
@@ -303,12 +307,12 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::RockSalt => vec![(Item::Salt, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.
-        _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
+        _ if block.is_shed() => vec![(Item::Stick, u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
         // Of its bark.
         Block::Shrub => some_fiber(),
         Block::Sedge => vec![(Item::Fiber, 1)],
         _ if block.is_leaves() => {
-            let stick = u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3));
+            let stick = u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
         _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],
@@ -355,7 +359,8 @@ pub(crate) struct Step {
 }
 
 /// The cells that a ray enters.
-pub(crate) fn march(from: Vec3, direction: Vec3, reach: f32) -> impl Iterator<Item = Step> {
+pub(crate) fn march(from: impl Into<Vec3>, direction: Vec3, reach: f32) -> impl Iterator<Item = Step> {
+    let from = from.into();
     let mut pos = from.floor().as_ivec3();
     let step = direction.signum().as_ivec3();
     let per_cell = direction.abs().max(Vec3::splat(1e-6)).recip();
@@ -605,7 +610,7 @@ impl Sim {
 
     /// What's in hand was used from there, as the player's client says.
     fn use_as_told(&mut self, used: Use, from: Motion) {
-        if !from.is_near(self.player.pos) || used.target.pos.as_vec3().distance(self.player.pos) > TOLD_REACH {
+        if !from.is_near(self.player.pos) || self.player.pos.distance(used.target.pos.as_vec3()) > TOLD_REACH {
             return;
         }
         self.standing(from, &used, |sim| {
@@ -715,7 +720,7 @@ impl Sim {
         });
         // Changing tools starts over, or else the last blow with another would save the wear.
         let tool_in_hand = with.map(|t| t.0);
-        if self.hands.digging != Some(pos) || self.hands.with != tool_in_hand {
+        if !self.hands.digging.is_some_and(|p| same(p, pos)) || self.hands.with != tool_in_hand {
             (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
             self.hands.with = tool_in_hand;
         }

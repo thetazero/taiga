@@ -44,7 +44,8 @@ impl Part {
     }
 
     /// How far along a ray it begins, and along which axis. None, if that's inside of it.
-    pub(crate) fn hit(self, from: Vec3, direction: Vec3) -> Option<(f32, Option<usize>)> {
+    pub(crate) fn hit(self, from: impl Into<Vec3>, direction: Vec3) -> Option<(f32, Option<usize>)> {
+        let from = from.into();
         let (a, b) = ((self.min - from) / direction, (self.max - from) / direction);
         let (nearest, farthest) = (a.min(b), a.max(b));
         let at = nearest.max_element();
