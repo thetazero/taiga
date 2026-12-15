@@ -291,7 +291,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::climate::YEAR;
-    use crate::{Weather, made};
+    use crate::{Input, Weather, made};
 
     #[test]
     fn the_colder_it_is_the_more_appear() {
@@ -319,9 +319,13 @@ mod tests {
             let seconds = (0..(4.0 * YEAR) as i32).map(f64::from);
             seconds.filter(move |t| cold.contains(&Weather::new(seed, *t).outdoors(at)))
         };
-        // There's only snow to rise from once it's loaded then.
+        // There has to be snow as far away as they rise.
         sim.time = times(&sim, -60.0..-41.0).next().expect("it's that cold at some time");
         let mut sim = made::load(&sim.save(), 4).expect("it was just saved");
+        sim.animals.spawning = false;
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
         for time in times(&sim, -39.0..-20.0).take(200) {
             sim.time = time;
             sim.raise_walker();

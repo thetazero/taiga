@@ -1094,7 +1094,7 @@ mod tests {
 
     #[test]
     fn the_map_shows_what_changes() {
-        let mut sim = taiga_sim::made::sim(1, 2);
+        let mut sim = taiga_sim::made::sim(1, 4);
         sim.animals.spawning = false;
         let run = |sim: &mut Sim, seconds: u32| {
             for _ in 0..seconds * 60 {
@@ -1103,7 +1103,7 @@ mod tests {
             }
         };
         run(&mut sim, 2);
-        let (mut teller, mut client) = (Default::default(), taiga_sim::client::Seen::new(1, 2));
+        let (mut teller, mut client) = (Default::default(), taiga_sim::client::Seen::new(1, 4));
         tell(&mut teller, &mut client, &sim);
         let mut sheet = Sheet::new(&client);
 
