@@ -1,4 +1,4 @@
-use crate::common::{self, fetch};
+use crate::common::{self, butcher};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
@@ -64,7 +64,7 @@ fn the_young_give_little_meat() {
         add(&mut sim, kind, middle + Vec3::X, life);
         sim.animals.all[0].health = 0.0;
         wait(&mut sim, 3.0);
-        fetch(&mut sim);
+        butcher(&mut sim);
         sim.inventory.count(GAME)
     };
     for kind in [Kind::Deer, Kind::Wolf, Kind::Bear, Kind::Beaver] {

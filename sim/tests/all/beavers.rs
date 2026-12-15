@@ -1,4 +1,4 @@
-use crate::common::{self, fetch};
+use crate::common::{self, butcher};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
@@ -103,8 +103,7 @@ fn beavers_can_be_hunted() {
     for _ in 0..4 * 60 {
         tick(&mut sim);
     }
-    assert!(sim.animals.all.is_empty());
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!(sim.inventory.count(Item::Meat(Meat::Game, Cure::Raw)), 2);
     assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
@@ -384,7 +383,10 @@ fn beavers_that_are_killed_drop_their_log() {
     tick(&mut sim);
     assert!(!carries(&sim) && lying(&sim) == 1);
     assert!(sim.drops.iter().any(|d| d.item == LOG && d.pos.distance(at) < 2.0));
-    assert!(until(&mut sim, 5, |sim| sim.animals.all.is_empty()));
+    // That stays when the carcass is gone, after 12 hours.
+    assert!(!until(&mut sim, 5, |sim| sim.animals.all.is_empty()));
+    sim.animals.all[0].dead_for = (DAY / 2.0) as f32 - 1.0;
+    assert!(until(&mut sim, 2, |sim| sim.animals.all.is_empty()));
     assert_eq!((lying(&sim), sim.animals.ecology.lodges.all[i].pile), (1, 0.0));
 }
 

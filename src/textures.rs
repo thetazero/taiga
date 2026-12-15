@@ -968,6 +968,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
 
 /// The pictures of items that aren't drawn as anything else, in the same letters.
 const ICONS: &[(Item, [&str; 8])] = &[
+    (Item::Knife, KNIFE),
+    (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
+    (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
     (
         Item::Berries(Berry::Blueberry),
         ["", "    G   ", "   Gg   ", "  ii ii ", " iiIiiiI", " iii ii ", "  iIii  ", "   ii   "],
@@ -1138,6 +1141,9 @@ fn meat_letter(meat: Meat, cure: Cure, x: i32, y: i32) -> u8 {
     }
 }
 
+/// A knife of stone, and of metal in its colors.
+const KNIFE: [&str; 8] = ["", "     ss ", "    sSS ", "   sSS  ", "   SS   ", "  bB    ", " bB     ", " b      "];
+
 /// The small picture of something of metal, which s, S and A are: dark, normal and bright.
 fn metal_sprite(item: Item) -> [&'static str; 8] {
     let stone = |layer| sprite(layer).expect("it's one");
@@ -1147,6 +1153,7 @@ fn metal_sprite(item: Item) -> [&'static str; 8] {
         Item::Tool(Tool::Shovel, _) => stone(Shovel),
         Item::Tool(Tool::Hoe, _) => stone(Hoe),
         Item::Tool(Tool::Spear, _) => stone(Spear),
+        Item::Tool(Tool::Knife, _) => KNIFE,
         Item::Tool(Tool::Sword, _) => {
             ["      AS", "     ASs", "    ASs ", " b ASs  ", " bBSs   ", "  bB    ", " bBbb   ", " b      "]
         }

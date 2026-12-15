@@ -328,6 +328,8 @@ impl Sim {
                 .animals
                 .all
                 .iter()
+                // Nothing is left of those.
+                .filter(|a| !a.eaten)
                 .map(|a| SavedAnimal {
                     kind: a.kind.name().into(),
                     pos: a.pos.into(),
@@ -338,6 +340,8 @@ impl Sim {
                     asleep: a.asleep,
                     life: life(a.life),
                     carries: a.carries.map(|b| b.name().into()),
+                    dead_for: a.dead_for,
+                    cut: a.cut,
                 })
                 .collect(),
             roamers,
@@ -578,6 +582,7 @@ impl Sim {
                 (a.pos.into(), a.pos.into(), a.yaw, a.health);
             animal.life = self.load_life(&a.life);
             animal.carries = carried(&a.carries, unclear);
+            (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             self.animals.all.push(animal);
         }
         for r in &state.roamers {
