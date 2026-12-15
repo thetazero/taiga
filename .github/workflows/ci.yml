@@ -15,6 +15,15 @@ concurrency:
 
 jobs:
   test:
+    # And again with the seam of the world right where everyone starts: everything has to work across it. See
+    # `sim/src/torus.rs`.
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: test, set: "" }
+          - { name: seam, set: "TAIGA_SEAM=1" }
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -33,6 +42,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev
         timeout-minutes: 5
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ matrix.name == 'test' }}
         timeout-minutes: 3
       - name: Build
         run: cargo test --workspace --locked --no-run
@@ -41,13 +52,10 @@ jobs:
         # In seconds, as GitHub's own limits are in whole minutes. If it's too little, make the tests faster.
         run: |
           code=0
-          timeout 400 cargo test --workspace --locked || code=$?
+          ${{ matrix.set }} timeout 400 cargo test --workspace --locked --no-fail-fast || code=$?
           if [ $code = 124 ]; then echo "::error::The tests took more than 400 s. Make them faster."; fi
           exit $code
-      - name: Test with the seam of the world where everyone starts
-        # Everything has to work across it: see `sim/src/torus.rs`.
-        if: ${{ !cancelled() }}
-        run: TAIGA_SEAM=1 timeout 400 cargo test --workspace --locked --no-fail-fast
       - name: The server runs in its container
+        if: matrix.name == 'test'
         run: server/container.sh target/debug/taiga-server taiga-server
         timeout-minutes: 3
