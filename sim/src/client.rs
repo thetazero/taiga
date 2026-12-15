@@ -1027,7 +1027,7 @@ mod tests {
             self.client.frame(input, paused, seconds.min(0.1) as f32, |_| ());
             self.to_server.extend(self.sent.try_iter().map(|request| (end + self.delay, request)));
             let Player { pos, previous_pos, .. } = self.client.player;
-            self.drawn.push((end, -previous_pos.lerp(pos, self.client.between()).z));
+            self.drawn.push((end, -previous_pos.lerp(pos, self.client.between()).z.raw()));
         }
 
         fn frames(&mut self, rate: f64, seconds: f64, input: Input) {
@@ -1308,7 +1308,7 @@ mod tests {
             let drawn = &friend.drawn[from..];
             // They set off at once, and nothing ever puts them back or ahead.
             assert!(drawn[10].distance(drawn[0]) > 0.2, "{delay}: {} after 10 frames", drawn[10].distance(drawn[0]));
-            assert!(drawn.windows(2).all(|w| w[1].z < w[0].z + 1e-3), "{delay}: they go back");
+            assert!(drawn.windows(2).all(|w| w[1].z - w[0].z < 1e-3), "{delay}: they go back");
             let step = fastest(&drawn[120..]);
             let usual = drawn[120].distance(drawn[300]) / 180.0;
             assert!(step < usual * 1.6, "{delay}: {step} in a frame, {usual} usually");
@@ -1593,7 +1593,7 @@ mod tests {
         party.server.sim.as_player(PlayerId(1), |sim| sim.player.velocity += Vec3::new(8.0, 3.0, 0.0));
         let before = party.pos(1).x;
         party.play(1.0);
-        assert!(party.pos(1).x > before + 0.5, "{} from {before}", party.pos(1).x);
+        assert!(party.pos(1).x - before > 0.5, "{} from {before}", party.pos(1).x);
         party.all[1].input = Input::default();
         party.play(1.5);
         assert!(party.all[1].client.player.pos.distance(party.pos(1)) < 1e-3);
@@ -1694,7 +1694,7 @@ mod tests {
         party.play(0.5);
         let yaw = party.all[1].client.player.yaw;
         party.all[1].client.act(Action::Look { right: -yaw, up: 0.0 });
-        let gone = |party: &Party| start.z as f32 - party.pos(1).z;
+        let gone = |party: &Party| -(party.pos(1).z - start.z);
         party.all[1].input = WALK;
         party.play(2.0);
         assert!(
@@ -1728,8 +1728,8 @@ mod tests {
         for part in 1..=12 {
             let by = around / 2.0 * part as f32 / 12.0;
             let (a, b) = (party.pos(0), party.pos(1));
-            party.put(0, home.with_x(a.x - around / 24.0));
-            party.put(1, home.with_x(b.x + around / 24.0));
+            party.put(0, Point { x: a.x + -around / 24.0, ..home });
+            party.put(1, Point { x: b.x + around / 24.0, ..home });
             party.play(0.5);
             let apart = (party.pos(1) - party.pos(0)).x.abs();
             let wanted = (2.0 * by).min(around - 2.0 * by);

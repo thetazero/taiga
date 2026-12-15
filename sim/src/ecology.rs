@@ -285,7 +285,7 @@ impl AreaPos {
 }
 
 fn area_of(p: Flat) -> AreaPos {
-    AreaPos::new((p.x / AREA).floor() as i32, (p.y / AREA).floor() as i32)
+    AreaPos::new((p.x.raw() / AREA).floor() as i32, (p.z.raw() / AREA).floor() as i32)
 }
 
 fn around(pos: AreaPos, by: i32) -> impl Iterator<Item = AreaPos> {
@@ -421,7 +421,7 @@ impl Area {
 
     /// How much it suits a kind of animal, of what the best land does.
     fn suits(&self, kind: Kind) -> f32 {
-        let north = -latitude(self.middle.z);
+        let north = -latitude(self.middle.z.raw());
         let cold = match kind {
             Kind::Deer | Kind::Hare | Kind::Wolf | Kind::Perch => 0.8 * smoothstep(0.5, 0.9, north),
             _ => smoothstep(0.3, 0.7, north),
@@ -547,7 +547,7 @@ fn breeds(kind: Kind, time: f64) -> bool {
 
 /// Whether a kind of animal can be somewhere.
 fn lives_at(land: &Land, kind: Kind, p: Flat) -> bool {
-    let (x, z) = (p.x.floor() as i32, p.y.floor() as i32);
+    let (x, z) = (p.x.floor() as i32, p.z.floor() as i32);
     match kind {
         Kind::Beaver => beavers::is_shore(land, x, z),
         Kind::Pike => fish::is_in_lake(land, x, z),
@@ -924,7 +924,7 @@ impl Ecology {
         self.wander(time, hunted);
         self.migrate(players, time);
         // Where their water is gone.
-        let dry = |p: Flat| !self.land.is_wet(p.x.floor() as i32, p.y.floor() as i32);
+        let dry = |p: Flat| !self.land.is_wet(p.x.floor() as i32, p.z.floor() as i32);
         self.roamers.retain(|r| r.near.is_some() || !(r.kind.swims() || r.kind.floats()) || !dry(r.pos));
         self.count_residents();
         let random = &mut self.random;
@@ -1329,14 +1329,14 @@ impl Ecology {
             return;
         }
         let Self { land, areas, random, .. } = self;
-        let middles = areas.values().map(|a| Vec2::new(a.middle.x, a.middle.z));
+        let middles = areas.values().map(|a| a.middle.xz().raw());
         let found = salmon::coming_up(land, middles, |p| areas.contains_key(&area_of(p)), random);
         self.add_to_rivers(found, time);
     }
 
     fn add_to_rivers(&mut self, places: Vec<Flat>, time: f64) {
         let (_, _, food) = usual(time);
-        for pos in places.into_iter().filter(|p| self.land.is_wet(p.x.floor() as i32, p.y.floor() as i32)) {
+        for pos in places.into_iter().filter(|p| self.land.is_wet(p.x.floor() as i32, p.z.floor() as i32)) {
             let (kind, life) = (Kind::Salmon, Life::grown(Kind::Salmon, pos));
             self.roamers.push(Roamer {
                 kind,
@@ -1373,7 +1373,7 @@ impl Ecology {
                     if self.random.next() < cross {
                         let (along, inside) = (self.random.between(-0.5, 0.5), self.random.between(0.4, 0.5));
                         let side = Vec2::new(dx as f32, dz as f32);
-                        let at = Vec2::new(area.middle.x, area.middle.z) + (side * inside + side.perp() * along) * AREA;
+                        let at = area.middle.xz() + (side * inside + side.perp() * along) * AREA;
                         coming.push((kind, at));
                     }
                 }
@@ -1591,7 +1591,7 @@ mod tests {
         let from = e.roamers[0].pos;
         e.open = false;
         e.advance(&Vec2::ZERO.into(), 0.3 * DAY, &Vec2::ZERO.into());
-        assert!(e.roamers[0].pos.length() < from.length() / 2.0, "{:?}", e.roamers);
+        assert!(e.roamers[0].pos.distance(Vec2::ZERO) < from.distance(Vec2::ZERO) / 2.0, "{:?}", e.roamers);
     }
 
     /// A bear, far from the player.
@@ -1619,7 +1619,7 @@ mod tests {
         bear(&mut e, 0.5);
         let from = e.roamers[0].pos;
         e.advance(&Vec2::ZERO.into(), start + 0.5 * DAY, &Vec2::ZERO.into());
-        assert!(e.roamers[0].pos.length() < from.length() / 2.0, "{:?}", e.roamers);
+        assert!(e.roamers[0].pos.distance(Vec2::ZERO) < from.distance(Vec2::ZERO) / 2.0, "{:?}", e.roamers);
         e.advance(&Vec2::ZERO.into(), SPRING - DAY, &Crowd::default());
         assert!(e.roamers.is_empty(), "{:?}", e.roamers);
     }

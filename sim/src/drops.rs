@@ -83,7 +83,7 @@ impl Drop {
     pub(crate) fn at(item: Item, batch: Batch, pos: impl Into<Point>) -> Self {
         let pos = pos.into();
         // So that each is turned differently.
-        let bits = pos.to_array().map(|c| c.to_bits() as i32);
+        let bits = pos.raw().to_array().map(|c| c.to_bits() as i32);
         let yaw = hash01(0xD09 ^ bits[1] as u32, bits[0], bits[2]) * std::f32::consts::TAU;
         Self {
             item,
@@ -124,7 +124,7 @@ impl Drop {
         }
         for axis in [1, 0, 2] {
             let mut to = self.pos;
-            to[axis] += self.velocity[axis] * TICK;
+            to.go(axis, self.velocity[axis] * TICK);
             if let Some(top) = world.top_of_item_holder(to) {
                 if axis == 1 && self.velocity.y < 0.0 {
                     // It landed.

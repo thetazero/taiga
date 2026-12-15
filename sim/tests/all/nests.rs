@@ -74,7 +74,11 @@ fn birds_lay_eggs_everywhere() {
     e.advance(&Vec2::ZERO.into(), 20.0 * DAY, &Crowd::default());
     e.advance(&Vec2::ZERO.into(), THAWED, &Crowd::default());
     for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some() && !k.is_raptor() && *k != Kind::Goose) {
-        let far = e.nests.iter().filter(|n| n.kind == kind && !n.eggs.is_empty() && n.pos.length() > 150.0).count();
+        let far = e
+            .nests
+            .iter()
+            .filter(|n| n.kind == kind && !n.eggs.is_empty() && n.pos.distance(Vec2::ZERO) > 150.0)
+            .count();
         // These have only just come back, to the few trees that they like.
         let few = matches!(kind, Kind::Warbler | Kind::Chaffinch | Kind::Robin);
         assert!(far > if few { 0 } else { 3 }, "{kind:?} {far}");
@@ -161,7 +165,7 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
 fn a_bird_comes_back_to_its_eggs() {
     let (mut sim, p) = at_nest(Kind::Jay, 2);
     let far = sim.player.pos + Vec3::new(45.0, 0.0, 5.0);
-    let pos = sim.world.prepare(far.x as i32, far.z as i32);
+    let pos = sim.world.prepare(far.x.floor() as i32, far.z.floor() as i32);
     let mut mother = Animal::at(Kind::Jay, pos);
     mother.life = MOTHER;
     sim.animals.all.push(mother);

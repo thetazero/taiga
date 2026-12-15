@@ -52,7 +52,7 @@ impl World {
             return FLIES.into_iter().find_map(|(least, most)| {
                 (0..PLACES).find_map(|_| {
                     let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
-                    self.treetop(Flat::from(Vec2::new(pos.x, pos.z) + way * random.between(least, most)))
+                    self.treetop(Flat::from(pos.xz() + way * random.between(least, most)))
                 })
             });
         }

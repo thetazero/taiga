@@ -350,7 +350,7 @@ pub fn under_clouds(p: Vec3) -> Vec3 {
 
 /// How much warmer a place usually is than the lowlands where the player starts, in degrees.
 pub(crate) fn warmth(p: Point) -> f32 {
-    latitude_warmth(p.z) - altitude_chill(p.y)
+    latitude_warmth(p.z.raw()) - altitude_chill(p.y)
 }
 
 /// How strong the storms of a front are, 0 to 1, by its number.

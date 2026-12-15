@@ -158,7 +158,7 @@ impl Walker {
                     above.free_distance(world, axis, move_by).abs() > free.abs()
                 });
             }
-            self.pos[axis] += free;
+            self.pos.go(axis, free);
         }
         self.falls = if climbs { -CLIMB_SPEED } else { (self.falls + GRAVITY * TICK).min(50.0) };
         let down = -self.falls * TICK;
@@ -270,7 +270,7 @@ impl Sim {
         let place = (0..TRIES).find_map(|i| {
             let way = glam::Vec2::from_angle(random(1 + 2 * i) * std::f32::consts::TAU);
             let at = self.player.pos.xz() + way * (AWAY[0] + (AWAY[1] - AWAY[0]) * random(2 + 2 * i));
-            let place = self.open_snow(at.x.floor() as i32, at.y.floor() as i32)?;
+            let place = self.open_snow(at.x.floor() as i32, at.z.floor() as i32)?;
             let is_cold = weather.outdoors(place) < APPEARS;
             (is_cold && self.warmth_for_walker(Walker::at(place).middle()) < MELTS - WARY).then_some(place)
         });

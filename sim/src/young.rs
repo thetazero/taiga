@@ -49,7 +49,7 @@ impl Default for Life {
 impl Life {
     /// Of a grown animal that turned up here. They aren't all the same age.
     pub(crate) fn grown(kind: Kind, at: Flat) -> Self {
-        let share = hash01(0xA6E, (at.x * 16.0) as i32, (at.y * 16.0) as i32);
+        let share = hash01(0xA6E, (at.x.raw() * 16.0) as i32, (at.z.raw() * 16.0) as i32);
         let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * share;
         Self { age, ..Self::default() }
     }

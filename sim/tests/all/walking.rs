@@ -169,7 +169,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
         highest = highest.max(sim.player.pos.y - feet.y as f32);
     }
     assert!((highest - 0.5).abs() < 0.02, "{highest}");
-    assert!(sim.player.pos.x > feet.x as f32 + 3.5, "{}", sim.player.pos);
+    assert!(sim.player.pos.x - feet.x > 3.5, "{}", sim.player.pos);
 }
 
 /// Wander at random for minutes at a run, jumping, several times, and even
@@ -388,9 +388,9 @@ fn only_who_crouches_fits_into_a_low_gap() {
         };
         let (crouch, run) = (Input { crouch: true, ..Default::default() }, Input { run: true, ..Default::default() });
         walk(&mut sim, 120, Input::default());
-        assert!(sim.player.pos.z > start.z as f32 - 1.0, "they walked in under {slab:?}");
+        assert!(sim.player.pos.z - start.z > -1.0, "they walked in under {slab:?}");
         walk(&mut sim, 90, crouch);
-        assert!(sim.player.pos.z < start.z as f32 - 1.5, "they don't fit in with {slab:?}");
+        assert!(sim.player.pos.z - start.z < -1.5, "they don't fit in with {slab:?}");
         // Nobody can stand up in there, or run.
         let far = walk(&mut sim, 30, run);
         assert!(far > 0.3 && far < 1.0 && sim.player.crouched == 1.0, "{far} with {slab:?}");
@@ -401,7 +401,7 @@ fn only_who_crouches_fits_into_a_low_gap() {
         let far = walk(&mut sim, 30, run);
         assert!(far > 0.3 && sim.player.crouched == 1.0, "{far} with {slab:?}, loaded");
         walk(&mut sim, 180, Input::default());
-        assert!(sim.player.pos.z < start.z as f32 - 4.0 && sim.player.crouched == 0.0, "{} {slab:?}", sim.player.pos);
+        assert!(sim.player.pos.z - start.z < -4.0 && sim.player.crouched == 0.0, "{} {slab:?}", sim.player.pos);
     }
 }
 

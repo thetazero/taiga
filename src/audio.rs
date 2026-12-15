@@ -397,7 +397,7 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
     let birds: Vec<_> = all.iter().filter(|r| r.kind == kind).map(|r| r.pos).collect();
     let near = |p: &Flat| birds.iter().filter(|b| b.distance(*p) < 60.0).count();
     if let Some(there) = birds.iter().copied().max_by_key(near) {
-        sim.player.pos = sim.world.prepare(there.x as i32, there.y as i32);
+        sim.player.pos = sim.world.prepare(there.x.floor() as i32, there.z.floor() as i32);
     }
     sim.time = time;
     settle(&mut sim);

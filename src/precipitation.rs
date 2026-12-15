@@ -90,7 +90,7 @@ fn fallen(kind: &Kind, time: f64, eye: Point) -> [Vec4; PACES] {
     let splash = (time / SPLASH_TIME).rem_euclid(SPLASHES_REPEAT) as f32;
     std::array::from_fn(|i| {
         let pace = kind.paces[0] + (kind.paces[1] - kind.paces[0]) * i as f32 / (PACES - 1) as f32;
-        let moved = (kind.fall * pace).as_dvec3() * time - eye.as_dvec3();
+        let moved = (kind.fall * pace).as_dvec3() * time - eye.raw().as_dvec3();
         (moved / f64::from(kind.size)).rem_euclid(DVec3::ONE).as_vec3().extend(splash)
     })
 }

@@ -627,7 +627,7 @@ impl Boat {
             let moved = self.free_distance(world, axis, by[axis]);
             if fast && moved != by[axis] {
                 for (i, mut body) in self.bodies() {
-                    body.pos[axis] += by[axis] + 2.0 * GAP * by[axis].signum();
+                    body.pos.go(axis, by[axis] + 2.0 * GAP * by[axis].signum());
                     let is_rock = |p: &IVec3| {
                         let rock = |b: Block| b.is_rock() || b.is_any_ice() || b.is_spring();
                         world.at(*p).is_some_and(rock)
@@ -637,7 +637,7 @@ impl Boat {
                     }
                 }
             }
-            self.pos[axis] += moved;
+            self.pos.go(axis, moved);
             let icy = self.in_ice(world);
             if !icy.is_empty() {
                 self.pos = start;
@@ -645,7 +645,7 @@ impl Boat {
                     torn |= self.tear(i);
                 }
             }
-            let is_blocked = (self.pos[axis] - start[axis]).abs() < 0.5 * by[axis].abs();
+            let is_blocked = (self.pos - start)[axis].abs() < 0.5 * by[axis].abs();
             if is_blocked {
                 if paddled[axis] * by[axis] > 0.0 && paddled[axis].abs() > 0.5 * paddled.length() {
                     self.speed *= 0.2;
@@ -715,14 +715,14 @@ impl Boat {
                 self.pos.y += self.free_distance(world, 1, CLIMBS);
                 let further = self.free_distance(world, axis, by[axis]);
                 if further.abs() > moved.abs() {
-                    self.pos[axis] += further;
+                    self.pos.go(axis, further);
                     self.pos.y += self.free_distance(world, 1, low.y - self.pos.y);
                     self.lift -= self.pos.y - low.y;
                     continue;
                 }
                 self.pos = low;
             }
-            self.pos[axis] += moved;
+            self.pos.go(axis, moved);
         }
         if !self.in_ice(world).is_empty() {
             self.pos = start;
@@ -1049,7 +1049,7 @@ impl Sim {
         let to = boat.pos + Vec3::Y * boat.lift + Quat::from_rotation_y(-boat.yaw) * stood;
         let (by, turned) = (to - self.player.pos, angle(boat.yaw - boat.previous_yaw));
         for axis in [1, 0, 2] {
-            self.player.pos[axis] += self.player.free_distance(&self.world, axis, by[axis]);
+            self.player.pos.go(axis, self.player.free_distance(&self.world, axis, by[axis]));
         }
         self.player.turn_along(turned);
     }

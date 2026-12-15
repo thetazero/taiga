@@ -526,7 +526,7 @@ impl Animal {
         let Self { kind, tag, asleep, hibernating, in_nest, life, leap, home, carries, .. } = *self;
         let fine = |v: f32| (v * STEPS).round() as i32;
         let time = |v: f32| (v * TIME_STEPS).round() as i32;
-        let [p, before, v] = [self.pos, self.previous_pos, self.velocity.into()].map(|v| v.to_array().map(fine));
+        let [p, before, v] = [self.pos, self.previous_pos, self.velocity.into()].map(|v| v.raw().to_array().map(fine));
         let home_at = home.unwrap_or_default().to_array();
         let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some()];
         let is = is.iter().enumerate().map(|(i, is)| i32::from(*is) << i).sum();
@@ -619,17 +619,17 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
-            habit: hash01(0x51EE, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            habit: hash01(0x51EE, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
             digging: None,
             flight: None,
             airborne: 0.0,
-            until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            until_flight: UNTIL_FLIGHT * hash01(0xB12D, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
             nest: None,
-            until_nest: UNTIL_FLIGHT * hash01(0x2E57, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            until_nest: UNTIL_FLIGHT * hash01(0x2E57, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
             in_nest: false,
             leads_chicks: false,
             leap: None,
-            until_leap: fish::LEAPS.1 * hash01(0x1EA9, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32),
+            until_leap: fish::LEAPS.1 * hash01(0x1EA9, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32),
             leap_speed: None,
             travels: false,
             until_scream: [0.0; 3],
@@ -658,7 +658,7 @@ impl Animal {
             carries: None,
             // Birds don't all call at once.
             until_voice: if kind.flies() {
-                UNTIL_CALL * hash01(0xCA11, (pos.x * 16.0) as i32, (pos.z * 16.0) as i32)
+                UNTIL_CALL * hash01(0xCA11, (pos.x.raw() * 16.0) as i32, (pos.z.raw() * 16.0) as i32)
             } else {
                 0.0
             },
@@ -759,7 +759,7 @@ impl Animal {
             if axis != 1 && free != moving[axis] && (self.on_ground || swimming) {
                 free = self.step_up(world, axis, moving[axis], free);
             }
-            self.pos[axis] += free;
+            self.pos.go(axis, free);
             if free != moving[axis] {
                 self.on_ground |= axis == 1 && moving.y < 0.0;
                 // Not for brushing along something.
@@ -783,9 +783,9 @@ impl Animal {
             self.pos = start;
             return moved;
         }
-        self.pos[axis] += further;
+        self.pos.go(axis, further);
         self.pos.y += self.body().free_distance(world, 1, start.y - self.pos.y);
-        self.pos[axis] = start[axis];
+        self.pos.go(axis, (start - self.pos)[axis]);
         further
     }
 
@@ -1956,7 +1956,7 @@ impl Sim {
         }
         let place = match r.kind.swims() {
             true => self.world.place_to_swim(at, &mut self.animals.random),
-            false => self.world.place_to_stand(Vec3::new(at.x, 0.0, at.y).into()).or_else(|| match r.kind {
+            false => self.world.place_to_stand(at.with_y(0.0)).or_else(|| match r.kind {
                 Kind::Beaver | Kind::Goose => self.world.place_to_float(at),
                 _ => None,
             }),

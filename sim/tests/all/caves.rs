@@ -120,8 +120,8 @@ fn bears_far_away_hibernate_in_caves_one_in_each() {
     }
     e.advance(&Vec2::ZERO.into(), WINTER + 100.0, &Crowd::default());
     let in_cave = |r: &&Roamer| {
-        let p = (r.pos.x.floor() as i32, r.pos.y.floor() as i32);
-        r.hibernating && cave.hollows.get(&p).is_some_and(|h| !h.open) && r.pos.fract().x.abs() == 0.5
+        let p = (r.pos.x.floor() as i32, r.pos.z.floor() as i32);
+        r.hibernating && cave.hollows.get(&p).is_some_and(|h| !h.open) && r.pos.raw().fract().x.abs() == 0.5
     };
     let beds: Vec<_> = e.roamers.iter().filter(in_cave).map(|r| r.pos.floor().as_ivec2()).collect();
     assert!(!beds.is_empty());

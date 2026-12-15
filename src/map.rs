@@ -556,7 +556,7 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
     }
     let player = &sim.player;
     let ahead = Vec2::new(player.yaw.sin(), -player.yaw.cos());
-    arrow(ui, map.mark_on_screen(layout, Vec2::new(player.pos.x, player.pos.z)), ahead);
+    arrow(ui, map.mark_on_screen(layout, player.pos.xz().raw()), ahead);
     if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
         editor.paint(ui, &sim.waypoints[i], map.cursor / layout.scale);
     }

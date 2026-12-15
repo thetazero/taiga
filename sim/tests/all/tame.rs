@@ -111,7 +111,7 @@ fn tame_ones_are_still_there_after_the_player_was_away_and_after_loading() {
         home && tame.next().is_none()
     };
     sim.player.pos += Vec3::new(200.0, 0.0, 0.0);
-    sim.world.prepare(sim.player.pos.x as i32, sim.player.pos.z as i32);
+    sim.world.prepare(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
     wait(&mut sim, 60.0);
     assert!(is_home(&sim));
     let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();

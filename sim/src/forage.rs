@@ -338,7 +338,7 @@ impl World {
         is_there: impl Fn(&Growth) -> bool,
     ) -> Vec<IVec3> {
         let range = |v: f32| ((v - far).floor() as i32).div_euclid(SIZE)..=((v + far) as i32).div_euclid(SIZE);
-        let chunks = range(at.x).flat_map(|x| range(at.z).map(move |z| ChunkPos::new(x, z)));
+        let chunks = range(at.x.raw()).flat_map(|x| range(at.z.raw()).map(move |z| ChunkPos::new(x, z)));
         let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
         let here = at.floor().as_ivec3();
         let all = chunks.filter_map(|pos| all.get(&pos)).flatten();

@@ -771,7 +771,7 @@ impl Sim {
         };
         if den.to_pile && den.far >= end - 0.05 && den.wait < -EATS - end / SWIMS && !scared {
             // It's been long enough. It goes back.
-            den.wait = RESTS.0 + (RESTS.1 - RESTS.0) * hash01(self.ticks, animal.pos.x as i32, 0);
+            den.wait = RESTS.0 + (RESTS.1 - RESTS.0) * hash01(self.ticks, animal.pos.x.raw() as i32, 0);
         }
         let way = if den.to_pile { way } else { to_surface };
         let speed = if scared { DARTS } else { SWIMS } * TICK;

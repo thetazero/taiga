@@ -41,7 +41,7 @@ fn look_at(sim: &mut Sim, p: impl Into<Point>) {
 /// A tree that grew near the player.
 fn near(sim: &Sim, species: Species) -> Tree {
     let cell = |v: f32| (v as i32).div_euclid(TREE_CELL);
-    let (x, z) = (cell(sim.player.pos.x), cell(sim.player.pos.z));
+    let (x, z) = (cell(sim.player.pos.x.raw()), cell(sim.player.pos.z.raw()));
     let mut cells: Vec<_> = (-120..120).flat_map(|dx| (-120..120).map(move |dz| (dx, dz))).collect();
     cells.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
     cells
@@ -68,7 +68,7 @@ fn thin_logs_stop_the_player_only_where_they_are() {
         sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5 + offset, 0.0, 0.5));
         sim.player.yaw = 0.0;
         run(&mut sim, 120, &Input { walk: Vec2::Y, ..Default::default() });
-        let z = sim.player.pos.z - middle.z as f32;
+        let z = sim.player.pos.z - middle.z;
         // Up to its side, or past it.
         if stops {
             assert!((-2.02..-1.9).contains(&z), "{z}");

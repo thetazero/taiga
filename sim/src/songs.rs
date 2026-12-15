@@ -175,7 +175,7 @@ fn way(seed: u32, kind: Kind, tune: u8, at: Point, time: f64) -> [i8; WAYS] {
             let seed = seed ^ 0x50_4615 ^ salt.wrapping_mul(0x9E37_79B1).wrapping_add(age as u32);
             // Noise is 0 at its corners, which would be in the same places for all of them.
             let aside = [1, 2].map(|n| hash01(seed, n, 0) * DIALECT);
-            noise_over(seed, at.x + aside[0], at.z + aside[1], DIALECT)
+            noise_over(seed, at.x.raw() + aside[0], at.z.raw() + aside[1], DIALECT)
         };
         let way = then(before) * (1.0 - part) + then(before + 1.0) * part;
         (way * 200.0).clamp(-100.0, 100.0) as i8
@@ -249,7 +249,7 @@ impl Sim {
     fn next_song(&mut self, bird: &mut Animal) -> Song {
         let (kind, seed, singer) = (bird.kind, self.world.seed(), &mut bird.singer);
         if singer.who == 0 {
-            let place = (*bird.pos.near(Point::ZERO) / PLACE).floor() * PLACE;
+            let place = (bird.pos.near(Point::ZERO).raw() / PLACE).floor() * PLACE;
             singer.who = place_hash(seed ^ 0x0516E ^ (kind as u32) << 20, place.x as i32, place.z as i32).max(1);
         }
         if singer.again == 0 {

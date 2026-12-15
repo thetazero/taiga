@@ -322,13 +322,13 @@ impl Sled {
                 raised.pos.y += body.free_distance(world, 1, CLIMBS);
                 let further = raised.free_distance(world, axis, by[axis]);
                 if further.abs() > moved.abs() {
-                    raised.pos[axis] += further;
+                    raised.pos.go(axis, further);
                     raised.pos.y += raised.free_distance(world, 1, body.pos.y - raised.pos.y);
                     body = raised;
                     continue;
                 }
             }
-            body.pos[axis] += moved;
+            body.pos.go(axis, moved);
         }
         body.pos
     }
