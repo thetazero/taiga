@@ -929,7 +929,7 @@ fn changes_outlast_unloading() {
     sim.player.pos = sim.world.prepare(1000, 1000);
     wait(&mut sim, 0.1);
     assert_eq!(sim.world.at(p), None);
-    sim.world.prepare(home.x as i32, home.z as i32);
+    sim.world.prepare(home.x.floor() as i32, home.z.floor() as i32);
     assert_eq!(sim.world.at(p), Some(Block::Clay));
 }
 
@@ -976,7 +976,7 @@ fn walks_through_rocks() {
         sim.tick(&Input { walk: glam::Vec2::Y, ..Default::default() });
         assert!((sim.player.pos.y - feet.y as f32).abs() < 0.01);
     }
-    assert!(sim.player.pos.x > feet.x as f32 + 2.0);
+    assert!(sim.player.pos.x - feet.x > 2.0);
 }
 
 #[test]

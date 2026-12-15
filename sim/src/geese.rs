@@ -81,13 +81,13 @@ pub(crate) fn return_at(time: f64) -> bool {
 }
 
 fn square(p: Flat) -> (i32, i32) {
-    let p = (*p.near(Flat::ZERO) / TOGETHER).floor().as_ivec2();
+    let p = (p.near(Flat::ZERO).raw() / TOGETHER).floor().as_ivec2();
     (p.x, p.y)
 }
 
 /// Whether those that live here stay all year: that's where others fly to.
 pub(crate) fn winters_here(p: Flat) -> bool {
-    latitude(p.y) > WARM
+    latitude(p.z.raw()) > WARM
 }
 
 /// Whether those that live here have left.
@@ -369,7 +369,7 @@ impl Sim {
 
     /// How high a flock flies in a column.
     fn flock_height(&self, p: Flat) -> f32 {
-        let IVec3 { x, z, .. } = Vec3::new(p.x, 0.0, p.y).floor().as_ivec3();
+        let IVec3 { x, z, .. } = p.with_y(0.0).floor().as_ivec3();
         self.world.land.ground(x, z).max(self.world.land.level(x, z)) as f32 + HIGH
     }
 
@@ -379,15 +379,10 @@ impl Sim {
             let player = self.whereabouts().nearest(at).unwrap_or(at);
             let aside = self.animals.random.between(-60.0, 60.0);
             // From out of sight.
-            let from = Vec2::new(at.x + aside, at.y.max(player.y) + SEEN * 0.8);
-            let level = self.world.land.level(at.x.floor() as i32, at.y.floor() as i32);
-            let goal = Vec3::new(at.x, level as f32 + 1.0, at.y);
-            self.add_flock(
-                Vec3::new(from.x, self.flock_height(from.into()), from.y).into(),
-                FLOCK,
-                false,
-                Some(goal.into()),
-            );
+            let from = at + Vec2::new(aside, (player.z - at.z).max(0.0) + SEEN * 0.8);
+            let level = self.world.land.level(at.x.floor() as i32, at.z.floor() as i32);
+            let goal = at.with_y(level as f32 + 1.0);
+            self.add_flock(from.with_y(self.flock_height(from)), FLOCK, false, Some(goal.into()));
         }
     }
 
@@ -408,8 +403,8 @@ impl Sim {
             r.kind == Kind::Goose && leaves(r.kind, r.pos.raw(), r.life.tame) && players.distance(r.pos) < SEEN
         };
         for r in self.animals.ecology.roamers.extract_if(.., far) {
-            let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.y.floor() as i32);
-            let mut goose = Animal::at(Kind::Goose, Vec3::new(r.pos.x, level as f32 + 1.0, r.pos.y));
+            let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.z.floor() as i32);
+            let mut goose = Animal::at(Kind::Goose, r.pos.with_y(level as f32 + 1.0));
             (goose.food, goose.health, goose.life) = (r.food, r.health, r.life);
             flocks.entry((r.kind as u32, square(r.pos))).or_default().push(goose);
         }
@@ -437,7 +432,7 @@ impl Sim {
         let aside = random.between(-ASIDE, ASIDE);
         let seen_by = players.0[(random.next() * players.0.len() as f32) as usize % players.0.len()];
         let from = seen_by + Vec2::new(aside, if south { -SEEN } else { SEEN });
-        self.add_flock(Vec3::new(from.x, self.flock_height(from), from.y).into(), count, south, None);
+        self.add_flock(from.with_y(self.flock_height(from)), count, south, None);
     }
 }
 

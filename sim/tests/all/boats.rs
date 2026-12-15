@@ -196,7 +196,7 @@ fn lay(order: &[i32]) -> (Sim, IVec3) {
     sim.inventory.add(Item::Ribs, 50);
     hold(&mut sim, Some(Item::Keel));
     for &x in order {
-        sim.player.pos.x = middle.x as f32 + x as f32 + 0.5;
+        sim.player.pos.x = (middle.x as f32 + x as f32 + 0.5).into();
         sim.player.previous_pos = sim.player.pos;
         look_at(&mut sim, middle.as_vec3() + Vec3::new(x as f32 + 0.5, 0.0, 5.5));
         press(&mut sim);
@@ -245,7 +245,7 @@ fn joined_frames_keep_what_is_on_them() {
         let rooms = sim.boats.iter().flat_map(|b| (0..b.len()).flat_map(move |s| (0..4).map(move |n| (b, s, n))));
         let seats = rooms.filter(|&(b, s, n)| b.sections[s].room[n].is_some());
         let mut all: Vec<_> = seats.map(|(b, s, n)| b.place(b.room_at(s, n))).collect();
-        all.sort_by(|a, b| a.x.total_cmp(&b.x));
+        all.sort_by(|a, b| a.x.raw().total_cmp(&b.x.raw()));
         all
     };
     let before = seats(&sim);
@@ -490,7 +490,7 @@ fn they_are_pushed_into_the_water_and_dragged_out() {
     assert!(sim.boats[0].dragged.is_some());
     sim.player.yaw = std::f32::consts::PI;
     row(&mut sim, Vec2::Y, 2.0);
-    assert!(sim.boats[0].pos.z > start.z + 0.5);
+    assert!(sim.boats[0].pos.z - start.z > 0.5);
 }
 
 /// Take hold of its bow (-1) or stern (1), and walk away with it.
@@ -536,12 +536,12 @@ fn loaded_ones_are_dragged_ashore_and_back() {
     // Up the bank, all of it.
     drag(&mut sim, 1.0, 20.0);
     let ashore = sim.boats[0].pos;
-    assert!(ashore.z > middle.z as f32 + 3.6 && ashore.y >= middle.y as f32, "{:?}", ashore - middle.as_vec3().into());
+    assert!(ashore.z - middle.z > 3.6 && ashore.y >= middle.y as f32, "{:?}", ashore - middle.as_vec3().into());
     // And back, until it floats.
     sim.boats[0].dragged = None;
     drag(&mut sim, -1.0, 30.0);
     let back = sim.boats[0].pos;
-    assert!(back.z < middle.z as f32 - 1.0 && back.y < middle.y as f32, "{:?}", back - middle.as_vec3().into());
+    assert!(back.z - middle.z < -1.0 && back.y < middle.y as f32, "{:?}", back - middle.as_vec3().into());
 }
 
 #[test]

@@ -230,7 +230,7 @@ impl Sim {
     pub(crate) fn bear_tame(&mut self, r: &Roamer) -> bool {
         let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == r.life.mother && !a.is_dead();
         let mother = self.animals.all.iter().find(is_mother).map(|a| a.pos);
-        let place = mother.or_else(|| self.world.place_to_stand(Vec3::new(r.pos.x, 0.0, r.pos.y).into()));
+        let place = mother.or_else(|| self.world.place_to_stand(r.pos.with_y(0.0)));
         let Some(pos) = place else { return false };
         let mut young = Animal::at(r.kind, pos);
         (young.food, young.health, young.life) = (r.food, r.health, r.life);

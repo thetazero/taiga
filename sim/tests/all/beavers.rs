@@ -77,7 +77,7 @@ fn beavers_flee_into_the_water() {
 #[test]
 fn beavers_float_and_get_on_top_of_ice() {
     let (mut sim, feet) = shore();
-    let at = sim.world.place_to_float(Vec2::new(feet.x + 14.0, feet.z).into()).unwrap();
+    let at = sim.world.place_to_float(feet.xz() + Vec2::X * 14.0).unwrap();
     sim.animals.all[0] = Animal::at(Kind::Beaver, at - Point::from(Vec3::Y * 1.5));
     for _ in 0..3 * 60 {
         tick(&mut sim);

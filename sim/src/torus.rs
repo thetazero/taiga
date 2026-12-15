@@ -7,7 +7,9 @@
 //! - Land is the same wherever it's asked for: what makes it, and what keeps it once it's made, `wrap` first.
 //! - A `ChunkPos` equals any other of the same chunk, and `Places` and `PlaceSet` find what's in a place by any of its
 //!   coordinates. So what's kept by those is there however the player comes.
-//! - What moves about is at a `Point`. How far one is from another is always the short way around.
+//! - What moves about is at a `Point`. How far one is from another is always the short way around, and so is how far that is
+//!   along x or z. A `Vec3` is for what's local: how far something is from somewhere, or which way. `raw` is for what does
+//!   depend on where in the world it is, like climate, and for drawing. Never subtract or compare what it gives.
 //!
 //! So what's new only has to keep to these types. What they can't do is tell how far two blocks are from each other: if
 //! those may be known from different ways around, use `off`, or `near` to have one next to the other, and `same` rather
@@ -217,7 +219,7 @@ mod tests {
             assert!(sim.player.pos.distance(start) < 1.0 && sim.player.pos.x == start.x + by.x);
             // After loading it, they're in the middle of the world, as is anyone else who's there.
             let loaded = made::load(&sim.save(), 2).expect("it can be loaded");
-            assert!(loaded.player.pos.abs().max_element() <= HALF as f32);
+            assert!(loaded.player.pos.raw().abs().max_element() <= HALF as f32);
             assert_is_home(&loaded, home);
         }
     }
@@ -254,7 +256,7 @@ mod tests {
         // Saving and loading far from it makes no difference.
         there(&mut sim, -2 * AROUND);
         let mut sim = Sim::load(&sim.save(), 1).expect("it can be loaded");
-        assert!(sim.player.pos.x.abs() < 100.0);
+        assert!(sim.player.pos.x.raw().abs() < 100.0);
         there(&mut sim, HALF - 5);
         assert!(is_there(&mut sim));
     }

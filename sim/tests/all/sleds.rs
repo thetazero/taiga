@@ -202,7 +202,7 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
     }
     let sled = &sim.sleds[0];
     assert!(sled.pulled.is_some() && sled.pos.y >= middle.y as f32 + 1.0, "{} from {middle}", sled.pos);
-    assert!(sled.pos.z < middle.z as f32);
+    assert!(sled.pos.z - middle.z < 0.0);
 }
 
 /// On a lake on a day, with a sled and nothing else by them.
@@ -307,7 +307,7 @@ fn sleds_glide_over_the_edges_of_steps() {
     take_rope(&mut sim);
     let glides = sim.slows();
     // Its middle is over the edge.
-    sim.sleds[0].pos.x = middle.x as f32 + 1.2;
+    sim.sleds[0].pos.x = (middle.x as f32 + 1.2).into();
     walk(&mut sim, Vec2::ZERO, 0.1);
     assert!(sim.sleds[0].pulled.is_some() && sim.sleds[0].pos.y > middle.y as f32, "it's still up there");
     assert!(sim.slows() < glides + 0.01, "{} and {glides}", sim.slows());
@@ -386,7 +386,7 @@ fn hauled(snow: Option<Block>, by_deer: bool, seconds: f32) -> f32 {
     for _ in 0..(seconds * 60.0) as u32 {
         // Not out of its sight, nor off the open ground.
         let waits = by_deer && sim.player.pos.distance(sim.animals.all[0].pos) > 6.0;
-        let ahead = sim.player.pos.z > middle.z as f32 - 18.0 && !waits;
+        let ahead = sim.player.pos.z - middle.z > -18.0 && !waits;
         walk(&mut sim, if ahead { Vec2::Y } else { Vec2::ZERO }, 0.017);
     }
     assert!(sim.sleds[0].pulled.is_some());

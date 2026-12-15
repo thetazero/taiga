@@ -232,7 +232,7 @@ fn greenhouse() -> (Sim, IVec3) {
 }
 
 fn leave(sim: &mut Sim) {
-    let (x, z) = (sim.player.pos.x as i32 + 600, sim.player.pos.z as i32);
+    let (x, z) = (sim.player.pos.x.floor() as i32 + 600, sim.player.pos.z.floor() as i32);
     sim.player.pos = sim.world.prepare(x, z);
 }
 

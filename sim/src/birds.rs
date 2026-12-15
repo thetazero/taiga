@@ -159,7 +159,7 @@ impl World {
 
     /// Where to sit on the tree in a column, if there's one.
     pub(crate) fn treetop(&self, at: Flat) -> Option<Point> {
-        let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let top = self.chunk(ChunkPos::of_block(x, z))?.top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
         // Under snow.
         let on = (0..=top).rev().find(|&y| self.block(x, y, z).is_some_and(|b| !b.is_snow()))?;
@@ -179,7 +179,7 @@ impl World {
 
     /// The top of the loose snow in a column, if it's deep enough for a grouse to sleep in.
     fn snow_bed(&self, at: Flat) -> Option<Point> {
-        let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let mut p = IVec3::new(x, self.ground(x, z)? + 1, z);
         let mut depth = 0;
         loop {
@@ -205,7 +205,7 @@ impl World {
     pub(crate) fn snow_bed_near(&self, pos: Point, players: &[Point], random: &mut Random) -> Option<Point> {
         (0..PLACES).find_map(|_| {
             let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
-            let at = Vec2::new(pos.x, pos.z) + way * random.between(0.0, FLIES.1);
+            let at = pos.xz() + way * random.between(0.0, FLIES.1);
             self.snow_bed(at.into()).filter(|bed| players.iter().all(|p| bed.distance(*p) > SHUNS))
         })
     }
@@ -243,8 +243,8 @@ impl World {
                 Some(from) => pos.angle_from(from) + random.between(-ASIDE, ASIDE),
                 None => random.between(0.0, std::f32::consts::TAU),
             };
-            let at = Vec2::new(pos.x, pos.z) + Vec2::from_angle(angle) * random.between(least, most);
-            if in_tree { self.treetop(at.into()) } else { self.place_to_stand(Vec3::new(at.x, 0.0, at.y).into()) }
+            let at = pos.xz() + Vec2::from_angle(angle) * random.between(least, most);
+            if in_tree { self.treetop(at) } else { self.place_to_stand(at.with_y(0.0)) }
         };
         let home = if in_tree && kind.is_songbird() {
             (0..PLACES).find_map(|_| place().filter(|top| self.is_home(kind, *top)))
@@ -341,7 +341,7 @@ impl Animal {
             // It may sit in a block that isn't as wide as its cell, and gets out of that.
             let (low, high) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             let is_in = |p: IVec3| p.cmpge(low).all() && p.cmple(high).all();
-            body.pos[axis] += self.velocity[axis] * TICK;
+            body.pos.go(axis, self.velocity[axis] * TICK);
             let (lo, hi) = (body.min().floor().as_ivec3(), body.max().floor().as_ivec3());
             let mut cells = (lo.x..=hi.x)
                 .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
@@ -440,7 +440,7 @@ impl Sim {
         if bird.asleep || !self.sleeps_in_snow(bird) {
             return false;
         }
-        let here = Vec2::new(bird.pos.x, bird.pos.z);
+        let here = bird.pos.xz();
         if !aloft && let Some(top) = self.world.snow_bed(here.into()).filter(|bed| bed.distance(bird.pos) < 1.0) {
             bird.dive(top);
             self.make_noise(Sound::Dig(Material::Snow), top);

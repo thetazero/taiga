@@ -140,7 +140,7 @@ fn geese_fly_south_in_autumn() {
     let flying: Vec<_> = sim.animals.flocks.iter().flat_map(|f| &f.geese).collect();
     assert_eq!(flying.len(), 5);
     for goose in flying {
-        assert!(goose.velocity.z > 0.0 && goose.pos.z > middle.z + 10.0, "{middle} {}", goose.pos);
+        assert!(goose.velocity.z > 0.0 && goose.pos.z - middle.z > 10.0, "{middle} {}", goose.pos);
         assert!(goose.pos.y > middle.y + 5.0, "{middle} {}", goose.pos);
     }
 }

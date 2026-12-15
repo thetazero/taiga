@@ -81,7 +81,7 @@ impl World {
 
     /// Somewhere for a beaver or a goose to swim, in a column.
     pub fn place_to_float(&self, at: Flat) -> Option<Point> {
-        let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let p = IVec3::new(x, self.water_top(x, z), z);
         let wet = self.at(p).is_some_and(Block::is_water);
         wet.then(|| p.as_vec3() + Vec3::new(0.5, FLOATS, 0.5)).map(Point::from)

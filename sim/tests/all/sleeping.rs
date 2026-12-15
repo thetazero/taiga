@@ -219,7 +219,7 @@ fn a_bed_is_in_the_way() {
     for _ in 0..60 {
         sim.tick(&walk);
     }
-    assert!(sim.player.pos.z < feet.z as f32 + 1.0 && sim.player.pos.y < feet.y as f32 + 0.1, "{}", sim.player.pos);
+    assert!(sim.player.pos.z - feet.z < 1.0 && sim.player.pos.y < feet.y as f32 + 0.1, "{}", sim.player.pos);
     // The ceiling is too low to jump.
     for z in 0..3 {
         sim.world.set(feet + IVec3::new(0, 2, z), Block::Air);
@@ -227,7 +227,7 @@ fn a_bed_is_in_the_way() {
     for _ in 0..60 {
         sim.tick(&Input { jump: true, ..walk });
     }
-    assert!(sim.player.pos.z > feet.z as f32 + 1.0, "they can't jump onto it");
+    assert!(sim.player.pos.z - feet.z > 1.0, "they can't jump onto it");
 }
 
 /// Dead, and back again.
@@ -292,12 +292,12 @@ fn the_last_bed_used_is_yours() {
     sim.player.pos = Point::from(corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5));
     lie_down(&mut sim);
     die(&mut sim);
-    let x = sim.player.pos.x - corner.x as f32;
+    let x = sim.player.pos.x - corner.x;
     assert!(x >= 2.0, "{x}");
     // It's gone, so the other one.
     sim.world.set(other, Block::Air);
     die(&mut sim);
-    let x = sim.player.pos.x - corner.x as f32;
+    let x = sim.player.pos.x - corner.x;
     assert!(x < 2.0, "{x}");
 }
 

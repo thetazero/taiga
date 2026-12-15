@@ -185,7 +185,7 @@ impl Sim {
     /// A place for a nest.
     fn find_place(&mut self, nest: &Nest, others: &[IVec3]) -> Option<IVec3> {
         let site = nest.kind.nests()?;
-        let (x, z) = (nest.pos.x.floor() as i32, nest.pos.y.floor() as i32);
+        let (x, z) = (nest.pos.x.floor() as i32, nest.pos.z.floor() as i32);
         self.world.chunk(ChunkPos::of_block(x, z))?;
         let players = self.positions();
         let (world, random) = (&self.world, &mut self.animals.random);

@@ -294,7 +294,7 @@ impl Player {
             if axis != 1 && crouches && self.velocity.y <= 0.0 {
                 moved = self.up_to_edge(world, axis, moved);
             }
-            self.pos[axis] += moved;
+            self.pos.go(axis, moved);
             // Too shallow to swim, or they only just fell in.
             if axis == 1 && !swimming && self.velocity.y < -SINK_SPEED {
                 let wet = world.water_between(self.pos.raw(), moved.abs());
@@ -342,9 +342,9 @@ impl Player {
             self.pos = start;
             return moved;
         }
-        self.pos[axis] += further;
+        self.pos.go(axis, further);
         self.pos.y += self.free_distance(world, 1, start.y - self.pos.y);
-        self.pos[axis] = start[axis];
+        self.pos.go(axis, (start - self.pos)[axis]);
         self.rise += self.pos.y - start.y;
         further
     }
@@ -359,7 +359,7 @@ impl Player {
     fn up_to_edge(&self, world: &World, axis: usize, distance: f32) -> f32 {
         let is_held = |distance: f32| {
             let mut there = self.clone();
-            there.pos[axis] += distance;
+            there.pos.go(axis, distance);
             there.is_held(world)
         };
         if is_held(distance) || !is_held(0.0) {

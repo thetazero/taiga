@@ -508,7 +508,7 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
     let home = sim.player.pos;
     let stand = |sim: &mut Sim, off: i32| {
         let (yaw, pitch) = (sim.player.yaw, sim.player.pitch);
-        sim.player = Player::at(sim.world.prepare(home.x as i32 + off, home.z as i32));
+        sim.player = Player::at(sim.world.prepare(home.x.floor() as i32 + off, home.z.floor() as i32));
         (sim.player.yaw, sim.player.pitch) = (yaw, pitch);
     };
     pass(sim, 8.0);
@@ -917,7 +917,7 @@ pub fn take(options: &mut Options) {
         viewer.update(&sim);
     }
     let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));
-    let nearest = lodges.min_by_key(|l| off(l.0, sim.player.pos.as_ivec3()).length_squared());
+    let nearest = lodges.min_by_key(|l| off(l.0, sim.player.pos.floor().as_ivec3()).length_squared());
     if let Some((middle, out)) = nearest {
         println!("the nearest lodge is at {middle}, with its entrance {out} of that");
     }

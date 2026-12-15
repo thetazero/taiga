@@ -482,7 +482,7 @@ fn a_gate_opens_and_closes() {
         for _ in 0..90 {
             sim.tick(&Input { walk: Vec2::Y, jump: true, ..Default::default() });
         }
-        sim.player.pos.z - gate.z as f32
+        sim.player.pos.z - gate.z
     };
     assert_eq!(press(&mut sim), Some(Block::Gate));
     let start = sim.player.pos;
@@ -524,8 +524,8 @@ fn forest() -> (Sim, Point) {
 fn add_birds(sim: &mut Sim, kind: Kind, start: Point, distance: f32) {
     for i in 0..8 {
         let at = start.xz() + Vec2::from_angle(i as f32) * distance;
-        let ground = sim.world.land.ground(at.x.floor() as i32, at.y.floor() as i32);
-        sim.animals.all.push(Animal::at(kind, Vec3::new(at.x, ground as f32 + 1.0, at.y)));
+        let ground = sim.world.land.ground(at.x.floor() as i32, at.z.floor() as i32);
+        sim.animals.all.push(Animal::at(kind, at.with_y(ground as f32 + 1.0)));
     }
 }
 
@@ -924,7 +924,7 @@ fn a_thrown_spear_sticks_in_the_ground_but_not_in_walls() {
         let spear = &sim.drops[0];
         assert!(!spear.flying && spear.points.is_none() == wall);
         assert!((spear.pos.y - feet.y as f32).abs() < 0.01, "{}", spear.pos.y);
-        assert!(!wall || spear.pos.z > feet.z as f32 - 4.0);
+        assert!(!wall || spear.pos.z - feet.z > -4.0);
         let loaded = common::load(&sim.save(), 3).unwrap();
         assert_eq!(loaded.drops[0].points.is_some(), !wall);
     }
@@ -1014,7 +1014,7 @@ fn a_bow_shoots_farther_the_more_it_is_drawn() {
         // It sticks in the ground, also after loading.
         assert!(!arrow.flying && arrow.points.is_some());
         assert!(common::load(&sim.save(), 3).unwrap().drops[0].points.is_some());
-        Some(feet.z as f32 - arrow.pos.z)
+        Some(-(arrow.pos.z - feet.z))
     };
     // A quick click doesn't shoot.
     assert_eq!(far(0.1), None);

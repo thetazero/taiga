@@ -130,7 +130,7 @@ impl World {
 
     /// Somewhere for a fish to be, in a column.
     pub(crate) fn place_to_swim(&self, at: Flat, random: &mut Random) -> Option<Point> {
-        let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let level = self.water_top(x, z);
         let wet = |y: &i32| self.block(x, *y, z).is_some_and(Block::is_water);
         // Under the ice.
@@ -165,7 +165,7 @@ impl Animal {
         let stuck = !self.is_all_wet(world, self.pos);
         for axis in [1, 0, 2] {
             let mut to = self.pos;
-            to[axis] += self.velocity[axis] * TICK;
+            to.go(axis, self.velocity[axis] * TICK);
             let middle = to + Vec3::Y * self.size().1 / 2.0;
             let sinks = axis == 1 && self.velocity.y < 0.0;
             let covered = sinks || world.is_in_water(middle);
@@ -203,7 +203,7 @@ impl Animal {
         for axis in [1, 0, 2] {
             let moving = self.velocity[axis] * TICK;
             let free = self.body().free_distance(world, axis, moving);
-            self.pos[axis] += free;
+            self.pos.go(axis, free);
             if free != moving {
                 self.velocity[axis] = 0.0;
                 // It may just slide down something, or over the edge of a fall.

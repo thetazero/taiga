@@ -441,7 +441,7 @@ impl Sim {
         self.uses = steps.iter().filter_map(|step| Some((step.used?, step.went?.0))).collect();
         if self.walks() {
             for step in steps {
-                match step.went.filter(|w| w.1 == self.moves && w.0.pos.is_finite()) {
+                match step.went.filter(|w| w.1 == self.moves && w.0.pos.raw().is_finite()) {
                     // Each player's own computer knows best, or they'd be put back again and again when it's slow to
                     // tell.
                     Some((went, _)) => went.give(&mut self.player),
@@ -526,7 +526,7 @@ mod tests {
         sim.join(FRIEND);
         let to = sim.player.pos + Vec3::X * apart;
         sim.as_player(FRIEND, |sim| {
-            sim.player.pos = sim.world.prepare(to.x as i32, to.z as i32) + Vec3::Y * 0.01;
+            sim.player.pos = sim.world.prepare(to.x.floor() as i32, to.z.floor() as i32) + Vec3::Y * 0.01;
         });
         ticks(&mut sim, 60);
         sim

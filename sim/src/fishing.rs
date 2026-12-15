@@ -142,7 +142,7 @@ impl Line {
             self.velocity = world.current(self.pos + Vec3::NEG_Y * DRAFT);
             for axis in [0, 2] {
                 let mut to = self.pos;
-                to[axis] += self.velocity[axis] * TICK;
+                to.go(axis, self.velocity[axis] * TICK);
                 // At the end of the line, it stays there.
                 let held = to.distance(eye) > DRIFTS.max(self.pos.distance(eye));
                 if !held && world.top_of_item_holder(to).is_none() {
@@ -160,7 +160,7 @@ impl Line {
         self.velocity = self.velocity.clamp_length_max(40.0);
         for axis in [1, 0, 2] {
             let mut to = self.pos;
-            to[axis] += self.velocity[axis] * TICK;
+            to.go(axis, self.velocity[axis] * TICK);
             match world.top_of_item_holder(to) {
                 None => self.pos = to,
                 // It landed.
