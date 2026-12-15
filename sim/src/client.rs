@@ -1731,9 +1731,9 @@ mod tests {
             party.put(0, home.with_x(a.x - around / 24.0));
             party.put(1, home.with_x(b.x + around / 24.0));
             party.play(0.5);
-            let apart = (party.pos(1).x - party.pos(0).x).abs();
+            let apart = (party.pos(1) - party.pos(0)).x.abs();
             let wanted = (2.0 * by).min(around - 2.0 * by);
-            assert!((crate::torus::closest(party.pos(1).x, party.pos(0).x) - party.pos(0).x).abs() < wanted + 20.0);
+            assert!(apart < wanted + 20.0, "they're {apart} apart");
             assert!(part < 12 || apart < 20.0, "they're {apart} apart");
         }
         party.play(1.0);
