@@ -41,6 +41,8 @@ pub struct Hollow {
 pub struct Cave {
     /// Where to stand in front of it.
     pub mouth: IVec3,
+    /// The middle of the floor of its first room, which is as high. It's a straight way there from the mouth.
+    pub hall: IVec3,
     /// By x and z.
     pub hollows: HashMap<(i32, i32), Hollow>,
 }
@@ -136,6 +138,7 @@ fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
         let cave = find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?;
         return Some(Cave {
             mouth: cave.mouth + IVec3::new(laps.x, 0, laps.y),
+            hall: cave.hall + IVec3::new(laps.x, 0, laps.y),
             hollows: cave.hollows.into_iter().map(|((x, z), hollow)| ((x + laps.x, z + laps.y), hollow)).collect(),
         });
     }
@@ -180,7 +183,8 @@ fn cave_at(seed: u32, x: i32, z: i32) -> Option<Cave> {
     if trees_near(seed, mouth, inward) || !has_way_out(seed, mouth_at, &hollows) {
         return None;
     }
-    Some(Cave { mouth: mouth_at, hollows })
+    let hall = parts[1].ends[0].floor().as_ivec2();
+    Some(Cave { mouth: mouth_at, hall: IVec3::new(hall.x, floor, hall.y), hollows })
 }
 
 fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {

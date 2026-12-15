@@ -1,6 +1,7 @@
 //! Smoke: what rises from fires and engines, and what fills rooms that it can't get out of. And steam, over water that's
 //! much warmer than the air.
 
+use crate::dragons;
 use crate::engines;
 use crate::light::Lights;
 use crate::mesh::Vertex;
@@ -123,6 +124,8 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, t: f32) -
             }
         }
     }
+    let breath = dragons::breath(sim, t).into_iter().filter(|b| eye.distance(b.0) < SEEN);
+    puffs.extend(breath.map(|(pos, size, alpha)| Puff { pos, size, alpha, steam: true }));
     let look = sim.look_direction(t);
     let right = look.cross(Vec3::Y).normalize();
     let up = right.cross(look).normalize();

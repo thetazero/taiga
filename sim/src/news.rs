@@ -8,6 +8,7 @@ pub(crate) use told::NewsKnown;
 
 use crate::bees::Hive;
 use crate::chunk::{Chunk, SIZE};
+use crate::dragons::Bolt;
 use crate::engines::Engine;
 use crate::geese::Flock;
 use crate::hash::{HashMap, HashSet};
@@ -124,6 +125,7 @@ same! {
     open_chest: Option<IVec3>,
     sleds: Vec<Sled>,
     walkers: Vec<Walker>,
+    bolts: Vec<Bolt>,
     hives: Vec<Hive>,
     line: Option<Line>,
     boats: Vec<Boat>,
@@ -167,6 +169,7 @@ const _: fn(Sim) = |sim| {
         open_chest: _,
         sleds: _,
         walkers: _,
+        bolts: _,
         hives: _,
         line: _,
         boats: _,

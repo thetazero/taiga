@@ -148,6 +148,10 @@ enum Layer {
     Fin,
     PikeScales,
     SalmonScales,
+    DragonScales,
+    DragonBelly,
+    DragonWing,
+    Horn,
     Sled,
     BeaverFur,
     BeaverTail,
@@ -257,7 +261,7 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 const RUN: i32 = 4;
 
 /// In order.
-const LAYERS: [Layer; 217] = [
+const LAYERS: [Layer; 221] = [
     Water,
     Stone,
     Gravel,
@@ -396,6 +400,10 @@ const LAYERS: [Layer; 217] = [
     Fin,
     PikeScales,
     SalmonScales,
+    DragonScales,
+    DragonBelly,
+    DragonWing,
+    Horn,
     Sled,
     BeaverFur,
     BeaverTail,
@@ -732,6 +740,9 @@ pub const FUR: [u8; 21] = [
     PikeScales as u8,
     SalmonScales as u8,
 ];
+
+/// Of ice dragons: their backs, their bellies, their wings, their horns and claws, and their eyes.
+pub const DRAGON: [u8; 5] = [DragonScales as u8, DragonBelly as u8, DragonWing as u8, Horn as u8, Beak as u8];
 
 /// Of frost walkers.
 pub const SNOW: u8 = Snow as u8;
@@ -2057,6 +2068,16 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         PikeScales if hash01(seed + 9, x, y) < 0.16 => rough([158, 160, 96], 0.1),
         PikeScales => rough([76, 88, 50], 0.14),
         SalmonScales => rough([158, 168, 176], 0.12),
+        // Each with a dark edge below.
+        DragonScales => {
+            let edge = (y % 4 == 3) != ((x + y / 4 * 2) % 4 == 0 && y % 4 > 1);
+            rough(if edge { [96, 128, 158] } else { [148, 180, 204] }, 0.1)
+        }
+        // In plates across.
+        DragonBelly => rough(if y % 4 == 3 { [166, 186, 196] } else { [212, 226, 232] }, 0.05),
+        // Thin skin between bones, darker toward the middle.
+        DragonWing => rough(if x % 5 == 0 { [112, 144, 172] } else { [84, 112, 146] }, 0.1),
+        Horn => rough([62, 72, 88], 0.12),
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]

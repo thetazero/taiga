@@ -76,6 +76,9 @@ fn eats(species: &Species) -> String {
 
 fn young(species: &Species) -> String {
     let y = &species.young;
+    if y.a_day == 0.0 {
+        return "none".into();
+    }
     let when = if y.spring_only { "spring" } else { "spring and summer" };
     let what = match y.eggs {
         Eggs::Nest(_) => "eggs ",

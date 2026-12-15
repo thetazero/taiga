@@ -95,6 +95,12 @@ pub enum Sound {
     Honk,
     /// Bees.
     Buzz,
+    /// A dragon's, that can be heard from far away.
+    Roar,
+    /// Its wings beat once.
+    WingBeat,
+    /// It breathes cold.
+    ColdBreath,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

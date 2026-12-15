@@ -16,12 +16,14 @@ use std::time::{Duration, Instant};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
+use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller};
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
+use taiga_sim::young::Life;
 use taiga_sim::{
     Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Walker, Waypoint,
 };
@@ -146,6 +148,10 @@ pub struct Options {
     /// How many days old those are that are called young, like `young deer`.
     animals_age: Option<f32>,
     young: Vec<bool>,
+    /// How many years old dragons are.
+    dragons_age: Option<f32>,
+    /// What those attack with, how many seconds ago that started, and which way.
+    dragons_attack: Option<Attack>,
     /// How well fed those are, and one in a burrow, 0 to 1.
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
@@ -314,6 +320,15 @@ impl Options {
                     });
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
+                "--dragons-age" => options.dragons_age = Some(value.parse().ok()?),
+                // Like `cold,1.5,0,-0.3,-1`.
+                "--dragons-attack" => {
+                    let (strike, rest) = value.split_once(',')?;
+                    let numbers: Vec<f32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    let [time, x, y, z] = numbers[..] else { return None };
+                    let way = glam::Vec3::new(x, y, z).try_normalize()?;
+                    options.dragons_attack = Some(Attack { strike: Strike::named(strike)?, time, way });
+                }
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-carry" => options.animals_carry = Some(Block::named(value)?),
@@ -838,6 +853,10 @@ pub fn take(options: &mut Options) {
         }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);
+        }
+        if kind == Kind::IceDragon {
+            animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));
+            animal.attack = options.dragons_attack;
         }
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);

@@ -1,0 +1,768 @@
+//! Ice dragons: rare animals of the far north, at the top of what eats what. One lies in its lair (`lairs`), which it
+//! defends, and flies out to hunt large animals when it's hungry, in any weather. It lives for hundreds of years, and never
+//! stops growing.
+//!
+//! It fights with its claws and its tail, throws ice that freezes to what it lands on, and breathes cold, which is only
+//! that: something that takes heat from whatever it can see, like a frost walker does. See `heat`.
+
+use crate::animals::{Animal, Biter, Kind, is_clear};
+use crate::body::Body;
+use crate::ecology::would_hunt;
+use crate::hands::march;
+use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
+use crate::lairs::{self, Lair};
+use crate::players::Crowd;
+use crate::senses::{Creature, Foe, Who};
+use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World};
+use glam::{IVec3, Vec2, Vec3};
+use serde::{Deserialize, Serialize};
+
+pub const KILLED_BY_DRAGON: &str = "An ice dragon killed you.";
+
+/// How old they get, in years, and how old the youngest and the oldest are in a new world.
+pub(crate) const LIVES: f32 = 400.0;
+pub(crate) const YOUNGEST: f32 = 2.0;
+pub(crate) const OLDEST: f32 = 360.0;
+/// How many times as big as a bear the oldest get, and how many years it takes until growing slows down.
+const BIGGEST: f32 = 4.5;
+const GROWS: f32 = 30.0;
+/// Smaller ones than this fit in caves.
+pub(crate) const ROOMY: f32 = 1.75;
+
+/// How far from its lair one hunts, in blocks, and how far from a place it sees prey.
+pub(crate) const RANGE: f32 = 600.0;
+const SEES: f32 = 60.0;
+/// Who comes this close to its lair is attacked, and who comes this close is roared at, in blocks.
+const GUARDS: f32 = 26.0;
+const WARNS: f32 = 42.0;
+/// How far from its lair it goes after those.
+const LEASH: f32 = 110.0;
+/// How many seconds it's angry for after they're gone.
+const ANGRY: f32 = 8.0;
+/// With how much less of its health it flees.
+const WEAK: f32 = 0.15;
+
+/// How near to a player, in blocks, it's simulated closely: it's seen from farther off than others.
+const NEAR: f32 = 150.0;
+/// How much farther it goes before it isn't any more.
+const FARTHER: f32 = 15.0;
+/// How near a player may be to its lair when it turns up there, in blocks, if they can't see that.
+const UNNOTICED: f32 = 10.0;
+/// How high over the ground it comes back to its lair, if a player is there.
+const COMES_HIGH: f32 = 30.0;
+
+/// How fast it flies and walks, in blocks per second.
+pub(crate) const FLIES: f32 = 13.0;
+const WALKS: f32 = 4.5;
+/// How far ahead it looks out for what's in its way in the air, and how far over that it stays, in blocks.
+const AHEAD: i32 = 14;
+const OVER: f32 = 1.5;
+/// How high over the ground it flies when nothing else matters.
+const CRUISES: f32 = 22.0;
+/// Seconds that it fights from the air, or up close, before that may change.
+const ROUND: (f32, f32) = (5.0, 10.0);
+/// Seconds between roars while it's angry, and about how many between sounds while it just lies there.
+const ROARS: (f32, f32) = (7.0, 14.0);
+const BREATHES: f32 = 25.0;
+/// How many times a second a grown bear's size would beat its wings. Bigger ones are slower.
+const BEATS: f32 = 1.7;
+
+/// The heat of a breath of cold, per second, for one as big as a bear: like so many fires, with a minus sign. It's spread
+/// over so many places along the way.
+const COLD: f32 = -12.0 * FIRE_HEAT;
+const COLDS: u8 = 8;
+
+/// How fast ice is thrown and falls, in blocks per second, and per second squared, and after how many seconds it's gone.
+const THROWN: f32 = 26.0;
+const FALLS: f32 = 7.0;
+const GONE: f32 = 6.0;
+
+/// How it attacks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Strike {
+    Claws,
+    Tail,
+    /// It throws ice.
+    Ice,
+    /// It breathes cold.
+    Cold,
+}
+
+impl Strike {
+    pub const ALL: [Strike; 4] = [Strike::Claws, Strike::Tail, Strike::Ice, Strike::Cold];
+
+    pub fn named(name: &str) -> Option<Self> {
+        Some(match name {
+            "claws" => Strike::Claws,
+            "tail" => Strike::Tail,
+            "ice" => Strike::Ice,
+            "cold" => Strike::Cold,
+            _ => return None,
+        })
+    }
+
+    /// How many seconds it takes, after how many it hits or starts to, and how many pass until the next one.
+    pub fn times(self) -> (f32, f32, f32) {
+        match self {
+            Strike::Claws => (0.6, 0.25, 0.9),
+            Strike::Tail => (0.9, 0.4, 1.0),
+            Strike::Ice => (1.0, 0.55, 2.0),
+            Strike::Cold => (3.0, 0.5, 2.5),
+        }
+    }
+}
+
+/// An attack that's going on.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Attack {
+    pub strike: Strike,
+    /// How long it has been, in seconds.
+    pub time: f32,
+    /// Where to.
+    pub way: Vec3,
+}
+
+/// Ice that a dragon threw.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bolt {
+    pub pos: Point,
+    /// Where it was a tick ago, for drawing in between.
+    pub previous_pos: Point,
+    pub velocity: Vec3,
+    /// How far from where it lands there's ice then, in blocks.
+    pub size: f32,
+    #[serde(skip)]
+    age: f32,
+    #[serde(skip)]
+    by: Option<Biter>,
+}
+
+impl Bolt {
+    pub(crate) fn hold_still(&mut self) {
+        self.previous_pos = self.pos;
+    }
+}
+
+/// How big one is that's so many years old, next to a bear. It grows ever slower.
+pub fn size(years: f32) -> f32 {
+    1.0 + (BIGGEST - 1.0) * (1.0 + years / GROWS).ln() / (1.0 + LIVES / GROWS).ln()
+}
+
+/// How many times as much health as a bear one this big has.
+pub(crate) fn toughness(size: f32) -> f32 {
+    size.powf(1.5)
+}
+
+/// How much health each attack takes.
+fn damage(strike: Strike, size: f32) -> f32 {
+    match strike {
+        Strike::Claws => 20.0 * size.powf(0.75),
+        Strike::Tail => 12.0 * size.powf(0.75),
+        Strike::Ice => 14.0 * size.powf(0.5),
+        // That's up to how cold it is.
+        Strike::Cold => 0.0,
+    }
+}
+
+/// How far each attack reaches, in blocks: from its body, or its mouth.
+pub fn reach(strike: Strike, size: f32) -> f32 {
+    match strike {
+        Strike::Claws => 0.6 + 0.45 * size,
+        Strike::Tail => 1.2 + 0.9 * size,
+        Strike::Ice => 24.0 + 7.0 * size,
+        Strike::Cold => 6.0 + 3.0 * size,
+    }
+}
+
+/// How many times a second one this big beats its wings.
+pub fn beats(size: f32) -> f32 {
+    BEATS / size.sqrt()
+}
+
+/// What to attack with, given how far it is from its body, whether that's behind it, and whether it can see that. `luck`
+/// is from 0 to 1. Cold is no use against `fur`.
+fn choose(size: f32, far: f32, behind: bool, sees: bool, fur: bool, luck: f32) -> Option<Strike> {
+    let near = |strike| far < reach(strike, size);
+    match () {
+        _ if !sees => None,
+        _ if behind && near(Strike::Tail) => Some(Strike::Tail),
+        _ if near(Strike::Claws) => Some(Strike::Claws),
+        _ if near(Strike::Cold) && !fur && luck < 0.6 => Some(Strike::Cold),
+        _ => near(Strike::Ice).then_some(Strike::Ice),
+    }
+}
+
+/// Whom it's after.
+#[derive(Clone, Copy)]
+struct Target {
+    who: Who,
+    /// Which of all animals it is, if it's one.
+    index: Option<usize>,
+    at: Point,
+    /// Where it isn't any more, as far as it knows.
+    lost: bool,
+}
+
+impl Target {
+    fn of(c: &Creature) -> Self {
+        Self { who: c.who, index: c.index, at: c.seen_at, lost: false }
+    }
+}
+
+fn flat(v: Vec3) -> Vec3 {
+    v.with_y(0.0)
+}
+
+impl Animal {
+    fn facing(&self) -> Vec3 {
+        Vec3::new(self.yaw.sin(), 0.0, -self.yaw.cos())
+    }
+
+    /// Where its breath comes from.
+    pub fn mouth(&self) -> Point {
+        let size = self.life.size(self.kind);
+        self.pos + (self.facing() * 2.1 + Vec3::Y * 1.3) * size
+    }
+
+    /// All that can be hit of it. A dragon's neck and tail stick out far.
+    pub(crate) fn bodies(&self) -> impl Iterator<Item = Body> {
+        let main = self.body();
+        let size = self.life.size(self.kind);
+        let part = |ahead: f32, up: f32, width: f32, height: f32| Body {
+            pos: self.pos + (self.facing() * ahead + Vec3::Y * up) * size,
+            width: width * size,
+            height: height * size,
+            sinks: 0,
+        };
+        let parts = [part(1.25, 0.9, 0.7, 0.9), part(-1.3, 0.4, 0.7, 0.6)];
+        let parts = parts.into_iter().filter(|_| self.kind == Kind::IceDragon);
+        std::iter::once(main).chain(parts)
+    }
+
+    /// How far along a ray any of it is hit, if it is.
+    pub(crate) fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
+        self.bodies().filter_map(|b| b.hit(from, direction)).min_by(f32::total_cmp)
+    }
+
+    /// How far a point is from its body.
+    fn away_from(&self, to: Point) -> f32 {
+        self.body().nearest(to).distance(to)
+    }
+
+    /// How far its breath gets, the way it goes, before something stops it.
+    pub fn breath(&self, world: &World) -> Option<(Point, Vec3, f32)> {
+        let attack = self.attack.filter(|a| a.strike == Strike::Cold && a.time >= a.strike.times().1)?;
+        let (from, most) = (self.mouth(), reach(Strike::Cold, self.life.size(self.kind)));
+        let stops = march(from, attack.way, most).find(|s| !world.at(s.pos).is_some_and(lets_air_by));
+        Some((from, attack.way, stops.map_or(most, |s| s.enters.max(0.0))))
+    }
+
+    /// The cold that it breathes.
+    pub(crate) fn cold(&self, world: &World) -> impl Iterator<Item = Warm> {
+        let breath = self.breath(world);
+        let heat = COLD * self.life.size(self.kind) / f32::from(COLDS);
+        (0..COLDS).filter_map(move |i| {
+            let (from, way, far) = breath?;
+            let share = (f32::from(i) + 0.5) / f32::from(COLDS);
+            let at = from + way * far * share;
+            let pos = at.floor().as_ivec3();
+            Some(Warm { pos, heat, flame: Some(at), in_burrow: false })
+        })
+    }
+}
+
+impl World {
+    /// The y over all that's in a column, if it's loaded.
+    fn skyline(&self, at: Point) -> Option<f32> {
+        let p = at.floor().as_ivec3();
+        let chunk = self.chunk(ChunkPos::of_block(p.x, p.z))?;
+        let size = crate::chunk::SIZE;
+        Some(chunk.top(p.x.rem_euclid(size), p.z.rem_euclid(size)) as f32 + 1.0)
+    }
+
+    fn is_roofed(&self, at: Point) -> bool {
+        self.skyline(at).is_some_and(|top| top > at.y + 1.0)
+    }
+
+    /// Fly towards a point for a tick, over whatever is in the way.
+    fn soar(&self, dragon: &mut Animal, to: Point, speed: f32) {
+        let left = to - dragon.pos;
+        let (way, far) = (flat(left).normalize_or_zero(), flat(left).length());
+        let side = Vec3::new(-way.z, 0.0, way.x) * dragon.size().0 / 2.0;
+        let ahead = (0..=AHEAD).step_by(2).map(|d| d as f32).filter(|d| *d < far);
+        let ahead = ahead.flat_map(|d| [-1.0, 0.0, 1.0].map(|s| dragon.pos + way * d + side * s));
+        let highest = ahead.filter_map(|p| self.skyline(p)).fold(f32::MIN, f32::max);
+        // It comes down where it wants to be.
+        let over = if far > 2.0 { highest + OVER } else { f32::MIN };
+        let height = to.y.max(over);
+        let up = height - dragon.pos.y;
+        // First up, and then on.
+        let on = if over > dragon.pos.y { (1.0 - (over - dragon.pos.y) / 3.0).clamp(0.0, 1.0) } else { 1.0 };
+        let on = way * (far * 1.5).min(speed) * on;
+        self.beat(dragon, on + Vec3::Y * (up * 2.0).clamp(-0.7 * speed, 0.6 * speed));
+    }
+
+    /// Move through the air for a tick, with the velocity it wants.
+    fn beat(&self, dragon: &mut Animal, wanted: Vec3) {
+        let yaw = dragon.yaw;
+        dragon.glide(self, wanted);
+        // It only turns as fast as something this big can.
+        let pi = std::f32::consts::PI;
+        let turn = (dragon.yaw - yaw + pi).rem_euclid(2.0 * pi) - pi;
+        dragon.yaw = yaw + turn / dragon.life.size(dragon.kind).sqrt();
+    }
+}
+
+impl Sim {
+    /// Where a dragon lives. One that came from somewhere without lairs lives where it is.
+    fn lair_of(&self, dragon: &mut Animal) -> Lair {
+        if dragon.lair.is_none() {
+            let here = Lair { at: dragon.pos.floor().as_ivec3(), mouth: None, age: 0.0 };
+            dragon.lair = Some(self.world.land.lair_near(dragon.pos.xz(), 2.0 * RANGE).unwrap_or(here));
+        }
+        dragon.lair.expect("it was just put there")
+    }
+
+    /// What it does in a tick. Returns which animals it hit, and how much that hurts them.
+    pub(crate) fn tick_dragon(
+        &mut self,
+        dragon: &mut Animal,
+        others: &[Creature],
+        prey: &[(usize, Point)],
+    ) -> Vec<(usize, f32)> {
+        let lair = self.lair_of(dragon);
+        let home = lair.middle();
+        let size = dragon.life.size(dragon.kind);
+        dragon.until_attack -= TICK;
+        self.flap(dragon, size);
+        let minds = |c: &Creature, far: f32| {
+            let is_near = c.pos.distance(home) < far && c.pos.distance(dragon.pos) < far + SEES;
+            is_near && self.notices(dragon, c.seen_at, c.noise)
+        };
+        let intruder = dragon.nearest(others, |c| minds(c, GUARDS));
+        let comer = if dragon.asleep { None } else { dragon.nearest(others, |c| minds(c, WARNS)) };
+        if let Some(intruder) = intruder {
+            dragon.anger_at(intruder.who, intruder.seen_at, ANGRY);
+        }
+        let foe = self.watch_foe(dragon, others);
+        let hungry = would_hunt(dragon.kind, dragon.food, self.time);
+        let too_far = |f: &Foe| !hungry && f.at.distance(home) > LEASH;
+        if dragon.foe.as_ref().is_some_and(too_far) {
+            dragon.foe = None;
+        }
+        dragon.asleep &= dragon.foe.is_none();
+        if dragon.health < WEAK * dragon.life.health(dragon.kind)
+            && let Some(from) = dragon.foe.map(|f| f.at)
+        {
+            dragon.attack = None;
+            self.go(dragon, &lair, dragon.pos + flat(dragon.pos - from).normalize_or(Vec3::X) * 40.0 + Vec3::Y * 10.0);
+            return Vec::new();
+        }
+        let angry_at = dragon.foe.map(|f| match foe {
+            Some(foe) => Target::of(&foe),
+            None => Target { who: f.who, index: None, at: f.at, lost: true },
+        });
+        let target = angry_at.or_else(|| if hungry { self.game_of(dragon, others, prey) } else { None });
+        if let Some(target) = target {
+            dragon.asleep = false;
+            return self.attack(dragon, &lair, target, others);
+        }
+        dragon.attack = None;
+        if hungry {
+            self.search(dragon, &lair, home);
+            return Vec::new();
+        }
+        if flat(home - dragon.pos).length() > 1.0 || dragon.pos.y - home.y > 2.0 {
+            self.go(dragon, &lair, home);
+            return Vec::new();
+        }
+        dragon.step(&self.world, Vec3::ZERO, false);
+        if let Some(comer) = comer {
+            dragon.asleep = false;
+            dragon.turn_to(flat(comer.pos - dragon.pos));
+            self.roar(dragon, size);
+            return Vec::new();
+        }
+        let sleeps = dragon.kind.sleeps(self.hour(), dragon.habit);
+        dragon.asleep = sleeps;
+        if !sleeps {
+            self.speak_idly(dragon, Sound::Huff, BREATHES);
+        }
+        Vec::new()
+    }
+
+    /// The closest that it would eat, of what it sees. It doesn't wait for anyone who hides.
+    fn game_of(&self, dragon: &Animal, others: &[Creature], prey: &[(usize, Point)]) -> Option<Target> {
+        let from = dragon.middle();
+        let players = others.iter().filter(|c| c.as_player().is_some()).map(Target::of);
+        let animals = prey.iter().map(|&(i, at)| Target { who: Who::Animal(0), index: Some(i), at, lost: false });
+        let near = players.chain(animals).filter(|t| t.at.distance(from) < SEES && self.notices(dragon, t.at, 0.0));
+        let near = near.filter(|t| is_clear(&self.world, from, t.at));
+        near.min_by(|a, b| a.at.distance(from).total_cmp(&b.at.distance(from)))
+    }
+
+    /// Get somewhere, out of its cave first, or back into it.
+    fn go(&self, dragon: &mut Animal, lair: &Lair, to: Point) {
+        let world = &self.world;
+        let goes_home = to.distance(lair.middle()) < 2.0;
+        if let Some(mouth) = lair.mouth.map(lairs::middle_of) {
+            let inward = flat(lair.middle() - mouth).normalize_or_zero();
+            let is_in = flat(dragon.pos - mouth).dot(inward) > 0.0 && world.is_roofed(dragon.pos);
+            let is_in = is_in && (dragon.pos.y - mouth.y).abs() < 4.0;
+            // It gets there over the open ground in front.
+            let front = mouth + inward * -2.0;
+            let by_mouth = flat(dragon.pos - front).length() < 2.0 && (dragon.pos.y - front.y).abs() < 2.5;
+            if is_in || (goes_home && (by_mouth || dragon.is_entering)) {
+                let aim = if goes_home { to } else { front };
+                dragon.is_entering = goes_home;
+                return dragon.step(world, flat(aim - dragon.pos).normalize_or_zero() * WALKS, true);
+            }
+            if goes_home {
+                return world.soar(dragon, front, FLIES);
+            }
+        }
+        dragon.is_entering = false;
+        world.soar(dragon, to, FLIES);
+    }
+
+    /// Fly about to find something to eat.
+    fn search(&mut self, dragon: &mut Animal, lair: &Lair, home: Point) {
+        dragon.asleep = false;
+        let away = flat(dragon.pos - home);
+        let random = &mut self.animals.random;
+        dragon.until_turn -= TICK;
+        if dragon.until_turn <= 0.0 {
+            dragon.until_turn = random.between(8.0, 20.0);
+            dragon.heading += random.between(-1.0, 1.0);
+        }
+        if away.length() > RANGE {
+            dragon.heading = (-away.x).atan2(away.z);
+        }
+        let ahead = dragon.pos + Vec3::new(dragon.heading.sin(), 0.0, -dragon.heading.cos()) * 30.0;
+        let ground = self.world.skyline(dragon.pos).unwrap_or(dragon.pos.y);
+        self.go(dragon, lair, ahead.with_y(ground + CRUISES));
+    }
+
+    /// Fight someone, or hunt them. Returns which animals it hit, and how much that hurts them.
+    fn attack(&mut self, dragon: &mut Animal, lair: &Lair, target: Target, others: &[Creature]) -> Vec<(usize, f32)> {
+        let size = dragon.life.size(dragon.kind);
+        let (from, to) = (dragon.mouth(), target.at - dragon.middle());
+        // It's quiet while it hunts animals.
+        if dragon.foe.is_some() || target.index.is_none() {
+            self.roar(dragon, size);
+        }
+        dragon.until_turn -= TICK;
+        if dragon.until_turn <= 0.0 {
+            let random = &mut self.animals.random;
+            (dragon.until_turn, dragon.closes_in) = (random.between(ROUND.0, ROUND.1), random.next() < 0.5);
+        }
+        let mut hit = Vec::new();
+        if let Some(mut attack) = dragon.attack.take() {
+            let (lasts, starts, rests) = attack.strike.times();
+            let before = attack.time;
+            attack.time += TICK;
+            // It follows whom it breathes on, if not as fast as they run.
+            let follows = if before < starts { 1.0 } else { 0.025 };
+            let way = (target.at - from).normalize_or(attack.way);
+            attack.way = attack.way.lerp(way, follows).normalize_or(way);
+            if (before..attack.time).contains(&starts) {
+                hit = self.strike_with(dragon, attack, target, others);
+            }
+            if attack.time < lasts {
+                dragon.attack = Some(attack);
+            } else {
+                dragon.until_attack = rests;
+            }
+        } else if dragon.until_attack <= 0.0 {
+            let behind = flat(to).normalize_or_zero().dot(dragon.facing()) < -0.3;
+            let sees = !target.lost && is_clear(&self.world, dragon.middle(), target.at);
+            let luck = self.animals.random.next();
+            let strike = choose(size, dragon.away_from(target.at), behind, sees, target.index.is_some(), luck);
+            dragon.attack = strike.map(|strike| Attack { strike, time: 0.0, way: to.normalize_or(Vec3::NEG_Y) });
+        }
+        self.close_in(dragon, lair, target, size);
+        // It looks at them, unless it hits them with its tail.
+        if dragon.attack.is_none_or(|a| a.strike != Strike::Tail) && flat(to).length() > 0.5 {
+            dragon.turn_to(flat(to));
+        }
+        hit
+    }
+
+    /// Move in a fight.
+    fn close_in(&self, dragon: &mut Animal, lair: &Lair, target: Target, size: f32) {
+        let to = target.at - dragon.pos;
+        // It looks for them that way, if they get out of sight.
+        dragon.heading = to.x.atan2(-to.z);
+        let far = flat(to).length();
+        let away = dragon.away_from(target.at);
+        let is_still = dragon.attack.is_some();
+        let way = flat(to).normalize_or_zero();
+        if self.world.is_roofed(dragon.pos) && lair.mouth.is_some() {
+            if is_clear(&self.world, dragon.middle(), target.at) {
+                let speed = if is_still || away < 0.5 { 0.0 } else { WALKS };
+                return dragon.step(&self.world, way * speed, true);
+            }
+            return self.go(dragon, lair, target.at + Vec3::Y * 8.0);
+        }
+        // It can't wear down game, only catch it.
+        if (dragon.closes_in || target.index.is_some()) && !target.lost {
+            // On foot, once it's down there.
+            if dragon.on_ground && away < 8.0 && to.y.abs() < 2.0 + size * 1.5 {
+                let speed = if is_still || away < 0.5 { 0.0 } else { WALKS + 1.5 };
+                return dragon.step(&self.world, way * speed, true);
+            }
+            if far < size * 0.5 + 1.5 {
+                return dragon.step(&self.world, Vec3::ZERO, false);
+            }
+            let beside = target.at + way * size * -0.5 + Vec3::NEG_Y * 1.5;
+            return self.world.soar(dragon, beside, FLIES);
+        }
+        // In the air, as far off as its breath gets, or around where they went.
+        let off = 0.55 * reach(Strike::Cold, size);
+        let around = Vec3::new(-way.z, 0.0, way.x) * if dragon.habit < 0.5 { 4.0 } else { -4.0 };
+        let hover = target.at + way * -off + around + Vec3::Y * (2.5 + size);
+        self.world.soar(dragon, hover, if is_still { 0.3 * FLIES } else { FLIES });
+    }
+
+    /// What an attack does as it hits.
+    fn strike_with(
+        &mut self,
+        dragon: &Animal,
+        attack: Attack,
+        target: Target,
+        others: &[Creature],
+    ) -> Vec<(usize, f32)> {
+        let size = dragon.life.size(dragon.kind);
+        let hurts = damage(attack.strike, size);
+        match attack.strike {
+            Strike::Claws | Strike::Tail => {
+                let is_tail = attack.strike == Strike::Tail;
+                let in_reach = |at: Point| {
+                    let to = flat(at - dragon.pos).normalize_or_zero().dot(dragon.facing());
+                    dragon.away_from(at) < reach(attack.strike, size) && if is_tail { to < 0.3 } else { to > -0.3 }
+                };
+                let is_target = |c: &Creature| c.who == target.who || (c.index.is_some() && c.index == target.index);
+                let more = others.iter().filter(|c| !is_target(c) && c.kind != Some(dragon.kind)).map(Target::of);
+                let hit = std::iter::once(target).chain(more).filter(|t| !t.lost && in_reach(t.at));
+                let hit: Vec<_> = hit.filter(|t| is_clear(&self.world, dragon.middle(), t.at)).collect();
+                self.make_noise(Sound::Throw, dragon.middle());
+                for id in hit.iter().filter_map(|t| if let Who::Player(id) = t.who { Some(id) } else { None }) {
+                    self.as_player(id, |sim| {
+                        sim.hit_player(hurts, KILLED_BY_DRAGON);
+                        let away = flat(sim.player.pos - dragon.pos).normalize_or_zero();
+                        sim.player.velocity += away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0;
+                        sim.make_noise(Sound::Bite, sim.player.pos);
+                    });
+                }
+                hit.iter().filter_map(|t| Some((t.index?, hurts))).collect()
+            }
+            Strike::Ice => {
+                let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
+                let velocity = throw(target.at - from);
+                let by = Some(Biter::of(dragon, hurts));
+                self.bolts.push(Bolt { pos: from, previous_pos: from, velocity, size, age: 0.0, by });
+                self.make_noise(Sound::Throw, from);
+                Vec::new()
+            }
+            Strike::Cold => {
+                self.make_noise_as_loud(Sound::ColdBreath, dragon.mouth(), size.sqrt());
+                Vec::new()
+            }
+        }
+    }
+
+    /// Now and then, as it's angry.
+    fn roar(&mut self, dragon: &mut Animal, size: f32) {
+        dragon.until_voice -= TICK;
+        if dragon.until_voice <= 0.0 {
+            dragon.until_voice = self.animals.voices.between(ROARS.0, ROARS.1);
+            self.make_noise_as_loud(Sound::Roar, dragon.mouth(), size.sqrt());
+        }
+    }
+
+    /// Its wings can be heard at each beat.
+    fn flap(&mut self, dragon: &Animal, size: f32) {
+        let beat = |time: f32| (time * beats(size)).floor();
+        if dragon.airborne > 0.3 && beat(dragon.airborne) != beat(dragon.airborne - TICK) {
+            self.make_noise_as_loud(Sound::WingBeat, dragon.pos, size.sqrt());
+        }
+    }
+
+    /// Let ice fly that dragons threw.
+    pub(crate) fn tick_bolts(&mut self) {
+        let mut bolts = std::mem::take(&mut self.bolts);
+        bolts.retain_mut(|bolt| self.fly_bolt(bolt));
+        self.bolts = bolts;
+    }
+
+    /// Returns whether it still flies.
+    fn fly_bolt(&mut self, bolt: &mut Bolt) -> bool {
+        bolt.hold_still();
+        bolt.age += TICK;
+        bolt.velocity.y -= FALLS * TICK;
+        let (from, to) = (bolt.pos, bolt.pos + bolt.velocity * TICK);
+        let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
+        let mine = |a: &Animal| bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag));
+        let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !mine(a));
+        let animals = animals.filter_map(|(i, a)| Some((a.hit(from, direction)?, None, Some(i))));
+        let players = self.those_up().filter_map(|p| Some((p.player.body().hit(from, direction)?, Some(p.id), None)));
+        let who = animals.chain(players).filter(|h| h.0 <= far).min_by(|a, b| a.0.total_cmp(&b.0));
+        let stops = |p: IVec3| self.world.at(p).is_none_or(|b| b.is_solid() && !b.is_leaves() || b.is_water());
+        let stops = |p: IVec3| stops(p) || self.world.snow_at(p).is_some_and(|s| s.0 >= 4);
+        let ground = march(from, direction, far).find(|s| stops(s.pos)).map(|s| (s.enters, s.pos, s.front));
+        let hit = who.filter(|w| ground.is_none_or(|g| w.0 <= g.0));
+        let Some(at) = hit.map(|h| h.0).or(ground.map(|g| g.0)) else {
+            bolt.pos = to;
+            return bolt.age < GONE;
+        };
+        let at = from + direction * (at - 0.05).max(0.0);
+        if let Some(by) = &bolt.by {
+            match hit {
+                Some((_, Some(id), _)) => {
+                    self.as_player(id, |sim| {
+                        sim.hit_player(by.hurts, KILLED_BY_DRAGON);
+                        sim.player.velocity += flat(direction) * 4.0;
+                    });
+                }
+                Some((_, _, Some(i))) => {
+                    let mut all = std::mem::take(&mut self.animals.all);
+                    self.be_bitten(&mut all, i, by.clone());
+                    self.animals.all = all;
+                }
+                _ => {}
+            }
+        }
+        // Around whoever it hit, so it's at their feet.
+        let middle = match hit {
+            Some(_) => self.world.cell_under(at),
+            None => ground.map_or(at.floor().as_ivec3(), |g| g.2),
+        };
+        self.freeze_around(middle, bolt.size);
+        false
+    }
+
+    /// Put ice around a cell, as far as there's room, and something that it freezes to.
+    fn freeze_around(&mut self, middle: IVec3, size: f32) {
+        let reach = size.ceil() as i32;
+        let range = || -reach..=reach;
+        let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
+        let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
+        cells.sort_by_key(|c| (c.y, c.length_squared()));
+        let takes = |world: &World, p: IVec3| {
+            world.at(p).is_some_and(|b| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::Water)
+        };
+        let sides = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
+        let mut is_first = true;
+        for p in cells.into_iter().map(|c| middle + c) {
+            let holds = |side: &IVec3| self.world.at(p + side).is_some_and(|b| b.is_solid() && !b.is_leaves());
+            if !takes(&self.world, p) || self.is_occupied(p, Block::IceBlock) {
+                continue;
+            }
+            if self.world.at(p) == Some(Block::Water) {
+                // Only what's on top freezes.
+                if !self.world.at(p + IVec3::Y).is_some_and(Block::is_water) {
+                    self.world.float_ice(p, 8);
+                }
+            } else if sides.iter().any(holds) {
+                self.world.set(p, Block::IceBlock);
+                self.chill(p);
+            } else {
+                continue;
+            }
+            if std::mem::take(&mut is_first) {
+                self.block_noise(Sound::Break, Block::IceBlock, p);
+            }
+        }
+    }
+
+    /// How far from players dragons are simulated closely.
+    pub(crate) fn sees_dragons(&self) -> f32 {
+        // As far as the land is there, at most.
+        NEAR.min((self.world.load_radius() * crate::chunk::SIZE) as f32 - 24.0).max(60.0)
+    }
+
+    /// Where one is that comes near the players, if there's room: in its lair, unless a player would see it turn up there.
+    /// Then it comes flying.
+    pub(crate) fn dragon_comes(&mut self, at: Flat, players: &Crowd) -> Option<Animal> {
+        let near = self.sees_dragons() - FARTHER;
+        if players.distance(at) > near {
+            return None;
+        }
+        let lair = self.world.land.lair_near(at, 2.0 * RANGE);
+        let home = lair.map(|l| l.middle()).filter(|h| h.xz().distance(at) < 2.0);
+        let seen = |h: &Point| self.those_up().any(|p| is_clear(&self.world, p.player.eye(1.0), *h + Vec3::Y));
+        let is_unseen = |h: &Point| {
+            let far = players.distance(h.xz());
+            far > WARNS || (far > UNNOTICED && !seen(h))
+        };
+        if let Some(home) = home.filter(is_unseen) {
+            self.world.skyline(home)?;
+            let mut dragon = Animal::at(Kind::IceDragon, home);
+            dragon.lair = lair;
+            return Some(dragon);
+        }
+        let random = &mut self.animals.random;
+        let to = (0..8).find_map(|_| {
+            let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
+            let to = players.nearest(at)? + way * (near - 5.0);
+            let ground = self.world.skyline(to.with_y(0.0))?;
+            (players.distance(to) > 0.7 * near).then_some(to.with_y(ground + COMES_HIGH))
+        })?;
+        let mut dragon = Animal::at(Kind::IceDragon, to);
+        (dragon.lair, dragon.airborne) = (lair, TICK);
+        Some(dragon)
+    }
+}
+
+/// How to throw something so that it gets so far.
+fn throw(to: Vec3) -> Vec3 {
+    let time = to.length() / THROWN;
+    to.normalize_or(Vec3::NEG_Y) * THROWN + Vec3::Y * 0.5 * FALLS * time
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn they_grow_ever_slower_from_a_bear_to_a_house() {
+        assert!((size(0.0) - 1.0).abs() < 0.01 && (size(LIVES) - BIGGEST).abs() < 0.01);
+        let grows = |from: f32| size(from + 20.0) - size(from);
+        assert!(grows(0.0) > 2.0 * grows(60.0) && grows(60.0) > 2.0 * grows(300.0) && grows(300.0) > 0.0);
+    }
+
+    #[test]
+    fn bigger_ones_are_tougher_hit_harder_and_breathe_farther() {
+        let [young, old] = [YOUNGEST, OLDEST].map(size);
+        assert!(toughness(old) > 5.0 * toughness(young));
+        for strike in [Strike::Claws, Strike::Tail, Strike::Ice] {
+            assert!(damage(strike, old) > 1.5 * damage(strike, young), "{strike:?}");
+        }
+        assert!(Strike::ALL.into_iter().all(|strike| reach(strike, old) > 1.5 * reach(strike, young)));
+    }
+
+    #[test]
+    fn it_fights_with_what_reaches() {
+        let choose = |far, behind, luck| choose(2.0, far, behind, true, false, luck);
+        assert_eq!(choose(1.0, false, 0.0), Some(Strike::Claws));
+        assert_eq!(choose(2.0, true, 0.0), Some(Strike::Tail));
+        assert_eq!([0.1, 0.9].map(|luck| choose(8.0, false, luck)), [Some(Strike::Cold), Some(Strike::Ice)]);
+        assert_eq!(choose(30.0, false, 0.1), Some(Strike::Ice));
+        assert_eq!(choose(60.0, false, 0.1), None);
+        assert_eq!(super::choose(2.0, 1.0, false, false, false, 0.1), None, "through a wall");
+        assert_eq!(super::choose(2.0, 8.0, false, true, true, 0.1), Some(Strike::Ice), "at a deer");
+    }
+
+    #[test]
+    fn what_it_throws_gets_there() {
+        for to in [Vec3::new(20.0, -6.0, 5.0), Vec3::new(-3.0, 4.0, 30.0)] {
+            let (mut at, mut velocity, mut nearest) = (Vec3::ZERO, throw(to), f32::MAX);
+            for _ in 0..180 {
+                velocity.y -= FALLS * TICK;
+                at += velocity * TICK;
+                nearest = nearest.min(at.distance(to));
+            }
+            assert!(nearest < 1.0, "{to}: {nearest}");
+        }
+    }
+}
