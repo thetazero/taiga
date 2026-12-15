@@ -1,7 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Sim};
+use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Point, Sim};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -31,7 +31,7 @@ fn flat(ground: Block) -> (Sim, IVec3) {
     }
     settle(&mut sim);
     // Out of the way.
-    sim.player.pos = middle.as_vec3() + Vec3::new(20.5, 0.1, 20.5);
+    sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(20.5, 0.1, 20.5));
     run(&mut sim, 2);
     (sim, middle)
 }
@@ -163,7 +163,7 @@ fn what_nothing_holds_falls_at_once() {
 #[test]
 fn falling_blocks_hurt() {
     let (mut sim, middle) = flat(Block::Dirt);
-    sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
+    sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
     run(&mut sim, 1);
     sim.world.set(middle + IVec3::Y * 8, Block::Stone);
     run(&mut sim, 3);
@@ -288,7 +288,7 @@ fn stress_shows_where_to_shovel_a_roof() {
 fn what_is_about_to_be_placed_is_what_is_placed() {
     for block in [Block::Planks, Block::SpruceLog, Block::Stairs, Block::Slab, Block::Door, Block::Bed, Block::Crate] {
         let (mut sim, middle) = flat(Block::Dirt);
-        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5);
+        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
         sim.player.pitch = -0.7;
         sim.inventory = Default::default();
         sim.inventory.add(Item::Block(block), 1);
@@ -417,7 +417,7 @@ fn falling_blocks_hurt_animals() {
 fn animals_do_not_blame_the_player_for_what_falls_on_them() {
     for kind in [Kind::Bear, Kind::Wolf] {
         let (mut sim, middle) = flat(Block::Dirt);
-        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.1, 18.5);
+        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.1, 18.5));
         sim.animals.all.push(Animal::at(kind, middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
         sim.animals.all[0].food = 1.0;
         let walls = [(-1, 0), (1, 0), (0, -1), (0, 1)].map(|(x, z)| middle + IVec3::new(x, 0, z));

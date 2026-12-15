@@ -1,7 +1,7 @@
 use crate::common::{self, BERRIES, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Sim, Sound};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Point, Sim, Sound};
 
 /// On a wide floor, with nothing else around.
 fn flat(ground: Block) -> (Sim, IVec3) {
@@ -15,7 +15,7 @@ fn flat(ground: Block) -> (Sim, IVec3) {
             sim.world.set(feet + IVec3::new(x, y, z), block);
         }
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     sim.tick(&Input::default());
     (sim, feet)
 }
@@ -185,7 +185,7 @@ fn steps_and_landings_are_heard_at_the_edge_of_a_block() {
         for z in -12..=12 {
             sim.world.set(feet + IVec3::new(0, drop - 1, z), Block::Planks);
         }
-        sim.player.pos = feet.as_vec3() + Vec3::new(1.2, drop as f32 + 0.001, 0.5);
+        sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(1.2, drop as f32 + 0.001, 0.5));
         sim.tick(&Input::default());
         sim.tick(&Input { jump: true, ..Input::default() });
         assert_eq!(hear(&mut sim, Input::default(), 1.5), [Sound::Land(Material::Wood)], "{drop}");

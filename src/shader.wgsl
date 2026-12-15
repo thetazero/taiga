@@ -81,6 +81,8 @@ struct Globals {
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
+// How far it is around the world.
+const AROUND = 32000.0;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
 // How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1. The second
@@ -781,16 +783,23 @@ fn swung(pos: vec3f) -> vec3f {
     return pos;
 }
 
+// Where something is, with those of its coordinates that are near the eye: anything else is drawn from there. The world
+// wraps around, see `torus.rs`.
+fn near_eye(pos: vec3f) -> vec3f {
+    let laps = round((pos.xz - globals.eye.xz) / AROUND);
+    return vec3f(pos.x - laps.x * AROUND, pos.y, pos.z - laps.y * AROUND);
+}
+
 @vertex
 fn block_vertex(@location(0) at: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
     var out: BlockVertex;
     // As in `mesh.rs`.
     let moves = tex.y >> 5u;
-    var pos = at;
+    var pos = near_eye(at);
     if moves == 1u {
-        pos = swayed(at, level.z * 25.5);
+        pos = swayed(pos, level.z * 25.5);
     } else if moves == 2u {
-        pos = swung(at);
+        pos = swung(pos);
     }
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
@@ -1202,8 +1211,9 @@ struct FlameVertex {
 
 // `corner` is which corner of the box it is: 0 or 1 along each axis. In w, it's how high the flames are, 0 to 255.
 @vertex
-fn flame_vertex(@location(0) block: vec3f, @location(1) corner: vec4u, @location(2) look: vec4f) -> FlameVertex {
+fn flame_vertex(@location(0) at: vec3f, @location(1) corner: vec4u, @location(2) look: vec4f) -> FlameVertex {
     var out: FlameVertex;
+    let block = near_eye(at);
     let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * look.x;
     out.size_and_held = look.xy;
     out.blown = look.z;
@@ -1442,8 +1452,9 @@ struct FarVertex {
 }
 
 @vertex
-fn far_vertex(@location(0) pos: vec3f, @location(1) color: vec4f) -> FarVertex {
+fn far_vertex(@location(0) at: vec3f, @location(1) color: vec4f) -> FarVertex {
     var out: FarVertex;
+    let pos = near_eye(at);
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     // Behind the chunks it overlaps, though it may stick out of them. Depth is inversely proportional to distance.
     out.clip.z *= 0.9;

@@ -12,7 +12,7 @@ use crate::animals::{Animal, Kind};
 use crate::climate::{YEAR, season, winteriness};
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
 use crate::senses::Creature;
-use crate::{DAY, Material, Season, Sim, Sound, TICK};
+use crate::{DAY, Material, Point, Season, Sim, Sound, TICK};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -96,13 +96,13 @@ pub(crate) struct Singer {
     /// Whether another just did.
     joins: bool,
     /// One that sang so close that it leaves.
-    yields_to: Option<Vec3>,
+    yields_to: Option<Point>,
 }
 
 /// A song that's being sung.
 pub(crate) struct Sung {
     song: Song,
-    at: Vec3,
+    at: Point,
     /// Of who sings it.
     tag: u32,
     /// Seconds until it's over.
@@ -114,8 +114,8 @@ pub(crate) struct Sung {
 /// What songbirds warn each other of.
 pub(crate) enum Warning {
     /// Something flies there.
-    Seet(Vec3),
-    Scold(Vec3),
+    Seet(Point),
+    Scold(Point),
 }
 
 impl Kind {
@@ -166,7 +166,7 @@ fn tune_of(who: u32, n: u32) -> u8 {
 }
 
 /// How a tune goes in a place. That's nowhere written down: it's the same everywhere near, and later, until it isn't.
-fn way(seed: u32, kind: Kind, tune: u8, at: Vec3, time: f64) -> [i8; WAYS] {
+fn way(seed: u32, kind: Kind, tune: u8, at: Point, time: f64) -> [i8; WAYS] {
     let along = time / (YEAR * CHANGES);
     let (before, part) = (along.floor(), along.fract() as f32);
     std::array::from_fn(|i| {
@@ -249,7 +249,7 @@ impl Sim {
     fn next_song(&mut self, bird: &mut Animal) -> Song {
         let (kind, seed, singer) = (bird.kind, self.world.seed(), &mut bird.singer);
         if singer.who == 0 {
-            let place = (bird.pos / PLACE).floor() * PLACE;
+            let place = (*bird.pos.near(Point::ZERO) / PLACE).floor() * PLACE;
             singer.who = place_hash(seed ^ 0x0516E ^ (kind as u32) << 20, place.x as i32, place.z as i32).max(1);
         }
         if singer.again == 0 {
@@ -263,7 +263,7 @@ impl Sim {
     }
 
     /// Look out for birds of prey, those that fly and those that sit, and for who else is near.
-    pub(crate) fn watch_out(&mut self, bird: &mut Animal, threats: &[Creature], flying: &[Vec3], sitting: &[Vec3]) {
+    pub(crate) fn watch_out(&mut self, bird: &mut Animal, threats: &[Creature], flying: &[Point], sitting: &[Point]) {
         let singer = &mut bird.singer;
         singer.quiet = (singer.quiet - TICK).max(0.0);
         singer.until_scold -= TICK;
@@ -320,7 +320,7 @@ impl Sim {
         sung.retain(|s| s.left > 0.0);
         self.animals.sung = sung;
 
-        let songbirds = |all: &mut [Animal], at: Vec3, reach: f32, hear: &mut dyn FnMut(&mut Animal)| {
+        let songbirds = |all: &mut [Animal], at: Point, reach: f32, hear: &mut dyn FnMut(&mut Animal)| {
             let hears = |a: &&mut Animal| a.kind.is_songbird() && !a.is_dead() && a.pos.distance(at) < reach;
             all.iter_mut().filter(hears).for_each(hear);
         };
@@ -380,7 +380,7 @@ impl Animal {
     }
 
     /// Whom it has to leave its place to, if it has just lost it.
-    pub(crate) fn yields(&mut self) -> Option<Vec3> {
+    pub(crate) fn yields(&mut self) -> Option<Point> {
         self.singer.yields_to.take()
     }
 }
@@ -389,14 +389,14 @@ impl Animal {
 impl Song {
     pub fn somewhere(kind: Kind, who: u32, tune: u8, heat: u8) -> Self {
         let at = Vec3::new((who % 97) as f32 * 300.0, 0.0, 0.0);
-        Self { kind, who, tune, way: way(who, kind, tune, at, DAY), heat }
+        Self { kind, who, tune, way: way(who, kind, tune, at.into(), DAY), heat }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Vec2, Vec3Swizzles};
+    use glam::Vec2;
 
     #[test]
     fn rivals_that_are_close_get_heated_until_one_leaves() {
@@ -441,7 +441,7 @@ mod tests {
             let each = (0..200).map(|i| {
                 let at = Vec3::new(i as f32 * 777.0, 0.0, i as f32 * 333.0);
                 let of = |at, time| way(7, Kind::Chaffinch, (i % 6) as u8, at, time);
-                apart(of(at, YEAR), of(at + by, YEAR * (1.0 + years)))
+                apart(of(at.into(), YEAR), of(Point::from(at + by), YEAR * (1.0 + years)))
             });
             each.sum::<f32>() / 200.0
         };

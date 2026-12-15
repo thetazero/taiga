@@ -60,8 +60,10 @@ pub(crate) mod net;
 pub mod news;
 pub mod noise;
 mod paths;
+pub mod places;
 pub mod player;
 pub mod players;
+pub mod point;
 mod raptors;
 pub mod rivers;
 mod salmon;
@@ -126,6 +128,7 @@ pub const LOAD_RADIUS: i32 = 16;
 pub use nearby::{Lookout, Nearby};
 pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
+pub use point::{Flat, Point};
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
@@ -138,7 +141,8 @@ pub use walker::Walker;
 pub use waypoints::{Sign, Waypoint};
 pub use world::World;
 
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashSet;
+use crate::places::Places;
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::sync::Arc;
@@ -188,17 +192,17 @@ pub struct Sim {
     pub walkers: Vec<Walker>,
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
-    pub fires: HashMap<IVec3, f32>,
+    pub fires: Places<IVec3, f32>,
     /// Fires that bellows blew on, and for how many more seconds that makes a difference.
-    blown: HashMap<IVec3, f32>,
+    blown: Places<IVec3, f32>,
     /// Torches that have been put somewhere.
-    pub torches: HashMap<IVec3, torches::Placed>,
+    pub torches: Places<IVec3, torches::Placed>,
     /// What was sown, and bushes that were planted.
-    pub crops: HashMap<IVec3, Crop>,
+    pub crops: Places<IVec3, Crop>,
     /// What's in the crates and on the racks that aren't empty.
-    pub crates: HashMap<IVec3, food::Stored>,
+    pub crates: Places<IVec3, food::Stored>,
     /// The chests that aren't empty.
-    pub chests: HashMap<IVec3, Chest>,
+    pub chests: Places<IVec3, Chest>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<IVec3>,
     pub sleds: Vec<Sled>,
@@ -257,9 +261,7 @@ pub struct Sim {
     /// How often they were moved by anything but their own steps.
     moves: u64,
     /// Where those took them, and how fast they were then.
-    left_at: Option<(glam::Vec3, glam::Vec3)>,
-    /// Where everything has the coordinates that are the closest to the players.
-    window: torus::Window,
+    left_at: Option<(Point, glam::Vec3)>,
     /// What the wind moves.
     moved: wind::Moved,
     ticks: u32,
@@ -300,12 +302,12 @@ impl Sim {
             hands: Hands::default(),
             animals,
             walkers: Vec::new(),
-            fires: HashMap::default(),
-            blown: HashMap::default(),
-            torches: HashMap::default(),
-            crops: HashMap::default(),
-            crates: HashMap::default(),
-            chests: HashMap::default(),
+            fires: Places::default(),
+            blown: Places::default(),
+            torches: Places::default(),
+            crops: Places::default(),
+            crates: Places::default(),
+            chests: Places::default(),
             open_chest: None,
             sleds: Vec::new(),
             hives: Vec::new(),
@@ -337,7 +339,6 @@ impl Sim {
             falling: 0.0,
             moves: 0,
             left_at: None,
-            window: torus::Window::default(),
             moved: wind::Moved::default(),
             ticks: 0,
         }
@@ -394,7 +395,6 @@ impl Sim {
                 sim.take_steps();
             }
         });
-        self.turn();
         self.each_up(Self::step_into_boat);
         self.tick_sleds();
         self.tick_boats();
@@ -628,7 +628,7 @@ impl Sim {
         });
         let torches = self.torches.iter().map(|(&p, t)| {
             let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame, in_burrow: false }
+            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame: flame.map(Point::from), in_burrow: false }
         });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
@@ -649,7 +649,7 @@ impl Sim {
     pub fn respawn(&mut self) {
         self.take_in_line();
         self.drop_inventory();
-        let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn(self.window.start()));
+        let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn(IVec2::ZERO));
         self.player = Player::at(pos);
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;

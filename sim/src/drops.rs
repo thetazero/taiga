@@ -5,7 +5,7 @@ use crate::food::Batch;
 use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
-use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Sim, TICK, TORCH, World};
+use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Point, Sim, TICK, TORCH, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -36,9 +36,9 @@ pub struct Drop {
     /// How often it has been used, if it's a tool or a torch. Tools are never several, and of torches, only one has.
     pub(crate) worn: u32,
     /// The middle of its bottom.
-    pub pos: Vec3,
+    pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Vec3,
+    pub previous_pos: Point,
     /// Which way it's turned, in radians.
     pub yaw: f32,
     /// Which way its tip points, if it's a spear or an arrow that's flying, sinking or stuck in the ground.
@@ -65,7 +65,7 @@ impl World {
     }
 
     /// The top of what a point is inside of, if it is.
-    pub(crate) fn top_of_item_holder(&self, pos: Vec3) -> Option<f32> {
+    pub(crate) fn top_of_item_holder(&self, pos: Point) -> Option<f32> {
         let cell = pos.floor().as_ivec3();
         // Fences are higher than their block.
         let height = |p: IVec3| match self.is_lower_step(p, pos) {
@@ -80,7 +80,8 @@ impl World {
 }
 
 impl Drop {
-    pub(crate) fn at(item: Item, batch: Batch, pos: Vec3) -> Self {
+    pub(crate) fn at(item: Item, batch: Batch, pos: impl Into<Point>) -> Self {
+        let pos = pos.into();
         // So that each is turned differently.
         let bits = pos.to_array().map(|c| c.to_bits() as i32);
         let yaw = hash01(0xD09 ^ bits[1] as u32, bits[0], bits[2]) * std::f32::consts::TAU;
@@ -143,11 +144,11 @@ impl Drop {
     /// Out of snow that fell on it, or a block that was put there.
     fn come_out(&mut self, world: &World) {
         let Some(top) = world.top_of_item_holder(self.pos) else { return };
-        let middle = self.pos.floor() + Vec3::new(0.5, GAP, 0.5);
+        let middle = Point::from(self.pos.floor()) + Vec3::new(0.5, GAP, 0.5);
         let up = [self.pos.with_y(top + GAP)].into_iter();
         let sides = [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z].map(|side| middle + side).into_iter();
         let farther_up = (1..=WAY_UP).map(|y| middle + Vec3::Y * y as f32);
-        let free = |p: &Vec3| world.top_of_item_holder(*p).is_none();
+        let free = |p: &Point| world.top_of_item_holder(*p).is_none();
         if let Some(out) = up.chain(sides).chain(farther_up).find(free) {
             self.pos = out;
             self.velocity = Vec3::ZERO;
@@ -200,7 +201,8 @@ impl Drop {
 
 impl Sim {
     /// Have an item come out of a point in the world.
-    pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: Vec3) {
+    pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: impl Into<Point>) {
+        let from = from.into();
         self.drop_worn(item, batch, 0, from);
     }
 
@@ -238,7 +240,7 @@ impl Sim {
             return;
         }
         let first = self.drops.len();
-        self.drop_slot(slot, if all { u32::MAX } else { 1 }, self.player.eye(1.0) - Vec3::Y * 0.3);
+        self.drop_slot(slot, if all { u32::MAX } else { 1 }, self.player.eye(1.0) + Vec3::NEG_Y * 0.3);
         let velocity = self.player.look_direction() * 6.0 + Vec3::Y * 2.0;
         for drop in &mut self.drops[first..] {
             drop.velocity += velocity;
@@ -247,7 +249,8 @@ impl Sim {
     }
 
     /// Have as much as that of what's in a slot come out of a point in the world.
-    fn drop_slot(&mut self, slot: usize, most: u32, from: Vec3) {
+    fn drop_slot(&mut self, slot: usize, most: u32, from: impl Into<Point>) {
+        let from = from.into();
         let Some((item, batches, worn)) = self.inventory.take_from(slot, most) else { return };
         // It goes out.
         let item = if item == LIT_TORCH { TORCH } else { item };
@@ -263,7 +266,8 @@ impl Sim {
     }
 
     /// Have items come out of a point in the world, of tools and torches that may have been used. Of several, one has.
-    pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: Vec3) {
+    pub(crate) fn drop_worn(&mut self, item: Item, batch: Batch, worn: u32, from: impl Into<Point>) {
+        let from = from.into();
         if item.is_single() && batch.count > 1 {
             // Each by itself.
             for i in 0..batch.count {

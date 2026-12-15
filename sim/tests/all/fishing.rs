@@ -209,7 +209,7 @@ fn fish_bite_through_a_hole_in_ice() {
     }
     sim.player.look(0.0, -0.7);
     click(&mut sim);
-    assert!(bites(&mut sim, 60, quietly), "{}", sim.line.unwrap().pos - feet.as_vec3());
+    assert!(bites(&mut sim, 60, quietly), "{}", sim.line.unwrap().pos - feet.as_vec3().into());
 }
 
 #[test]

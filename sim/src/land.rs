@@ -8,6 +8,7 @@ use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
+use crate::places::PlaceSet;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
@@ -672,13 +673,13 @@ impl Land {
     }
 
     /// Where a tree had leaves when it was generated, but for those that are more likely another tree's that stands.
-    pub(crate) fn leaves(&self, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> HashSet<IVec3> {
+    pub(crate) fn leaves(&self, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> PlaceSet<IVec3> {
         let cell = (tree.x.div_euclid(TREE_CELL), tree.z.div_euclid(TREE_CELL));
         let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z))).filter(|&d| d != (0, 0));
         let others = around.filter_map(|(dx, dz)| self.grown_tree(cell.0 + dx, cell.1 + dz));
         let others: Vec<_> = others.filter(stands).collect();
-        let Some(block) = tree.species.leaves() else { return HashSet::default() };
-        let mut leaves = HashSet::default();
+        let Some(block) = tree.species.leaves() else { return PlaceSet::default() };
+        let mut leaves = PlaceSet::default();
         if !self.has(ChunkPos::of_block(tree.x, tree.z)) {
             tree.put(self.seed, &mut |x, y, z, b| {
                 if b.is_leaves() {
@@ -712,7 +713,8 @@ impl Land {
     }
 
     /// The ways into the caves where a bear could sleep, if that's within so far of a point, the nearest first.
-    pub(crate) fn dens_near(&self, at: Vec2, distance: f32) -> Vec<Vec<IVec3>> {
+    pub(crate) fn dens_near(&self, at: impl Into<Vec2>, distance: f32) -> Vec<Vec<IVec3>> {
+        let at = at.into();
         let corner = (at - distance).floor().as_ivec2();
         let caves = self.terrain.caves(corner.x, corner.y, (distance * 2.0).ceil() as i32);
         let far = |way: &Vec<IVec3>| way.last().map_or(f32::MAX, |p| p.as_vec3().xz().distance(at));
@@ -737,7 +739,7 @@ mod tests {
     use crate::fish;
     use crate::generate::{self, WATER_LEVEL};
     use crate::paths::chew_time;
-    use crate::{Sim, made};
+    use crate::{Point, Sim, made};
 
     impl Land {
         fn saved_and_loaded(&self) -> Arc<Land> {
@@ -895,13 +897,13 @@ mod tests {
         let at = Vec2::new(ground.x as f32 + 0.5, ground.z as f32 + 0.5);
         assert!(fish::is_deep(&sim.world.land, ground.x, ground.z));
         assert_eq!(sim.world.level(ground.x, ground.z), ground.y);
-        assert!(sim.world.place_to_swim(at, &mut Random(1)).is_some());
+        assert!(sim.world.place_to_swim(at.into(), &mut Random(1)).is_some());
         for p in square(ground, 3) {
             (0..3).for_each(|y| sim.world.set(p - IVec3::Y * y, Block::Dirt));
         }
         sim.world.survey(usize::MAX);
         assert!(!sim.world.land.is_wet(ground.x, ground.z));
-        assert!(sim.world.place_to_swim(at, &mut Random(1)).is_none());
+        assert!(sim.world.place_to_swim(at.into(), &mut Random(1)).is_none());
     }
 
     #[test]
@@ -911,7 +913,7 @@ mod tests {
         for p in square(ground, 4) {
             (-12..=8).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
         }
-        let y = |sim: &Sim| sim.world.place_to_stand(ground.as_vec3() + 0.5).map(|p| p.y as i32);
+        let y = |sim: &Sim| sim.world.place_to_stand(Point::from(ground.as_vec3() + 0.5)).map(|p| p.y as i32);
         assert_eq!(y(&sim), Some(ground.y - 12));
         // A hill.
         for p in square(ground, 4) {

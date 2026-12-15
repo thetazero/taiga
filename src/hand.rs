@@ -11,7 +11,7 @@ use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 use taiga_sim::shape::TORCH_TIP;
-use taiga_sim::{Item, LIT_TORCH, Sim, TORCH};
+use taiga_sim::{Item, LIT_TORCH, Point, Sim, TORCH};
 
 /// Where the hand and the elbow are, as seen from the eye: right, up and back, in blocks.
 const HAND: Vec3 = Vec3::new(0.64, -0.47, -0.95);
@@ -54,7 +54,7 @@ pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     }
     let eye = sim.eye(t);
     let shade = if sim.world.sees_sky(eye.floor().as_ivec3()) { 1.0 } else { 0.8 };
-    let lit = Lit { shade, level: lights.at(eye) };
+    let lit = Lit { shade, level: lights.at(eye.raw()) };
     // How wide the sleeve is, and what it's of.
     let sleeve = match () {
         _ if sim.inventory.wears(Item::FurCoat) => (0.096, WARM_FUR),
@@ -107,11 +107,11 @@ pub fn torch_tips(sim: &Sim, t: f32) -> Vec<Vec3> {
 
 /// Where in the world something has to be to be seen at `p`, which is as seen from the eye, next to hands. Those look the
 /// same at any field of view: the world's is `wider` times as wide.
-pub fn in_world(sim: &Sim, eye: Vec3, p: Vec3, wider: f32, t: f32) -> Vec3 {
+pub fn in_world(sim: &Sim, eye: Point, p: Vec3, wider: f32, t: f32) -> Vec3 {
     let look = sim.look_direction(t);
     let right = look.cross(Vec3::Y).normalize();
     let up = right.cross(look);
-    eye + (right * p.x + up * p.y) * wider - look * p.z
+    eye.raw() + (right * p.x + up * p.y) * wider - look * p.z
 }
 
 /// The tip of the fishing rod in the player's hand, as seen from the eye.
@@ -231,6 +231,16 @@ fn rotate_y(degrees: f32) -> Mat3 {
 mod tests {
     use super::*;
     use crate::flicker;
+
+    #[test]
+    fn what_is_held_is_by_the_eye_past_the_seam() {
+        let mut sim = taiga_sim::made::sim(1, 1);
+        sim.player.look(0.7, -0.3);
+        for x in [0.0, 20_000.0, -40_000.0] {
+            let eye = Point::from(Vec3::new(x, 70.0, 20_000.0));
+            assert!(in_world(&sim, eye, Vec3::new(0.3, -0.2, -1.0), 1.0, 1.0).distance(eye.raw()) < 1.2, "{x}");
+        }
+    }
 
     #[test]
     fn does_not_flicker() {

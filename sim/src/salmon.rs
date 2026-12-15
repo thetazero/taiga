@@ -8,8 +8,8 @@ use crate::hash::HashSet;
 use crate::noise::{hash01, place_hash01};
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
-use crate::{Block, DAY, Land, Sim, World, lakes};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use crate::{Block, DAY, Flat, Land, Point, Sim, World, lakes};
+use glam::{IVec3, Vec2, Vec3};
 
 /// From which day of the year to which they run. Rivers begin to freeze at the end of that.
 const RUN: (f64, f64) = (6.3, 8.7);
@@ -159,13 +159,13 @@ fn parts(land: &Land, places: impl Iterator<Item = Vec2>) -> Vec<(Vec2, Vec2)> {
 pub(crate) fn already_in(
     land: &Land,
     places: impl Iterator<Item = Vec2>,
-    is_new: impl Fn(Vec2) -> bool,
+    is_new: impl Fn(Flat) -> bool,
     random: &mut Random,
-) -> Vec<Vec2> {
+) -> Vec<Flat> {
     let mut found = Vec::new();
     for (from, to) in parts(land, places) {
         for _ in 0..(from.distance(to) / APART + random.next()) as usize {
-            let at = from.lerp(to, random.next());
+            let at = Flat::from(from.lerp(to, random.next()));
             found.extend(Some(at).filter(|&at| is_new(at)));
         }
     }
@@ -176,11 +176,15 @@ pub(crate) fn already_in(
 pub(crate) fn coming_up(
     land: &Land,
     places: impl Iterator<Item = Vec2>,
-    is_known: impl Fn(Vec2) -> bool,
+    is_known: impl Fn(Flat) -> bool,
     random: &mut Random,
-) -> Vec<Vec2> {
+) -> Vec<Flat> {
     let mut found = Vec::new();
-    for (from, _) in parts(land, places).into_iter().filter(|&(from, to)| is_known(from) && !is_known(to)) {
+    for (from, _) in parts(land, places)
+        .into_iter()
+        .map(|(from, to)| (Flat::from(from), Flat::from(to)))
+        .filter(|&(from, to)| is_known(from) && !is_known(to))
+    {
         // As many as swim on by there.
         let count = FAR * GOES_ON / APART + random.next();
         found.extend((0..count as usize).map(|_| from));
@@ -190,7 +194,7 @@ pub(crate) fn coming_up(
 
 impl World {
     /// How fast one has to leap forward and up, to get up a fall ahead, or down it.
-    fn leap_at_fall(&self, from: Vec3, to: Vec2) -> Option<Vec2> {
+    fn leap_at_fall(&self, from: Point, to: Flat) -> Option<Vec2> {
         let cell = from.floor().as_ivec3();
         let top = self.water_top(cell.x, cell.z);
         let way = (to - from.xz()).normalize_or_zero();
@@ -224,17 +228,17 @@ impl Sim {
         }
         let (land, p) = (&self.world.land, fish.pos.xz());
         if !run_at(self.time) {
-            return in_river(land, p).then(|| way(land, p, false, 0.0)).flatten();
+            return in_river(land, p.raw()).then(|| way(land, p.raw(), false, 0.0)).flatten();
         }
         // Each rests now and then.
         let spell = (self.time / SPELL) as i32;
         let swims = hash01(0x5A15, spell, (fish.habit * 65536.0) as i32);
-        let swims = swims < SWIMS && (swims < GOES_ON_FROM_GROUNDS || !at_grounds(land, p));
-        swims.then(|| way(land, p, true, fish.habit)).flatten()
+        let swims = swims < SWIMS && (swims < GOES_ON_FROM_GROUNDS || !at_grounds(land, p.raw()));
+        swims.then(|| way(land, p.raw(), true, fish.habit)).flatten()
     }
 
     /// Let one that's on its way leap, if there's a fall ahead. Returns whether it does.
-    pub(crate) fn leap_fall(&self, fish: &mut Animal, to: Vec2) -> bool {
+    pub(crate) fn leap_fall(&self, fish: &mut Animal, to: Flat) -> bool {
         let Some(speed) = self.world.leap_at_fall(fish.pos, to) else { return false };
         let way = to - fish.pos.xz();
         fish.heading = way.x.atan2(-way.y);
@@ -267,9 +271,9 @@ mod tests {
                 e.advance(&Vec2::new(x as f32, z as f32).into(), time, &Crowd::default());
                 let is_up = |p: Vec2| generate::level(seed, p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL;
                 let salmon = e.roamers.iter().filter(|r| r.kind == Kind::Salmon);
-                let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p)).collect();
+                let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p.raw())).collect();
                 // Those where there are the most.
-                let near = |p: &Vec2| up.iter().filter(|o| o.distance(*p) < 60.0).count();
+                let near = |p: &Flat| up.iter().filter(|o| o.distance(*p) < 60.0).count();
                 (up.len(), up.iter().map(near).max().unwrap_or(0))
             };
             assert_eq!(in_rivers(0.0).0, 0);

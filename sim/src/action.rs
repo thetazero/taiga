@@ -3,6 +3,7 @@
 //! Some of it, the client does to what it knows too, so that it shows at once: see `foresee`.
 
 use crate::hands::Use;
+use crate::places::same;
 use crate::players::{Motion, Step};
 use crate::{CHEST_FROM, CHEST_SLOTS, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
 use glam::IVec2;
@@ -184,7 +185,7 @@ impl Sim {
                 self.waypoints.remove(i);
             }
             Action::RemoveDeath(at) => {
-                if let Some(i) = self.deaths.iter().rposition(|d| *d == at) {
+                if let Some(i) = self.deaths.iter().rposition(|d| same(*d, at)) {
                     self.deaths.remove(i);
                 }
             }

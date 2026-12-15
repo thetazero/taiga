@@ -105,7 +105,7 @@ fn grown(seed: u32, x: i32, z: i32) -> u8 {
 
 /// The climate of a place.
 fn climate(p: IVec3) -> usize {
-    ((warmth(p.as_vec3()) + USUAL_CLIMATE).round() as usize).min(CLIMATES - 1)
+    ((warmth(p.as_vec3().into()) + USUAL_CLIMATE).round() as usize).min(CLIMATES - 1)
 }
 
 impl World {

@@ -8,6 +8,7 @@
 
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
+use crate::places::{Places, same};
 use crate::snow::{AROUND, DEEPEST, STEEPEST, lets_snow_by};
 use crate::{Block, World};
 use glam::IVec3;
@@ -52,9 +53,9 @@ struct Column {
 pub(crate) struct Slopes {
     tops: HashMap<ChunkPos, Vec<Option<Column>>>,
     /// Those under others, by the block that's under the snow.
-    covered: HashMap<IVec3, Column>,
+    covered: Places<IVec3, Column>,
     /// On which blocks layers were added, and how many.
-    added: HashMap<IVec3, i32>,
+    added: Places<IVec3, i32>,
     /// The chunks that some got out of or into.
     crossed: HashSet<ChunkPos>,
     /// The chunks that some would go on from, once the next has its snow.
@@ -77,7 +78,11 @@ impl Slopes {
     /// What's known of the snow on a block.
     fn at(&mut self, world: &World, under: IVec3) -> Column {
         let top = self.top(world, under);
-        if top.under == under { top } else { *self.covered.entry(under).or_insert_with(|| world.snow_column(under)) }
+        if same(top.under, under) {
+            top
+        } else {
+            *self.covered.entry(under).or_insert_with(|| world.snow_column(under))
+        }
     }
 
     /// Where snow gets to from a cell, if it fits in there.
@@ -101,7 +106,7 @@ impl Slopes {
     fn put(&mut self, p: IVec3, column: Column) {
         let columns = self.tops.get_mut(&ChunkPos::of_block(p.x, p.z)).expect("it was looked at");
         match &mut columns[index(p)] {
-            Some(top) if top.under == p => *top = column,
+            Some(top) if same(top.under, p) => *top = column,
             _ => _ = self.covered.insert(p, column),
         }
     }

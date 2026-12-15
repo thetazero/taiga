@@ -13,10 +13,12 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::HashMap;
 use crate::heat::{AIR_RESISTANCE, Heat, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, WATER_MASS, lets_air_by};
 use crate::noise::noise_over;
+use crate::places::Places;
 use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
+use crate::torus::off;
 use crate::water::FLOODS;
-use crate::{Block, Player, Sim, Sled, Sound, World, sun};
+use crate::{Block, Player, Point, Sim, Sled, Sound, World, sun};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 
@@ -268,10 +270,10 @@ impl World {
     }
 
     /// How many layers of snow fell on each block of ice in a chunk since it was there.
-    pub(crate) fn snow_on_ice(&self, pos: ChunkPos, past: &Past) -> HashMap<IVec3, f32> {
+    pub(crate) fn snow_on_ice(&self, pos: ChunkPos, past: &Past) -> Places<IVec3, f32> {
         let ice: Vec<_> = self.surface(pos).filter(|&p| self.at(p).is_some_and(Block::is_ice)).collect();
         if ice.is_empty() {
-            return HashMap::default();
+            return Places::default();
         }
         let air = past.over_water(self.over_water(pos));
         let by_depth: Vec<_> = (1..=DEEPEST).map(|depth| air.over(Water::default(), depth, 0.0, 1.0).1).collect();
@@ -299,7 +301,7 @@ impl World {
             *water = becomes(self, p, depth, *water, self.snow_on(p) as f32);
             // What has just come out of the ground doesn't freeze.
             let from_spring = |(s, block): &(IVec3, Block)| {
-                let away = ((s.x - p.x) as f32).hypot((s.z - p.z) as f32);
+                let away = off(*s, p).with_y(0).as_vec3().length();
                 let tier = Tier::ALL.into_iter().find(|t| t.block() == *block);
                 tier.is_some_and(|t| away < t.pool() + 2.0) && self.at(*s) == Some(*block)
             };
@@ -505,7 +507,7 @@ impl Sim {
         }
     }
 
-    fn strain_under(&mut self, body: &Body, previous_pos: Vec3, load: f32) {
+    fn strain_under(&mut self, body: &Body, previous_pos: Point, load: f32) {
         let pos = body.pos;
         if load <= 0.0 {
             return;

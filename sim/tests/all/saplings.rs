@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, YEAR};
 use taiga_sim::generate;
-use taiga_sim::{Block, DAY, Input, Item, Sim, Stage};
+use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 
@@ -283,7 +283,7 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
     sim.clear_trees(p.x, p.z, 16);
     let g = ground(&sim, 6, 0);
     for (sapling, stage) in SAPLINGS.into_iter().flat_map(|s| [(s, Stage::Young), (s, Stage::Full)]) {
-        sim.player.pos = (g + IVec3::new(-8, 1, 0)).as_vec3();
+        sim.player.pos = (g + IVec3::new(-8, 1, 0)).as_vec3().into();
         sim.drops.clear();
         tick(&mut sim, 1, &Input::default());
         assert!(sim.grow_at(g, sapling, stage), "{sapling:?} {stage:?}");
@@ -291,13 +291,13 @@ fn trees_that_grew_can_be_felled_and_grow_again() {
         assert!(log.is_log() && (stage == Stage::Full || log.is_thin_log()), "{log:?}");
         sim.inventory = Default::default();
         sim.inventory.add(Item::Hatchet, 1);
-        sim.player.pos = g.as_vec3() + Vec3::new(-1.5, 1.0, 0.5);
+        sim.player.pos = Point::from(g.as_vec3() + Vec3::new(-1.5, 1.0, 0.5));
         let y = sim.world.land.ground(g.x - 2, g.z) as f32 + 1.0;
         sim.player.pos.y = y;
         let to = (g.as_vec3() + Vec3::new(0.5, 2.5, 0.5) - sim.player.eye(1.0)).normalize();
         // Through any branches.
         for i in 0..1500 {
-            sim.player.pos = Vec3::new(g.x as f32 - 1.5, y, g.z as f32 + 0.5);
+            sim.player.pos = Vec3::new(g.x as f32 - 1.5, y, g.z as f32 + 0.5).into();
             (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
             tick(&mut sim, 1, &Input { dig: true, walk: Vec2::ZERO, ..Default::default() });
             if sim.falling_blocks.iter().any(|f| f.block.is_log()) {

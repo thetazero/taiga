@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::bellows::BLOWN;
 use taiga_sim::charcoal::POT_HOLDS;
 use taiga_sim::food::CAST_HOLDS;
-use taiga_sim::{Block, DAY, Input, Item, Metal, RECIPES, Sim, Tool};
+use taiga_sim::{Block, DAY, Input, Item, Metal, Point, RECIPES, Sim, Tool};
 
 const COPPER_MELTS: f32 = 1085.0;
 const FUEL: f32 = 900.0;
@@ -19,7 +19,7 @@ fn by_bellows() -> (Sim, IVec3) {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
         }
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     let bellows = feet + IVec3::X * 2;
     sim.world.set(bellows, Block::Bellows);
     let fire = bellows + IVec3::X;
@@ -88,7 +88,7 @@ fn an_open_fire_is_felt_more_but_melts_nothing() {
     assert_eq!(sim.heat.here.radiation, 0.0, "the bellows are in between");
     // Next to them, looking at their side.
     let beside = fire + IVec3::new(0, 0, 2);
-    sim.player.pos = beside.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(beside.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     let to = (fire - IVec3::X).as_vec3() + 0.5 - sim.player.eye(1.0);
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
     pass(&mut sim, 1.0, false);
@@ -129,7 +129,7 @@ fn at_forge(with: Block) -> (Sim, IVec3, IVec3) {
 /// Press the button at a cell, from a few blocks in front of it, and then go back to pump.
 fn use_at(sim: &mut Sim, at: IVec3) {
     let before = (sim.player.pos, sim.player.yaw, sim.player.pitch);
-    sim.player.pos = at.as_vec3() + Vec3::new(0.5, 0.0, 3.6);
+    sim.player.pos = Point::from(at.as_vec3() + Vec3::new(0.5, 0.0, 3.6));
     let to = at.as_vec3() + Vec3::new(0.5, 0.3, 0.5) - sim.player.eye(1.0);
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
     sim.tick(&Input::default());

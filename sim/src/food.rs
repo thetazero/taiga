@@ -4,10 +4,11 @@
 
 use crate::boats::BoatPart;
 use crate::charcoal::{CHARS_AT, POT_HOLDS};
-use crate::hash::HashMap;
 use crate::milk::Vessel;
+use crate::places::Places;
 use crate::sleds::SledPart;
-use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Sim, TORCH, Weather, World};
+use crate::torus::off;
+use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Point, Sim, TORCH, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -456,7 +457,7 @@ impl Stored {
         p: IVec3,
         world: &World,
         heat: &Heat,
-        fires: &HashMap<IVec3, f32>,
+        fires: &Places<IVec3, f32>,
         weather: &Weather,
     ) -> f32 {
         temperature(&mut self.room, p, world, heat, fires, weather)
@@ -469,12 +470,12 @@ pub(crate) fn temperature(
     p: IVec3,
     world: &World,
     heat: &Heat,
-    fires: &HashMap<IVec3, f32>,
+    fires: &Places<IVec3, f32>,
     weather: &Weather,
 ) -> f32 {
     if world.at(p).is_some() {
         *room = heat.room_temperature(p);
-    } else if !fires.keys().any(|f| f.as_vec3().distance(p.as_vec3()) < SAME_ROOM) {
+    } else if !fires.keys().any(|f| off(*f, p).as_vec3().length() < SAME_ROOM) {
         // Whatever kept it warm has burned down.
         *room = None;
     }
@@ -689,13 +690,14 @@ impl Sim {
     /// Have all that's in a crate or a chest, or on a rack, fall out of it.
     pub(crate) fn spill(&mut self, p: IVec3) {
         if let Some(stored) = self.crates.remove(&p) {
-            self.spill_stored(stored, p.as_vec3() + 0.5);
+            self.spill_stored(stored, Point::from(p.as_vec3() + 0.5));
         }
         self.spill_chest(p);
     }
 
     /// The same, for what was in one.
-    pub(crate) fn spill_stored(&mut self, mut stored: Stored, from: Vec3) {
+    pub(crate) fn spill_stored(&mut self, mut stored: Stored, from: impl Into<Point>) {
+        let from = from.into();
         for batch in stored.pile.batches().to_vec() {
             // Tools each by themselves, as worn as they are.
             let (times, count) = if stored.item.is_single() { (batch.count, 1) } else { (1, batch.count) };

@@ -2,10 +2,10 @@ use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim, Sound, Stage};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, Sim, Sound, Stage};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
-fn shore() -> (Sim, Vec3) {
+fn shore() -> (Sim, Point) {
     let land = common::land();
     let deep = |x: i32, z: i32| land.ground(x, z) <= WATER_LEVEL - 3 && land.level(x, z) == WATER_LEVEL;
     let dry = |x: i32, z: i32| (WATER_LEVEL..WATER_LEVEL + 2).contains(&land.ground(x, z));
@@ -59,7 +59,7 @@ fn beavers_go_in_and_out_of_the_water() {
 #[test]
 fn beavers_flee_into_the_water() {
     let (mut sim, feet) = shore();
-    sim.player.pos = feet - Vec3::X * 2.5;
+    sim.player.pos = Point::from(feet - Point::from(Vec3::X * 2.5));
     sim.player.pos.y += 0.5;
     let mut slaps = 0;
     for _ in 0..8 * 60 {
@@ -77,8 +77,8 @@ fn beavers_flee_into_the_water() {
 #[test]
 fn beavers_float_and_get_on_top_of_ice() {
     let (mut sim, feet) = shore();
-    let at = sim.world.place_to_float(Vec2::new(feet.x + 14.0, feet.z)).unwrap();
-    sim.animals.all[0] = Animal::at(Kind::Beaver, at - Vec3::Y * 1.5);
+    let at = sim.world.place_to_float(Vec2::new(feet.x + 14.0, feet.z).into()).unwrap();
+    sim.animals.all[0] = Animal::at(Kind::Beaver, at - Point::from(Vec3::Y * 1.5));
     for _ in 0..3 * 60 {
         tick(&mut sim);
     }
@@ -94,7 +94,7 @@ fn beavers_float_and_get_on_top_of_ice() {
 #[test]
 fn beavers_can_be_hunted() {
     let (mut sim, feet) = shore();
-    sim.player.pos = feet - Vec3::X * 2.0;
+    sim.player.pos = Point::from(feet - Point::from(Vec3::X * 2.0));
     sim.player.pos.y = feet.y;
     sim.inventory.add(Item::Spear, 1);
     let to = feet + Vec3::Y * 0.25 - sim.player.eye(1.0);
@@ -167,9 +167,9 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
         let branches = cells.filter(|&d| at(l.middle + d) == Block::Branches).count();
         assert_eq!(branches, l.pile.ceil() as usize);
         // It holds. Elsewhere, a branch may break under its snow.
-        let near = |p: Vec3| p.distance(l.middle.as_vec3()) < 20.0;
+        let near = |p: Point| p.distance(l.middle.as_vec3()) < 20.0;
         assert!(sim.falling_blocks.iter().all(|f| f.block.is_leaves() && !near(f.pos)), "{day}");
-        assert!(!sim.creaks.iter().any(|c| near(c.at.as_vec3())), "{day}");
+        assert!(!sim.creaks.iter().any(|c| near(c.at.as_vec3().into())), "{day}");
 
         let loaded = common::load(&sim.save(), 5).unwrap();
         let again = &loaded.animals.ecology.lodges.all[i];
@@ -254,7 +254,7 @@ fn beavers_get_around_their_lodge() {
         let p = l.middle + l.out * back + side * aside;
         let y = (0..8).find(|y| !sim.world.at(p + IVec3::Y * *y).unwrap().is_solid()).unwrap();
         sim.animals.all[0] = Animal::at(Kind::Beaver, (p + IVec3::Y * y).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
-        let is_in = |pos: Vec3| pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1;
+        let is_in = |pos: Point| pos.distance(middle) < 9.0 && pos.y < middle.y + 0.1;
         for _ in 0..50 * 60 {
             tick(&mut sim);
             if is_in(sim.animals.all[0].pos) {
@@ -367,7 +367,7 @@ fn beavers_carry_logs_to_their_pile() {
         // The pile is underwater, in front of the lodge.
         let (l, pos) = (&sim.animals.ecology.lodges.all[i], sim.animals.all[0].pos);
         let front = (l.middle + l.out * 6).as_vec3() + 0.5;
-        assert!(pos.y < l.middle.y as f32 - 2.0 && (pos - front).with_y(0.0).length() < 3.0, "{pos} {front}");
+        assert!(pos.y < l.middle.y as f32 - 2.0 && (pos - front.into()).with_y(0.0).length() < 3.0, "{pos} {front}");
         assert!(pos.distance(from) > 8.0, "{from} {pos}");
     }
     // And it comes out again.

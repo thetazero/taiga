@@ -9,7 +9,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use taiga_sim::food::{CRATE_HOLDS, RACK_HOLDS, Stored};
 use taiga_sim::noise::hash01;
 use taiga_sim::shape::{BAR, HOLLOW, HOLLOW_HALF, HOLLOWS, is_rack_along_x};
-use taiga_sim::{Block, Cure, Item, Sim};
+use taiga_sim::{Block, Cure, Item, Point, Sim};
 
 /// How far away it's drawn, in blocks.
 const SEEN: f32 = 48.0;
@@ -22,9 +22,9 @@ const HANGING: u32 = 4;
 const HUNG_SIZE: f32 = 0.5;
 const HUNG_AT: f32 = 0.52;
 
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
     let mut out = Vec::new();
-    for (&p, stored) in sim.crates.iter().filter(|(p, _)| p.as_vec3().distance(eye) < SEEN) {
+    for (&p, stored) in sim.crates.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
         let above = p + IVec3::Y;
         let shade = if sim.world.sees_sky(p) { 1.0 } else { 0.8 };
         if sim.world.at(p) == Some(Block::Rack) {

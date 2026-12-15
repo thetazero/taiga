@@ -3,7 +3,7 @@ use glam::{IVec2, IVec3, Vec2, Vec3};
 use taiga_sim::chunk::SIZE;
 use taiga_sim::climate::{AUTUMN, CLOUDS, WINTER, YEAR};
 use taiga_sim::snow::Past;
-use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Sim, Weather, made};
+use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Point, Sim, Weather, made};
 
 /// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
 fn clear_year(sim: &Sim) -> f64 {
@@ -243,7 +243,7 @@ fn walking_packs_a_trail() {
     hold_weather(&mut sim);
     snow(&mut sim, 5.0);
     let mut walk = || {
-        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 1.2, 0.5);
+        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 1.2, 0.5));
         sim.player.velocity = Vec3::ZERO;
         run(&mut sim, 60);
         let start = sim.player.pos;
@@ -665,7 +665,7 @@ fn mountains_keep_their_snow() {
     let IVec2 { x, y: z } = made::MOUNTAIN;
     let on_top = |time: f64| {
         let mut sim = fresh(time);
-        sim.player.pos = Vec3::new(x as f32 + 0.5, sim.world.land.ground(x, z) as f32 + 3.0, z as f32 + 0.5);
+        sim.player.pos = Vec3::new(x as f32 + 0.5, sim.world.land.ground(x, z) as f32 + 3.0, z as f32 + 0.5).into();
         settle(&mut sim);
         sim
     };
@@ -931,7 +931,7 @@ fn plants_deep_in_snow_are_built_over() {
                 sim.world.set(cell, Block::Air);
             }
         }
-        sim.player.pos = middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         sim.player.previous_pos = sim.player.pos;
         let to = (p.as_vec3() + Vec3::new(0.5, 0.2, 0.9) - sim.player.eye(1.0)).normalize();
         (sim.player.yaw, sim.player.pitch) = (0.0, to.y.asin());

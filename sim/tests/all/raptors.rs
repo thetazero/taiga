@@ -1,7 +1,7 @@
 use crate::common;
-use glam::{IVec3, Vec3, Vec3Swizzles};
+use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, DAY, Input, Sim, Sound};
+use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, Sound};
 
 const DAYTIME: f64 = 12.0 / 24.0 * DAY;
 const NIGHT: f64 = 23.0 / 24.0 * DAY;
@@ -26,7 +26,7 @@ fn clearing(time: f64) -> (Sim, IVec3) {
     for y in 0..8 {
         sim.world.set(feet + IVec3::new(0, y, 0), Block::SpruceLog);
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(15.5, 0.001, 15.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(15.5, 0.001, 15.5));
     (sim, feet)
 }
 

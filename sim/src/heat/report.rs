@@ -101,7 +101,7 @@ impl Site {
             self.heat.tick(&self.world, &[self.inside()], std::iter::empty(), fires, &warm, &self.weather, 1.0);
             let head = self.inside();
             let feet = head.as_vec3() + glam::Vec3::new(0.5, -1.0, 0.5);
-            self.heat.feel(&self.world, feet, head, &self.weather);
+            self.heat.feel(&self.world, feet.into(), head, &self.weather);
         }
     }
 

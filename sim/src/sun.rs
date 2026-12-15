@@ -10,7 +10,7 @@ use crate::climate::winteriness;
 use crate::hands::march;
 use crate::heat::{AIR_RESISTANCE, Hit, hit_by};
 use crate::world::Lookup;
-use crate::{Block, DAY, Weather, World};
+use crate::{Block, DAY, Point, Weather, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
@@ -89,7 +89,8 @@ pub(crate) fn shade_reach(sun: Vec3) -> f32 {
 }
 
 /// What a ray of sunlight runs into first that isn't glass, and how much of it gets there. What isn't loaded keeps none out.
-pub(crate) fn shines_on(world: &World, from: Vec3, direction: Vec3, reach: f32) -> (Option<Hit>, f32) {
+pub(crate) fn shines_on(world: &World, from: impl Into<Point>, direction: Vec3, reach: f32) -> (Option<Hit>, f32) {
+    let from = from.into();
     let mut left = 1.0;
     let mut in_glass = false;
     let blocks = Lookup::new(world, from.floor().as_ivec3());
@@ -130,7 +131,8 @@ impl World {
     }
 
     /// How much warmer a body feels for being in the sun, in degrees.
-    pub(crate) fn sun_on_body(&self, weather: &Weather, body: Vec3) -> f32 {
+    pub(crate) fn sun_on_body(&self, weather: &Weather, body: impl Into<Point>) -> f32 {
+        let body = body.into();
         let sun = weather.sun();
         let beam = beam(sun) * weather.at(body).sunshine;
         if beam <= 0.0 {

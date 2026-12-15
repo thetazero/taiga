@@ -6,7 +6,7 @@ use crate::mesh::{Lit, Vertex, add_box, crate_boxes};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
 use taiga_sim::boats::{Boat, CRATE_SIZE, DEPTH, Dragged, FLOOR, Fitting, Hull};
-use taiga_sim::{Block, Sim};
+use taiga_sim::{Block, Point, Sim};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 96.0;
@@ -75,13 +75,14 @@ fn add_beam(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, thick: f32, layer: u8, lit:
 }
 
 /// `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for (n, boat) in sim.boats.iter().enumerate() {
         let (pos, yaw) = boat.drawn(t);
         if pos.distance(eye) > SEEN {
             continue;
         }
+        let pos = pos.raw();
         let shade = if sim.world.sees_sky(pos.floor().as_ivec3() + IVec3::Y) { 1.0 } else { 0.8 };
         let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.9) };
         let turn = boat.turn(yaw);
@@ -114,7 +115,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         let dragged = boat.dragged.and_then(|(id, dragged)| Some((sim.someone(id)?, dragged)));
         if let Some((who, dragged)) = dragged.filter(|(who, _)| !who.is_dead) {
             let end = boat.len() as f32 / 2.0 * if dragged == Dragged::ByBow { -1.0 } else { 1.0 };
-            let hand = who.player.previous_pos.lerp(who.player.pos, t) + Vec3::Y * HELD;
+            let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos).raw() + Vec3::Y * HELD;
             let tied = place(Vec3::new(0.0, DEPTH, end * 0.96));
             add_beam(&mut out, tied, hand, 0.015, textures::STRAW, lit, |p| p);
         }
@@ -123,7 +124,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
 }
 
 /// What's invisible but keeps the water that a boat is in from being seen in it.
-pub fn lids(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn lids(sim: &Sim, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
     for boat in sim.boats.iter().filter(|b| b.water < 1.0 && b.is_whole()) {
@@ -131,6 +132,7 @@ pub fn lids(sim: &Sim, eye: Vec3, t: f32) -> Vec<Vertex> {
         if pos.distance(eye) > SEEN {
             continue;
         }
+        let pos = pos.raw();
         let turn = boat.turn(yaw);
         for i in 0..boat.len() {
             for pair in cuts(boat, i).windows(2) {

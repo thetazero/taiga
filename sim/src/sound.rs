@@ -4,7 +4,7 @@ use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
 use crate::songs::Song;
-use crate::{Block, Item, Sim, TICK, World};
+use crate::{Block, Item, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -98,7 +98,7 @@ pub enum Sound {
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Noise {
     pub sound: Sound,
-    pub at: Vec3,
+    pub at: Point,
     /// Next to how loud it usually is.
     pub loud: f32,
 }
@@ -155,16 +155,17 @@ impl Material {
     /// What a body stands on: what's under its middle, or else a corner of it, at the edge of a block.
     fn under(world: &World, body: &Body) -> Option<Self> {
         let (min, max, pos) = (body.min(), body.max(), body.pos);
-        let corners = [min.x, max.x].into_iter().flat_map(|x| [min.z, max.z].map(|z| Vec3::new(x, pos.y, z)));
-        let is_held = |&pos: &Vec3| Body { pos, width: 0.0, ..*body }.free_distance(world, 1, -0.1) > -0.1;
+        let corners =
+            [min.x, max.x].into_iter().flat_map(|x| [min.z, max.z].map(|z| Point::from(Vec3::new(x, pos.y, z))));
+        let is_held = |&pos: &Point| Body { pos, width: 0.0, ..*body }.free_distance(world, 1, -0.1) > -0.1;
         // Nothing does in water.
         Self::underfoot(world, std::iter::once(pos).chain(corners).find(is_held).unwrap_or(pos))
     }
 
     /// What something that's here walks on.
-    pub(crate) fn underfoot(world: &World, pos: Vec3) -> Option<Self> {
+    pub(crate) fn underfoot(world: &World, pos: Point) -> Option<Self> {
         let feet = pos.floor().as_ivec3();
-        let on = (pos - Vec3::Y * 0.1).floor().as_ivec3();
+        let on = (pos + Vec3::NEG_Y * 0.1).floor().as_ivec3();
         if world.at(feet).is_some_and(Block::is_water) {
             return Some(Material::Water);
         }
@@ -192,7 +193,7 @@ const LEVEL_WATER: f32 = 0.06;
 impl World {
     /// Where water can be heard running around a point: at springs and in rivers, unless they're frozen. With how loud
     /// it is, 0 to 1. Each is for all that's close to it. Clients don't know, and ask `Question::RunningWater`.
-    pub fn running_water(&self, around: Vec3) -> Vec<(IVec3, f32)> {
+    pub fn running_water(&self, around: Point) -> Vec<(IVec3, f32)> {
         let (x, z) = (around.x.floor() as i32, around.z.floor() as i32);
         let squares = |at: i32| (at.div_euclid(SQUARE) - SQUARES)..=(at.div_euclid(SQUARE) + SQUARES);
         squares(x).flat_map(|x| squares(z).map(move |z| (x, z))).filter_map(|(x, z)| self.runs_in(x, z)).collect()
@@ -224,11 +225,13 @@ impl World {
 }
 
 impl Sim {
-    pub(crate) fn make_noise(&mut self, sound: Sound, at: Vec3) {
+    pub(crate) fn make_noise(&mut self, sound: Sound, at: impl Into<Point>) {
+        let at = at.into();
         self.make_noise_as_loud(sound, at, 1.0);
     }
 
-    pub(crate) fn make_noise_as_loud(&mut self, sound: Sound, at: Vec3, loud: f32) {
+    pub(crate) fn make_noise_as_loud(&mut self, sound: Sound, at: impl Into<Point>, loud: f32) {
+        let at = at.into();
         self.noises.push(Noise { sound, at, loud });
     }
 

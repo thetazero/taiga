@@ -5,7 +5,7 @@ use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED};
+use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Point, Sim, Sound, UNNAMED};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -47,8 +47,8 @@ fn row(sim: &mut Sim, walk: Vec2, seconds: f32) {
     run(sim, Input { walk, ..Default::default() }, seconds);
 }
 
-fn look_at(sim: &mut Sim, p: Vec3) {
-    let to = (p - sim.player.eye(1.0)).normalize();
+fn look_at(sim: &mut Sim, p: impl Into<Point>) {
+    let to = (p.into() - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
 }
 
@@ -219,7 +219,7 @@ fn keels_in_a_row_are_one_boat_in_whatever_order_they_are_laid() {
         let lens: Vec<_> = sim.boats.iter().map(Boat::len).collect();
         assert_eq!(lens, [8], "{order:?}");
         assert_eq!(sim.inventory.count(Item::Keel), 12);
-        let off = sim.boats[0].pos - middle.as_vec3() - Vec3::new(0.0, 0.0, 5.5);
+        let off = sim.boats[0].pos - middle.as_vec3().into() - Vec3::new(0.0, 0.0, 5.5);
         assert!(off.with_y(0.0).length() < 0.01, "{order:?}: {off}");
         for i in (0..8).chain(1..7) {
             use_on(&mut sim, i, Item::Ribs);
@@ -255,7 +255,7 @@ fn joined_frames_keep_what_is_on_them() {
     assert_eq!(sim.boats.len(), 1);
     assert_eq!(sim.boats[0].sections.iter().map(|s| s.width).collect::<Vec<_>>(), [1, 2, 1, 0, 1, 3, 1]);
     for (a, b) in before.iter().zip(seats(&sim)) {
-        assert!((a - b).with_y(0.0).length() < 0.01, "{a} {b}");
+        assert!((*a - b).with_y(0.0).length() < 0.01, "{a} {b}");
     }
 }
 
@@ -483,7 +483,7 @@ fn they_are_pushed_into_the_water_and_dragged_out() {
     // By its stern, back up.
     hold(&mut sim, None);
     let pos = middle.as_vec3() + Vec3::new(0.5, 0.01, 1.8);
-    (sim.player.pos, sim.player.previous_pos) = (pos, pos);
+    (sim.player.pos, sim.player.previous_pos) = (pos.into(), pos.into());
     let stern = sim.boats[0].place(Vec3::new(0.0, 0.05, sim.boats[0].along(3)));
     look_at(&mut sim, stern);
     press(&mut sim);
@@ -536,12 +536,12 @@ fn loaded_ones_are_dragged_ashore_and_back() {
     // Up the bank, all of it.
     drag(&mut sim, 1.0, 20.0);
     let ashore = sim.boats[0].pos;
-    assert!(ashore.z > middle.z as f32 + 3.6 && ashore.y >= middle.y as f32, "{:?}", ashore - middle.as_vec3());
+    assert!(ashore.z > middle.z as f32 + 3.6 && ashore.y >= middle.y as f32, "{:?}", ashore - middle.as_vec3().into());
     // And back, until it floats.
     sim.boats[0].dragged = None;
     drag(&mut sim, -1.0, 30.0);
     let back = sim.boats[0].pos;
-    assert!(back.z < middle.z as f32 - 1.0 && back.y < middle.y as f32, "{:?}", back - middle.as_vec3());
+    assert!(back.z < middle.z as f32 - 1.0 && back.y < middle.y as f32, "{:?}", back - middle.as_vec3().into());
 }
 
 #[test]
@@ -734,6 +734,6 @@ fn rats_swim_to_food_in_a_moored_boat_and_leave_the_shore_whole() {
         }
         let dug = ground.iter().filter(|p| sim.world.at(**p) != Some(Block::Dirt)).count();
         assert_eq!(dug, 0, "{out} {bank}");
-        assert!(left(&sim) < 5, "{out} {bank}: {:?}", sim.animals.all[0].pos - middle.as_vec3());
+        assert!(left(&sim) < 5, "{out} {bank}: {:?}", sim.animals.all[0].pos - middle.as_vec3().into());
     }
 }

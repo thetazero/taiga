@@ -1,6 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::{Block, DAY, Input, Item, Player, Sim};
+use taiga_sim::{Block, DAY, Input, Item, Player, Point, Sim};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 /// The walls of a small house, and a lot more than that.
@@ -95,7 +95,7 @@ fn falls_through_ice_that_carries_them_without_it() {
     let on_day = |day: f64| {
         let mut sim = common::new(3);
         sim.time = day * DAY;
-        sim.player.pos = p.as_vec3() + Vec3::new(0.5, 1.01, 0.5);
+        sim.player.pos = Point::from(p.as_vec3() + Vec3::new(0.5, 1.01, 0.5));
         let mut sim = common::load(&sim.save(), 3).unwrap();
         sim.animals.spawning = false;
         sim.world.prepare(p.x, p.z);

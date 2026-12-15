@@ -1,7 +1,7 @@
 //! The shape of the rocks, nuggets and sticks lying on the ground: a few scattered pieces, chiselled out of a block.
 
 use crate::hands::march;
-use crate::noise::hash;
+use crate::noise::place_hash;
 use crate::{Block, World};
 use glam::{IVec3, Vec3};
 
@@ -57,7 +57,7 @@ impl Litter {
             _ => return None,
         };
         let sunk = if below.is_thin_snow() { 1.0 - below.height() } else { 0.0 };
-        Some(Self { pos, pieces, sunk, turns: hash(pos.y as u32, pos.x, pos.z) % 4 })
+        Some(Self { pos, pieces, sunk, turns: place_hash(pos.y as u32, pos.x, pos.z) % 4 })
     }
 
     pub fn at(world: &World, pos: IVec3) -> Option<Self> {
@@ -78,9 +78,9 @@ impl Litter {
     }
 
     /// Whether a ray hits a piece within `reach` blocks.
-    pub fn is_hit(self, from: Vec3, direction: Vec3, reach: f32) -> bool {
+    pub fn is_hit(self, from: impl Into<Vec3>, direction: Vec3, reach: f32) -> bool {
         let scale = GRID as f32;
-        let from = (from - self.corner()) * scale;
+        let from = (from.into() - self.corner()) * scale;
         march(from, direction, reach * scale).any(|step| self.piece_in(step.pos).is_some())
     }
 }

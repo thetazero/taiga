@@ -5,7 +5,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::torches::Placed;
-use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Sim};
+use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
 
 const NOON: f64 = 1.5 * DAY;
 const MIDWINTER: f64 = 14.5 * DAY;
@@ -25,8 +25,8 @@ fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
             sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
         }
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
-    let pos = sim.player.pos - Vec3::Z * away;
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
+    let pos = sim.player.pos - Point::from(Vec3::Z * away);
     sim.animals.all.push(Animal::at(kind, pos));
     (sim.player.yaw, sim.player.pitch) = (0.0, -0.35);
     (sim, feet)

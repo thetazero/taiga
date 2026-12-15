@@ -2,7 +2,7 @@
 
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, Input, Item, Metal, SLOTS, Sim, TORCH};
+use taiga_sim::{Block, Input, Item, Metal, Point, SLOTS, Sim, TORCH};
 
 /// On flat ground. Returns where the player's feet are.
 fn on_ground() -> (Sim, IVec3) {
@@ -13,12 +13,12 @@ fn on_ground() -> (Sim, IVec3) {
     for (x, y, z) in (-4..=4).flat_map(|x| (-4..=6).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
         sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
     }
-    sim.player.pos = feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     (sim, feet)
 }
 
-fn look_at(sim: &mut Sim, at: Vec3) {
-    let to = (at - sim.player.eye(1.0)).normalize();
+fn look_at(sim: &mut Sim, at: impl Into<Point>) {
+    let to = (at.into() - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
 }
 

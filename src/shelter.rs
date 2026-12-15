@@ -2,6 +2,7 @@
 
 use glam::IVec3;
 use taiga_sim::heat::lets_air_by;
+use taiga_sim::torus::off;
 use taiga_sim::{Block, Sim};
 
 /// How many blocks around the eye it's known for, along each axis. The shader knows this too.
@@ -44,7 +45,8 @@ impl Shelter {
 
     /// Returns whether it's near enough.
     fn add(&mut self, p: IVec3) -> bool {
-        let p = p - self.corner;
+        // Whichever way around it's known from.
+        let p = off(p, self.corner);
         if p.min_element() < 0 || p.max_element() >= SIZE {
             return false;
         }

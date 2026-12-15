@@ -4,7 +4,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
 use taiga_sim::torches::Placed;
-use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, RECIPES, Sim, Weather};
+use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
 
 const EVENING: f32 = 18.0;
 
@@ -344,7 +344,7 @@ fn digging_out_and_placing_blocks_does_not_warm_a_room() {
                     sim.world.set(feet + p, wall);
                 }
             }
-            sim.player.pos = feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5);
+            sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5));
             let fire = feet + IVec3::new(2, 0, 2);
             light_vented_fire(&mut sim, fire);
             wait(&mut sim, 0.2);
@@ -567,7 +567,7 @@ fn fires_burn_out() {
     let p = sim.player.pos.floor().as_ivec3() + IVec3::new(3, 0, 0);
     light_fire(&mut sim, p);
     sim.fires.insert(p, FADES + 1.0);
-    sim.player.pos = p.as_vec3() + glam::Vec3::new(2.5, 0.0, 0.5);
+    sim.player.pos = Point::from(p.as_vec3() + glam::Vec3::new(2.5, 0.0, 0.5));
     let (mut seen, mut warmth, mut flames) = (vec![], vec![], 1.0);
     for _ in 0..((FADES + COALS + 2.0) * 60.0) as u32 {
         sim.tick(&Input::default());
@@ -993,7 +993,7 @@ fn logs_point_away_from_what_they_are_placed_against() {
     ] {
         let mut sim = at_hour(12.0);
         let feet = build(&mut sim, IVec3::new(4, 4, 4), Planks, Planks);
-        sim.player.pos = feet.as_vec3() + glam::Vec3::new(1.5, 0.0, 1.5);
+        sim.player.pos = Point::from(feet.as_vec3() + glam::Vec3::new(1.5, 0.0, 1.5));
         sim.inventory.add(Item::Hatchet, 1);
         sim.inventory.add(Item::Block(upright), 9);
         hold(&mut sim, Item::Block(upright));
@@ -1043,13 +1043,13 @@ fn cabin_with(inside: bool, fill: impl Fn(&mut Sim, IVec3)) -> f32 {
     let mut sim = at_hour(23.0);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
     if inside {
-        sim.player.pos = feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5);
+        sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5));
     } else {
         // On top of a pillar.
         let top = feet + IVec3::new(12, 12, 0);
         sim.world.set(top - IVec3::Y, Block::Stone);
         open_above(&mut sim, top - IVec3::Y);
-        sim.player.pos = top.as_vec3() + Vec3::new(0.5, 0.001, 0.5);
+        sim.player.pos = Point::from(top.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     }
     fill(&mut sim, feet);
     for _ in 0..(2.0 / 24.0 * DAY * 60.0) as u32 {

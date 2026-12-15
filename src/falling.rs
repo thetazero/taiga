@@ -6,7 +6,7 @@ use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Vec3};
 use taiga_sim::noise::hash01;
-use taiga_sim::{Block, Item, Sim, TICK};
+use taiga_sim::{Block, Item, Point, Sim, TICK};
 
 /// How far off they're drawn, in blocks.
 const SEEN: f32 = 64.0;
@@ -17,15 +17,15 @@ const LAST: f64 = 1.1;
 const FALL: f32 = 5.0;
 
 /// Where they are, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for falling in sim.falling_blocks.iter().filter(|f| f.pos.distance(eye) < SEEN) {
-        let middle = falling.previous_pos.lerp(falling.pos, t) + 0.5;
+        let middle = falling.previous_pos.lerp(falling.pos, t).raw() + 0.5;
         let lit = Lit { shade: 0.9, level: lights.at(middle) };
         // Not quite as big as its cell, so that its sides don't flicker against others.
         Model::of(Item::Block(falling.block)).paint(&mut out, lit, |p| middle + p * 0.98);
     }
-    for creak in sim.creaks.iter().filter(|c| c.at.as_vec3().distance(eye) < SEEN) {
+    for creak in sim.creaks.iter().filter(|c| eye.distance(c.at.as_vec3()) < SEEN) {
         dust(&mut out, sim, lights, creak.at, t);
     }
     out

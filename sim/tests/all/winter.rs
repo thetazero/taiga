@@ -6,7 +6,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
 use taiga_sim::crops::FREEZES;
 use taiga_sim::made;
-use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Sown, Weather};
+use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Point, RECIPES, Season, Sim, Sown, Weather};
 
 const NOON: f64 = DAY / 2.0;
 
@@ -46,8 +46,8 @@ fn run(sim: &mut Sim, seconds: f32) {
     }
 }
 
-fn look_at(sim: &mut Sim, at: Vec3) {
-    let to = (at - sim.player.eye(1.0)).normalize();
+fn look_at(sim: &mut Sim, at: impl Into<Point>) {
+    let to = (at.into() - sim.player.eye(1.0)).normalize();
     (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
 }
 

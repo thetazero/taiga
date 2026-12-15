@@ -7,7 +7,7 @@ use crate::mesh::{Lit, Vertex, add_box, crate_boxes};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
 use taiga_sim::sleds::{CRATE_SIZE, FRAME, Puller, Sled};
-use taiga_sim::{Block, Sim};
+use taiga_sim::{Block, Point, Sim};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 96.0;
@@ -18,13 +18,14 @@ const APART: f32 = 0.45;
 const HELD: f32 = 0.9;
 
 /// `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
+pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for (n, sled) in sim.sleds.iter().enumerate() {
         let (pos, yaw) = sled.drawn(t);
         if pos.distance(eye) > SEEN {
             continue;
         }
+        let pos = pos.raw();
         let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
         let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.5) };
         let turn = Sled::turn(yaw);
@@ -42,14 +43,14 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Vec3, t: f32) -> Vec<Vertex> {
         match sled.pulled {
             Some(Puller::Player(id)) => {
                 if let Some(who) = sim.someone(id).filter(|p| !p.is_dead) {
-                    let hand = who.player.previous_pos.lerp(who.player.pos, t) + Vec3::Y * HELD;
+                    let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos).raw() + Vec3::Y * HELD;
                     rope(&mut out, lit, place(TIED), hand);
                 }
             }
             Some(Puller::Animal(id)) => {
                 if let Some(deer) = sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()) {
                     for (side, to) in [-APART, APART].into_iter().zip(animals::strap(sim, deer, t)) {
-                        rope(&mut out, lit, place(TIED + Vec3::X * side), to);
+                        rope(&mut out, lit, place(TIED + Vec3::X * side), Point::from(to).near(pos).raw());
                     }
                 }
             }

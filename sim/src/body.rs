@@ -1,7 +1,7 @@
 //! How the player and animals bump into blocks. A body is a box; its position is the middle of its bottom.
 
 use crate::shape::{self, Part, Steps};
-use crate::{Block, World};
+use crate::{Block, Point, World};
 use glam::{IVec3, Vec3};
 
 /// Kept between a body and what it touches, so rounding never puts it inside.
@@ -11,7 +11,7 @@ pub(crate) const STEP: f32 = 0.51;
 
 #[derive(Clone, Copy)]
 pub(crate) struct Body {
-    pub pos: Vec3,
+    pub pos: Point,
     pub width: f32,
     pub height: f32,
     /// How many more layers it sinks into loose snow than usual.
@@ -41,14 +41,14 @@ impl World {
     }
 
     /// Whether a point is over or in the slab or the lower step of the stairs in a cell.
-    pub fn is_lower_step(&self, p: IVec3, at: Vec3) -> bool {
-        let is_low = |steps: Steps| !steps.stairs.upside_down && !steps.is_high(at - p.as_vec3());
+    pub fn is_lower_step(&self, p: IVec3, at: Point) -> bool {
+        let is_low = |steps: Steps| !steps.stairs.upside_down && !steps.is_high(at - Point::from(p.as_vec3()));
         self.at(p).is_some_and(Block::is_low_slab) || self.steps(p).is_some_and(is_low)
     }
 
     /// Whether a point is in the open half under an upper slab, or under stairs that are upside down.
-    pub(crate) fn is_under_step(&self, p: IVec3, at: Vec3) -> bool {
-        let is_open = |steps: Steps| steps.stairs.upside_down && !steps.is_high(at - p.as_vec3());
+    pub(crate) fn is_under_step(&self, p: IVec3, at: Point) -> bool {
+        let is_open = |steps: Steps| steps.stairs.upside_down && !steps.is_high(at - Point::from(p.as_vec3()));
         let is_under = self.at(p).is_some_and(Block::is_top_slab) || self.steps(p).is_some_and(is_open);
         is_under && at.y < p.y as f32 + 0.5
     }
@@ -56,11 +56,11 @@ impl World {
 
 impl Body {
     pub fn min(&self) -> Vec3 {
-        self.pos - Vec3::new(self.width / 2.0, 0.0, self.width / 2.0)
+        self.pos.raw() - Vec3::new(self.width / 2.0, 0.0, self.width / 2.0)
     }
 
     pub fn max(&self) -> Vec3 {
-        self.pos + Vec3::new(self.width / 2.0, self.height, self.width / 2.0)
+        self.pos.raw() + Vec3::new(self.width / 2.0, self.height, self.width / 2.0)
     }
 
     /// How much of `distance` it can go along an axis before hitting a block.
@@ -105,12 +105,13 @@ impl Body {
 
     /// Whether any part of it is inside a cell.
     pub fn overlaps(&self, cell: IVec3) -> bool {
-        let cell = cell.as_vec3();
+        let cell = Point::from(cell.as_vec3()).near(self.pos).raw();
         self.min().cmplt(cell + 1.0).all() && self.max().cmpgt(cell).all()
     }
 
     /// How far along a ray it's hit, if it is.
-    pub fn hit(&self, from: Vec3, direction: Vec3) -> Option<f32> {
+    pub fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
+        let from = from.near(self.pos).raw();
         let a = (self.min() - from) / direction;
         let b = (self.max() - from) / direction;
         let (enters, leaves) = (a.min(b).max_element(), a.max(b).min_element());
