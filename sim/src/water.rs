@@ -16,7 +16,8 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
 use crate::places::Places;
 use crate::rivers::{Run, Tier};
-use crate::{Block, Point, TICK, World};
+use crate::torus::near;
+use crate::{Block, Flat, Point, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -462,6 +463,12 @@ fn merged(mut ranges: Vec<(f32, f32)>) -> Vec<(f32, f32)> {
     merged
 }
 
+/// Whether it's one run of a river, which may be known from different ways around the world.
+fn is_same_run(a: &Run, b: &Run) -> bool {
+    let same = |a: Vec2, b: Vec2| Flat::from(a).distance(b) < 0.1;
+    same(a.from, b.from) && same(a.to, b.to)
+}
+
 impl World {
     /// Note that a block was changed.
     pub(crate) fn touch_water(&mut self, p: IVec3, before: Option<Block>, after: Block) {
@@ -502,12 +509,14 @@ impl World {
         }
     }
 
-    /// How full the topmost cells of water are in a chunk and right around it, in sixteenths, unless that's as usual.
+    /// How full the topmost cells of water are in a chunk and right around it, in sixteenths, unless that's as usual. They
+    /// have coordinates next to those of the chunk.
     pub fn fills_around(&self, pos: ChunkPos) -> Places<IVec3, u8> {
-        let near = |v: i32, chunk: i32| (chunk * SIZE - 1..=(chunk + 1) * SIZE).contains(&v);
+        let is_by = |v: i32, chunk: i32| (chunk * SIZE - 1..=(chunk + 1) * SIZE).contains(&v);
+        let corner = IVec3::new(pos.x, 0, pos.z) * SIZE;
         let chunks = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
-        let fills = chunks.filter_map(|pos| self.fills.get(&pos)).flatten();
-        fills.filter(|(p, _)| near(p.x, pos.x) && near(p.z, pos.z)).map(|(&p, &fill)| (p, fill)).collect()
+        let fills = chunks.filter_map(|pos| self.fills.get(&pos)).flatten().map(|(&p, &fill)| (near(p, corner), fill));
+        fills.filter(|(p, _)| is_by(p.x, pos.x) && is_by(p.z, pos.z)).collect()
     }
 
     /// Whether a point is in water.
@@ -694,7 +703,7 @@ impl World {
         for center in &flow.centers {
             for run in self.land.terrain.runs_near(middle(center.x), middle(center.z), (NEAR + 1) * SIZE) {
                 // It may be near several players.
-                if !runs.iter().any(|r: &Run| (r.from, r.to) == (run.from, run.to)) {
+                if !runs.iter().any(|r| is_same_run(r, &run)) {
                     runs.push(run);
                 }
             }
@@ -1000,5 +1009,31 @@ impl World {
             Some(pool) => p.y >= pool.floor + pool.cells,
             None => self.at(p - IVec3::Y) == Some(Block::Air),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+    use crate::torus::AROUND;
+
+    #[test]
+    fn fills_are_next_to_the_chunk_they_are_asked_for() {
+        let mut sim = made::sim(1, 2);
+        let p = IVec3::new(35, 60, 35);
+        sim.world.set_fill(p, Some(7));
+        for lap in [-AROUND, 0, AROUND] {
+            let by = IVec3::new(lap, 0, 0);
+            let fills = sim.world.fills_around(ChunkPos::of_block(p.x + lap, p.z));
+            assert_eq!(fills.iter().map(|(&p, &fill)| (p, fill)).collect::<Vec<_>>(), [(p + by, 7)]);
+        }
+    }
+
+    #[test]
+    fn a_run_is_the_same_from_another_way_around() {
+        let run = |x: f32| Run { from: Vec2::new(x, 10.3), to: Vec2::new(x + 8.0, 12.6), flow: 1 };
+        assert!(is_same_run(&run(16010.3), &run(16010.3 - AROUND as f32)));
+        assert!(!is_same_run(&run(16010.3), &run(16018.3)));
     }
 }

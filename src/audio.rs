@@ -189,7 +189,7 @@ fn gaps(sim: &Sim, ears: Point) -> [Option<(IVec3, f32, f32)>; GAPS] {
                 i += 1;
             }
             let nearest = gap.iter().copied().min_by(|&a, &b| distance(a, ears).total_cmp(&distance(b, ears)));
-            let at = nearest.unwrap_or(first);
+            let at = near(nearest.unwrap_or(first), ears.floor().as_ivec3());
             let (wide, blowing) = ((gap.len() as f32).sqrt(), weather.blowing(at.as_vec3()));
             // It takes some wind.
             let loud = ((blowing - 0.25) / 1.75).clamp(0.0, 1.0) / wide;

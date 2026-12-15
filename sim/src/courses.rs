@@ -12,7 +12,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::places::{Place, PlaceSet, Places};
 use crate::rivers::Stretch;
-use crate::torus::{AROUND, off};
+use crate::torus::{AROUND, off, off_flat};
 use crate::water::{Flow, Kind, PART};
 use crate::{Block, Land, World};
 use glam::{IVec2, IVec3, Vec2};
@@ -651,7 +651,9 @@ impl Builder {
 
 /// How far a column is from the middle of a river.
 fn away(c: IVec2, stretch: &Stretch) -> f32 {
-    let (a, b, p) = (stretch.from, stretch.to, c.as_vec2() + 0.5);
+    let (a, b) = (stretch.from, stretch.to);
+    let near = a.floor().as_ivec2();
+    let p = (near + off_flat(c, near)).as_vec2() + 0.5;
     let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
     p.distance(a.lerp(b, along))
 }
@@ -1068,6 +1070,20 @@ impl World {
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_column_is_as_far_from_a_river_from_either_side_of_the_seam() {
+        let (from, to) = (Vec2::new(15_998.0, 4.0), Vec2::new(16_006.0, 4.0));
+        let stretch = Stretch { from, to, level: 60, half: 2.0, gives: 1, down: None };
+        for x in [16_003, 16_003 - AROUND] {
+            assert_eq!(away(IVec2::new(x, 6), &stretch), 2.5);
         }
     }
 }

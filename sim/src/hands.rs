@@ -7,7 +7,7 @@ use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
 use crate::metal::{Metal, Tool};
-use crate::noise::hash;
+use crate::noise::place_hash;
 use crate::places::same;
 use crate::players::Motion;
 use crate::shape::Part;
@@ -269,7 +269,7 @@ fn wears_tools(block: Block) -> bool {
 
 fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     // From half of them.
-    let some_fiber = || vec![(Item::Fiber, u32::from(hash(0xF1B, p.x, p.z).is_multiple_of(2)))];
+    let some_fiber = || vec![(Item::Fiber, u32::from(place_hash(0xF1B, p.x, p.z).is_multiple_of(2)))];
     match block {
         Block::Air => vec![],
         // How thick ice on water is, `gather` knows.
@@ -279,7 +279,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.torch().is_some() => vec![],
         // Wild barley is some of the grass that's going to seed.
         Block::TallGrass5 | Block::TallGrassTop5 => {
-            vec![(Item::Grain, u32::from(hash(0xBA, p.x, p.z).is_multiple_of(2))), (Item::Fiber, 2)]
+            vec![(Item::Grain, u32::from(place_hash(0xBA, p.x, p.z).is_multiple_of(2))), (Item::Fiber, 2)]
         }
         Block::TallGrass4 | Block::TallGrassTop4 => vec![(Item::Fiber, 2)],
         Block::TallGrass3 => vec![(Item::Fiber, 1)],
@@ -294,7 +294,10 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
         Block::LooseDirt => vec![],
         Block::Lodge => {
-            vec![(Item::Stick, 1), (Item::Block(Block::Mud), u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))]
+            vec![
+                (Item::Stick, 1),
+                (Item::Block(Block::Mud), u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3))),
+            ]
         }
         Block::Branches => vec![(Item::Stick, 2)],
         Block::Stump => vec![(Item::Stick, 1)],
@@ -303,12 +306,12 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::RockSalt => vec![(Item::Salt, 2)],
         Block::BogMoss | Block::Peat => vec![(Item::Block(Block::Mud), 1)],
         // They'd be no use to build with: they let snow through.
-        _ if block.is_shed() => vec![(Item::Stick, u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
+        _ if block.is_shed() => vec![(Item::Stick, u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
         // Of its bark.
         Block::Shrub => some_fiber(),
         Block::Sedge => vec![(Item::Fiber, 1)],
         _ if block.is_leaves() => {
-            let stick = u32::from(hash(p.y as u32, p.x, p.z).is_multiple_of(3));
+            let stick = u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
         _ if block.bed().is_some() => vec![(Item::Block(Block::Bed), 1)],

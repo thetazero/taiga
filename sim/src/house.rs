@@ -8,6 +8,7 @@ use crate::climate::Weather;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::places::{PlaceSet, Places};
+use crate::torus::near;
 use crate::young::Life;
 use crate::{Animal, Block, Boat, Drop, Person, Player, Point, Sim, Sled, World};
 use glam::{IVec3, Vec3};
@@ -138,6 +139,7 @@ pub struct Built {
 
 impl Built {
     pub fn contains(&self, p: IVec3) -> bool {
+        let p = near(p, self.min);
         p.cmpge(self.min).all() && p.cmple(self.max).all()
     }
 }
@@ -147,17 +149,20 @@ impl Sim {
     pub fn built(&self) -> Vec<Built> {
         let mut view = View::new(&self.world);
         let made: Vec<_> = self.world.changes().filter(|&(p, block)| view.is_made(p, block)).collect();
-        let mut columns: HashMap<Xz, Vec<(IVec3, Block)>> = HashMap::default();
+        let mut columns: Places<Xz, Vec<(IVec3, Block)>> = Places::default();
         for (p, block) in made {
             columns.entry((p.x, p.z)).or_default().push((p, block));
         }
         let mut all = Vec::new();
-        while let Some(&start) = columns.keys().next() {
+        loop {
+            let start = columns.keys().next().copied();
+            let Some(start) = start else { break };
             let mut place = Built { min: IVec3::MAX, max: IVec3::MIN, blocks: BTreeMap::new() };
             let mut next = vec![start];
             while let Some((x, z)) = next.pop() {
                 let Some(blocks) = columns.remove(&(x, z)) else { continue };
                 for (p, block) in blocks {
+                    let p = near(p, IVec3::new(x, 0, z));
                     (place.min, place.max) = (place.min.min(p), place.max.max(p));
                     *place.blocks.entry(block.name()).or_default() += 1;
                 }
@@ -214,7 +219,9 @@ pub struct House {
 impl House {
     /// What was built between two columns, at any height.
     pub fn new(sim: &Sim, a: Xz, b: Xz) -> Self {
-        let (min, max) = ((a.0.min(b.0), a.1.min(b.1)), (a.0.max(b.0), a.1.max(b.1)));
+        let a = IVec3::new(a.0, 0, a.1);
+        let b = near(IVec3::new(b.0, 0, b.1), a);
+        let (min, max) = ((a.x.min(b.x), a.z.min(b.z)), (a.x.max(b.x), a.z.max(b.z)));
         let mut view = View::new(&sim.world);
         let burrowed = burrowed(sim);
         let ground: BTreeMap<_, _> = square(min, max, AROUND).map(|c| (c, view.ground(c))).collect();
@@ -229,6 +236,7 @@ impl House {
         let mut made: HashMap<Xz, Vec<i32>> = HashMap::default();
         let mut dug = Vec::new();
         for (p, block) in sim.world.changes() {
+            let p = near(p, a);
             if !(min.0..=max.0).contains(&p.x) || !(min.1..=max.1).contains(&p.z) {
                 continue;
             }
@@ -293,7 +301,14 @@ impl House {
         ((self.min.0 + self.max.0).div_euclid(2), (self.min.1 + self.max.1).div_euclid(2))
     }
 
+    /// The coordinates of a cell that are next to the house's.
+    fn beside(&self, p: IVec3) -> IVec3 {
+        let (x, z) = self.middle();
+        near(p, IVec3::new(x, 0, z))
+    }
+
     pub fn contains(&self, p: IVec3) -> bool {
+        let p = self.beside(p);
         (self.min.0..=self.max.0).contains(&p.x) && (self.min.1..=self.max.1).contains(&p.z)
     }
 
@@ -306,7 +321,7 @@ impl House {
     fn to_cell(&self, spot: &Spot, p: IVec3) -> IVec3 {
         let (x, z) = self.middle();
         let middle = IVec3::new(x, 0, z);
-        spin(p - middle, spot.turns) + IVec3::new(spot.at.0, spot.up, spot.at.1)
+        spin(self.beside(p) - middle, spot.turns) + IVec3::new(spot.at.0, spot.up, spot.at.1)
     }
 
     fn to_place(&self, spot: &Spot, p: Point) -> Vec3 {
@@ -347,7 +362,7 @@ impl House {
             .filter(|&(x, z)| land.tree(x, z).is_some_and(|t| t.height > 1))
             .collect();
         let mut view = View::new(world);
-        let taken: HashSet<Xz> =
+        let taken: PlaceSet<Xz> =
             world.changes().filter(|&(p, b)| view.is_made(p, b)).map(|(p, _)| (p.x, p.z)).collect();
         let springs = land.terrain.springs(near.0, near.1);
 
@@ -616,12 +631,13 @@ impl House {
             let new = Boat::at(self.to_place(spot, boat.pos), yaw);
             sim.boats.push(Boat { sections: boat.sections.clone(), ..new });
         }
-        let near = |p: IVec3| {
+        let is_near = |p: IVec3| {
+            let p = self.beside(p);
             let around = (self.min.0 - SIZE..=self.max.0 + SIZE, self.min.1 - SIZE..=self.max.1 + SIZE);
             around.0.contains(&p.x) && around.1.contains(&p.z)
         };
         let weather = Weather::new(sim.world.seed(), sim.time);
-        sim.heat.bring(&old.heat, near, |p| to(&p), |p| sim.world.unheated(&weather, p));
+        sim.heat.bring(&old.heat, is_near, |p| to(&p), |p| sim.world.unheated(&weather, p));
         for hive in old.hives.iter().filter(|h| h.is_built() && !h.gone && here(&h.place)) {
             sim.hives.push(Hive { bees: hive.bees, honey: hive.honey, ..Hive::built(to(&hive.place)) });
         }
@@ -666,7 +682,7 @@ impl House {
     fn settle(&self, sim: &mut Sim, spot: &Spot) {
         sim.bed = sim.bed.filter(|p| self.contains(*p)).map(|p| self.to_cell(spot, p));
         let (was, yaw, pitch) = (sim.player.pos, sim.player.yaw, sim.player.pitch);
-        let cell = was.floor().as_ivec3();
+        let cell = self.beside(was.floor().as_ivec3());
         let to = self.to_place(spot, was);
         sim.player.pos = to.into();
         let indoors = self.columns.get(&(cell.x, cell.z)).is_some_and(|c| !c.cells.is_empty());
@@ -808,6 +824,30 @@ mod tests {
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, 700.0));
             assert_eq!(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2));
         }
+    }
+
+    #[test]
+    fn a_house_across_the_seam_is_one_house() {
+        let mut sim = made::sim(1, 2);
+        let seam = crate::torus::AROUND / 2;
+        sim.world.prepare(seam, 0);
+        for x in -5..5 {
+            sim.world.set(IVec3::new(seam + x, 120, 0), Block::Planks);
+        }
+        // As after loading: each chunk has the coordinates that are in the middle of the world.
+        let sim = made::load(&sim.save(), 2).unwrap();
+        let built = sim.built();
+        let [place] = &built[..] else { panic!("{} places", built.len()) };
+        assert_eq!((place.max.x - place.min.x, place.blocks.values().sum::<u32>()), (9, 10));
+        let house = House::new(&sim, (seam - 5, 0), (crate::torus::wrap(seam + 4), 0));
+        assert_eq!((house.max.0 - house.min.0, house.columns.len()), (9, 10));
+        for x in [seam - 5, seam + 4, -seam - 5, 4 - seam] {
+            assert!(house.contains(IVec3::new(x, 120, 0)) && place.contains(IVec3::new(x, 120, 0)), "{x}");
+        }
+        // Both ends go next to each other, from whichever way around they're known.
+        let spot = Spot::default();
+        let [a, b] = [seam - 1, -seam].map(|x| house.to_cell(&spot, IVec3::new(x, 120, 0)));
+        assert_eq!(b - a, IVec3::X);
     }
 
     #[test]

@@ -240,7 +240,7 @@ impl World {
         let (least, most) = if from.is_some() { FLEES } else { FLIES };
         let mut place = || {
             let angle = match from {
-                Some(from) => (pos.z - from.z).atan2(pos.x - from.x) + random.between(-ASIDE, ASIDE),
+                Some(from) => pos.angle_from(from) + random.between(-ASIDE, ASIDE),
                 None => random.between(0.0, std::f32::consts::TAU),
             };
             let at = Vec2::new(pos.x, pos.z) + Vec2::from_angle(angle) * random.between(least, most);

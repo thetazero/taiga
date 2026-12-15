@@ -201,7 +201,7 @@ impl Flock {
 impl World {
     /// Open water for a goose to fly to, away from something.
     fn water_to_land_on(&self, pos: Point, from: Point, mut random: impl FnMut() -> f32) -> Option<Point> {
-        let away = (pos.z - from.z).atan2(pos.x - from.x);
+        let away = pos.angle_from(from);
         (0..PLACES).find_map(|i| {
             // At worst, past it.
             let aside = if i < PLACES / 2 { 0.9 } else { PI };

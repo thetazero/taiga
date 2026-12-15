@@ -158,6 +158,12 @@ point!(Point, Vec3, off);
 point!(Flat, Vec2, flat_off);
 
 impl Point {
+    /// The angle along x and z that it's at from another, as for `Vec2::from_angle`.
+    pub fn angle_from(self, from: Self) -> f32 {
+        let by = self - from;
+        by.z.atan2(by.x)
+    }
+
     pub fn xz(self) -> Flat {
         Flat(self.0.xz())
     }
@@ -185,6 +191,7 @@ mod tests {
         assert_eq!((b.near(a), a.lerp(b, 1.0)), (a + (b - a), b));
         assert_eq!(b.near(a).raw(), a.raw() + Vec3::new(3.0, 2.0, 0.0));
         assert!((a.lerp(b, 0.5).distance(a) - b.distance(a) / 2.0).abs() < 1e-2);
+        assert!(b.with_y(60.0).angle_from(a).abs() < 1e-3 && a.angle_from(b).abs() > 3.0);
         assert_eq!(Point::middle_of([a, b]), Some(a + (b - a) / 2.0));
         assert!(a.xz().distance(b.xz()) == 3.0 && a == a + Vec3::X * AROUND as f32 && a != b);
     }

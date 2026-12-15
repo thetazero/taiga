@@ -10,6 +10,7 @@ use crate::noise::{hash, hash01, noise_over};
 use crate::places::{PlaceSet, Places};
 use crate::players::chunks_from;
 use crate::slides::Slopes;
+use crate::torus::wrap_cell;
 use crate::{Block, DAY, Point, TICK, TICK_RATE, Weather, World, sun};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use std::sync::LazyLock;
@@ -464,7 +465,8 @@ impl World {
         }
         let seed = self.seed();
         let turn = |p: &ChunkPos| {
-            let group = hash(seed, p.x.div_euclid(GROUP), p.z.div_euclid(GROUP)) % (TURN / GROUP_TURN);
+            let group = hash(seed, wrap_cell(p.x.div_euclid(GROUP), GROUP), wrap_cell(p.z.div_euclid(GROUP), GROUP))
+                % (TURN / GROUP_TURN);
             group * GROUP_TURN + (p.x.rem_euclid(GROUP) * GROUP + p.z.rem_euclid(GROUP)) as u32
         };
         let now: Vec<_> = self

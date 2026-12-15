@@ -798,7 +798,7 @@ impl Boat {
 
     /// Where the middle of a section is in the world, if it doesn't lean.
     fn middle_of(&self, section: usize) -> Point {
-        Point::from(self.pos - Point::from(self.forward() * self.along(section)))
+        self.pos + self.forward() * -self.along(section)
     }
 
     /// Whether a section of it is right here.
