@@ -962,7 +962,7 @@ impl Tree {
     /// The logs of its trunk.
     pub(crate) fn trunk(&self) -> impl Iterator<Item = IVec3> {
         let Self { x, y, z, height, species } = *self;
-        (1..=height - species.tip()).map(move |dy| IVec3::new(x, y + dy, z))
+        (1..=(height - species.tip()).max(1)).map(move |dy| IVec3::new(x, y + dy, z))
     }
 
     /// `height` is where the trunk ends, or what hides its end.
@@ -1059,13 +1059,17 @@ impl Tree {
                 }
                 Species::YoungBirch => {
                     // A wisp of a crown.
-                    for (down, squared) in [(-1, 0), (0, 1), (1, 1), (2, 1)] {
+                    for (down, squared) in
+                        [(-1, 0), (0, 1), (1, 1), (2, 1)].into_iter().filter(|(down, _)| *down < height)
+                    {
                         disk(top - down, squared, 0.0);
                     }
                 }
                 Species::YoungPine => {
                     // Bushy, but already bare at the bottom.
-                    for (down, squared) in [(-1, 0), (0, 1), (1, 2), (2, 1)] {
+                    for (down, squared) in
+                        [(-1, 0), (0, 1), (1, 2), (2, 1)].into_iter().filter(|(down, _)| *down < height)
+                    {
                         disk(top - down, squared, 0.0);
                     }
                 }
@@ -1095,7 +1099,7 @@ impl Tree {
                 Species::Dead => {}
             }
         }
-        for dy in 1..=height - tip {
+        for dy in 1..=(height - tip).max(1) {
             put(x, y + dy, z, species.log());
         }
     }
