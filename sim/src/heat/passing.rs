@@ -12,7 +12,7 @@ pub(crate) const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::N
 pub(crate) const AIR_RESISTANCE: f32 = 2.5;
 pub(crate) const SNOW_RESISTANCE: f32 = 0.6;
 /// Heat it takes to warm a block of water by a degree, and what passes through one of ice, as in `Material`.
-pub(super) const WATER_MASS: f32 = 400.0;
+pub(crate) const WATER_MASS: f32 = 400.0;
 pub(crate) const ICE_CONDUCTIVITY: f32 = 2.2;
 /// What passes through a block of earth, and the heat it takes to warm one, as in `Material`. Most things are like that.
 pub(crate) const EARTH_CONDUCTIVITY: f32 = 0.4;

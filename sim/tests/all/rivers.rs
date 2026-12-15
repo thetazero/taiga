@@ -55,6 +55,9 @@ fn springs_stay_open_in_winter() {
         let open = AROUND.iter().any(|&(x, z)| sim.world.at(p + IVec3::new(x, 0, z)) == Some(Block::Water));
         assert!(open, "{tier:?}");
         assert_eq!(sim.world.snow_at(p + IVec3::Y), None);
+        if tier == Tier::Hot {
+            continue;
+        }
         let around = (-14..14).flat_map(|x| (-14..14).map(move |z| (p.x + x, p.z + z)));
         let wet: Vec<_> = around.filter(|&(x, z)| sim.world.land.is_wet(x, z)).collect();
         let frozen = wet.iter().filter(|&&(x, z)| {
@@ -64,19 +67,41 @@ fn springs_stay_open_in_winter() {
     }
 }
 
-/// The ground beside water that's open in winter is warmer than away from it.
+/// The water of a hot spring is warm enough to get warm in, and keeps its stream open all the way down to a lake that's frozen.
+#[test]
+fn hot_springs_are_warm_in_winter() {
+    let (mut sim, p) = by_spring(Tier::Hot, 14.0);
+    let stream: Vec<_> = sim.world.surfaces().filter(|s| s.x == p.x && (p.z - 8..p.z).contains(&s.z)).collect();
+    assert_eq!(stream.len(), 8);
+    for s in &stream {
+        assert_eq!(sim.world.at(IVec3::new(s.x, s.y, s.z)), Some(Block::Water));
+        assert!(s.temperature > 30.0, "{s:?}");
+    }
+    // Some way along the shore from where it comes in.
+    let shore = IVec3::new(p.x + 20, WATER_LEVEL, p.z - 20);
+    assert!(sim.world.at(shore).is_some_and(Block::is_ice), "{:?}", sim.world.at(shore));
+    sim.player.pos = (p.as_vec3() + Vec3::new(1.5, -0.9, 0.5)).into();
+    sim.vitals.warmth = 30.0;
+    for _ in 0..60 * 10 {
+        (sim.vitals.food, sim.vitals.health) = (100.0, 100.0);
+        sim.tick(&Input::default());
+    }
+    assert!(sim.vitals.warmth > 32.0, "{}", sim.vitals.warmth);
+}
+
+/// The ground beside a hot spring is a lot warmer in winter than away from it.
 #[test]
 fn banks_are_warmer_than_the_ground_farther_off() {
-    let (sim, p) = by_spring(Tier::ALL[0], 12.0);
-    // Below the frost's reach from the top, on the way out from the pool.
+    let (sim, p) = by_spring(Tier::Hot, 12.0);
     let is_dry = |x: i32| !sim.world.land.is_wet(p.x + x, p.z);
     let bank = (1..).find(|&x| is_dry(x)).unwrap();
+    // Under the snow, and the block that it's as cold as.
     let at = |x: i32| {
         let ground = sim.world.land.ground(p.x + x, p.z);
         sim.temperature(IVec3::new(p.x + x, ground - 2, p.z))
     };
     let (beside, off) = (at(bank), at(bank + 8));
-    assert!(is_dry(bank + 8) && beside > off + 1.0, "{beside} {off}");
+    assert!(is_dry(bank + 8) && beside > 10.0 && off < 5.0, "{beside} {off}");
 }
 
 /// A hole dug beside a pond fills, up to its level. Open air on the way down doesn't.

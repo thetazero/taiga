@@ -1,6 +1,7 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
 use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
+use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
 use crate::{Block, World};
@@ -114,7 +115,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_slab() => vec![slab(block)],
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
-        Block::Mill => mill(),
+        Block::Mill => mill(driven_from(block, next).is_some()),
         Block::Cast => cast(),
         Block::Pot => pot(),
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
@@ -617,21 +618,29 @@ fn stump() -> Vec<Part> {
     steps.map(part).to_vec()
 }
 
+/// The wheel on a mill that an axle drives: how far its teeth reach from its middle, and its bottom and top.
+pub const MILL_WHEEL: (f32, f32, f32) = (0.47, 0.7, 0.79);
+
 /// Two round stones on top of each other, with a hole for the grain and a handle: two parts of each stone, and one of
-/// each of the others.
-pub fn mill() -> Vec<Part> {
+/// each of the others. If an axle drives it, the last two are a post and the wheel on it.
+pub fn mill(is_driven: bool) -> Vec<Part> {
     let part = |x: f32, z: f32, from: f32, to: f32| {
         Part::new(Vec3::new(0.5 - x, from, 0.5 - z), Vec3::new(0.5 + x, to, 0.5 + z))
     };
-    let handle = part(0.03, 0.03, 0.41, 0.64).moved(Vec3::X * 0.2);
+    let [top, turns] = if is_driven {
+        let (radius, bottom, high) = MILL_WHEEL;
+        [part(0.05, 0.05, 0.4, high + 0.05), part(radius, radius, bottom, high)]
+    } else {
+        [part(0.07, 0.07, 0.4, 0.425), part(0.03, 0.03, 0.41, 0.64).moved(Vec3::X * 0.2)]
+    };
     vec![
         // Not quite as high as each other, which would flicker.
         part(0.44, 0.3, 0.0, 0.22),
         part(0.3, 0.44, 0.0, 0.215),
         part(0.34, 0.23, 0.22, 0.42),
         part(0.23, 0.34, 0.22, 0.415),
-        part(0.07, 0.07, 0.4, 0.425),
-        handle,
+        top,
+        turns,
     ]
 }
 

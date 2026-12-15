@@ -458,7 +458,10 @@ impl Sim {
                     if ![top, bottom, ice].iter().all(|n| n.is_finite()) {
                         return None;
                     }
-                    waters.extend(std::iter::repeat_n(Water { top, bottom, ice }, count.parse::<u16>().ok()?.into()));
+                    waters.extend(std::iter::repeat_n(
+                        Water { top, bottom, ice, warm: 0.0 },
+                        count.parse::<u16>().ok()?.into(),
+                    ));
                 }
                 if waters.len() != (SIZE * SIZE) as usize {
                     return None;

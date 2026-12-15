@@ -670,6 +670,7 @@ fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Sto
     let becoming = match block {
         Block::Rack => stored.becoming(),
         Block::Cast | Block::Pot => stored.heating(block),
+        Block::Mill => stored.grinding(),
         _ => None,
     };
     // How much of the charcoal it needs is there, then what it's becoming.

@@ -78,7 +78,7 @@ saved! {
     }
 
     /// For so many columns in a row.
-    Water { columns: u16, top: f32, bottom: f32, ice: f32, }
+    Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }
     Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, }
 
     /// All but the chunks.
@@ -171,6 +171,7 @@ saved! {
         worn: Vec<u32>,
         smoked: f32,
         dried: f32,
+        ground: f32,
         hung_under_roof: Option<bool>,
         /// What's in a cast with it.
         charcoal: u32,

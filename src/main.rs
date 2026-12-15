@@ -8,6 +8,7 @@ mod book;
 mod bow;
 mod clicks;
 mod climbing;
+mod cogs;
 mod cold;
 mod cover;
 mod crates;
@@ -101,6 +102,13 @@ fn main() {
     {
         let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
         screenshot::take_heights(file, seed);
+        return;
+    }
+    if let [command, file, rest @ ..] = &args[..]
+        && command == "geothermal"
+    {
+        let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
+        screenshot::take_geothermal(file, seed);
         return;
     }
     if let [command, file] = &args[..]

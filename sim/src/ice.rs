@@ -68,7 +68,8 @@ impl World {
     fn ice_at(&self, p: IVec3, water: Water) -> f32 {
         let patch = noise_over(self.seed() ^ 0x1CED, p.x as f32, p.z as f32, 9.0);
         // Some freezes a bit before the rest, so that chunks' edges don't show.
-        let first = (water.ice.min(1.0) - water.top * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch;
+        let first =
+            (water.ice.min(1.0) - (water.top + water.warm) * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch;
         first.min(1.0) + (water.ice - 1.0).max(0.0)
     }
 

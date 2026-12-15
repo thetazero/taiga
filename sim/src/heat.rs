@@ -29,11 +29,11 @@ mod water;
 pub(crate) use flames::{FIRE_HEAT, Hit, PLAYER_HEAT, TORCH_HEAT, hit_by};
 pub(crate) use ground::{Far, Ground, index};
 pub use passing::lets_air_by;
-pub(crate) use passing::{AIR_RESISTANCE, SIDES};
+pub(crate) use passing::{AIR_RESISTANCE, SIDES, WATER_MASS};
 pub use rooms::{Room, Spread, spread};
 pub(crate) use rooms::{Rooms, is_indoors};
 pub use water::{DEEPEST, PastAir, Water};
-pub(crate) use water::{MELTING, UNFROZEN};
+pub(crate) use water::{HEAVIEST, MELTING, UNFROZEN, loses};
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::hash::HashMap;
