@@ -240,7 +240,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
     let has_body = !sim.player.is_spectating();
     if has_body {
         vitals(&mut ui, sim, pain);
-        pelts(&mut ui, sim);
+        pelts_and_armor(&mut ui, sim);
     }
     time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
@@ -441,34 +441,46 @@ fn red_edges(ui: &mut Painter, pain: f32) {
     }
 }
 
-/// How far right and up the vitals and the pelts reach, with a gap, from the bottom left.
-pub const VITALS: Vec2 = Vec2::new(148.0, 84.0);
+/// How far right and up the vitals, the pelts and the armor reach, with a gap, from the bottom left.
+pub const VITALS: Vec2 = Vec2::new(148.0, 100.0);
 /// How far down the time reaches, with a gap.
 pub const TIME: f32 = 41.0;
 
-/// How much the player's clothes insulate: a row of pelts above the vitals, which the best clothes fill.
-fn pelts(ui: &mut Painter, sim: &Sim) {
+/// How much the player's clothes insulate: a row of pelts above the vitals, which the best clothes fill. Above those,
+/// how much their armor helps: a row of it, which the best armor fills.
+fn pelts_and_armor(ui: &mut Painter, sim: &Sim) {
+    let inventory = &sim.inventory;
+    // In the color of what's worn.
+    let armor = inventory.at(ARMOR).map_or(Item::Armor(Metal::Iron), |(armor, _)| armor);
+    pips(ui, ui.size.y - 96.0, armor, inventory.protection());
+    pips(ui, ui.size.y - 80.0, Item::Leather, inventory.insulation());
+}
+
+/// A row of nine pictures of an item, of which this much is filled, 0 to 1.
+fn pips(ui: &mut Painter, top: f32, item: Item, filled: f32) {
     let count = 9;
-    let filled = sim.inventory.insulation() * count as f32;
-    let top = ui.size.y - 80.0;
+    let filled = filled * count as f32;
     ui.rect(6.0, top, 136.0, 16.0, SHADE);
     for i in 0..count {
         let at = Vec2::new(11.0 + i as f32 * 14.0, top + 2.0);
-        pelt(ui, at, 16, SHAPE, [72, 77, 82, 255]);
+        pip(ui, at, item, 16, SHAPE, [72, 77, 82, 255]);
         // In whole pixels of the picture, which has 8.
         let part = ((filled - i as f32).clamp(0.0, 1.0) * 8.0).round() as u8 * 2;
-        pelt(ui, at, part, 1, WHITE);
+        pip(ui, at, item, part, 1, WHITE);
     }
 }
 
-/// The left of a pelt, of 16 parts.
-fn pelt(ui: &mut Painter, at: Vec2, parts: u8, kind: u8, color: Color) {
+/// The left of an item's picture, of 16 parts.
+fn pip(ui: &mut Painter, at: Vec2, item: Item, parts: u8, kind: u8, color: Color) {
     let size = 12.0;
-    let layer = crate::textures::icon(Item::Leather);
+    let layer = textures::icon(item);
     ui.boxed(at, Vec2::new(size * f32::from(parts) / 16.0, size), Some(layer), color);
     let first = ui.out.len() - 4;
     for vertex in &mut ui.out[first..] {
-        (vertex.tex[0], vertex.tex[3]) = (vertex.tex[0].min(parts), kind);
+        let [u, v, low, _] = vertex.tex;
+        let ([u, v], layer) = textures::from_corner([u, v, low]);
+        let [u, v, low] = textures::corner([u.min(parts), v], layer);
+        vertex.tex = [u, v, low, kind];
     }
 }
 
@@ -880,6 +892,17 @@ mod tests {
             let layout = Layout::new(size);
             let bottom = layout.slot(ARMOR - 1).y + SLOT + CLOTHES_EDGE;
             assert!(bottom <= layout.size.y - VITALS.y && layout.slot(OFF_HAND).x >= VITALS.x, "{size:?}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_pip_is_of_the_same_picture() {
+        for item in [Item::Leather, Item::Armor(Metal::Iron)] {
+            let mut ui = Painter::new(SMALLEST);
+            pip(&mut ui, Vec2::ZERO, item, 6, 1, WHITE);
+            let corner = |u, v| textures::corner([u, v], textures::icon(item));
+            let shown: Vec<_> = ui.out.iter().map(|v| [v.tex[0], v.tex[1], v.tex[2]]).collect();
+            assert_eq!(shown, [corner(0, 16), corner(6, 16), corner(6, 0), corner(0, 0)], "{item:?}");
         }
     }
 
