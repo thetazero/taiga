@@ -65,6 +65,8 @@ pub struct Options {
     grass: Option<f64>,
     /// How far along digging what's looked at is, 0 to 1.
     dig: Option<f32>,
+    /// Seconds that the player walks ahead at the end, as up a ladder.
+    walk: Option<f32>,
     /// Seconds that the player has been eating what's in hand.
     eat: Option<f32>,
     /// Seconds that the button has been held, to throw a spear or draw a bow.
@@ -318,6 +320,7 @@ impl Options {
                 }
                 "--grass" => options.grass = Some(value.parse().ok()?),
                 "--dig" => options.dig = Some(value.parse().ok()?),
+                "--walk" => options.walk = Some(value.parse().ok()?),
                 "--eat" => options.eat = Some(value.parse().ok()?),
                 "--aim" => options.aim = Some(value.parse().ok()?),
                 "--turn" => options.turn = Some(pair(value)?),
@@ -922,6 +925,13 @@ pub fn take(options: &mut Options) {
         }
         let line = sim.line.as_ref().expect("there's no rod, or it was pulled out");
         println!("the float is at {}, {}", line.pos, if line.bitten.is_some() { "bitten" } else { "not bitten" });
+    }
+    if let Some(seconds) = options.walk {
+        for _ in 0..(seconds / TICK) as u32 {
+            sim.tick(&Input { walk: glam::Vec2::Y, ..Default::default() });
+        }
+        // Or what draws this wouldn't be told: it would be thought to know.
+        sim.player.velocity = glam::Vec3::ZERO;
     }
     if let Some((yaw, pitch)) = options.turn {
         sim.player.look(yaw.to_radians(), pitch.to_radians());

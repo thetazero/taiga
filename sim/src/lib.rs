@@ -47,7 +47,7 @@ pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
-mod ladders;
+pub mod ladders;
 mod lakes;
 pub mod land;
 pub mod litter;

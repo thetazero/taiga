@@ -205,7 +205,7 @@ impl Camera {
             ]
             .concat(),
             lids: boats::lids(sim, seen_from, t),
-            hand: if playing { hand::paint(sim, lights, t) } else { Vec::new() },
+            hand: if playing { hand::paint(sim, lights, wider, t) } else { Vec::new() },
         }
     }
 
