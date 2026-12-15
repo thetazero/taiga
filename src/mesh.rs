@@ -468,7 +468,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if let Some(axis) = block.rails() {
         return add_rails(mesh, blocks, origin, p, &Track::new(axis, |to| blocks.get(p + to)));
     }
-    if block.turner().is_some() {
+    if block.turner().is_some() || block.in_engine() {
         // They're drawn by `turning.rs`.
         return;
     }
@@ -1286,7 +1286,12 @@ mod tests {
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         for &block in Block::ALL {
             // What turns is never the same for long.
-            if block == Block::Air || block.is_water() || block.is_litter() || block.turner().is_some() {
+            if block == Block::Air
+                || block.is_water()
+                || block.is_litter()
+                || block.turner().is_some()
+                || block.in_engine()
+            {
                 continue;
             }
             check(block, &[], 0);

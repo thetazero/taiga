@@ -519,6 +519,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::StoneBricks => StoneBricks,
         Block::Glass => Glass,
         Block::Bellows => pick(Planks, Bellows, Planks),
+        _ if block.in_engine() => Steel,
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
@@ -686,6 +687,9 @@ pub const TURNING: u8 = BirchLeaves as u8;
 pub const FALLING: u8 = LarchLeaves as u8;
 /// The first of the two saplings that do so too.
 pub const SHEDDING: u8 = BirchSapling as u8;
+
+/// What engines are made of.
+pub const STEEL: u8 = Steel as u8;
 
 /// Of the eggs in a nest.
 pub const EGGSHELL: u8 = Eggshell as u8;
@@ -1006,6 +1010,15 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::Windmill),
         ["  bccc  ", "  bWWW  ", "cccbWbbb", "cWcBBWWc", "cWWBBcWc", "bbbWbccc", "  WWWb  ", "  cccb  "],
     ),
+    (Item::Block(Block::SmallEngine), ["", "", "    -   ", "    +   ", " -++++- ", " +++-+-B", " 8f8-+- ", " ------ "]),
+    (
+        Item::Block(Block::MediumEngine),
+        ["  -     ", "  +     ", "-++++++-", "-++++--+", "-+++-++-", "-888-+BB", "-8F8--+-", "--------"],
+    ),
+    (
+        Item::Block(Block::LargeEngine),
+        [" --     ", " ++     ", "-+-++-+-", "++-++-++", "-+-++-+-", "8888-++-", "8FF8-+BB", "--------"],
+    ),
     (
         Item::Block(Block::Ladder),
         [" b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb "],
@@ -1238,6 +1251,9 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         // Wet clay.
         b'8' => [142, 98, 80],
         b'9' => [110, 74, 60],
+        // Steel.
+        b'+' => [122, 146, 178],
+        b'-' => [74, 92, 118],
         // Turnips, the leaves of cabbage, and linen.
         b'a' => [158, 74, 138],
         b'Y' => [122, 162, 92],

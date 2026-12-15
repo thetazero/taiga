@@ -1,11 +1,12 @@
-//! Smoke: what rises from fires, and what fills rooms that it can't get out of.
+//! Smoke: what rises from fires and engines, and what fills rooms that it can't get out of.
 
+use crate::engines;
 use crate::light::Lights;
 use crate::mesh::Vertex;
 use glam::{IVec3, Vec3};
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
-use taiga_sim::{Block, Point, Sim, TICK};
+use taiga_sim::{Block, FADES, Point, Sim, TICK};
 
 /// Seconds between puffs from a fire, and how fast they go, in blocks per second.
 const EVERY: f64 = 0.12;
@@ -38,6 +39,13 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     for &fire in sim.fires.keys() {
         if eye.distance(fire.as_vec3()) < SEEN && sim.world.at(fire).is_some_and(Block::has_flames) {
             rise(&path(sim, fire), fire, time, sim.flames(fire), &mut puffs);
+        }
+    }
+    for (&at, engine) in sim.engines.iter().filter(|(_, engine)| engine.burns()) {
+        let Some(size) = sim.world.at(at).and_then(Block::engine) else { continue };
+        if eye.distance(at.as_vec3()) < SEEN {
+            let from = engines::smokes_from(&sim.world, at, size, engine.way);
+            rise(&path(sim, from), from, time, (engine.fuel / FADES).min(1.0), &mut puffs);
         }
     }
     let seen = |r: &&Room| r.cells.iter().any(|p| eye.distance(p.as_vec3()) < SEEN);

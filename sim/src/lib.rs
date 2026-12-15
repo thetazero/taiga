@@ -31,6 +31,7 @@ pub mod craters;
 pub mod crops;
 mod drops;
 pub mod ecology;
+pub mod engines;
 mod fish;
 pub mod fishing;
 pub mod flowers;
@@ -272,6 +273,8 @@ pub struct Sim {
     moved: wind::Moved,
     /// Axles and the wheels on them.
     pub shafts: Vec<turning::Shaft>,
+    /// Steam engines, by the block that their axle is in.
+    pub engines: Places<IVec3, engines::Engine>,
     ticks: u32,
 }
 
@@ -349,6 +352,7 @@ impl Sim {
             left_at: None,
             moved: wind::Moved::default(),
             shafts: Vec::new(),
+            engines: Places::default(),
             ticks: 0,
         }
     }
@@ -433,6 +437,7 @@ impl Sim {
         self.tick_drops();
         self.tick_wind();
         self.tick_shafts();
+        self.tick_engines();
         self.burn();
         self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
@@ -658,7 +663,11 @@ impl Sim {
             Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, in_burrow }
         });
         let walkers = self.walkers.iter().map(Walker::cold);
-        players.chain(torches).chain(animals).chain(walkers).filter(|w| w.heat != 0.0)
+        let engines = self.engine_heat().map(|(pos, heat)| {
+            let flame = Some(Point::from(pos.as_vec3() + 0.5));
+            Warm { pos, heat, flame, in_burrow: false }
+        });
+        players.chain(torches).chain(animals).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.

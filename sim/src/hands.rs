@@ -1,8 +1,9 @@
-//! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires.
+//! What the player does with their hands: dig, till, pick, place, eat, grind grain, pump bellows and tend fires and engines.
 
 use crate::block::Stairs;
 use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
+use crate::engines::Engine;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
 use crate::item::{ICE, Item, LIT_TORCH, TORCH};
 use crate::litter::Litter;
@@ -62,8 +63,8 @@ pub struct Hands {
     pub progress: f32,
     /// The tool it's being dug with, if that helps.
     with: Option<Item>,
-    /// The tool that what's being dug can't be dug without, if it's not in hand, or what lights the campfire that's
-    /// being used.
+    /// The tool that what's being dug can't be dug without, if it's not in hand, or what lights the campfire or
+    /// engine that's being used.
     pub needs: Option<Item>,
     /// Whether the button was down.
     pub(crate) use_held: bool,
@@ -188,6 +189,7 @@ impl Block {
             LIT_TORCH if self.torch().is_some_and(|t| !t.lit) => true,
             _ if burns && (item.roasted().is_some() || item == Item::Flour) => true,
             _ if self == Block::Mill => item.is_grain(),
+            _ if self.in_engine() => item.engine_fuel().is_some(),
             _ => self.is_campfire() && item.fuel().is_some(),
         }
     }
@@ -248,6 +250,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.in_engine() => (3.0, Some((Tool::Pick, 1.0))),
         _ if block.is_beehive() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         // A layer at a time.
@@ -574,6 +577,9 @@ impl Sim {
         if input.use_held && self.lacks_fuel(target) {
             self.hands.needs = Some(Item::Stick);
         }
+        if input.use_held && self.lacks_engine_fuel(target) {
+            self.hands.needs = Some(Item::Coal);
+        }
         let pressed = input.use_held && !self.hands.use_held;
         self.hands.use_held = input.use_held;
         self.hands.pressed_to_eat &= input.use_held && !pressed;
@@ -663,6 +669,13 @@ impl Sim {
         let is_out = target.is_some_and(|t| self.world.at(t.pos) == Some(Block::Campfire));
         let has_fuel = |slot: usize| self.inventory.slots()[slot].is_some_and(|(item, _)| item.fuel().is_some());
         is_out && !self.hand_slots().into_iter().any(has_fuel)
+    }
+
+    /// The same for a steam engine.
+    fn lacks_engine_fuel(&self, target: Option<Target>) -> bool {
+        let engine = target.and_then(|t| self.engine_at(t.pos)).and_then(|(at, _)| self.engines.get(&at));
+        let has_fuel = |slot: usize| self.inventory.slots()[slot].is_some_and(|(item, _)| item.engine_fuel().is_some());
+        engine.is_some_and(|engine| !engine.burns()) && !self.hand_slots().into_iter().any(has_fuel)
     }
 
     /// Whether there are rocks or sticks here that snow doesn't cover.
@@ -794,6 +807,11 @@ impl Sim {
         if let Some(bottom) = self.under_grass_top(pos) {
             pos.y -= 1;
             block = bottom;
+        }
+        // All of an engine, whichever block of it was broken.
+        if let Some((at, size)) = self.engine_at(pos) {
+            self.take_apart(at, size);
+            (pos, block) = (at, size.block());
         }
         let given: Vec<_> =
             drops(block, pos).into_iter().map(|(item, count)| (item, Batch { rot: 0.0, count })).collect();
@@ -996,6 +1014,13 @@ impl Sim {
             }
             return true;
         }
+        // So does an engine take fuel: big ones hold a lot.
+        if block.in_engine() && item.engine_fuel().is_some() {
+            if self.stoke(pos, item) {
+                self.block_noise(Sound::Place, Block::Campfire, pos);
+            }
+            return true;
+        }
         if block.fire() > 0.0 && item == Item::Flour {
             self.make_dough(Some(Item::Block(Block::Snow1)));
             return true;
@@ -1110,7 +1135,11 @@ impl Sim {
     /// Place a block that's in hand, if there's room.
     fn place(&mut self, item: Item, target: Target) {
         let Item::Block(block) = item else { return };
+        let way = self.engine_way(self.place_at(target));
         let Some((pos, placed)) = self.put(block, target) else { return };
+        if block.engine().is_some() {
+            self.engines.insert(pos, Engine::new(way, 0.0));
+        }
         if block.is_sapling() {
             self.world.plant(pos, block);
         }
@@ -1186,7 +1215,6 @@ impl Sim {
     /// The blocks there would be if one is placed, if it can be.
     fn placed(&self, block: Block, target: Target) -> Vec<(IVec3, Block)> {
         let target = self.place_at(target);
-        let gives_way = |b: Block| b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
         let replaces = self.world.at(target.pos).is_some_and(gives_way);
         let pos = if replaces { target.pos } else { target.front };
         let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
@@ -1208,6 +1236,14 @@ impl Sim {
         }
         if block == Block::Door {
             return self.placed_door(pos);
+        }
+        if let Some(size) = block.engine() {
+            let rest = size.rest(self.engine_way(target)).map(|d| (pos + d, Block::EnginePart));
+            let blocks: Vec<_> = std::iter::once((pos, block)).chain(rest).collect();
+            let fits = |&(p, block): &(IVec3, Block)| {
+                (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, block)
+            };
+            return if blocks.iter().all(fits) { blocks } else { Vec::new() };
         }
         if block.is_solid() && self.is_occupied(pos, if top { block.other_slab() } else { block }) {
             return Vec::new();
@@ -1239,6 +1275,13 @@ impl Sim {
             return Vec::new();
         }
         vec![(pos, block)]
+    }
+
+    /// Which way an engine faces that's put there: away from the side of what it's against, or else from the player.
+    fn engine_way(&self, target: Target) -> IVec3 {
+        let out = target.front - target.pos;
+        let replaces = self.world.at(target.pos).is_some_and(gives_way);
+        if replaces || out.y != 0 || out == IVec3::ZERO { self.player.way() } else { out }
     }
 
     /// Whether a slab put there goes in the upper half of its cell, and stairs are upside down: under something, or against the upper half of it.
@@ -1426,6 +1469,11 @@ impl Sim {
             self.world.sink(pos.x, pos.z);
         }
     }
+}
+
+/// Whether what's placed where this is takes its place.
+fn gives_way(block: Block) -> bool {
+    block.is_plant() || block.is_thin_snow() || block == Block::LooseDirt
 }
 
 #[cfg(test)]

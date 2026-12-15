@@ -253,6 +253,8 @@ fn turner(turner: Turner, along_x: bool) -> Part {
         Turner::Axle => (AXLE / 2.0 * std::f32::consts::SQRT_2, 0.5),
         Turner::WaterWheel => (0.5, 0.37),
         Turner::Windmill => (0.5, 0.25),
+        // All of its cell, though it isn't a `Block::turner`.
+        Turner::Engine(_) => (0.5, 0.5),
     };
     let half = turned(Vec3::new(across, across, thick), along_x);
     Part::new(0.5 - half, 0.5 + half)

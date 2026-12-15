@@ -103,7 +103,7 @@ pub struct Options {
     stress: bool,
     /// Or in the flow view.
     flow: bool,
-    /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Water gets to flow while waiting.
+    /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     /// What to put in crates, racks, casts and pots after that: how many of what, and where those are. Charcoal may go
     /// where there's ore.
@@ -480,6 +480,10 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
                     sim.world.set(p, block);
                     if block.fire() > 0.0 {
                         sim.fires.insert(p, 300.0);
+                    }
+                    if let Some(size) = block.engine() {
+                        let engine = taiga_sim::engines::Engine::new(glam::IVec3::Z, size.holds() * 0.7);
+                        sim.put_engine(p, size, engine);
                     }
                     if let Some(combs) = block.combs().filter(|_| block.is_beehive()) {
                         // With bees in it.

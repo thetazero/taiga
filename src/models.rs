@@ -26,8 +26,9 @@ impl Model {
 
     fn new(item: Item) -> Self {
         let block = match item {
-            // They're far bigger than a block.
+            // They're far bigger than a block, or have parts too fine to be this small.
             Item::Block(Block::WaterWheel | Block::WaterWheelX | Block::Windmill | Block::WindmillX) => None,
+            Item::Block(block) if block.in_engine() => None,
             Item::Block(block) if block.is_solid() || block.is_snow() || block.is_campfire() => Some(block),
             _ => None,
         };

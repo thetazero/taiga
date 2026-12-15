@@ -378,6 +378,7 @@ impl Item {
             Item::Coal => Some(480.0),
             // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire, as are bellows.
             Item::Block(Block::Campfire | Block::Mill | Block::Bellows) => None,
+            Item::Block(block) if block.in_engine() => None,
             _ if self.durability().is_some() => None,
             // As long as the wood that it's made of.
             _ => {
@@ -1328,6 +1329,8 @@ impl Recipe {
 
 const PLANKS: Item = Item::Block(Block::Planks);
 const CLAY_BRICKS: Item = Item::Block(Block::ClayBricks);
+const AXLE: Item = Item::Block(Block::Axle);
+const STEEL: Item = Item::Ingot(Metal::Steel);
 const STONE_BRICKS: Item = Item::Block(Block::StoneBricks);
 
 /// The tools of a metal.
@@ -1458,6 +1461,21 @@ const SIMPLE: &[Recipe] = &[
         group: Group::Building,
         makes: (Item::Block(Block::Windmill), 1),
         needs: &[(One(PLANKS), 6), (One(Item::Stick), 8), (One(Item::Linen), 4), (One(Item::Ingot(Metal::Iron)), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::SmallEngine), 1),
+        needs: &[(One(STEEL), 4), (One(AXLE), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::MediumEngine), 1),
+        needs: &[(One(STEEL), 10), (One(AXLE), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::LargeEngine), 1),
+        needs: &[(One(STEEL), 24), (One(AXLE), 1)],
     },
     // Of sticks, so that it's there before there's an axe.
     Recipe {

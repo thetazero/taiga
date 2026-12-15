@@ -341,6 +341,12 @@ blocks! {
     LadderWest = "ladder on a wall to the west",
     /// In the ground, where `coal` says. What's dug out of it is the item.
     CoalSeam = "coal seam",
+    /// The block of one that its axle is in, and is the item: see `engines`.
+    SmallEngine = "small steam engine",
+    MediumEngine = "medium steam engine",
+    LargeEngine = "large steam engine",
+    /// Any other block of one.
+    EnginePart = "part of a steam engine",
 }
 
 /// What's built in several shapes of the same thing.
@@ -436,6 +442,29 @@ pub enum Turner {
     Axle,
     WaterWheel,
     Windmill,
+    /// It isn't a `Block::turner`, as the block doesn't know its axis.
+    Engine(EngineSize),
+}
+
+/// Of a steam engine.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EngineSize {
+    Small,
+    Medium,
+    Large,
+}
+
+impl EngineSize {
+    pub const ALL: [Self; 3] = [EngineSize::Small, EngineSize::Medium, EngineSize::Large];
+
+    /// The one with the axle.
+    pub fn block(self) -> Block {
+        match self {
+            EngineSize::Small => Block::SmallEngine,
+            EngineSize::Medium => Block::MediumEngine,
+            EngineSize::Large => Block::LargeEngine,
+        }
+    }
 }
 
 /// A torch that's been put somewhere.
@@ -722,6 +751,16 @@ impl Block {
         KINDS[self as usize]
     }
 
+    /// How big a steam engine it has the axle of, if it does.
+    pub fn engine(self) -> Option<EngineSize> {
+        EngineSize::ALL.into_iter().find(|size| size.block() == self)
+    }
+
+    /// Whether it's any block of a steam engine.
+    pub fn in_engine(self) -> bool {
+        self == Block::EnginePart || self.engine().is_some()
+    }
+
     /// The same log, or what turns, along the axis that a direction is on. Anything else is as it is.
     pub(crate) fn turned(self, direction: IVec3) -> Self {
         if let Some((_, [along_z, along_x])) = TURNERS.iter().find(|t| t.1.contains(&self)) {
@@ -915,7 +954,7 @@ impl Block {
     }
 
     /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds and mills too low, what
-    /// holds things isn't a whole block, mounds in the open, and ice and glass are clear. How much gets through a window is up to
+    /// holds things and engines aren't whole blocks, mounds in the open, and ice and glass are clear. How much gets through a window is up to
     /// `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
@@ -925,6 +964,7 @@ impl Block {
             && self.bed().is_none()
             && !self.holds_things()
             && !self.is_beehive()
+            && !self.in_engine()
             && !self.is_any_ice()
             && self != Block::Glass
     }

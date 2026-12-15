@@ -14,6 +14,7 @@ mod crates;
 mod donut;
 mod drops;
 mod ecology;
+mod engines;
 mod falling;
 mod far;
 mod figure;

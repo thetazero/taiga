@@ -695,6 +695,15 @@ fn pump(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// Steam that's let out at once, and the clank of the piston at the end of its way.
+fn chuff(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.4);
+    add(&mut out, 0.0, &puff(random, 0.3, 900.0), 1.0);
+    add(&mut out, 0.0, &thump(70.0, 0.05), 0.5);
+    add(&mut out, 0.02, &knock(random, 620.0, 0.015), 0.2);
+    out
+}
+
 /// Seconds that a fire burns before it repeats.
 const FIRE: f32 = 9.0;
 
@@ -762,8 +771,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        Door, Knock, Groan, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp, Wings,
-        JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
+        Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp,
+        Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
     all.push(Seet);
@@ -797,6 +806,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Knock => door_knock(random),
         Sound::Groan => groan(random),
         Sound::Pump => pump(random),
+        Sound::Chuff => chuff(random),
         Sound::Tear => tear(random),
         Sound::Throw => swish(random, 0.16, 900.0),
         Sound::Shoot => shoot(random),
@@ -847,6 +857,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Knock => (0.75, 40.0),
         Sound::Groan => (0.9, 48.0),
         Sound::Pump => (0.35, 24.0),
+        Sound::Chuff => (0.3, 40.0),
         Sound::Tear => (0.6, 16.0),
         Sound::Throw => (0.4, 32.0),
         Sound::Shoot => (0.4, 32.0),

@@ -1,5 +1,6 @@
-//! Axles, water wheels and windmills, as far around as they've turned.
+//! Axles, water wheels and windmills, as far around as they've turned, and the engines on them.
 
+use crate::engines;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures;
@@ -26,11 +27,16 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         for p in shaft.cells() {
             let middle = Point::from(p.as_vec3() + 0.5);
             // It may just have been broken.
-            let turner = sim.world.at(p).filter(|b| b.axis() == shaft.axis()).and_then(Block::turner);
+            let turner = sim.world.turner_at(p, &sim.engines).filter(|t| t.1 == shaft.axis()).map(|t| t.0);
             let Some(turner) = turner.filter(|&t| t != Turner::Axle || middle.distance(eye) < SEEN) else { continue };
             let middle = middle.near(eye);
             let shade = if sim.world.sees_sky(p) { 1.0 } else { 0.8 };
             let lit = Lit { shade, level: lights.at(middle) };
+            if let (Turner::Engine(size), Some(engine)) = (turner, sim.engines.get(&p)) {
+                let state = engines::state(sim, p, size, shaft.turned(t));
+                engines::build(&mut out, size, state, lit, engines::placed(middle, engine.way));
+                continue;
+            }
             build(&mut out, turner, lit, placed(middle, shaft.axis(), shaft.turned(t)));
         }
     }
@@ -44,7 +50,7 @@ pub fn placed(middle: Vec3, axis: IVec3, angle: f32) -> impl Fn(Vec3) -> Vec3 + 
     move |p| middle + turn * p
 }
 
-/// Around the middle of its cell, with its axis along z.
+/// Around the middle of its cell, with its axis along z. Engines are up to `engines.rs`.
 pub fn build(out: &mut Vec<Vertex>, turner: Turner, lit: Lit, place: impl Fn(Vec3) -> Vec3 + Copy) {
     let [wood, boards] = [Block::SpruceLog, Block::Planks].map(|block| textures::layer(block, 0));
     let half = Vec3::new(AXLE / 2.0, AXLE / 2.0, 0.5);
@@ -55,7 +61,7 @@ pub fn build(out: &mut Vec<Vertex>, turner: Turner, lit: Lit, place: impl Fn(Vec
         add_box(out, min, max, layer, lit, |p| place(turn * p));
     };
     match turner {
-        Turner::Axle => {}
+        Turner::Axle | Turner::Engine(_) => {}
         Turner::WaterWheel => {
             for i in 0..8 {
                 let turn = i as f32 * FRAC_PI_4;

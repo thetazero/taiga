@@ -114,7 +114,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
-        _ if block.turner().is_some() => return None,
+        _ if block.turner().is_some() || block.in_engine() => return None,
         Block::Stump | Block::Branches | Block::Mill => return None,
         _ if block.is_beehive() => return None,
         _ if block.is_log() => (0.22, 100.0),
@@ -1081,6 +1081,10 @@ impl Heat {
         for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if let Some(i) = find(w.pos, &mut rooms) {
                 rooms[i].heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
+                if world.at(w.pos).is_some_and(|b| b.engine().is_some()) {
+                    // They smoke like any other fire.
+                    rooms[i].fires.push(w.pos);
+                }
             } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT {
                 // Torches hardly matter to what's around them.
                 open_fires.push(w.pos);
