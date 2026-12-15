@@ -5,6 +5,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Rust, wgpu and winit. No Bevy.
 - `sim/` has no graphics in it. It has the server, which runs the world and saves it, and the client's side of talking to it.
 - `server/` runs a world without a game, for others to join.
+- `site/` is the page at https://taiga.losha.dev: a container that `projects/taiga.yml` in thetazero/box runs, pinned by digest.
 - `src/` draws what `Client` knows, and changes the world only through `Action`. Single player works the same way.
 - The world wraps around, but coordinates don't. Read the top of `sim/src/torus.rs` before adding what stays somewhere, or is random by place.
 - Mostly unit tests, and few but good integration tests. Put a rule, like a rate, a threshold or what becomes of something, in a small function, and test that next to it, in `mod tests`. What runs a whole world is only to test that parts work together, about once per feature, and stops once it knows.
