@@ -139,7 +139,7 @@ impl Track {
     }
 
     /// The route from one side that goes to what's closest to `way`, and which of its legs is at that side.
-    fn from_side(&self, side: IVec3, way: Vec3) -> Option<(Route, usize)> {
+    fn entered(&self, side: IVec3, way: Vec3) -> Option<(Route, usize)> {
         let routes = self.routes().into_iter();
         let from = routes.filter_map(|route| Some((route, route.legs.iter().position(|leg| leg.way == side)?)));
         let along = |(route, leg): &(Route, usize)| route.legs[1 - leg].way.as_vec3().dot(way);
@@ -320,7 +320,7 @@ impl World {
             (spot.out, left) = (spot.out + step, left - step);
             let next = spot.cell + to;
             let track = if left > 0.0 { self.track(next) } else { None };
-            let from = track.as_ref().and_then(|t| t.from_side(-leg.way, way));
+            let from = track.as_ref().and_then(|t| t.entered(-leg.way, way));
             let (Some(track), Some((route, back))) = (track, from) else {
                 return Some(Rolled { pos: spot.pos(), way: spot.route.way(spot.leg, spot.out), goes_on: left <= 0.0 });
             };
