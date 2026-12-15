@@ -29,7 +29,7 @@ use crate::sleds::Puller;
 use crate::torus::{settle, settle_chunk};
 use crate::vitals::death_named;
 use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{DVec2, DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -214,7 +214,7 @@ impl Sim {
     fn state(&self) -> State {
         let (p, v) = (&self.player, &self.vitals);
         let mut drops = Vec::new();
-        let dropped = |item: Item, b: food::Batch, pos: Vec3| Dropped {
+        let dropped = |item: Item, b: food::Batch, pos: DVec3| Dropped {
             item: item.name().into(),
             rot: b.rot,
             count: b.count,
@@ -222,7 +222,7 @@ impl Sim {
             ..Dropped::default()
         };
         let inventory = without_line(&self.inventory, self.line.as_ref());
-        drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, p.pos.raw())));
+        drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, p.pos.into())));
         let mut guests = Vec::new();
         for p in self.others.iter().chain(&self.away) {
             let (guest, inventory) = guest(p);
@@ -234,15 +234,15 @@ impl Sim {
             age: d.age.max(0.0),
             worn: d.worn,
             points: d.points.filter(|_| !d.flying),
-            ..dropped(d.item, d.batch, d.pos.raw())
+            ..dropped(d.item, d.batch, d.pos.into())
         }));
         // What blocks that are falling will give. Leaves may give no sticks.
         let falling = self.falling_blocks.iter().flat_map(|f| f.gives.iter().map(move |g| (f.middle(), g)));
-        drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p.raw())));
+        drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p.into())));
 
         let ecology = &self.animals.ecology;
         let mut roamers: Vec<_> =
-            ecology.roamers.iter().map(|r| roamer(r.kind, r.pos.raw(), r.food, r.health, r.life)).collect();
+            ecology.roamers.iter().map(|r| roamer(r.kind, r.pos.into(), r.food, r.health, r.life)).collect();
         roamers.iter_mut().zip(&ecology.roamers).for_each(|(saved, r)| {
             (saved.hibernating, saved.carries) = (r.hibernating, r.carries.map(|b| b.name().into()));
         });
@@ -250,7 +250,7 @@ impl Sim {
         for flock in &self.animals.flocks {
             let at = flock.lands().into_iter();
             roamers.extend(
-                at.flat_map(|at| flock.geese.iter().map(move |g| roamer(g.kind, at.raw(), g.food, g.health, g.life))),
+                at.flat_map(|at| flock.geese.iter().map(move |g| roamer(g.kind, at.into(), g.food, g.health, g.life))),
             );
         }
         let world = &self.world;
@@ -261,7 +261,7 @@ impl Sim {
             version: VERSION,
             seed: world.seed(),
             time: self.time,
-            pos: p.body.unwrap_or(p.pos).raw(),
+            pos: p.body.unwrap_or(p.pos).into(),
             yaw: p.yaw,
             pitch: p.pitch,
             // So that loading doesn't break a fall.
@@ -300,7 +300,7 @@ impl Sim {
                 .sleds
                 .iter()
                 .map(|s| Sled {
-                    pos: s.pos.raw(),
+                    pos: s.pos.into(),
                     yaw: s.yaw,
                     wheels: s.wheels,
                     rolling: s.rolling,
@@ -315,7 +315,7 @@ impl Sim {
             walkers: self
                 .walkers
                 .iter()
-                .map(|w| SavedWalker { pos: w.pos.raw(), yaw: w.yaw, formed: w.formed })
+                .map(|w| SavedWalker { pos: w.pos.into(), yaw: w.yaw, formed: w.formed })
                 .collect(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
             animals: self
@@ -324,7 +324,7 @@ impl Sim {
                 .iter()
                 .map(|a| SavedAnimal {
                     kind: a.kind.name().into(),
-                    pos: a.pos.raw(),
+                    pos: a.pos.into(),
                     yaw: a.yaw,
                     health: a.health,
                     food: a.food,
@@ -371,7 +371,7 @@ impl Sim {
                 .map(|n| Nest {
                     kind: n.kind.name().into(),
                     mother: n.mother,
-                    pos: n.pos.raw(),
+                    pos: n.pos.into(),
                     y: n.place.map(|p| p.y),
                     built: n.built,
                     eggs: n.eggs.clone(),
@@ -718,7 +718,7 @@ fn carried(name: &Option<Name>, unclear: &mut Vec<String>) -> Option<Block> {
     name.as_ref().and_then(|name| known(Block::named(name), name, unclear))
 }
 
-fn roamer(kind: Kind, pos: Vec2, food: f32, health: f32, of: young::Life) -> SavedRoamer {
+fn roamer(kind: Kind, pos: DVec2, food: f32, health: f32, of: young::Life) -> SavedRoamer {
     SavedRoamer { kind: kind.name().into(), pos, food, health, hibernating: false, life: life(of), carries: None }
 }
 
@@ -790,7 +790,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
     let inventory = without_line(&p.inventory, p.line.as_ref());
     let guest = Guest {
         id: p.id.0,
-        pos: p.player.body.unwrap_or(p.player.pos).raw(),
+        pos: p.player.body.unwrap_or(p.player.pos).into(),
         yaw: p.player.yaw,
         pitch: p.player.pitch,
         falling: p.player.velocity.y.min(0.0),
@@ -840,7 +840,7 @@ fn boat(b: &crate::Boat, player: PlayerId) -> Boat {
         room: s.room.iter().map(|f| f.as_ref().map(fitting)).collect(),
     };
     Boat {
-        pos: b.pos.raw(),
+        pos: b.pos.into(),
         yaw: b.yaw,
         dragged_by_bow: b.dragged.filter(|d| d.0 == player).map(|d| d.1 == Dragged::ByBow),
         water: b.water,
@@ -877,6 +877,17 @@ fn unboat(b: &Boat, player: PlayerId, unclear: &mut Vec<String>) -> crate::Boat 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_are_read_from_before_they_were_saved_as_exactly() {
+        #[derive(serde::Serialize)]
+        struct Old {
+            pos: glam::Vec3,
+        }
+        let pos = glam::Vec3::new(-12_345.67, 80.25, 0.1);
+        let read: SavedWalker = format::from_bytes(&format::to_bytes(&Old { pos }).unwrap()).unwrap();
+        assert_eq!(read.pos, pos.as_dvec3());
+    }
     use crate::made;
 
     /// Something of everything.
@@ -900,7 +911,7 @@ mod tests {
             version: 1,
             seed: 1,
             time: 12_345.5,
-            pos: Vec3::new(8.5, 90.0, 8.5),
+            pos: DVec3::new(8.5, 90.0, 8.5),
             yaw: 1.0,
             pitch: -0.5,
             falling: -3.0,
@@ -923,16 +934,21 @@ mod tests {
             crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false, ..Crop::default() }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
-            sleds: vec![Sled { pos: at.as_vec3(), yaw: 1.0, crates: vec![Some(loaded), None], ..Sled::default() }],
-            boats: vec![Boat { pos: at.as_vec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
-            drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_vec3(), age: 4.0, ..Dropped::default() }],
+            sleds: vec![Sled { pos: at.as_dvec3(), yaw: 1.0, crates: vec![Some(loaded), None], ..Sled::default() }],
+            boats: vec![Boat { pos: at.as_dvec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
+            drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_dvec3(), age: 4.0, ..Dropped::default() }],
             heat: vec![Heat { section: IVec3::new(0, 5, 0), temperatures: vec![7; 4096] }],
-            animals: vec![SavedAnimal { kind: n("deer"), pos: at.as_vec3(), life: life.clone(), ..Default::default() }],
-            roamers: vec![SavedRoamer { kind: n("wolf"), pos: Vec2::splat(900.0), life, ..Default::default() }],
+            animals: vec![SavedAnimal {
+                kind: n("deer"),
+                pos: at.as_dvec3(),
+                life: life.clone(),
+                ..Default::default()
+            }],
+            roamers: vec![SavedRoamer { kind: n("wolf"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], dug: vec![Dug { at, was: n("dirt") }] }],
             areas: vec![Area { at: (0, 0), greens: 0.1, moss: 0.2, snow: 3.0, ..Area::default() }],
             lodges: vec![Lodge { middle: at + IVec3::X * 500, out, pile: 2.0, felled: vec![at.truncate()] }],
-            nests: vec![Nest { kind: n("goose"), mother: 7, pos: Vec2::splat(700.0), y: Some(70), ..Nest::default() }],
+            nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             bitten: vec![Bitten { at, is_tree: false, age: 3.0 }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],

@@ -3,49 +3,61 @@
 
 use crate::noise::hash01;
 use crate::torus::{AROUND, start};
-use glam::{Vec2, Vec3};
+use glam::{DVec2, DVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::ops::{Add, AddAssign, Sub, SubAssign};
 
-fn short(v: f32) -> f32 {
-    const HALF: f32 = AROUND as f32 / 2.0;
-    // Nearly always.
-    if v.abs() <= HALF { v } else { v - (v / AROUND as f32).round() * AROUND as f32 }
-}
-
-fn off(v: Vec3) -> Vec3 {
-    Vec3::new(short(v.x), v.y, short(v.z))
-}
-
-fn flat_off(v: Vec2) -> Vec2 {
-    Vec2::new(short(v.x), short(v.y))
-}
+const LAP: f64 = AROUND as f64;
 
 /// Where something is along x or z. Less another, it's the short way between them. It can't be compared with `<`, as there's
 /// no first place around the world.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Along(f32);
+///
+/// It's kept more precisely than how far things are from each other, or what's slow would move differently the farther it is
+/// from the middle of the world, or not at all.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
+#[serde(from = "f64", into = "f64")]
+pub struct Along(f64);
 
 impl Along {
-    fn new(v: f32) -> Self {
-        let (around, start) = (AROUND as f32, start() as f32);
-        if (start..start + around).contains(&v) {
-            return Self(v);
-        }
-        let settled = v - ((v - start) / around).floor() * around;
-        // It may be so little before the start that it's rounded to the end.
-        Self(if settled < start + around { settled } else { start })
-    }
-
     /// One of its coordinates, for what's only about this one.
     pub fn raw(self) -> f32 {
-        self.0
+        self.0 as f32
     }
 
     /// Where the block that it's in starts.
     pub fn floor(self) -> f32 {
-        self.0.floor()
+        self.0.floor() as f32
+    }
+
+    /// The coordinate it would have if the world didn't end between it and another.
+    fn near(self, to: Self) -> f32 {
+        (self.0 - ((self.0 - to.0) / LAP).round() * LAP) as f32
+    }
+}
+
+impl From<f64> for Along {
+    fn from(v: f64) -> Self {
+        let start = f64::from(start());
+        // Nearly always.
+        if (start..start + LAP).contains(&v) {
+            return Self(v);
+        }
+        let settled = v - ((v - start) / LAP).floor() * LAP;
+        // It may be so little before the start that it's rounded to the end.
+        Self(if settled < start + LAP { settled } else { start })
+    }
+}
+
+impl From<f32> for Along {
+    fn from(v: f32) -> Self {
+        f64::from(v).into()
+    }
+}
+
+impl From<Along> for f64 {
+    fn from(v: Along) -> Self {
+        v.0
     }
 }
 
@@ -53,7 +65,9 @@ impl Sub for Along {
     type Output = f32;
 
     fn sub(self, from: Self) -> f32 {
-        short(self.0 - from.0)
+        let by = self.0 - from.0;
+        // Nearly always.
+        (if by.abs() <= LAP / 2.0 { by } else { by - (by / LAP).round() * LAP }) as f32
     }
 }
 
@@ -62,7 +76,7 @@ impl Sub<i32> for Along {
     type Output = f32;
 
     fn sub(self, from: i32) -> f32 {
-        self - Self(from as f32)
+        self - Self::from(f64::from(from))
     }
 }
 
@@ -70,7 +84,7 @@ impl Add<f32> for Along {
     type Output = Self;
 
     fn add(self, by: f32) -> Self {
-        Self::new(self.0 + by)
+        (self.0 + f64::from(by)).into()
     }
 }
 
@@ -86,15 +100,9 @@ impl SubAssign<f32> for Along {
     }
 }
 
-impl From<f32> for Along {
-    fn from(v: f32) -> Self {
-        Self::new(v)
-    }
-}
-
 impl fmt::Display for Along {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        self.0.fmt(f)
+        self.raw().fmt(f)
     }
 }
 
@@ -106,7 +114,6 @@ impl PartialEq for Along {
 
 /// One with a height.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(from = "Vec3", into = "Vec3")]
 pub struct Point {
     pub x: Along,
     pub y: f32,
@@ -115,7 +122,6 @@ pub struct Point {
 
 /// One along x and z.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
-#[serde(from = "Vec2", into = "Vec2")]
 pub struct Flat {
     pub x: Along,
     pub z: Along,
@@ -135,29 +141,49 @@ impl From<Vec2> for Flat {
 
 impl From<Point> for Vec3 {
     fn from(p: Point) -> Self {
-        Self::new(p.x.0, p.y, p.z.0)
+        Self::new(p.x.raw(), p.y, p.z.raw())
     }
 }
 
 impl From<Flat> for Vec2 {
+    fn from(p: Flat) -> Self {
+        Self::new(p.x.raw(), p.z.raw())
+    }
+}
+
+// As they're saved.
+impl From<DVec3> for Point {
+    fn from(v: DVec3) -> Self {
+        Self { x: v.x.into(), y: v.y as f32, z: v.z.into() }
+    }
+}
+
+impl From<DVec2> for Flat {
+    fn from(v: DVec2) -> Self {
+        Self { x: v.x.into(), z: v.y.into() }
+    }
+}
+
+impl From<Point> for DVec3 {
+    fn from(p: Point) -> Self {
+        Self::new(p.x.0, p.y.into(), p.z.0)
+    }
+}
+
+impl From<Flat> for DVec2 {
     fn from(p: Flat) -> Self {
         Self::new(p.x.0, p.z.0)
     }
 }
 
 macro_rules! point {
-    ($point:ident, $vec:ident, $off:ident, $zero:expr) => {
+    ($point:ident, $vec:ident, $zero:expr) => {
         impl $point {
             pub const ZERO: Self = $zero;
 
             /// Its coordinates, for what's only about this one, like which blocks are there. Never compare or subtract them.
             pub fn raw(self) -> $vec {
                 self.into()
-            }
-
-            /// The corner of the block it's in.
-            pub fn floor(self) -> $vec {
-                self.raw().floor()
             }
 
             pub fn distance(self, to: impl Into<Self>) -> f32 {
@@ -170,17 +196,9 @@ macro_rules! point {
 
             /// Part of the way to another.
             pub fn lerp(self, to: impl Into<Self>, share: f32) -> Self {
-                // Exactly there in the end.
-                let there = self.raw() + (to.into() - self);
-                self.raw().lerp(there, share).into()
-            }
-
-            /// The coordinates it would have if the world didn't end between it and another.
-            pub fn near(self, to: impl Into<Self>) -> $vec {
                 let to = to.into();
-                let by = self.raw() - to.raw();
-                // So that nothing is rounded.
-                self.raw() + ($off(by) - by).round()
+                // Exactly there in the end.
+                if share == 1.0 { to } else { self + (to - self) * share }
             }
         }
 
@@ -206,32 +224,16 @@ macro_rules! point {
             }
         }
 
-        impl Sub for $point {
-            type Output = $vec;
-
-            fn sub(self, from: Self) -> $vec {
-                $off(self.raw() - from.raw())
-            }
-        }
-
         /// From a point to a place.
         impl Sub<$point> for $vec {
             type Output = $vec;
 
             fn sub(self, from: $point) -> $vec {
-                $off(self - from.raw())
+                $point::from(self) - from
             }
         }
 
         // There's none for a point less a vector: that may be a place or a way, which would be for the caller to know.
-
-        impl Add<$vec> for $point {
-            type Output = Self;
-
-            fn add(self, by: $vec) -> Self {
-                (self.raw() + by).into()
-            }
-        }
 
         impl AddAssign<$vec> for $point {
             fn add_assign(&mut self, by: $vec) {
@@ -241,14 +243,46 @@ macro_rules! point {
 
         impl SubAssign<$vec> for $point {
             fn sub_assign(&mut self, by: $vec) {
-                *self = (self.raw() - by).into();
+                *self = *self + -by;
             }
         }
     };
 }
 
-point!(Point, Vec3, off, Self { x: Along(0.0), y: 0.0, z: Along(0.0) });
-point!(Flat, Vec2, flat_off, Self { x: Along(0.0), z: Along(0.0) });
+point!(Point, Vec3, Self { x: Along(0.0), y: 0.0, z: Along(0.0) });
+point!(Flat, Vec2, Self { x: Along(0.0), z: Along(0.0) });
+
+impl Sub for Point {
+    type Output = Vec3;
+
+    fn sub(self, from: Self) -> Vec3 {
+        Vec3::new(self.x - from.x, self.y - from.y, self.z - from.z)
+    }
+}
+
+impl Sub for Flat {
+    type Output = Vec2;
+
+    fn sub(self, from: Self) -> Vec2 {
+        Vec2::new(self.x - from.x, self.z - from.z)
+    }
+}
+
+impl Add<Vec3> for Point {
+    type Output = Self;
+
+    fn add(self, by: Vec3) -> Self {
+        Self { x: self.x + by.x, y: self.y + by.y, z: self.z + by.z }
+    }
+}
+
+impl Add<Vec2> for Flat {
+    type Output = Self;
+
+    fn add(self, by: Vec2) -> Self {
+        Self { x: self.x + by.x, z: self.z + by.y }
+    }
+}
 
 impl Flat {
     /// A number from 0 up to 1 that's random, but always the same for something that's exactly here.
@@ -260,6 +294,17 @@ impl Flat {
 }
 
 impl Point {
+    /// The corner of the block it's in.
+    pub fn floor(self) -> Vec3 {
+        Vec3::new(self.x.floor(), self.y.floor(), self.z.floor())
+    }
+
+    /// The coordinates it would have if the world didn't end between it and another.
+    pub fn near(self, to: impl Into<Self>) -> Vec3 {
+        let to = to.into();
+        Vec3::new(self.x.near(to.x), self.y, self.z.near(to.z))
+    }
+
     /// The angle along x and z that it's at from another, as for `Vec2::from_angle`.
     pub fn angle_from(self, from: Self) -> f32 {
         let by = self - from;
@@ -281,6 +326,17 @@ impl Point {
 }
 
 impl Flat {
+    /// The corner of the block it's in.
+    pub fn floor(self) -> Vec2 {
+        Vec2::new(self.x.floor(), self.z.floor())
+    }
+
+    /// The coordinates it would have if the world didn't end between it and another.
+    pub fn near(self, to: impl Into<Self>) -> Vec2 {
+        let to = to.into();
+        Vec2::new(self.x.near(to.x), self.z.near(to.z))
+    }
+
     pub fn with_y(self, y: f32) -> Point {
         Point { x: self.x, y, z: self.z }
     }
@@ -318,5 +374,18 @@ mod tests {
             assert!((start..end).contains(&at) && Along::from(at + around).raw() == at, "{v} is at {at}");
         }
         assert_eq!((Along::from(end - 0.5) + 1.0).raw(), start + 0.5);
+    }
+
+    #[test]
+    fn what_is_slow_gets_as_far_anywhere() {
+        // Half an hour at a tenth of a block per second.
+        let gets = |x: f32| {
+            let mut at = Along::from(x);
+            (0..30 * 60 * 60).for_each(|_| at += 0.1 / 60.0);
+            at - Along::from(x)
+        };
+        for x in [0.0, 12_000.5, -15_900.0, 15_990.0] {
+            assert!((gets(x) - 180.0).abs() < 1e-3, "{} from {x}", gets(x));
+        }
     }
 }

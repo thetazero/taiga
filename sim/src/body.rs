@@ -23,8 +23,8 @@ fn overlap(min: Vec3, max: Vec3, part: &Part) -> bool {
 }
 
 impl World {
-    /// What stops bodies in a cell, in the world, if they sink this many more layers into loose snow.
-    fn obstacles(&self, p: IVec3, sinks: u8) -> impl Iterator<Item = Part> {
+    /// What stops bodies in a cell, whose corner is at `at` for whoever asks, if they sink this many more layers into loose snow.
+    fn obstacles(&self, p: IVec3, at: Vec3, sinks: u8) -> impl Iterator<Item = Part> {
         let block = self.at(p).unwrap_or_default();
         // Feet get through the snow on a step, or it'd be too high, unless it fills the cell.
         let parts = match self.steps(p) {
@@ -37,7 +37,7 @@ impl World {
                 [(height > 0.0).then_some(part), None, None]
             }
         };
-        parts.into_iter().flatten().map(move |part| part.moved(p.as_vec3()))
+        parts.into_iter().flatten().map(move |part| part.moved(at))
     }
 
     /// Whether a point is over or in the slab or the lower step of the stairs in a cell.
@@ -55,25 +55,41 @@ impl World {
 }
 
 impl Body {
-    pub fn min(&self) -> Vec3 {
-        self.pos.raw() - Vec3::new(self.width / 2.0, 0.0, self.width / 2.0)
+    /// How far it reaches from its position, to both sides.
+    fn reaches(&self) -> (Vec3, Vec3) {
+        let half = Vec3::new(self.width / 2.0, 0.0, self.width / 2.0);
+        (-half, half.with_y(self.height))
     }
 
-    pub fn max(&self) -> Vec3 {
-        self.pos.raw() + Vec3::new(self.width / 2.0, self.height, self.width / 2.0)
+    /// The column it's in, and its corners from there: so how it touches things is the same anywhere in the world.
+    fn local(&self) -> (IVec3, Vec3, Vec3) {
+        let base = self.pos.floor().as_ivec3().with_y(0);
+        let (min, max) = self.reaches();
+        let pos = self.pos - Point::from(base.as_vec3());
+        (base, pos + min, pos + max)
+    }
+
+    /// The lowest and the highest of the cells that it's in. Both are counted from where it is, so those in between are all
+    /// the others, also across the seam of the world.
+    pub fn cells(&self) -> (IVec3, IVec3) {
+        self.cells_within(Vec3::ZERO, Vec3::ZERO)
+    }
+
+    /// The same if its lowest corner and its highest were elsewhere by this much.
+    pub fn cells_within(&self, low: Vec3, high: Vec3) -> (IVec3, IVec3) {
+        let (base, min, max) = self.local();
+        (base + (min + low).floor().as_ivec3(), base + (max + high).floor().as_ivec3())
     }
 
     /// How much of `distance` it can go along an axis before hitting a block.
     /// Checks everything on the way, so no speed gets through a wall.
     pub fn free_distance(&self, world: &World, axis: usize, distance: f32) -> f32 {
-        let (min, max) = (self.min(), self.max());
-        // So much that it's still there once it's rounded, which is more the farther it is from the middle of the world.
-        let gap = GAP.max(min[axis].abs() * 2.0 * f32::EPSILON);
+        let (base, min, max) = self.local();
         let (mut swept_min, mut swept_max) = (min, max);
         if distance < 0.0 {
-            swept_min[axis] += distance - gap;
+            swept_min[axis] += distance - GAP;
         } else {
-            swept_max[axis] += distance + gap;
+            swept_max[axis] += distance + GAP;
         }
         let (lo, hi) = (swept_min.floor().as_ivec3(), swept_max.floor().as_ivec3());
         let mut free = distance;
@@ -81,13 +97,14 @@ impl Body {
             // From one lower, because fences are higher than their block.
             for y in lo.y - 1..=hi.y {
                 for z in lo.z..=hi.z {
-                    let parts = world.obstacles(IVec3::new(x, y, z), self.sinks);
+                    let cell = IVec3::new(x, y, z);
+                    let parts = world.obstacles(base + cell, cell.as_vec3(), self.sinks);
                     for part in parts.filter(|p| overlap(swept_min, swept_max, p)) {
                         // Never push backwards out of a block.
                         if distance < 0.0 {
-                            free = free.max((part.max[axis] + gap - min[axis]).min(0.0));
+                            free = free.max((part.max[axis] + GAP - min[axis]).min(0.0));
                         } else {
-                            free = free.min((part.min[axis] - gap - max[axis]).max(0.0));
+                            free = free.min((part.min[axis] - GAP - max[axis]).max(0.0));
                         }
                     }
                 }
@@ -98,30 +115,53 @@ impl Body {
 
     /// The cells with something solid in them that it's inside of.
     pub fn touched(&self, world: &World) -> Vec<IVec3> {
-        let (lo, hi) = (self.min().floor().as_ivec3(), self.max().floor().as_ivec3());
+        let (base, min, max) = self.local();
+        let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
         let cells = (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=hi.y).map(move |y| (x, y)));
         let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
-        let solid = |p: &IVec3| world.obstacles(*p, self.sinks).any(|part| overlap(self.min(), self.max(), &part));
-        cells.filter(solid).collect()
+        let solid = |p: &IVec3| world.obstacles(base + p, p.as_vec3(), self.sinks).any(|part| overlap(min, max, &part));
+        cells.filter(solid).map(|p| base + p).collect()
     }
 
     /// Whether any part of it is inside a cell.
     pub fn overlaps(&self, cell: IVec3) -> bool {
-        let cell = Point::from(cell.as_vec3()).near(self.pos);
-        self.min().cmplt(cell + 1.0).all() && self.max().cmpgt(cell).all()
+        self.touches(Point::from(cell.as_vec3()), Vec3::ONE)
+    }
+
+    /// Whether any part of it is inside a box, from the lowest corner of that.
+    pub fn touches(&self, corner: Point, size: Vec3) -> bool {
+        let (corner, (min, max)) = (corner - self.pos, self.reaches());
+        min.cmplt(corner + size).all() && max.cmpgt(corner).all()
     }
 
     /// The point of it that's the closest to another.
     pub fn nearest(&self, to: Point) -> Point {
-        to.near(self.pos).clamp(self.min(), self.max()).into()
+        let (min, max) = self.reaches();
+        self.pos + (to - self.pos).clamp(min, max)
     }
 
     /// How far along a ray it's hit, if it is.
     pub fn hit(&self, from: Point, direction: Vec3) -> Option<f32> {
-        let from = from.near(self.pos);
-        let a = (self.min() - from) / direction;
-        let b = (self.max() - from) / direction;
+        let (from, (min, max)) = (from - self.pos, self.reaches());
+        let a = (min - from) / direction;
+        let b = (max - from) / direction;
         let (enters, leaves) = (a.min(b).max_element(), a.max(b).min_element());
         (leaves >= enters.max(0.0)).then_some(enters.max(0.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::torus::AROUND;
+
+    #[test]
+    fn it_is_in_both_cells_across_the_seam() {
+        for x in [0.1, AROUND as f32 / 2.0 + 0.1] {
+            let body = Body { pos: Vec3::new(x, 60.0, 5.5).into(), width: 0.8, height: 1.5, sinks: 0 };
+            let (lo, hi) = body.cells();
+            assert_eq!(hi - lo, IVec3::new(1, 1, 0), "at {x}");
+            assert!((lo.x..=hi.x).all(|x| body.overlaps(IVec3::new(x, 60, 5))) && !body.overlaps(hi + IVec3::X));
+        }
     }
 }
