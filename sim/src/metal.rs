@@ -121,6 +121,8 @@ impl Metal {
             Metal::Copper => Some(1085.0),
             // With the carbon that it takes up from charcoal. By itself, it'd be 1538.
             Metal::Iron => Some(1150.0),
+            // With less of that. A small forge takes minutes of pumping to get there.
+            Metal::Steel => Some(1500.0),
             _ => None,
         }
     }
@@ -210,6 +212,7 @@ impl Item {
     pub fn melts_into(self) -> Option<Metal> {
         let metal = match self {
             Item::Nugget(metal) => Some(metal),
+            Item::Ingot(Metal::Iron) => Some(Metal::Steel),
             Item::Block(block) => Metal::ALL.into_iter().find(|m| m.ore() == Some(block)),
             _ => None,
         };
