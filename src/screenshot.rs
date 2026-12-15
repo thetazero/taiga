@@ -170,6 +170,8 @@ pub struct Options {
     walker_last: bool,
     /// The hour to draw it at, with the snow and all that there was at `hour`.
     moment: Option<f64>,
+    /// The weather to draw it in, whatever it would be then.
+    weather: Option<taiga_sim::Forced>,
     /// Instead of drawing anything, print how high the ground is between two corners.
     ground: Option<[i32; 4]>,
     /// Or save the world to a new file, with what was put there, after waiting.
@@ -279,6 +281,7 @@ impl Options {
                 "--last-wait" => options.last_wait = Some(value.parse().ok()?),
                 "--walker-last" => options.walker_last = value.parse().ok()?,
                 "--moment" => options.moment = Some(value.parse().ok()?),
+                "--weather" => options.weather = Some(taiga_sim::Forced::named(value)?),
                 "--write" => options.write = Some(value.clone()),
                 "--globe-far" => options.globe_far = Some(value.parse().ok()?),
                 "--ground" => {
@@ -854,6 +857,8 @@ pub fn take(options: &mut Options) {
     if let Some(hour) = options.moment {
         sim.time = hour / 24.0 * DAY;
     }
+    sim.forced_weather = options.weather;
+    viewer.seen.force_weather(options.weather);
     viewer.settle(&sim);
     if let Some(seconds) = options.eat {
         sim.vitals.food = 50.0;

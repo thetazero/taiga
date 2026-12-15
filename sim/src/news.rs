@@ -189,6 +189,7 @@ const _: fn(Sim) = |sim| {
         last_fall: _,
         collapses: _,
         flows: _,
+        forced_weather: _,
         stride: _,
         bed: _,
         treading: _,

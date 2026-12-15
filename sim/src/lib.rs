@@ -105,7 +105,7 @@ pub use boats::Boat;
 pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
-pub use climate::{Season, Weather};
+pub use climate::{Forced, Season, Weather};
 pub use crops::{Berry, Crop, Sown};
 pub use drops::Drop;
 pub use fishing::Line;
@@ -221,6 +221,8 @@ pub struct Sim {
     pub collapses: bool,
     /// Whether water flows.
     pub flows: bool,
+    /// Weather to have instead of what there would be.
+    pub forced_weather: Option<Forced>,
     /// How many winters the player got through.
     pub winters: u32,
     /// Whether they only just did. They do nothing until they `carry_on`, and if they're alone, time stands still.
@@ -316,6 +318,7 @@ impl Sim {
             last_fall: None,
             collapses: true,
             flows: true,
+            forced_weather: None,
             winters: 0,
             won: false,
             death: None,
@@ -515,7 +518,7 @@ impl Sim {
     }
 
     pub fn weather(&self) -> Weather {
-        Weather::new(self.world.seed(), self.time)
+        Weather::new(self.world.seed(), self.time).forced(self.forced_weather)
     }
 
     /// How fast the player warms up, per second. Less than 0 is getting colder.
