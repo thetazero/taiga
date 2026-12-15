@@ -1,19 +1,16 @@
 //! How warm the ground is, and with that, any place that nothing heats. The ground is simulated in columns, like water
-//! in `ice.rs`, in layers that get thicker farther down. The top passes heat to and from the air, or to the water or
+//! in `water.rs`, in layers that get thicker farther down. The top passes heat to and from the air, or to the water or
 //! through the snow on it, and each layer to the next. So the deeper it is, the less and the later it follows the weather.
 //! Columns also pass heat to those beside them, be they ground or water (`sideways.rs`).
 //!
 //! It isn't saved: where it isn't known, it follows from the weather of the last year.
 
-mod sideways;
-
+use super::passing::{EARTH, EARTH_MASS, ICE_CONDUCTIVITY, TOUCHING, lets_air_by, passes, under_snow};
+use super::rooms::is_indoors;
+use super::water::Water;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::altitude_chill;
 use crate::hash::HashMap;
-use crate::heat::{
-    AIR_RESISTANCE, EARTH_CONDUCTIVITY, EARTH_MASS, ICE_CONDUCTIVITY, SNOW_RESISTANCE, is_indoors, lets_air_by,
-};
-use crate::ice::{TOUCHING, Water};
 use crate::places::PlaceSet;
 use crate::rivers::HOT;
 use crate::snow::{MAX_COVER, Past, rate, settled};
@@ -21,8 +18,8 @@ use crate::{Block, DAY, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
 
 /// How thick layers are, from the top, in blocks. Below the last, it's as warm as that.
-const THICK: [f32; LAYERS] = [1.0, 1.0, 2.0, 4.0, 8.0, 16.0];
-const LAYERS: usize = 6;
+pub(super) const THICK: [f32; LAYERS] = [1.0, 1.0, 2.0, 4.0, 8.0, 16.0];
+pub(super) const LAYERS: usize = 6;
 /// How deep their middles are.
 const MIDDLES: [f32; LAYERS] = [0.5, 1.5, 3.0, 6.0, 12.0, 24.0];
 /// How often the last year is gone through to find out how warm the ground is, as it takes years to get deep down.
@@ -39,23 +36,18 @@ const FORGOTTEN: f64 = DAY;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Column {
     /// The y of its topmost block.
-    top: i32,
-    layers: [f32; LAYERS],
+    pub(super) top: i32,
+    pub(super) layers: [f32; LAYERS],
 }
 
 /// The heat that passes between a layer and the one above it, per degree of difference.
-fn between(i: usize) -> f32 {
-    EARTH_CONDUCTIVITY / (MIDDLES[i] - MIDDLES[i - 1])
+pub(super) fn between(i: usize) -> f32 {
+    passes(THICK[i - 1] * EARTH, THICK[i] * EARTH)
 }
 
 /// The same between the top layer and what's over it, through something that keeps in this much.
 fn through(resistance: f32) -> f32 {
-    1.0 / (resistance + 0.5 * THICK[0] / EARTH_CONDUCTIVITY)
-}
-
-/// What air and layers of snow on the ground keep in.
-fn under_snow(snow: f32) -> f32 {
-    AIR_RESISTANCE + SNOW_RESISTANCE * snow
+    passes(resistance, THICK[0] * EARTH)
 }
 
 impl Column {
@@ -104,12 +96,12 @@ impl Column {
 /// The ground in a chunk.
 pub(crate) struct Ground {
     /// Along z, then x.
-    columns: Vec<Column>,
+    pub(super) columns: Vec<Column>,
     /// Until when its past is known.
     until: f64,
 }
 
-fn index(x: i32, z: i32) -> usize {
+pub(crate) fn index(x: i32, z: i32) -> usize {
     (x.rem_euclid(SIZE) * SIZE + z.rem_euclid(SIZE)) as usize
 }
 
@@ -184,7 +176,7 @@ impl Past {
 
 impl World {
     /// The ground in a column, if it's known.
-    pub(crate) fn column(&self, x: i32, z: i32) -> Option<&Column> {
+    pub(super) fn column(&self, x: i32, z: i32) -> Option<&Column> {
         match self.grounds.get(&ChunkPos::of_block(x, z)) {
             Some(ground) => ground.columns.get(index(x, z)),
             None => self.far_grounds.get(&IVec2::new(x, z)).map(|far| &far.column),
@@ -192,7 +184,7 @@ impl World {
     }
 
     /// How warm the ground is in a place, if there is any. In a cliff or a boulder, it's as deep as it's far from the side.
-    pub(crate) fn ground_at(&self, p: IVec3) -> Option<f32> {
+    pub(super) fn ground_at(&self, p: IVec3) -> Option<f32> {
         Some(self.column(p.x, p.z)?.at_depth(self.ground_depth(p)?))
     }
 
@@ -210,7 +202,7 @@ impl World {
     }
 
     /// Where there's air underground, how warm that is, unless something heats it.
-    pub(crate) fn air_underground(&self, p: IVec3) -> Option<f32> {
+    pub(super) fn air_underground(&self, p: IVec3) -> Option<f32> {
         let ground = self.column(p.x, p.z)?.at(p.y)?;
         (self.at(p).is_none() || is_indoors(self, p)).then_some(ground)
     }
@@ -227,29 +219,13 @@ impl World {
         }
     }
 
-    /// The column of water at a place. Where it isn't known, it's as water is at first.
-    pub(crate) fn water_in(&self, p: IVec3) -> Water {
-        let waters = self.waters.get(&ChunkPos::of_block(p.x, p.z));
-        waters.and_then(|w| w.get(index(p.x, p.z))).copied().unwrap_or_default()
-    }
-
-    /// How much warmer water is than other water there, because it came from a hot spring.
-    pub(crate) fn warm_at(&self, p: IVec3) -> f32 {
-        self.flow.warm(p).unwrap_or_else(|| self.water_in(p).warm)
-    }
-
-    /// The same, also where nothing is known of it yet.
-    fn usually_warm(&self, p: IVec3) -> f32 {
-        self.flow.warm(p).unwrap_or_else(|| self.warm_beyond(IVec2::new(p.x, p.z)))
-    }
-
     /// How warm it is in a place that nothing heats. `Heat::temperature` is the same for any place.
-    pub(crate) fn unheated(&self, weather: &Weather, p: IVec3) -> f32 {
+    pub(super) fn unheated(&self, weather: &Weather, p: IVec3) -> f32 {
         self.unheated_by(|| weather.outdoors(p.as_vec3()), p)
     }
 
     /// The same, by how warm it is outdoors there.
-    pub(crate) fn unheated_by(&self, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
+    pub(super) fn unheated_by(&self, outdoors: impl Fn() -> f32, p: IVec3) -> f32 {
         match self.at(p) {
             Some(block) if block.is_water() => {
                 let water = self.water_in(p);
@@ -259,7 +235,7 @@ impl World {
             Some(block) if block.is_ice() => {
                 // In the middle of it, with water of 0 degrees below.
                 let ice = self.water_in(p).ice / ICE_CONDUCTIVITY;
-                outdoors().min(0.0) * 0.5 * ice / (ice + AIR_RESISTANCE + SNOW_RESISTANCE * self.snow_on(p) as f32)
+                outdoors().min(0.0) * 0.5 * ice * passes(ice, under_snow(self.snow_on(p) as f32))
             }
             // It's as warm as what comes out of it.
             Some(Block::HotSpring) => HOT,
@@ -269,7 +245,7 @@ impl World {
     }
 
     /// The ground in a loaded chunk gets as warm as it should be. `past` is all that matters.
-    pub(crate) fn catch_up_ground(&mut self, pos: ChunkPos, past: &Past) {
+    pub(super) fn catch_up_ground(&mut self, pos: ChunkPos, past: &Past) {
         if self.grounds.contains_key(&pos) {
             return self.change_ground(pos);
         }
@@ -298,7 +274,7 @@ impl World {
     }
 
     /// The ground in a loaded chunk gets warmer or colder by the weather since its last turn.
-    pub(crate) fn change_ground(&mut self, pos: ChunkPos) {
+    pub(super) fn change_ground(&mut self, pos: ChunkPos) {
         let Some(mut ground) = self.grounds.remove(&pos) else { return };
         if (self.time - ground.until).abs() > FORGOTTEN {
             return self.catch_up_ground(pos, &Past::new(self.seed(), self.time));

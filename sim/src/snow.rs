@@ -6,11 +6,10 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
 use crate::hash::HashSet;
 use crate::heat::Heat;
-use crate::noise::{hash, noise_over, place_hash01};
+use crate::noise::{noise_over, place_hash01};
 use crate::places::{PlaceSet, Places};
-use crate::players::chunks_from;
 use crate::slides::Slopes;
-use crate::torus::wrap_cell;
+use crate::turns::TURN;
 use crate::{Block, DAY, Point, TICK, TICK_RATE, Weather, World, sun};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use std::sync::LazyLock;
@@ -24,20 +23,11 @@ const MELT_RATE: f32 = 0.04 * 24.0 / DAY as f32;
 const SETTLE_RATE: f32 = 0.4 / DAY as f32;
 /// The most that lies on open ground, in layers. It hardly ever gets there. Drifts get deeper.
 pub const MAX_COVER: f32 = 16.0;
-/// Ticks between a chunk's turns to get snow, or for it to melt there. They're not all at once.
-const TURN: u32 = 30 * TICK_RATE as u32;
-/// Chunks in a square this wide have their turns within `GROUP_TURN` ticks, and what changed is logged after
-/// that. So most of them are drawn anew once, rather than each time that one next to them changes.
-const GROUP: i32 = 4;
-const GROUP_TURN: u32 = 20;
-const _: () = assert!(TURN.is_multiple_of(GROUP_TURN) && (GROUP * GROUP) as u32 <= GROUP_TURN);
 /// Seconds between the times that past weather is looked at.
 const PAST_STEP: f64 = 60.0;
 /// How deep snow that slid down can get, in blocks, and more layers than lie anywhere.
 pub(crate) const DEEPEST: i32 = 24;
 const ALL_LAYERS: f32 = (DEEPEST * 8) as f32;
-/// How many chunks catch up at a time.
-const CATCH_UP: usize = 2;
 
 /// Which way the wind blows.
 const WIND: IVec3 = IVec3::X;
@@ -451,61 +441,34 @@ impl World {
     }
 
     /// The time in ticks. It goes on where it was when a world is loaded, or else the same columns would get more each time.
-    fn snow_tick(&self) -> u32 {
+    pub(crate) fn snow_tick(&self) -> u32 {
         (self.time * f64::from(TICK_RATE)).round() as u32
     }
 
-    /// Snow falls and melts.
-    pub(crate) fn change_snow(&mut self, weather: &Weather, heat: &Heat) {
-        let tick = self.snow_tick();
-        if tick.is_multiple_of(GROUP_TURN) {
-            for (pos, (blocks, buried)) in std::mem::take(&mut self.before_snow) {
-                self.log_changes_since(pos, &blocks, &buried);
-            }
+    /// Snow that fell or melted in the last turns is known to have changed.
+    pub(crate) fn log_snow(&mut self) {
+        for (pos, (blocks, buried)) in std::mem::take(&mut self.before_snow) {
+            self.log_changes_since(pos, &blocks, &buried);
         }
-        let seed = self.seed();
-        let turn = |p: &ChunkPos| {
-            let group = hash(seed, wrap_cell(p.x.div_euclid(GROUP), GROUP), wrap_cell(p.z.div_euclid(GROUP), GROUP))
-                % (TURN / GROUP_TURN);
-            group * GROUP_TURN + (p.x.rem_euclid(GROUP) * GROUP + p.z.rem_euclid(GROUP)) as u32
+    }
+
+    /// Snow falls and melts in a chunk for some seconds, which is its turn for the so manieth time.
+    pub(crate) fn pass_snow(&mut self, pos: ChunkPos, weather: &Weather, heat: &Heat, seconds: f32, turn: u32) {
+        let heights = self.heights(pos);
+        let falls = by_height(pos, heights, |p| weather.at(under_clouds(p)).snowfall * SNOW_RATE * seconds);
+        if !falls.is_any() && !self.has_snow(pos) {
+            return;
+        }
+        let outdoors = by_height(pos, heights, |p| weather.outdoors(p));
+        let sunny = by_height(pos, heights, |p| sun::feels_like(weather.at(p).sun * sun::SNOW_TAKES));
+        let melts = |world: &Self, p: IVec3| {
+            let sun = sunny.at(p.y);
+            let sun = if sun > 0.0 { sun * world.open_to_sun(p) } else { 0.0 };
+            let warmth = heat.temperature_by(world, || outdoors.at(p.y), p) + heat.radiation_on_snow(world, p) + sun;
+            warmth.max(0.0) * MELT_RATE * seconds
         };
-        let now: Vec<_> = self
-            .chunks
-            .keys()
-            .copied()
-            .filter(|p| turn(p) == tick % TURN)
-            .filter(|p| self.caught_up.contains(p))
-            .collect();
-        for pos in now {
-            if !self.is_surrounded(pos) {
-                self.fall_behind(pos);
-                continue;
-            }
-            let seconds = TURN as f32 * TICK;
-            let over_water = Vec3::new(
-                (pos.x * SIZE + SIZE / 2) as f32,
-                self.chunks[&pos].highest_level() as f32,
-                (pos.z * SIZE + SIZE / 2) as f32,
-            );
-            self.change_ice(pos, &weather.at(over_water), heat, seconds);
-            self.change_ground(pos);
-            let heights = self.heights(pos);
-            let falls = by_height(pos, heights, |p| weather.at(under_clouds(p)).snowfall * SNOW_RATE * seconds);
-            if !falls.is_any() && !self.has_snow(pos) {
-                continue;
-            }
-            let outdoors = by_height(pos, heights, |p| weather.outdoors(p));
-            let sunny = by_height(pos, heights, |p| sun::feels_like(weather.at(p).sun * sun::SNOW_TAKES));
-            let melts = |world: &Self, p: IVec3| {
-                let sun = sunny.at(p.y);
-                let sun = if sun > 0.0 { sun * world.open_to_sun(p) } else { 0.0 };
-                let warmth =
-                    heat.temperature_by(world, || outdoors.at(p.y), p) + heat.radiation_on_snow(world, p) + sun;
-                warmth.max(0.0) * MELT_RATE * seconds
-            };
-            self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
-            self.snow_on_chunk(pos, |p| falls.at(p.y), Some(&melts), 1.0 - SETTLE_RATE * seconds, tick / TURN, true);
-        }
+        self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
+        self.snow_on_chunk(pos, |p| falls.at(p.y), Some(&melts), 1.0 - SETTLE_RATE * seconds, turn, true);
     }
 
     /// The top of the middle of a chunk.
@@ -560,72 +523,47 @@ impl World {
         self.chunks.keys().copied().filter(can)
     }
 
-    /// Let chunks catch up with the snow that fell and melted while they weren't loaded, the nearest first.
-    pub(crate) fn catch_up_near(&mut self, centers: &[ChunkPos]) {
-        let mut behind: Vec<_> = self.behind().collect();
-        behind.sort_unstable_by_key(|pos| chunks_from(centers, *pos));
-        behind.truncate(CATCH_UP);
-        self.catch_up(&behind);
-    }
-
-    pub(crate) fn catch_up(&mut self, chunks: &[ChunkPos]) {
-        if chunks.is_empty() {
-            return;
-        }
-        self.turnover += 1;
-        let past = Past::new(self.seed(), self.time);
-        for &pos in chunks {
-            self.caught_up.insert(pos);
-            // Before it snows on them.
-            self.tend(pos);
-            let before = (self.chunks[&pos].clone(), self.buried_in(pos));
-            // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
-            // Roofs shed it layer by layer, but that's slow.
-            let step = if self.changed.contains_key(&pos) { 1.0 } else { 3.0 };
-            let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
-            let from = self.snowed.remove(&pos);
-            // First, so that snow falls on it.
-            self.catch_up_ice(pos, &past, from);
-            self.catch_up_ground(pos, &past);
-            match from {
-                None => {
-                    let cover = by_height(pos, self.heights(pos), |p| past.cover(under_clouds(p)));
-                    let most = (0..HEIGHT).map(|y| cover.at(y)).fold(0.0, f32::max);
-                    let on_ice = self.snow_on_ice(pos, &past);
-                    let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
-                    for i in 0..(most / step).ceil() as u32 {
-                        self.snow_on_chunk(pos, |p| part(all(p), i), None, 1.0, i, false);
-                    }
-                }
-                // It isn't its turn yet.
-                Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
-                Some(from) => {
-                    let middle = under_clouds(self.middle(pos).raw());
-                    let spells = Past::since(self.seed(), from, self.time).spells(middle);
-                    // Turns that differ, so that it isn't always the same columns that get more.
-                    let mut turn = self.snow_tick() / TURN;
-                    let ground = past.ground(self.ground_height(pos), false);
-                    let mut began = self.time - from;
-                    for Spell { keep, change, ended } in spells {
-                        // Nothing heated it meanwhile, but underground it was as warm as the ground.
-                        let thaw = ground.thaw(began, ended);
-                        let melts = |world: &Self, p: IVec3| {
-                            world.depth(p).map_or((-change).max(0.0), |depth| thaw(depth) * MELT_RATE)
-                        };
-                        for i in 0..(change / step).ceil().max(1.0) as u32 {
-                            let falls = part(change, i);
-                            let (melts, keep) = if i == 0 { (Some(&melts as Melt), keep) } else { (None, 1.0) };
-                            self.snow_on_chunk(pos, |_| falls, melts, keep, turn, false);
-                            turn += 1;
-                        }
-                        began = ended;
-                    }
+    /// Snow that fell and melted in a chunk since some time, or in all of the past, is there.
+    pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>) {
+        // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
+        // Roofs shed it layer by layer, but that's slow.
+        let step = if self.changed.contains_key(&pos) { 1.0 } else { 3.0 };
+        let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
+        match from {
+            None => {
+                let cover = by_height(pos, self.heights(pos), |p| past.cover(under_clouds(p)));
+                let most = (0..HEIGHT).map(|y| cover.at(y)).fold(0.0, f32::max);
+                let on_ice = self.snow_on_ice(pos, past);
+                let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
+                for i in 0..(most / step).ceil() as u32 {
+                    self.snow_on_chunk(pos, |p| part(all(p), i), None, 1.0, i, false);
                 }
             }
-            self.log_changes_since(pos, &before.0, &before.1);
+            // It isn't its turn yet.
+            Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
+            Some(from) => {
+                let middle = under_clouds(self.middle(pos).raw());
+                let spells = Past::since(self.seed(), from, self.time).spells(middle);
+                // Turns that differ, so that it isn't always the same columns that get more.
+                let mut turn = self.snow_tick() / TURN;
+                let ground = past.ground(self.ground_height(pos), false);
+                let mut began = self.time - from;
+                for Spell { keep, change, ended } in spells {
+                    // Nothing heated it meanwhile, but underground it was as warm as the ground.
+                    let thaw = ground.thaw(began, ended);
+                    let melts = |world: &Self, p: IVec3| {
+                        world.depth(p).map_or((-change).max(0.0), |depth| thaw(depth) * MELT_RATE)
+                    };
+                    for i in 0..(change / step).ceil().max(1.0) as u32 {
+                        let falls = part(change, i);
+                        let (melts, keep) = if i == 0 { (Some(&melts as Melt), keep) } else { (None, 1.0) };
+                        self.snow_on_chunk(pos, |_| falls, melts, keep, turn, false);
+                        turn += 1;
+                    }
+                    began = ended;
+                }
+            }
         }
-        self.unslid.extend(chunks);
-        self.shed_snow();
     }
 
     /// Add this many layers of snow everywhere under the clouds that's loaded, or melt them if it's negative.
