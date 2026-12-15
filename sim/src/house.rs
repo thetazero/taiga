@@ -666,6 +666,7 @@ impl House {
     /// A new world with the house from `old` in it, the date, and everyone who ever played there, with what they have.
     pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
+        sim.mode = old.mode;
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
         sim.world.warm_age = old.world.warm_age;
         self.put(old, &mut sim, spot);
@@ -674,6 +675,7 @@ impl House {
             let mut person = Person::new(was.id, was.player.pos);
             person.player.look(was.player.yaw, was.player.pitch);
             (person.winters, person.won, person.death) = (was.winters, was.won, was.death);
+            person.died_at = was.died_at;
             (person.vitals, person.inventory, person.bed) = (was.vitals, was.inventory.clone(), was.bed);
             sim.trade(&mut person);
             self.settle(&mut sim, spot);
@@ -682,6 +684,7 @@ impl House {
         }
         sim.id = old.id;
         (sim.winters, sim.won, sim.death) = (old.winters, old.won, old.death);
+        sim.died_at = old.died_at;
         (sim.vitals, sim.inventory, sim.bed) = (old.vitals, std::mem::take(&mut old.inventory), old.bed);
         sim.player = Player::at(old.player.pos);
         sim.player.look(old.player.yaw, old.player.pitch);

@@ -134,9 +134,13 @@ impl Sim {
                 self.clear_cursor();
                 self.open_chest = None;
             }
-            // They may have asked twice.
-            Action::Respawn if self.death.is_some() => self.respawn(),
-            Action::Respawn => {}
+            Action::Respawn => {
+                self.count_down();
+                // They may have asked twice.
+                if self.death.is_some() && self.out_for == 0 {
+                    self.respawn();
+                }
+            }
             Action::CarryOn => self.carry_on(),
             Action::Spectate => {
                 let body = self.player.body;

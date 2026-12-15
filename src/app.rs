@@ -334,9 +334,14 @@ impl App {
                     globe.reseed(worlds::new_seed());
                 }
             }
-            menu::Action::Create(name, seed) => {
+            menu::Action::OtherMode => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.mode = menu.mode.other();
+                }
+            }
+            menu::Action::Create(name, seed, mode) => {
                 let file = worlds::named(Path::new(worlds::FOLDER), &name);
-                if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed))) {
+                if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed, mode))) {
                     // With what was typed still there.
                     if let hud::Screen::Menu(menu) = &mut self.mode {
                         menu.error = Some(error);
@@ -852,6 +857,8 @@ impl App {
             KeyCode::KeyM if !open && can_open => self.open_map(),
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
             KeyCode::Escape => self.pause(),
+            // They're out: there's nothing to do but wait.
+            _ if self.client.out_for > 0 => {}
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.death.is_some() => self.client.act(Action::Respawn),
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.won => self.client.act(Action::CarryOn),
             KeyCode::KeyT => {
@@ -963,6 +970,7 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use taiga_sim::Mode;
     use taiga_sim::PlayerId;
     use taiga_sim::server::Host;
 
@@ -988,7 +996,7 @@ mod tests {
             App::new(Settings::default(), Identity { player: PlayerId(31), address: String::new() }, Audio::silent());
 
         // One here, which can be loaded again right away.
-        for world in [Start::New(file.clone(), 1), Start::Load(file.clone())] {
+        for world in [Start::New(file.clone(), 1, Mode::Normal), Start::Load(file.clone())] {
             app.enter(start(world));
             pass(&mut app);
             assert!(page(&app).is_none() && app.is_playing);
