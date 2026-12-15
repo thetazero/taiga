@@ -323,6 +323,9 @@ blocks! {
     StoneUpsideDownStairsEast = "upside-down stone brick stairs up to the east",
     StoneUpsideDownStairsSouth = "upside-down stone brick stairs up to the south",
     StoneUpsideDownStairsWest = "upside-down stone brick stairs up to the west",
+    /// Laid along z, which is also the item, or x. What shape they have depends on what's around them: see `rails`.
+    Rails = "rails",
+    RailsX = "rails along x",
 }
 
 /// What's built in several shapes of the same thing.
@@ -382,7 +385,7 @@ const LOGS: [[Block; 3]; 9] = [
 pub const THIN_LOG: f32 = 6.0 / 16.0;
 
 /// North, east, south and west.
-const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
+pub(crate) const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
 
 /// How stairs are put. What shape that makes also depends on what's next to them: see `shape::Steps`.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -501,6 +504,7 @@ impl Block {
             None if self.bed().is_some() => Block::Bed,
             None if self.is_door() => Block::Door,
             None if self == Block::OpenGate => Block::Gate,
+            None if self.rails().is_some() => Block::Rails,
             None if self.is_campfire() => Block::Campfire,
             None if self.torch().is_some() => Block::Torch,
             None if self.is_beehive() => Block::Beehive,
@@ -551,6 +555,7 @@ impl Block {
             || self.is_open_door()
             || self.is_campfire()
             || self.torch().is_some()
+            || self.rails().is_some()
             || self.is_plant()
             || self.is_thin_snow())
     }
@@ -841,6 +846,7 @@ impl Block {
             || self.is_low_ice()
             || matches!(self, Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
+            || self.rails().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 

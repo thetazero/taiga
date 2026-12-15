@@ -1,4 +1,4 @@
-//! Sleds, with the crates on them, and the ropes of those that are pulled.
+//! Sleds and carts, with the crates on them, and the ropes of those that are pulled.
 
 use crate::animals;
 use crate::crates;
@@ -6,14 +6,16 @@ use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box, crate_boxes};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
-use taiga_sim::sleds::{CRATE_SIZE, FRAME, Puller, Sled};
-use taiga_sim::{Block, Point, Sim};
+use std::f32::consts::FRAC_PI_4;
+use taiga_sim::sleds::{AXLE, CART_FRAME, FRAME, Puller};
+use taiga_sim::{Block, Metal, Point, Sim};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 96.0;
 /// Where the rope is tied to the sled, how far to each side if a deer pulls it, and where the player holds it, above
 /// their feet.
 const TIED: Vec3 = Vec3::new(0.0, 0.34, -0.95);
+const CART_TIED: Vec3 = Vec3::new(0.0, 0.3, -0.54);
 const APART: f32 = 0.45;
 const HELD: f32 = 0.9;
 
@@ -21,20 +23,25 @@ const HELD: f32 = 0.9;
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     for (n, sled) in sim.sleds.iter().enumerate() {
-        let (pos, yaw) = sled.drawn(t);
+        let pos = sled.drawn(t).0;
         if pos.distance(eye) > SEEN {
             continue;
         }
         let pos = pos.raw();
         let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
         let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.5) };
-        let turn = Sled::turn(yaw);
+        let turn = sled.turned(t);
         let place = |p: Vec3| pos + turn * p;
-        frame(&mut out, lit, place);
+        let tied = if sled.wheels { CART_TIED } else { TIED };
+        if sled.wheels {
+            cart(&mut out, lit, place);
+        } else {
+            frame(&mut out, lit, place);
+        }
         for (i, loaded) in sled.crates.iter().enumerate() {
             let Some(loaded) = loaded else { continue };
             // From the corner of a whole one.
-            let on = |p: Vec3| place(Sled::crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * CRATE_SIZE);
+            let on = |p: Vec3| place(sled.crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * sled.crate_size());
             crate_boxes(&mut out, lit, on);
             if let Some(stored) = &loaded.stored {
                 crates::fill(&mut out, stored, IVec3::new(n as i32, 0, i as i32), lit, on);
@@ -44,13 +51,13 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             Some(Puller::Player(id)) => {
                 if let Some(who) = sim.someone(id).filter(|p| !p.is_dead) {
                     let hand = who.player.previous_pos.lerp(who.player.pos, t).near(pos).raw() + Vec3::Y * HELD;
-                    rope(&mut out, lit, place(TIED), hand);
+                    rope(&mut out, lit, place(tied), hand);
                 }
             }
             Some(Puller::Animal(id)) => {
                 if let Some(deer) = sim.animals.all.iter().find(|a| a.life.id == id && !a.is_dead()) {
                     for (side, to) in [-APART, APART].into_iter().zip(animals::strap(sim, deer, t)) {
-                        rope(&mut out, lit, place(TIED + Vec3::X * side), Point::from(to).near(pos).raw());
+                        rope(&mut out, lit, place(tied + Vec3::X * side), Point::from(to).near(pos).raw());
                     }
                 }
             }
@@ -92,6 +99,38 @@ fn frame(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     }
 }
 
+fn cart(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let [boards, wood] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
+    let metal = textures::metal(Metal::Copper);
+    let (min, max) = CART_FRAME;
+    let mut add = |from: [f32; 3], to: [f32; 3], layer: u8| {
+        add_box(out, Vec3::from(from), Vec3::from(to), layer, lit, &place);
+    };
+    let deck = max.y - 0.07;
+    // Beams along it, and one across at each end.
+    for x in [-0.24, 0.16] {
+        add([x, 0.2, min.z + 0.07], [x + 0.08, deck, max.z - 0.07], wood);
+    }
+    for z in [min.z, max.z - 0.08] {
+        add([min.x + 0.04, 0.22, z], [max.x - 0.04, max.y + 0.03, z + 0.08], wood);
+    }
+    for i in 0..4 {
+        let z = -0.43 + i as f32 * 0.217;
+        add([min.x, deck, z], [max.x, max.y, z + 0.2], boards);
+    }
+    for z in [-AXLE, AXLE] {
+        add([-0.38, 0.11, z - 0.025], [0.38, 0.16, z + 0.025], metal);
+    }
+    // Wheels: two squares, one of them turned, make eight sides.
+    for (z, x) in [-AXLE, AXLE].into_iter().flat_map(|z| [-0.31, 0.31].map(|x| (z, x))) {
+        for (turn, wide) in [(0.0, 0.035), (FRAC_PI_4, 0.03)] {
+            let turn = Quat::from_rotation_x(turn);
+            let half = Vec3::new(wide, 0.125, 0.125);
+            add_box(out, -half, half, wood, lit, |p| place(Vec3::new(x, 0.135, z) + turn * p));
+        }
+    }
+}
+
 /// It sags a bit.
 fn rope(out: &mut Vec<Vertex>, lit: Lit, from: Vec3, to: Vec3) {
     const PIECES: u32 = 8;
@@ -111,15 +150,30 @@ fn rope(out: &mut Vec<Vertex>, lit: Lit, from: Vec3, to: Vec3) {
 mod tests {
     use super::*;
     use crate::flicker;
+    use taiga_sim::Sled;
 
     #[test]
     fn does_not_flicker() {
         let lit = Lit { shade: 1.0, level: crate::light::Level::OUTDOORS };
-        let mut out = Vec::new();
-        frame(&mut out, lit, |p| p);
-        for i in 0..Sled::at(Vec3::ZERO, 0.0).crates.len() {
-            crate_boxes(&mut out, lit, |p| Sled::crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * CRATE_SIZE);
+        for sled in [Sled::at(Vec3::ZERO, 0.0), Sled::cart_at(Vec3::ZERO, 0.0)] {
+            let mut out = Vec::new();
+            if sled.wheels {
+                cart(&mut out, lit, |p| p);
+            } else {
+                frame(&mut out, lit, |p| p);
+            }
+            for i in 0..sled.crates.len() {
+                crate_boxes(&mut out, lit, |p| sled.crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * sled.crate_size());
+            }
+            // The deck hides what stands on it from below.
+            let (min, max) = sled.frame();
+            let deck = flicker::Solid::new(min.with_y(max.y - 0.07), max + Vec3::Y * 0.002);
+            assert_eq!(
+                flicker::find(&out, if sled.wheels { vec![deck] } else { vec![] }),
+                [],
+                "wheels: {}",
+                sled.wheels
+            );
         }
-        assert_eq!(flicker::find(&out, vec![]), []);
     }
 }
