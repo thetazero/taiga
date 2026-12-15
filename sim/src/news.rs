@@ -202,6 +202,8 @@ const _: fn(Sim) = |sim| {
         bed: _,
         treading: _,
         ticks: _,
+        // It works that out by itself.
+        drifted: _,
     } = sim;
 };
 
@@ -514,9 +516,11 @@ impl News {
         }
         seen.world.centers = self.centers;
         seen.others = self.others.into_iter().map(Look::person).collect();
+        let before = seen.time;
         self.same.learn(seen);
         seen.death = self.death.map_or(seen.death, |new| new.0);
         seen.world.time = seen.time;
+        seen.drift_on(seen.time - before);
         if let Some((chest,)) = self.chest {
             seen.chests = chest.into_iter().collect();
         }

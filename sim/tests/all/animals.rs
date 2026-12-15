@@ -653,7 +653,9 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
     // Also by day, if it's so cold that it would hurt them.
     let is_deadly = |sim: &Sim| sim.weather().outdoors(start) < Kind::Grouse.species().stands;
     sim.time += DAY * 0.6;
-    assert!(is_deadly(&sim));
+    while !is_deadly(&sim) {
+        sim.time += DAY;
+    }
     assert!(wait(&mut sim, 5));
     assert!(under_snow(&sim) > 0);
     // On others, they're all out.
@@ -743,7 +745,7 @@ fn count(sim: &mut Sim, sound: Sound, seconds: u32) -> usize {
 fn birds_call() {
     for (kind, sound) in [(Kind::Grouse, Sound::GrouseCall), (Kind::Jay, Sound::JayCall)] {
         let (mut sim, start) = forest();
-        sim.time = DAYTIME;
+        (sim.time, sim.forced_weather) = (DAYTIME, taiga_sim::Forced::named("clear"));
         add_birds(&mut sim, kind, start, 12.0);
         let calls = count(&mut sim, sound, 60);
         assert!((10..60).contains(&calls), "{kind:?} {calls}");

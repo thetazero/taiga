@@ -347,9 +347,9 @@ mod tests {
     fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
         let p = Vec3::new(0.0, WATER_LEVEL as f32, 0.0);
         let come_back = |day: f64| Past::new(1, day * DAY).over_water(p).over(Water::default(), 1, 0.0, 1.0);
-        let (mut water, mut snow) = come_back(8.5);
+        let (mut water, mut snow) = come_back(7.0);
         let mut stages = vec![frozen(water.ice)];
-        let days = Past::since(1, 8.5 * DAY, 14.5 * DAY).over_water(p);
+        let days = Past::since(1, 7.0 * DAY, 14.5 * DAY).over_water(p);
         let mut passed = 0.0;
         for step in &days.steps {
             (water, snow) = PastAir { steps: vec![*step], ..days }.over(water, 1, snow, 1.0);
@@ -362,6 +362,6 @@ mod tests {
             }
         }
         assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
-        assert!(frozen(come_back(8.5 + passed / DAY + 1.0).0.ice).is_ice());
+        assert!(frozen(come_back(7.0 + passed / DAY + 1.0).0.ice).is_ice());
     }
 }
