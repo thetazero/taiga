@@ -39,7 +39,6 @@ pub mod forage;
 mod geese;
 pub mod generate;
 pub mod grass;
-mod ground;
 pub mod hands;
 pub mod hash;
 pub mod heat;
@@ -95,6 +94,7 @@ pub mod torches;
 pub mod torus;
 mod trees;
 pub mod turning;
+mod turns;
 mod veins;
 pub mod vitals;
 pub mod walker;
@@ -389,7 +389,7 @@ impl Sim {
         self.world.time = self.time;
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
-        self.world.change_snow(&weather, &self.heat);
+        self.world.pass_weather(&weather, &self.heat);
         self.world.settle_snow();
         self.world.age_grass(&weather);
         if season == Season::Winter {
@@ -455,16 +455,7 @@ impl Sim {
     }
 
     fn tick_heat(&mut self, dt: f32) {
-        let heads: Vec<_> = self.everyone().map(|p| p.player.head()).collect();
-        let weather = self.weather();
-        let warm: Vec<_> = self.warm().collect();
-        let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
-        let grows = self.crops.keys().copied();
-        self.heat.tick(&self.world, &heads, grows, fires.into_iter(), &warm, &weather, dt);
-        self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
-        self.warm_water();
-        self.melt_ice();
-        self.know_far_ground();
+        self.pass_heat(dt);
         self.tick_crops(dt);
         self.spoil_food(dt);
     }

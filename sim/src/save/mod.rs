@@ -22,7 +22,8 @@ use crate::ecology::{AreaPos, Roamer};
 use crate::food::{self, Hung};
 use crate::generate::Species;
 use crate::hash::{HashMap, HashSet};
-use crate::ice::{self, Melting};
+use crate::heat;
+use crate::ice::Melting;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
 use crate::sleds::Puller;
@@ -70,7 +71,7 @@ impl Snapshot {
 struct Parts {
     blocks: Option<Arc<crate::chunk::Chunk>>,
     snowed: Option<f64>,
-    waters: Option<Arc<Vec<ice::Water>>>,
+    waters: Option<Arc<Vec<heat::Water>>>,
     buried: Option<Arc<Places<IVec3, u8>>>,
     fills: Option<Arc<Places<IVec3, u8>>>,
     cut: Option<Arc<Places<IVec3, f64>>>,
@@ -120,7 +121,7 @@ impl Parts {
             chunk.lakes = blocks.lakes().to_vec();
         }
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
-            let ice::Water { top, bottom, ice } = run[0];
+            let heat::Water { top, bottom, ice } = run[0];
             chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice });
         }
         chunk.buried = sorted(&self.buried);
@@ -672,7 +673,7 @@ impl Sim {
             let snowed = if is_caught_up { save.state.caught_up_at } else { chunk.snowed.unwrap_or(self.time - YEAR) };
             world.snowed.insert(pos, snowed);
             let runs =
-                chunk.waters.iter().map(|w| (w.columns, ice::Water { top: w.top, bottom: w.bottom, ice: w.ice }));
+                chunk.waters.iter().map(|w| (w.columns, heat::Water { top: w.top, bottom: w.bottom, ice: w.ice }));
             let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
             if waters.len() == (SIZE * SIZE) as usize {
                 world.waters.insert(pos, waters);

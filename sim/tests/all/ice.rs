@@ -1,7 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::ice::Water;
+use taiga_sim::heat::Water;
 use taiga_sim::places::same;
 use taiga_sim::snow::Past;
 use taiga_sim::{Block, DAY, Input, Item, Point, Sim, made};

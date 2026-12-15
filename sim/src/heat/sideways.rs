@@ -1,16 +1,14 @@
 //! Heat that passes sideways between columns of ground and water beside each other. What's at the same height touches, be
 //! it ground or water, and heat passes by how much of it does, and by what both keep in.
 
-use super::{Column, Ground, LAYERS, THICK, index};
+use super::ground::{Column, Ground, LAYERS, THICK, between, index};
+use super::passing::{EARTH, EARTH_MASS, TOUCHING, WATER_MASS, passes};
+use super::water::{DEEPEST, Water, mass_below};
 use crate::chunk::{ChunkPos, SIZE};
-use crate::heat::{EARTH_CONDUCTIVITY, EARTH_MASS, WATER_MASS};
-use crate::ice::{DEEPEST, TOUCHING, Water, mass_below};
 use crate::{Block, World};
 use glam::IVec3;
 use std::ops::Range;
 
-/// What half a block of ground keeps in.
-const EARTH: f32 = 0.5 / EARTH_CONDUCTIVITY;
 /// How far around a chunk matters to how warm its ground is at first, in blocks.
 const MARGIN: i32 = 5;
 /// How many times that's gone over at most, and how little has to change to be done sooner, in degrees.
@@ -126,8 +124,7 @@ impl Columns {
         for (column, over) in self.columns.iter().zip(over).filter(|(c, _)| !c.is_empty()) {
             passes[column.start] += over;
             links.extend(
-                (1..LAYERS)
-                    .map(|i| Link { parts: [column.start + i - 1, column.start + i], passes: super::between(i) }),
+                (1..LAYERS).map(|i| Link { parts: [column.start + i - 1, column.start + i], passes: between(i) }),
             );
         }
         for link in &links {
@@ -175,7 +172,7 @@ impl Columns {
 /// The heat that passes between two parts of columns beside each other, per degree of difference.
 fn touching(a: &Part, b: &Part) -> f32 {
     let height = a.high.min(b.high) - a.low.max(b.low);
-    height.max(0) as f32 / (a.resistance + b.resistance)
+    height.max(0) as f32 * passes(a.resistance, b.resistance)
 }
 
 /// The columns of a chunk and so many around it, along x, then z.
@@ -264,7 +261,7 @@ impl World {
             .filter_map(|(at, i)| {
                 let water = columns.columns[i].clone().nth(LAYERS)?;
                 let p = corner + IVec3::new(at / SIZE, columns.parts[water].low, at % SIZE);
-                // Roofed over, it stays as it is, as in `ice.rs`.
+                // Roofed over, it stays as it is, as in `water.rs`.
                 let depth = self.open_water(p)?;
                 Some((p, got[water], got[water + 1] / mass_below(depth)))
             })
@@ -357,7 +354,7 @@ mod tests {
         let first = later.columns[8].start;
         let got = pass(&mut later, 1)[first] / 60.0;
         let [top, below, ..] = columns.layers(8);
-        let lost = top * over + (top - below) * super::super::between(1);
+        let lost = top * over + (top - below) * between(1);
         assert!((got / lost - 1.0).abs() < 0.1, "{got} {lost}");
     }
 
