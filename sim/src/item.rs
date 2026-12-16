@@ -1426,31 +1426,14 @@ const PLANKS_FROM_LOGS: &[Recipe] = planks!(
     ThinBirchLog: 2 BirchPlanks
 );
 
-/// What's made of planks, of those of each wood. If it's of sticks, so that it's there before there's an axe, any wood will
-/// do, and it's as if that were spruce. For the look of another, one of its planks goes in place of two of them.
+/// What's made of planks, of those of each wood.
 macro_rules! of_each_wood {
-    ($group:ident $count:literal, $made:ident, $planks:ident $n:literal $(, $item:ident $of_it:expr)*) => {
+    ($group:ident $count:literal, $made:ident, $planks:ident $n:literal $(, $item:ident $of_it:literal)*) => {
         Recipe {
             group: Group::$group,
             makes: (Item::Block(Block::$made), $count),
             needs: &[(One(Item::Block(Block::$planks)), $n) $(, (One(Item::$item), $of_it))*],
         }
-    };
-    (
-        $group:ident $count:literal [$spruce:ident $pine:ident $larch:ident $birch:ident $dead:ident]:
-        sticks $sticks:literal, $item:ident $n:literal
-    ) => {
-        [
-            Recipe {
-                group: Group::$group,
-                makes: (Item::Block(Block::$spruce), $count),
-                needs: &[(One(Item::Stick), $sticks), (One(Item::$item), $n)],
-            },
-            of_each_wood!($group $count, $pine, PinePlanks 1, Stick $sticks - 2, $item $n),
-            of_each_wood!($group $count, $larch, LarchPlanks 1, Stick $sticks - 2, $item $n),
-            of_each_wood!($group $count, $birch, BirchPlanks 1, Stick $sticks - 2, $item $n),
-            of_each_wood!($group $count, $dead, DeadPlanks 1, Stick $sticks - 2, $item $n),
-        ]
     };
     (
         $group:ident $count:literal [$spruce:ident $pine:ident $larch:ident $birch:ident $dead:ident]:
@@ -1470,13 +1453,13 @@ const WOODEN: [[Recipe; Wood::ALL.len()]; 10] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
     of_each_wood!(Building 1 [Door PineDoor LarchDoor BirchDoor DeadDoor]: planks 3),
-    of_each_wood!(Building 1 [Window PineWindow LarchWindow BirchWindow DeadWindow]: sticks 4, Rawhide 1),
-    of_each_wood!(Building 3 [Ladder PineLadder LarchLadder BirchLadder DeadLadder]: sticks 6, Fiber 3),
+    of_each_wood!(Building 1 [Window PineWindow LarchWindow BirchWindow DeadWindow]: planks 2, Rawhide 1),
+    of_each_wood!(Building 3 [Ladder PineLadder LarchLadder BirchLadder DeadLadder]: planks 3, Fiber 3),
     of_each_wood!(Building 2 [Fence PineFence LarchFence BirchFence DeadFence]: planks 1, Stick 2),
     of_each_wood!(Building 1 [Gate PineGate LarchGate BirchGate DeadGate]: planks 2, Stick 2),
     of_each_wood!(Home 1 [Crate PineCrate LarchCrate BirchCrate DeadCrate]: planks 4, Stick 2),
     of_each_wood!(Home 1 [Chest PineChest LarchChest BirchChest DeadChest]: planks 6, Fiber 4),
-    of_each_wood!(Home 1 [Rack PineRack LarchRack BirchRack DeadRack]: sticks 4, Fiber 2),
+    of_each_wood!(Home 1 [Rack PineRack LarchRack BirchRack DeadRack]: planks 2, Fiber 2),
 ];
 
 /// The armor of each metal.

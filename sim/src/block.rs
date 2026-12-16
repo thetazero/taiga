@@ -145,9 +145,9 @@ blocks! {
     /// Holds one kind of anything. What's in it is in `Sim::crates`.
     Crate = "spruce crate",
     /// Rawhide in a frame. Light gets through, but it can't be seen through.
-    Window = "rawhide window",
+    Window = "spruce rawhide window",
     /// To hang food and hides on, to dry or in smoke. That's in `Sim::crates` too.
-    Rack = "rack",
+    Rack = "spruce rack",
     /// Holds a few of many kinds of things. They're in `Sim::chests`.
     Chest = "spruce chest",
     Campfire = "campfire",
@@ -346,7 +346,7 @@ blocks! {
     Windmill = "windmill",
     WindmillX = "windmill along x",
     /// By where the wall is that it's on: in the order of `WAYS`. The first is also the item.
-    Ladder = "ladder",
+    Ladder = "spruce ladder",
     LadderEast = "ladder on a wall to the east",
     LadderSouth = "ladder on a wall to the south",
     LadderWest = "ladder on a wall to the west",
@@ -788,6 +788,9 @@ impl Block {
             "door" => Block::Door.name(),
             "crate" => Block::Crate.name(),
             "chest" => Block::Chest.name(),
+            "rawhide window" => Block::Window.name(),
+            "rack" => Block::Rack.name(),
+            "ladder" => Block::Ladder.name(),
             _ => name,
         };
         Self::ALL.iter().copied().find(|b| b.name() == name)

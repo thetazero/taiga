@@ -165,11 +165,7 @@ mod tests {
             assert_eq!((count, burns(recipe)), (of_spruce.makes.1, burns(of_spruce)), "{made:?}");
             let planks = |item: Item| matches!(item, Item::Block(block) if block.is_planks());
             let mut takes = recipe.needs.iter().flat_map(|(need, _)| need.items()).filter(|&&item| planks(item));
-            match takes.next() {
-                Some(&item) => assert!(item == Item::Block(wood.planks()) && takes.next().is_none(), "{made:?}"),
-                // Of sticks.
-                None => assert_eq!(wood, Wood::Spruce, "{made:?}"),
-            }
+            assert_eq!((takes.next(), takes.next()), (Some(&Item::Block(wood.planks())), None), "{made:?}");
         }
     }
 
@@ -183,6 +179,9 @@ mod tests {
             ("door", Block::Door),
             ("crate", Block::Crate),
             ("chest", Block::Chest),
+            ("rawhide window", Block::Window),
+            ("rack", Block::Rack),
+            ("ladder", Block::Ladder),
         ] {
             assert_eq!((Block::named(before), Item::named(before)), (Some(now), Some(Item::Block(now))));
         }
