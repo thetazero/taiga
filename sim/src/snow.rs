@@ -480,6 +480,13 @@ impl World {
         }
     }
 
+    /// Keep what a chunk is like before its snow changes, for `log_snow`. If it changed already since that, this is too late.
+    pub(crate) fn note_before_snow(&mut self, pos: ChunkPos) {
+        if !self.before_snow.contains_key(&pos) {
+            self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
+        }
+    }
+
     /// Snow falls and melts in a chunk for some seconds, which is its turn for the so manieth time.
     pub(crate) fn pass_snow(&mut self, pos: ChunkPos, weather: &Weather, heat: &Heat, seconds: f32, turn: u32) {
         let heights = self.heights(pos);
@@ -495,7 +502,7 @@ impl World {
             let warmth = heat.temperature_by(world, || outdoors.at(p.y), p) + heat.radiation_on_snow(world, p) + sun;
             warmth.max(0.0) * MELT_RATE * seconds
         };
-        self.before_snow.insert(pos, (self.chunks[&pos].clone(), self.buried_in(pos)));
+        self.note_before_snow(pos);
         let (keep, way) = (1.0 - SETTLE_RATE * seconds, weather.at(self.middle(pos)).way);
         self.snow_on_chunk(pos, |p| falls.at(p.y), Some(&melts), keep, way, turn, true);
     }
@@ -986,6 +993,20 @@ mod tests {
                 assert!((all - by_spells).abs() < 0.1, "{seed} {day} {first}: {all} {by_spells}");
             }
         }
+    }
+
+    #[test]
+    fn all_that_changed_since_snow_was_last_logged_is() {
+        let mut world = made::world(1, 2);
+        let p = world.prepare(0, 0).floor().as_ivec3();
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let known = world.log().len();
+        // As when snow slides there before it's the chunk's turn.
+        world.note_before_snow(pos);
+        world.bury(p, 2);
+        world.note_before_snow(pos);
+        world.log_snow();
+        assert_eq!(world.log().len(), known + 1);
     }
 
     #[test]

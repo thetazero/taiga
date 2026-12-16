@@ -2057,6 +2057,7 @@ dependencies = [
  "cpal",
  "font8x8",
  "glam",
+ "half",
  "png",
  "pollster",
  "taiga-sim",

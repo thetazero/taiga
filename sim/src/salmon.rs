@@ -6,6 +6,7 @@ use crate::climate::day_of_year;
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
 use crate::noise::{hash01, place_hash01};
+use crate::places::Place;
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
 use crate::{Block, Flat, Land, Point, Sim, World, heading, lakes};
@@ -141,7 +142,7 @@ pub(crate) fn swim_far(land: &Land, from: Vec2, time: f64, random: &mut Random) 
 /// Rivers that some swim up: both ends of each part, the lower one last.
 fn parts(land: &Land, places: impl Iterator<Item = Vec2>) -> Vec<(Vec2, Vec2)> {
     let seed = land.seed;
-    let ids: HashSet<_> = places.map(|p| lakes::basin(seed, p.x, p.y).id).collect();
+    let ids: HashSet<_> = places.map(|p| lakes::basin(seed, p.x, p.y).id.wrapped()).collect();
     let mut ids: Vec<_> = ids.into_iter().collect();
     ids.sort_unstable();
     let wide = |all: &[Stretch]| -> Vec<_> { all.iter().filter(|s| s.half >= WIDE).map(|s| (s.from, s.to)).collect() };

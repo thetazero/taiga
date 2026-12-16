@@ -295,7 +295,9 @@ fn some_hillsides_have_caves() {
 /// All of a cave can be walked to from its mouth, and it's under a roof.
 #[test]
 fn caves_can_be_walked_into() {
-    for cave in caves::near(1, -600, -600, 1200) {
+    let caves = caves::near(1, -600, -600, 1200);
+    assert!(!caves.is_empty());
+    for cave in caves {
         let mouth = (cave.mouth.x, cave.mouth.z);
         let mut seen = HashSet::from([mouth]);
         let mut queue = VecDeque::from([mouth]);
