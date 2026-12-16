@@ -338,7 +338,9 @@ impl Kind {
             Kind::Deer => 4,
             Kind::Bear => 6,
             Kind::IceDragon => 8,
-            Kind::CaveSpider | Kind::Beetle => 0,
+            Kind::CaveSpider => 0,
+            // Its shell, which is as good as one.
+            Kind::Beetle => 1,
             _ => 1,
         }
     }
