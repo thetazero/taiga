@@ -123,8 +123,9 @@ impl Laid {
         self.0.iter().flatten().map(|thing| thing.stored.weight()).sum()
     }
 
-    pub(crate) fn has_food(&self) -> bool {
-        self.0.iter().flatten().any(|thing| thing.stored.item.keeps().is_some())
+    /// The first food on it.
+    pub(crate) fn food(&self) -> Option<Item> {
+        self.0.iter().flatten().map(|thing| thing.stored.item).find(|item| item.keeps().is_some())
     }
 
     /// The candles on it, and in which slots they are.

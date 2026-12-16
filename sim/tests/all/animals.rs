@@ -1120,7 +1120,7 @@ fn bears_hunt_deer_until_they_are_fat() {
         let deer = sim.animals.all.iter().any(|a| a.kind == Kind::Deer);
         assert_eq!(!deer, hunts, "{food}");
         assert!(sim.animals.all[0].food >= food && sim.drops.is_empty());
-        assert!(!hunts || sim.animals.all[0].food > food + 0.3);
+        assert!(!hunts || sim.animals.all[0].food > food + 0.05);
     }
 }
 

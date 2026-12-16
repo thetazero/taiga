@@ -898,7 +898,7 @@ impl Boat {
 
     /// Where food is in it.
     pub(crate) fn food(&self) -> Option<(usize, usize)> {
-        let is_crate = |f: &Option<Fitting>| matches!(f, Some(Fitting::Crate(l)) if l.has_food());
+        let is_crate = |f: &Option<Fitting>| matches!(f, Some(Fitting::Crate(l)) if l.food().is_some());
         let found = |(i, s): (usize, &Section)| Some((i, s.room.iter().position(is_crate)?));
         self.sections.iter().enumerate().find_map(found)
     }
