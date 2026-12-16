@@ -135,6 +135,8 @@ pub struct Heat {
     /// Seconds since the last sweep.
     unswept: f32,
     no_rooms: NoRooms,
+    /// Rooms with smoke whose land isn't there now. It's back in them once that is.
+    away: Vec<Room>,
 }
 
 impl Default for Heat {
@@ -153,6 +155,7 @@ impl Default for Heat {
             sheltered: Vec::new(),
             unswept: 0.0,
             no_rooms: NoRooms::default(),
+            away: Vec::new(),
         }
     }
 }
@@ -244,6 +247,7 @@ impl Heat {
                 ((r.temperature - world.unheated(weather, p)).abs() > 1.0).then_some(p)
             })
             .collect();
+        let smoky = self.smoky_rooms(world);
         let no_rooms = &mut self.no_rooms;
         no_rooms.pass();
         let mut find = |start: IVec3, rooms: &mut Vec<Room>| {
@@ -266,6 +270,9 @@ impl Heat {
             if let Some(i) = find(fire, &mut rooms) {
                 // What it gives off otherwise is already counted.
                 rooms[i].heat += (1.0 - RADIATED) * heat * (burns - 1.0);
+                if block.has_flames() {
+                    rooms[i].add_smoke(fire, burns - 1.0);
+                }
             } else {
                 open_fires.push(fire);
             }
@@ -274,6 +281,11 @@ impl Heat {
         self.flames.extend(flames.filter(|f| world.at(f.at.floor().as_ivec3()).is_some()));
         for start in left {
             find(start, &mut rooms);
+        }
+        for old in &smoky {
+            // There may be a wall through it by now. If it's open to the sky, there's no need to ask for each cell.
+            let air = old.smoky.iter().filter(|&&p| world.at(p).is_some_and(|b| material(b).is_none()));
+            air.copied().take_while(|&p| find(p, &mut rooms).is_some()).for_each(drop);
         }
         let (in_burrows, elsewhere): (Vec<&Warm>, Vec<_>) = warm.iter().partition(|w| w.in_burrow);
         for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
@@ -340,12 +352,8 @@ impl Heat {
             let air = |&p: &IVec3| self.blocks.at(p).unwrap_or_else(|| world.unheated(weather, p));
             room.temperature = room.cells.iter().map(air).sum::<f32>() / room.cells.len() as f32;
             // So does its smoke.
-            let kept = |old: &Room| {
-                let shared = if old.smoke > 0.0 { old.cells.intersection(&room.cells).count() } else { 0 };
-                old.smoke * shared as f32 / old.cells.len() as f32
-            };
-            room.smoke = self.rooms.iter().map(kept).sum();
-            room.fill(self.rooms.iter().flat_map(|old| old.smoky.iter().copied()), dt);
+            room.smoke = smoky.iter().map(|old| old.smoke_for(world, room)).sum();
+            room.fill(smoky.iter().flat_map(|old| old.smoky.iter().copied()), dt);
         }
         if self.unswept >= SWEEP {
             self.unswept -= SWEEP;
@@ -359,6 +367,24 @@ impl Heat {
             self.blocks.sweep(world, &mut rooms, &[&self.caught, &sunlit], weather);
         }
         self.rooms = Rooms(Arc::new(rooms));
+    }
+
+    /// What smoke there was in rooms, and where, if their land is there. The rest is kept for when it is.
+    fn smoky_rooms(&mut self, world: &World) -> Vec<Room> {
+        let all = std::mem::take(&mut self.away).into_iter();
+        let now = self.rooms.iter().filter(|r| r.smoke > 0.0).map(Room::only_smoke);
+        let (there, away): (Vec<_>, Vec<_>) = all.chain(now).partition(|r| r.is_there(world));
+        for room in away {
+            // More may come to the same one while it's at the edge of the land that's there.
+            match self.away.iter_mut().find(|r| r.cells.intersection(&room.cells).next().is_some()) {
+                Some(same) => {
+                    same.smoke = (same.smoke + room.smoke).min(same.cells.len() as f32);
+                    same.smoky = same.cells.clone();
+                }
+                None => self.away.push(room),
+            }
+        }
+        there
     }
 
     /// How warm it is where a player is, who stands here and whose head is in this cell.
@@ -425,6 +451,20 @@ impl Heat {
     /// Every simulated section, and the temperatures in it, for saving.
     pub(crate) fn saved(&self) -> impl Iterator<Item = (IVec3, &[u32])> {
         self.blocks.sections.iter().map(|(&s, section)| (s, &section.temperatures[..]))
+    }
+
+    /// The cells of every room with smoke in it, those where that is, and how much there is, for saving.
+    pub(crate) fn saved_smoke(&self) -> impl Iterator<Item = (Vec<IVec3>, Vec<IVec3>, f32)> {
+        let rooms = self.rooms.iter().chain(&self.away).filter(|r| r.smoke > 0.0);
+        rooms.map(|r| (r.cells.iter().copied().collect(), r.smoke().map(|s| s.0).collect(), r.smoke))
+    }
+
+    /// Put back a room's smoke that was saved.
+    pub(crate) fn restore_smoke(&mut self, cells: &[IVec3], smoky: &[IVec3], smoke: f32) {
+        let cells = PlaceSet::from_iter(cells.iter().copied());
+        if smoke > 0.0 && smoke <= cells.len() as f32 {
+            self.away.push(Room { cells, smoky: smoky.iter().copied().collect(), smoke, ..Room::default() });
+        }
     }
 
     /// Bring along what another world's `heat` has in the sections that a place is in. `to` is where a cell goes in
