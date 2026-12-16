@@ -473,7 +473,7 @@ impl Sim {
         if self.flows {
             self.world.tick_water(&centers, self.ticks);
         }
-        self.each(Self::drop_sticks);
+        self.drop_sticks();
         self.tick_trees();
         self.each_up(Self::tread);
         self.each_up(|sim| {
