@@ -5,6 +5,7 @@ use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
 use crate::body::{STEP, cells_between, columns_between};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::digging::Claws;
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::torus::{near, off};
@@ -27,10 +28,8 @@ pub(crate) const LOOKS_QUICKLY: u32 = 20;
 const DOWN: i32 = 4;
 /// How many cells of a column matter to one who's in it or next to it, from right under how far down it goes.
 const SPAN: usize = DOWN as usize + 8;
-/// What digging through a block is worth in tenths of blocks of walking, a second of chewing, and getting closer to what
-/// it flees from.
-const DIGGING: u32 = 60;
-const CHEWING: f32 = 40.0;
+/// What a second of digging is worth in tenths of blocks of walking, and getting closer to what it flees from.
+const DIGGING: f32 = 40.0;
 const NEARS: u32 = 60;
 /// How far up in the topmost block of water they swim.
 const AFLOAT: f32 = 0.55;
@@ -50,42 +49,6 @@ const ARRIVES: f32 = 0.3;
 /// How near a lit fire wolves and bears don't go, in blocks.
 pub(crate) const FEARS_FIRE: f32 = 6.0;
 
-/// Seconds for a bear to get through a block, if it can.
-pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
-    match world.at(p)? {
-        b if !b.is_solid() || is_hard(b) => None,
-        b if b.is_leaves() || b.is_snow() => Some(1.5),
-        // Not the ground under a wall.
-        _ => (!world.is_ground(p) || !holds_up_hard(world, p)).then_some(4.0),
-    }
-}
-
-/// Stone, bricks, ice, or anything made of wood.
-fn is_hard(block: Block) -> bool {
-    block.is_log()
-        || block.is_fence()
-        || block.bed().is_some()
-        || block.is_chair()
-        || block.holds_things()
-        || block.has_slots()
-        || block.is_cut()
-        || block.is_any_ice()
-        || block.is_spring()
-        || block.is_rock()
-        || block.is_bricks()
-        || block.is_planks()
-        || block.is_shut_trapdoor()
-        || block.is_shingles()
-        || matches!(block.in_spruce(), Block::Door | Block::DoorTop)
-}
-
-/// Whether the first thing over it that isn't ground is stone or wood.
-fn holds_up_hard(world: &World, p: IVec3) -> bool {
-    let above = (1..).map(|y| world.at(p + IVec3::Y * y).unwrap_or_default());
-    let mut above = above.skip_while(|b| b.is_solid() && !is_hard(*b) && !b.is_leaves() && !b.is_snow());
-    above.next().is_some_and(is_hard)
-}
-
 /// What an animal can get over, and through.
 #[derive(Default)]
 pub(crate) struct Gait {
@@ -103,8 +66,10 @@ pub(crate) struct Gait {
     /// Whether it lives under water, and whether it's a bird in the air.
     swims: bool,
     flies: bool,
-    /// Whether it gets through loose snow.
-    presses: bool,
+    /// What it digs with, if it does.
+    claws: Option<Claws>,
+    /// Whether it brings down what it wants, or digs up to it.
+    digs_up: bool,
     /// What it doesn't go near.
     fires: Vec<Point>,
     /// What it doesn't run into while it flees.
@@ -114,12 +79,11 @@ pub(crate) struct Gait {
 /// What it gets through on its way.
 #[derive(Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) enum Through {
+    /// Only loose snow, which stops nobody.
     #[default]
-    Nothing,
-    /// See `chew_time`.
-    Chewing,
-    /// Ground, but nothing harder.
-    Digging,
+    Snow,
+    /// All that it can dig: see `digging`.
+    Soft,
 }
 
 impl Gait {
@@ -154,8 +118,6 @@ pub(crate) const AIMS: usize = Aim::Perch as usize + 1;
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Route {
     pub aim: Aim,
-    /// What it gets through on it.
-    pub through: Through,
     /// The cells where it turns, jumps or works, up to where it ends.
     points: Vec<IVec3>,
     at: usize,
@@ -245,26 +207,12 @@ impl<'a> Ground<'a> {
         Some(if is_in { chunk.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)) } else { Block::Air })
     }
 
-    /// How high the loose snow in a cell is, if it can press that down: not if something else is on it.
-    fn loose_snow(&self, p: IVec3) -> f32 {
-        if !self.gait.presses {
-            return 0.0;
-        }
-        let loose = |p: IVec3| self.world.snow_at(p).filter(|s| !s.1).map(|s| f32::from(s.0) / 8.0);
-        let Some(height) = loose(p) else { return 0.0 };
-        let over = (1..).map(|y| p + IVec3::Y * y).find(|p| loose(*p).is_none()).unwrap_or(p);
-        if self.world.standing_height(over.x, over.y, over.z) > 0.0 { 0.0 } else { height }
-    }
-
     /// How much of a cell is in the way, from the bottom.
     fn filled(&self, p: IVec3) -> f32 {
         static TABLE: LazyLock<Table<(f32, bool)>> =
             LazyLock::new(|| Block::table(|b| (b.standing_height(), b.stands_in_snow())));
         let Some(block) = self.block(p).filter(|_| p.y >= 0) else { return 1.0 };
         let (height, in_snow) = TABLE[block as usize];
-        if self.loose_snow(p) > 0.0 {
-            return 0.0;
-        }
         if in_snow { self.world.standing_height(p.x, p.y, p.z) } else { height }
     }
 
@@ -295,14 +243,12 @@ impl<'a> Ground<'a> {
 
     /// What it takes to get a cell out of the way.
     fn work(&self, p: IVec3) -> Option<u32> {
-        match self.gait.through {
-            Through::Nothing => None,
-            Through::Chewing => {
-                let time = || chew_time(self.world, p).map(|t| (t * CHEWING) as u32);
-                *self.worked.borrow_mut().entry(p).or_insert_with(time)
-            }
-            Through::Digging => self.block(p).is_some_and(|b| b.is_diggable() || b.is_snow()).then_some(DIGGING),
+        let claws = self.gait.claws.as_ref()?;
+        if self.gait.through == Through::Snow && !self.world.is_loose_snow(p) {
+            return None;
         }
+        let time = || self.world.clearing_time(p, claws).map(|t| (t * DIGGING) as u32);
+        *self.worked.borrow_mut().entry(p).or_insert_with(time)
     }
 
     /// What's in the way from one height to a cell where it'll be at another.
@@ -311,12 +257,11 @@ impl<'a> Ground<'a> {
         from: (IVec3, f32, &'b Column),
         to: (IVec3, f32, &'b Column),
     ) -> impl Iterator<Item = IVec3> + use<'b> {
-        // It gets on top of loose snow before it presses that down.
-        let highest = to.1 + self.loose_snow(to.0);
-        let top = (from.1.max(highest) + self.gait.tall - 0.02).ceil() as i32;
+        let top = (from.1.max(to.1) + self.gait.tall - 0.02).ceil() as i32;
         // Also as it steps up, its head is still over where it was.
-        let above = if highest > from.1 { from.0.y + 1..top } else { 0..0 };
-        let there = to.0.y + i32::from(to.2.filled(to.0.y) < 1.0)..top;
+        let above = if to.1 > from.1 { from.0.y + 1..top } else { 0..0 };
+        // It may stand on what's in the cell, or else has to get that out of the way.
+        let there = to.0.y + i32::from(to.1 > to.0.y as f32)..top;
         let above = above.filter(move |y| from.2.filled(*y) > 0.0).map(move |y| from.0.with_y(y));
         above.chain(there.filter(move |y| to.2.filled(*y) > 0.0).map(move |y| to.0.with_y(y)))
     }
@@ -539,7 +484,7 @@ impl Reach {
         // From right here, if nothing is in the way.
         let here = self.pos.with_y(self.start.y as f32);
         let from = if ground.is_level(here, points[0]) { here } else { center(self.start) };
-        Route { aim, through: gait.through, points, at: 0, from, arrives: self.found == Some(to), until }
+        Route { aim, points, at: 0, from, arrives: self.found == Some(to), until }
     }
 }
 
@@ -568,11 +513,9 @@ impl Ground<'_> {
             }
             return;
         }
-        let chews = self.gait.through == Through::Chewing;
-        let works = self.gait.through != Through::Nothing;
         let reaches_in = self.gait.reaches_in;
         // Those it brings down, or digs up, whoever is over or under it.
-        let in_column = |p: IVec3| chews && goals.iter().any(|g| same((p.x, p.z), (g.x, g.z)));
+        let in_column = |p: IVec3| self.gait.digs_up && goals.iter().any(|g| same((p.x, p.z), (g.x, g.z)));
         let here = self.column(from);
         let stands = here.floor(from.y).is_some() || self.filled(from - IVec3::Y) > 0.0;
         let mut level = [false; 4];
@@ -583,12 +526,13 @@ impl Ground<'_> {
             for dy in -DOWN..=up {
                 let to = from + side + IVec3::Y * dy;
                 let is_goal = reaches_in && goals.contains(&to);
-                let floor = there.floor(to.y);
+                // What's too high may be dug down.
+                let floor = there.floor(to.y).filter(|h| h - height <= leaps);
                 let h = match floor {
                     Some(h) => h,
                     None if is_goal => to.y as f32,
                     // Nobody digs down more than a block at a time.
-                    None if !works || dy < -1 => continue,
+                    None if self.gait.claws.is_none() || dy < -1 => continue,
                     None if there.filled(to.y) == 0.0 && !in_column(to) => continue,
                     None if there.filled(to.y - 1) == 0.0 && !in_column(to) => continue,
                     None => to.y as f32,
@@ -669,12 +613,12 @@ impl Animal {
         let stems = (self.kind == Kind::Rat && self.on_ground).then_some(RAIDS * SWIMS);
         Gait {
             tall: self.size().1,
-            leaps: jump * jump / (2.0 * GRAVITY) - 0.1,
+            leaps: self.kind.leaps(),
             leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
             wet,
             stems,
             swims: self.kind.swims(),
-            presses: self.kind.has_lodge(),
+            claws: Some(self.kind.claws()),
             ..Gait::default()
         }
     }
@@ -775,12 +719,12 @@ pub(crate) fn to_warmth(
 
 impl Sim {
     /// What's in an animal's way to the cell it goes to next.
-    pub(crate) fn obstacle(&self, animal: &Animal, through: Through, next: IVec3) -> Option<IVec3> {
-        let gait = Gait { through, ..animal.gait() };
+    pub(crate) fn obstacle(&self, animal: &Animal, next: IVec3) -> Option<IVec3> {
+        let gait = Gait { through: Through::Soft, ..animal.gait() };
         let ground = Ground::new(&self.world, &gait);
         let here = (animal.pos + Vec3::Y * 0.1).floor().as_ivec3();
         let (from, to) = (ground.column(here), ground.column(next));
-        let height = to.floor(next.y).unwrap_or(next.y as f32);
+        let height = to.floor(next.y).filter(|h| h - animal.pos.y <= gait.leaps).unwrap_or(next.y as f32);
         let in_the_way = ground.in_the_way((here, animal.pos.y, &from), (next, height, &to));
         in_the_way.into_iter().find(|p| ground.work(*p).is_some())
     }
@@ -788,7 +732,7 @@ impl Sim {
     /// Set an animal on its way to a point, or at least closer. Returns whether it can.
     pub(crate) fn gets_to(&self, animal: &mut Animal, aim: Aim, at: Point) -> bool {
         let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
-        self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
+        self.finds_way(animal, aim, (Through::Snow, true), goal) == Some(true)
     }
 
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it
@@ -823,25 +767,11 @@ impl Sim {
         let goals = goals();
         let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
         // Those that would work their way to something also get at it without.
-        let reaches_in = through != Through::Nothing;
-        let mut gait = Gait { through, fires, reaches_in, ..animal.gait() };
+        let reaches_in = through != Through::Snow;
+        let gait = Gait { through, fires, reaches_in, digs_up: aim == Aim::Player, ..animal.gait() };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
-        let look = |gait: &Gait| {
-            let reach = if goals.is_empty() { None } else { Reach::look(&self.world, gait, at, &goals, MOST) };
-            looks.set(looks.get() + reach.as_ref().map_or(0, |r| r.seen.len()));
-            reach
-        };
-        // Nobody digs if there's a way without.
-        let open = if through == Through::Digging {
-            gait.through = Through::Nothing;
-            look(&gait).filter(|r| r.found.is_some())
-        } else {
-            None
-        };
-        let reach = open.or_else(|| {
-            gait.through = through;
-            look(&gait)
-        });
+        let reach = if goals.is_empty() { None } else { Reach::look(&self.world, &gait, at, &goals, MOST) };
+        looks.set(looks.get() + reach.as_ref().map_or(0, |r| r.seen.len()));
         let closest = |reach: &Reach| if closer { reach.closest(&goals) } else { None };
         let to = reach.as_ref().and_then(|reach| reach.found.or_else(|| closest(reach)));
         let route = reach.zip(to).map(|(reach, to)| reach.route(&self.world, &gait, aim, to, until));
