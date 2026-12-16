@@ -970,12 +970,15 @@ mod tests {
     use taiga_sim::server::Host;
     use taiga_sim::{PlayerId, Rules};
 
-    /// Draw frames for a while.
-    fn pass(app: &mut App) {
-        for _ in 0..30 {
+    /// Draw frames until something is so, and then some more, in which it has to stay like that.
+    fn pass_until(app: &mut App, is_so: impl Fn(&App) -> bool) {
+        let mut frame = || {
             app.frame();
             std::thread::sleep(Duration::from_millis(16));
-        }
+            is_so(app)
+        };
+        assert!((0..600).any(|_| frame()), "it never happened");
+        assert!((0..5).all(|_| frame()), "it didn't stay like that");
     }
 
     fn page(app: &App) -> Option<(Page, bool)> {
@@ -983,56 +986,63 @@ mod tests {
         Some((menu.page(), menu.error.is_some()))
     }
 
+    /// Worlds of the tests are small, as loading them takes long.
+    fn start(start: Start) -> Client {
+        Client::start(start, 1, UNNAMED).unwrap()
+    }
+
+    fn new_app(player: u64) -> App {
+        App::new(Settings::default(), Identity { player: PlayerId(player), address: String::new() }, Audio::silent())
+    }
+
+    fn is_played(app: &App) -> bool {
+        page(app).is_none() && app.is_playing
+    }
+
     #[test]
-    fn the_main_menu_is_there_after_any_world() {
+    fn the_main_menu_is_there_after_a_world_here() {
         let folder = std::env::temp_dir().join(format!("taiga-leaving-{}", std::process::id()));
         let file = worlds::unused(&folder);
-        let start = |start| Client::start(start, 2, UNNAMED).unwrap();
-        let mut app =
-            App::new(Settings::default(), Identity { player: PlayerId(31), address: String::new() }, Audio::silent());
-
-        // One here, which can be loaded again right away.
-        for world in [Start::New(file.clone(), 1, Rules::default()), Start::Load(file.clone())] {
+        let mut app = new_app(33);
+        // It can be loaded again right away.
+        for world in [Start::New(file.clone(), 1, Rules::default()), Start::Load(file)] {
             app.enter(start(world));
-            pass(&mut app);
-            assert!(page(&app).is_none() && app.is_playing);
+            pass_until(&mut app, is_played);
             app.pause();
             app.leave();
-            pass(&mut app);
-            assert_eq!(page(&app), Some((Page::Main, false)));
+            pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
         }
-
-        // One elsewhere, which the player leaves, comes back to, and then loses.
-        let host = Host::start(Start::Unsaved(1), 2, 0, None).unwrap();
-        let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
-        let join = || Client::join(&address, PlayerId(31), None).unwrap();
-        app.enter(join());
-        pass(&mut app);
-        app.pause();
-        app.leave();
-        pass(&mut app);
-        assert_eq!(page(&app), Some((Page::Main, false)));
-        app.enter(join());
-        pass(&mut app);
-        assert!(page(&app).is_none() && app.is_playing);
-        host.stopper()();
-        host.wait().unwrap();
-        pass(&mut app);
-        assert_eq!(page(&app), Some((Page::Main, true)));
-
-        app.enter(start(Start::Load(file)));
-        pass(&mut app);
-        assert!(page(&app).is_none() && app.is_playing);
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
-    fn a_password_is_asked_for() {
-        let host = Host::start(Start::Unsaved(1), 2, 0, Some("owl".into())).unwrap();
+    fn the_main_menu_is_there_after_a_world_elsewhere() {
+        let mut app = new_app(31);
+        // The player leaves it, comes back to it, and then loses it.
+        let host = Host::start(Start::Unsaved(1), 1, 0, None).unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
-        let mut app =
-            App::new(Settings::default(), Identity { player: PlayerId(32), address: String::new() }, Audio::silent());
+        let join = || Client::join(&address, PlayerId(31), None).unwrap();
+        app.enter(join());
+        pass_until(&mut app, is_played);
+        app.pause();
+        app.leave();
+        pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
+        app.enter(join());
+        pass_until(&mut app, is_played);
+        host.stopper()();
+        host.wait().unwrap();
+        pass_until(&mut app, |app| page(app) == Some((Page::Main, true)));
+
+        app.enter(start(Start::Unsaved(1)));
+        pass_until(&mut app, is_played);
+    }
+
+    #[test]
+    fn a_password_is_asked_for() {
+        let host = Host::start(Start::Unsaved(1), 1, 0, Some("owl".into())).unwrap();
+        let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
+        let mut app = new_app(32);
         // Without it, with a wrong one, and with the right one.
         for (password, asked) in
             [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]

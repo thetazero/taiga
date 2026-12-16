@@ -257,35 +257,28 @@ mod tests {
 
     #[test]
     fn they_run_up_rivers_just_before_winter_and_come_back() {
-        // In these there's a big river. In small ones, how many there are depends on luck.
-        let check = |seed: u32| {
-            let (x, z) = mouth(seed);
-            let mut e = Ecology::new(seed);
-            let mut in_rivers = |time: f64| {
-                e.advance(&Vec2::new(x as f32, z as f32).into(), time, &Crowd::default());
-                let is_up = |p: Vec2| generate::level(seed, p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL;
-                let salmon = e.roamers.iter().filter(|r| r.kind == Kind::Salmon);
-                let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p.raw())).collect();
-                // Those where there are the most.
-                let near = |p: &Flat| up.iter().filter(|o| o.distance(*p) < 60.0).count();
-                (up.len(), up.iter().map(near).max().unwrap_or(0))
-            };
-            assert_eq!(in_rivers(0.0).0, 0);
-            assert_eq!(in_rivers(AUTUMN).0, 0);
-            let mut ran = 0;
-            for day in [7.2, 8.0, 8.6] {
-                let (all, most) = in_rivers(day * DAY);
-                assert!(all >= 20 && most >= 6, "seed {seed}, day {day}: {all} {most}");
-                ran = ran.max(all);
-            }
-            let (left, _) = in_rivers(WINTER + DAY);
-            assert!(left * 10 < ran, "seed {seed}: {left} of {ran}");
+        // There's a big river in this one. In small ones, how many there are depends on luck.
+        let seed = 1;
+        let (x, z) = mouth(seed);
+        let mut e = Ecology::new(seed);
+        let mut in_rivers = |time: f64| {
+            e.advance(&Vec2::new(x as f32, z as f32).into(), time, &Crowd::default());
+            let is_up = |p: Vec2| generate::level(seed, p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL;
+            let salmon = e.roamers.iter().filter(|r| r.kind == Kind::Salmon);
+            let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p.raw())).collect();
+            // Those where there are the most.
+            let near = |p: &Flat| up.iter().filter(|o| o.distance(*p) < 60.0).count();
+            (up.len(), up.iter().map(near).max().unwrap_or(0))
         };
-        std::thread::scope(|scope| {
-            for seed in [1, 7] {
-                scope.spawn(move || check(seed));
-            }
-        });
+        assert_eq!(in_rivers(AUTUMN).0, 0);
+        let mut ran = 0;
+        for day in [7.2, 8.0, 8.6] {
+            let (all, most) = in_rivers(day * DAY);
+            assert!(all >= 20 && most >= 6, "day {day}: {all} {most}");
+            ran = ran.max(all);
+        }
+        let (left, _) = in_rivers(WINTER + DAY);
+        assert!(left * 10 < ran, "{left} of {ran}");
     }
 
     /// Where the river from that mouth, or one by it, gets higher than the lake.

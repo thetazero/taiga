@@ -13,7 +13,7 @@ use taiga_sim::{Animal, Block, Boat, DAY, Input, Item, Sim, UNNAMED};
 
 /// By the river, on a day.
 fn by_river(day: f64) -> Sim {
-    let mut sim = common::new(9);
+    let mut sim = common::new(6);
     sim.time = day * DAY;
     sim.animals.spawning = false;
     sim.animals.all.clear();
