@@ -80,10 +80,10 @@ const FED: f32 = 0.45;
 /// How far off prey smells crops, and about how long it takes to eat one, in seconds.
 const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
-/// How full that makes it.
+/// How full that makes a wild one. Tame ones get no more of it than of what grows wild.
 const CROP_FEEDS: f32 = 0.1;
 /// About how long it takes to eat a plant, and the bark of a tree, in seconds.
-const EATS_PLANT: f32 = 2.5;
+pub(crate) const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
 /// Ticks after it ate until it looks for more.
 const SWALLOWS: u32 = 90;
@@ -120,7 +120,7 @@ const BURROW_HEARS: f32 = 0.25;
 const SMELLS_FOOD: f32 = 20.0;
 /// About how long one takes to eat a piece, in seconds, how full that makes it, and from how far off it eats.
 const EATS_FOOD: f32 = 6.0;
-pub(crate) const FOOD_FEEDS: f32 = 0.1;
+const FOOD_FEEDS: f32 = 0.1;
 const FOOD_REACH: f32 = 0.8;
 /// How far off rats get at food in a sled or a boat, from beside it.
 const REACHES_IN: f32 = 1.3;
@@ -156,6 +156,11 @@ pub enum Kind {
     Robin,
     IceDragon,
     CaveSpider,
+}
+
+/// How full a crop makes an animal.
+fn crop_feeds(kind: Kind, tame: bool, plant: Plant) -> f32 {
+    if tame { kind.filled_by(plant.feeds()) } else { CROP_FEEDS }
 }
 
 impl Kind {
@@ -1429,8 +1434,9 @@ impl Sim {
                 animal.walk(&self.world, 1.2)
             } else {
                 if random.next() < TICK / EATS_CROP {
+                    let feeds = crop_feeds(animal.kind, animal.life.tame, self.world.plant_at(crop));
                     self.eat_crop(crop);
-                    animal.food = (animal.food + CROP_FEEDS).min(1.0);
+                    animal.food = (animal.food + feeds).min(1.0);
                 }
                 Vec3::ZERO
             }
@@ -1446,11 +1452,10 @@ impl Sim {
                     let plant = self.world.plant_at(p);
                     let feeds = if is_tree { TREE } else { plant.feeds() };
                     self.world.eat(p, is_tree);
-                    let needs = animal.kind.species().needs * animal.kind.species().endures;
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
                     }
-                    animal.food = (animal.food + feeds / needs).min(1.0);
+                    animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
                     animal.meal = None;
                     animal.looked[Aim::Meal as usize] = self.ticks + SWALLOWS;
                 }
@@ -1605,11 +1610,16 @@ impl Sim {
         Some(rat.walk(&self.world, RAIDS))
     }
 
-    /// Whether an animal that's eating is done with a piece of food, which then feeds it.
-    pub(crate) fn finishes_piece(&mut self, animal: &mut Animal) -> bool {
-        let done = self.animals.random.next() < TICK / EATS_FOOD;
+    /// Whether a rat that's eating is done with a piece of food, which then feeds it.
+    fn finishes_piece(&mut self, rat: &mut Animal) -> bool {
+        self.finishes(rat, EATS_FOOD, FOOD_FEEDS)
+    }
+
+    /// Whether an animal is done with what takes it about so many seconds to eat, which then makes it this much fuller.
+    pub(crate) fn finishes(&mut self, animal: &mut Animal, seconds: f32, fills: f32) -> bool {
+        let done = self.animals.random.next() < TICK / seconds;
         if done {
-            animal.food = (animal.food + FOOD_FEEDS).min(1.0);
+            animal.food = (animal.food + fills).min(1.0);
         }
         done
     }
@@ -2222,6 +2232,13 @@ impl World {
 mod tests {
     use super::*;
     use crate::{Input, Metal, made};
+
+    #[test]
+    fn crops_feed_tame_ones_no_more_than_what_grows_wild() {
+        let grazed = Kind::Deer.filled_by(Plant::Greens.feeds());
+        assert_eq!(crop_feeds(Kind::Deer, true, Plant::Greens), grazed);
+        assert!(crop_feeds(Kind::Deer, false, Plant::Greens) > grazed);
+    }
 
     #[test]
     fn knives_are_bad_weapons_and_two_are_a_bit_less_bad() {

@@ -85,6 +85,8 @@ pub struct Hands {
     peeled: bool,
     /// Whether something was picked, for as long as the button is held: more is, but nothing is placed there.
     picking: bool,
+    /// Whether an animal was fed, for as long as the button is held: it gets more.
+    pub(crate) feeding: bool,
     /// What's being eaten, and for how many seconds it has been.
     eating: Option<(Item, f32)>,
     /// Whether the button was pressed to eat. Then it does nothing else for as long as it's held.
@@ -631,6 +633,7 @@ impl Sim {
         self.hands.use_held = input.use_held;
         self.hands.pressed_to_eat &= input.use_held && !pressed;
         self.hands.picking &= input.use_held && !pressed;
+        self.hands.feeding &= input.use_held && !pressed;
         self.hands.until_next_use -= TICK;
         let uses = std::mem::take(&mut self.uses);
         if !uses.is_empty() {
