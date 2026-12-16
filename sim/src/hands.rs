@@ -335,6 +335,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         // Of its bark.
         Block::Shrub => some_fiber(),
         Block::Sedge => vec![(Item::Fiber, 1)],
+        Block::Reeds => vec![(Item::Fiber, 3)],
+        // It's cut along with what's under it.
+        Block::ReedsTop => vec![],
         _ if block.is_leaves() => {
             let stick = u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
@@ -861,7 +864,7 @@ impl Sim {
 
     /// Remove a block. Returns what it gives.
     pub(crate) fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<(Item, Batch)> {
-        // All of grass, whichever part was cut.
+        // All of grass or reeds, whichever part was cut.
         if let Some(bottom) = self.under_grass_top(pos) {
             pos.y -= 1;
             block = bottom;
@@ -918,9 +921,12 @@ impl Sim {
         given
     }
 
-    /// The bottom of the grass that a cell has the top of, unless snow buried it.
+    /// The bottom of the grass or reeds that a cell has the top of, unless snow buried the grass.
     fn under_grass_top(&self, p: IVec3) -> Option<Block> {
         let bottom = self.world.at(p - IVec3::Y)?;
+        if bottom == Block::Reeds && self.world.at(p)? == Block::ReedsTop {
+            return Some(bottom);
+        }
         let is_grass = bottom.is_tall_grass() || bottom.snowy_grass().is_some();
         (is_grass && self.world.at(p)?.is_grass_top()).then_some(bottom)
     }
@@ -1180,8 +1186,10 @@ impl Sim {
 
     /// Where something is placed, if not just at what's looked at.
     pub(crate) fn place_at(&self, mut target: Target) -> Target {
-        // In place of grass, on the ground it grows on.
-        if self.world.at(target.pos).is_some_and(Block::is_tall_grass) {
+        // In place of grass or reeds, on the ground it grows on.
+        let deep = || self.world.buried(target.pos - IVec3::Y) == 8;
+        let of_reeds = || self.world.at(target.pos) == Some(Block::ReedsTop) && !deep();
+        if self.world.at(target.pos).is_some_and(Block::is_tall_grass) || of_reeds() {
             target.pos.y -= i32::from(self.under_grass_top(target.pos).is_some());
             target.front = target.pos;
         }

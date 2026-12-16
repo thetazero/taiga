@@ -477,6 +477,9 @@ blocks! {
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
+    /// Two blocks high, by water: see `reeds`.
+    Reeds = "reeds",
+    ReedsTop = "top of reeds",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1094,7 +1097,7 @@ impl Block {
 
     /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::Shrub | Block::Sedge)
+        matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop)
             || self.is_bush()
             || matches!(
                 self,

@@ -488,8 +488,12 @@ impl World {
             self.unhang(p, before, block);
             self.wash_away(p, before, block);
         }
+        let before = self.at(p);
         if let Some(chunk) = self.chunk_mut(ChunkPos::of_block(p.x, p.z)) {
             chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+        }
+        if let Some(before) = before {
+            self.match_reeds_top(p, before, block);
         }
     }
 

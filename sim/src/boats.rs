@@ -1057,6 +1057,10 @@ impl Sim {
         for body in self.boats.iter().flat_map(Boat::bodies).map(|b| b.1).collect::<Vec<_>>() {
             let (lo, hi) = body.cells();
             for p in columns_between(lo, hi).map(|(x, z)| IVec3::new(x, lo.y, z)) {
+                if self.world.at(p) == Some(Block::Reeds) {
+                    self.world.pick(p);
+                    self.world.set(p, Block::Air);
+                }
                 // Both halves of it.
                 if self.world.at(p).is_some_and(Block::is_tall_grass) {
                     self.world.set(p, Block::Air);
