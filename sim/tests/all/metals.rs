@@ -3,7 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, Input, Inventory, Item, Metal, RECIPES, Sim, Tool};
+use taiga_sim::{Animal, Block, Input, Inventory, Item, Metal, OFF_HAND, RECIPES, Sim, Tool};
 
 const DIG: Input =
     Input { dig: true, walk: glam::Vec2::ZERO, jump: false, run: false, crouch: false, use_held: false, flies: 0.0 };
@@ -132,6 +132,31 @@ fn each_hurts_more() {
     let reach = |item| (20..60).map(|i| i as f32 / 10.0).take_while(|&d| hit(item, d) > 5.0).last().unwrap_or(0.0);
     let (spear, sword) = (Item::Tool(Tool::Spear, Metal::Copper), Item::Tool(Tool::Sword, Metal::Copper));
     assert!(reach(spear) > reach(sword) + 0.5 && reach(spear) == reach(Item::Spear));
+}
+
+#[test]
+fn a_knife_in_each_hand_hits_with_both_and_wears_both() {
+    let (mut sim, feet) = start();
+    for uses in [1, 2] {
+        sim.inventory.add(Item::Knife, 1);
+        sim.inventory.set_worn_in(0, uses);
+        sim.inventory.swap_hands();
+    }
+    let (held, other) = (sim.inventory.selected(), OFF_HAND);
+    let before = [held, other].map(|slot| sim.inventory.condition_in(slot).unwrap());
+    let mut bear = Animal::at(Kind::Bear, feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
+    let health = bear.health;
+    bear.asleep = true;
+    sim.animals.all.push(bear);
+    sim.player.pitch = -0.3;
+    sim.tick(&DIG);
+    sim.tick(&Input::default());
+    assert!(sim.hands.off_hand_swing(1.0) > 0.0);
+    assert!(health - sim.animals.all[0].health > hit(Item::Knife, 2.0));
+    for (slot, before) in [held, other].into_iter().zip(before) {
+        let worn = before - sim.inventory.condition_in(slot).unwrap();
+        assert!((worn - 1.0 / 200.0).abs() < 1e-4, "{slot}: {worn}");
+    }
 }
 
 #[test]

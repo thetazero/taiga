@@ -96,6 +96,8 @@ pub struct Hands {
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
     pub(crate) swing: Option<f32>,
+    /// Whether the other arm swings along, to hit with a knife in each hand.
+    pub(crate) both_swing: bool,
 }
 
 impl Hands {
@@ -112,6 +114,11 @@ impl Hands {
     /// How far along the swing of the arm is, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn swing(&self, t: f32) -> f32 {
         self.swing.map_or(0.0, |time| (time - TICK * (1.0 - t)).max(0.0) / SWING)
+    }
+
+    /// The same, of the other arm.
+    pub fn off_hand_swing(&self, t: f32) -> f32 {
+        if self.both_swing { self.swing(t) } else { 0.0 }
     }
 
     /// How far the arm is raised to throw, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
@@ -162,7 +169,10 @@ impl Hands {
     fn keep_swinging(&mut self, again: bool) {
         self.swing = match self.swing {
             Some(time) if time + TICK < SWING => Some(time + TICK),
-            _ => again.then_some(0.0),
+            _ => {
+                self.both_swing = false;
+                again.then_some(0.0)
+            }
         };
     }
 

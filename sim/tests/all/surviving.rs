@@ -924,9 +924,9 @@ fn points_at_rocks_only_where_they_are() {
     sim.world.set(rocks, Block::Pebbles);
     wait(&mut sim, 0.1);
     let mut look_at = |x: f32, y: f32, z: f32| {
-        let to = rocks.as_vec3() + glam::Vec3::new(x, y, z) - sim.player.eye(1.0);
-        sim.player.look_along(to);
-        assert!(sim.player.look_direction().dot(to.normalize()) > 0.999);
+        let to = rocks.as_vec3() + glam::Vec3::new(x, y, z);
+        sim.player.look_at(to);
+        assert!(sim.player.look_direction().dot((to - sim.player.eye(1.0)).normalize()) > 0.999);
         sim.target().unwrap().pos
     };
     // Right onto the top of a stone.
