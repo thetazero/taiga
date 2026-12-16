@@ -1,0 +1,44 @@
+name: Approval
+
+# Apart from CI, so that labels don't run the tests again.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # What only the user changes, or agrees to changing.
+  approval:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: design
+            file: docs/design.md
+            label: design update
+            about: We add to design.md for design decisions, high-level overviews of new features, and so on. We make no attempt to make the game reconstructable from a wall of text.
+          - name: slow tests
+            file: slow-tests.txt
+            label: slow test
+            about: This doesn't mean that your PR is bad, but a slow test needs a justification. First try to make it faster. If it really has to be slow, explain why in the PR, and wait for the user.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+      FILE: ${{ matrix.file }}
+      LABEL: ${{ matrix.label }}
+      ABOUT: ${{ matrix.about }}
+    steps:
+      - name: Only the user approves it
+        run: |
+          files=$(gh api --paginate "$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+          labels=$(gh api "$PR" --jq '.labels[].name')
+          if grep -qxF "$FILE" <<< "$files" && ! grep -qxF "$LABEL" <<< "$labels"; then
+            echo "::error::This PR changes $FILE, so it needs the \"$LABEL\" label, which only the user adds. Do not add it yourself. $ABOUT"
+            exit 1
+          fi

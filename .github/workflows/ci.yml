@@ -49,6 +49,10 @@ jobs:
         run: cargo test --workspace --locked --no-run
         timeout-minutes: 15
       - name: Test
+        env:
+          # It fails those that take over 5 s by themselves, unless they're in slow-tests.txt.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/tools/time-tests.py
+          TEST_LIMIT: 1.5
         # In seconds, as GitHub's own limits are in whole minutes. If it's too little, make the tests faster.
         run: |
           code=0
