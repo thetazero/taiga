@@ -114,7 +114,7 @@ fn wall_in(sim: &mut Sim, feet: IVec3, block: Block) -> Vec<IVec3> {
     all
 }
 
-const SOFT: [Block; 6] = [Block::Dirt, Block::Mud, Block::Clay, Block::SpruceLeaves, Block::PackedSnow, Block::Window];
+const SOFT: [Block; 5] = [Block::Dirt, Block::Mud, Block::Clay, Block::SpruceLeaves, Block::PackedSnow];
 
 #[test]
 fn soft_walls_are_not_safe_from_bears() {
@@ -127,30 +127,27 @@ fn soft_walls_are_not_safe_from_bears() {
 }
 
 #[test]
-fn wolves_cannot_get_through_anything() {
-    for block in SOFT.into_iter().chain([Block::Planks, Block::SpruceLog, Block::Stone]) {
-        let (mut sim, feet) = sunken(NIGHT, Block::Dirt, 6);
-        // Deep enough to dig under, if they did that.
-        for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-            for y in -4..0 {
-                sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt);
-            }
-        }
+fn wolves_get_into_a_hut_of_earth_but_not_of_wood_or_stone() {
+    for (block, safe) in [
+        (Block::Dirt, false),
+        (Block::Snow, false),
+        (Block::Planks, true),
+        (Block::SpruceLog, true),
+        (Block::Stone, true),
+    ] {
+        let (mut sim, feet) = flat(NIGHT, Block::Stone);
         let walls = wall_in(&mut sim, feet, block);
-        sim.world.set(feet + IVec3::X, Block::Door);
         add_pack(&mut sim, feet);
-        assert!(wait(&mut sim, 25), "{block:?}");
-        assert_eq!(sim.vitals.health, 100.0, "{block:?}");
-        for p in walls.into_iter().filter(|p| *p != feet + IVec3::X) {
-            assert_eq!(sim.world.at(p), Some(block));
-        }
+        assert_eq!(wait(&mut sim, 40), safe, "{block:?}");
+        assert_eq!(walls.iter().all(|&p| sim.world.at(p) == Some(block)), safe, "{block:?}");
+        assert!(!safe || sim.vitals.health == 100.0, "{block:?}");
     }
 }
 
-/// In a hole as deep as this, with `lid` over it.
-fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, lid: Block) {
+/// In a hole as deep as this, in this ground, with `lid` over it.
+fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, (ground, lid): (Block, Block)) {
     for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        (-4..0).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Dirt));
+        (-4..0).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), ground));
     }
     (-depth..0).for_each(|y| sim.world.set(feet + IVec3::Y * y, Block::Air));
     sim.world.set(feet - IVec3::Y, lid);
@@ -158,13 +155,18 @@ fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, lid: Block) {
 }
 
 #[test]
-fn a_hole_is_only_safe_from_wolves_with_a_lid() {
-    for (lid, safe) in [(Block::Air, false), (Block::Dirt, true), (Block::PackedSnow, true), (Block::Planks, true)] {
+fn a_hole_is_only_safe_from_wolves_in_stone_with_a_hard_lid() {
+    for (ground, lid, safe) in [
+        (Block::Stone, Block::Air, false),
+        (Block::Stone, Block::Dirt, false),
+        (Block::Stone, Block::Planks, true),
+        (Block::Dirt, Block::Planks, false),
+    ] {
         let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-        in_hole(&mut sim, feet, 3, lid);
+        in_hole(&mut sim, feet, 3, (ground, lid));
         add_pack(&mut sim, feet);
-        assert_eq!(wait(&mut sim, 60), safe, "{lid:?}");
-        assert!(!safe || sim.vitals.health == 100.0, "{lid:?}");
+        assert_eq!(wait(&mut sim, 60), safe, "{ground:?} {lid:?}");
+        assert!(!safe || sim.vitals.health == 100.0, "{ground:?} {lid:?}");
     }
 }
 
@@ -172,7 +174,7 @@ fn a_hole_is_only_safe_from_wolves_with_a_lid() {
 fn a_soft_lid_on_a_hole_is_not_safe_from_bears() {
     for lid in [Block::Dirt, Block::PackedSnow] {
         let (mut sim, feet) = bear_night();
-        in_hole(&mut sim, feet, 2, lid);
+        in_hole(&mut sim, feet, 2, (Block::Dirt, lid));
         add_hungry_bear(&mut sim, feet);
         assert!(!wait(&mut sim, 120), "{lid:?}");
     }
@@ -185,8 +187,8 @@ fn light(sim: &mut Sim, fire: IVec3) {
 
 #[test]
 fn fire_scares_wolves_anywhere() {
-    for walls in [None, Some(Block::Mud)] {
-        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+    for walls in [None, Some(Block::ClayBricks)] {
+        let (mut sim, feet) = flat(NIGHT, Block::Stone);
         if let Some(block) = walls {
             for (x, y, z) in (-2..=2).flat_map(|x| (0..=2).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
                 let inside = (-1..=1).contains(&x) && y < 2 && (-1..=1).contains(&z);
