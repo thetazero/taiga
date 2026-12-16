@@ -31,6 +31,7 @@ pub mod copper;
 mod courses;
 pub mod craters;
 pub mod crops;
+pub mod depths;
 pub mod driving;
 mod drops;
 pub mod ecology;

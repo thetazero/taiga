@@ -122,7 +122,7 @@ pub fn cave() -> Cave {
             hollows.insert((x, z), Hollow { floor, ceiling, open: height_at(x, z) <= ceiling });
         }
     }
-    Cave { mouth: IVec3::new(x, floor, HILL.y), hollows }
+    Cave { mouth: IVec3::new(x, floor, HILL.y), back: IVec3::new(x - 25, floor, HILL.y), hollows }
 }
 
 fn away(x: i32, z: i32, from: IVec2) -> f32 {
@@ -471,7 +471,8 @@ impl Terrain for Around {
         let by = laps(x, z);
         let moved = |cave: Rc<Cave>| {
             let hollows = cave.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
-            Rc::new(Cave { mouth: cave.mouth + IVec3::new(by.x, 0, by.y), hollows })
+            let by = IVec3::new(by.x, 0, by.y);
+            Rc::new(Cave { mouth: cave.mouth + by, back: cave.back + by, hollows })
         };
         Made.caves(x - by.x, z - by.y, width).into_iter().map(moved).collect()
     }
