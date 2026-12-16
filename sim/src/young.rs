@@ -110,6 +110,11 @@ impl Animal {
         self.kind.fights() && (!self.is_young() || self.kind == Kind::IceDragon)
     }
 
+    /// Whether others keep away from it. Beetles only fight those that hurt them.
+    pub(crate) fn is_feared(&self) -> bool {
+        self.fights() && self.kind != Kind::Beetle
+    }
+
     /// Width and height.
     pub fn size(&self) -> (f32, f32) {
         let (width, height) = self.kind.size();

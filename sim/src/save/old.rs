@@ -9,6 +9,7 @@ use crate::chunk::SIZE;
 use crate::drops::Drop;
 use crate::ecology::{AreaPos, Eaten, Roamer};
 use crate::food::{Batch, Hung, Stored};
+use crate::forage::Plant;
 use crate::generate::Species;
 use crate::heat::Water;
 use crate::ice::Melting;
@@ -172,7 +173,7 @@ impl Sim {
             }
             "moss" => {
                 let [x, z, eaten] = numbers(rest)?[..] else { return None };
-                self.animals.ecology.add_moss(AreaPos::new(x as i32, z as i32), eaten);
+                self.animals.ecology.add_eaten(AreaPos::new(x as i32, z as i32), Plant::Moss, eaten);
             }
             "lodge" => {
                 let [x, y, z, out_x, out_z, pile] = numbers(rest)?[..] else { return None };

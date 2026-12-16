@@ -912,6 +912,9 @@ pub fn take(options: &mut Options) {
             (animal.pos.y, animal.airborne) = (animal.pos.y + up, 1.0 + x.abs());
             animal.previous_pos = animal.pos;
         }
+        if kind == Kind::Bat && options.animals_up.is_none() {
+            animal.hang_up(&sim.world);
+        }
         animal.yaw = yaw.to_radians();
         if let Some(rises) = options.animals_leap {
             animal.leap = Some(0.5);

@@ -254,6 +254,9 @@ layers! {
     BirchPlanks,
     DeadPlanks,
     Web,
+    CaveFungus,
+    BeetleShell,
+    SalamanderSkin,
     SpiderEggs,
     SpiderShell,
     SpiderLeg,
@@ -350,6 +353,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Stump => Gnawed,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
+        Block::CaveFungus => CaveFungus,
         Block::DragonNest | Block::DragonNest1 => ThickIce,
         _ if block.is_nest() => Nest,
         _ if block.is_hive() => Hive,
@@ -548,8 +552,8 @@ pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; and of pike and salmon.
-pub const FUR: [u8; 21] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; and of giant beetles and salamanders.
+pub const FUR: [u8; 23] = [
     HareFur as u8,
     DeerFur as u8,
     WolfFur as u8,
@@ -571,6 +575,8 @@ pub const FUR: [u8; 21] = [
     Olive as u8,
     PikeScales as u8,
     SalmonScales as u8,
+    BeetleShell as u8,
+    SalamanderSkin as u8,
 ];
 
 /// Of ice dragons: their backs, their bellies, their wings, their horns and claws, and their eyes.
@@ -754,6 +760,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
             ["  bBhb  ", "  hBbb  ", "  bhBb  ", "  Bbbh  ", "  Bhbb  ", "  bbBh  ", "  hBbb  ", "  bBhb  "]
         }
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
+        // A clump, of several sizes.
+        CaveFungus => ["", "", "  OOo   ", " OWWOo  ", "   c OO ", "OO c OWO", " c cc c ", " c  c c "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
         Hatchet => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
@@ -2125,6 +2133,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let wound = (x + 2 * y) % 5 == 0 || (2 * x - y).rem_euclid(7) == 0;
             rough(if wound { [226, 226, 216] } else { [192, 190, 178] }, 0.08)
         }
+        // Dark and shiny, with grooves along it.
+        BeetleShell => rough(if x % 4 == 3 { [52, 26, 18] } else { [98, 50, 30] }, 0.12),
+        // With dark spots.
+        SalamanderSkin if hash01(seed + 9, x / 2, y / 2) < 0.2 => rough([44, 32, 34], 0.1),
+        SalamanderSkin => rough([214, 112, 48], 0.1),
         // Pale, as nothing sees it, with a darker mark along its back.
         SpiderShell => {
             let hair = if hash01(seed + 3, x, y / 2) < 0.25 { 0.82 } else { 1.0 };

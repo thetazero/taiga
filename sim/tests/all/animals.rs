@@ -779,7 +779,7 @@ fn jays_get_used_to_the_player() {
 
 #[test]
 fn every_bird_nests_and_gives_feathers() {
-    for kind in Kind::ALL.into_iter().filter(|k| k.flies()) {
+    for kind in Kind::ALL.into_iter().filter(|k| k.flies() && *k != Kind::Bat) {
         assert!(kind.nests().is_some(), "{kind:?}");
         let feathers = |(item, count): (Item, u32)| item == Item::Feather && count > 0;
         assert!(Animal::at(kind, Vec3::ZERO).gives().into_iter().any(feathers), "{kind:?}");

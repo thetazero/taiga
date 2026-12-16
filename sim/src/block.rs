@@ -477,6 +477,8 @@ blocks! {
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
+    /// It grows on the floors of caves.
+    CaveFungus = "cave fungus",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1098,7 +1100,12 @@ impl Block {
             || self.is_bush()
             || matches!(
                 self,
-                Block::Mushroom | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Sticks
+                Block::Mushroom
+                    | Block::CaveFungus
+                    | Block::Pebbles
+                    | Block::CopperNugget
+                    | Block::IronNugget
+                    | Block::Sticks
             )
             || self.is_spun()
             || self.is_sapling()

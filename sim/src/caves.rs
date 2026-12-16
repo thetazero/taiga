@@ -26,7 +26,21 @@ const WAY_OUT: i32 = 14;
 /// How far around it a sleeping bear needs the floor to be level.
 const ROOMY: i32 = 1;
 
+/// How likely fungi grow on a block of the floor, in the patches where they do and elsewhere.
+const FUNGI: [f32; 2] = [0.16, 0.012];
+/// How much of it those patches leave out, from -1 to 1.
+const BARE: f32 = 0.2;
+
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+/// Part of the floor of a cave.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Floor {
+    /// Where one stands on it.
+    pub at: IVec3,
+    /// Whether fungi grow there.
+    pub fungi: bool,
+}
 
 /// What's hollow in a column.
 #[derive(Clone, Copy, Debug)]
@@ -88,6 +102,15 @@ impl Cave {
 }
 
 impl Cave {
+    /// Its floor in a square, where it has a roof.
+    pub(crate) fn floors(&self, seed: u32, x: i32, z: i32, width: i32) -> impl Iterator<Item = Floor> {
+        let is_in = move |&(&(cx, cz), hollow): &(&(i32, i32), &Hollow)| {
+            (x..x + width).contains(&cx) && (z..z + width).contains(&cz) && !hollow.open
+        };
+        let roofed = self.hollows.iter().filter(is_in);
+        roofed.map(move |(&(x, z), h)| Floor { at: IVec3::new(x, h.floor, z), fungi: fungi(seed, x, z) })
+    }
+
     /// The same one, as seen from elsewhere around the world.
     pub(crate) fn moved(&self, by: IVec2) -> Self {
         let hollows = self.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
@@ -315,5 +338,27 @@ pub(crate) fn floor(seed: u32, x: i32, z: i32) -> (Block, Option<Block>) {
     let gravel = noise_over(seed ^ 0xCAF, x as f32, z as f32, 5.0) > 0.15;
     let chance = if gravel { 0.1 } else { 0.03 };
     let pebbles = place_hash01(seed ^ 0xCAB, x, z) < chance;
-    (if gravel { Block::Gravel } else { Block::Stone }, pebbles.then_some(Block::Pebbles))
+    let lying = if fungi(seed, x, z) { Some(Block::CaveFungus) } else { pebbles.then_some(Block::Pebbles) };
+    (if gravel { Block::Gravel } else { Block::Stone }, lying)
+}
+
+/// Whether fungi grow in a column, in patches.
+fn fungi(seed: u32, x: i32, z: i32) -> bool {
+    let in_patch = noise_over(seed ^ 0xF06, x as f32, z as f32, 7.0) > BARE;
+    place_hash01(seed ^ 0xF07, x, z) < FUNGI[usize::from(!in_patch)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn some_fungi_grow_on_floors_in_patches() {
+        let all: Vec<_> = (0..200).flat_map(|x| (0..200).map(move |z| (x, z))).collect();
+        let grow: Vec<_> = all.iter().filter(|(x, z)| fungi(1, *x, *z)).collect();
+        let share = grow.len() as f32 / all.len() as f32;
+        assert!((0.02..0.1).contains(&share), "{share}");
+        let beside = grow.iter().filter(|(x, z)| AROUND.iter().any(|(dx, dz)| fungi(1, x + dx, z + dz))).count();
+        assert!(beside as f32 / grow.len() as f32 > 5.0 * share, "{beside} of {}", grow.len());
+    }
 }

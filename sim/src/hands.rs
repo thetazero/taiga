@@ -317,6 +317,8 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::LooseDirt => vec![],
         Block::Web => vec![(Item::Fiber, 1)],
         Block::SpiderEggs => vec![(Item::Fiber, 2)],
+        // It's only food for what lives down there.
+        Block::CaveFungus => vec![],
         Block::Lodge => {
             vec![
                 (Item::Stick, 1),

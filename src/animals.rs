@@ -6,7 +6,7 @@ use crate::textures::FUR;
 use crate::thermal;
 use crate::{dragons, spiders};
 use glam::{Mat3, Vec3};
-use std::f32::consts::FRAC_PI_2;
+use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
 use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Sim, TICK};
@@ -32,6 +32,8 @@ const YELLOW: u8 = FUR[17];
 const OLIVE: u8 = FUR[18];
 const PIKE: u8 = FUR[19];
 const SALMON: u8 = FUR[20];
+const BEETLE: u8 = FUR[21];
+const SALAMANDER: u8 = FUR[22];
 
 /// How much higher than where it is a goose on the water is drawn, in sixteenths of a block.
 const AFLOAT: f32 = 0.5;
@@ -54,6 +56,7 @@ const OWL_LEANS: f32 = 0.8;
 const BENDS: f32 = 1.5;
 const PIKE_BENDS: f32 = 5.2;
 const SALMON_BENDS: f32 = 2.5;
+const SALAMANDER_BENDS: f32 = 4.6;
 
 /// The strap around a deer that pulls a sled: along it, how far it sticks out, and how high the sled is tied to it, in
 /// sixteenths of a block.
@@ -74,6 +77,10 @@ const SHRINKS: f32 = 0.4;
 
 /// Which side of the body each leg is on, and which end.
 const LEGS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
+
+/// Those of a beetle. Its legs, and those of a salamander, go out to the sides: by how much, in radians.
+const SIX_LEGS: [(f32, f32); 6] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 0.0), (1.0, 0.0), (-1.0, 1.0), (1.0, 1.0)];
+const SPRAWLS: f32 = 0.75;
 
 /// How far apart the sides of boxes are, at least, in sixteenths of a block, or they'd flicker.
 const APART: f32 = 0.04;
@@ -548,6 +555,64 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (2.8, 1.2, 1.5, 0.0),
             BEAK,
         ),
+        Kind::Bat => (
+            const {
+                &[
+                    part([-1.4, 2.0, -1.3], [1.4, 6.2, 1.3], RAT),
+                    part([-1.1, 3.4, -1.7], [1.1, 6.0, -1.0], PALE),
+                    // The head.
+                    part([-1.2, 5.9, -1.9], [1.2, 8.0, 0.9], RAT),
+                    part([-0.6, 6.2, -2.5], [0.6, 7.1, -1.8], DARK),
+                    part([-1.5, 7.6, -0.8], [-0.4, 10.0, -0.3], DARK),
+                    part([0.4, 7.6, -0.8], [1.5, 10.0, -0.3], DARK),
+                ]
+            },
+            (2.0, 0.6, 0.8, 0.0),
+            DARK,
+        ),
+        Kind::Beetle => (
+            const {
+                &[
+                    // The abdomen, under two wing cases with a gap between them.
+                    part([-4.4, 2.2, -2.0], [4.4, 5.0, 8.2], DARK),
+                    part([-4.9, 4.0, -2.4], [-0.15, 7.4, 8.0], BEETLE),
+                    part([0.15, 4.0, -2.4], [4.9, 7.4, 8.0], BEETLE),
+                    part([-3.6, 7.2, -1.2], [-0.3, 8.4, 6.6], BEETLE),
+                    part([0.3, 7.2, -1.2], [3.6, 8.4, 6.6], BEETLE),
+                    part([-4.1, 2.6, -5.6], [4.1, 7.0, -2.2], BEETLE),
+                    // The head, its jaws and its feelers.
+                    part([-2.6, 2.6, -8.4], [2.6, 5.8, -5.4], DARK),
+                    part([-2.3, 2.8, -11.2], [-1.3, 3.8, -8.2], RUST),
+                    part([1.3, 2.8, -11.2], [2.3, 3.8, -8.2], RUST),
+                    part([-1.5, 2.9, -11.8], [-0.6, 3.7, -10.8], RUST),
+                    part([0.6, 2.9, -11.8], [1.5, 3.7, -10.8], RUST),
+                    part([-4.4, 5.2, -13.4], [-3.8, 5.8, -7.4], DARK),
+                    part([3.8, 5.2, -13.4], [4.4, 5.8, -7.4], DARK),
+                    part([-4.2, 5.1, -7.7], [-2.2, 5.7, -7.1], DARK),
+                    part([2.2, 5.1, -7.7], [4.2, 5.7, -7.1], DARK),
+                ]
+            },
+            (3.6, 0.9, 3.8, 4.4),
+            DARK,
+        ),
+        Kind::Salamander => (
+            const {
+                &[
+                    part([-2.2, 1.25, -4.6], [2.2, 4.0, 5.0], SALAMANDER),
+                    part([-1.8, 0.9, -4.2], [1.8, 1.4, 4.6], YELLOW),
+                    // The head, which is wide and flat.
+                    part([-2.5, 1.5, -9.2], [2.5, 4.2, -4.4], SALAMANDER),
+                    part([-2.0, 1.2, -8.8], [2.0, 1.7, -5.0], YELLOW),
+                    part([-2.3, 3.6, -7.8], [-1.1, 4.9, -6.4], DARK),
+                    part([1.1, 3.6, -7.8], [2.3, 4.9, -6.4], DARK),
+                    // The tail.
+                    part([-1.4, 1.2, 4.8], [1.4, 3.8, 10.0], SALAMANDER),
+                    part([-0.8, 1.4, 9.8], [0.8, 3.2, 15.0], SALAMANDER),
+                ]
+            },
+            (2.0, 1.1, 2.2, 3.6),
+            SALAMANDER,
+        ),
         // They're in parts that bend: see `dragons` and `spiders`.
         Kind::IceDragon | Kind::CaveSpider => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
     }
@@ -618,6 +683,10 @@ fn wing(kind: Kind) -> Option<Wing> {
                 _ => (OLIVE, DARK),
             };
             Some(Wing { span: 3.8, thick: 0.35, along: (-1.0, 1.1), height: 2.9, layer, tip, beats: 26.0 })
+        }
+        // Of skin.
+        Kind::Bat => {
+            Some(Wing { span: 9.0, thick: 0.3, along: (-1.6, 2.6), height: 5.2, layer: PADDLE, tip: DARK, beats: 22.0 })
         }
         Kind::Goose => {
             Some(Wing { span: 17.0, thick: 0.8, along: (-3.8, 3.2), height: 8.2, layer: RAT, tip: DARK, beats: 12.0 })
@@ -691,6 +760,9 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Eagle => (2.8, 5.5),
         Kind::IceDragon => (5.0, 12.0),
         Kind::CaveSpider => (5.0, 5.6),
+        Kind::Bat => (1.4, 4.2),
+        Kind::Beetle => (4.9, 5.2),
+        Kind::Salamander => (2.2, 2.6),
     }
 }
 
@@ -711,7 +783,9 @@ fn lies(kind: Kind) -> f32 {
         Kind::Beaver => 1.0,
         Kind::Owl => 1.2,
         Kind::Eagle => 1.8,
-        Kind::IceDragon | Kind::CaveSpider => 0.0,
+        Kind::Beetle => 1.4,
+        Kind::Salamander => 0.8,
+        Kind::IceDragon | Kind::CaveSpider | Kind::Bat => 0.0,
     }
 }
 
@@ -730,6 +804,7 @@ fn asleep(kind: Kind, i: usize, part: &Part) -> Option<([f32; 3], [f32; 3])> {
         | (Kind::Owl, 6..=9)
         | (Kind::Eagle, 6)
         | (Kind::Wolf, 7 | 8)
+        | (Kind::Salamander, 4 | 5)
         | (Kind::Bear, 10 | 11) => None,
         (Kind::Hare, 1) => down(2.3),
         // The ears are laid back.
@@ -808,6 +883,9 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Owl => 2..=11,
         Kind::Eagle => 2..=6,
         Kind::Goose => 4..=6,
+        Kind::Bat => 2..=5,
+        Kind::Beetle => 6..=14,
+        Kind::Salamander => 2..=5,
         Kind::IceDragon | Kind::CaveSpider => 0..=0,
     }
 }
@@ -829,7 +907,9 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
     if kind != Kind::Bear {
         let trunk = match kind {
             Kind::Hare | Kind::Deer => i == 0,
-            Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle => i <= 1,
+            Kind::Rat | Kind::Jay | Kind::Owl | Kind::Eagle | Kind::Bat | Kind::Salamander => i <= 1,
+            // Its shell doesn't give.
+            Kind::Beetle => false,
             kind if kind.is_songbird() => i <= 1,
             Kind::Beaver | Kind::Grouse | Kind::Goose => i <= 2,
             Kind::Chipmunk => i <= 6,
@@ -900,7 +980,13 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
     let ground = pos.with_y(sim.world.on_snow(pos.into()));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
-    let level = turn * Mat3::from_rotation_z(roll * side);
+    let mut level = turn * Mat3::from_rotation_z(roll * side);
+    // A bat's feet are at the ceiling.
+    let hangs = !flying && animal.hangs_upside_down(&sim.world);
+    if hangs {
+        level = turn * Mat3::from_rotation_z(PI);
+        pos.y += animal.size().1;
+    }
     // An owl sits upright, but doesn't fly like that.
     let leans = if flying && animal.kind == Kind::Owl { OWL_LEANS } else { 0.0 };
     let mut turn = level * Mat3::from_rotation_x(-leans);
@@ -923,6 +1009,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let bends = match animal.kind {
         Kind::Pike => PIKE_BENDS,
         Kind::Salmon => SALMON_BENDS,
+        Kind::Salamander => SALAMANDER_BENDS,
         _ => BENDS,
     };
     let bend = Vec3::Z * bends / 16.0;
@@ -975,6 +1062,10 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         }
         let (bend, wag, joint) = match animal.kind {
             Kind::Beaver if min[2] >= TAIL => (tail, flap, Joint::Tail),
+            // Only as it walks.
+            Kind::Salamander if min[2] >= bends => {
+                (bend, Mat3::from_rotation_y((animal.walked * 3.5).sin() * 0.35), Joint::Tail)
+            }
             kind if kind.swims() && min[2] >= bends => (bend, wag, Joint::Tail),
             _ => (bend, Mat3::IDENTITY, Joint::Body),
         };
@@ -1030,7 +1121,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let pace = animal.velocity.with_y(0.0).length();
     let swing = (pace * 0.2).min(0.8);
     // Fish have no legs.
-    let legs: &[_] = if animal.kind.swims() { &[] } else { &LEGS };
+    let legs: &[_] = match animal.kind {
+        kind if kind.swims() => &[],
+        Kind::Beetle => &SIX_LEGS,
+        _ => &LEGS,
+    };
+    let sprawls = if matches!(animal.kind, Kind::Beetle | Kind::Salamander) { SPRAWLS } else { 0.0 };
     for &(side, end) in legs {
         // Birds have two, which they sit on and tuck in.
         if animal.kind.flies() && (end > 0.0 || sits || flying || floats) {
@@ -1050,9 +1146,14 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             add_box(out, min / 16.0, max / 16.0, fur, light, |p| pos - lower + turn * p);
             continue;
         }
-        let angle = (animal.walked * 3.5 + if side == end { 0.0 } else { std::f32::consts::PI }).sin() * swing;
+        // The one in the middle of a side goes with the other two across from it.
+        let is_first = if animal.kind == Kind::Beetle { (side < 0.0) == (end != 0.0) } else { side == end };
+        let angle = (animal.walked * 3.5 + if is_first { 0.0 } else { PI }).sin() * swing;
         let hip = Vec3::new(side * aside, length, end * along) / 16.0;
-        let swung = Mat3::from_rotation_x(angle);
+        let swung = Mat3::from_rotation_y(-side * angle * f32::from(u8::from(sprawls > 0.0)))
+            * Mat3::from_rotation_z(side * sprawls)
+            * Mat3::from_rotation_x(if sprawls > 0.0 { 0.0 } else { angle });
+        let length = length / sprawls.cos();
         let half = Vec3::new(thick / 2.0, 0.0, thick / 2.0);
         let (min, max) = (hip * 16.0 - half - Vec3::Y * length, hip * 16.0 + half + Vec3::Y * 0.5);
         let (min, max) = boxes.add(min.into(), max.into(), Joint::Body);
