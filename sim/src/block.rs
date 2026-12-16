@@ -1,3 +1,4 @@
+use crate::chairs::SEAT;
 use crate::torches::TorchKind;
 use crate::{COALS, FADES};
 use glam::{IVec3, Vec3};
@@ -150,6 +151,11 @@ blocks! {
     Rack = "spruce rack",
     /// Holds a few of many kinds of things. They're in `Sim::chests`.
     Chest = "spruce chest",
+    /// To sit in, by which way its back is: in the order of `WAYS`. The first is also the item.
+    Chair = "spruce chair",
+    ChairEast = "spruce chair facing west",
+    ChairSouth = "spruce chair facing north",
+    ChairWest = "spruce chair facing east",
     /// Has a few slots, for one thing each. Those are in `Sim::tables`.
     Table = "spruce table",
     /// The same, with a candle on it that burns.
@@ -413,6 +419,10 @@ blocks! {
     PineCrate = "pine crate",
     PineRack = "pine rack",
     PineChest = "pine chest",
+    PineChair = "pine chair",
+    PineChairEast = "pine chair facing west",
+    PineChairSouth = "pine chair facing north",
+    PineChairWest = "pine chair facing east",
     PineTable = "pine table",
     PineLitTable = "lit pine table",
     PineShelf = "pine shelf",
@@ -456,6 +466,10 @@ blocks! {
     LarchCrate = "larch crate",
     LarchRack = "larch rack",
     LarchChest = "larch chest",
+    LarchChair = "larch chair",
+    LarchChairEast = "larch chair facing west",
+    LarchChairSouth = "larch chair facing north",
+    LarchChairWest = "larch chair facing east",
     LarchTable = "larch table",
     LarchLitTable = "lit larch table",
     LarchShelf = "larch shelf",
@@ -499,6 +513,10 @@ blocks! {
     BirchCrate = "birch crate",
     BirchRack = "birch rack",
     BirchChest = "birch chest",
+    BirchChair = "birch chair",
+    BirchChairEast = "birch chair facing west",
+    BirchChairSouth = "birch chair facing north",
+    BirchChairWest = "birch chair facing east",
     BirchTable = "birch table",
     BirchLitTable = "lit birch table",
     BirchShelf = "birch shelf",
@@ -542,6 +560,10 @@ blocks! {
     DeadCrate = "weathered crate",
     DeadRack = "weathered rack",
     DeadChest = "weathered chest",
+    DeadChair = "weathered chair",
+    DeadChairEast = "weathered chair facing west",
+    DeadChairSouth = "weathered chair facing north",
+    DeadChairWest = "weathered chair facing east",
     DeadTable = "weathered table",
     DeadLitTable = "lit weathered table",
     DeadShelf = "weathered shelf",
@@ -876,6 +898,7 @@ impl Block {
             None if self.rails().is_some() => self.rails_along(IVec3::Z),
             None if self.turner().is_some() => self.turned(IVec3::Z),
             None if self.is_ladder() => Block::Ladder,
+            None if self.is_chair() => Block::Chair,
             None if self.is_campfire() => Block::Campfire,
             None if let Some(torch) = self.torch() => {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
@@ -1030,6 +1053,7 @@ impl Block {
             None if matches!(self, Block::Mound | Block::Stump | Block::Mill | Block::Cast) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
+            None if self.is_chair() => SEAT,
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None if self.turner().is_some() => 0.5 + AXLE / 2.0,
@@ -1343,6 +1367,7 @@ impl Block {
             || self.has_step()
             || self.is_thin_log()
             || self.bed().is_some()
+            || self.is_chair()
             || self.is_open_door()
             || self.is_open_trapdoor()
             || self.is_dug_out()
@@ -1359,7 +1384,7 @@ impl Block {
     }
 
     /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
-    /// larches. Beds, mounds, stumps and mills are too low. What holds things, beehives and engines aren't whole
+    /// larches. Beds, chairs, mounds, stumps and mills are too low. What holds things, beehives and engines aren't whole
     /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
@@ -1367,6 +1392,7 @@ impl Block {
         self.is_solid()
             && !thin
             && self.bed().is_none()
+            && !self.is_chair()
             && !self.holds_things()
             && !self.has_slots()
             && !self.is_beehive()

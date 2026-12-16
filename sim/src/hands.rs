@@ -260,7 +260,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
-        _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.bed().is_some() || block.is_chair() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.has_slots() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
@@ -987,6 +987,12 @@ impl Sim {
                 }
                 return;
             }
+            if block.is_chair() && held != Some(Item::Block(Block::Snow1)) {
+                if pressed {
+                    self.sit_down(pos);
+                }
+                return;
+            }
             for slot in self.hand_slots() {
                 if self.tend(slot, pos, block, pressed) {
                     return;
@@ -1344,6 +1350,8 @@ impl Sim {
         let block = match block {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
+            // It faces the player.
+            _ if block.is_chair() => block.backed_to(self.player.way()),
             // Against the wall that's looked at, or else across from the player.
             _ if block.trapdoor().is_some() || block.shelf().is_some() => {
                 let on = target.pos - target.front;
@@ -1432,7 +1440,10 @@ impl Sim {
             return true;
         }
         let covers = self.inventory.held() == Some(Item::Block(Block::Snow1));
-        if (at == Block::Bellows && !self.holds_turner()) || (at.bed().is_some() && !covers) || at.combs().is_some() {
+        if (at == Block::Bellows && !self.holds_turner())
+            || ((at.bed().is_some() || at.is_chair()) && !covers)
+            || at.combs().is_some()
+        {
             return true;
         }
         let slots = self.inventory.slots();

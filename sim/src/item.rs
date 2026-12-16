@@ -1457,7 +1457,7 @@ macro_rules! of_each_wood {
     };
 }
 
-const WOODEN: [[Recipe; Wood::ALL.len()]; 13] = [
+const WOODEN: [[Recipe; Wood::ALL.len()]; 14] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
     of_each_wood!(Building 1 [Door PineDoor LarchDoor BirchDoor DeadDoor]: planks 3),
@@ -1471,6 +1471,7 @@ const WOODEN: [[Recipe; Wood::ALL.len()]; 13] = [
     of_each_wood!(Home 1 [Table PineTable LarchTable BirchTable DeadTable]: planks 2, Stick 4),
     of_each_wood!(Home 1 [Shelf PineShelf LarchShelf BirchShelf DeadShelf]: planks 2, Stick 2),
     of_each_wood!(Home 1 [Rack PineRack LarchRack BirchRack DeadRack]: planks 2, Fiber 2),
+    of_each_wood!(Home 1 [Chair PineChair LarchChair BirchChair DeadChair]: planks 2, Stick 2),
 ];
 
 /// The armor of each metal.

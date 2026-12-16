@@ -102,7 +102,7 @@ impl Block {
             Cast | Pot | Mill => 15.0,
             _ if self.turner().is_some() || self.engine().is_some() => 40.0,
             Window | Crate | Chest | Bellows | Rack | OpenGate => 10.0,
-            _ if self.has_slots() => 10.0,
+            _ if self.is_chair() || self.has_slots() => 10.0,
             _ if self.is_fence() || self.is_door() || self.trapdoor().is_some() => 10.0,
             _ if self.bed().is_some() || self.is_beehive() => 10.0,
             _ => return None,
