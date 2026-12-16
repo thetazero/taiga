@@ -38,7 +38,8 @@ impl Part {
         Self::new(a.min(b), a.max(b))
     }
 
-    fn around(self, other: Self) -> Self {
+    /// What's just big enough for both.
+    pub fn around(self, other: Self) -> Self {
         Self::new(self.min.min(other.min), self.max.max(other.max))
     }
 
@@ -145,6 +146,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
+        Block::Rug => rug(next),
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
         _ if block.is_door() => door(block, next),
@@ -593,6 +595,42 @@ fn gate(open: bool, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
 pub fn is_rack_along_x(next: impl Fn(IVec3) -> Block) -> bool {
     let racks = |side: IVec3| [side, -side].into_iter().filter(|&side| next(side).in_spruce() == Block::Rack).count();
     racks(IVec3::X) >= racks(IVec3::Z)
+}
+
+/// How high a rug is.
+const RUG: f32 = 1.0 / 16.0;
+/// How far in each row of pixels begins where a corner of a rug is round, from its edge on, in pixels.
+const ROUND: [u8; 4] = [4, 2, 1, 1];
+
+/// Strips from west to east. Those beside it are the same rug, so it's only round at the corners where there are none
+/// on either side.
+fn rug(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let [east, west, south, north] = FLAT_SIDES.map(|side| next(side) == Block::Rug);
+    // Not quite at the edge, where the sides of snow are.
+    let edge = |joined: bool| if joined { 0.0 } else { 0.005 };
+    let strip = |from: f32, to: f32, inset: [f32; 2]| {
+        let (min, max) = (Vec3::new(edge(west) + inset[0], 0.0, from), Vec3::new(1.0 - edge(east) - inset[1], RUG, to));
+        Part::new(min, max)
+    };
+    // At the north, and the same the other way around at the south.
+    let rows = ROUND.len() as f32 / 16.0;
+    let mut parts = Vec::new();
+    for (joined, is_far) in [(north, false), (south, true)] {
+        if joined || (west && east) {
+            continue;
+        }
+        let mut row = 0;
+        for same in ROUND.chunk_by(|a, b| a == b) {
+            let from = if row == 0 { edge(false) } else { row as f32 / 16.0 };
+            row += same.len();
+            let to = row as f32 / 16.0;
+            let inset = [west, east].map(|joined| if joined { 0.0 } else { f32::from(same[0]) / 16.0 });
+            parts.push(if is_far { strip(1.0 - to, 1.0 - from, inset) } else { strip(from, to, inset) });
+        }
+    }
+    let end = |joined: bool| if joined || (west && east) { edge(joined) } else { rows };
+    parts.push(strip(end(north), 1.0 - end(south), [0.0; 2]));
+    parts
 }
 
 /// A place in a cell with a wall that's this way: how far out from that, how high, and how far right from the middle.
@@ -1108,5 +1146,43 @@ mod tests {
         let (along_z, along_x) = (size(Block::Axle), size(Block::AxleX));
         assert!(along_z.z == 1.0 && along_z.x < 0.5, "{along_z}");
         assert!(along_x.x == 1.0 && along_x.z < 0.5, "{along_x}");
+    }
+
+    /// At which corners a rug is round that has others on these sides: northwest, northeast, southwest, southeast.
+    fn round_corners(beside: &[IVec3]) -> [bool; 4] {
+        let next = |to| if beside.contains(&to) { Block::Rug } else { Block::Air };
+        let parts = parts(Block::Rug, IVec3::ZERO, next);
+        let covers =
+            |x: f32, z: f32| parts.iter().any(|p| (p.min.x..p.max.x).contains(&x) && (p.min.z..p.max.z).contains(&z));
+        assert!(covers(0.5, 0.02) && covers(0.5, 0.98) && covers(0.02, 0.5) && covers(0.98, 0.5), "{beside:?}");
+        [(0.02, 0.02), (0.98, 0.02), (0.02, 0.98), (0.98, 0.98)].map(|(x, z)| !covers(x, z))
+    }
+
+    #[test]
+    fn rugs_are_round_only_at_outer_corners() {
+        let (east, west, south, north) = (IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z);
+        assert_eq!(round_corners(&[]), [true; 4]);
+        assert_eq!(round_corners(&[east]), [true, false, true, false]);
+        assert_eq!(round_corners(&[north]), [false, false, true, true]);
+        assert_eq!(round_corners(&[east, south]), [true, false, false, false]);
+        assert_eq!(round_corners(&[east, west]), [false; 4]);
+        assert_eq!(round_corners(&[north, south]), [false; 4]);
+        assert_eq!(round_corners(&[east, west, north, south]), [false; 4]);
+        // One that only touches it at a corner is another rug.
+        assert_eq!(round_corners(&[east + south]), [true; 4]);
+    }
+
+    #[test]
+    fn rugs_go_on_up_to_each_other() {
+        let bounds = |beside: IVec3| {
+            let next = |to| if to == beside { Block::Rug } else { Block::Air };
+            parts(Block::Rug, IVec3::ZERO, next).into_iter().reduce(Part::around).unwrap()
+        };
+        for side in FLAT_SIDES {
+            let (part, way) = (bounds(side), side.as_vec3());
+            let reach = |way: Vec3| ((part.max - 0.5) * way).max((part.min - 0.5) * way).element_sum();
+            assert_eq!(reach(way), 0.5, "{side}");
+            assert!(reach(-way) < 0.5, "{side}");
+        }
     }
 }

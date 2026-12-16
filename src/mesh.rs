@@ -60,9 +60,14 @@ impl Lit {
 
     /// Halfway from this to another.
     fn between(self, other: Self) -> Self {
-        let level =
-            Level { sky: (self.level.sky + other.level.sky) / 2.0, fire: (self.level.fire + other.level.fire) / 2.0 };
-        Self { shade: (self.shade + other.shade) / 2.0, level }
+        self.towards(other, 0.5)
+    }
+
+    /// Some of the way from this to another, 0 to 1.
+    fn towards(self, other: Self, far: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * far;
+        let level = Level { sky: mix(self.level.sky, other.level.sky), fire: mix(self.level.fire, other.level.fire) };
+        Self { shade: mix(self.shade, other.shade), level }
     }
 }
 
@@ -553,6 +558,13 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
+    if block == Block::Rug {
+        // Snow hides it.
+        if buried == 0 {
+            add_rug(mesh, blocks, origin, p);
+        }
+        return;
+    }
     if let Some(axis) = block.rails() {
         return add_rails(mesh, blocks, origin, p, block, &Track::new(axis, |to| blocks.get(p + to)));
     }
@@ -885,6 +897,35 @@ fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     for Beam { middle, half, turn, is_rail } in shape::beams(track) {
         let layer = if is_rail { rails } else { wood };
         add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
+    }
+}
+
+/// A rug, lit like the floor under it, so that it doesn't show where one block of it ends.
+fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let base = (origin + p).as_vec3();
+    let corners = [(0, 0), (1, 0), (0, 1), (1, 1)]
+        .map(|(x, z)| corner_light(blocks, p, IVec3::Y, IVec3::X * (2 * x - 1), IVec3::Z * (2 * z - 1)));
+    let light = |at: Vec3| {
+        let [north, south] = [0, 2].map(|i| corners[i].towards(corners[i + 1], at.x));
+        north.towards(south, at.z)
+    };
+    for Part { min, max, .. } in shape::parts(Block::Rug, origin + p, |to| blocks.get(p + to)) {
+        for face in FACES {
+            let (out, right, up, face_light) = face;
+            let (middle, half) = ((min + max) / 2.0, (max - min) / 2.0);
+            let side = middle + half * out.as_vec3();
+            if out == IVec3::NEG_Y {
+                continue;
+            }
+            let [(left, width), (top, height)] = in_cell([min, max], face);
+            let layer = textures::running(Block::Rug, (origin + p).dot(right), -(origin + p).dot(up))
+                .unwrap_or_else(|| textures::layer(Block::Rug, 0).into());
+            push_face(&mut mesh.solid, |r, u| {
+                let at = side + half * (right * r + up * u).as_vec3();
+                let uv = [if r > 0 { width } else { left }, if u < 0 { height } else { top }];
+                light(at).times(face_light).vertex(base + at, textures::corner(uv, layer))
+            });
+        }
     }
 }
 

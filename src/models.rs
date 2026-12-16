@@ -46,7 +46,9 @@ impl Model {
             // They're far bigger than a block, or have parts too fine to be this small.
             Item::Block(Block::WaterWheel | Block::WaterWheelX | Block::Windmill | Block::WindmillX) => None,
             Item::Block(block) if block.in_engine() => None,
-            Item::Block(block) if block.is_solid() || block.is_snow() || block.is_campfire() => Some(block),
+            Item::Block(block) if block.is_solid() || block.is_snow() || block.is_campfire() || block == Block::Rug => {
+                Some(block)
+            }
             _ => None,
         };
         let mut faces = block.map_or_else(|| thick_picture(textures::icon(item)), block_faces);
