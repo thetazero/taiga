@@ -195,7 +195,8 @@ mod tests {
     #[test]
     fn clients_elsewhere_see_what_it_has() {
         for kill in [None, Some(Kill::seen(Grip::Held)), Some(Kill::seen(Grip::Eaten))] {
-            let dragon = Animal { kill, ..Animal::at(Kind::IceDragon, Vec3::ZERO) };
+            let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+            dragon.kill = kill;
             assert_eq!(Animal::of_row(&dragon.row()).unwrap().kill, kill);
         }
     }

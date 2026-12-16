@@ -802,7 +802,7 @@ impl Animal {
 
     /// Which side it falls onto when it dies: 1 is its right, and -1 its left.
     pub fn falls_to(&self) -> f32 {
-        if self.tag % 2 == 0 { 1.0 } else { -1.0 }
+        if self.tag.is_multiple_of(2) { 1.0 } else { -1.0 }
     }
 
     pub(crate) fn middle(&self) -> Point {
