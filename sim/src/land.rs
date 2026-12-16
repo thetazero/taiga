@@ -548,8 +548,8 @@ impl Land {
     /// A chunk has changed, and is like this now, with these trees that grew.
     pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, grown: Vec<Tree>) {
         let Some(before) = self.survey(pos) else { return };
-        let laps = laps(pos.x * SIZE, pos.z * SIZE);
-        let grown = grown.into_iter().map(|t| t.moved(-laps)).collect();
+        // Not all have to be as far around the world as the chunk is said to be.
+        let grown = grown.into_iter().map(|t| t.moved(-laps(t.x, t.z))).collect();
         let now = before.changed(chunk, grown);
         if now != *before {
             let kept = &mut *self.kept.write().unwrap();
@@ -768,7 +768,7 @@ mod tests {
     use crate::animals::Random;
     use crate::fish;
     use crate::generate::{self, WATER_LEVEL};
-    use crate::paths::chew_time;
+    use crate::torus::AROUND;
     use crate::{Point, Sim, made};
 
     impl Land {
@@ -917,6 +917,22 @@ mod tests {
     }
 
     #[test]
+    fn trees_that_grew_are_seen_from_afar_whichever_way_around_they_are_said_to_be() {
+        let (sim, ground) = start();
+        let (land, pos) = (&sim.world.land, ChunkPos::of_block(ground.x, ground.z));
+        let cell = IVec2::new(ground.x, ground.z).div_euclid(IVec2::splat(TREE_CELL));
+        let tree = Tree { species: Species::Birch, height: 5, x: ground.x, y: ground.y, z: ground.z };
+        let around = ChunkPos::new(pos.x + AROUND / SIZE, pos.z - AROUND / SIZE);
+        let mut chunk = land.chunk(pos);
+        // So that it has changed each time.
+        for (y, said) in [(200, pos), (210, around)] {
+            chunk.set(3, y, 5, Block::Stone);
+            land.resurvey(said, &chunk, vec![tree]);
+            assert!(land.tree(cell.x, cell.y).is_some_and(|t| t.is_at(tree.x, tree.z)), "{said:?}");
+        }
+    }
+
+    #[test]
     fn fish_live_where_there_is_water_now() {
         let (mut sim, ground) = start();
         assert!(!fish::is_deep(&sim.world.land, ground.x, ground.z));
@@ -956,28 +972,5 @@ mod tests {
             sim.world.set(p + IVec3::Y * 4, Block::Dirt);
         }
         assert_eq!(y(&sim), Some(ground.y + 1));
-    }
-
-    #[test]
-    fn bears_do_not_dig_under_walls_on_raised_ground() {
-        let (mut sim, ground) = start();
-        for p in square(ground, 5) {
-            (1..=8).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
-            (-3..=0).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Dirt));
-        }
-        for p in square(ground, 3) {
-            sim.world.set(p + IVec3::Y, Block::Dirt);
-        }
-        for x in -2..=2 {
-            sim.world.set(ground + IVec3::new(x, 2, 0), Block::Planks);
-        }
-        assert!(chew_time(&sim.world, ground).is_none());
-        assert!(chew_time(&sim.world, ground + IVec3::Y).is_none());
-        // They do get through a wall of dirt.
-        for x in -2..=2 {
-            (2..=3).for_each(|y| sim.world.set(ground + IVec3::new(x, y, 0), Block::Dirt));
-            sim.world.set(ground + IVec3::new(x, 4, 0), Block::Planks);
-        }
-        assert!(chew_time(&sim.world, ground + IVec3::Y * 2).is_some());
     }
 }

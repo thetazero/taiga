@@ -287,7 +287,7 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
 pub struct Host {
     /// What others on the same network can reach it by.
     pub address: String,
-    /// The world's, starting from 1.
+    /// The world's, as `Sim::day`.
     pub day: u32,
     to: Sender<Heard>,
     thread: JoinHandle<Result<(), String>>,
@@ -576,7 +576,9 @@ impl Server {
             }
             Heard::Joined { client, player, news } => {
                 // They may come back before it's known that they were gone.
-                self.connections.retain(|c| c.client == HERE || c.player != player);
+                if let Some(i) = self.connections.iter().position(|c| c.client != HERE && c.player == player) {
+                    self.take_out(i);
+                }
                 self.sim.join(player);
                 self.connections.push(Connection::new(client, player, news));
                 self.tell_one(self.connections.len() - 1, &[]);
@@ -588,12 +590,18 @@ impl Server {
         }
     }
 
+    /// Forget a connection, once all that came from it is done. Returns whose it was.
+    fn take_out(&mut self, i: usize) -> PlayerId {
+        let mut connection = self.connections.remove(i);
+        self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
+        connection.player
+    }
+
     /// A friend is gone.
     fn part(&mut self, client: ClientId) {
         let Some(i) = self.connections.iter().position(|c| c.client == client && client != HERE) else { return };
-        let mut connection = self.connections.remove(i);
-        self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
-        self.sim.part(connection.player);
+        let player = self.take_out(i);
+        self.sim.part(player);
         self.log("Someone left");
         if self.connections.is_empty()
             && let Err(error) = self.finish_saving()

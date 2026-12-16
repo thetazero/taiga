@@ -14,9 +14,19 @@ cargo run --release
 
 It starts in late summer. Winter comes after nine days (a day is 16 minutes) and lasts ten more; get through it alive.
 
-Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
+Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved every minute and whenever the game is paused or closed.
 
-A new world can be hardcore, where whoever dies is out for 10 minutes, and have cheats on, which let you leave your body behind and fly around with V. Both are off unless you turn them on. To change them later, edit the small file next to the world, like `saves/World 1.json`, and load the world again:
+Your worlds, a file each in `saves`, your settings and who you are are in one folder, whichever version you play and wherever it is, so updating the game keeps them:
+
+| | |
+|---|---|
+| Windows | `%APPDATA%\taiga` |
+| Mac | `~/Library/Application Support/taiga` |
+| Linux | `~/.local/share/taiga` |
+
+Up to 0.5.0, they were next to the game. They're copied from there when you start a later version, if it's unpacked in the same place as the earlier one, or that one is in your `Downloads`. The earlier ones stay as they are.
+
+A new world can be hardcore, where whoever dies is out for 10 minutes, and have cheats on, which let you leave your body behind and fly around with V. Both are off unless you turn them on. To change them later, edit the small file next to the world in that folder, like `saves/World 1.json`, and load the world again:
 
 ```json
 {
@@ -36,10 +46,10 @@ To have a world that's there for everyone at any time, run it on a server.
 `taiga-server` runs a world without anyone's game. It comes with the game, and needs no graphics or sound, so it runs on any computer:
 
 ```
-taiga-server "saves/World 1.taiga"
+taiga-server "World 1"
 ```
 
-That can be a world you've played alone, or one that isn't there yet, which it starts. Without a file, it's `saves/Server.taiga`. A new one is hardcore with `--hardcore`, and has cheats on with `--cheats`. Later, change those in the `.json` file next to it, like `saves/Server.json`, and start the server again. To build and run it: `cargo run --release -p taiga-server -- "saves/World 1.taiga"`.
+That's a world you've played alone, by its name in the game. It can also be a file, like `worlds/Ours.taiga`, and if that isn't there yet, it starts a new world in it. Without either, it's a world called Server, which is with your others. A new one is hardcore with `--hardcore`, and has cheats on with `--cheats`. Later, change those in the `.json` file next to it, like `Server.json`, and start the server again. To build and run it: `cargo run --release -p taiga-server -- "World 1"`.
 
 - **Join** it under “Join a world”, where it's listed on the same network. From elsewhere, type in its address. Everyone needs the same version of the game as the server.
 - **With a password**, only those who know it can join: `taiga-server --password "long winter"`. The game asks for it. It isn't saved, so give it each time you start the server. Others who use that computer may see it among the running programs.

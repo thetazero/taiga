@@ -33,7 +33,9 @@ use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::wood::Wood;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, young};
+use crate::{
+    Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,
+};
 use glam::{DVec2, DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -308,6 +310,7 @@ impl Sim {
             winters: self.winters,
             won: self.won,
             bed: self.bed,
+            chair: p.chair,
             inventory: slots(&inventory),
             selected: self.inventory.selected() as u32,
             grass_age: world.grass_age,
@@ -336,6 +339,17 @@ impl Sim {
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
             chests: self.chests.iter().map(|(&at, c)| Chest { at, items: slots(&c.items), room: c.room }).collect(),
+            tables: self
+                .tables
+                .iter()
+                .flat_map(|(&at, laid)| {
+                    laid.0.iter().enumerate().filter_map(move |(slot, thing)| {
+                        let tables::Thing { stored: s, candle } = thing.as_ref()?;
+                        let (left, lit) = (candle.map(|c| c.left), candle.is_some_and(|c| c.lit));
+                        Some(Laid { at, slot: slot as u32, stored: stored(s), left, lit })
+                    })
+                })
+                .collect(),
             sleds: self
                 .sleds
                 .iter()
@@ -362,6 +376,7 @@ impl Sim {
                 .map(|w| SavedWalker { pos: w.pos.into(), yaw: w.yaw, formed: w.formed })
                 .collect(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
+            smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
             animals: animals(&self.animals.all),
             roamers,
             burrows: self
@@ -494,6 +509,8 @@ impl Sim {
         self.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
         self.show_lodges(false);
         self.world.unworked.clear();
+        // What's as it was saved took nothing's place just now.
+        self.world.broken.clear();
         self.world.forage.shares = self.animals.ecology.eaten();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
@@ -519,6 +536,7 @@ impl Sim {
             (self.death, self.died_at) = (Some(death_named(death)), state.died_at);
         }
         (self.winters, self.won, self.bed) = (state.winters, state.won, state.bed);
+        (self.player.chair, self.player.seated) = (state.chair, state.chair.is_some());
         fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);
         self.inventory.select(state.selected as usize);
         self.world.grass_age = state.grass_age;
@@ -549,6 +567,13 @@ impl Sim {
             let mut chest = crate::Chest { room: c.room, ..Default::default() };
             fill(&mut chest.items, &c.items, CHEST_SLOTS, unclear);
             self.chests.insert(c.at, chest);
+        }
+        for l in &state.tables {
+            let Some(stored) = unstored(&l.stored, unclear) else { continue };
+            let candle = stored.item.torch().zip(l.left).map(|((kind, _), left)| Placed { kind, left, lit: l.lit });
+            if let Some(slot) = self.tables.entry(l.at).or_default().0.get_mut(l.slot as usize) {
+                *slot = Some(tables::Thing { stored, candle });
+            }
         }
         for s in &state.sleds {
             let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
@@ -598,6 +623,9 @@ impl Sim {
         }
         for h in &state.heat {
             self.heat.restore(h.section, h.temperatures.clone());
+        }
+        for s in &state.smoke {
+            self.heat.restore_smoke(&s.room, &s.smoky, s.amount);
         }
         self.load_animals(state, unclear);
         for b in &state.bitten {
@@ -1015,6 +1043,7 @@ mod tests {
             winters: 2,
             won: true,
             bed: Some(at),
+            chair: None,
             inventory: items.clone(),
             selected: 2,
             grass_age: 900.0,
@@ -1028,10 +1057,12 @@ mod tests {
             crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false, ..Crop::default() }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
+            tables: vec![],
             sleds: vec![Sled { pos: at.as_dvec3(), yaw: 1.0, crates: vec![Some(loaded), None], ..Sled::default() }],
             boats: vec![Boat { pos: at.as_dvec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
             drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_dvec3(), age: 4.0, ..Dropped::default() }],
             heat: vec![Heat { section: IVec3::new(0, 5, 0), temperatures: vec![7; 4096] }],
+            smoke: Vec::new(),
             animals: vec![SavedAnimal {
                 kind: n("deer"),
                 pos: at.as_dvec3(),
@@ -1126,11 +1157,17 @@ mod tests {
         assert!(far(&sim) < before - 2.0, "{} of {before} left", far(&sim));
     }
 
-    /// Write what `saves_of_the_first_version_load` loads. Never do that again: it's to stay as it was.
     #[test]
-    #[ignore]
-    fn write_first_version() {
-        std::fs::write("src/save/first-version.bin", to_bytes(&everything()).unwrap()).unwrap();
+    fn things_stay_on_tables() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::Y * 20;
+        sim.world.set(p, Block::LarchTable);
+        let rotten = food::Batch { rot: 0.5, count: 1 };
+        assert!(sim.lay_on_table(p, 1, crate::LIT_CANDLE, food::Batch { rot: 0.0, count: 1 }, 100));
+        assert!(sim.lay_on_table(p, 2, Item::Turnip, rotten, 0));
+        let again = made::load(&sim.save(), 1).unwrap();
+        assert_eq!(again.tables, sim.tables);
+        assert_eq!(again.world.at(p), Some(Block::LarchLitTable));
     }
 
     #[test]
@@ -1143,7 +1180,7 @@ mod tests {
         }
     }
 
-    /// If this fails, then so will loading the worlds of players.
+    /// If this fails, then so will loading the worlds of players. What it loads is never to be written again.
     #[test]
     fn saves_of_the_first_version_load() {
         let (state, chunk): (State, Chunk) = from_bytes(include_bytes!("first-version.bin")).unwrap();

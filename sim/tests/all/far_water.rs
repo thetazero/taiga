@@ -144,12 +144,15 @@ fn rivers_run_on_past_what_does_not_matter() {
     let mut sim = start(made::RIVER, -52);
     let before = river(&sim, (made::RIVER, -40), 110);
     let is_wet = |x, z| before.contains(&(x, z));
+    let mut built = 0;
     for &(x, z) in before.iter().step_by(40) {
         if let Some((x, z)) = [(x + 1, z), (x - 1, z)].into_iter().find(|c| !is_wet(c.0, c.1)) {
             let y = sim.world.land.ground(x, z) + 1;
             sim.world.set(IVec3::new(x, y, z), Block::Dirt);
+            built += 1;
         }
     }
+    assert!(built > 0);
     settle(&mut sim);
     go_away(&mut sim, 2.0);
     let after = wet(&sim, &before);
