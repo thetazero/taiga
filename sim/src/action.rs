@@ -119,6 +119,8 @@ impl Move {
 impl Sim {
     /// Do what a client asks for.
     pub fn act(&mut self, action: &Action) {
+        // Someone else may have just broken it.
+        self.tick_chest();
         match *action {
             Action::Throw { all } => self.throw(all),
             Action::ThrowFrom { slot, all } => {
@@ -155,9 +157,10 @@ impl Sim {
                 }
             }
             // For the next tick.
-            Action::Step { input, went, moves, used } => {
+            Action::Step { input, went, moves, used } if input.walk.is_finite() => {
                 self.steps.push(Step { input, went: Some((went, moves)), used });
             }
+            Action::Step { .. } => {}
             _ => self.foresee(action),
         }
     }

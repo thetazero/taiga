@@ -385,7 +385,7 @@ impl Terrain for Made {
         let mut flow = 0;
         let run = |s: Stretch| {
             flow += s.gives;
-            Run { from: s.from, to: s.to, flow }
+            Run { from: s.from, to: s.to, of: [s.from, s.to], flow }
         };
         self.stretches((0, 0)).into_iter().map(run).collect()
     }
@@ -486,7 +486,7 @@ impl Terrain for Around {
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
         let by = laps(x, z).as_vec2();
         let runs = Made.runs_near(x, z, far).into_iter();
-        runs.map(|r| Run { from: r.from + by, to: r.to + by, ..r }).collect()
+        runs.map(|r| Run { from: r.from + by, to: r.to + by, of: r.of.map(|end| end + by), ..r }).collect()
     }
 
     /// There's one, which is known by how far around the world it's seen from.

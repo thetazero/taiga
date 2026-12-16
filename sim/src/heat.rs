@@ -103,6 +103,13 @@ impl Default for Here {
     }
 }
 
+#[cfg(test)]
+impl Here {
+    pub(crate) fn in_room(i: usize) -> Self {
+        Self { place: Some(i), ..Self::default() }
+    }
+}
+
 /// How warm it is around the players.
 pub struct Heat {
     /// Those with players, or anything else that gives off heat, in them, and those still warm from that.
@@ -164,6 +171,11 @@ impl Heat {
     /// The one the player is in.
     pub fn room(&self) -> Option<&Room> {
         self.here.place.map(|i| &self.rooms[i])
+    }
+
+    /// The player goes. There are other rooms by the time they're back.
+    pub(crate) fn leave_room(&mut self) {
+        self.here.place = None;
     }
 
     /// Those that are simulated.

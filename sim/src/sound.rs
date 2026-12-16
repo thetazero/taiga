@@ -243,6 +243,11 @@ impl Sim {
         self.noises.push(Noise { sound, at, loud });
     }
 
+    /// What animals hear.
+    pub(crate) fn audible(&self) -> impl Iterator<Item = &Noise> {
+        self.late_noises.iter().chain(&self.noises)
+    }
+
     /// Use a tool or weapon, which may be the last time.
     pub(crate) fn wear_tool(&mut self, tool: Item, uses: u32) {
         let before = self.inventory.count(tool);

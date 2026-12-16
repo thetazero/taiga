@@ -322,6 +322,8 @@ impl World {
             return;
         } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(|b| b.is_ground() && !b.is_tilled()) {
             self.set_snow(p, block);
+        } else if here != block {
+            return;
         }
         if let Some(taken) = self.forage.taken.get_mut(&pos) {
             taken.remove(&p);
@@ -568,6 +570,10 @@ mod tests {
         sim.world.grass_age += 9.0 * DAY;
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(sim.world.at(g.p), Some(Block::Air));
+        // Once it's gone, it grows.
+        sim.world.set(g.p - IVec3::Y, Block::Dirt);
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!(sim.world.at(g.p), Some(g.block));
     }
 
     #[test]

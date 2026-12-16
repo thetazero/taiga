@@ -206,6 +206,8 @@ const _: fn(Sim) = |sim| {
         bed: _,
         treading: _,
         ticks: _,
+        late_noises: _,
+        heard: _,
         // It works that out by itself.
         drifted: _,
     } = sim;

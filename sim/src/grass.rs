@@ -115,7 +115,8 @@ impl World {
 
     /// The same for a chunk, where it's the warmest.
     fn grass_age_in(&self, pos: ChunkPos) -> f64 {
-        self.grass_age_at(IVec3::new(pos.x * SIZE, 0, pos.z * SIZE))
+        let edge = |z: i32| self.grass_age_at(IVec3::new(pos.x * SIZE, 0, pos.z * SIZE + z));
+        edge(0).max(edge(SIZE - 1))
     }
 
     /// Let plants grow for a tick, but not in the cold.
