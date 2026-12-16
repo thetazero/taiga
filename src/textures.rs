@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
+use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
 use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
 
@@ -270,6 +271,7 @@ layers! {
     LarchTrim,
     BirchTrim,
     DeadTrim,
+    RugFur,
 }
 
 use Layer::*;
@@ -295,10 +297,10 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 
 /// The boards of planks, the cracks in clay and the pieces in coal seams run on from block to block, so those have a
 /// picture for each of this many blocks across and down, after which they repeat. So do copper and iron ore, for their
-/// lumps not to be the same in each.
+/// lumps not to be the same in each, and the fur of rugs.
 const RUN: i32 = 4;
-const RUNNING: [Layer; 9] =
-    [Planks, Clay, CopperOre, IronOre, CoalSeam, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks];
+const RUNNING: [Layer; 10] =
+    [Planks, Clay, CopperOre, IronOre, CoalSeam, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks, RugFur];
 
 /// The side of a log whose bark animals ate.
 pub fn stripped(log: Block) -> u8 {
@@ -376,6 +378,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLeaves => BirchLeaves,
         _ if let Some(wood) = block.wood() => wooden(block, wood),
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
+        Block::Rug => RugFur,
         _ if block.turner().is_some() => SpruceBark,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
@@ -383,9 +386,11 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
-        Block::Candle | Block::LitCandle => Wax,
-        Block::TallowCandle | Block::LitTallowCandle => Tallow,
-        _ if block.torch().is_some() => BirchBark,
+        _ if let Some(torch) = block.torch() => match torch.kind {
+            TorchKind::Torch => BirchBark,
+            TorchKind::Candle => Wax,
+            TorchKind::Tallow => Tallow,
+        },
         Block::BlueberryBush => BlueberryBush,
         Block::RipeBlueberryBush => RipeBlueberryBush,
         Block::LingonberryBush => LingonberryBush,
@@ -465,7 +470,8 @@ pub fn trim(wood: Wood) -> u8 {
 
 /// The texture of a block that is so many blocks across and down a wall or floor, if it's not the same everywhere.
 pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
-    let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam) || block.is_planks();
+    let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam | Block::Rug)
+        || block.is_planks();
     let first = layer(block, 0);
     let nth = RUNNING.iter().position(|&running| runs && running as u8 == first)? as i32;
     let rest = LAYERS.len() as i32 + (RUN * RUN - 1) * nth;
@@ -913,6 +919,11 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::DeadLadder),
         [" ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ "],
+    ),
+    (Item::Block(Block::Table), ["", "", "MMMMMMMM", "mmmmmmmm", " b    b ", " b    b ", " b    b ", " b    b "]),
+    (
+        Item::Block(Block::Shelf),
+        ["b      b", "b      b", "MMMMMMMM", "bmmmmmmb", "b      b", "b      b", "MMMMMMMM", "bmmmmmmb"],
     ),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::EngineCar, ["----    ", "-  - 55 ", "-  - -- ", "MMM-5-- ", "MMM-5---", "BBBBBBBB", "+-+++-+5", " +   +  "]),
@@ -2060,6 +2071,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Yellow => rough([214, 186, 58], 0.08),
         Olive => rough([112, 116, 58], 0.16),
         BearFur => rough([84, 58, 40], 0.16),
+        // Lighter than on a bear, as it's seen indoors, and in tufts.
+        RugFur => {
+            let tuft = hash01(seed + 3, x, (y + (hash01(seed + 4, x, 0) * 3.0) as i32) / 3);
+            shade(rough([118, 86, 64], 0.1), 0.82 + 0.26 * tuft)
+        }
         Tanned => rough([138, 88, 50], 0.07),
         Cloth => rough([112, 112, 104], 0.08),
         Face => rough([206, 160, 128], 0.04),

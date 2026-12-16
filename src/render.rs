@@ -29,6 +29,7 @@ use crate::walker;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
 use glam::{DVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
+use half::f16;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
@@ -45,8 +46,9 @@ const HANDS_FIELD_OF_VIEW: f32 = 70.0;
 /// With low graphics, how many chunks from the player the far view starts, at most, with a margin of 3.
 const LOW_RADIUS: i32 = 10;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// The shader gets the weather at this many places along x and z, this many blocks apart. It knows these too.
-const WEATHER_SIZE: usize = 16;
+/// The shader gets the weather at this many places along x and z, this many blocks apart. It knows the latter too. They reach
+/// as far as clouds are seen, or those farther out would change at once when the places move along with the eye.
+const WEATHER_SIZE: usize = 22;
 const WEATHER_SPACING: f32 = 256.0;
 /// How much darker it gets under clouds, and in a storm besides.
 const CLOUDS_DARKEN: f32 = 0.2;
@@ -476,7 +478,8 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let layout = bind_group_layout(&device);
-        let weather = map_texture(&device, WEATHER_SIZE, WEATHER_SIZE);
+        // In steps too small to see. With those of a byte, what's at the edge of being a cloud would flicker.
+        let weather = texture_of(&device, WEATHER_SIZE, WEATHER_SIZE, wgpu::TextureFormat::Rgba16Float);
         let ground = map_texture(&device, precipitation::GROUND, precipitation::GROUND);
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
         let thermal_texture = thermal::texture(&device);
@@ -819,7 +822,8 @@ impl Renderer {
             sheltered: camera.shelter.cells,
         };
         self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
-        let weather = camera.weather.places.map(|row| row.map(|there| (there * 255.0).round().as_u8vec4().to_array()));
+        let weather =
+            camera.weather.places.map(|row| row.map(|there| there.to_array().map(|v| f16::from_f32(v).to_bits())));
         write_map(&self.queue, &self.weather, bytemuck::cast_slice(&weather));
         if !camera.precipitation.ground.is_empty() {
             write_map(&self.queue, &self.ground, bytemuck::cast_slice(&camera.precipitation.ground));
@@ -1231,13 +1235,18 @@ fn bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 fn write_map(queue: &wgpu::Queue, texture: &wgpu::Texture, places: &[u8]) {
-    let bytes_per_row = Some(4 * texture.width());
+    let each = texture.format().block_copy_size(None).expect("it's one of colors");
+    let bytes_per_row = Some(each * texture.width());
     let layout = wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row, rows_per_image: None };
     queue.write_texture(texture.as_image_copy(), places, layout, texture.size());
 }
 
 /// Four values for each place around the player.
 fn map_texture(device: &wgpu::Device, width: usize, height: usize) -> wgpu::Texture {
+    texture_of(device, width, height, wgpu::TextureFormat::Rgba8Unorm)
+}
+
+fn texture_of(device: &wgpu::Device, width: usize, height: usize, format: wgpu::TextureFormat) -> wgpu::Texture {
     let (width, height) = (width as u32, height as u32);
     device.create_texture(&wgpu::TextureDescriptor {
         label: None,
@@ -1245,7 +1254,7 @@ fn map_texture(device: &wgpu::Device, width: usize, height: usize) -> wgpu::Text
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
@@ -1534,5 +1543,22 @@ mod tests {
             here = there;
         }
         assert_eq!((here.x, Point::from(here) - Point::from(Vec3::new(-end, 60.0, 5.0))), (end + 3.0, Vec3::X * 3.0));
+    }
+
+    #[test]
+    fn far_weather_stays_when_the_eye_passes_where_its_places_move() {
+        // As in the shader.
+        let seen = 2400.0;
+        let weather = taiga_sim::Weather::new(1, 13.5 * taiga_sim::DAY);
+        let line = Vec3::new(WEATHER_SPACING, 100.0, WEATHER_SPACING);
+        let [before, after] = [-0.01, 0.01].map(|by| WeatherMap::around(&weather, line + by, DVec2::ZERO));
+        assert_ne!(before.corner, after.corner);
+        for i in 0..64 {
+            let way = Vec2::from_angle(i as f32 / 64.0 * std::f32::consts::TAU);
+            let [a, b] = [&before, &after].map(|map| {
+                between(&map.places, (line - map.corner).xz() / WEATHER_SPACING + way * seen / WEATHER_SPACING)
+            });
+            assert!((a.x - b.x).abs() < 1e-3, "{way}: {a} {b}");
+        }
     }
 }

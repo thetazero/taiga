@@ -14,7 +14,10 @@ trap clean EXIT
 cp "$program" "$context/taiga-server"
 docker build -t "$image" -f "$(dirname "$0")/Dockerfile" --label "org.opencontainers.image.source=https://github.com/thetazero/taiga" "$context"
 
-if docker run --rm "$image"; then
+# If it did start, it would go on until it's stopped.
+code=0
+timeout 20 docker run --rm --name "$name" "$image" || code=$?
+if [ $code = 0 ] || [ $code = 124 ]; then
   echo "It started without a password."
   exit 1
 fi

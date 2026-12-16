@@ -8,8 +8,9 @@ use crate::animals::{Animal, Biter, Kind, Random, is_clear};
 use crate::body::{Body, cells_between};
 use crate::dragons::{Bolt, Thrown, throw};
 use crate::ecology::Roamer;
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::heat::SIDES;
+use crate::places::PlaceSet;
 use crate::players::Crowd;
 use crate::senses::Creature;
 use crate::sound::Material;
@@ -158,7 +159,7 @@ impl World {
     }
 
     /// The cells on the way from one to another, along what it can hold on to and down from there, or as near as it gets.
-    fn crawlway(&self, from: IVec3, to: IVec3, digs: bool, crowd: &HashSet<IVec3>) -> Vec<IVec3> {
+    fn crawlway(&self, from: IVec3, to: IVec3, digs: bool, crowd: &PlaceSet<IVec3>) -> Vec<IVec3> {
         let left = |p: IVec3| {
             let off = (p - to).abs();
             (off.x + off.y + off.z) as u32
@@ -272,7 +273,7 @@ impl Animal {
 
 impl Sim {
     /// What it does in a tick. `crowd` is where the others are.
-    pub(crate) fn tick_spider(&mut self, spider: &mut Animal, players: &[Creature], crowd: &HashSet<IVec3>) {
+    pub(crate) fn tick_spider(&mut self, spider: &mut Animal, players: &[Creature], crowd: &PlaceSet<IVec3>) {
         spider.previous_pos = spider.pos;
         let was_hit = spider.since_hit == 0.0;
         spider.since_hit += TICK;
@@ -369,7 +370,7 @@ impl Sim {
             let random = &mut self.animals.random;
             spider.crawl.until_look = random.between(RESTS.0, RESTS.1);
             spider.crawl.way = if is_away {
-                self.world.crawlway(here, home, false, &HashSet::default())
+                self.world.crawlway(here, home, false, &PlaceSet::default())
             } else {
                 let steps = random.between(2.0, 7.0) as usize;
                 let way = self.world.stray(here, steps, random);
@@ -544,7 +545,7 @@ mod tests {
     #[test]
     fn they_find_ways_up_walls_and_through_soft_blocks() {
         let (mut sim, middle) = hollow(5);
-        let none = HashSet::default();
+        let none = PlaceSet::default();
         let top = middle + IVec3::new(4, 4, 0);
         let way = sim.world.crawlway(middle, top, false, &none);
         assert!(way.last().is_some_and(|p| (*p - top).abs().element_sum() <= 1), "{way:?}");

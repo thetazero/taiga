@@ -59,8 +59,10 @@ fn wild_and_young_ones_are_not_milked() {
         sim.animals.all.truncate(1);
         sim.animals.all[0].life = life;
         sim.inventory.add(POT, 1);
+        // So the pot is put down behind it, also by a client, which says where.
+        assert!(sim.placing().iter().any(|b| b.1 == Block::Pot), "{life:?}");
         click(&mut sim);
-        assert_eq!(sim.inventory.count(MILK), 0, "{life:?}");
+        assert_eq!([POT, MILK].map(|item| sim.inventory.count(item)), [0, 0], "{life:?}");
     }
 }
 

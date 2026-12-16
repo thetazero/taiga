@@ -548,8 +548,8 @@ impl Land {
     /// A chunk has changed, and is like this now, with these trees that grew.
     pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, grown: Vec<Tree>) {
         let Some(before) = self.survey(pos) else { return };
-        let laps = laps(pos.x * SIZE, pos.z * SIZE);
-        let grown = grown.into_iter().map(|t| t.moved(-laps)).collect();
+        // Not all have to be as far around the world as the chunk is said to be.
+        let grown = grown.into_iter().map(|t| t.moved(-laps(t.x, t.z))).collect();
         let now = before.changed(chunk, grown);
         if now != *before {
             let kept = &mut *self.kept.write().unwrap();
@@ -769,6 +769,7 @@ mod tests {
     use crate::fish;
     use crate::generate::{self, WATER_LEVEL};
     use crate::paths::chew_time;
+    use crate::torus::AROUND;
     use crate::{Point, Sim, made};
 
     impl Land {
@@ -914,6 +915,22 @@ mod tests {
         // Also once it's been loaded.
         let loaded = Sim::load_on(&sim.save(), 2, Some(land.saved_and_loaded()));
         assert_eq!(loaded.unwrap().world.land.tree(cell.0, cell.1), None);
+    }
+
+    #[test]
+    fn trees_that_grew_are_seen_from_afar_whichever_way_around_they_are_said_to_be() {
+        let (sim, ground) = start();
+        let (land, pos) = (&sim.world.land, ChunkPos::of_block(ground.x, ground.z));
+        let cell = IVec2::new(ground.x, ground.z).div_euclid(IVec2::splat(TREE_CELL));
+        let tree = Tree { species: Species::Birch, height: 5, x: ground.x, y: ground.y, z: ground.z };
+        let around = ChunkPos::new(pos.x + AROUND / SIZE, pos.z - AROUND / SIZE);
+        let mut chunk = land.chunk(pos);
+        // So that it has changed each time.
+        for (y, said) in [(200, pos), (210, around)] {
+            chunk.set(3, y, 5, Block::Stone);
+            land.resurvey(said, &chunk, vec![tree]);
+            assert!(land.tree(cell.x, cell.y).is_some_and(|t| t.is_at(tree.x, tree.z)), "{said:?}");
+        }
     }
 
     #[test]

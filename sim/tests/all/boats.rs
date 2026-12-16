@@ -234,11 +234,13 @@ fn joined_frames_keep_what_is_on_them() {
         all
     };
     let before = seats(&sim);
+    assert_eq!(before.len(), 2);
     hold_slot(&mut sim, Some(Item::Keel));
     sim.player.look_at(middle.as_vec3() + Vec3::new(0.5, 0.0, 5.5));
     click(&mut sim);
     assert_eq!(sim.boats.len(), 1);
     assert_eq!(sim.boats[0].sections.iter().map(|s| s.width).collect::<Vec<_>>(), [1, 2, 1, 0, 1, 3, 1]);
+    assert_eq!(seats(&sim).len(), before.len());
     for (a, b) in before.iter().zip(seats(&sim)) {
         assert!((*a - b).with_y(0.0).length() < 0.01, "{a} {b}");
     }
