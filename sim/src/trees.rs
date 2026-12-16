@@ -3,10 +3,11 @@
 use crate::chunk::HEIGHT;
 use crate::generate::Tree;
 use crate::noise::{hash, hash01};
-use crate::{Block, DAY, Sim, TICK, Weather, World};
-use glam::IVec3;
+use crate::torus::off_flat;
+use crate::{Block, DAY, Flat, PlayerId, Sim, Someone, TICK, Weather, World};
+use glam::{IVec2, IVec3};
 
-/// How far from the player sticks fall, in blocks along x and z.
+/// How far from players sticks fall, in blocks along x and z.
 const FALL_REACH: i32 = 48;
 /// How often one would fall, in seconds, if there were trees everywhere.
 const FALL_INTERVAL: f32 = 2.0;
@@ -101,23 +102,76 @@ impl Sim {
     pub(crate) fn drop_sticks(&mut self) {
         let seed = self.world.seed();
         let tick = (self.time / f64::from(TICK)) as i32;
-        let storm = self.storm().max(Weather::new(seed, self.time - AFTER_STORM).at(self.player.pos).storm);
-        let falls = |calm: f32| {
-            let rate = calm + (STORM_FALL - calm) * storm;
-            hash01(seed ^ 0x571, tick, 0) < rate * TICK / FALL_INTERVAL
-        };
-        if !falls(1.0) {
+        let falls = |rate: f32| hash01(seed ^ 0x571, tick, 0) < rate * TICK / FALL_INTERVAL;
+        // Nearly always, it's not even in the worst storm.
+        if !falls(STORM_FALL) {
             return;
         }
         let center = self.player.pos.floor().as_ivec3();
         let random = |salt: i32| (hash(seed ^ 0x572, tick, salt) % (2 * FALL_REACH as u32 + 1)) as i32 - FALL_REACH;
-        let (x, z) = (center.x + random(0), center.z + random(1));
-        if let Some(p) = self.world.under_tree(x, z)
+        let at = IVec2::new(center.x + random(0), center.z + random(1));
+        if self.sheds_for(at) != Some(self.id) {
+            return;
+        }
+        // As it is there, not where the player is, so that it doesn't matter whose turn it is.
+        let there = Flat::new(at.x as f32, at.y as f32).with_y(0.0);
+        let storm = self.weather().at(there).storm.max(Weather::new(seed, self.time - AFTER_STORM).at(there).storm);
+        if let Some(p) = self.world.under_tree(at.x, at.y)
             && !self.world.has_sticks_near(p)
-            && falls(if self.world.at(p - IVec3::Y).is_some_and(Block::is_snow) { WINTER_FALL } else { 1.0 })
+            && falls(fall_rate(self.world.at(p - IVec3::Y).is_some_and(Block::is_snow), storm))
         {
             self.world.set_snow(p, Block::Sticks);
             self.world.log_change(p, false);
         }
+    }
+
+    /// Whose sticks fall in a column: only one of those near it, so that no more fall there the more of them there are.
+    fn sheds_for(&self, at: IVec2) -> Option<PlayerId> {
+        let reaches = |p: &Someone| {
+            let from = p.player.pos.floor().as_ivec3();
+            off_flat(at, IVec2::new(from.x, from.z)).abs().max_element() <= FALL_REACH
+        };
+        self.everyone().filter(reaches).map(|p| p.id).min()
+    }
+}
+
+/// How often sticks fall, compared to when it's calm and there's no snow on the ground.
+fn fall_rate(on_snow: bool, storm: f32) -> f32 {
+    let calm = if on_snow { WINTER_FALL } else { 1.0 };
+    calm + (STORM_FALL - calm) * storm
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    #[test]
+    fn sticks_fall_for_only_one_of_those_near() {
+        let (a, b) = (PlayerId(1), PlayerId(2));
+        let mut sim = Sim::new(1, 1);
+        sim.start_as(a);
+        sim.join(b);
+        let from = sim.player.pos.floor().as_ivec3();
+        let away = |sim: &mut Sim, x: i32| {
+            let pos = sim.player.pos + Vec3::X * x as f32;
+            sim.as_player(b, |sim| sim.player.pos = pos);
+        };
+        // How many columns of a row across all that they reach are each one's.
+        let row = |sim: &Sim, id| {
+            let reach = -200..200;
+            reach.filter(|x| sim.sheds_for(IVec2::new(from.x + x, from.z)) == Some(id)).count() as i32
+        };
+        let all = 2 * FALL_REACH + 1;
+        for (x, others) in [(0, 0), (30, 30), (-30, 30), (all, all), (150, all)] {
+            away(&mut sim, x);
+            assert_eq!((row(&sim, a), row(&sim, b)), (all, others), "{x} away");
+        }
+    }
+
+    #[test]
+    fn more_sticks_fall_in_storms_and_fewer_on_snow() {
+        assert_eq!([false, true].map(|snow| fall_rate(snow, 0.0)), [1.0, WINTER_FALL]);
+        assert_eq!([false, true].map(|snow| fall_rate(snow, 1.0)), [STORM_FALL; 2]);
     }
 }
