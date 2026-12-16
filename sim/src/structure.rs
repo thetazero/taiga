@@ -11,12 +11,14 @@ use crate::block::Table;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::food::Batch;
+use crate::hash::HashSet;
 use crate::item::Item;
 use crate::places::{Places, same};
 use crate::player::{self, GRAVITY};
 use crate::players::chunks_from;
 use crate::slides::STICKS;
 use crate::snow::STEEPEST;
+use crate::standing::add_up;
 use crate::torus::{off, wrap};
 use crate::vitals::CRUSHED;
 use crate::{Block, Point, Sim, Sound, TICK, World};
@@ -41,6 +43,8 @@ const HURRY: f32 = 1.6;
 const SETTLED: f32 = 3e-5;
 /// Ticks between looking at places where something changed.
 const CHECK_TICKS: u32 = 6;
+/// And between weighing who and what moves around. Each time, it takes a look at where they are, so it's less often.
+const WEIGH_TICKS: u32 = 5 * CHECK_TICKS;
 /// Seconds that something creaks before it falls: the first block, and those after it.
 const WARNING: f32 = 3.0;
 const NEXT: f32 = 1.0;
@@ -489,7 +493,7 @@ impl<'a> Frame<'a> {
                     load += part.2;
                 }
                 let Some((weight, strength)) = self.at(run.cell(y)).bearing() else { continue };
-                load += weight + self.stored(run.cell(y));
+                load += weight + self.put_on(run.cell(y));
                 if parts_left.len() < parts.len() {
                     let here = load / (strength * UPRIGHT);
                     self.upright.push((run.cell(y), here));
@@ -506,12 +510,12 @@ impl<'a> Frame<'a> {
         let has_slid = self.world.has_slid(ChunkPos::of_block(run.x, run.z));
         let snow = if has_slid { snow } else { snow.min(STICKS as f32 * LAYER) };
         let weight = |b: Block| if b == Block::Snow && !has_slid { 0.0 } else { b.weight() };
-        self.cells(run).map(|(p, b)| weight(b) + self.stored(p)).sum::<f32>() + snow
+        self.cells(run).map(|(p, b)| weight(b) + self.put_on(p)).sum::<f32>() + snow
     }
 
-    /// The weight of what's in a crate or a chest, or on a rack.
-    fn stored(&self, p: IVec3) -> f32 {
-        self.world.stored.get(&p).copied().unwrap_or(0.0)
+    /// The weight of what's in a crate or a chest, or on a rack, and of who and what stands on a block.
+    fn put_on(&self, p: IVec3) -> f32 {
+        [&self.world.stored, &self.world.resting].into_iter().filter_map(|weights| weights.get(&p)).sum()
     }
 
     /// Of a run, the block that doesn't hold up any others: of a thick ceiling, that's the lowest.
@@ -563,7 +567,7 @@ impl<'a> Frame<'a> {
     /// A run, and everything that rests on it.
     fn resting_on(&self, run: usize) -> Vec<usize> {
         let mut resting = vec![run];
-        let mut seen = crate::hash::HashSet::from_iter([run]);
+        let mut seen = HashSet::from_iter([run]);
         let mut next = 0;
         while next < resting.len() {
             resting.extend(self.holds[resting[next]].iter().filter(|&&i| seen.insert(i)));
@@ -728,6 +732,12 @@ impl FallingBlock {
     }
 }
 
+/// The chunks where weights aren't what they were.
+fn changed(before: &Places<IVec3, f32>, after: &Places<IVec3, f32>) -> HashSet<ChunkPos> {
+    let changed = before.keys().chain(after.keys()).filter(|p| before.get(p) != after.get(p));
+    changed.map(|p| ChunkPos::of_block(p.x, p.z)).collect()
+}
+
 impl Sim {
     pub(crate) fn tick_structures(&mut self) {
         if !self.collapses {
@@ -735,6 +745,9 @@ impl Sim {
         }
         if self.ticks.is_multiple_of(CHECK_TICKS) {
             self.weigh_stored();
+            if self.ticks.is_multiple_of(WEIGH_TICKS) {
+                self.weigh_resting();
+            }
             let centers = self.centers();
             let nearest = |p: &&ChunkPos| (chunks_from(&centers, **p), p.x, p.z);
             if let Some(pos) = self.world.disturbed.iter().min_by_key(nearest).copied() {
@@ -776,10 +789,15 @@ impl Sim {
         let stored = self.crates.iter().map(|(&p, s)| (p, s.weight()));
         let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));
         let stored: Places<_, _> = stored.chain(chests).collect();
-        let before = std::mem::replace(&mut self.world.stored, stored);
-        let stored = &self.world.stored;
-        let changed = before.keys().chain(stored.keys()).filter(|p| before.get(p) != stored.get(p));
-        self.world.disturbed.extend(changed.map(|p| ChunkPos::of_block(p.x, p.z)));
+        self.world.disturbed.extend(changed(&self.world.stored, &stored));
+        self.world.stored = stored;
+    }
+
+    /// So do players, sleds, carts and boats on what they're on.
+    fn weigh_resting(&mut self) {
+        let resting = add_up(self.resting().iter().filter(|r| !r.is_car));
+        self.world.disturbed.extend(changed(&self.world.resting, &resting));
+        self.world.resting = resting;
     }
 
     /// Have what nothing holds up fall in and around a chunk, and creak what's overloaded.

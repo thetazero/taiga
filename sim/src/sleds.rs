@@ -7,13 +7,13 @@
 //!
 //! `trains` are of engine cars and train cars, which are twice as long and couple. How all of them roll is in there.
 
-use crate::boats::{BODY, IN_WATER};
+use crate::boats::IN_WATER;
 use crate::body::{Body, GAP, columns_between, risen};
 use crate::chests::{Chest, OpenChest};
 use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
 use crate::item::Item;
-use crate::load::{self, too_heavy};
+use crate::load;
 use crate::paths::center;
 use crate::places::Places;
 use crate::player::GRAVITY;
@@ -387,11 +387,6 @@ impl Sled {
         let crates = self.crates.iter().flatten().map(|loaded| Item::Block(loaded.block()).weight()).sum::<f32>();
         let wood = self.item().weight() + crates;
         self.weight() > BUOYANCY * wood
-    }
-
-    /// How much of its weight strains ice: as much as if the player carried it.
-    pub(crate) fn load(&self) -> f32 {
-        too_heavy(self.weight())
     }
 
     pub(crate) fn cell(&self) -> IVec3 {
@@ -842,7 +837,7 @@ impl Sim {
             .map(|sled| {
                 let who = self.someone(sled.rider?)?;
                 let wanted = if who.is_up { who.player.heads(who.input.walk) } else { Vec3::ZERO };
-                Some((who.id, BODY + who.inventory.weight(), wanted))
+                Some((who.id, who.inventory.weight_with_body(), wanted))
             })
             .collect();
         let seat = |(sled, rider): (&mut Sled, Option<(PlayerId, f32, Vec3)>)| {
