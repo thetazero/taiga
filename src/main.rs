@@ -78,6 +78,11 @@ usage: taiga
        taiga ecology FILE.svg
        (prints what every animal eats and how it has young, and draws what eats what, which takes Graphviz)";
 
+/// One of the arguments, if it's there.
+fn number<T: std::str::FromStr>(args: &[String], i: usize, or: T) -> T {
+    args.get(i).and_then(|s| s.parse().ok()).unwrap_or(or)
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
@@ -97,30 +102,30 @@ fn main() {
     if let [command, file, rest @ ..] = &args[..]
         && command == "world"
     {
-        let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
-        let hour = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
+        let seed = number(rest, 0, SEED);
+        let hour = number(rest, 1, 10.0);
         screenshot::take_world(file, seed, hour);
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
         && command == "weather"
     {
-        let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
-        let hour = rest.get(1).and_then(|s| s.parse().ok()).unwrap_or(10.0);
+        let seed = number(rest, 0, SEED);
+        let hour = number(rest, 1, 10.0);
         screenshot::take_weather(file, seed, hour);
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
         && command == "heights"
     {
-        let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
+        let seed = number(rest, 0, SEED);
         screenshot::take_heights(file, seed);
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
         && command == "geothermal"
     {
-        let seed = rest.first().and_then(|s| s.parse().ok()).unwrap_or(SEED);
+        let seed = number(rest, 0, SEED);
         screenshot::take_geothermal(file, seed);
         return;
     }

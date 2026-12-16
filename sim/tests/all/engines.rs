@@ -19,8 +19,7 @@ fn an_engine_is_made_fed_and_turns_an_axle_until_it_is_taken_down() {
     sim.player = Player::at(floor.as_vec3() + Vec3::new(0.5, 0.0, -2.0));
     let click = |sim: &mut taiga_sim::Sim, item: Item, at: Vec3| {
         assert!(sim.inventory.take_in_hand(item));
-        let to = (floor.as_vec3() + at - sim.player.eye(1.0)).normalize();
-        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        sim.player.look_at(floor.as_vec3() + at);
         sim.tick(&Input { use_held: true, ..Default::default() });
         sim.tick(&Input::default());
     };

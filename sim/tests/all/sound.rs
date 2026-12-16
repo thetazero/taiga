@@ -128,8 +128,7 @@ fn rocks_and_sticks_are_picked_up_at_once() {
         // There are gaps between the pieces.
         let aim = (0..256).any(|i| {
             let to = p.as_vec3() + Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0;
-            let to = (to - sim.player.eye(1.0)).normalize();
-            (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+            sim.player.look_at(to);
             sim.target().is_some_and(|t| t.pos == p)
         });
         assert!(aim, "{block:?}");

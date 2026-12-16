@@ -1,7 +1,9 @@
 //! Beavers: they live at lakes and rivers, go in and out of the water, and flee into it.
 
 use crate::animals::{Animal, Kind, Random};
+use crate::body::columns_between;
 use crate::fish;
+use crate::heading::ahead;
 use crate::paths::{self, Aim};
 use crate::{Block, Flat, Land, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
@@ -26,10 +28,6 @@ const PRESS_TICKS: u32 = 24;
 
 /// Land along an area is told apart from water at points this far from each other, in blocks.
 const EVERY: i32 = 8;
-
-fn ahead(heading: f32) -> Vec3 {
-    Vec3::new(heading.sin(), 0.0, -heading.cos())
-}
 
 /// Every way, as a heading.
 fn ways() -> impl Iterator<Item = f32> {
@@ -70,7 +68,7 @@ impl World {
     fn is_lake(&self, p: Point) -> bool {
         let p = p.floor().as_ivec3();
         let top = p.with_y(self.water_top(p.x, p.z));
-        self.at(top).is_some_and(|b| b.is_water() || b.is_ice())
+        self.at(top).is_some_and(Block::is_wet)
     }
 
     /// Whether beavers get as far as this from water.
@@ -110,7 +108,7 @@ impl Animal {
             (low[axis], high[axis]) =
                 if reach > 0.0 { (body.width + reach, reach) } else { (reach, reach - body.width) };
             let (lo, hi) = body.cells_within(low, high);
-            let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+            let columns = columns_between(lo, hi);
             deep.extend(columns.filter_map(|(x, z)| {
                 let height = |y: i32| world.standing_height(x, y, z);
                 let is_loose = |y: i32| world.snow_at(IVec3::new(x, y, z)).is_some_and(|(_, packed)| !packed);

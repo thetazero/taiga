@@ -731,7 +731,7 @@ impl Renderer {
         near && self.far.is_settled() && self.cover.is_settled()
     }
 
-    fn upload(&mut self, vertices: &[Vertex]) -> Option<Faces> {
+    fn upload<V: bytemuck::NoUninit>(&mut self, vertices: &[V]) -> Option<Faces> {
         upload(&self.device, &mut self.indices, &mut self.index_faces, vertices)
     }
 
@@ -826,16 +826,16 @@ impl Renderer {
         }
         // What's around the player is told from where they are, not from where the camera has gone on to.
         let hud = hud(self.size, &(from_eye * Mat4::from_translation(-camera.raw_eye)));
-        let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
+        let hud = self.upload(&hud);
 
-        let flames = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flames);
-        let smoke = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.smoke);
-        let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
+        let flames = self.upload(&camera.flames);
+        let smoke = self.upload(&camera.smoke);
+        let animals = self.upload(&camera.animals);
 
-        let items = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.items);
-        let lids = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.lids);
+        let items = self.upload(&camera.items);
+        let lids = self.upload(&camera.lids);
         let ghost = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.stress.ghost);
-        let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
+        let hand = self.upload(&camera.hand);
 
         // Those past where the far view starts wouldn't show.
         let is_shown = |pos| {
@@ -846,6 +846,9 @@ impl Renderer {
         // Nearest first, so that the GPU can skip what they hide.
         let here = ChunkPos::containing(camera.eye);
         visible.sort_by_key(|(pos, _)| pos.distance_squared(here));
+
+        // Weather and smoke would hide what's warm, or under stress.
+        let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let start = |pass: &mut wgpu::RenderPass| {
@@ -886,8 +889,6 @@ impl Renderer {
             }
             draw(&mut pass, &animals);
             draw(&mut pass, &items);
-            // It would hide what's warm, or under stress.
-            let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             if plain {
                 pass.set_pipeline(self.pipelines.of(Kind::Snow));
                 camera.precipitation.vertices(precipitation::SNOW).for_each(|flakes| pass.draw(flakes, 0..1));
@@ -926,7 +927,6 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
-            let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             if plain {
                 pass.set_pipeline(self.pipelines.of(Kind::Rain));
                 camera.precipitation.vertices(precipitation::RAIN).for_each(|drops| pass.draw(drops, 0..1));
@@ -970,7 +970,7 @@ impl Renderer {
         if !menu.globe.as_ref().is_some_and(globe::Globe::is_alone) {
             menu.paint(&mut hud);
         }
-        let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud.out);
+        let hud = self.upload(&hud.out);
         let Some(globe) = &mut menu.globe else { return };
         if let Some(pixels) = globe.drawn_anew() {
             write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));

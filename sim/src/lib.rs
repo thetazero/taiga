@@ -49,6 +49,7 @@ pub mod grass;
 pub mod hands;
 pub mod hardcore;
 pub mod hash;
+pub mod heading;
 pub mod heat;
 pub mod house;
 pub mod ice;
@@ -168,6 +169,11 @@ use std::sync::Arc;
 pub const TICK_RATE: f32 = 60.0;
 pub const TICK: f32 = 1.0 / TICK_RATE;
 
+/// How much of the way something gets in a tick to where it's going, if it's this quick to get there.
+pub(crate) fn eases(quickness: f32) -> f32 {
+    1.0 - (-quickness * TICK).exp()
+}
+
 /// Length of a day, in seconds.
 pub const DAY: f64 = 16.0 * 60.0;
 /// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
@@ -177,6 +183,8 @@ pub const COALS: f32 = 60.0;
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
 const HEAT_TICKS: u32 = 15;
+/// The four cells beside one.
+pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
@@ -389,7 +397,7 @@ impl Sim {
 
     /// The time of day, from 0 up to 24.
     pub fn hour(&self) -> f32 {
-        (self.time.rem_euclid(DAY) / DAY * 24.0) as f32
+        climate::hour(self.time)
     }
 
     /// Starting from 1.

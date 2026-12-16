@@ -246,18 +246,13 @@ fn saplings_are_pulled_up_and_planted() {
     let mut sim = start();
     let p = sim.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 10);
-    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
-        for y in -3..5 {
-            sim.world.set(p + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, p, 3, -3..5, Block::Dirt);
     sim.world.set(p + IVec3::new(0, -1, 2), Block::Planks);
     sim.inventory = Default::default();
     sim.inventory.add(Item::Block(Block::PineSapling), 1);
     tick(&mut sim, 30, &Input::default());
     let look = |sim: &mut Sim, at: Vec3, input: Input| {
-        let to = (at - sim.player.eye(1.0)).normalize();
-        (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+        sim.player.look_at(at);
         tick(sim, 10, &input);
         tick(sim, 2, &Input::default());
     };

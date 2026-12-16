@@ -13,11 +13,7 @@ fn open() -> (Sim, IVec3) {
     sim.flows = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
-        for y in -3..9 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 8, -3..9, Block::Dirt);
     (sim, feet)
 }
 
@@ -106,9 +102,7 @@ fn stairs_go_upside_down() {
         (0..4).for_each(|y| sim.world.set(wall + IVec3::Y * y, Block::Planks));
         let place = |sim: &mut Sim, at: Vec3, cell: IVec3, upside_down: bool| {
             sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
-            let to = feet.as_vec3() + at - sim.player.eye(1.0);
-            sim.player.yaw = to.x.atan2(-to.z);
-            sim.player.pitch = (to.y / to.with_y(0.0).length()).atan();
+            sim.player.look_at(feet.as_vec3() + at);
             pass(sim, 1, &Input { use_held: true, ..Default::default() });
             pass(sim, 30, &Input::default());
             assert_eq!(sim.world.at(cell), Some(kind.put_as(Stairs { way: IVec3::X, upside_down })), "at {at}");

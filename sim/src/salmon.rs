@@ -2,13 +2,13 @@
 //! the way. As winter comes, they swim back down.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::climate::YEAR;
+use crate::climate::day_of_year;
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
 use crate::noise::{hash01, place_hash01};
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
-use crate::{Block, DAY, Flat, Land, Point, Sim, World, lakes};
+use crate::{Block, Flat, Land, Point, Sim, World, heading, lakes};
 use glam::{IVec3, Vec2, Vec3};
 
 /// From which day of the year to which they run. Rivers begin to freeze at the end of that.
@@ -43,12 +43,12 @@ const OVER: f32 = 0.8;
 
 /// Whether they run.
 pub(crate) fn run_at(time: f64) -> bool {
-    (RUN.0..RUN.1).contains(&(time.rem_euclid(YEAR) / DAY))
+    (RUN.0..RUN.1).contains(&(day_of_year(time)))
 }
 
 /// Whether more set off.
 pub(crate) fn set_off_at(time: f64) -> bool {
-    (RUN.0..SET_OFF).contains(&(time.rem_euclid(YEAR) / DAY))
+    (RUN.0..SET_OFF).contains(&(day_of_year(time)))
 }
 
 /// Whether one is up a river, if it's in water: higher than the big lakes.
@@ -61,17 +61,10 @@ pub(crate) fn in_reach(land: &Land, kind: Kind, p: Vec2, time: f64) -> bool {
     kind != Kind::Salmon || run_at(time) && is_up(land, p)
 }
 
-/// How far a point is from a river.
-fn away(stretch: &Stretch, p: Vec2) -> f32 {
-    let (a, b) = (stretch.from, stretch.to);
-    let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
-    p.distance(a.lerp(b, along))
-}
-
 /// Which river one is in, of all those that are wide enough.
 fn river_at(all: &[Stretch], p: Vec2) -> Option<usize> {
     let wide = all.iter().enumerate().filter(|(_, s)| s.half >= WIDE);
-    let nearest = wide.map(|(i, s)| (away(s, p) - s.half, i)).min_by(|a, b| a.0.total_cmp(&b.0));
+    let nearest = wide.map(|(i, s)| (s.away(p) - s.half, i)).min_by(|a, b| a.0.total_cmp(&b.0));
     nearest.filter(|n| n.0 < BESIDE).map(|n| n.1)
 }
 
@@ -241,7 +234,7 @@ impl Sim {
     pub(crate) fn leap_fall(&self, fish: &mut Animal, to: Flat) -> bool {
         let Some(speed) = self.world.leap_at_fall(fish.pos, to) else { return false };
         let way = to - fish.pos.xz();
-        fish.heading = way.x.atan2(-way.y);
+        fish.heading = heading::yaw(Vec3::new(way.x, 0.0, way.y));
         (fish.leap, fish.airborne, fish.leap_speed) = (Some(0.0), 0.0, Some(speed));
         fish.velocity = Vec3::new(0.0, speed.y, 0.0);
         true
@@ -251,6 +244,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::DAY;
     use crate::climate::{AUTUMN, WINTER};
     use crate::ecology::Ecology;
     use crate::players::Crowd;

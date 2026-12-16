@@ -518,6 +518,9 @@ impl World {
             self.turners.find_in(pos, &chunk);
         }
         self.chunks.insert(pos, chunk);
+        if self.beavers_work.contains_key(&pos) {
+            self.unsurveyed.insert(pos);
+        }
     }
 
     /// Let go of the other chunks.
@@ -618,9 +621,6 @@ impl World {
             let wanted = chunks_from(centers, pos) <= keep || self.kept.contains(&pos);
             if wanted && !self.chunks.contains_key(&pos) {
                 self.add_chunk(pos, chunk);
-                if self.beavers_work.contains_key(&pos) {
-                    self.unsurveyed.insert(pos);
-                }
                 self.fall_behind(pos);
                 if !self.changed.contains_key(&pos) {
                     self.snowed.remove(&pos);
@@ -688,9 +688,6 @@ impl World {
         for &pos in &loaded {
             let chunk = self.land.make(pos);
             self.add_chunk(pos, chunk);
-            if self.beavers_work.contains_key(&pos) {
-                self.unsurveyed.insert(pos);
-            }
         }
         for pos in loaded {
             self.grow(pos);

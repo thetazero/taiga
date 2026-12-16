@@ -28,20 +28,19 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
     let mut out = Vec::new();
     for (&p, stored) in sim.crates.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
         let above = p + IVec3::Y;
-        let shade = if sim.world.sees_sky(p) { 1.0 } else { 0.8 };
+        let lit = |cell: IVec3| Lit::at(sim, lights, p, cell.as_vec3() + 0.5);
         if sim.world.at(p) == Some(Block::Rack) {
             let along_x = is_rack_along_x(|side| sim.world.at(p + side).unwrap_or(Block::Air));
-            hang(&mut out, stored, p, along_x, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
+            hang(&mut out, stored, p, along_x, lit(p));
         } else if sim.world.at(p) == Some(Block::Cast) {
-            fill_cast(&mut out, stored, p, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
+            fill_cast(&mut out, stored, p, lit(p));
         } else if sim.world.at(p) == Some(Block::Pot) {
             // Its lid is on.
         } else if sim.world.at(p) == Some(Block::Mill) {
-            strew(&mut out, stored, p, Lit { shade, level: lights.at(p.as_vec3() + 0.5) });
+            strew(&mut out, stored, p, lit(p));
         } else if sim.world.at(above) == Some(Block::Air) {
             // Otherwise, snow or a block on top hides it.
-            let lit = Lit { shade, level: lights.at(above.as_vec3() + 0.5) };
-            fill(&mut out, stored, p, lit, |v| p.as_vec3() + v);
+            fill(&mut out, stored, p, lit(above), |v| p.as_vec3() + v);
         }
     }
     out
@@ -204,10 +203,9 @@ impl Lying {
                 let model = Model::of(item);
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }
-            _ if item.tool().is_some() || matches!(item, Item::FishingRod | Item::Stick) => {
+            _ if item.tool().is_some() || matches!(item, Item::FishingRod | Item::Stick | Item::Bow | Item::Arrow) => {
                 Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) }
             }
-            Item::Bow | Item::Arrow => Lying::Flat { row: 1, high: 6, size: Vec3::new(0.76, 0.76, 0.05) },
             // They fill their picture to its corners.
             Item::Rock => Lying::Flat { row: 2, high: 3, size: Vec3::new(0.4, 0.4, 0.08) },
             Item::Flatbread => Lying::Flat { row: 2, high: 5, size: Vec3::new(0.4, 0.56, 0.05) },

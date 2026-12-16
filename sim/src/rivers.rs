@@ -14,7 +14,7 @@ use crate::geothermal;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::HEAVIEST;
 use crate::lakes::{self, Basin, basin};
-use crate::noise::{hash, hash01, noise_over};
+use crate::noise::{along, hash, hash01, mix, noise_over};
 use crate::torus;
 use crate::water::{PART, kept};
 use glam::{IVec2, Vec2};
@@ -88,6 +88,11 @@ impl Tier {
         }
     }
 
+    /// Which one a block is the spring of.
+    pub(crate) fn of_block(block: Block) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.block() == block)
+    }
+
     pub fn block(self) -> Block {
         match self {
             Tier::Small => Block::SmallSpring,
@@ -143,7 +148,7 @@ pub struct Spring {
 }
 
 impl Spring {
-    fn moved(self, by: IVec2) -> Self {
+    pub(crate) fn moved(self, by: IVec2) -> Self {
         Self { x: self.x + by.x, z: self.z + by.y, ..self }
     }
 }
@@ -169,17 +174,20 @@ struct Reach {
 impl Reach {
     /// How far a point is from the water, less than 0 if it's in it, and the level of that.
     fn at(&self, p: Vec2) -> (f32, f32) {
-        let [a, b] = self.ends;
-        let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
-        let mix = |v: [f32; 2]| v[0] + (v[1] - v[0]) * along;
-        (p.distance(a.lerp(b, along)) - mix(self.half), mix(self.levels).floor())
+        let ([a, b], along) = (self.ends, along(self.ends, p));
+        (p.distance(a.lerp(b, along)) - mix(self.half, along), mix(self.levels, along).floor())
     }
 
     /// How much warmer its water is than other water, at the closest to a point.
     fn warm_at(&self, p: Vec2) -> f32 {
-        let [a, b] = self.ends;
-        let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
-        self.warm[0] + (self.warm[1] - self.warm[0]) * along
+        mix(self.warm, along(self.ends, p))
+    }
+}
+
+impl Stretch {
+    /// How far a point is from the middle of the river.
+    pub(crate) fn away(&self, p: Vec2) -> f32 {
+        p.distance(self.from.lerp(self.to, along([self.from, self.to], p)))
     }
 }
 
@@ -561,7 +569,7 @@ impl Rivers {
             let Wet { down: Some(down), flow, .. } = wet[&cell] else { continue };
             let (from, to) = (places[&cell], places[&down]);
             let side = (to - from).perp().normalize_or(Vec2::X);
-            let far = ((half(flow) + BANKS) / LOOKS).ceil() as i32;
+            let far = ((half(flow as f32) + BANKS) / LOOKS).ceil() as i32;
             for (along, of) in [(0.0, cell), (0.33, cell), (0.67, cell), (1.0, down)] {
                 let spots = (-far..=far).map(|i| from.lerp(to, along) + side * i as f32 * LOOKS);
                 banks.entry(of).or_default().extend(spots.map(|p| (p, generate::lie(seed, p.x, p.y))));
@@ -586,7 +594,7 @@ impl Rivers {
         let bed = |c: &Cell| {
             let Wet { down, flow, .. } = wet[c];
             let (from, to) = (places[c], places[&down?]);
-            let side = (to - from).perp().normalize_or(Vec2::X) * half(flow);
+            let side = (to - from).perp().normalize_or(Vec2::X) * half(flow as f32);
             let spots = (0..3 * (ALONG + 1))
                 .map(|i| from.lerp(to, (i / 3) as f32 / ALONG as f32) + side * (i as f32 % 3.0 - 1.0));
             Some((*c, spots.map(|p| (p, generate::lie(seed, p.x, p.y))).collect()))
@@ -704,7 +712,7 @@ impl Rivers {
             let Wet { down, flow, .. } = wet[&cell];
             let spring = springy.get(&cell).map_or(0.0, |t| t.warm() * t.gives() as f32);
             let comes = (heat.get(&cell).copied().unwrap_or(0.0) + spring) / flow.max(1) as f32;
-            let columns = down.map_or(0.0, |d| places[&cell].distance(places[&d]) * 2.0 * half(flow))
+            let columns = down.map_or(0.0, |d| places[&cell].distance(places[&d]) * 2.0 * half(flow as f32))
                 + beside.get(&cell).copied().unwrap_or(0.0);
             let leaves = comes * kept(columns, flow.max(1) as f32 * PART);
             warm.insert(cell, [comes, leaves]);
@@ -752,7 +760,7 @@ impl Rivers {
             };
             let warm = warm[&cell];
             // As wide as below where others come in.
-            let half = [half(flow), half(flow)];
+            let half = [half(flow as f32), half(flow as f32)];
             rivers.stretches.push(Stretch {
                 from: at,
                 to: places[&down],
@@ -849,8 +857,13 @@ pub(crate) fn warm_in(seed: u32, (x, z): (i32, i32), width: i32) -> (Vec<f32>, V
 }
 
 /// Half of how wide a river is, with so much water.
-fn half(flow: u32) -> f32 {
-    0.4 + 0.7 * (flow as f32).sqrt()
+pub(crate) fn half(flow: f32) -> f32 {
+    0.4 + 0.7 * flow.sqrt()
+}
+
+/// How far the banks of one that's half so wide are from where they'd be if they weren't ragged, at most.
+pub(crate) fn ragged_by(half: f32) -> f32 {
+    (half * 0.35).min(RAGGED)
 }
 
 impl Pond {
@@ -998,7 +1011,7 @@ fn wet(
         }
         let half = reach.half[0];
         if half > 1.5 {
-            away += ragged * (half * 0.35).min(RAGGED);
+            away += ragged * ragged_by(half);
         }
         if away > REACH {
             continue;

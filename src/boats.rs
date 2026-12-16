@@ -2,10 +2,11 @@
 
 use crate::crates;
 use crate::light::{Level, Lights};
-use crate::mesh::{Lit, Vertex, add_box, crate_boxes};
+use crate::mesh::{Lit, Vertex, add_beam, add_box, crate_boxes};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
-use taiga_sim::boats::{Boat, CRATE_SIZE, DEPTH, Dragged, FLOOR, Fitting, Hull};
+use taiga_sim::boats::{Boat, DEPTH, Dragged, FLOOR, Fitting, Hull};
+use taiga_sim::sleds::CRATE_SIZE;
 use taiga_sim::{Block, Point, Sim};
 
 /// How far away they're drawn, in blocks.
@@ -68,12 +69,6 @@ fn add_sheet(out: &mut Vec<Vertex>, corners: [Vec3; 4], layer: u8, lit: Lit, pla
     out.extend(face.into_iter().rev());
 }
 
-fn add_beam(out: &mut Vec<Vertex>, a: Vec3, b: Vec3, thick: f32, layer: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let turn = Quat::from_rotation_arc(Vec3::Z, (b - a).normalize_or(Vec3::Z));
-    let half = Vec3::new(thick, thick, a.distance(b) / 2.0);
-    add_box(out, -half, half, layer, lit, |p| place((a + b) / 2.0 + turn * p));
-}
-
 /// `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
@@ -83,8 +78,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             continue;
         }
         let pos = pos.raw();
-        let shade = if sim.world.sees_sky(pos.floor().as_ivec3() + IVec3::Y) { 1.0 } else { 0.8 };
-        let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.9) };
+        let lit = Lit::at(sim, lights, pos.floor().as_ivec3() + IVec3::Y, pos + Vec3::Y * 0.9);
         let turn = boat.turn(yaw);
         let place = |p: Vec3| pos + turn * p;
         for i in 0..boat.len() {

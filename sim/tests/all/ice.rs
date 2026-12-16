@@ -188,9 +188,7 @@ fn pond(day: f64) -> Sim {
     sim.player.pos = shore;
     let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     run(&mut sim, 3.0);
     sim
 }
@@ -246,9 +244,7 @@ fn ice_stays_where_it_froze_until_it_melts() {
     // Far enough that all of the pond catches up with the weather.
     let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     run(&mut sim, 20.0);
     assert!(!ice.iter().any(|&p| at(&sim, p).is_ice()), "it melts");
     assert_eq!(at(&sim, under + IVec3::Y), Block::Air, "and leaves no water in the air");

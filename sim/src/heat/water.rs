@@ -195,7 +195,7 @@ impl World {
 
     /// How deep the water in a column is, frozen or not, if it's open to the air. Snow doesn't matter.
     pub(crate) fn open_water(&self, p: IVec3) -> Option<i32> {
-        self.at(p).filter(|b| b.is_water() || b.is_ice())?;
+        self.at(p).filter(|b| b.is_wet())?;
         // Beavers keep the water in their lodge open.
         if (2..=3).any(|y| self.at(p + IVec3::Y * y) == Some(Block::Lodge)) {
             return None;
@@ -264,7 +264,7 @@ impl World {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
                 if let Some(water) = waters.get_mut(index(p.x, p.z)) {
                     water.warm = warm.unwrap_or(water.warm);
-                    if !self.at(p).is_some_and(|b| b.is_water() || b.is_ice()) {
+                    if !self.at(p).is_some_and(Block::is_wet) {
                         *water = Water { ice: 0.0, warm: 0.0, ..becomes(self, p, 1, *water, 0.0) };
                     }
                 }
@@ -278,7 +278,7 @@ impl World {
             // What has just come out of the ground doesn't freeze.
             let from_spring = |(s, block): &(IVec3, Block)| {
                 let away = off(*s, p).with_y(0).as_vec3().length();
-                let tier = Tier::ALL.into_iter().find(|t| t.block() == *block);
+                let tier = Tier::of_block(*block);
                 tier.is_some_and(|t| away < t.pool() + 2.0) && self.at(*s) == Some(*block)
             };
             if springs.iter().any(from_spring) {

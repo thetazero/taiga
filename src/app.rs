@@ -481,6 +481,15 @@ impl App {
         cursor
     }
 
+    /// Turn one of the ways to see things on or off. The others are off then.
+    fn toggle_view(&mut self, is_on: fn(&mut Renderer) -> &mut bool) {
+        if let Some(Screen { renderer, .. }) = &mut self.screen {
+            let on = !*is_on(renderer);
+            renderer.see_plainly();
+            *is_on(renderer) = on;
+        }
+    }
+
     fn open_inventory(&mut self) {
         let cursor = self.let_go();
         let book = std::mem::take(&mut self.book);
@@ -861,27 +870,9 @@ impl App {
             _ if self.client.out_for > 0 => {}
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.death.is_some() => self.client.act(Action::Respawn),
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.won => self.client.act(Action::CarryOn),
-            KeyCode::KeyT => {
-                if let Some(Screen { renderer, .. }) = &mut self.screen {
-                    let on = !renderer.thermal.on;
-                    renderer.see_plainly();
-                    renderer.thermal.on = on;
-                }
-            }
-            KeyCode::KeyG => {
-                if let Some(Screen { renderer, .. }) = &mut self.screen {
-                    let on = !renderer.stress.on;
-                    renderer.see_plainly();
-                    renderer.stress.on = on;
-                }
-            }
-            KeyCode::KeyR => {
-                if let Some(Screen { renderer, .. }) = &mut self.screen {
-                    let on = !renderer.flow.on;
-                    renderer.see_plainly();
-                    renderer.flow.on = on;
-                }
-            }
+            KeyCode::KeyT => self.toggle_view(|renderer| &mut renderer.thermal.on),
+            KeyCode::KeyG => self.toggle_view(|renderer| &mut renderer.stress.on),
+            KeyCode::KeyR => self.toggle_view(|renderer| &mut renderer.flow.on),
             KeyCode::KeyV if !open && can_open => self.client.act(Action::Spectate),
             // The body is elsewhere.
             KeyCode::KeyE | KeyCode::KeyF | KeyCode::KeyQ if spectates => {}

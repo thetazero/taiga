@@ -18,11 +18,7 @@ fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     sim.animals.all.clear();
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        for y in -4..12 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 14, -4..12, Block::Stone);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     let pos = sim.player.pos - Point::from(Vec3::Z * away);
     sim.animals.all.push(Animal::at(kind, pos));

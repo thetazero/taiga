@@ -1,6 +1,6 @@
 //! Puts together what's heard: sounds from where they are, running water, the wind and the rain.
 
-use crate::sounds::{Filter, RATE, Random};
+use crate::sounds::{Filter, Library, RATE, Random};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 use taiga_sim::Point;
@@ -273,7 +273,12 @@ pub struct Mixer {
 }
 
 impl Mixer {
-    pub fn new(rate: f32, fire: Arc<[f32]>, water: Arc<[f32]>, gap: Arc<[f32]>) -> Self {
+    /// Plays the sounds of a library, so many frames per second.
+    pub fn of(rate: f32, library: &Library) -> Self {
+        Self::new(rate, library.fire.clone(), library.water.clone(), library.gap.clone())
+    }
+
+    fn new(rate: f32, fire: Arc<[f32]>, water: Arc<[f32]>, gap: Arc<[f32]>) -> Self {
         let scene = Scene::default();
         let voices = Vec::with_capacity(VOICES + STEADY);
         Self {

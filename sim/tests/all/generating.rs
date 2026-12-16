@@ -1,5 +1,6 @@
 //! How worlds are generated. These are the only tests that depend on it: the others are on land that was made up.
 
+use crate::common;
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 use taiga_sim::caves;
@@ -474,9 +475,7 @@ fn dig_through_bank(deeper: i32) -> (usize, usize) {
     sim.animals.spawning = false;
     sim.animals.all.clear();
     sim.player.pos = sim.world.prepare(x, z);
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let columns = || (-30..30).flat_map(|dx| (-30..30).map(move |dz| (x + dx, z + dz)));
     let wet = |sim: &Sim| -> HashSet<(i32, i32)> {
         let is_wet = |&(x, z): &(i32, i32)| (y - 10..y + 10).any(|y| sim.world.block(x, y, z) == Some(Block::Water));
@@ -633,9 +632,7 @@ fn stays_as_it_is((x, z): (i32, i32)) {
     sim.animals.spawning = false;
     sim.animals.all.clear();
     sim.player.pos = sim.world.prepare(x, z);
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let run = |sim: &mut Sim, seconds: u32| {
         for _ in 0..seconds * 60 {
             (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);

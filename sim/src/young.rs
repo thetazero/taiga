@@ -3,8 +3,7 @@
 use crate::animals::Kind;
 use crate::climate::YEAR;
 use crate::dragons;
-use crate::paths::{Aim, Through};
-use crate::places::PlaceSet;
+use crate::paths::Aim;
 use crate::{Animal, DAY, Flat, Point, Sim};
 use glam::{Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -136,8 +135,7 @@ impl Sim {
         let mother = animal.strayed_from();
         animal.following = mother.is_some();
         let mother = mother?;
-        let goal = || PlaceSet::from_iter([self.world.cell_under(mother)]);
-        if self.finds_way(animal, Aim::Mother, (Through::Nothing, true), goal) != Some(true) {
+        if !self.gets_to(animal, Aim::Mother, mother) {
             return None;
         }
         let far = mother.xz().distance(animal.pos.xz()) > STAYS_CLOSE + LAGS;

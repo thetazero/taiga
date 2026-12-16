@@ -7,6 +7,7 @@ use crate::noise::{noise, place_hash01, smoothstep};
 use crate::places::Places;
 use crate::shape::Hung;
 use crate::torus::AROUND;
+use crate::turning::rubbed;
 use crate::{Block, Chunk, ChunkPos, Point, Sim, Sound, TICK, Weather, World};
 use glam::{DVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -326,10 +327,8 @@ impl Door {
         let (least, most) = if self.open { (0.0, SWING) } else { (-PLAY, PLAY) };
         // Whoever goes through pushes it open.
         let force = if in_the_way && self.open { -4.0 * PUSH } else { PUSH * push.dot(way) };
-        // Nothing moves until it's pushed harder than it rubs.
-        let rub = RUB * TICK;
         let speed = self.speed + (force - DRAG * self.speed) * TICK;
-        self.speed = speed.signum() * (speed.abs() - rub).max(0.0);
+        self.speed = rubbed(speed, RUB * TICK);
         let to = self.angle + self.speed * TICK;
         self.angle = to.clamp(least, most);
         if to == self.angle {

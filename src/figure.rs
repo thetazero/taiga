@@ -38,7 +38,7 @@ pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl
 }
 
 /// What the piece that's worn there is made of, if there's one: hat, coat, trousers or boots.
-fn worn(inventory: &Inventory, i: usize) -> Option<u8> {
+pub fn worn(inventory: &Inventory, i: usize) -> Option<u8> {
     match () {
         _ if inventory.wears(FUR_CLOTHES[i]) => Some(WARM_FUR),
         _ if inventory.wears(CLOTHES[i]) => Some(TANNED),
