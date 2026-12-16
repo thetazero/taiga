@@ -21,6 +21,7 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
+use taiga_sim::spiders;
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::trains::{ENGINE, Link, Motor};
@@ -158,6 +159,8 @@ pub struct Options {
     dragons_age: Option<f32>,
     /// What those attack with, how many seconds ago that started, and which way.
     dragons_attack: Option<Attack>,
+    /// What spiders hold on to best: floors, ceilings, or walls to the west, east, north and south.
+    spiders_on: usize,
     /// How well fed all of `animals` are, and one in a burrow, 0 to 1.
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
@@ -319,6 +322,7 @@ impl Options {
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--dragons-age" => options.dragons_age = Some(value.parse().ok()?),
+                "--spiders-on" => options.spiders_on = value.parse().ok()?,
                 // Like `cold,1.5,0,-0.3,-1`.
                 "--dragons-attack" => {
                     let (strike, rest) = value.split_once(',')?;
@@ -889,6 +893,12 @@ pub fn take(options: &mut Options) {
         }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);
+        }
+        if kind == Kind::CaveSpider {
+            let mut sides = [glam::Vec3::Y, glam::Vec3::X, glam::Vec3::Z].into_iter().flat_map(|side| [side, -side]);
+            let up = sides.nth(options.spiders_on).unwrap_or(glam::Vec3::Y);
+            animal = spiders::put_at(&sim.world, animal.pos.floor().as_ivec3(), up);
+            animal.yaw = yaw.to_radians();
         }
         if kind == Kind::IceDragon {
             animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));

@@ -47,6 +47,7 @@ mod sleeping;
 mod snow;
 mod songs;
 mod sound;
+mod spiders;
 mod stairs;
 mod structure;
 mod sun;

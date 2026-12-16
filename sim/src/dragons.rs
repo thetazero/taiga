@@ -122,14 +122,22 @@ pub struct Attack {
     pub way: Vec3,
 }
 
-/// Ice that a dragon threw.
+/// What can be thrown like that: ice by dragons, and webs by spiders.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Thrown {
+    Ice,
+    Web,
+}
+
+/// Ice that a dragon threw, or a web that a spider did.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bolt {
+    pub what: Thrown,
     pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
     pub previous_pos: Point,
     pub velocity: Vec3,
-    /// How far from where it lands there's ice then, in blocks.
+    /// How big it is, in blocks. Of ice, that's how far from where it lands there's some then.
     pub size: f32,
     #[serde(skip)]
     age: f32,
@@ -138,6 +146,10 @@ pub struct Bolt {
 }
 
 impl Bolt {
+    pub(crate) fn new(what: Thrown, from: Point, velocity: Vec3, size: f32, by: Biter) -> Self {
+        Self { what, pos: from, previous_pos: from, velocity, size, age: 0.0, by: Some(by) }
+    }
+
     pub(crate) fn hold_still(&mut self) {
         self.previous_pos = self.pos;
     }
@@ -271,6 +283,13 @@ impl Animal {
     }
 }
 
+/// The corners of the bottom of a body, and its middle.
+fn corners(body: &Body) -> impl Iterator<Item = Point> {
+    let (pos, half) = (body.pos, body.width / 2.0);
+    let all = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0), (0.0, 0.0)];
+    all.into_iter().map(move |(x, z)| pos + Vec3::new(x * half, 0.0, z * half))
+}
+
 impl World {
     /// The y over all that's in a column, if it's loaded.
     fn skyline(&self, at: Point) -> Option<f32> {
@@ -286,16 +305,23 @@ impl World {
 
     /// Whether there's something over any corner of a body.
     fn covers(&self, body: &Body) -> bool {
-        let half = body.width / 2.0;
-        let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0), (0.0, 0.0)];
-        corners.iter().any(|(x, z)| self.is_roofed(body.pos + Vec3::new(x * half, 0.0, z * half)))
+        corners(body).any(|at| self.is_roofed(at))
     }
 
-    /// Snow drifts into the way to its lair. It shoulders that out of the way, down to what it can step on.
-    fn push_snow_aside(&mut self, dragon: &Animal, way: Vec3) {
-        let ((width, height), from) = (dragon.size(), dragon.pos + way * 0.5);
+    /// Whether a body in the open is as far down as it gets.
+    fn lies_on(&self, body: &Body) -> bool {
+        corners(body).filter_map(|at| self.skyline(at)).any(|top| (body.pos.y - top).abs() < 1.1)
+    }
+
+    /// Snow drifts into the way to its lair. It shoulders that out of the way, down to what it can step on, and
+    /// what's right under it too, if it digs.
+    fn push_snow_aside(&mut self, dragon: &Animal, way: Vec3, digs: bool) {
+        let (width, height) = dragon.size();
+        // Counted from here, as the seam of the world may go through the snow.
+        let from = dragon.pos.raw() + way * 0.5;
         let reach = Vec3::new(width / 2.0 + 0.1, 0.0, width / 2.0 + 0.1);
-        let (low, high) = (from + -reach, from + reach + Vec3::Y * (height + 0.5));
+        let down = if digs { Vec3::NEG_Y } else { Vec3::ZERO };
+        let (low, high) = (from - reach + down, from + reach + Vec3::Y * (height + 0.5));
         let (low, high) = (low.floor().as_ivec3(), high.floor().as_ivec3());
         let cells = (low.x..=high.x).flat_map(|x| (low.z..=high.z).map(move |z| (x, z)));
         for p in cells.flat_map(|(x, z)| (low.y..=high.y).map(move |y| IVec3::new(x, y, z))) {
@@ -431,12 +457,20 @@ impl Sim {
             let front = mouth + inward * -(1.5 + dragon.size().0);
             let is_past = flat(dragon.pos - front).dot(inward) > 0.5 && (dragon.pos.y - mouth.y).abs() < 4.0;
             let is_in = is_past && self.world.covers(&dragon.body());
-            let by_mouth = flat(dragon.pos - front).length() < 2.0 && (dragon.pos.y - front.y).abs() < 4.0;
+            // Or on top of a rock there, which is as far down as it gets.
+            let is_down = (dragon.pos.y - front.y).abs() < 4.0 || self.world.lies_on(&dragon.body());
+            let by_mouth = flat(dragon.pos - front).length() < 2.0 && is_down;
             if is_in || (goes_home && (by_mouth || dragon.is_entering)) {
-                let aim = if goes_home { to } else { front };
+                // From up there, it'd get to the rock over the mouth, so it gets down in front of that first.
+                let is_over = dragon.pos.y - mouth.y > 2.5;
+                let aim = match goes_home {
+                    true if is_over => mouth,
+                    true => to,
+                    false => front,
+                };
                 dragon.is_entering = goes_home;
-                let way = flat(aim - dragon.pos).normalize_or_zero();
-                self.world.push_snow_aside(dragon, way);
+                let way = flat(aim - dragon.pos).clamp_length_max(0.25) * 4.0;
+                self.world.push_snow_aside(dragon, way, goes_home && is_over);
                 return dragon.step(&self.world, way * WALKS, true);
             }
             if goes_home {
@@ -581,8 +615,7 @@ impl Sim {
             Strike::Ice => {
                 let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
                 let velocity = throw(target.at - from);
-                let by = Some(Biter::of(dragon, hurts));
-                self.bolts.push(Bolt { pos: from, previous_pos: from, velocity, size, age: 0.0, by });
+                self.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts)));
                 self.make_noise(Sound::Throw, from);
                 Vec::new()
             }
@@ -624,7 +657,9 @@ impl Sim {
         bolt.velocity.y -= FALLS * TICK;
         let (from, to) = (bolt.pos, bolt.pos + bolt.velocity * TICK);
         let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
-        let mine = |a: &Animal| bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag));
+        // Spiders get through webs.
+        let passes = |a: &Animal| bolt.what == Thrown::Web && a.kind == Kind::CaveSpider;
+        let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag));
         let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !mine(a));
         let animals = animals.filter_map(|(i, a)| Some((a.hit(from, direction)?, None, Some(i))));
         let players = self.those_up().filter_map(|p| Some((p.player.body().hit(from, direction)?, Some(p.id), None)));
@@ -638,6 +673,22 @@ impl Sim {
             return bolt.age < GONE;
         };
         let at = from + direction * (at - 0.05).max(0.0);
+        if bolt.what == Thrown::Web {
+            let caught = match hit {
+                Some((_, Some(id), _)) => self.someone(id).map(|p| p.player.body()),
+                Some((_, _, Some(i))) => Some(self.animals.all[i].body()),
+                _ => None,
+            };
+            // From its feet to its head.
+            let held = caught.map(|body| {
+                let feet = (body.pos + Vec3::Y * 0.1).floor().as_ivec3();
+                let high = (body.height - 0.1).floor() as i32;
+                (0..=high.min(2)).map(move |y| feet + IVec3::Y * y)
+            });
+            let empty = ground.map(|g| g.2).filter(|_| hit.is_none());
+            self.weave(held.into_iter().flatten().chain(empty));
+            return false;
+        }
         if let Some(by) = &bolt.by {
             match hit {
                 Some((_, Some(id), _)) => {
@@ -737,7 +788,7 @@ impl Sim {
 }
 
 /// How to throw something so that it gets so far.
-fn throw(to: Vec3) -> Vec3 {
+pub(crate) fn throw(to: Vec3) -> Vec3 {
     let time = to.length() / THROWN;
     to.normalize_or(Vec3::NEG_Y) * THROWN + Vec3::Y * 0.5 * FALLS * time
 }

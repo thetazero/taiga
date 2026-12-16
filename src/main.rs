@@ -49,6 +49,7 @@ mod sleds;
 mod smoke;
 mod sounds;
 mod spear;
+mod spiders;
 mod staging;
 mod stress;
 mod textures;

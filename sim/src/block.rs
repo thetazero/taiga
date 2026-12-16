@@ -370,6 +370,9 @@ blocks! {
     LitCandle = "lit candle",
     TallowCandle = "tallow candle",
     LitTallowCandle = "lit tallow candle",
+    /// What's in it is held: see `spiders`.
+    Web = "spider web",
+    SpiderEggs = "spider eggs",
 }
 
 /// What's built in several shapes of the same thing.
@@ -928,7 +931,12 @@ impl Block {
         matches!(self, Block::LitCampfire | Block::LowCampfire | Block::DyingCampfire)
     }
 
-    /// Small things that lie or grow on the ground, and nests.
+    /// Whether it's made by cave spiders.
+    pub fn is_spun(self) -> bool {
+        matches!(self, Block::Web | Block::SpiderEggs)
+    }
+
+    /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
         matches!(self, Block::Shrub | Block::Sedge)
             || self.is_bush()
@@ -936,6 +944,7 @@ impl Block {
                 self,
                 Block::Mushroom | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Sticks
             )
+            || self.is_spun()
             || self.is_sapling()
             || self.is_nest()
             || self.is_hive()

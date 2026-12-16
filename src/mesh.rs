@@ -441,6 +441,12 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         }
         return;
     }
+    if block == Block::SpiderEggs {
+        return add_parts(mesh, blocks, origin, p, block, buried > 0);
+    }
+    if block == Block::Web {
+        return add_web(mesh, blocks, origin, p);
+    }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
             add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
@@ -662,6 +668,25 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
                 lit.vertex(base + side * r + Vec3::Y * u * height, [pixels(r > 0.0), pixels(u == 0.0), layer])
+            }));
+        }
+    }
+}
+
+/// Sheets of threads, across each other and to all sides of the cell.
+fn add_web(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let middle = (origin + p).as_vec3() + 0.5;
+    let lit = plain_light(blocks, p).times(0.95);
+    let layer = textures::layer(Block::Web, 0);
+    let sheets = [
+        (Vec3::new(0.5, 0.0, 0.5), Vec3::Y * 0.5),
+        (Vec3::new(0.5, 0.0, -0.5), Vec3::Y * 0.5),
+        (Vec3::new(0.5, 0.12, 0.0), Vec3::new(0.0, -0.12, 0.5)),
+    ];
+    for (right, up) in sheets {
+        for right in [right, -right] {
+            mesh.solid.extend([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
+                lit.vertex(middle + right * r + up * u, [pixels(r > 0.0), pixels(u < 0.0), layer])
             }));
         }
     }
