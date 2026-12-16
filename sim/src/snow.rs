@@ -139,7 +139,8 @@ impl Past {
         for (i, change) in self.changes(p).enumerate() {
             let ended = (self.weather.len() - 1 - i) as f64 * f64::from(self.step);
             let does = Does::of(change, keep);
-            match spells.last_mut().filter(|_| std::mem::replace(&mut doing, does) == does) {
+            let goes_on = std::mem::replace(&mut doing, does) == does;
+            match spells.last_mut().filter(|_| goes_on) {
                 Some(last) => {
                     last.keep *= keep;
                     last.change = (last.change * keep + change).clamp(-ALL_LAYERS, MAX_COVER);

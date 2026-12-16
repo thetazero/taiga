@@ -1198,7 +1198,7 @@ impl Inventory {
     }
 
     pub fn scroll(&mut self, by: i32) {
-        self.selected = (self.selected as i32 + by).rem_euclid(HOTBAR as i32) as usize;
+        self.selected = (self.selected as i32 + by % HOTBAR as i32).rem_euclid(HOTBAR as i32) as usize;
     }
 
     /// How many there are of what does for something in a recipe, all kinds together.

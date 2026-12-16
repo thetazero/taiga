@@ -331,7 +331,7 @@ impl Sim {
                 }),
             }
         }
-        for noise in &self.noises {
+        for noise in self.audible() {
             if let Some((reach, seconds)) = noise.sound.hushes() {
                 songbirds(all, noise.at, reach, &mut |bird| bird.singer.quiet = bird.singer.quiet.max(seconds));
             }

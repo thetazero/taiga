@@ -1144,6 +1144,8 @@ impl Sim {
             self.animals.living().filter(|a| a.life.id > 0).map(|a| (a.life.id, (a.pos, a.home))).collect();
         let felling: Vec<_> = self.animals.living().filter_map(|a| a.felling).collect();
         let mut bitten = Vec::new();
+        // Where a block is gone, what's put there next is whole.
+        self.animals.chewed.retain(|p, _| chew_time(&self.world, *p).is_some());
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
             self.chill_animal(animal);
@@ -1239,7 +1241,9 @@ impl Sim {
             // The land around tame ones stays loaded.
             let stays = a.life.tame || crowd.distance(a.pos.xz()) < GONE;
             if !stays && spawning {
-                far.push(a.roamer());
+                // What flies gets to where it's going: a goose isn't left on land.
+                let to = a.flight.as_ref().map_or(a.pos, |f| f.to).xz();
+                far.push(Roamer { pos: to, ..a.roamer() });
             }
             stays
         });
@@ -2139,5 +2143,50 @@ mod tests {
         }
         // Loaded again, where ticks start over.
         assert!(hare.sets_off(0));
+    }
+
+    #[test]
+    fn an_animal_asleep_in_its_burrow_is_at_home_once_loaded() {
+        let mut sim = made::sim(1, 3);
+        (sim.animals.spawning, sim.time) = (false, DAY * 23.5 / 24.0);
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        let near = sim.player.pos + Vec3::X * 20.0;
+        let (home, bed) = sim.settle(Kind::Hare, near).expect("there's room");
+        sim.animals.all.push(Animal { food: 1.0, asleep: true, home: Some(home), ..Animal::at(Kind::Hare, bed) });
+        let mut loaded = made::load(&sim.save(), 3).unwrap();
+        loaded.animals.spawning = false;
+        (0..5).for_each(|_| loaded.tick(&Input::default()));
+        let hare = &loaded.animals.all[0];
+        assert!(hare.asleep && hare.home == Some(home) && !hare.is_prey());
+    }
+
+    #[test]
+    fn a_new_block_is_chewed_from_the_start() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = false;
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(3, 2, 0);
+        sim.world.set(p, Block::Dirt);
+        sim.chew(p);
+        sim.tick(&Input::default());
+        assert!(sim.animals.chewed.contains_key(&p));
+        sim.world.set(p, Block::Air);
+        sim.tick(&Input::default());
+        assert!(!sim.animals.chewed.contains_key(&p));
+    }
+
+    #[test]
+    fn what_flies_off_is_where_it_was_going() {
+        let mut sim = made::sim(1, 2);
+        sim.animals.spawning = true;
+        let from = sim.player.pos + Vec3::new(GONE + 20.0, 20.0, 0.0);
+        let to = from + Vec3::X * 28.0;
+        let mut goose = Animal::at(Kind::Goose, from);
+        goose.flight = Some(crate::birds::Flight::along(to, from, vec![to], false));
+        sim.animals.all.push(goose);
+        sim.tick_animals();
+        let geese: Vec<_> = sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Goose).collect();
+        assert!(geese.iter().any(|r| r.pos.distance(to.xz()) < 0.1));
     }
 }

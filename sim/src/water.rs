@@ -759,7 +759,7 @@ impl World {
             }
         }
         for run in runs {
-            let flows = self.courses.flow(run.from, run.to).unwrap_or(run.flow as f32);
+            let flows = self.courses.flow(run.of[0], run.of[1]).unwrap_or(run.flow as f32);
             match (is_near(run.from), is_near(run.to)) {
                 (false, true) if flows > 0.0 => {
                     let to = run.to.floor().as_ivec2();
@@ -1120,7 +1120,10 @@ mod tests {
 
     #[test]
     fn a_run_is_the_same_from_another_way_around() {
-        let run = |x: f32| Run { from: Vec2::new(x, 10.3), to: Vec2::new(x + 8.0, 12.6), flow: 1 };
+        let run = |x: f32| {
+            let [from, to] = [Vec2::new(x, 10.3), Vec2::new(x + 8.0, 12.6)];
+            Run { from, to, of: [from, to], flow: 1 }
+        };
         assert!(is_same_run(&run(16010.3), &run(16010.3 - AROUND as f32)));
         assert!(!is_same_run(&run(16010.3), &run(16018.3)));
     }

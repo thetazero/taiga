@@ -722,3 +722,20 @@ fn rats_swim_to_food_in_a_moored_boat_and_leave_the_shore_whole() {
         assert!(left(&sim) < 5, "{out} {bank}: {:?}", sim.animals.all[0].pos - middle.as_vec3().into());
     }
 }
+
+#[test]
+fn a_boat_over_another_doesnt_let_them_fall_through_it() {
+    let mut sim = afloat(&[1; 5], Hull::Wood);
+    run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
+    wait(&mut sim, 0.5);
+    let over = sim.boats[0].pos + Vec3::Y * 5.0;
+    let at = over.floor().as_ivec3();
+    for (x, z) in (-2..=2).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+        sim.world.set(at + IVec3::new(x, -1, z), Block::Planks);
+    }
+    sim.collapses = false;
+    sim.boats.push(built(&[1; 5], Hull::Wood, over.raw()));
+    wait(&mut sim, 1.0);
+    assert!(sim.player.on_ground && !sim.heat.here.in_water);
+    assert!((0.05..0.5).contains(&height(&sim)), "{}", height(&sim));
+}

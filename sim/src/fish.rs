@@ -280,7 +280,7 @@ impl Sim {
             fish.fear = fish.fear.max(1.5);
             fish.flees_from = hunter;
         }
-        if let Some(noise) = self.noises.iter().find(|n| n.at.distance(middle) < n.sound.scares_fish() * hears) {
+        if let Some(noise) = self.audible().find(|n| n.at.distance(middle) < n.sound.scares_fish() * hears) {
             // What it already flees from is worse.
             if fish.fear <= 0.0 {
                 fish.flees_from = noise.at;

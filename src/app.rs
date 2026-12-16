@@ -254,6 +254,7 @@ impl App {
             menu.release();
             return;
         }
+        self.client.act(Action::LowerHands);
         self.save();
         self.show(Page::Paused, None);
     }
@@ -280,12 +281,11 @@ impl App {
         if let Some(lookout) = &mut self.lookout {
             menu.list_nearby(lookout.look());
         }
-        match self.client.opened() {
-            Some(Ok(address)) => menu.opened = Some(address.clone()),
-            Some(Err(error)) if menu.page() == Page::Paused && menu.error.is_none() => {
-                menu.error = Some(format!("Couldn't open to LAN: {error}"));
-            }
-            _ => {}
+        if let Some(Ok(address)) = self.client.opened() {
+            menu.opened = Some(address.clone());
+        }
+        if menu.page() == Page::Paused && menu.error.is_none() {
+            menu.error = self.client.take_open_error().map(|e| format!("Couldn't open to LAN: {e}"));
         }
     }
 
@@ -873,9 +873,10 @@ impl App {
             KeyCode::KeyT => self.toggle_view(|renderer| &mut renderer.thermal.on),
             KeyCode::KeyG => self.toggle_view(|renderer| &mut renderer.stress.on),
             KeyCode::KeyR => self.toggle_view(|renderer| &mut renderer.flow.on),
-            KeyCode::KeyV if can_open => self.client.act(Action::Spectate),
+            KeyCode::KeyV if !open && can_open => self.client.act(Action::Spectate),
             // The body is elsewhere.
             KeyCode::KeyE | KeyCode::KeyF | KeyCode::KeyQ if spectates => {}
+            _ if spectates && digits.contains(&key) => {}
             KeyCode::KeyE if can_open => self.open_inventory(),
             KeyCode::KeyF => self.swap_hands(),
             KeyCode::KeyQ => self.throw(),

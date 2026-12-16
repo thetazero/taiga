@@ -936,15 +936,7 @@ impl Sim {
     pub(crate) fn step_into_boat(&mut self) {
         let was_aboard = std::mem::take(&mut self.player.aboard);
         let player = &mut self.player;
-        let highest = self.boats.iter().filter_map(|b| b.deck(player.pos)).max_by(f32::total_cmp);
-        let Some(deck) = highest.filter(|_| !player.seated) else { return };
-        let up = deck + GAP - player.pos.y;
         let swims = !was_aboard && player.in_water(&self.world);
-        let rises = player.velocity.y > 0.0 && !swims;
-        if up < 0.0 || rises {
-            player.aboard = was_aboard && -up < JUMPS;
-            return;
-        }
         let reach = match () {
             // Onto a crate.
             _ if was_aboard => CRATE_SIZE + 0.1,
@@ -952,8 +944,17 @@ impl Sim {
             _ if self.doing.jump => CLIMBS_IN,
             _ => 0.0,
         };
-        let fell_past = player.previous_pos.y >= deck;
-        if (up > reach && !fell_past) || player.free_distance(&self.world, 1, up) < up {
+        // Not one that's far over them.
+        let gets_to = |deck: &f32| deck + GAP - player.pos.y <= reach || player.previous_pos.y >= *deck;
+        let decks = self.boats.iter().filter_map(|b| b.deck(player.pos)).filter(gets_to);
+        let Some(deck) = decks.max_by(f32::total_cmp).filter(|_| !player.seated) else { return };
+        let up = deck + GAP - player.pos.y;
+        let rises = player.velocity.y > 0.0 && !swims;
+        if up < 0.0 || rises {
+            player.aboard = was_aboard && -up < JUMPS;
+            return;
+        }
+        if player.free_distance(&self.world, 1, up) < up {
             return;
         }
         player.pos.y += up;
@@ -979,7 +980,7 @@ impl Sim {
                 let player = someone.player;
                 let seat = boat.seat_of(someone.id).map(|(s, n)| boat.room_at(s, n));
                 let stood = boat.local(player.pos);
-                let rides = player.aboard && boat.deck(player.pos).is_some();
+                let rides = player.aboard && boat.deck(player.pos).is_some_and(|y| (y - player.pos.y).abs() < JUMPS);
                 if rides {
                     standing.push((someone.id, stood));
                 }

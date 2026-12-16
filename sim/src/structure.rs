@@ -27,6 +27,8 @@ use std::sync::LazyLock;
 
 /// The weight of a layer of snow. That of planks is 1.
 pub(crate) const LAYER: f32 = 0.1;
+/// How many layers on something weigh on it, at most.
+const MOST_LAYERS: i32 = 8;
 /// How much more a block carries on top of it than sideways.
 const UPRIGHT: f32 = 60.0;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
@@ -499,9 +501,7 @@ impl<'a> Frame<'a> {
     }
 
     fn weight(&self, run: &Run) -> f32 {
-        // Snow lies on a step in the same cell.
-        let on_top = run.top + i32::from(!self.at(run.cell(run.top)).has_step());
-        let snow = self.world.snow_at(run.cell(on_top)).map_or(0.0, |(layers, _)| f32::from(layers) * LAYER);
+        let snow = self.world.snow_on(run.cell(run.top)).min(MOST_LAYERS) as f32 * LAYER;
         // Of what's yet to slide, only as much counts as stays anywhere.
         let has_slid = self.world.has_slid(ChunkPos::of_block(run.x, run.z));
         let snow = if has_slid { snow } else { snow.min(STICKS as f32 * LAYER) };
@@ -951,5 +951,19 @@ mod tests {
         assert!(!caves_in(Block::Dirt, 9, 9, true));
         assert!(!caves_in(Block::Stone, 9, 9, false));
         assert!(caves_in(Block::Stone, 23, 23, false));
+    }
+
+    #[test]
+    fn snow_weighs_the_same_on_a_slab() {
+        let mut world = made::world(1, 2);
+        let p = world.prepare(8, 8).floor().as_ivec3() + IVec3::Y * 20;
+        for layers in [0, 1, 3, 8] {
+            for block in [Block::Planks, Block::Slab] {
+                (0..3).for_each(|y| world.set(p + IVec3::Y * y, Block::Air));
+                world.set(p, block);
+                world.pile(p, layers);
+                assert_eq!(world.snow_on(p).min(MOST_LAYERS), layers, "{block:?}");
+            }
+        }
     }
 }

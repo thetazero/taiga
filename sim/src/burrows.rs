@@ -399,6 +399,13 @@ impl Sim {
         self.animals.burrows.iter().position(|b| same_home(b.home(), Some(start)))
     }
 
+    /// The burrow of its kind that an animal is in.
+    fn burrow_around(&self, animal: &Animal) -> Option<IVec3> {
+        let near = |b: &&Burrow| b.is_near(animal.pos, b.way.len().max(LONGEST as usize) as f32 + 3.0);
+        let mut near = self.animals.burrows.iter().filter(near).filter(|b| b.kind == animal.kind);
+        near.find(|b| b.index(&self.world, animal.pos).is_some_and(|at| at > 0))?.home()
+    }
+
     /// Find or make a burrow near a point, dug out already. Returns where it is, and the middle of where they sleep.
     pub fn settle(&mut self, kind: Kind, pos: Point) -> Option<(IVec3, Point)> {
         let start = self.find_burrow(kind, pos, true, None)?;
@@ -440,6 +447,10 @@ impl Sim {
         if burrows && animal.shares_den() && animal.mother_home.is_some() && !same_home(animal.home, animal.mother_home)
         {
             animal.home = animal.mother_home;
+        }
+        // It may have been loaded in there.
+        if burrows && animal.home.is_none() && animal.asleep {
+            animal.home = self.burrow_around(animal);
         }
         let looks = burrows && animal.home.is_none() && animal.until_home <= 0.0;
         if looks && (!animal.asleep || animal.hibernating) {

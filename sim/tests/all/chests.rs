@@ -2,7 +2,9 @@
 
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, OFF_HAND, Point, Sim, TORCH};
+use taiga_sim::{
+    Action, Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, Move, OFF_HAND, Point, Sim, TORCH,
+};
 
 const PLANKS: Item = Item::Block(Block::Planks);
 
@@ -38,6 +40,15 @@ fn send(sim: &mut Sim, slot: usize) {
 
 fn in_chest(sim: &Sim, p: IVec3, slot: usize) -> Option<(Item, u32)> {
     sim.chests.get(&p).and_then(|c| c.items.slots()[slot])
+}
+
+#[test]
+fn nothing_goes_into_a_chest_that_someone_just_broke() {
+    let (mut sim, p) = opened();
+    sim.inventory.add(Item::Stick, 5);
+    sim.world.set(p, Block::Air);
+    sim.act(&Action::Move(Move::SendAcross(0)));
+    assert!(sim.chests.is_empty() && sim.inventory.count(Item::Stick) == 5);
 }
 
 #[test]

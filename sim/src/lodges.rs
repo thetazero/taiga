@@ -557,8 +557,12 @@ impl World {
 
     /// Whether beavers felled a tree that was generated.
     pub(crate) fn beavers_felled(&self, tree: &Tree) -> bool {
-        let p = tree.foot();
-        self.beavers_work.get(&ChunkPos::of_block(p.x, p.z)).and_then(|w| w.get(&p)) == Some(&Block::Stump)
+        self.reworked(tree.foot()) == Some(Block::Stump)
+    }
+
+    /// What beavers last made of a block, if they did.
+    fn reworked(&self, p: IVec3) -> Option<Block> {
+        self.beavers_work.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).copied()
     }
 
     /// Beavers change a block, whether it's loaded or not. Chunks aren't saved because of it. `now` as in `show_lodges`.
@@ -642,8 +646,7 @@ impl World {
         }
         for (i, &p) in lodge.stack.iter().enumerate() {
             let there = i < lodge.stacked();
-            let known = self.beavers_work.get(&ChunkPos::of_block(p.x, p.z)).and_then(|w| w.get(&p)).copied();
-            if there || known.is_some() {
+            if there || self.reworked(p).is_some() {
                 self.rework(p, if there { Block::Branches } else { Block::Water }, now);
             }
         }
@@ -701,7 +704,9 @@ impl Sim {
     fn check_pile(&mut self, i: usize) {
         let lodge = &mut self.animals.ecology.lodges.all[i];
         let missing = |p: &&IVec3| self.world.at(**p).is_some_and(|b| b != Block::Branches);
-        let taken = lodge.stack.iter().take(lodge.stacked()).filter(missing).count();
+        // What was only just brought isn't there yet.
+        let shown = |p: &&IVec3| self.world.reworked(**p) == Some(Block::Branches);
+        let taken = lodge.stack.iter().take(lodge.stacked()).filter(shown).filter(missing).count();
         if taken > 0 {
             lodge.pile = (lodge.pile - taken as f32).max(0.0);
             let middle = lodge.middle;
@@ -1038,5 +1043,29 @@ mod tests {
         assert!(lodges.home(pos).is_some());
         lodges.all.clear();
         assert!(builds(&mut lodges));
+    }
+
+    #[test]
+    fn a_pile_grows_by_a_player_and_shrinks_by_what_they_take() {
+        let mut sim = made::sim(1, 3);
+        let land = sim.world.land.clone();
+        let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
+        let mut lodges = Lodges::default();
+        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake.into(), false)], &Vec2::ZERO.into());
+        lodges.all.truncate(1);
+        let (middle, first) = (lodges.all[0].middle, lodges.all[0].stack[0]);
+        sim.player.pos = sim.world.prepare(middle.x, middle.z);
+        lodges.dirty.insert(middle);
+        sim.animals.ecology.lodges = lodges;
+        for pile in [0.0, 0.75, 1.5] {
+            sim.animals.ecology.lodges.all[0].pile = pile;
+            sim.animals.ecology.lodges.dirty.insert(middle);
+            (0..2).for_each(|_| sim.tick_lodges());
+            assert_eq!(sim.animals.ecology.lodges.all[0].pile, pile);
+            assert_eq!(sim.world.at(first) == Some(Block::Branches), pile > 0.0);
+        }
+        sim.world.set(first, Block::Water);
+        sim.tick_lodges();
+        assert_eq!(sim.animals.ecology.lodges.all[0].pile, 0.5);
     }
 }

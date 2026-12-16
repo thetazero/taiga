@@ -225,11 +225,11 @@ impl Sim {
         if threat.is_some() || goose.fear <= 0.0 {
             goose.warned_of = None;
         }
-        goose.until_flight -= TICK;
         let tired = goose.is_tired(self.hour());
         let random = &mut self.animals.random;
         if goose.fear > 0.0 {
             goose.asleep = false;
+            goose.until_flight -= TICK;
             let from = goose.warned_of.unwrap_or(goose.flees_from);
             if goose.until_flight <= 0.0 && !goose.is_chick() {
                 goose.until_flight = 3.0;

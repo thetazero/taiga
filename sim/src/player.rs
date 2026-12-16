@@ -116,6 +116,10 @@ impl Player {
 
     /// Turn the head, in radians.
     pub fn look(&mut self, right: f32, up: f32) {
+        // It may be from a client, and would never be a number again.
+        if !right.is_finite() || !up.is_finite() {
+            return;
+        }
         self.yaw = (self.yaw + right).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch + up).clamp(-1.55, 1.55);
     }
@@ -440,9 +444,14 @@ impl Player {
         self.body().free_distance(world, axis, distance)
     }
 
-    /// Whether any part of the player is inside a cell.
+    /// Where their body is, also while they look around elsewhere.
+    pub(crate) fn stands_at(&self) -> Point {
+        self.body.unwrap_or(self.pos)
+    }
+
+    /// Whether any part of the player's body is inside a cell.
     pub fn overlaps(&self, cell: IVec3) -> bool {
-        self.body().overlaps(cell)
+        Body { pos: self.stands_at(), ..self.body() }.overlaps(cell)
     }
 
     /// The cells with something solid in them that the player is inside of.

@@ -360,8 +360,8 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
                     part([-1.1, 1.2, -3.5], [1.1, 5.2, BENDS], SCALES),
                     part([-0.9, 1.6, -5.2], [0.9, 4.4, -3.5], SCALES),
                     part([-0.6, 1.9, -6.0], [0.6, 3.3, -5.2], SCALES),
-                    part([-0.9, 0.9, -3.4], [0.9, 1.5, BENDS], PALE),
                     part([-1.0, 3.2, -4.9], [1.0, 3.9, -4.2], DARK),
+                    part([-0.9, 0.9, -3.4], [0.9, 1.5, BENDS], PALE),
                     // Stripes.
                     part([-1.15, 2.6, -2.6], [1.15, 5.25, -1.8], DARK),
                     part([-1.15, 2.2, -0.7], [1.15, 5.25, 0.1], DARK),
@@ -793,7 +793,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Chipmunk => 7..=13,
         Kind::Grouse => 4..=7,
         Kind::Jay | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 2..=5,
-        Kind::Perch => 1..=2,
+        Kind::Perch => 1..=3,
         Kind::Pike => 2..=5,
         Kind::Salmon => 3..=5,
         Kind::Wolf => 2..=8,
@@ -829,7 +829,7 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
             Kind::Wolf => matches!(i, 0 | 1 | 11),
             Kind::Pike => matches!(i, 0 | 1 | 6..=9),
             Kind::Salmon => matches!(i, 0..=2 | 7 | 8),
-            _ => matches!(i, 0 | 3 | 5 | 6),
+            _ => matches!(i, 0 | 4..=6),
         };
         let wider = if trunk { girth(kind, fat) } else { 1.0 };
         (min[0], max[0]) = (min[0] * wider, max[0] * wider);

@@ -370,6 +370,11 @@ impl Client {
         self.opened.as_ref()
     }
 
+    /// Why others can't join, only once.
+    pub fn take_open_error(&mut self) -> Option<String> {
+        self.opened.take_if(|opened| opened.is_err())?.err()
+    }
+
     /// How far it is from the last tick to the one that was taken in last, 0 to 1, for drawing in between.
     pub fn between(&self) -> f32 {
         (self.pace.since / TICK).min(1.0)

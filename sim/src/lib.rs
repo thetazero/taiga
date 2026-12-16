@@ -263,6 +263,10 @@ pub struct Sim {
     pub out_for: u32,
     /// What made a sound in the last tick.
     pub noises: Vec<Noise>,
+    /// What made one in the tick before, after the animals had listened.
+    late_noises: Vec<Noise>,
+    /// How many of `noises` they've heard.
+    heard: usize,
     /// How far the player has walked since their last step.
     stride: f32,
     /// Set while the player is asleep.
@@ -362,6 +366,8 @@ impl Sim {
             died_at: None,
             out_for: 0,
             noises: Vec::new(),
+            late_noises: Vec::new(),
+            heard: 0,
             stride: 0.0,
             sleep: None,
             bed: None,
@@ -402,7 +408,8 @@ impl Sim {
 
     /// Advance by one `TICK`, in which everyone does what's in their `steps`.
     pub(crate) fn pass(&mut self) {
-        self.noises.clear();
+        self.late_noises = self.noises.split_off(self.heard.min(self.noises.len()));
+        (self.noises, self.heard) = (Vec::new(), 0);
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
         if self.is_alone() && !self.is_up() && !self.goes_on && !self.player.is_spectating() {
@@ -459,6 +466,7 @@ impl Sim {
         });
         self.each(Self::tick_fishing);
         self.tick_animals();
+        self.heard = self.noises.len();
         self.tick_walkers();
         self.tick_bees();
         self.tick_structures();
