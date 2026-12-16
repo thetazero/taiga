@@ -1,13 +1,14 @@
 //! What the player can set in the menu. It's the same for all worlds.
 
 use crate::far;
+use std::ffi::OsString;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use taiga_sim::{PlayerId, UNNAMED};
 
 pub const FILE: &str = "settings.txt";
-pub const IDENTITY_FILE: &str = "player.txt";
+const IDENTITY_FILE: &str = "player.txt";
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Setting {
@@ -165,21 +166,58 @@ pub struct Identity {
 }
 
 impl Identity {
-    /// Someone new, if there's no file.
-    pub fn load(file: &Path) -> Self {
-        let text = std::fs::read_to_string(file).unwrap_or_default();
-        let find = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));
-        let player = find("Player").and_then(|id| u64::from_str_radix(id.trim(), 16).ok()).map(PlayerId);
-        let new = || PlayerId(RandomState::new().hash_one(0).max(1));
-        Self {
-            player: player.filter(|id| *id != UNNAMED).unwrap_or_else(new),
-            address: find("Address").unwrap_or_default().trim().into(),
-        }
+    /// Who plays on this computer, whichever version it is and wherever it's unpacked. If that isn't known yet, it's
+    /// whoever played in this folder, where earlier versions kept it, or else someone new.
+    pub fn load() -> Self {
+        Self::load_from(&identity_file(), Path::new(IDENTITY_FILE))
     }
 
-    pub fn save(&self, file: &Path) -> io::Result<()> {
-        std::fs::write(file, format!("Player: {:016x}\nAddress: {}\n", self.player.0, self.address))
+    fn load_from(file: &Path, earlier: &Path) -> Self {
+        let new = || PlayerId(RandomState::new().hash_one(0).max(1));
+        let someone_new = || Self { player: new(), address: String::new() };
+        Self::read(file).or_else(|| Self::read(earlier)).unwrap_or_else(someone_new)
     }
+
+    /// Nobody, if the file isn't there or doesn't say.
+    fn read(file: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let find = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));
+        let player = u64::from_str_radix(find("Player")?.trim(), 16).ok().map(PlayerId)?;
+        (player != UNNAMED).then(|| Self { player, address: find("Address").unwrap_or_default().trim().into() })
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        self.save_to(&identity_file())
+    }
+
+    fn save_to(&self, file: &Path) -> io::Result<()> {
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        // All at once, as there's no other copy: with half a file, they'd be someone new.
+        let unfinished = file.with_extension("new");
+        std::fs::write(&unfinished, format!("Player: {:016x}\nAddress: {}\n", self.player.0, self.address))?;
+        std::fs::rename(unfinished, file)
+    }
+}
+
+/// In the game's own folder only if there's no better place.
+fn identity_file() -> PathBuf {
+    let folder = kept_folder(std::env::consts::OS, |name| std::env::var_os(name));
+    folder.unwrap_or_default().join(IDENTITY_FILE)
+}
+
+/// Where this system keeps what belongs to whoever uses it, and not to one copy of a program.
+fn kept_folder(system: &str, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let var = |name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
+    let folder = match system {
+        "windows" => var("APPDATA"),
+        "macos" => var("HOME").map(|home| home.join("Library/Application Support")),
+        _ => var("XDG_DATA_HOME")
+            .filter(|folder| folder.is_absolute())
+            .or_else(|| var("HOME").map(|home| home.join(".local/share"))),
+    };
+    folder.map(|folder| folder.join("taiga"))
 }
 
 #[cfg(test)]
@@ -187,14 +225,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn players_are_known_again() {
-        let file = std::env::temp_dir().join(format!("taiga-player-{}.txt", std::process::id()));
-        let mut identity = Identity::load(&file);
-        assert!(identity.player != UNNAMED && identity.player != Identity::load(&file).player);
-        identity.address = "192.168.1.5".into();
-        identity.save(&file).unwrap();
-        assert_eq!(Identity::load(&file), identity);
-        std::fs::remove_file(file).unwrap();
+    fn players_are_known_again_in_any_folder() {
+        let folder = std::env::temp_dir().join(format!("taiga-player-{}", std::process::id()));
+        // Neither is there yet.
+        let file = folder.join("kept/player.txt");
+        let [earlier, none] = ["0.4.0/player.txt", "0.6.0/player.txt"].map(|file| folder.join(file));
+        let new = Identity::load_from(&file, &none);
+        assert!(new.player != UNNAMED && new.player != Identity::load_from(&file, &none).player);
+
+        // From an earlier version, they go on as who they were, and then don't need that file anymore.
+        let old = Identity { player: PlayerId(7), address: "192.168.1.5".into() };
+        old.save_to(&earlier).unwrap();
+        let identity = Identity::load_from(&file, &earlier);
+        assert_eq!(identity, old);
+        identity.save_to(&file).unwrap();
+        assert_eq!(Identity::load_from(&file, &none), old);
+
+        // A file that's left somewhere doesn't make them someone else.
+        new.save_to(&earlier).unwrap();
+        assert_eq!(Identity::load_from(&file, &earlier), old);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn who_they_are_is_kept_outside_of_the_game() {
+        let folder = |system, vars: &[(&str, &str)]| {
+            let var = |name: &str| vars.iter().find(|(n, _)| *n == name).map(|(_, value)| value.into());
+            kept_folder(system, var)
+        };
+        let home = ("HOME", "/home/me");
+        let is = |path: &str| Some(PathBuf::from(path));
+        assert_eq!(folder("windows", &[("APPDATA", "/Roaming")]), is("/Roaming/taiga"));
+        assert_eq!(folder("macos", &[home]), is("/home/me/Library/Application Support/taiga"));
+        assert_eq!(folder("linux", &[home]), is("/home/me/.local/share/taiga"));
+        assert_eq!(folder("linux", &[home, ("XDG_DATA_HOME", "")]), is("/home/me/.local/share/taiga"));
+        assert_eq!(folder("linux", &[home, ("XDG_DATA_HOME", "/data")]), is("/data/taiga"));
+        assert_eq!(folder("linux", &[]), None);
     }
 
     #[test]
