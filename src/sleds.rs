@@ -152,11 +152,18 @@ fn car_wheels(out: &mut Vec<Vertex>, metal: u8, lit: Lit, place: impl Fn(Vec3) -
     for z in [-CAR_AXLE, CAR_AXLE] {
         let (from, to) = (Vec3::new(-0.39, high - 0.04, z - 0.04), Vec3::new(0.39, high + 0.04, z + 0.04));
         add_box(out, from, to, metal, lit.times(0.7), &place);
-        for (x, i) in [-0.31, 0.31].into_iter().flat_map(|x| (0..4).map(move |i| (x, i))) {
-            let turn = Quat::from_rotation_x(i as f32 * FRAC_PI_4);
-            let half = Vec3::new(0.045 - i as f32 * 0.003, CAR_WHEEL, CAR_WHEEL * (FRAC_PI_4 / 2.0).tan());
-            add_box(out, -half, half, metal, lit, |p| place(Vec3::new(x, high, z) + turn * p));
+        for x in [-0.31, 0.31] {
+            wheel(out, CAR_WHEEL, metal, lit, |p| place(Vec3::new(x, high, z) + p));
         }
+    }
+}
+
+/// One with eight sides, around its middle.
+pub fn wheel(out: &mut Vec<Vertex>, radius: f32, metal: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+    for i in (0..4).map(|i| i as f32) {
+        let turn = Quat::from_rotation_x(i * FRAC_PI_4);
+        let half = Vec3::new(0.045 - i * 0.003, radius, radius * (FRAC_PI_4 / 2.0).tan());
+        add_box(out, -half, half, metal, lit, |p| place(turn * p));
     }
 }
 

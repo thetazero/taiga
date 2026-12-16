@@ -1,3 +1,4 @@
+use crate::chairs::SEAT;
 use crate::torches::TorchKind;
 use crate::{COALS, FADES};
 use glam::{IVec3, Vec3};
@@ -5,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 
 /// Something about each block, by its number. There's room for more of them.
-pub(crate) type Table<T> = [T; 512];
+pub(crate) type Table<T> = [T; 1024];
 
 // More blocks than that need a bigger one.
 const _: () = assert!(Block::ALL.len() <= size_of::<Table<u8>>());
@@ -150,6 +151,25 @@ blocks! {
     Rack = "spruce rack",
     /// Holds a few of many kinds of things. They're in `Sim::chests`.
     Chest = "spruce chest",
+    /// To sit in, by which way its back is: in the order of `WAYS`. The first is also the item.
+    Chair = "spruce chair",
+    ChairEast = "spruce chair facing west",
+    ChairSouth = "spruce chair facing north",
+    ChairWest = "spruce chair facing east",
+    /// Has a few slots, for one thing each. Those are in `Sim::tables`.
+    Table = "spruce table",
+    /// The same, with a candle on it that burns.
+    LitTable = "lit spruce table",
+    /// Has slots like a table, by which way its back is: in the order of `WAYS`. The first is also the item.
+    Shelf = "spruce shelf",
+    ShelfEast = "spruce shelf facing west",
+    ShelfSouth = "spruce shelf facing north",
+    ShelfWest = "spruce shelf facing east",
+    /// The same, with a candle on it that burns.
+    LitShelf = "lit spruce shelf",
+    LitShelfEast = "lit spruce shelf facing west",
+    LitShelfSouth = "lit spruce shelf facing north",
+    LitShelfWest = "lit spruce shelf facing east",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -365,7 +385,7 @@ blocks! {
     IronRailsX = "iron rails along x",
     SteelRails = "steel rails",
     SteelRailsX = "steel rails along x",
-    /// It only stands on things. Otherwise it's like a torch: see `TorchKind`.
+    /// They're like torches: see `TorchKind`. Those on walls are further down.
     Candle = "candle",
     LitCandle = "lit candle",
     TallowCandle = "tallow candle",
@@ -399,6 +419,20 @@ blocks! {
     PineCrate = "pine crate",
     PineRack = "pine rack",
     PineChest = "pine chest",
+    PineChair = "pine chair",
+    PineChairEast = "pine chair facing west",
+    PineChairSouth = "pine chair facing north",
+    PineChairWest = "pine chair facing east",
+    PineTable = "pine table",
+    PineLitTable = "lit pine table",
+    PineShelf = "pine shelf",
+    PineShelfEast = "pine shelf facing west",
+    PineShelfSouth = "pine shelf facing north",
+    PineShelfWest = "pine shelf facing east",
+    PineLitShelf = "lit pine shelf",
+    PineLitShelfEast = "lit pine shelf facing west",
+    PineLitShelfSouth = "lit pine shelf facing north",
+    PineLitShelfWest = "lit pine shelf facing east",
     PineShingles = "pine shingles",
     PineShingleStairs = "pine shingle stairs",
     PineShingleStairsEast = "pine shingle stairs up to the east",
@@ -435,6 +469,20 @@ blocks! {
     LarchCrate = "larch crate",
     LarchRack = "larch rack",
     LarchChest = "larch chest",
+    LarchChair = "larch chair",
+    LarchChairEast = "larch chair facing west",
+    LarchChairSouth = "larch chair facing north",
+    LarchChairWest = "larch chair facing east",
+    LarchTable = "larch table",
+    LarchLitTable = "lit larch table",
+    LarchShelf = "larch shelf",
+    LarchShelfEast = "larch shelf facing west",
+    LarchShelfSouth = "larch shelf facing north",
+    LarchShelfWest = "larch shelf facing east",
+    LarchLitShelf = "lit larch shelf",
+    LarchLitShelfEast = "lit larch shelf facing west",
+    LarchLitShelfSouth = "lit larch shelf facing north",
+    LarchLitShelfWest = "lit larch shelf facing east",
     LarchShingles = "larch shingles",
     LarchShingleStairs = "larch shingle stairs",
     LarchShingleStairsEast = "larch shingle stairs up to the east",
@@ -471,6 +519,20 @@ blocks! {
     BirchCrate = "birch crate",
     BirchRack = "birch rack",
     BirchChest = "birch chest",
+    BirchChair = "birch chair",
+    BirchChairEast = "birch chair facing west",
+    BirchChairSouth = "birch chair facing north",
+    BirchChairWest = "birch chair facing east",
+    BirchTable = "birch table",
+    BirchLitTable = "lit birch table",
+    BirchShelf = "birch shelf",
+    BirchShelfEast = "birch shelf facing west",
+    BirchShelfSouth = "birch shelf facing north",
+    BirchShelfWest = "birch shelf facing east",
+    BirchLitShelf = "lit birch shelf",
+    BirchLitShelfEast = "lit birch shelf facing west",
+    BirchLitShelfSouth = "lit birch shelf facing north",
+    BirchLitShelfWest = "lit birch shelf facing east",
     BirchShingles = "birch shingles",
     BirchShingleStairs = "birch shingle stairs",
     BirchShingleStairsEast = "birch shingle stairs up to the east",
@@ -507,6 +569,20 @@ blocks! {
     DeadCrate = "weathered crate",
     DeadRack = "weathered rack",
     DeadChest = "weathered chest",
+    DeadChair = "weathered chair",
+    DeadChairEast = "weathered chair facing west",
+    DeadChairSouth = "weathered chair facing north",
+    DeadChairWest = "weathered chair facing east",
+    DeadTable = "weathered table",
+    DeadLitTable = "lit weathered table",
+    DeadShelf = "weathered shelf",
+    DeadShelfEast = "weathered shelf facing west",
+    DeadShelfSouth = "weathered shelf facing north",
+    DeadShelfWest = "weathered shelf facing east",
+    DeadLitShelf = "lit weathered shelf",
+    DeadLitShelfEast = "lit weathered shelf facing west",
+    DeadLitShelfSouth = "lit weathered shelf facing north",
+    DeadLitShelfWest = "lit weathered shelf facing east",
     DeadShingles = "weathered shingles",
     DeadShingleStairs = "weathered shingle stairs",
     DeadShingleStairsEast = "weathered shingle stairs up to the east",
@@ -521,6 +597,25 @@ blocks! {
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
+    /// Candles on walls, as torches are.
+    CandleNorth = "candle on a wall to the north",
+    CandleEast = "candle on a wall to the east",
+    CandleSouth = "candle on a wall to the south",
+    CandleWest = "candle on a wall to the west",
+    LitCandleNorth = "lit candle on a wall to the north",
+    LitCandleEast = "lit candle on a wall to the east",
+    LitCandleSouth = "lit candle on a wall to the south",
+    LitCandleWest = "lit candle on a wall to the west",
+    TallowCandleNorth = "tallow candle on a wall to the north",
+    TallowCandleEast = "tallow candle on a wall to the east",
+    TallowCandleSouth = "tallow candle on a wall to the south",
+    TallowCandleWest = "tallow candle on a wall to the west",
+    LitTallowCandleNorth = "lit tallow candle on a wall to the north",
+    LitTallowCandleEast = "lit tallow candle on a wall to the east",
+    LitTallowCandleSouth = "lit tallow candle on a wall to the south",
+    LitTallowCandleWest = "lit tallow candle on a wall to the west",
+    /// Of fur, on a floor. It's one with those beside it.
+    Rug = "fur rug",
     /// Split from logs, for roofs, and what's made of them, like that of planks. Those of other wood are above.
     Shingles = "spruce shingles",
     ShingleStairs = "spruce shingle stairs",
@@ -718,40 +813,49 @@ pub struct Torch {
 }
 
 impl Torch {
-    const PLACES: [IVec3; 5] = [IVec3::NEG_Y, WAYS[0], WAYS[1], WAYS[2], WAYS[3]];
+    /// Not burning, and burning: what it is on the ground, and the first of those on walls, which are in the order of `WAYS`.
+    fn blocks(kind: TorchKind) -> [(Block, Block); 2] {
+        match kind {
+            TorchKind::Torch => [(Block::Torch, Block::TorchNorth), (Block::LitTorch, Block::LitTorchNorth)],
+            TorchKind::Candle => [(Block::Candle, Block::CandleNorth), (Block::LitCandle, Block::LitCandleNorth)],
+            TorchKind::Tallow => {
+                [(Block::TallowCandle, Block::TallowCandleNorth), (Block::LitTallowCandle, Block::LitTallowCandleNorth)]
+            }
+        }
+    }
 
-    /// None on a ceiling, or for a candle on a wall.
+    /// None on a ceiling.
     pub(crate) fn block(self) -> Option<Block> {
-        let i = Self::PLACES.iter().position(|&on| on == self.on)?;
-        let [unlit, lit] = match self.kind {
-            TorchKind::Torch => [Block::Torch, Block::LitTorch].map(|first| first.plus(i as u8)),
-            _ if i > 0 => return None,
-            TorchKind::Candle => [Block::Candle, Block::LitCandle],
-            TorchKind::Tallow => [Block::TallowCandle, Block::LitTallowCandle],
-        };
-        Some(if self.lit { lit } else { unlit })
+        let (ground, wall) = Self::blocks(self.kind)[usize::from(self.lit)];
+        if self.on == IVec3::NEG_Y {
+            return Some(ground);
+        }
+        WAYS.iter().position(|&way| way == self.on).map(|i| wall.plus(i as u8))
+    }
+
+    fn all() -> impl Iterator<Item = Self> {
+        let places = || [IVec3::NEG_Y].into_iter().chain(WAYS);
+        let of =
+            move |kind| [false, true].into_iter().flat_map(move |lit| places().map(move |on| Torch { kind, lit, on }));
+        TorchKind::ALL.into_iter().flat_map(of)
     }
 }
 
 impl Block {
     /// The torch or candle that it is.
     pub fn torch(self) -> Option<Torch> {
-        let candle = |kind, lit| Some(Torch { kind, lit, on: IVec3::NEG_Y });
-        match self {
-            Block::Candle | Block::LitCandle => return candle(TorchKind::Candle, self == Block::LitCandle),
-            Block::TallowCandle | Block::LitTallowCandle => {
-                return candle(TorchKind::Tallow, self == Block::LitTallowCandle);
-            }
-            _ => {}
-        }
-        let count = Torch::PLACES.len();
-        let i = (self as usize).checked_sub(Block::Torch as usize).filter(|&i| i < 2 * count)?;
-        Some(Torch { kind: TorchKind::Torch, lit: i >= count, on: Torch::PLACES[i % count] })
+        // It's asked all the time.
+        static TORCHES: LazyLock<Table<Option<Torch>>> =
+            LazyLock::new(|| Block::table(|block| Torch::all().find(|torch| torch.block() == Some(block))));
+        TORCHES[self as usize]
     }
 
     /// How bright a light it is, 0 to 1.
     pub fn glow(self) -> f32 {
-        self.torch().filter(|t| t.lit).map_or(self.fire(), |t| 0.8 * t.kind.brightness())
+        // Either kind of candle is as bright.
+        let on_table = self.has_lit_slots().then_some(TorchKind::Candle);
+        let kind = on_table.or(self.torch().filter(|t| t.lit).map(|t| t.kind));
+        kind.map_or(self.fire(), |kind| 0.8 * kind.brightness())
     }
 
     pub fn bed(self) -> Option<Bed> {
@@ -835,9 +939,12 @@ impl Block {
             None if self.bed().is_some() => Block::Bed,
             None if self.is_door() => Block::Door,
             None if self == Block::OpenGate => Block::Gate,
+            None if self == Block::LitTable => Block::Table,
+            None if self.shelf().is_some() => Block::Shelf,
             None if self.rails().is_some() => self.rails_along(IVec3::Z),
             None if self.turner().is_some() => self.turned(IVec3::Z),
             None if self.is_ladder() => Block::Ladder,
+            None if self.is_chair() => Block::Chair,
             None if self.is_campfire() => Block::Campfire,
             None if let Some(torch) = self.torch() => {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
@@ -852,9 +959,10 @@ impl Block {
         self.is_low_slab() || self.stairs().is_some_and(|stairs| !stairs.upside_down)
     }
 
-    /// Whether what's put on it stands right on it, as its top is at the top of its cell.
+    /// Whether what's put on it stands right on it, as its top is at the top of its cell. Those with slots
+    /// have things in them instead.
     pub(crate) fn is_level(self) -> bool {
-        self.is_solid() && !self.has_step() && self.standing_height() >= 1.0
+        self.is_solid() && !self.has_slots() && !self.has_step() && self.standing_height() >= 1.0
     }
 
     /// Whether it's like a whole block, but for a part that's cut out.
@@ -916,6 +1024,7 @@ impl Block {
             || self.is_campfire()
             || self.torch().is_some()
             || self.rails().is_some()
+            || self == Block::Rug
             || self.is_ladder()
             || self.is_plant()
             || self.is_thin_snow())
@@ -986,6 +1095,7 @@ impl Block {
             None if matches!(self, Block::Mound | Block::Stump | Block::Mill | Block::Cast) => 0.5,
             // Too high to walk onto without jumping.
             None if self.bed().is_some() => 0.53,
+            None if self.is_chair() => SEAT,
             None if self.is_low_ice() => self.height(),
             None if self.is_thin_log() && self.axis() != IVec3::Y => 0.5 + THIN_LOG / 2.0,
             None if self.turner().is_some() => 0.5 + AXLE / 2.0,
@@ -1147,6 +1257,44 @@ impl Block {
         matches!(self.in_spruce(), Crate | Rack | Chest | Cast | Pot | Mill)
     }
 
+    pub fn is_table(self) -> bool {
+        matches!(self.in_spruce(), Block::Table | Block::LitTable)
+    }
+
+    /// Which way the back of a shelf is.
+    pub fn shelf(self) -> Option<IVec3> {
+        let i = self.in_spruce().nth(Block::Shelf, Block::LitShelfWest)?;
+        Some(WAYS[usize::from(i) % WAYS.len()])
+    }
+
+    /// The same shelf, with its back that way.
+    pub(crate) fn shelf_on(self, back: IVec3) -> Self {
+        let i = WAYS.iter().position(|&way| way == back).expect("it's one of the four ways");
+        let first = if self.has_lit_slots() { Block::LitShelf } else { Block::Shelf };
+        self.in_its_wood(|_| first.plus(i as u8))
+    }
+
+    /// Whether it has slots for one thing each, which are in `Sim::tables`.
+    pub fn has_slots(self) -> bool {
+        self.is_table() || self.shelf().is_some()
+    }
+
+    /// And whether a candle burns in one.
+    fn has_lit_slots(self) -> bool {
+        let block = self.in_spruce();
+        block == Block::LitTable || block.nth(Block::LitShelf, Block::LitShelfWest).is_some()
+    }
+
+    /// The same table or shelf, with a candle on it that burns, or not.
+    pub(crate) fn with_lit_slots(self, lit: bool) -> Self {
+        self.in_its_wood(|block| match (block.shelf(), lit) {
+            (Some(back), true) => Block::LitShelf.shelf_on(back),
+            (Some(back), false) => Block::Shelf.shelf_on(back),
+            (None, true) => Block::LitTable,
+            (None, false) => Block::Table,
+        })
+    }
+
     pub fn is_campfire(self) -> bool {
         self == Block::Campfire || self.fire() > 0.0
     }
@@ -1178,6 +1326,11 @@ impl Block {
     /// Whether it's a fire that isn't just coals. Only those make smoke.
     pub fn has_flames(self) -> bool {
         matches!(self, Block::LitCampfire | Block::LowCampfire | Block::DyingCampfire)
+    }
+
+    /// Whether it only lies on a floor, which has to be level, and comes off when that's gone.
+    pub(crate) fn needs_floor(self) -> bool {
+        self.is_campfire() || self.rails().is_some() || self == Block::Rug
     }
 
     /// Whether it's made by cave spiders.
@@ -1256,6 +1409,7 @@ impl Block {
             || self.has_step()
             || self.is_thin_log()
             || self.bed().is_some()
+            || self.is_chair()
             || self.is_open_door()
             || self.is_dug_out()
             || self == Block::Stump
@@ -1263,13 +1417,15 @@ impl Block {
             || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
             || self.rails().is_some()
+            || self == Block::Rug
             || self.turner().is_some()
             || self.is_ladder()
+            || self.shelf().is_some()
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
     /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
-    /// larches. Beds, mounds, stumps and mills are too low. What holds things, beehives and engines aren't whole
+    /// larches. Beds, chairs, mounds, stumps and mills are too low. What holds things, beehives and engines aren't whole
     /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
@@ -1277,7 +1433,9 @@ impl Block {
         self.is_solid()
             && !thin
             && self.bed().is_none()
+            && !self.is_chair()
             && !self.holds_things()
+            && !self.has_slots()
             && !self.is_beehive()
             && !self.in_engine()
             && !self.is_any_ice()

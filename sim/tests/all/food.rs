@@ -396,7 +396,7 @@ fn look_at(sim: &mut Sim, p: IVec3) {
 }
 
 #[test]
-fn a_long_click_picks_berries_without_building_over_the_bush() {
+fn picking_berries_does_not_build_over_the_bush() {
     let (mut sim, [p, ..]) = row(Block::RipeBlueberryBush);
     sim.inventory.add(Item::Block(Block::Dirt), 5);
     look_at(&mut sim, p);
@@ -404,10 +404,11 @@ fn a_long_click_picks_berries_without_building_over_the_bush() {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
     assert_eq!((sim.world.at(p), sim.inventory.count(BERRIES)), (Some(Block::BlueberryBush), 3));
-    // The next click does build.
+    // Nor does the next click.
     sim.tick(&Input::default());
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!(sim.world.at(p), Some(Block::Dirt));
+    let dirt = sim.inventory.count(Item::Block(Block::Dirt));
+    assert_eq!((sim.world.at(p), dirt), (Some(Block::BlueberryBush), 5));
 }
 
 #[test]

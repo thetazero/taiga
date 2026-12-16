@@ -20,6 +20,7 @@ pub mod burrows;
 mod by_chunk;
 mod carcasses;
 pub mod caves;
+mod chairs;
 pub mod charcoal;
 pub mod chests;
 pub mod chunk;
@@ -55,6 +56,7 @@ pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
+pub mod kept;
 pub mod kills;
 pub mod ladders;
 pub mod lairs;
@@ -91,6 +93,7 @@ pub mod shape;
 pub mod sleds;
 mod sleep;
 mod slides;
+mod small;
 pub mod snow;
 mod soil;
 pub mod songs;
@@ -102,6 +105,7 @@ mod standing;
 mod store;
 pub mod structure;
 pub mod sun;
+pub mod tables;
 mod tame;
 mod terrain;
 pub mod torches;
@@ -162,11 +166,11 @@ pub use store::Store;
 pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
 pub use walker::Walker;
-pub use waypoints::{Sign, Waypoint};
+pub use waypoints::{MAX_NAME, Sign, Waypoint};
 pub use world::World;
 
 use crate::hash::HashSet;
-use crate::places::Places;
+use crate::places::{Places, same};
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::sync::Arc;
@@ -237,6 +241,8 @@ pub struct Sim {
     pub crates: Places<IVec3, food::Stored>,
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
+    /// What's on the tables and shelves that aren't empty.
+    pub tables: Places<IVec3, tables::Laid>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<OpenChest>,
     pub sleds: Vec<Sled>,
@@ -358,6 +364,7 @@ impl Sim {
             crops: Places::default(),
             crates: Places::default(),
             chests: Places::default(),
+            tables: Places::default(),
             open_chest: None,
             sleds: Vec::new(),
             hives: Vec::new(),
@@ -406,7 +413,7 @@ impl Sim {
         climate::hour(self.time)
     }
 
-    /// Starting from 1.
+    /// Counted from the start of the world, from 1. To show it, see `climate::year_and_day`.
     pub fn day(&self) -> u32 {
         day(self.time)
     }
@@ -493,6 +500,7 @@ impl Sim {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
         }
         // After all that changes blocks.
+        self.drop_broken();
         self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
@@ -711,17 +719,21 @@ impl Sim {
             let flame = Some(p.as_vec3() + 0.5);
             Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), smoke: t.smoke(), in_burrow: false }
         });
+        let on_tables = self.candles_on_tables().map(|(pos, at, candle)| {
+            let flame = Some(Point::from(at));
+            Warm { pos, heat: candle.heat(), flame, smoke: candle.smoke(), in_burrow: false }
+        });
+        let torches = torches.chain(on_tables);
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
-            let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
+            let in_burrow = self.animals.burrows.iter().any(|b| b.way.iter().any(|&p| same(p, pos)));
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
         let breaths = self.animals.all.iter().flat_map(|a| a.cold(&self.world));
         let walkers = self.walkers.iter().map(Walker::cold);
-        let engines = self.engine_heat().map(|(pos, heat)| {
+        let engines = self.engine_heat().map(|(pos, heat, burns)| {
             let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            // They smoke like any other fire.
-            Warm { pos, heat, flame, smoke: 1.0, in_burrow: false }
+            Warm { pos, heat, flame, smoke: burns, in_burrow: false }
         });
         players.chain(torches).chain(animals).chain(breaths).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
     }

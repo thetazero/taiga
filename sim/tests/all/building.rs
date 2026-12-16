@@ -98,3 +98,28 @@ fn nothing_is_taken_out_of_a_crate_without_room_for_it() {
     }
     assert_eq!((sim.crates[&p].pile.count(), sim.drops.len()), (100, 0));
 }
+
+#[test]
+fn rugs_are_laid_on_floors_of_fur_and_come_off_with_them() {
+    let rug = Item::Block(Block::Rug);
+    let (mut sim, feet) = on_ground();
+    sim.inventory.add(Item::Fur, 1);
+    let recipe = taiga_sim::RECIPES.iter().find(|r| r.makes.0 == rug).unwrap();
+    assert!(sim.inventory.craft(recipe));
+    common::hold(&mut sim, rug);
+    let at = feet - IVec3::Z * 2;
+    sim.world.set(at - IVec3::Y, Block::Planks);
+    sim.player.look_at(at.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+    common::click(&mut sim);
+    assert_eq!((sim.world.at(at), sim.inventory.count(rug)), (Some(Block::Rug), 1));
+
+    // Not on half a block, which it would float over.
+    let slab = feet + IVec3::new(2, 0, -1);
+    sim.world.set(slab, Block::Slab);
+    sim.player.look_at(slab.as_vec3() + Vec3::new(0.5, 0.5, 0.5));
+    common::click(&mut sim);
+    assert_eq!((sim.world.at(slab + IVec3::Y), sim.inventory.count(rug)), (Some(Block::Air), 1));
+
+    let (sim, at) = dig_out_under(Block::Rug);
+    assert_eq!((sim.world.at(at), lying(&sim, rug) + sim.inventory.count(rug)), (Some(Block::Air), 1));
+}

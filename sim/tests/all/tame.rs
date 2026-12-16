@@ -61,7 +61,7 @@ fn one_that_is_fed_once_is_tame() {
         sim.tick(&Input { use_held: true, ..Input::default() });
         assert!(sim.animals.all[0].life.tame, "{kind:?}");
         assert_eq!(sim.inventory.count(item), 4);
-        assert!(sim.animals.all[0].food > 0.55 && sim.vitals.food <= 50.0);
+        assert!(sim.animals.all[0].food > 0.5 && sim.vitals.food <= 50.0);
         // It stays, also by someone who holds out nothing, and comes along with whoever does.
         sim.inventory.take(item, 4);
         wait(&mut sim, 3.0);
@@ -71,6 +71,17 @@ fn one_that_is_fed_once_is_tame() {
         wait(&mut sim, 8.0);
         assert!(sim.animals.all[0].pos.distance(sim.player.pos) < 3.5, "{kind:?} {}", sim.animals.all[0].pos);
     }
+}
+
+#[test]
+fn it_gets_more_for_as_long_as_the_button_is_held() {
+    let (mut sim, _) = with(Kind::Deer, NOON, 2.0);
+    sim.inventory.add(Item::Fiber, 50);
+    sim.animals.all[0].food = 0.5;
+    for _ in 0..60 {
+        sim.tick(&Input { use_held: true, ..Input::default() });
+    }
+    assert!(sim.inventory.count(Item::Fiber) < 48);
 }
 
 #[test]
@@ -144,6 +155,8 @@ fn winters(
             .all
             .push(Animal::at(kind, at + Vec3::new((i % 3) as f32 * 0.4 - 0.4, 0.0, (i / 3 % 3) as f32 * 0.4)));
         tame(&mut sim.animals.all[i]);
+        // Hungry, but fat enough to lay.
+        sim.animals.all[i].food = 0.72;
     }
     sim.animals.spawning = true;
     sim.player.pos += Vec3::new(0.0, 0.0, 10.0);

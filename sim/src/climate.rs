@@ -80,6 +80,13 @@ pub enum Season {
     Spring,
 }
 
+/// The year, starting from 0, and the day in it, starting from 1, of a day counted from the start of the world, also from 1.
+pub fn year_and_day(day: u32) -> (u32, u32) {
+    const DAYS: u32 = (YEAR / DAY) as u32;
+    let before = day.saturating_sub(1);
+    (before / DAYS, before % DAYS + 1)
+}
+
 /// Weather that's the same everywhere and doesn't change, like for a screenshot.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Forced {
@@ -347,6 +354,12 @@ pub(crate) fn altitude_chill(y: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn days_start_over_each_year() {
+        let dates = [1, 14, 24, 25, 34, 48, 49].map(year_and_day);
+        assert_eq!(dates, [(0, 1), (0, 14), (0, 24), (1, 1), (1, 10), (1, 24), (2, 1)]);
+    }
 
     #[test]
     fn weather_can_be_forced_at_any_time_and_place() {

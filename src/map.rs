@@ -12,7 +12,7 @@ use taiga_sim::background;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
-use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, Sign, Sim, Waypoint, chunk, climate};
+use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Sign, Sim, Waypoint, chunk, climate};
 
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
@@ -277,8 +277,6 @@ impl Map {
     }
 }
 
-/// The most letters in a name.
-const MAX_NAME: usize = 24;
 /// What's drawn of a sign to choose, without the gap.
 const BOX: f32 = SLOT - 2.0;
 const EDGE: f32 = 6.0;

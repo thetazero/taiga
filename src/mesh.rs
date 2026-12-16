@@ -15,7 +15,7 @@ use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::water::FULL;
 use taiga_sim::wood::Wood;
-use taiga_sim::{Block, Chunk, ChunkPos, Item, World, wind};
+use taiga_sim::{Block, Chunk, ChunkPos, Item, World};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -24,14 +24,17 @@ pub struct Vertex {
     /// Texture u and v (0 to 16, and v with `SWAYS` or `SWINGS`), texture layer (see `textures::corner`), brightness (0 to 255).
     pub tex: [u8; 4],
     /// Daylight and firelight, and how much of an animal is red (0 to 255). Smoke's third is alpha, and that of what
-    /// `SWAYS` is how high up in a tree it is, in tenths of a block. The fourth is
+    /// `SWAYS` is how loose it is, as in `Looseness`, in tenths of a block. The fourth is
     /// how much warmth of its own it has, up to a body's.
     pub level: [u8; 4],
 }
 
-/// Added to a vertex's v: it moves with a tree in the wind, or it's on the leaf of a door. The shader knows these too.
+/// Added to a vertex's v: it moves with the leaves of a tree in the wind, or it's on the leaf of a door. The shader knows these too.
 const SWAYS: u8 = 1 << 5;
 const SWINGS: u8 = 2 << 5;
+
+/// How far from logs leaves are as loose as can be, in blocks.
+const LOOSE: i32 = 3;
 
 /// How a surface is lit.
 #[derive(Clone, Copy)]
@@ -57,9 +60,14 @@ impl Lit {
 
     /// Halfway from this to another.
     fn between(self, other: Self) -> Self {
-        let level =
-            Level { sky: (self.level.sky + other.level.sky) / 2.0, fire: (self.level.fire + other.level.fire) / 2.0 };
-        Self { shade: (self.shade + other.shade) / 2.0, level }
+        self.towards(other, 0.5)
+    }
+
+    /// Some of the way from this to another, 0 to 1.
+    fn towards(self, other: Self, far: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * far;
+        let level = Level { sky: mix(self.level.sky, other.level.sky), fire: mix(self.level.fire, other.level.fire) };
+        Self { shade: mix(self.shade, other.shade), level }
     }
 }
 
@@ -110,7 +118,7 @@ impl Neighborhood {
     fn mesh_in(&self, light: Light) -> Mesh {
         let blocks = Padded::new(self, light);
         let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
-        let roots = blocks.roots();
+        let mut looseness = None;
         for x in 0..SIZE {
             for z in 0..SIZE {
                 let top = blocks.tops[Padded::column(IVec3::new(x, 0, z)) as usize];
@@ -130,9 +138,16 @@ impl Neighborhood {
                                 vertex.tex[2] = textures::stripped(block);
                             }
                         }
-                        if blocks.is_in_tree(p, block) {
+                        if blocks.moves_in_wind(p, block) {
+                            let looseness = looseness.get_or_insert_with(|| Looseness::new(self, &blocks));
                             for vertex in &mut mesh.solid[start..] {
-                                sway(vertex, at - p, &roots);
+                                let mut corner = (Vec3::from(vertex.pos) - (at - p).as_vec3()).round().as_ivec3();
+                                if !block.is_leaves() {
+                                    // It goes along with the top of the leaves that it's on.
+                                    corner.y = y;
+                                }
+                                vertex.level[2] = looseness.at(corner);
+                                vertex.tex[1] |= SWAYS;
                             }
                         }
                     }
@@ -199,8 +214,6 @@ struct Padded {
     tops: Vec<i32>,
     shade: Vec<i32>,
     light: Light,
-    /// Where the trunk of a tree is in each column, as in `wind::trunk`.
-    trunks: Vec<Option<(usize, usize)>>,
     /// These are as in `Neighborhood`, but relative to the chunk.
     fills: Places<IVec3, u8>,
 }
@@ -210,7 +223,7 @@ impl Padded {
 
     fn new(around: &Neighborhood, light: Light) -> Self {
         let mut blocks = Vec::with_capacity((Self::WIDTH * Self::WIDTH * HEIGHT) as usize);
-        let (mut tops, mut shade, mut trunks) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut tops, mut shade) = (Vec::new(), Vec::new());
         let origin = IVec3::new(around.pos.x * SIZE, 0, around.pos.z * SIZE);
         let fills = around.fills.iter().map(|(p, &fill)| (p - origin, fill)).collect();
         for x in -1..=SIZE {
@@ -221,7 +234,6 @@ impl Padded {
                 let column = chunk.whole_column(x, z);
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
-                trunks.push(wind::trunk(&column[..=top as usize]));
                 // Torches and ladders can be high up on a wall that's in another column, and open gates and doors on each
                 // other.
                 let hangs = |b: Block| {
@@ -232,7 +244,7 @@ impl Padded {
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
             }
         }
-        Self { blocks, tops, shade, light, trunks, fills }
+        Self { blocks, tops, shade, light, fills }
     }
 
     /// Nothing but a block, and those under and over it.
@@ -242,24 +254,12 @@ impl Padded {
         for (y, block) in (p.y - 1..).zip(column).filter(|(y, _)| (0..HEIGHT).contains(y)) {
             blocks[(Self::column(p) * HEIGHT + y) as usize] = block;
         }
-        Self {
-            blocks,
-            tops: vec![0; area],
-            shade: vec![0; area],
-            light: Light::default(),
-            trunks: vec![None; area],
-            fills: Places::default(),
-        }
+        Self { blocks, tops: vec![0; area], shade: vec![0; area], light: Light::default(), fills: Places::default() }
     }
 
-    /// Whether a block is part of a tree that bends in the wind, or of what's in it.
-    fn is_in_tree(&self, p: IVec3, block: Block) -> bool {
-        block.is_leaves()
-            || block.is_nest()
-            || block.is_hive()
-            || (block.is_snow() && self.get(p - IVec3::Y).is_leaves())
-            || (block.is_log()
-                && self.trunks[Self::column(p) as usize].is_some_and(|(y, n)| (y..y + n).contains(&(p.y as usize))))
+    /// Whether a block moves in the wind: leaves do, and what lies on them. Logs don't, nor do the hives on them.
+    fn moves_in_wind(&self, p: IVec3, block: Block) -> bool {
+        block.is_leaves() || ((block.is_snow() || block.is_nest()) && self.get(p - IVec3::Y).is_leaves())
     }
 
     /// How high the ground is at each corner of a column in the chunk, as far as trees that meet there go.
@@ -341,14 +341,68 @@ pub const FACES: [Face; 6] = [
     (IVec3::NEG_Z, IVec3::NEG_X, IVec3::Y, 0.84),
 ];
 
-/// Let a corner of a block in a tree move with it. `origin` is its chunk's, and `roots` is as in `Padded::roots`. It only
-/// depends on where it is, so blocks never come apart.
-fn sway(vertex: &mut Vertex, origin: IVec3, roots: &[i32]) {
-    let p = Vec3::from(vertex.pos) - origin.as_vec3();
-    let [x, z] = [p.x, p.z].map(|v| (v.round() as i32).clamp(0, SIZE));
-    let high = p.y - 1.0 - roots[(x * (SIZE + 1) + z) as usize] as f32;
-    vertex.level[2] = (high * 10.0).clamp(0.0, 255.0) as u8;
-    vertex.tex[1] |= SWAYS;
+/// How far leaves move in the wind at each corner of a chunk's blocks, as how far they are from what holds them, in tenths
+/// of a block. It only depends on where the corner is, so leaves never come apart from each other, or from logs.
+struct Looseness {
+    /// How far the nearest log is, up to `LOOSE`.
+    from_logs: Vec<u8>,
+    /// As in `Padded::roots`.
+    roots: Vec<i32>,
+}
+
+impl Looseness {
+    const HIGH: i32 = HEIGHT + 1;
+
+    fn new(around: &Neighborhood, blocks: &Padded) -> Self {
+        let corners = (SIZE + 1) * (SIZE + 1) * Self::HIGH;
+        let mut from_logs = vec![LOOSE as u8 * 10; corners as usize];
+        // Logs of other chunks hold leaves in this one too.
+        let columns = 1 - LOOSE..SIZE + LOOSE - 1;
+        for (x, z) in columns.clone().flat_map(|x| columns.clone().map(move |z| (x, z))) {
+            let chunk = &around.chunks[((x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1) as usize];
+            let column = chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+            let mut y = 0;
+            for run in column.chunk_by(|a, b| a.is_log() == b.is_log()) {
+                let (bottom, top) = (y, y + run.len() as i32);
+                y = top;
+                if run[0].is_log() {
+                    Self::hold(&mut from_logs, IVec3::new(x, bottom, z), top);
+                }
+            }
+        }
+        Self { from_logs, roots: blocks.roots() }
+    }
+
+    /// Logs on top of each other, from `bottom` up to `top`, hold what's around them.
+    fn hold(from_logs: &mut [u8], bottom: IVec3, top: i32) {
+        let near = |from: i32, to: i32, end: i32| (from - LOOSE + 1).max(0)..=(to + LOOSE - 1).min(end);
+        let off = |at: i32, from: i32, to: i32| (from - at).max(at - to).max(0);
+        for x in near(bottom.x, bottom.x + 1, SIZE) {
+            for z in near(bottom.z, bottom.z + 1, SIZE) {
+                for y in near(bottom.y, top, HEIGHT) {
+                    let away = IVec3::new(
+                        off(x, bottom.x, bottom.x + 1),
+                        off(y, bottom.y, top),
+                        off(z, bottom.z, bottom.z + 1),
+                    );
+                    let far = (away.as_vec3().length() * 10.0) as u8;
+                    let held = &mut from_logs[Self::index(IVec3::new(x, y, z))];
+                    *held = far.min(*held);
+                }
+            }
+        }
+    }
+
+    fn index(corner: IVec3) -> usize {
+        ((corner.x * (SIZE + 1) + corner.z) * Self::HIGH + corner.y) as usize
+    }
+
+    /// At a corner, relative to the chunk. Those near the ground are held by that.
+    fn at(&self, corner: IVec3) -> u8 {
+        let corner = corner.clamp(IVec3::ZERO, IVec3::new(SIZE, HEIGHT, SIZE));
+        let high = corner.y - 1 - self.roots[(corner.x * (SIZE + 1) + corner.z) as usize];
+        self.from_logs[Self::index(corner)].min(high.clamp(0, LOOSE) as u8 * 10)
+    }
 }
 
 /// Whether there's air over water.
@@ -481,6 +535,17 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let base = (origin + p).as_vec3();
         return crate_or_chest(&mut mesh.solid, block, plain_light(blocks, p), |p| base + p);
     }
+    if block.has_slots() {
+        let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+        let wood = block.wood().unwrap_or_default();
+        let boards = if block.is_table() { 1 } else { shape::SHELF_BOARDS.len() };
+        let layers = std::iter::repeat_n(textures::layer(wood.planks(), 0), boards)
+            .chain(std::iter::repeat(textures::trim(wood)));
+        for (part, layer) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().zip(layers) {
+            add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+        }
+        return;
+    }
     if block == Block::Mill {
         return add_mill(mesh, blocks, origin, p);
     }
@@ -490,8 +555,16 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block == Block::Stump
         || block.is_low_ice()
         || block.is_ladder()
+        || block.is_chair()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
+    }
+    if block == Block::Rug {
+        // Snow hides it.
+        if buried == 0 {
+            add_rug(mesh, blocks, origin, p);
+        }
+        return;
     }
     if let Some(axis) = block.rails() {
         return add_rails(mesh, blocks, origin, p, block, &Track::new(axis, |to| blocks.get(p + to)));
@@ -540,7 +613,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         // The bark of a log on its side runs across the face.
         let across = right.abs() == axis;
         let center = (origin + p).as_vec3() + 0.5;
-        if !is_water && blocks.is_by_cut(p + out, right, up) && !blocks.is_in_tree(p, block) {
+        if !is_water && blocks.is_by_cut(p + out, right, up) && !blocks.moves_in_wind(p, block) {
             // In quarters, as some may be behind a slab, and others not.
             for (a, b) in [(-1, -1), (1, -1), (1, 1), (-1, 1)] {
                 let front = 2 * (p + out) + ((right * a + up * b - out + 1) >> 1);
@@ -794,7 +867,7 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// Fences, gates, racks, casts, pots, stumps, ladders, mounds and low ice, with some snow on top if there's any around.
+/// Fences, gates, chairs, racks, casts, pots, stumps, ladders, mounds and low ice, with some snow on top if there's any around.
 /// What's on racks and in casts is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
@@ -825,6 +898,35 @@ fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     for Beam { middle, half, turn, is_rail } in shape::beams(track) {
         let layer = if is_rail { rails } else { wood };
         add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
+    }
+}
+
+/// A rug, lit like the floor under it, so that it doesn't show where one block of it ends.
+fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let base = (origin + p).as_vec3();
+    let corners = [(0, 0), (1, 0), (0, 1), (1, 1)]
+        .map(|(x, z)| corner_light(blocks, p, IVec3::Y, IVec3::X * (2 * x - 1), IVec3::Z * (2 * z - 1)));
+    let light = |at: Vec3| {
+        let [north, south] = [0, 2].map(|i| corners[i].towards(corners[i + 1], at.x));
+        north.towards(south, at.z)
+    };
+    for Part { min, max, .. } in shape::parts(Block::Rug, origin + p, |to| blocks.get(p + to)) {
+        for face in FACES {
+            let (out, right, up, face_light) = face;
+            let (middle, half) = ((min + max) / 2.0, (max - min) / 2.0);
+            let side = middle + half * out.as_vec3();
+            if out == IVec3::NEG_Y {
+                continue;
+            }
+            let [(left, width), (top, height)] = in_cell([min, max], face);
+            let layer = textures::running(Block::Rug, (origin + p).dot(right), -(origin + p).dot(up))
+                .unwrap_or_else(|| textures::layer(Block::Rug, 0).into());
+            push_face(&mut mesh.solid, |r, u| {
+                let at = side + half * (right * r + up * u).as_vec3();
+                let uv = [if r > 0 { width } else { left }, if u < 0 { height } else { top }];
+                light(at).times(face_light).vertex(base + at, textures::corner(uv, layer))
+            });
+        }
     }
 }
 
@@ -1271,6 +1373,12 @@ fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
     ((ahead - here) * 12.0 + 0.75).clamp(least, 1.0)
 }
 
+/// Where something is that goes back and forth, -1 to 1, after so many seconds, this quickly. It's as smooth in old worlds,
+/// where an `f32` can't tell one frame's time from the next one's.
+pub fn wave(time: f64, quickness: f32, start: f32) -> f32 {
+    (time * f64::from(quickness) + f64::from(start)).sin() as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1542,6 +1650,36 @@ mod tests {
     }
 
     /// Blocks next to all sorts of others, and in snow.
+    /// Leaves move in the wind, but not where they're on a log, which doesn't. Even if that's in another chunk.
+    #[test]
+    fn only_leaves_move_in_the_wind() {
+        let (mut chunk, mut beside) = (Chunk::default(), Chunk::default());
+        for (x, y) in (0..5).flat_map(|x| (10..14).map(move |y| (x, y))) {
+            chunk.set(x, y, 8, Block::SpruceLeaves);
+        }
+        chunk.set(4, 14, 8, Block::Snow);
+        (5..14).for_each(|y| beside.set(SIZE - 1, y, 8, Block::SpruceLog));
+        let air = &*AIR;
+        let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
+        chunks[4] = Arc::new(chunk);
+        chunks[1] = Arc::new(beside);
+        let mut around = Neighborhood {
+            pos: ChunkPos::new(0, 0),
+            chunks,
+            buried: Places::default(),
+            fills: Places::default(),
+            stripped: PlaceSet::default(),
+        };
+        let loose = |v: &Vertex| (v.tex[1] & SWAYS != 0).then_some(v.level[2]);
+        for vertex in around.mesh_in(Light::unlit(&around.chunks)).solid {
+            let far = (vertex.pos[0] * 10.0).round().min(LOOSE as f32 * 10.0) as u8;
+            assert_eq!(loose(&vertex), Some(far), "{:?}", vertex.pos);
+        }
+        around.chunks.swap(1, 4);
+        let logs = around.mesh_in(Light::unlit(&around.chunks)).solid;
+        assert!(!logs.is_empty() && logs.iter().all(|v| loose(v).is_none()));
+    }
+
     #[test]
     fn blocks_do_not_flicker() {
         // It takes long, so it's done in parts.
@@ -1559,7 +1697,9 @@ mod tests {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places: [&[IVec3]; 9] = [&[], &x, &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         let mut failed = Vec::new();
-        for &block in Block::ALL.iter().skip(part).step_by(FLICKER_PARTS) {
+        // Those of other kinds of wood have the same shape.
+        let blocks = Block::ALL.iter().filter(|block| block.in_spruce() == **block);
+        for &block in blocks.skip(part).step_by(FLICKER_PARTS) {
             // Whole blocks can't.
             let is_whole = shape::parts(block, P, |_| Block::Air) == [Part::CELL];
             if block == Block::Air || block.is_water() || (is_whole && block != Block::Stone) {
@@ -1645,5 +1785,13 @@ mod tests {
             let top = alone(&stack).iter().map(|v| v.pos[1]).fold(0.0, f32::max);
             assert!(top > 7.5, "{block:?}: {top}");
         }
+    }
+
+    #[test]
+    fn waves_are_smooth_in_old_worlds() {
+        let time = 1e7;
+        let steps = (0..100).map(|i| time + f64::from(i) / 144.0);
+        let all: Vec<_> = steps.map(|time| wave(time, 2.5, 1.0)).collect();
+        assert!(all.windows(2).all(|w| w[0] != w[1] && (w[0] - w[1]).abs() < 0.02));
     }
 }

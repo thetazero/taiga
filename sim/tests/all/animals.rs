@@ -420,7 +420,7 @@ fn a_spear_only_works_in_hand() {
 }
 
 #[test]
-fn prey_flees_but_tires() {
+fn prey_flees() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     add(&mut sim, Kind::Deer, feet, 0.0, -7.0);
     for _ in 0..60 {
@@ -561,6 +561,7 @@ fn birds_sleep_in_trees() {
     assert!(roosting >= 6, "{roosting}");
     // It stays there when it's loaded.
     let loaded = common::load(&sim.save(), 4).unwrap();
+    assert_eq!(loaded.animals.all.len(), sim.animals.all.len());
     assert!(loaded.animals.all.iter().zip(&sim.animals.all).all(|(a, b)| a.pos == b.pos && a.asleep == b.asleep));
 }
 

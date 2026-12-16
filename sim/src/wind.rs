@@ -1,4 +1,4 @@
-//! Wind, which comes in gusts that cross the land, and what it moves: doors swing and knock, and trees bend until they
+//! Wind, which comes in gusts that cross the land, and what it moves: doors swing and knock, and trees strain until they
 //! creak. How hard it blows on average is up to the weather (`climate.rs`).
 
 use crate::chunk::SIZE;
@@ -150,7 +150,7 @@ pub struct Leaf {
 }
 
 /// Where in a column the tree that bends in the wind is, if there's one: its lowest log, and how many there are.
-pub fn trunk(column: &[Block]) -> Option<(usize, usize)> {
+fn trunk(column: &[Block]) -> Option<(usize, usize)> {
     let is_log = |b: &Block| b.is_log() && b.axis() == IVec3::Y;
     // Walls of logs don't have leaves on top.
     let crown = column.iter().rposition(|b| b.is_leaves())?;

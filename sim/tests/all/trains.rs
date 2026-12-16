@@ -150,6 +150,7 @@ fn trains_are_put_together_driven_and_taken_apart() {
     assert!((apart - APART).abs() < 0.02 && (sim.sleds[1].pos.z - middle.z) < 9.0, "{apart}");
 
     let saved = common::load(&sim.save(), 4).unwrap();
+    assert_eq!(saved.sleds.len(), sim.sleds.len());
     for (was, is) in sim.sleds.iter().zip(&saved.sleds) {
         assert_eq!((is.kind, is.links, &is.crates, is.pos), (was.kind, was.links, &was.crates, was.pos));
         assert_eq!(is.motor.map(|m| m.fuel), was.motor.map(|m| m.fuel));

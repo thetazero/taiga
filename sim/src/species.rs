@@ -449,6 +449,11 @@ impl Kind {
         self.species().eats.contains(&food)
     }
 
+    /// How much fuller something to eat makes it, 0 to 1, counted like `needs`: the bigger it is, the less.
+    pub(crate) fn filled_by(self, feeds: f32) -> f32 {
+        feeds / (self.species().needs * self.species().endures)
+    }
+
     /// Whether it goes and eats plants or bark.
     pub(crate) fn forages(self) -> bool {
         self.species().eats.iter().any(|f| f.is_foraged())
