@@ -132,6 +132,10 @@ impl World {
         if before != Some(block) {
             set(self, p, block);
             self.flow.frozen.push(p);
+            // Lakes freeze and thaw all the time with nothing on them.
+            if self.at(p + IVec3::Y).is_some_and(|b| b.bearing().is_some()) {
+                self.disturb(p, before, block);
+            }
             // What's left of the water over it doesn't show.
             let above = p + IVec3::Y;
             if block.is_frozen() && self.at(above) == Some(Block::Water) {
@@ -165,6 +169,7 @@ impl World {
         if self.at(above) == Some(Block::Sticks) {
             self.set_snow(above, Block::Air);
         }
+        self.loosen(above);
     }
 
     /// Make a hole in the ice.

@@ -265,7 +265,12 @@ impl Sim {
         self.everyone().map(|p| p.player.pos).collect()
     }
 
-    /// The same, along x and z.
+    /// The same for `those_up`.
+    pub(crate) fn positions_up(&self) -> Vec<Point> {
+        self.those_up().map(|p| p.player.pos).collect()
+    }
+
+    /// Where everyone is, along x and z.
     pub(crate) fn whereabouts(&self) -> Crowd {
         Crowd(self.everyone().map(|p| p.player.pos.xz()).collect())
     }
@@ -763,5 +768,37 @@ mod tests {
         });
         ticks(&mut sim, 1);
         assert!(!sim.someone_overlaps(body));
+    }
+
+    #[test]
+    fn the_dead_leave_what_they_sat_in_and_pulled() {
+        let mut sim = two(3.0);
+        let at = friend(&mut sim, |sim| sim.player.pos);
+        let car = |kind| crate::Sled { kind, ..crate::Sled::at(at, 0.0) };
+        sim.sleds = vec![car(crate::sleds::SledKind::EngineCar), car(crate::sleds::SledKind::Sled)];
+        (sim.sleds[0].rider, sim.sleds[1].pulled) = (Some(FRIEND), Some(Puller::Player(FRIEND)));
+        friend(&mut sim, |sim| {
+            (sim.player.seated, sim.player.aboard) = (true, true);
+            sim.hurt_player(1000.0, vitals::FELL);
+            sim.live(false);
+            assert!(sim.death.is_some() && !sim.player.seated && !sim.player.aboard);
+        });
+        assert_eq!((sim.sleds[0].rider, sim.sleds[1].pulled), (None, None));
+    }
+
+    #[test]
+    fn trees_grow_around_bodies_and_boats() {
+        let mut sim = two(6.0);
+        let body = friend(&mut sim, |sim| {
+            let body = sim.player.pos;
+            sim.player.spectate();
+            sim.player.pos += Vec3::Y * 30.0;
+            body
+        });
+        let boat = sim.player.pos + Vec3::Z * 9.0;
+        sim.boats.push(crate::Boat { sections: vec![Default::default(); 2], ..crate::Boat::at(boat, 0.0) });
+        sim.tick_trees();
+        let near = |p: Point| sim.world.bodies.iter().any(|b| b.distance(p) < 1.5);
+        assert!(near(body) && near(boat) && !near(body + Vec3::Y * 30.0));
     }
 }

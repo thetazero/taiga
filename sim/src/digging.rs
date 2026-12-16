@@ -290,10 +290,14 @@ mod tests {
             PineTrapdoor,
             Shingles,
             Thatch,
+            Axle,
+            WaterWheel,
+            Bellows,
+            Beehive,
         ] {
             assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::CaveSpider)), "{block:?}");
         }
-        for block in [Stone, StoneBricks, StoneSlab, StoneWall, IronOre, Spring] {
+        for block in [Stone, StoneBricks, StoneSlab, StoneWall, IronOre, Spring, SmallEngine, EnginePart, Mill] {
             assert!(Kind::ALL.iter().all(|&kind| !digs(kind, block)), "{block:?}");
         }
         let fellers = [Kind::Beaver, Kind::CaveSpider];
@@ -317,6 +321,20 @@ mod tests {
         }
         sim.world.set(p, Block::Planks);
         assert_eq!(sim.dig_through(&mut Animal::at(Kind::Bear, center(p)), p), Dug::Never);
+    }
+
+    #[test]
+    fn what_is_in_a_crate_is_not_lost_once_something_dug_through_it() {
+        let (mut sim, p) = bare();
+        sim.world.set(p, Block::Crate);
+        sim.world.set(p + IVec3::Y, Block::Rails);
+        let mut stored = crate::food::Stored::new(Item::Rock);
+        stored.pile.add(crate::food::Batch { rot: 0.0, count: 7 });
+        sim.crates.insert(p, stored);
+        let mut spider = Animal::at(Kind::CaveSpider, center(p - IVec3::X));
+        (0..60 * 60).find(|_| sim.dig_through(&mut spider, p) == Dug::Through).expect("it gets through");
+        let dropped = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+        assert_eq!([Item::Rock, Item::Block(Block::Rails)].map(dropped), [7, 1]);
     }
 
     #[test]

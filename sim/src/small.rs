@@ -51,6 +51,14 @@ impl World {
             self.break_up(p, before);
         }
     }
+
+    /// What was under a cell is gone. What needs a floor breaks then.
+    pub(crate) fn loosen(&mut self, p: IVec3) {
+        if let Some(block) = self.at(p).filter(|b| b.needs_floor()) {
+            self.set(p, Block::Air);
+            self.broken.push((p, block));
+        }
+    }
 }
 
 impl Sim {
@@ -127,6 +135,20 @@ mod tests {
         for built in [SteelRails, PineLadder.hung_on(IVec3::X), fire, Rug] {
             assert_eq!(broken(built, Water), [built]);
         }
+    }
+
+    #[test]
+    fn what_needs_a_floor_does_not_stay_over_open_water() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        let fire = Block::of_fire(100.0);
+        for block in [Block::SteelRailsX, fire, Block::Rug, Block::Planks] {
+            world.set(p, block);
+            world.drop_into_water(p - IVec3::Y);
+        }
+        assert_eq!(world.broken, [Block::SteelRailsX, fire, Block::Rug].map(|b| (p, b)));
+        assert_eq!(world.at(p), Some(Block::Planks));
     }
 
     #[test]
