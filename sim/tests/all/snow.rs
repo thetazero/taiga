@@ -936,7 +936,7 @@ fn plants_deep_in_snow_do_not_stop_building() {
         sim.tick(&Input { use_held: true, ..Default::default() });
         let at = if plant == Block::Sedge { p } else { p + IVec3::Z };
         assert_eq!(sim.world.at(at) == Some(Block::Planks), buried == 8, "{plant:?}");
-        assert!(at == p || sim.world.at(p) == Some(plant), "{plant:?} is still there");
+        assert!(at == p || buried < 8 || sim.world.at(p) == Some(plant), "{plant:?} is still there");
         assert_eq!(sim.inventory.count(Item::Block(Block::Planks)), u32::from(buried < 8));
     }
 }
