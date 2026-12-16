@@ -98,14 +98,9 @@ impl Block {
         self.is_soil() || self.is_rock() || matches!(self, Block::Gravel | Block::Mud | Block::Clay)
     }
 
-    /// Whether it makes way for a sapling that sprouts.
-    fn is_overgrown(self) -> bool {
-        self.gives_way() || self.is_thin_snow() || matches!(self, Block::Shrub | Block::Sedge)
-    }
-
-    /// Whether it makes way for leaves.
-    fn gives_way(self) -> bool {
-        self == Block::Air || self.is_tall_grass()
+    /// Whether a tree's block can take the place of another.
+    fn grows_over(self, old: Block) -> bool {
+        if self.is_leaves() { old.has_room() } else { old.can_be_crushed() || old.is_leaves() }
     }
 }
 
@@ -438,8 +433,7 @@ impl World {
             for (p, block) in growing.blocks(&self.land).into_iter().filter(|(p, _)| inside(p)) {
                 let old = chunk.get(within(p.x), p.y, within(p.z));
                 // As `generate` does, but these were there first, if anything is.
-                let gives_way = old == Block::Air || (!block.is_leaves() && (old.is_leaves() || old.is_plant()));
-                if gives_way {
+                if block.grows_over(old) {
                     chunk.set(within(p.x), p.y, within(p.z), block);
                 }
             }
@@ -520,11 +514,11 @@ impl World {
             && !self.bodies.iter().any(|body| body.distance(middle) < BY_LEAVES)
     }
 
-    /// Let one of the chunks that are due catch up.
+    /// Let one of the chunks that are due catch up: the one that waits the longest.
     pub(crate) fn tend_some(&mut self) {
         let now = steps(self.time);
         let due = |(pos, at): &(&ChunkPos, &i64)| **at < now && self.is_snowed(**pos) && self.is_surrounded(**pos);
-        let next = self.tended.iter().find(due).map(|(&pos, _)| pos);
+        let next = self.tended.iter().filter(due).min_by_key(|(pos, at)| (**at, pos.x, pos.z)).map(|(&pos, _)| pos);
         if let Some(pos) = next {
             self.tend(pos);
         }
@@ -568,10 +562,10 @@ impl World {
             let (x, z) = (pos.x * SIZE + random(0x5EED) % SIZE, pos.z * SIZE + random(0x5EEE) % SIZE);
             let Some(chunk) = self.chunk(pos) else { return };
             let column = chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
-            let is_over = |b: &Block| b.is_overgrown() || b.is_leaves();
+            let is_over = |b: &Block| b.has_room() || b.is_leaves();
             let Some(y) = column.iter().rposition(|b| !is_over(b)) else { continue };
             let foot = IVec3::new(x, y as i32 + 1, z);
-            if !self.can_root(foot) || !self.at(foot).is_some_and(Block::is_overgrown) {
+            if !self.can_root(foot) || !self.at(foot).is_some_and(Block::has_room) {
                 continue;
             }
             if self.daylight(foot + IVec3::Y * 2) < SPROUTS {
@@ -687,8 +681,7 @@ impl World {
         let own = from.blocks(&self.land);
         let free = |(p, block): (&IVec3, &Block)| {
             let Some(old) = self.at(*p) else { return false };
-            let soft = old.is_plant() || old.is_thin_snow() || old.is_leaves();
-            p.y < HEIGHT && (!block.is_log() || old == Block::Air || soft || own.contains_key(p))
+            p.y < HEIGHT && (!block.is_log() || block.grows_over(old) || own.contains_key(p))
         };
         let full = |t: &Tree| t.species.sapling().is_some() && t.height > 3;
         let crowded = || full(&tree) && self.trees_around(tree.x, tree.z, APART).iter().any(full);
@@ -712,7 +705,7 @@ impl World {
         }
         for (&p, &block) in &new {
             let Some(here) = self.at(p) else { continue };
-            if own.contains(&p) || here.gives_way() || block.is_log() {
+            if own.contains(&p) || block.grows_over(here) || block.is_log() {
                 self.grow_block(p, block);
             }
         }
@@ -812,6 +805,20 @@ mod tests {
             assert!(heights.len() < 1000);
         }
         heights
+    }
+
+    #[test]
+    fn only_trunks_break_what_is_worth_having() {
+        for (old, log, leaves) in [
+            (Block::Shrub, true, true),
+            (Block::LooseDirt, true, true),
+            (Block::CopperNugget, true, false),
+            (Block::WildFlax, true, false),
+            (Block::Planks, false, false),
+        ] {
+            let over = [Block::SpruceLog, Block::SpruceLeaves].map(|b| b.grows_over(old));
+            assert_eq!(over, [log, leaves], "{old:?}");
+        }
     }
 
     #[test]

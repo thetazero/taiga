@@ -1,9 +1,10 @@
-//! Tame deer and geese. One that someone feeds by hand is tame from then on: it isn't afraid of players, and comes to
-//! those that hold out something to eat. It has to be looked after:
+//! Tame deer and geese. One that someone feeds by hand is tame until a player hits it: it isn't afraid of players, and
+//! comes to those that hold out something to eat. Others that see one hit stay tame. It has to be looked after:
 //!
-//! - It eats what grows around it, and fodder that lies there or is in crates it gets to.
+//! - It eats what grows around it, and fodder that lies there or is in crates it gets to: as much as a wild one.
 //! - It doesn't know where to shelter from the cold: see `cold`.
-//! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter.
+//! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter. Each
+//!   takes as much out of it as out of a wild one.
 //! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
 //!   and otherwise stands and waits with it.
 //! - A deer that's fed gives milk while it has young: see `milk`.
@@ -11,13 +12,15 @@
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
-use crate::animals::{Animal, Animals, FOOD_FEEDS, Kind, SEES_PREY, is_clear};
-use crate::ecology::{HUNGRY, Roamer};
+use crate::animals::{Animal, Animals, EATS_PLANT, Kind, SEES_PREY, is_clear};
+use crate::ecology::{HUNGRY, Roamer, TREE};
 use crate::food::Holder;
+use crate::forage::Plant;
 use crate::nests::{CLUTCH, Nest};
 use crate::paths::{self, Aim, Through};
 use crate::senses::Creature;
 use crate::sleds::Puller;
+use crate::torches::BARK;
 use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -30,10 +33,11 @@ const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
+/// How many fibers are cut from grown grass, and berries picked from a bush.
+const FIBERS: f32 = 2.0;
+const BERRIES: f32 = 3.0;
 /// About how many days it is from one egg of a goose that's fed to the next.
 const EGGS: f32 = 1.0;
-/// A goose lays as long as it has at least this much food in it.
-const LAYS: f32 = 0.5;
 /// It makes another nest once it's this far from the one it has, in blocks.
 const NEST_LEFT: f32 = 16.0;
 /// How many seconds it is between its calls.
@@ -52,12 +56,28 @@ impl Kind {
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
         self.is_tamable() && any || self == Kind::Deer && browses
     }
+
+    /// How much fuller a piece of fodder makes it, 0 to 1.
+    fn fed_by(self, item: Item) -> f32 {
+        self.filled_by(fodder_feeds(item))
+    }
+}
+
+/// How much a piece of fodder feeds: its share of what an animal gets that eats the plant where it grows.
+fn fodder_feeds(item: Item) -> f32 {
+    match item {
+        Item::Berries(_) | Item::DriedBerries(_) => Plant::Berries.feeds() / BERRIES,
+        Item::Mushroom | Item::DriedMushroom => Plant::Greens.feeds(),
+        Item::BirchBark => TREE / BARK as f32,
+        // Grain is like the straw it grew on.
+        _ => Plant::Greens.feeds() / FIBERS,
+    }
 }
 
 impl Animal {
-    /// How likely a tame goose is to lay an egg within this many days, which are few.
+    /// How likely a tame goose is to lay an egg within this many days, which are few. It has to be as fat as a wild one.
     fn lays(&self, days: f32) -> f32 {
-        if self.is_young() || self.food <= LAYS { 0.0 } else { days / EGGS }
+        if self.is_young() || self.food < self.kind.species().young.fat { 0.0 } else { days / EGGS }
     }
 }
 
@@ -96,15 +116,18 @@ impl Sim {
         true
     }
 
-    /// Feed what's in hand to the animal that's looked at, which makes it tame. Returns whether it eats that at all.
+    /// Feed what's in hand to the animal that's looked at, which makes it tame. It gets more as long as the button
+    /// is held. Returns whether it eats that at all.
     pub(crate) fn feed(&mut self, pressed: bool) -> bool {
         let Some(item) = self.inventory.held() else { return false };
         let Some(i) = self.animal_in_reach().filter(|&i| self.animals.all[i].kind.likes(item)) else { return false };
         let animal = &self.animals.all[i];
-        let is_full = animal.life.tame && animal.food + FOOD_FEEDS > 1.0;
-        if pressed && !is_full && self.inventory.take(item, 1) {
+        let fills = animal.kind.fed_by(item);
+        let is_full = animal.life.tame && animal.food + fills > 1.0;
+        self.hands.feeding |= pressed;
+        if self.hands.feeding && !is_full && self.inventory.take(item, 1) {
             let animal = &mut self.animals.all[i];
-            animal.food = (animal.food + FOOD_FEEDS).min(1.0);
+            animal.food = (animal.food + fills).min(1.0);
             (animal.life.tame, animal.fear, animal.asleep) = (true, 0.0, false);
             let at = animal.middle();
             self.hands.swing = Some(0.0);
@@ -148,7 +171,7 @@ impl Sim {
         let lying = self.drops.iter().position(|d| d.is_at_rest() && kind.likes(d.item) && in_reach(d.pos));
         if let Some(i) = lying {
             animal.turn_to((self.drops[i].pos - pos).with_y(0.0));
-            if self.finishes_piece(animal) {
+            if self.finishes(animal, EATS_PLANT, kind.fed_by(self.drops[i].item)) {
                 self.make_noise(Sound::Eat, animal.middle());
                 self.eat_drop(i);
             }
@@ -161,7 +184,7 @@ impl Sim {
         let nearest = nearest.min_by(|a, b| far(middle(*a).into()).total_cmp(&far(middle(*b).into())));
         if let Some(p) = nearest {
             animal.turn_to((middle(p) - pos).with_y(0.0));
-            if self.finishes_piece(animal) {
+            if self.finishes(animal, EATS_PLANT, kind.fed_by(self.crates[&p].item)) {
                 self.make_noise(Sound::Eat, animal.middle());
                 self.lose_stored(Holder::Block(p));
             }
@@ -199,7 +222,7 @@ impl Sim {
         self.tick_prey(goose, threats);
     }
 
-    /// Lay an egg in its nest, which it makes where it is if it has none near, unless that's full.
+    /// Lay an egg in its nest, which it makes where it is if it has none near, unless that's full. That takes food.
     fn lay(&mut self, goose: &mut Animal) {
         let p = (goose.pos + Vec3::Y * 0.1).floor().as_ivec3();
         let fits = self.world.at(p) == Some(Block::Air) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level);
@@ -209,16 +232,20 @@ impl Sim {
         let is_near = |n: &Nest| n.place.is_some_and(|p| goose.pos.distance(p.as_vec3() + 0.5) < NEST_LEFT);
         if let Some(i) = old.filter(|&i| is_near(&ecology.nests[i])) {
             let eggs = &mut ecology.nests[i].eggs;
-            if eggs.len() < CLUTCH.into() {
-                eggs.push(time);
+            if eggs.len() >= CLUTCH.into() {
+                return;
             }
+            eggs.push(time);
         } else if fits {
             if let Some(i) = old {
                 ecology.old_nests.extend(ecology.nests.remove(i).place);
             }
             let nest = Nest::new(goose.kind, goose.life.id, Flat::from(goose.pos.floor().xz() + 0.5));
             ecology.nests.push(Nest { place: Some(p), built: true, eggs: vec![time], ..nest });
+        } else {
+            return;
         }
+        goose.food = (goose.food - goose.kind.species().young.costs).max(0.0);
     }
 
     /// Put one that was just born to a tame animal next to its mother. Returns whether there's room.
@@ -249,12 +276,38 @@ mod tests {
     }
 
     #[test]
+    fn only_one_that_a_player_hits_is_wild_again() {
+        let (mut sim, deer) = with(Kind::Deer, 0.6);
+        sim.animals.all = vec![deer.clone(), deer];
+        let tame = |sim: &Sim| [0, 1].map(|i| sim.animals.all[i].life.tame);
+        sim.hurt(0, 0.1, Vec3::X, None, sim.player.pos);
+        assert_eq!(tame(&sim), [true, true], "something fell on it");
+        sim.hurt_as_player(0, 0.1, Vec3::X);
+        assert_eq!(tame(&sim), [false, true]);
+        assert!(sim.animals.all[0].fear > 0.0);
+    }
+
+    #[test]
+    fn one_that_is_wild_again_gets_rid_of_its_sled() {
+        let (mut sim, mut deer) = with(Kind::Deer, 0.6);
+        deer.life.id = 1;
+        sim.sleds.push(crate::Sled::at(deer.pos, 0.0));
+        sim.sleds[0].pulled = Some(Puller::Animal(1));
+        sim.animals.all = vec![deer];
+        sim.tick_sleds();
+        assert!(sim.sleds[0].pulled.is_some());
+        sim.hurt_as_player(0, 0.1, Vec3::X);
+        sim.tick_sleds();
+        assert!(sim.sleds[0].pulled.is_none());
+    }
+
+    #[test]
     fn grown_geese_that_are_fed_lay_an_egg_a_day() {
-        let (_, mut goose) = with(Kind::Goose, 0.6);
+        let (_, mut goose) = with(Kind::Goose, 0.75);
         assert_eq!(goose.lays(0.01), 0.01);
-        goose.food = LAYS;
+        goose.food = 0.65;
         assert_eq!(goose.lays(0.01), 0.0, "it's hungry");
-        (goose.food, goose.life.age) = (0.6, 0.0);
+        (goose.food, goose.life.age) = (0.75, 0.0);
         assert_eq!(goose.lays(0.01), 0.0, "it's young");
     }
 
@@ -263,11 +316,26 @@ mod tests {
         let (mut sim, mut goose) = with(Kind::Goose, 0.6);
         let eggs = |sim: &Sim| sim.animals.ecology.nests.iter().map(|n| n.eggs.len()).collect::<Vec<_>>();
         sim.animals.ecology.nests.clear();
+        goose.food = 0.8;
         sim.lay(&mut goose);
         assert_eq!(eggs(&sim), [1]);
+        assert!((goose.food - 0.45).abs() < 1e-3, "as much as it costs wild ones: {}", goose.food);
         goose.pos.x += NEST_LEFT / 2.0;
-        (0..CLUTCH + 2).for_each(|_| sim.lay(&mut goose));
-        assert_eq!(eggs(&sim), [usize::from(CLUTCH)]);
+        (0..CLUTCH - 1).for_each(|_| sim.lay(&mut goose));
+        goose.food = 0.8;
+        sim.lay(&mut goose);
+        assert_eq!((eggs(&sim), goose.food), (vec![usize::from(CLUTCH)], 0.8), "it's full");
+    }
+
+    #[test]
+    fn fodder_feeds_no_more_than_the_plant_it_is_from() {
+        let grazed = Plant::Greens.feeds();
+        assert_eq!(FIBERS * fodder_feeds(Item::Fiber), grazed);
+        // What each needs in a day, in fibers.
+        for (kind, fibers) in [(Kind::Deer, 62.5), (Kind::Goose, 2.5)] {
+            let a_day = 1.0 / kind.species().endures;
+            assert!((a_day / kind.fed_by(Item::Fiber) - fibers).abs() < 0.01, "{kind:?}");
+        }
     }
 
     #[test]

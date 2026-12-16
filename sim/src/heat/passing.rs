@@ -47,7 +47,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         _ if block.turner().is_some() || block.in_engine() => return None,
         Block::Stump | Block::Branches | Block::Mill => return None,
-        _ if block.is_beehive() => return None,
+        _ if block.is_beehive() || block.has_slots() => return None,
         _ if block.is_log() => (0.22, 100.0),
         _ if block.is_stairs() => return find_material(block.whole()),
         // Half as thick as a whole block.

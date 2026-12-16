@@ -69,6 +69,9 @@ impl Block {
         if let Some(on) = self.ladder() {
             return self.hung_on(spin(on, turns));
         }
+        if let Some(back) = self.shelf() {
+            return self.shelf_on(spin(back, turns));
+        }
         let torch = self.torch().and_then(|t| Torch { on: spin(t.on, turns), ..t }.block());
         torch.unwrap_or_else(|| self.turned(spin(self.axis(), turns)))
     }
@@ -627,6 +630,11 @@ impl House {
         }
         sim.crates.extend(old.crates.iter().filter(|(p, _)| here(p)).map(|(p, food)| (to(p), food.clone())));
         sim.chests.extend(old.chests.iter().filter(|(p, _)| here(p)).map(|(p, chest)| (to(p), chest.clone())));
+        for (p, laid) in old.tables.iter().filter(|(p, _)| here(p)) {
+            // The slots of a shelf go by where its back is.
+            let is_shelf = house.get(&to(p).to_array()).is_some_and(|b| b.shelf().is_some());
+            sim.tables.insert(to(p), laid.clone().turned(if is_shelf { 0 } else { spot.turns }));
+        }
         for drop in old.drops.iter().filter(|d| here(&d.pos.floor().as_ivec3())) {
             let mut new = Drop::at(drop.item, drop.batch, self.to_place(spot, drop.pos));
             new.worn = drop.worn;
@@ -785,6 +793,7 @@ mod tests {
         put(1, 1, 3, Block::Rack);
         put(2, 1, 3, Block::Crate);
         put(3, 1, 3, Block::LitCampfire);
+        put(4, 1, 3, Block::BirchShelf.shelf_on(IVec3::Z));
         put(3, 2, 1, Block::LitTorchNorth);
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
@@ -800,6 +809,7 @@ mod tests {
             }
             sim.crates.insert(floor + IVec3::new(x, 1, 3), stored);
         }
+        assert!(sim.lay_on_table(floor + IVec3::new(4, 1, 3), 1, Item::Rock, Batch { rot: 0.0, count: 1 }, 0));
         sim.bed = Some(floor + IVec3::new(2, 1, 1));
         sim.drops.push(Drop::at(
             Item::Stick,
@@ -841,6 +851,8 @@ mod tests {
                 assert_eq!(new.crates[&to(x, 1, 3)], old.crates[&(floor + IVec3::new(x, 1, 3))]);
             }
             let way = spin(IVec3::Z, turns);
+            assert_eq!(at(4, 1, 3), Block::BirchShelf.shelf_on(way));
+            assert_eq!(new.tables[&to(4, 1, 3)], old.tables[&(floor + IVec3::new(4, 1, 3))]);
             assert_eq!(new.engines[&to(1, 5, 1)], Engine::new(way, 70.0));
             assert!(same(new.engine_at(to(2, 6, 1)).unwrap().0, to(1, 5, 1)));
             assert_eq!((at(3, 1, 3), new.fires[&to(3, 1, 3)]), (Block::LitCampfire, 500.0));

@@ -76,6 +76,12 @@ pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
             flames.push(Flame::of_torch(tip, placed.flame(), TORCH_SIZE * size(torch.kind), false, seed(*p)));
         }
     }
+    for (_, foot, candle) in sim.candles_on_tables().filter(|c| c.2.lit && eye.distance(c.1) < SEEN) {
+        let (tip, size) = (foot + Vec3::Y * candle.kind.tip(), TORCH_SIZE * size(candle.kind));
+        // Not just like those next to it.
+        let seed = (hash01(0xF1B, (foot.x * 4.0) as i32, (foot.z * 4.0) as i32) * 255.0) as u8;
+        flames.push(Flame::of_torch(tip, candle.flame(), size, false, seed));
+    }
     for (tip, kind, high) in friends::torch_tips(sim, t).filter(|(tip, ..)| tip.distance(eye) < SEEN) {
         // The same wherever they're carried.
         flames.push(Flame::of_torch(tip.raw(), high, TORCH_SIZE * hand::TORCH_SCALE * size(kind), false, 0));

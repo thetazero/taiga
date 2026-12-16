@@ -779,8 +779,8 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Cut, Eat, Snap, Howl, Growl,
-        Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
+        Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Leap, Dip, Strike, Bite, Cut, Eat, Snap, Howl,
+        Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
     all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap, Roar, WingBeat, ColdBreath, Hiss]);
     all.push(Seet);
@@ -818,7 +818,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Tear => tear(random),
         Sound::Throw => swish(random, 0.16, 900.0),
         Sound::Shoot => shoot(random),
-        Sound::Plop => splash(random, 0.15, 3),
+        Sound::Plop | Sound::Leap => splash(random, 0.15, 3),
         Sound::Dip => splash(random, 0.3, 8),
         Sound::Strike => strike(random),
         Sound::Bite => bite(random),
@@ -874,7 +874,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Tear => (0.6, 16.0),
         Sound::Throw => (0.4, 32.0),
         Sound::Shoot => (0.4, 32.0),
-        Sound::Plop => (0.3, 24.0),
+        Sound::Plop | Sound::Leap => (0.3, 24.0),
         Sound::Dip => (0.5, 32.0),
         Sound::Strike => (0.6, 32.0),
         Sound::Bite => (0.9, 32.0),

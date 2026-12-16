@@ -9,6 +9,7 @@ use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
+use taiga_sim::climate::year_and_day;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
@@ -540,7 +541,8 @@ fn time_and_air(ui: &mut Painter, sim: &Sim) {
         Season::Winter => "Winter",
         Season::Spring => "Spring",
     };
-    let lines = [format!("{season}  Day {}", sim.day()), time];
+    let (year, day) = year_and_day(sim.day());
+    let lines = [format!("{season}  Year {year}, day {day}"), time];
     let width = |line: &String| line.chars().count() as f32 * LETTER;
     let widest = lines.iter().map(width).fold(0.0, f32::max);
     ui.rect(ui.size.x - widest - 16.0, 6.0, widest + 10.0, 31.0, SHADE);
