@@ -16,7 +16,7 @@ fn at_hour(hour: f32) -> Sim {
     sim
 }
 
-/// Around the player, 3 by 3 by 2 blocks of air inside.
+/// A room with this much air inside, and the player in a corner of it. Returns that corner.
 fn build(sim: &mut Sim, size: IVec3, wall: Block, floor: Block) -> IVec3 {
     let feet = sim.player.pos.floor().as_ivec3();
     for x in -1..=size.x {
@@ -500,7 +500,7 @@ fn holes_let_out_heat() {
     assert!(one > 15.0 && all < 7.0, "{one} {all}");
 }
 
-/// They close a floor or a roof, but there's a gap over one in a wall.
+/// They close a floor or a roof, but there's a gap over or under one in a wall.
 #[test]
 fn slabs_hold_heat_in_from_above() {
     let mut sim = at_hour(12.0);
@@ -647,7 +647,7 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.inventory.select(0);
     eat(&mut sim, 200);
     assert_eq!(sim.inventory.count(BERRIES), 7);
-    // Nor what comes to be in hand while the button is held for something else.
+    // What comes to be in hand while the button is held for something else isn't eaten.
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
     sim.vitals.food = 20.0;
@@ -859,7 +859,7 @@ fn doors_are_two_blocks_high() {
     let top = feet + IVec3::new(2, 1, 0);
     let bottom = top - IVec3::Y;
     let door = |sim: &Sim| [bottom, top].map(|p| sim.world.at(p).unwrap());
-    // Against the wall, where the ceiling may leave room for only one more block above the eyes.
+    // Against the wall, where the ceiling leaves no room over the block at the eyes, so it goes one lower.
     sim.world.set(top + IVec3::Y, Block::Planks);
     sim.inventory.add(Item::Block(Block::Door), 1);
     sim.tick(&use_held);
@@ -1027,7 +1027,7 @@ fn cabin_with(inside: bool, fill: impl Fn(&mut Sim, IVec3)) -> f32 {
     if inside {
         sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5));
     } else {
-        // On top of a pillar.
+        // On a block up in the air.
         let top = feet + IVec3::new(12, 12, 0);
         sim.world.set(top - IVec3::Y, Block::Stone);
         open_above(&mut sim, top - IVec3::Y);

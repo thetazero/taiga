@@ -553,7 +553,7 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
     }
 }
 
-/// A chick, all but its legs: a ball of down. Its feet are at the bottom, and its body is as wide as a grown one's is.
+/// A chick, all but its legs: a ball of down, with the bottom of its body at y 0.
 fn chick(kind: Kind) -> [Part; 7] {
     let (down, back) = match kind {
         Kind::Grouse => (YELLOW, PLUMAGE),
@@ -769,13 +769,13 @@ fn in_flight(kind: Kind, i: usize, part: &Part) -> ([f32; 3], [f32; 3]) {
 /// Which part of a deer that is.
 const UDDER: usize = 14;
 
-/// How wide a bear is, of what's in `shape`: the thinnest, and the fattest. And how many sixteenths of a block its
-/// belly hangs down.
+/// How wide a bear is, of what's in `shape`: the thinnest, and the fattest.
 const BEAR_GIRTH: (f32, f32) = (0.62, 1.4);
-/// The same for others, whose belly doesn't.
+/// The same for others.
 const GIRTH: (f32, f32) = (0.85, 1.2);
 /// How big the head of one that was just born is, for its size.
 const YOUNG_HEAD: f32 = 1.3;
+/// How many sixteenths of a block a bear's belly hangs down: the thinnest's, and the fattest's.
 const BELLY: (f32, f32) = (-3.0, 3.5);
 /// How fat the thinnest is.
 const THIN: f32 = 0.2;
@@ -873,8 +873,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let start = out.len();
     let mut pos = animal.previous_pos.lerp(animal.pos, t).raw();
-    // Snow would hide it, and it's light enough to stay on top.
     let flying = animal.kind.flies() && animal.airborne > 0.15 && !animal.is_dead();
+    // Snow would hide it, and it's light enough to stay on top.
     let stays_on_top = matches!(animal.kind, Kind::Rat | Kind::Chipmunk | Kind::Beaver) || animal.kind.flies();
     if (stays_on_top || animal.asleep) && !flying {
         pos.y = sim.world.on_snow(pos.into());

@@ -53,7 +53,7 @@ const CLOUDS_DARKEN: f32 = 0.2;
 const STORM_DARKENS: f32 = 0.2;
 /// And in the strongest storms.
 const SEVERITY_DARKENS: f32 = 0.2;
-/// How much more the snow of a mild storm hides in the strongest. The shader knows this too.
+/// How much more the snow of a mild storm hides in the strongest.
 const SEVERITY_VEIL: f32 = 4.0;
 /// How much the snow of a block of air hides, and that of the strongest storm besides. The shader knows these too.
 const SNOW_HIDES: f32 = 0.009;
@@ -139,7 +139,7 @@ pub struct Camera {
     /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
     pub torches: [Vec4; friends::TORCHES],
     pub animals: Vec<Vertex>,
-    /// What's in crates, and lying around, and sparks, and trees that are falling.
+    /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
     pub items: Vec<Vertex>,
     /// What keeps water from being seen inside of boats.
     pub lids: Vec<Vertex>,
@@ -330,17 +330,17 @@ struct Globals {
     ripples_and_leaves: Vec4,
     /// The block that's being broken, and how far along that is.
     breaking: Vec4,
-    /// The textures of cracks and of what crumbles.
+    /// The textures of cracks, of what crumbles, of springs, and of saplings that shed their leaves.
     breaking_layers: [u32; 4],
     /// Frost, glow, and the screen's size.
     cold: Vec4,
-    /// The breath, and how far along it is.
+    /// The breath, how far along it is, and how much smoke and firelight there is where the eye is.
     breath: Vec4,
-    /// How much leaves have turned, the texture that does, and clouds.
+    /// How much leaves have turned, the texture that does, whether it rains or snows anywhere, and clouds.
     season: Vec4,
-    /// Where the weather starts along x and z, how far clouds have drifted, and whether it rains or snows anywhere in it.
+    /// Where the weather starts along x and z, and how far clouds have drifted.
     weather_corner: Vec4,
-    /// Where the far view's snow starts along x and z.
+    /// Where the far view's snow starts along x and z, and the texture of thin ice.
     cover_corner: Vec4,
     /// The section that thermal vision or the stress view is around, and 1 or 2 if one of them is on, or 3 for the flow view.
     thermal: [i32; 4],
@@ -358,9 +358,9 @@ struct Globals {
     zenith: Vec4,
     /// The color of a sunrise or sunset.
     glow: Vec4,
-    /// How bright northern lights are, and how far along they are.
+    /// How bright northern lights are, how far along they are, and from where up to where clouds are.
     aurora: Vec4,
-    /// How hard the wind blows, on average, and how many of `doors` there are.
+    /// How hard the wind blows, on average, how many of `doors` there are, and how hard it blows along x and z.
     wind: Vec4,
     gusts: [[f32; 4]; 5],
     /// Doors that the wind has swung: their lower cell and how many cells high they are, then where their hinges are,
@@ -1045,13 +1045,13 @@ fn upload<V: bytemuck::NoUninit>(
     Some(Faces { vertices, count })
 }
 
-/// How far a chunk is, horizontally, at its nearest.
 /// The coordinates of a point that are the closest to some others, which may have gone on past the seam of the world.
 fn going_on(from: Vec3, at: Point) -> Vec3 {
     let at = at.raw();
     Vec3::new(closest(at.x, from.x), at.y, closest(at.z, from.z))
 }
 
+/// How far a chunk is, horizontally, at its nearest.
 fn distance_to(chunk: ChunkPos, from: Vec3) -> f32 {
     let (min, max) = bounds(chunk, from);
     let nearest = from.clamp(min, max);

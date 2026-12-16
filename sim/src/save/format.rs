@@ -193,9 +193,9 @@ saved! {
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
     /// A crate that's on something, or a chest.
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, }
-    /// Or what it's carried as, if that's `kind`. Older saves only have `wheels`, which a cart has. `coupled` is whether its
-    /// front and its back are, and `fuel` what's in its engine, if it has one. `pulled` is by the owner, and `puller` the `id` of the animal that does, if it isn't 0.
-    /// `ridden` is by the owner too.
+    /// Or what it's carried as, if that's `kind`. Older saves only have `wheels`, which a cart has. `coupled` is whether
+    /// its front and its back are, and `fuel` what's in its engine, if it has one. `pulled` is by who's in
+    /// `State::player`, and `puller` the `id` of the animal that does, if it isn't 0. `ridden` is by that player too.
     Sled {
         pos: DVec3,
         yaw: f32,
@@ -265,7 +265,7 @@ fn is_grass(name: &str) -> bool {
 }
 
 impl Chunk {
-    /// The name of the block that's somewhere now, unless it's as it was generated.
+    /// The name of the block that's somewhere, if it's saved.
     pub fn block(&self, p: IVec3) -> Option<&str> {
         let instead = self.places.iter().position(|&at| at == within(p)).map(|i| self.blocks[i]);
         let mut left = crate::chunk::Chunk::index(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));

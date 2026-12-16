@@ -207,9 +207,8 @@ impl Lair {
     }
 }
 
-/// The ice that dragons left in a square, given its lowest corner, its width and the y of the
-/// top of each column: how high it is over the ground, by
-/// column.
+/// The ice that dragons left in a square, given its lowest corner, its width and the y of the top of each column: how
+/// high it is over the ground, by column.
 pub(crate) fn ice(seed: u32, (x, z): (i32, i32), width: i32, top: impl Fn(i32, i32) -> i32) -> Vec<(i32, i32, i32)> {
     const REACH: i32 = 16;
     if !may_be_near(z, REACH + width) {

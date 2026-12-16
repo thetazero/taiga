@@ -143,7 +143,7 @@ pub struct Someone<'a> {
     pub hands: &'a Hands,
     pub line: Option<&'a Line>,
     pub sleep: Option<&'a Sleep>,
-    /// Whether they're alive, and not looking at the end of the winter.
+    /// Whether they're alive, and neither looking at the end of the winter nor only around.
     pub is_up: bool,
     pub is_dead: bool,
     pub(crate) input: &'a Input,
@@ -366,7 +366,6 @@ impl Sim {
     /// The player is here from now on.
     fn arrive(&mut self, is_new: bool) {
         self.moves += 1;
-        // However many times they've been around the world.
         let p = self.player.pos.floor().as_ivec3();
         // So that they don't fall through what isn't there yet.
         self.world.prepare(p.x, p.z);

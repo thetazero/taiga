@@ -1,5 +1,5 @@
 //! Smoke: what rises from fires, engines and tallow candles, and what fills rooms that it can't get out of. And steam, over
-//! water that's much warmer than the air.
+//! water that's much warmer than the air, and what ice dragons breathe.
 
 use crate::light::Lights;
 use crate::mesh::Vertex;

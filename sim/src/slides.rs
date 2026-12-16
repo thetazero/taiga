@@ -95,7 +95,7 @@ impl Slopes {
         world.lets_snow_past(p).then(|| self.at(world, world.floor_under(p)))
     }
 
-    /// Whether hardly any snow stays there, once that's known.
+    /// Whether hardly any snow stays there. It's only worked out once.
     fn is_steep(&mut self, world: &World, p: IVec3) -> bool {
         let here = self.at(world, p);
         let steep = here.steep.unwrap_or_else(|| world.is_steep(p));

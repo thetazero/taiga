@@ -428,7 +428,7 @@ impl Sim {
             }
             "winters" => self.winters = rest.parse().ok()?,
             "won" => self.won = true,
-            // Saved by the last version.
+            // Saved by an older version.
             "geese" => {}
             "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
             "cut" => {

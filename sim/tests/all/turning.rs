@@ -60,7 +60,7 @@ fn a_windmill_is_made_and_put_up_and_turns_in_a_storm() {
     for (x, z) in around(9) {
         (0..14).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
     }
-    // To stand on, with a post to put the axle on.
+    // To stand on, with a block to put the windmill on.
     let post = feet + IVec3::new(2, 6, 0);
     sim.world.set(feet + IVec3::Y * 4, Block::Planks);
     sim.world.set(post, Block::Planks);

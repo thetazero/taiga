@@ -9,7 +9,7 @@ const REGION: f32 = 2500.0;
 const PEAK: [f32; 2] = [0.1, 0.59];
 /// How much steeper it gets toward the top.
 const SPIKY: i32 = 4;
-/// How likely a small spring is hot where there's the most of it, and where there's none.
+/// How likely a small spring is hot where there's none of it, and where there's the most.
 const HOT: [f32; 2] = [0.0015, 0.95];
 
 /// How much of it there is at a column, 0 to 1.

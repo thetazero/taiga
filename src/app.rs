@@ -536,7 +536,7 @@ impl App {
         }
     }
 
-    /// Down the recipes, right along the hotbar, or out of the map.
+    /// Down the recipes or the menu, right along the hotbar, out of the map, or slower for spectators who fly.
     fn scroll(&mut self, by: i32) {
         let layout = self.layout();
         match &mut self.mode {

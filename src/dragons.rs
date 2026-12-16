@@ -38,7 +38,7 @@ const ARM: f32 = 15.0;
 const HAND: f32 = 19.0;
 const WIDE: f32 = 15.0;
 
-/// Seconds that it takes to fold its wings, and that a dying one takes to sink down.
+/// Seconds that it takes to fold its wings, and that a dying one takes to sink down, and to shrink away in the end.
 const FOLDS: f32 = 0.5;
 const SINKS: f32 = 1.0;
 const SHRINKS: f32 = 0.4;

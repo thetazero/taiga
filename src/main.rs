@@ -72,6 +72,8 @@ usage: taiga
        (draws the weather of the whole world: clouds, rain in blue, snow in white, storms in red, and arrows that go with the wind)
        taiga heights FILE.png [SEED]
        (draws how high the ground is in the whole world, without water)
+       taiga geothermal FILE.png [SEED]
+       (draws how much heat there is under the whole world)
        taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false]
        (plays by itself without a window, and tells whether it's 60 frames per second)
        taiga heat

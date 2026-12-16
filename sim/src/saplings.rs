@@ -238,7 +238,7 @@ impl Growing {
         self.species.height(seed, (place_hash(seed ^ 0x9120, x, z) % 256) as i32, (x, y, z)).max(4)
     }
 
-    /// The same, if it's still as it was generated.
+    /// The tree that it is, if it's still as it was generated.
     fn generated(&self, land: &Land) -> Option<Tree> {
         let IVec3 { x, y, z } = self.ground;
         let is_young = (self.stage, self.species, self.height) == (Stage::Young, Species::Spruce, 0);
@@ -696,7 +696,6 @@ impl World {
     }
 
     fn become_tree(&mut self, from: &Growing, to: Growing) {
-        let _seed = self.seed();
         let (x, z) = to.column();
         let (old, new) = (from.blocks(&self.land), to.blocks(&self.land));
         // Not the leaves of those around it.

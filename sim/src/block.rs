@@ -125,7 +125,7 @@ blocks! {
     /// The bottom of a door. It's also the item.
     Door = "door",
     DoorTop = "top of a door",
-    /// Too high to jump over, for anything but a wolf.
+    /// Too high to jump over, for anything but wolves, bears and dragons.
     Fence = "fence",
     OpenDoor = "open door",
     OpenDoorTop = "top of an open door",
@@ -719,7 +719,8 @@ impl Block {
         self.nth(Block::Snow1, Block::Packed7).is_some()
     }
 
-    /// How much of its cell a bed or snow fills, from the bottom, to the eye. For anything else, see `shape`.
+    /// How much of its cell a bed, snow or layers of ice fill, from the bottom, to the eye. For anything else, see
+    /// `shape`.
     pub fn height(self) -> f32 {
         match self {
             // Not level with snow around it, which would flicker.
@@ -1018,9 +1019,9 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds and mills too low, what
-    /// holds things and engines aren't whole blocks, mounds in the open, and ice and glass are clear. How much gets through a window is up to
-    /// `light.rs`.
+    /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
+    /// larches. Beds, mounds, stumps and mills are too low. What holds things, beehives and engines aren't whole
+    /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.turner().is_some() || self.is_shed();

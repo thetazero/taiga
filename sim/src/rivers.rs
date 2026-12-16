@@ -122,7 +122,7 @@ impl Tier {
         }
     }
 
-    /// The same spring, if so much of the heat in the ground gets to it, given how likely that is and a random number.
+    /// The same, or a hot one if heat in the ground gets to it, given how likely that is and a random number.
     fn heated(self, chance: f32, random: f32) -> Self {
         if self == Tier::Small && random < chance { Tier::Hot } else { self }
     }
@@ -393,7 +393,6 @@ impl Rivers {
                 if basin.id != id || basin.inside < INSIDE {
                     continue;
                 }
-                // Those in between are where it goes last.
                 let height = generate::lie(seed, p.x, p.y).max(lake);
                 let fills = fills.max(height);
                 count += 1;

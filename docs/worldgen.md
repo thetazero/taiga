@@ -40,5 +40,6 @@ Trees grow where the soil suits them, and as high as it lets them:
 ## What's in the ground
 
 - **Copper** is in veins in the rock, with nuggets on top of the ground. Some regions have more than others.
+- **Iron** is in thicker veins, also with nuggets, but only in the far north and in craters.
 - **Coal** is in flat seams in the rock, everywhere, but more toward the south. Most of it is under bogs, above all warm ones, where lumps of it come up through the peat.
 - **Rock salt** sticks out of the ground in small outcrops in the lowlands.

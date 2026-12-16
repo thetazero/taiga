@@ -43,7 +43,7 @@ pub(crate) const TREE_REGROWS: f32 = 4.0;
 const WARM_REGROWS: f32 = 3.0;
 /// How much what lives in water that fish eat feeds, under each block of its surface.
 const MORSEL: f32 = 0.002;
-/// The same while it's freezing.
+/// How many days what can't be seen takes to grow back while it's freezing.
 const COLD_REGROWS: f32 = 12.0;
 /// How much of what they'd need otherwise fish use up in winter, when they're sluggish.
 const SLUGGISH: f32 = 0.5;
@@ -95,7 +95,7 @@ const USUALLY_FAT: f32 = 0.9;
 /// How many birds on land that's new have eggs, while they lay any, and how many those have at most.
 const USUALLY_NESTS: f32 = 0.5;
 const USUALLY_LAID: f32 = 3.0;
-/// How much of what they'd need otherwise they use up in autumn, when they live off what they hoarded.
+/// How much of what they'd need otherwise kinds that hibernate use up in autumn, when they live off what they hoarded.
 const HOARD: f32 = 0.6;
 /// With how little food left they get up early.
 const EMPTY: f32 = 0.12;
@@ -124,8 +124,9 @@ const LOOKS_FOR_HOME: f32 = 0.125;
 const KINDS: usize = Kind::ALL.len();
 
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
-/// that's all water, or beavers in one with the most shore, songbirds in one that's full of the trees they live among, how many of its trees have their bark, and how well fed they are. Ice dragons
-/// come with their lairs, and cave spiders with their nests.
+/// that's all water, or beavers in one with the most shore, songbirds in one that's full of the trees they live among,
+/// how many of its trees have their bark, and how well fed they are. Ice dragons come with their lairs,
+/// and cave spiders with their nests.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
     (
         0.0,
