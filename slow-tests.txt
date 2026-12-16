@@ -1,0 +1,3 @@
+# The tests that may take over 5 seconds in CI. Only the user approves changes to this file, by adding the "slow test" label
+# to the PR. Each line is a test and why it has to be slow, like:
+# snow::it_melts_in_spring: it has to simulate all of spring, as ...

@@ -11,6 +11,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - The world wraps around, and nothing is ever moved for that: keep things by `ChunkPos`, in `Places`, or at a `Point`. Work with how far things are from each other, not with `raw` coordinates. Read the top of `sim/src/torus.rs` before adding what stays somewhere, or is random by place.
 - Mostly unit tests, and few but good integration tests. Put a rule, like a rate, a threshold or what becomes of something, in a small function, and test that next to it, in `mod tests`. What runs a whole world is only to test that parts work together, about once per feature, and stops once it knows.
 - Test: run only the tests for what you changed, like `cargo test --workspace sled`. Never run the full suite locally: push, and CI runs it.
+- No test takes over 5 seconds in CI, except those in `slow-tests.txt`, which only the user approves. First make it faster: load less land, simulate less time, or test a small function.
 - Screenshot without a window: `cargo run --release -- --screenshot out.png`. Options are in `src/screenshot.rs`.
 - Move a house, and the player, from an old world to a new one: `docs/moving-houses.md`.
 - Keep existing worlds working when that's simple, as when blocks or items are added or removed. Don't do anything crazy for it: major changes may break them.
