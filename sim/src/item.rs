@@ -1457,7 +1457,7 @@ macro_rules! of_each_wood {
     };
 }
 
-const WOODEN: [[Recipe; Wood::ALL.len()]; 10] = [
+const WOODEN: [[Recipe; Wood::ALL.len()]; 11] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
     of_each_wood!(Building 1 [Door PineDoor LarchDoor BirchDoor DeadDoor]: planks 3),
@@ -1467,6 +1467,7 @@ const WOODEN: [[Recipe; Wood::ALL.len()]; 10] = [
     of_each_wood!(Building 1 [Gate PineGate LarchGate BirchGate DeadGate]: planks 2, Stick 2),
     of_each_wood!(Home 1 [Crate PineCrate LarchCrate BirchCrate DeadCrate]: planks 4, Stick 2),
     of_each_wood!(Home 1 [Chest PineChest LarchChest BirchChest DeadChest]: planks 6, Fiber 4),
+    of_each_wood!(Home 1 [Table PineTable LarchTable BirchTable DeadTable]: planks 2, Stick 4),
     of_each_wood!(Home 1 [Rack PineRack LarchRack BirchRack DeadRack]: planks 2, Fiber 2),
 ];
 

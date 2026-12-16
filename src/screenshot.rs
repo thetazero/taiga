@@ -24,6 +24,7 @@ use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
 use taiga_sim::spiders;
+use taiga_sim::tables::TABLE_SLOTS;
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::trains::{ENGINE, Link, Motor};
@@ -113,7 +114,7 @@ pub struct Options {
     flow: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
-    /// What to put in crates, racks, casts and pots after that: how many of what, and where those are. Charcoal may go
+    /// What to put in crates, racks, casts and pots after that, or on tables, where each goes in the next slot: how many of what, and where those are. Charcoal may go
     /// where there's ore.
     store: Vec<(Item, u32, glam::IVec3)>,
     /// The same as `put`, after waiting, and then how many seconds to wait again.
@@ -793,6 +794,13 @@ pub fn take(options: &mut Options) {
     }
     put(&mut sim, &options.put);
     for &(item, count, at) in &options.store {
+        if sim.world.at(at).is_some_and(Block::is_table) {
+            let free = (0..TABLE_SLOTS).filter(|&slot| sim.tables.get(&at).is_none_or(|laid| laid.0[slot].is_none()));
+            for slot in free.take(count as usize).collect::<Vec<_>>() {
+                sim.lay_on_table(at, slot, item, Batch { rot: 0.0, count: 1 }, 0);
+            }
+            continue;
+        }
         if let Some(ore) = sim.crates.get_mut(&at).filter(|_| item == Item::Charcoal) {
             ore.charcoal += count;
             continue;

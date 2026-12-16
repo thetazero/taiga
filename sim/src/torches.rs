@@ -91,7 +91,7 @@ impl TorchKind {
     }
 
     /// How many layers of snow around one put it out.
-    fn buried(self) -> u8 {
+    pub(crate) fn buried(self) -> u8 {
         match self {
             TorchKind::Torch => 6,
             TorchKind::Candle | TorchKind::Tallow => 3,
@@ -123,7 +123,7 @@ pub struct Placed {
 
 impl Placed {
     /// How often it has been used, as a tool.
-    fn uses(self) -> u32 {
+    pub(crate) fn uses(self) -> u32 {
         (self.kind.lasts() - 1).min((self.kind.lasts() as f32 - self.left).max(0.0) as u32)
     }
 
@@ -146,7 +146,7 @@ fn flame(left: f32) -> f32 {
     (left / FADES).clamp(0.3, 1.0)
 }
 
-fn is_wet(weather: &Local) -> bool {
+pub(crate) fn is_wet(weather: &Local) -> bool {
     weather.rain.max(weather.snowfall) > WET
 }
 
@@ -263,6 +263,7 @@ impl Sim {
     pub(crate) fn tick_torches(&mut self) {
         let look_at_weather = self.ticks.is_multiple_of(WEATHER_TICKS);
         self.each_up(|sim| sim.tick_carried_torches(look_at_weather));
+        self.tick_tables(look_at_weather);
         for torch in self.torches.values_mut().filter(|t| t.lit) {
             torch.left -= TICK;
         }
