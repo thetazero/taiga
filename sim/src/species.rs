@@ -14,7 +14,7 @@ pub mod report;
 /// What something eats.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Food {
-    /// See `Plant`.
+    /// Grass, shrubs and mushrooms: see `Plant`.
     Greens,
     Berries,
     Moss,
@@ -55,16 +55,17 @@ impl Food {
 
     /// Whether an animal goes and eats it itself when it's near the player, and it isn't an animal.
     fn is_foraged(self) -> bool {
-        self.plant().is_some() || matches!(self, Food::Bark { .. })
+        self.plants().next().is_some() || matches!(self, Food::Bark { .. })
     }
 
-    pub(crate) fn plant(self) -> Option<Plant> {
-        Plant::ALL.into_iter().find(|p| Food::of(*p) == self)
+    /// Which plants it is, if it's any.
+    pub(crate) fn plants(self) -> impl Iterator<Item = Plant> + Clone {
+        Plant::ALL.into_iter().filter(move |p| Food::of(*p) == self)
     }
 
     pub(crate) fn of(plant: Plant) -> Self {
         match plant {
-            Plant::Greens => Food::Greens,
+            Plant::Grass | Plant::Shrubs | Plant::Mushrooms => Food::Greens,
             Plant::Berries => Food::Berries,
             Plant::Moss => Food::Moss,
         }

@@ -6,7 +6,7 @@ use crate::chunk::SIZE;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
 use crate::depths::SpiderNest;
 use crate::feeding::TREE;
-use crate::forage::{self, Plant};
+use crate::forage::{self, PLANTS, Plant};
 use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
@@ -325,6 +325,11 @@ impl Stock {
         (self.grow - self.eaten).max(0.0)
     }
 
+    /// This and another together.
+    fn with(self, other: Self) -> Self {
+        Self { grow: self.grow + other.grow, eaten: self.eaten + other.eaten }
+    }
+
     /// How much of it has been eaten, 0 to 1.
     fn share(self) -> f32 {
         if self.grow > 0.0 { (self.eaten / self.grow).min(1.0) } else { 0.0 }
@@ -343,7 +348,7 @@ pub(crate) struct Area {
     /// The middle of it, on the ground.
     middle: Point,
     /// By `Plant`.
-    pub plants: [Stock; 3],
+    pub plants: [Stock; PLANTS],
     pub trees: Stock,
     /// What fish eat.
     pub water: Stock,
@@ -372,7 +377,7 @@ impl Area {
             let along = move || (0..AREA as i32 / every).map(move |i| i * every + every / 2);
             along().flat_map(move |dx| along().map(move |dz| (x + dx, z + dz)))
         };
-        let mut plants = [Stock::default(); 3];
+        let mut plants = [Stock::default(); PLANTS];
         for plant in some(8).filter_map(|(x, z)| forage::grows(land, x, z)) {
             plants[plant as usize].grow += 64.0;
         }
@@ -476,7 +481,7 @@ impl Area {
                 left / (left + FEW_BERRIES)
             }
             Food::Greens | Food::Moss => {
-                let stock = food.plant().map_or(Stock::default(), |p| self.plants[p as usize]);
+                let stock = food.plants().map(|p| self.plants[p as usize]).fold(Stock::default(), Stock::with);
                 reach * (stock.grow / MANY).min(1.0) * scarce(stock)
             }
             Food::Bark { .. } => self.trees.left() / (self.trees.left() + FEW_TREES),
@@ -498,10 +503,18 @@ impl Area {
     /// Let an animal eat up to so much of some food. `needs` is how much it uses up meanwhile. Returns how much it ate.
     fn feed(&mut self, r: &Roamer, food: Food, wanted: f32, needs: f32, random: &mut Random) -> f32 {
         let finds = self.finds(r.kind, food);
+        let most = if r.kind.fattens_on(food) { wanted } else { wanted.min(needs) };
         let (stock, feeds) = match food {
             Food::Greens | Food::Berries | Food::Moss => {
-                let Some(plant) = food.plant() else { return 0.0 };
-                (&mut self.plants[plant as usize], plant.feeds())
+                // It takes them as they come, so as much of each as there is of it.
+                let left = |p: Plant| self.plants[p as usize].left() * p.feeds();
+                let all: f32 = food.plants().map(left).sum();
+                let eaten = (most * finds).min(all);
+                for plant in food.plants().filter(|_| all > 0.0) {
+                    let stock = &mut self.plants[plant as usize];
+                    stock.eat(stock.left() * eaten / all);
+                }
+                return eaten;
             }
             Food::Tidbits => (&mut self.tidbits, 1.0),
             Food::Morsels => (&mut self.water, MORSEL),
@@ -515,8 +528,7 @@ impl Area {
             Food::Plenty => return wanted,
             _ => return 0.0,
         };
-        let wanted = if r.kind.fattens_on(food) { wanted } else { wanted.min(needs) };
-        let eaten = (wanted * finds).min(stock.left() * feeds);
+        let eaten = (most * finds).min(stock.left() * feeds);
         stock.eat(eaten / feeds);
         eaten
     }
@@ -600,8 +612,8 @@ fn lives_at(land: &Land, kind: Kind, p: Flat) -> bool {
 
 /// How much was eaten in an area, for loading.
 pub(crate) struct Eaten {
-    pub greens: f32,
-    pub berries: f32,
+    /// By `Plant`.
+    pub plants: [f32; PLANTS],
     pub trees: f32,
     pub water: f32,
     pub tidbits: f32,
@@ -676,8 +688,9 @@ impl Ecology {
     /// For loading.
     pub(crate) fn add_area(&mut self, pos: AreaPos, snow: f32, eaten: Eaten) {
         let mut area = Area { snow, ..Area::new(&self.land, pos) };
-        area.plants[Plant::Greens as usize].eat(eaten.greens);
-        area.plants[Plant::Berries as usize].eat(eaten.berries);
+        for (stock, eaten) in area.plants.iter_mut().zip(eaten.plants) {
+            stock.eat(eaten);
+        }
         area.trees.eat(eaten.trees);
         area.water.eat(eaten.water);
         area.tidbits.eat(eaten.tidbits);
@@ -692,7 +705,7 @@ impl Ecology {
     }
 
     /// How much of each kind of plant, and of the trees, in each area has been eaten, 0 to 1.
-    pub(crate) fn eaten(&self) -> HashMap<AreaPos, ([f32; 3], f32)> {
+    pub(crate) fn eaten(&self) -> HashMap<AreaPos, ([f32; PLANTS], f32)> {
         let shares = |a: &Area| (a.plants.map(Stock::share), a.trees.share());
         self.areas.iter().map(|(pos, a)| (*pos, shares(a))).collect()
     }

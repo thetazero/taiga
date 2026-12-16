@@ -27,22 +27,30 @@ impl Block {
 /// The kinds of plants that animals eat.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Plant {
-    /// Grass, shrubs, sedge, reeds and mushrooms.
-    Greens,
+    /// And reeds.
+    Grass,
     Berries,
     /// And lichen.
     Moss,
+    /// And sedge.
+    Shrubs,
+    Mushrooms,
 }
 
+/// How many kinds there are.
+pub(crate) const PLANTS: usize = 5;
+
 impl Plant {
-    pub const ALL: [Plant; 3] = [Plant::Greens, Plant::Berries, Plant::Moss];
+    pub const ALL: [Plant; PLANTS] = [Plant::Grass, Plant::Berries, Plant::Moss, Plant::Shrubs, Plant::Mushrooms];
 
     /// Which of them a block is that animals eat.
-    fn of(block: Block) -> Self {
+    pub(crate) fn of(block: Block) -> Self {
         match block {
             _ if block.is_ripe_bush() => Plant::Berries,
             _ if block.is_grazed() => Plant::Moss,
-            _ => Plant::Greens,
+            Block::Shrub | Block::Sedge => Plant::Shrubs,
+            Block::Mushroom => Plant::Mushrooms,
+            _ => Plant::Grass,
         }
     }
 }
@@ -54,7 +62,7 @@ pub(crate) fn grows(land: &Land, x: i32, z: i32) -> Option<Plant> {
     }
     let (y, ground) = land.top(x, z);
     let plant = land.terrain.plant(x, z, (ground, y), false).filter(|b| b.is_browsed());
-    let grass = || (ground.is_grassy() && grass::grows(land.seed, x, z)).then_some(Plant::Greens);
+    let grass = || (ground.is_grassy() && grass::grows(land.seed, x, z)).then_some(Plant::Grass);
     plant.or(ground.is_grazed().then_some(ground)).map(Plant::of).or_else(grass)
 }
 
@@ -107,7 +115,7 @@ fn rank(seed: u32, p: IVec3) -> f32 {
 #[derive(Default)]
 pub(crate) struct Forage {
     /// How much of each of `Plant::ALL`, and of the trees, has been eaten, 0 to 1, by area.
-    pub shares: HashMap<AreaPos, ([f32; 3], f32)>,
+    pub shares: HashMap<AreaPos, ([f32; PLANTS], f32)>,
     /// What grows in the chunks that are loaded.
     plants: HashMap<ChunkPos, Vec<Growth>>,
     trees: HashMap<ChunkPos, Vec<Growth>>,
@@ -124,7 +132,7 @@ pub(crate) struct Forage {
 }
 
 impl Forage {
-    fn share(&self, p: IVec3) -> ([f32; 3], f32) {
+    fn share(&self, p: IVec3) -> ([f32; PLANTS], f32) {
         self.shares.get(&AreaPos::of_block(p.x, p.z)).copied().unwrap_or_default()
     }
 
@@ -154,7 +162,7 @@ impl Forage {
             let stays = loaded(&pos);
             if !stays {
                 let growth = plants.get(&pos).and_then(|all| all.iter().find(|g| same(g.p, *p)));
-                let plant = growth.map_or(Plant::Greens, |g| Plant::of(g.block));
+                let plant = growth.map_or(Plant::Grass, |g| Plant::of(g.block));
                 left_behind.push((*p, (!*is_tree).then_some(plant)));
             }
             stays
@@ -477,7 +485,7 @@ mod tests {
 
     fn eat_everywhere(world: &mut World, plants: f32, trees: f32) {
         let areas = (-9..=9).flat_map(|x| (-9..=9).map(move |z| AreaPos::new(x, z)));
-        world.forage.shares = areas.map(|area| (area, ([plants; 3], trees))).collect();
+        world.forage.shares = areas.map(|area| (area, ([plants; PLANTS], trees))).collect();
     }
 
     #[test]

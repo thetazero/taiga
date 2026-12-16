@@ -256,9 +256,12 @@ saved! {
     Dug { at: IVec3, was: Name, }
     Area {
         at: (i32, i32),
+        /// Grass. In older worlds, shrubs and mushrooms too.
         greens: f32,
         berries: f32,
         moss: f32,
+        shrubs: f32,
+        mushrooms: f32,
         trees: f32,
         water: f32,
         tidbits: f32,
