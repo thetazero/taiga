@@ -33,7 +33,7 @@ pub(crate) const LAYER: f32 = 0.1;
 const MOST_LAYERS: i32 = 8;
 /// How much more a block carries on top of it than sideways.
 const UPRIGHT: f32 = 60.0;
-/// How much of what ground carries upright makes no difference to it.
+/// How much of what something carries makes no difference to it.
 const EASY: f32 = 0.05;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
 pub const REACH: i32 = 11;
@@ -637,20 +637,25 @@ impl World {
         added.iter().map(|(p, _)| of(*p)).fold(0.0, f32::max)
     }
 
-    /// Whether a weight on a block makes no difference: it's ground all the way down, or ice that floats, and carries far more.
+    /// Whether a weight on a block makes no difference, as it carries far more: upright if it's ground all the way down, or
+    /// ice that floats, and otherwise even at the end of the longest lever.
     fn bears_easily(&self, p: IVec3, weight: f32) -> bool {
         let Some(chunk) = self.chunk(ChunkPos::of_block(p.x, p.z)) else { return true };
+        let column = chunk.under_sky(p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
         let mut weakest = f32::INFINITY;
         let mut above = Block::Air;
-        for &block in chunk.under_sky(p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE)).iter().take(p.y as usize + 1).rev() {
+        let mut carries = UPRIGHT;
+        for &block in column.iter().take(p.y as usize + 1).rev() {
             if !block.goes_on() {
-                let floats = above.is_any_ice() && block.is_wet();
-                return floats && weight < weakest * UPRIGHT * EASY;
+                if !(above.is_any_ice() && block.is_wet()) {
+                    carries = 1.0 / REACH as f32;
+                }
+                break;
             }
             weakest = weakest.min(block.bearing().map_or(0.0, |b| b.1));
             above = block;
         }
-        weight < weakest * UPRIGHT * EASY
+        weakest.is_finite() && weight < weakest * carries * EASY
     }
 
     /// Something changed, so others may fall.
@@ -1001,7 +1006,7 @@ mod tests {
         assert!(world.bears_easily(ground, 10.0) && !world.bears_easily(ground, 100.0));
         let bridge = ground + IVec3::Y * 4;
         world.set(bridge, Block::Planks);
-        assert!(!world.bears_easily(bridge, 0.1));
+        assert!(world.bears_easily(bridge, 0.01) && !world.bears_easily(bridge, 1.0));
         world.set(ground, Block::Water);
         world.set(ground + IVec3::Y, Block::ThickIce);
         assert!(world.bears_easily(ground + IVec3::Y, 10.0), "it floats");
