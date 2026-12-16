@@ -765,7 +765,9 @@ impl Animal {
     /// What it's like from afar.
     pub(crate) fn roamer(&self) -> Roamer {
         let Self { kind, food, health, hibernating, life, carries, .. } = *self;
-        Roamer { kind, pos: self.pos.xz(), food, health, hibernating, life, carries, near: None }
+        // A spider goes back to where it lives.
+        let pos = self.nest().unwrap_or(self.pos).xz();
+        Roamer { kind, pos, food, health, hibernating, life, carries, near: None }
     }
 
     /// Whether predators hunt it. Those in burrows are safe.
@@ -1297,8 +1299,8 @@ impl Sim {
             let stays = a.life.tame || crowd.distance(a.pos.xz()) < gone;
             if !stays && spawning {
                 // What flies gets to where it's going: a goose isn't left on land.
-                let to = a.flight.as_ref().map(|f| f.to).or(a.nest()).unwrap_or(a.pos).xz();
-                far.push(Roamer { pos: to, ..a.roamer() });
+                let r = a.roamer();
+                far.push(Roamer { pos: a.flight.as_ref().map_or(r.pos, |f| f.to.xz()), ..r });
             }
             stays
         });

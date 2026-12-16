@@ -734,11 +734,11 @@ impl Land {
         lairs.iter().copied().filter(|l| away(l) < far).min_by(|a, b| away(a).total_cmp(&away(b)))
     }
 
-    /// The closest place to a point where cave spiders live, if there's one within so many blocks along x and z.
-    pub(crate) fn nest_near(&self, at: Point, far: i32) -> Option<SpiderNest> {
-        let corner = at.floor().as_ivec3() - far;
-        let nests = self.terrain.nests(corner.x, corner.z, 2 * far + 1).into_iter();
-        let away = |n: &SpiderNest| at.distance(n.at.as_vec3());
+    /// The closest place where cave spiders live, as seen from above, if there's one within so many blocks along x and z.
+    pub(crate) fn nest_near(&self, at: Flat, far: i32) -> Option<SpiderNest> {
+        let corner = at.floor().as_ivec2() - far;
+        let nests = self.terrain.nests(corner.x, corner.y, 2 * far + 1).into_iter();
+        let away = |n: &SpiderNest| at.distance(Point::from(n.at.as_vec3() + 0.5).xz());
         nests.min_by(|a, b| away(a).total_cmp(&away(b)))
     }
 

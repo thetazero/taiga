@@ -414,7 +414,7 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
             Part::new(at + Vec3::new(-wide, low, -wide), at + Vec3::new(wide, high, wide))
         })
     };
-    let sacs = [((0.34, 0.36), 0.2), ((0.7, 0.3), 0.14), ((0.64, 0.7), 0.22), ((0.26, 0.74), 0.13)];
+    let sacs = [((0.32, 0.34), 0.16), ((0.72, 0.28), 0.11), ((0.66, 0.68), 0.17), ((0.26, 0.76), 0.1)];
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
 }
 

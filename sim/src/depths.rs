@@ -62,7 +62,7 @@ const NESTS_APART: f32 = 45.0;
 /// How likely one lives by itself in any other place.
 const LONERS: f32 = 0.08;
 /// How far from the middle of a nest webs are.
-const WEBS: f32 = 10.0;
+const WEBS: f32 = 12.0;
 
 /// The lowest and highest y of what's hollow, in a column.
 type Span = [i32; 2];
@@ -160,11 +160,11 @@ impl System {
         let dense = 1.0 - far / WEBS;
         let on_floor = match random(0) {
             r if r < 0.5 * dense * dense => Some(Block::SpiderEggs),
-            r if r < 0.6 * dense => Some(Block::Web),
+            r if r < 1.1 * dense => Some(Block::Web),
             _ => None,
         };
         // They hang down from the ceiling, some farther than others.
-        let hangs = random(1) < 1.2 * dense && high > low + 1;
+        let hangs = random(1) < 2.0 * dense && high > low + 1;
         let farther = hangs && random(2) < 0.5 && high > low + 4;
         [on_floor.map(|b| (low, b)), hangs.then_some((high, Block::Web)), farther.then_some((high - 1, Block::Web))]
     }
@@ -798,8 +798,8 @@ mod tests {
             let each: Vec<_> = cells.map(|at| system.webs(1, at, 20, [20, 30]).iter().flatten().count()).collect();
             each.iter().sum::<usize>() as f32 / each.len() as f32
         };
-        assert!(count(0.0..4.0) > 2.0 * count(6.0..10.0) && count(6.0..10.0) > 0.0);
-        assert_eq!(count(10.0..40.0), 0.0);
+        assert!(count(0.0..4.0) > 2.0 * count(8.0..12.0) && count(8.0..12.0) > 0.0);
+        assert_eq!(count(12.0..40.0), 0.0);
         assert_eq!(system.webs(1, (20, 20), 20, [20, 20]), [None; 3], "there's no room");
     }
 

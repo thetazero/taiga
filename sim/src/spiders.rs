@@ -41,6 +41,8 @@ const CRAWLS: f32 = 0.9;
 /// How far from home they crawl about, in blocks, and seconds between that.
 const STRAYS: f32 = 9.0;
 const RESTS: (f32, f32) = (4.0, 16.0);
+/// How far they get from home at most when they're roused, about, in blocks.
+const LEAVES: i32 = 64;
 /// How many cells they look at for a way, at most, and seconds until they look again.
 const MOST: usize = 3000;
 const LOOKS: (f32, f32) = (0.6, 1.1);
@@ -279,7 +281,7 @@ impl Sim {
             return;
         }
         let home = *spider.crawl.home.get_or_insert_with(|| {
-            let nest = self.world.land.nest_near(spider.pos, 2 * STRAYS as i32);
+            let nest = self.world.land.nest_near(spider.pos.xz(), LEAVES);
             nest.map_or(here, |n| n.at)
         });
         for left in [&mut spider.until_attack, &mut spider.crawl.until_look, &mut spider.crawl.until_web] {
@@ -408,11 +410,10 @@ impl Sim {
         if players.distance(r.pos) > near {
             return None;
         }
-        // It's known by where that is from above. Others are far from there.
-        let nest = self.world.land.nest_near(r.pos.with_y(0.0), 2)?;
+        let nest = self.world.land.nest_near(r.pos, LEAVES)?;
         let random = &mut self.animals.random;
         let steps = random.between(0.0, 14.0) as usize;
-        let open = (0..4).map(|y| nest.at + IVec3::Y * y).find(|&p| self.world.toll(p, false).is_some())?;
+        let open = (0..8).map(|y| nest.at + IVec3::Y * y).find(|&p| self.world.toll(p, false).is_some())?;
         let at = self.world.stray(open, steps, random).pop().unwrap_or(open);
         let middle = Point::from(at.as_vec3() + 0.5);
         let is_seen = self.those_up().any(|p| {

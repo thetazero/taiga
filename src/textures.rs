@@ -546,7 +546,7 @@ pub const FUR: [u8; 21] = [
 pub const DRAGON: [u8; 5] = [DragonScales as u8, DragonBelly as u8, DragonWing as u8, Horn as u8, Beak as u8];
 
 /// Of cave spiders: their shells, their legs and their fangs.
-pub const SPIDER: [u8; 3] = [SpiderShell as u8, SpiderLeg as u8, Beak as u8];
+pub const SPIDER: [u8; 3] = [SpiderShell as u8, SpiderLeg as u8, Horn as u8];
 
 /// Of frost walkers.
 pub const SNOW: u8 = Snow as u8;
