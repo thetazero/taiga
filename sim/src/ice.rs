@@ -8,9 +8,11 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::HashMap;
 use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water, index};
 use crate::noise::noise_over;
+use crate::places::same;
 use crate::snow::Past;
+use crate::standing::add_up;
 use crate::water::FLOODS;
-use crate::{Block, Player, Point, Sim, Sled, Sound, World};
+use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 
@@ -25,8 +27,9 @@ const THICK: f32 = 0.7;
 const PATCHY: f32 = 0.35;
 /// And by how many blocks besides.
 const EARLY: f32 = 0.06;
-/// How much thicker it has to be for each weight that the player carries, or that's on a sled. White ice carries
-/// anything.
+/// The weight that any of it carries: a player with a bit on them. And how much thicker it has to be for each more than
+/// that. White ice carries anything.
+const UNNOTICED: f32 = 20.0;
 const CARRIES_LOAD: f32 = 0.004;
 /// How much thicker than it has to be it creaks, in blocks.
 const CREAKS: f32 = 0.08;
@@ -71,6 +74,12 @@ impl World {
         let first =
             (water.ice.min(1.0) - (water.top + water.warm) * EARLY / UNFROZEN) * (1.0 + PATCHY * patch) + EARLY * patch;
         first.min(1.0) + (water.ice - 1.0).max(0.0)
+    }
+
+    /// How thick the ice is on the water that this is the top of.
+    fn ice_thickness(&self, p: IVec3) -> Option<f32> {
+        let waters = self.waters.get(&ChunkPos::of_block(p.x, p.z))?;
+        waters.get(index(p.x, p.z)).map(|&water| self.ice_at(p, water))
     }
 
     /// Put the ice there is on this water, by its topmost block.
@@ -231,6 +240,11 @@ pub(crate) fn frozen(thick: f32) -> Block {
     }
 }
 
+/// How thick ice has to be to carry a weight.
+fn carries(weight: f32) -> f32 {
+    CARRIES + CARRIES_LOAD * (weight - UNNOTICED).max(0.0)
+}
+
 /// Ice that isn't on water.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Melting {
@@ -267,44 +281,31 @@ impl Sim {
         }
     }
 
-    /// Ice that isn't thick creaks and then breaks under what players carry, and under sleds. Call it after they
-    /// moved.
+    /// Ice that isn't thick creaks and then breaks under who and what rests on it. Call it after they moved.
     pub(crate) fn strain_ice(&mut self) {
-        let sleds = self.sleds.iter().filter(|s| s.on_ground).map(|s| (s.body(), s.previous_pos, s.load()));
-        let players = self.those_up().map(|p| p.player).filter(|p| p.on_ground && !p.aboard);
-        let resting: Vec<_> = sleds.chain(players.map(|p| (p.body(), p.previous_pos, p.load))).collect();
-        for (body, previous_pos, load) in resting {
-            self.strain_under(&body, previous_pos, load);
-        }
-    }
-
-    fn strain_under(&mut self, body: &Body, previous_pos: Point, load: f32) {
-        let pos = body.pos;
-        if load <= 0.0 {
-            return;
-        }
-        let needed = CARRIES + CARRIES_LOAD * load;
-        let under = (pos.y - 0.1).floor() as i32;
-        let mut strained = None;
-        for p in surface_under(&self.world, body) {
-            // Snow may lie on it, but anything else would spread the load.
-            let on_it =
-                under >= p.y && (p.y + 1..=under).all(|y| self.world.at(p.with_y(y)).is_some_and(Block::is_snow));
-            if !on_it || self.world.at(p) != Some(Block::Ice) {
+        let resting = self.resting();
+        let mut creaks = Vec::new();
+        for (&p, &weight) in add_up(&resting).iter() {
+            // It may be on snow that's a whole block.
+            let mut ice = p;
+            while self.world.at(ice).is_some_and(Block::is_snow) {
+                ice.y -= 1;
+            }
+            let Some(thick) = self.world.ice_thickness(ice).filter(|_| self.world.at(ice) == Some(Block::Ice)) else {
                 continue;
-            }
-            let waters = self.world.waters.get(&ChunkPos::of_block(p.x, p.z));
-            let Some(&water) = waters.and_then(|w| w.get(index(p.x, p.z))) else { continue };
-            let thick = self.world.ice_at(p, water);
+            };
+            let needed = carries(weight);
             if thick < needed {
-                self.block_noise(Sound::Break, Block::Ice, p);
-                self.world.break_ice(p);
-            } else if thick < needed + CREAKS {
-                strained = Some(p);
+                self.block_noise(Sound::Break, Block::Ice, ice);
+                self.world.break_ice(ice);
+            } else if weight > UNNOTICED && thick < needed + CREAKS {
+                creaks.push((p, ice));
             }
         }
-        if let Some(p) = strained.filter(|_| pos.floor() != previous_pos.floor()) {
-            self.block_noise(Sound::Creak, Block::Ice, p);
+        for resting in resting.iter().filter(|r| r.moved) {
+            if let Some((_, ice)) = creaks.iter().find(|(p, _)| resting.on.iter().any(|(on, _)| same(*on, *p))) {
+                self.block_noise(Sound::Creak, Block::Ice, *ice);
+            }
         }
     }
 
@@ -371,5 +372,19 @@ impl Sim {
             }
         }
         heat
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_has_to_be_thicker_for_more() {
+        assert_eq!(carries(0.0), CARRIES);
+        assert_eq!(carries(UNNOTICED), CARRIES);
+        assert!(carries(40.0) > carries(30.0) && carries(30.0) > CARRIES);
+        // A full sled needs white ice.
+        assert!(carries(180.0) > THICK);
     }
 }

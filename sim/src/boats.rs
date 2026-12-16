@@ -31,8 +31,6 @@ const BEARS: f32 = 45.0;
 const END_BEARS: f32 = 20.0;
 /// How deep it's in the water with nothing in it, at least.
 const SHALLOWEST: f32 = 0.08;
-/// The weight of the player, without what they carry.
-pub(crate) const BODY: f32 = 8.0;
 /// How uneven a load tips it over: about all of it on one side.
 const TIPS: f32 = 0.25;
 /// The most that any one thing in it adds to that, also the player: no two of them tip it.
@@ -362,7 +360,7 @@ impl Boat {
     }
 
     /// What bumps into things, and the section that each is of.
-    fn bodies(&self) -> Vec<(usize, Body)> {
+    pub(crate) fn bodies(&self) -> Vec<(usize, Body)> {
         let turn = Quat::from_rotation_y(-self.yaw);
         let mut bodies = Vec::new();
         for (i, s) in self.sections.iter().enumerate() {
@@ -985,7 +983,7 @@ impl Sim {
                     standing.push((someone.id, stood));
                 }
                 let at = seat.or(rides.then_some(stood));
-                bears.extend(at.map(|at| (at, BODY + someone.inventory.weight())));
+                bears.extend(at.map(|at| (at, someone.inventory.weight_with_body())));
                 if seat.is_some() && someone.is_up {
                     input.walk += someone.input.walk;
                     input.run |= someone.input.run;

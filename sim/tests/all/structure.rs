@@ -1,7 +1,9 @@
 use crate::common::{self, settle};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Point, Sim};
+use taiga_sim::food::{Batch, Stored};
+use taiga_sim::sleds::Loaded;
+use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Point, Sim, Sled};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -420,5 +422,40 @@ fn animals_do_not_blame_the_player_for_what_falls_on_them() {
         walls.iter().for_each(|&p| sim.world.set(p, Block::Air));
         run(&mut sim, 15);
         assert_eq!(sim.vitals.health, 100.0, "{kind:?}");
+    }
+}
+
+/// A bridge of planks holds whoever crosses it, but not a full cart, nor them with as much. They go down with it.
+#[test]
+fn bridges_bear_what_is_on_them() {
+    let log = Item::Block(Block::SpruceLog);
+    let holds = |logs: u32, cart: bool| {
+        let (mut sim, middle) = flat(Block::Dirt);
+        for x in -2i32..=2 {
+            for y in 0..if x.abs() == 2 { 4 } else { 0 } {
+                sim.world.set(middle + IVec3::new(x, y, 0), Block::Stone);
+            }
+            sim.world.set(middle + IVec3::new(x, 4, 0), Block::Planks);
+            sim.world.set(middle + IVec3::new(x, 5, 0), Block::SteelRailsX);
+        }
+        let on = middle.as_vec3() + Vec3::new(0.5, 5.2, 0.5);
+        if cart {
+            let mut cart = Sled::cart_at(on, 0.0);
+            let mut stored = Stored::new(log);
+            stored.pile.add(Batch { rot: 0.0, count: logs });
+            cart.crates[0] = Some(Loaded { stored: Some(stored), chest: None });
+            sim.sleds.push(cart);
+        } else {
+            sim.inventory.add(log, logs);
+            sim.player.pos = Point::from(on);
+        }
+        run(&mut sim, 5);
+        let y = if cart { sim.sleds[0].pos.y } else { sim.player.pos.y };
+        let there = sim.world.at(middle + IVec3::Y * 4) == Some(Block::Planks);
+        assert_eq!(there, y > middle.y as f32 + 4.0, "{y}");
+        there
+    };
+    for cart in [false, true] {
+        assert!(holds(1, cart) && !holds(40, cart), "cart: {cart}");
     }
 }
