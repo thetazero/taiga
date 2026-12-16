@@ -412,7 +412,7 @@ impl Sim {
         climate::hour(self.time)
     }
 
-    /// Starting from 1.
+    /// Counted from the start of the world, from 1. To show it, see `climate::year_and_day`.
     pub fn day(&self) -> u32 {
         day(self.time)
     }
