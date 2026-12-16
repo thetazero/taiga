@@ -55,8 +55,8 @@ jobs:
         # In seconds, as GitHub's own limits are in whole minutes. If it's too little, make the tests faster.
         run: |
           code=0
-          ${{ matrix.set }} timeout 370 cargo test --workspace --locked --no-fail-fast || code=$?
-          if [ $code = 124 ]; then echo "::error::The tests took more than 370 s. Make them faster."; fi
+          ${{ matrix.set }} timeout 290 cargo test --workspace --locked --no-fail-fast || code=$?
+          if [ $code = 124 ]; then echo "::error::The tests took more than 290 s. Make them faster."; fi
           exit $code
       - name: The server runs in its container
         if: matrix.name == 'test'
