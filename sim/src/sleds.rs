@@ -809,7 +809,8 @@ impl Sim {
             if self.world.at(sled.cell()).is_none() {
                 continue;
             }
-            let puller = self.animals.all.iter_mut().find(|a| a.life.id == id && !a.is_dead());
+            // A wild one gets rid of it.
+            let puller = self.animals.all.iter_mut().find(|a| a.life.id == id && a.life.tame && !a.is_dead());
             match puller {
                 Some(a) => a.pull = sled.be_pulled(&self.world, who, a.pos, a.pos - a.previous_pos, *weight),
                 None => sled.pulled = None,
