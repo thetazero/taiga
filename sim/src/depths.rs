@@ -6,7 +6,7 @@
 
 use crate::Block;
 use crate::animals::Random;
-use crate::caves::{self, Cave, Floor};
+use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::generate::{ground, under_bridge};
 use crate::hash::{HashMap, HashSet};
@@ -150,14 +150,14 @@ impl System {
     }
 
     /// All its floors in a square, but for that of the cave that it starts in.
-    pub(crate) fn floors(&self, seed: u32, x: i32, z: i32, width: i32) -> Vec<Floor> {
+    pub(crate) fn floors(&self, seed: u32, x: i32, z: i32, width: i32) -> Vec<caves::Floor> {
         let columns = (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
         let spans = columns.filter_map(|at| Some((at, self.hollows.get(&at)?)));
         let all = spans.flat_map(|(at, spans)| spans.iter().map(move |&span| (at, span)));
         all.filter(|&(at, span)| self.dripstone(seed, at, span)[0] == 0)
             .map(|((x, z), [y, _])| {
                 let fungi = floor_on(seed, (x, z), y).1 == Some(Block::CaveFungus);
-                Floor { at: IVec3::new(x, y, z), fungi }
+                caves::Floor { at: IVec3::new(x, y, z), fungi }
             })
             .collect()
     }
