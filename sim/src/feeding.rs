@@ -39,7 +39,7 @@ impl Plant {
         match self {
             Plant::Grass | Plant::Moss => LEAVES,
             Plant::Shrubs => HAY,
-            Plant::Mushrooms => Item::Mushroom.feeds(),
+            Plant::Mushrooms | Plant::Fungi => Item::Mushroom.feeds(),
             Plant::Berries => Berry::Blueberry.bush(true).harvested(),
         }
     }
@@ -103,7 +103,7 @@ mod tests {
             assert_eq!(berry.bush(true).worth(), 3.0 * Item::Berries(berry).feeds());
             assert_eq!(berry.bush(true).worth(), Plant::Berries.feeds());
         }
-        for block in [Block::Mushroom, Block::Shrub, Block::Sedge, Block::TallGrass4] {
+        for block in [Block::Mushroom, Block::CaveFungus, Block::Shrub, Block::Sedge, Block::TallGrass4] {
             let cut = all_drops(block, IVec3::ZERO);
             let cut: f32 = cut.iter().map(|(item, count)| item.feeds() * *count as f32).sum();
             assert_eq!(block.worth(), cut, "{block:?}");

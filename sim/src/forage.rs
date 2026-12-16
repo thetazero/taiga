@@ -20,7 +20,8 @@ impl Block {
 
     /// What grows on the ground that animals eat, besides tall grass.
     fn is_browsed(self) -> bool {
-        self.is_ripe_bush() || matches!(self, Block::Mushroom | Block::Shrub | Block::Sedge | Block::Reeds)
+        self.is_ripe_bush()
+            || matches!(self, Block::Mushroom | Block::CaveFungus | Block::Shrub | Block::Sedge | Block::Reeds)
     }
 }
 
@@ -35,13 +36,16 @@ pub enum Plant {
     /// And sedge.
     Shrubs,
     Mushrooms,
+    /// Those in caves.
+    Fungi,
 }
 
 /// How many kinds there are.
-pub(crate) const PLANTS: usize = 5;
+pub(crate) const PLANTS: usize = 6;
 
 impl Plant {
-    pub const ALL: [Plant; PLANTS] = [Plant::Grass, Plant::Berries, Plant::Moss, Plant::Shrubs, Plant::Mushrooms];
+    pub const ALL: [Plant; PLANTS] =
+        [Plant::Grass, Plant::Berries, Plant::Moss, Plant::Shrubs, Plant::Mushrooms, Plant::Fungi];
 
     /// Which of them a block is that animals eat.
     pub(crate) fn of(block: Block) -> Self {
@@ -50,8 +54,14 @@ impl Plant {
             _ if block.is_grazed() => Plant::Moss,
             Block::Shrub | Block::Sedge => Plant::Shrubs,
             Block::Mushroom => Plant::Mushrooms,
+            Block::CaveFungus => Plant::Fungi,
             _ => Plant::Grass,
         }
+    }
+
+    /// Whether it grows back while it's cold outside, too: it's never that cold in a cave.
+    pub(crate) fn grows_in_winter(self) -> bool {
+        self == Plant::Fungi
     }
 }
 
@@ -123,7 +133,7 @@ pub(crate) struct Forage {
     pub taken: ByChunk<PlaceSet<IVec3>>,
     /// Trees without bark.
     pub(crate) stripped: HashMap<ChunkPos, PlaceSet<IVec3>>,
-    /// What was seen being eaten: whether it's a tree, and `World::grass_age_at` there then.
+    /// What was seen being eaten: whether it's a tree, and `World::plant_age_at` there then.
     pub bitten: Places<IVec3, (bool, f64)>,
     /// What of that isn't loaded anymore, which is a tree if it isn't a plant. It's to be counted among the rest.
     pub left_behind: Vec<(IVec3, Option<Plant>)>,
@@ -206,6 +216,14 @@ impl World {
             };
             plants.push(Growth { p, block, rank: rank(seed, p) });
         }
+        // What's under all that.
+        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            let column = generated.whole_column(x, z);
+            for (y, &block) in column.iter().enumerate().filter(|(_, b)| **b == Block::CaveFungus) {
+                let p = corner + IVec3::new(x, y as i32, z);
+                plants.push(Growth { p, block, rank: rank(seed, p) });
+            }
+        }
         // To be looked up while the rest is changed.
         let before = self.forage.taken.remove(&pos).unwrap_or_default();
         let mut taken = PlaceSet::default();
@@ -259,7 +277,7 @@ impl World {
             let trees = self.forage.trees.remove(&pos).unwrap_or_default();
             for (growth, is_tree) in plants.iter().map(|g| (g, false)).chain(trees.iter().map(|g| (g, true))) {
                 let grows_back = if is_tree { TREE_REGROWS } else { GROWS_BACK };
-                let age = |then: f64| (self.grass_age_at(growth.p) - then) / DAY;
+                let age = |then: f64| (self.plant_age_at(growth.p, growth.block) - then) / DAY;
                 if self.forage.bitten.get(&growth.p).is_some_and(|b| age(b.1) > f64::from(grows_back)) {
                     self.forage.bitten.remove(&growth.p);
                 }
@@ -427,12 +445,18 @@ impl World {
         true
     }
 
+    /// For how long something has been growing, in seconds.
+    fn plant_age_at(&self, p: IVec3, block: Block) -> f64 {
+        if Plant::of(block).grows_in_winter() { self.time } else { self.grass_age_at(p) }
+    }
+
     /// A plant is about to be picked. It grows back like one that was eaten.
     pub(crate) fn pick(&mut self, p: IVec3) {
         let pos = ChunkPos::of_block(p.x, p.z);
         let is_here = |g: &Growth| same(g.p, p) && g.block.is_browsed() && self.at(p) == Some(g.block);
         if self.forage.plants.get(&pos).is_some_and(|all| all.iter().any(is_here)) {
-            self.forage.bitten.insert(p, (false, self.grass_age_at(p)));
+            let block = self.at(p).unwrap_or_default();
+            self.forage.bitten.insert(p, (false, self.plant_age_at(p, block)));
             self.forage.taken.or_default(pos).insert(p);
         }
     }
@@ -450,7 +474,8 @@ impl World {
 
     /// Eat what was found near an animal.
     pub(crate) fn eat(&mut self, p: IVec3, is_tree: bool) {
-        self.forage.bitten.insert(p, (is_tree, self.grass_age_at(p)));
+        let block = self.at(p).unwrap_or_default();
+        self.forage.bitten.insert(p, (is_tree, self.plant_age_at(p, block)));
         if is_tree {
             return self.set_stripped(p, true);
         }

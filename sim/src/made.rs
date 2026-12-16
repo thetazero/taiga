@@ -5,7 +5,7 @@
 //! middle of every square of `LAKES`. The rest is there once: `RIVER`, `HOT_SPRING`, `POND`, `BOG`, `HILL`, with a cave
 //! in it, and `MOUNTAIN`.
 
-use crate::caves::{Cave, Hollow};
+use crate::caves::{Cave, Floor, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::depths::SpiderNest;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
@@ -264,6 +264,9 @@ impl Terrain for Made {
                     chunk.set(x - ox, y, z - oz, Block::Air);
                 }
             }
+            for Floor { at, .. } in cave.floors(SALT, ox, oz, SIZE).filter(|f| f.fungi) {
+                chunk.set(at.x - ox, at.y, at.z - oz, Block::CaveFungus);
+            }
         }
         // Those outside of it can reach into it.
         let cells = |o: i32| (o - TREE_CELL).div_euclid(TREE_CELL)..=(o + SIZE + TREE_CELL).div_euclid(TREE_CELL);
@@ -378,6 +381,10 @@ impl Terrain for Made {
         if near(x, HILL.x) && near(z, HILL.y) { vec![Rc::new(cave())] } else { Vec::new() }
     }
 
+    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor> {
+        self.caves(x, z, width).iter().flat_map(|c| c.floors(SALT, x, z, width)).collect()
+    }
+
     fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
         Arc::default()
     }
@@ -481,6 +488,12 @@ impl Terrain for Around {
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
         let by = laps(x, z);
         Made.caves(x - by.x, z - by.y, width).iter().map(|cave| Rc::new(cave.moved(by))).collect()
+    }
+
+    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor> {
+        let by = laps(x, z);
+        let floors = Made.cave_floors(x - by.x, z - by.y, width).into_iter();
+        floors.map(|f| Floor { at: f.at + IVec3::new(by.x, 0, by.y), ..f }).collect()
     }
 
     fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {

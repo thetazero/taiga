@@ -262,6 +262,8 @@ saved! {
         moss: f32,
         shrubs: f32,
         mushrooms: f32,
+        fungi: f32,
+        gnats: f32,
         trees: f32,
         water: f32,
         tidbits: f32,

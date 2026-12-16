@@ -318,7 +318,7 @@ fn many_plants_give_fiber() {
         (Block::TallGrass3, 10, 10),
         (Block::Fireweed, 10, 10),
         (Block::Sedge, 10, 10),
-        (Block::Shrub, 1, 9),
+        (Block::Shrub, 10, 10),
         (Block::WildFlax, 20, 20),
         (Block::RipeBarley, 20, 20),
         (Block::Mushroom, 0, 0),

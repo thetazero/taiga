@@ -395,17 +395,21 @@ impl Sim {
         let open = (0..8).map(|y| nest.at + IVec3::Y * y).find(|&p| self.world.toll(p, false).is_some())?;
         let at = self.world.stray(open, steps, random).pop().unwrap_or(open);
         let middle = Point::from(at.as_vec3() + 0.5);
-        let is_seen = self.those_up().any(|p| {
-            let (eye, far) = (p.player.eye(1.0), p.player.pos.distance(middle));
-            far < UNSEEN || far < TURNS_UP && is_clear(&self.world, eye, middle)
-        });
-        if is_seen {
+        if self.would_see(middle) {
             return None;
         }
         let mut spider = put_at(&self.world, at, Vec3::Y);
         spider.crawl.home = Some(nest.at);
         spider.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
         Some(spider)
+    }
+
+    /// Whether a player would notice what turns up here, in a cave.
+    pub(crate) fn would_see(&self, at: Point) -> bool {
+        self.those_up().any(|p| {
+            let (eye, far) = (p.player.eye(1.0), p.player.pos.distance(at));
+            far < UNSEEN || far < TURNS_UP && is_clear(&self.world, eye, at)
+        })
     }
 }
 
