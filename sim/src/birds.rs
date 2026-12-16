@@ -213,9 +213,11 @@ impl World {
 
     /// Whether an animal sleeps under the snow, out of sight.
     pub fn is_under_snow(&self, animal: &Animal) -> bool {
-        if animal.kind != Kind::Grouse || !animal.asleep || animal.is_dead() {
-            return false;
-        }
+        animal.kind == Kind::Grouse && animal.asleep && !animal.is_dead() && self.is_buried(animal)
+    }
+
+    /// Whether there's snow over all of an animal.
+    fn is_buried(&self, animal: &Animal) -> bool {
         let feet = animal.pos.floor().as_ivec3();
         let mut top = feet.y as f32;
         for y in feet.y..=feet.y + 1 {
@@ -404,7 +406,7 @@ impl Sim {
 
     /// Set off to a point, and stay there for some seconds, or a songbird for less. Returns whether it gets there.
     pub(crate) fn fly_to(&mut self, bird: &mut Animal, to: Point, stays: f32, hurries: bool) -> bool {
-        let (start, under_snow) = (bird.pos, self.world.is_under_snow(bird));
+        let (start, under_snow) = (bird.pos, self.world.is_buried(bird));
         // Of snow that fell on it.
         bird.climb_out(&self.world);
         bird.flight = bird.plan_flight(&self.world, to);

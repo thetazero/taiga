@@ -247,7 +247,6 @@ fn animals(all: &[Animal]) -> Vec<SavedAnimal> {
 impl Sim {
     /// All but the chunks.
     fn state(&self) -> State {
-        let (p, v) = (&self.player, &self.vitals);
         let mut drops = Vec::new();
         let dropped = |item: Item, b: food::Batch, pos: DVec3| Dropped {
             item: item.name().into(),
@@ -256,14 +255,13 @@ impl Sim {
             pos,
             ..Dropped::default()
         };
-        let inventory = without_line(&self.inventory, self.line.as_ref());
-        drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, p.pos.into())));
-        let mut guests = Vec::new();
-        for p in self.others.iter().chain(&self.away) {
+        let mut saved = |p: &Person| {
             let (guest, inventory) = guest(p);
             drops.extend(inventory.spilled().iter().map(|&(item, b)| dropped(item, b, guest.pos)));
-            guests.push(guest);
-        }
+            guest
+        };
+        let me = saved(&self.as_person());
+        let mut guests: Vec<_> = self.others.iter().chain(&self.away).map(saved).collect();
         guests.sort_by_key(|g| g.id);
         drops.extend(self.drops.iter().map(|d| Dropped {
             age: d.age.max(0.0),
@@ -298,27 +296,10 @@ impl Sim {
             hardcore: self.rules.hardcore,
             cheats: self.rules.cheats,
             time: self.time,
-            pos: p.body.unwrap_or(p.pos).into(),
-            yaw: p.yaw,
-            pitch: p.pitch,
-            // So that loading doesn't break a fall.
-            falling: p.velocity.y.min(0.0),
-            health: v.health,
-            warmth: v.warmth,
-            food: v.food,
-            death: self.death.map(Into::into),
-            died_at: self.died_at,
-            winters: self.winters,
-            won: self.won,
-            bed: self.bed,
-            chair: p.chair,
-            inventory: slots(&inventory),
-            selected: self.inventory.selected() as u32,
+            chair: self.player.chair,
             grass_age: world.grass_age,
             warm_age: world.warm_age.to_vec(),
             ecology_time: ecology.time,
-            waypoints: waypoints(&self.waypoints),
-            deaths: self.deaths.clone(),
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
             engines: self.engines.iter().map(|(&at, e)| Engine { at, way: e.way, fuel: e.fuel }).collect(),
             torches: self
@@ -444,7 +425,7 @@ impl Sim {
             caught_up,
             caught_up_at: world.time,
             guests,
-            player: self.id.0,
+            ..State::of(me)
         }
     }
 
@@ -532,26 +513,13 @@ impl Sim {
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
         self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore };
         self.time = state.time;
-        // That's a bit over the ground.
-        (self.player.pos, self.player.previous_pos) = (state.pos.into(), state.pos.into());
-        (self.player.yaw, self.player.pitch, self.player.velocity.y) = (state.yaw, state.pitch, state.falling);
-        (self.vitals.health, self.vitals.warmth, self.vitals.food) = (state.health, state.warmth, state.food);
-        if let Some(death) = &state.death {
-            self.vitals.health = 0.0;
-            (self.death, self.died_at) = (Some(death_named(death)), state.died_at);
-        }
-        (self.winters, self.won, self.bed) = (state.winters, state.won, state.bed);
+        self.trade(&mut unguest(&state.me(), unclear));
         (self.player.chair, self.player.seated) = (state.chair, state.chair.is_some());
-        fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);
-        self.inventory.select(state.selected as usize);
         self.world.grass_age = state.grass_age;
         for (age, saved) in self.world.warm_age.iter_mut().zip(&state.warm_age) {
             *age = *saved;
         }
-        self.waypoints = state.waypoints.iter().map(waypoint).collect();
-        self.id = PlayerId(state.player);
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
-        self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.engines.extend(state.engines.iter().map(|e| (e.at, crate::engines::Engine::new(e.way, e.fuel))));
         for t in &state.torches {
@@ -898,7 +866,27 @@ fn without_line(inventory: &Inventory, line: Option<&Line>) -> Inventory {
     inventory
 }
 
-/// Also returns all that they have. There may have been no room for some of it.
+/// `State` has the same for who's right here as a `Guest` has. All of those fields go here, or it doesn't compile.
+macro_rules! shared {
+    ($($field:ident)*) => {
+        impl State {
+            /// With only what's of a player in it.
+            fn of(me: Guest) -> Self {
+                Self { player: me.id, $($field: me.$field,)* ..Self::default() }
+            }
+
+            fn me(&self) -> Guest {
+                Guest { id: self.player, $($field: self.$field.clone(),)* }
+            }
+        }
+    };
+}
+
+shared! {
+    pos yaw pitch falling health warmth food death died_at winters won bed inventory selected waypoints deaths
+}
+
+/// What's saved of any player. Also returns all that they have. There may have been no room for some of it.
 fn guest(p: &Person) -> (Guest, Inventory) {
     let inventory = without_line(&p.inventory, p.line.as_ref());
     let guest = Guest {
@@ -906,6 +894,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         pos: p.player.body.unwrap_or(p.player.pos).into(),
         yaw: p.player.yaw,
         pitch: p.player.pitch,
+        // So that loading doesn't break a fall.
         falling: p.player.velocity.y.min(0.0),
         health: p.vitals.health,
         warmth: p.vitals.warmth,
@@ -925,7 +914,8 @@ fn guest(p: &Person) -> (Guest, Inventory) {
 
 fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     let mut p = Person::new(PlayerId(g.id), g.pos);
-    p.player.previous_pos = p.player.pos;
+    // That's a bit over the ground already.
+    (p.player.pos, p.player.previous_pos) = (g.pos.into(), g.pos.into());
     (p.player.yaw, p.player.pitch, p.player.velocity.y) = (g.yaw, g.pitch, g.falling);
     (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
     if let Some(death) = &g.death {
@@ -1183,6 +1173,20 @@ mod tests {
             let again = unloaded(&loaded(&put), &mut unclear);
             assert_eq!((again.block(), unclear.len()), (block, 0));
         }
+    }
+
+    #[test]
+    fn everyone_keeps_the_same_whoever_is_here() {
+        let mut state = everything().0;
+        // Berries have kinds since the first version.
+        state.inventory.slots.truncate(1);
+        state.inventory.old.clear();
+        state.guests = vec![Guest { id: state.player + 1, ..state.me() }];
+        let save = Save { state, ..Save::default() };
+        let (sim, _) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
+        let now = sim.save().state;
+        assert_eq!((now.guests.len(), &now.guests[0]), (1, &save.state.guests[0]));
+        assert_eq!(Guest { id: now.player + 1, ..now.me() }, now.guests[0]);
     }
 
     /// If this fails, then so will loading the worlds of players. What it loads is never to be written again.

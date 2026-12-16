@@ -92,6 +92,11 @@ macro_rules! own {
         }
 
         impl Sim {
+            /// The one whose turn it is, as someone whose turn it isn't.
+            pub(crate) fn as_person(&self) -> Person {
+                Person { $($field: self.$field.clone(),)* here: self.heat.here }
+            }
+
             /// Have it be another's turn, in exchange.
             pub(crate) fn trade(&mut self, other: &mut Person) {
                 $(std::mem::swap(&mut self.$field, &mut other.$field);)*
