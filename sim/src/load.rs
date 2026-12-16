@@ -110,7 +110,7 @@ impl Sim {
 }
 
 /// How much of a weight is too much to not notice.
-pub(crate) fn too_heavy(weight: f32) -> f32 {
+fn too_heavy(weight: f32) -> f32 {
     (weight - LIGHT).max(0.0)
 }
 
