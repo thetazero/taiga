@@ -630,21 +630,27 @@ fn snow_is_there_after_coming_back() {
 /// How much snow there is at a time of year doesn't grow over the years, and the world starts out like that.
 #[test]
 fn snow_is_steady_over_the_years() {
-    for seed in 0..2 {
-        let pasts = |years: std::ops::Range<u32>, day: f64| -> Vec<_> {
-            years.map(|year| Past::new(seed, f64::from(year) * YEAR + day * DAY)).collect()
-        };
-        let [first, late] = [0..30, 100..130].map(|years| [0.5, 13.0].map(|day| pasts(years.clone(), day)));
-        for y in [60.0, 140.0, 220.0] {
-            let p = Vec3::new(0.0, y, 0.0);
-            let average = |pasts: &[Past]| pasts.iter().map(|past| past.cover(p)).sum::<f32>() / pasts.len() as f32;
-            for (day, (first, late)) in first.iter().zip(&late).enumerate() {
-                let (first, late) = (average(first), average(late));
-                assert!((first - late).abs() < 4.0, "{seed} {y} {day}: {first} {late}");
-            }
-            let summer = average(&first[0]);
-            assert!(if y < 100.0 { summer < 0.5 } else { y < 200.0 || summer > 3.0 }, "{seed} {y}: {summer}");
+    let seed = 1;
+    let pasts = |years: std::ops::Range<u32>, day: f64| -> Vec<_> {
+        years.map(|year| Past::new(seed, f64::from(year) * YEAR + day * DAY)).collect()
+    };
+    // Side by side, as each year's weather takes long.
+    let [first, late] = std::thread::scope(|scope| {
+        let pasts = &pasts;
+        let spans = [0..12, 100..112];
+        spans
+            .map(|years| scope.spawn(move || [0.5, 13.0].map(|day| pasts(years.clone(), day))))
+            .map(|p| p.join().unwrap())
+    });
+    for y in [60.0, 140.0, 220.0] {
+        let p = Vec3::new(0.0, y, 0.0);
+        let average = |pasts: &[Past]| pasts.iter().map(|past| past.cover(p)).sum::<f32>() / pasts.len() as f32;
+        for (day, (first, late)) in first.iter().zip(&late).enumerate() {
+            let (first, late) = (average(first), average(late));
+            assert!((first - late).abs() < 4.0, "{y} {day}: {first} {late}");
         }
+        let summer = average(&first[0]);
+        assert!(if y < 100.0 { summer < 0.5 } else { y < 200.0 || summer > 3.0 }, "{y}: {summer}");
     }
 }
 

@@ -1891,7 +1891,7 @@ mod tests {
     fn friends_join_over_the_network_and_find_their_things_again() {
         let folder = std::env::temp_dir().join(format!("taiga-friends-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut host = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, UNNAMED).unwrap();
+        let mut host = Client::start(Start::New(file.clone(), 1, Rules::default()), 1, UNNAMED).unwrap();
         // It's closed until then.
         assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
         host.open();
@@ -1933,7 +1933,7 @@ mod tests {
         }
         drop((host, a, b));
         assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
-        let mut host = Client::start(Start::Load(file), 2, UNNAMED).unwrap();
+        let mut host = Client::start(Start::Load(file), 1, UNNAMED).unwrap();
         host.open();
         play_all(&mut [&mut host], Input::default(), |all| all[0].opened().is_some());
         let a = friend(11);

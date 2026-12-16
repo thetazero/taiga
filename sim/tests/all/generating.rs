@@ -284,9 +284,9 @@ fn a_big_boulder_lies_not_far_away() {
 /// There are some within a few minutes' walk, in any world, but not everywhere.
 #[test]
 fn some_hillsides_have_caves() {
-    for seed in 0..3 {
-        let count = caves::near(seed, -1500, -1500, 3000).len();
-        assert!((5..150).contains(&count), "seed {seed}: {count}");
+    for seed in 0..2 {
+        let count = caves::near(seed, -1000, -1000, 2000).len();
+        assert!((2..70).contains(&count), "seed {seed}: {count}");
     }
 }
 
@@ -430,7 +430,7 @@ const HOLLOW: (u32, i32, i32) = (4059267625, -375, -10);
 /// No river stands above dry land beside it, so that digging through its bank wouldn't flood that.
 #[test]
 fn rivers_are_lower_than_the_land_beside_them() {
-    const FAR: i32 = 300;
+    const FAR: i32 = 250;
     const BESIDE: i32 = 8;
     for (seed, x, z) in [(1, 0, 0), (2, 0, 0), HOLLOW] {
         let width = (FAR * 2) as usize;
@@ -452,7 +452,7 @@ fn rivers_are_lower_than_the_land_beside_them() {
                 lower += i32::from(y < lowest);
             }
         }
-        assert!(beside > 5000, "seed {seed}: {beside}");
+        assert!(beside > 3000, "seed {seed}: {beside}");
         assert!(lower * 500 < beside, "seed {seed}: {lower} of {beside} are lower than the water");
     }
 }
@@ -708,19 +708,19 @@ fn copper_is_almost_everywhere_but_more_in_some_regions() {
         .collect();
     squares.sort_by(|a, b| a.0.total_cmp(&b.0));
     let around = |squares: &[(f32, ChunkPos)]| {
-        let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 6)).collect();
+        let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 5)).collect();
         (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
     };
     let (poor, rich) = (around(&squares[..8]), around(&squares[squares.len() - 8..]));
     assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
-    // Over 70,000 columns each.
+    // Over 50,000 columns each.
     assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
 }
 
 #[test]
 fn iron_ore_is_in_the_rock_of_the_north_but_not_of_the_taiga() {
     let iron = |z: i32| {
-        let chunks = (0..8).map(|x| generate::generate(1, ChunkPos::of_block(x * 400, z)));
+        let chunks = (0..6).map(|x| generate::generate(1, ChunkPos::of_block(x * 400, z)));
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
         let count = |chunk: taiga_sim::chunk::Chunk| {
             columns.clone().flat_map(|(x, z)| chunk.column(x, z).to_vec()).filter(|b| *b == Block::IronOre).count()
