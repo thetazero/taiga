@@ -25,7 +25,7 @@ use crate::wire::{In, Out};
 use crate::world::Change;
 use crate::{
     Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest, Player, Point,
-    Rules, Sim, Sled, Sleep, Vitals, Walker, Waypoint, World, food, torches, water,
+    Rules, Sim, Sled, Sleep, Vitals, Walker, Waypoint, World, food, tables, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -122,6 +122,7 @@ same! {
     blown: Places<IVec3, f32>,
     torches: Places<IVec3, torches::Placed>,
     crates: Places<IVec3, food::Stored>,
+    tables: Places<IVec3, tables::Laid>,
     open_chest: Option<OpenChest>,
     sleds: Vec<Sled>,
     walkers: Vec<Walker>,
@@ -168,6 +169,7 @@ const _: fn(Sim) = |sim| {
         blown: _,
         torches: _,
         crates: _,
+        tables: _,
         open_chest: _,
         sleds: _,
         walkers: _,
@@ -496,6 +498,11 @@ impl News {
         }
         for torch in same.torches.iter_mut().flat_map(|torches| torches.0.values_mut()) {
             torch.left = burns(torch.left, torches::FADES);
+        }
+        for laid in same.tables.iter_mut().flat_map(|tables| tables.0.values_mut()) {
+            for candle in laid.0.iter_mut().flatten().filter_map(|thing| thing.candle.as_mut()) {
+                candle.left = burns(candle.left, torches::FADES);
+            }
         }
         for engine in same.engines.iter_mut().flat_map(|engines| engines.0.values_mut()) {
             engine.fuel = part(engine.fuel, 1.0 / ENGINE_STEP);

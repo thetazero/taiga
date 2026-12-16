@@ -19,11 +19,12 @@ const WARMED: u32 = 8000;
 const KEPT_AT: f32 = 20.0;
 
 const PLANKS: Block = Block::Planks;
-const WALLS: [(&str, &[Block]); 4] = [
+const WALLS: [(&str, &[Block]); 5] = [
     ("1 plank", &[PLANKS]),
     ("2 planks", &[PLANKS; 2]),
     ("3 planks", &[PLANKS; 3]),
     ("Plank, air, plank", &[PLANKS, Block::Air, PLANKS]),
+    ("1 thatch", &[Block::Thatch]),
 ];
 
 /// A building, and nothing else that's warm.
@@ -166,6 +167,7 @@ fn blocks(out: &mut String) {
         ("Dirt", Block::Dirt),
         ("Clay", Block::Clay),
         ("Mud", Block::Mud),
+        ("Thatch", Block::Thatch),
         ("Window", Block::Window),
     ] {
         *out += &format!("| {name} | {} | {} |\n", duration(takes(block, 0.5)), duration(takes(block, 0.95)));
@@ -232,9 +234,13 @@ fn walled_in(out: &mut String) {
         for holes in [false, true] {
             let with = if holes { "a hole for smoke" } else { "no hole" };
             *out += &format!("\n## Walled-in fire, {name} of air, {with}\n\n{head}");
-            for (wall, block) in
-                [("Clay", Block::Clay), ("Planks", PLANKS), ("Mud", Block::Mud), ("Stone", Block::Stone)]
-            {
+            for (wall, block) in [
+                ("Clay", Block::Clay),
+                ("Planks", PLANKS),
+                ("Thatch", Block::Thatch),
+                ("Mud", Block::Mud),
+                ("Stone", Block::Stone),
+            ] {
                 let mut site = Site::new(size, &[block], &[block]);
                 if holes {
                     site.light(1);

@@ -6,8 +6,8 @@ use taiga_sim::generate::{Species, TREE_CELL};
 use taiga_sim::places::same;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{
-    Animal, Block, CANDLE, DAY, Input, Item, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE, TORCH,
-    Weather,
+    Animal, Block, CANDLE, DAY, Input, Item, LIT_CANDLE, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE,
+    TORCH, Weather,
 };
 
 /// In a closed room of stone, 5 by 3 by 5 blocks, looking north at a wall 2 blocks away.
@@ -339,29 +339,28 @@ fn eats_from_the_off_hand() {
 }
 
 #[test]
-fn candles_burn_for_long_where_they_stand() {
-    let (mut sim, feet) = in_room();
+fn candles_burn_for_long_on_walls() {
+    let (mut sim, _) = in_room();
     sim.inventory.add(Item::Wax, 1);
     sim.inventory.add(Item::Linen, 1);
     assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == CANDLE).unwrap()));
     let made = sim.inventory.count(CANDLE);
     assert!(made > 1, "a bunch");
     sim.inventory.take_in_hand(CANDLE);
-    // Not on the wall, but on the ground by it.
-    sim.player.look(0.0, -0.63);
-    let front = feet - IVec3::Z * 2;
+    let (_, front) = wall(&sim);
     click(&mut sim);
-    assert_eq!((sim.world.at(front), sim.inventory.count(CANDLE)), (Some(Block::Candle), made - 1));
+    assert_eq!((sim.world.at(front), sim.inventory.count(CANDLE)), (Some(Block::CandleNorth), made - 1));
 
     // It's lit with a torch.
     sim.inventory.add(LIT_TORCH, 1);
     sim.inventory.take_in_hand(LIT_TORCH);
+    sim.player.look(0.0, -0.14);
     assert_eq!(sim.target().map(|t| t.pos), Some(front));
     click(&mut sim);
-    assert_eq!(sim.world.at(front), Some(Block::LitCandle));
+    assert_eq!(sim.world.at(front), Some(Block::LitCandleNorth));
     wait(&mut sim, 250.0);
     assert_eq!(sim.inventory.count(LIT_TORCH), 0, "it has burned down");
-    assert_eq!(sim.world.at(front), Some(Block::LitCandle));
+    assert_eq!(sim.world.at(front), Some(Block::LitCandleNorth));
 
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.torches, sim.torches);
@@ -391,4 +390,41 @@ fn tallow_candles_fill_a_closed_room_with_smoke() {
             assert_eq!(smoke(1), 0.0, "it gathers under the ceiling");
         }
     }
+}
+
+#[test]
+fn candles_on_tables_burn_and_are_taken_back() {
+    let (mut sim, feet) = in_room();
+    let table = feet - IVec3::Z * 2;
+    sim.world.set(table, Block::BirchTable);
+    sim.inventory.add(LIT_CANDLE, 1);
+    sim.inventory.add(Item::Block(Block::Pot), 1);
+    sim.player.look(0.0, -0.4);
+    assert_eq!(sim.target().map(|t| t.pos), Some(table));
+    click(&mut sim);
+    assert_eq!((sim.world.at(table), sim.inventory.count(LIT_CANDLE)), (Some(Block::BirchLitTable), 0));
+    wait(&mut sim, 2.0);
+    let left = sim.candles_on_tables().next().unwrap().2.left;
+    assert!(left < TorchKind::Candle.lasts() as f32 - 1.0, "{left}");
+    // It isn't full, but that's what's looked at.
+    click(&mut sim);
+    assert_eq!((sim.world.at(table), sim.inventory.count(CANDLE)), (Some(Block::BirchTable), 1));
+}
+
+#[test]
+fn a_shelf_hangs_on_a_wall_and_a_candle_burns_on_it() {
+    let (mut sim, feet) = in_room();
+    let shelf = feet + IVec3::new(0, 1, -2);
+    sim.inventory.add(Item::Block(Block::LarchShelf), 1);
+    sim.player.look(0.0, 0.0);
+    click(&mut sim);
+    let put = sim.world.at(shelf);
+    assert_eq!((put, put.and_then(Block::shelf)), (Some(Block::LarchShelf), Some(IVec3::NEG_Z)));
+    sim.inventory.add(LIT_CANDLE, 1);
+    sim.inventory.take_in_hand(LIT_CANDLE);
+    click(&mut sim);
+    wait(&mut sim, 2.0);
+    assert_eq!(sim.world.at(shelf), Some(Block::LarchLitShelf));
+    let (cell, _, candle) = sim.candles_on_tables().next().unwrap();
+    assert!(same(cell, shelf) && candle.left < TorchKind::Candle.lasts() as f32 - 1.0);
 }

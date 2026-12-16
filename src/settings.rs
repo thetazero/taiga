@@ -1,11 +1,11 @@
 //! What the player can set in the menu. It's the same for all worlds.
 
 use crate::far;
-use std::ffi::OsString;
+use std::cmp::Reverse;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
-use taiga_sim::{PlayerId, UNNAMED};
+use taiga_sim::{PlayerId, UNNAMED, kept};
 
 pub const FILE: &str = "settings.txt";
 const IDENTITY_FILE: &str = "player.txt";
@@ -138,14 +138,28 @@ impl Settings {
         self.get(Setting::LowGraphics) != 0
     }
 
-    /// What isn't in the file, or makes no sense, is as it is by default.
-    pub fn load(file: &Path) -> Self {
-        let mut settings = Self::default();
-        for line in std::fs::read_to_string(file).unwrap_or_default().lines() {
+    /// What's in this file. If it isn't there yet, it's what was set last in one of these folders, where earlier versions
+    /// kept it. That's then in this file too, so that it no longer matters what's there.
+    pub fn load(file: &Path, earlier: &[PathBuf]) -> Self {
+        if file.exists() {
+            return Self::read(file).unwrap_or_default();
+        }
+        let Some(settings) = last(earlier, FILE, Self::read) else { return Self::default() };
+        if let Err(error) = settings.save(file) {
+            eprintln!("Couldn't save the settings: {error}");
+        }
+        settings
+    }
+
+    /// What isn't in the file, or makes no sense, is as it is by default. None if nothing in it does.
+    fn read(file: &Path) -> Option<Self> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let mut settings = None;
+        for line in text.lines() {
             let Some((name, value)) = line.split_once(": ") else { continue };
             let setting = Setting::ALL.into_iter().find(|s| s.name() == name);
             if let (Some(setting), Ok(value)) = (setting, value.trim().parse::<i32>()) {
-                settings.set(setting, value as f32);
+                settings.get_or_insert_with(Self::default).set(setting, value as f32);
             }
         }
         settings
@@ -155,6 +169,13 @@ impl Settings {
         let lines = Setting::ALL.map(|s| format!("{}: {}\n", s.name(), self.get(s)));
         std::fs::write(file, lines.concat())
     }
+}
+
+/// What's in the file of this name that was changed last, of those in these folders that make sense.
+fn last<T>(folders: &[PathBuf], name: &str, read: impl Fn(&Path) -> Option<T>) -> Option<T> {
+    let mut files: Vec<_> = folders.iter().map(|folder| folder.join(name)).collect();
+    files.sort_by_key(|file| Reverse(file.metadata().and_then(|about| about.modified()).ok()));
+    files.iter().find_map(|file| read(file))
 }
 
 /// Who the player is, and which world elsewhere they were in last.
@@ -167,15 +188,15 @@ pub struct Identity {
 
 impl Identity {
     /// Who plays on this computer, whichever version it is and wherever it's unpacked. If that isn't known yet, it's
-    /// whoever played in this folder, where earlier versions kept it, or else someone new.
-    pub fn load() -> Self {
-        Self::load_from(&identity_file(), Path::new(IDENTITY_FILE))
+    /// whoever played last in one of these folders, where earlier versions kept it, or else someone new.
+    pub fn load(earlier: &[PathBuf]) -> Self {
+        Self::load_from(&identity_file(), earlier)
     }
 
-    fn load_from(file: &Path, earlier: &Path) -> Self {
+    fn load_from(file: &Path, earlier: &[PathBuf]) -> Self {
         let new = || PlayerId(RandomState::new().hash_one(0).max(1));
         let someone_new = || Self { player: new(), address: String::new() };
-        Self::read(file).or_else(|| Self::read(earlier)).unwrap_or_else(someone_new)
+        Self::read(file).or_else(|| last(earlier, IDENTITY_FILE, Self::read)).unwrap_or_else(someone_new)
     }
 
     /// Nobody, if the file isn't there or doesn't say.
@@ -203,21 +224,7 @@ impl Identity {
 
 /// In the game's own folder only if there's no better place.
 fn identity_file() -> PathBuf {
-    let folder = kept_folder(std::env::consts::OS, |name| std::env::var_os(name));
-    folder.unwrap_or_default().join(IDENTITY_FILE)
-}
-
-/// Where this system keeps what belongs to whoever uses it, and not to one copy of a program.
-fn kept_folder(system: &str, var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    let var = |name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
-    let folder = match system {
-        "windows" => var("APPDATA"),
-        "macos" => var("HOME").map(|home| home.join("Library/Application Support")),
-        _ => var("XDG_DATA_HOME")
-            .filter(|folder| folder.is_absolute())
-            .or_else(|| var("HOME").map(|home| home.join(".local/share"))),
-    };
-    folder.map(|folder| folder.join("taiga"))
+    kept::folder().unwrap_or_default().join(IDENTITY_FILE)
 }
 
 #[cfg(test)]
@@ -229,52 +236,63 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("taiga-player-{}", std::process::id()));
         // Neither is there yet.
         let file = folder.join("kept/player.txt");
-        let [earlier, none] = ["0.4.0/player.txt", "0.6.0/player.txt"].map(|file| folder.join(file));
-        let new = Identity::load_from(&file, &none);
-        assert!(new.player != UNNAMED && new.player != Identity::load_from(&file, &none).player);
+        let earlier = [folder.join("0.4.0")];
+        let new = Identity::load_from(&file, &[]);
+        assert!(new.player != UNNAMED && new.player != Identity::load_from(&file, &earlier).player);
 
         // From an earlier version, they go on as who they were, and then don't need that file anymore.
         let old = Identity { player: PlayerId(7), address: "192.168.1.5".into() };
-        old.save_to(&earlier).unwrap();
+        old.save_to(&earlier[0].join(IDENTITY_FILE)).unwrap();
         let identity = Identity::load_from(&file, &earlier);
         assert_eq!(identity, old);
         identity.save_to(&file).unwrap();
-        assert_eq!(Identity::load_from(&file, &none), old);
+        assert_eq!(Identity::load_from(&file, &[]), old);
 
         // A file that's left somewhere doesn't make them someone else.
-        new.save_to(&earlier).unwrap();
+        new.save_to(&earlier[0].join(IDENTITY_FILE)).unwrap();
         assert_eq!(Identity::load_from(&file, &earlier), old);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
-    fn who_they_are_is_kept_outside_of_the_game() {
-        let folder = |system, vars: &[(&str, &str)]| {
-            let var = |name: &str| vars.iter().find(|(n, _)| *n == name).map(|(_, value)| value.into());
-            kept_folder(system, var)
-        };
-        let home = ("HOME", "/home/me");
-        let is = |path: &str| Some(PathBuf::from(path));
-        assert_eq!(folder("windows", &[("APPDATA", "/Roaming")]), is("/Roaming/taiga"));
-        assert_eq!(folder("macos", &[home]), is("/home/me/Library/Application Support/taiga"));
-        assert_eq!(folder("linux", &[home]), is("/home/me/.local/share/taiga"));
-        assert_eq!(folder("linux", &[home, ("XDG_DATA_HOME", "")]), is("/home/me/.local/share/taiga"));
-        assert_eq!(folder("linux", &[home, ("XDG_DATA_HOME", "/data")]), is("/data/taiga"));
-        assert_eq!(folder("linux", &[]), None);
-    }
-
-    #[test]
     fn they_are_kept() {
         let file = std::env::temp_dir().join(format!("taiga-settings-{}.txt", std::process::id()));
-        assert_eq!(Settings::load(&file), Settings::default());
+        assert_eq!(Settings::load(&file, &[]), Settings::default());
         let mut settings = Settings::default();
         Setting::ALL.into_iter().for_each(|s| settings.set_part(s, if s.is_switch() { 1.0 } else { 0.3 }));
         assert_ne!(settings, Settings::default());
         settings.save(&file).unwrap();
-        assert_eq!(Settings::load(&file), settings);
+        assert_eq!(Settings::load(&file, &[]), settings);
         std::fs::write(&file, "Volume: 1000000000\nField of view: wide\nnonsense").unwrap();
-        assert_eq!(Settings::load(&file), Settings::default());
+        assert_eq!(Settings::load(&file, &[]), Settings::default());
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn they_are_those_of_the_version_before() {
+        let folder = std::env::temp_dir().join(format!("taiga-settings-before-{}", std::process::id()));
+        let earlier = ["0.3.0", "0.4.0", "0.5.0"].map(|version| folder.join(version));
+        let with_volume = |volume| {
+            let mut settings = Settings::default();
+            settings.set(Setting::Volume, volume);
+            settings
+        };
+        for (i, (version, volume)) in earlier.iter().zip([20.0, 40.0, 60.0]).enumerate() {
+            std::fs::create_dir_all(version).unwrap();
+            let file = version.join(FILE);
+            with_volume(volume).save(&file).unwrap();
+            if i == 2 {
+                std::fs::write(&file, "of another program").unwrap();
+            }
+            let changed = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 * (i as u64 + 1));
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(changed).unwrap();
+        }
+        let file = folder.join(FILE);
+        assert_eq!(Settings::load(&file, &earlier), with_volume(40.0));
+        // From then on, only the new file counts.
+        with_volume(80.0).save(&earlier[0].join(FILE)).unwrap();
+        assert_eq!(Settings::load(&file, &earlier), with_volume(40.0));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

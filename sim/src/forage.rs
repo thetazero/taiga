@@ -20,14 +20,14 @@ impl Block {
 
     /// What grows on the ground that animals eat, besides tall grass.
     fn is_browsed(self) -> bool {
-        self.is_ripe_bush() || matches!(self, Block::Mushroom | Block::Shrub | Block::Sedge)
+        self.is_ripe_bush() || matches!(self, Block::Mushroom | Block::Shrub | Block::Sedge | Block::Reeds)
     }
 }
 
 /// The kinds of plants that animals eat.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Plant {
-    /// Grass, shrubs, sedge and mushrooms.
+    /// Grass, shrubs, sedge, reeds and mushrooms.
     Greens,
     Berries,
     /// And lichen.
@@ -188,7 +188,9 @@ impl World {
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             // Under any tree.
             let column = generated.whole_column(x, z);
-            let top = column.iter().rposition(|b| *b != Block::Air && !b.is_leaves() && !b.is_log());
+            let top = column
+                .iter()
+                .rposition(|b| !matches!(b, Block::Air | Block::ReedsTop) && !b.is_leaves() && !b.is_log());
             let Some(y) = top else { continue };
             let (block, mut p) = (column[y], corner + IVec3::new(x, y as i32, z));
             let block = match block {
@@ -213,6 +215,7 @@ impl World {
                 taken.insert(p);
                 if !block.is_tall_grass() && here == block {
                     chunk.set(p.x - corner.x, p.y, p.z - corner.z, leftover(block));
+                    chunk.drop_reeds_top(p.x - corner.x, p.y, p.z - corner.z);
                 }
             }
         }
@@ -357,13 +360,13 @@ impl World {
     }
 
     /// The berries around here, which some animals go far for.
-    pub(crate) fn berries_near(&self, at: Point, deepest: u8) -> Vec<IVec3> {
+    pub(crate) fn berries_near(&self, at: Point, deepest: f32) -> Vec<IVec3> {
         let berries = |g: &Growth| Plant::of(g.block) == Plant::Berries && self.is_edible(g, deepest);
         self.growth_near(&self.forage.plants, at, (FINDS_BERRIES, FINDS_BERRIES_UP), berries)
     }
 
     /// The plants around here that an animal eats, and that aren't under more than so many layers of snow.
-    pub(crate) fn plants_near(&self, at: Point, deepest: u8, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
+    pub(crate) fn plants_near(&self, at: Point, deepest: f32, eats: impl Fn(Plant) -> bool) -> Vec<IVec3> {
         let edible = |g: &Growth| eats(Plant::of(g.block)) && self.is_edible(g, deepest);
         self.growth_near(&self.forage.plants, at, (FINDS, FINDS_UP), edible)
     }
@@ -380,22 +383,29 @@ impl World {
         Plant::of(self.at(p).unwrap_or_default())
     }
 
-    fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: u8) -> bool {
+    /// How many layers of snow are over a plant that an animal found.
+    pub(crate) fn snow_hiding(&self, p: IVec3) -> u8 {
+        match self.at(p).unwrap_or_default() {
+            here if here.is_grazed() => self.at(p + IVec3::Y).and_then(Block::snow).map_or(0, |s| s.0),
+            here => here.snowy_grass().unwrap_or_else(|| self.buried(p)),
+        }
+    }
+
+    fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: f32) -> bool {
         let Some(here) = self.at(p) else { return false };
+        if self.forage.is_taken(p) || f32::from(self.snow_hiding(p)) > deepest {
+            return false;
+        }
         match block {
-            _ if self.forage.is_taken(p) => false,
-            _ if block.is_tall_grass() => match here.snowy_grass() {
-                Some(layers) => layers <= deepest,
-                // Sprouts are too small.
-                None => here.is_tall_grass() && here != Block::TallGrass1,
-            },
+            // Sprouts are too small.
+            _ if block.is_tall_grass() => {
+                here.snowy_grass().is_some() || here.is_tall_grass() && here != Block::TallGrass1
+            }
             _ if block.is_grazed() => {
                 let above = self.at(p + IVec3::Y);
-                here == block
-                    && above.is_some_and(|b| b == Block::Air || b.is_thin_snow())
-                    && above.and_then(Block::snow).is_none_or(|s| s.0 <= deepest)
+                here == block && above.is_some_and(|b| b == Block::Air || b.is_thin_snow())
             }
-            _ => here == block && self.buried(p) <= deepest,
+            _ => here == block,
         }
     }
 
@@ -554,6 +564,23 @@ mod tests {
     }
 
     #[test]
+    fn reeds_grow_back_as_high_as_they_were() {
+        let mut sim = settled();
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p - IVec3::Y, Block::Mud);
+        sim.world.set(p, Block::Reeds);
+        let growth = Growth { p, block: Block::Reeds, rank: 1.0 };
+        sim.world.forage.plants.get_mut(&ChunkPos::of_block(p.x, p.z)).unwrap().push(growth);
+        let here = |sim: &Sim| [p, p + IVec3::Y].map(|p| sim.world.at(p).unwrap());
+        sim.gather(p + IVec3::Y, Block::ReedsTop);
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!(here(&sim), [Block::Air; 2]);
+        sim.world.grass_age += f64::from(GROWS_BACK) * DAY + 1.0;
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!(here(&sim), [Block::Reeds, Block::ReedsTop]);
+    }
+
+    #[test]
     fn plants_grow_back_by_the_temperature_where_they_are() {
         let mut world = made::world(1, 1);
         let (home, hill) = (IVec3::new(0, 60, 0), IVec3::new(0, 220, 0));
@@ -582,6 +609,36 @@ mod tests {
         sim.world.set(g.p - IVec3::Y, Block::Dirt);
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(sim.world.at(g.p), Some(g.block));
+    }
+
+    #[test]
+    fn deer_dig_deep_for_plants_unless_there_is_bark() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let (near, far, tree) = (top + IVec3::X * 2, top + IVec3::X * 4, top + IVec3::Z * 4);
+        let pos = ChunkPos::of_block(top.x, top.z);
+        let growth = |p, block| Growth { p, block, rank: 0.5 };
+        sim.world.forage.plants =
+            [(pos, vec![growth(near, Block::Shrub), growth(far, Block::Shrub)])].into_iter().collect();
+        sim.world.forage.trees = [(pos, vec![growth(tree, Block::ThinBirchLog)])].into_iter().collect();
+        sim.world.set(near, Block::Shrub);
+        sim.world.set(far, Block::Shrub);
+        let meal = |sim: &Sim, food| {
+            sim.animals.looks.set(0);
+            let mut deer = Animal::at(Kind::Deer, center(top));
+            deer.food = food;
+            sim.find_meal(&mut deer)
+        };
+        sim.world.bury(near, 6);
+        sim.world.bury(far, 3);
+        assert_eq!(meal(&sim, 0.9), Some((far, false)), "what's under less snow comes first");
+        sim.world.bury(far, 7);
+        assert_eq!(meal(&sim, 0.3), Some((near, false)));
+        sim.world.set(tree, Block::ThinBirchLog);
+        assert_eq!(meal(&sim, 0.3), Some((tree, true)));
+        assert_eq!(meal(&sim, 0.9), Some((near, false)), "only hungry ones eat bark");
+        sim.world.bury(near, 7);
+        assert_eq!(meal(&sim, 0.9), None);
     }
 
     #[test]
