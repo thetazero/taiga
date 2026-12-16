@@ -55,6 +55,7 @@ pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
+pub mod kills;
 pub mod ladders;
 pub mod lairs;
 mod lakes;

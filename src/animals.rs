@@ -886,7 +886,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     // It tips over faster and faster.
     let fallen = (dead_for / FALLS).min(1.0).powi(2);
-    let side = if animal.yaw.sin() > 0.0 { 1.0 } else { -1.0 };
+    let side = animal.falls_to();
     let roll = fallen * FRAC_PI_2;
     let fat = fatness(animal);
     let (half, middle) = trunk(animal.kind);

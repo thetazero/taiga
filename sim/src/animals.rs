@@ -14,6 +14,7 @@ use crate::geese::Flock;
 use crate::hands::march;
 use crate::hash::{HashMap, HashSet};
 use crate::item::{Cure, Item, Meat};
+use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::lodges::Den;
 use crate::metal::Tool;
@@ -557,6 +558,8 @@ pub struct Animal {
     alarmed: bool,
     /// Where a dragon lives.
     pub(crate) lair: Option<Lair>,
+    /// What a dragon killed and hasn't eaten yet.
+    pub kill: Option<Kill>,
     /// What it attacks with now, and seconds until it does again.
     pub attack: Option<Attack>,
     pub(crate) until_attack: f32,
@@ -586,7 +589,8 @@ impl Animal {
         let [p, before, v] = [self.pos.raw(), self.previous_pos.raw(), self.velocity].map(|v| v.to_array().map(fine));
         let home_at = home.unwrap_or_default().to_array();
         let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some(), self.eaten];
-        let is = is.iter().enumerate().map(|(i, is)| i32::from(*is) << i).sum();
+        let grips = [Grip::Held, Grip::Eaten].map(|grip| self.has_in_grip(grip));
+        let is = is.iter().chain(&grips).enumerate().map(|(i, is)| i32::from(*is) << i).sum();
         // It's alive as long as there's any health left.
         let health = (self.health * STEPS).ceil() as i32;
         let since_hit = if self.since_hit < LOOKS_HIT { time(self.since_hit) } else { i32::MAX };
@@ -649,6 +653,7 @@ impl Animal {
             leap: is(4).then(|| time(*leap)),
             home: is(5).then(|| IVec3::from_array(*home)),
             eaten: is(6),
+            kill: [(7, Grip::Held), (8, Grip::Eaten)].into_iter().find(|g| is(g.0)).map(|g| Kill::seen(g.1)),
             cut: fine(cut),
             carries: (carries != Block::Air).then_some(carries),
             attack: match strike {
@@ -739,6 +744,7 @@ impl Animal {
             singer: Singer::default(),
             alarmed: false,
             lair: None,
+            kill: None,
             attack: None,
             until_attack: 0.0,
             closes_in: false,
@@ -792,6 +798,11 @@ impl Animal {
             true => ASLEEP_HEARS,
             false => 1.0,
         }
+    }
+
+    /// Which side it falls onto when it dies: 1 is its right, and -1 its left.
+    pub fn falls_to(&self) -> f32 {
+        if self.tag.is_multiple_of(2) { 1.0 } else { -1.0 }
     }
 
     pub(crate) fn middle(&self) -> Point {
@@ -1086,6 +1097,20 @@ impl Animals {
     }
 }
 
+/// Let a hunter eat what it caught somewhere, and those that it shares with.
+pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), caught: (Kind, Life), pos: Point) {
+    let pack = |a: &&mut Animal| {
+        let close = a.pos.distance(pos) < SHARES;
+        // Others than packs take it to their young.
+        let shares = hunter.shares(life, &a.life) && (close || !hunter.hunts_in_packs());
+        a.kind == hunter && !a.is_dead() && shares
+    };
+    let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
+    // Those who need it most first.
+    pack.sort_by(|a, b| a.food.total_cmp(&b.food));
+    feast(hunter, caught, pack.into_iter().map(|a| &mut a.food));
+}
+
 /// Whether nothing solid is between two points.
 pub(crate) fn is_clear(world: &World, from: Point, to: Point) -> bool {
     let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
@@ -1287,6 +1312,7 @@ impl Sim {
             self.be_bitten(&mut all, i, biter);
         }
         let (crowd, sees_dragons) = (self.whereabouts(), self.sees_dragons());
+        self.tend_kills(&mut all, |a| crowd.distance(a.pos.xz()) >= sees_dragons);
         let far = &mut self.animals.ecology.roamers;
         let spawning = self.animals.spawning;
         all.retain(|a| {
@@ -1317,21 +1343,19 @@ impl Sim {
         prey.health -= hurts;
         prey.blame(Some(who), at);
         // It only eats what it hunts, and leaves who just fought it.
-        prey.eaten = prey.is_dead() && hunter.preys_on(prey.kind, &prey.life).is_some();
+        let caught_it = prey.is_dead() && hunter.preys_on(prey.kind, &prey.life).is_some();
+        // Dragons eat at home.
+        prey.eaten = caught_it && hunter != Kind::IceDragon;
         let (caught, pos, eaten) = ((prey.kind, prey.life), prey.middle(), prey.eaten);
+        let kill = (caught_it && !eaten).then(|| Kill::of(prey));
         self.make_noise(Sound::Bite, pos);
         self.cry_out(caught.0, pos);
+        let dragon = all.iter_mut().find(|a| who == Who::Animal(a.tag) && !a.is_dead());
+        if let Some(dragon) = dragon.filter(|d| kill.is_some() && d.kill.is_none()) {
+            dragon.kill = kill;
+        }
         if eaten {
-            let pack = |a: &&mut Animal| {
-                let close = a.pos.distance(pos) < SHARES;
-                // Others than packs take it to their young.
-                let shares = hunter.shares(&life, &a.life) && (close || !hunter.hunts_in_packs());
-                a.kind == hunter && !a.is_dead() && shares
-            };
-            let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
-            // Those who need it most first.
-            pack.sort_by(|a, b| a.food.total_cmp(&b.food));
-            feast(hunter, caught, pack.into_iter().map(|a| &mut a.food));
+            share_catch(all, (hunter, &life), caught, pos);
         }
     }
 
