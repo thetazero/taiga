@@ -56,6 +56,14 @@ pub(crate) fn settled(cover: f32, here: &Local, seconds: f32) -> f32 {
     (cover * (1.0 - SETTLE_RATE * seconds) + rate(here) * seconds).clamp(0.0, MAX_COVER)
 }
 
+/// How many more layers lie where a share of those that fall blows in, or fewer, if it's negative. `keep` is how much of those
+/// `lying` there doesn't settle, and `patch` is as in `World::patch_inside`.
+fn more_inside(falls: f32, share: f32, keep: f32, lying: i32, patch: f32) -> i32 {
+    let room = ((MAX_COVER * share).ceil() as i32 - lying).max(0);
+    let more = falls * share - (1.0 - keep) * lying as f32 + patch;
+    (more.floor() as i32).min(room)
+}
+
 /// The weather up to some time, for as long as it still matters to snow.
 pub struct Past {
     /// Oldest first.
@@ -827,16 +835,16 @@ impl World {
         found.then_some((p, door))
     }
 
-    /// Snow that blows in under roofs, as in `snow_on_chunk`.
+    /// Snow that blows in under roofs, and settles there, as in `snow_on_chunk`.
     fn snow_inside(&mut self, insides: &[Inside], falls: impl Fn(IVec3) -> f32, keep: f32, turn: u32) {
-        for &Inside { floor, share, .. } in insides.iter().filter(|i| !i.shut) {
+        for &Inside { floor, share, shut } in insides {
+            // What blew in before the door was closed still settles.
+            let falls = if shut { 0.0 } else { falls(floor) };
             let lying = self.snow_on(floor);
             // Not by how much there is, as not all of the cells under the top have to be full.
             let cells = (1..8).take_while(|&dy| self.covering(floor + IVec3::Y * dy).is_some()).count();
             let top = floor + IVec3::Y * cells as i32;
-            let patch = self.patch_inside(floor, turn);
-            let layers = (falls(floor) * share - (1.0 - keep) * lying as f32 + patch).floor() as i32;
-            self.pile(top, layers.min((MAX_COVER * share).ceil() as i32 - lying).max(0));
+            self.pile(top, more_inside(falls, share, keep, lying, self.patch_inside(floor, turn)));
         }
     }
 
@@ -992,6 +1000,38 @@ mod tests {
                 assert!((all - by_spells).abs() < 0.1, "{seed} {day} {first}: {all} {by_spells}");
             }
         }
+    }
+
+    /// Layers under a roof after some turns, in which as many fall in the open.
+    fn inside_after(turns: u32, falls: f32, share: f32, keep: f32, lying: i32) -> i32 {
+        let patch = |turn: u32| (turn as f32 * 0.618_034).rem_euclid(1.0);
+        (0..turns).fold(lying, |lying, turn| lying + more_inside(falls, share, keep, lying, patch(turn)))
+    }
+
+    #[test]
+    fn snow_under_roofs_settles_when_none_falls() {
+        // As much as in the open, which keeps 0.99^100 = 37% of it.
+        let left = inside_after(100, 0.0, UNDER_ROOFS[0], 0.99, 12);
+        assert!((3..=6).contains(&left), "{left}");
+        assert_eq!(inside_after(100, 0.0, UNDER_ROOFS[0], 0.99, 0), 0);
+    }
+
+    #[test]
+    fn snow_under_roofs_gets_as_deep_as_what_blows_in_makes_up_for() {
+        // 0.1 layers fall in the open, and 1% settles, so 10 layers lie there.
+        for share in UNDER_ROOFS {
+            for first in [0, 10] {
+                let layers = inside_after(1000, 0.1, share, 0.99, first);
+                assert!((layers as f32 - 10.0 * share).abs() <= 1.5, "{share} {first}: {layers}");
+            }
+        }
+    }
+
+    #[test]
+    fn snow_under_roofs_only_gets_so_deep_but_what_is_deeper_stays() {
+        let most = (MAX_COVER * UNDER_ROOFS[2]).ceil() as i32;
+        assert_eq!(more_inside(50.0, UNDER_ROOFS[2], 1.0, 0, 0.5), most);
+        assert_eq!(more_inside(50.0, UNDER_ROOFS[2], 1.0, most + 3, 0.5), 0);
     }
 
     #[test]
