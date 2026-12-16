@@ -273,8 +273,22 @@ mod tests {
         for block in [Dirt, Grass, Soil, Sand, Mud, Clay, Gravel, Peat, SpruceLeaves, Snow, PackedSnow, IceLayer2] {
             assert!(Kind::ALL.iter().all(|&kind| digs(kind, block)), "{block:?}");
         }
-        for block in [Planks, Slab, ThickIce, IceBlock, ClayBricks, CoalSeam, Door, Window, Glass, Fence, Crate, Lodge]
-        {
+        for block in [
+            Planks,
+            Slab,
+            ThickIce,
+            IceBlock,
+            ClayBricks,
+            CoalSeam,
+            Door,
+            Window,
+            Glass,
+            Fence,
+            Crate,
+            Lodge,
+            Chair,
+            PineTrapdoor,
+        ] {
             assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::CaveSpider)), "{block:?}");
         }
         for block in [Stone, StoneBricks, StoneSlab, StoneWall, IronOre, Spring] {

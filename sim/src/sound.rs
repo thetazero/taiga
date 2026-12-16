@@ -157,6 +157,7 @@ impl Material {
             _ if block.is_beehive()
                 || block.has_slots()
                 || block.is_door()
+                || block.trapdoor().is_some()
                 || block.is_log()
                 || block.is_campfire()
                 || block.bed().is_some() =>
@@ -166,10 +167,11 @@ impl Material {
             _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
                 Material::Wood
             }
-            _ if block.turner().is_some() => Material::Wood,
+            _ if block.turner().is_some() || block.is_chair() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
-            Block::LushGrass | Block::SandyLichen => Material::Grass,
+            // As soft.
+            Block::LushGrass | Block::SandyLichen | Block::Rug => Material::Grass,
             _ => Material::Earth,
         })
     }
@@ -192,6 +194,9 @@ impl Material {
         }
         if world.snow_at(feet).is_some() {
             return Some(Material::Snow);
+        }
+        if world.at(feet) == Some(Block::Rug) {
+            return Self::of(Block::Rug);
         }
         // Fences are higher than their cell.
         let ground = [on, on - IVec3::Y]

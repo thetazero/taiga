@@ -29,7 +29,7 @@ enum Cell {
     Leaves,
     /// Light gets through, but less of it.
     Window,
-    /// Stairs or a slab. Light gets through what they leave open. These are the eighths that they fill.
+    /// Stairs, a slab or a shut trapdoor. Light gets through what they leave open. These are the eighths that they fill.
     Cut(u8),
     Opaque,
 }
@@ -70,13 +70,17 @@ fn filled(block: Block) -> u8 {
     ALL[block as usize]
 }
 
-/// Whether it's stairs or a slab.
+/// Whether it's stairs, a slab or a shut trapdoor.
 pub fn is_cut(block: Block) -> bool {
     !matches!(filled(block), 0 | u8::MAX)
 }
 
 /// `next` is the block that's some way from it.
 fn find_filled(block: Block, next: impl Fn(IVec3) -> Block) -> u8 {
+    if block.is_shut_trapdoor() {
+        // Like an upper slab, though it's thinner.
+        return find_filled(Block::TopSlab, next);
+    }
     if !block.is_cut() {
         return if block.blocks_light() { !0 } else { 0 };
     }
@@ -112,7 +116,7 @@ pub struct Light {
     height: i32,
     sky: Vec<u8>,
     fire: Vec<u8>,
-    /// Whether there are any stairs or slabs.
+    /// Whether there's anything that's cut.
     pub has_cut: bool,
     /// What stairs that turn a corner fill, relative to the middle chunk.
     corners: Places<IVec3, u8>,
@@ -197,7 +201,7 @@ impl Light {
         light
     }
 
-    /// Take in stairs or a slab, from the corner of all chunks. Returns which eighths of its cell it fills there.
+    /// Take in something that's cut, from the corner of all chunks. Returns which eighths of its cell it fills there.
     fn cut(&mut self, chunks: &[Arc<Chunk>; 9], p: IVec3, block: Block) -> u8 {
         self.has_cut = true;
         let get = |p: IVec3| {

@@ -260,7 +260,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
-        _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.bed().is_some() || block.is_chair() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.has_slots() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
@@ -281,7 +281,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Web => (1.2, Some((Tool::Knife, 0.35))),
         Block::SpiderEggs => (0.6, Some((Tool::Knife, 0.3))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
-        _ if block.rails().is_some() || block.is_ladder() => (0.4, None),
+        _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -927,11 +927,8 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves, and nests of bees hang on trunks.
-        let breaks = |b: Block| {
-            (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web)
-                || b.is_campfire()
-                || b.rails().is_some()
-        };
+        let breaks =
+            |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web) || b.needs_floor();
         if !left.is_solid() {
             if let Some(on_it) = self.world.at(above)
                 && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
@@ -1002,6 +999,12 @@ impl Sim {
             if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
                 if pressed {
                     self.go_to_sleep(pos);
+                }
+                return;
+            }
+            if block.is_chair() && held != Some(Item::Block(Block::Snow1)) {
+                if pressed {
+                    self.sit_down(pos);
                 }
                 return;
             }
@@ -1349,7 +1352,7 @@ impl Sim {
         if block.is_solid() && self.is_occupied(pos, if top { block.other_slab() } else { block }) {
             return Vec::new();
         }
-        if block.is_campfire() || block.rails().is_some() {
+        if block.needs_floor() {
             let below = self.world.at(pos - IVec3::Y);
             if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_level) {
                 return Vec::new();
@@ -1362,10 +1365,13 @@ impl Sim {
         let block = match block {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
-            // Against the wall that's looked at, or else it faces the player.
-            _ if block.shelf().is_some() => {
+            // It faces the player.
+            _ if block.is_chair() => block.backed_to(self.player.way()),
+            // Against the wall that's looked at, or else across from the player.
+            _ if block.trapdoor().is_some() || block.shelf().is_some() => {
                 let on = target.pos - target.front;
-                block.shelf_on(if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on })
+                let on = if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on };
+                if block.shelf().is_some() { block.shelf_on(on) } else { block.hinged_on(on) }
             }
             _ if block.rails().is_some() => block.rails_along(self.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.
@@ -1449,7 +1455,10 @@ impl Sim {
             return true;
         }
         let covers = self.inventory.held() == Some(Item::Block(Block::Snow1));
-        if (at == Block::Bellows && !self.holds_turner()) || (at.bed().is_some() && !covers) || at.combs().is_some() {
+        if (at == Block::Bellows && !self.holds_turner())
+            || ((at.bed().is_some() || at.is_chair()) && !covers)
+            || at.combs().is_some()
+        {
             return true;
         }
         let slots = self.inventory.slots();
@@ -1568,10 +1577,10 @@ impl Sim {
         Some((pos, block))
     }
 
-    /// Open or close a door or gate, and those right above and below it.
+    /// Open or close a door or gate, and those right above and below it, or only a trapdoor.
     fn toggle(&mut self, pos: IVec3, block: Block, to: Block) {
         let mut doors = vec![pos];
-        for step in [IVec3::Y, IVec3::NEG_Y] {
+        for step in [IVec3::Y, IVec3::NEG_Y].into_iter().filter(|_| block.trapdoor().is_none()) {
             doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| {
                 let is_same = |b: Block| {
                     b.in_spruce() == block.in_spruce()

@@ -286,7 +286,9 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
             // On top of the hand.
             _ if !model.is_flat => {
                 let scale = 0.26 / model.longest;
-                (rotate_x(8.0) * rotate_y(8.0), scale, Vec3::new(-0.03, 0.06 + model.size.y * scale / 2.0, -0.03))
+                // Over the hand, however thin it is.
+                let up = (0.06 + model.size.y * scale / 2.0).max(0.09);
+                (rotate_x(8.0) * rotate_y(8.0), scale, Vec3::new(-0.03, up, -0.03))
             }
             // By the end of its handle, at the bottom left of the picture, with the blade to the front.
             _ if is_long(item) => {

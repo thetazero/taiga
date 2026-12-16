@@ -1457,10 +1457,11 @@ macro_rules! of_each_wood {
     };
 }
 
-const WOODEN: [[Recipe; Wood::ALL.len()]; 12] = [
+const WOODEN: [[Recipe; Wood::ALL.len()]; 14] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
     of_each_wood!(Building 1 [Door PineDoor LarchDoor BirchDoor DeadDoor]: planks 3),
+    of_each_wood!(Building 1 [Trapdoor PineTrapdoor LarchTrapdoor BirchTrapdoor DeadTrapdoor]: planks 2),
     of_each_wood!(Building 1 [Window PineWindow LarchWindow BirchWindow DeadWindow]: planks 2, Rawhide 1),
     of_each_wood!(Building 3 [Ladder PineLadder LarchLadder BirchLadder DeadLadder]: planks 3, Fiber 3),
     of_each_wood!(Building 2 [Fence PineFence LarchFence BirchFence DeadFence]: planks 1, Stick 2),
@@ -1470,6 +1471,7 @@ const WOODEN: [[Recipe; Wood::ALL.len()]; 12] = [
     of_each_wood!(Home 1 [Table PineTable LarchTable BirchTable DeadTable]: planks 2, Stick 4),
     of_each_wood!(Home 1 [Shelf PineShelf LarchShelf BirchShelf DeadShelf]: planks 2, Stick 2),
     of_each_wood!(Home 1 [Rack PineRack LarchRack BirchRack DeadRack]: planks 2, Fiber 2),
+    of_each_wood!(Home 1 [Chair PineChair LarchChair BirchChair DeadChair]: planks 2, Stick 2),
 ];
 
 /// The armor of each metal.
@@ -1656,6 +1658,7 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Bed), 1),
         needs: &[(Any(&PLANKS), 3), (One(Item::Fiber), 6)],
     },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::Rug), 2), needs: &[(One(Item::Fur), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(One(Item::Leather), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(One(Item::Leather), 3)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherTrousers, 1), needs: &[(One(Item::Leather), 2)] },

@@ -1014,9 +1014,9 @@ impl World {
         }
     }
 
-    /// Let water into a cell. It goes through an open door or gate, and under ice, and washes anything else away.
+    /// Let water into a cell. It goes through an open door, gate or trapdoor, and under ice, and washes anything else away.
     fn wet(&mut self, p: IVec3) {
-        let stays = |b: Block| b.is_open_door() || b == Block::OpenGate || b == Block::Water || b.is_frozen();
+        let stays = |b: Block| b.is_opened() || b == Block::Water || b.is_frozen();
         if !self.at(p).is_some_and(stays) {
             self.set(p, Block::Water);
         }
