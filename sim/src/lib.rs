@@ -116,6 +116,7 @@ pub mod water;
 mod waypoints;
 pub mod wind;
 mod wire;
+pub mod wood;
 pub mod world;
 pub mod worlds;
 pub mod young;

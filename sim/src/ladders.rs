@@ -55,17 +55,17 @@ pub(crate) fn climbs(into_wall: f32, input: &Input) -> f32 {
 impl Block {
     /// Where the wall is that a ladder is on.
     pub fn ladder(self) -> Option<IVec3> {
-        WAYS.get((self as usize).checked_sub(Block::Ladder as usize)?).copied()
+        WAYS.get((self.in_spruce() as usize).checked_sub(Block::Ladder as usize)?).copied()
     }
 
     pub fn is_ladder(self) -> bool {
         self.ladder().is_some()
     }
 
-    /// A ladder on a wall that's that way from it.
-    pub(crate) fn of_ladder(on: IVec3) -> Self {
+    /// The same ladder, on a wall that's that way from it.
+    pub(crate) fn hung_on(self, on: IVec3) -> Self {
         let i = WAYS.iter().position(|&way| way == on).expect("it's one of the four ways");
-        Self::ALL[Block::Ladder as usize + i]
+        self.in_its_wood(|_| Block::Ladder.plus(i as u8))
     }
 
     /// Whether ladders can be on it. Loose snow gives way.
@@ -127,7 +127,7 @@ impl Player {
 impl Sim {
     /// The ladder there would be if one is placed: on the wall that's looked at, or else the one ahead. One that's used
     /// on another makes that longer: up, or else down.
-    pub(crate) fn placed_ladder(&self, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
+    pub(crate) fn placed_ladder(&self, held: Block, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
         let room = |p: IVec3| {
             let gives_way = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
             (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(gives_way)
@@ -137,15 +137,16 @@ impl Sim {
         let ladder = [target.pos, pos].into_iter().find_map(|p| Some((p, self.world.at(p).filter(|b| b.is_ladder())?)));
         if let Some((from, block)) = ladder {
             let on = block.ladder()?;
+            let is_more = |p: IVec3| self.world.at(p).and_then(Block::ladder) == Some(on);
             let end = |way: IVec3| {
-                let next = (1..).map(|i| from + way * i).find(|&p| self.world.at(p) != Some(block))?;
+                let next = (1..).map(|i| from + way * i).find(|&p| !is_more(p))?;
                 let near = self.player.eye(1.0).distance(next.as_vec3() + 0.5) <= REACH;
-                (near && room(next) && holds(next, on)).then_some((next, block))
+                (near && room(next) && holds(next, on)).then(|| (next, held.hung_on(on)))
             };
             return end(IVec3::Y).or_else(|| end(IVec3::NEG_Y));
         }
         let on = [target.pos - pos, self.player.way()].into_iter().find(|&on| WAYS.contains(&on) && holds(pos, on))?;
-        room(pos).then(|| (pos, Block::of_ladder(on)))
+        room(pos).then(|| (pos, held.hung_on(on)))
     }
 
     /// Ladders come down when their wall is gone, and what water took floats up.
@@ -162,7 +163,7 @@ impl Sim {
             }
             self.world.set(p, self.world.left_without(p));
             self.block_noise(Sound::Break, block, p);
-            self.drop_item(Item::Block(Block::Ladder), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
+            self.drop_item(Item::Block(block.as_carried()), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
         }
     }
 }
@@ -170,6 +171,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wood::Wood;
 
     #[test]
     fn climbs_up_into_the_wall_and_down_otherwise() {
@@ -201,7 +203,7 @@ mod tests {
         let mut world = crate::made::world(1, 1);
         world.prepare(0, 0);
         let p = IVec3::Y * (crate::made::GROUND + 5);
-        let built = [Block::SteelRails, Block::of_ladder(IVec3::X), Block::of_fire(100.0)];
+        let built = [Block::SteelRails, Block::PineLadder.hung_on(IVec3::X), Block::of_fire(100.0)];
         for block in built.into_iter().chain([Block::Shrub]) {
             world.set(p, block);
             world.set(p, Block::Air);
@@ -209,15 +211,17 @@ mod tests {
             world.set(p, Block::Water);
         }
         let taken: Vec<_> = world.washed_away.iter().map(|(_, block)| *block).collect();
-        assert_eq!(taken, [Block::SteelRails, Block::Ladder, Block::Campfire]);
+        assert_eq!(taken, [Block::SteelRails, Block::PineLadder, Block::Campfire]);
     }
 
     #[test]
     fn ladders_know_their_wall() {
         for way in WAYS {
-            assert_eq!(Block::of_ladder(way).ladder(), Some(way));
-            assert_eq!(Block::of_ladder(way).as_carried(), Block::Ladder);
+            for ladder in [Block::Ladder, Block::BirchLadder] {
+                assert_eq!(ladder.hung_on(way).ladder(), Some(way));
+                assert_eq!(ladder.hung_on(way).as_carried(), ladder);
+            }
         }
-        assert_eq!(Block::ALL.iter().filter(|b| b.is_ladder()).count(), WAYS.len());
+        assert_eq!(Block::ALL.iter().filter(|b| b.is_ladder()).count(), Wood::ALL.len() * WAYS.len());
     }
 }

@@ -443,7 +443,7 @@ fn bridges_bear_what_is_on_them() {
             let mut cart = Sled::cart_at(on, 0.0);
             let mut stored = Stored::new(log);
             stored.pile.add(Batch { rot: 0.0, count: logs });
-            cart.crates[0] = Some(Loaded { stored: Some(stored), chest: None });
+            cart.crates[0] = Some(Loaded { stored: Some(stored), chest: None, ..Default::default() });
             sim.sleds.push(cart);
         } else {
             sim.inventory.add(log, logs);

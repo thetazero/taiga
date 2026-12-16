@@ -14,6 +14,7 @@ use taiga_sim::rails::Track;
 use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::water::FULL;
+use taiga_sim::wood::Wood;
 use taiga_sim::{Block, Chunk, ChunkPos, World, wind};
 
 #[repr(C)]
@@ -223,7 +224,9 @@ impl Padded {
                 trunks.push(wind::trunk(&column[..=top as usize]));
                 // Torches and ladders can be high up on a wall that's in another column, and open gates and doors on each
                 // other.
-                let hangs = |b: Block| b.torch().is_some() || b.is_ladder() || b == Block::OpenGate || b.is_open_door();
+                let hangs = |b: Block| {
+                    b.torch().is_some() || b.is_ladder() || b.in_spruce() == Block::OpenGate || b.is_open_door()
+                };
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
@@ -467,16 +470,14 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if let Some(bed) = block.bed() {
         return add_bed(mesh, blocks, origin, p, bed);
     }
-    if block == Block::Crate {
-        return add_crate(mesh, blocks, origin, p);
-    }
-    if block == Block::Chest {
-        return add_chest(mesh, blocks, origin, p);
+    if matches!(block.in_spruce(), Block::Crate | Block::Chest) {
+        let base = (origin + p).as_vec3();
+        return crate_or_chest(&mut mesh.solid, block, plain_light(blocks, p), |p| base + p);
     }
     if block == Block::Mill {
         return add_mill(mesh, blocks, origin, p);
     }
-    if matches!(block, Block::Rack | Block::Cast | Block::Pot)
+    if matches!(block.in_spruce(), Block::Rack | Block::Cast | Block::Pot)
         || block.in_fence()
         || block.is_dug_out()
         || block == Block::Stump
@@ -542,7 +543,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                 push_face(&mut mesh.solid, |r, u| {
                     let pos = center + out.as_vec3() * 0.5 + (right * (a + r) + up * (b + u)).as_vec3() * 0.25;
                     let lit = eighth_light(blocks, front, out, right * r, up * u).times(face_light);
-                    let lit = if block == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
+                    let lit = if block.in_spruce() == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
                     let [a, b] = [a + r, -b - u].map(|n| (n + 2) as u8 * (GRID as u8 / 4));
                     lit.vertex(pos, textures::corner(if across { [b, a] } else { [a, b] }, layer))
                 });
@@ -576,7 +577,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             } else {
                 corner_light(blocks, p + out, out, right * r, up * u).times(face_light)
             };
-            let lit = if block == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
+            let lit = if block.in_spruce() == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
             let [a, b] = [pixels(r > 0), pixels(u < 0)];
             lit.vertex(pos, textures::corner(if across { [b, a] } else { [a, b] }, layer))
         });
@@ -912,19 +913,22 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit
     }
 }
 
-/// A box of boards, with a rim around the top. What's in it is drawn by `crates.rs`.
-fn add_crate(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
-    let light = plain_light(blocks, p);
-    let base = (origin + p).as_vec3();
-    crate_boxes(&mut mesh.solid, light, |p| base + p);
+/// A crate or a chest, of its wood, from the corner of its cell.
+pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let wood = block.wood().unwrap_or_default();
+    if block.in_spruce() == Block::Chest {
+        chest_boxes(out, wood, light, place);
+    } else {
+        crate_boxes(out, wood, light, place);
+    }
 }
 
-/// The same, from the corner of its cell.
-pub fn crate_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+/// A box of boards, with a rim around the top. What's in it is drawn by `crates.rs`.
+fn crate_boxes(out: &mut Vec<Vertex>, wood: Wood, light: Lit, place: impl Fn(Vec3) -> Vec3) {
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
         add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
     };
-    let (boards, posts) = (textures::layer(Block::Planks, 0), textures::layer(Block::SpruceLog, 0));
+    let (boards, posts) = (textures::layer(wood.planks(), 0), textures::trim(wood));
     // Not quite at the edge, where the sides of snow are.
     let (a, b, thick) = (0.03, 0.97, 0.08);
     add([a + 0.01, 0.5, a + 0.01], [b - 0.01, crates::BOTTOM, b - 0.01], boards, 0.75);
@@ -939,17 +943,12 @@ pub fn crate_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Ve
     }
 }
 
-fn add_chest(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
-    let base = (origin + p).as_vec3();
-    chest_boxes(&mut mesh.solid, plain_light(blocks, p), |v| base + v);
-}
-
 /// A closed box with a lid, two straps around it, and a knob on either side.
-pub fn chest_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+fn chest_boxes(out: &mut Vec<Vertex>, wood: Wood, light: Lit, place: impl Fn(Vec3) -> Vec3) {
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
         add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
     };
-    let (boards, dark) = (textures::layer(Block::Planks, 0), textures::layer(Block::SpruceLog, 0));
+    let (boards, dark) = (textures::layer(wood.planks(), 0), textures::trim(wood));
     add([0.05, 0.0, 0.05], [0.95, 0.62, 0.95], boards, 0.9);
     // The gap under the lid.
     add([0.08, 0.62, 0.08], [0.92, 0.66, 0.92], dark, 0.4);

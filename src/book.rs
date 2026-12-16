@@ -7,6 +7,7 @@ use crate::hud::{
 use crate::scenes::{self, Scene};
 use glam::Vec2;
 use taiga_sim::methods::{METHODS, Method};
+use taiga_sim::wood::Wood;
 use taiga_sim::{Block, Group, HOTBAR, Inventory, Item, Need, RECIPES, Sim};
 
 #[derive(Default)]
@@ -19,6 +20,8 @@ pub struct Book {
     pub only_makeable: bool,
     /// What to show if it's only what can be made.
     makeable: Vec<Entry>,
+    /// Which planks there are.
+    woods: Vec<Wood>,
     /// How many rows are scrolled past.
     scrolled: usize,
 }
@@ -54,6 +57,12 @@ impl Entry {
             Entry::Recipe(i) => RECIPES[i].makes,
             Entry::Method(i) => METHODS[i].makes(),
         }
+    }
+
+    /// What other wood than spruce it's for the look of.
+    fn other_wood(self) -> Option<Wood> {
+        let Item::Block(block) = self.makes().0 else { return None };
+        block.wood().filter(|&wood| wood != Wood::Spruce && !block.is_planks())
     }
 
     fn needs(self) -> &'static [(Need, u32)] {
@@ -147,12 +156,16 @@ impl Place {
 }
 
 impl Book {
-    /// What to show.
+    /// What to show. What's made of other wood than spruce is only there with planks of it, or if it's looked for: it would
+    /// be the same over and over.
     fn listed(&self) -> Vec<Entry> {
         let search = self.search.trim().to_lowercase();
         let is_listed = |entry: &Entry| {
-            let found =
-                if search.is_empty() { entry.group() == self.group } else { entry.makes().0.name().contains(&search) };
+            let has_wood = || entry.other_wood().is_none_or(|wood| self.woods.contains(&wood));
+            let found = match search.as_str() {
+                "" => entry.group() == self.group && has_wood(),
+                search => entry.makes().0.name().contains(search),
+            };
             found && (!self.only_makeable || self.makeable.contains(entry))
         };
         Entry::all().filter(is_listed).collect()
@@ -162,6 +175,8 @@ impl Book {
     /// under the cursor.
     pub fn update(&mut self, inventory: &Inventory, layout: &Layout, cursor: Vec2) {
         if !matches!(self.at(layout, cursor), Some(Spot::Entry(_))) {
+            let has = |wood: &Wood| inventory.count(Item::Block(wood.planks())) > 0;
+            self.woods = Wood::ALL.into_iter().filter(has).collect();
             self.makeable = Entry::all().filter(|entry| inventory.has(entry.needs())).collect();
         }
     }
@@ -479,6 +494,21 @@ mod tests {
             book.erase();
         }
         assert!(!book.type_in("\u{1b}"));
+    }
+
+    #[test]
+    fn what_is_made_of_other_wood_is_there_with_planks_of_it_or_if_it_is_searched_for() {
+        let layout = Layout::new((1280, 720));
+        let mut book = Book { group: Group::Building, ..Book::default() };
+        let has = |book: &Book, block| book.listed().iter().any(|e| e.makes().0 == Item::Block(block));
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Block(Block::PinePlanks), 1);
+        book.update(&inventory, &layout, Vec2::ZERO);
+        let stairs = [Block::Stairs, Block::PineStairs, Block::LarchStairs];
+        assert_eq!(stairs.map(|block| has(&book, block)), [true, true, false]);
+        assert!(has(&book, Block::LarchPlanks));
+        assert!(book.type_in("stairs"));
+        assert_eq!(stairs.map(|block| has(&book, block)), [true; 3]);
     }
 
     #[test]
