@@ -30,7 +30,7 @@ Then take screenshots, from several sides and inside:
 taiga --screenshot out.png --save SAVE [--land land.txt] --eye X,Y,Z --look YAW,PITCH
 ```
 
-`--eye` can be anywhere, also in the air or indoors. A yaw of 0 looks along -z, 90 along +x, and a pitch of -20 a bit down. From above and far enough away, branches are less in the way. Land that isn't in either file is that of today. `--hour` changes the date too, so leave it out.
+`--eye` can be anywhere that isn't inside a block, also in the air or indoors. A yaw of 0 looks along -z, 90 along +x, and a pitch of -20 a bit down. From above and far enough away, branches are less in the way. Land that isn't in either file is that of today. `--hour` changes the date too, so leave it out.
 
 ## 3. Find a spot
 
