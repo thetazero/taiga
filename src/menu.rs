@@ -6,7 +6,7 @@ use crate::settings::{Setting, Settings};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
 use taiga_sim::worlds::{self, Saved};
-use taiga_sim::{LONGEST_PASSWORD, Mode, Nearby};
+use taiga_sim::{LONGEST_PASSWORD, Nearby, Rules};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -43,10 +43,12 @@ pub enum Action {
     Seed,
     /// Pick another seed at random.
     Reseed,
-    /// Pick the other mode.
-    OtherMode,
-    /// Start a world of this name, seed and mode.
-    Create(String, u32, Mode),
+    /// Have the new world be hardcore, or not.
+    SwitchHardcore,
+    /// Allow cheats in it, or not.
+    SwitchCheats,
+    /// Start a world of this name and seed, with these rules.
+    Create(String, u32, Rules),
     Load(PathBuf),
     /// Nothing at once: it's where the address is typed.
     Address,
@@ -77,8 +79,7 @@ pub struct Menu {
     name: String,
     /// What it's called if nothing is.
     unnamed: String,
-    /// What dying will mean in it.
-    pub mode: Mode,
+    pub rules: Rules,
     /// Whether typing goes to its seed, rather than its name.
     types_seed: bool,
     pub settings: Settings,
@@ -133,7 +134,7 @@ const CONTROLS: [(&str, &str); 18] = [
     ("T", "See heat"),
     ("R", "See currents"),
     ("G", "See what carries weight"),
-    ("V", "Fly, scroll: speed"),
+    ("V", "Fly, with cheats on"),
     ("Esc", "Pause"),
     ("F11", "Full screen"),
 ];
@@ -148,7 +149,7 @@ const MAX_WORLDS: usize = 8;
 /// How many buttons the main menu has.
 const MAIN: usize = 6;
 /// Which button creates a new world, and which joins one elsewhere, after those that are listed.
-const CREATE: usize = 4;
+const CREATE: usize = 5;
 const JOIN: usize = 1;
 /// How many letters the name of a world can have. That many are listed.
 const NAME: usize = 22;
@@ -179,7 +180,7 @@ impl Menu {
             globe,
             name: String::new(),
             unnamed,
-            mode: Mode::default(),
+            rules: Rules::default(),
             types_seed: false,
             settings,
             dragged: None,
@@ -201,6 +202,10 @@ impl Menu {
 
     fn buttons(&self) -> Vec<Button> {
         let button = |label: &str, action| Button { label: label.into(), note: String::new(), action };
+        let switch = |label: &str, on, action| {
+            let note = if on { "On" } else { "Off" };
+            Button { label: label.into(), note: note.into(), action }
+        };
         let join = if self.is_joining { "Joining..." } else { "Join" };
         match self.page {
             Page::Main => vec![
@@ -222,8 +227,9 @@ impl Menu {
                     Button { label: "Name".into(), note: shown.clone(), action: Action::Name },
                     Button { label: "Seed".into(), note: seed.to_string(), action: Action::Seed },
                     button("Another seed", Action::Reseed),
-                    Button { label: "Mode".into(), note: self.mode.name().into(), action: Action::OtherMode },
-                    button("Create world", Action::Create(name.into(), seed, self.mode)),
+                    switch("Hardcore", self.rules.hardcore, Action::SwitchHardcore),
+                    switch("Cheats", self.rules.cheats, Action::SwitchCheats),
+                    button("Create world", Action::Create(name.into(), seed, self.rules)),
                     button("Back", Action::Show(Page::Main)),
                 ]
             }
@@ -579,7 +585,8 @@ impl Menu {
                 _ => is_typed,
             };
             let is_unnamed = *action == Action::Name && self.name.is_empty();
-            let is_told = matches!(action, Action::Opened | Action::Switch(_) | Action::OtherMode);
+            let is_told =
+                matches!(action, Action::Opened | Action::Switch(_) | Action::SwitchHardcore | Action::SwitchCheats);
             if is_typed_now {
                 // Where typing goes.
                 ui.rect(p.x + WIDTH - 9.0, p.y + 6.0, 1.0, LETTER + 2.0, WHITE);
@@ -724,7 +731,7 @@ mod tests {
         let window = (1280, 800);
         let seed = |menu: &Menu| created(menu).1;
         // What's typed replaces the one there was.
-        menu.step(-3);
+        menu.step(-4);
         assert_eq!(menu.selected(), Action::Seed);
         assert!(menu.type_in("4") && menu.type_in("2") && menu.type_in("w"));
         assert_eq!(seed(&menu), 42);
@@ -759,15 +766,20 @@ mod tests {
     }
 
     #[test]
-    fn a_mode_is_picked() {
+    fn rules_are_picked() {
         let mut menu = Menu::new(Page::New, Settings::default());
-        assert!(matches!(menu.selected(), Action::Create(_, _, Mode::Normal)));
+        let rules = |cheats, hardcore| Rules { cheats, hardcore };
+        let picks = |menu: &Menu, rules| matches!(menu.selected(), Action::Create(_, _, picked) if picked == rules);
+        let note = |menu: &Menu| menu.buttons().swap_remove(menu.selected).note;
+        assert!(picks(&menu, rules(false, false)));
         menu.step(-1);
-        assert_eq!((menu.selected(), menu.buttons()[menu.selected].note.as_str()), (Action::OtherMode, "Normal"));
-        menu.mode = menu.mode.other();
-        assert_eq!(menu.buttons()[menu.selected].note, "Hardcore");
-        menu.step(1);
-        assert!(matches!(menu.selected(), Action::Create(_, _, Mode::Hardcore)));
+        assert_eq!((menu.selected(), note(&menu).as_str()), (Action::SwitchCheats, "Off"));
+        menu.rules.cheats = true;
+        assert_eq!(note(&menu), "On");
+        menu.step(-1);
+        assert_eq!((menu.selected(), note(&menu).as_str()), (Action::SwitchHardcore, "Off"));
+        menu.step(2);
+        assert!(picks(&menu, rules(true, false)));
     }
 
     #[test]

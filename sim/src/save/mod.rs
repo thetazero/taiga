@@ -31,7 +31,7 @@ use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Mode, Person, Player, PlayerId, Sim, Sown, World, young};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, young};
 use glam::{DVec2, DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -266,7 +266,8 @@ impl Sim {
         State {
             version: VERSION,
             seed: world.seed(),
-            hardcore: self.mode == Mode::Hardcore,
+            hardcore: self.rules.hardcore,
+            cheats: self.rules.cheats,
             time: self.time,
             pos: p.body.unwrap_or(p.pos).into(),
             yaw: p.yaw,
@@ -500,7 +501,7 @@ impl Sim {
     }
 
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
-        self.mode = if state.hardcore { Mode::Hardcore } else { Mode::Normal };
+        self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore };
         self.time = state.time;
         // That's a bit over the ground.
         (self.player.pos, self.player.previous_pos) = (state.pos.into(), state.pos.into());
@@ -976,6 +977,7 @@ mod tests {
             version: 1,
             seed: 1,
             hardcore: false,
+            cheats: false,
             time: 12_345.5,
             pos: DVec3::new(8.5, 90.0, 8.5),
             yaw: 1.0,

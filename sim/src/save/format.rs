@@ -86,6 +86,7 @@ saved! {
         version: u32,
         seed: u32,
         hardcore: bool,
+        cheats: bool,
         time: f64,
         pos: DVec3,
         yaw: f32,
