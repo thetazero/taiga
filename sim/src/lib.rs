@@ -718,10 +718,9 @@ impl Sim {
         });
         let breaths = self.animals.all.iter().flat_map(|a| a.cold(&self.world));
         let walkers = self.walkers.iter().map(Walker::cold);
-        let engines = self.engine_heat().map(|(pos, heat)| {
+        let engines = self.engine_heat().map(|(pos, heat, burns)| {
             let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            // They smoke like any other fire.
-            Warm { pos, heat, flame, smoke: 1.0, in_burrow: false }
+            Warm { pos, heat, flame, smoke: burns, in_burrow: false }
         });
         players.chain(torches).chain(animals).chain(breaths).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
     }
