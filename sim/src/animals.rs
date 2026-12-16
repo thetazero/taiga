@@ -2206,15 +2206,10 @@ impl World {
         natural.then(|| Vec3::new(x as f32 + 0.5, y as f32 + height, z as f32 + 0.5)).map(Point::from)
     }
 
-    /// Remove a block, and what lay on it.
+    /// Remove a block, and what lies or grows on it, however deep the snow is.
     fn break_block(&mut self, p: IVec3) {
         self.set(p, self.left_without(p));
-        let mut lying = p + IVec3::Y;
-        // Grass can be two blocks high.
-        while self.at(lying).is_some_and(|b| b.is_plant() || b.is_thin_snow()) {
-            self.set(lying, Block::Air);
-            lying += IVec3::Y;
-        }
+        self.clear_off(p + IVec3::Y);
     }
 }
 
@@ -2321,5 +2316,19 @@ mod tests {
         sim.tick_animals();
         let geese: Vec<_> = sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Goose).collect();
         assert!(geese.iter().any(|r| r.pos.distance(to.xz()) < 0.1));
+    }
+
+    #[test]
+    fn deep_snow_goes_with_the_block_under_it() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        let over = [Block::LooseDirt, Block::Snow, Block::PackedSnow, Block::Snow3];
+        world.set(p, Block::Dirt);
+        for (up, block) in (1..).zip(over) {
+            world.set(p + IVec3::Y * up, block);
+        }
+        world.break_block(p);
+        assert!((0..=4).all(|up| world.at(p + IVec3::Y * up) == Some(Block::Air)));
     }
 }

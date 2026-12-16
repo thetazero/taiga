@@ -80,7 +80,7 @@ const CLIMBS_IN: f32 = 1.3;
 const SEAT_HEIGHT: f32 = 0.31;
 /// How far over it they're still taken along, as they jump.
 const JUMPS: f32 = 2.0;
-/// How far it can be from a crate that's loaded into it, and from where one is unloaded.
+/// How far it can be from a crate that's loaded into it, and the player from where one is unloaded.
 const LOADS_FROM: f32 = 4.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -1208,8 +1208,8 @@ impl Sim {
         if self.inventory.count(Item::Keel) == 0 {
             return;
         }
-        let on_plant = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
-        let cell = if on_plant { target.pos } else { target.front };
+        let replaces = self.world.at(target.pos).is_some_and(Block::is_replaced);
+        let cell = if replaces { target.pos } else { target.front };
         let at = cell.as_vec3() + Vec3::new(0.5, GAP, 0.5);
         let is_near = |p: Point| (p - at.into()).with_y(0.0).length() < 0.75 && (p.y - at.y).abs() < 1.1;
         for i in 0..self.boats.len() {
@@ -1390,7 +1390,7 @@ impl Sim {
             BoatPart::Fitting(s, n) => {
                 if let Some(loaded) = boat.loaded(s, n).filter(|l| l.stored.is_some()).cloned() {
                     // A full crate goes on the ground.
-                    let Some(p) = self.spot_by_player(i) else { return false };
+                    let Some(p) = self.spot_by_player(|p| !self.boats[i].overlaps(p)) else { return false };
                     self.boats[i].sections[s].room[n] = None;
                     self.set_down(p, loaded);
                     return true;
@@ -1420,12 +1420,13 @@ impl Sim {
         true
     }
 
-    /// Where a crate from a boat goes: on the ground, as close to the player as there's room.
-    fn spot_by_player(&self, i: usize) -> Option<IVec3> {
+    /// Where a crate from a boat or a sled goes: on the ground, as close to the player as there's room, where it
+    /// `may_be`.
+    pub(crate) fn spot_by_player(&self, may_be: impl Fn(IVec3) -> bool) -> Option<IVec3> {
         let middle = self.player.pos.floor().as_ivec3();
         let around = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
         let far = |p: &IVec3| self.player.pos.distance(center(*p));
-        let spots = around.map(|d| middle + d).filter(|p| self.takes_crate(*p) && !self.boats[i].overlaps(*p));
+        let spots = around.map(|d| middle + d).filter(|p| self.takes_crate(*p) && may_be(*p));
         spots.filter(|p| far(p) < LOADS_FROM).min_by(|a, b| far(a).total_cmp(&far(b)))
     }
 

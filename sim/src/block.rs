@@ -1139,6 +1139,16 @@ impl Block {
         matches!(self, Block::Grass | Block::LushGrass)
     }
 
+    /// Whether what's placed where it is takes its place.
+    pub(crate) fn is_replaced(self) -> bool {
+        self.is_plant() || self.is_thin_snow() || self == Block::LooseDirt
+    }
+
+    /// Whether there's room in it for what's placed there, unless that can be in water.
+    pub(crate) fn has_room(self) -> bool {
+        self == Block::Air || self.is_replaced()
+    }
+
     /// Whether it's dirt from a burrow.
     pub fn is_dug_out(self) -> bool {
         matches!(self, Block::Mound | Block::LooseDirt)

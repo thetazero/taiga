@@ -1371,7 +1371,7 @@ impl Sim {
     /// A door here, up from this cell or else from the one below, if there's room.
     fn placed_door(&self, door: Block, pos: IVec3) -> Vec<(IVec3, Block)> {
         let fits = |p: IVec3| {
-            let room = |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow();
+            let room = |b: Block| b.is_water() || b.has_room();
             (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, door)
         };
         let bottom = [pos, pos - IVec3::Y].into_iter().find(|&p| fits(p) && fits(p + IVec3::Y));
@@ -1544,10 +1544,10 @@ impl Sim {
     }
 }
 
-/// Whether what's placed where this is takes its place.
+/// Whether a block that's placed where this is takes its place.
 fn gives_way(block: Block) -> bool {
     // Or it would be easy to get out of webs.
-    (block.is_plant() && !block.is_spun()) || block.is_thin_snow() || block == Block::LooseDirt
+    block.is_replaced() && !block.is_spun()
 }
 
 #[cfg(test)]
@@ -1569,5 +1569,29 @@ mod tests {
         for block in [Block::Dirt, Block::Gravel, Block::Mound, Block::LooseDirt, Block::Ice] {
             assert!(wears_tools(block), "{block:?}");
         }
+    }
+
+    #[test]
+    fn all_thats_placed_takes_the_place_of_loose_dirt() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = IVec3::new(0, crate::made::GROUND + 20, 0);
+        sim.player.pos = (p + IVec3::new(0, 0, 4)).as_vec3().into();
+        for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
+            sim.world.set(p + IVec3::new(x, 0, z), Block::LooseDirt);
+        }
+        let target = Target { pos: p, front: p + IVec3::Y };
+        for block in [Block::Planks, Block::Crate, Block::Bed, Block::Door] {
+            assert_eq!(sim.placed(block, target).first().map(|b| b.0), Some(p), "{block:?}");
+        }
+        assert!(sim.takes_crate(p));
+        let torch = Item::Block(Block::Torch);
+        sim.inventory.add(torch, 1);
+        assert_eq!(sim.put_torch(torch, target).map(|t| t.0), Some(p));
+        // A keel lies in its cell, rather than over it.
+        let beside = p + IVec3::X * 2;
+        sim.inventory.add(Item::Keel, 1);
+        sim.lay_keel(Target { pos: beside, front: beside + IVec3::Y });
+        assert_eq!(sim.boats.iter().map(|b| b.pos.floor().as_ivec3()).collect::<Vec<_>>(), [beside]);
     }
 }

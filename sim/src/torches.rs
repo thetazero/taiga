@@ -191,10 +191,9 @@ impl Sim {
     pub(crate) fn put_torch(&mut self, item: Item, target: Target) -> Option<(IVec3, Block)> {
         let (kind, lit) = item.torch()?;
         let target = self.place_at(target);
-        let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
+        let replaces = self.world.at(target.pos).is_some_and(Block::is_replaced);
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
-        if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
+        if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(Block::has_room) {
             return None;
         }
         // On the ground, if not on what's looked at.
