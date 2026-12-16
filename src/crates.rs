@@ -193,7 +193,7 @@ impl Lying {
                 let (row, thick) = if block.is_thin_log() { (6, 0.12) } else { (4, 0.185) };
                 Lying::Stacked { row, high: 3, deep: 1, size: Vec3::new(thick, thick, 0.76) }
             }
-            Item::Block(Block::Planks) => {
+            Item::Block(block) if block.is_planks() => {
                 Lying::Stacked { row: 4, high: 4, deep: 1, size: Vec3::new(0.18, 0.06, 0.76) }
             }
             Item::Block(block) if !Model::of(item).is_flat => {

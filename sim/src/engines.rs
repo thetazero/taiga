@@ -104,8 +104,8 @@ impl Item {
     pub fn engine_fuel(self) -> Option<f32> {
         match self {
             Item::Charcoal => Some(CHARCOAL),
-            Item::Coal | Item::Stick | Item::Block(Block::Planks) => self.fuel(),
-            Item::Block(block) if block.is_log() => self.fuel(),
+            Item::Coal | Item::Stick => self.fuel(),
+            Item::Block(block) if block.is_log() || block.is_planks() => self.fuel(),
             _ => None,
         }
     }

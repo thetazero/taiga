@@ -18,7 +18,9 @@ const DEEPEST: u8 = 4;
 const INGOT: f32 = 0.2;
 /// What wood and stone are cut up into, rather than put together from. They have weights of their own, which everything
 /// that's made of them adds up from.
-const MATERIALS: [Item; 3] = [Item::Block(Block::Planks), Item::Stick, Item::Rock];
+fn is_material(item: Item) -> bool {
+    matches!(item, Item::Stick | Item::Rock) || matches!(item, Item::Block(block) if block.is_planks())
+}
 
 impl Item {
     /// The weight of one: that of its parts, if it has any.
@@ -71,7 +73,7 @@ impl Item {
 
     /// The weight of what it's made of, if it's put together from other things.
     fn parts_weigh(self) -> Option<f32> {
-        let recipe = RECIPES.iter().find(|r| r.makes.0 == self && !MATERIALS.contains(&self))?;
+        let recipe = RECIPES.iter().find(|r| r.makes.0 == self && !is_material(self))?;
         let parts: f32 = recipe.needs.iter().map(|(need, n)| need.items()[0].weight() * *n as f32).sum();
         Some(parts / recipe.makes.1 as f32)
     }
@@ -138,7 +140,7 @@ mod tests {
 
     #[test]
     fn what_is_made_weighs_what_its_parts_do() {
-        for recipe in RECIPES.iter().filter(|r| !MATERIALS.contains(&r.makes.0)) {
+        for recipe in RECIPES.iter().filter(|r| !is_material(r.makes.0)) {
             let (item, count) = recipe.makes;
             for i in 0..recipe.needs.iter().map(|(need, _)| need.items().len()).max().unwrap() {
                 let part = |need: &crate::Need| need.items()[i.min(need.items().len() - 1)].weight();
@@ -152,8 +154,9 @@ mod tests {
 
     #[test]
     fn logs_weigh_what_their_planks_do() {
-        let planks = Item::Block(Block::Planks);
-        for recipe in RECIPES.iter().filter(|r| r.makes.0 == planks) {
+        let is_planks = |item: Item| matches!(item, Item::Block(block) if block.is_planks());
+        for recipe in RECIPES.iter().filter(|r| is_planks(r.makes.0)) {
+            let planks = recipe.makes.0;
             for log in recipe.needs[0].0.items() {
                 assert_eq!(log.weight(), planks.weight() * recipe.makes.1 as f32, "{log:?}");
             }

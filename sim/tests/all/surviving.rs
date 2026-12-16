@@ -749,9 +749,10 @@ fn digs_crafts_and_places() {
     sim.inventory.add(Item::Stick, 2);
     sim.inventory.add(Item::Fiber, 20);
     sim.inventory.add(Item::Rock, 20);
-    for (i, recipe) in RECIPES.iter().enumerate() {
+    for recipe in RECIPES {
         // Planks and sticks several times, the rest once.
-        for _ in 0..if i < 3 { 5 } else { 1 } {
+        let several = [Item::Block(Block::Planks), Item::Stick].contains(&recipe.makes.0);
+        for _ in 0..if several { 5 } else { 1 } {
             sim.inventory.craft(recipe);
         }
     }

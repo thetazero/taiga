@@ -1057,7 +1057,7 @@ mod tests {
         assert_eq!((&now.hives, &now.melting), (&before.hives, &before.melting));
         let now = &sim.save().chunks[&(0, 0)];
         let at = IVec3::new(3, 80, 5);
-        assert_eq!((now.block(at), now.block(at + IVec3::Y)), (Some("planks"), Some("block of ice")));
+        assert_eq!((now.block(at), now.block(at + IVec3::Y)), (Some("spruce planks"), Some("block of ice")));
         // It has grown since.
         let grown = &save.chunks[&(0, 0)].growing[0];
         assert!(now.growing.iter().any(|g| g.ground == grown.ground && g.species == grown.species));

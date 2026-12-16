@@ -257,7 +257,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
-        Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
+        Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.in_engine() => (3.0, Some((Tool::Pick, 1.0))),
@@ -1529,6 +1530,11 @@ fn gives_way(block: Block) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_planks_take_as_long_to_break() {
+        assert!(Block::ALL.iter().filter(|b| b.is_planks()).all(|&b| dig_time(b) == dig_time(Block::Planks)));
+    }
 
     #[test]
     fn only_snow_spares_the_shovel() {

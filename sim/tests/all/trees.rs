@@ -92,8 +92,8 @@ fn thin_logs_are_no_wall_but_burn_and_make_planks() {
     for (log, makes) in [(thin, 2), (full, 4), (Item::Block(Block::DeadLog), 4)] {
         let mut inventory = Inventory::default();
         inventory.add(log, 1);
-        let planks = Item::Block(Block::Planks);
-        let made = RECIPES.iter().filter(|r| r.makes.0 == planks && inventory.clone().craft(r)).collect::<Vec<_>>();
+        let is_planks = |item: Item| matches!(item, Item::Block(block) if block.is_planks());
+        let made = RECIPES.iter().filter(|r| is_planks(r.makes.0) && inventory.clone().craft(r)).collect::<Vec<_>>();
         assert_eq!(made.iter().map(|r| r.makes.1).collect::<Vec<_>>(), [makes], "{log:?}");
         assert!(inventory.craft(made[0]) && inventory.count(log) == 0);
     }

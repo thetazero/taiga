@@ -245,13 +245,16 @@ layers! {
     Earthenware,
     Wax,
     Tallow,
+    PinePlanks,
+    LarchPlanks,
+    BirchPlanks,
+    DeadPlanks,
 }
 
 use Layer::*;
 
-/// After `LAYERS` come the rest of the pictures of planks, of clay, of copper ore and of iron ore, then all `Item::meats`,
-/// then all `Item::metals`, then `ICONS`.
-const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * 5;
+/// After `LAYERS` come the rest of the pictures of each of `RUNNING`, then all `Item::meats`, then all `Item::metals`, then `ICONS`.
+const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * RUNNING.len() as u32;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
 const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
@@ -272,6 +275,8 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 /// The boards of planks and the cracks in clay run on from block to block, so those have a picture for each of this many
 /// blocks across and down, after which they repeat. So do copper and iron ore, for their lumps not to be the same in each.
 const RUN: i32 = 4;
+const RUNNING: [Layer; 9] =
+    [Planks, Clay, CopperOre, IronOre, CoalSeam, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks];
 
 /// The side of a log whose bark animals ate.
 pub fn stripped(log: Block) -> u8 {
@@ -346,6 +351,10 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
         Block::Planks | Block::Gate | Block::OpenGate => Planks,
+        Block::PinePlanks => PinePlanks,
+        Block::LarchPlanks => LarchPlanks,
+        Block::BirchPlanks => BirchPlanks,
+        Block::DeadPlanks => DeadPlanks,
         Block::Crate | Block::Rack | Block::Chest => Planks,
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         _ if block.turner().is_some() => SpruceBark,
@@ -420,14 +429,10 @@ pub fn layer(block: Block, up: i32) -> u8 {
 
 /// The texture of a block that is so many blocks across and down a wall or floor, if it's not the same everywhere.
 pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
-    let (first, rest) = match block {
-        Block::Planks => (Planks, LAYERS.len() as i32),
-        Block::Clay => (Clay, LAYERS.len() as i32 + RUN * RUN - 1),
-        Block::CopperOre => (CopperOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 2),
-        Block::IronOre => (IronOre, LAYERS.len() as i32 + (RUN * RUN - 1) * 3),
-        Block::CoalSeam => (CoalSeam, LAYERS.len() as i32 + (RUN * RUN - 1) * 4),
-        _ => return None,
-    };
+    let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam) || block.is_planks();
+    let first = layer(block, 0);
+    let nth = RUNNING.iter().position(|&running| runs && running as u8 == first)? as i32;
+    let rest = LAYERS.len() as i32 + (RUN * RUN - 1) * nth;
     Some(match down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN) {
         0 => first as u16,
         i => (rest + i - 1) as u16,
@@ -1176,9 +1181,8 @@ type Image = Vec<[u8; 4]>;
 /// Every layer, each with its mip levels from largest to smallest.
 pub fn paint() -> Vec<Vec<Image>> {
     let size = SIZE as i32;
-    let running = [Planks, Clay, CopperOre, IronOre, CoalSeam]
-        .into_iter()
-        .flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
+    let running =
+        RUNNING.into_iter().flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
     let image = |pixel: &dyn Fn(i32, i32) -> [u8; 4]| (0..size * size).map(|i| pixel(i % size, i / size)).collect();
     let layers = LAYERS.iter().map(|&layer| (layer, 0, 0)).chain(running).map(|(layer, left, top)| {
         let thin = tall_grass(layer).is_some() || matches!(layer, LarchTwigs | Glass);
@@ -1398,52 +1402,154 @@ fn tufts(seed: u32, x: i32, y: i32, across: i32, blocks: i32) -> (f32, f32) {
     (nearest.0.min(1.0), nearest.1)
 }
 
-/// Rough-sawn boards of all widths and lengths, over `RUN` blocks each way. Each block is whole boards high.
-fn boards(seed: u32, x: i32, y: i32) -> [u8; 3] {
-    const ACROSS: i32 = RUN * SIZE as i32;
+/// How the boards of a kind of wood look.
+struct Boards {
+    /// Whether they go up and down, rather than across.
+    upright: bool,
     /// Where the boards of each block start, from its top, and where the last one ends.
-    const TOPS: [[i32; 4]; RUN as usize] = [[0, 5, 11, 16], [0, 6, 10, 16], [0, 4, 11, 16], [0, 6, 11, 16]];
+    tops: [&'static [i32]; RUN as usize],
+    /// How long they are at least, and how much longer at most, in pixels.
+    length: (i32, f32),
+    /// Each is somewhere in between these.
+    colors: [[f32; 3]; 2],
+    /// How much lighter some are than others.
+    uneven: f32,
+    /// How dark the darkest streaks of the grain are, how many there are, and how much the rest differ.
+    streaks: (f32, f32, f32),
+    /// How many have a knot, and how big those are.
+    knotty: f32,
+    knot: i32,
+    /// How dark the gaps between them are, and how much lighter in some places than in others.
+    gap: (f32, f32),
+    /// How light the edge is that catches the light.
+    edge: f32,
+    /// How much of them is split along the grain.
+    split: f32,
+}
+
+/// Rough-sawn, of all widths.
+const SPRUCE: Boards = Boards {
+    upright: false,
+    tops: [&[0, 5, 11, 16], &[0, 6, 10, 16], &[0, 4, 11, 16], &[0, 6, 11, 16]],
+    length: (22, 20.0),
+    colors: [[172.0, 128.0, 80.0], [148.0, 122.0, 90.0]],
+    uneven: 0.2,
+    streaks: (0.9, 0.2, 0.1),
+    knotty: 0.6,
+    knot: 1,
+    gap: (0.6, 0.26),
+    edge: 1.0,
+    split: 0.0,
+};
+
+/// Honey-colored panels that stand upright, with big knots.
+const PINE: Boards = Boards {
+    upright: true,
+    tops: [&[0, 5, 11, 16], &[0, 6, 11, 16], &[0, 5, 10, 16], &[0, 6, 10, 16]],
+    // One to a row, so that few end in sight.
+    length: (64, 0.0),
+    colors: [[208.0, 162.0, 94.0], [190.0, 138.0, 76.0]],
+    uneven: 0.12,
+    streaks: (0.84, 0.25, 0.12),
+    knotty: 0.9,
+    knot: 2,
+    gap: (0.6, 0.1),
+    edge: 1.06,
+    split: 0.0,
+};
+
+/// Narrow red strips that overlap.
+const LARCH: Boards = Boards {
+    upright: false,
+    tops: [&[0, 4, 8, 12, 16]; RUN as usize],
+    length: (26, 12.0),
+    colors: [[158.0, 98.0, 68.0], [128.0, 76.0, 55.0]],
+    uneven: 0.16,
+    streaks: (0.9, 0.15, 0.08),
+    knotty: 0.15,
+    knot: 1,
+    gap: (0.52, 0.08),
+    edge: 1.16,
+    split: 0.0,
+};
+
+/// Wide, pale and smooth.
+const BIRCH: Boards = Boards {
+    upright: false,
+    tops: [&[0, 9, 16], &[0, 16], &[0, 7, 16], &[0, 10, 16]],
+    length: (38, 12.0),
+    colors: [[222.0, 202.0, 160.0], [208.0, 182.0, 136.0]],
+    uneven: 0.08,
+    streaks: (0.91, 0.18, 0.07),
+    knotty: 0.12,
+    knot: 1,
+    gap: (0.76, 0.1),
+    edge: 1.03,
+    split: 0.0,
+};
+
+/// Gray from years in the weather, and split.
+const DEAD: Boards = Boards {
+    upright: false,
+    tops: [&[0, 7, 11, 16], &[0, 5, 9, 16], &[0, 6, 12, 16], &[0, 4, 9, 16]],
+    length: (14, 34.0),
+    colors: [[152.0, 150.0, 144.0], [122.0, 114.0, 104.0]],
+    uneven: 0.2,
+    streaks: (0.86, 0.25, 0.12),
+    knotty: 0.3,
+    knot: 1,
+    gap: (0.36, 0.4),
+    edge: 1.0,
+    split: 0.07,
+};
+
+/// Boards over `RUN` blocks each way. Each block is whole boards high, or wide if they're upright.
+fn boards(wood: &Boards, seed: u32, x: i32, y: i32) -> [u8; 3] {
+    const ACROSS: i32 = RUN * SIZE as i32;
+    let (x, y) = if wood.upright { (y, x) } else { (x, y) };
     let (block, y_in_block) = (y / SIZE as i32, y % SIZE as i32);
-    let tops = TOPS[block as usize];
-    let i = (0..3).rev().find(|&i| tops[i] <= y_in_block).unwrap_or(0);
-    let row = block * 3 + i as i32;
+    let tops = wood.tops[block as usize];
+    let i = tops.iter().rposition(|&top| top <= y_in_block).unwrap_or(0);
+    let row = wood.tops[..block as usize].iter().map(|tops| tops.len() as i32 - 1).sum::<i32>() + i as i32;
     let (down, high) = (y_in_block - tops[i], tops[i + 1] - tops[i]);
 
     // Two boards to a row, the second of which goes on at the other side.
     let random = |salt: u32, n: i32| hash01(seed + salt, row, n);
     let first = (random(3, 0) * ACROSS as f32) as i32;
-    let length = 22 + (random(3, 1) * 20.0) as i32;
+    let length = wood.length.0 + (random(3, 1) * wood.length.1) as i32;
     let from_first = (x - first).rem_euclid(ACROSS);
     let (board, along) = if from_first < length { (0, from_first) } else { (1, from_first - length) };
 
-    // Fresher or grayer.
-    let gray = random(4, board);
-    let color: [f32; 3] =
-        std::array::from_fn(|c| [172.0, 128.0, 80.0][c] * (1.0 - gray) + [148.0, 122.0, 90.0][c] * gray);
-    let mut light = 0.89 + 0.2 * random(5, board) + 0.05 * (hash01(seed + 6, x, y) - 0.5);
+    let mix = random(4, board);
+    let color: [f32; 3] = std::array::from_fn(|c| wood.colors[0][c] * (1.0 - mix) + wood.colors[1][c] * mix);
+    let mut light = 0.99 - wood.uneven / 2.0 + wood.uneven * random(5, board) + 0.05 * (hash01(seed + 6, x, y) - 0.5);
 
     // Grain in streaks, which bends around a knot.
     let (knot_x, knot_y) = (5 + (random(7, board) * 12.0) as i32, 1 + (random(8, board) * (high - 3) as f32) as i32);
     let (dx, dy) = (along - knot_x, down - knot_y);
-    let knotty = random(9, board) < 0.6;
+    let knotty = random(9, board) < wood.knotty;
     let bend = if knotty && dx.abs() <= 2 && dy != 0 { dy.signum() } else { 0 };
     let line = y + bend;
     let streak = hash01(seed + 10, line, (along + (hash01(seed + 11, line, 0) * 9.0) as i32) / 9 + board * 16);
-    light *= if streak < 0.2 { 0.9 } else { 0.94 + 0.1 * streak };
-    if knotty && dy == 0 && (0..2).contains(&dx) {
+    let (darkest, many, differ) = wood.streaks;
+    light *= if streak < many { darkest } else { 1.04 - differ + differ * streak };
+    if knotty && (0..wood.knot).contains(&dy) && (0..2).contains(&dx) {
         light *= if dx == 0 { 0.58 } else { 0.7 };
+    }
+    if down < high - 1 && hash01(seed + 14, line, (along + row * 5) / 7 + board * 16) < wood.split {
+        light *= 0.55;
     }
 
     // Edges are chipped, and gaps are wider in some places than others.
-    let edge = hash01(seed + 12, row, x / 3);
+    let chip = hash01(seed + 12, row, x / 3);
     if along == 0 {
-        light *= 0.6;
+        light *= wood.gap.0;
     } else if down == high - 1 {
-        light *= 0.6 + 0.26 * edge;
-    } else if down == 0 && hash01(seed + 13, row, x / 2) < 0.06 {
-        light *= 0.8;
+        light *= wood.gap.0 + wood.gap.1 * chip;
+    } else if down == 0 {
+        light *= if hash01(seed + 13, row, x / 2) < 0.06 { 0.8 } else { wood.edge };
     }
-    color.map(|c| (c * light) as u8)
+    color.map(|c| (c * light).min(255.0) as u8)
 }
 
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
@@ -1488,7 +1594,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     }
 
     let color = match layer {
-        Planks => boards(seed, x, y),
+        Planks => boards(&SPRUCE, seed, x, y),
+        PinePlanks => boards(&PINE, seed, x, y),
+        LarchPlanks => boards(&LARCH, seed, x, y),
+        BirchPlanks => boards(&BIRCH, seed, x, y),
+        DeadPlanks => boards(&DEAD, seed, x, y),
         // Upright boards.
         Door => {
             let board = hash01(seed + 3, x / 4, 0);
