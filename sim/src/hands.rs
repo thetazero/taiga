@@ -260,6 +260,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
+        _ if block.is_thatch() => (0.5, None),
         _ if block.bed().is_some() || block.is_chair() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.is_planks() || block.is_shingles() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.has_slots() => (1.0, Some((Tool::Axe, 0.35))),
@@ -344,7 +345,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         // Of its bark.
         Block::Shrub => some_fiber(),
         Block::Sedge => vec![(Item::Fiber, 1)],
-        Block::Reeds => vec![(Item::Fiber, 3)],
+        Block::Reeds => vec![(Item::Reeds, 3)],
         // It's cut along with what's under it.
         Block::ReedsTop => vec![],
         _ if block.is_leaves() => {

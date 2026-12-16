@@ -289,6 +289,7 @@ mod tests {
             Chair,
             PineTrapdoor,
             Shingles,
+            Thatch,
         ] {
             assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::CaveSpider)), "{block:?}");
         }

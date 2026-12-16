@@ -672,6 +672,18 @@ blocks! {
     ShingleUpsideDownStairsWest = "upside-down shingle stairs up to the west",
     ShingleSlab = "spruce shingle slab",
     ShingleTopSlab = "upper shingle slab",
+    /// Of reeds, for roofs, and keeps heat in well.
+    Thatch = "thatch",
+    ThatchStairs = "thatch stairs",
+    ThatchStairsEast = "thatch stairs up to the east",
+    ThatchStairsSouth = "thatch stairs up to the south",
+    ThatchStairsWest = "thatch stairs up to the west",
+    ThatchUpsideDownStairs = "upside-down thatch stairs",
+    ThatchUpsideDownStairsEast = "upside-down thatch stairs up to the east",
+    ThatchUpsideDownStairsSouth = "upside-down thatch stairs up to the south",
+    ThatchUpsideDownStairsWest = "upside-down thatch stairs up to the west",
+    ThatchSlab = "thatch slab",
+    ThatchTopSlab = "upper thatch slab",
 }
 
 /// What's built in several shapes of the same thing.
@@ -685,7 +697,7 @@ struct Shapes {
     fence: Option<Block>,
 }
 
-const SHAPES: [Shapes; 12] = [
+const SHAPES: [Shapes; 13] = [
     Shapes {
         whole: Block::Planks,
         stairs: [Block::Stairs, Block::UpsideDownStairs],
@@ -756,6 +768,12 @@ const SHAPES: [Shapes; 12] = [
         whole: Block::DeadShingles,
         stairs: [Block::DeadShingleStairs, Block::DeadShingleUpsideDownStairs],
         slabs: [Block::DeadShingleSlab, Block::DeadShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::Thatch,
+        stairs: [Block::ThatchStairs, Block::ThatchUpsideDownStairs],
+        slabs: [Block::ThatchSlab, Block::ThatchTopSlab],
         fence: None,
     },
 ];
@@ -944,12 +962,18 @@ impl Block {
 
     /// Whether it's a slab in the lower half of its cell.
     pub fn is_low_slab(self) -> bool {
-        matches!(self.in_spruce(), Block::Slab | Block::ClaySlab | Block::StoneSlab | Block::ShingleSlab)
+        matches!(
+            self.in_spruce(),
+            Block::Slab | Block::ClaySlab | Block::StoneSlab | Block::ShingleSlab | Block::ThatchSlab
+        )
     }
 
     /// Or in the upper half.
     pub fn is_top_slab(self) -> bool {
-        matches!(self.in_spruce(), Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab | Block::ShingleTopSlab)
+        matches!(
+            self.in_spruce(),
+            Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab | Block::ShingleTopSlab | Block::ThatchTopSlab
+        )
     }
 
     /// The slab that makes a whole block with this one. Anything else is as it is.
@@ -1520,6 +1544,16 @@ impl Block {
     /// Whether it's made of bricks, in any shape.
     pub fn is_bricks(self) -> bool {
         matches!(self.whole(), Block::ClayBricks | Block::StoneBricks)
+    }
+
+    /// Whether it's what roofs are covered with, which lies in rows, in any shape.
+    pub fn is_roofing(self) -> bool {
+        self.whole().is_shingles() || self.is_thatch()
+    }
+
+    /// Whether it's made of thatch, in any shape.
+    pub fn is_thatch(self) -> bool {
+        self.whole() == Block::Thatch
     }
 
     /// Whether it's a whole block that fences, doors and torches can be joined to, also if it's clear.

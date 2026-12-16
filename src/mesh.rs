@@ -1133,9 +1133,10 @@ fn add_side(
     }));
 }
 
-/// The top of shingle stairs is turned so that its rows lie across the roof, with their lower ends down the slope.
+/// The top of stairs of shingles or thatch is turned so that its rows lie across the roof, with their lower ends down the
+/// slope.
 fn along_slope(block: Block, face: Face) -> Face {
-    match block.stairs().filter(|_| face.0 == IVec3::Y && block.whole().is_shingles()) {
+    match block.stairs().filter(|_| face.0 == IVec3::Y && block.is_roofing()) {
         Some(stairs) => (face.0, stairs.way.cross(IVec3::Y), stairs.way, face.3),
         None => face,
     }
@@ -1158,7 +1159,7 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
                 continue;
             }
             let layer = Some(block)
-                .filter(|b| b.is_slab() || b.whole().is_shingles())
+                .filter(|b| b.is_slab() || b.is_roofing())
                 .and_then(|b| textures::running(b.whole(), (origin + p).dot(right), -(origin + p).dot(up)))
                 .unwrap_or_else(|| textures::layer(block, 0).into());
             let [(left, width), (top, height)] = in_cell([center - 0.25, center + 0.25], face);
@@ -1610,13 +1611,13 @@ mod tests {
     }
 
     #[test]
-    fn rows_of_shingles_lie_across_the_slope() {
+    fn rows_of_roofing_lie_across_the_slope() {
         for block in Block::ALL.iter().copied().filter(|b| b.is_stairs()) {
             let way = block.stairs().unwrap().way;
             for face in FACES {
                 let (out, right, up, _) = along_slope(block, face);
                 assert!(out == face.0 && right.cross(up) == out, "{block:?} is seen from behind");
-                let turns = out == IVec3::Y && block.whole().is_shingles();
+                let turns = out == IVec3::Y && block.is_roofing();
                 assert_eq!(up, if turns { way } else { face.2 }, "{block:?}");
             }
         }

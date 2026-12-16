@@ -91,6 +91,9 @@ impl Block {
     fn made_strength(self) -> Option<f32> {
         use Block::*;
         Some(match self.in_spruce() {
+            // Light, but not as strong as planks.
+            _ if self.is_slab() && self.is_thatch() => 10.0,
+            _ if self.is_thatch() => 15.0,
             // As the whole block.
             _ if self.is_stairs() => self.whole().own_bearing().1,
             Slab | TopSlab | ShingleSlab | ShingleTopSlab => 15.0,
