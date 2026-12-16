@@ -115,6 +115,7 @@ saved! {
         crops: Vec<Crop>,
         crates: Vec<Crate>,
         chests: Vec<Chest>,
+        tables: Vec<Laid>,
         sleds: Vec<Sled>,
         boats: Vec<Boat>,
         drops: Vec<Dropped>,
@@ -191,6 +192,8 @@ saved! {
     }
     Batch { rot: f32, count: u32, }
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
+    /// On which table, and in which slot. If it's a candle, `left` is how long it can still burn, in seconds.
+    Laid { at: IVec3, slot: u32, stored: Stored, left: Option<f32>, lit: bool, }
     /// A crate that's on something, or a chest, and the planks it's made of, unless that's spruce.
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, planks: Option<Name>, }
     /// Or what it's carried as, if that's `kind`. Older saves only have `wheels`, which a cart has. `coupled` is whether
@@ -303,7 +306,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires engines torches crops crates chests sleds boats drops heat animals walkers roamers burrows areas
+            waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals walkers roamers burrows areas
             lodges nests hives bitten melting altered
         }
         lines.push(format!("state {rest:?}"));

@@ -27,6 +27,7 @@ use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::spiders::{self, Crawl};
+use crate::tables::Laid;
 use crate::torus::near;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
@@ -1529,10 +1530,11 @@ impl Sim {
     fn stores_near(&self, rat: Point) -> PlaceSet<IVec3> {
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
         let chests = self.chests.iter().filter(|(_, c)| c.food().is_some()).map(|(p, _)| *p);
+        let tables = self.tables.iter().filter(|(_, laid)| laid.has_food()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
         let boats = self.boats.iter().filter_map(|b| Some(b.room_cell(b.food()?)));
-        let all = stores.chain(chests).chain(lying).chain(sleds).chain(boats);
+        let all = stores.chain(chests).chain(tables).chain(lying).chain(sleds).chain(boats);
         let here = rat.floor().as_ivec3();
         all.filter(|p| rat.distance(p.as_vec3() + 0.5) < SMELLS_FOOD).map(|p| near(p, here)).collect()
     }
@@ -1593,6 +1595,14 @@ impl Sim {
             if self.finishes_piece(rat) {
                 self.lose_from_chest(next);
                 self.block_noise(Sound::Dig, Block::Chest, next);
+            }
+            return Some(Vec3::ZERO);
+        }
+        if self.tables.get(&next).is_some_and(Laid::has_food) {
+            rat.turn_to(to);
+            if self.finishes_piece(rat) {
+                self.lose_from_table(next);
+                self.block_noise(Sound::Dig, Block::Table, next);
             }
             return Some(Vec3::ZERO);
         }

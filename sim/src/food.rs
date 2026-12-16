@@ -531,6 +531,11 @@ impl Sim {
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
         });
+        for (&p, laid) in &mut self.tables {
+            for Stored { item, pile, room, .. } in laid.0.iter_mut().flatten().map(|thing| &mut thing.stored) {
+                pile.spoil(*item, temperature(room, p, world, heat, fires, &weather), dt);
+            }
+        }
         // There may be no slot for what has gone bad.
         let mut spilled = Vec::new();
         for sled in &mut self.sleds {
@@ -746,12 +751,13 @@ impl Sim {
         true
     }
 
-    /// Have all that's in a crate or a chest, or on a rack, fall out of it.
+    /// Have all that's in a crate or a chest, or on a rack or a table, fall out of it.
     pub(crate) fn spill(&mut self, p: IVec3) {
         if let Some(stored) = self.crates.remove(&p) {
             self.spill_stored(stored, Point::from(p.as_vec3() + 0.5));
         }
         self.spill_chest(p);
+        self.clear_table(p);
     }
 
     /// The same, for what was in one.

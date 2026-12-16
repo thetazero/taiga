@@ -124,6 +124,11 @@ fn look(options: &Options) -> Result<(), String> {
                 println!("  at {},{},{}: {count} {}", p.x, p.y, p.z, item.name());
             }
         }
+        for (p, laid) in sim.tables.iter().filter(|(p, _)| place.contains(**p)) {
+            for thing in laid.0.iter().flatten() {
+                println!("  at {},{},{}: {}", p.x, p.y, p.z, thing.item().name());
+            }
+        }
         for (p, fuel) in sim.fires.iter().filter(|(p, _)| place.contains(**p)) {
             println!("  at {},{},{}: a fire that burns for {fuel:.0} more seconds", p.x, p.y, p.z);
         }

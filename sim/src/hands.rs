@@ -260,6 +260,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_table() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
@@ -468,7 +469,14 @@ impl Sim {
                 return Some(Target { pos: above, front: above });
             }
             let mut hit = block.is_litter() && Litter::at(&self.world, pos).is_some_and(|l| l.is_hit(eye, dir, reach));
+            // What's on a table is for that, and over it.
+            let table = pos - IVec3::Y;
             let shape = self.world.aimed_at(pos);
+            if let Some((at, _)) = self.thing_hit(table, eye, dir)
+                && shape.iter().filter_map(|part| part.hit(eye, dir)).all(|snow| at <= snow.0)
+            {
+                return Some(Target { pos: table, front: pos });
+            }
             if shape.contains(&Part::CELL.moved(pos.as_vec3())) {
                 hit = true;
             } else if !hit
@@ -960,6 +968,12 @@ impl Sim {
                 }
                 return;
             }
+            if block.is_table() {
+                if pressed {
+                    self.use_table(pos);
+                }
+                return;
+            }
             if self.holds_things_at(pos) && self.world.buried(pos) < 8 {
                 return self.use_stored(Holder::Block(pos), block, pos, pressed);
             }
@@ -1391,6 +1405,7 @@ impl Sim {
         let is_for_hands = at.toggled().is_some()
             || self.holds_things_at(pos)
             || at.in_spruce() == Block::Chest
+            || at.is_table()
             || picks
             || gives_eggs;
         if is_for_hands && self.world.buried(pos) < 8 {
