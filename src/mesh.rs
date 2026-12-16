@@ -13,6 +13,7 @@ use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
 use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
+use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::FULL;
 use taiga_sim::wood::Wood;
 use taiga_sim::{Block, Chunk, ChunkPos, Item, World};
@@ -60,9 +61,14 @@ impl Lit {
 
     /// Halfway from this to another.
     fn between(self, other: Self) -> Self {
-        let level =
-            Level { sky: (self.level.sky + other.level.sky) / 2.0, fire: (self.level.fire + other.level.fire) / 2.0 };
-        Self { shade: (self.shade + other.shade) / 2.0, level }
+        self.towards(other, 0.5)
+    }
+
+    /// Some of the way from this to another, 0 to 1.
+    fn towards(self, other: Self, far: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * far;
+        let level = Level { sky: mix(self.level.sky, other.level.sky), fire: mix(self.level.fire, other.level.fire) };
+        Self { shade: mix(self.shade, other.shade), level }
     }
 }
 
@@ -229,11 +235,8 @@ impl Padded {
                 let column = chunk.whole_column(x, z);
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
-                // Torches and ladders can be high up on a wall that's in another column, and open gates and doors on each
-                // other.
-                let hangs = |b: Block| {
-                    b.torch().is_some() || b.is_ladder() || b.in_spruce() == Block::OpenGate || b.is_open_door()
-                };
+                // Torches and ladders can be high up on a wall that's in another column, and what's open on each other.
+                let hangs = |b: Block| b.torch().is_some() || b.is_ladder() || b.is_opened();
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
@@ -305,10 +308,10 @@ impl Padded {
         p.y > self.shade[Self::column(p) as usize] || (self.sees_sky(p) && (within.y..2).all(is_open))
     }
 
-    /// Whether stairs or a slab fill an eighth of a cell.
+    /// Whether stairs or a slab fill an eighth of a cell. Trapdoors are too thin to.
     fn is_in_cut(&self, at: IVec3) -> bool {
         let (p, block) = (cell_of(at), self.get(cell_of(at)));
-        light::is_cut(block) && self.light.filled(p, block) & eighth(at & 1) != 0
+        block.is_cut() && self.light.filled(p, block) & eighth(at & 1) != 0
     }
 
     /// Whether there are stairs or slabs near a face, so that what's in front of it isn't all whole cells.
@@ -523,6 +526,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.is_door() {
         return add_door(mesh, blocks, origin, p, block);
     }
+    if let Some(trapdoor) = block.trapdoor() {
+        return add_trapdoor(mesh, blocks, origin, p, block, trapdoor);
+    }
     if let Some(bed) = block.bed() {
         return add_bed(mesh, blocks, origin, p, bed);
     }
@@ -530,10 +536,12 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let base = (origin + p).as_vec3();
         return crate_or_chest(&mut mesh.solid, block, plain_light(blocks, p), |p| base + p);
     }
-    if block.is_table() {
+    if block.has_slots() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         let wood = block.wood().unwrap_or_default();
-        let layers = std::iter::once(textures::layer(wood.planks(), 0)).chain(std::iter::repeat(textures::trim(wood)));
+        let boards = if block.is_table() { 1 } else { shape::SHELF_BOARDS.len() };
+        let layers = std::iter::repeat_n(textures::layer(wood.planks(), 0), boards)
+            .chain(std::iter::repeat(textures::trim(wood)));
         for (part, layer) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().zip(layers) {
             add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
         }
@@ -549,8 +557,16 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.is_dripstone()
         || block.is_low_ice()
         || block.is_ladder()
+        || block.is_chair()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
+    }
+    if block == Block::Rug {
+        // Snow hides it.
+        if buried == 0 {
+            add_rug(mesh, blocks, origin, p);
+        }
+        return;
     }
     if let Some(axis) = block.rails() {
         return add_rails(mesh, blocks, origin, p, block, &Track::new(axis, |to| blocks.get(p + to)));
@@ -853,7 +869,8 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// Fences, gates, racks, casts, pots, stumps, dripstone, ladders, mounds and low ice, with some snow on top if there's any around.
+/// Fences, gates, chairs, racks, casts, pots, stumps, dripstone, ladders, mounds and low ice, with some snow on top if
+/// there's any around.
 /// What's on racks and in casts is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
@@ -885,6 +902,35 @@ fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     for Beam { middle, half, turn, is_rail } in shape::beams(track) {
         let layer = if is_rail { rails } else { wood };
         add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
+    }
+}
+
+/// A rug, lit like the floor under it, so that it doesn't show where one block of it ends.
+fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
+    let base = (origin + p).as_vec3();
+    let corners = [(0, 0), (1, 0), (0, 1), (1, 1)]
+        .map(|(x, z)| corner_light(blocks, p, IVec3::Y, IVec3::X * (2 * x - 1), IVec3::Z * (2 * z - 1)));
+    let light = |at: Vec3| {
+        let [north, south] = [0, 2].map(|i| corners[i].towards(corners[i + 1], at.x));
+        north.towards(south, at.z)
+    };
+    for Part { min, max, .. } in shape::parts(Block::Rug, origin + p, |to| blocks.get(p + to)) {
+        for face in FACES {
+            let (out, right, up, face_light) = face;
+            let (middle, half) = ((min + max) / 2.0, (max - min) / 2.0);
+            let side = middle + half * out.as_vec3();
+            if out == IVec3::NEG_Y {
+                continue;
+            }
+            let [(left, width), (top, height)] = in_cell([min, max], face);
+            let layer = textures::running(Block::Rug, (origin + p).dot(right), -(origin + p).dot(up))
+                .unwrap_or_else(|| textures::layer(Block::Rug, 0).into());
+            push_face(&mut mesh.solid, |r, u| {
+                let at = side + half * (right * r + up * u).as_vec3();
+                let uv = [if r > 0 { width } else { left }, if u < 0 { height } else { top }];
+                light(at).times(face_light).vertex(base + at, textures::corner(uv, layer))
+            });
+        }
     }
 }
 
@@ -1090,6 +1136,15 @@ fn add_side(
     }));
 }
 
+/// The top of stairs of shingles or thatch is turned so that its rows lie across the roof, with their lower ends down the
+/// slope.
+fn along_slope(block: Block, face: Face) -> Face {
+    match block.stairs().filter(|_| face.0 == IVec3::Y && block.is_roofing()) {
+        Some(stairs) => (face.0, stairs.way.cross(IVec3::Y), stairs.way, face.3),
+        None => face,
+    }
+}
+
 /// Stairs or a slab, with snow on their steps if there's any.
 fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, buried: u8) {
     let base = (origin + p).as_vec3();
@@ -1098,6 +1153,7 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
     for at in (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2)).filter(|&at| filled & eighth(at) != 0) {
         let center = at.as_vec3() / 2.0 + 0.25;
         for face in FACES {
+            let face = along_slope(block, face);
             let (out, right, up, face_light) = face;
             let front = 2 * p + at + out;
             let is_inside = cell_of(front) == p;
@@ -1106,7 +1162,7 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
                 continue;
             }
             let layer = Some(block)
-                .filter(|b| b.is_slab())
+                .filter(|b| b.is_slab() || b.is_roofing())
                 .and_then(|b| textures::running(b.whole(), (origin + p).dot(right), -(origin + p).dot(up)))
                 .unwrap_or_else(|| textures::layer(block, 0).into());
             let [(left, width), (top, height)] = in_cell([center - 0.25, center + 0.25], face);
@@ -1226,6 +1282,34 @@ fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
     mesh.solid[leaf..].iter_mut().for_each(|vertex| vertex.tex[1] |= SWINGS);
 }
 
+/// Boards in a frame, held together from below, with hinges and a ring to pull it up by.
+fn add_trapdoor(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, trapdoor: Trapdoor) {
+    let base = (origin + p).as_vec3();
+    let wood = block.wood().unwrap_or_default();
+    let (boards, frame, iron) = (textures::layer(block, 0), textures::trim(wood), textures::CHAR);
+    // What's over a shut one doesn't light what's under it.
+    let (over, under) = (plain_light(blocks, p + IVec3::Y), plain_light(blocks, p));
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8| {
+        let Part { min, max, .. } = trapdoor.place(min.into(), max.into());
+        for face in FACES {
+            let lit = if face.0 == IVec3::Y && !trapdoor.open { over } else { under };
+            add_side(&mut mesh.solid, [min, max], face, layer, from_corner([min, max], face), lit, |p| base + p);
+        }
+    };
+    // From the hinges, down from the top, and to the side.
+    const RIM: f32 = 0.11;
+    const DEEP: f32 = 0.03;
+    for (from, to) in [(0.0, RIM), (1.0 - RIM, 1.0)] {
+        add([from, 0.0, 0.0], [to, LID, 1.0], frame);
+        add([RIM, 0.0, from], [1.0 - RIM, LID, to], frame);
+    }
+    add([RIM, DEEP, RIM], [1.0 - RIM, LID - DEEP, 1.0 - RIM], boards);
+    for (from, to) in [(0.24, 0.32), (0.68, 0.76)] {
+        add([0.02, DEEP - 0.018, from], [0.5, LID - DEEP + 0.018, to], iron);
+    }
+    add([0.72, DEEP - 0.018, 0.43], [0.8, LID - DEEP + 0.018, 0.57], iron);
+}
+
 /// How the corner of a face is lit, from the four cells in front that meet
 /// there: darker in crevices and under cover. `out` is which way it faces.
 fn corner_light(blocks: &Padded, front: IVec3, out: IVec3, side_a: IVec3, side_b: IVec3) -> Lit {
@@ -1322,6 +1406,12 @@ fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
     ((ahead - here) * 12.0 + 0.75).clamp(least, 1.0)
 }
 
+/// Where something is that goes back and forth, -1 to 1, after so many seconds, this quickly. It's as smooth in old worlds,
+/// where an `f32` can't tell one frame's time from the next one's.
+pub fn wave(time: f64, quickness: f32, start: f32) -> f32 {
+    (time * f64::from(quickness) + f64::from(start)).sin() as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1411,13 +1501,26 @@ mod tests {
         }
     }
 
+    /// All blocks, but of one wood only: the others are drawn the same.
+    fn shapes() -> impl Iterator<Item = Block> {
+        Block::ALL.iter().copied().filter(|&b| b.in_spruce() == b)
+    }
+
+    #[test]
+    fn every_wood_has_the_same_shapes() {
+        let corners = |block| alone(&[(IVec3::ZERO, block)]).iter().map(|v| v.pos).collect::<Vec<_>>();
+        for &block in Block::ALL.iter().filter(|b| b.in_spruce() != **b) {
+            assert!(corners(block) == corners(block.in_spruce()), "{block:?}");
+        }
+    }
+
     /// What's outlined and pointed at is as big as what's drawn, for everything but rocks and sticks, which are drawn
     /// and outlined cell by cell.
     #[test]
     fn blocks_look_as_big_as_they_are() {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
-        for &block in Block::ALL {
+        for block in shapes() {
             // What turns is never the same for long.
             if block == Block::Air
                 || block.is_water()
@@ -1507,6 +1610,19 @@ mod tests {
                 compared += 1;
             }
             assert!(compared >= 2, "{cut:?}: {compared}");
+        }
+    }
+
+    #[test]
+    fn rows_of_roofing_lie_across_the_slope() {
+        for block in Block::ALL.iter().copied().filter(|b| b.is_stairs()) {
+            let way = block.stairs().unwrap().way;
+            for face in FACES {
+                let (out, right, up, _) = along_slope(block, face);
+                assert!(out == face.0 && right.cross(up) == out, "{block:?} is seen from behind");
+                let turns = out == IVec3::Y && block.is_roofing();
+                assert_eq!(up, if turns { way } else { face.2 }, "{block:?}");
+            }
         }
     }
 
@@ -1627,7 +1743,7 @@ mod tests {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places: [&[IVec3]; 9] = [&[], &x, &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         let mut failed = Vec::new();
-        for &block in Block::ALL.iter().skip(part).step_by(FLICKER_PARTS) {
+        for block in shapes().skip(part).step_by(FLICKER_PARTS) {
             // Whole blocks can't.
             let is_whole = shape::parts(block, P, |_| Block::Air) == [Part::CELL];
             if block == Block::Air || block.is_water() || (is_whole && block != Block::Stone) {
@@ -1713,5 +1829,13 @@ mod tests {
             let top = alone(&stack).iter().map(|v| v.pos[1]).fold(0.0, f32::max);
             assert!(top > 7.5, "{block:?}: {top}");
         }
+    }
+
+    #[test]
+    fn waves_are_smooth_in_old_worlds() {
+        let time = 1e7;
+        let steps = (0..100).map(|i| time + f64::from(i) / 144.0);
+        let all: Vec<_> = steps.map(|time| wave(time, 2.5, 1.0)).collect();
+        assert!(all.windows(2).all(|w| w[0] != w[1] && (w[0] - w[1]).abs() < 0.02));
     }
 }

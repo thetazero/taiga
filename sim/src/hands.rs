@@ -262,9 +262,10 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_dripstone() => (4.0, Some((Tool::Pick, 0.8))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
-        _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
-        _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
-        _ if block.is_table() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_thatch() => (0.5, None),
+        _ if block.bed().is_some() || block.is_chair() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_planks() || block.is_shingles() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.has_slots() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
@@ -283,10 +284,16 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Web => (1.2, Some((Tool::Knife, 0.35))),
         Block::SpiderEggs => (0.6, Some((Tool::Knife, 0.3))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
-        _ if block.rails().is_some() || block.is_ladder() => (0.4, None),
+        _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
+}
+
+/// Seconds to dig a block with the tool of stone that helps, if any does.
+pub(crate) fn stone_tool_time(block: Block) -> f32 {
+    let (by_hand, tool) = dig_time(block);
+    tool.map_or(by_hand, |t| t.1)
 }
 
 /// Whether digging it wears the tool that helps. Snow is too soft to.
@@ -340,6 +347,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         // Of its bark.
         Block::Shrub => some_fiber(),
         Block::Sedge => vec![(Item::Fiber, 1)],
+        Block::Reeds => vec![(Item::Reeds, 3)],
+        // It's cut along with what's under it.
+        Block::ReedsTop => vec![],
         _ if block.is_leaves() => {
             let stick = u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
@@ -363,6 +373,12 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     }
 }
 
+/// The same for all of it: also the bush that berries were picked from.
+pub(crate) fn all_drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
+    let bush = block.bush().filter(|b| b.1).map(|(berry, _)| drops(berry.bush(false), p));
+    drops(block, p).into_iter().chain(bush.into_iter().flatten()).collect()
+}
+
 impl Block {
     /// Whether it's a plant that's picked by hand.
     fn is_picked(self) -> bool {
@@ -371,20 +387,6 @@ impl Block {
             || (self.is_crop() && !self.is_ripe_crop())
             || (self.is_bush() && !self.is_ripe_bush());
         self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
-    }
-
-    /// Whether what's placed where this is takes its place.
-    pub(crate) fn makes_way(self) -> bool {
-        let is_grass = (self.is_tall_grass() && !self.is_wild_crop()) || self.snowy_grass().is_some();
-        // Sticks are all over the forest.
-        let is_common = is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Sticks);
-        is_common || self.is_thin_snow() || self == Block::LooseDirt
-    }
-
-    /// Whether it's small, but nobody would want to lose it by building over it.
-    fn is_worth_having(self) -> bool {
-        // Webs don't make way either, or it would be easy to get out of them. But they can be built against.
-        self.is_plant() && !self.is_spun() && !self.makes_way()
     }
 }
 
@@ -490,7 +492,8 @@ impl Sim {
             // What's on a table is for that, and over it.
             let table = pos - IVec3::Y;
             let shape = self.world.aimed_at(pos);
-            if let Some((at, _)) = self.thing_hit(table, eye, dir)
+            if self.world.at(table).is_some_and(Block::is_table)
+                && let Some((at, _)) = self.thing_hit(table, eye, dir)
                 && shape.iter().filter_map(|part| part.hit(eye, dir)).all(|snow| at <= snow.0)
             {
                 return Some(Target { pos: table, front: pos });
@@ -808,7 +811,7 @@ impl Sim {
         let Some(block) = self.world.at(pos) else { return };
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
-        let dug = if buried > 0 { Block::Snow1 } else { block };
+        let dug = self.world.outermost(pos).unwrap_or(block);
         let (by_hand, tool) = dig_time(dug);
         let with = tool.and_then(|(tool, time)| {
             let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
@@ -849,20 +852,9 @@ impl Sim {
             } else if let Some(room) = boat {
                 self.load_boat(room, pos);
                 self.hands.lifted = true;
-            } else if buried > 0 {
-                self.sound_broken(dug, pos);
-                let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
-                self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
-                self.world.bury(pos, buried - 1);
-                // So that it's drawn anew, and saved.
-                self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
-                self.world.log_change(pos, false);
-                if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
-                    self.world.set(pos + IVec3::Y, Block::Air);
-                }
             } else {
-                self.sound_broken(block, pos);
-                self.break_block(pos, block);
+                self.sound_broken(dug, pos);
+                self.dig_out(pos);
             }
             if let Some((tool, _)) = with.filter(|_| wears_tools(dug)) {
                 self.wear_tool(tool, 1);
@@ -878,6 +870,26 @@ impl Sim {
         }
     }
 
+    /// Take away what has to be dug first in a cell, and leave what it gives lying there: the block, or a layer of snow.
+    pub(crate) fn dig_out(&mut self, pos: IVec3) {
+        let buried = self.world.buried(pos);
+        if buried == 0 {
+            if let Some(block) = self.world.at(pos) {
+                self.break_block(pos, block);
+            }
+            return;
+        }
+        let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
+        self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
+        self.world.bury(pos, buried - 1);
+        // So that it's drawn anew, and saved.
+        self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
+        self.world.log_change(pos, false);
+        if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
+            self.world.set(pos + IVec3::Y, Block::Air);
+        }
+    }
+
     /// Remove a block, and leave what it gives lying there.
     pub(crate) fn break_block(&mut self, pos: IVec3, block: Block) {
         for (item, batch) in self.gather(pos, block) {
@@ -888,7 +900,7 @@ impl Sim {
 
     /// Remove a block. Returns what it gives.
     pub(crate) fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<(Item, Batch)> {
-        // All of grass, whichever part was cut.
+        // All of grass or reeds, whichever part was cut.
         if let Some(bottom) = self.under_grass_top(pos) {
             pos.y -= 1;
             block = bottom;
@@ -921,19 +933,13 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves, and nests of bees hang on trunks.
-        let breaks = |b: Block| {
-            (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web)
-                || b.is_campfire()
-                || b.rails().is_some()
-        };
+        let breaks =
+            |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web) || b.needs_floor();
         if !left.is_solid() {
             if let Some(on_it) = self.world.at(above)
                 && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
             {
-                let mut dropped = if breaks(on_it) { drops(on_it, above) } else { vec![] };
-                if let Some((berry, true)) = on_it.bush() {
-                    dropped.extend(drops(berry.bush(false), above));
-                }
+                let dropped = if breaks(on_it) { all_drops(on_it, above) } else { vec![] };
                 for (item, count) in dropped {
                     self.drop_item(item, Batch { rot: 0.0, count }, above.as_vec3() + 0.5);
                 }
@@ -945,9 +951,12 @@ impl Sim {
         given
     }
 
-    /// The bottom of the grass that a cell has the top of, unless snow buried it.
+    /// The bottom of the grass or reeds that a cell has the top of, unless snow buried the grass.
     fn under_grass_top(&self, p: IVec3) -> Option<Block> {
         let bottom = self.world.at(p - IVec3::Y)?;
+        if bottom == Block::Reeds && self.world.at(p)? == Block::ReedsTop {
+            return Some(bottom);
+        }
         let is_grass = bottom.is_tall_grass() || bottom.snowy_grass().is_some();
         (is_grass && self.world.at(p)?.is_grass_top()).then_some(bottom)
     }
@@ -987,7 +996,7 @@ impl Sim {
                 }
                 return;
             }
-            if block.is_table() {
+            if block.has_slots() && self.world.buried(pos) < 8 {
                 if pressed {
                     self.use_table(pos);
                 }
@@ -999,6 +1008,12 @@ impl Sim {
             if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
                 if pressed {
                     self.go_to_sleep(pos);
+                }
+                return;
+            }
+            if block.is_chair() && held != Some(Item::Block(Block::Snow1)) {
+                if pressed {
+                    self.sit_down(pos);
                 }
                 return;
             }
@@ -1213,8 +1228,10 @@ impl Sim {
 
     /// Where something is placed, if not just at what's looked at.
     pub(crate) fn place_at(&self, mut target: Target) -> Target {
-        // In place of grass, on the ground it grows on.
-        if self.world.at(target.pos).is_some_and(Block::is_tall_grass) {
+        // In place of grass or reeds, on the ground it grows on.
+        let deep = || self.world.buried(target.pos - IVec3::Y) == 8;
+        let of_reeds = || self.world.at(target.pos) == Some(Block::ReedsTop) && !deep();
+        if self.world.at(target.pos).is_some_and(Block::is_tall_grass) || of_reeds() {
             target.pos.y -= i32::from(self.under_grass_top(target.pos).is_some());
             target.front = target.pos;
         }
@@ -1313,9 +1330,9 @@ impl Sim {
         if self.is_in_the_way(target.pos) {
             return Vec::new();
         }
-        let replaces = self.world.at(target.pos).is_some_and(Block::makes_way);
+        let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| b == Block::Air || b.is_water() || b.makes_way();
+        let room = |b: Block| b.is_water() || b.has_room();
         let top = block.is_cut() && !replaces && self.is_high(target);
         if block.is_slab()
             && let Some(p) = self.completed(if top { block.other_slab() } else { block }, target)
@@ -1346,7 +1363,7 @@ impl Sim {
         if block.is_solid() && self.is_occupied(pos, if top { block.other_slab() } else { block }) {
             return Vec::new();
         }
-        if block.is_campfire() || block.rails().is_some() {
+        if block.needs_floor() {
             let below = self.world.at(pos - IVec3::Y);
             if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_level) {
                 return Vec::new();
@@ -1359,6 +1376,14 @@ impl Sim {
         let block = match block {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
+            // It faces the player.
+            _ if block.is_chair() => block.backed_to(self.player.way()),
+            // Against the wall that's looked at, or else across from the player.
+            _ if block.trapdoor().is_some() || block.shelf().is_some() => {
+                let on = target.pos - target.front;
+                let on = if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on };
+                if block.shelf().is_some() { block.shelf_on(on) } else { block.hinged_on(on) }
+            }
             _ if block.rails().is_some() => block.rails_along(self.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.
             _ if block.turner().is_some() => {
@@ -1376,15 +1401,16 @@ impl Sim {
     }
 
     /// Whether something worth having is here, so that nothing is built there, nor against it. Under a whole block of snow
-    /// it's only snow to build on.
+    /// it's only snow to build on. Nor is anything built over webs, or it would be easy to get out of them, but they can be
+    /// built against.
     pub(crate) fn is_in_the_way(&self, p: IVec3) -> bool {
-        self.world.at(p).is_some_and(Block::is_worth_having) && self.world.buried(p) < 8
+        self.world.at(p).is_some_and(|b| b.is_worth_having() && !b.is_spun()) && self.world.buried(p) < 8
     }
 
     /// Which way an engine faces that's put there: away from the side of what it's against, or else from the player.
     fn engine_way(&self, target: Target) -> IVec3 {
         let out = target.front - target.pos;
-        let replaces = self.world.at(target.pos).is_some_and(Block::makes_way);
+        let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
         if replaces || out.y != 0 || out == IVec3::ZERO { self.player.way() } else { out }
     }
 
@@ -1413,7 +1439,7 @@ impl Sim {
     /// A door here, up from this cell or else from the one below, if there's room.
     fn placed_door(&self, door: Block, pos: IVec3) -> Vec<(IVec3, Block)> {
         let fits = |p: IVec3| {
-            let room = |b: Block| b == Block::Air || b.is_water() || b.makes_way();
+            let room = |b: Block| b.is_water() || b.has_room();
             (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, door)
         };
         let bottom = [pos, pos - IVec3::Y].into_iter().find(|&p| fits(p) && fits(p + IVec3::Y));
@@ -1433,14 +1459,17 @@ impl Sim {
         let is_for_hands = at.toggled().is_some()
             || self.holds_things_at(pos)
             || at.in_spruce() == Block::Chest
-            || at.is_table()
+            || at.has_slots()
             || picks
             || gives_eggs;
         if is_for_hands && self.world.buried(pos) < 8 {
             return true;
         }
         let covers = self.inventory.held() == Some(Item::Block(Block::Snow1));
-        if (at == Block::Bellows && !self.holds_turner()) || (at.bed().is_some() && !covers) || at.combs().is_some() {
+        if (at == Block::Bellows && !self.holds_turner())
+            || ((at.bed().is_some() || at.is_chair()) && !covers)
+            || at.combs().is_some()
+        {
             return true;
         }
         let slots = self.inventory.slots();
@@ -1452,13 +1481,12 @@ impl Sim {
     fn to_place(&self, pressed: bool) -> Option<(Block, Target)> {
         let target = self.target()?;
         let held = self.inventory.held();
-        let is_for_animal = |i: usize| {
-            let likes = |item: Item| self.animals.all[i].kind.likes(item) || item.vessel().is_some();
-            held.is_some_and(likes) || self.to_harness().is_some()
-        };
+        let is_fed = |i: usize| held.is_some_and(|item| self.animals.all[i].kind.likes(item));
         if self.line.is_some()
             || (held == Some(Item::Flour) && self.looks_at_water())
-            || self.animal_in_reach().is_some_and(is_for_animal)
+            || self.to_harness().is_some()
+            || self.animal_in_reach().is_some_and(is_fed)
+            || self.to_milk().is_some()
             || self.sled_in_reach().is_some()
             || self.boat_in_reach().is_some()
             || self.is_used(target, pressed)
@@ -1560,10 +1588,10 @@ impl Sim {
         Some((pos, block))
     }
 
-    /// Open or close a door or gate, and those right above and below it.
+    /// Open or close a door or gate, and those right above and below it, or only a trapdoor.
     fn toggle(&mut self, pos: IVec3, block: Block, to: Block) {
         let mut doors = vec![pos];
-        for step in [IVec3::Y, IVec3::NEG_Y] {
+        for step in [IVec3::Y, IVec3::NEG_Y].into_iter().filter(|_| block.trapdoor().is_none()) {
             doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| {
                 let is_same = |b: Block| {
                     b.in_spruce() == block.in_spruce()
@@ -1594,34 +1622,6 @@ mod tests {
     #[test]
     fn every_wood_takes_as_long_to_break() {
         assert!(Block::ALL.iter().all(|&b| dig_time(b) == dig_time(b.in_spruce())));
-    }
-
-    #[test]
-    fn only_what_nobody_would_miss_makes_way() {
-        use Block::*;
-        for block in [TallGrass1, TallGrass5, TallGrassTop5, Fireweed, SnowyGrass3, Shrub, Sedge, Sticks, Snow3] {
-            assert!(block.makes_way() && !block.is_worth_having(), "{block:?}");
-        }
-        for block in [
-            CopperNugget,
-            IronNugget,
-            Pebbles,
-            Mushroom,
-            BlueberryBush,
-            RipeBlueberryBush,
-            SpruceSapling,
-            Barley1,
-            RipeTurnip,
-            WildFlax,
-            Nest,
-            DragonNest,
-            Hive,
-        ] {
-            assert!(!block.makes_way() && block.is_worth_having(), "{block:?}");
-        }
-        // Webs can be built against, but not over.
-        assert!(!Web.makes_way() && !Web.is_worth_having());
-        assert!(!Stone.makes_way() && !Stone.is_worth_having());
     }
 
     #[test]

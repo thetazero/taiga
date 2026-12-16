@@ -36,6 +36,9 @@ impl World {
                 let parts = shape::parts(block, p, |to| self.at(p + to).unwrap_or_default());
                 [parts.into_iter().reduce(Part::around), None, None]
             }
+            _ if let Some(lid) = block.trapdoor().filter(|t| !t.open && self.buried(p) == 0) => {
+                [Some(lid.part()), None, None]
+            }
             _ => {
                 let height = self.standing_height_with(p, sinks);
                 let inset = self.inset(p).with_y(0.0);
@@ -52,10 +55,11 @@ impl World {
         self.at(p).is_some_and(Block::is_low_slab) || self.steps(p).is_some_and(is_low)
     }
 
-    /// Whether a point is in the open half under an upper slab, or under stairs that are upside down.
+    /// Whether a point is in the open half under an upper slab or a trapdoor, or under stairs that are upside down.
     pub(crate) fn is_under_step(&self, p: IVec3, at: Point) -> bool {
         let is_open = |steps: Steps| steps.stairs.upside_down && !steps.is_high(at - Point::from(p.as_vec3()));
-        let is_under = self.at(p).is_some_and(Block::is_top_slab) || self.steps(p).is_some_and(is_open);
+        let is_under =
+            self.at(p).is_some_and(|b| b.is_top_slab() || b.is_shut_trapdoor()) || self.steps(p).is_some_and(is_open);
         is_under && at.y < p.y as f32 + 0.5
     }
 }

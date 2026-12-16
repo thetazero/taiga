@@ -15,7 +15,7 @@ use crate::hash::HashSet;
 use crate::item::Item;
 use crate::places::{Places, same};
 use crate::player::{self, GRAVITY};
-use crate::players::chunks_from;
+use crate::players::{PlayerId, chunks_from};
 use crate::slides::STICKS;
 use crate::snow::STEEPEST;
 use crate::standing::add_up;
@@ -84,16 +84,19 @@ impl Block {
     }
 
     fn stands(self) -> bool {
-        (self.is_solid() && self != Block::Mound) || self.is_open_door() || self.in_fence()
+        (self.is_solid() && self != Block::Mound) || self.is_opened() || self.in_fence()
     }
 
     /// The strength of what's made of other things, and weighs what those do.
     fn made_strength(self) -> Option<f32> {
         use Block::*;
         Some(match self.in_spruce() {
+            // Light, but not as strong as planks.
+            _ if self.is_slab() && self.is_thatch() => 10.0,
+            _ if self.is_thatch() => 15.0,
             // As the whole block.
             _ if self.is_stairs() => self.whole().own_bearing().1,
-            Slab | TopSlab => 15.0,
+            Slab | TopSlab | ShingleSlab | ShingleTopSlab => 15.0,
             StoneSlab | StoneTopSlab => 68.0,
             ClaySlab | ClayTopSlab => 27.0,
             StoneWall => 45.0,
@@ -101,8 +104,10 @@ impl Block {
             PackedSnow => 8.0,
             Cast | Pot | Mill => 15.0,
             _ if self.turner().is_some() || self.engine().is_some() => 40.0,
-            Window | Crate | Chest | Bellows | Rack | Table | LitTable | OpenGate => 10.0,
-            _ if self.is_fence() || self.is_door() || self.bed().is_some() || self.is_beehive() => 10.0,
+            Window | Crate | Chest | Bellows | Rack | OpenGate => 10.0,
+            _ if self.is_chair() || self.has_slots() => 10.0,
+            _ if self.is_fence() || self.is_door() || self.trapdoor().is_some() => 10.0,
+            _ if self.bed().is_some() || self.is_beehive() => 10.0,
             _ => return None,
         })
     }
@@ -120,7 +125,7 @@ impl Block {
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay => (1.6, 15.0),
-            _ if self.is_planks() => (1.0, 22.0),
+            _ if self.is_planks() || self.is_shingles() => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
             _ if self.is_any_ice() => (0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0, 8.0),
             Lodge | Branches => (0.6, 22.0),
@@ -712,7 +717,8 @@ pub struct FallingBlock {
     speed: f32,
     /// What it gives if it doesn't stay a block.
     pub(crate) gives: Vec<(Item, Batch)>,
-    has_hurt: bool,
+    /// Each only once.
+    has_hurt: Vec<PlayerId>,
 }
 
 impl FallingBlock {
@@ -791,7 +797,7 @@ impl Sim {
         self.tick_falling_blocks();
     }
 
-    /// What's put in crates and chests, and on racks and tables, weighs on what holds them.
+    /// What's put in crates and chests, and on racks, tables and shelves, weighs on what holds them.
     fn weigh_stored(&mut self) {
         let stored = self.crates.iter().map(|(&p, s)| (p, s.weight()));
         let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));
@@ -850,7 +856,7 @@ impl Sim {
             previous_pos: pos.into(),
             speed: 0.0,
             gives,
-            has_hurt: false,
+            has_hurt: Vec::new(),
         });
     }
 
@@ -867,10 +873,11 @@ impl Sim {
             let hurts = falling.block.weight() * falling.speed * HURTS;
             let animals = self.animals.all.iter().enumerate().filter(|(_, a)| falling.hits(a));
             hit.extend(animals.map(|(i, _)| (i, hurts, falling.middle())));
-            if !falling.has_hurt {
-                let before = hit_players.len();
-                hit_players.extend(players.iter().filter(|p| falling.touches(&p.1)).map(|p| (p.0, hurts)));
-                falling.has_hurt = hit_players.len() > before;
+            for (id, player) in &players {
+                if falling.touches(player) && !falling.has_hurt.contains(id) {
+                    falling.has_hurt.push(*id);
+                    hit_players.push((*id, hurts));
+                }
             }
         }
         let holds = |f: &mut FallingBlock| {
@@ -902,10 +909,7 @@ impl Sim {
         while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(bears)) {
             p.y += 1;
         }
-        let gives_way = |b: Block| {
-            let snow = b.is_thin_snow() || b == Block::Snow;
-            b == Block::Air || b.is_water() || b.is_plant() || snow || b == Block::LooseDirt
-        };
+        let gives_way = |b: Block| b.can_be_crushed() || b.is_water() || b == Block::Snow;
         let room = self.world.at(p).is_some_and(gives_way);
         self.crash(falling.block, p);
         match falling.block.rubble().filter(|&b| room && !self.is_occupied(p, b)) {

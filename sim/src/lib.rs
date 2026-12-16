@@ -20,6 +20,7 @@ pub mod burrows;
 mod by_chunk;
 mod carcasses;
 pub mod caves;
+mod chairs;
 pub mod charcoal;
 pub mod chests;
 pub mod chunk;
@@ -32,6 +33,7 @@ mod courses;
 pub mod craters;
 pub mod crops;
 pub mod depths;
+mod digging;
 pub mod dragons;
 pub mod dripstone;
 pub mod driving;
@@ -82,6 +84,7 @@ pub mod players;
 pub mod point;
 pub mod rails;
 mod raptors;
+mod reeds;
 pub mod rivers;
 pub mod rules;
 mod salmon;
@@ -93,6 +96,7 @@ pub mod shape;
 pub mod sleds;
 mod sleep;
 mod slides;
+mod small;
 pub mod snow;
 mod soil;
 pub mod songs;
@@ -110,6 +114,7 @@ mod terrain;
 pub mod torches;
 pub mod torus;
 pub mod trains;
+pub mod trapdoors;
 mod trees;
 pub mod turning;
 mod turns;
@@ -165,11 +170,11 @@ pub use store::Store;
 pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
 pub use walker::Walker;
-pub use waypoints::{Sign, Waypoint};
+pub use waypoints::{MAX_NAME, Sign, Waypoint};
 pub use world::World;
 
 use crate::hash::HashSet;
-use crate::places::Places;
+use crate::places::{Places, same};
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::sync::Arc;
@@ -240,7 +245,7 @@ pub struct Sim {
     pub crates: Places<IVec3, food::Stored>,
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
-    /// What's on the tables that aren't empty.
+    /// What's on the tables and shelves that aren't empty.
     pub tables: Places<IVec3, tables::Laid>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<OpenChest>,
@@ -412,7 +417,7 @@ impl Sim {
         climate::hour(self.time)
     }
 
-    /// Starting from 1.
+    /// Counted from the start of the world, from 1. To show it, see `climate::year_and_day`.
     pub fn day(&self) -> u32 {
         day(self.time)
     }
@@ -499,6 +504,7 @@ impl Sim {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
         }
         // After all that changes blocks.
+        self.drop_broken();
         self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
@@ -724,7 +730,7 @@ impl Sim {
         let torches = torches.chain(on_tables);
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
-            let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
+            let in_burrow = self.animals.burrows.iter().any(|b| b.way.iter().any(|&p| same(p, pos)));
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
         let breaths = self.animals.all.iter().flat_map(|a| a.cold(&self.world));

@@ -14,6 +14,7 @@ use crate::lairs;
 use crate::lakes::{self, Basin};
 use crate::mountains::{self, Mountain};
 use crate::noise::{fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
+use crate::reeds;
 use crate::rivers::{self, Tier};
 use crate::soil::{self, BARELY, Soil};
 use crate::torus::{self, AROUND, wrap};
@@ -786,8 +787,12 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 || (place_hash01(seed ^ 0x57C, ox + x, oz + z) < STICKS && under_tree()).then_some(Block::Sticks);
             if let Some(plant) = plant(seed, ox + x, oz + z, (chunk.get(x, y, z), y), slopes).or_else(sticks)
                 && chunk.get(x, y + 1, z) == Block::Air
+                && (plant != Block::Reeds || chunk.get(x, y + 2, z) == Block::Air)
             {
                 chunk.set(x, y + 1, z, plant);
+                if plant == Block::Reeds {
+                    chunk.set(x, y + 2, z, Block::ReedsTop);
+                }
             }
         }
     }
@@ -832,6 +837,13 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
             _ => false,
         }
     };
+    let reeds = || {
+        let stand = || reeds::density(noise_over(seed ^ 0x4EED, x as f32, z as f32, 14.0));
+        reeds::root_in(ground, y - level(seed, x, z))
+            && place_hash01(seed ^ 0x4EEE, x, z) < stand()
+            && (y - WATER_LEVEL) as f32 + lift(seed, x, z) < TUNDRA
+            && by_water(seed, x, z)
+    };
     // Low shrubs grow in patches.
     let shrub = || {
         let share = match ground {
@@ -858,6 +870,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
             Some(Block::Pebbles)
         }
         _ if on_shore && slopes && chance > 0.94 => Some(Block::Pebbles),
+        _ if reeds() => Some(Block::Reeds),
         _ if sedge() => Some(Block::Sedge),
         _ if shrub() => Some(Block::Shrub),
         _ => None,

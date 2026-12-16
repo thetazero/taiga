@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Point, Sim, Sled};
+use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Metal, Point, Sim, Sled};
 
 fn run(sim: &mut Sim, seconds: u32) {
     for _ in 0..seconds * 60 {
@@ -329,6 +329,17 @@ fn whatever_is_solid_stops_what_falls() {
         run(&mut sim, 4);
         assert_eq!(sim.world.at(middle + IVec3::Y * 3), Some(Block::Stone), "{floor:?}");
     }
+}
+
+#[test]
+fn what_a_cave_in_lands_on_breaks_into_items() {
+    let (mut sim, middle) = flat(Block::Dirt);
+    sim.world.set(middle, Block::CopperNugget);
+    sim.world.set(middle + IVec3::Y * 4, Block::Stone);
+    run(&mut sim, 2);
+    assert_eq!(sim.world.at(middle), Some(Block::Stone));
+    let nuggets = sim.drops.iter().filter(|d| d.item == Item::Nugget(Metal::Copper)).count();
+    assert_eq!(nuggets, 1);
 }
 
 /// A beam of this, with something on it, that's far too heavy.

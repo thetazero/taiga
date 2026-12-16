@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds;
 use taiga_sim::{House, LOAD_RADIUS, Land, Sim};
 
@@ -95,7 +96,8 @@ pub fn run(args: &[String]) -> Option<Result<(), String>> {
 
 fn look(options: &Options) -> Result<(), String> {
     let sim = open(&options.save, options.land.as_deref())?;
-    println!("seed {}, day {}, {:.1} o'clock, {:?}", sim.world.seed(), sim.day(), sim.hour(), sim.season());
+    let (year, day) = year_and_day(sim.day());
+    println!("seed {}, year {year}, day {day}, {:.1} o'clock, {:?}", sim.world.seed(), sim.hour(), sim.season());
     match sim.fits_land() {
         Some(fits) if fits < 0.95 => {
             println!("only {:.0}% of what lies on something does: this is NOT the land it was played on", fits * 100.0);

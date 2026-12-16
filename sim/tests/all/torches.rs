@@ -410,3 +410,21 @@ fn candles_on_tables_burn_and_are_taken_back() {
     click(&mut sim);
     assert_eq!((sim.world.at(table), sim.inventory.count(CANDLE)), (Some(Block::BirchTable), 1));
 }
+
+#[test]
+fn a_shelf_hangs_on_a_wall_and_a_candle_burns_on_it() {
+    let (mut sim, feet) = in_room();
+    let shelf = feet + IVec3::new(0, 1, -2);
+    sim.inventory.add(Item::Block(Block::LarchShelf), 1);
+    sim.player.look(0.0, 0.0);
+    click(&mut sim);
+    let put = sim.world.at(shelf);
+    assert_eq!((put, put.and_then(Block::shelf)), (Some(Block::LarchShelf), Some(IVec3::NEG_Z)));
+    sim.inventory.add(LIT_CANDLE, 1);
+    sim.inventory.take_in_hand(LIT_CANDLE);
+    click(&mut sim);
+    wait(&mut sim, 2.0);
+    assert_eq!(sim.world.at(shelf), Some(Block::LarchLitShelf));
+    let (cell, _, candle) = sim.candles_on_tables().next().unwrap();
+    assert!(same(cell, shelf) && candle.left < TorchKind::Candle.lasts() as f32 - 1.0);
+}

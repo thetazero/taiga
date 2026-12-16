@@ -14,7 +14,7 @@ use crate::lairs::{self, Lair};
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::young::Life;
-use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,8 @@ const COLDS: u8 = 8;
 
 /// How fast ice is thrown and falls, in blocks per second, and per second squared, and after how many seconds it's gone.
 const THROWN: f32 = 26.0;
+/// How quickly its breath follows whom it's after: not as fast as they run.
+const FOLLOWS: f32 = 1.5;
 const FALLS: f32 = 7.0;
 const GONE: f32 = 6.0;
 
@@ -327,22 +329,19 @@ impl World {
         corners(body).filter_map(|at| self.skyline(at)).any(|top| (body.pos.y - top).abs() < 1.1)
     }
 
-    /// Snow drifts into the way to its lair. It shoulders that out of the way, down to what it can step on, and
-    /// what's right under it too, if it digs.
-    fn push_snow_aside(&mut self, dragon: &Animal, way: Vec3, digs: bool) {
+    /// The snow in a dragon's way, which is deeper than what it can step on, the highest first. `down` is whether what's
+    /// right under it is, too.
+    fn snow_before(&self, dragon: &Animal, way: Vec3, down: bool) -> Vec<IVec3> {
         let (width, height) = dragon.size();
         // Counted from here, as the seam of the world may go through the snow.
         let from = dragon.pos.raw() + way * 0.5;
         let reach = Vec3::new(width / 2.0 + 0.1, 0.0, width / 2.0 + 0.1);
-        let down = if digs { Vec3::NEG_Y } else { Vec3::ZERO };
+        let down = if down { Vec3::NEG_Y } else { Vec3::ZERO };
         let (low, high) = (from - reach + down, from + reach + Vec3::Y * (height + 0.5));
         let (low, high) = (low.floor().as_ivec3(), high.floor().as_ivec3());
         let cells = (low.x..=high.x).flat_map(|x| (low.z..=high.z).map(move |z| (x, z)));
-        for p in cells.flat_map(|(x, z)| (low.y..=high.y).map(move |y| IVec3::new(x, y, z))) {
-            if self.snow_at(p).is_some_and(|s| s.0 > 2) {
-                self.set(p, Block::of_snow(0, false));
-            }
-        }
+        let cells = cells.flat_map(|(x, z)| (low.y..=high.y).rev().map(move |y| IVec3::new(x, y, z)));
+        cells.filter(|&p| self.snow_at(p).is_some_and(|s| s.0 > 2)).collect()
     }
 
     /// Fly towards a point for a tick, over whatever is in the way.
@@ -492,7 +491,10 @@ impl Sim {
                 };
                 dragon.is_entering = goes_home;
                 let way = flat(aim - dragon.pos).clamp_length_max(0.25) * 4.0;
-                self.world.push_snow_aside(dragon, way, goes_home && is_over);
+                // Snow drifts in there.
+                for p in self.world.snow_before(dragon, way, goes_home && is_over) {
+                    self.dig_through(dragon, p);
+                }
                 return dragon.step(&self.world, way * WALKS, true);
             }
             if goes_home {
@@ -539,8 +541,7 @@ impl Sim {
             let (lasts, starts, rests) = attack.strike.times();
             let before = attack.time;
             attack.time += TICK;
-            // It follows whom it breathes on, if not as fast as they run.
-            let follows = if before < starts { 1.0 } else { 0.025 };
+            let follows = if before < starts { 1.0 } else { eases(FOLLOWS) };
             let way = (target.at - from).normalize_or(attack.way);
             attack.way = attack.way.lerp(way, follows).normalize_or(way);
             if (before..attack.time).contains(&starts) {
@@ -744,9 +745,7 @@ impl Sim {
         let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
         let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
         cells.sort_by_key(|c| (c.y, c.length_squared()));
-        let takes = |world: &World, p: IVec3| {
-            world.at(p).is_some_and(|b| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::Water)
-        };
+        let takes = |world: &World, p: IVec3| world.at(p).is_some_and(|b| b.can_be_crushed() || b == Block::Water);
         let sides = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
         let mut is_first = true;
         for p in cells.into_iter().map(|c| middle + c) {

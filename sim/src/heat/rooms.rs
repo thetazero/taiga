@@ -223,9 +223,9 @@ pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3
         for side in SIDES {
             let next = p + side;
             let Some(block) = blocks.at(next) else { return Err(room.cells) };
-            // There's a gap above or below a slab in a wall.
+            // There's a gap above or below a slab or a trapdoor in a wall.
             let beyond = next + side;
-            let gap = block.is_slab()
+            let gap = (block.is_slab() || block.is_shut_trapdoor())
                 && side.y == 0
                 && blocks.at(beyond).is_some_and(lets_air_by)
                 && (outdoors.contains(&beyond) || !has_walls(blocks, beyond));
