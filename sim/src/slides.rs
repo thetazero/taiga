@@ -375,7 +375,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{DAY, Input, Player, Sim};
+    use crate::DAY;
 
     /// Nor does it at the edge of a cliff, or on narrow ledges.
     #[test]
@@ -391,13 +391,16 @@ mod tests {
     /// Check the land around some places, each with a seed, a day, and the x and z.
     fn has_no_towers(places: &[(u32, f64, i32, i32)]) {
         for &(seed, day, x, z) in places {
-            let mut sim = Sim::new(seed, 4);
-            sim.time = day * DAY;
-            sim.player = Player::at(sim.world.prepare(x, z));
-            while !sim.world.is_settled() {
-                sim.tick(&Input::default());
-            }
-            let world = &sim.world;
+            // Only the world: with a player in it, whatever kills them would keep it from ever settling.
+            let mut world = World::new(seed, 4);
+            (world.waits, world.time) = (true, day * DAY);
+            let settles = |_| {
+                world.stream(&[ChunkPos::of_block(x, z)]);
+                world.settle_snow();
+                world.is_settled()
+            };
+            assert!((0..1000).any(settles), "{seed} {x} {z} never settled");
+            let world = &world;
             let mut slopes = Slopes::default();
             let (mut deep, mut towers) = (0, Vec::new());
             for p in (x - 48..x + 48).flat_map(|x| (z - 48..z + 48).map(move |z| IVec3::new(x, 0, z))) {
