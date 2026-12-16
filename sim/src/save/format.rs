@@ -235,7 +235,10 @@ saved! {
         /// If it's a carcass.
         dead_for: f32,
         cut: f32,
+        kill: Option<SavedKill>,
     }
+    /// What a dragon killed and hasn't eaten yet: which of `State::animals` that is, and how it has it.
+    SavedKill { animal: u32, grip: Name, }
     /// A frost walker.
     SavedWalker { pos: DVec3, yaw: f32, formed: f32, }
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, hibernating: bool, life: Life, carries: Option<Name>, }
