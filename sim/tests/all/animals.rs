@@ -515,6 +515,35 @@ fn a_gate_opens_and_closes() {
     assert_eq!(sim.inventory.count(Item::Block(Block::Gate)), 1);
 }
 
+#[test]
+fn a_trapdoor_closes_a_hole_until_it_is_opened() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
+    let hole = feet + IVec3::new(0, -1, -2);
+    (0..2).for_each(|y| sim.world.set(hole - IVec3::Y * y, Block::Air));
+    sim.inventory.add(Item::Block(Block::PineTrapdoor), 1);
+    let press = |sim: &mut Sim, at: Vec3| {
+        sim.player.look_at(hole.as_vec3() + at);
+        sim.tick(&Input { use_held: true, ..Default::default() });
+        sim.tick(&Input::default());
+        sim.world.at(hole)
+    };
+    let rests = |sim: &mut Sim| {
+        let start = sim.player.pos;
+        sim.player.pos = Point::from(hole.as_vec3() + Vec3::new(0.5, 1.01, 0.5));
+        (0..40).for_each(|_| sim.tick(&Input::default()));
+        let y = sim.player.pos.y - hole.y as f32;
+        sim.player.pos = start;
+        y
+    };
+    // At the far side of the hole, where its hinges go: to the north.
+    assert_eq!(press(&mut sim, Vec3::new(0.5, 0.7, 0.0)), Some(Block::PineTrapdoor));
+    assert!((rests(&mut sim) - 1.0).abs() < 0.01);
+    assert_eq!(press(&mut sim, Vec3::new(0.5, 1.0, 0.5)), Some(Block::PineOpenTrapdoor));
+    assert!(rests(&mut sim) < -0.9);
+    // It's still there to close, hanging down.
+    assert_eq!(press(&mut sim, Vec3::new(0.5, 0.7, 0.2)), Some(Block::PineTrapdoor));
+}
+
 /// Where there are trees, with nobody else around.
 fn forest() -> (Sim, Point) {
     let mut sim = common::new(4);

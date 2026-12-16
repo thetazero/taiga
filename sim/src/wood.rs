@@ -18,7 +18,7 @@ pub enum Wood {
 }
 
 /// What there is of each wood but the planks, of spruce. The blocks of every other wood follow each other in this order.
-const MADE: [Block; 39] = [
+const MADE: [Block; 47] = [
     Block::Stairs,
     Block::StairsEast,
     Block::StairsSouth,
@@ -58,6 +58,14 @@ const MADE: [Block; 39] = [
     Block::LitShelfEast,
     Block::LitShelfSouth,
     Block::LitShelfWest,
+    Block::Trapdoor,
+    Block::TrapdoorEast,
+    Block::TrapdoorSouth,
+    Block::TrapdoorWest,
+    Block::OpenTrapdoor,
+    Block::OpenTrapdoorEast,
+    Block::OpenTrapdoorSouth,
+    Block::OpenTrapdoorWest,
 ];
 
 impl Wood {
@@ -140,7 +148,7 @@ mod tests {
             let light = (block.is_opaque(), block.blocks_light(), block.is_wall());
             let holds = (block.is_solid(), block.standing_height(), block.stands_in_snow(), block.holds_things());
             let parts = (block.stairs(), block.is_low_slab(), block.is_top_slab(), block.in_fence(), block.is_fence());
-            let looks = (block.ladder(), block.is_door(), block.is_door_top(), block.is_open_door());
+            let looks = (block.ladder(), block.is_door(), block.is_door_top(), block.is_open_door(), block.trapdoor());
             (burns, light, holds, parts, looks, Material::of(block))
         };
         for &block in Block::ALL {

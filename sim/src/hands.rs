@@ -1352,10 +1352,11 @@ impl Sim {
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
             // It faces the player.
             _ if block.is_chair() => block.backed_to(self.player.way()),
-            // Against the wall that's looked at, or else it faces the player.
-            _ if block.shelf().is_some() => {
+            // Against the wall that's looked at, or else across from the player.
+            _ if block.trapdoor().is_some() || block.shelf().is_some() => {
                 let on = target.pos - target.front;
-                block.shelf_on(if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on })
+                let on = if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on };
+                if block.shelf().is_some() { block.shelf_on(on) } else { block.hinged_on(on) }
             }
             _ if block.rails().is_some() => block.rails_along(self.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.
@@ -1561,10 +1562,10 @@ impl Sim {
         Some((pos, block))
     }
 
-    /// Open or close a door or gate, and those right above and below it.
+    /// Open or close a door or gate, and those right above and below it, or only a trapdoor.
     fn toggle(&mut self, pos: IVec3, block: Block, to: Block) {
         let mut doors = vec![pos];
-        for step in [IVec3::Y, IVec3::NEG_Y] {
+        for step in [IVec3::Y, IVec3::NEG_Y].into_iter().filter(|_| block.trapdoor().is_none()) {
             doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| {
                 let is_same = |b: Block| {
                     b.in_spruce() == block.in_spruce()
