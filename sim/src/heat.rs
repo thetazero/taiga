@@ -173,7 +173,7 @@ impl Heat {
 
     /// The one the player is in.
     pub fn room(&self) -> Option<&Room> {
-        self.here.place.map(|i| &self.rooms[i])
+        self.here.place.and_then(|i| self.rooms.get(i))
     }
 
     /// The player goes. There are other rooms by the time they're back.

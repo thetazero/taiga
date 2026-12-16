@@ -1087,13 +1087,6 @@ mod tests {
         (state, chunk)
     }
 
-    /// Write what `saves_of_the_first_version_load` loads. Never do that again: it's to stay as it was.
-    #[test]
-    #[ignore]
-    fn write_first_version() {
-        std::fs::write("src/save/first-version.bin", to_bytes(&everything()).unwrap()).unwrap();
-    }
-
     #[test]
     fn things_stay_on_tables() {
         let mut sim = made::sim(1, 1);
@@ -1117,7 +1110,7 @@ mod tests {
         }
     }
 
-    /// If this fails, then so will loading the worlds of players.
+    /// If this fails, then so will loading the worlds of players. What it loads is never to be written again.
     #[test]
     fn saves_of_the_first_version_load() {
         let (state, chunk): (State, Chunk) = from_bytes(include_bytes!("first-version.bin")).unwrap();

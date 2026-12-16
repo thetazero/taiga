@@ -14,7 +14,7 @@ use crate::lairs::{self, Lair};
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::young::Life;
-use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,8 @@ const COLDS: u8 = 8;
 
 /// How fast ice is thrown and falls, in blocks per second, and per second squared, and after how many seconds it's gone.
 const THROWN: f32 = 26.0;
+/// How quickly its breath follows whom it's after: not as fast as they run.
+const FOLLOWS: f32 = 1.5;
 const FALLS: f32 = 7.0;
 const GONE: f32 = 6.0;
 
@@ -539,8 +541,7 @@ impl Sim {
             let (lasts, starts, rests) = attack.strike.times();
             let before = attack.time;
             attack.time += TICK;
-            // It follows whom it breathes on, if not as fast as they run.
-            let follows = if before < starts { 1.0 } else { 0.025 };
+            let follows = if before < starts { 1.0 } else { eases(FOLLOWS) };
             let way = (target.at - from).normalize_or(attack.way);
             attack.way = attack.way.lerp(way, follows).normalize_or(way);
             if (before..attack.time).contains(&starts) {

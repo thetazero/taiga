@@ -185,9 +185,13 @@ impl Sim {
                 self.inventory.clear_cursor();
                 self.open_chest = None;
             }
-            Action::AddWaypoint(ref waypoint) => self.waypoints.push(waypoint.clone()),
+            Action::AddWaypoint(ref waypoint) => {
+                let mut added = Waypoint { name: String::new(), ..*waypoint };
+                added.rename(&waypoint.name);
+                self.waypoints.push(added);
+            }
             Action::SetSign(i, sign) => self.waypoints.get_mut(i).into_iter().for_each(|w| w.sign = sign),
-            Action::Rename(i, ref name) => self.waypoints.get_mut(i).into_iter().for_each(|w| w.name.clone_from(name)),
+            Action::Rename(i, ref name) => self.waypoints.get_mut(i).into_iter().for_each(|w| w.rename(name)),
             Action::RemoveWaypoint(i) if i < self.waypoints.len() => {
                 self.waypoints.remove(i);
             }
