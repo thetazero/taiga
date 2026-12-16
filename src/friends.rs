@@ -101,15 +101,15 @@ impl Pose {
             Some(_) => HOLDS,
             None => 0.0,
         };
-        let strikes = (hands.swing(t).sqrt() * PI).sin() * STRIKES;
+        let strikes = [hands.swing(t), hands.off_hand_swing(t)].map(|swing| (swing.sqrt() * PI).sin() * STRIKES);
         let (aim, draw) = match who.inventory.held() {
             Some(Item::Bow) => (0.0, (hands.draw(t) * 4.0).min(1.0)),
             _ => (hands.aim(t), 0.0),
         };
         let rest = |side: f32, item| swings * side * if item == None { 0.7 } else { 0.3 } + holds(item);
         let mut arms = [
-            mix(mix(rest(-1.0, who.inventory.held()), THROWS, aim), SHOOTS, draw) + strikes,
-            mix(rest(1.0, who.inventory.off_hand()), SHOOTS, draw * 0.9),
+            mix(mix(rest(-1.0, who.inventory.held()), THROWS, aim), SHOOTS, draw) + strikes[0],
+            mix(rest(1.0, who.inventory.off_hand()), SHOOTS, draw * 0.9) + strikes[1],
         ];
         // Slowly at first and at last.
         let at_mouth = hands.at_mouth(t);
@@ -134,7 +134,7 @@ impl Pose {
         let turn = tilt * Mat3::from_rotation_y(PI - player.facing(t));
         let mut pose = Self { pos, turn, looks, arms, inwards, legs, crouched: player.crouched, ..Self::STANDS };
         if let Some(hold) = &player.hold {
-            let mut busy = [aim.max(draw).max(strikes / STRIKES), draw];
+            let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
             pose.climb(hold, player.facing(t), busy);
         }

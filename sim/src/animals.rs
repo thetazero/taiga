@@ -1047,9 +1047,15 @@ fn hit_with(weapon: Option<Item>) -> (f32, f32) {
         Some(Tool::Axe) => (14.0, 3.0),
         // 30 of copper.
         Some(Tool::Sword) => (25.0, 3.0),
+        Some(Tool::Knife) => (8.0, 3.0),
         _ => (5.0, 3.0),
     };
     (damage * weapon.map_or(1.0, Item::sharpness), reach)
+}
+
+/// How much more it hurts with a knife in the other hand too.
+fn second_hurts(knife: Item) -> f32 {
+    3.0 * knife.sharpness()
 }
 
 /// Whom a predator is after.
@@ -1882,9 +1888,18 @@ impl Sim {
     /// Hit an animal.
     pub(crate) fn strike(&mut self, i: usize) {
         let weapon = self.inventory.weapon();
-        let (damage, _) = hit_with(weapon);
+        let (mut damage, _) = hit_with(weapon);
+        let second = self.inventory.second_knife();
         if let Some(weapon) = weapon {
             self.wear_tool(weapon, 1);
+        }
+        self.hands.both_swing = second.is_some();
+        if let Some(knife) = second {
+            damage += second_hurts(knife);
+            // What's worn is the one in the main hand, if they're the same.
+            self.inventory.swap_hands();
+            self.wear_tool(knife, 1);
+            self.inventory.swap_hands();
         }
         self.hurt_as_player(i, damage, self.player.look_direction());
     }
@@ -2087,7 +2102,22 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Input, made};
+    use crate::{Input, Metal, made};
+
+    #[test]
+    fn knives_are_bad_weapons_and_two_are_a_bit_less_bad() {
+        let hurts = |item| hit_with(item).0;
+        let of =
+            |tool: Tool, metal: Option<Metal>| metal.map_or(tool.of_stone(), |metal| Some(Item::Tool(tool, metal)));
+        for metal in [None].into_iter().chain(Metal::ALL.map(Some)) {
+            let knife = of(Tool::Knife, metal).expect("there's one of each");
+            let (one, two) = (hurts(Some(knife)), hurts(Some(knife)) + second_hurts(knife));
+            assert!(hurts(None) < one && one < two && two < 1.5 * one, "{knife:?}: {one}, {two}");
+            for weapon in [Tool::Axe, Tool::Spear, Tool::Sword].into_iter().filter_map(|tool| of(tool, metal)) {
+                assert!(two < hurts(Some(weapon)), "{knife:?}, {weapon:?}");
+            }
+        }
+    }
 
     #[test]
     fn a_hare_is_not_sent_back_on_its_way_through_its_burrow() {

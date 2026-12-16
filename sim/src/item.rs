@@ -657,7 +657,13 @@ impl Inventory {
 
     /// What's in hand, if it's better to hit with than bare hands.
     pub(crate) fn weapon(&self) -> Option<Item> {
-        self.held().filter(|i| matches!(i.tool(), Some(Tool::Spear | Tool::Sword | Tool::Axe)))
+        self.held().filter(|i| matches!(i.tool(), Some(Tool::Spear | Tool::Sword | Tool::Axe | Tool::Knife)))
+    }
+
+    /// The knife in the other hand, if there's one in each: both are hit with.
+    pub(crate) fn second_knife(&self) -> Option<Item> {
+        let is_knife = |item: &Item| item.tool() == Some(Tool::Knife);
+        self.held().filter(is_knife).and(self.off_hand()).filter(is_knife)
     }
 
     /// Use a tool this many times. If that wears it out, it's gone, but for an ingot of what took several, and another
@@ -1610,6 +1616,25 @@ mod tests {
         inventory.send_across(0);
         assert!(inventory.wears(Item::Armor(metal)));
         inventory
+    }
+
+    #[test]
+    fn a_second_knife_takes_one_in_each_hand() {
+        let copper = Item::Tool(Tool::Knife, Metal::Copper);
+        for (held, off_hand, second) in [
+            (Some(Item::Knife), Some(copper), Some(copper)),
+            (Some(Item::Knife), Some(Item::Knife), Some(Item::Knife)),
+            (Some(Item::Knife), None, None),
+            (Some(Item::Knife), Some(Item::Hatchet), None),
+            (Some(Item::Spear), Some(Item::Knife), None),
+            (None, Some(Item::Knife), None),
+        ] {
+            let mut inventory = Inventory::default();
+            for (slot, item) in [(0, held), (OFF_HAND, off_hand)] {
+                assert!(item.is_none_or(|item| inventory.put(slot, item, 1)));
+            }
+            assert_eq!(inventory.second_knife(), second, "{held:?} and {off_hand:?}");
+        }
     }
 
     #[test]

@@ -97,7 +97,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
             off_hand,
             sleeve,
             lit,
-            Moves { eats: eaten, climbs, sways: sways + rests, ..Moves::default() },
+            Moves { swing: sim.hands.off_hand_swing(t), eats: eaten, climbs, sways: sways + rests, ..Moves::default() },
         );
         // It's a mirror image, so the corners of faces go around the other way.
         for face in out.chunks_exact_mut(4) {
