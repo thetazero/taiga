@@ -93,7 +93,7 @@ impl Block {
         Some(match self.in_spruce() {
             // As the whole block.
             _ if self.is_stairs() => self.whole().own_bearing().1,
-            Slab | TopSlab => 15.0,
+            Slab | TopSlab | ShingleSlab | ShingleTopSlab => 15.0,
             StoneSlab | StoneTopSlab => 68.0,
             ClaySlab | ClayTopSlab => 27.0,
             StoneWall => 45.0,
@@ -122,7 +122,7 @@ impl Block {
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay => (1.6, 15.0),
-            _ if self.is_planks() => (1.0, 22.0),
+            _ if self.is_planks() || self.is_shingles() => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
             _ if self.is_any_ice() => (0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0, 8.0),
             Lodge | Branches => (0.6, 22.0),

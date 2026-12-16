@@ -261,7 +261,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.bed().is_some() || block.is_chair() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
-        _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_planks() || block.is_shingles() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.has_slots() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
