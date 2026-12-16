@@ -32,6 +32,7 @@ mod hand;
 mod house;
 mod hud;
 mod light;
+mod locomotive;
 mod map;
 mod menu;
 mod mesh;
