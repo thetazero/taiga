@@ -477,6 +477,7 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
         Block::RaspberryBush | Block::RipeRaspberryBush => (8.0, 14.0),
         _ if block.is_bush() => (8.0, 10.0),
         Block::Mushroom => (6.0, 10.0),
+        Block::CaveFungus => (8.0, 12.0),
         Block::Shrub => (8.0, 6.0),
         Block::Sedge => (7.0, 12.0),
         Block::TallGrass1 => (6.0, 5.0),

@@ -259,6 +259,8 @@ saved! {
         greens: f32,
         berries: f32,
         moss: f32,
+        fungi: f32,
+        gnats: f32,
         trees: f32,
         water: f32,
         tidbits: f32,

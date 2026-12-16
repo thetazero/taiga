@@ -483,11 +483,12 @@ macro_rules! meats {
 }
 
 meats! {
-    /// Of all animals but fish, rats and chipmunks.
+    /// Of all animals but fish, rats, chipmunks and bats.
     Game: "raw meat", "meat", 8.0, 25.0;
     Fish: "raw fish", "fish", 6.0, 18.0;
     Rat: "rat meat", "rat", 3.0, 8.0;
     Chipmunk: "chipmunk meat", "chipmunk", 3.0, 8.0;
+    Bat: "bat meat", "bat", 3.0, 8.0;
 }
 
 /// How many slots are at hand, on the keys 1 to 0.

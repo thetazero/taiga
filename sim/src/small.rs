@@ -93,6 +93,7 @@ mod tests {
             IronNugget,
             Pebbles,
             Mushroom,
+            CaveFungus,
             BlueberryBush,
             RipeBlueberryBush,
             SpruceSapling,

@@ -684,6 +684,8 @@ blocks! {
     ThatchUpsideDownStairsWest = "upside-down thatch stairs up to the west",
     ThatchSlab = "thatch slab",
     ThatchTopSlab = "upper thatch slab",
+    /// It grows on the floors of caves.
+    CaveFungus = "cave fungus",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1422,7 +1424,12 @@ impl Block {
             || self.is_bush()
             || matches!(
                 self,
-                Block::Mushroom | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Sticks
+                Block::Mushroom
+                    | Block::CaveFungus
+                    | Block::Pebbles
+                    | Block::CopperNugget
+                    | Block::IronNugget
+                    | Block::Sticks
             )
             || self.is_spun()
             || self.is_sapling()

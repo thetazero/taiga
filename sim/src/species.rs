@@ -18,6 +18,10 @@ pub enum Food {
     Greens,
     Berries,
     Moss,
+    /// Those in caves.
+    Fungi,
+    /// Insects that live on those, which aren't really there.
+    Gnats,
     /// The bark and twigs of trees, if it's less well fed than this.
     Bark {
         below: f32,
@@ -52,7 +56,7 @@ pub enum Food {
 impl Food {
     /// Whether it isn't really in the world.
     pub fn is_fake(self) -> bool {
-        matches!(self, Food::Tidbits | Food::Morsels | Food::Plenty)
+        matches!(self, Food::Tidbits | Food::Morsels | Food::Gnats | Food::Plenty)
     }
 
     /// Whether an animal goes and eats it itself when it's near the player, and it isn't an animal.
@@ -69,6 +73,7 @@ impl Food {
             Plant::Greens => Food::Greens,
             Plant::Berries => Food::Berries,
             Plant::Moss => Food::Moss,
+            Plant::Fungi => Food::Fungi,
         }
     }
 }
@@ -439,6 +444,30 @@ const CAVE_SPIDER: Species = Species {
     ..USUAL
 };
 
+/// What keeps caves from staying empty once all in them died, as nothing walks from one to another. See
+/// `ecology::TURNS_UP`.
+const TURN_UP: &[&str] = &["grown ones turn up from nowhere where fewer than usual live: 1.6% of those missing a day"];
+
+/// As none of them is ever out in the cold.
+const IN_CAVES: Species = Species { stands: -120.0, fakes: TURN_UP, ..USUAL };
+
+const BAT: Species =
+    Species { eats: &[Food::Gnats], needs: 0.1, young: Young { a_day: 0.3, ..BORN }, lives: 12.0, ..IN_CAVES };
+
+const BEETLE: Species =
+    Species { eats: &[Food::Fungi], needs: 0.35, endures: 8.0, young: Young { a_day: 0.5, ..BORN }, ..IN_CAVES };
+
+const SALAMANDER: Species = Species {
+    // A bat only when it gets hold of one that hangs low.
+    eats: &[prey(Kind::Beetle, 0.6), quick(Kind::Bat, 0.15, 0.5)],
+    // It hardly moves.
+    endures: 14.0,
+    hunts: Some(Hunt { catches: 0.0006, hours: Hours::All, pack: false }),
+    young: Young { a_day: 0.04, ..BORN },
+    lives: 20.0,
+    ..IN_CAVES
+};
+
 impl Kind {
     pub fn species(self) -> &'static Species {
         match self {
@@ -461,6 +490,9 @@ impl Kind {
             Kind::Warbler | Kind::Chaffinch | Kind::Robin => &SUMMER_SONGBIRD,
             Kind::IceDragon => &ICE_DRAGON,
             Kind::CaveSpider => &CAVE_SPIDER,
+            Kind::Bat => &BAT,
+            Kind::Beetle => &BEETLE,
+            Kind::Salamander => &SALAMANDER,
         }
     }
 

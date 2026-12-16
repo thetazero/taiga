@@ -20,6 +20,7 @@ use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::YEAR;
 use crate::ecology::{AreaPos, Roamer};
 use crate::food::{self, Hung};
+use crate::forage::Plant;
 use crate::generate::Species;
 use crate::hash::{HashMap, HashSet};
 use crate::heat;
@@ -397,6 +398,8 @@ impl Sim {
                     greens: a.plants[0].eaten,
                     berries: a.plants[1].eaten,
                     moss: a.plants[2].eaten,
+                    fungi: a.plants[3].eaten,
+                    gnats: a.gnats.eaten,
                     trees: a.trees.eaten,
                     water: a.water.eaten,
                     tidbits: a.tidbits.eaten,
@@ -683,7 +686,9 @@ impl Sim {
             let Area { greens, berries, trees, water, tidbits, .. } = *a;
             let at = AreaPos::new(a.at.0, a.at.1);
             ecology.add_area(at, a.snow, crate::ecology::Eaten { greens, berries, trees, water, tidbits });
-            ecology.add_moss(at, a.moss);
+            ecology.add_eaten(at, Plant::Moss, a.moss);
+            ecology.add_eaten(at, Plant::Fungi, a.fungi);
+            ecology.add_eaten_gnats(at, a.gnats);
         }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);

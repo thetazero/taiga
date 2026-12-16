@@ -10,6 +10,7 @@ const HEAD: [&str; 7] = ["Animal", "Eats", "Eaten by", "Young", "Lives, at most"
 const NOTES: &str = "
 * marks food that isn't really in the world.
 Greens are grass, shrubs, sedge and mushrooms.
+Gnats live on cave fungi. Both come back all year, from nothing.
 Only near you do animals eat crops, stored food and bait, or go for you.
 
 Faked for all of them:
@@ -24,6 +25,8 @@ impl Food {
             Food::Greens => "greens",
             Food::Berries => "berries",
             Food::Moss => "moss and lichen",
+            Food::Fungi => "cave fungi",
+            Food::Gnats => "gnats",
             Food::Bark { .. } => "bark and twigs",
             Food::Branches => "stored branches",
             Food::Crops => "crops",

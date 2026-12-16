@@ -111,7 +111,7 @@ impl Flight {
 
 impl Kind {
     pub fn flies(self) -> bool {
-        matches!(self, Kind::Grouse | Kind::Jay | Kind::Goose) || self.is_songbird() || self.is_raptor()
+        matches!(self, Kind::Grouse | Kind::Jay | Kind::Goose | Kind::Bat) || self.is_songbird() || self.is_raptor()
     }
 
     pub fn is_songbird(self) -> bool {
@@ -422,7 +422,7 @@ impl Sim {
         // Owls are silent, and a small one is only heard if it's in a hurry.
         let heard = match bird.kind {
             Kind::Owl => false,
-            kind if kind.is_songbird() => hurries,
+            kind if kind.is_songbird() || kind == Kind::Bat => hurries,
             _ => true,
         };
         if heard {
