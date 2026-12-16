@@ -43,8 +43,8 @@ fn wait(sim: &mut Sim, seconds: f32) {
 
 #[test]
 fn the_young_follow_their_mother() {
-    // Cave spiders never have any.
-    let without = [Kind::Beaver, Kind::CaveSpider];
+    // Cave spiders never have any, and those of dragons stay in the lair.
+    let without = [Kind::Beaver, Kind::CaveSpider, Kind::IceDragon];
     for kind in Kind::ALL.into_iter().filter(|k| !k.swims() && !k.flies() && !without.contains(k)) {
         let (mut sim, middle) = flat(if matches!(kind, Kind::Rat | Kind::Wolf) { 19.0 } else { 12.0 }, true);
         add(&mut sim, kind, middle + Vec3::X * 12.0, MOTHER);

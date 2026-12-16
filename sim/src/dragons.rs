@@ -13,6 +13,7 @@ use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
 use crate::lairs::{self, Lair};
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
+use crate::young::Life;
 use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -23,6 +24,8 @@ pub const KILLED_BY_DRAGON: &str = "An ice dragon killed you.";
 pub(crate) const LIVES: f32 = 400.0;
 pub(crate) const YOUNGEST: f32 = 2.0;
 pub(crate) const OLDEST: f32 = 360.0;
+/// From how old on they lay eggs, in years.
+pub(crate) const MATURE: f32 = 30.0;
 /// How many times as big as a bear the oldest get, and how many years it takes until growing slows down.
 const BIGGEST: f32 = 4.5;
 const GROWS: f32 = 30.0;
@@ -257,7 +260,7 @@ impl Animal {
     }
 
     /// How far a point is from its body.
-    fn away_from(&self, to: Point) -> f32 {
+    pub(crate) fn away_from(&self, to: Point) -> f32 {
         self.body().nearest(to).distance(to)
     }
 
@@ -365,7 +368,7 @@ impl Sim {
     fn lair_of(&self, dragon: &mut Animal) -> Lair {
         if dragon.lair.is_none() {
             let here = Lair { at: dragon.pos.floor().as_ivec3(), mouth: None, age: 0.0 };
-            dragon.lair = Some(self.world.land.lair_near(dragon.pos.xz(), 2.0 * RANGE).unwrap_or(here));
+            dragon.lair = Some(self.home_of(&dragon.life, dragon.pos.xz()).unwrap_or(here));
         }
         dragon.lair.expect("it was just put there")
     }
@@ -392,7 +395,8 @@ impl Sim {
             dragon.anger_at(intruder.who, intruder.seen_at, ANGRY);
         }
         let foe = self.watch_foe(dragon, others);
-        let hungry = would_hunt(dragon.kind, dragon.food, self.time);
+        // Its mother feeds it in its first year.
+        let hungry = !dragon.is_young() && would_hunt(dragon.kind, dragon.food, self.time);
         let too_far = |f: &Foe| !hungry && f.at.distance(home) > LEASH;
         if dragon.foe.as_ref().is_some_and(too_far) {
             dragon.foe = None;
@@ -657,8 +661,9 @@ impl Sim {
         bolt.velocity.y -= FALLS * TICK;
         let (from, to) = (bolt.pos, bolt.pos + bolt.velocity * TICK);
         let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
-        // Spiders get through webs.
-        let passes = |a: &Animal| bolt.what == Thrown::Web && a.kind == Kind::CaveSpider;
+        // Spiders get through webs, and a dragon's ice doesn't hurt those it lives with.
+        let throws = if bolt.what == Thrown::Web { Kind::CaveSpider } else { Kind::IceDragon };
+        let passes = |a: &Animal| a.kind == throws;
         let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag));
         let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !mine(a));
         let animals = animals.filter_map(|(i, a)| Some((a.hit(from, direction)?, None, Some(i))));
@@ -756,13 +761,14 @@ impl Sim {
 
     /// Where one is that comes near the players, if there's room: in its lair, unless a player would see it turn up there.
     /// Then it comes flying.
-    pub(crate) fn dragon_comes(&mut self, at: Flat, players: &Crowd) -> Option<Animal> {
+    pub(crate) fn dragon_comes(&mut self, life: &Life, at: Flat, players: &Crowd) -> Option<Animal> {
         let near = self.sees_dragons() - FARTHER;
         if players.distance(at) > near {
             return None;
         }
-        let lair = self.world.land.lair_near(at, 2.0 * RANGE);
-        let home = lair.map(|l| l.middle()).filter(|h| h.xz().distance(at) < 2.0);
+        let lair = self.home_of(life, at);
+        // It may lie beside its mother.
+        let home = lair.filter(|l| l.middle().xz().distance(at) < 2.0 + l.beside()).map(|l| l.middle());
         let seen = |h: &Point| self.those_up().any(|p| is_clear(&self.world, p.player.eye(1.0), *h + Vec3::Y));
         let is_unseen = |h: &Point| {
             let far = players.distance(h.xz());

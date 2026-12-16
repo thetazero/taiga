@@ -70,7 +70,8 @@ fn birds_lay_eggs_everywhere() {
     let mut e = Ecology::on(common::land());
     e.advance(&Vec2::ZERO.into(), 20.0 * DAY, &Crowd::default());
     e.advance(&Vec2::ZERO.into(), THAWED, &Crowd::default());
-    for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some() && !k.is_raptor() && *k != Kind::Goose) {
+    let is_common = |k: &Kind| !k.is_raptor() && !matches!(k, Kind::Goose | Kind::IceDragon);
+    for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some() && is_common(k)) {
         let far = e
             .nests
             .iter()
@@ -183,6 +184,8 @@ fn nests_do_not_float() {
 
 #[test]
 fn nests_hold_as_many_eggs_as_they_look() {
-    let eggs: Vec<_> = Block::ALL.iter().filter_map(|b| b.eggs()).collect();
-    assert_eq!(eggs, (0..=CLUTCH).collect::<Vec<_>>());
+    let eggs: Vec<_> = Block::ALL.iter().filter_map(|b| Some((b.laid()?, b.eggs()?))).collect();
+    let of_birds = (0..=CLUTCH).map(|count| (Item::Egg, count));
+    let of_dragons = (0..=1).map(|count| (Item::DragonEgg, count));
+    assert_eq!(eggs, of_birds.chain(of_dragons).collect::<Vec<_>>());
 }

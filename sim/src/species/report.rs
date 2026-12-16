@@ -89,6 +89,7 @@ fn young(species: &Species) -> String {
         Eggs::Nest(Site::Shore) => "; nests on the shore",
         Eggs::Nest(Site::Branch) => "; nests on branches",
         Eggs::Nest(Site::Treetop) => "; nests in treetops",
+        Eggs::Nest(Site::Lair) => "; nests in its lair",
         Eggs::None | Eggs::Faked => "",
     };
     let (fat, costs) = (y.fat * 100.0, y.costs * 100.0);
