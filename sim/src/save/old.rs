@@ -168,7 +168,7 @@ impl Sim {
             }
             "area" => {
                 let [x, z, greens, trees, snow, water, _, berries, tidbits] = numbers(rest)?[..] else { return None };
-                let eaten = Eaten { greens, berries, trees, water, tidbits };
+                let eaten = Eaten { plants: [greens, berries, 0.0, 0.0, 0.0, 0.0], trees, water, tidbits };
                 self.animals.ecology.add_area(AreaPos::new(x as i32, z as i32), snow, eaten);
             }
             "moss" => {

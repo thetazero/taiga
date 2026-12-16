@@ -395,10 +395,12 @@ impl Sim {
                 .iter()
                 .map(|(at, a)| Area {
                     at: at.saved(),
-                    greens: a.plants[0].eaten,
-                    berries: a.plants[1].eaten,
-                    moss: a.plants[2].eaten,
-                    fungi: a.plants[3].eaten,
+                    greens: a.plants[Plant::Grass as usize].eaten,
+                    berries: a.plants[Plant::Berries as usize].eaten,
+                    moss: a.plants[Plant::Moss as usize].eaten,
+                    shrubs: a.plants[Plant::Shrubs as usize].eaten,
+                    mushrooms: a.plants[Plant::Mushrooms as usize].eaten,
+                    fungi: a.plants[Plant::Fungi as usize].eaten,
                     gnats: a.gnats.eaten,
                     trees: a.trees.eaten,
                     water: a.water.eaten,
@@ -683,11 +685,10 @@ impl Sim {
         }
         let ecology = &mut self.animals.ecology;
         for a in &state.areas {
-            let Area { greens, berries, trees, water, tidbits, .. } = *a;
+            let Area { greens, berries, moss, shrubs, mushrooms, fungi, trees, water, tidbits, .. } = *a;
+            let plants = [greens, berries, moss, shrubs, mushrooms, fungi];
             let at = AreaPos::new(a.at.0, a.at.1);
-            ecology.add_area(at, a.snow, crate::ecology::Eaten { greens, berries, trees, water, tidbits });
-            ecology.add_eaten(at, Plant::Moss, a.moss);
-            ecology.add_eaten(at, Plant::Fungi, a.fungi);
+            ecology.add_area(at, a.snow, crate::ecology::Eaten { plants, trees, water, tidbits });
             ecology.add_eaten_gnats(at, a.gnats);
         }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {

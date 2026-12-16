@@ -343,8 +343,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
         // Of its bark.
-        Block::Shrub => some_fiber(),
-        Block::Sedge => vec![(Item::Fiber, 1)],
+        Block::Shrub | Block::Sedge => vec![(Item::Fiber, 1)],
         Block::Reeds => vec![(Item::Reeds, 3)],
         // It's cut along with what's under it.
         Block::ReedsTop => vec![],

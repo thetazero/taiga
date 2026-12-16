@@ -183,9 +183,10 @@ impl Sim {
                 dragon.kill = None;
                 // Nothing is left of it, and it's gone in a moment.
                 (carcass.eaten, carcass.dead_for) = (true, EATEN / 2.0);
-                let (eater, caught, pos) = ((dragon.kind, dragon.life), (carcass.kind, carcass.life), carcass.pos);
+                let (eater, pos) = ((dragon.kind, dragon.life), carcass.pos);
+                let feeds = carcass.kind.worth(&carcass.life, carcass.food);
                 // Its young get some too.
-                share_catch(all, (eater.0, &eater.1), caught, pos);
+                share_catch(all, (eater.0, &eater.1), feeds, pos);
             }
         }
     }
@@ -235,6 +236,6 @@ mod tests {
         let mut all = [mother, young, deer];
         sim.tend_kills(&mut all, |_| false);
         assert!(all[2].eaten && all[0].kill.is_none());
-        assert!(all[1].food > 0.5, "{}", all[1].food);
+        assert!(all[1].food > 0.35 && all[0].food == 0.9, "{}", all[1].food);
     }
 }

@@ -28,37 +28,34 @@ impl Block {
 /// The kinds of plants that animals eat.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Plant {
-    /// Grass, shrubs, sedge, reeds and mushrooms.
-    Greens,
+    /// And reeds.
+    Grass,
     Berries,
     /// And lichen.
     Moss,
+    /// And sedge.
+    Shrubs,
+    Mushrooms,
     /// Those in caves.
     Fungi,
 }
 
-/// How many there are.
-pub(crate) const PLANTS: usize = 4;
+/// How many kinds there are.
+pub(crate) const PLANTS: usize = 6;
 
 impl Plant {
-    pub const ALL: [Plant; PLANTS] = [Plant::Greens, Plant::Berries, Plant::Moss, Plant::Fungi];
+    pub const ALL: [Plant; PLANTS] =
+        [Plant::Grass, Plant::Berries, Plant::Moss, Plant::Shrubs, Plant::Mushrooms, Plant::Fungi];
 
     /// Which of them a block is that animals eat.
-    fn of(block: Block) -> Self {
+    pub(crate) fn of(block: Block) -> Self {
         match block {
             _ if block.is_ripe_bush() => Plant::Berries,
             _ if block.is_grazed() => Plant::Moss,
+            Block::Shrub | Block::Sedge => Plant::Shrubs,
+            Block::Mushroom => Plant::Mushrooms,
             Block::CaveFungus => Plant::Fungi,
-            _ => Plant::Greens,
-        }
-    }
-
-    /// How much one feeds. A hare needs a bit less than 1 a day.
-    pub(crate) fn feeds(self) -> f32 {
-        match self {
-            Plant::Berries => 0.48,
-            Plant::Fungi => 0.3,
-            Plant::Greens | Plant::Moss => 0.08,
+            _ => Plant::Grass,
         }
     }
 
@@ -75,7 +72,7 @@ pub(crate) fn grows(land: &Land, x: i32, z: i32) -> Option<Plant> {
     }
     let (y, ground) = land.top(x, z);
     let plant = land.terrain.plant(x, z, (ground, y), false).filter(|b| b.is_browsed());
-    let grass = || (ground.is_grassy() && grass::grows(land.seed, x, z)).then_some(Plant::Greens);
+    let grass = || (ground.is_grassy() && grass::grows(land.seed, x, z)).then_some(Plant::Grass);
     plant.or(ground.is_grazed().then_some(ground)).map(Plant::of).or_else(grass)
 }
 
@@ -175,7 +172,7 @@ impl Forage {
             let stays = loaded(&pos);
             if !stays {
                 let growth = plants.get(&pos).and_then(|all| all.iter().find(|g| same(g.p, *p)));
-                let plant = growth.map_or(Plant::Greens, |g| Plant::of(g.block));
+                let plant = growth.map_or(Plant::Grass, |g| Plant::of(g.block));
                 left_behind.push((*p, (!*is_tree).then_some(plant)));
             }
             stays
