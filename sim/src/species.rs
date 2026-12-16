@@ -182,7 +182,7 @@ const fn hatched(site: Site, a_day: f32) -> Young {
 
 /// Through what's soft, this fast.
 const fn digs_at(strength: f32) -> Claws {
-    Claws { strength, tier: Tier::Soft, fells: false }
+    Claws { strength, tier: Tier::Soft, gnaws: false }
 }
 
 const USUAL: Species = Species {
@@ -325,7 +325,7 @@ const BEAVER: Species = Species {
     young: Young { a_day: 0.5, ..BORN },
     lives: 12.0,
     fakes: &["stores twigs from nowhere once no trees are left"],
-    claws: Claws { fells: true, ..digs_at(0.1) },
+    claws: Claws { gnaws: true, ..digs_at(0.1) },
     ..USUAL
 };
 

@@ -186,7 +186,6 @@ impl Sim {
                 let lodges = &mut self.animals.ecology.lodges;
                 lodges.all.push(lodge);
                 lodges.dirty.insert(middle);
-                lodges.known = true;
             }
             // Of the last lodge.
             "felled" => {

@@ -690,7 +690,6 @@ impl Sim {
             (lodge.pile, lodge.felled) = (l.pile, l.felled.clone());
             ecology.lodges.all.push(lodge);
             ecology.lodges.dirty.insert(l.middle);
-            ecology.lodges.known = true;
         }
         for n in &state.nests {
             let Some(kind) = known(Kind::named(&n.kind).filter(|k| k.nests().is_some()), &n.kind, unclear) else {
