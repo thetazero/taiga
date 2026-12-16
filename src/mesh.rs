@@ -1548,7 +1548,9 @@ mod tests {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places: [&[IVec3]; 9] = [&[], &x, &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         let mut failed = Vec::new();
-        for &block in Block::ALL.iter().skip(part).step_by(FLICKER_PARTS) {
+        // Those of other kinds of wood have the same shape.
+        let blocks = Block::ALL.iter().filter(|block| block.in_spruce() == **block);
+        for &block in blocks.skip(part).step_by(FLICKER_PARTS) {
             // Whole blocks can't.
             let is_whole = shape::parts(block, P, |_| Block::Air) == [Part::CELL];
             if block == Block::Air || block.is_water() || (is_whole && block != Block::Stone) {
