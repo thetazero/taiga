@@ -1,5 +1,6 @@
 //! Cave spiders: they live deep down, most of them in nests (see `depths`), and are blind. They feel the rock shake when
-//! someone mines or fights, and come to where that was. Nobody who only walks by disturbs them.
+//! someone mines or fights, and come to where that was. Nobody who only walks by disturbs them. When they're hungry, they go
+//! for the beetles and salamanders that come close, and for bats that flew into a web: see `species`.
 //!
 //! They hold on to anything, so walls and ceilings are as good as floors to them, and dig through all that's softer than
 //! stone. What they shoot turns into webs around whom it hits, which hold anyone but them.
@@ -8,14 +9,15 @@ use crate::animals::{Animal, Biter, Kind, Random, is_clear};
 use crate::body::{Body, cells_between};
 use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
-use crate::ecology::Roamer;
+use crate::ecology::{Roamer, would_hunt};
 use crate::hash::HashMap;
 use crate::heat::SIDES;
 use crate::places::PlaceSet;
 use crate::players::Crowd;
-use crate::senses::Creature;
+use crate::senses::{Creature, Foe};
 use crate::sound::Material;
 use crate::torus::near;
+use crate::young::Life;
 use crate::{Block, Point, Sim, Sound, TICK, World};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -37,6 +39,10 @@ const ROUSED: f32 = 20.0;
 /// While they're roused, how near they feel someone who moves, and someone who doesn't, in blocks.
 const FEELS_STEPS: f32 = 12.0;
 const FEELS_STILL: f32 = 2.5;
+/// How near the hungry ones feel what struggles in a web, in blocks: its threads lead there.
+const FEELS_WEBS: f32 = 20.0;
+/// How near they get to what they hunt before they know that they can reach it, in steps.
+const CLOSES_IN: i32 = 3;
 /// Blocks per second, when they come for someone, and when they just crawl about. The player walks at 4.5, and runs at 7.
 pub(crate) const RUNS: f32 = 5.8;
 const CRAWLS: f32 = 0.9;
@@ -101,9 +107,14 @@ fn feels(distance: f32, moves: bool) -> bool {
     distance < if moves { FEELS_STEPS } else { FEELS_STILL }
 }
 
-/// How far down its middle is from that of its cell, so that its feet reach what it holds on to. It stays in the cell.
-fn middle_in(cell: IVec3, up: Vec3) -> Vec3 {
-    cell.as_vec3() + 0.5 - up * Vec3::new(0.05, 0.14, 0.05)
+/// The same of a hungry one, and what it hunts.
+fn feels_prey(distance: f32, moves: bool, webbed: bool) -> bool {
+    feels(distance, moves) || webbed && distance < FEELS_WEBS
+}
+
+/// How many steps it is from one cell to another, if nothing is in the way.
+fn steps(from: IVec3, to: IVec3) -> i32 {
+    (from - to).abs().element_sum()
 }
 
 impl World {
@@ -111,6 +122,11 @@ impl World {
     pub(crate) fn is_webbed(&self, body: &Body) -> bool {
         let (low, high) = body.cells();
         cells_between(low, high).any(|p| self.at(p) == Some(Block::Web))
+    }
+
+    /// Whether spiders can get hold of an animal that they hunt: of what flies, only once it's in a web.
+    pub(crate) fn spiders_get(&self, animal: &Animal) -> bool {
+        animal.kind.is_hunted_by(Kind::CaveSpider) && (!animal.kind.flies() || self.is_webbed(&animal.body()))
     }
 
     fn is_rough(&self, p: IVec3) -> bool {
@@ -190,6 +206,17 @@ impl World {
 }
 
 impl Animal {
+    /// How far its middle is from what it holds on to, for each way that can be, so that its feet reach that.
+    pub fn off_wall(&self) -> Vec3 {
+        let (width, height) = self.size();
+        Vec3::new(width, height + 0.02, width) / 2.0
+    }
+
+    /// Where its middle is in a cell, where it holds on to a side of that.
+    fn middle_in(&self, cell: IVec3, up: Vec3) -> Vec3 {
+        cell.as_vec3() + 0.5 - up * (0.5 - self.off_wall())
+    }
+
     /// How it's turned, if it's a spider: its back is up, and it faces along -z.
     pub fn clings_as(&self) -> Quat {
         Quat::from_rotation_arc(Vec3::Y, self.crawl.up.normalize_or(Vec3::Y)) * Quat::from_rotation_y(-self.yaw)
@@ -208,7 +235,7 @@ impl Animal {
     /// Hold on to a side of a cell at once.
     fn cling_in(&mut self, world: &World, cell: IVec3, up: Vec3) {
         self.crawl.up = world.foothold(cell, up);
-        self.pos += Point::from(middle_in(cell, self.crawl.up)) - self.middle();
+        self.pos += Point::from(self.middle_in(cell, self.crawl.up)) - self.middle();
         self.previous_pos = self.pos;
     }
 
@@ -222,6 +249,13 @@ impl Animal {
         if along.length() > 0.3 * way.length() {
             self.turn_to(along);
         }
+    }
+
+    /// Stay where it is, and face something.
+    fn stop_at(&mut self, at: Point) {
+        self.crawl.way.clear();
+        self.velocity = Vec3::ZERO;
+        self.face(at - self.middle());
     }
 
     /// Get on along its way for a tick. Returns what it has to dig through first, if that's in the way.
@@ -242,7 +276,7 @@ impl Animal {
         // When it lets go of a ceiling, it turns over to one side.
         let aside = self.clings_as() * Vec3::X * 0.1;
         self.crawl.up = if turned.length() < 0.2 { (turned + aside).normalize() } else { turned.normalize() };
-        let left = Point::from(middle_in(cell, up)) - self.middle();
+        let left = Point::from(self.middle_in(cell, up)) - self.middle();
         let step = left.clamp_length_max(speed * TICK);
         self.velocity = step / TICK;
         self.pos += step;
@@ -258,32 +292,45 @@ impl Animal {
 }
 
 impl Sim {
-    /// What it does in a tick. `crowd` is where the others are.
-    pub(crate) fn tick_spider(&mut self, spider: &mut Animal, players: &[Creature], crowd: &PlaceSet<IVec3>) {
+    /// What it does in a tick. `prey` is what it could hunt, and `crowd` is where the others are. Returns which animal it
+    /// bit, if it did.
+    pub(crate) fn tick_spider(
+        &mut self,
+        spider: &mut Animal,
+        players: &[Creature],
+        prey: &[Creature],
+        crowd: &PlaceSet<IVec3>,
+    ) -> Option<usize> {
         spider.previous_pos = spider.pos;
         let was_hit = spider.since_hit == 0.0;
         spider.since_hit += TICK;
         let here = spider.cell();
-        if self.world.at(here).is_none() {
-            return;
-        }
+        self.world.at(here)?;
         let home = *spider.crawl.home.get_or_insert_with(|| {
             let nest = self.world.land.nest_near(spider.pos.xz(), LEAVES);
             nest.map_or(here, |n| n.at)
         });
-        for left in [&mut spider.until_attack, &mut spider.crawl.until_look, &mut spider.crawl.until_web] {
+        let home = near(home, here);
+        let crawl = &mut spider.crawl;
+        for left in [&mut spider.until_attack, &mut spider.until_turn, &mut crawl.until_look, &mut crawl.until_web] {
             *left -= TICK;
         }
-        let prey = self.feel(spider, players, was_hit);
+        // The young stay at home, and are fed there.
+        if spider.is_young() {
+            self.laze(spider, home);
+            return None;
+        }
+        // What it hunts may fight back, but that's no reason to look for someone.
+        let hit_by = spider.foe.filter(|f| was_hit && !prey.iter().any(|c| c.who == f.who)).map(|f| f.at);
+        let someone = self.feel(spider, players, hit_by);
         let Some((at, _)) = spider.crawl.felt else {
-            return self.laze(spider, near(home, here));
+            return self.lurk(spider, home, prey, crowd);
         };
-        if let Some(prey) = &prey
-            && self.attack_from(spider, prey)
+        if let Some(someone) = &someone
+            && self.attack_from(spider, someone)
         {
-            spider.crawl.way.clear();
-            spider.velocity = Vec3::ZERO;
-            return spider.face(prey.seen_at - spider.middle());
+            spider.stop_at(someone.seen_at);
+            return None;
         }
         if spider.crawl.until_look <= 0.0 {
             spider.crawl.until_look = self.animals.random.between(LOOKS.0, LOOKS.1);
@@ -294,15 +341,57 @@ impl Sim {
             }
         }
         self.crawl_on(spider, RUNS);
+        None
     }
 
-    /// Notice who mines, fights, or is near. Returns whom it knows to be where they are.
-    fn feel(&mut self, spider: &mut Animal, players: &[Creature], was_hit: bool) -> Option<Creature> {
+    /// Wait for what comes by, if it's hungry, and go and bite it. Returns which animal it bit, if it did.
+    fn lurk(&mut self, spider: &mut Animal, home: IVec3, prey: &[Creature], crowd: &PlaceSet<IVec3>) -> Option<usize> {
+        spider.foe = spider.foe.map(|f| Foe { left: f.left - TICK, ..f }).filter(|f| f.left > 0.0);
+        let hungry = would_hunt(spider.kind, spider.food, self.time);
+        let quarry = spider.nearest(prey, |c| {
+            let far = spider.middle().distance(c.seen_at);
+            let webbed = self.world.at(c.seen_at.floor().as_ivec3()) == Some(Block::Web);
+            (hungry || spider.foe.is_some_and(|f| f.who == c.who)) && feels_prey(far, c.moves, webbed)
+        });
+        let Some(quarry) = quarry else {
+            self.laze(spider, home);
+            return None;
+        };
+        let (here, from) = (spider.cell(), spider.middle());
+        if from.distance(quarry.seen_at) < REACH && is_clear(&self.world, from, quarry.seen_at) {
+            spider.stop_at(quarry.seen_at);
+            let bites = spider.until_attack <= 0.0;
+            if bites {
+                spider.until_attack = BITES;
+            }
+            return quarry.index.filter(|_| bites);
+        }
+        let to = near(quarry.seen_at.floor().as_ivec3(), here);
+        if spider.crawl.until_look <= 0.0 {
+            let way = self.world.crawlway(here, to, false, crowd);
+            let gets_there = way.last().is_some_and(|&p| steps(p, to) <= 1);
+            // If there's no way, it won't find one soon.
+            let (least, most) = if gets_there { LOOKS } else { RESTS };
+            spider.crawl.until_look = self.animals.random.between(least, most);
+            if gets_there {
+                spider.crawl.way = way;
+            }
+        }
+        if spider.crawl.way.last().is_some_and(|&p| steps(p, to) <= CLOSES_IN) {
+            self.crawl_on(spider, RUNS);
+        } else {
+            self.laze(spider, home);
+        }
+        None
+    }
+
+    /// Notice who mines, fights, or is near, or who hit it from somewhere. Returns whom it knows to be where they are.
+    fn feel(&mut self, spider: &mut Animal, players: &[Creature], hit_by: Option<Point>) -> Option<Creature> {
         let from = spider.middle();
         let felt = self.audible().map(|n| (n.at.distance(from), shakes(n.sound) * n.loud, n.at));
         let felt = felt.filter(|(far, most, _)| far < most).min_by(|a, b| a.0.total_cmp(&b.0)).map(|f| f.2);
         // It knows where that came from, too.
-        let felt = spider.foe.filter(|_| was_hit).map(|f| f.at).or(felt);
+        let felt = hit_by.or(felt);
         if let Some(at) = felt {
             if !spider.is_roused() {
                 (spider.crawl.way, spider.crawl.until_look) = (Vec::new(), 0.0);
@@ -350,11 +439,11 @@ impl Sim {
 
     /// Crawl about near its home, or just sit there.
     fn laze(&mut self, spider: &mut Animal, home: IVec3) {
-        if spider.crawl.way.is_empty() && spider.crawl.until_look <= 0.0 {
+        if spider.crawl.way.is_empty() && spider.until_turn <= 0.0 {
             let here = spider.cell();
             let is_away = spider.middle().distance(home.as_vec3() + 0.5) > STRAYS;
             let random = &mut self.animals.random;
-            spider.crawl.until_look = random.between(RESTS.0, RESTS.1);
+            spider.until_turn = random.between(RESTS.0, RESTS.1);
             spider.crawl.way = if is_away {
                 self.world.crawlway(here, home, false, &PlaceSet::default())
             } else {
@@ -398,7 +487,7 @@ impl Sim {
         if self.would_see(middle) {
             return None;
         }
-        let mut spider = put_at(&self.world, at, Vec3::Y);
+        let mut spider = put_at(&self.world, at, Vec3::Y, r.life);
         spider.crawl.home = Some(nest.at);
         spider.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
         Some(spider)
@@ -438,8 +527,9 @@ impl World {
 }
 
 /// One that holds on somewhere in a cell, best with its back this way up: for pictures and tests.
-pub fn put_at(world: &World, cell: IVec3, up: Vec3) -> Animal {
+pub fn put_at(world: &World, cell: IVec3, up: Vec3, life: Life) -> Animal {
     let mut spider = Animal::at(Kind::CaveSpider, cell.as_vec3());
+    spider.life = life;
     spider.cling_in(world, cell, up);
     spider
 }
@@ -510,6 +600,52 @@ mod tests {
             sim.world.set(p, if is_open { Block::Air } else { Block::Stone });
         }
         (sim, middle)
+    }
+
+    /// Whether a spider on the floor, this well fed, eats something that's 4 blocks away within some seconds.
+    fn eats(kind: Kind, food: f32, web: bool) -> bool {
+        let (mut sim, middle) = hollow(5);
+        sim.player.pos = Point::from(middle.as_vec3() + Vec3::Y * 30.0);
+        let mut spider = put_at(&sim.world, middle, Vec3::Y, Life::default());
+        spider.food = food;
+        let at = middle + IVec3::X * 4;
+        if web {
+            sim.world.set(at, Block::Web);
+        }
+        let prey = Animal::at(kind, at.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+        sim.animals.all = vec![spider, prey];
+        (0..15 * 60).any(|_| {
+            (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
+            sim.tick(&Input::default());
+            let spider = &sim.animals.all[0];
+            assert!(!spider.is_roused(), "its own meal roused it");
+            spider.food > food + 0.05
+        })
+    }
+
+    #[test]
+    fn hungry_ones_eat_what_comes_close_and_bats_only_from_webs() {
+        assert!(eats(Kind::Beetle, 0.5, false));
+        assert!(eats(Kind::Salamander, 0.5, true));
+        assert!(eats(Kind::Bat, 0.5, true));
+        assert!(!eats(Kind::Bat, 0.5, false));
+        assert!(!eats(Kind::Beetle, 0.95, false), "it isn't hungry");
+    }
+
+    #[test]
+    fn what_struggles_in_a_web_is_felt_from_farther() {
+        assert!(feels_prey(15.0, false, true) && !feels_prey(15.0, true, false) && !feels_prey(30.0, true, true));
+        assert!(feels_prey(8.0, true, false) && !feels_prey(8.0, false, false));
+    }
+
+    #[test]
+    fn small_ones_hold_on_as_closely() {
+        let mut spider = Animal::at(Kind::CaveSpider, Vec3::ZERO);
+        for age in [0.0, 100.0] {
+            spider.life.age = age;
+            let bottom = spider.middle_in(IVec3::ZERO, Vec3::Y).y - spider.size().1 / 2.0;
+            assert!((0.0..0.02).contains(&bottom), "{age} {bottom}");
+        }
     }
 
     #[test]

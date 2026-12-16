@@ -4,7 +4,6 @@
 //!
 //! All of it is under so much rock that nothing gets in from above, and everything but a few shafts can be walked.
 
-use crate::Block;
 use crate::animals::Random;
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos, SIZE};
@@ -12,6 +11,7 @@ use crate::generate::{ground, under_bridge};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{mix, noise_over, place_hash, place_hash01, smoothstep};
 use crate::torus;
+use crate::{Block, Flat, Point};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::collections::VecDeque;
 use std::f32::consts::{PI, TAU};
@@ -94,6 +94,13 @@ pub struct SpiderNest {
     pub at: IVec3,
     /// How many. One that's alone has no webs.
     pub spiders: u32,
+}
+
+impl SpiderNest {
+    /// Its x and z, in the middle of its cell.
+    pub(crate) fn middle(&self) -> Flat {
+        Point::from(self.at.as_vec3() + 0.5).xz()
+    }
 }
 
 /// A deep cave system.

@@ -1304,6 +1304,9 @@ impl Sim {
                 .map(prey_of);
         let fought_by_beetles: Vec<_> =
             players.iter().copied().chain(creatures(|a| Kind::Beetle.is_hunted_by(a.kind))).collect();
+        let living = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
+        let for_spiders: Vec<_> =
+            living.filter(|(_, a)| self.world.spiders_get(a)).map(|(i, a)| Creature::animal(i, a)).collect();
         // Owls aren't heard coming.
         let eagles = creatures(|a| a.kind == Kind::Eagle && a.airborne > 0.0);
         let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
@@ -1330,7 +1333,8 @@ impl Sim {
                     animal.step(&self.world, Vec3::ZERO, false);
                 }
             } else if animal.kind == Kind::CaveSpider {
-                self.tick_spider(animal, &players, &spiders);
+                let bites = self.tick_spider(animal, &players, &for_spiders, &spiders);
+                bitten.extend(bites.map(|i| (i, Biter::of(animal, spiders::BITE))));
             } else if animal.kind == Kind::Beetle && animal.fights() {
                 let bites = self.tick_beetle(animal, &fought_by_beetles);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, cave_life::BEETLE_BITE))));
@@ -1433,7 +1437,8 @@ impl Sim {
         prey.eaten = caught_it && hunter != Kind::IceDragon;
         let (caught, pos, eaten) = ((prey.kind, prey.life), prey.middle(), prey.eaten);
         let kill = (caught_it && !eaten).then(|| Kill::of(prey));
-        self.make_noise(Sound::Bite, pos);
+        // Spiders don't mind it from each other, or each meal would rouse them.
+        self.make_noise(if hunter == Kind::CaveSpider { Sound::Eat } else { Sound::Bite }, pos);
         self.cry_out(caught.0, pos);
         let dragon = all.iter_mut().find(|a| who == Who::Animal(a.tag) && !a.is_dead());
         if let Some(dragon) = dragon.filter(|d| kill.is_some() && d.kill.is_none()) {
