@@ -75,8 +75,7 @@ jobs:
         run: for target in $TARGETS; do cargo build --release --locked --workspace --target "$target"; done
       - name: Pack
         run: |
-          # The game saves in here, wherever it's started from, because there's a `saves` next to it.
-          mkdir -p "$FOLDER/saves"
+          mkdir "$FOLDER"
           case "$RUNNER_OS" in
             Windows)
               cp target/x86_64-pc-windows-msvc/release/taiga{,-server}.exe "$FOLDER"
@@ -125,7 +124,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: |
-            Unpack it and start `taiga` in its folder. Worlds are saved in `saves`, next to it: to update, move that folder and `settings.txt` to the new version's. You stay the same player.
+            Unpack it anywhere and start `taiga` in its folder. After an update, your worlds and settings are still there, and you're the same player. Those of 0.5.0 and earlier are copied the first time you start this one, if it's unpacked next to them or they're in your downloads.
 
             - **Windows:** if it says that it protected your PC, choose “More info”, then “Run anyway”.
             - **Mac:** it won't open at first, as Apple hasn't checked it. Try once, then choose “Open Anyway” in System Settings → Privacy & Security.

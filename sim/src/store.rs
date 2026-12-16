@@ -86,6 +86,15 @@ impl Store {
         Self::read(path, |file| Self::get(file, SUMMARY))
     }
 
+    pub fn seed(path: &Path) -> Result<u32, String> {
+        Self::read(path, |file| Self::get::<State>(file, STATE)).map(|state| state.seed)
+    }
+
+    /// Copy a file while nobody can write to it.
+    pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
+        Self::read(from, |_| std::fs::copy(from, to).map(drop).map_err(text))
+    }
+
     pub fn load(path: &Path) -> Result<(Save, Land), String> {
         fn all<T: serde::de::DeserializeOwned>(
             file: &ReadTransaction,
