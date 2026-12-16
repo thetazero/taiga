@@ -481,10 +481,12 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         let base = (origin + p).as_vec3();
         return crate_or_chest(&mut mesh.solid, block, plain_light(blocks, p), |p| base + p);
     }
-    if block.is_table() {
+    if block.has_slots() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         let wood = block.wood().unwrap_or_default();
-        let layers = std::iter::once(textures::layer(wood.planks(), 0)).chain(std::iter::repeat(textures::trim(wood)));
+        let boards = if block.is_table() { 1 } else { shape::SHELF_BOARDS.len() };
+        let layers = std::iter::repeat_n(textures::layer(wood.planks(), 0), boards)
+            .chain(std::iter::repeat(textures::trim(wood)));
         for (part, layer) in shape::parts(block, origin + p, |to| blocks.get(p + to)).into_iter().zip(layers) {
             add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
         }
