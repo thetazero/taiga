@@ -240,7 +240,7 @@ pub struct Sim {
     pub crates: Places<IVec3, food::Stored>,
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
-    /// What's on the tables that aren't empty.
+    /// What's on the tables and shelves that aren't empty.
     pub tables: Places<IVec3, tables::Laid>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<OpenChest>,

@@ -262,7 +262,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
-        _ if block.is_table() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.has_slots() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
@@ -480,7 +480,8 @@ impl Sim {
             // What's on a table is for that, and over it.
             let table = pos - IVec3::Y;
             let shape = self.world.aimed_at(pos);
-            if let Some((at, _)) = self.thing_hit(table, eye, dir)
+            if self.world.at(table).is_some_and(Block::is_table)
+                && let Some((at, _)) = self.thing_hit(table, eye, dir)
                 && shape.iter().filter_map(|part| part.hit(eye, dir)).all(|snow| at <= snow.0)
             {
                 return Some(Target { pos: table, front: pos });
@@ -974,7 +975,7 @@ impl Sim {
                 }
                 return;
             }
-            if block.is_table() {
+            if block.has_slots() && self.world.buried(pos) < 8 {
                 if pressed {
                     self.use_table(pos);
                 }
@@ -1346,6 +1347,11 @@ impl Sim {
         let block = match block {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
+            // Against the wall that's looked at, or else it faces the player.
+            _ if block.shelf().is_some() => {
+                let on = target.pos - target.front;
+                block.shelf_on(if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on })
+            }
             _ if block.rails().is_some() => block.rails_along(self.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.
             _ if block.turner().is_some() => {
@@ -1421,7 +1427,7 @@ impl Sim {
         let is_for_hands = at.toggled().is_some()
             || self.holds_things_at(pos)
             || at.in_spruce() == Block::Chest
-            || at.is_table()
+            || at.has_slots()
             || picks
             || gives_eggs;
         if is_for_hands && self.world.buried(pos) < 8 {
