@@ -162,6 +162,13 @@ pub struct Species {
     pub fakes: &'static [&'static str],
 }
 
+impl Species {
+    /// How easily it gets at food on the ground under so many layers of snow, of how it does without any, 0 to 1.
+    pub(crate) fn finds_under(&self, snow: f32) -> f32 {
+        (1.0 - snow / self.digs).max(0.0)
+    }
+}
+
 const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, eggs: Eggs::None, hatches: HATCHES };
 const SPAWNED: Young = Young { eggs: Eggs::Faked, ..BORN };
 
@@ -524,6 +531,16 @@ impl Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deer_and_hares_dig_through_six_layers_of_snow() {
+        for species in [&DEER, &HARE] {
+            assert_eq!(species.finds_under(0.0), 1.0);
+            assert!((1..=6).all(|n| species.finds_under(n as f32) < species.finds_under(n as f32 - 1.0)));
+            assert!(species.finds_under(6.0) > 0.0);
+            assert_eq!(species.finds_under(7.0), 0.0);
+        }
+    }
 
     #[test]
     fn everything_can_eat_and_have_young() {

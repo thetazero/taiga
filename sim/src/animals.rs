@@ -82,9 +82,12 @@ const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
 /// How full that makes it.
 const CROP_FEEDS: f32 = 0.1;
-/// About how long it takes to eat a plant, and the bark of a tree, in seconds.
+/// About how long it takes to eat a plant that's under no snow, and the bark of a tree, in seconds.
 const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
+/// Through how much of the snow that it can dig through it goes for plants before bark, which is less work than those
+/// deeper down.
+const DIGS_GLADLY: f32 = 0.5;
 /// Ticks after it ate until it looks for more.
 const SWALLOWS: u32 = 90;
 /// Seconds between looking for a better way to flee.
@@ -1437,7 +1440,13 @@ impl Sim {
         } else if let Some((p, is_tree)) = meal {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let to = toward(animal, p);
-            let (reach, time) = if is_tree { (1.4, EATS_BARK) } else { (0.8, EATS_PLANT) };
+            let (reach, time) = if is_tree {
+                (1.4, EATS_BARK)
+            } else {
+                // Snow may have fallen since it was found.
+                let finds = animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p)));
+                (0.8, EATS_PLANT / finds)
+            };
             if to.length() > reach {
                 animal.walk(&self.world, 1.2)
             } else {
@@ -1476,7 +1485,7 @@ impl Sim {
     }
 
     /// What an animal goes to eat, if it gets to anything, and whether that's a tree.
-    fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, bool)> {
+    pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, bool)> {
         let on_it = animal.route.as_ref().is_some_and(|r| r.aim == Aim::Meal && self.ticks < r.until);
         if on_it && animal.meal.is_some() {
             return animal.meal;
@@ -1486,7 +1495,7 @@ impl Sim {
             return None;
         }
         let (world, kind, pos) = (&self.world, animal.kind, animal.pos);
-        let deepest = (kind.species().digs / 2.0) as u8;
+        let deepest = kind.species().digs;
         let grazed = animal.grazed;
         let wants = |plant: Plant| {
             let food = Food::of(plant);
@@ -1494,17 +1503,19 @@ impl Sim {
         };
         let by_water = |p: &IVec3| kind != Kind::Beaver || world.is_by_water(*p);
         let wants_bark = kind.wants_bark(animal.food);
-        let plants = || world.plants_near(pos, deepest, wants);
+        let plants = || world.plants_near(pos, deepest * DIGS_GLADLY, wants);
+        let deep_plants = || world.plants_near(pos, deepest, wants);
         let berries = || world.berries_near(pos, deepest);
         let bark = || world.bark_near(pos, false);
         let best_bark = || world.bark_near(pos, true);
         type Search<'a> = &'a dyn Fn() -> Vec<IVec3>;
         // What it likes best comes first.
-        let choices: [(bool, bool, Search); 4] = [
+        let choices: [(bool, bool, Search); 5] = [
             (kind.prefers_berries(), false, &berries),
             (kind.prefers_bark() && wants_bark, true, &best_bark),
             (true, false, &plants),
             (wants_bark, true, &bark),
+            (true, false, &deep_plants),
         ];
         for (_, is_tree, find) in choices.into_iter().filter(|c| c.0) {
             let found: Vec<_> = find().into_iter().filter(by_water).collect();

@@ -474,7 +474,7 @@ impl Area {
             let left = if stock.grow > 0.0 { 1.0 - stock.share() } else { 0.0 };
             left / (left + SCARCE)
         };
-        let reach = (1.0 - self.snow / kind.species().digs).max(0.0);
+        let reach = kind.species().finds_under(self.snow);
         match food {
             Food::Berries => {
                 let left = self.plants[Plant::Berries as usize].left() * reach;
