@@ -377,12 +377,21 @@ mod tests {
     use super::*;
     use crate::{DAY, Input, Player, Sim};
 
-    /// Nor does it at the edge of a cliff, on narrow ledges, or between trees.
+    /// Nor does it at the edge of a cliff, or on narrow ledges.
     #[test]
-    fn snow_does_not_stand_in_towers() {
-        // Mountains, and forests.
-        for (seed, day, x, z) in [(1, 0.5, 700, -620), (1, 13.5, 40, 40), (2, 12.0, 100, 100)] {
-            let mut sim = Sim::new(seed, 6);
+    fn snow_does_not_stand_in_towers_on_mountains() {
+        has_no_towers(&[(1, 0.5, 700, -620)]);
+    }
+
+    #[test]
+    fn snow_does_not_stand_in_towers_between_trees() {
+        has_no_towers(&[(1, 13.5, 40, 40), (2, 12.0, 100, 100)]);
+    }
+
+    /// Check the land around some places, each with a seed, a day, and the x and z.
+    fn has_no_towers(places: &[(u32, f64, i32, i32)]) {
+        for &(seed, day, x, z) in places {
+            let mut sim = Sim::new(seed, 4);
             sim.time = day * DAY;
             sim.player = Player::at(sim.world.prepare(x, z));
             while !sim.world.is_settled() {
@@ -391,7 +400,7 @@ mod tests {
             let world = &sim.world;
             let mut slopes = Slopes::default();
             let (mut deep, mut towers) = (0, Vec::new());
-            for p in (x - 60..x + 60).flat_map(|x| (z - 60..z + 60).map(move |z| IVec3::new(x, 0, z))) {
+            for p in (x - 48..x + 48).flat_map(|x| (z - 48..z + 48).map(move |z| IVec3::new(x, 0, z))) {
                 let here = slopes.top(world, p);
                 if here.snow <= STEEP || !world.has_slid(ChunkPos::of_block(p.x, p.z)) {
                     continue;

@@ -118,11 +118,16 @@ pub struct Light {
     corners: Places<IVec3, u8>,
 }
 
+/// Which of the nine chunks a column is in, and where in there.
+fn column(chunks: &[Arc<Chunk>; 9], x: i32, z: i32) -> (&Arc<Chunk>, i32, i32) {
+    (&chunks[(x / SIZE * 3 + z / SIZE) as usize], x % SIZE, z % SIZE)
+}
+
 impl Light {
     /// `chunks` are in order of x, then z.
     pub fn new(chunks: &[Arc<Chunk>; 9]) -> Self {
         let columns = || (0..WIDTH).flat_map(|x| (0..WIDTH).map(move |z| (x, z)));
-        let column = |x: i32, z: i32| (&chunks[(x / SIZE * 3 + z / SIZE) as usize], x % SIZE, z % SIZE);
+        let column = |x: i32, z: i32| column(chunks, x, z);
         let top = |(x, z)| {
             let (chunk, x, z) = column(x, z);
             chunk.top(x, z)
@@ -133,13 +138,6 @@ impl Light {
 
         let mut cells = Vec::with_capacity(count);
         let mut fires = Vec::new();
-        let get = |p: IVec3| {
-            if !(0..WIDTH).contains(&p.x) || !(0..WIDTH).contains(&p.z) || !(0..HEIGHT).contains(&p.y) {
-                return Block::Air;
-            }
-            let (chunk, x, z) = column(p.x, p.z);
-            chunk.get(x, p.y, z)
-        };
         for (at_x, at_z) in columns() {
             let (chunk, x, z) = column(at_x, at_z);
             for y in 0..height {
@@ -151,13 +149,7 @@ impl Light {
                 }
                 let mut cell = Cell::of(block);
                 if let Cell::Cut(alone) = &mut cell {
-                    light.has_cut = true;
-                    let p = IVec3::new(at_x, y, at_z);
-                    let filled = find_filled(block, |to| get(p + to));
-                    if filled != *alone {
-                        light.corners.insert(p - IVec3::new(SIZE, 0, SIZE), filled);
-                        *alone = filled;
-                    }
+                    *alone = light.cut(chunks, IVec3::new(at_x, y, at_z), block);
                 }
                 cells.push(cell);
             }
@@ -188,6 +180,38 @@ impl Light {
         spread(&mut light.sky, &cells, sides, edges);
         spread(&mut light.fire, &cells, sides, fires);
         light
+    }
+
+    /// For tests of shapes, where it doesn't matter how bright it is: that takes long to find.
+    #[cfg(test)]
+    pub fn unlit(chunks: &[Arc<Chunk>; 9]) -> Self {
+        let mut light = Self::default();
+        for (x, z) in (0..WIDTH).flat_map(|x| (0..WIDTH).map(move |z| (x, z))) {
+            let (chunk, in_x, in_z) = column(chunks, x, z);
+            for (y, &block) in (0..).zip(chunk.under_sky(in_x, in_z).iter()) {
+                if is_cut(block) {
+                    light.cut(chunks, IVec3::new(x, y, z), block);
+                }
+            }
+        }
+        light
+    }
+
+    /// Take in stairs or a slab, from the corner of all chunks. Returns which eighths of its cell it fills there.
+    fn cut(&mut self, chunks: &[Arc<Chunk>; 9], p: IVec3, block: Block) -> u8 {
+        self.has_cut = true;
+        let get = |p: IVec3| {
+            if !(0..WIDTH).contains(&p.x) || !(0..WIDTH).contains(&p.z) || !(0..HEIGHT).contains(&p.y) {
+                return Block::Air;
+            }
+            let (chunk, x, z) = column(chunks, p.x, p.z);
+            chunk.get(x, p.y, z)
+        };
+        let filled = find_filled(block, |to| get(p + to));
+        if filled != self::filled(block) {
+            self.corners.insert(p - IVec3::new(SIZE, 0, SIZE), filled);
+        }
+        filled
     }
 
     fn index(&self, x: i32, y: i32, z: i32) -> usize {

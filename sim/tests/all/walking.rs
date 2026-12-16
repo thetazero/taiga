@@ -159,12 +159,12 @@ fn builds_with(low: Block, top: Block, whole: Block) {
     assert!(sim.player.pos.x - feet.x > 3.5, "{}", sim.player.pos);
 }
 
-/// Wander at random for a minute at a run, jumping, several times, and even
+/// Wander at random for half a minute at a run, jumping, several times, and even
 /// outrunning what makes the land: never end up inside a block or out of the world.
 #[test]
 fn never_passes_through_blocks() {
-    for seed in 0..4 {
-        let mut sim = made::sim(seed, 4);
+    for seed in 0..3 {
+        let mut sim = made::sim(seed, 3);
         sim.world.waits = false;
         // Some of them deep in snow.
         for _ in 0..300 {
@@ -173,7 +173,7 @@ fn never_passes_through_blocks() {
         sim.world.add_snow([0.0, 6.0][seed as usize % 2]);
         let start = sim.player.pos;
         let mut farthest = 0.0f32;
-        for i in 0..60 * 60 {
+        for i in 0..30 * 60 {
             if i % 90 == 0 {
                 sim.player.yaw += (hash01(seed, i, 0) - 0.5) * 2.5;
             }

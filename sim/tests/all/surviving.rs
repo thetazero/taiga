@@ -8,7 +8,11 @@ use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point,
 const EVENING: f32 = 18.0;
 
 fn at_hour(hour: f32) -> Sim {
-    let mut sim = common::new(3);
+    at_hour_in(2, hour)
+}
+
+fn at_hour_in(load_radius: i32, hour: f32) -> Sim {
+    let mut sim = common::new(load_radius);
     // Wolves have their own tests.
     sim.animals.spawning = false;
     sim.collapses = false;
@@ -69,7 +73,7 @@ fn wait(sim: &mut Sim, hours: f32) {
 
 /// In the open, in heavy rain.
 fn in_rain() -> Sim {
-    let mut sim = common::new(3);
+    let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
@@ -566,7 +570,7 @@ fn fires_burn_out() {
             seen.push(block);
             warmth.push(block.fire());
             // Fading fires are saved.
-            assert_eq!(common::load(&sim.save(), 3).unwrap().fires, sim.fires);
+            assert_eq!(common::load(&sim.save(), 2).unwrap().fires, sim.fires);
         }
         assert_eq!(flames > 0.0, block.has_flames());
     }
@@ -883,7 +887,7 @@ fn doors_are_two_blocks_high() {
 
 #[test]
 fn saves_and_loads() {
-    let mut sim = at_hour(EVENING);
+    let mut sim = at_hour_in(3, EVENING);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
     light_vented_fire(&mut sim, feet + IVec3::new(2, 0, 2));
     sim.inventory.add(Item::Mushroom, 2);
@@ -1003,7 +1007,7 @@ fn logs_point_away_from_what_they_are_placed_against() {
         assert_eq!(sim.world.at(p), Some(upright));
         placed.push((p, upright));
 
-        let loaded = common::load(&sim.save(), 3).unwrap();
+        let loaded = common::load(&sim.save(), 2).unwrap();
         for &(p, block) in &placed {
             assert_eq!(loaded.world.at(p), Some(block), "after loading");
         }

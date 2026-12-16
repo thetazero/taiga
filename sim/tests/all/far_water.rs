@@ -29,7 +29,7 @@ fn settle(sim: &mut Sim) {
 }
 
 fn start(x: i32, z: i32) -> Sim {
-    let mut sim = common::new(8);
+    let mut sim = common::new(6);
     sim.time = 1.4 * DAY;
     sim.animals.spawning = false;
     sim.animals.all.clear();
@@ -99,7 +99,7 @@ fn dammed_rivers_fill_ponds_and_find_another_way_while_the_player_is_gone() {
 
     // Even in a game that's loaded.
     let land = sim.world.land.clone();
-    sim = Sim::load_on(&sim.save(), 8, Some(land)).unwrap();
+    sim = Sim::load_on(&sim.save(), 6, Some(land)).unwrap();
     (sim.animals.spawning, sim.collapses) = (false, false);
     settle(&mut sim);
     go_away(&mut sim, 1.5);
