@@ -419,7 +419,12 @@ impl Options {
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
                         "hardcore" => {
                             let mut menu = Menu::new(Page::New, Settings::default());
-                            menu.mode = taiga_sim::Mode::Hardcore;
+                            menu.rules.hardcore = true;
+                            Screen::Menu(menu)
+                        }
+                        "cheats" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.rules.cheats = true;
                             Screen::Menu(menu)
                         }
                         "named" => {

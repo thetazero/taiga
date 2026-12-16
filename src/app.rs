@@ -334,14 +334,19 @@ impl App {
                     globe.reseed(worlds::new_seed());
                 }
             }
-            menu::Action::OtherMode => {
+            menu::Action::SwitchHardcore => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
-                    menu.mode = menu.mode.other();
+                    menu.rules.hardcore = !menu.rules.hardcore;
                 }
             }
-            menu::Action::Create(name, seed, mode) => {
+            menu::Action::SwitchCheats => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.rules.cheats = !menu.rules.cheats;
+                }
+            }
+            menu::Action::Create(name, seed, rules) => {
                 let file = worlds::named(Path::new(worlds::FOLDER), &name);
-                if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed, mode))) {
+                if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed, rules))) {
                     // With what was typed still there.
                     if let hud::Screen::Menu(menu) = &mut self.mode {
                         menu.error = Some(error);
@@ -962,9 +967,8 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use std::time::Duration;
-    use taiga_sim::Mode;
-    use taiga_sim::PlayerId;
     use taiga_sim::server::Host;
+    use taiga_sim::{PlayerId, Rules};
 
     /// Draw frames for a while.
     fn pass(app: &mut App) {
@@ -988,7 +992,7 @@ mod tests {
             App::new(Settings::default(), Identity { player: PlayerId(31), address: String::new() }, Audio::silent());
 
         // One here, which can be loaded again right away.
-        for world in [Start::New(file.clone(), 1, Mode::Normal), Start::Load(file.clone())] {
+        for world in [Start::New(file.clone(), 1, Rules::default()), Start::Load(file.clone())] {
             app.enter(start(world));
             pass(&mut app);
             assert!(page(&app).is_none() && app.is_playing);

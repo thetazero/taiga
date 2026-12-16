@@ -390,6 +390,9 @@ fn spectators_fly_through_anything_and_come_back_to_their_body() {
     sim.tick(&Input::default());
     let (body, vitals) = (sim.player.pos, sim.vitals.health);
     sim.act(&Action::Spectate);
+    assert!(!sim.player.is_spectating(), "without cheats");
+    sim.rules.cheats = true;
+    sim.act(&Action::Spectate);
     let down = Input { crouch: true, flies: 20.0, ..Default::default() };
     (0..60).for_each(|_| sim.tick(&down));
     assert!((sim.player.pos.y - (body.y - 20.0)).abs() < 0.5, "{} from {body}", sim.player.pos);
