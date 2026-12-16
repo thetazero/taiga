@@ -24,8 +24,8 @@ use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::world::Change;
 use crate::{
-    Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, Player, Point, Sim, Sled,
-    Sleep, Vitals, Walker, Waypoint, World, food, torches, water,
+    Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, Player, Point, Rules, Sim,
+    Sled, Sleep, Vitals, Walker, Waypoint, World, food, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -137,6 +137,7 @@ same! {
     winters: u32,
     won: bool,
     out_for: u32,
+    rules: Rules,
     sleep: Option<Sleep>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
@@ -182,6 +183,7 @@ const _: fn(Sim) = |sim| {
         winters: _,
         won: _,
         out_for: _,
+        rules: _,
         sleep: _,
         waypoints: _,
         deaths: _,
@@ -191,7 +193,6 @@ const _: fn(Sim) = |sim| {
         away: _,
         is_empty: _,
         goes_on: _,
-        mode: _,
         died_at: _,
         hurt_by: _,
         steps: _,
