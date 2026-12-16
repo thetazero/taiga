@@ -122,7 +122,7 @@ pub fn cave() -> Cave {
             hollows.insert((x, z), Hollow { floor, ceiling, open: height_at(x, z) <= ceiling });
         }
     }
-    Cave { mouth: IVec3::new(x, floor, HILL.y), hollows }
+    Cave { mouth: IVec3::new(x, floor, HILL.y), back: IVec3::new(x - 25, floor, HILL.y), hollows }
 }
 
 fn away(x: i32, z: i32, from: IVec2) -> f32 {
