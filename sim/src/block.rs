@@ -365,7 +365,7 @@ blocks! {
     IronRailsX = "iron rails along x",
     SteelRails = "steel rails",
     SteelRailsX = "steel rails along x",
-    /// It only stands on things. Otherwise it's like a torch: see `TorchKind`.
+    /// They're like torches: see `TorchKind`. Those on walls are further down.
     Candle = "candle",
     LitCandle = "lit candle",
     TallowCandle = "tallow candle",
@@ -477,6 +477,23 @@ blocks! {
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
+    /// Candles on walls, as torches are.
+    CandleNorth = "candle on a wall to the north",
+    CandleEast = "candle on a wall to the east",
+    CandleSouth = "candle on a wall to the south",
+    CandleWest = "candle on a wall to the west",
+    LitCandleNorth = "lit candle on a wall to the north",
+    LitCandleEast = "lit candle on a wall to the east",
+    LitCandleSouth = "lit candle on a wall to the south",
+    LitCandleWest = "lit candle on a wall to the west",
+    TallowCandleNorth = "tallow candle on a wall to the north",
+    TallowCandleEast = "tallow candle on a wall to the east",
+    TallowCandleSouth = "tallow candle on a wall to the south",
+    TallowCandleWest = "tallow candle on a wall to the west",
+    LitTallowCandleNorth = "lit tallow candle on a wall to the north",
+    LitTallowCandleEast = "lit tallow candle on a wall to the east",
+    LitTallowCandleSouth = "lit tallow candle on a wall to the south",
+    LitTallowCandleWest = "lit tallow candle on a wall to the west",
 }
 
 /// What's built in several shapes of the same thing.
@@ -631,35 +648,41 @@ pub struct Torch {
 }
 
 impl Torch {
-    const PLACES: [IVec3; 5] = [IVec3::NEG_Y, WAYS[0], WAYS[1], WAYS[2], WAYS[3]];
+    /// Not burning, and burning: what it is on the ground, and the first of those on walls, which are in the order of `WAYS`.
+    fn blocks(kind: TorchKind) -> [(Block, Block); 2] {
+        match kind {
+            TorchKind::Torch => [(Block::Torch, Block::TorchNorth), (Block::LitTorch, Block::LitTorchNorth)],
+            TorchKind::Candle => [(Block::Candle, Block::CandleNorth), (Block::LitCandle, Block::LitCandleNorth)],
+            TorchKind::Tallow => {
+                [(Block::TallowCandle, Block::TallowCandleNorth), (Block::LitTallowCandle, Block::LitTallowCandleNorth)]
+            }
+        }
+    }
 
-    /// None on a ceiling, or for a candle on a wall.
+    /// None on a ceiling.
     pub(crate) fn block(self) -> Option<Block> {
-        let i = Self::PLACES.iter().position(|&on| on == self.on)?;
-        let [unlit, lit] = match self.kind {
-            TorchKind::Torch => [Block::Torch, Block::LitTorch].map(|first| first.plus(i as u8)),
-            _ if i > 0 => return None,
-            TorchKind::Candle => [Block::Candle, Block::LitCandle],
-            TorchKind::Tallow => [Block::TallowCandle, Block::LitTallowCandle],
-        };
-        Some(if self.lit { lit } else { unlit })
+        let (ground, wall) = Self::blocks(self.kind)[usize::from(self.lit)];
+        if self.on == IVec3::NEG_Y {
+            return Some(ground);
+        }
+        WAYS.iter().position(|&way| way == self.on).map(|i| wall.plus(i as u8))
+    }
+
+    fn all() -> impl Iterator<Item = Self> {
+        let places = || [IVec3::NEG_Y].into_iter().chain(WAYS);
+        let of =
+            move |kind| [false, true].into_iter().flat_map(move |lit| places().map(move |on| Torch { kind, lit, on }));
+        TorchKind::ALL.into_iter().flat_map(of)
     }
 }
 
 impl Block {
     /// The torch or candle that it is.
     pub fn torch(self) -> Option<Torch> {
-        let candle = |kind, lit| Some(Torch { kind, lit, on: IVec3::NEG_Y });
-        match self {
-            Block::Candle | Block::LitCandle => return candle(TorchKind::Candle, self == Block::LitCandle),
-            Block::TallowCandle | Block::LitTallowCandle => {
-                return candle(TorchKind::Tallow, self == Block::LitTallowCandle);
-            }
-            _ => {}
-        }
-        let count = Torch::PLACES.len();
-        let i = (self as usize).checked_sub(Block::Torch as usize).filter(|&i| i < 2 * count)?;
-        Some(Torch { kind: TorchKind::Torch, lit: i >= count, on: Torch::PLACES[i % count] })
+        // It's asked all the time.
+        static TORCHES: LazyLock<Table<Option<Torch>>> =
+            LazyLock::new(|| Block::table(|block| Torch::all().find(|torch| torch.block() == Some(block))));
+        TORCHES[self as usize]
     }
 
     /// How bright a light it is, 0 to 1.

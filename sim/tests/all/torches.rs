@@ -339,29 +339,28 @@ fn eats_from_the_off_hand() {
 }
 
 #[test]
-fn candles_burn_for_long_where_they_stand() {
-    let (mut sim, feet) = in_room();
+fn candles_burn_for_long_on_walls() {
+    let (mut sim, _) = in_room();
     sim.inventory.add(Item::Wax, 1);
     sim.inventory.add(Item::Linen, 1);
     assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == CANDLE).unwrap()));
     let made = sim.inventory.count(CANDLE);
     assert!(made > 1, "a bunch");
     sim.inventory.take_in_hand(CANDLE);
-    // Not on the wall, but on the ground by it.
-    sim.player.look(0.0, -0.63);
-    let front = feet - IVec3::Z * 2;
+    let (_, front) = wall(&sim);
     click(&mut sim);
-    assert_eq!((sim.world.at(front), sim.inventory.count(CANDLE)), (Some(Block::Candle), made - 1));
+    assert_eq!((sim.world.at(front), sim.inventory.count(CANDLE)), (Some(Block::CandleNorth), made - 1));
 
     // It's lit with a torch.
     sim.inventory.add(LIT_TORCH, 1);
     sim.inventory.take_in_hand(LIT_TORCH);
+    sim.player.look(0.0, -0.14);
     assert_eq!(sim.target().map(|t| t.pos), Some(front));
     click(&mut sim);
-    assert_eq!(sim.world.at(front), Some(Block::LitCandle));
+    assert_eq!(sim.world.at(front), Some(Block::LitCandleNorth));
     wait(&mut sim, 250.0);
     assert_eq!(sim.inventory.count(LIT_TORCH), 0, "it has burned down");
-    assert_eq!(sim.world.at(front), Some(Block::LitCandle));
+    assert_eq!(sim.world.at(front), Some(Block::LitCandleNorth));
 
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(loaded.torches, sim.torches);

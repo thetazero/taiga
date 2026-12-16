@@ -1,6 +1,5 @@
 //! Torches: they light up the dark for a while, held, on the ground or on a wall, until they've burned down or get wet.
-//! Candles are the same, but dimmer, last far longer, and don't go on walls. What else is said here of torches goes for
-//! both. Only tallow candles smoke.
+//! Candles are the same, but dimmer, and last far longer. What else is said here of torches goes for both. Only tallow candles smoke.
 
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
@@ -328,12 +327,18 @@ mod tests {
     }
 
     #[test]
-    fn candles_do_not_hang_on_walls() {
-        for (kind, block) in [(TorchKind::Candle, Block::LitCandle), (TorchKind::Tallow, Block::LitTallowCandle)] {
-            let candle = |on| Torch { kind, lit: true, on }.block();
-            assert_eq!((candle(IVec3::NEG_Y), candle(IVec3::X)), (Some(block), None));
-            assert_eq!(block.torch(), Some(Torch { kind, lit: true, on: IVec3::NEG_Y }));
+    fn each_goes_on_the_ground_and_on_walls() {
+        for (kind, lit) in TorchKind::ALL.into_iter().flat_map(|kind| [(kind, false), (kind, true)]) {
+            for on in [IVec3::NEG_Y, IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X] {
+                let torch = Torch { kind, lit, on };
+                let block = torch.block().expect("it goes there");
+                assert_eq!((block.torch(), Block::named(block.name())), (Some(torch), Some(block)));
+                assert_eq!(Item::Block(block.as_carried()), kind.item(false));
+            }
+            assert_eq!(Torch { kind, lit, on: IVec3::Y }.block(), None, "not on ceilings");
         }
+        assert_eq!(Block::LitCandleWest.name(), "lit candle on a wall to the west");
+        assert_eq!(Block::LitTallowCandleSouth.glow(), Block::LitTallowCandle.glow());
     }
 
     #[test]
