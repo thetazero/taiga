@@ -3,7 +3,7 @@
 
 use crate::light::Lights;
 use crate::mesh::Vertex;
-use crate::{dragons, engines, friends, hand};
+use crate::{dragons, engines, friends, hand, sleds};
 use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
 use taiga_sim::heat::{Room, lets_air_by, spread};
@@ -145,6 +145,24 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
     for (tip, _, high) in others.chain(own).filter(|(_, kind, _)| kind.smoke() > 0.0) {
         if eye.distance(tip) < CANDLE_SEEN {
             rise(&HELD_CANDLE, &above(sim, tip), IVec3::ZERO, time, high, &mut puffs);
+        }
+    }
+    for sled in &sim.sleds {
+        let Some(motor) = sled.motor.filter(|motor| motor.burns()) else { continue };
+        let from = sleds::chimney(sled, t);
+        let cell = from.floor().as_ivec3();
+        if eye.distance(from) < SEEN {
+            // It's left behind as the train goes on.
+            let velocity = (sled.pos - sled.previous_pos) / TICK;
+            let from = from.near(eye.raw());
+            let mut path = path(sim, cell);
+            let off = from - path[0];
+            path.iter_mut().for_each(|p| *p += off);
+            let first = puffs.len();
+            rise(&FIRE, &path, IVec3::ZERO, time, (motor.fuel / FADES).min(1.0), &mut puffs);
+            for puff in &mut puffs[first..] {
+                puff.pos -= velocity * (puff.pos.y - from.y).max(0.0) / FIRE.speed;
+            }
         }
     }
     let weather = sim.weather();

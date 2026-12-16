@@ -13,9 +13,9 @@ use crate::noise::place_hash;
 use crate::places::same;
 use crate::players::Motion;
 use crate::shape::Part;
-use crate::sleds::SledPart;
+use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
-use crate::{Block, ChunkPos, Input, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -618,7 +618,7 @@ impl Sim {
         if input.use_held && self.lacks_fuel(target) {
             self.hands.needs = Some(Item::Stick);
         }
-        if input.use_held && self.lacks_engine_fuel(target) {
+        if input.use_held && (self.lacks_engine_fuel(target) || self.lacks_motor_fuel()) {
             self.hands.needs = Some(Item::Coal);
         }
         let pressed = input.use_held && !self.hands.use_held;
@@ -721,6 +721,12 @@ impl Sim {
         engine.is_some_and(|engine| !engine.burns()) && !self.hand_slots().into_iter().any(has_fuel)
     }
 
+    /// The same for an engine car that they're in, or that's in reach.
+    fn lacks_motor_fuel(&self) -> bool {
+        let motor = self.sled_in_reach().and_then(|(i, part)| self.sleds[i].motor.filter(|_| part == SledPart::Motor));
+        motor.is_some_and(|motor| !motor.burns())
+    }
+
     /// Whether there are rocks or sticks here that snow doesn't cover.
     fn sticks_out(&self, pos: IVec3) -> bool {
         // Rocks are higher than a layer of snow, but not than two.
@@ -781,12 +787,12 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
             self.hands.with = tool_in_hand;
         }
-        // A full crate is put on a sled or in a boat, or has to be emptied first, as has a chest.
+        // A full crate is put on a sled or in a boat, or has to be emptied first. So is a chest, but not in a boat.
         let is_full = buried == 0 && self.is_full_crate(pos);
-        let sled = self.sled_for(pos).filter(|_| is_full);
-        let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
         let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
-        let stays = is_full_chest || (is_full && sled.is_none() && boat.is_none());
+        let sled = self.sled_for(pos).filter(|_| is_full || is_full_chest);
+        let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
+        let stays = (is_full || is_full_chest) && sled.is_none() && boat.is_none();
         let time = match with {
             _ if stays => f32::INFINITY,
             Some((held, time)) => time / held.speed(),
@@ -940,7 +946,7 @@ impl Sim {
             }
             if block == Block::Chest && self.world.buried(pos) < 8 {
                 if pressed {
-                    self.open_chest = Some(pos);
+                    self.open_chest = Some(OpenChest::At(pos));
                     self.block_noise(Sound::Place, block, pos);
                 }
                 return;
@@ -1126,9 +1132,9 @@ impl Sim {
             if pressed && !self.told_uses {
                 self.place(item, target);
             }
-        } else if let (Item::Sled | Item::Cart, Some(target)) = (item, target) {
+        } else if let (Some(kind), Some(target)) = (SledKind::of(item), target) {
             if pressed {
-                self.place_sled(target, item == Item::Cart);
+                self.place_sled(target, kind);
             }
         } else if let (Item::Keel, Some(target)) = (item, target) {
             if pressed {
@@ -1409,7 +1415,8 @@ impl Sim {
             eaten
                 || item.tool() == Some(Tool::Hoe)
                 || item.worn_in().is_some()
-                || matches!(item, Item::Sled | Item::Cart | Item::Keel | Item::FishingRod)
+                || SledKind::of(*item).is_some()
+                || matches!(item, Item::Keel | Item::FishingRod)
                 || item.sows().is_some()
                 || matches!(item, Item::Block(_))
         };
@@ -1447,7 +1454,7 @@ impl Sim {
         let height = block.standing_height();
         let top = pos.y as f32 + if height > 0.0 { height } else { 1.0 };
         cells.into_iter().flatten().any(|p| {
-            let sled = self.sleds.iter().any(|s| s.body().overlaps(p));
+            let sled = self.sleds.iter().any(|s| s.overlaps(p));
             let boat = self.boats.iter().any(|b| b.overlaps(p));
             self.someone_overlaps_under(p, top) || self.animals.overlap(p) || sled || boat
         })

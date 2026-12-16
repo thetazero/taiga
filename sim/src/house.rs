@@ -635,7 +635,13 @@ impl House {
         for sled in old.sleds.iter().filter(|s| here(&s.cell())) {
             let yaw = sled.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
             let new = Sled::at(self.to_place(spot, sled.pos), yaw);
-            sim.sleds.push(Sled { crates: sled.crates.clone(), wheels: sled.wheels, ..new });
+            sim.sleds.push(Sled {
+                crates: sled.crates.clone(),
+                kind: sled.kind,
+                links: sled.links,
+                motor: sled.motor,
+                ..new
+            });
         }
         for boat in old.boats.iter().filter(|b| here(&b.pos.floor().as_ivec3())) {
             let yaw = boat.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
