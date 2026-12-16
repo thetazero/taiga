@@ -272,6 +272,8 @@ layers! {
     BirchTrim,
     DeadTrim,
     RugFur,
+    Reeds,
+    ReedsTop,
 }
 
 use Layer::*;
@@ -400,6 +402,8 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Mushroom => Mushroom,
         Block::Shrub => Shrub,
         Block::Sedge => Sedge,
+        Block::Reeds => Reeds,
+        Block::ReedsTop => ReedsTop,
         Block::SpruceSapling => SpruceSapling,
         Block::BirchSapling => BirchSapling,
         Block::PineSapling => PineSapling,
@@ -1359,7 +1363,7 @@ fn cracks_when(x: i32, y: i32) -> Option<f32> {
     first
 }
 
-/// For grass, barley, sedge and flax: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
+/// For grass, barley, sedge, flax and reeds: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
 fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     Some(match layer {
         TallGrass1 => (0, 0),
@@ -1379,6 +1383,8 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
         Flax2 => (12, 0),
         RipeFlax => (13, 0),
         FrozenFlax => (14, 0),
+        Reeds => (15, 0),
+        ReedsTop => (15, 16),
         _ => return None,
     })
 }
@@ -1387,7 +1393,7 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
 const SNOWY_FROM: f32 = 0.82;
 const SNOW_ON_BLADES: [u8; 3] = [222, 229, 240];
 
-/// Blades of grass, from 5 up of barley, at 10 of sedge, or from 11 up of flax, at a stage of growth, from the roots up. If it's `snowy`,
+/// Blades of grass, from 5 up of barley, at 10 of sedge, from 11 up of flax, or at 15 of reeds, at a stage of growth, from the roots up. If it's `snowy`,
 /// snow lies on their tips.
 fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     // How tall, how many, and the colors of roots and tips.
@@ -1407,18 +1413,20 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
         (10.0, 9, [72, 110, 66], [120, 162, 106]),
         (16.0, 10, [138, 122, 62], [204, 182, 112]),
         (15.0, 8, [98, 92, 76], [150, 148, 136]),
+        (31.0, 6, [70, 94, 48], [134, 138, 76]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
         4 => Some((25.0, 0.78, [158.0, 132.0, 86.0])),
         8 => Some((0.0, 0.6, [226.0, 182.0, 84.0])),
         13 => Some((0.0, 0.85, [152.0, 104.0, 56.0])),
+        15 => Some((25.0, 0.82, [136.0, 108.0, 78.0])),
         _ => None,
     };
     let blade = |i: i32| {
         let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
-        // Frozen crops stand stiff, so that what's above snow doesn't look like it floats.
-        let stiff = matches!(stage, 9 | 14);
+        // Reeds and frozen crops stand stiff, so that what's above snow doesn't look like it floats.
+        let stiff = matches!(stage, 9 | 14 | 15);
         let shortest = if stiff { 0.75 } else { 0.5 };
         let height = tall * if i == 0 { 1.0 } else { shortest + (1.0 - shortest) * random(0) };
         let along = (up as f32 + 0.5) / height;

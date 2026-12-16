@@ -613,6 +613,9 @@ blocks! {
     OpenTrapdoorEast = "open spruce trapdoor hinged on the east",
     OpenTrapdoorSouth = "open spruce trapdoor hinged on the south",
     OpenTrapdoorWest = "open spruce trapdoor hinged on the west",
+    /// Two blocks high, by water: see `reeds`.
+    Reeds = "reeds",
+    ReedsTop = "top of reeds",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1298,7 +1301,7 @@ impl Block {
 
     /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
-        matches!(self, Block::Shrub | Block::Sedge)
+        matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop)
             || self.is_bush()
             || matches!(
                 self,

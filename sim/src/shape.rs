@@ -446,9 +446,11 @@ fn torch(torch: Torch) -> Part {
     corners.map(|p| part(foot + turn * p)).reduce(Part::around).expect("it has corners")
 }
 
-/// Grass, which grows anywhere in its cell.
+/// Grass and reeds, which grow anywhere in their cell.
 fn is_loose(block: Block) -> bool {
-    block.is_tall_grass() || block.snowy_grass().is_some() || block == Block::Sedge
+    block.is_tall_grass()
+        || block.snowy_grass().is_some()
+        || matches!(block, Block::Sedge | Block::Reeds | Block::ReedsTop)
 }
 
 /// How far from the middle of its cell a plant grows.
@@ -457,7 +459,9 @@ pub fn plant_shift(block: Block, at: IVec3) -> Vec3 {
         return Vec3::ZERO;
     }
     // Not in rows. Both blocks of it have to meet.
-    let shift = |seed| (place_hash01(seed, at.x, at.z) - 0.5) * 0.4;
+    // Reeds stay in their cell, or they'd hang over the bank.
+    let far = if matches!(block, Block::Reeds | Block::ReedsTop) { 0.2 } else { 0.4 };
+    let shift = |seed| (place_hash01(seed, at.x, at.z) - 0.5) * far;
     Vec3::new(shift(0x61), 0.0, shift(0x62))
 }
 
@@ -480,6 +484,8 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
         Block::TallGrass3 => (7.0, 16.0),
         Block::Buttercup | Block::Harebell => (8.0, 15.0),
         Block::TallGrassTop4 => (6.0, 8.0),
+        Block::Reeds => (6.0, 16.0),
+        Block::ReedsTop => (6.0, 15.0),
         Block::Barley1 => (6.0, 5.0),
         Block::Barley2 => (7.0, 9.0),
         Block::Barley3 => (7.0, 14.0),
