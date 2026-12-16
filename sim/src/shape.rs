@@ -127,6 +127,8 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         }
         // Its corners. The boards between them are a bit further in.
         Block::Crate | Block::Chest => vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))],
+        Block::SpiderEggs => spider_eggs(at),
+        Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
@@ -399,6 +401,21 @@ pub fn torch_pose(torch: Torch) -> (Vec3, Mat3) {
     }
     let on = torch.on.as_vec3();
     (Vec3::new(0.5, 0.2, 0.5) + on * 0.44, Mat3::from_axis_angle(on.cross(Vec3::Y), 0.4))
+}
+
+/// Round sacs, close together, not the same everywhere.
+fn spider_eggs(at: IVec3) -> Vec<Part> {
+    let random = |salt: u32| place_hash01(0xE66 ^ salt << 8, at.x, at.z);
+    let sac = |i: u32, (x, z): (f32, f32), wide: f32| {
+        let (wide, at) = (wide * (0.8 + 0.4 * random(i)), Vec3::new(x, 0.0, z));
+        // A lower one that's wider, and a higher one, look round.
+        [(wide, 0.12, 0.8), (wide * 0.72, 0.0, 1.0)].map(|(wide, from, to)| {
+            let (low, high) = (2.0 * wide * from, 2.2 * wide * to);
+            Part::new(at + Vec3::new(-wide, low, -wide), at + Vec3::new(wide, high, wide))
+        })
+    };
+    let sacs = [((0.32, 0.34), 0.16), ((0.72, 0.28), 0.11), ((0.66, 0.68), 0.17), ((0.26, 0.76), 0.1)];
+    sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
 }
 
 /// All around it.

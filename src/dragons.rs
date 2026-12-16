@@ -4,10 +4,11 @@
 use crate::animals::redness;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
+use crate::spiders;
 use crate::textures::{self, DRAGON};
 use glam::{Affine3A, EulerRot, Quat, Vec3};
 use std::f32::consts::TAU;
-use taiga_sim::dragons::{Strike, beats, reach};
+use taiga_sim::dragons::{Strike, Thrown, beats, reach};
 use taiga_sim::noise::hash01;
 use taiga_sim::{Animal, Block, Sim, TICK};
 
@@ -334,11 +335,15 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, dragon: &Ani
     }
 }
 
-/// The ice that they throw: a few splinters, stuck together, which tumble.
+/// The ice that they throw: a few splinters, stuck together, which tumble. And the webs of spiders.
 pub fn bolts(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
     let mut out = Vec::new();
     let layer = textures::layer(Block::IceBlock, 0);
     for bolt in &sim.bolts {
+        if bolt.what == Thrown::Web {
+            spiders::paint_web(&mut out, sim, lights, bolt, t);
+            continue;
+        }
         let pos = bolt.previous_pos.lerp(bolt.pos, t).raw();
         let lit = Lit { shade: 1.0, level: lights.at(pos) };
         let spins = ((sim.time + f64::from(TICK * t)) % 1000.0) as f32 * 9.0;

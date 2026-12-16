@@ -7,6 +7,7 @@
 
 use crate::caves::{Cave, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::depths::SpiderNest;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
@@ -381,6 +382,10 @@ impl Terrain for Made {
         Arc::default()
     }
 
+    fn nests(&self, _: i32, _: i32, _: i32) -> Vec<SpiderNest> {
+        Vec::new()
+    }
+
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
         let mut springs = springs();
         springs.sort_by_key(|s| (s.x - x).pow(2) + (s.z - z).pow(2));
@@ -480,6 +485,10 @@ impl Terrain for Around {
 
     fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
         Arc::default()
+    }
+
+    fn nests(&self, _: i32, _: i32, _: i32) -> Vec<SpiderNest> {
+        Vec::new()
     }
 
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {

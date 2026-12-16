@@ -130,7 +130,9 @@ mod tests {
             for age in [0.0, 1000.0] {
                 let mut animal = Animal::at(kind, Vec3::ZERO);
                 animal.life.age = age;
-                assert!(animal.gives().iter().any(|g| g.0 == Item::Bone && g.1 > 0), "{kind:?}");
+                // Spiders have no bones.
+                let leaves = |g: &(Item, u32)| matches!(g.0, Item::Bone | Item::Fiber) && g.1 > 0;
+                assert!(animal.gives().iter().any(leaves), "{kind:?}");
             }
         }
     }

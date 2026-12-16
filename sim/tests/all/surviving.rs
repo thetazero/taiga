@@ -832,7 +832,6 @@ fn coal_and_anything_made_of_wood_burn() {
         (Block::Rack, 4.0 * stick),
         (Block::Window, 4.0 * stick),
         (Block::Rails, 0.5 * plank + stick),
-        (Block::IronRails, stick),
         (Block::Ladder, 2.0 * stick),
     ];
     let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();
@@ -848,7 +847,9 @@ fn coal_and_anything_made_of_wood_burn() {
     }
     let stony = [Block::PackedSnow, Block::Campfire, Block::Mill, Block::Bellows, Block::ClayStairs, Block::StoneWall]
         .map(Item::Block);
-    for item in [Item::Hatchet, Item::Spear, LIT_TORCH].into_iter().chain(stony) {
+    let metal = [Block::CopperRails, Block::SteelRails, Block::WaterWheel, Block::Windmill, Block::SmallEngine];
+    let others = [Item::Hatchet, Item::Spear, LIT_TORCH, Item::Cart];
+    for item in others.into_iter().chain(stony).chain(metal.map(Item::Block)) {
         assert_eq!(item.fuel(), None, "{item:?}");
     }
 }

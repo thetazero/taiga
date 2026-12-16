@@ -4,6 +4,7 @@
 use crate::animals::{Kind, Random};
 use crate::chunk::SIZE;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
+use crate::depths::SpiderNest;
 use crate::forage::{self, Plant};
 use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
@@ -124,35 +125,36 @@ const KINDS: usize = Kind::ALL.len();
 
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
 /// that's all water, or beavers in one with the most shore, songbirds in one that's full of the trees they live among,
-/// how many of its trees have their bark, and how well fed they are. Ice dragons come with their lairs.
+/// how many of its trees have their bark, and how well fed they are. Ice dragons come with their lairs,
+/// and cave spiders with their nests.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
     (
         0.0,
-        [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4, 0.0],
+        [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4, 0.0, 0.0],
         0.7,
         0.9,
     ),
     (
         5.0,
-        [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 1.6, 6.0, 0.5, 3.3, 1.6, 1.6, 1.4, 0.0],
+        [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 1.6, 6.0, 0.5, 3.3, 1.6, 1.6, 1.4, 0.0, 0.0],
         0.8,
         0.95,
     ),
     (
         14.0,
-        [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 1.4, 6.0, 0.5, 2.7, 1.6, 1.6, 1.4, 0.0],
+        [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 1.4, 6.0, 0.5, 2.7, 1.6, 1.6, 1.4, 0.0, 0.0],
         0.5,
         0.5,
     ),
     (
         19.5,
-        [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 0.8, 6.0, 0.5, 2.3, 1.6, 1.6, 1.4, 0.0],
+        [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 0.8, 6.0, 0.5, 2.3, 1.6, 1.6, 1.4, 0.0, 0.0],
         0.4,
         0.4,
     ),
     (
         24.0,
-        [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4, 0.0],
+        [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4, 0.0, 0.0],
         0.7,
         0.9,
     ),
@@ -175,6 +177,8 @@ impl Kind {
             Kind::Bear => 14.0,
             // As far from its lair as it hunts.
             Kind::IceDragon => dragons::RANGE,
+            // It stays in its cave.
+            Kind::CaveSpider => 0.0,
         }
     }
 
@@ -532,6 +536,8 @@ struct Scouted {
     beds: Option<Vec<Flat>>,
     /// Where a dragon lives there.
     lair: Option<Lair>,
+    /// Where cave spiders do, under it.
+    nests: Vec<SpiderNest>,
 }
 
 impl Scouted {
@@ -541,7 +547,8 @@ impl Scouted {
         let far = KNOWS_CAVE + AREA * std::f32::consts::FRAC_1_SQRT_2;
         let beds = find_beds.then(|| beds_near(land, area.middle.xz(), far));
         let lair = land.lair_near(area.middle.xz(), AREA).filter(|l| area_of(l.middle().xz()) == pos);
-        Self { area, beds, lair }
+        let nests = land.terrain.nests(pos.x * AREA as i32, pos.z * AREA as i32, AREA as i32);
+        Self { area, beds, lair, nests }
     }
 }
 
@@ -581,6 +588,8 @@ fn lives_at(land: &Land, kind: Kind, p: Flat) -> bool {
         Kind::Pike => fish::is_in_lake(land, x, z),
         Kind::Salmon => fish::is_in_big_lake(land, x, z),
         _ if kind.swims() || kind.floats() => fish::is_deep(land, x, z),
+        // However wet it is far above it.
+        Kind::CaveSpider => true,
         _ => !land.is_wet(x, z),
     }
 }
@@ -790,13 +799,17 @@ impl Ecology {
             self.add_to_rivers(found, time);
         }
         for pos in new {
-            let Scouted { mut area, beds, lair } =
+            let Scouted { mut area, beds, lair, nests } =
                 scouted.remove(&pos).unwrap_or_else(|| Scouted::new(&self.land, pos, false));
             area.snow = past.cover(area.middle.raw());
             area.trees.eat(area.trees.grow * (1.0 - left));
             let suits = Kind::ALL.map(|kind| area.suits(kind) * present(kind, &area, time));
             self.areas.insert(pos, area);
             self.roamers.extend(lair.map(|lair| dragon_of(&lair, self.random.between(0.6, 1.0), time)));
+            for nest in nests {
+                let pos = Point::from(nest.at.as_vec3() + 0.5).xz();
+                (0..nest.spiders).for_each(|_| self.arrive(Kind::CaveSpider, pos, 1.0, false));
+            }
             for (kind, count) in Kind::ALL.into_iter().zip(counts) {
                 let group = kind.group();
                 // Spread evenly, so that no land has none by chance.
@@ -1195,10 +1208,10 @@ impl Ecology {
     /// Eggs hatch if their mother is alive. Nests fall apart in winter.
     fn hatch(&mut self, time: f64) {
         let mothers = self.mothers();
-        // Those of tame ones are for whoever keeps them.
+        // Those of tame ones are for whoever keeps them, but go bad like any others.
         let tame: HashSet<u32> = self.roamers.iter().filter(|r| r.life.tame).map(|r| r.life.id).collect();
-        for nest in self.nests.iter_mut().filter(|n| !tame.contains(&n.mother)) {
-            let Some(&pos) = mothers.get(&nest.mother) else {
+        for nest in &mut self.nests {
+            let Some(&pos) = mothers.get(&nest.mother).filter(|_| !tame.contains(&nest.mother)) else {
                 nest.eggs.retain(|laid| time - laid < SPOILS);
                 continue;
             };
@@ -1266,6 +1279,9 @@ impl Ecology {
                 if near.is_none() {
                     self.fly_out(i, &prey[kind as usize], time);
                 }
+                continue;
+            }
+            if kind == Kind::CaveSpider {
                 continue;
             }
             let home = if kind == Kind::Beaver { self.lodges.home(pos) } else { None };
@@ -1497,6 +1513,19 @@ mod tests {
                 assert!(young.iter().all(|r| r.life.is_young() && r.life.mother == id && id > 0));
             }
         }
+    }
+
+    #[test]
+    fn eggs_of_tame_ones_do_not_hatch_but_go_bad() {
+        let mut e = Ecology::on(made::land(1));
+        let (kind, life) = (Kind::Goose, Life { id: 1, tame: true, ..Life::default() });
+        let (pos, health) = (Vec2::ZERO.into(), kind.health());
+        e.roamers = vec![Roamer { kind, pos, food: 0.9, health, hibernating: false, life, near: None, carries: None }];
+        e.nests.push(Nest { eggs: vec![WINTER, WINTER + DAY], ..Nest::new(kind, 1, pos) });
+        e.hatch(WINTER + HATCHES);
+        assert_eq!((e.roamers.len(), e.nests[0].eggs.len()), (1, 2));
+        e.hatch(WINTER + SPOILS);
+        assert_eq!((e.roamers.len(), &e.nests[0].eggs[..]), (1, &[WINTER + DAY][..]));
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! view, and animals.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
@@ -13,7 +14,7 @@ use crate::rivers::Spring;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
-use crate::{Block, Flat};
+use crate::{Block, Flat, Point};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -731,6 +732,14 @@ impl Land {
         let lairs = self.terrain.lairs(at.z.floor() as i32, far.ceil() as i32);
         let away = |l: &Lair| l.middle().xz().distance(at);
         lairs.iter().copied().filter(|l| away(l) < far).min_by(|a, b| away(a).total_cmp(&away(b)))
+    }
+
+    /// The closest place where cave spiders live, as seen from above, if there's one within so many blocks along x and z.
+    pub(crate) fn nest_near(&self, at: Flat, far: i32) -> Option<SpiderNest> {
+        let corner = at.floor().as_ivec2() - far;
+        let nests = self.terrain.nests(corner.x, corner.y, 2 * far + 1).into_iter();
+        let away = |n: &SpiderNest| at.distance(Point::from(n.at.as_vec3() + 0.5).xz());
+        nests.min_by(|a, b| away(a).total_cmp(&away(b)))
     }
 
     /// The ways into the caves where a bear could sleep, if that's within so far of a point, the nearest first.
