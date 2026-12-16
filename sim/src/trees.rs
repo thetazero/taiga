@@ -140,7 +140,8 @@ fn chunks_near(centers: &[ChunkPos]) -> Vec<ChunkPos> {
 
 /// Whether a stick comes off in a chunk in the `FALL_TICKS` from this tick. If it does at some rate, it also does at any higher one.
 fn falls(seed: u32, tick: i32, pos: ChunkPos, rate: f32) -> bool {
-    place_hash01(hash(seed ^ 0x571, tick, 0), pos.x * SIZE, pos.z * SIZE) < rate * FALL_TICKS as f32 * TICK / FALL_INTERVAL
+    place_hash01(hash(seed ^ 0x571, tick, 0), pos.x * SIZE, pos.z * SIZE)
+        < rate * FALL_TICKS as f32 * TICK / FALL_INTERVAL
 }
 
 /// The column of a chunk that it does so in.
