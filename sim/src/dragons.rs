@@ -168,6 +168,12 @@ pub(crate) fn toughness(size: f32) -> f32 {
     size.powf(1.5)
 }
 
+/// How many of something the carcass of one this big gives, if one that has just hatched gives so many: what fills it, like
+/// meat, goes by its volume, in 3 dimensions, and its hide by its surface, in 2.
+pub(crate) fn yields(hatched: u32, size: f32, dimensions: i32) -> u32 {
+    (hatched as f32 * size.powi(dimensions)).round() as u32
+}
+
 /// How much health each attack takes.
 fn damage(strike: Strike, size: f32) -> f32 {
     match strike {
@@ -830,6 +836,23 @@ mod tests {
             assert!(damage(strike, old) > 1.5 * damage(strike, young), "{strike:?}");
         }
         assert!(Strike::ALL.into_iter().all(|strike| reach(strike, old) > 1.5 * reach(strike, young)));
+    }
+
+    #[test]
+    fn bigger_ones_give_more_and_old_ones_an_absurd_amount_of_meat() {
+        let gives = |years: f32| {
+            let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+            dragon.life = Life::aged(years);
+            let [meat, _, bones, hide, _] = dragon.gives().map(|g| g.1);
+            [meat, bones, hide]
+        };
+        let ages = [0.0, 10.0, MATURE, 100.0, OLDEST].map(gives);
+        assert_eq!(ages[0], [8, 8, 4]);
+        for i in 0..3 {
+            assert!(ages.is_sorted_by(|a, b| a[i] < b[i]), "{ages:?}");
+        }
+        let [meat, _, hide] = ages[4];
+        assert!(meat > 500 && hide < meat / 5, "{ages:?}");
     }
 
     #[test]
