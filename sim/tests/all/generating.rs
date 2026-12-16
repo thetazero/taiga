@@ -1,5 +1,6 @@
-//! How worlds are generated. These are the only tests that depend on it: the others are on land that was made up.
+//! How worlds are generated. These are the only tests here that depend on it: the others are on land that was made up.
 
+use crate::common;
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 use taiga_sim::caves;
@@ -372,7 +373,7 @@ fn rare_caves_go_deep() {
 
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
-/// The lowest that water gets from a spring, how far from it that is, and every column that it goes through.
+/// The lowest that water gets from a spring, and every column that it goes through.
 fn follow(spring: &Spring, water: &mut impl FnMut(i32, i32) -> (bool, i32)) -> (i32, HashSet<(i32, i32)>) {
     let mut seen = HashSet::from([(spring.x, spring.z)]);
     let (mut next, mut lowest) = (vec![(spring.x, spring.z, spring.y)], spring.y);
@@ -422,7 +423,7 @@ fn springs_run_down_to_a_lake_and_stay_in_their_banks() {
     }
 }
 
-/// Where a river stood behind raised banks, beside land that was lower.
+/// A seed, and a place in its world where a river could easily end up higher than the land beside it.
 const HOLLOW: (u32, i32, i32) = (4059267625, -375, -10);
 
 /// No river stands above dry land beside it, so that digging through its bank wouldn't flood that.
@@ -474,9 +475,7 @@ fn dig_through_bank(deeper: i32) -> (usize, usize) {
     sim.animals.spawning = false;
     sim.animals.all.clear();
     sim.player.pos = sim.world.prepare(x, z);
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let columns = || (-30..30).flat_map(|dx| (-30..30).map(move |dz| (x + dx, z + dz)));
     let wet = |sim: &Sim| -> HashSet<(i32, i32)> {
         let is_wet = |&(x, z): &(i32, i32)| (y - 10..y + 10).any(|y| sim.world.block(x, y, z) == Some(Block::Water));
@@ -633,9 +632,7 @@ fn stays_as_it_is((x, z): (i32, i32)) {
     sim.animals.spawning = false;
     sim.animals.all.clear();
     sim.player.pos = sim.world.prepare(x, z);
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let run = |sim: &mut Sim, seconds: u32| {
         for _ in 0..seconds * 60 {
             (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
@@ -669,7 +666,6 @@ fn berries_grow_in_rich_patches() {
     let all: usize = bushes.iter().sum();
     let richest: usize = bushes[..bushes.len() / 20].iter().sum();
     let share = all as f32 / (bushes.len() as i32 * SIZE * SIZE) as f32;
-    println!("SHARE {share} {richest} {all}");
     assert!((0.0008..0.003).contains(&share), "{share}");
     assert!(richest * 10 > all * 6 && richest < all, "{richest} of {all}");
 }

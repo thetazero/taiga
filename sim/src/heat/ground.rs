@@ -8,6 +8,7 @@
 use super::passing::{EARTH, EARTH_MASS, ICE_CONDUCTIVITY, TOUCHING, lets_air_by, passes, under_snow};
 use super::rooms::is_indoors;
 use super::water::Water;
+use crate::FLAT_SIDES;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::altitude_chill;
 use crate::hash::HashMap;
@@ -192,7 +193,7 @@ impl World {
         let column = self.column(p.x, p.z).filter(|c| p.y <= c.top)?;
         // Water doesn't count: the ground beside it has its heat from `sideways.rs`.
         let is_open = |d: i32| {
-            let around = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(|side| p + side * d);
+            let around = FLAT_SIDES.map(|side| p + side * d);
             let is_dry = |p: IVec3| !self.at(p).is_some_and(Block::is_wet);
             around.into_iter().any(|p| self.column(p.x, p.z).is_some_and(|c| c.top < p.y) && is_dry(p))
         };
@@ -210,7 +211,7 @@ impl World {
     /// How deep in the ground a place is, if it's as warm as that is when nothing heats it.
     pub(crate) fn depth(&self, p: IVec3) -> Option<f32> {
         match self.at(p) {
-            Some(block) if block.is_water() || block.is_ice() => None,
+            Some(block) if block.is_wet() => None,
             Some(block) if !lets_air_by(block) => self.ground_depth(p),
             block => {
                 let depth = self.column(p.x, p.z)?.top - p.y;
@@ -349,7 +350,7 @@ impl Sim {
         self.heat.temperature(&self.world, &self.weather(), p)
     }
 
-    /// Food keeps and barley grows by how warm the ground is, also where they aren't loaded.
+    /// Food keeps and crops grow by how warm the ground is, also where they aren't loaded.
     pub(crate) fn know_far_ground(&mut self) {
         let places = self.crates.keys().chain(self.chests.keys()).chain(self.crops.keys());
         let columns = places.map(|p| IVec2::new(p.x, p.z)).collect();

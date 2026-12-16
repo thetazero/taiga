@@ -48,7 +48,7 @@ impl Block {
 
     /// Whether it comes and goes without the player.
     fn is_wild(self) -> bool {
-        (self == Block::Air || self.is_water() || self.is_ice() || self == Block::ThinIce)
+        (self == Block::Air || self.is_water() || self.is_frozen())
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
             || (self.is_plant() && !self.is_crop())
             || self.is_dug_out()
@@ -534,7 +534,7 @@ impl House {
         for (x, z) in cells {
             let Some(tree) = world.land.grown_tree(x, z) else { continue };
             let mut parts: Vec<_> = world.land.leaves(&tree, |_| false).into_iter().collect();
-            parts.extend((1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z)));
+            parts.extend(tree.column());
             if regraded.contains(&(tree.x, tree.z)) || parts.iter().any(|p| close.contains(&(p.x, p.z))) {
                 felled.extend(parts);
             } else {
@@ -635,7 +635,13 @@ impl House {
         for sled in old.sleds.iter().filter(|s| here(&s.cell())) {
             let yaw = sled.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
             let new = Sled::at(self.to_place(spot, sled.pos), yaw);
-            sim.sleds.push(Sled { crates: sled.crates.clone(), wheels: sled.wheels, ..new });
+            sim.sleds.push(Sled {
+                crates: sled.crates.clone(),
+                kind: sled.kind,
+                links: sled.links,
+                motor: sled.motor,
+                ..new
+            });
         }
         for boat in old.boats.iter().filter(|b| here(&b.pos.floor().as_ivec3())) {
             let yaw = boat.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
@@ -666,7 +672,7 @@ impl House {
     /// A new world with the house from `old` in it, the date, and everyone who ever played there, with what they have.
     pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
-        sim.mode = old.mode;
+        sim.rules = old.rules;
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
         sim.world.warm_age = old.world.warm_age;
         self.put(old, &mut sim, spot);

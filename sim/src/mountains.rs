@@ -3,7 +3,7 @@
 //!
 //! Rivers find their way over land without any of this, and it keeps away from them.
 
-use crate::noise::{fractal_over, hash01, noise_over, place_hash, place_hash01, smoothstep};
+use crate::noise::{fractal_over, hash01, mix, noise_over, place_hash, place_hash01, smoothstep};
 use crate::torus::AROUND;
 use glam::Vec2;
 
@@ -44,10 +44,6 @@ pub(crate) struct Mountain {
     pub open: Option<[f32; 2]>,
 }
 
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
-
 /// How far from the top of a ridge it is, from 0 to 1 at its foot.
 fn away(seed: u32, x: f32, z: f32) -> f32 {
     (fractal_over(seed ^ 0x52, x, z, 480.0, 4).abs() * 2.2).min(1.0)
@@ -55,7 +51,12 @@ fn away(seed: u32, x: f32, z: f32) -> f32 {
 
 /// How high it'd be without any of the rest. `range` is from 0, lowland, to 1, the middle of a range.
 pub(crate) fn plain(seed: u32, x: f32, z: f32, range: f32) -> f32 {
-    range * (FOOT + RIDGE * (1.0 - away(seed, x, z)).powi(2))
+    plain_at(range, away(seed, x, z))
+}
+
+/// The same, this far from the top of a ridge.
+fn plain_at(range: f32, away: f32) -> f32 {
+    range * (FOOT + RIDGE * (1.0 - away).powi(2))
 }
 
 /// `range` is for any column, as in `plain`.
@@ -80,14 +81,14 @@ fn floor(plain: f32) -> f32 {
 /// How high it is as `plain`, and how high it'd be without clefts.
 fn whole(seed: u32, x: f32, z: f32, range: f32) -> (f32, f32) {
     let away = away(seed, x, z);
-    let plain = range * (FOOT + RIDGE * (1.0 - away).powi(2));
+    let plain = plain_at(range, away);
     // It starts gently, so that the foot is where it'd be.
     let rugged = smoothstep(14.0, 45.0, plain);
     if rugged == 0.0 {
         return (plain, plain);
     }
     let noise = |salt: u32, across: f32| noise_over(seed ^ salt, x, z, across);
-    let broad = mix(TOPS[0], TOPS[1], smoothstep(-0.35, 0.35, noise(0x301, 400.0)));
+    let broad = mix(TOPS, smoothstep(-0.35, 0.35, noise(0x301, 400.0)));
     let ridge = ((1.0 - away) / (1.0 - broad)).min(1.0).powi(2);
     let pass = PASS * smoothstep(0.1, 0.5, noise(0x302, 210.0));
     let gully = 20.0 * smoothstep(0.16, 0.0, noise(0x303, 85.0).abs()) * smoothstep(1.0, 0.7, ridge);
@@ -97,7 +98,7 @@ fn whole(seed: u32, x: f32, z: f32, range: f32) -> (f32, f32) {
     let tower = tower(seed, x, z) * smoothstep(45.0, 60.0, smooth) * smoothstep(0.75, 0.55, ridge);
     // No higher than without ledges.
     let rise = (ledges(seed, x, z, smooth, ridge) + tower).min(range * (FOOT + RIDGE));
-    (plain, mix(plain, rise, rugged))
+    (plain, mix([plain, rise], rugged))
 }
 
 /// Make cliffs and ledges of a slope. Each cliff has gaps, in other places than the next.
@@ -111,11 +112,11 @@ fn ledges(seed: u32, x: f32, z: f32, rise: f32, ridge: f32) -> f32 {
     let up = (rise + tilt + jagged) / STEP;
     let (step, along) = (up.floor(), up - up.floor());
     let salt = step as i32 as u32;
-    let start = mix(0.4, 0.8, hash01(seed ^ 0x313, step as i32, 0));
+    let start = mix([0.4, 0.8], hash01(seed ^ 0x313, step as i32, 0));
     let cliff = ((along - start) / SHEER).clamp(0.0, 1.0);
     let stepped = LEDGE * along + (1.0 - LEDGE) * cliff;
     let sheer = smoothstep(-0.4, -0.1, noise(0x314 ^ (salt << 12), 110.0));
-    (step + mix(along, stepped, sheer)) * STEP - tilt - jagged * (1.0 - sheer)
+    (step + mix([along, stepped], sheer)) * STEP - tilt - jagged * (1.0 - sheer)
 }
 
 /// How high a tower of rock is here. They stand in groups, and each is a few pillars that broke off at different heights.

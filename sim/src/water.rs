@@ -83,7 +83,7 @@ impl Block {
     }
 
     /// Water, frozen or not.
-    pub(crate) fn is_wet(self) -> bool {
+    pub fn is_wet(self) -> bool {
         self.is_water() || self.is_ice()
     }
 
@@ -248,7 +248,7 @@ pub struct Surface {
 /// How many blocks of water around the player are seen to flow, along x and z. The shader knows this too.
 pub const SHOWN: usize = 256;
 /// How fast water is told apart from water that's faster yet, in blocks per second, and in how many steps. The shader knows
-/// the former too.
+/// both too.
 pub const FASTEST: f32 = 4.0;
 pub const STEPS: f32 = 127.0;
 
@@ -745,7 +745,7 @@ impl World {
         let middle = |v: i32| v * SIZE + SIZE / 2;
         let is_near = |p: Vec2| flow.near.contains(&ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32));
         for (p, block) in flow.near.iter().flat_map(|&pos| self.land.springs(pos)) {
-            if let Some(tier) = Tier::ALL.into_iter().find(|t| t.block() == block) {
+            if let Some(tier) = Tier::of_block(block) {
                 flow.sources.push(Source::Spring(p, tier));
             }
         }
@@ -759,7 +759,7 @@ impl World {
             }
         }
         for run in runs {
-            let flows = self.courses.flow(run.from, run.to).unwrap_or(run.flow as f32);
+            let flows = self.courses.flow(run.of[0], run.of[1]).unwrap_or(run.flow as f32);
             match (is_near(run.from), is_near(run.to)) {
                 (false, true) if flows > 0.0 => {
                     let to = run.to.floor().as_ivec2();
@@ -1120,7 +1120,10 @@ mod tests {
 
     #[test]
     fn a_run_is_the_same_from_another_way_around() {
-        let run = |x: f32| Run { from: Vec2::new(x, 10.3), to: Vec2::new(x + 8.0, 12.6), flow: 1 };
+        let run = |x: f32| {
+            let [from, to] = [Vec2::new(x, 10.3), Vec2::new(x + 8.0, 12.6)];
+            Run { from, to, of: [from, to], flow: 1 }
+        };
         assert!(is_same_run(&run(16010.3), &run(16010.3 - AROUND as f32)));
         assert!(!is_same_run(&run(16010.3), &run(16018.3)));
     }

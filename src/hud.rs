@@ -22,12 +22,12 @@ use taiga_sim::{
 pub struct Vertex {
     /// In clip space. The depth only matters for `OUTLINE`.
     pos: [f32; 3],
-    /// Texture u and v (0 to 16), texture layer, and whether there is a texture, or else `OUTLINE`.
+    /// Texture u and v (0 to 16), texture layer, and whether there is a texture, or else `OUTLINE`, `MAP` or `SHAPE`.
     tex: [u8; 4],
     pub color: [u8; 4],
 }
 
-/// The shader knows this too.
+/// The shader knows these too.
 const OUTLINE: u8 = 2;
 const MAP: u8 = 3;
 /// Marks what's only the shape of its texture, in one color.
@@ -36,7 +36,7 @@ const SHAPE: u8 = 4;
 /// What the player has open.
 pub enum Screen {
     Playing,
-    /// Time stands still.
+    /// Time stands still, unless there are others: see `Client::can_pause`.
     Menu(Menu),
     Inventory(Open),
     Map(Map),
@@ -212,7 +212,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
-    let is_up = sim.sleep.is_none() && sim.death.is_none() && !sim.won && !sim.player.is_spectating();
+    let is_up = sim.sleep.is_none() && sim.is_up();
     let is_aiming = is_up && matches!(screen, Screen::Playing);
     if let Some(sleep) = &sim.sleep {
         // Their eyes fall shut, almost.
@@ -681,7 +681,7 @@ fn paint_ages(ui: &mut Painter, at: Vec2, ages: &[Batch]) {
     }
 }
 
-/// What's in a crate, a cast or a pot, or on a rack, above the hotbar.
+/// What's in a crate, a cast, a mill or a pot, or on a rack, above the hotbar.
 fn describe_stored(ui: &mut Painter, layout: &Layout, block: Block, stored: &Stored) {
     // Tools wear, and only food goes bad.
     let worn = stored.wear();
@@ -825,7 +825,7 @@ fn chest(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
     }
 }
 
-/// The recipe book or the open chest, the slots above the hotbar, and what's being moved.
+/// The recipe book or the open chest, the slots above the hotbar, what the player wears, and what's being moved.
 fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, open: &Open) {
     let is_free = sim.inventory.on_cursor().is_none();
     let pointed_at = open.book.at(layout, open.cursor).filter(|_| is_free && !layout.chest);

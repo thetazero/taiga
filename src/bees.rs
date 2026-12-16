@@ -23,9 +23,11 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     for hive in sim.hives.iter().filter(|h| h.middle().distance(eye) < SEEN) {
         let angry = hive.angry > 0.0;
+        // They don't follow anyone under water.
+        let chases = angry && !sim.world.is_in_water(eye);
         let count = if angry { ANGRY_BEES } else { BEES };
         for i in 0..count {
-            let at = |time: f64| if angry { chasing(hive, eye, i, time) } else { foraging(hive, i, time) };
+            let at = |time: f64| if chases { chasing(hive, eye, i, time) } else { foraging(hive, i, time) };
             let (Some(pos), Some(before)) = (at(time), at(time - 0.05)) else { continue };
             let lit = Lit { shade: 0.95, level: lights.at(pos) };
             let way = pos - before;

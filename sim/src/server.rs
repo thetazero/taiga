@@ -4,7 +4,7 @@
 use crate::net::{self, Door, Joined, Refusal};
 use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
-use crate::{Action, Mode, Noise, PlayerId, Sim, TICK};
+use crate::{Action, Noise, PlayerId, Rules, Sim, TICK};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -79,7 +79,7 @@ pub enum Start {
     /// One that isn't saved.
     Unsaved(u32),
     /// A new one, from this seed.
-    New(PathBuf, u32, Mode),
+    New(PathBuf, u32, Rules),
     Load(PathBuf),
 }
 
@@ -271,16 +271,19 @@ fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<
 fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
     Ok(match start {
         Start::Unsaved(seed) => (Sim::new(seed, load_radius), None),
-        Start::New(file, seed, mode) => {
+        Start::New(file, seed, rules) => {
             let mut sim = Sim::new(seed, load_radius);
-            sim.mode = mode;
+            sim.rules = rules;
+            // There may be some of another world that was there.
+            rules.write(&file)?;
             (sim, Some(Saver::new(file, None)))
         }
         Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
     })
 }
 
-/// A server without a game, which others can join by its address, and its password if it has one. While nobody's there, the world stands still.
+/// A server without a game, which others can join by its address, and its password if it has one. While nobody's there,
+/// the world stands still.
 pub struct Host {
     /// What others on the same network can reach it by.
     pub address: String,
@@ -614,7 +617,9 @@ impl Server {
         let connection = &mut self.connections[i];
         let is_here = connection.client == HERE;
         match request {
-            Request::Frame { paused, seen } => (connection.paused, connection.seen) = (paused, Some(seen)),
+            Request::Frame { paused, seen } => {
+                (connection.paused, connection.seen) = (paused, Some(seen.min(connection.told)))
+            }
             Request::Act(action) => connection.todo.push_back(action),
             Request::Ask(question) => connection.questions.push(question),
             Request::Finish { .. } if !is_here => {

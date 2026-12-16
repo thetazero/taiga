@@ -25,7 +25,6 @@ fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
-    // It may be dug into a river.
     sim.flows = false;
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3() - IVec3::Y * depth;
@@ -54,7 +53,7 @@ fn add_pack(sim: &mut Sim, feet: IVec3) {
     }
 }
 
-/// Wait, with nothing but wolves to die of. Returns whether the player is alive.
+/// Wait, with nothing but animals to die of. Returns whether the player is alive.
 fn wait(sim: &mut Sim, seconds: u32) -> bool {
     for _ in 0..seconds * 60 {
         (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
@@ -441,9 +440,7 @@ fn escapes(fence: Block, snow: f32) -> bool {
         }
     }
     sim.tick(&Input::default());
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     for _ in 0..60 {
         sim.tick(&Input::default());
     }
@@ -511,8 +508,7 @@ fn a_gate_opens_and_closes() {
     // It's taken whole.
     sim.player.pos = start;
     // At one of its posts.
-    let to = (gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5) - sim.player.eye(1.0)).normalize();
-    (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+    sim.player.look_at(gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5));
     for _ in 0..90 {
         sim.tick(&Input { dig: sim.world.at(gate) == Some(Block::OpenGate), ..Default::default() });
     }
@@ -523,9 +519,7 @@ fn a_gate_opens_and_closes() {
 fn forest() -> (Sim, Point) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let start = sim.player.pos;
     (sim, start)
 }
@@ -584,9 +578,7 @@ fn snowy_night(sim: &Sim) -> f64 {
 fn on_cold_night(sim: &Sim) -> Sim {
     let mut sim = common::load(&sim.save(), 4).unwrap();
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     assert!(sim.weather().outdoors(sim.player.pos) < -10.0);
     sim
 }
@@ -670,7 +662,7 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
 #[test]
 fn grouse_sleep_in_trees_without_deep_snow() {
     let (mut sim, start) = forest();
-    // Before there's any snow.
+    // It's winter, but time only just jumped there, so no snow has fallen yet.
     sim.time = 11.0 * DAY + NIGHT;
     add_grouse(&mut sim, start);
     assert_eq!(under_snow(&sim), 0);

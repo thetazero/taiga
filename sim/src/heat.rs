@@ -7,8 +7,8 @@
 //!   beside them (`sideways.rs`). That's what heat from rooms goes to.
 //! - Flames and the sun radiate heat (`flames.rs`, `sun.rs`): that doesn't warm the air, but goes straight to whatever they
 //!   can see. None of it is lost: what it runs into gets it, or the air in front of that. Glass lets the sun's through, so a
-//!   room with a glass roof gets warm from what it shines on in there. Frost walkers are like a few campfires that give off
-//!   less than no heat, so they take it from the same places.
+//!   room with a glass roof gets warm from what it shines on in there. Frost walkers and the breath of ice dragons are
+//!   like campfires that give off less than no heat, so they take it from the same places.
 //!
 //! The rest of the game only needs three things of it:
 //!
@@ -103,6 +103,13 @@ impl Default for Here {
     }
 }
 
+#[cfg(test)]
+impl Here {
+    pub(crate) fn in_room(i: usize) -> Self {
+        Self { place: Some(i), ..Self::default() }
+    }
+}
+
 /// How warm it is around the players.
 pub struct Heat {
     /// Those with players, or anything else that gives off heat, in them, and those still warm from that.
@@ -164,6 +171,11 @@ impl Heat {
     /// The one the player is in.
     pub fn room(&self) -> Option<&Room> {
         self.here.place.map(|i| &self.rooms[i])
+    }
+
+    /// The player goes. There are other rooms by the time they're back.
+    pub(crate) fn leave_room(&mut self) {
+        self.here.place = None;
     }
 
     /// Those that are simulated.

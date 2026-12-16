@@ -1,6 +1,6 @@
 //! Clothes: putting them on, what they do, and wearing them out.
 
-use crate::common;
+use crate::common::{self, click};
 use taiga_sim::{
     ALL_SLOTS, ARMOR, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, Input, Inventory, Item, LINEN_CLOTHES, Metal, RECIPES,
     SLOTS, Sim, Sound, vitals,
@@ -18,11 +18,6 @@ fn dressed_in(clothes: [Item; 4]) -> Inventory {
         assert!(inventory.wears(item));
     }
     inventory
-}
-
-fn click(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    sim.tick(&Input::default());
 }
 
 #[test]

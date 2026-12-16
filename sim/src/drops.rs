@@ -200,6 +200,14 @@ impl Drop {
 }
 
 impl Sim {
+    /// One of what's lying there is gone.
+    pub(crate) fn eat_drop(&mut self, i: usize) {
+        self.drops[i].batch.count -= 1;
+        if self.drops[i].batch.count == 0 {
+            self.drops.remove(i);
+        }
+    }
+
     /// Have an item come out of a point in the world.
     pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: impl Into<Point>) {
         let from = from.into();

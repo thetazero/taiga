@@ -1,6 +1,7 @@
 //! Snow: where it falls, and where it ends up. In the chunks that are loaded, it falls by the weather there, and melts
 //! by how warm it is where it lies. Those that weren't loaded catch up once they are, because weather follows from the time.
 
+use crate::FLAT_SIDES;
 use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
@@ -138,7 +139,8 @@ impl Past {
         for (i, change) in self.changes(p).enumerate() {
             let ended = (self.weather.len() - 1 - i) as f64 * f64::from(self.step);
             let does = Does::of(change, keep);
-            match spells.last_mut().filter(|_| std::mem::replace(&mut doing, does) == does) {
+            let goes_on = std::mem::replace(&mut doing, does) == does;
+            match spells.last_mut().filter(|_| goes_on) {
                 Some(last) => {
                     last.keep *= keep;
                     last.change = (last.change * keep + change).clamp(-ALL_LAYERS, MAX_COVER);
@@ -161,9 +163,7 @@ type Melt<'a> = &'a dyn Fn(&World, IVec3) -> f32;
 /// How high the step of what has one is, in layers: where those in their cell begin.
 const LOWER_STEP: u8 = 4;
 
-pub(crate) const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
-
-/// How high each column reaches, in a chunk and `MARGIN` around it: the highest y that isn't air.
+/// How high each column reaches, in a chunk and `MARGIN` around it: see `World::highest`.
 struct Heights {
     origin: IVec3,
     heights: Vec<i32>,
@@ -357,7 +357,7 @@ impl World {
         self.at(p).is_some_and(Block::has_step)
     }
 
-    /// The same, without counting the step of what has one.
+    /// The same as `snow_at`, without counting the step of what has one.
     pub(crate) fn layers_at(&self, p: IVec3) -> Option<(u8, bool)> {
         let (layers, packed) = self.snow_at(p)?;
         Some((if self.has_step(p) { layers.saturating_sub(LOWER_STEP) } else { layers }, packed))
@@ -522,7 +522,7 @@ impl World {
 
     /// Whether a chunk has the snow it should have, and what slides there from those beside it, or won't get it.
     pub fn is_snowed_if_ever(&self, pos: ChunkPos) -> bool {
-        let beside = AROUND.map(|side| ChunkPos::new(pos.x + side.x, pos.z + side.z));
+        let beside = FLAT_SIDES.map(|side| ChunkPos::new(pos.x + side.x, pos.z + side.z));
         self.has_own_if_ever(pos) && beside.iter().all(|&p| self.has_own_if_ever(p))
     }
 
@@ -678,7 +678,7 @@ impl World {
                     let (factor, most) = if open { (1.0, MAX_COVER) } else { self.drift(under, way) };
                     let drifts = layers(factor, most);
                     // A drift that's as high as it gets still keeps up with the snow around it.
-                    let lower = AROUND.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
+                    let lower = FLAT_SIDES.iter().any(|&side| self.snow_on(under + side) > self.snow_on(under));
                     let keeps_up = layers(1.0, MAX_COVER);
                     let layers = if lower { drifts.max(keeps_up) } else { drifts };
                     if now && layers > 0 {
@@ -737,8 +737,8 @@ impl World {
             let p = p - corner;
             (-margin..SIZE + margin).contains(&p.x) && (-margin..SIZE + margin).contains(&p.z)
         };
-        // Openings that start up to `reach` from the chunk matter, and go in that far. So does all that's open that far from
-        // the end of those, or else what's right beside it would seem to be deep inside.
+        // Openings that start up to as many blocks from the chunk as `UNDER_ROOFS` has matter, and go in that far. So does
+        // all that's open that far from the end of those, or else what's right beside it would seem to be deep inside.
         let (margin, width) = (Heights::MARGIN, Heights::WIDTH);
         let outside = |i: i32| {
             let p = corner + IVec3::new(i / width - margin, 0, i % width - margin);
@@ -771,7 +771,7 @@ impl World {
         for (i, share) in UNDER_ROOFS.into_iter().enumerate() {
             let mut next = Vec::new();
             for step in edge {
-                for side in AROUND.into_iter().filter(|&side| may_be_roofed(step.floor, side)) {
+                for side in FLAT_SIDES.into_iter().filter(|&side| may_be_roofed(step.floor, side)) {
                     let Some((floor, door)) = self.floor_beside(step.floor, side) else { continue };
                     let roofed = ground(floor).is_some_and(|ground| floor.y < ground.y);
                     // Hardly any stays where it's steep, as on the tips of branches, so none blows in from there.
@@ -876,13 +876,13 @@ impl World {
         let fenced = |p: IVec3| self.at(p + IVec3::Y).is_some_and(Block::in_fence);
         if fenced(under) {
             // Between what's on either side, so that there's no ridge or trench along a fence.
-            let beside = AROUND.map(|side| under + side).into_iter().filter(|&p| !fenced(p));
+            let beside = FLAT_SIDES.map(|side| under + side).into_iter().filter(|&p| !fenced(p));
             let drifts: Vec<_> = beside.map(|p| self.drift(p, way)).collect();
             let average = |of: fn(&(f32, f32)) -> f32| drifts.iter().map(of).sum::<f32>() / drifts.len() as f32;
             return if drifts.is_empty() { (1.0, MAX_COVER) } else { (average(|d| d.0), average(|d| d.1)) };
         }
         let mut most = (1.0, MAX_COVER);
-        for side in AROUND {
+        for side in FLAT_SIDES {
             let windward = side.as_vec3().xz().dot(way).max(0.0);
             for (i, (least, most_here)) in SHELTERED.into_iter().zip(WINDWARD).enumerate() {
                 let factor = least + (most_here - least) * windward;

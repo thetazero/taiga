@@ -116,11 +116,16 @@ blocks! {
     LarchLogZ = "larch log along z",
     DeadLogX = "dead log along x",
     DeadLogZ = "dead log along z",
-    Planks = "planks",
+    /// Of spruce. What's made of any planks looks like these. Those of other wood differ in looks only.
+    Planks = "spruce planks",
+    PinePlanks = "pine planks",
+    LarchPlanks = "larch planks",
+    BirchPlanks = "birch planks",
+    DeadPlanks = "weathered planks",
     /// The bottom of a door. It's also the item.
     Door = "door",
     DoorTop = "top of a door",
-    /// Too high to jump over, for anything but a wolf.
+    /// Too high to jump over, for anything but wolves, bears and dragons.
     Fence = "fence",
     OpenDoor = "open door",
     OpenDoorTop = "top of an open door",
@@ -633,6 +638,8 @@ impl Block {
             // And of rails.
             "rails" => Block::Rails.name(),
             "rails along x" => Block::RailsX.name(),
+            // And of planks.
+            "planks" => Block::Planks.name(),
             _ => name,
         };
         Self::ALL.iter().copied().find(|b| b.name() == name)
@@ -709,7 +716,8 @@ impl Block {
         self.nth(Block::Snow1, Block::Packed7).is_some()
     }
 
-    /// How much of its cell a bed or snow fills, from the bottom, to the eye. For anything else, see `shape`.
+    /// How much of its cell a bed, snow or layers of ice fill, from the bottom, to the eye. For anything else, see
+    /// `shape`.
     pub fn height(self) -> f32 {
         match self {
             // Not level with snow around it, which would flicker.
@@ -750,6 +758,12 @@ impl Block {
     /// Leaves that are gone in winter, but for the twigs.
     pub fn is_shed(self) -> bool {
         matches!(self, Block::BirchLeaves | Block::LarchLeaves)
+    }
+
+    /// Whether it's planks, of any wood.
+    pub fn is_planks(self) -> bool {
+        use Block::*;
+        matches!(self, Planks | PinePlanks | LarchPlanks | BirchPlanks | DeadPlanks)
     }
 
     pub fn is_log(self) -> bool {
@@ -996,9 +1010,9 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Fences and thin logs are too thin to, as are the leaves of birches and larches, beds and mills too low, what
-    /// holds things and engines aren't whole blocks, mounds in the open, and ice and glass are clear. How much gets through a window is up to
-    /// `light.rs`.
+    /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
+    /// larches. Beds, mounds, stumps and mills are too low. What holds things, beehives and engines aren't whole
+    /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
         let low = self.is_dug_out() || matches!(self, Block::Stump | Block::Mill);
         let thin = low || self.is_fence() || self.is_thin_log() || self.turner().is_some() || self.is_shed();
@@ -1055,6 +1069,25 @@ pub fn trodden(layers: u8, sinks: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Item;
+    use crate::sound::Material;
+
+    #[test]
+    fn planks_differ_in_looks_only() {
+        let about = |block: Block| {
+            let item = Item::Block(block);
+            let burns = (item.fuel(), item.engine_fuel());
+            (block.bearing(), item.weight(), burns, Material::of(block), block.is_solid(), block.is_opaque())
+        };
+        let all: Vec<_> = Block::ALL.iter().filter(|b| b.is_planks()).collect();
+        assert_eq!(all.len(), 5);
+        assert!(all.into_iter().all(|&planks| about(planks) == about(Block::Planks)));
+    }
+
+    #[test]
+    fn planks_from_before_there_were_kinds_are_of_spruce() {
+        assert_eq!(Block::named("planks"), Some(Block::Planks));
+    }
 
     #[test]
     fn blocks_are_found_in_their_order_only() {

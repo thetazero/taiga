@@ -1,10 +1,11 @@
 //! Smoke: what rises from fires, engines and tallow candles, and what fills rooms that it can't get out of. And steam, over
-//! water that's much warmer than the air.
+//! water that's much warmer than the air, and what ice dragons breathe.
 
 use crate::light::Lights;
 use crate::mesh::Vertex;
-use crate::{engines, friends, hand};
+use crate::{dragons, engines, friends, hand, sleds};
 use glam::{IVec3, Vec3};
+use taiga_sim::FLAT_SIDES;
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
 use taiga_sim::shape::torch_pose;
@@ -59,8 +60,16 @@ struct Puff {
     size: f32,
     /// 0 to 1.
     alpha: f32,
-    /// Rather than smoke.
-    steam: bool,
+    what: What,
+}
+
+/// What's in the air. The shader knows them by number.
+#[derive(Clone, Copy)]
+enum What {
+    Smoke,
+    Steam,
+    /// What an ice dragon breathes.
+    Cold,
 }
 
 /// How much water steams in air this warm, 0 to 1.
@@ -93,7 +102,7 @@ fn steam(water: &Surface, fill: f32, thick: f32, wind: Vec3, time: f64, puffs: &
             Vec3::new(water.x as f32 + random(2, number), water.y as f32 + fill, water.z as f32 + random(3, number));
         let pos = from + Vec3::Y * (0.1 + STEAM_RISES * went) + wind * went;
         let alpha = 0.5 * (0.4 + 0.6 * thick) * (age * 6.0).min(1.0) * (1.0 - age);
-        puffs.push(Puff { pos, size: 0.25 + 0.6 * age, alpha, steam: true });
+        puffs.push(Puff { pos, size: 0.25 + 0.6 * age, alpha, what: What::Steam });
     }
 }
 
@@ -138,6 +147,24 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
             rise(&HELD_CANDLE, &above(sim, tip), IVec3::ZERO, time, high, &mut puffs);
         }
     }
+    for sled in &sim.sleds {
+        let Some(motor) = sled.motor.filter(|motor| motor.burns()) else { continue };
+        let from = sleds::chimney(sled, t);
+        let cell = from.floor().as_ivec3();
+        if eye.distance(from) < SEEN {
+            // It's left behind as the train goes on.
+            let velocity = (sled.pos - sled.previous_pos) / TICK;
+            let from = from.near(eye.raw());
+            let mut path = path(sim, cell);
+            let off = from - path[0];
+            path.iter_mut().for_each(|p| *p += off);
+            let first = puffs.len();
+            rise(&FIRE, &path, IVec3::ZERO, time, (motor.fuel / FADES).min(1.0), &mut puffs);
+            for puff in &mut puffs[first..] {
+                puff.pos -= velocity * (puff.pos.y - from.y).max(0.0) / FIRE.speed;
+            }
+        }
+    }
     let weather = sim.weather();
     for water in warm {
         let at = IVec3::new(water.x, water.y, water.z);
@@ -160,10 +187,12 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
                 let sway = |n: i32| 0.25 * (time as f32 % 1000.0 * (0.3 + 0.3 * random(n)) + 7.0 * random(n + 3)).sin();
                 let at = Vec3::new(random(0), random(1), random(2)) * 0.6 + 0.2;
                 let pos = p.as_vec3() + at + Vec3::new(sway(3), 0.4 * sway(4), sway(5));
-                puffs.push(Puff { pos, size: 0.5, alpha: 0.55 * thick, steam: false });
+                puffs.push(Puff { pos, size: 0.5, alpha: 0.55 * thick, what: What::Smoke });
             }
         }
     }
+    let breath = dragons::breath(sim, t).into_iter().filter(|b| eye.distance(b.0) < SEEN);
+    puffs.extend(breath.map(|(pos, size, alpha)| Puff { pos, size, alpha, what: What::Cold }));
     let look = sim.look_direction(t);
     let right = look.cross(Vec3::Y).normalize();
     let up = right.cross(look).normalize();
@@ -177,7 +206,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
         [(0, 16), (16, 16), (16, 0), (0, 0)].map(|(u, v)| {
             let corner = right * (f32::from(u) / 8.0 - 1.0) + up * (1.0 - f32::from(v) / 8.0);
             let pos = (puff.pos + corner * puff.size).to_array();
-            Vertex { pos, tex: [u, v, puff.steam.into(), 255], level }
+            Vertex { pos, tex: [u, v, puff.what as u8, 255], level }
         })
     };
     puffs.into_iter().flat_map(vertex).collect()
@@ -199,7 +228,7 @@ fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     }
     // The wind takes it once nothing's in the way any more, and it's above what's around.
     let rises = way.windows(2).rev().take_while(|w| w[1] - w[0] == IVec3::Y).count();
-    let in_flue = |p: &IVec3| [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].iter().any(|&side| !is_free(p + side));
+    let in_flue = |p: &IVec3| FLAT_SIDES.iter().any(|&side| !is_free(p + side));
     let above = way.iter().rposition(in_flue).map_or(0, |i| i + 1);
     let calm = (way.len() - 1 - rises.saturating_sub(2)).max(above);
     let wind = wind_at(sim, sim.player.pos);
@@ -240,7 +269,7 @@ fn rise(plume: &Plume, path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs:
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
         let fade = ((length - went) / FADE.min(length / 2.0)).min(1.0);
         let alpha = 0.9 * thick * ((went - plume.unseen) * 2.0 / plume.size).clamp(0.0, 1.0) * fade;
-        puffs.push(Puff { pos, size, alpha, steam: false });
+        puffs.push(Puff { pos, size, alpha, what: What::Smoke });
     }
 }
 

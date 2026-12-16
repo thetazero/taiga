@@ -1,11 +1,11 @@
 //! Farming, the seasons, and getting through a winter.
 
-use crate::common::{self, BERRIES};
+use crate::common::{self, BERRIES, click, hold};
 use glam::{DVec3, IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::{self, CLOUDS, SPRING, WINTER, YEAR};
 use taiga_sim::made;
-use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, Point, RECIPES, Season, Sim, Sown, Weather, vitals};
+use taiga_sim::{Animal, Block, Crop, DAY, Input, Item, RECIPES, Season, Sim, Sown, Weather, vitals};
 
 const NOON: f64 = DAY / 2.0;
 
@@ -14,17 +14,11 @@ fn flat(time: f64) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
-    // It may be dug into a river.
     sim.flows = false;
     sim.time = time;
     settle(&mut sim);
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        for y in 0..24 {
-            sim.world.set(feet + IVec3::new(x, y, z), Block::Air);
-        }
-        sim.world.set(feet + IVec3::new(x, -1, z), Block::Dirt);
-    }
+    common::level(&mut sim, feet, 14, -1..24, Block::Dirt);
     (sim, feet)
 }
 
@@ -43,22 +37,6 @@ fn run(sim: &mut Sim, seconds: f32) {
         sim.vitals = Default::default();
         sim.tick(&Input::default());
     }
-}
-
-fn look_at(sim: &mut Sim, at: impl Into<Point>) {
-    let to = (at.into() - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
-}
-
-/// Press and let go of the right mouse button.
-fn click(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    sim.tick(&Input::default());
-}
-
-fn hold(sim: &mut Sim, item: Item) {
-    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("there's some");
-    sim.inventory.select(slot);
 }
 
 fn sow(sim: &mut Sim, p: IVec3, growth: f32) {
@@ -101,7 +79,7 @@ fn a_hoe_tills_the_ground() {
     hold(&mut sim, Item::Hoe);
     let p = feet + IVec3::X * 2;
     let ground = p - IVec3::Y;
-    look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
     // Neither stone nor what's under snow.
     sim.world.set(ground, Block::Stone);
     click(&mut sim);
@@ -136,7 +114,7 @@ fn barley_is_sown_ripens_and_becomes_bread() {
     let (mut sim, feet) = flat(NOON);
     sim.inventory.add(Item::Grain, 1);
     let p = feet + IVec3::X * 2;
-    look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
     click(&mut sim);
     assert_eq!(sim.world.at(p), Some(Block::Air), "it isn't tilled");
     assert_eq!(sim.inventory.count(Item::Grain), 1);
@@ -168,14 +146,14 @@ fn barley_is_sown_ripens_and_becomes_bread() {
     sim.fires.insert(fire, 100.0);
     sim.inventory.add(Item::Grain, 1);
     let counts = |sim: &Sim| [Item::Grain, Item::Flour, Item::Dough, Item::Flatbread].map(|i| sim.inventory.count(i));
-    look_at(&mut sim, fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+    sim.player.look_at(fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     click(&mut sim);
     assert_eq!(counts(&sim), [4, 0, 0, 0]);
 
     // It's ground for as long as the button is held.
     let mill = feet + IVec3::Z * 2;
     sim.world.set(mill, Block::Mill);
-    look_at(&mut sim, mill.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+    sim.player.look_at(mill.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
     click(&mut sim);
     assert_eq!(counts(&sim), [3, 1, 0, 0]);
     for _ in 0..90 {
@@ -186,7 +164,7 @@ fn barley_is_sown_ripens_and_becomes_bread() {
 
     // With snow that's melted at the fire.
     hold(&mut sim, Item::Flour);
-    look_at(&mut sim, fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+    sim.player.look_at(fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     click(&mut sim);
     assert_eq!(counts(&sim), [0, 4, 0, 0], "there's no water");
     sim.inventory.add(Item::Block(Block::Snow1), 1);
@@ -196,12 +174,12 @@ fn barley_is_sown_ripens_and_becomes_bread() {
     // Or with water.
     let water = feet - IVec3::Z * 2 - IVec3::Y;
     sim.world.set(water, Block::Water);
-    look_at(&mut sim, water.as_vec3() + Vec3::new(0.5, 0.9, 0.5));
+    sim.player.look_at(water.as_vec3() + Vec3::new(0.5, 0.9, 0.5));
     click(&mut sim);
     assert_eq!(counts(&sim), [0, 0, 2, 0]);
 
     hold(&mut sim, Item::Dough);
-    look_at(&mut sim, fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+    sim.player.look_at(fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     click(&mut sim);
     assert_eq!(counts(&sim), [0, 0, 1, 1]);
     run(&mut sim, 0.6);
@@ -528,7 +506,6 @@ fn winter_kills_the_unprepared() {
 fn dying_changes_only_the_player() {
     let (mut sim, feet) = flat(WINTER + NOON);
     house(&mut sim, feet, Block::SpruceLog, Block::Planks);
-    // Not where the pond gets to.
     sow(&mut sim, feet - IVec3::X * 8, 0.5);
     sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::X * 10.0));
     run(&mut sim, 1.0);

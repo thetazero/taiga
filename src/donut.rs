@@ -14,12 +14,12 @@ pub const USAGE: &str = "taiga donut FILE.png [--seed SEED] [--size WIDTH,HEIGHT
        (draws a whole world from afar, carefully, which can take minutes; the sun is where it is next to the one who looks;
         turning once takes that many pictures, which are numbered, like FILE-0001.png)";
 
-/// How far the middle of the tube is from that of the world, and how thick it is.
+/// How far the middle of the tube is from that of the world, and half of how thick it is.
 const RING: f32 = 1.0;
 const TUBE: f32 = 0.45;
 /// How high a block is.
 const BLOCK: f32 = 0.00014;
-/// The least that mountains, and clouds, are lower than, in blocks.
+/// What all mountains are lower than, and how high clouds are, in blocks.
 const PEAKS: f32 = 260.0;
 const CLOUDS_AT: f32 = 170.0;
 /// How far up there's air to see, and how quickly it thins out.
@@ -33,7 +33,7 @@ const SKYLIGHT: Vec3 = Vec3::new(0.16, 0.24, 0.4);
 const SCATTERS: Vec3 = Vec3::new(1.3, 3.0, 6.6);
 /// How wide the sun is, which makes shadows soft.
 const SUN_SIZE: f32 = 0.02;
-/// How much of the sky is clear for each star there could be.
+/// How many cells the sky has from straight down to straight up. There's at most one star in each.
 const STAR_CELLS: f32 = 260.0;
 
 pub struct Options {
@@ -260,7 +260,7 @@ impl World {
         self.clouds.at(uv) * self.cloudiness
     }
 
-    /// Where a ray goes through the clouds, at most twice before `until`: how far that is.
+    /// Where a ray goes through the clouds, at most four times before `until`: how far that is.
     fn clouds_on(&self, from: Vec3, way: Vec3, until: f32) -> Vec<f32> {
         let up = CLOUDS_AT * self.block;
         // From a little over them, or where they're closest to that, they'd be missed.
@@ -377,7 +377,6 @@ impl World {
         let far = hit.unwrap_or(far).min(far);
         let step = (far - near) / AIR_STEPS as f32;
         let (mut passed, mut scattered) = (0.0, Vec3::ZERO);
-        // Half of the ways there are to the sun are shared, as it's slow to tell whether there's something in between.
         for i in 0..AIR_STEPS {
             let p = from + way * (near + (i as f32 + jitter) * step);
             let thick = thickness(altitude(p)) * step;
@@ -399,7 +398,7 @@ fn thickness(altitude: f32) -> f32 {
     (-altitude.max(0.0) / THINS).exp() * smoothstep(AIR, AIR * 0.7, altitude)
 }
 
-/// A direction and a length of at most 1, from two random numbers. They're even in all directions.
+/// A direction, with a length of 1, from two random numbers. They're even in all directions.
 fn in_ball(a: f32, b: f32) -> Vec3 {
     let (y, around) = (1.0 - 2.0 * a, b * TAU);
     let flat = (1.0 - y * y).max(0.0).sqrt();

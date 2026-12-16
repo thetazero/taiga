@@ -13,9 +13,9 @@ use crate::noise::place_hash;
 use crate::places::same;
 use crate::players::Motion;
 use crate::shape::Part;
-use crate::sleds::SledPart;
+use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
-use crate::{Block, ChunkPos, Input, Player, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -78,7 +78,8 @@ pub struct Hands {
     aims_with: Option<Item>,
     /// The crate or rack that things are being taken from, for as long as the button is held.
     taking_from: Option<Holder>,
-    /// Whether a crate was put on a sled or taken off it, or a sled taken, for as long as the button is held.
+    /// Whether a crate was put on a sled or in a boat or taken out, or a sled or part of a boat taken, for as long as
+    /// the button is held.
     lifted: bool,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
@@ -257,7 +258,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
-        Block::Planks | Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
+        Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.in_engine() => (3.0, Some((Tool::Pick, 1.0))),
@@ -290,7 +292,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air => vec![],
         // How thick ice on water is, `gather` knows.
-        _ if block.is_water() || block.is_ice() => vec![],
+        _ if block.is_wet() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
         // It's dropped by `drop_torch`, which knows how much of it is left.
         _ if block.torch().is_some() => vec![],
@@ -408,20 +410,36 @@ impl Sim {
         self.sled_before(self.target_block(), REACH)
     }
 
-    /// The same as `target`, through sleds.
+    /// The same as `target`, through sleds and boats.
     pub(crate) fn target_block(&self) -> Option<Target> {
         self.look(REACH, false)
     }
 
-    /// The cell of the block the player is looking at, however far up to this, unless an animal or a sled is in front of
-    /// it.
+    /// The nearest of what the player looks at, by how far each is, if it's in reach and in front of what they'd otherwise look at.
+    pub(crate) fn nearest_before<T>(
+        &self,
+        hits: impl Iterator<Item = (usize, (f32, T))>,
+        target: Option<Target>,
+        reach: f32,
+    ) -> Option<(usize, T)> {
+        let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let block = target.and_then(|t| {
+            let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
+            hits.min_by(f32::total_cmp)
+        });
+        (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
+    }
+
+    /// The cell of the block the player is looking at, however far up to this, unless an animal, a sled or a boat is in
+    /// front of it.
     pub fn looked_at(&self, reach: f32) -> Option<IVec3> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
         let in_water = self.world.at(eye.floor().as_ivec3()).is_some_and(Block::is_water);
         let target = self.look(reach, !in_water)?;
         let pos = target.pos;
         let distance = eye.distance(pos.as_vec3() + 0.5);
-        let is_behind_animal = self.animals.living().any(|a| a.body().hit(eye, dir).is_some_and(|at| at < distance));
+        let is_behind_animal = self.animals.living().any(|a| a.hit(eye, dir).is_some_and(|at| at < distance));
         let is_behind_sled = self.sled_before(Some(target), distance).is_some();
         let is_behind_boat = self.boat_to_dig(Some(target), distance).is_some();
         (!is_behind_animal && !is_behind_sled && !is_behind_boat).then_some(pos)
@@ -467,7 +485,7 @@ impl Sim {
 
     /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
     pub fn pick_block(&mut self) {
-        if self.death.is_some() || self.won || self.sleep.is_some() {
+        if !self.is_up() || self.sleep.is_some() {
             return;
         }
         let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
@@ -600,7 +618,7 @@ impl Sim {
         if input.use_held && self.lacks_fuel(target) {
             self.hands.needs = Some(Item::Stick);
         }
-        if input.use_held && self.lacks_engine_fuel(target) {
+        if input.use_held && (self.lacks_engine_fuel(target) || self.lacks_motor_fuel()) {
             self.hands.needs = Some(Item::Coal);
         }
         let pressed = input.use_held && !self.hands.use_held;
@@ -637,7 +655,9 @@ impl Sim {
 
     /// What's in hand was used from there, as the player's client says.
     fn use_as_told(&mut self, used: Use, from: Motion) {
-        if !from.is_near(self.player.pos) || self.player.pos.distance(used.target.pos.as_vec3()) > TOLD_REACH {
+        let Target { pos, front } = used.target;
+        let is_far = |p: IVec3| self.player.pos.distance(p.as_vec3()) > TOLD_REACH;
+        if !from.is_near(self.player.pos) || is_far(pos) || is_far(front) {
             return;
         }
         self.standing(from, &used, |sim| {
@@ -701,6 +721,12 @@ impl Sim {
         engine.is_some_and(|engine| !engine.burns()) && !self.hand_slots().into_iter().any(has_fuel)
     }
 
+    /// The same for an engine car that they're in, or that's in reach.
+    fn lacks_motor_fuel(&self) -> bool {
+        let motor = self.sled_in_reach().and_then(|(i, part)| self.sleds[i].motor.filter(|_| part == SledPart::Motor));
+        motor.is_some_and(|motor| !motor.burns())
+    }
+
     /// Whether there are rocks or sticks here that snow doesn't cover.
     fn sticks_out(&self, pos: IVec3) -> bool {
         // Rocks are higher than a layer of snow, but not than two.
@@ -719,24 +745,27 @@ impl Sim {
         }
     }
 
-    fn dig_sled(&mut self, i: usize, part: SledPart) {
+    /// Keep taking something off that takes so many seconds. Returns whether that's long enough.
+    fn gets_off(&mut self, seconds: f32) -> bool {
         if self.hands.digging.take().is_some() {
             self.hands.progress = 0.0;
         }
-        self.hands.progress += TICK / self.unloading_time(i, part);
-        if self.hands.progress >= 1.0 {
+        self.hands.progress += TICK / seconds;
+        let is_done = self.hands.progress >= 1.0;
+        if is_done {
             self.hands.progress = 0.0;
+        }
+        is_done
+    }
+
+    fn dig_sled(&mut self, i: usize, part: SledPart) {
+        if self.gets_off(self.unloading_time(i, part)) {
             self.hands.lifted = self.unload(i, part);
         }
     }
 
     fn dig_boat(&mut self, i: usize, part: BoatPart) {
-        if self.hands.digging.take().is_some() {
-            self.hands.progress = 0.0;
-        }
-        self.hands.progress += TICK / self.dismantling_time(i, part);
-        if self.hands.progress >= 1.0 {
-            self.hands.progress = 0.0;
+        if self.gets_off(self.dismantling_time(i, part)) {
             self.hands.lifted = self.dismantle(i, part);
         }
     }
@@ -758,12 +787,12 @@ impl Sim {
             (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
             self.hands.with = tool_in_hand;
         }
-        // A full crate is put on a sled or in a boat, or has to be emptied first, as has a chest.
+        // A full crate is put on a sled or in a boat, or has to be emptied first. So is a chest, but not in a boat.
         let is_full = buried == 0 && self.is_full_crate(pos);
-        let sled = self.sled_for(pos).filter(|_| is_full);
-        let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
         let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
-        let stays = is_full_chest || (is_full && sled.is_none() && boat.is_none());
+        let sled = self.sled_for(pos).filter(|_| is_full || is_full_chest);
+        let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
+        let stays = (is_full || is_full_chest) && sled.is_none() && boat.is_none();
         let time = match with {
             _ if stays => f32::INFINITY,
             Some((held, time)) => time / held.speed(),
@@ -917,7 +946,7 @@ impl Sim {
             }
             if block == Block::Chest && self.world.buried(pos) < 8 {
                 if pressed {
-                    self.open_chest = Some(pos);
+                    self.open_chest = Some(OpenChest::At(pos));
                     self.block_noise(Sound::Place, block, pos);
                 }
                 return;
@@ -977,13 +1006,13 @@ impl Sim {
                 return;
             }
         }
-        // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
         if held == Some(Item::FishingRod) {
             if pressed {
                 self.cast();
             }
             return;
         }
+        // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
         if held.is_some_and(|item| self.use_item(item, target, pressed)) {
             return;
         }
@@ -1103,9 +1132,9 @@ impl Sim {
             if pressed && !self.told_uses {
                 self.place(item, target);
             }
-        } else if let (Item::Sled | Item::Cart, Some(target)) = (item, target) {
+        } else if let (Some(kind), Some(target)) = (SledKind::of(item), target) {
             if pressed {
-                self.place_sled(target, item == Item::Cart);
+                self.place_sled(target, kind);
             }
         } else if let (Item::Keel, Some(target)) = (item, target) {
             if pressed {
@@ -1373,6 +1402,7 @@ impl Sim {
             held.is_some_and(likes) || self.to_harness().is_some()
         };
         if self.line.is_some()
+            || (held == Some(Item::Flour) && self.looks_at_water())
             || self.animal_in_reach().is_some_and(is_for_animal)
             || self.sled_in_reach().is_some()
             || self.boat_in_reach().is_some()
@@ -1385,7 +1415,8 @@ impl Sim {
             eaten
                 || item.tool() == Some(Tool::Hoe)
                 || item.worn_in().is_some()
-                || matches!(item, Item::Sled | Item::Cart | Item::Keel | Item::FishingRod)
+                || SledKind::of(*item).is_some()
+                || matches!(item, Item::Keel | Item::FishingRod)
                 || item.sows().is_some()
                 || matches!(item, Item::Block(_))
         };
@@ -1423,10 +1454,9 @@ impl Sim {
         let height = block.standing_height();
         let top = pos.y as f32 + if height > 0.0 { height } else { 1.0 };
         cells.into_iter().flatten().any(|p| {
-            let sled = self.sleds.iter().any(|s| s.body().overlaps(p));
+            let sled = self.sleds.iter().any(|s| s.overlaps(p));
             let boat = self.boats.iter().any(|b| b.overlaps(p));
-            let someone = self.everyone().any(|who| who.player.overlaps(p) && who.player.pos.y < top);
-            someone || self.animals.overlap(p) || sled || boat
+            self.someone_overlaps_under(p, top) || self.animals.overlap(p) || sled || boat
         })
     }
 
@@ -1466,8 +1496,7 @@ impl Sim {
             }
             _ => return None,
         };
-        let is_stood_in = |p: &Player| p.overlaps(pos) && p.pos.y < pos.y as f32 + block.standing_height();
-        let in_the_way = self.everyone().any(|p| is_stood_in(p.player));
+        let in_the_way = self.someone_overlaps_under(pos, pos.y as f32 + block.standing_height());
         if !(0..HEIGHT).contains(&pos.y) || in_the_way || !self.inventory.take(Item::Block(Block::Snow1), 1) {
             return None;
         }
@@ -1509,6 +1538,11 @@ fn gives_way(block: Block) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_planks_take_as_long_to_break() {
+        assert!(Block::ALL.iter().filter(|b| b.is_planks()).all(|&b| dig_time(b) == dig_time(Block::Planks)));
+    }
 
     #[test]
     fn only_snow_spares_the_shovel() {

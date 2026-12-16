@@ -220,7 +220,7 @@ fn what_is_looked_at_is_taken_in_hand() {
     assert_eq!((sim.inventory.held(), sim.inventory.selected()), (Some(planks), 3));
 }
 
-/// Logs of different trees count together, and thick ones are no thin ones.
+/// Logs of different trees count together, as do their planks, and thick ones are no thin ones.
 #[test]
 fn kinds_that_do_for_each_other_are_mixed() {
     let mut mixed = 0;
@@ -244,11 +244,12 @@ fn kinds_that_do_for_each_other_are_mixed() {
 }
 
 #[test]
-fn any_log_is_every_log_of_its_thickness() {
+fn any_log_is_every_log_of_its_thickness_and_any_planks_are_all_planks() {
     for recipe in RECIPES {
         for (need, _) in recipe.needs.iter().filter(|n| matches!(n.0, Need::Any(_))) {
             let Item::Block(first) = need.items()[0] else { panic!("{need:?}") };
-            let alike = |b: &Block| b.upright() == *b && b.is_log() && b.is_thin_log() == first.is_thin_log();
+            let kind = |b: Block| (b.is_log(), b.is_thin_log(), b.is_planks());
+            let alike = |b: &Block| b.upright() == *b && kind(*b) == kind(first);
             let all = Block::ALL.iter().filter(|b| alike(b));
             assert!(all.clone().all(|&b| need.items().contains(&Item::Block(b))), "{need:?}");
             assert_eq!(all.count(), need.items().len(), "{need:?}");

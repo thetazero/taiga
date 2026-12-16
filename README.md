@@ -16,6 +16,15 @@ It starts in late summer. Winter comes after nine days (a day is 16 minutes) and
 
 Building it needs [Rust](https://rustup.rs), and on Linux, ALSA's headers (`libasound2-dev` on Debian and Ubuntu). Start a new world from the main menu, or load a saved one. Worlds are saved in `saves/`, a file each, every minute and whenever the game is paused or closed.
 
+A new world can be hardcore, where whoever dies is out for 10 minutes, and have cheats on, which let you leave your body behind and fly around with V. Both are off unless you turn them on. To change them later, edit the small file next to the world, like `saves/World 1.json`, and load the world again:
+
+```json
+{
+  "cheats": false,
+  "hardcore": false
+}
+```
+
 ### Together
 
 Choose “Open to LAN” in the pause menu, and it shows up for others on your network under “Join a world”. If it doesn't, as some networks don't allow it, they can type in the address that the pause menu shows. A firewall has to let port 24543 through, UDP to see worlds and TCP to have others join yours. With `ufw` on Linux: `sudo ufw allow 24543`. They can play for as long as you're in the world. Until you open it, nobody can join, and it's closed again the next time you play it.
@@ -30,7 +39,7 @@ To have a world that's there for everyone at any time, run it on a server.
 taiga-server "saves/World 1.taiga"
 ```
 
-That can be a world you've played alone, or one that isn't there yet, which it starts. Without a file, it's `saves/Server.taiga`. A new one is in hardcore mode with `--hardcore`: whoever dies is out for 10 minutes. To build and run it: `cargo run --release -p taiga-server -- "saves/World 1.taiga"`.
+That can be a world you've played alone, or one that isn't there yet, which it starts. Without a file, it's `saves/Server.taiga`. A new one is hardcore with `--hardcore`, and has cheats on with `--cheats`. Later, change those in the `.json` file next to it, like `saves/Server.json`, and start the server again. To build and run it: `cargo run --release -p taiga-server -- "saves/World 1.taiga"`.
 
 - **Join** it under “Join a world”, where it's listed on the same network. From elsewhere, type in its address. Everyone needs the same version of the game as the server.
 - **With a password**, only those who know it can join: `taiga-server --password "long winter"`. The game asks for it. It isn't saved, so give it each time you start the server. Others who use that computer may see it among the running programs.
@@ -58,6 +67,7 @@ That can be a world you've played alone, or one that isn't there yet, which it s
 | T | Thermal vision, on or off |
 | R | Flow view of water, on or off |
 | G | Stress view, on or off: gray blocks carry nothing, then they're green, yellow, and red when about to fall |
+| V | With cheats on, leave your body behind and fly through anything, or go back to it. Scroll to change how fast |
 | Esc | Pause, or close or leave what's open |
 | F11 | Full screen |
 

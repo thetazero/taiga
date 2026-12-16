@@ -1,4 +1,4 @@
-use crate::common::{self, BERRIES};
+use crate::common::{self, BERRIES, click};
 use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
@@ -23,15 +23,10 @@ fn in_room() -> (Sim, IVec3) {
     (sim, feet)
 }
 
-/// Where the wall that the player looks at is, at their eyes.
+/// Where the wall that the player looks at is, at their eyes, and the cell in front of that.
 fn wall(sim: &Sim) -> (IVec3, IVec3) {
     let target = sim.target().expect("there's a wall");
     (target.pos, target.front)
-}
-
-fn click(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    sim.tick(&Input::default());
 }
 
 fn wait(sim: &mut Sim, seconds: f32) {
@@ -208,9 +203,7 @@ fn rain_and_snow_put_torches_out() {
 fn made_of_bark_peeled_off_birches() {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     // See which bark animals ate.
     sim.animals.spawning = true;
     sim.animals.ecology.roamers.clear();

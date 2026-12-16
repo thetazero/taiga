@@ -4,32 +4,6 @@
 use crate::Sim;
 use std::time::SystemTime;
 
-/// What dying means in a world. It's picked when that's made.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Mode {
-    /// Whoever dies can start again at once.
-    #[default]
-    Normal,
-    /// They're out for `OUT` first.
-    Hardcore,
-}
-
-impl Mode {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Normal => "Normal",
-            Self::Hardcore => "Hardcore",
-        }
-    }
-
-    pub fn other(self) -> Self {
-        match self {
-            Self::Normal => Self::Hardcore,
-            Self::Hardcore => Self::Normal,
-        }
-    }
-}
-
 /// How long dying keeps a player out, in real seconds.
 const OUT: f64 = 10.0 * 60.0;
 
@@ -48,7 +22,7 @@ fn left(died_at: f64, now: f64) -> f64 {
 impl Sim {
     /// Find out how long the player is still out.
     pub(crate) fn count_down(&mut self) {
-        let died_at = self.died_at.filter(|_| self.mode == Mode::Hardcore && self.death.is_some());
+        let died_at = self.died_at.filter(|_| self.rules.hardcore && self.death.is_some());
         self.out_for = died_at.map_or(0, |at| left(at, now()).ceil() as u32);
     }
 }
@@ -67,9 +41,9 @@ mod tests {
     }
 
     /// One whose player just died.
-    fn dead(mode: Mode) -> Sim {
+    fn dead(hardcore: bool) -> Sim {
         let mut sim = made::sim(1, 1);
-        sim.mode = mode;
+        sim.rules.hardcore = hardcore;
         sim.hurt_player(1000.0, vitals::FELL);
         sim.tick(&Input::default());
         assert!(sim.death.is_some());
@@ -78,11 +52,11 @@ mod tests {
 
     #[test]
     fn only_in_hardcore_worlds_do_the_dead_have_to_wait() {
-        let mut sim = dead(Mode::Normal);
+        let mut sim = dead(false);
         sim.act(&Action::Respawn);
         assert!(sim.death.is_none());
 
-        let mut sim = dead(Mode::Hardcore);
+        let mut sim = dead(true);
         sim.act(&Action::Respawn);
         assert!(sim.death.is_some() && (590..=600).contains(&sim.out_for));
         *sim.died_at.as_mut().unwrap() -= OUT;
@@ -92,10 +66,10 @@ mod tests {
 
     #[test]
     fn loading_the_world_again_does_not_let_the_dead_back_in() {
-        let mut sim = dead(Mode::Hardcore);
+        let mut sim = dead(true);
         sim.id = crate::PlayerId(4);
         let mut loaded = Sim::load_on(&sim.save(), 1, Some(made::land(1))).unwrap();
-        assert_eq!((loaded.mode, loaded.died_at), (Mode::Hardcore, sim.died_at));
+        assert_eq!((loaded.rules, loaded.died_at), (sim.rules, sim.died_at));
         loaded.act(&Action::Respawn);
         assert!(loaded.death.is_some());
         // Nor does leaving, and coming back once another has played.

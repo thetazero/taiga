@@ -313,21 +313,20 @@ impl Chunk {
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
         let before = self.put(x, y, z, block);
-        let is_wet = |b: Block| b.is_water() || b.is_ice();
-        if is_wet(block) != is_wet(before) {
+        if block.is_wet() != before.is_wet() {
             let level = self.level(x, z);
-            if is_wet(block) && (y > level || !is_wet(self.get(x, level, z))) {
+            if block.is_wet() && (y > level || !self.get(x, level, z).is_wet()) {
                 self.set_level(x, z, y);
-            } else if is_wet(before)
+            } else if before.is_wet()
                 && y == level
-                && let Some(y) = (0..y).rev().find(|&y| is_wet(self.get(x, y, z)))
+                && let Some(y) = (0..y).rev().find(|&y| self.get(x, y, z).is_wet())
             {
                 self.set_level(x, z, y);
             }
         }
     }
 
-    /// The y of the highest block in a column that isn't air or water.
+    /// The y of the highest solid block in a column: not of plants or thin snow on it. 0 if there's none.
     pub fn top(&self, x: i32, z: i32) -> i32 {
         self.under_sky(x, z).iter().rposition(|b| b.is_solid()).map_or(0, |y| y as i32)
     }

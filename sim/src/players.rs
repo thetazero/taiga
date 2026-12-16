@@ -12,7 +12,7 @@ use crate::heat::Here;
 use crate::ladders::Hold;
 use crate::player::Input;
 use crate::sleds::Puller;
-use crate::{ChunkPos, Flat, Hands, Inventory, Line, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals};
+use crate::{ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,11 @@ impl Motion {
 }
 
 impl Motion {
+    fn is_finite(&self) -> bool {
+        let Self { pos, velocity, fell, rise, crouched, .. } = self;
+        pos.raw().is_finite() && velocity.is_finite() && (fell + rise + crouched).is_finite()
+    }
+
     /// Whether that's somewhere a client may have its player, who was last known to be here.
     pub(crate) fn is_near(&self, pos: Point) -> bool {
         self.pos.distance(pos) < AHEAD
@@ -104,7 +109,7 @@ own! {
     hurt_by: &'static str = vitals::FROZE,
     inventory: Inventory = Inventory::default(),
     hands: Hands = Hands::default(),
-    open_chest: Option<IVec3> = None,
+    open_chest: Option<OpenChest> = None,
     line: Option<Line> = None,
     winters: u32 = 0,
     won: bool = false,
@@ -138,17 +143,22 @@ pub struct Someone<'a> {
     pub hands: &'a Hands,
     pub line: Option<&'a Line>,
     pub sleep: Option<&'a Sleep>,
-    /// Whether they're alive, and not looking at the end of the winter.
+    /// Whether they're alive, and neither looking at the end of the winter nor only around.
     pub is_up: bool,
     pub is_dead: bool,
     pub(crate) input: &'a Input,
+}
+
+/// Whether someone is alive, and neither looking at the end of the winter nor only around.
+fn is_up(is_dead: bool, won: bool, player: &Player) -> bool {
+    !is_dead && !won && !player.is_spectating()
 }
 
 impl Person {
     fn seen(&self) -> Someone<'_> {
         let Self { id, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
-        let is_up = !is_dead && !self.won && !player.is_spectating();
+        let is_up = is_up(is_dead, self.won, player);
         Someone { id: *id, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
     }
 }
@@ -203,8 +213,8 @@ impl Sim {
     }
 
     /// Whether the player is alive, and neither looking at the end of the winter nor only around.
-    pub(crate) fn is_up(&self) -> bool {
-        self.death.is_none() && !self.won && !self.player.is_spectating()
+    pub fn is_up(&self) -> bool {
+        is_up(self.death.is_some(), self.won, &self.player)
     }
 
     /// The one whose turn it is.
@@ -271,7 +281,12 @@ impl Sim {
 
     /// Whether any part of a player is in a cell.
     pub(crate) fn someone_overlaps(&self, cell: IVec3) -> bool {
-        self.everyone().any(|p| p.player.overlaps(cell))
+        self.someone_overlaps_under(cell, f32::INFINITY)
+    }
+
+    /// The same, for those whose feet are lower than this. Nothing is left of the dead.
+    pub(crate) fn someone_overlaps_under(&self, cell: IVec3, top: f32) -> bool {
+        self.everyone().any(|p| !p.is_dead && p.player.overlaps(cell) && p.player.stands_at().y < top)
     }
 
     /// Do something for each player, as if it were their turn.
@@ -351,7 +366,6 @@ impl Sim {
     /// The player is here from now on.
     fn arrive(&mut self, is_new: bool) {
         self.moves += 1;
-        // However many times they've been around the world.
         let p = self.player.pos.floor().as_ivec3();
         // So that they don't fall through what isn't there yet.
         self.world.prepare(p.x, p.z);
@@ -394,6 +408,7 @@ impl Sim {
         if self.player.is_spectating() {
             self.player.spectate();
         }
+        self.heat.leave_room();
         self.leave_seat();
         self.let_go();
         self.clear_cursor();
@@ -444,7 +459,7 @@ impl Sim {
         self.uses = steps.iter().filter_map(|step| Some((step.used?, step.went?.0))).collect();
         if self.walks() {
             for step in steps {
-                match step.went.filter(|w| w.1 == self.moves && w.0.pos.raw().is_finite()) {
+                match step.went.filter(|w| w.1 == self.moves && w.0.is_finite()) {
                     // Each player's own computer knows best, or they'd be put back again and again when it's slow to
                     // tell.
                     Some((went, _)) => went.give(&mut self.player),
@@ -718,5 +733,35 @@ mod tests {
         sim.boats.push(boat);
         sim.part(FRIEND);
         assert_eq!(sim.boats[0].rowers, [(UNNAMED, (0, 0))]);
+    }
+
+    #[test]
+    fn whoever_comes_back_is_in_none_of_the_rooms_of_before() {
+        let mut sim = two(3.0);
+        friend(&mut sim, |sim| sim.heat.learn(None, Some(crate::heat::Here::in_room(7))));
+        sim.part(FRIEND);
+        sim.join(FRIEND);
+        assert!(friend(&mut sim, |sim| sim.heat.room().is_none()));
+        ticks(&mut sim, 2);
+    }
+
+    #[test]
+    fn only_bodies_are_in_the_way() {
+        let mut sim = two(6.0);
+        let cell = |sim: &mut Sim| friend(sim, |sim| sim.player.pos.floor().as_ivec3());
+        let body = cell(&mut sim);
+        friend(&mut sim, |sim| {
+            sim.player.spectate();
+            sim.player.pos += Vec3::new(0.0, 10.0, 0.0);
+        });
+        let eye = cell(&mut sim);
+        assert!(!sim.someone_overlaps(eye) && sim.someone_overlaps(body));
+        assert!(!sim.is_occupied(eye, Block::Planks) && sim.is_occupied(body, Block::Planks));
+        friend(&mut sim, |sim| {
+            sim.player.spectate();
+            sim.hurt_player(1000.0, vitals::FELL);
+        });
+        ticks(&mut sim, 1);
+        assert!(!sim.someone_overlaps(body));
     }
 }

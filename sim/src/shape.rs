@@ -1,5 +1,6 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
+use crate::FLAT_SIDES;
 use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
@@ -258,7 +259,7 @@ fn turner(turner: Turner, along_x: bool) -> Part {
         // All of its cell, though it isn't a `Block::turner`.
         Turner::Engine(_) => (0.5, 0.5),
     };
-    let half = turned(Vec3::new(across, across, thick), along_x);
+    let half = turned(Vec3::new(thick, across, across), along_x);
     Part::new(0.5 - half, 0.5 + half)
 }
 
@@ -477,7 +478,7 @@ fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let top = if stacked { 1.0 } else { 0.97 };
     let post = Part::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, top, 0.625));
     let mut parts = vec![Part { capped: !stacked, ..post }];
-    for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+    for side in FLAT_SIDES {
         let next = next(side);
         if next.in_fence() || next.is_wall() {
             let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
@@ -506,7 +507,7 @@ fn brick_wall(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
         Part { min: turned(min, along_x), max: turned(max, along_x), capped: !is_full }
     };
     let across = (side, 1.0 - side);
-    let [east, west, south, north] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(joins);
+    let [east, west, south, north] = FLAT_SIDES.map(joins);
     let is_straight = east == west && south == north && east != south;
     if is_straight && (above == Block::Air || above.is_brick_wall()) {
         return vec![part((0.0, 1.0), across, top, east)];
@@ -862,7 +863,7 @@ impl Hung {
         self.place_on_leaf(Vec3::ZERO, Vec3::ZERO).min
     }
 
-    /// How far from its frame's edges of the cell the leaf begins and ends, up.
+    /// How high in the cell the leaf begins and ends.
     pub fn bottom_and_top(&self) -> (f32, f32) {
         (if self.is_top { 0.0 } else { 0.03 }, if self.has_top { 1.0 } else { 0.91 })
     }
@@ -908,7 +909,7 @@ pub struct FirePiece {
     pub turn: Mat3,
     /// From the middle of the cell's bottom.
     pub place: Vec3,
-    /// For anything else that's random about it: 4 and up.
+    /// For anything else that's random about it: 4 and up for a log, 5 and up for a stone.
     pub seed: u32,
 }
 
@@ -986,4 +987,20 @@ fn campfire(at: IVec3) -> Vec<Part> {
     let mut pile = bounds(&above);
     pile.min.y = ring.max.y;
     vec![ring, pile]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_turns_lies_along_its_axis() {
+        let size = |block| {
+            let part = parts(block, IVec3::ZERO, |_| Block::Air)[0];
+            part.max - part.min
+        };
+        let (along_z, along_x) = (size(Block::Axle), size(Block::AxleX));
+        assert!(along_z.z == 1.0 && along_z.x < 0.5, "{along_z}");
+        assert!(along_x.x == 1.0 && along_x.z < 0.5, "{along_x}");
+    }
 }

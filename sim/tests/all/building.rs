@@ -17,11 +17,6 @@ fn on_ground() -> (Sim, IVec3) {
     (sim, feet)
 }
 
-fn look_at(sim: &mut Sim, at: impl Into<Point>) {
-    let to = (at.into() - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
-}
-
 /// A block with something on it, two blocks away. It's dug out from the side.
 fn dig_out_under(on_top: Block) -> (Sim, IVec3) {
     let (mut sim, feet) = on_ground();
@@ -31,7 +26,7 @@ fn dig_out_under(on_top: Block) -> (Sim, IVec3) {
     if on_top.fire() > 0.0 {
         sim.fires.insert(p + IVec3::Y, 500.0);
     }
-    look_at(&mut sim, p.as_vec3() + 0.5);
+    sim.player.look_at(p.as_vec3() + 0.5);
     assert_eq!(sim.target().map(|t| t.pos), Some(p));
     for _ in 0..600 {
         if sim.world.at(p) == Some(Block::Air) {
@@ -80,7 +75,7 @@ fn a_torch_is_put_in_place_of_tall_grass() {
         sim.world.set(p, Block::TallGrass5);
         sim.world.set(p + IVec3::Y, Block::TallGrassTop5);
         sim.inventory.add(TORCH, 1);
-        look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, up, 0.5));
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, up, 0.5));
         sim.tick(&Input { use_held: true, ..Default::default() });
         assert!(sim.world.at(p).is_some_and(|b| b.torch().is_some()), "{up}: {:?}", sim.world.at(p));
         assert_eq!(sim.world.at(p + IVec3::Y), Some(Block::Air));
@@ -92,7 +87,7 @@ fn nothing_is_taken_out_of_a_crate_without_room_for_it() {
     let (mut sim, feet) = on_ground();
     let p = feet - IVec3::Z * 2;
     sim.world.set(p, Block::Crate);
-    look_at(&mut sim, p.as_vec3() + 0.5);
+    sim.player.look_at(p.as_vec3() + 0.5);
     sim.inventory.add(Item::Stick, 100);
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());

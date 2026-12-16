@@ -10,9 +10,10 @@ use crate::copper;
 use crate::craters;
 use crate::depths;
 use crate::iron;
+use crate::lairs;
 use crate::lakes::{self, Basin};
 use crate::mountains::{self, Mountain};
-use crate::noise::{fractal_over, noise_over, place_hash, place_hash01, smoothstep};
+use crate::noise::{fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
 use crate::rivers::{self, Tier};
 use crate::soil::{self, BARELY, Soil};
 use crate::torus::{self, AROUND, wrap};
@@ -75,15 +76,11 @@ fn seabed(height: f32, sunk: f32) -> f32 {
         return height;
     }
     let level = WATER_LEVEL as f32 - SEABED * under / (SEABED + under);
-    mix(height, level, smoothstep(0.0, 10.0, sunk))
+    mix([height, level], smoothstep(0.0, 10.0, sunk))
 }
 
 /// The depth that the ocean gets close to, in blocks.
 const SEABED: f32 = 45.0;
-
-fn mix(a: f32, b: f32, t: f32) -> f32 {
-    a + (b - a) * t
-}
 
 /// The y of the highest ground block in a column, or of the boulder that lies there.
 pub fn ground(seed: u32, x: i32, z: i32) -> i32 {
@@ -257,12 +254,12 @@ fn lie_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     if shore.from < 0.0 { height } else { craters::shape(seed, x, z, lakes::shape(seed, x, z, height)) }
 }
 
-/// The same, without the hollows of smaller lakes.
+/// The same, without the hollows of smaller lakes, and without craters.
 pub(crate) fn lie_without_hollows(seed: u32, x: f32, z: f32) -> f32 {
     smooth_by(seed, x, z, &Shore::new(seed, x, z))
 }
 
-/// The same, without craters either. `None` in big lakes and the ocean.
+/// The same, but `None` in big lakes and the ocean.
 pub(crate) fn dry_land(seed: u32, x: f32, z: f32) -> Option<f32> {
     let shore = Shore::new(seed, x, z);
     (!shore.is_lake(seed, x, z)).then(|| smooth_by(seed, x, z, &shore))
@@ -297,8 +294,8 @@ fn smooth_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
         let wet = noise_over(seed ^ 0xB07, x, z, 17.0);
         let pool = smoothstep(0.22, 0.4, wet) * smoothstep(POOLS, 1.0, bog);
         let hummock = smoothstep(0.1, -0.1, wet) * noise_over(seed ^ 0xB08, x, z, 9.0).max(0.0);
-        let flat = mix(0.6 + 1.2 * hummock, -3.5, pool);
-        height = mix(height, flat, bog);
+        let flat = mix([0.6 + 1.2 * hummock, -3.5], pool);
+        height = mix([height, flat], bog);
     }
     WATER_LEVEL as f32 + height
 }
@@ -339,7 +336,7 @@ fn rugged(seed: u32, x: f32, z: f32, shore: &Shore, away: f32, height: f32) -> (
     let foot = height - mountains::plain(seed, x, z, range);
     let Mountain { rise, open } = mountains::shape(seed, x, z, |x, z| range_by(seed, x, z, &Shore::new(seed, x, z)));
     let open = open.filter(|_| near == 1.0).map(|o| [(foot + o[0]) as i32 + 1, (foot + o[1]) as i32]);
-    (mix(height, foot + rise, near), open)
+    (mix([height, foot + rise], near), open)
 }
 
 /// How boggy it is, 0 to 1: in lowland that's hardly hilly, away from lakes, but not far up from them.
@@ -771,6 +768,10 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
             }
         }
     }
+    let top = |x: i32, z: i32| tops[((x - ox) * SIZE + z - oz) as usize];
+    for (x, z, high) in lairs::ice(seed, (ox, oz), SIZE, top) {
+        (top(x, z) + 1..=top(x, z) + high).for_each(|y| chunk.set(x - ox, y, z - oz, Block::IceBlock));
+    }
     chunk
 }
 
@@ -808,7 +809,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
             _ => false,
         }
     };
-    // As do low shrubs.
+    // Low shrubs grow in patches.
     let shrub = || {
         let share = match ground {
             Block::Moss | Block::Needles => 0.6,
@@ -1017,6 +1018,11 @@ impl Species {
         if fit < 1.0 && self != Species::BogSpruce { ((height as f32 * fit) as i32).max(4).min(height) } else { height }
     }
 
+    /// Whether its leaves turn yellow, and fall before winter.
+    pub fn loses_leaves(self) -> bool {
+        matches!(self, Species::Birch | Species::YoungBirch | Species::Larch | Species::YoungLarch)
+    }
+
     /// How much of the top of one is only leaves.
     pub(crate) fn tip(self) -> i32 {
         match self {
@@ -1033,13 +1039,29 @@ impl Tree {
         Self { x: self.x + by.x, z: self.z + by.y, ..self }
     }
 
+    /// Whether it stands in this column, of all those that have the same coordinates around the world.
+    pub(crate) fn is_at(&self, x: i32, z: i32) -> bool {
+        (self.x, self.z) == (x, z)
+    }
+
+    /// The lowest log.
+    pub(crate) fn foot(&self) -> IVec3 {
+        IVec3::new(self.x, self.y + 1, self.z)
+    }
+
+    /// From there up to its top, which may be only leaves.
+    pub(crate) fn column(&self) -> impl Iterator<Item = IVec3> {
+        let Self { x, y, z, height, .. } = *self;
+        (1..=height).map(move |dy| IVec3::new(x, y + dy, z))
+    }
+
     /// The logs of its trunk.
     pub(crate) fn trunk(&self) -> impl Iterator<Item = IVec3> {
         let Self { x, y, z, height, species } = *self;
         (1..=(height - species.tip()).max(1)).map(move |dy| IVec3::new(x, y + dy, z))
     }
 
-    /// `height` is where the trunk ends, or what hides its end.
+    /// Put all its blocks. Its `height` is where the trunk ends, or what hides its end.
     pub(crate) fn put(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
         let Self { x, y, z, height, species } = *self;
         let top = y + height;
@@ -1205,7 +1227,7 @@ fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)
         top == y && soft && !by_water(seed, x, z)
     };
     let blocked = |&IVec3 { x, z, .. }: &IVec3| {
-        tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)).is_some_and(|t| (t.x, t.z) == (x, z))
+        tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)).is_some_and(|t| t.is_at(x, z))
     };
     (cells.iter().all(lies) && !cells.iter().any(blocked)).then_some((cells, block))
 }

@@ -65,9 +65,9 @@ pub struct World {
     pub(crate) snowed: ByChunk<f64>,
     /// Loaded chunks that have the snow they should.
     pub(crate) caught_up: HashSet<ChunkPos>,
-    /// Chunks as they were before snow that isn't in the log yet: their blocks, and what was buried.
     /// Snow that may have nothing under it any more.
     pub(crate) unsettled: PlaceSet<IVec3>,
+    /// Chunks as they were before snow that isn't in the log yet: their blocks, and what was buried.
     pub(crate) before_snow: HashMap<ChunkPos, (Arc<Chunk>, Places<IVec3, u8>)>,
     /// Loaded chunks where snow is yet to slide off steep ground.
     pub(crate) unslid: HashSet<ChunkPos>,
@@ -96,7 +96,7 @@ pub struct World {
     pub(crate) unhung: PlaceSet<IVec3>,
     /// Ladders, rails and campfires that water took, and where, as they're carried.
     pub(crate) washed_away: Vec<(IVec3, Block)>,
-    /// The weight of what's in crates and on racks, as of `Sim::weigh_stored`.
+    /// The weight of what's in crates and chests and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: Places<IVec3, f32>,
     /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
     pub(crate) beavers_work: HashMap<ChunkPos, Places<IVec3, Block>>,
@@ -523,6 +523,9 @@ impl World {
             self.turners.find_in(pos, &chunk);
         }
         self.chunks.insert(pos, chunk);
+        if self.beavers_work.contains_key(&pos) {
+            self.unsurveyed.insert(pos);
+        }
     }
 
     /// Let go of the other chunks.
@@ -623,9 +626,6 @@ impl World {
             let wanted = chunks_from(centers, pos) <= keep || self.kept.contains(&pos);
             if wanted && !self.chunks.contains_key(&pos) {
                 self.add_chunk(pos, chunk);
-                if self.beavers_work.contains_key(&pos) {
-                    self.unsurveyed.insert(pos);
-                }
                 self.fall_behind(pos);
                 if !self.changed.contains_key(&pos) {
                     self.snowed.remove(&pos);
@@ -693,9 +693,6 @@ impl World {
         for &pos in &loaded {
             let chunk = self.land.make(pos);
             self.add_chunk(pos, chunk);
-            if self.beavers_work.contains_key(&pos) {
-                self.unsurveyed.insert(pos);
-            }
         }
         for pos in loaded {
             self.grow(pos);

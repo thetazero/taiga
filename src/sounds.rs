@@ -2,11 +2,13 @@
 
 mod birds;
 mod deer;
+mod dragon;
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use taiga_sim::animals::Kind;
+use taiga_sim::noise::smoothstep;
 use taiga_sim::songs::Song as Tune;
 use taiga_sim::{Material, Sound};
 
@@ -85,11 +87,7 @@ fn each(seconds: f32, mut sample: impl FnMut(f32) -> f32) -> Vec<f32> {
 
 /// Rises to 1 in `attack` seconds, and falls back to 0 in the last `release`.
 fn envelope(t: f32, length: f32, attack: f32, release: f32) -> f32 {
-    let smooth = |x: f32| {
-        let x = x.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
-    smooth(t / attack) * smooth((length - t) / release)
+    smoothstep(0.0, 1.0, t / attack) * smoothstep(0.0, 1.0, (length - t) / release)
 }
 
 /// Something dull and heavy.
@@ -783,7 +781,7 @@ pub fn all() -> Vec<Sound> {
         Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Cut, Eat, Snap, Howl, Growl,
         Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
-    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
+    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap, Roar, WingBeat, ColdBreath]);
     all.push(Seet);
     for (i, kind) in Kind::SONGBIRDS.into_iter().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -846,6 +844,9 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Seet => birds::seet(random),
         Sound::Honk => birds::honk(random),
         Sound::Buzz => buzz(random),
+        Sound::Roar => dragon::roar(random),
+        Sound::WingBeat => dragon::wing_beat(random),
+        Sound::ColdBreath => dragon::cold_breath(random),
     };
     normalize(&mut out);
     out
@@ -898,6 +899,9 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Seet => (0.12, 40.0),
         Sound::Honk => (0.7, 240.0),
         Sound::Buzz => (0.2, 18.0),
+        Sound::Roar => (1.0, 260.0),
+        Sound::WingBeat => (0.6, 90.0),
+        Sound::ColdBreath => (0.75, 70.0),
     }
 }
 

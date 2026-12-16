@@ -3,9 +3,11 @@
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::generate::{self, Tree};
+use crate::lairs::{self, Lair};
 use crate::rivers::{self, Run, Spring, Stretch};
 use crate::{Block, lakes};
 use std::rc::Rc;
+use std::sync::Arc;
 
 pub(crate) trait Terrain: Send + Sync {
     fn chunk(&self, pos: ChunkPos) -> Chunk;
@@ -23,6 +25,8 @@ pub(crate) trait Terrain: Send + Sync {
     fn berries(&self, x: i32, z: i32, ground: Block) -> f32;
     /// The caves that may reach into a square, given its lowest corner and its width.
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>>;
+    /// Where dragons live, if any of that may be within so many blocks of a column.
+    fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>>;
     /// The springs in the basins around a column, the nearest first.
     fn springs(&self, x: i32, z: i32) -> Vec<Spring>;
     /// The rivers within so many blocks of a column, and some that are farther.
@@ -76,6 +80,10 @@ impl Terrain for Generated {
 
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
         caves::near(self.0, x, z, width)
+    }
+
+    fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>> {
+        if lairs::may_be_near(z, far) { lairs::all(self.0) } else { Arc::default() }
     }
 
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {

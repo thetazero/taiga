@@ -1,6 +1,7 @@
 use crate::TICK;
 use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
 use crate::bees::STUNG;
+use crate::dragons::KILLED_BY_DRAGON;
 use serde::{Deserialize, Serialize};
 
 /// Without clothes, the player warms up when it feels warmer than this, and gets colder when it doesn't.
@@ -27,7 +28,8 @@ pub(crate) const STARVED: &str = "You starved.";
 
 /// What the player died of, from a save or a server. If it's no longer in the game, they froze.
 pub(crate) fn death_named(death: &str) -> &'static str {
-    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR, STUNG];
+    let attacked = [KILLED_BY_WOLVES, KILLED_BY_BEAR, KILLED_BY_DRAGON, STUNG];
+    let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRUSHED].into_iter().chain(attacked);
     deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
 }
 
@@ -73,7 +75,8 @@ pub fn warming_in_water(water: f32) -> f32 {
 }
 
 impl Vitals {
-    /// `warming` is how fast warmth changes, per second, and `exertion` is how much food moving takes, compared to just living. Returns what the player died of, if they did.
+    /// `warming` is how fast warmth changes, per second, and `exertion` is how much food moving takes, compared to just
+    /// living. Returns what the player died of, if they did.
     pub(crate) fn tick(
         &mut self,
         warming: f32,
