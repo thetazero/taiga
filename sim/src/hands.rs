@@ -361,6 +361,12 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     }
 }
 
+/// The same for all of it: also the bush that berries were picked from.
+pub(crate) fn all_drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
+    let bush = block.bush().filter(|b| b.1).map(|(berry, _)| drops(berry.bush(false), p));
+    drops(block, p).into_iter().chain(bush.into_iter().flatten()).collect()
+}
+
 impl Block {
     /// Whether it's a plant that's picked by hand.
     fn is_picked(self) -> bool {
@@ -369,20 +375,6 @@ impl Block {
             || (self.is_crop() && !self.is_ripe_crop())
             || (self.is_bush() && !self.is_ripe_bush());
         self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
-    }
-
-    /// Whether what's placed where this is takes its place.
-    pub(crate) fn makes_way(self) -> bool {
-        let is_grass = (self.is_tall_grass() && !self.is_wild_crop()) || self.snowy_grass().is_some();
-        // Sticks are all over the forest.
-        let is_common = is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Sticks);
-        is_common || self.is_thin_snow() || self == Block::LooseDirt
-    }
-
-    /// Whether it's small, but nobody would want to lose it by building over it.
-    fn is_worth_having(self) -> bool {
-        // Webs don't make way either, or it would be easy to get out of them. But they can be built against.
-        self.is_plant() && !self.is_spun() && !self.makes_way()
     }
 }
 
@@ -928,10 +920,7 @@ impl Sim {
             if let Some(on_it) = self.world.at(above)
                 && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
             {
-                let mut dropped = if breaks(on_it) { drops(on_it, above) } else { vec![] };
-                if let Some((berry, true)) = on_it.bush() {
-                    dropped.extend(drops(berry.bush(false), above));
-                }
+                let dropped = if breaks(on_it) { all_drops(on_it, above) } else { vec![] };
                 for (item, count) in dropped {
                     self.drop_item(item, Batch { rot: 0.0, count }, above.as_vec3() + 0.5);
                 }
@@ -1311,9 +1300,9 @@ impl Sim {
         if self.is_in_the_way(target.pos) {
             return Vec::new();
         }
-        let replaces = self.world.at(target.pos).is_some_and(Block::makes_way);
+        let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| b == Block::Air || b.is_water() || b.makes_way();
+        let room = |b: Block| b.is_water() || b.has_room();
         let top = block.is_cut() && !replaces && self.is_high(target);
         if block.is_slab()
             && let Some(p) = self.completed(if top { block.other_slab() } else { block }, target)
@@ -1374,15 +1363,16 @@ impl Sim {
     }
 
     /// Whether something worth having is here, so that nothing is built there, nor against it. Under a whole block of snow
-    /// it's only snow to build on.
+    /// it's only snow to build on. Nor is anything built over webs, or it would be easy to get out of them, but they can be
+    /// built against.
     pub(crate) fn is_in_the_way(&self, p: IVec3) -> bool {
-        self.world.at(p).is_some_and(Block::is_worth_having) && self.world.buried(p) < 8
+        self.world.at(p).is_some_and(|b| b.is_worth_having() && !b.is_spun()) && self.world.buried(p) < 8
     }
 
     /// Which way an engine faces that's put there: away from the side of what it's against, or else from the player.
     fn engine_way(&self, target: Target) -> IVec3 {
         let out = target.front - target.pos;
-        let replaces = self.world.at(target.pos).is_some_and(Block::makes_way);
+        let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
         if replaces || out.y != 0 || out == IVec3::ZERO { self.player.way() } else { out }
     }
 
@@ -1411,7 +1401,7 @@ impl Sim {
     /// A door here, up from this cell or else from the one below, if there's room.
     fn placed_door(&self, door: Block, pos: IVec3) -> Vec<(IVec3, Block)> {
         let fits = |p: IVec3| {
-            let room = |b: Block| b == Block::Air || b.is_water() || b.makes_way();
+            let room = |b: Block| b.is_water() || b.has_room();
             (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, door)
         };
         let bottom = [pos, pos - IVec3::Y].into_iter().find(|&p| fits(p) && fits(p + IVec3::Y));
@@ -1591,34 +1581,6 @@ mod tests {
     #[test]
     fn every_wood_takes_as_long_to_break() {
         assert!(Block::ALL.iter().all(|&b| dig_time(b) == dig_time(b.in_spruce())));
-    }
-
-    #[test]
-    fn only_what_nobody_would_miss_makes_way() {
-        use Block::*;
-        for block in [TallGrass1, TallGrass5, TallGrassTop5, Fireweed, SnowyGrass3, Shrub, Sedge, Sticks, Snow3] {
-            assert!(block.makes_way() && !block.is_worth_having(), "{block:?}");
-        }
-        for block in [
-            CopperNugget,
-            IronNugget,
-            Pebbles,
-            Mushroom,
-            BlueberryBush,
-            RipeBlueberryBush,
-            SpruceSapling,
-            Barley1,
-            RipeTurnip,
-            WildFlax,
-            Nest,
-            DragonNest,
-            Hive,
-        ] {
-            assert!(!block.makes_way() && block.is_worth_having(), "{block:?}");
-        }
-        // Webs can be built against, but not over.
-        assert!(!Web.makes_way() && !Web.is_worth_having());
-        assert!(!Stone.makes_way() && !Stone.is_worth_having());
     }
 
     #[test]

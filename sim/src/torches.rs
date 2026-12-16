@@ -193,10 +193,9 @@ impl Sim {
         if self.is_in_the_way(target.pos) {
             return None;
         }
-        let replaces = self.world.at(target.pos).is_some_and(Block::makes_way);
+        let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| b == Block::Air || b.makes_way();
-        if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
+        if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(Block::has_room) {
             return None;
         }
         // On the ground, if not on what's looked at.

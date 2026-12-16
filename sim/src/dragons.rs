@@ -745,9 +745,7 @@ impl Sim {
         let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
         let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
         cells.sort_by_key(|c| (c.y, c.length_squared()));
-        let takes = |world: &World, p: IVec3| {
-            world.at(p).is_some_and(|b| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::Water)
-        };
+        let takes = |world: &World, p: IVec3| world.at(p).is_some_and(|b| b.can_be_crushed() || b == Block::Water);
         let sides = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
         let mut is_first = true;
         for p in cells.into_iter().map(|c| middle + c) {

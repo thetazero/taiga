@@ -897,10 +897,7 @@ impl Sim {
         while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(bears)) {
             p.y += 1;
         }
-        let gives_way = |b: Block| {
-            let snow = b.is_thin_snow() || b == Block::Snow;
-            b == Block::Air || b.is_water() || b.is_plant() || snow || b == Block::LooseDirt
-        };
+        let gives_way = |b: Block| b.can_be_crushed() || b.is_water() || b == Block::Snow;
         let room = self.world.at(p).is_some_and(gives_way);
         self.crash(falling.block, p);
         match falling.block.rubble().filter(|&b| room && !self.is_occupied(p, b)) {

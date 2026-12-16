@@ -1052,23 +1052,16 @@ impl Sim {
         if stays { f32::INFINITY } else { UNLOADING }
     }
 
-    /// Where a crate from a sled goes: on the ground by it, as close to the player as there's room.
+    /// Where a crate from a sled goes: by the player, but not in the way of the sled.
     fn spot_by(&self, i: usize) -> Option<IVec3> {
         let sled = &self.sleds[i];
-        let middle = sled.cell();
-        let (n, beside) = if sled.kind.couples() { (3, CAR_WIDTH / 2.0 + 0.6) } else { (2, 1.2) };
-        let around = (-n..=n).flat_map(|x| (-1..=1).flat_map(move |y| (-n..=n).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3, from: Point| from.distance(center(*p));
-        let off = |p: &IVec3| sled.to(center(*p)).length();
-        let is_free = |p: &IVec3| self.takes_crate(*p) && off(p) > beside;
-        let spots = around.map(|d| middle + d).filter(is_free);
-        spots.min_by(|a, b| far(a, self.player.pos).total_cmp(&far(b, self.player.pos)))
+        let beside = if sled.kind.couples() { CAR_WIDTH / 2.0 + 0.6 } else { 1.2 };
+        self.spot_by_player(|p| sled.to(center(p)).length() > beside)
     }
 
     /// Whether there's room for a crate here, on the ground.
     pub(crate) fn takes_crate(&self, p: IVec3) -> bool {
-        let room = |b: Block| b == Block::Air || b.makes_way();
-        self.world.at(p).is_some_and(room)
+        self.world.at(p).is_some_and(Block::has_room)
             && self.world.buried(p) < 8
             && self.world.at(p - IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_thin_snow() && !b.has_step())
             && !self.is_occupied(p, Block::Crate)
@@ -1112,6 +1105,26 @@ mod tests {
     use super::*;
     use crate::Metal;
     use crate::rails::resists;
+
+    #[test]
+    fn a_full_crate_lands_near_the_player_and_not_against_the_sled() {
+        let mut sim = crate::made::sim(1, 1);
+        let p = IVec3::Y * (crate::made::GROUND + 20);
+        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
+        }
+        let at = |x: i32| (p + IVec3::X * x).as_vec3() + Vec3::new(0.5, GAP, 0.5);
+        sim.sleds.push(Sled::at(at(0), 0.0));
+        for x in [2, 5] {
+            sim.player.pos = at(x).into();
+            let spot = sim.spot_by(0).expect("there's room");
+            assert!(sim.player.pos.distance(center(spot)) < 2.0, "{x}: {spot}");
+            assert!(sim.sleds[0].to(center(spot)).length() > 1.2, "{x}: {spot}");
+        }
+        // Not where the player isn't.
+        sim.player.pos = at(20).into();
+        assert_eq!(sim.spot_by(0), None);
+    }
 
     #[test]
     fn they_are_light_afloat_but_not_once_they_sink() {

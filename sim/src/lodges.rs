@@ -585,6 +585,7 @@ impl World {
         let Some(here) = self.known_chunk(pos).map(|c| c.get(x, p.y, z)).filter(|&b| gives_way(b, block)) else {
             return;
         };
+        self.break_up(p, here);
         let loaded = self.chunks.contains_key(&pos);
         let Some(chunk) = self.chunk_mut(pos) else { return };
         chunk.set(x, p.y, z, block);

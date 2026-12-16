@@ -83,13 +83,6 @@ impl World {
             self.unhung.extend(on_it);
         }
     }
-
-    /// A block changed. If water took what was put there, that isn't lost.
-    pub(crate) fn wash_away(&mut self, p: IVec3, before: Block, after: Block) {
-        if after.is_water() && (before.is_ladder() || before.rails().is_some() || before.is_campfire()) {
-            self.washed_away.push((p, before.as_carried()));
-        }
-    }
 }
 
 impl Player {
@@ -128,10 +121,7 @@ impl Sim {
     /// The ladder there would be if one is placed: on the wall that's looked at, or else the one ahead. One that's used
     /// on another makes that longer: up, or else down.
     pub(crate) fn placed_ladder(&self, held: Block, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
-        let room = |p: IVec3| {
-            let gives_way = |b: Block| b == Block::Air || b.makes_way();
-            (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(gives_way)
-        };
+        let room = |p: IVec3| (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(Block::has_room);
         let holds = |p: IVec3, on: IVec3| self.world.at(p + on).is_some_and(Block::holds_ladder);
         // Those who are on one look past it, at the wall.
         let ladder = [target.pos, pos].into_iter().find_map(|p| Some((p, self.world.at(p).filter(|b| b.is_ladder())?)));
@@ -151,9 +141,6 @@ impl Sim {
 
     /// Ladders come down when their wall is gone, and what water took floats up.
     pub(crate) fn tick_ladders(&mut self) {
-        for (p, block) in std::mem::take(&mut self.world.washed_away) {
-            self.drop_item(Item::Block(block), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
-        }
         for p in std::mem::take(&mut self.world.unhung) {
             let Some(block) = self.world.at(p) else { continue };
             // Someone may have taken it.
@@ -196,22 +183,6 @@ mod tests {
         let gone = Hold::next(held, None).unwrap();
         assert!(gone.firm < 1.0 && gone.on == IVec3::X);
         assert_eq!((after(held, None), Hold::next(None, None)), (None, None));
-    }
-
-    #[test]
-    fn water_takes_what_was_put_there_but_not_for_good() {
-        let mut world = crate::made::world(1, 1);
-        world.prepare(0, 0);
-        let p = IVec3::Y * (crate::made::GROUND + 5);
-        let built = [Block::SteelRails, Block::PineLadder.hung_on(IVec3::X), Block::of_fire(100.0)];
-        for block in built.into_iter().chain([Block::Shrub]) {
-            world.set(p, block);
-            world.set(p, Block::Air);
-            world.set(p, block);
-            world.set(p, Block::Water);
-        }
-        let taken: Vec<_> = world.washed_away.iter().map(|(_, block)| *block).collect();
-        assert_eq!(taken, [Block::SteelRails, Block::PineLadder, Block::Campfire]);
     }
 
     #[test]
