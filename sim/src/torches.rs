@@ -1,6 +1,6 @@
-//! Torches: they light up the dark for a while, held or on a wall, until they've burned down or get wet. Candles are the
-//! same, but dimmer, and last far longer. What's said here of torches goes for both. Only tallow
-//! candles smoke.
+//! Torches: they light up the dark for a while, held, on the ground or on a wall, until they've burned down or get wet.
+//! Candles are the same, but dimmer, last far longer, and don't go on walls. What else is said here of torches goes for
+//! both. Only tallow candles smoke.
 
 use crate::block::Torch;
 use crate::chunk::HEIGHT;

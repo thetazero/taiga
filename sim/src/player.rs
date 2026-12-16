@@ -134,14 +134,14 @@ impl Player {
         (self.yaw, self.pitch) = (heading::yaw(way), way.y.asin());
     }
 
-    /// Be turned by the boat that they're in.
+    /// Be turned by the boat or cart that they're in.
     pub(crate) fn turn_along(&mut self, by: f32) {
         self.yaw = (self.yaw + by).rem_euclid(std::f32::consts::TAU);
         self.turned += by;
     }
 
     /// Their yaw as it's drawn, `t` (0 to 1) of the way from the last tick to this one. They look around at once, but turn
-    /// evenly with their boat.
+    /// evenly with their boat or cart.
     pub fn facing(&self, t: f32) -> f32 {
         self.yaw - self.turned * (1.0 - t)
     }
@@ -163,7 +163,7 @@ impl Player {
         if look.x.abs() > look.z.abs() { IVec3::X * look.x.signum() as i32 } else { IVec3::Z * look.z.signum() as i32 }
     }
 
-    /// Where the eyes are, `t` (0 to 1) of the way from the last tick to this one.
+    /// Whether they only look around the world, while their body waits.
     pub fn is_spectating(&self) -> bool {
         self.body.is_some()
     }
@@ -189,6 +189,7 @@ impl Player {
         self.velocity = Vec3::ZERO;
     }
 
+    /// Where the eyes are, `t` (0 to 1) of the way from the last tick to this one.
     pub fn eye(&self, t: f32) -> Point {
         self.previous_pos.lerp(self.pos, t) + Vec3::Y * (EYE_HEIGHT - CROUCHES * self.crouched - self.rise)
     }

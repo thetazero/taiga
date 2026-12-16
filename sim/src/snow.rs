@@ -163,7 +163,7 @@ type Melt<'a> = &'a dyn Fn(&World, IVec3) -> f32;
 /// How high the step of what has one is, in layers: where those in their cell begin.
 const LOWER_STEP: u8 = 4;
 
-/// How high each column reaches, in a chunk and `MARGIN` around it: the highest y that isn't air.
+/// How high each column reaches, in a chunk and `MARGIN` around it: see `World::highest`.
 struct Heights {
     origin: IVec3,
     heights: Vec<i32>,
@@ -357,7 +357,7 @@ impl World {
         self.at(p).is_some_and(Block::has_step)
     }
 
-    /// The same, without counting the step of what has one.
+    /// The same as `snow_at`, without counting the step of what has one.
     pub(crate) fn layers_at(&self, p: IVec3) -> Option<(u8, bool)> {
         let (layers, packed) = self.snow_at(p)?;
         Some((if self.has_step(p) { layers.saturating_sub(LOWER_STEP) } else { layers }, packed))
@@ -737,8 +737,8 @@ impl World {
             let p = p - corner;
             (-margin..SIZE + margin).contains(&p.x) && (-margin..SIZE + margin).contains(&p.z)
         };
-        // Openings that start up to `reach` from the chunk matter, and go in that far. So does all that's open that far from
-        // the end of those, or else what's right beside it would seem to be deep inside.
+        // Openings that start up to as many blocks from the chunk as `UNDER_ROOFS` has matter, and go in that far. So does
+        // all that's open that far from the end of those, or else what's right beside it would seem to be deep inside.
         let (margin, width) = (Heights::MARGIN, Heights::WIDTH);
         let outside = |i: i32| {
             let p = corner + IVec3::new(i / width - margin, 0, i % width - margin);

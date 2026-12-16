@@ -219,7 +219,7 @@ impl<const N: usize> Rows<N> {
         Self { keys, expect, rows: Vec::new(), steps: Vec::new() }
     }
 
-    /// What one is expected to be, or how it differs from that, for `by`, which is the row as far as it's known.
+    /// What the nth number of a row is expected to be. `by` is the row as far as it's known.
     fn expected(&self, old: Option<usize>, last: &[i32; N], n: usize, by: &[i32; N]) -> i32 {
         let Some(old) = old else { return last[n] };
         let was = self.rows[old][n];

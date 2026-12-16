@@ -47,7 +47,7 @@ pub struct Seen {
     real: Option<(Point, Point)>,
 }
 
-/// What `Sim::foresee` can change.
+/// What `Sim::foresee` and `Sim::place_ahead` can change.
 struct Own {
     player: Player,
     inventory: Inventory,
@@ -283,9 +283,9 @@ impl Client {
         Self::of(link, seed, load_radius)
     }
 
-    /// Play a world that's elsewhere, by its address: a friend's that's open, or one on a separate server. Waits until it's there, or it's clear that it
-    /// isn't. `player` is who to be there, so that they find their things again. Without the right password, if it has one,
-    /// it refuses.
+    /// Play a world that's elsewhere, by its address: a friend's that's open, or one on a separate server. Waits until
+    /// it's there, or it's clear that it isn't. `player` is who to be there, so that they find their things again. Without
+    /// the right password, if it has one, it refuses.
     pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<Self, Refusal> {
         let (link, seed, load_radius) = Link::join(address, player, password)?;
         Ok(Self::of(link, seed, load_radius)?)
@@ -386,7 +386,7 @@ impl Client {
         self.opened.take_if(|opened| opened.is_err())?.err()
     }
 
-    /// How far it is from the last tick to the one that was taken in last, 0 to 1, for drawing in between.
+    /// How far it is from the tick before to the one that was taken in last, 0 to 1, for drawing in between.
     pub fn between(&self) -> f32 {
         (self.pace.since / TICK).min(1.0)
     }
@@ -1193,7 +1193,7 @@ mod tests {
         known: [NewsKnown; 2],
         input: Input,
         paused: bool,
-        /// Where they were in each frame, where the others were, and how many seconds a frame takes.
+        /// Where they were in each frame, and where the others were.
         drawn: Vec<Point>,
         others: Vec<Vec<Point>>,
     }

@@ -93,7 +93,7 @@ const AROUND = 32000.0;
 // How much snow lies on open ground, 0 to 1, at four heights; then, in the second half, how thick ice is on water of
 // three depths, and how much snow lies on it.
 @group(0) @binding(5) var cover: texture_2d<f32>;
-// How warm cells are, in two bytes, and how much what's seen of them is like the air at it instead. Alpha is 0 outdoors.
+// How warm cells are, in two bytes. Alpha is 0 outdoors.
 @group(0) @binding(6) var warmth: texture_3d<f32>;
 // How close blocks are to falling. 1 is about to.
 @group(0) @binding(7) var stresses: texture_3d<f32>;
@@ -1680,7 +1680,7 @@ fn cold_fragment(@builtin(position) clip: vec4f) -> @location(0) vec4f {
 
 // How many squares the surface of a whole world is made of, around it and around its tube.
 const GLOBE_GRID = vec2u(512u, 320u);
-// How far the middle of the tube is from that of the world, and how thick it is.
+// How far the middle of the tube is from that of the world, and half of how thick it is.
 const GLOBE_RING = 1.0;
 const GLOBE_TUBE = 0.45;
 // How high a block is. It's exaggerated.

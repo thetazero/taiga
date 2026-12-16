@@ -281,7 +281,7 @@ pub enum Question {
     Stress(ChunkPos),
     /// The same of what the player is about to place.
     StressOfPlacing,
-    /// All the water that moves.
+    /// All the water that moves, as far from the player as that's shown.
     Surfaces,
     /// What the water in a cell does, or else in one of the two below.
     Flowing(IVec3),

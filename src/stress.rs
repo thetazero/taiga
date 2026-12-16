@@ -11,7 +11,8 @@ use taiga_sim::{Block, Sim};
 
 /// How many chunks around the player it sees, along x and z. Past them, nothing shows any. The shader knows this too.
 const CHUNKS: i32 = 8;
-/// Every other time, how many until what's about to be placed is looked at again, though nothing seems to have changed.
+/// What's about to be placed gets its turn every other time. This is how many turns until it's looked at again, though
+/// nothing seems to have changed.
 const GHOST_TIMES: u32 = 5;
 /// How many times it asks until it does so about a chunk that didn't change.
 const TURN_TIMES: usize = 2;
@@ -102,7 +103,7 @@ impl Stress {
         }
     }
 
-    /// Whether something else is about to be placed, or there's nothing to be seen anymore.
+    /// Whether something is about to be placed whose stress may have changed. If nothing is, what was shown goes away.
     fn is_ghost_outdated(&mut self, sim: &Sim) -> bool {
         let of = (sim.placing(), sim.world.log().len());
         self.ghost_age += 1;

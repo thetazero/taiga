@@ -75,8 +75,8 @@ fn clip(mut polygon: Vec<Vec3>, by: &Face, normal: Vec3) -> Vec<Vec3> {
     polygon
 }
 
-/// Pairs of faces that flicker where they can be seen: the middle of where that is, and their textures. `solids` are
-/// what else hides them, besides the boxes among them.
+/// Pairs of faces that flicker where they can be seen: a point where they do, which way they face, and their textures.
+/// `solids` are what else hides them, besides the boxes among them.
 pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u8; 2])> {
     let faces: Vec<Face> = vertices.chunks_exact(4).map(|f| [0, 1, 2, 3].map(|i| f[i].pos.into())).collect();
     let normals: Vec<_> = faces.iter().map(normal).collect();

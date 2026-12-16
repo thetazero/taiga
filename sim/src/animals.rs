@@ -54,12 +54,13 @@ const WOLF_CHARGES: f32 = 4.0;
 /// How many seconds they're angry for then, and after they were hurt.
 const ANGRY: f32 = 5.0;
 const HURT_ANGRY: f32 = 20.0;
-/// How far predators see, and how near wolves keep away from who's dangerous, in blocks; how much health they bite off;
-/// and within how far of it the pack eats what it kills.
+/// How far predators see, and how near wolves keep away from who's dangerous, in blocks.
 pub(crate) const SEES_PREY: f32 = 26.0;
 const SHUNS: f32 = 30.0;
 /// How near to where its foe was last noticed an animal gives up, in blocks.
 const LOOKED: f32 = 2.0;
+/// How much health predators bite off prey, and a bear; and within how far of it the pack eats what it kills, in
+/// blocks.
 const PREY_BITE: f32 = 16.0;
 const BEAR_PREY_BITE: f32 = 25.0;
 const SHARES: f32 = 16.0;
@@ -79,7 +80,7 @@ const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
 /// How full that makes it.
 const CROP_FEEDS: f32 = 0.1;
-/// The same for a plant and for the bark of a tree.
+/// About how long it takes to eat a plant, and the bark of a tree, in seconds.
 const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
 /// Ticks after it ate until it looks for more.
@@ -379,7 +380,7 @@ impl Kind {
         }
     }
 
-    /// Wolves and bears get two blocks up; others one, but not over a fence.
+    /// Those that fight get two blocks up; others one, but not over a fence.
     pub(crate) fn jump_speed(self) -> f32 {
         if self.fights() { 11.0 } else { 8.6 }
     }
@@ -460,7 +461,7 @@ pub struct Animal {
     pub(crate) mother_at: Option<Point>,
     /// Whether it's on its way to her, or a goose to others.
     pub(crate) following: bool,
-    /// And her burrow.
+    /// Its mother's burrow, if she's near and has one.
     pub(crate) mother_home: Option<IVec3>,
     /// The start of its burrow. If it's asleep and has one, it's in there.
     pub(crate) home: Option<IVec3>,
@@ -508,15 +509,15 @@ pub struct Animal {
     pub(crate) heading: f32,
     /// Seconds until it goes another way.
     pub(crate) until_turn: f32,
-    /// Seconds that it keeps running away, or for a wolf, backs off.
+    /// Seconds that it keeps running away, or for a wolf or bear, backs off.
     pub(crate) fear: f32,
-    /// Whether a fish is biting at the bait of a fishing rod.
+    /// Whose fishing rod has the bait that a fish is biting at, if it is.
     pub(crate) bites: Option<PlayerId>,
     /// What a jay's scream warned it of, while it runs from that.
     pub(crate) warned_of: Option<Point>,
     /// Where what it last ran from was.
     pub(crate) flees_from: Point,
-    /// Whom a wolf or bear is angry at.
+    /// Whom a wolf, bear or dragon is angry at.
     pub(crate) foe: Option<Foe>,
     stamina: f32,
     /// What it's about to eat, and whether that's a tree.
@@ -998,7 +999,6 @@ pub struct Animals {
     pub(crate) sung: Vec<Sung>,
     pub(crate) warnings: Vec<Warning>,
     until_comes: u32,
-    /// What the player died of, if a bite kills them.
     /// How many cells were looked at for ways in this tick.
     pub(crate) looks: Cell<usize>,
     /// How far through blocks bears are, 0 to 1.
@@ -1115,7 +1115,7 @@ impl Sim {
         self.is_night() || self.weather().at(p).snowfall > 0.6
     }
 
-    /// The bottoms of the fires and torches that wolves fear. Coals aren't.
+    /// The bottoms of the fires and torches that wolves fear. Coals don't count.
     pub(crate) fn burning(&self) -> impl Iterator<Item = Point> {
         let fires = self.fires.iter().filter(|f| *f.1 > 0.0).map(|(f, _)| center(*f));
         fires.chain(self.lit_torches())

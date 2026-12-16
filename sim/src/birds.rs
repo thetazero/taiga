@@ -47,7 +47,7 @@ const SEES: f32 = 20.0;
 const ALARMS: f32 = 30.0;
 /// Seconds that it alarms them for.
 const ALARMED: f32 = 5.0;
-/// Seconds between the screams of a jay while it sees a wolf, a bear, or an owl or eagle in the air.
+/// Seconds between the screams of a jay while it sees a wolf, a bear, a dragon, or an owl or eagle in the air.
 const SCREAMS: (f32, f32) = (8.0, 15.0);
 /// It screams once at the player, or an owl or eagle that sits, and again only if it hasn't seen any for this many seconds.
 const USED_TO: f32 = 120.0;

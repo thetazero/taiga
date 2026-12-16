@@ -47,7 +47,7 @@ const STRAIGHT: usize = 8;
 /// How close they come to the middle of a cell before they go on.
 const ARRIVES: f32 = 0.3;
 
-/// How near a lit fire wolves don't go, in blocks.
+/// How near a lit fire wolves and bears don't go, in blocks.
 pub(crate) const FEARS_FIRE: f32 = 6.0;
 
 /// Seconds for a bear to get through a block, if it can.

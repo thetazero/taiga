@@ -39,7 +39,7 @@ pub struct Room {
     pub fires: Vec<IVec3>,
     /// How much they make, next to one campfire.
     makes_smoke: f32,
-    /// What fires, torches, the player and animals in it give off to the air, per second.
+    /// What fires, torches, engines, players and animals in it give off to the air, per second.
     pub(super) heat: f32,
     pub temperature: f32,
     /// How much smoke is in it, in blocks of air, and the cells where that is, or will be.

@@ -30,7 +30,6 @@ fn flat() -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
-    // It may be dug into a river.
     sim.flows = false;
     let middle = sim.player.pos.floor().as_ivec3();
     flatten(&mut sim, middle);
@@ -542,7 +541,7 @@ fn what_is_built_on_snow_comes_down_when_it_melts() {
     assert_eq!(stands(&sim), 0);
 }
 
-/// Average layers on the ground of the chunk that the player is in, where nothing's above it.
+/// Average layers in a column of the chunk that the player is in, on the ground and on anything over it.
 fn cover(sim: &Sim) -> f32 {
     let p = sim.player.pos.floor().as_ivec3();
     let (x, z) = (p.x.div_euclid(16) * 16, p.z.div_euclid(16) * 16);
@@ -812,7 +811,7 @@ fn snow_falls_when_what_is_under_it_goes() {
     run(&mut sim, 2);
     let at = |sim: &Sim, p: IVec3| sim.world.snow_at(p).map_or(0, |s| s.0);
     assert_eq!((at(&sim, p), at(&sim, p + IVec3::Y)), (8, 2));
-    // What it's on is taken away, but for something to either side.
+    // What it's on is taken away.
     let p = middle + IVec3::new(-5, 4, 5);
     let before = floating(&sim, middle);
     assert!(before.is_empty(), "{before:?}");

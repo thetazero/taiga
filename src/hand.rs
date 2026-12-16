@@ -45,15 +45,16 @@ const TO_MOUTH: (f32, f32) = (30.0, 20.0);
 const ROD: Vec3 = Vec3::new(-0.3, 0.55, -0.8);
 
 /// How high over their feet a climber's hands get as they see them, which is on a rung, and how far from the eye they're
-/// drawn at least. From where they are then, an empty off-hand comes up.
+/// drawn at least.
 const CLIMBS_UP: f32 = 1.9;
 const CLIMBS_AWAY: f32 = 0.6;
 /// How far from the middle of the ladder they are, in blocks, which is less than others see, or they'd be out of view.
 const CLIMBS_APART: f32 = 0.13;
 /// How far up and down from the middle of the view they get at most, for each block away.
 const IN_VIEW: f32 = 0.6;
+/// Where an empty off-hand comes up from, next to where it would hold something.
 const DOWN: Vec3 = Vec3::new(0.0, -0.7, 0.0);
-/// How much of that way hands go that hold something.
+/// How far hands that hold something go on a ladder, next to empty ones.
 const SWAYS: f32 = 0.3;
 
 /// How far up its stick a torch is held, or a candle.
@@ -215,7 +216,7 @@ fn swung(swing: f32) -> (Vec3, Mat3) {
     (hand, rotate_y(22.0 * struck) * rotate_x(-65.0 * struck))
 }
 
-/// What an arm is doing. All are 0 to 1.
+/// What an arm is doing. How far is 0 to 1, but for `sways`.
 #[derive(Clone, Copy, Default)]
 struct Moves {
     swing: f32,

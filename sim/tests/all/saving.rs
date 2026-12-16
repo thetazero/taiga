@@ -203,7 +203,7 @@ fn time_to_save() {
     }
 }
 
-/// A world with snow, and so many chunks with a footprint in it.
+/// A world in winter, with so many chunks that have snow of different depths put in them.
 fn trodden(chunks: i32) -> Sim {
     let mut sim = common::new(16);
     sim.time = WINTER;

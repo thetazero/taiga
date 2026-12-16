@@ -78,8 +78,8 @@ const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best.
 const FINDS_BERRIES: f32 = 22.0;
 const FINDS_BERRIES_UP: f32 = 5.0;
-/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen, near or far away. That's soon enough for
-/// what winter took to be back in spring.
+/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen, near or far away.
+/// That's soon enough for what winter took to be back in spring.
 pub(crate) const GROWS_BACK: f32 = 3.0;
 /// How many chunks are brought up to date at a time.
 const CHUNKS_AT_A_TIME: usize = 2;

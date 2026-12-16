@@ -380,7 +380,7 @@ fn dried_grain_is_ground() {
     assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flour)), (2, 1));
 }
 
-/// On flat ground with a row of something to pick, looking at the first.
+/// In a closed room with a row of something to pick.
 fn row(block: Block) -> (Sim, [IVec3; 3]) {
     let (mut sim, feet) = room(DAY / 2.0);
     let cells = [0, 1, 2].map(|x| feet + IVec3::new(x, 0, 2));

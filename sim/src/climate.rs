@@ -197,7 +197,7 @@ pub(crate) fn storminess(time: f64) -> f32 {
 #[derive(Clone, Debug)]
 pub struct Weather {
     pub(crate) time: f64,
-    /// The average temperature, and how far it is from that at noon or at night.
+    /// The average temperature, and how far it is from that in the afternoon or at night.
     mean: f32,
     swing: f32,
     air: air::Now,

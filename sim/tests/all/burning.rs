@@ -2,7 +2,7 @@ use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::{Block, COALS, Input, Sim};
 
-/// A player on flat, open ground, next to a campfire that's lit or not. Returns its cell.
+/// A player on flat, open ground, in a campfire that's lit or not. Returns its cell.
 fn by_fire(lit: bool) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;

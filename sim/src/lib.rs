@@ -208,7 +208,7 @@ pub struct Sim {
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
-    /// Seconds since the player was last bitten, or hurt by a fall, a fire, smoke or what fell on them.
+    /// Seconds since the player was last hurt by anything but cold and hunger.
     pub since_hurt: f32,
     /// What they die of if that was too much.
     pub(crate) hurt_by: &'static str,
@@ -565,7 +565,7 @@ impl Sim {
         self.hurt_player(hurts, by);
     }
 
-    /// All of a tick that a client does too, before it's told: move the player, unless they sit in a boat.
+    /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
     pub(crate) fn walk(&mut self, input: &Input) {
         self.player.load = self.inventory.load();
         self.player.tick(&self.world, input);

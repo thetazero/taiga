@@ -2,8 +2,8 @@
 //! always happens on it, however fast or busy the computer is.
 //!
 //! The player starts in a flat, grassy clearing at the origin, with woods around it. The same round lake lies in the
-//! middle of every square of `LAKES`. The rest is there once: `RIVER`, `POND`, `BOG`, `HILL`, with a cave in it,
-//! and `MOUNTAIN`.
+//! middle of every square of `LAKES`. The rest is there once: `RIVER`, `HOT_SPRING`, `POND`, `BOG`, `HILL`, with a cave
+//! in it, and `MOUNTAIN`.
 
 use crate::caves::{Cave, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
@@ -47,14 +47,14 @@ pub const SADDLE: std::ops::Range<i32> = -40..-28;
 pub const SADDLE_UP: i32 = 6;
 /// The bottom of the other valley, from the river.
 pub const NEXT_VALLEY: i32 = -57;
-/// The springs in it, by z.
+/// The springs in the river, by z.
 const SPRINGS: [(i32, Tier); 3] = [(59, Tier::Large), (20, Tier::Medium), (-20, Tier::Small)];
 /// A hot spring, and how far its short stream reaches along -z from there, into the lake that's nearest to it.
 pub const HOT_SPRING: IVec3 = IVec3::new(200, WATER_LEVEL + 1, 284);
 const HOT_STREAM: i32 = 14;
 /// Within this of the lake's shore, the stream is level with that.
 const HOT_STEP: f32 = 6.0;
-/// How long the stretches are that it's made of.
+/// How long the stretches are that the river is made of.
 const STRETCH: usize = 8;
 
 /// How random things are is the same in all of them.

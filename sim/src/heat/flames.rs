@@ -99,7 +99,7 @@ impl Flame {
     }
 }
 
-/// What each sweep's rays are less of all that is averaged, see `AVERAGED`.
+/// Make what was hit before count for less, as another sweep's rays are added to the average. See `AVERAGED`.
 fn fade(hits: &mut Hits) {
     hits.retain(|_, heat| {
         *heat *= 1.0 - 1.0 / AVERAGED;

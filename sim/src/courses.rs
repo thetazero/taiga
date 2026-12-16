@@ -48,7 +48,7 @@ const SOAKS: f32 = 0.01;
 /// How many chunks are changed at a time.
 const CHUNKS: usize = 4;
 
-/// An open space in a column, named by its lowest cell, and what's over its highest.
+/// An open space in a column, named by its lowest cell.
 type Space = IVec3;
 
 fn column(p: IVec3) -> IVec2 {
