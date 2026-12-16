@@ -548,6 +548,8 @@ blocks! {
     LitTallowCandleEast = "lit tallow candle on a wall to the east",
     LitTallowCandleSouth = "lit tallow candle on a wall to the south",
     LitTallowCandleWest = "lit tallow candle on a wall to the west",
+    /// Of fur, on a floor. It's one with those beside it.
+    Rug = "fur rug",
 }
 
 /// What's built in several shapes of the same thing.
@@ -911,6 +913,7 @@ impl Block {
             || self.is_campfire()
             || self.torch().is_some()
             || self.rails().is_some()
+            || self == Block::Rug
             || self.is_ladder()
             || self.is_plant()
             || self.is_thin_snow())
@@ -1208,6 +1211,11 @@ impl Block {
         matches!(self, Block::LitCampfire | Block::LowCampfire | Block::DyingCampfire)
     }
 
+    /// Whether it only lies on a floor, which has to be level, and comes off when that's gone.
+    pub(crate) fn needs_floor(self) -> bool {
+        self.is_campfire() || self.rails().is_some() || self == Block::Rug
+    }
+
     /// Whether it's made by cave spiders.
     pub fn is_spun(self) -> bool {
         matches!(self, Block::Web | Block::SpiderEggs)
@@ -1291,6 +1299,7 @@ impl Block {
             || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
             || self.rails().is_some()
+            || self == Block::Rug
             || self.turner().is_some()
             || self.is_ladder()
             || self.shelf().is_some()

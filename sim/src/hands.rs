@@ -281,7 +281,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Web => (1.2, Some((Tool::Knife, 0.35))),
         Block::SpiderEggs => (0.6, Some((Tool::Knife, 0.3))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
-        _ if block.rails().is_some() || block.is_ladder() => (0.4, None),
+        _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -912,11 +912,8 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves, and nests of bees hang on trunks.
-        let breaks = |b: Block| {
-            (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web)
-                || b.is_campfire()
-                || b.rails().is_some()
-        };
+        let breaks =
+            |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web) || b.needs_floor();
         if !left.is_solid() {
             if let Some(on_it) = self.world.at(above)
                 && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
@@ -1334,7 +1331,7 @@ impl Sim {
         if block.is_solid() && self.is_occupied(pos, if top { block.other_slab() } else { block }) {
             return Vec::new();
         }
-        if block.is_campfire() || block.rails().is_some() {
+        if block.needs_floor() {
             let below = self.world.at(pos - IVec3::Y);
             if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_level) {
                 return Vec::new();
