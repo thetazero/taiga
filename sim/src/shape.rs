@@ -35,7 +35,7 @@ impl Part {
     }
 
     /// Between any two opposite corners.
-    fn between(a: Vec3, b: Vec3) -> Self {
+    pub(crate) fn between(a: Vec3, b: Vec3) -> Self {
         Self::new(a.min(b), a.max(b))
     }
 
@@ -152,6 +152,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
         _ if let Some(back) = block.chair() => chair(back),
         _ if block.is_door() => door(block, next),
+        _ if let Some(trapdoor) = block.trapdoor() => vec![trapdoor.part()],
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
             let parts = vec![plant(block, at, next(IVec3::Y))];

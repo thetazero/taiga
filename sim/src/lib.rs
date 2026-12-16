@@ -112,6 +112,7 @@ mod terrain;
 pub mod torches;
 pub mod torus;
 pub mod trains;
+pub mod trapdoors;
 mod trees;
 pub mod turning;
 mod turns;
