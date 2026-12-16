@@ -1,0 +1,27 @@
+name: Speed (temporary)
+on: { push: { branches: [vibrant/tab-468] } }
+permissions: { contents: read }
+jobs:
+  speed:
+    strategy: { fail-fast: false, matrix: { n: [1,2,3,4,5,6,7,8,9,10,11,12,13,14] } }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          cat > s.py <<'P'
+          import time, zlib, hashlib, random
+          def best(f): 
+              t=[]
+              for _ in range(5):
+                  s=time.perf_counter(); f(); t.append(time.perf_counter()-s)
+              return round(min(t)*1000,1), round(max(t)*1000,1)
+          def loop():
+              x=0
+              for i in range(3_000_000): x=(x*31+i)&0xffffffff
+          data=bytes(random.Random(1).choices(b"abcdefgh",k=2_000_000))
+          def pack(): zlib.compress(data,6)
+          r=random.Random(2); big=[r.random() for _ in range(400_000)]
+          def sort(): sorted(big)
+          print("SPEED", "loop",best(loop),"zlib",best(pack),"sort",best(sort))
+          P
+          python3 s.py; python3 s.py; echo "SPEED $(lscpu | grep 'Model name')"
