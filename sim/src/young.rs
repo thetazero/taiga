@@ -17,8 +17,6 @@ const BORN_SIZE: f32 = 0.45;
 const BORN_SPEED: f32 = 0.65;
 /// How wide and how high it is at least, so that it can be hit.
 const SMALLEST: Vec2 = Vec2::new(0.3, 0.35);
-/// How much of what a grown one feeds whoever catches it.
-const YOUNG_FEEDS: f32 = 0.3;
 /// How far from its mother it gets, in blocks, how close it comes then, and how much farther it gets until it runs to her.
 const STAYS_CLOSE: f32 = 3.5;
 const COMES_CLOSE: f32 = 2.0;
@@ -92,11 +90,6 @@ impl Life {
     pub fn health(&self, kind: Kind) -> f32 {
         let size = self.size(kind);
         kind.health() * if kind == Kind::IceDragon { dragons::toughness(size) } else { size }
-    }
-
-    /// How much it feeds predators, of what a grown one does.
-    pub(crate) fn feeds(&self) -> f32 {
-        if self.is_young() { YOUNG_FEEDS } else { 1.0 }
     }
 }
 

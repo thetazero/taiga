@@ -38,11 +38,9 @@ pub enum Food {
     Morsels,
     /// It's always fed, from nothing.
     Plenty,
-    /// An animal: how full a grown one makes all who share it, how likely it gets away when it's found far from the
-    /// player, and whether only its young are small enough.
+    /// An animal: how likely it gets away when it's found far from the player, and whether only its young are small enough.
     Prey {
         kind: Kind,
-        feeds: f32,
         escapes: f32,
         only_young: bool,
     },
@@ -136,7 +134,7 @@ pub struct Hibernation {
 pub struct Species {
     /// What it likes best comes first.
     pub eats: &'static [Food],
-    /// How much it needs to eat in a day, besides animals.
+    /// How much it needs to eat in a day, counted like `Item::feeds`.
     pub(crate) needs: f32,
     /// How many days it lives without eating.
     pub endures: f32,
@@ -167,6 +165,11 @@ impl Species {
     /// How easily it gets at food on the ground under so many layers of snow, of how it does without any, 0 to 1.
     pub(crate) fn finds_under(&self, snow: f32) -> f32 {
         (1.0 - snow / self.digs).max(0.0)
+    }
+
+    /// Whether it lives on animals alone.
+    pub(crate) fn only_hunts(&self) -> bool {
+        !self.eats.iter().any(|f| f.is_foraged() || f.is_fake())
     }
 }
 
@@ -200,23 +203,23 @@ const USUAL: Species = Species {
     fakes: &[],
 };
 
-const fn prey(kind: Kind, feeds: f32) -> Food {
-    quick(kind, feeds, 0.0)
+const fn prey(kind: Kind) -> Food {
+    quick(kind, 0.0)
 }
 
 /// Prey that mostly gets away.
-const fn quick(kind: Kind, feeds: f32, escapes: f32) -> Food {
-    Food::Prey { kind, feeds, escapes, only_young: false }
+const fn quick(kind: Kind, escapes: f32) -> Food {
+    Food::Prey { kind, escapes, only_young: false }
 }
 
 /// Prey that's too big once it's grown.
-const fn only_young(kind: Kind, feeds: f32) -> Food {
-    Food::Prey { kind, feeds, escapes: 0.0, only_young: true }
+const fn only_young(kind: Kind) -> Food {
+    Food::Prey { kind, escapes: 0.0, only_young: true }
 }
 
 const HARE: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
-    needs: 0.7,
+    needs: 26.0,
     endures: 5.5,
     young: Young { a_day: 0.75, ..BORN },
     claws: digs_at(0.1),
@@ -225,7 +228,7 @@ const HARE: Species = Species {
 
 const RAT: Species = Species {
     eats: &[Food::Stores, Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
-    needs: 0.1,
+    needs: 3.75,
     endures: 3.0,
     digs: 12.0,
     young: Young { a_day: 0.9, ..BORN },
@@ -237,7 +240,7 @@ const RAT: Species = Species {
 
 const DEER: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
-    needs: 2.5,
+    needs: 94.0,
     endures: 6.5,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
@@ -247,7 +250,8 @@ const DEER: Species = Species {
 
 const WOLF: Species = Species {
     // Others aren't worth it, or fly off.
-    eats: &[prey(Kind::Deer, 1.3), prey(Kind::Hare, 0.35), quick(Kind::Beaver, 0.6, 0.5), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
+    needs: 5.6,
     endures: 5.0,
     hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: true }),
     young: Young { a_day: 0.15, spring_only: true, ..BORN },
@@ -258,7 +262,7 @@ const WOLF: Species = Species {
 
 const CHIPMUNK: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
-    needs: 0.1,
+    needs: 3.75,
     endures: 3.0,
     young: Young { a_day: 0.8, ..BORN },
     hibernates: Some(Hibernation { fat: 0.7, uses: 0.06 }),
@@ -270,14 +274,14 @@ const CHIPMUNK: Species = Species {
 
 const GROUSE: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
-    needs: 0.15,
+    needs: 5.6,
     young: hatched(Site::Ground, 0.7),
     ..USUAL
 };
 
 const JAY: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
-    needs: 0.1,
+    needs: 3.75,
     // It hid some in trees.
     digs: 10.0,
     young: hatched(Site::Branch, 0.7),
@@ -287,9 +291,9 @@ const JAY: Species = Species {
 };
 
 const BEAR: Species = Species {
-    // It doesn't bother with hares. A deer feeds it less than it does wolves. Salmon it only gets at while they run.
-    eats: &[Food::Berries, prey(Kind::Salmon, 0.05), prey(Kind::Deer, 0.4), Food::Greens, Food::Crops, Food::Player],
-    needs: 1.5,
+    // It doesn't bother with hares. Salmon it only gets at while they run.
+    eats: &[Food::Berries, prey(Kind::Salmon), prey(Kind::Deer), Food::Greens, Food::Crops, Food::Player],
+    needs: 56.0,
     endures: 6.0,
     claws: digs_at(0.1),
     fasts: true,
@@ -305,7 +309,7 @@ const BEAR: Species = Species {
 
 const PERCH: Species = Species {
     eats: &[Food::Bait, Food::Morsels],
-    needs: 0.1,
+    needs: 1.5,
     young: Young { a_day: 0.7, ..SPAWNED },
     lives: 8.0,
     ..USUAL
@@ -313,7 +317,7 @@ const PERCH: Species = Species {
 
 const BEAVER: Species = Species {
     eats: &[Food::Branches, Food::Bark { below: 0.8 }, Food::Greens, Food::Crops],
-    needs: 0.5,
+    needs: 19.0,
     // Fat, as there's less to eat by water.
     endures: 11.0,
     // It doesn't eat all the time, so that it gets to swim.
@@ -326,17 +330,17 @@ const BEAVER: Species = Species {
 };
 
 /// Birds that owls and eagles hunt. Half of them get away.
-const GROUSES: Food = quick(Kind::Grouse, 0.25, 0.5);
-const JAYS: Food = quick(Kind::Jay, 0.15, 0.5);
+const GROUSES: Food = quick(Kind::Grouse, 0.5);
+const JAYS: Food = quick(Kind::Jay, 0.5);
 const fn songbird(kind: Kind) -> Food {
-    quick(kind, 0.08, 0.5)
+    quick(kind, 0.5)
 }
 
 const OWL: Species = Species {
     eats: &[
-        prey(Kind::Rat, 0.12),
-        prey(Kind::Chipmunk, 0.12),
-        quick(Kind::Hare, 0.4, 0.75),
+        prey(Kind::Rat),
+        prey(Kind::Chipmunk),
+        quick(Kind::Hare, 0.75),
         GROUSES,
         JAYS,
         songbird(Kind::GreatTit),
@@ -344,6 +348,7 @@ const OWL: Species = Species {
         songbird(Kind::Chaffinch),
         songbird(Kind::Robin),
     ],
+    needs: 4.5,
     endures: 5.0,
     hunts: Some(Hunt { catches: 0.02, hours: Hours::Night, pack: false }),
     young: hatched(Site::Treetop, 0.2),
@@ -354,16 +359,17 @@ const OWL: Species = Species {
 
 const EAGLE: Species = Species {
     eats: &[
-        quick(Kind::Hare, 0.4, 0.75),
+        quick(Kind::Hare, 0.75),
         GROUSES,
-        quick(Kind::Perch, 0.4, 0.75),
-        prey(Kind::Chipmunk, 0.12),
+        quick(Kind::Perch, 0.75),
+        prey(Kind::Chipmunk),
         JAYS,
         songbird(Kind::GreatTit),
         songbird(Kind::Warbler),
         songbird(Kind::Chaffinch),
         songbird(Kind::Robin),
     ],
+    needs: 4.0,
     endures: 6.0,
     hunts: Some(Hunt { catches: 0.005, hours: Hours::Day, pack: false }),
     young: hatched(Site::Treetop, 0.15),
@@ -373,7 +379,7 @@ const EAGLE: Species = Species {
 };
 
 const GREAT_TIT: Species =
-    Species { eats: &[Food::Tidbits], needs: 0.1, stands: -35.0, young: hatched(Site::Branch, 0.7), ..USUAL };
+    Species { eats: &[Food::Tidbits], needs: 3.75, stands: -35.0, young: hatched(Site::Branch, 0.7), ..USUAL };
 
 /// Willow warblers, chaffinches and robins. What's different about them is where they live, and their songs: see `birds`.
 const SUMMER_SONGBIRD: Species = Species { migrates: true, fakes: RETURN, stands: -15.0, ..GREAT_TIT };
@@ -383,7 +389,7 @@ const RETURN: &[&str] = &["as many as usual come back in spring, however many le
 const GOOSE: Species = Species {
     // Only tame ones need any but the first.
     eats: &[Food::Plenty, Food::Greens],
-    needs: 0.1,
+    needs: 3.75,
     young: hatched(Site::Shore, 0.25),
     lives: 12.0,
     migrates: true,
@@ -393,8 +399,9 @@ const GOOSE: Species = Species {
 };
 
 const PIKE: Species = Species {
-    eats: &[prey(Kind::Perch, 0.6), only_young(Kind::Salmon, 1.2), Food::MeatBait],
+    eats: &[prey(Kind::Perch), only_young(Kind::Salmon), Food::MeatBait],
     // It mostly lurks.
+    needs: 1.6,
     endures: 8.0,
     hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: false }),
     young: Young { a_day: 0.15, ..SPAWNED },
@@ -404,7 +411,7 @@ const PIKE: Species = Species {
 
 const SALMON: Species = Species {
     eats: &[Food::Bait, Food::Morsels],
-    needs: 0.1,
+    needs: 1.5,
     endures: 6.0,
     young: Young { a_day: 0.5, ..SPAWNED },
     lives: 8.0,
@@ -413,7 +420,8 @@ const SALMON: Species = Species {
 
 const ICE_DRAGON: Species = Species {
     // Only what's large.
-    eats: &[prey(Kind::Deer, 0.3), prey(Kind::Bear, 0.6), prey(Kind::Wolf, 0.2), Food::Player],
+    eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
+    needs: 17.0,
     endures: 20.0,
     hunts: Some(Hunt { catches: 0.03, hours: Hours::All, pack: false }),
     // About every other year, at most, as long as none of its young live with it.
@@ -428,7 +436,7 @@ const ICE_DRAGON: Species = Species {
 const CAVE_SPIDER: Species = Species {
     // What else crawls about down there.
     eats: &[Food::Plenty],
-    needs: 0.1,
+    needs: 3.75,
     // See `depths`: there are only those that there always were.
     young: BORN,
     lives: 150.0,
@@ -468,11 +476,6 @@ impl Kind {
         self.species().eats.contains(&food)
     }
 
-    /// How much fuller something to eat makes it, 0 to 1, counted like `needs`: the bigger it is, the less.
-    pub(crate) fn filled_by(self, feeds: f32) -> f32 {
-        feeds / (self.species().needs * self.species().endures)
-    }
-
     /// Whether it goes and eats plants or bark.
     pub(crate) fn forages(self) -> bool {
         self.species().eats.iter().any(|f| f.is_foraged())
@@ -501,11 +504,11 @@ impl Kind {
         !(self.species().lean && matches!(food, Food::Greens | Food::Moss))
     }
 
-    /// If it hunts an animal: how full a grown one makes it, and how likely that gets away.
-    pub(crate) fn preys_on(self, prey: Kind, life: &Life) -> Option<(f32, f32)> {
+    /// If it hunts an animal: how likely that gets away.
+    pub(crate) fn preys_on(self, prey: Kind, life: &Life) -> Option<f32> {
         self.species().eats.iter().find_map(|f| match *f {
-            Food::Prey { kind, feeds, escapes, only_young } if kind == prey && (life.is_young() || !only_young) => {
-                Some((feeds, escapes))
+            Food::Prey { kind, escapes, only_young } if kind == prey && (life.is_young() || !only_young) => {
+                Some(escapes)
             }
             _ => None,
         })
@@ -565,9 +568,8 @@ mod tests {
             let species = kind.species();
             let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey { .. }));
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");
-            // Those that live on animals alone need nothing else.
-            let others = species.eats.iter().any(|f| f.is_foraged() || f.is_fake());
-            assert_eq!(others, species.needs > 0.0, "{kind:?}");
+            assert!(species.needs > 0.0, "{kind:?}");
+            let others = !species.only_hunts();
             // Spiders live for so long that they needn't.
             assert!((hunts || others) && (species.young.a_day > 0.0 || species.lives > 100.0), "{kind:?}");
         }

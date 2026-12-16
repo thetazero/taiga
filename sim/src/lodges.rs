@@ -46,7 +46,7 @@ const STORES: f32 = 1.6;
 const LOG_GIVES: f32 = 0.75;
 const TREE_GIVES: f32 = 8.0 * LOG_GIVES;
 const TWIGS: f32 = 0.03;
-const BRANCHES_FEED: f32 = 3.25;
+const BRANCHES_FEED: f32 = 122.0;
 /// The most blocks that a pile is.
 const BIGGEST_PILE: usize = 14;
 /// How far out the way into a lodge starts.

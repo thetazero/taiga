@@ -45,11 +45,6 @@ impl Plant {
             _ => Plant::Greens,
         }
     }
-
-    /// How much one feeds. A hare needs a bit less than 1 a day.
-    pub(crate) fn feeds(self) -> f32 {
-        if self == Plant::Berries { 0.48 } else { 0.08 }
-    }
 }
 
 /// What animals eat that grows in a column, trees aside.

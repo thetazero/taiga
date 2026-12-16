@@ -5,6 +5,7 @@ use crate::animals::{Kind, Random};
 use crate::chunk::SIZE;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
 use crate::depths::SpiderNest;
+use crate::feeding::TREE;
 use crate::forage::{self, Plant};
 use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
@@ -36,13 +37,12 @@ const KNOWN: i32 = 7;
 const RICHEST: f32 = 3500.0;
 /// With this many of one kind of plant in an area, animals find them as easily as they can.
 const MANY: f32 = 500.0;
-/// How much the bark and twigs of a tree feed, and how many warm days they take to grow back.
-pub(crate) const TREE: f32 = 0.35;
+/// How many warm days the bark and twigs of a tree take to grow back.
 pub(crate) const TREE_REGROWS: f32 = 4.0;
 /// How many days what can't be seen takes to grow back while it's warm.
 const WARM_REGROWS: f32 = 3.0;
 /// How much what lives in water that fish eat feeds, under each block of its surface.
-const MORSEL: f32 = 0.002;
+const MORSEL: f32 = 0.03;
 /// How many days what can't be seen takes to grow back while it's freezing.
 const COLD_REGROWS: f32 = 12.0;
 /// How much of what they'd need otherwise fish use up in winter, when they're sluggish.
@@ -106,13 +106,12 @@ const FULL: f32 = 60.0;
 
 /// How many trees there are in an area that's all woods.
 const WOODS: f32 = 80.0;
-/// How much `Food::Tidbits` there is in the richest area, and besides that in one that's all woods.
-const TIDBITS: f32 = 5.4;
-const WOODS_TIDBITS: f32 = 3.8;
+/// How much `Food::Tidbits` feed in the richest area, and besides that in one that's all woods.
+const TIDBITS: f32 = 200.0;
+const WOODS_TIDBITS: f32 = 140.0;
 
-/// How likely a dragon finds something to eat in a step on land that nobody was near yet, and how full that makes it.
+/// How likely a dragon finds a deer in a step on land that nobody was near yet.
 const FINDS_GAME: f32 = 0.06;
-const GAME: f32 = 0.3;
 
 /// How many times what it needs a beaver eats of what it stored, at most, and how far from the player it fells trees
 /// without being seen, in blocks.
@@ -231,13 +230,9 @@ pub(crate) fn bear_is_desperate(food: f32, hibernating: bool, time: f64) -> bool
     season(time) == Season::Winter && !hibernating && food < HUNGRY
 }
 
-/// Share what predators of some kind caught. Those who need it most are first.
-pub(crate) fn feast<'a>(hunter: Kind, (caught, life): (Kind, Life), eaters: impl Iterator<Item = &'a mut f32>) {
-    share(hunter.preys_on(caught, &life).map_or(0.0, |p| p.0) * life.feeds(), eaters);
-}
-
-/// Let some eat as much as there is. The first get theirs first.
-fn share<'a>(mut left: f32, eaters: impl Iterator<Item = &'a mut f32>) {
+/// Share what predators of some kind caught, which feeds this much. The first get theirs first.
+pub(crate) fn feast<'a>(hunter: Kind, feeds: f32, eaters: impl Iterator<Item = &'a mut f32>) {
+    let mut left = hunter.filled_by(feeds);
     for food in eaters {
         let eats = left.min(1.0 - *food);
         *food += eats;
@@ -1150,12 +1145,12 @@ impl Ecology {
                 continue;
             }
             let pick = here[(random.next() * here.len() as f32) as usize];
-            let (_, escapes) = hunter.preys_on(self.roamers[pick].kind, &self.roamers[pick].life).unwrap_or_default();
+            let escapes = hunter.preys_on(self.roamers[pick].kind, &self.roamers[pick].life).unwrap_or_default();
             if random.next() < escapes {
                 continue;
             }
             caught[pick] = true;
-            let prey = (self.roamers[pick].kind, self.roamers[pick].life);
+            let prey = self.roamers[pick].kind.worth(&self.roamers[pick].life, self.roamers[pick].food);
             let fed = |r: &&mut Roamer| {
                 // Others than packs take it to their young.
                 let close = r.pos.distance(pos) < AREA || !hunter.hunts_in_packs();
@@ -1265,8 +1260,8 @@ impl Ecology {
             let mut prey = HashMap::default();
             if hunter.species().hunts.is_some() {
                 for r in self.roamers.iter().filter(|r| !r.hibernating) {
-                    if let Some((feeds, _)) = hunter.preys_on(r.kind, &r.life) {
-                        *prey.entry(area_of(r.pos)).or_default() += feeds;
+                    if hunter.preys_on(r.kind, &r.life).is_some() {
+                        *prey.entry(area_of(r.pos)).or_default() += hunter.filled_by(r.kind.usually_worth());
                     }
                 }
             }
@@ -1365,7 +1360,7 @@ impl Ecology {
                 };
                 let offers = self.areas.get(&area_of(next)).map_or(0.0, |a| a.offers(kind)) * 3.0;
                 // Those that eat other things too go by those.
-                let hunted = if kind.species().needs > 0.0 { None } else { Some(&prey[kind as usize]) };
+                let hunted = kind.species().only_hunts().then(|| &prey[kind as usize]);
                 let hunted = hunted.map_or(0.0, |prey| around(area_of(next), 1).filter_map(|a| prey.get(&a)).sum());
                 let rivals = packs.iter().filter(|p| kind == Kind::Wolf && p.0.distance(next) < FOLLOWS).count();
                 // Songbirds go by the trees, too.
@@ -1419,7 +1414,7 @@ impl Ecology {
             let family = |r: &&mut Roamer| r.kind == kind && r.near.is_none() && kind.shares(&life, &r.life);
             let mut family: Vec<_> = self.roamers.iter_mut().filter(family).map(|r| &mut r.food).collect();
             family.sort_by(|a, b| a.total_cmp(b));
-            share(GAME, family.into_iter());
+            feast(kind, Kind::Deer.usually_worth(), family.into_iter());
         }
     }
 
@@ -1576,7 +1571,7 @@ mod tests {
             e.roamers[0].food = 0.8;
             (0..2).for_each(|i| e.fly_out(i, &HashMap::default(), 0.0));
         }
-        assert!(e.roamers[1].food > 0.9 && e.roamers[1].pos.distance(home) < 1.0);
+        assert!(e.roamers[1].food > 0.7 && e.roamers[1].pos.distance(home) < 1.0);
     }
 
     #[test]

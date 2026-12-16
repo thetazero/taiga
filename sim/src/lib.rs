@@ -39,6 +39,7 @@ pub mod driving;
 mod drops;
 pub mod ecology;
 pub mod engines;
+mod feeding;
 mod fish;
 pub mod fishing;
 pub mod flowers;

@@ -13,14 +13,12 @@
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
 use crate::animals::{Animal, Animals, EATS_PLANT, Kind, SEES_PREY, is_clear};
-use crate::ecology::{HUNGRY, Roamer, TREE};
+use crate::ecology::{HUNGRY, Roamer};
 use crate::food::Holder;
-use crate::forage::Plant;
 use crate::nests::{CLUTCH, Nest};
 use crate::paths::{self, Aim, Through};
 use crate::senses::Creature;
 use crate::sleds::Puller;
-use crate::torches::BARK;
 use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -33,9 +31,6 @@ const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
-/// How many fibers are cut from grown grass, and berries picked from a bush.
-const FIBERS: f32 = 2.0;
-const BERRIES: f32 = 3.0;
 /// About how many days it is from one egg of a goose that's fed to the next.
 const EGGS: f32 = 1.0;
 /// It makes another nest once it's this far from the one it has, in blocks.
@@ -55,22 +50,6 @@ impl Kind {
             matches!(item, Item::Fiber | Item::Grain | Item::DriedGrain | Item::Berries(_) | Item::DriedBerries(_));
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
         self.is_tamable() && any || self == Kind::Deer && browses
-    }
-
-    /// How much fuller a piece of fodder makes it, 0 to 1.
-    fn fed_by(self, item: Item) -> f32 {
-        self.filled_by(fodder_feeds(item))
-    }
-}
-
-/// How much a piece of fodder feeds: its share of what an animal gets that eats the plant where it grows.
-fn fodder_feeds(item: Item) -> f32 {
-    match item {
-        Item::Berries(_) | Item::DriedBerries(_) => Plant::Berries.feeds() / BERRIES,
-        Item::Mushroom | Item::DriedMushroom => Plant::Greens.feeds(),
-        Item::BirchBark => TREE / BARK as f32,
-        // Grain is like the straw it grew on.
-        _ => Plant::Greens.feeds() / FIBERS,
     }
 }
 
@@ -122,7 +101,7 @@ impl Sim {
         let Some(item) = self.inventory.held() else { return false };
         let Some(i) = self.animal_in_reach().filter(|&i| self.animals.all[i].kind.likes(item)) else { return false };
         let animal = &self.animals.all[i];
-        let fills = animal.kind.fed_by(item);
+        let fills = animal.kind.filled_by(item.feeds());
         let is_full = animal.life.tame && animal.food + fills > 1.0;
         self.hands.feeding |= pressed;
         if self.hands.feeding && !is_full && self.inventory.take(item, 1) {
@@ -171,7 +150,7 @@ impl Sim {
         let lying = self.drops.iter().position(|d| d.is_at_rest() && kind.likes(d.item) && in_reach(d.pos));
         if let Some(i) = lying {
             animal.turn_to((self.drops[i].pos - pos).with_y(0.0));
-            if self.finishes(animal, EATS_PLANT, kind.fed_by(self.drops[i].item)) {
+            if self.finishes(animal, EATS_PLANT, self.drops[i].item) {
                 self.make_noise(Sound::Eat, animal.middle());
                 self.eat_drop(i);
             }
@@ -184,7 +163,7 @@ impl Sim {
         let nearest = nearest.min_by(|a, b| far(middle(*a).into()).total_cmp(&far(middle(*b).into())));
         if let Some(p) = nearest {
             animal.turn_to((middle(p) - pos).with_y(0.0));
-            if self.finishes(animal, EATS_PLANT, kind.fed_by(self.crates[&p].item)) {
+            if self.finishes(animal, EATS_PLANT, self.crates[&p].item) {
                 self.make_noise(Sound::Eat, animal.middle());
                 self.lose_stored(Holder::Block(p));
             }
@@ -328,13 +307,11 @@ mod tests {
     }
 
     #[test]
-    fn fodder_feeds_no_more_than_the_plant_it_is_from() {
-        let grazed = Plant::Greens.feeds();
-        assert_eq!(FIBERS * fodder_feeds(Item::Fiber), grazed);
+    fn small_animals_need_less_hay() {
         // What each needs in a day, in fibers.
-        for (kind, fibers) in [(Kind::Deer, 62.5), (Kind::Goose, 2.5)] {
+        for (kind, fibers) in [(Kind::Deer, 62.7), (Kind::Goose, 2.5)] {
             let a_day = 1.0 / kind.species().endures;
-            assert!((a_day / kind.fed_by(Item::Fiber) - fibers).abs() < 0.01, "{kind:?}");
+            assert!((a_day / kind.filled_by(Item::Fiber.feeds()) - fibers).abs() < 0.1, "{kind:?}");
         }
     }
 

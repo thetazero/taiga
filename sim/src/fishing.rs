@@ -37,8 +37,6 @@ const BITES_OF_WIDTH: f32 = 0.9;
 const COMES: f32 = 1.5;
 /// Seconds from a bite until the bait is gone.
 const EATS: f32 = 1.2;
-/// How full that makes a fish.
-const FEEDS: f32 = 0.1;
 /// Seconds that pulling it out takes.
 const PULL: f32 = 0.45;
 /// How far under the float a fish hangs then, in blocks.
@@ -395,9 +393,10 @@ impl Sim {
             dips = *time == 0.0;
             *time += TICK;
             if *time >= EATS {
-                (line.bitten, line.on) = (None, None);
-                if let Some(fish) = biter {
-                    fish.food = (fish.food + FEEDS).min(1.0);
+                let bait = line.on.take();
+                line.bitten = None;
+                if let Some((fish, (bait, _))) = biter.zip(bait) {
+                    fish.food = (fish.food + fish.kind.filled_by(bait.feeds())).min(1.0);
                 }
             }
         }

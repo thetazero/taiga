@@ -7,7 +7,8 @@ use crate::body::{Body, GAP, eighths_up, step_up};
 use crate::burrows::{Burrow, toward};
 use crate::climate::{Season, season};
 use crate::dragons::{self, Attack, Strike};
-use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, TREE, appetite, bear_is_desperate, feast, would_hunt};
+use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, appetite, bear_is_desperate, feast, would_hunt};
+use crate::feeding::TREE;
 use crate::food::Holder;
 use crate::forage::Plant;
 use crate::geese::Flock;
@@ -81,8 +82,6 @@ const FED: f32 = 0.45;
 /// How far off prey smells crops, and about how long it takes to eat one, in seconds.
 const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
-/// How full that makes a wild one. Tame ones get no more of it than of what grows wild.
-const CROP_FEEDS: f32 = 0.1;
 /// About how long it takes to eat a plant that's under no snow, and the bark of a tree, in seconds.
 pub(crate) const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
@@ -122,9 +121,8 @@ const ASLEEP_HEARS: f32 = 0.5;
 const BURROW_HEARS: f32 = 0.25;
 /// How far off rats smell food that's stored or lies around, in blocks.
 const SMELLS_FOOD: f32 = 20.0;
-/// About how long one takes to eat a piece, in seconds, how full that makes it, and from how far off it eats.
+/// About how long one takes to eat a piece, in seconds, and from how far off it eats.
 const EATS_FOOD: f32 = 6.0;
-const FOOD_FEEDS: f32 = 0.1;
 const FOOD_REACH: f32 = 0.8;
 /// How far off rats get at food in a sled or a boat, from beside it.
 const REACHES_IN: f32 = 1.3;
@@ -160,11 +158,6 @@ pub enum Kind {
     Robin,
     IceDragon,
     CaveSpider,
-}
-
-/// How full a crop makes an animal.
-fn crop_feeds(kind: Kind, tame: bool, plant: Plant) -> f32 {
-    if tame { kind.filled_by(plant.feeds()) } else { CROP_FEEDS }
 }
 
 impl Kind {
@@ -305,6 +298,20 @@ impl Kind {
             Kind::CaveSpider => (Meat::Game, 0),
         };
         (Item::Meat(meat, Cure::Raw), count)
+    }
+
+    /// The same for one of any age.
+    pub(crate) fn meat_at(self, life: &Life, food: f32) -> (Item, u32) {
+        let (meat, count) = self.meat(food);
+        // Of what's small anyway, there's only some on those that are half grown.
+        let has_some = count > 1 || life.grown_up() > 0.5;
+        let count = match self {
+            Kind::IceDragon => dragons::yields(count, life.size(self), 3),
+            _ if !life.is_young() => count,
+            _ if has_some => count.div_ceil(4),
+            _ => 0,
+        };
+        (meat, count)
     }
 
     /// Whether the player gets any off a grown one.
@@ -769,21 +776,18 @@ impl Animal {
     /// What it's cut up into when it's dead: its meat, its fat, its bones, its skin and its feathers. The young give
     /// little, but for dragons, which give by their size at any age.
     pub fn gives(&self) -> [(Item, u32); 5] {
-        let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
+        let ((meat, meats), (skin, skins)) = (self.kind.meat_at(&self.life, self.food), self.kind.skin());
         let (feather, feathers) = self.kind.feathers();
         let (fat, bones) = (self.kind.fat(self.food), self.kind.bones());
         if self.kind == Kind::IceDragon {
             let size = self.life.size(self.kind);
-            let [meats, bones] = [meats, bones].map(|count| dragons::yields(count, size, 3));
+            let bones = dragons::yields(bones, size, 3);
             let skins = dragons::yields(skins, size, 2);
             return [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers)];
         }
         if !self.is_young() {
             return [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers)];
         }
-        // Of what's small anyway, there's only some on those that are half grown.
-        let some = meats > 1 || (meats == 1 && self.life.grown_up() > 0.5);
-        let meats = if some { meats.div_ceil(4) } else { 0 };
         let (fat, bones) = (fat / 4, bones.div_ceil(4));
         [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins / 4), (feather, feathers / 3)]
     }
@@ -1131,8 +1135,8 @@ impl Animals {
     }
 }
 
-/// Let a hunter eat what it caught somewhere, and those that it shares with.
-pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), caught: (Kind, Life), pos: Point) {
+/// Let a hunter eat what it caught somewhere, which feeds this much, and those that it shares with.
+pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), feeds: f32, pos: Point) {
     let pack = |a: &&mut Animal| {
         let close = a.pos.distance(pos) < SHARES;
         // Others than packs take it to their young.
@@ -1142,7 +1146,7 @@ pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), cau
     let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
     // Those who need it most first.
     pack.sort_by(|a, b| a.food.total_cmp(&b.food));
-    feast(hunter, caught, pack.into_iter().map(|a| &mut a.food));
+    feast(hunter, feeds, pack.into_iter().map(|a| &mut a.food));
 }
 
 /// Whether nothing solid is between two points.
@@ -1378,16 +1382,17 @@ impl Sim {
         let caught_it = prey.is_dead() && hunter.preys_on(prey.kind, &prey.life).is_some();
         // Dragons eat at home.
         prey.eaten = caught_it && hunter != Kind::IceDragon;
-        let (caught, pos, eaten) = ((prey.kind, prey.life), prey.middle(), prey.eaten);
+        let (caught, pos, eaten) = (prey.kind, prey.middle(), prey.eaten);
+        let feeds = caught.worth(&prey.life, prey.food);
         let kill = (caught_it && !eaten).then(|| Kill::of(prey));
         self.make_noise(Sound::Bite, pos);
-        self.cry_out(caught.0, pos);
+        self.cry_out(caught, pos);
         let dragon = all.iter_mut().find(|a| who == Who::Animal(a.tag) && !a.is_dead());
         if let Some(dragon) = dragon.filter(|d| kill.is_some() && d.kill.is_none()) {
             dragon.kill = kill;
         }
         if eaten {
-            share_catch(all, (hunter, &life), caught, pos);
+            share_catch(all, (hunter, &life), feeds, pos);
         }
     }
 
@@ -1460,9 +1465,9 @@ impl Sim {
                 animal.walk(&self.world, 1.2)
             } else {
                 if random.next() < TICK / EATS_CROP {
-                    let feeds = crop_feeds(animal.kind, animal.life.tame, self.world.plant_at(crop));
+                    let feeds = self.world.at(crop).unwrap_or_default().worth();
                     self.eat_crop(crop);
-                    animal.food = (animal.food + feeds).min(1.0);
+                    animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
                 }
                 Vec3::ZERO
             }
@@ -1482,7 +1487,7 @@ impl Sim {
                 animal.turn_to(to);
                 if random.next() < TICK / time {
                     let plant = self.world.plant_at(p);
-                    let feeds = if is_tree { TREE } else { plant.feeds() };
+                    let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
                     self.world.eat(p, is_tree);
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
@@ -1568,7 +1573,7 @@ impl Sim {
     fn stores_near(&self, rat: Point) -> PlaceSet<IVec3> {
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
         let chests = self.chests.iter().filter(|(_, c)| c.food().is_some()).map(|(p, _)| *p);
-        let tables = self.tables.iter().filter(|(_, laid)| laid.has_food()).map(|(p, _)| *p);
+        let tables = self.tables.iter().filter(|(_, laid)| laid.food().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
         let boats = self.boats.iter().filter_map(|b| Some(b.room_cell(b.food()?)));
@@ -1592,7 +1597,7 @@ impl Sim {
                 return Some(to.normalize_or_zero() * RAIDS);
             }
             rat.turn_to(to);
-            if self.finishes_piece(rat) {
+            if self.finishes_piece(rat, self.drops[i].item) {
                 self.eat_drop(i);
             }
             return Some(Vec3::ZERO);
@@ -1602,17 +1607,20 @@ impl Sim {
         let in_reach = |p: IVec3, at: Point| {
             same(p, here) || next.is_some_and(|next| same(p, next)) && (at - pos).with_y(0.0).length() < REACHES_IN
         };
-        let on_sled =
-            |(i, s): (usize, &Sled)| Some((Holder::Sled(i, s.food()?), s.pos)).filter(|_| in_reach(s.cell(), s.pos));
+        let on_sled = |(i, s): (usize, &Sled)| {
+            let n = s.food()?;
+            let item = s.crates[n].as_ref()?.food()?;
+            Some((Holder::Sled(i, n), item, s.pos)).filter(|_| in_reach(s.cell(), s.pos))
+        };
         let in_boat = |(i, b): (usize, &Boat)| {
             let (s, n) = b.food()?;
             let at = b.place(b.room_at(s, n));
-            Some((Holder::Boat(i, s, n), at)).filter(|_| in_reach(b.room_cell((s, n)), at))
+            Some((Holder::Boat(i, s, n), b.loaded(s, n)?.food()?, at)).filter(|_| in_reach(b.room_cell((s, n)), at))
         };
         let on_sled = self.sleds.iter().enumerate().find_map(on_sled);
-        if let Some((holder, at)) = on_sled.or_else(|| self.boats.iter().enumerate().find_map(in_boat)) {
+        if let Some((holder, item, at)) = on_sled.or_else(|| self.boats.iter().enumerate().find_map(in_boat)) {
             rat.turn_to((at - rat.pos).with_y(0.0));
-            if self.finishes_piece(rat) {
+            if self.finishes_piece(rat, item) {
                 self.lose_stored(holder);
                 self.block_noise(Sound::Dig, Block::Crate, here);
             }
@@ -1620,25 +1628,25 @@ impl Sim {
         }
         let next = next?;
         let to = toward(rat, next);
-        if self.crates.get(&next).is_some_and(|s| s.item.keeps().is_some()) {
+        if let Some(item) = self.crates.get(&next).map(|s| s.item).filter(|item| item.keeps().is_some()) {
             rat.turn_to(to);
-            if self.finishes_piece(rat) {
+            if self.finishes_piece(rat, item) {
                 self.lose_stored(Holder::Block(next));
                 self.block_noise(Sound::Dig, Block::Crate, next);
             }
             return Some(Vec3::ZERO);
         }
-        if self.chests.get(&next).is_some_and(|c| c.food().is_some()) {
+        if let Some(item) = self.chests.get(&next).and_then(|c| c.food()) {
             rat.turn_to(to);
-            if self.finishes_piece(rat) {
+            if self.finishes_piece(rat, item) {
                 self.lose_from_chest(next);
                 self.block_noise(Sound::Dig, Block::Chest, next);
             }
             return Some(Vec3::ZERO);
         }
-        if self.tables.get(&next).is_some_and(Laid::has_food) {
+        if let Some(item) = self.tables.get(&next).and_then(Laid::food) {
             rat.turn_to(to);
-            if self.finishes_piece(rat) {
+            if self.finishes_piece(rat, item) {
                 self.lose_from_table(next);
                 self.block_noise(Sound::Dig, Block::Table, next);
             }
@@ -1653,15 +1661,15 @@ impl Sim {
     }
 
     /// Whether a rat that's eating is done with a piece of food, which then feeds it.
-    fn finishes_piece(&mut self, rat: &mut Animal) -> bool {
-        self.finishes(rat, EATS_FOOD, FOOD_FEEDS)
+    fn finishes_piece(&mut self, rat: &mut Animal, item: Item) -> bool {
+        self.finishes(rat, EATS_FOOD, item)
     }
 
-    /// Whether an animal is done with what takes it about so many seconds to eat, which then makes it this much fuller.
-    pub(crate) fn finishes(&mut self, animal: &mut Animal, seconds: f32, fills: f32) -> bool {
+    /// Whether an animal is done with a piece of food that takes it about so many seconds to eat, which then feeds it.
+    pub(crate) fn finishes(&mut self, animal: &mut Animal, seconds: f32, item: Item) -> bool {
         let done = self.animals.random.next() < TICK / seconds;
         if done {
-            animal.food = (animal.food + fills).min(1.0);
+            animal.food = (animal.food + animal.kind.filled_by(item.feeds())).min(1.0);
         }
         done
     }
@@ -2241,13 +2249,6 @@ mod tests {
     use super::*;
 
     use crate::{Input, Metal, made};
-
-    #[test]
-    fn crops_feed_tame_ones_no_more_than_what_grows_wild() {
-        let grazed = Kind::Deer.filled_by(Plant::Greens.feeds());
-        assert_eq!(crop_feeds(Kind::Deer, true, Plant::Greens), grazed);
-        assert!(crop_feeds(Kind::Deer, false, Plant::Greens) > grazed);
-    }
 
     #[test]
     fn knives_are_bad_weapons_and_two_are_a_bit_less_bad() {
