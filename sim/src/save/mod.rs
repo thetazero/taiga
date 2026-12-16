@@ -505,6 +505,8 @@ impl Sim {
         self.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
         self.show_lodges(false);
         self.world.unworked.clear();
+        // What's as it was saved took nothing's place just now.
+        self.world.broken.clear();
         self.world.forage.shares = self.animals.ecology.eaten();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);

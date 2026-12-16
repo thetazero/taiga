@@ -93,6 +93,7 @@ pub mod shape;
 pub mod sleds;
 mod sleep;
 mod slides;
+mod small;
 pub mod snow;
 mod soil;
 pub mod songs;
@@ -499,6 +500,7 @@ impl Sim {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
         }
         // After all that changes blocks.
+        self.drop_broken();
         self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);

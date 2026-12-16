@@ -2301,15 +2301,10 @@ impl World {
         natural.then(|| Vec3::new(x as f32 + 0.5, y as f32 + height, z as f32 + 0.5)).map(Point::from)
     }
 
-    /// Remove a block, and what lay on it.
+    /// Remove a block, and what lies or grows on it, however deep the snow is.
     fn break_block(&mut self, p: IVec3) {
         self.set(p, self.left_without(p));
-        let mut lying = p + IVec3::Y;
-        // Grass can be two blocks high.
-        while self.at(lying).is_some_and(|b| b.is_plant() || b.is_thin_snow()) {
-            self.set(lying, Block::Air);
-            lying += IVec3::Y;
-        }
+        self.clear_off(p + IVec3::Y);
     }
 }
 
@@ -2321,6 +2316,25 @@ fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_that_is_on_a_broken_block_goes_and_what_is_worth_having_breaks() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        for over in [
+            [Block::LooseDirt, Block::Snow, Block::PackedSnow, Block::Snow3],
+            [Block::CopperNugget, Block::Air, Block::Air, Block::Air],
+        ] {
+            world.set(p, Block::Dirt);
+            for (up, block) in (1..).zip(over) {
+                world.set(p + IVec3::Y * up, block);
+            }
+            world.break_block(p);
+            assert!((0..=4).all(|up| world.at(p + IVec3::Y * up) == Some(Block::Air)), "{over:?}");
+        }
+        assert_eq!(world.broken, [(p + IVec3::Y, Block::CopperNugget)]);
+    }
     use crate::{Input, Metal, made};
 
     #[test]
