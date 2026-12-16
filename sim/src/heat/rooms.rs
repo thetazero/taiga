@@ -12,10 +12,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-/// Any bigger, and it's not a room.
-const MAX_ROOM: usize = 512;
+/// With more blocks of air than this, it's not a room. A large house of two floors with a cellar has about 600.
+const MAX_ROOM: usize = 2048;
 /// Nor is it with more of what's around it open than this.
 const MAX_OPEN: f32 = 0.25;
+/// It's remembered that there's no room if what decided that is in at most this many chunks. That's enough for most tunnels
+/// and caves with more air than a room can have.
+const MOST_LOOKED_AT: i32 = 64;
 /// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
 const WALL_REACH: i32 = 8;
 const WALLS: usize = 4;
@@ -208,7 +211,7 @@ fn looked_at(world: &World, cells: &PlaceSet<IVec3>) -> Option<Stamps> {
     let last = cells.iter().copied().reduce(IVec3::max)? + reach;
     let (first, last) = (ChunkPos::of_block(first.x, first.z), ChunkPos::of_block(last.x, last.z));
     let all = (first.x..=last.x).flat_map(|x| (first.z..=last.z).map(move |z| ChunkPos::new(x, z)));
-    let few = (last.x - first.x + 1) * (last.z - first.z + 1) <= 16;
+    let few = (last.x - first.x + 1) * (last.z - first.z + 1) <= MOST_LOOKED_AT;
     few.then(|| all.map(|pos| (pos, world.chunk(pos).map(|c| c.stamp()))).collect())
 }
 
@@ -364,6 +367,29 @@ mod tests {
             let room = survey(&world, middle).unwrap_or_else(|_| panic!("{wall:?} is a wall"));
             assert_eq!((room.cells.len(), room.holes.len()), (27, 0), "{wall:?}");
         }
+    }
+
+    #[test]
+    fn a_hall_is_a_room_up_to_a_size() {
+        let hall = |length: i32| {
+            let mut world = made::world(1, 2);
+            let first = world.prepare(0, 0).floor().as_ivec3() + IVec3::new(0, 20, -16);
+            let size = IVec3::new(8, 8, length);
+            for c in cells(-1, length + 1).filter(|c| c.cmple(size).all()) {
+                let is_air = c.cmpge(IVec3::ZERO).all() && c.cmplt(size).all();
+                world.set(first + c, if is_air { Block::Air } else { Block::Planks });
+            }
+            survey(&world, first).ok().map(|room| room.cells.len())
+        };
+        assert_eq!([hall(32), hall(33)], [Some(2048), None]);
+    }
+
+    #[test]
+    fn its_remembered_that_a_long_tunnel_is_no_room() {
+        let world = made::world(1, 0);
+        let tunnel = |air: usize| (0..air as i32).map(|i| IVec3::new(i / 6, 40 + i % 3, i / 3 % 2)).collect();
+        assert!(looked_at(&world, &tunnel(MAX_ROOM + 1)).is_some());
+        assert!(looked_at(&world, &tunnel(MAX_ROOM * 4)).is_none());
     }
 
     #[test]

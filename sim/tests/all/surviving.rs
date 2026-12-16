@@ -184,6 +184,21 @@ fn a_fire_warms_a_house_with_a_dirt_floor() {
     assert!(sim.heat.felt() > 7.0 && sim.vitals.warmth > 52.0, "{}: {:?}", sim.heat.felt(), sim.vitals);
 }
 
+/// With 693 blocks of air.
+#[test]
+fn a_fire_warms_a_large_house() {
+    let mut sim = at_hour(EVENING);
+    let feet = build(&mut sim, IVec3::new(11, 7, 9), Block::Planks, Block::Planks);
+    light_vented_fire(&mut sim, feet + IVec3::new(5, 0, 4));
+    for _ in 0..8 {
+        wait(&mut sim, 0.5);
+        if sim.heat.air() > sim.heat.here.outdoors + 8.0 {
+            return;
+        }
+    }
+    panic!("{} indoors, {} outdoors", sim.heat.air(), sim.heat.here.outdoors);
+}
+
 #[test]
 fn a_fire_warms_a_hole() {
     for ground in [Block::Dirt, Block::Stone] {
