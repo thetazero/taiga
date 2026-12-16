@@ -103,7 +103,11 @@ impl Neighborhood {
     }
 
     pub fn mesh(&self) -> Mesh {
-        let blocks = Padded::new(self);
+        self.mesh_in(Light::new(&self.chunks))
+    }
+
+    fn mesh_in(&self, light: Light) -> Mesh {
+        let blocks = Padded::new(self, light);
         let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
         let roots = blocks.roots();
         for x in 0..SIZE {
@@ -203,7 +207,7 @@ struct Padded {
 impl Padded {
     const WIDTH: i32 = SIZE + 2;
 
-    fn new(around: &Neighborhood) -> Self {
+    fn new(around: &Neighborhood, light: Light) -> Self {
         let mut blocks = Vec::with_capacity((Self::WIDTH * Self::WIDTH * HEIGHT) as usize);
         let (mut tops, mut shade, mut trunks) = (Vec::new(), Vec::new(), Vec::new());
         let origin = IVec3::new(around.pos.x * SIZE, 0, around.pos.z * SIZE);
@@ -225,7 +229,7 @@ impl Padded {
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
             }
         }
-        Self { blocks, tops, shade, light: Light::new(&around.chunks), trunks, fills }
+        Self { blocks, tops, shade, light, trunks, fills }
     }
 
     /// Nothing but a block, and those under and over it.
@@ -1252,13 +1256,14 @@ mod tests {
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
         let pos = ChunkPos::new(0, 0);
-        let blocks = Padded::new(&Neighborhood {
+        let around = Neighborhood {
             pos,
             chunks,
             buried: Places::default(),
             fills: Places::default(),
             stripped: PlaceSet::default(),
-        });
+        };
+        let blocks = Padded::new(&around, Light::unlit(&around.chunks));
         let mut mesh = Mesh { solid: Vec::new(), water: Vec::new(), light: blocks.light.middle() };
         add_block(&mut mesh, &blocks, pos, P, block, buried);
         let mut points = Vec::new();
@@ -1457,13 +1462,14 @@ mod tests {
         let air = &*AIR;
         let mut chunks: [_; 9] = std::array::from_fn(|_| air.clone());
         chunks[4] = Arc::new(chunk);
-        let blocks = Padded::new(&Neighborhood {
+        let around = Neighborhood {
             pos: ChunkPos::new(0, 0),
             chunks,
             buried: Places::default(),
             fills,
             stripped: PlaceSet::default(),
-        });
+        };
+        let blocks = Padded::new(&around, Light::unlit(&around.chunks));
         let (mut level, mut sloping) = (0, 0);
         let cells =
             (1..SIZE - 1).flat_map(|x| (1..SIZE - 1).flat_map(move |z| (6..9).map(move |y| IVec3::new(x, y, z))));
@@ -1559,7 +1565,9 @@ mod tests {
                                 fills: Places::default(),
                                 stripped: PlaceSet::default(),
                             };
-                            for (at, way, textures) in flicker::find(&around.mesh().solid, solids) {
+                            for (at, way, textures) in
+                                flicker::find(&around.mesh_in(Light::unlit(&around.chunks)).solid, solids)
+                            {
                                 // What's on the ground isn't seen from below.
                                 if way.y < -0.9 && (at.y + 0.5).fract() > 0.48 && (at.y + 0.5).fract() < 0.52 {
                                     continue;

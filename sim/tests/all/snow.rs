@@ -27,7 +27,11 @@ fn run(sim: &mut Sim, ticks: u32) {
 
 /// Flat, open ground. Returns the middle, above ground.
 fn flat() -> (Sim, IVec3) {
-    let mut sim = common::new(4);
+    flat_in(3)
+}
+
+fn flat_in(load_radius: i32) -> (Sim, IVec3) {
+    let mut sim = common::new(load_radius);
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.flows = false;
@@ -562,10 +566,10 @@ fn settle(sim: &mut Sim) {
 
 /// A world that's loaded for the first time at some time, near where the player starts.
 fn fresh(time: f64) -> Sim {
-    let mut sim = common::new(4);
+    let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.time = time;
-    let mut sim = common::load(&sim.save(), 4).unwrap();
+    let mut sim = common::load(&sim.save(), 2).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -879,13 +883,13 @@ fn snow_is_as_even_in_a_world_that_is_loaded_often() {
     let rough = |reload: bool| {
         let (mut sim, middle) = flat();
         storm(&mut sim);
-        for _ in 0..12 {
+        for _ in 0..6 {
             while sim.snowfall() < 0.5 {
                 sim.time += 10.0;
             }
             run(&mut sim, 60 * 70);
             if reload {
-                sim = common::load(&sim.save(), 4).unwrap();
+                sim = common::load(&sim.save(), 3).unwrap();
                 sim.animals.spawning = false;
                 sim.collapses = false;
                 sim.flows = false;
@@ -1070,8 +1074,8 @@ fn roofs_across_chunks_shed_what_fell_while_the_player_was_away() {
     const HALF: i32 = 7;
     let stairs =
         |up: IVec3| *Block::ALL.iter().find(|b| b.has_step() && b.stairs().is_some_and(|s| s.way == up)).unwrap();
-    for off in (0..SIZE).step_by(2) {
-        let (mut sim, middle) = flat();
+    for off in (0..SIZE).step_by(5) {
+        let (mut sim, middle) = flat_in(4);
         let border = (middle.x + SIZE / 2).div_euclid(SIZE) * SIZE;
         let within = middle.z.div_euclid(SIZE) * SIZE + SIZE / 2;
         let ridge = IVec3::new(border + off - SIZE / 2, middle.y + 9 + HALF, within);

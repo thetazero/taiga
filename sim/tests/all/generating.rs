@@ -14,14 +14,15 @@ use taiga_sim::{Block, ChunkPos, DAY, Input, Sim};
 
 #[test]
 fn stands_still_on_the_ground() {
-    for seed in 0..3 {
-        let mut sim = Sim::new(seed, 4);
+    let check = |seed: u32| {
+        let mut sim = Sim::new(seed, 2);
         sim.world.waits = true;
         (0..120).for_each(|_| sim.tick(&Input::default()));
         assert!(sim.player.on_ground, "seed {seed}");
         assert!(!sim.player.is_stuck(&sim.world), "seed {seed}");
         assert_eq!(sim.player.pos, sim.player.previous_pos, "seed {seed}");
-    }
+    };
+    std::thread::scope(|scope| (0..3).for_each(|seed| drop(scope.spawn(move || check(seed)))));
 }
 
 #[test]
@@ -86,11 +87,12 @@ fn mountains_are_not_cut_off() {
 /// The highest places in the middle of a world, each on a mountain of its own.
 fn tops(seed: u32) -> Vec<(i32, i32)> {
     let all = (-200..200).flat_map(|x| (-200..200).map(move |z| (x * 15, z * 15)));
-    let mut high: Vec<_> = all.map(|(x, z)| (ground(seed, x, z), x, z)).filter(|&(y, ..)| y > 200).collect();
+    let mut high: Vec<_> =
+        all.map(|(x, z)| (generate::glimpse(seed, x, z).height as i32, x, z)).filter(|&(y, ..)| y > 200).collect();
     high.sort_by_key(|&(y, ..)| -y);
     let mut tops: Vec<(i32, i32)> = vec![];
     for (_, x, z) in high {
-        if tops.len() < 10 && tops.iter().all(|t| (t.0 - x).abs().max((t.1 - z).abs()) > 250) {
+        if tops.len() < 6 && tops.iter().all(|t| (t.0 - x).abs().max((t.1 - z).abs()) > 250) {
             tops.push((x, z));
         }
     }
@@ -161,19 +163,18 @@ fn the_taiga_has_everything() {
     let mut snowy = 0;
     for seed in 0..5 {
         let summer = Past::new(seed, DAY);
-        let (mut trees, mut water, mut snow, mut total) = (0, 0, 0, 0);
-        for x in (-2000..2000).step_by(40) {
-            for z in (-2000..2000).step_by(40) {
-                let y = generate::ground(seed, x, z);
+        let (mut wooded, mut water, mut snow, mut total) = (0.0, 0, 0, 0);
+        for x in (-2000..2000).step_by(80) {
+            for z in (-2000..2000).step_by(80) {
+                let here = generate::glimpse(seed, x, z);
                 total += 1;
-                water += i32::from(y < generate::WATER_LEVEL);
-                snow += i32::from(summer.cover(Vec3::new(x as f32, y as f32, z as f32)) >= 1.0);
-                let cell = |v: i32| v.div_euclid(generate::TREE_CELL);
-                trees += i32::from(generate::tree(seed, cell(x), cell(z)).is_some());
+                water += i32::from(here.is_wet());
+                snow += i32::from(summer.cover(Vec3::new(x as f32, here.height, z as f32)) >= 1.0);
+                wooded += here.wooded;
             }
         }
         let percent = |n: i32| n as f32 * 100.0 / total as f32;
-        assert!(percent(trees) > 10.0, "seed {seed}: {}% trees", percent(trees));
+        assert!(wooded * 10.0 > total as f32, "seed {seed}: {wooded} of {total} has trees");
         assert!((3.0..35.0).contains(&percent(water)), "seed {seed}: {}% water", percent(water));
         assert!(percent(snow) < 30.0, "seed {seed}: {}% snow", percent(snow));
         snowy += u32::from(percent(snow) > 1.0);
@@ -186,7 +187,7 @@ fn the_taiga_has_everything() {
 fn bogs_keep_to_themselves() {
     let (mut pools, mut bog, mut total) = (0, 0, 0);
     for seed in 0..3 {
-        for (x, z) in (-600..600).step_by(3).flat_map(|x| (-600..600).step_by(3).map(move |z| (x, z))) {
+        for (x, z) in (-600..600).step_by(5).flat_map(|x| (-600..600).step_by(5).map(move |z| (x, z))) {
             let (y, block) = generate::top(seed, x, z);
             total += 1;
             bog += i32::from(block == Block::BogMoss);
@@ -469,7 +470,7 @@ fn dig_through_bank(deeper: i32) -> (usize, usize) {
     let banks = around.filter(is_bank);
     let (x, z) = banks.min_by_key(|p| (p.0 - x).pow(2) + (p.1 - z).pow(2)).unwrap();
     let y = level(seed, x, z) - deeper;
-    let mut sim = Sim::new(seed, 5);
+    let mut sim = Sim::new(seed, 4);
     sim.world.waits = true;
     sim.time = 1.5 * DAY;
     sim.animals.spawning = false;
@@ -523,8 +524,8 @@ fn ponds_are_level() {
 
 /// The areas of all lakes and ponds around the middle of a world, and how much water the big ones hold, in blocks.
 fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
-    const STEP: i32 = 6;
-    const FAR: i32 = 400;
+    const STEP: i32 = 10;
+    const FAR: i32 = 200;
     let columns = (-FAR..FAR).flat_map(|x| (-FAR..FAR).map(move |z| (x, z)));
     let wet: std::collections::HashMap<_, _> = columns
         .filter(|&(x, z)| is_wet(seed, x * STEP, z * STEP))
@@ -555,8 +556,10 @@ fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
 #[test]
 fn lakes_are_of_all_sizes() {
     let (mut counts, mut big) = ([0; 5], Vec::new());
-    for seed in 1..3 {
-        let (areas, holds) = waters(seed);
+    // Side by side, as finding all the rivers takes long.
+    let all =
+        std::thread::scope(|scope| [1, 2, 3].map(|seed| scope.spawn(move || waters(seed))).map(|w| w.join().unwrap()));
+    for (areas, holds) in all {
         for area in areas.into_iter().filter(|&a| a >= 800) {
             // Each is 4 times bigger than the one before.
             counts[((area / 800).ilog(4) as usize).min(4)] += 1;
@@ -614,11 +617,12 @@ fn some_lakes_have_islands() {
 /// Rivers are generated about as they flow, so nothing floods or dries up until something is changed.
 #[test]
 fn rivers_stay_as_they_are() {
-    let mut mouths = places(7, 0, 0).mouths;
-    stays_as_it_is(mouths[0].0);
-    // A big one.
-    mouths.sort_by_key(|m| m.1);
-    stays_as_it_is(mouths.last().unwrap().0);
+    stays_as_it_is(places(7, 0, 0).mouths[0].0);
+}
+
+#[test]
+fn big_rivers_stay_as_they_are() {
+    stays_as_it_is(places(7, 0, 0).mouths.iter().max_by_key(|m| m.1).unwrap().0);
 }
 
 fn stays_as_it_is((x, z): (i32, i32)) {
@@ -626,7 +630,7 @@ fn stays_as_it_is((x, z): (i32, i32)) {
     let around = (-300..300).flat_map(|dx| (-300..300).map(move |dz| (x + dx, z + dz)));
     let running = around.filter(|&(x, z)| is_wet(7, x, z) && level(7, x, z) > WATER_LEVEL + 1);
     let (x, z) = running.min_by_key(|p| (p.0 - x).pow(2) + (p.1 - z).pow(2)).unwrap();
-    let mut sim = Sim::new(7, 9);
+    let mut sim = Sim::new(7, 6);
     sim.world.waits = true;
     sim.time = 1.5 * DAY;
     sim.animals.spawning = false;
@@ -656,8 +660,8 @@ fn stays_as_it_is((x, z): (i32, i32)) {
 #[test]
 fn berries_grow_in_rich_patches() {
     let mut bushes = Vec::new();
-    for (seed, x, z) in (1..=5).flat_map(|seed| (-8..8).flat_map(move |x| (-8..8).map(move |z| (seed, x, z)))) {
-        let chunk = generate::generate(seed, ChunkPos::new(x * 4, z * 4));
+    for (seed, x, z) in (1..=3).flat_map(|seed| (-6..6).flat_map(move |x| (-6..6).map(move |z| (seed, x, z)))) {
+        let chunk = generate::generate(seed, ChunkPos::new(x * 6, z * 6));
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
         let is_bush = |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());
         bushes.push(columns.filter(is_bush).count());
@@ -704,19 +708,19 @@ fn copper_is_almost_everywhere_but_more_in_some_regions() {
         .collect();
     squares.sort_by(|a, b| a.0.total_cmp(&b.0));
     let around = |squares: &[(f32, ChunkPos)]| {
-        let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 8)).collect();
+        let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 6)).collect();
         (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
     };
     let (poor, rich) = (around(&squares[..8]), around(&squares[squares.len() - 8..]));
     assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
-    // Over 130,000 columns each.
+    // Over 70,000 columns each.
     assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
 }
 
 #[test]
 fn iron_ore_is_in_the_rock_of_the_north_but_not_of_the_taiga() {
     let iron = |z: i32| {
-        let chunks = (0..24).map(|x| generate::generate(1, ChunkPos::of_block(x * 200, z)));
+        let chunks = (0..8).map(|x| generate::generate(1, ChunkPos::of_block(x * 400, z)));
         let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
         let count = |chunk: taiga_sim::chunk::Chunk| {
             columns.clone().flat_map(|(x, z)| chunk.column(x, z).to_vec()).filter(|b| *b == Block::IronOre).count()

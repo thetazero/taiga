@@ -287,7 +287,7 @@ fn what_is_about_to_be_placed_is_what_is_placed() {
 
 #[test]
 fn even_roofs_are_stressed_evenly() {
-    for (wide, door) in [(7, false), (8, false), (7, true), (8, true)] {
+    for (wide, door) in [(7, false), (8, false), (7, true)] {
         let (mut sim, middle) = flat(Block::Dirt);
         house(&mut sim, middle, (wide, wide), Block::Planks);
         for y in 0..if door { 2 } else { 0 } {

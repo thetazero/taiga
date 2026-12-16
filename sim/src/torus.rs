@@ -298,7 +298,7 @@ mod tests {
         let check = |seed: u32| {
             let land = |z: i32| {
                 let all = (0..200).map(|i| (i * 160 - HALF, z + i % 7 * 20));
-                1.0 - all.filter(|&(x, z)| generate::is_wet(seed, x, z)).count() as f32 / 200.0
+                1.0 - all.filter(|&(x, z)| generate::glimpse(seed, x, z).is_wet()).count() as f32 / 200.0
             };
             let (near, far, islands, sea) = (land(5000), land(6700), land(7500), land(9500));
             assert!(near > 0.5 && far < 0.4, "{near} {far}");
