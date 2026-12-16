@@ -763,16 +763,16 @@ fn blowing(pos: vec2f) -> f32 {
     return globals.wind.x * mix(0.45, 1.6, smoothstep(-0.5, 0.7, sum));
 }
 
-// Where something so high up in a tree is in the wind.
-fn swayed(pos: vec3f, high: f32) -> vec3f {
+// Where leaves that are so far from what holds them, in blocks, are in the wind. Logs don't move.
+fn swayed(pos: vec3f, loose: f32) -> vec3f {
     let wind = blowing(pos.xz);
-    // It leans, and sways back and forth, each tree at another time. It goes by a whole number of times before time repeats.
+    // They lean, and sway back and forth, each tree at another time. It goes by a whole number of times before time repeats.
     let phase = globals.ripples_and_leaves.x * 6.2831853 / 64.0;
     let sway = sin(phase * 19.0 + pos.x * 0.31 + pos.z * 0.23) + 0.5 * sin(phase * 31.0 + pos.z * 0.37 - pos.x * 0.19);
     let shiver = sin(phase * 150.0 + pos.x * 1.7 + pos.y * 1.1 + pos.z * 1.3);
-    // It's stiff at the bottom.
-    let bends = 0.0022 * high * high;
-    let along = bends * wind * (0.55 * wind + 0.3 * sway) + 0.012 * wind * shiver * min(high / 6.0, 1.0);
+    // Little enough that they don't look stretched next to logs, even in the worst gusts.
+    let bends = 0.033 * loose;
+    let along = bends * wind * (0.55 * wind + 0.3 * sway) + 0.012 * wind * shiver * min(loose, 1.0);
     let way = globals.wind.zw / max(globals.wind.x, 1e-4);
     return pos + vec3f(way.x, 0.0, way.y) * along + vec3f(-way.y, 0.0, way.x) * 0.15 * bends * wind * sway;
 }
