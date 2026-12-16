@@ -204,9 +204,10 @@ impl Loaded {
         self.stored.is_none() && self.chest.as_ref().is_none_or(|chest| chest.is_empty())
     }
 
-    pub(crate) fn has_food(&self) -> bool {
-        self.stored.as_ref().is_some_and(|s| s.item.keeps().is_some())
-            || self.chest.as_ref().is_some_and(|chest| chest.food().is_some())
+    /// Some food that's in it.
+    pub(crate) fn food(&self) -> Option<Item> {
+        let stored = self.stored.as_ref().map(|s| s.item).filter(|item| item.keeps().is_some());
+        stored.or_else(|| self.chest.as_ref()?.food())
     }
 }
 
@@ -427,7 +428,7 @@ impl Sled {
 
     /// The first crate with food in it.
     pub(crate) fn food(&self) -> Option<usize> {
-        self.crates.iter().position(|l| l.as_ref().is_some_and(Loaded::has_food))
+        self.crates.iter().position(|l| l.as_ref().is_some_and(|l| l.food().is_some()))
     }
 
     /// The first place for a crate or a chest that's free.

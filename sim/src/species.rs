@@ -5,6 +5,7 @@ use crate::animals::Kind;
 use crate::climate::{self, YEAR};
 use crate::dragons;
 use crate::forage::Plant;
+use crate::item::Item;
 use crate::nests::HATCHES;
 use crate::young::Life;
 
@@ -452,6 +453,11 @@ impl Kind {
     /// How much fuller something to eat makes it, 0 to 1, counted like `needs`: the bigger it is, the less.
     pub(crate) fn filled_by(self, feeds: f32) -> f32 {
         feeds / (self.species().needs * self.species().endures)
+    }
+
+    /// How much fuller a piece of food or fodder makes it, 0 to 1.
+    pub(crate) fn fed_by(self, item: Item) -> f32 {
+        self.filled_by(item.feeds())
     }
 
     /// Whether it goes and eats plants or bark.

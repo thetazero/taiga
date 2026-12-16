@@ -2,14 +2,16 @@
 
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
-use crate::ecology::{AreaPos, TREE_REGROWS};
+use crate::ecology::{AreaPos, TREE, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
+use crate::hands::FLOUR_PER_DOUGH;
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
 use crate::paths::center;
 use crate::places::{PlaceSet, Places, same};
+use crate::torches::BARK;
 use crate::torus::near;
-use crate::{Block, DAY, Land, Point, World, grass};
+use crate::{Berry, Block, DAY, Item, Land, Point, World, grass};
 use glam::IVec3;
 
 impl Block {
@@ -38,7 +40,7 @@ impl Plant {
     pub const ALL: [Plant; 3] = [Plant::Greens, Plant::Berries, Plant::Moss];
 
     /// Which of them a block is that animals eat.
-    fn of(block: Block) -> Self {
+    pub(crate) fn of(block: Block) -> Self {
         match block {
             _ if block.is_ripe_bush() => Plant::Berries,
             _ if block.is_grazed() => Plant::Moss,
@@ -49,6 +51,40 @@ impl Plant {
     /// How much one feeds. A hare needs a bit less than 1 a day.
     pub(crate) fn feeds(self) -> f32 {
         if self == Plant::Berries { 0.48 } else { 0.08 }
+    }
+}
+
+/// How many fibers are cut from grown grass, and berries picked from a bush.
+const FIBERS: f32 = 2.0;
+const BERRIES: f32 = 3.0;
+
+impl Item {
+    /// How much a piece of food or fodder feeds an animal, counted like `Plant::feeds`, wherever it gets it: its share of
+    /// the plant that it's from. What's from no wild plant feeds as much as berries that still as much hunger.
+    pub(crate) fn feeds(self) -> f32 {
+        let berry = Plant::Berries.feeds() / BERRIES;
+        match self {
+            Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Plant::Greens.feeds(),
+            Item::BirchBark => TREE / BARK as f32,
+            Item::Dough => FLOUR_PER_DOUGH as f32 * Item::Flour.feeds(),
+            _ => match (self.food(), Item::Berries(Berry::Blueberry).food()) {
+                (Some(stills), Some(berries)) => berry * stills / berries,
+                // Grain is like the straw it grew on.
+                _ => Plant::Greens.feeds() / FIBERS,
+            },
+        }
+    }
+}
+
+impl Block {
+    /// How much a crop or a bush feeds an animal that eats what's stored too: as much as the food that's harvested of it.
+    /// Before it's ripe, or if that's no food, it's like any other plant.
+    pub(crate) fn crop_feeds(self) -> f32 {
+        let ripe = self.is_ripe_crop() || self.is_ripe_bush();
+        let harvest = self.harvest().filter(|_| ripe).unwrap_or_default();
+        let food: f32 =
+            harvest.iter().filter(|h| h.0.keeps().is_some()).map(|&(item, n)| item.feeds() * n as f32).sum();
+        if food > 0.0 { food } else { Plant::of(self).feeds() }
     }
 }
 
@@ -452,7 +488,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::{Animal, Input, Sim, made};
+    use crate::{Animal, Cure, Input, Meat, Sim, Sown, made};
     use glam::Vec3;
 
     fn settled() -> Sim {
@@ -473,6 +509,26 @@ mod tests {
     fn eat_everywhere(world: &mut World, plants: f32, trees: f32) {
         let areas = (-9..=9).flat_map(|x| (-9..=9).map(move |z| AreaPos::new(x, z)));
         world.forage.shares = areas.map(|area| (area, ([plants; 3], trees))).collect();
+    }
+
+    #[test]
+    fn food_feeds_as_much_from_a_store_as_from_where_it_grows() {
+        let sum = |items: &[(Item, f32)]| items.iter().map(|(item, n)| item.feeds() * n).sum::<f32>();
+        let same = |a: f32, b: f32| assert!((a - b).abs() < 1e-5, "{a} {b}");
+        same(sum(&[(Item::Fiber, 2.0)]), Plant::Greens.feeds());
+        same(sum(&[(Item::Mushroom, 1.0)]), Plant::of(Block::Mushroom).feeds());
+        for berry in Berry::ALL {
+            let bush = berry.bush(true);
+            same(sum(&[(Item::Berries(berry), 3.0)]), Plant::of(bush).feeds());
+            same(bush.crop_feeds(), Plant::of(bush).feeds());
+        }
+        same(Sown::Turnip.stage(3).crop_feeds(), Item::Turnip.feeds());
+        same(Sown::Cabbage.stage(3).crop_feeds(), Item::Cabbage.feeds());
+        same(Sown::Barley.stage(3).crop_feeds(), 3.0 * Item::Grain.feeds());
+        for block in [Sown::Cabbage.stage(0), Sown::Flax.stage(3)] {
+            same(block.crop_feeds(), Plant::Greens.feeds());
+        }
+        assert!(Item::Meat(Meat::Game, Cure::Raw).feeds() > Item::Meat(Meat::Rat, Cure::Raw).feeds());
     }
 
     #[test]
