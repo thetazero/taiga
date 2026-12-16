@@ -2,7 +2,8 @@ use crate::common::{self, settle};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
-use taiga_sim::sleds::Loaded;
+use taiga_sim::sleds::{Loaded, SledKind};
+use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, ChunkPos, Input, Item, Point, Sim, Sled};
 
 fn run(sim: &mut Sim, seconds: u32) {
@@ -458,4 +459,43 @@ fn bridges_bear_what_is_on_them() {
     for cart in [false, true] {
         assert!(holds(1, cart) && !holds(40, cart), "cart: {cart}");
     }
+}
+
+/// The same bridge holds a deer and an empty car of a train, but not a grown dragon, nor a car with a full crate.
+#[test]
+fn bridges_bear_animals_and_trains() {
+    let holds = |put: &dyn Fn(&mut Sim, Vec3)| {
+        let (mut sim, middle) = flat(Block::Dirt);
+        for x in -6i32..=6 {
+            let is_gap = x.abs() < 2;
+            for y in 0..if is_gap { 0 } else { 4 } {
+                sim.world.set(middle + IVec3::new(x, y, 0), Block::Stone);
+            }
+            sim.world.set(middle + IVec3::new(x, 4, 0), Block::Planks);
+            sim.world.set(middle + IVec3::new(x, 5, 0), Block::SteelRailsX);
+        }
+        put(&mut sim, middle.as_vec3() + Vec3::new(0.5, 5.2, 0.5));
+        run(&mut sim, 5);
+        (-1..=1).all(|x| sim.world.at(middle + IVec3::new(x, 4, 0)) == Some(Block::Planks))
+    };
+    // Dead ones don't walk off.
+    let animal = |kind: Kind, years: f32| {
+        move |sim: &mut Sim, at: Vec3| {
+            let mut animal = Animal::at(kind, at);
+            (animal.life, animal.health) = (Life::aged(years), 0.0);
+            sim.animals.all.push(animal);
+        }
+    };
+    let car = |logs: u32| {
+        move |sim: &mut Sim, at: Vec3| {
+            let mut car = Sled::at(at, 90f32.to_radians());
+            car.kind = SledKind::TrainCar;
+            let mut stored = Stored::new(Item::Block(Block::SpruceLog));
+            stored.pile.add(Batch { rot: 0.0, count: logs });
+            car.crates[0] = Some(Loaded { stored: Some(stored), ..Default::default() }).filter(|_| logs > 0);
+            sim.sleds.push(car);
+        }
+    };
+    assert!(holds(&animal(Kind::Deer, 3.0)) && !holds(&animal(Kind::IceDragon, 200.0)));
+    assert!(holds(&car(0)) && !holds(&car(40)));
 }

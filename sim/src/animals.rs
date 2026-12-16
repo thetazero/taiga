@@ -258,6 +258,26 @@ impl Kind {
         }
     }
 
+    /// The weight of a grown one, and of a dragon that has just hatched. A player's is 8.
+    fn weight(self) -> f32 {
+        match self {
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.002,
+            Kind::Chipmunk | Kind::Jay => 0.01,
+            Kind::Rat => 0.03,
+            Kind::Perch => 0.05,
+            Kind::Grouse | Kind::Owl => 0.1,
+            Kind::Hare | Kind::Goose | Kind::Pike => 0.4,
+            Kind::Eagle | Kind::Salmon => 0.5,
+            Kind::Beaver => 2.0,
+            // Light for how big it is, as it flies.
+            Kind::IceDragon => 4.0,
+            Kind::Wolf => 4.5,
+            Kind::CaveSpider => 6.0,
+            Kind::Deer => 10.0,
+            Kind::Bear => 25.0,
+        }
+    }
+
     /// The heat it gives off, per second. See `heat::PLAYER_HEAT`.
     pub fn heat(self) -> f32 {
         match self {
@@ -789,6 +809,12 @@ impl Animal {
     pub(crate) fn body(&self) -> Body {
         let (width, height) = self.size();
         Body { pos: self.pos, width, height, sinks: 0 }
+    }
+
+    /// Its weight, by how big it is, with the log in its mouth.
+    pub(crate) fn weight(&self) -> f32 {
+        let log = self.carries.map_or(0.0, |log| Item::Block(log).weight());
+        self.kind.weight() * self.life.size(self.kind).powi(3) + log
     }
 
     /// How far off it notices things, of what it does while it's awake.

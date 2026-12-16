@@ -33,6 +33,8 @@ pub(crate) const LAYER: f32 = 0.1;
 const MOST_LAYERS: i32 = 8;
 /// How much more a block carries on top of it than sideways.
 const UPRIGHT: f32 = 60.0;
+/// How much of what ground carries upright makes no difference to it.
+const EASY: f32 = 0.05;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
 pub const REACH: i32 = 11;
 /// How often to have loads settle, at most. Only what's about to fall anyway takes that long.
@@ -635,6 +637,22 @@ impl World {
         added.iter().map(|(p, _)| of(*p)).fold(0.0, f32::max)
     }
 
+    /// Whether a weight on a block makes no difference: it's ground all the way down, or ice that floats, and carries far more.
+    fn bears_easily(&self, p: IVec3, weight: f32) -> bool {
+        let Some(chunk) = self.chunk(ChunkPos::of_block(p.x, p.z)) else { return true };
+        let mut weakest = f32::INFINITY;
+        let mut above = Block::Air;
+        for &block in chunk.under_sky(p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE)).iter().take(p.y as usize + 1).rev() {
+            if !block.goes_on() {
+                let floats = above.is_any_ice() && block.is_wet();
+                return floats && weight < weakest * UPRIGHT * EASY;
+            }
+            weakest = weakest.min(block.bearing().map_or(0.0, |b| b.1));
+            above = block;
+        }
+        weight < weakest * UPRIGHT * EASY
+    }
+
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
         let is_stump = |b: Block| b == Block::Stump;
@@ -732,10 +750,14 @@ impl FallingBlock {
     }
 }
 
-/// The chunks where weights aren't what they were.
-fn changed(before: &Places<IVec3, f32>, after: &Places<IVec3, f32>) -> HashSet<ChunkPos> {
-    let changed = before.keys().chain(after.keys()).filter(|p| before.get(p) != after.get(p));
-    changed.map(|p| ChunkPos::of_block(p.x, p.z)).collect()
+/// The chunks where weights aren't what they were, but for those that make no difference: animals are always on the move,
+/// and what's been built would have to wait for a look at the ground under each.
+fn changed(world: &World, before: &Places<IVec3, f32>, after: &Places<IVec3, f32>) -> HashSet<ChunkPos> {
+    let matters = |p: &&IVec3| {
+        let [before, after] = [before, after].map(|weights| weights.get(p).copied().unwrap_or(0.0));
+        before != after && !world.bears_easily(**p, before.max(after))
+    };
+    before.keys().chain(after.keys()).filter(matters).map(|p| ChunkPos::of_block(p.x, p.z)).collect()
 }
 
 impl Sim {
@@ -789,14 +811,14 @@ impl Sim {
         let stored = self.crates.iter().map(|(&p, s)| (p, s.weight()));
         let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));
         let stored: Places<_, _> = stored.chain(chests).collect();
-        self.world.disturbed.extend(changed(&self.world.stored, &stored));
+        self.world.disturbed.extend(changed(&self.world, &self.world.stored, &stored));
         self.world.stored = stored;
     }
 
-    /// So do players, sleds, carts and boats on what they're on.
+    /// So do players, animals, sleds, carts, trains and boats on what they're on.
     fn weigh_resting(&mut self) {
-        let resting = add_up(self.resting().iter().filter(|r| !r.is_car));
-        self.world.disturbed.extend(changed(&self.world.resting, &resting));
+        let resting = add_up(&self.resting());
+        self.world.disturbed.extend(changed(&self.world, &self.world.resting, &resting));
         self.world.resting = resting;
     }
 
@@ -969,6 +991,20 @@ mod tests {
         assert!(!caves_in(Block::Dirt, 9, 9, true));
         assert!(!caves_in(Block::Stone, 9, 9, false));
         assert!(caves_in(Block::Stone, 23, 23, false));
+    }
+
+    #[test]
+    fn ground_bears_what_is_light_easily() {
+        let mut world = made::world(1, 2);
+        let ground = world.prepare(8, 8).floor().as_ivec3() - IVec3::Y;
+        world.set(ground, Block::Dirt);
+        assert!(world.bears_easily(ground, 10.0) && !world.bears_easily(ground, 100.0));
+        let bridge = ground + IVec3::Y * 4;
+        world.set(bridge, Block::Planks);
+        assert!(!world.bears_easily(bridge, 0.1));
+        world.set(ground, Block::Water);
+        world.set(ground + IVec3::Y, Block::ThickIce);
+        assert!(world.bears_easily(ground + IVec3::Y, 10.0), "it floats");
     }
 
     #[test]

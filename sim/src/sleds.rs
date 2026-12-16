@@ -576,6 +576,13 @@ impl Sled {
         [1.0, -1.0].map(|side| self.along(world, self.pos, side * self.axle()).map_or(self.pos, |rolled| rolled.pos))
     }
 
+    /// The rails that it's on, and how much of its weight is on each. Long ones are on two of them.
+    pub(crate) fn on_rails(&self, world: &World) -> Vec<(IVec3, f32)> {
+        let on = if self.kind.couples() { self.wheels(world).to_vec() } else { vec![self.pos] };
+        let part = self.weight() / on.len() as f32;
+        on.into_iter().filter_map(|wheels| Some((world.on_rails(wheels)?.cell, part))).collect()
+    }
+
     /// A place on the rails that's so far towards its front, if it's somewhere.
     pub(crate) fn along(&self, world: &World, pos: Point, by: f32) -> Option<Rolled> {
         // Where rails part, it's on those that it came over.
@@ -753,12 +760,8 @@ impl Sim {
     fn break_rails(&mut self) {
         let mut loads = Places::<IVec3, f32>::default();
         for i in self.rolling_carts() {
-            // Long ones are on two of them.
-            let sled = &self.sleds[i];
-            let on = if sled.kind.couples() { sled.wheels(&self.world).to_vec() } else { vec![sled.pos] };
-            for &wheels in &on {
-                let Some(spot) = self.world.on_rails(wheels) else { continue };
-                *loads.entry(spot.cell).or_default() += sled.weight() / on.len() as f32;
+            for (cell, weight) in self.sleds[i].on_rails(&self.world) {
+                *loads.entry(cell).or_default() += weight;
             }
         }
         for (cell, load) in loads {

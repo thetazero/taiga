@@ -66,6 +66,11 @@ fn eat_time(health: f32, size: f32) -> f32 {
 }
 
 impl Animal {
+    /// Which animal it has in its claws.
+    pub(crate) fn holds(&self) -> Option<u32> {
+        self.kill.filter(|k| k.grip == Grip::Held).map(|k| k.tag)
+    }
+
     pub fn has_in_grip(&self, grip: Grip) -> bool {
         self.kill.is_some_and(|k| k.grip == grip)
     }
