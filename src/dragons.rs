@@ -9,6 +9,7 @@ use crate::textures::{self, DRAGON};
 use glam::{Affine3A, EulerRot, Quat, Vec3};
 use std::f32::consts::TAU;
 use taiga_sim::dragons::{Strike, Thrown, beats, reach};
+use taiga_sim::kills::Grip;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Animal, Block, Sim, TICK};
 
@@ -86,6 +87,8 @@ struct Pose {
     /// How far its right front leg reaches out, 0 to 1, and whether its legs hang behind it.
     claws: f32,
     flies: f32,
+    /// Whether its front legs hold something under it.
+    grips: bool,
     closed_eyes: bool,
 }
 
@@ -108,8 +111,16 @@ impl Pose {
             down: 0.0,
             claws: 0.0,
             flies,
+            grips: dragon.has_in_grip(Grip::Held),
             closed_eyes: false,
         };
+        if dragon.has_in_grip(Grip::Eaten) {
+            // Down to what lies in front of it, and up a bit as it tears at that.
+            let tears = (time * 5.0).sin().max(0.0);
+            pose.neck = (-0.5 + 0.22 * tears, -0.05);
+            (pose.neck_aside, pose.nods) = (0.05 * (time * 1.7).sin(), -0.3 + 0.15 * tears);
+            pose.gapes = 0.35 * (1.0 - tears);
+        }
         if dragon.asleep {
             pose.neck = (-0.2, -0.05);
             (pose.neck_aside, pose.nods, pose.tail) = (0.42, -0.2, (-0.025, -0.36));
@@ -125,6 +136,7 @@ impl Pose {
                 (0.2 * sunk, mix(0.95, -0.1, sunk), (mix(-0.09, -0.025, sunk), 0.1));
             (pose.spread, pose.beat, pose.flies) = (0.8 * sunk, -0.35 * sunk, 0.0);
             (pose.down, pose.closed_eyes, pose.leans) = (sunk, sunk > 0.5, 0.0);
+            pose.grips = false;
         }
         pose
     }
@@ -285,7 +297,8 @@ impl Parts<'_> {
             let reaches = if side > 0.0 && end < 0.0 { pose.claws } else { 0.0 };
             let is_front = end < 0.0;
             // Back while it flies. When it lies, they're folded under it.
-            let hip = -1.25 * pose.down - 1.1 * pose.flies + walks + 1.5 * reaches;
+            let trails = if is_front && pose.grips { 0.25 } else { 1.1 };
+            let hip = -1.25 * pose.down - trails * pose.flies + walks + 1.5 * reaches;
             let knee = 2.75 * pose.down + 0.3 * pose.flies - 0.5 * reaches;
             let thick = if is_front { 1.7 } else { 2.1 };
             let z = if is_front { -6.5 } else { 6.8 };

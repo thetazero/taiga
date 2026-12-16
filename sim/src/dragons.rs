@@ -1,5 +1,5 @@
 //! Ice dragons: rare animals of the far north, at the top of what eats what. One lies in its lair (`lairs`), which it
-//! defends, and flies out to hunt large animals when it's hungry, in any weather. It lives for hundreds of years, and never
+//! defends, and flies out to hunt large animals when it's hungry, in any weather, which it eats at home (`kills`). It lives for hundreds of years, and never
 //! stops growing.
 //!
 //! It fights with its claws and its tail, throws ice that freezes to what it lands on, and breathes cold, which is only
@@ -257,8 +257,13 @@ impl Animal {
     }
 
     /// How far a point is from its body.
-    fn away_from(&self, to: Point) -> f32 {
+    pub(crate) fn away_from(&self, to: Point) -> f32 {
         self.body().nearest(to).distance(to)
+    }
+
+    /// Whether it's where it lies at home, or right over that.
+    pub(crate) fn is_at(&self, home: Point) -> bool {
+        flat(home - self.pos).length() <= 1.0 && self.pos.y - home.y <= 4.0
     }
 
     /// How far its breath gets, the way it goes, before something stops it.
@@ -402,6 +407,7 @@ impl Sim {
             && let Some(from) = dragon.foe.map(|f| f.at)
         {
             dragon.attack = None;
+            dragon.let_go();
             self.go(dragon, &lair, dragon.pos + flat(dragon.pos - from).normalize_or(Vec3::X) * 40.0 + Vec3::Y * 10.0);
             return Vec::new();
         }
@@ -409,17 +415,23 @@ impl Sim {
             Some(foe) => Target::of(&foe),
             None => Target { who: f.who, index: None, at: f.at, lost: true },
         });
-        let target = angry_at.or_else(|| if hungry { self.game_of(dragon, others, prey) } else { None });
+        let target = angry_at
+            .or_else(|| if hungry && dragon.kill.is_none() { self.game_of(dragon, others, prey) } else { None });
         if let Some(target) = target {
             dragon.asleep = false;
+            dragon.let_go();
             return self.attack(dragon, &lair, target, others);
         }
         dragon.attack = None;
+        if let Some(kill) = dragon.kill {
+            self.bring_home(dragon, &lair, kill);
+            return Vec::new();
+        }
         if hungry {
             self.search(dragon, &lair, home);
             return Vec::new();
         }
-        if flat(home - dragon.pos).length() > 1.0 || dragon.pos.y - home.y > 4.0 {
+        if !dragon.is_at(home) {
             self.go(dragon, &lair, home);
             return Vec::new();
         }
@@ -449,7 +461,7 @@ impl Sim {
     }
 
     /// Get somewhere, out of its cave first, or back into it.
-    fn go(&mut self, dragon: &mut Animal, lair: &Lair, to: Point) {
+    pub(crate) fn go(&mut self, dragon: &mut Animal, lair: &Lair, to: Point) {
         let goes_home = to.distance(lair.middle()) < 2.0;
         if let Some(mouth) = lair.mouth.map(lairs::middle_of) {
             let inward = flat(lair.middle() - mouth).normalize_or_zero();

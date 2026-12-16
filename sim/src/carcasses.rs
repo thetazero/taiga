@@ -10,7 +10,7 @@ use glam::Vec3;
 
 /// Seconds from an animal's death until it's gone: 12 hours, or if a predator ate it, only until it has fallen over.
 const LASTS: f32 = DAY as f32 / 2.0;
-const EATEN: f32 = 2.0;
+pub(crate) const EATEN: f32 = 2.0;
 /// From how far off they're cut up, in blocks.
 const REACH: f32 = 3.0;
 /// Seconds that it takes with a stone knife: some for any animal, and more for each health that it has when it's well,

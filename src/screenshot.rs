@@ -18,6 +18,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::kills::{Grip, Kill};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
@@ -159,6 +160,8 @@ pub struct Options {
     dragons_age: Option<f32>,
     /// What those attack with, how many seconds ago that started, and which way.
     dragons_attack: Option<Attack>,
+    /// How they have a deer that they killed.
+    dragons_kill: Option<Grip>,
     /// What spiders hold on to best: floors, ceilings, or walls to the west, east, north and south.
     spiders_on: usize,
     /// How well fed all of `animals` are, and one in a burrow, 0 to 1.
@@ -322,6 +325,14 @@ impl Options {
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--dragons-age" => options.dragons_age = Some(value.parse().ok()?),
+                // "held" or "eaten".
+                "--dragons-kill" => {
+                    options.dragons_kill = Some(match value.as_str() {
+                        "held" => Grip::Held,
+                        "eaten" => Grip::Eaten,
+                        _ => return None,
+                    });
+                }
                 "--spiders-on" => options.spiders_on = value.parse().ok()?,
                 // Like `cold,1.5,0,-0.3,-1`.
                 "--dragons-attack" => {
@@ -903,6 +914,17 @@ pub fn take(options: &mut Options) {
         if kind == Kind::IceDragon {
             animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));
             animal.attack = options.dragons_attack;
+            if let Some(grip) = options.dragons_kill {
+                let mut deer = Animal::at(Kind::Deer, animal.pos);
+                (deer.health, deer.dead_for, deer.yaw) = (0.0, 10.0, animal.yaw + 1.2);
+                deer.pos = match grip {
+                    Grip::Eaten => animal.at_mouth(&sim.world, &deer),
+                    _ => animal.in_claws(&deer),
+                };
+                deer.previous_pos = deer.pos;
+                animal.kill = Some(Kill::seen(grip));
+                sim.animals.all.push(deer);
+            }
         }
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);

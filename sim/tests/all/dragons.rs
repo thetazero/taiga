@@ -2,6 +2,7 @@ use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::dragons::{Attack, Strike};
+use taiga_sim::kills::Grip;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, TICK};
 
@@ -55,6 +56,7 @@ fn it_defends_its_lair_with_ice_and_claws() {
     });
     assert_eq!(sim.death, Some("An ice dragon killed you."));
     assert!(ice, "there's none where it landed");
+    assert!(sim.animals.all[0].kill.is_none(), "it carries the player home");
 }
 
 #[test]
@@ -68,7 +70,7 @@ fn its_breath_takes_warmth() {
 }
 
 #[test]
-fn a_hungry_one_hunts_a_deer() {
+fn a_hungry_one_carries_a_deer_home_and_eats_it() {
     let (mut sim, feet) = field(100.0, 0.5, 45.0);
     // The player is where it can't see them.
     for p in (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (0..4).map(move |y| IVec3::new(x, y, z)))) {
@@ -77,5 +79,20 @@ fn a_hungry_one_hunts_a_deer() {
         }
     }
     sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::new(20.0, 0.0, 10.0)));
-    until(&mut sim, 60.0, |sim| sim.animals.all.iter().any(|a| a.kind == Kind::IceDragon && a.food > 0.7));
+    let home = sim.animals.all[0].pos;
+    let mut high = 0.0f32;
+    until(&mut sim, 90.0, |sim| {
+        let [dragon, rest @ ..] = &sim.animals.all[..] else { panic!("it's gone") };
+        if let [deer] = rest {
+            if dragon.has_in_grip(Grip::Held) {
+                assert!(deer.pos.distance(dragon.pos) < 4.0, "it isn't in its claws");
+                high = high.max(deer.pos.y - home.y);
+            }
+            assert!(dragon.food < 0.6 || deer.gone_in() < 2.0, "it ate on the way");
+        }
+        dragon.food > 0.7
+    });
+    assert!(high > 1.0, "it didn't fly with it");
+    let deer = &sim.animals.all[1];
+    assert!(deer.pos.distance(home) < 6.0 && deer.gone_in() < 2.0, "it isn't eaten at home");
 }
