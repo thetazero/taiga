@@ -20,14 +20,14 @@ impl Block {
 
     /// What grows on the ground that animals eat, besides tall grass.
     fn is_browsed(self) -> bool {
-        self.is_ripe_bush() || matches!(self, Block::Mushroom | Block::Shrub | Block::Sedge)
+        self.is_ripe_bush() || matches!(self, Block::Mushroom | Block::Shrub | Block::Sedge | Block::Reeds)
     }
 }
 
 /// The kinds of plants that animals eat.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Plant {
-    /// Grass, shrubs, sedge and mushrooms.
+    /// Grass, shrubs, sedge, reeds and mushrooms.
     Greens,
     Berries,
     /// And lichen.
@@ -188,7 +188,9 @@ impl World {
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
             // Under any tree.
             let column = generated.whole_column(x, z);
-            let top = column.iter().rposition(|b| *b != Block::Air && !b.is_leaves() && !b.is_log());
+            let top = column
+                .iter()
+                .rposition(|b| !matches!(b, Block::Air | Block::ReedsTop) && !b.is_leaves() && !b.is_log());
             let Some(y) = top else { continue };
             let (block, mut p) = (column[y], corner + IVec3::new(x, y as i32, z));
             let block = match block {
@@ -213,6 +215,7 @@ impl World {
                 taken.insert(p);
                 if !block.is_tall_grass() && here == block {
                     chunk.set(p.x - corner.x, p.y, p.z - corner.z, leftover(block));
+                    chunk.drop_reeds_top(p.x - corner.x, p.y, p.z - corner.z);
                 }
             }
         }
@@ -551,6 +554,23 @@ mod tests {
                 assert_eq!((there(&sim.world), standing(&sim.world)), (growths.len(), all));
             }
         }
+    }
+
+    #[test]
+    fn reeds_grow_back_as_high_as_they_were() {
+        let mut sim = settled();
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        sim.world.set(p - IVec3::Y, Block::Mud);
+        sim.world.set(p, Block::Reeds);
+        let growth = Growth { p, block: Block::Reeds, rank: 1.0 };
+        sim.world.forage.plants.get_mut(&ChunkPos::of_block(p.x, p.z)).unwrap().push(growth);
+        let here = |sim: &Sim| [p, p + IVec3::Y].map(|p| sim.world.at(p).unwrap());
+        sim.gather(p + IVec3::Y, Block::ReedsTop);
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!(here(&sim), [Block::Air; 2]);
+        sim.world.grass_age += f64::from(GROWS_BACK) * DAY + 1.0;
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!(here(&sim), [Block::Reeds, Block::ReedsTop]);
     }
 
     #[test]
