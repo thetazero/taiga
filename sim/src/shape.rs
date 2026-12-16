@@ -7,7 +7,7 @@ use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
 use crate::torches::TorchKind;
 use crate::{Block, World};
-use glam::{IVec3, Mat3, Vec3};
+use glam::{IVec3, Mat3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
@@ -124,6 +124,9 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Mill => mill(driven_from(block, next).is_some()),
         Block::Cast => cast(),
         Block::Pot => pot(),
+        Block::DragonNest | Block::DragonNest1 => {
+            dragon_nest().into_iter().chain(dragon_eggs(block.eggs().unwrap_or(0))).collect()
+        }
         _ if block.is_nest() => nest().into_iter().chain(eggs(block.eggs().unwrap_or(0))).collect(),
         _ if let Some(combs) = block.combs() => {
             let (body, combs) = if block.is_beehive() { beehive(combs) } else { hive(combs, next) };
@@ -787,6 +790,30 @@ pub fn eggs(count: u8) -> impl Iterator<Item = Part> {
         .into_iter()
         .take(count.into())
         .map(|(x, z)| Part::new(Vec3::new(x - 0.05, 0.09, z - 0.05), Vec3::new(x + 0.05, 0.21, z + 0.05)))
+}
+
+/// Pieces of ice around a dragon's egg, some of them higher.
+pub fn dragon_nest() -> Vec<Part> {
+    let pieces = [0.3, 0.18, 0.36, 0.22, 0.28, 0.16, 0.34, 0.24].into_iter().enumerate();
+    let pieces = pieces.map(|(i, high)| {
+        let way = Vec2::from_angle(i as f32 * std::f32::consts::TAU / 8.0);
+        let (at, half) = (0.5 + way * 0.37, 0.12);
+        Part::new(Vec3::new(at.x - half, 0.0, at.y - half), Vec3::new(at.x + half, high, at.y + half))
+    });
+    pieces.chain([Part::new(Vec3::new(0.2, 0.0, 0.2), Vec3::new(0.8, 0.08, 0.8))]).collect()
+}
+
+/// The one in there, if there is one. It's in slices, each of them without corners.
+pub fn dragon_eggs(count: u8) -> impl Iterator<Item = Part> {
+    let slices = [(0.16, 0.08), (0.24, 0.14), (0.28, 0.24), (0.25, 0.49), (0.2, 0.64), (0.13, 0.76), (0.07, 0.83)];
+    let ends = slices.into_iter().skip(1).map(|s| s.1).chain([0.88]);
+    let slices = slices.into_iter().zip(ends).filter(move |_| count > 0);
+    slices.flat_map(|((wide, from), to)| {
+        // Beside each other, as faces in the same place would flicker.
+        let near = 0.8 * wide;
+        [((-wide, wide), (-near, near)), ((-near, near), (-wide, -near)), ((-near, near), (near, wide))]
+            .map(|(x, z)| Part::new(Vec3::new(0.5 + x.0, from, 0.5 + z.0), Vec3::new(0.5 + x.1, to, 0.5 + z.1)))
+    })
 }
 
 /// Half of a bed: the board at its end, the frame, and the blanket; and at the head, the mattress and the pillow.

@@ -105,6 +105,8 @@ pub enum Item {
     /// Out of nests.
     Egg,
     RoastEgg,
+    DragonEgg,
+    RoastDragonEgg,
     /// A comb of it, out of bees' nests.
     Honey,
     /// What those combs are built of.
@@ -201,6 +203,8 @@ impl Item {
             Item::FurBoots => "fur boots",
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
+            Item::DragonEgg => "dragon egg",
+            Item::RoastDragonEgg => "roast dragon egg",
             Item::Honey => "honey",
             Item::Wax => "wax",
             Item::UnfiredPot => "unfired pot",
@@ -282,6 +286,8 @@ impl Item {
             Item::FurBoots,
             Item::Egg,
             Item::RoastEgg,
+            Item::DragonEgg,
+            Item::RoastDragonEgg,
             Item::Honey,
             Item::Wax,
             Item::UnfiredPot,
@@ -382,6 +388,8 @@ impl Item {
             Item::Flatbread => Some(15.0),
             Item::Egg => Some(5.0),
             Item::RoastEgg => Some(12.0),
+            Item::DragonEgg => Some(35.0),
+            Item::RoastDragonEgg => Some(70.0),
             Item::Honey => Some(20.0),
             Item::Milk(vessel) => Some(vessel.feeds()),
             Item::Cheese => Some(15.0),

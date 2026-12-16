@@ -10,11 +10,11 @@ use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
 use crate::lodges::{Lodges, Search};
-use crate::nests::{CLUTCH, HATCHES, Nest, SPOILS};
+use crate::nests::{HATCHES, Nest};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
 use crate::snow::{Past, settled};
-use crate::species::Food;
+use crate::species::{Food, Site};
 use crate::torus::wrap_cell;
 use crate::young::Life;
 use crate::{Block, DAY, Flat, Land, Point, Weather, beavers, dragons, fish, geese, raptors, salmon};
@@ -233,7 +233,11 @@ pub(crate) fn bear_is_desperate(food: f32, hibernating: bool, time: f64) -> bool
 
 /// Share what predators of some kind caught. Those who need it most are first.
 pub(crate) fn feast<'a>(hunter: Kind, (caught, life): (Kind, Life), eaters: impl Iterator<Item = &'a mut f32>) {
-    let mut left = hunter.preys_on(caught, &life).map_or(0.0, |p| p.0) * life.feeds();
+    share(hunter.preys_on(caught, &life).map_or(0.0, |p| p.0) * life.feeds(), eaters);
+}
+
+/// Let some eat as much as there is. The first get theirs first.
+fn share<'a>(mut left: f32, eaters: impl Iterator<Item = &'a mut f32>) {
     for food in eaters {
         let eats = left.min(1.0 - *food);
         *food += eats;
@@ -550,6 +554,11 @@ impl Scouted {
         let nests = land.terrain.nests(pos.x * AREA as i32, pos.z * AREA as i32, AREA as i32);
         Self { area, beds, lair, nests }
     }
+}
+
+/// Where the lair is of a dragon that's somewhere, or that place if it has none.
+fn home_of_dragon(land: &Land, at: Flat) -> Flat {
+    land.lair_near(at, 2.0 * dragons::RANGE).map_or(at, |l| l.middle().xz())
 }
 
 /// The dragon that lives in a lair, on land that's new.
@@ -1148,7 +1157,9 @@ impl Ecology {
             caught[pick] = true;
             let prey = (self.roamers[pick].kind, self.roamers[pick].life);
             let fed = |r: &&mut Roamer| {
-                let here = !r.hibernating && r.near.is_none() && r.pos.distance(pos) < AREA;
+                // Others than packs take it to their young.
+                let close = r.pos.distance(pos) < AREA || !hunter.hunts_in_packs();
+                let here = !r.hibernating && r.near.is_none() && close;
                 r.kind == hunter && here && hunter.shares(&life, &r.life)
             };
             // Those who need it most first.
@@ -1162,9 +1173,15 @@ impl Ecology {
 
     fn breed(&mut self, time: f64) {
         let mut born = Vec::new();
+        // A dragon has no more of them as long as one lives with it.
+        let dragons = self.roamers.iter().filter(|r| r.kind == Kind::IceDragon);
+        let busy: HashSet<u32> = dragons.map(|r| r.life.mother).filter(|&id| id > 0).collect();
         for r in &mut self.roamers {
             let young = &r.kind.species().young;
-            if r.food < young.fat || r.health <= 0.0 || r.life.is_young() || !breeds(r.kind, time) {
+            if r.food < young.fat || r.health <= 0.0 || !r.life.may_breed(r.kind) || !breeds(r.kind, time) {
+                continue;
+            }
+            if busy.contains(&r.life.id) {
                 continue;
             }
             // Tame ones lay where they are: see `tame`.
@@ -1173,7 +1190,7 @@ impl Ecology {
             }
             if self.random.next() < young.a_day * DAYS {
                 let nest = self.nests.iter_mut().find(|n| r.life.id > 0 && n.mother == r.life.id);
-                if nest.as_ref().is_some_and(|n| n.eggs.len() >= CLUTCH.into()) {
+                if nest.as_ref().is_some_and(|n| n.eggs.len() >= r.kind.clutch().into()) {
                     continue;
                 }
                 r.food -= young.costs;
@@ -1185,7 +1202,10 @@ impl Ecology {
                     match nest {
                         Some(nest) => nest.eggs.push(time),
                         None => {
-                            let nest = Nest::new(r.kind, r.life.id, r.pos);
+                            // Dragons may be out to hunt.
+                            let is_in_lair = r.kind.nests() == Some(Site::Lair);
+                            let lair = if is_in_lair { home_of_dragon(&self.land, r.pos) } else { r.pos };
+                            let nest = Nest::new(r.kind, r.life.id, lair);
                             self.nests.push(Nest { eggs: vec![time], ..nest });
                         }
                     }
@@ -1205,18 +1225,19 @@ impl Ecology {
         self.roamers.extend(born);
     }
 
-    /// Eggs hatch if their mother is alive. Nests fall apart in winter.
+    /// Eggs hatch if their mother is alive. Nests of birds fall apart in winter.
     fn hatch(&mut self, time: f64) {
         let mothers = self.mothers();
         // Those of tame ones are for whoever keeps them, but go bad like any others.
         let tame: HashSet<u32> = self.roamers.iter().filter(|r| r.life.tame).map(|r| r.life.id).collect();
         for nest in &mut self.nests {
             let Some(&pos) = mothers.get(&nest.mother).filter(|_| !tame.contains(&nest.mother)) else {
-                nest.eggs.retain(|laid| time - laid < SPOILS);
+                nest.eggs.retain(|laid| time - laid < nest.kind.spoils());
                 continue;
             };
+            let pos = if nest.kind.nests() == Some(Site::Lair) { nest.pos } else { pos };
             let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother, tame: false, milk: 0.0 });
-            for _ in nest.eggs.extract_if(.., |laid| time - *laid >= HATCHES) {
+            for _ in nest.eggs.extract_if(.., |laid| time - *laid >= kind.species().young.hatches) {
                 let health = life.health(kind);
                 self.roamers.push(Roamer {
                     kind,
@@ -1231,7 +1252,8 @@ impl Ecology {
             }
         }
         if season(time) == Season::Winter {
-            let left = self.nests.extract_if(.., |n| !tame.contains(&n.mother));
+            let lasts = |n: &Nest| tame.contains(&n.mother) || n.kind.nests() == Some(Site::Lair);
+            let left = self.nests.extract_if(.., |n| !lasts(n));
             self.old_nests.extend(left.filter_map(|n| n.place));
         }
     }
@@ -1267,9 +1289,10 @@ impl Ecology {
         let mut left = vec![false; self.roamers.len()];
         for (i, gone) in left.iter_mut().enumerate() {
             let Roamer { kind, pos, food, hibernating, near, life, .. } = self.roamers[i];
-            // The young are with their mother.
+            // The young are with their mother. Those of dragons stay in the lair: see `fly_out`.
             if near.is_none()
                 && life.is_young()
+                && kind != Kind::IceDragon
                 && let Some(&to) = mothers.get(&life.mother)
             {
                 self.roamers[i].pos = to;
@@ -1375,11 +1398,11 @@ impl Ecology {
     }
 
     /// A dragon is in its lair, unless it's hungry. Then it goes where there's the most to hunt. On land that nobody was
-    /// near yet, that isn't known, so it just finds something now and then.
+    /// near yet, that isn't known, so it just finds something now and then. Its young wait for it to bring them some.
     fn fly_out(&mut self, i: usize, prey: &HashMap<AreaPos, f32>, time: f64) {
-        let Roamer { kind, pos, food, .. } = self.roamers[i];
-        let home = self.land.lair_near(pos, 2.0 * dragons::RANGE).map_or(pos, |l| l.middle().xz());
-        if !would_hunt(kind, food, time) {
+        let Roamer { kind, pos, food, life, .. } = self.roamers[i];
+        let home = home_of_dragon(&self.land, pos);
+        if life.is_young() || !would_hunt(kind, food, time) {
             self.roamers[i].pos = home;
             return;
         }
@@ -1393,7 +1416,10 @@ impl Ecology {
         if self.areas.contains_key(&area_of(best)) {
             self.roamers[i].pos = best;
         } else if self.random.next() < FINDS_GAME {
-            self.roamers[i].food = (food + GAME).min(1.0);
+            let family = |r: &&mut Roamer| r.kind == kind && r.near.is_none() && kind.shares(&life, &r.life);
+            let mut family: Vec<_> = self.roamers.iter_mut().filter(family).map(|r| &mut r.food).collect();
+            family.sort_by(|a, b| a.total_cmp(b));
+            share(GAME, family.into_iter());
         }
     }
 
@@ -1486,7 +1512,7 @@ mod tests {
         for kind in Kind::ALL.into_iter().filter(|k| k.species().young.a_day > 0.0) {
             for (time, food, has) in [(summer, 0.9, true), (summer, 0.5, false), (WINTER, 0.9, false)] {
                 let mut e = Ecology::on(made::land(1));
-                let life = Life::default();
+                let life = if kind == Kind::IceDragon { Life::aged(dragons::MATURE) } else { Life::default() };
                 let health = kind.health();
                 e.roamers = vec![Roamer {
                     kind,
@@ -1505,7 +1531,10 @@ mod tests {
                 // Those of birds are still eggs.
                 assert!(kind.nests().is_none() || e.roamers.len() == 1);
                 assert_eq!(!e.nests.is_empty(), has && kind.nests().is_some());
-                e.hatch(time + HATCHES);
+                let hatches = kind.species().young.hatches;
+                e.hatch(time + 0.9 * hatches);
+                assert!(kind.nests().is_none() || e.roamers.len() == 1);
+                e.hatch(time + hatches);
                 let young = &e.roamers[1..];
                 assert_eq!(!young.is_empty(), has, "{kind:?} {time} {food}");
                 let id = e.roamers[0].life.id;
@@ -1513,6 +1542,41 @@ mod tests {
                 assert!(young.iter().all(|r| r.life.is_young() && r.life.mother == id && id > 0));
             }
         }
+    }
+
+    #[test]
+    fn a_dragon_has_young_once_it_is_old_enough_and_none_lives_with_it() {
+        let laid = |years: f32, with_young: bool| {
+            let mut e = Ecology::on(made::land(1));
+            let lair = Lair { at: IVec3::ZERO, mouth: None, age: years };
+            let mut mother = dragon_of(&lair, 1.0, 0.0);
+            mother.life.id = 1;
+            let life = Life { age: 0.0, id: 0, mother: 1, ..mother.life };
+            let young = Roamer { life, ..mother.clone() };
+            e.roamers = std::iter::once(mother).chain(with_young.then_some(young)).collect();
+            for _ in 0..2000 {
+                e.roamers[0].food = 1.0;
+                e.breed(20.5 * DAY);
+            }
+            e.nests.iter().map(|n| n.eggs.len()).sum::<usize>()
+        };
+        assert_eq!([laid(5.0, false), laid(50.0, false), laid(50.0, true)], [0, 1, 0]);
+    }
+
+    #[test]
+    fn a_dragon_feeds_its_young_in_the_lair() {
+        let mut e = Ecology::on(made::land(1));
+        let lair = Lair { at: IVec3::ZERO, mouth: None, age: 50.0 };
+        let mut mother = dragon_of(&lair, 0.8, 0.0);
+        mother.life.id = 1;
+        let young = Roamer { food: 0.3, life: Life { age: 1.0, mother: 1, ..Life::default() }, ..mother.clone() };
+        let home = young.pos;
+        e.roamers = vec![mother, young];
+        for _ in 0..500 {
+            e.roamers[0].food = 0.8;
+            (0..2).for_each(|i| e.fly_out(i, &HashMap::default(), 0.0));
+        }
+        assert!(e.roamers[1].food > 0.9 && e.roamers[1].pos.distance(home) < 1.0);
     }
 
     #[test]
@@ -1524,7 +1588,7 @@ mod tests {
         e.nests.push(Nest { eggs: vec![WINTER, WINTER + DAY], ..Nest::new(kind, 1, pos) });
         e.hatch(WINTER + HATCHES);
         assert_eq!((e.roamers.len(), e.nests[0].eggs.len()), (1, 2));
-        e.hatch(WINTER + SPOILS);
+        e.hatch(WINTER + kind.spoils());
         assert_eq!((e.roamers.len(), &e.nests[0].eggs[..]), (1, &[WINTER + DAY][..]));
     }
 

@@ -15,7 +15,7 @@ use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::water::FULL;
 use taiga_sim::wood::Wood;
-use taiga_sim::{Block, Chunk, ChunkPos, World, wind};
+use taiga_sim::{Block, Chunk, ChunkPos, Item, World, wind};
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -433,7 +433,14 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if let Some(eggs) = block.eggs() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         let twigs = shape::nest().into_iter().map(|part| (part, textures::layer(block, 0)));
-        for (part, layer) in twigs.chain(shape::eggs(eggs).map(|part| (part, textures::EGGSHELL))) {
+        let shells = shape::eggs(eggs).map(|part| (part, textures::EGGSHELL));
+        let parts: Vec<_> = if block.laid() == Some(Item::DragonEgg) {
+            let ice = shape::dragon_nest().into_iter().map(|part| (part, textures::layer(block, 0)));
+            ice.chain(shape::dragon_eggs(eggs).map(|part| (part, textures::DRAGON_EGGSHELL))).collect()
+        } else {
+            twigs.chain(shells).collect()
+        };
+        for (part, layer) in parts {
             add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
         }
         return;

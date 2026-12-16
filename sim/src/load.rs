@@ -56,6 +56,7 @@ impl Item {
             Item::Berries(_) | Item::Mushroom | Item::SmokedMushroom | Item::SaltedMushroom | Item::Grain => 0.02,
             Item::Flour => 0.02,
             Item::Egg | Item::RoastEgg | Item::Wax => 0.02,
+            Item::DragonEgg | Item::RoastDragonEgg => 3.0,
             Item::Feather
             | Item::DriedMushroom
             | Item::DriedBerries(_)

@@ -2,9 +2,10 @@
 //! and those far away both go by. `taiga ecology` shows it.
 
 use crate::animals::Kind;
-use crate::climate;
+use crate::climate::{self, YEAR};
 use crate::dragons;
 use crate::forage::Plant;
+use crate::nests::HATCHES;
 use crate::young::Life;
 
 pub mod report;
@@ -97,7 +98,7 @@ pub enum Eggs {
     Nest(Site),
 }
 
-/// Where a bird nests.
+/// Where a bird or a dragon nests.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Site {
     /// Beside a shrub or a trunk.
@@ -105,6 +106,8 @@ pub enum Site {
     Shore,
     Branch,
     Treetop,
+    /// Where a dragon lives, beside it.
+    Lair,
 }
 
 /// How it has young: one grown animal, if it's fat enough, becomes one and a baby.
@@ -117,6 +120,8 @@ pub struct Young {
     /// Whether it has them in spring only, and not in summer too.
     pub spring_only: bool,
     pub eggs: Eggs,
+    /// How many seconds those take to hatch.
+    pub hatches: f64,
 }
 
 /// How it sleeps through winter.
@@ -157,7 +162,7 @@ pub struct Species {
     pub fakes: &'static [&'static str],
 }
 
-const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, eggs: Eggs::None };
+const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, eggs: Eggs::None, hatches: HATCHES };
 const SPAWNED: Young = Young { eggs: Eggs::Faked, ..BORN };
 
 const fn hatched(site: Site, a_day: f32) -> Young {
@@ -394,8 +399,8 @@ const ICE_DRAGON: Species = Species {
     eats: &[prey(Kind::Deer, 0.3), prey(Kind::Bear, 0.6), prey(Kind::Wolf, 0.2), Food::Player],
     endures: 20.0,
     hunts: Some(Hunt { catches: 0.03, hours: Hours::All, pack: false }),
-    // See `lairs`: there are only those that there always were.
-    young: BORN,
+    // About every other year, at most, as long as none of its young live with it.
+    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.06) },
     lives: dragons::LIVES,
     stands: -120.0,
     fakes: &["finds game in land that you were never near, too"],
@@ -529,7 +534,7 @@ mod tests {
             // Those that live on animals alone need nothing else.
             let others = species.eats.iter().any(|f| f.is_foraged() || f.is_fake());
             assert_eq!(others, species.needs > 0.0, "{kind:?}");
-            // Dragons and spiders live for so long that they needn't.
+            // Spiders live for so long that they needn't.
             assert!((hunts || others) && (species.young.a_day > 0.0 || species.lives > 100.0), "{kind:?}");
         }
     }

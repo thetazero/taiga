@@ -474,6 +474,9 @@ blocks! {
     DeadCrate = "weathered crate",
     DeadRack = "weathered rack",
     DeadChest = "weathered chest",
+    /// Of an ice dragon, by how many eggs are in it: see `nests`.
+    DragonNest = "dragon nest",
+    DragonNest1 = "dragon nest with an egg",
 }
 
 /// What's built in several shapes of the same thing.
