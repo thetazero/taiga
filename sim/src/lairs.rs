@@ -229,8 +229,8 @@ pub(crate) fn ice(seed: u32, (x, z): (i32, i32), width: i32, top: impl Fn(i32, i
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Kind;
-    use crate::{DAY, Input, Player, Sim, TICK};
+    use crate::animals::{Animal, Kind};
+    use crate::{Block, ChunkPos, Player, Sim, TICK, World};
 
     #[test]
     fn there_are_some_of_every_age_in_the_far_north() {
@@ -247,32 +247,42 @@ mod tests {
         assert!(lairs.iter().any(|l| l.mouth.is_some()) && lairs.iter().any(|l| l.mouth.is_none()));
     }
 
+    /// Only the dragon gets ticks, on land that's there from the start. If the whole world did, it would go on for longer the
+    /// busier the computer is, until all has loaded, and the dragon would be gone by then.
     #[test]
     fn one_gets_out_of_its_cave_and_back() {
-        // Snow drifts into the mouth of this one.
-        let lair = *all(1).iter().filter(|l| l.mouth.is_some()).nth(1).expect("there's one");
-        let mouth = middle_of(lair.mouth.expect("it's in a cave"));
-        let mut sim = Sim::new(1, 8);
-        sim.time = 0.5 * DAY;
-        let from = (lair.middle() + (mouth - lair.middle()).normalize() * 75.0).floor().as_ivec3();
-        sim.player = Player::at(sim.world.prepare(from.x, from.z));
-        let mut reach = |food: f32, there: fn(f32) -> bool| {
-            for _ in 0..(30.0 / TICK) as u32 {
-                (sim.vitals.health, sim.vitals.warmth) = (100.0, 100.0);
-                sim.tick(&Input::default());
-                while !sim.world.is_settled() {
-                    sim.tick(&Input::default());
-                }
-                if let Some(dragon) = sim.animals.all.iter_mut().find(|a| a.kind == Kind::IceDragon) {
-                    dragon.food = food;
-                    if there(dragon.pos.distance(lair.middle())) {
-                        return true;
-                    }
-                }
+        let home = IVec3::new(0, 100, 0);
+        let fill = |world: &mut World, from: [i32; 3], to: [i32; 3], block: Block| {
+            let (from, to) = (home + IVec3::from(from), home + IVec3::from(to));
+            let cells = (from.x..=to.x).flat_map(|x| (from.z..=to.z).map(move |z| (x, z)));
+            for p in cells.flat_map(|(x, z)| (from.y..=to.y).map(move |y| IVec3::new(x, y, z))) {
+                world.set(p, block);
             }
-            false
         };
-        assert!(reach(0.5, |far| far > 30.0), "it didn't get out to hunt");
-        assert!(reach(1.0, |far| far < 1.5), "it didn't get back in");
+        let mut world = World::new(1, 2);
+        world.chunks.extend(ChunkPos::of_block(0, 0).within(4).into_iter().map(|pos| (pos, Arc::default())));
+        // A mountain with a hall in it, and a way there, like `caves` makes them, with snow in it.
+        fill(&mut world, [-6, -1, -8], [20, -1, 8], Block::Stone);
+        fill(&mut world, [-6, 0, -8], [10, 12, 8], Block::Stone);
+        fill(&mut world, [-2, 0, -2], [2, 4, 2], Block::Air);
+        fill(&mut world, [3, 0, -1], [10, 3, 1], Block::Air);
+        fill(&mut world, [8, 0, -1], [10, 2, 1], Block::Snow);
+
+        let lair = Lair { at: home, mouth: Some(home + IVec3::X * 12), age: dragons::YOUNGEST };
+        let mut sim = Sim::empty(world, Player::at(middle_of(home)));
+        let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
+        dragon.lair = Some(lair);
+        let mut reach = |sim: &mut Sim, food: f32, there: fn(f32) -> bool| {
+            dragon.food = food;
+            (0..(20.0 / TICK) as u32).any(|_| {
+                sim.tick_dragon(&mut dragon, &[], &[]);
+                there(dragon.pos.distance(lair.middle()))
+            })
+        };
+        assert!(reach(&mut sim, 0.5, |far| far > 30.0), "it didn't get out to hunt");
+        // A boulder right where it comes down, and more snow.
+        fill(&mut sim.world, [14, 0, -1], [16, 5, 1], Block::Stone);
+        fill(&mut sim.world, [8, 0, -1], [13, 2, 1], Block::Snow);
+        assert!(reach(&mut sim, 1.0, |far| far < 1.5), "it didn't get back in");
     }
 }
