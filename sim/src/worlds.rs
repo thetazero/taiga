@@ -18,7 +18,7 @@ const OLD_LAND: &str = "land";
 pub struct Saved {
     pub path: PathBuf,
     pub name: String,
-    /// The day it has got to, unless the file doesn't say.
+    /// The day it has got to, as `Sim::day`, unless the file doesn't say.
     pub day: Option<u32>,
     pub changed: Option<SystemTime>,
 }

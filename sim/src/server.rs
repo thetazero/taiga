@@ -287,7 +287,7 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
 pub struct Host {
     /// What others on the same network can reach it by.
     pub address: String,
-    /// The world's, starting from 1.
+    /// The world's, as `Sim::day`.
     pub day: u32,
     to: Sender<Heard>,
     thread: JoinHandle<Result<(), String>>,

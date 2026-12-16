@@ -1,6 +1,7 @@
 //! A separate server: runs a world with nobody's game open, for players to join by address.
 
 use std::path::{Path, PathBuf};
+use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start};
 use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, worlds};
 
@@ -69,10 +70,10 @@ fn run(options: Options) -> Result<(), String> {
     let host = Host::start(start, LOAD_RADIUS, options.port, options.password)
         .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
+    let (year, day) = year_and_day(host.day);
     eprintln!(
-        "{} is on day {}. Join it at {}, {who}. Ctrl+C saves and stops it.",
+        "{} is in year {year}, on day {day}. Join it at {}, {who}. Ctrl+C saves and stops it.",
         file.display(),
-        host.day,
         host.address
     );
     host.wait().map_err(|error| format!("couldn't save: {error}"))?;
