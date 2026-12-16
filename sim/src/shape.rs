@@ -801,12 +801,14 @@ pub fn dragon_nest() -> Vec<Part> {
 
 /// The one in there, if there is one. It's in slices, each of them without corners.
 pub fn dragon_eggs(count: u8) -> impl Iterator<Item = Part> {
-    let slices = [(0.16, 0.08), (0.24, 0.14), (0.28, 0.24), (0.25, 0.5), (0.2, 0.64), (0.13, 0.75), (0.07, 0.83)];
+    let slices = [(0.16, 0.08), (0.24, 0.14), (0.28, 0.24), (0.25, 0.49), (0.2, 0.64), (0.13, 0.76), (0.07, 0.83)];
     let ends = slices.into_iter().skip(1).map(|s| s.1).chain([0.88]);
     let slices = slices.into_iter().zip(ends).filter(move |_| count > 0);
     slices.flat_map(|((wide, from), to)| {
-        [(wide, 0.8 * wide), (0.8 * wide, wide)]
-            .map(|(x, z)| Part::new(Vec3::new(0.5 - x, from, 0.5 - z), Vec3::new(0.5 + x, to, 0.5 + z)))
+        // Beside each other, as faces in the same place would flicker.
+        let near = 0.8 * wide;
+        [((-wide, wide), (-near, near)), ((-near, near), (-wide, -near)), ((-near, near), (near, wide))]
+            .map(|(x, z)| Part::new(Vec3::new(0.5 + x.0, from, 0.5 + z.0), Vec3::new(0.5 + x.1, to, 0.5 + z.1)))
     })
 }
 
