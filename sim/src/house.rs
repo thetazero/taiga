@@ -48,7 +48,7 @@ impl Block {
 
     /// Whether it comes and goes without the player.
     fn is_wild(self) -> bool {
-        (self == Block::Air || self.is_water() || self.is_ice() || self == Block::ThinIce)
+        (self == Block::Air || self.is_water() || self.is_frozen())
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
             || (self.is_plant() && !self.is_crop())
             || self.is_dug_out()
@@ -534,7 +534,7 @@ impl House {
         for (x, z) in cells {
             let Some(tree) = world.land.grown_tree(x, z) else { continue };
             let mut parts: Vec<_> = world.land.leaves(&tree, |_| false).into_iter().collect();
-            parts.extend((1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z)));
+            parts.extend(tree.column());
             if regraded.contains(&(tree.x, tree.z)) || parts.iter().any(|p| close.contains(&(p.x, p.z))) {
                 felled.extend(parts);
             } else {

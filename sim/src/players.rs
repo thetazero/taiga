@@ -149,11 +149,16 @@ pub struct Someone<'a> {
     pub(crate) input: &'a Input,
 }
 
+/// Whether someone is alive, and neither looking at the end of the winter nor only around.
+fn is_up(is_dead: bool, won: bool, player: &Player) -> bool {
+    !is_dead && !won && !player.is_spectating()
+}
+
 impl Person {
     fn seen(&self) -> Someone<'_> {
         let Self { id, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
-        let is_up = !is_dead && !self.won && !player.is_spectating();
+        let is_up = is_up(is_dead, self.won, player);
         Someone { id: *id, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
     }
 }
@@ -208,8 +213,8 @@ impl Sim {
     }
 
     /// Whether the player is alive, and neither looking at the end of the winter nor only around.
-    pub(crate) fn is_up(&self) -> bool {
-        self.death.is_none() && !self.won && !self.player.is_spectating()
+    pub fn is_up(&self) -> bool {
+        is_up(self.death.is_some(), self.won, &self.player)
     }
 
     /// The one whose turn it is.

@@ -1,6 +1,6 @@
 //! Sleds carry crates with what's in them, easily on snow.
 
-use crate::common;
+use crate::common::{self, click, hold_slot};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::CRATE_HOLDS;
@@ -40,21 +40,6 @@ fn walk(sim: &mut Sim, walk: Vec2, seconds: f32) -> f32 {
     (sim.player.pos - start).with_y(0.0).length()
 }
 
-fn look_at(sim: &mut Sim, p: impl Into<Point>) {
-    let to = (p.into() - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
-}
-
-fn hold(sim: &mut Sim, item: Option<Item>) {
-    let slot = sim.inventory.slots().iter().position(|s| s.map(|s| s.0) == item).expect("there's such a slot");
-    sim.inventory.select(slot);
-}
-
-fn press(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    sim.tick(&Input::default());
-}
-
 fn dig(sim: &mut Sim, ticks: u32) {
     for _ in 0..ticks {
         sim.tick(&Input { dig: true, ..Default::default() });
@@ -65,17 +50,17 @@ fn dig(sim: &mut Sim, ticks: u32) {
 /// Put a sled two blocks ahead.
 fn place(sim: &mut Sim) {
     sim.inventory.add(Item::Sled, 1);
-    hold(sim, Some(Item::Sled));
+    hold_slot(sim, Some(Item::Sled));
     let ahead = sim.player.pos + Vec3::new(0.0, -0.2, -2.0);
-    look_at(sim, ahead);
-    press(sim);
+    sim.player.look_at(ahead);
+    click(sim);
     walk(sim, Vec2::ZERO, 0.5);
     assert_eq!((sim.sleds.len(), sim.inventory.count(Item::Sled)), (1, 0));
 }
 
 fn look_at_frame(sim: &mut Sim) {
     let p = sim.sleds[0].drawn(1.0).0 + Vec3::Y * 0.15;
-    look_at(sim, p);
+    sim.player.look_at(p);
 }
 
 /// Put crates full of logs on it, and take its rope.
@@ -83,16 +68,16 @@ fn load(sim: &mut Sim) -> u32 {
     sim.inventory.add(CRATE, CRATES as u32);
     sim.inventory.add(LOG, 1000);
     for _ in 0..CRATES {
-        hold(sim, Some(CRATE));
+        hold_slot(sim, Some(CRATE));
         look_at_frame(sim);
-        press(sim);
+        click(sim);
     }
     assert_eq!(sim.inventory.count(CRATE), 0);
-    hold(sim, Some(LOG));
+    hold_slot(sim, Some(LOG));
     for i in 0..CRATES {
         let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
-        look_at(sim, at + Vec3::Y * 0.6);
-        press(sim);
+        sim.player.look_at(at + Vec3::Y * 0.6);
+        click(sim);
     }
     let left = sim.inventory.count(LOG);
     sim.inventory.take(LOG, left);
@@ -103,8 +88,8 @@ fn take_rope(sim: &mut Sim) {
     // Where the frame sticks out at the side.
     let side = taiga_sim::Sled::turn(sim.sleds[0].yaw) * Vec3::new(0.0, 0.2, 0.71);
     let at = sim.sleds[0].drawn(1.0).0 + side;
-    look_at(sim, at);
-    press(sim);
+    sim.player.look_at(at);
+    click(sim);
 }
 
 #[test]
@@ -145,9 +130,9 @@ fn full_crates_are_loaded_and_unloaded() {
     let p = middle + IVec3::new(2, 0, 7);
     sim.world.set(p, Block::Crate);
     sim.inventory.add(LOG, 9);
-    hold(&mut sim, Some(LOG));
-    look_at(&mut sim, p.as_vec3() + 0.5);
-    press(&mut sim);
+    hold_slot(&mut sim, Some(LOG));
+    sim.player.look_at(p.as_vec3() + 0.5);
+    click(&mut sim);
     assert_eq!(sim.crates[&p].pile.count(), 9);
     dig(&mut sim, 120);
     assert_eq!((sim.world.at(p), sim.crates.len()), (Some(Block::Air), 0));
@@ -166,7 +151,7 @@ fn full_crates_are_loaded_and_unloaded() {
     assert_eq!(sim.sleds.len(), 1);
     let i = sim.sleds[0].crates.iter().position(Option::is_some).expect("there's one");
     let at = sim.sleds[0].drawn(1.0).0 + taiga_sim::Sled::turn(sim.sleds[0].yaw) * sim.sleds[0].crate_at(i);
-    look_at(&mut sim, at + Vec3::Y * 0.5);
+    sim.player.look_at(at + Vec3::Y * 0.5);
     dig(&mut sim, 300);
     let (&p, stored) = sim.crates.iter().next().expect("it's on the ground");
     assert_eq!((sim.world.at(p), stored.pile.count()), (Some(Block::Crate), 9));
@@ -377,7 +362,7 @@ fn hauled(snow: Option<Block>, by_deer: bool, seconds: f32) -> f32 {
     if by_deer {
         harness(&mut sim);
         sim.inventory.add(Item::Fiber, 1);
-        hold(&mut sim, Some(Item::Fiber));
+        hold_slot(&mut sim, Some(Item::Fiber));
     }
     // Along z, where it's open the farthest.
     sim.player.pos = Point::from(sim.sleds[0].pos - Point::from(Vec3::Z * 2.0));
@@ -399,7 +384,7 @@ fn harness(sim: &mut Sim) {
     (deer.life.tame, deer.food) = (true, 1.0);
     sim.animals.all = vec![deer];
     sim.inventory.add(Item::Stick, 1);
-    hold(sim, Some(Item::Stick));
+    hold_slot(sim, Some(Item::Stick));
     press_deer(sim);
     assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))), "{:?}", sim.sleds[0].pulled);
 }
@@ -407,8 +392,8 @@ fn harness(sim: &mut Sim) {
 fn press_deer(sim: &mut Sim) {
     let deer = sim.animals.all[0].pos;
     sim.player.pos = deer + Vec3::Z * 1.8;
-    look_at(sim, deer + Vec3::Y * 0.9);
-    press(sim);
+    sim.player.look_at(deer + Vec3::Y * 0.9);
+    click(sim);
 }
 
 #[test]
@@ -450,7 +435,7 @@ fn deer_are_milked_in_harness() {
     harness(&mut sim);
     sim.animals.all[0].life.milk = 1.0;
     sim.inventory.add(Item::Block(Block::Pot), 1);
-    hold(&mut sim, Some(Item::Block(Block::Pot)));
+    hold_slot(&mut sim, Some(Item::Block(Block::Pot)));
     press_deer(&mut sim);
     assert!(sim.inventory.slots().iter().flatten().any(|s| s.0 == Item::Milk(Vessel::Pot)));
     assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));

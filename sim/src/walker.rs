@@ -10,7 +10,7 @@ use crate::heat::{FIRE_HEAT, Warm};
 use crate::noise::hash01;
 use crate::paths::{self, Route};
 use crate::player::GRAVITY;
-use crate::{Block, ChunkPos, Material, Point, Sim, Sound, TICK, TICK_RATE, World};
+use crate::{Block, ChunkPos, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases, heading};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -168,16 +168,14 @@ impl Walker {
             self.falls = 0.0;
         }
         let room = STOOPS + Body { height: STOOPS, ..self.body() }.free_distance(world, 1, TALL - STOOPS);
-        self.height += (room - self.height) * (1.0 - (-6.0 * TICK).exp());
+        self.height += (room - self.height) * eases(6.0);
         let moved = (self.pos - self.previous_pos).with_y(0.0).length();
         self.walked += moved;
-        self.pace += (moved / TICK - self.pace) * (1.0 - (-6.0 * TICK).exp());
+        self.pace += (moved / TICK - self.pace) * eases(6.0);
     }
 
     fn turn_to(&mut self, direction: Vec3) {
-        let pi = std::f32::consts::PI;
-        let turn = (direction.x.atan2(-direction.z) - self.yaw + pi).rem_euclid(2.0 * pi) - pi;
-        self.yaw += turn * (1.0 - (-4.0 * TICK).exp());
+        self.yaw += heading::angle(heading::yaw(direction) - self.yaw) * eases(4.0);
     }
 }
 

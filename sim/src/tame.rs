@@ -16,7 +16,6 @@ use crate::ecology::{HUNGRY, Roamer};
 use crate::food::Holder;
 use crate::nests::{CLUTCH, Nest};
 use crate::paths::{self, Aim, Through};
-use crate::places::PlaceSet;
 use crate::senses::Creature;
 use crate::sleds::Puller;
 use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK};
@@ -132,8 +131,7 @@ impl Sim {
             animal.turn_to(to);
             return Some(Vec3::ZERO);
         }
-        let goal = || PlaceSet::from_iter([self.world.cell_under(feeder)]);
-        if self.finds_way(animal, Aim::Player, (Through::Nothing, true), goal) != Some(true) {
+        if !self.gets_to(animal, Aim::Player, feeder) {
             return None;
         }
         Some(animal.walk(&self.world, if animal.pull.is_some() { PULLS } else { COMES }))
@@ -152,10 +150,7 @@ impl Sim {
             animal.turn_to((self.drops[i].pos - pos).with_y(0.0));
             if self.finishes_piece(animal) {
                 self.make_noise(Sound::Eat, animal.middle());
-                self.drops[i].batch.count -= 1;
-                if self.drops[i].batch.count == 0 {
-                    self.drops.remove(i);
-                }
+                self.eat_drop(i);
             }
             return Some(Vec3::ZERO);
         }

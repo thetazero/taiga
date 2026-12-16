@@ -3,10 +3,10 @@
 
 use crate::animals::{Animal, Kind, Random};
 use crate::ecology::KNOWS_CAVE;
-use crate::paths::{self, Aim, Through};
+use crate::paths::{self, Aim, Through, center};
 use crate::places::{PlaceSet, same};
 use crate::torus::near;
-use crate::{Block, DAY, Point, Sim, Sound, TICK, World};
+use crate::{Block, DAY, FLAT_SIDES, Point, Sim, Sound, TICK, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// How far off animals look for a burrow of their kind, in blocks, and how many share one.
@@ -37,8 +37,6 @@ const ABANDONED: f32 = 0.5;
 const RAIN: f32 = 12.0;
 /// But not with the player this close, in blocks.
 const SPARES: f32 = 3.0;
-
-const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Kind {
     pub(crate) fn burrows(self) -> bool {
@@ -90,7 +88,7 @@ impl Burrow {
     fn index(&self, world: &World, pos: Point) -> Option<usize> {
         if self.cave {
             // It's wider than the way.
-            let to = |w: &IVec3| w.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - pos;
+            let to = |w: &IVec3| center(*w) - pos;
             let far = |w: &IVec3| to(w).xz().length();
             let near = self.way.iter().enumerate().filter(|(_, w)| far(w) < BESIDE && to(w).y.abs() < BESIDE);
             return near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|n| n.0);
@@ -150,8 +148,9 @@ fn entrance(start: IVec3) -> PlaceSet<IVec3> {
     paths::columns([start], 0, UP)
 }
 
-fn toward(animal: &Animal, p: IVec3) -> Vec3 {
-    (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0)
+/// The way an animal has to go to a cell, on level ground.
+pub(crate) fn toward(animal: &Animal, p: IVec3) -> Vec3 {
+    (center(p) - animal.pos).with_y(0.0)
 }
 
 enum Dug {
@@ -204,7 +203,7 @@ impl World {
     fn place_for_burrow(&self, kind: Kind, near: Point, random: &mut Random) -> Option<Vec<IVec3>> {
         let ways = (0..PLACES).filter_map(|_| {
             let offset = Vec3::new(random.between(-NEARBY, NEARBY), 0.0, random.between(-NEARBY, NEARBY));
-            let direction = AROUND[(random.next() * 4.0) as usize % 4];
+            let direction = FLAT_SIDES[(random.next() * 4.0) as usize % 4];
             self.plan_burrow(kind, (near + offset).floor().as_ivec3(), direction)
         });
         ways.min_by_key(Vec::len)
@@ -276,7 +275,8 @@ impl World {
     fn snow_over(&mut self, p: IVec3, all: &[(IVec3, Block)]) {
         let Some(ground) = self.ground(p.x, p.z) else { return };
         let top = p.with_y(ground);
-        let around = AROUND.map(|side| p + side).into_iter().filter(|q| all.iter().all(|d| !same(d.0.xz(), q.xz())));
+        let around =
+            FLAT_SIDES.map(|side| p + side).into_iter().filter(|q| all.iter().all(|d| !same(d.0.xz(), q.xz())));
         let around = around.filter_map(|q| Some(self.snow_on(q.with_y(self.ground(q.x, q.z)?))));
         let missing = around.max().unwrap_or(0) - self.snow_on(top);
         if missing > 0 && self.at(top).is_some_and(Block::is_solid) {
@@ -433,7 +433,7 @@ impl Sim {
     pub(crate) fn place_in(&self, home: IVec3) -> Option<(IVec3, Point)> {
         let way = &self.animals.burrows[self.burrow_at(home)?].way;
         let bed = way[..cub_sleeps(way.len())].last()?;
-        Some((home, Point::from(bed.as_vec3() + Vec3::new(0.5, 0.0, 0.5))))
+        Some((home, center(*bed)))
     }
 
     /// What an animal does that wants to sleep: how it moves.
@@ -513,7 +513,7 @@ impl Sim {
         let (from, to) = (way[at], way[at - 1]);
         // And then on that way, instead of back in.
         let out = (to - from).as_vec3();
-        (animal.heading, animal.until_turn) = (out.x.atan2(-out.z), 2.0);
+        (animal.heading, animal.until_turn) = (heading::yaw(out), 2.0);
         Some(self.go_through(animal, i, from, to, speed))
     }
 

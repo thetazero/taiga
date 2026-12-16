@@ -2,25 +2,20 @@
 //! they're away. Far from the player that's simulated simply, in long steps.
 
 use crate::animals::{Kind, Random};
-use crate::beavers;
 use crate::chunk::SIZE;
-use crate::climate::{Season, WINTER, YEAR, latitude, season};
-use crate::fish;
+use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
 use crate::forage::{self, Plant};
-use crate::geese;
 use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
 use crate::lodges::{Lodges, Search};
 use crate::nests::{CLUTCH, HATCHES, Nest, SPOILS};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
-use crate::raptors;
-use crate::salmon;
 use crate::snow::{Past, settled};
 use crate::species::Food;
 use crate::torus::wrap_cell;
 use crate::young::Life;
-use crate::{Block, DAY, Flat, Land, Point, Weather};
+use crate::{Block, DAY, Flat, Land, Point, Weather, beavers, fish, geese, raptors, salmon};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -182,7 +177,7 @@ impl Kind {
 
 /// How fat bears usually are at a time of year. They don't eat more than it takes.
 fn usual_fat(time: f64) -> f32 {
-    let day = (time.rem_euclid(YEAR) / DAY) as f32;
+    let day = day_of_year(time) as f32;
     let i = BEAR_FAT.iter().rposition(|f| f.0 <= day).unwrap_or(0).min(BEAR_FAT.len() - 2);
     let ((from, a), (to, b)) = (BEAR_FAT[i], BEAR_FAT[i + 1]);
     a + (b - a) * (day - from) / (to - from)
@@ -531,7 +526,7 @@ fn present(kind: Kind, area: &Area, time: f64) -> f32 {
 
 /// How land usually is at a time of year, with all that leave for winter.
 fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
-    let day = (time.rem_euclid(YEAR) / DAY) as f32;
+    let day = day_of_year(time) as f32;
     let i = USUAL.iter().rposition(|u| u.0 <= day).unwrap_or(0).min(USUAL.len() - 2);
     let (a, b) = (USUAL[i], USUAL[i + 1]);
     let mix = |from: f32, to: f32| from + (to - from) * (day - a.0) / (b.0 - a.0);
@@ -541,7 +536,7 @@ fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
 
 /// Whether animals have young: in spring and summer, or only in spring.
 fn breeds(kind: Kind, time: f64) -> bool {
-    let day = time.rem_euclid(YEAR) / DAY;
+    let day = day_of_year(time);
     day > 19.8 || (day < 4.5 && !kind.species().young.spring_only)
 }
 

@@ -313,14 +313,13 @@ impl Chunk {
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
         let before = self.put(x, y, z, block);
-        let is_wet = |b: Block| b.is_water() || b.is_ice();
-        if is_wet(block) != is_wet(before) {
+        if block.is_wet() != before.is_wet() {
             let level = self.level(x, z);
-            if is_wet(block) && (y > level || !is_wet(self.get(x, level, z))) {
+            if block.is_wet() && (y > level || !self.get(x, level, z).is_wet()) {
                 self.set_level(x, z, y);
-            } else if is_wet(before)
+            } else if before.is_wet()
                 && y == level
-                && let Some(y) = (0..y).rev().find(|&y| is_wet(self.get(x, y, z)))
+                && let Some(y) = (0..y).rev().find(|&y| self.get(x, y, z).is_wet())
             {
                 self.set_level(x, z, y);
             }

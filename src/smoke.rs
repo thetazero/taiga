@@ -5,6 +5,7 @@ use crate::light::Lights;
 use crate::mesh::Vertex;
 use crate::{engines, friends, hand};
 use glam::{IVec3, Vec3};
+use taiga_sim::FLAT_SIDES;
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
 use taiga_sim::shape::torch_pose;
@@ -199,7 +200,7 @@ fn path(sim: &Sim, fire: IVec3) -> Vec<Vec3> {
     }
     // The wind takes it once nothing's in the way any more, and it's above what's around.
     let rises = way.windows(2).rev().take_while(|w| w[1] - w[0] == IVec3::Y).count();
-    let in_flue = |p: &IVec3| [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].iter().any(|&side| !is_free(p + side));
+    let in_flue = |p: &IVec3| FLAT_SIDES.iter().any(|&side| !is_free(p + side));
     let above = way.iter().rposition(in_flue).map_or(0, |i| i + 1);
     let calm = (way.len() - 1 - rises.saturating_sub(2)).max(above);
     let wind = wind_at(sim, sim.player.pos);

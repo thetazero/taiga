@@ -1,5 +1,6 @@
 //! What can be heard. The sim only says what made a sound and where; the game plays it.
 
+use crate::FLAT_SIDES;
 use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
@@ -218,7 +219,7 @@ impl World {
             let there = top(p + way);
             there.y < p.y && self.at(there).is_some_and(Block::is_water)
         };
-        let ways = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let ways = FLAT_SIDES;
         let is_loud =
             |p: &IVec3| self.at(*p).is_some_and(Block::is_spring) || ways.into_iter().any(|way| is_lower(*p, way));
         let loud: Vec<_> = wet.iter().copied().filter(is_loud).collect();

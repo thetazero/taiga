@@ -3,12 +3,10 @@
 //! farther away.
 
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
-use crate::body::{Body, GAP, STEP};
-use crate::burrows::Burrow;
+use crate::body::{Body, GAP, eighths_up, step_up};
+use crate::burrows::{Burrow, toward};
 use crate::climate::{Season, season};
-use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, TREE};
-use crate::ecology::{appetite, bear_is_desperate, feast, would_hunt};
-use crate::fish;
+use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, TREE, appetite, bear_is_desperate, feast, would_hunt};
 use crate::food::Holder;
 use crate::forage::Plant;
 use crate::geese::Flock;
@@ -18,18 +16,19 @@ use crate::item::{Cure, Item, Meat};
 use crate::lodges::Den;
 use crate::metal::Tool;
 use crate::noise::{hash01, place_hash01};
-use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, chew_time};
+use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, center, chew_time};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
-use crate::salmon;
 use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::torus::near;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
-use crate::{Block, Boat, DAY, Drop, Land, Material, Point, Sim, Sled, Sound, TICK, World, load};
+use crate::{
+    Block, Boat, DAY, Drop, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish, heading, load, salmon,
+};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
@@ -771,7 +770,7 @@ impl Animal {
         } else if floats {
             self.velocity.y = self.float(world, cell);
         } else if swimming {
-            self.velocity.y += (1.5 - self.velocity.y) * (1.0 - (-8.0 * TICK).exp());
+            self.velocity.y += (1.5 - self.velocity.y) * eases(8.0);
         } else {
             let fastest = if self.kind.flies() && !self.is_dead() { 3.0 } else { 50.0 };
             self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-fastest);
@@ -784,7 +783,9 @@ impl Animal {
         for axis in [1, 0, 2] {
             let mut free = self.body().free_distance(world, axis, moving[axis]);
             if axis != 1 && free != moving[axis] && (self.on_ground || swimming) {
-                free = self.step_up(world, axis, moving[axis], free);
+                let body = self.body();
+                let from = |pos, axis, distance| Body { pos, ..body }.free_distance(world, axis, distance);
+                free = step_up(&mut self.pos, (axis, moving[axis]), free, from);
             }
             self.pos.go(axis, free);
             if free != moving[axis] {
@@ -802,26 +803,12 @@ impl Animal {
         }
     }
 
-    fn step_up(&mut self, world: &World, axis: usize, wanted: f32, moved: f32) -> f32 {
-        let start = self.pos;
-        self.pos.y += self.body().free_distance(world, 1, STEP);
-        let further = self.body().free_distance(world, axis, wanted);
-        if further.abs() <= moved.abs() {
-            self.pos = start;
-            return moved;
-        }
-        self.pos.go(axis, further);
-        self.pos.y += self.body().free_distance(world, 1, start.y - self.pos.y);
-        self.pos.go(axis, (start - self.pos)[axis]);
-        further
-    }
-
     /// Out of snow that fell on it, or anything else it ended up in.
     pub(crate) fn climb_out(&mut self, world: &World) {
         let start = self.pos.y;
         for i in 0..=24 {
             if i > 0 {
-                self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
+                self.pos.y = eighths_up(start, i);
             }
             if self.body().touched(world).is_empty() {
                 return;
@@ -831,10 +818,7 @@ impl Animal {
     }
 
     pub(crate) fn turn_to(&mut self, direction: Vec3) {
-        let to = direction.x.atan2(-direction.z);
-        let pi = std::f32::consts::PI;
-        let turn = (to - self.yaw + pi).rem_euclid(2.0 * pi) - pi;
-        self.yaw += turn * (1.0 - (-10.0 * TICK).exp());
+        self.yaw += heading::angle(heading::yaw(direction) - self.yaw) * eases(10.0);
     }
 
     /// Go about, now this way, now that, and rest in between.
@@ -873,7 +857,7 @@ impl Animal {
     /// Set off about the way it's heading.
     pub(crate) fn stroll(&mut self, world: &World, ticks: u32, random: &mut Random) {
         let far = random.between(STROLLS.0, STROLLS.1);
-        let (from, ahead) = (self.pos, Vec3::new(self.heading.sin(), 0.0, -self.heading.cos()));
+        let (from, ahead) = (self.pos, heading::ahead(self.heading));
         let gait = self.gait();
         // Of water, those that don't mind it have seen to that.
         let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
@@ -884,7 +868,7 @@ impl Animal {
         });
         if let Some(end) = self.route.as_ref().and_then(Route::end) {
             let to = paths::center(end) - self.pos;
-            self.heading = to.x.atan2(-to.z);
+            self.heading = heading::yaw(to);
         }
         self.until_turn = if random.next() < 0.5 { 0.0 } else { random.between(RESTS.0, RESTS.1) };
     }
@@ -1010,11 +994,15 @@ impl Animals {
 
     /// The first that's between two points: where it is in `all`.
     pub(crate) fn hit_between(&self, from: Point, to: Point) -> Option<usize> {
-        let direction = (to - from).normalize_or_zero();
+        let (i, distance) = self.first_hit(from, (to - from).normalize_or_zero())?;
+        (distance <= from.distance(to)).then_some(i)
+    }
+
+    /// The first that's alive this way from a point, and how far it is.
+    fn first_hit(&self, from: Point, direction: Vec3) -> Option<(usize, f32)> {
         let alive = self.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
         let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(from, direction)?)));
-        let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (distance <= from.distance(to)).then_some(i)
+        hits.min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// Take a goose that's between two points out of its flock, to be hit like any other.
@@ -1084,9 +1072,12 @@ impl Sim {
 
     /// The bottoms of the fires and torches that wolves fear. Coals aren't.
     pub(crate) fn burning(&self) -> impl Iterator<Item = Point> {
-        let fires =
-            self.fires.iter().filter(|f| *f.1 > 0.0).map(|(f, _)| Point::from(f.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        let fires = self.fires.iter().filter(|f| *f.1 > 0.0).map(|(f, _)| center(*f));
         fires.chain(self.lit_torches())
+    }
+
+    fn nearest_fire(&self, p: Point) -> Option<Point> {
+        self.burning().min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
     }
 
     pub(crate) fn tick_animals(&mut self) {
@@ -1336,7 +1327,7 @@ impl Sim {
             }
         } else if let Some((p, is_tree)) = meal {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
-            let to = (p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - animal.pos).with_y(0.0);
+            let to = toward(animal, p);
             let (reach, time) = if is_tree { (1.4, EATS_BARK) } else { (0.8, EATS_PLANT) };
             if to.length() > reach {
                 animal.walk(&self.world, 1.2)
@@ -1453,10 +1444,7 @@ impl Sim {
             }
             rat.turn_to(to);
             if self.finishes_piece(rat) {
-                self.drops[i].batch.count -= 1;
-                if self.drops[i].batch.count == 0 {
-                    self.drops.remove(i);
-                }
+                self.eat_drop(i);
             }
             return Some(Vec3::ZERO);
         }
@@ -1482,7 +1470,7 @@ impl Sim {
             return Some(Vec3::ZERO);
         }
         let next = next?;
-        let to = (next.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - rat.pos).with_y(0.0);
+        let to = toward(rat, next);
         if self.crates.get(&next).is_some_and(|s| s.item.keeps().is_some()) {
             rat.turn_to(to);
             if self.finishes_piece(rat) {
@@ -1528,7 +1516,7 @@ impl Sim {
     ) -> Option<usize> {
         let speed = wolf.speed();
         wolf.fear -= TICK;
-        let fire = self.burning().min_by(|a, b| a.distance(wolf.pos).total_cmp(&b.distance(wolf.pos)));
+        let fire = self.nearest_fire(wolf.pos);
         let scary = fire.filter(|f| f.distance(wolf.pos) < FEARS_FIRE);
         // Even by day, or when they're fed, those that were just hurt or cornered fight back.
         let near = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far && self.notices(wolf, c.seen_at, c.noise);
@@ -1593,19 +1581,15 @@ impl Sim {
         if foe.is_none() && (at - animal.pos).with_y(0.0).length() < LOOKED {
             animal.foe = None;
         }
-        let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
-        let gets_there = self.finds_way(animal, Aim::Foe, (Through::Nothing, true), goal);
+        let gets_there = self.gets_to(animal, Aim::Foe, at);
         if let Some(foe) = foe {
             self.speak(animal, foe.seen_at.distance(animal.pos));
             let in_reach = foe.seen_at.distance(animal.middle()) < PREY_REACH;
-            if in_reach || gets_there == Some(true) {
+            if in_reach || gets_there {
                 return if self.chase(animal, foe.seen_at) { foe.index } else { None };
             }
         }
-        let wanted = match gets_there {
-            Some(true) => animal.walk(&self.world, animal.speed()),
-            _ => self.prowl(animal, at),
-        };
+        let wanted = if gets_there { animal.walk(&self.world, animal.speed()) } else { self.prowl(animal, at) };
         animal.step(&self.world, wanted, animal.hops);
         None
     }
@@ -1694,7 +1678,7 @@ impl Sim {
         bear.asleep &= bear.foe.is_none();
         let foe = self.watch_foe(bear, others);
         if !bear.asleep {
-            let fire = self.burning().min_by(|a, b| a.distance(bear.pos).total_cmp(&b.distance(bear.pos)));
+            let fire = self.nearest_fire(bear.pos);
             let flees_from = match fire.filter(|f| f.distance(bear.pos) < FEARS_FIRE) {
                 None if gives_up => bear.foe.map(|f| f.at).or(seen.map(|c| c.pos)),
                 fire => fire,
@@ -1708,7 +1692,7 @@ impl Sim {
             if bear.foe.is_some_and(|f| f.at.distance(bear.pos) < SHUNS) {
                 return self.fight(bear, foe, fire, &[]);
             }
-            let tired = bear.food > RESTLESS && bear.kind.sleeps(self.hour(), bear.habit);
+            let tired = bear.is_tired(self.hour());
             let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
             let game = if hungry && (desperate || !tired && seen.is_none()) { game } else { &[] };
             let players = if desperate { others } else { &[] };
@@ -1882,9 +1866,7 @@ impl Sim {
     /// The animal the player is looking at, if they can reach it: where it is in `animals.all`.
     pub fn animal_in_reach(&self) -> Option<usize> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
-        let alive = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
-        let hits = alive.filter_map(|(i, a)| Some((i, a.body().hit(eye, direction)?)));
-        let (i, distance) = hits.min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let (i, distance) = self.animals.first_hit(eye, direction)?;
         let (_, reach) = hit_with(self.inventory.weapon());
         (distance <= reach && is_clear(&self.world, eye, eye + direction * distance)).then_some(i)
     }

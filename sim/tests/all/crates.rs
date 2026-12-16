@@ -1,6 +1,6 @@
 //! Crates hold anything, as much of it as its weight allows.
 
-use crate::common;
+use crate::common::{self, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
 use taiga_sim::{Block, Input, Item, LIT_TORCH, Point, Sim, TORCH};
@@ -19,14 +19,8 @@ fn by_crate() -> (Sim, IVec3) {
     }
     sim.world.set(feet + CRATE, Block::Crate);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    let to: Vec3 = ((feet + CRATE).as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at((feet + CRATE).as_vec3() + 0.5);
     (sim, feet + CRATE)
-}
-
-fn hold(sim: &mut Sim, item: Item) {
-    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).expect("it's carried");
-    sim.inventory.select(slot);
 }
 
 fn press(sim: &mut Sim, ticks: u32) {

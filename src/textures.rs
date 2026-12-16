@@ -7,9 +7,20 @@ use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
 
 pub const SIZE: usize = 16;
 
-#[derive(Clone, Copy, PartialEq)]
-#[repr(u8)]
-enum Layer {
+/// Names the layers, and lists them all in order.
+macro_rules! layers {
+    ($($(#[$doc:meta])* $layer:ident,)*) => {
+        #[derive(Clone, Copy, PartialEq)]
+        #[repr(u8)]
+        enum Layer {
+            $($(#[$doc])* $layer,)*
+        }
+
+        const LAYERS: &[Layer] = &[$(Layer::$layer),*];
+    };
+}
+
+layers! {
     Water,
     Stone,
     Gravel,
@@ -257,229 +268,6 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
 /// The boards of planks and the cracks in clay run on from block to block, so those have a picture for each of this many
 /// blocks across and down, after which they repeat. So do copper and iron ore, for their lumps not to be the same in each.
 const RUN: i32 = 4;
-
-/// In order.
-const LAYERS: [Layer; 219] = [
-    Water,
-    Stone,
-    Gravel,
-    Dirt,
-    GrassTop,
-    GrassSide,
-    NeedlesTop,
-    NeedlesSide,
-    MossTop,
-    MossSide,
-    Mud,
-    Clay,
-    RockSalt,
-    Snow,
-    SpruceBark,
-    SpruceEnd,
-    SpruceLeaves,
-    BirchBark,
-    BirchEnd,
-    BirchLeaves,
-    Planks,
-    Door,
-    DoorIcon,
-    Campfire,
-    Embers,
-    Coals,
-    Char,
-    Mushroom,
-    Pebbles,
-    Stick,
-    Hatchet,
-    Pick,
-    Shovel,
-    Hoe,
-    PackedSnow,
-    Spear,
-    Salt,
-    SaltedMushroom,
-    DriedMushroom,
-    DriedGrain,
-    SmokedMushroom,
-    HareFur,
-    DeerFur,
-    WolfFur,
-    PaleFur,
-    DarkFur,
-    RatFur,
-    RatSkin,
-    BearFur,
-    FenceIcon,
-    GateIcon,
-    BedIcon,
-    CrateIcon,
-    Rotten,
-    Straw,
-    Blanket,
-    Linen,
-    TallGrass1,
-    TallGrass2,
-    TallGrass3,
-    TallGrass4,
-    TallGrass5,
-    TallGrassTop4,
-    TallGrassTop5,
-    SnowyGrass3,
-    SnowyGrass4,
-    SnowyGrass5,
-    Grain,
-    Flatbread,
-    Soil,
-    Barley1,
-    Barley2,
-    Barley3,
-    RipeBarley,
-    FrozenBarley,
-    BlueberryBush,
-    RipeBlueberryBush,
-    LingonberryBush,
-    RipeLingonberryBush,
-    RaspberryBush,
-    RipeRaspberryBush,
-    Sprout,
-    Turnip2,
-    Turnip3,
-    RipeTurnip,
-    FrozenTurnip,
-    Cabbage2,
-    Cabbage3,
-    RipeCabbage,
-    FrozenCabbage,
-    Flax1,
-    Flax2,
-    Flax3,
-    RipeFlax,
-    FrozenFlax,
-    Twig,
-    Fiber,
-    LichenTop,
-    LichenSide,
-    BogMossTop,
-    BogMossSide,
-    Peat,
-    DarkWater,
-    PineBark,
-    PineEnd,
-    PineLeaves,
-    LarchBark,
-    LarchEnd,
-    LarchLeaves,
-    LarchTwigs,
-    DeadBark,
-    DeadEnd,
-    Shrub,
-    ThinBirchIcon,
-    ThinSpruceIcon,
-    Sedge,
-    ShrubTop,
-    Cracks,
-    ThinIce,
-    Ice,
-    ThickIce,
-    StrippedSpruce,
-    StrippedBirch,
-    StrippedPine,
-    StrippedLarch,
-    Window,
-    Hide,
-    Rawhide,
-    Leather,
-    Bark,
-    TorchIcon,
-    LitTorchIcon,
-    Plumage,
-    Rust,
-    Scales,
-    Fin,
-    PikeScales,
-    SalmonScales,
-    Sled,
-    BeaverFur,
-    BeaverTail,
-    Yellow,
-    Olive,
-    Lodge,
-    Branches,
-    Gnawed,
-    HatIcon,
-    CoatIcon,
-    TrousersIcon,
-    BootsIcon,
-    Tanned,
-    Cloth,
-    Face,
-    Fur,
-    FurHatIcon,
-    FurCoatIcon,
-    FurTrousersIcon,
-    FurBootsIcon,
-    SmallSpring,
-    Spring,
-    LargeSpring,
-    HotSpring,
-    WetStone,
-    FishingRod,
-    SpruceSapling,
-    PineSapling,
-    BirchSapling,
-    LarchSapling,
-    ThinPineIcon,
-    ThinLarchIcon,
-    KeelIcon,
-    RibsIcon,
-    HidePanelIcon,
-    WoodPanelIcon,
-    SeatIcon,
-    OwlFeathers,
-    EagleFeathers,
-    Beak,
-    Nest,
-    Eggshell,
-    Egg,
-    RoastEgg,
-    Feather,
-    BowIcon,
-    ArrowIcon,
-    Flour,
-    Dough,
-    Bellows,
-    CopperOre,
-    IronOre,
-    TitaniumOre,
-    MysteryOre,
-    CoalSeam,
-    Copper,
-    Iron,
-    Steel,
-    Titanium,
-    Mystery,
-    Fireweed,
-    Buttercup,
-    Harebell,
-    Hive,
-    Comb,
-    Honey,
-    Molten,
-    ClayBricks,
-    StoneBricks,
-    Glass,
-    BeehiveIcon,
-    DarkEarth,
-    LushGrassTop,
-    LushGrassSide,
-    DarkSoil,
-    Sand,
-    SandyLichenTop,
-    SandyLichenSide,
-    Earthenware,
-    Wax,
-    Tallow,
-];
 
 /// The side of a log whose bark animals ate.
 pub fn stripped(log: Block) -> u8 {
@@ -1091,14 +879,17 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::LinenShoes, ["", "", "", " TT  TT ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
 ];
 
+/// A color of the small picture of an item, a bit darker or brighter from pixel to pixel: by this much in all.
+fn speckled(item: Item, color: [u8; 3], by: f32, x: i32, y: i32) -> [u8; 4] {
+    let seed = u32::from(icon(item)) * 7919;
+    let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
+    let [r, g, b] = color.map(|c| (f32::from(c) * (1.0 - by / 2.0 + by * speckle)).min(255.0) as u8);
+    [r, g, b, 255]
+}
+
 fn icon_pixel((item, rows): &(Item, [&str; 8]), x: i32, y: i32) -> [u8; 4] {
     let letter = rows[y as usize / 2].as_bytes().get(x as usize / 2).copied().unwrap_or(b' ');
-    sprite_color(letter).map_or([0; 4], |color| {
-        let seed = u32::from(icon(*item)) * 7919;
-        let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
-        let [r, g, b] = color.map(|c| (f32::from(c) * (0.92 + 0.16 * speckle)).min(255.0) as u8);
-        [r, g, b, 255]
-    })
+    sprite_color(letter).map_or([0; 4], |color| speckled(*item, color, 0.16, x, y))
 }
 
 /// Meat, whole: r and R are the meat itself, and x and X what's in it. Fresh, only x differs from the rest.
@@ -1128,12 +919,7 @@ const GRAINS: [(i32, i32); 8] = [(4, 1), (2, 2), (6, 2), (3, 3), (1, 4), (4, 4),
 
 fn meat_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
     let Item::Meat(meat, cure) = item else { return [0; 4] };
-    sprite_color(meat_letter(meat, cure, x / 2, y / 2)).map_or([0; 4], |color| {
-        let seed = u32::from(icon(item)) * 7919;
-        let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
-        let [r, g, b] = color.map(|c| (f32::from(c) * (0.92 + 0.16 * speckle)).min(255.0) as u8);
-        [r, g, b, 255]
-    })
+    sprite_color(meat_letter(meat, cure, x / 2, y / 2)).map_or([0; 4], |color| speckled(item, color, 0.16, x, y))
 }
 
 /// What's at a place in the small picture of a meat.
@@ -1211,12 +997,7 @@ fn metal_pixel(item: Item, x: i32, y: i32) -> [u8; 4] {
         b'A' => Some(bright),
         _ => sprite_color(letter),
     };
-    color.map_or([0; 4], |color| {
-        let seed = u32::from(icon(item)) * 7919;
-        let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
-        let [r, g, b] = color.map(|c| (f32::from(c) * (0.94 + 0.12 * speckle)).min(255.0) as u8);
-        [r, g, b, 255]
-    })
+    color.map_or([0; 4], |color| speckled(item, color, 0.12, x, y))
 }
 
 /// Smooth noise, -1 to 1, with blotches this many pixels across, which repeats after `RUN` blocks.

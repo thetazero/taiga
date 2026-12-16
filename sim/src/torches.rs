@@ -8,6 +8,7 @@ use crate::climate::Local;
 use crate::food::Batch;
 use crate::heat::TORCH_HEAT;
 use crate::item::{CANDLE, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, OFF_HAND, TALLOW_CANDLE, TORCH};
+use crate::paths::center;
 use crate::{Block, DAY, Inventory, Item, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -290,11 +291,7 @@ impl Sim {
 
     /// Where torches scare wolves.
     pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Point> {
-        let placed = self
-            .torches
-            .iter()
-            .filter(|t| t.1.lit && t.1.kind.scares())
-            .map(|(p, _)| Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        let placed = self.torches.iter().filter(|t| t.1.lit && t.1.kind.scares()).map(|(p, _)| center(*p));
         let holds = |p: &Inventory| TorchKind::ALL.into_iter().any(|kind| kind.scares() && p.holds(kind.item(true)));
         placed.chain(self.those_up().filter(move |p| holds(p.inventory)).map(|p| p.player.pos))
     }

@@ -1,20 +1,9 @@
-use crate::common::{self, fetch};
+use crate::common::{self, clear_year, fetch};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use taiga_sim::chunk::SIZE;
 use taiga_sim::climate::{AUTUMN, CLOUDS, WINTER, YEAR};
 use taiga_sim::snow::Past;
 use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Point, Sim, Weather, made};
-
-/// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
-fn clear_year(sim: &Sim) -> f64 {
-    let clear = |start: f64| {
-        (18..34).all(|h| {
-            let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
-            weather.at(sim.player.pos).clouds == 0.0
-        })
-    };
-    (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
-}
 
 /// Make it some time in winter when no snow falls or melts for minutes.
 fn hold_weather(sim: &mut Sim) {
@@ -63,9 +52,7 @@ fn flatten(sim: &mut Sim, middle: IVec3) {
 
 /// Add layers, or melt them.
 fn snow(sim: &mut Sim, layers: f32) {
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(sim);
     run(sim, 60);
     sim.world.add_snow(layers);
     run(sim, 200);
@@ -571,9 +558,7 @@ fn cover(sim: &Sim) -> f32 {
 
 fn settle(sim: &mut Sim) {
     sim.tick(&Input::default());
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(sim);
 }
 
 /// A world that's loaded for the first time at some time, near where the player starts.

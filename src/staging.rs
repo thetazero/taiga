@@ -52,8 +52,8 @@ impl Moored {
                         taken.push((n, i));
                         Some(Fitting::Seat)
                     }
-                    'l' => Some(full_crate(Item::Block(Block::SpruceLog))),
-                    'f' => Some(full_crate(Item::named("raw fish")?)),
+                    'l' => Some(Fitting::Crate(full_crate(Item::Block(Block::SpruceLog)))),
+                    'f' => Some(Fitting::Crate(full_crate(Item::named("raw fish")?))),
                     _ => return None,
                 };
             }
@@ -74,10 +74,10 @@ impl Moored {
     }
 }
 
-fn full_crate(item: Item) -> Fitting {
+pub fn full_crate(item: Item) -> Loaded {
     let mut stored = Stored::new(item);
     stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / item.weight()) as u32 });
-    Fitting::Crate(Loaded { stored: Some(stored) })
+    Loaded { stored: Some(stored) }
 }
 
 /// Cast the rod that a player holds, and wait.

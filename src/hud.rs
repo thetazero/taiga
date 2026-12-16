@@ -212,7 +212,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
-    let is_up = sim.sleep.is_none() && sim.death.is_none() && !sim.won && !sim.player.is_spectating();
+    let is_up = sim.sleep.is_none() && sim.is_up();
     let is_aiming = is_up && matches!(screen, Screen::Playing);
     if let Some(sleep) = &sim.sleep {
         // Their eyes fall shut, almost.

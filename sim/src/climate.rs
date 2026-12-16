@@ -147,37 +147,49 @@ pub fn season(time: f64) -> Season {
     }
 }
 
-fn day_of_year(time: f64) -> f32 {
-    (time.rem_euclid(YEAR) / DAY) as f32
+/// How many days into the year it is.
+pub(crate) fn day_of_year(time: f64) -> f64 {
+    time.rem_euclid(YEAR) / DAY
+}
+
+/// The time of day, from 0 up to 24.
+pub(crate) fn hour(time: f64) -> f32 {
+    (time.rem_euclid(DAY) / DAY * 24.0) as f32
+}
+
+/// When the sun rises and sets, in hours.
+pub(crate) fn daylight(time: f64) -> (f32, f32) {
+    let winter = winteriness(time);
+    (6.0 + 2.5 * winter, 20.0 - 2.5 * winter)
 }
 
 /// How wintry the days are, 0 to 1: they get shorter.
 pub fn winteriness(time: f64) -> f32 {
-    let day = day_of_year(time);
+    let day = day_of_year(time) as f32;
     smoothstep(7.5, 10.0, day) - smoothstep(18.5, 20.0, day)
 }
 
 /// Whether the sun is down.
 pub fn is_night(time: f64) -> bool {
-    let (hour, winter) = ((time.rem_euclid(DAY) / DAY * 24.0) as f32, winteriness(time));
-    !(6.0 + 2.5 * winter..20.0 - 2.5 * winter).contains(&hour)
+    let (sunrise, sunset) = daylight(time);
+    !(sunrise..sunset).contains(&hour(time))
 }
 
 /// How much leaves have turned at a z, 0 to 1.
 pub fn leaf_turn(time: f64, z: f32) -> f32 {
-    let day = day_of_year(time);
+    let day = day_of_year(time) as f32;
     (smoothstep(4.2, 7.5, day) - smoothstep(19.4, 21.0, day)) * wintry(z)
 }
 
 /// How much of their leaves birches and larches have dropped at a z, 0 to 1.
 pub fn bareness(time: f64, z: f32) -> f32 {
-    let day = day_of_year(time);
+    let day = day_of_year(time) as f32;
     (smoothstep(7.5, 9.0, day) - smoothstep(19.8, 21.0, day)) * wintry(z)
 }
 
 /// How hard it blows around the world at that time of the year, next to the middle of winter.
 pub(crate) fn storminess(time: f64) -> f32 {
-    let (mean, _) = normal(day_of_year(time));
+    let (mean, _) = normal(day_of_year(time) as f32);
     SUMMER_WIND + (1.0 - SUMMER_WIND) * smoothstep(WINDIER[0], WINDIER[1], mean)
 }
 
@@ -230,7 +242,7 @@ impl Local {
 
 impl Weather {
     pub fn new(seed: u32, time: f64) -> Self {
-        let (mean, swing) = normal(day_of_year(time));
+        let (mean, swing) = normal(day_of_year(time) as f32);
         let sun = crate::sun::sun(time);
         let sun_heat = crate::sun::beam(sun) * sun.y.max(0.0);
         Self { time, mean, swing, air: air::Now::new(seed, time), sun, sun_heat, forced: None }

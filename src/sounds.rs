@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use taiga_sim::animals::Kind;
+use taiga_sim::noise::smoothstep;
 use taiga_sim::songs::Song as Tune;
 use taiga_sim::{Material, Sound};
 
@@ -85,11 +86,7 @@ fn each(seconds: f32, mut sample: impl FnMut(f32) -> f32) -> Vec<f32> {
 
 /// Rises to 1 in `attack` seconds, and falls back to 0 in the last `release`.
 fn envelope(t: f32, length: f32, attack: f32, release: f32) -> f32 {
-    let smooth = |x: f32| {
-        let x = x.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
-    smooth(t / attack) * smooth((length - t) / release)
+    smoothstep(0.0, 1.0, t / attack) * smoothstep(0.0, 1.0, (length - t) / release)
 }
 
 /// Something dull and heavy.

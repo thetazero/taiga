@@ -1,5 +1,6 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
+use crate::FLAT_SIDES;
 use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
@@ -477,7 +478,7 @@ fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let top = if stacked { 1.0 } else { 0.97 };
     let post = Part::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, top, 0.625));
     let mut parts = vec![Part { capped: !stacked, ..post }];
-    for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+    for side in FLAT_SIDES {
         let next = next(side);
         if next.in_fence() || next.is_wall() {
             let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
@@ -506,7 +507,7 @@ fn brick_wall(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
         Part { min: turned(min, along_x), max: turned(max, along_x), capped: !is_full }
     };
     let across = (side, 1.0 - side);
-    let [east, west, south, north] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(joins);
+    let [east, west, south, north] = FLAT_SIDES.map(joins);
     let is_straight = east == west && south == north && east != south;
     if is_straight && (above == Block::Air || above.is_brick_wall()) {
         return vec![part((0.0, 1.0), across, top, east)];

@@ -5,6 +5,7 @@
 //! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
 //! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
 
+use crate::FLAT_SIDES;
 use crate::animals::Animal;
 use crate::block::Table;
 use crate::body::Body;
@@ -51,8 +52,6 @@ const TOGETHER: f32 = 20.0;
 const HURTS: f32 = 1.0;
 /// Slow enough to fall less than a block each tick.
 const MAX_SPEED: f32 = 40.0;
-
-const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Block {
     /// Its weight and strength, if it holds and has to be held.
@@ -295,7 +294,7 @@ impl<'a> Frame<'a> {
                     // Ice floats.
                     let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
                         let below = column[bottom as usize - 1];
-                        below.is_water() || below.is_ice()
+                        below.is_wet()
                     };
                     add(bottom, y - 1, bottom == 0 || floats);
                     start = None;
@@ -349,7 +348,7 @@ impl<'a> Frame<'a> {
                 continue;
             }
             let mut links = Vec::new();
-            for side in AROUND {
+            for side in FLAT_SIDES {
                 for to in self.column(run.x + side.x, run.z + side.z) {
                     let other = &self.runs[to];
                     if other.top + 1 < run.bottom || other.bottom > run.top + 1 {
@@ -665,7 +664,7 @@ impl World {
                 let over = floor + IVec3::Y;
                 let open =
                     |side: &IVec3| [over, floor].map(|q| q + side).iter().any(|&q| self.at(q) == Some(Block::Air));
-                let around = AROUND.into_iter().filter(open).map(|side| self.floor_below(over + side + IVec3::Y));
+                let around = FLAT_SIDES.into_iter().filter(open).map(|side| self.floor_below(over + side + IVec3::Y));
                 let Some(next) = around.min_by_key(|&next| height(self, next)) else { break };
                 if height(self, next) > height(self, floor) - STEEPEST {
                     break;

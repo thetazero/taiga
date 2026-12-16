@@ -564,6 +564,11 @@ impl Inventory {
         self.slots[..ALL_SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item))
     }
 
+    /// The first slot with some of those for what's carried: not worn, nor in the other hand.
+    fn find_carried(&self, item: Item) -> Option<usize> {
+        self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item))
+    }
+
     /// The slot of the one that's being used: in hand, if there's one.
     pub(crate) fn in_use(&self, item: Item) -> Option<usize> {
         let hands = [self.selected, OFF_HAND].into_iter();
@@ -674,7 +679,7 @@ impl Inventory {
         if self.worn[i] >= durability {
             let bait = self.bait[i].take();
             self.take_used(tool);
-            let spare = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == tool));
+            let spare = self.find_carried(tool);
             if let Some(spare) = spare.filter(|_| self.slots[i].is_none() && [self.selected, OFF_HAND].contains(&i)) {
                 self.swap(i, spare);
             }
@@ -1131,7 +1136,7 @@ impl Inventory {
             return false;
         }
         (self.slots[slot], self.worn[slot]) = (None, 0);
-        if let Some(spare) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) {
+        if let Some(spare) = self.find_carried(item) {
             self.swap(slot, spare);
         }
         if let Some(remains) = item.remains() {
@@ -1236,7 +1241,7 @@ impl Inventory {
         if self.held() == Some(item) {
             return true;
         }
-        let Some(from) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) else { return false };
+        let Some(from) = self.find_carried(item) else { return false };
         if from < HOTBAR {
             self.selected = from;
             return true;

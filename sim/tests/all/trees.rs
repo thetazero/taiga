@@ -25,18 +25,9 @@ fn run(sim: &mut Sim, ticks: u32, input: &Input) {
 /// Flat ground around the player, out in the open.
 fn flat(sim: &mut Sim) -> IVec3 {
     let middle = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
-        for y in -3..24 {
-            sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(sim, middle, 6, -3..24, Block::Dirt);
     run(sim, 60, &Input::default());
     middle
-}
-
-fn look_at(sim: &mut Sim, p: impl Into<Point>) {
-    let to = (p.into() - sim.player.eye(1.0)).normalize();
-    (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
 }
 
 /// A tree that grew near the player.
@@ -87,10 +78,10 @@ fn points_past_thin_logs() {
     sim.world.set(log, Block::ThinBirchLog);
     sim.world.set(log - IVec3::Z, Block::Planks);
     sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    look_at(&mut sim, log.as_vec3() + 0.5);
+    sim.player.look_at(log.as_vec3() + 0.5);
     let target = sim.target().unwrap();
     assert_eq!((target.pos, target.front), (log, log + IVec3::Z));
-    look_at(&mut sim, log.as_vec3() + Vec3::new(0.1, 0.5, 0.0));
+    sim.player.look_at(log.as_vec3() + Vec3::new(0.1, 0.5, 0.0));
     assert_eq!(sim.target().unwrap().pos, log - IVec3::Z);
 }
 
@@ -129,7 +120,7 @@ fn a_birch_in_snow_is_still_a_tree() {
     let buried = sim.world.buried(base);
     assert!(buried > 0, "there's snow around it");
     sim.inventory.add(Item::Shovel, 1);
-    look_at(&mut sim, base.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
+    sim.player.look_at(base.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
     run(&mut sim, 7, &DIG);
     assert!(sim.world.buried(base) < buried && sim.world.at(base) == Some(Block::ThinBirchLog), "only the snow");
     let buried = sim.world.buried(base);
@@ -137,7 +128,7 @@ fn a_birch_in_snow_is_still_a_tree() {
     sim.inventory.add(Item::Hatchet, 1);
     let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Hatchet));
     sim.inventory.select(slot.unwrap());
-    look_at(&mut sim, (base + IVec3::Y).as_vec3() + 0.5);
+    sim.player.look_at((base + IVec3::Y).as_vec3() + 0.5);
     run(&mut sim, 60 * 6, &DIG);
     fetch(&mut sim);
     assert!(sim.inventory.count(Item::Block(Block::ThinBirchLog)) > 4, "the rest of the tree");
@@ -197,7 +188,7 @@ fn at_a_birch(sim: &mut Sim) -> IVec3 {
     sim.player.pos = Point::from(base.as_vec3() + Vec3::new(2.5, 0.0, 0.5));
     sim.inventory.add(Item::Hatchet, 1);
     run(sim, 2, &Input::default());
-    look_at(sim, (base + IVec3::Y).as_vec3() + 0.5);
+    sim.player.look_at((base + IVec3::Y).as_vec3() + 0.5);
     base + IVec3::Y
 }
 

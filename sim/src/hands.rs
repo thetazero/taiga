@@ -290,7 +290,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air => vec![],
         // How thick ice on water is, `gather` knows.
-        _ if block.is_water() || block.is_ice() => vec![],
+        _ if block.is_wet() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
         // It's dropped by `drop_torch`, which knows how much of it is left.
         _ if block.torch().is_some() => vec![],
@@ -411,6 +411,22 @@ impl Sim {
     /// The same as `target`, through sleds.
     pub(crate) fn target_block(&self) -> Option<Target> {
         self.look(REACH, false)
+    }
+
+    /// The nearest of what the player looks at, by how far each is, if it's in reach and in front of what they'd otherwise look at.
+    pub(crate) fn nearest_before<T>(
+        &self,
+        hits: impl Iterator<Item = (usize, (f32, T))>,
+        target: Option<Target>,
+        reach: f32,
+    ) -> Option<(usize, T)> {
+        let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let block = target.and_then(|t| {
+            let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
+            hits.min_by(f32::total_cmp)
+        });
+        (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
     }
 
     /// The cell of the block the player is looking at, however far up to this, unless an animal or a sled is in front of
@@ -721,24 +737,27 @@ impl Sim {
         }
     }
 
-    fn dig_sled(&mut self, i: usize, part: SledPart) {
+    /// Keep taking something off that takes so many seconds. Returns whether that's long enough.
+    fn gets_off(&mut self, seconds: f32) -> bool {
         if self.hands.digging.take().is_some() {
             self.hands.progress = 0.0;
         }
-        self.hands.progress += TICK / self.unloading_time(i, part);
-        if self.hands.progress >= 1.0 {
+        self.hands.progress += TICK / seconds;
+        let is_done = self.hands.progress >= 1.0;
+        if is_done {
             self.hands.progress = 0.0;
+        }
+        is_done
+    }
+
+    fn dig_sled(&mut self, i: usize, part: SledPart) {
+        if self.gets_off(self.unloading_time(i, part)) {
             self.hands.lifted = self.unload(i, part);
         }
     }
 
     fn dig_boat(&mut self, i: usize, part: BoatPart) {
-        if self.hands.digging.take().is_some() {
-            self.hands.progress = 0.0;
-        }
-        self.hands.progress += TICK / self.dismantling_time(i, part);
-        if self.hands.progress >= 1.0 {
-            self.hands.progress = 0.0;
+        if self.gets_off(self.dismantling_time(i, part)) {
             self.hands.lifted = self.dismantle(i, part);
         }
     }

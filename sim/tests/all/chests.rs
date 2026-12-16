@@ -20,8 +20,7 @@ fn by_chest() -> (Sim, IVec3) {
     let p = feet + IVec3::new(0, 0, -2);
     sim.world.set(p, Block::Chest);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    let to: Vec3 = (p.as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at(p.as_vec3() + 0.5);
     (sim, p)
 }
 

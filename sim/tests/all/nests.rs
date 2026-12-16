@@ -32,9 +32,7 @@ fn at_nest(kind: Kind, eggs: usize) -> (Sim, IVec3) {
     let mut sim = load(&sim.save(), 5).unwrap();
     sim.animals.spawning = false;
     sim.animals.all.clear();
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let near = sim.player.pos.xz() + Vec2::new(30.0, 0.0);
     sim.animals.ecology.nests = vec![nest(kind, near, eggs, sim.time)];
     for _ in 0..60 {
@@ -51,8 +49,7 @@ fn look_at(sim: &mut Sim, p: IVec3) {
     let at = p.as_vec3() + Vec3::new(0.5, 0.1, 0.5);
     sim.player.pos = Point::from(at + Vec3::new(0.0, 0.4, 1.0));
     sim.player.previous_pos = sim.player.pos;
-    let to = (at - sim.player.eye(1.0)).normalize();
-    (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+    sim.player.look_at(at);
 }
 
 #[test]

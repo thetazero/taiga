@@ -83,7 +83,7 @@ impl Block {
     }
 
     /// Water, frozen or not.
-    pub(crate) fn is_wet(self) -> bool {
+    pub fn is_wet(self) -> bool {
         self.is_water() || self.is_ice()
     }
 
@@ -745,7 +745,7 @@ impl World {
         let middle = |v: i32| v * SIZE + SIZE / 2;
         let is_near = |p: Vec2| flow.near.contains(&ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32));
         for (p, block) in flow.near.iter().flat_map(|&pos| self.land.springs(pos)) {
-            if let Some(tier) = Tier::ALL.into_iter().find(|t| t.block() == block) {
+            if let Some(tier) = Tier::of_block(block) {
                 flow.sources.push(Source::Spring(p, tier));
             }
         }

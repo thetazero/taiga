@@ -1,6 +1,6 @@
 //! Milking tame deer, and what milk is good for.
 
-use crate::common::{self, load};
+use crate::common::{self, click, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
@@ -18,11 +18,7 @@ fn with_deer() -> (Sim, IVec3) {
     let mut sim = load(&sim.save(), 3).unwrap();
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        for y in -4..12 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 14, -4..12, Block::Stone);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim.player.yaw, sim.player.pitch) = (0.0, -0.35);
     let mut mother = Animal::at(Kind::Deer, sim.player.pos - Point::from(Vec3::Z * 2.0));
@@ -31,11 +27,6 @@ fn with_deer() -> (Sim, IVec3) {
     (fawn.food, fawn.life) = (0.9, Life { age: 1.0, mother: 900_000, tame: true, ..Life::default() });
     sim.animals.all = vec![mother, fawn];
     (sim, feet)
-}
-
-fn click(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Input::default() });
-    sim.tick(&Input::default());
 }
 
 fn hold(sim: &mut Sim, seconds: f32) {
