@@ -31,7 +31,7 @@ use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Mode, Person, Player, PlayerId, Sim, Sown, World, young};
 use glam::{DVec2, DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -266,6 +266,7 @@ impl Sim {
         State {
             version: VERSION,
             seed: world.seed(),
+            hardcore: self.mode == Mode::Hardcore,
             time: self.time,
             pos: p.body.unwrap_or(p.pos).into(),
             yaw: p.yaw,
@@ -276,6 +277,7 @@ impl Sim {
             warmth: v.warmth,
             food: v.food,
             death: self.death.map(Into::into),
+            died_at: self.died_at,
             winters: self.winters,
             won: self.won,
             bed: self.bed,
@@ -498,6 +500,7 @@ impl Sim {
     }
 
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
+        self.mode = if state.hardcore { Mode::Hardcore } else { Mode::Normal };
         self.time = state.time;
         // That's a bit over the ground.
         (self.player.pos, self.player.previous_pos) = (state.pos.into(), state.pos.into());
@@ -505,7 +508,7 @@ impl Sim {
         (self.vitals.health, self.vitals.warmth, self.vitals.food) = (state.health, state.warmth, state.food);
         if let Some(death) = &state.death {
             self.vitals.health = 0.0;
-            self.death = Some(death_named(death));
+            (self.death, self.died_at) = (Some(death_named(death)), state.died_at);
         }
         (self.winters, self.won, self.bed) = (state.winters, state.won, state.bed);
         fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);
@@ -850,6 +853,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         warmth: p.vitals.warmth,
         food: p.vitals.food,
         death: p.death.map(Into::into),
+        died_at: p.died_at,
         winters: p.winters,
         won: p.won,
         bed: p.bed,
@@ -868,7 +872,7 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
     if let Some(death) = &g.death {
         p.vitals.health = 0.0;
-        p.death = Some(death_named(death));
+        (p.death, p.died_at) = (Some(death_named(death)), g.died_at);
     }
     (p.winters, p.won, p.bed) = (g.winters, g.won, g.bed);
     fill(&mut p.inventory, &g.inventory, usize::MAX, unclear);
@@ -971,6 +975,7 @@ mod tests {
         let state = State {
             version: 1,
             seed: 1,
+            hardcore: false,
             time: 12_345.5,
             pos: DVec3::new(8.5, 90.0, 8.5),
             yaw: 1.0,
@@ -980,6 +985,7 @@ mod tests {
             warmth: 60.0,
             food: 70.0,
             death: None,
+            died_at: None,
             winters: 2,
             won: true,
             bed: Some(at),
@@ -1083,7 +1089,7 @@ mod tests {
         assert_eq!((&now.hives, &now.melting), (&before.hives, &before.melting));
         let now = &sim.save().chunks[&(0, 0)];
         let at = IVec3::new(3, 80, 5);
-        assert_eq!((now.block(at), now.block(at + IVec3::Y)), (Some("planks"), Some("block of ice")));
+        assert_eq!((now.block(at), now.block(at + IVec3::Y)), (Some("spruce planks"), Some("block of ice")));
         // It has grown since.
         let grown = &save.chunks[&(0, 0)].growing[0];
         assert!(now.growing.iter().any(|g| g.ground == grown.ground && g.species == grown.species));

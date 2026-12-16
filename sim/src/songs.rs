@@ -9,7 +9,7 @@
 //! - Those that live near each other sing alike. Over the land and the years, how they do changes bit by bit.
 
 use crate::animals::{Animal, Kind};
-use crate::climate::{YEAR, season, winteriness};
+use crate::climate::{YEAR, daylight, season};
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
 use crate::senses::Creature;
 use crate::{DAY, Material, Point, Season, Sim, Sound, TICK};
@@ -198,8 +198,7 @@ impl Sound {
 impl Sim {
     /// How much a bird wants to sing, 0 to 1.
     fn urge(&self, bird: &Animal) -> f32 {
-        let winter = winteriness(self.time);
-        let (sunrise, sunset) = (6.0 + 2.5 * winter, 20.0 - 2.5 * winter);
+        let (sunrise, sunset) = daylight(self.time);
         let (from, to) = (sunrise + bird.kind.sings().0, sunset + bird.kind.sings().1);
         let hour = self.hour();
         if !(from..to).contains(&hour) {
@@ -332,7 +331,7 @@ impl Sim {
                 }),
             }
         }
-        for noise in &self.noises {
+        for noise in self.audible() {
             if let Some((reach, seconds)) = noise.sound.hushes() {
                 songbirds(all, noise.at, reach, &mut |bird| bird.singer.quiet = bird.singer.quiet.max(seconds));
             }

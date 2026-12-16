@@ -30,12 +30,6 @@ fn run(sim: &mut Sim, ticks: u32, input: &Input) {
     }
 }
 
-fn look_at(sim: &mut Sim, p: impl Into<Point>) {
-    let to = (p.into() - sim.player.eye(1.0)).normalize();
-    sim.player.pitch = to.y.asin();
-    sim.player.yaw = to.x.atan2(-to.z);
-}
-
 /// Everywhere near the player that a block is.
 fn find(sim: &Sim, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
     let mut all = Vec::new();
@@ -63,17 +57,13 @@ fn stand_next_to(sim: &mut Sim, p: IVec3) -> IVec3 {
     }
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     run(sim, 30, &IDLE);
-    look_at(sim, p.as_vec3() + 0.5);
+    sim.player.look_at(p.as_vec3() + 0.5);
     feet
 }
 
 fn flat(sim: &mut Sim) -> IVec3 {
     let middle = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
-        for y in -3..20 {
-            sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(sim, middle, 6, -3..20, Block::Dirt);
     run(sim, 60, &IDLE);
     middle
 }
@@ -98,7 +88,7 @@ fn stone_and_gravel_break_into_rocks_for_good() {
 /// Look at what's in a cell, which may have gaps.
 fn look_into(sim: &mut Sim, p: IVec3) {
     for i in 0..256 {
-        look_at(sim, p.as_vec3() + Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0);
+        sim.player.look_at(p.as_vec3() + Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0);
         if sim.target().is_some_and(|t| t.pos == p) {
             return;
         }
@@ -122,7 +112,7 @@ fn keeps_digging_after_picking_up_rocks() {
         assert_eq!(sim.world.at(p), Some(Block::Air), "{block:?}");
     }
     let ground = middle + IVec3::X - IVec3::Y;
-    look_at(&mut sim, ground.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+    sim.player.look_at(ground.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
     assert_eq!(sim.target().unwrap().pos, ground);
     run(&mut sim, 120, &DIG);
     assert_eq!(sim.world.at(ground), Some(Block::Air));
@@ -264,7 +254,7 @@ fn sticks_lie_on_snow() {
     let height = sim.world.at(p).unwrap().height();
     let hit = (0..256).find(|i| {
         let cell = Vec3::new((i % 16) as f32 + 0.5, 0.5, (i / 16) as f32 + 0.5) / 16.0;
-        look_at(&mut sim, p.as_vec3() + Vec3::Y * height + cell);
+        sim.player.look_at(p.as_vec3() + Vec3::Y * height + cell);
         sim.target().unwrap().pos == sticks
     });
     assert!(hit.is_some());

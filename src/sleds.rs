@@ -4,7 +4,7 @@ use crate::animals;
 use crate::crates;
 use crate::engines;
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_box, chest_boxes, crate_boxes};
+use crate::mesh::{Lit, Vertex, add_beam, add_box, chest_boxes, crate_boxes};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
 use std::f32::consts::FRAC_PI_4;
@@ -33,8 +33,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             continue;
         }
         let pos = pos.raw();
-        let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
-        let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.5) };
+        let lit = Lit::at(sim, lights, pos.floor().as_ivec3(), pos + Vec3::Y * 0.5);
         let turn = sled.turned(t);
         let place = |p: Vec3| pos + turn * p;
         let tied = match sled.kind {
@@ -257,10 +256,7 @@ fn rope(out: &mut Vec<Vertex>, lit: Lit, from: Vec3, to: Vec3) {
         from.lerp(to, along) - Vec3::Y * 0.5 * along * (1.0 - along)
     };
     for i in 0..PIECES {
-        let (a, b) = (at(i), at(i + 1));
-        let turn = Quat::from_rotation_arc(Vec3::Z, (b - a).normalize_or(Vec3::Z));
-        let half = Vec3::new(0.015, 0.015, a.distance(b) / 2.0);
-        add_box(out, -half, half, textures::STRAW, lit, |p| (a + b) / 2.0 + turn * p);
+        add_beam(out, at(i), at(i + 1), 0.015, textures::STRAW, lit, |p| p);
     }
 }
 

@@ -1,10 +1,10 @@
 //! What's sown on fields, and berry bushes.
 
-use crate::common;
+use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::crops::FREEZES;
-use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Point, Sim, Sown};
+use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
 fn field(ground: Block) -> (Sim, IVec3) {
@@ -31,20 +31,6 @@ fn run(sim: &mut Sim, seconds: f32) {
     }
 }
 
-fn click(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    sim.tick(&Input::default());
-}
-
-fn look_at(sim: &mut Sim, at: impl Into<Point>) {
-    let to = (at.into() - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
-}
-
-fn hold(sim: &mut Sim, item: Item) {
-    assert!(sim.inventory.take_in_hand(item), "{item:?}");
-}
-
 #[test]
 fn each_crop_is_sown_ripens_and_gives_more_seeds() {
     for (sown, seed, gives) in [
@@ -57,7 +43,7 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
         let p = feet + IVec3::X * 2;
         sim.inventory.add(seed, 1);
         hold(&mut sim, seed);
-        look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
         click(&mut sim);
         assert_eq!((sim.world.at(p), sim.crops[&p].sown), (Some(sown.stage(0)), sown));
         assert_eq!(sim.inventory.count(seed), 0);
@@ -84,7 +70,7 @@ fn turnips_are_roasted_and_cabbage_is_salted() {
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
     sim.inventory.add(Item::Turnip, 1);
-    look_at(&mut sim, fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+    sim.player.look_at(fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Turnip), sim.inventory.count(Item::RoastTurnip)), (0, 1));
     assert!(Item::RoastTurnip.food() > Item::Turnip.food());
@@ -92,7 +78,7 @@ fn turnips_are_roasted_and_cabbage_is_salted() {
     sim.inventory.add(Item::Cabbage, 1);
     sim.inventory.add(Item::Salt, 1);
     hold(&mut sim, Item::Salt);
-    look_at(&mut sim, feet.as_vec3() + Vec3::new(-2.0, 0.0, 0.5));
+    sim.player.look_at(feet.as_vec3() + Vec3::new(-2.0, 0.0, 0.5));
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Cabbage), sim.inventory.count(Item::Sauerkraut)), (0, 1));
     assert!(Item::Sauerkraut.keeps() > Item::Cabbage.keeps());
@@ -106,7 +92,7 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
         let p = feet + IVec3::X * 2;
         sim.world.set(p, ripe);
         let middle = p.as_vec3() + Vec3::new(0.5, 0.2, 0.5);
-        look_at(&mut sim, middle);
+        sim.player.look_at(middle);
         click(&mut sim);
         assert_eq!((sim.world.at(p), sim.inventory.count(berries)), (Some(bare), 3));
         // Until the bush comes out too.
@@ -121,13 +107,13 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
         // It only grows on soil.
         sim.inventory.add(Item::Block(bare), 1);
         sim.world.set(p - IVec3::Y, Block::Stone);
-        look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
         click(&mut sim);
         assert_eq!(sim.world.at(p), Some(Block::Air));
         sim.world.set(p - IVec3::Y, Block::Dirt);
         click(&mut sim);
         assert_eq!((sim.world.at(p), sim.inventory.count(Item::Block(bare))), (Some(bare), 0));
-        look_at(&mut sim, middle);
+        sim.player.look_at(middle);
         for year in 1..=2 {
             run(&mut sim, 1.0);
             assert_eq!(sim.world.at(p), Some(bare), "it takes a while");
@@ -208,7 +194,7 @@ fn earth_stays_what_it_is_when_tilled_and_dug_up() {
         let p = feet + IVec3::new(2, -1, 0);
         sim.inventory.add(Item::Hoe, 1);
         hold(&mut sim, Item::Hoe);
-        look_at(&mut sim, p.as_vec3() + Vec3::new(0.5, 0.98, 0.5));
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.98, 0.5));
         click(&mut sim);
         assert_eq!(sim.world.at(p), Some(tilled.unwrap_or(ground)), "{ground:?}");
         if tilled.is_some() {

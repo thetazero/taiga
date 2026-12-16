@@ -8,24 +8,26 @@
 //! `trains` are of engine cars and train cars, which are twice as long and couple. How all of them roll is in there.
 
 use crate::boats::BODY;
-use crate::body::{Body, GAP};
+use crate::body::{Body, GAP, columns_between, risen};
 use crate::chests::{Chest, OpenChest};
 use crate::food::{Batch, Holder, Stored};
+use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::load::{self, too_heavy};
+use crate::paths::center;
 use crate::places::Places;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::rails::{Rolled, holds, pulls_down};
 use crate::shape::Part;
 use crate::trains::{Link, Motor};
-use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World};
+use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World, eases};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How many crates or chests fit on the one that the most fit on: see `SledKind::holds`.
 pub const CRATES: usize = 8;
-/// How big a crate is on it.
+/// How big a crate is on it, or in a boat.
 pub const CRATE_SIZE: f32 = 0.62;
 /// The same on a cart, which fits between walls that are a block apart.
 pub const CART_CRATE_SIZE: f32 = 0.44;
@@ -198,7 +200,7 @@ impl Loaded {
         self.stored.is_none() && self.chest.as_ref().is_none_or(|chest| chest.is_empty())
     }
 
-    fn has_food(&self) -> bool {
+    pub(crate) fn has_food(&self) -> bool {
         self.stored.as_ref().is_some_and(|s| s.item.keeps().is_some())
             || self.chest.as_ref().is_some_and(|chest| chest.food().is_some())
     }
@@ -488,7 +490,7 @@ impl Sled {
         // At the edge of a step, its middle hangs in the air.
         let around = || {
             let (lo, hi) = self.body().cells();
-            let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+            let columns = columns_between(lo, hi);
             columns.filter_map(|(x, z)| on(x, z)).max_by(f32::total_cmp)
         };
         on(cell.x, cell.z).or_else(around).unwrap_or(ON_GROUND)
@@ -506,20 +508,9 @@ impl Sled {
         if self.body().touched(world).is_empty() {
             return;
         }
-        let start = self.pos.y;
-        let mut touched = Vec::new();
-        for i in 1.. {
-            // Snow gets deep while nobody's there.
-            if i > 16 && !touched.iter().any(|&p| world.snow_at(p).is_some()) {
-                break;
-            }
-            self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
-            touched = self.body().touched(world);
-            if touched.is_empty() {
-                return;
-            }
-        }
-        self.pos.y = start;
+        let body = self.body();
+        let touched = |y| Body { pos: body.pos.with_y(y), ..body }.touched(world);
+        self.pos.y = risen(world, body.pos.y, touched).unwrap_or(body.pos.y);
     }
 
     /// What it does by itself where it isn't on rails.
@@ -528,10 +519,10 @@ impl Sled {
             return;
         }
         self.rolling = Vec3::ZERO;
-        self.pitch -= self.pitch * (1.0 - (-TURNS * TICK).exp());
+        self.pitch -= self.pitch * eases(TURNS);
         self.aside = Vec3::ZERO;
         self.rise_out(world);
-        self.lift += (self.snow_over(world) - self.lift) * (1.0 - (-14.0 * TICK).exp());
+        self.lift += (self.snow_over(world) - self.lift) * eases(14.0);
         let surface = (self.pos + Vec3::Y * UNDER).floor().as_ivec3();
         let in_water = world.at(surface).is_some_and(Block::is_water);
         let floats = in_water && !self.sinks();
@@ -588,8 +579,8 @@ impl Sled {
         // Either way, its front stays its front.
         let [front, back] = self.wheels(world);
         let along = front - back;
-        let turn = 1.0 - (-TURNS * TICK).exp();
-        self.yaw = (self.yaw + angle(along.x.atan2(-along.z) - self.yaw) * turn).rem_euclid(std::f32::consts::TAU);
+        let turn = eases(TURNS);
+        self.yaw = (self.yaw + angle(heading::yaw(along) - self.yaw) * turn).rem_euclid(std::f32::consts::TAU);
         self.pitch += (along.y.atan2(along.with_y(0.0).length()) - self.pitch) * turn;
         let off = (front - self.pos + (back - self.pos)) / 2.0;
         self.lift = off.y;
@@ -664,8 +655,8 @@ impl Sled {
             let by = way * (far - rope).min(FASTEST);
             if !self.be_rolled(world, by, moved / TICK) {
                 self.go(world, by, moved != Vec3::ZERO);
-                let turn = angle(way.x.atan2(-way.z) - self.yaw);
-                self.yaw = (self.yaw + turn * (1.0 - (-6.0 * TICK).exp())).rem_euclid(std::f32::consts::TAU);
+                let turn = angle(heading::yaw(way) - self.yaw);
+                self.yaw = (self.yaw + turn * eases(6.0)).rem_euclid(std::f32::consts::TAU);
             }
         }
         Some(self.felt(world, weight, way))
@@ -701,12 +692,6 @@ impl Sled {
         }
         body.pos
     }
-}
-
-/// The same angle, from -PI to PI.
-pub(crate) fn angle(a: f32) -> f32 {
-    use std::f32::consts::{PI, TAU};
-    (a + PI).rem_euclid(TAU) - PI
 }
 
 /// How fast something goes after another tick on rails that make it this much slower by how steep they are, and resist that
@@ -919,12 +904,7 @@ impl Sim {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
         let near = self.sleds.iter().enumerate().filter(|(_, s)| s.pos.distance(eye) < reach + 3.0);
         let hits = near.filter_map(|(i, s)| Some((i, s.hit(eye, direction, [0, 1].map(|end| self.can_link(i, end)))?)));
-        let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
-        let block = target.and_then(|t| {
-            let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
-            hits.min_by(f32::total_cmp)
-        });
-        (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
+        self.nearest_before(hits, target, reach)
     }
 
     /// Put a sled where the player looks, or a cart, if there's room.
@@ -1034,12 +1014,9 @@ impl Sim {
             }
             SledPart::Crate(n) if sled.crates[n].as_ref().is_some_and(|l| !l.is_empty()) => {
                 let Some(p) = self.spot_by(i) else { return false };
-                let Some(loaded) = self.sleds[i].crates[n].take() else { return false };
-                let block = loaded.block();
-                self.world.set(p, block);
-                self.crates.extend(loaded.stored.map(|s| (p, s)));
-                self.chests.extend(loaded.chest.map(|chest| (p, *chest)));
-                self.block_noise(Sound::Place, block, p);
+                if let Some(loaded) = self.sleds[i].crates[n].take() {
+                    self.set_down(p, loaded);
+                }
                 return true;
             }
             SledPart::Crate(n) => {
@@ -1069,8 +1046,8 @@ impl Sim {
         let middle = sled.cell();
         let (n, beside) = if sled.kind.couples() { (3, CAR_WIDTH / 2.0 + 0.6) } else { (2, 1.2) };
         let around = (-n..=n).flat_map(|x| (-1..=1).flat_map(move |y| (-n..=n).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3, from: Point| from.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        let off = |p: &IVec3| sled.to((p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)).into()).length();
+        let far = |p: &IVec3, from: Point| from.distance(center(*p));
+        let off = |p: &IVec3| sled.to(center(*p)).length();
         let is_free = |p: &IVec3| self.takes_crate(*p) && off(p) > beside;
         let spots = around.map(|d| middle + d).filter(is_free);
         spots.min_by(|a, b| far(a, self.player.pos).total_cmp(&far(b, self.player.pos)))
@@ -1087,7 +1064,7 @@ impl Sim {
 
     /// The nearest sled that a crate could be loaded onto.
     pub(crate) fn sled_for(&self, crate_at: IVec3) -> Option<usize> {
-        let far = |s: &Sled| s.pos.distance(crate_at.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        let far = |s: &Sled| s.pos.distance(center(crate_at));
         let near =
             self.sleds.iter().enumerate().filter(|(_, s)| s.room().is_some() && far(s) < LOADS_FROM + s.longer());
         near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|(i, _)| i)
@@ -1096,9 +1073,23 @@ impl Sim {
     /// Put a crate or a chest that's in the world on a sled, with what's in it.
     pub(crate) fn load_sled(&mut self, i: usize, p: IVec3) {
         let (Some(free), Some(block)) = (self.sleds[i].room(), self.world.at(p)) else { return };
+        self.sleds[i].crates[free] = Some(self.take_up(p, block));
+    }
+
+    /// Take a crate or a chest that's in the world to load it, with what's in it.
+    pub(crate) fn take_up(&mut self, p: IVec3, block: Block) -> Loaded {
         let loaded = Loaded { stored: self.crates.remove(&p), chest: self.chests.remove(&p).map(Box::new) };
         self.gather(p, block);
-        self.sleds[i].crates[free] = Some(loaded);
+        self.block_noise(Sound::Place, block, p);
+        loaded
+    }
+
+    /// Put a crate or a chest on the ground, with what's in it.
+    pub(crate) fn set_down(&mut self, p: IVec3, loaded: Loaded) {
+        let block = loaded.block();
+        self.world.set(p, block);
+        self.crates.extend(loaded.stored.map(|s| (p, s)));
+        self.chests.extend(loaded.chest.map(|chest| (p, *chest)));
         self.block_noise(Sound::Place, block, p);
     }
 }

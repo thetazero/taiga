@@ -1,9 +1,17 @@
 //! Veins of ore through the rock. One runs where two wavy sheets, which lean different ways, cross.
 
-use crate::noise::noise_over;
+use crate::noise::{fractal_over, noise_over, smoothstep};
 
 /// How much closer a sheet can get with each block up.
 const CLOSER: f32 = 4.0;
+
+/// How wide regions with more or less of a metal are, in blocks.
+const REGION: f32 = 3000.0;
+
+/// How much of a metal there is in the region around a column, 0 to 1.
+pub(crate) fn region(seed: u32, x: i32, z: i32) -> f32 {
+    smoothstep(-0.55, 0.55, fractal_over(seed, x as f32, z as f32, REGION, 2))
+}
 
 /// What the veins of a metal are like.
 pub(crate) struct Veins {

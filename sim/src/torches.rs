@@ -1,12 +1,14 @@
 //! Torches: they light up the dark for a while, held or on a wall, until they've burned down or get wet. Candles are the
-//! same, but dimmer, and last far longer. What's said here of torches goes for both. Neither gives off smoke.
+//! same, but dimmer, and last far longer. What's said here of torches goes for both. Only tallow
+//! candles smoke.
 
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
 use crate::climate::Local;
 use crate::food::Batch;
 use crate::heat::TORCH_HEAT;
-use crate::item::{CANDLE, LIT_CANDLE, LIT_TORCH, OFF_HAND, TORCH};
+use crate::item::{CANDLE, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, OFF_HAND, TALLOW_CANDLE, TORCH};
+use crate::paths::center;
 use crate::{Block, DAY, Inventory, Item, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -24,16 +26,20 @@ const BARK: u32 = 3;
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum TorchKind {
     Torch,
+    /// Of wax.
     Candle,
+    /// A candle of fat.
+    Tallow,
 }
 
 impl TorchKind {
-    pub const ALL: [Self; 2] = [TorchKind::Torch, TorchKind::Candle];
+    pub const ALL: [Self; 3] = [TorchKind::Torch, TorchKind::Candle, TorchKind::Tallow];
 
     pub fn item(self, lit: bool) -> Item {
         match self {
             TorchKind::Torch => [TORCH, LIT_TORCH][usize::from(lit)],
             TorchKind::Candle => [CANDLE, LIT_CANDLE][usize::from(lit)],
+            TorchKind::Tallow => [TALLOW_CANDLE, LIT_TALLOW_CANDLE][usize::from(lit)],
         }
     }
 
@@ -50,6 +56,7 @@ impl TorchKind {
         match self {
             TorchKind::Torch => 240,
             TorchKind::Candle => 2 * DAY as u32,
+            TorchKind::Tallow => DAY as u32,
         }
     }
 
@@ -57,7 +64,7 @@ impl TorchKind {
     pub fn brightness(self) -> f32 {
         match self {
             TorchKind::Torch => 1.0,
-            TorchKind::Candle => 0.5,
+            TorchKind::Candle | TorchKind::Tallow => 0.5,
         }
     }
 
@@ -65,7 +72,16 @@ impl TorchKind {
     fn heat(self) -> f32 {
         match self {
             TorchKind::Torch => TORCH_HEAT,
-            TorchKind::Candle => TORCH_HEAT / 10.0,
+            TorchKind::Candle | TorchKind::Tallow => TORCH_HEAT / 10.0,
+        }
+    }
+
+    /// How much smoke one makes, next to a campfire. In a closed room with a high ceiling, one can burn all the way down before
+    /// that gets to anyone's head. Several can't, nor can one in a low cabin.
+    pub fn smoke(self) -> f32 {
+        match self {
+            TorchKind::Torch | TorchKind::Candle => 0.0,
+            TorchKind::Tallow => 0.05,
         }
     }
 
@@ -78,7 +94,7 @@ impl TorchKind {
     fn buried(self) -> u8 {
         match self {
             TorchKind::Torch => 6,
-            TorchKind::Candle => 3,
+            TorchKind::Candle | TorchKind::Tallow => 3,
         }
     }
 }
@@ -119,6 +135,11 @@ impl Placed {
     pub(crate) fn heat(self) -> f32 {
         self.kind.heat() * self.flame()
     }
+
+    /// How much smoke it makes, next to a campfire.
+    pub(crate) fn smoke(self) -> f32 {
+        self.kind.smoke() * self.flame()
+    }
 }
 
 fn flame(left: f32) -> f32 {
@@ -152,6 +173,11 @@ impl Inventory {
     /// The heat that the hottest in hand gives off, per second.
     pub(crate) fn torch_heat(&self) -> f32 {
         TorchKind::ALL.into_iter().map(|kind| kind.heat() * self.flame(kind)).fold(0.0, f32::max)
+    }
+
+    /// How much smoke those in hand make, next to a campfire.
+    pub(crate) fn torch_smoke(&self) -> f32 {
+        TorchKind::ALL.into_iter().map(|kind| kind.smoke() * self.flame(kind)).sum()
     }
 }
 
@@ -265,11 +291,7 @@ impl Sim {
 
     /// Where torches scare wolves.
     pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Point> {
-        let placed = self
-            .torches
-            .iter()
-            .filter(|t| t.1.lit && t.1.kind.scares())
-            .map(|(p, _)| Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5)));
+        let placed = self.torches.iter().filter(|t| t.1.lit && t.1.kind.scares()).map(|(p, _)| center(*p));
         let holds = |p: &Inventory| TorchKind::ALL.into_iter().any(|kind| kind.scares() && p.holds(kind.item(true)));
         placed.chain(self.those_up().filter(move |p| holds(p.inventory)).map(|p| p.player.pos))
     }
@@ -298,7 +320,8 @@ mod tests {
 
     #[test]
     fn candles_are_dimmer_and_last_longer() {
-        let [torch, candle] = TorchKind::ALL;
+        let [torch, candle, tallow] = TorchKind::ALL;
+        assert!((torch.lasts()..candle.lasts()).contains(&tallow.lasts()) && tallow.lasts() > torch.lasts());
         assert!(f64::from(candle.lasts()) > DAY && candle.lasts() > 5 * torch.lasts());
         assert!(candle.brightness() < torch.brightness() && candle.heat() < torch.heat());
         assert!(Block::LitCandle.glow() > 0.0 && Block::LitCandle.glow() < Block::LitTorch.glow());
@@ -306,8 +329,22 @@ mod tests {
 
     #[test]
     fn candles_do_not_hang_on_walls() {
-        let candle = |on| Torch { kind: TorchKind::Candle, lit: true, on }.block();
-        assert_eq!((candle(IVec3::NEG_Y), candle(IVec3::X)), (Some(Block::LitCandle), None));
+        for (kind, block) in [(TorchKind::Candle, Block::LitCandle), (TorchKind::Tallow, Block::LitTallowCandle)] {
+            let candle = |on| Torch { kind, lit: true, on }.block();
+            assert_eq!((candle(IVec3::NEG_Y), candle(IVec3::X)), (Some(block), None));
+            assert_eq!(block.torch(), Some(Torch { kind, lit: true, on: IVec3::NEG_Y }));
+        }
+    }
+
+    #[test]
+    fn only_tallow_that_burns_smokes() {
+        let smokes = |kind, lit| Placed { kind, left: 100.0, lit }.smoke() > 0.0;
+        assert_eq!(TorchKind::ALL.map(|kind| smokes(kind, true)), [false, false, true]);
+        assert!(!smokes(TorchKind::Tallow, false));
+        let mut inventory = Inventory::default();
+        inventory.add(TALLOW_CANDLE, 1);
+        assert_eq!(inventory.torch_smoke(), 0.0);
+        assert!(inventory.light_torch(0) && inventory.torch_smoke() > 0.0);
     }
 
     #[test]

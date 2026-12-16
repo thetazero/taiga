@@ -9,7 +9,7 @@ use crate::noise::{place_hash, place_hash01};
 use crate::places::{PlaceSet, Places, same};
 use crate::soil::BARELY;
 use crate::torus::wrap;
-use crate::{Block, DAY, Land, Point, Sim, World};
+use crate::{Block, DAY, FLAT_SIDES, Land, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use std::ops::RangeInclusive;
 
@@ -277,7 +277,7 @@ fn blocks_of(seed: u32, tree: &Tree) -> Places<IVec3, Block> {
 /// The blocks of a tree that was generated, perhaps by an older version. Not those that are more likely another's that
 /// stands.
 fn generated_blocks(land: &Land, tree: &Tree, stands: impl Fn(&Tree) -> bool) -> Places<IVec3, Block> {
-    let trunk = (1..=tree.height).map(|y| (IVec3::new(tree.x, tree.y + y, tree.z), tree.species.log()));
+    let trunk = tree.column().map(|p| (p, tree.species.log()));
     let mut blocks: Places<_, _> = trunk.collect();
     if let Some(block) = tree.species.leaves() {
         blocks.extend(land.leaves(tree, stands).into_iter().map(|p| (p, block)));
@@ -288,7 +288,7 @@ fn generated_blocks(land: &Land, tree: &Tree, stands: impl Fn(&Tree) -> bool) ->
 /// The tree that was generated in a column.
 fn generated_in(land: &Land, x: i32, z: i32) -> Option<Tree> {
     let tree = land.grown_tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))?;
-    ((tree.x, tree.z) == (x, z)).then_some(tree)
+    tree.is_at(x, z).then_some(tree)
 }
 
 /// The trees that were generated in tree cells up to so far from that of a column.
@@ -352,8 +352,7 @@ impl World {
             Some(growing) => growing.blocks(&self.land),
             None => generated_blocks(&self.land, tree, |other| self.stands(other)),
         };
-        let others = self.trees_around(tree.x, tree.z, 2 * TREE_CELL);
-        let others: PlaceSet<_> = others.iter().flat_map(|t| blocks_of(self.seed(), t).into_keys()).collect();
+        let others = self.trees_blocks_around(tree.x, tree.z);
         blocks.into_iter().filter(|(p, b)| b.is_leaves() && !others.contains(p)).map(|(p, _)| p).collect()
     }
 
@@ -481,7 +480,7 @@ impl World {
             if gone.is_empty() {
                 break;
             }
-            let seed = self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1);
+            let seed = self.step_seed(step);
             let mends = |(p, _): &mut (IVec3, Block)| {
                 place_hash01(seed ^ 0x9122 ^ (p.y as u32) << 16, p.x, p.z) < MENDS && self.can_hold_leaves(*p)
             };
@@ -513,7 +512,7 @@ impl World {
     /// Whether leaves could grow from what's beside a cell, with nobody in the way.
     fn can_hold_leaves(&self, p: IVec3) -> bool {
         let holds = |d: IVec3| self.at(p + d).is_some_and(|b| b.is_log() || b.is_leaves());
-        let sides = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let sides = FLAT_SIDES;
         // By an edge too, as in `structure`.
         let beside = || sides.into_iter().any(|side| (-1..=1).any(|y| holds(side + IVec3::Y * y)));
         let middle = p.as_vec3() + 0.5;
@@ -550,9 +549,20 @@ impl World {
         open as f32 / columns().count() as f32
     }
 
+    /// What's random in a step of growing.
+    fn step_seed(&self, step: i64) -> u32 {
+        self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1)
+    }
+
+    /// Where the blocks of all trees are that may reach one in this column.
+    fn trees_blocks_around(&self, x: i32, z: i32) -> PlaceSet<IVec3> {
+        let trees = self.trees_around(x, z, 2 * TREE_CELL);
+        trees.iter().flat_map(|t| blocks_of(self.seed(), t).into_keys()).collect()
+    }
+
     /// Seeds fall from full-grown trees.
     fn sprout(&mut self, pos: ChunkPos, step: i64) {
-        let seed = self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1);
+        let seed = self.step_seed(step);
         for i in 0..SEEDS {
             let random = |salt: u32| place_hash(seed ^ salt, pos.x * SIZE + i, pos.z * SIZE) as i32 & 0xFFFF;
             let (x, z) = (pos.x * SIZE + random(0x5EED) % SIZE, pos.z * SIZE + random(0x5EEE) % SIZE);
@@ -686,12 +696,11 @@ impl World {
     }
 
     fn become_tree(&mut self, from: &Growing, to: Growing) {
-        let seed = self.seed();
+        let _seed = self.seed();
         let (x, z) = to.column();
         let (old, new) = (from.blocks(&self.land), to.blocks(&self.land));
         // Not the leaves of those around it.
-        let others: PlaceSet<_> =
-            self.trees_around(x, z, 2 * TREE_CELL).iter().flat_map(|t| blocks_of(seed, t).into_keys()).collect();
+        let others = self.trees_blocks_around(x, z);
         let is_own = |world: &World, p: &IVec3, block: &Block| world.at(*p) == Some(*block) && !others.contains(p);
         let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
         self.add_growing(to);

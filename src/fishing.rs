@@ -3,7 +3,7 @@
 use crate::drops::BLOCK;
 use crate::hand;
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_box};
+use crate::mesh::{Lit, Vertex, add_beam, add_box};
 use crate::models::Model;
 use crate::textures;
 use glam::{Quat, Vec3};
@@ -42,13 +42,6 @@ fn paint_float(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     add(0.15, 0.3, 0.03, dark);
 }
 
-/// A thin, straight piece of line.
-fn paint_string(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3) {
-    let turn = Quat::from_rotation_arc(Vec3::Z, (b - a).normalize_or(Vec3::Z));
-    let half = Vec3::new(THIN, THIN, a.distance(b) / 2.0);
-    add_box(out, -half, half, textures::LINEN, lit, |p| (a + b) / 2.0 + turn * p);
-}
-
 /// The player's line, if it's out, `t` (0 to 1) of the way from the last tick to this one.
 pub fn paint(sim: &Sim, lights: &Lights, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
     let from = || hand::in_world(sim, eye, hand::rod_tip(sim, t), wider, t);
@@ -61,8 +54,7 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
     const PIECES: u32 = 10;
     let mut out = Vec::new();
     let mut pos = line.previous_pos.lerp(line.pos, t).near(from);
-    let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
-    let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.3) };
+    let lit = Lit::at(sim, lights, pos.floor().as_ivec3(), pos + Vec3::Y * 0.3);
     // Nothing weighs it down once the bait is gone, so it lies flat.
     let turn = if line.on.is_none() && !line.caught { Quat::from_rotation_z(1.45) } else { Quat::IDENTITY };
     let time = sim.time as f32 % 1000.0;
@@ -84,7 +76,7 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
         from.lerp(to, along) - Vec3::Y * 4.0 * slack * along * (1.0 - along)
     };
     for i in 0..PIECES {
-        paint_string(&mut out, lit, at(i), at(i + 1));
+        add_beam(&mut out, at(i), at(i + 1), THIN, textures::LINEN, lit, |p| p);
     }
     out
 }

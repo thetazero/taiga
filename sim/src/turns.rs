@@ -2,6 +2,7 @@
 //! And how chunks catch up with that once they're loaded.
 
 use crate::chunk::ChunkPos;
+use crate::chunk::SIZE;
 use crate::noise::hash;
 use crate::players::chunks_from;
 use crate::snow::Past;
@@ -27,8 +28,8 @@ impl World {
         }
         let seed = self.seed();
         let turn = |p: &ChunkPos| {
-            let group = hash(seed, wrap_cell(p.x.div_euclid(GROUP), GROUP), wrap_cell(p.z.div_euclid(GROUP), GROUP))
-                % (TURN / GROUP_TURN);
+            let group = |v: i32| wrap_cell(v.div_euclid(GROUP), GROUP * SIZE);
+            let group = hash(seed, group(p.x), group(p.z)) % (TURN / GROUP_TURN);
             group * GROUP_TURN + (p.x.rem_euclid(GROUP) * GROUP + p.z.rem_euclid(GROUP)) as u32
         };
         let now: Vec<_> = self

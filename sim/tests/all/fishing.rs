@@ -1,4 +1,4 @@
-use crate::common::{self, BERRIES, DRIED_BERRIES, butcher};
+use crate::common::{self, BERRIES, DRIED_BERRIES, butcher, click};
 use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, add_kind, lake, wait};
 use glam::IVec3;
 use std::f32::consts::PI;
@@ -29,11 +29,6 @@ fn fishing(time: f64, bait: Item) -> (Sim, IVec3) {
     }
     sim.player.look(0.0, -0.2);
     (sim, feet)
-}
-
-fn click(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    sim.tick(&Input::default());
 }
 
 fn is_bitten(sim: &Sim) -> bool {

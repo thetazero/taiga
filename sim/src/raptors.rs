@@ -4,7 +4,6 @@ use crate::animals::{Animal, Kind, Random};
 use crate::birds::Flight;
 use crate::ecology::would_hunt;
 use crate::generate::Tree;
-use crate::hands::march;
 use crate::senses::Creature;
 use crate::{Block, Flat, Point, Sim, Sound, TICK, World};
 use glam::{Vec2, Vec3};
@@ -62,12 +61,6 @@ impl World {
             trees.filter_map(|t| self.treetop(Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5).into())).collect();
         tops.get((random.next() * tops.len() as f32) as usize).copied()
     }
-
-    /// Whether a bird sees a point from another.
-    fn can_swoop(&self, from: Point, to: Point) -> bool {
-        let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
-        !march(from, direction, distance).any(|s| self.stops_birds(s.pos))
-    }
 }
 
 impl Sim {
@@ -75,7 +68,7 @@ impl Sim {
     fn quarry(&self, bird: &Animal, prey: &[(usize, Point)]) -> Option<(usize, Point)> {
         let from = bird.middle();
         let near = prey.iter().filter(|p| p.1.distance(from) < SEES && self.far_from_players(p.1) > SHUNS_PLAYER);
-        let seen = near.filter(|p| self.world.can_swoop(from, p.1));
+        let seen = near.filter(|p| self.world.bird_sees(from, p.1));
         seen.min_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from))).copied()
     }
 

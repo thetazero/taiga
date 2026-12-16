@@ -851,6 +851,7 @@ struct Sampled {
 
 const SMOKE = vec3f(0.42, 0.42, 0.42);
 const STEAM = vec3f(0.86, 0.88, 0.9);
+const COLD_BREATH = vec3f(0.2, 0.52, 0.86);
 // Grayer than on what's solid, to tell them apart.
 const SMOKE_FIRELIGHT = vec3f(0.6, 0.48, 0.38);
 
@@ -1210,6 +1211,8 @@ struct FlameVertex {
     @location(4) @interpolate(flat) size_and_held: vec2f,
     // How hard bellows blow on them, 0 to 1.
     @location(5) @interpolate(flat) blown: f32,
+    // What makes them flicker unlike others.
+    @location(6) @interpolate(flat) seed: i32,
 }
 
 // `corner` is which corner of the box it is: 0 or 1 along each axis. In w, it's how high the flames are, 0 to 255.
@@ -1220,6 +1223,7 @@ fn flame_vertex(@location(0) at: vec3f, @location(1) corner: vec4u, @location(2)
     let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * look.x;
     out.size_and_held = look.xy;
     out.blown = look.z;
+    out.seed = i32(round(look.w * 255.0));
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
     out.block = block;
@@ -1295,7 +1299,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     }
     let end = select(min(in.clip.z / max(depth, 1e-7), 1.0), 1.0, in.size_and_held.y > 0.5);
 
-    let seed = vec3i(i32(in.block.x) * 37 & 1023, 0, i32(in.block.z) * 37 & 1023);
+    let seed = vec3i(in.seed * 37 & 1023, 0, in.seed * 59 & 1023);
     let way = sign(inverse);
     let scale = length(ray);
     var voxel = clamp(floor(start + ray * t + way * 1e-3), FLAMES_FROM, FLAMES_TO - 1.0);
@@ -1333,7 +1337,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     return vec4f(add_smoke(color / alpha * 1.1, length(in.from_eye)), alpha * (1.0 - in.veil));
 }
 
-// A puff of smoke, or of steam if its layer is 1: thinner towards its edges, in big pixels like the textures.
+// A puff of smoke, or of steam if its layer is 1, or of a dragon's cold breath if it's 2: thinner towards its edges, in big pixels like the textures.
 @fragment
 fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let pixel = floor(in.uv * 8.0);
@@ -1342,7 +1346,9 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let fire = fire_level(in.level.y, in.from_eye);
     let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
-    let color = select(SMOKE, STEAM, in.layer == 1u);
+    // Splinters of ice glint in the cold.
+    let cold = mix(COLD_BREATH, vec3f(1.0), step(0.85, hash(pixel + 7.5)));
+    let color = select(select(SMOKE, STEAM, in.layer == 1u), cold, in.layer == 2u);
     return vec4f(add_fog(color * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 

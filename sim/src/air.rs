@@ -16,7 +16,7 @@
 //! numbers differently don't end up with different weather.
 
 use crate::DAY;
-use crate::climate::{YEAR, latitude, latitude_warmth, storminess};
+use crate::climate::{YEAR, day_of_year, latitude, latitude_warmth, storminess};
 use crate::noise::hash01;
 use crate::torus::AROUND;
 use glam::{Vec2, Vec4};
@@ -108,7 +108,7 @@ pub(crate) struct Now {
 impl Now {
     pub fn new(seed: u32, time: f64) -> Self {
         let number = (time / YEAR).floor() as i64;
-        let steps = (time.rem_euclid(YEAR) / DAY * STEPS as f64).min((DAYS * STEPS) as f64 - 1e-3);
+        let steps = (day_of_year(time) * STEPS as f64).min((DAYS * STEPS) as f64 - 1e-3);
         let (day, step) = (steps as usize / STEPS, steps as usize % STEPS);
         let day = year(seed, number).day(seed, number, day);
         Self { day, step, part: steps.fract() as f32 }

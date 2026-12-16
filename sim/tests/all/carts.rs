@@ -1,6 +1,6 @@
 //! Carts roll on rails, with crates on them.
 
-use crate::common;
+use crate::common::{self, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
 use taiga_sim::{Block, Input, Item, Player, Point, Sim, Sled};
@@ -31,18 +31,9 @@ fn walk(sim: &mut Sim, walk: Vec2, seconds: f32) {
     }
 }
 
-fn look_at(sim: &mut Sim, p: Vec3) {
-    let to = (p - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
-}
-
-fn hold(sim: &mut Sim, item: Item) {
-    assert!(sim.inventory.take_in_hand(item), "there's no {item:?}");
-}
-
 /// Use what's in hand at a point.
 fn use_at(sim: &mut Sim, p: Vec3) {
-    look_at(sim, p);
+    sim.player.look_at(p);
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());
 }
@@ -208,7 +199,7 @@ fn rails_fall_off_what_is_dug_away() {
     // From the side of it.
     sim.world.set(first + IVec3::new(0, -1, 1), Block::Air);
     sim.player.pos.z += 1.2;
-    look_at(&mut sim, first.as_vec3() + Vec3::new(0.5, -0.4, 1.0));
+    sim.player.look_at(first.as_vec3() + Vec3::new(0.5, -0.4, 1.0));
     for _ in 0..60 {
         sim.tick(&Input { dig: true, ..Default::default() });
         if sim.world.at(first - IVec3::Y) == Some(Block::Air) {
@@ -264,7 +255,7 @@ fn players_ride_in_carts() {
     let rider = |sim: &Sim| sim.sleds[0].rider;
 
     // Who crouches takes its rope, and lets go of it.
-    look_at(&mut sim, frame);
+    sim.player.look_at(frame);
     for holds in [true, false] {
         sim.tick(&Input { use_held: true, crouch: true, ..Default::default() });
         sim.tick(&Input { crouch: true, ..Default::default() });
@@ -277,7 +268,7 @@ fn players_ride_in_carts() {
     let saved = common::load(&sim.save(), 4).unwrap();
     assert!(saved.player.seated && saved.sleds[0].rider == Some(saved.id));
     // Nobody takes it apart under them.
-    look_at(&mut sim, frame);
+    sim.player.look_at(frame);
     (0..60).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
     assert_eq!(sim.sleds.len(), 1);
 

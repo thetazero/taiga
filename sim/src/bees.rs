@@ -5,6 +5,7 @@
 //! Nests go on while nobody's there. The blocks of wild ones aren't saved: they're put there again. Bees that fly around are only
 //! drawn.
 
+use crate::FLAT_SIDES;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::flowers::{bloom, flower};
 use crate::food::Batch;
@@ -64,8 +65,6 @@ const HEARD: f32 = 20.0;
 const BUZZ_INTERVAL: u32 = 3;
 
 pub(crate) const STUNG: &str = "Bees stung you to death.";
-
-const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Hive {
@@ -178,6 +177,12 @@ impl Block {
     }
 }
 
+/// The columns around a place where flowers count for a nest.
+fn columns_near(p: IVec3) -> impl Iterator<Item = (i32, i32)> {
+    let near = || -REACH..=REACH;
+    near().flat_map(move |x| near().map(move |z| (p.x + x, p.z + z)))
+}
+
 impl World {
     fn show_hive(&mut self, p: IVec3, block: Block) {
         if block.is_beehive() {
@@ -194,7 +199,7 @@ impl World {
         }
         let trunk = IVec3::new(tree.x, tree.y, tree.z);
         let first = (place_hash01(0xBEE, tree.x, tree.z) * 4.0) as usize;
-        let sides = || (0..4).map(move |i| SIDES[(first + i) % 4]);
+        let sides = || (0..4).map(move |i| FLAT_SIDES[(first + i) % 4]);
         let air = |p: IVec3| self.at(p) == Some(Block::Air);
         (HIGH.0 + 1..=HIGH.1).rev().flat_map(|y| sides().map(move |side| (y, side))).find_map(|(y, side)| {
             let log = trunk + IVec3::Y * y;
@@ -209,22 +214,18 @@ impl World {
     /// Whether enough flowers can grow near a place.
     fn is_flowery(&self, p: IVec3) -> bool {
         let seed = self.seed();
-        let near = || -REACH..=REACH;
-        let columns = near().flat_map(|x| near().map(move |z| (p.x + x, p.z + z)));
         let blooms = |&(x, z): &(i32, i32)| {
             crate::grass::grows(seed, x, z)
                 && flower(seed, x, z).is_some()
                 && self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy))
         };
-        columns.filter(blooms).take(FEW).count() == FEW
+        columns_near(p).filter(blooms).take(FEW).count() == FEW
     }
 
     /// The flowers near a place.
     fn flowers_near(&self, p: IVec3) -> Vec<IVec3> {
         let seed = self.seed();
-        let near = || -REACH..=REACH;
-        let columns = near().flat_map(|x| near().map(move |z| (p.x + x, p.z + z)));
-        let columns = columns.filter(|&(x, z)| flower(seed, x, z).is_some());
+        let columns = columns_near(p).filter(|&(x, z)| flower(seed, x, z).is_some());
         let found = columns.filter_map(|(x, z)| {
             let heights = (p.y - REACH..=p.y + REACH).map(|y| IVec3::new(x, y, z));
             heights.into_iter().find(|&p| self.at(p).is_some_and(Block::is_flower))

@@ -1,7 +1,6 @@
-use crate::body::{Body, GAP, STEP};
-use crate::chunk;
+use crate::body::{Body, GAP, STEP, columns_between, step_up};
 use crate::ladders::Hold;
-use crate::{Block, Point, TICK, World, ladders, load};
+use crate::{Block, Point, TICK, World, chunk, eases, heading, ladders, load};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -117,8 +116,22 @@ impl Player {
 
     /// Turn the head, in radians.
     pub fn look(&mut self, right: f32, up: f32) {
+        // It may be from a client, and would never be a number again.
+        if !right.is_finite() || !up.is_finite() {
+            return;
+        }
         self.yaw = (self.yaw + right).rem_euclid(std::f32::consts::TAU);
         self.pitch = (self.pitch + up).clamp(-1.55, 1.55);
+    }
+
+    /// Look straight at something.
+    pub fn look_at(&mut self, p: impl Into<Point>) {
+        self.look_along((p.into() - self.eye(1.0)).normalize());
+    }
+
+    /// Look a way that's one long.
+    pub fn look_along(&mut self, way: Vec3) {
+        (self.yaw, self.pitch) = (heading::yaw(way), way.y.asin());
     }
 
     /// Be turned by the boat that they're in.
@@ -203,7 +216,7 @@ impl Player {
     pub(crate) fn in_fire(&self, world: &World) -> bool {
         let (body, edge) = (self.body(), Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE));
         let (lo, hi) = body.cells_within(edge - Vec3::Y * 0.1, -edge);
-        let mut columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+        let mut columns = columns_between(lo, hi);
         columns.any(|(x, z)| (lo.y..=hi.y).any(|y| world.block(x, y, z).is_some_and(|b| b.fire() > 0.0)))
     }
 
@@ -268,7 +281,7 @@ impl Player {
         } else {
             4.0
         };
-        let blend = 1.0 - (-grip * TICK).exp();
+        let blend = eases(grip);
         // Wading counts too.
         let current = if self.aboard { Vec3::ZERO } else { self.current(world) };
         let target = direction * speed + current * if swimming { 1.0 } else { 0.6 };
@@ -279,10 +292,10 @@ impl Player {
         if let Some(climbs) = climbs.filter(|&climbs| hangs || climbs > 0.0) {
             // What they carry slows them on the way up. Whoever falls past one takes a while to stop.
             let target = if climbs > 0.0 { climbs * load::speed(self.load + self.pull) } else { climbs };
-            self.velocity.y += (target - self.velocity.y) * (1.0 - (-GRIP * TICK).exp());
+            self.velocity.y += (target - self.velocity.y) * eases(GRIP);
         } else if swimming {
             let target = if input.jump { SWIM_UP_SPEED } else { -SINK_SPEED };
-            self.velocity.y += (target - self.velocity.y) * (1.0 - (-WATER_DRAG * TICK).exp());
+            self.velocity.y += (target - self.velocity.y) * eases(WATER_DRAG);
         } else {
             if input.jump && self.on_ground {
                 self.velocity.y = JUMP_SPEED;
@@ -357,17 +370,10 @@ impl Player {
 
     /// Try to get further along an axis than `moved` by stepping up. Returns how far they get then.
     fn step_up(&mut self, world: &World, axis: usize, wanted: f32, moved: f32) -> f32 {
-        let start = self.pos;
-        self.pos.y += self.free_distance(world, 1, STEP);
-        let further = self.free_distance(world, axis, wanted);
-        if further.abs() <= moved.abs() {
-            self.pos = start;
-            return moved;
-        }
-        self.pos.go(axis, further);
-        self.pos.y += self.free_distance(world, 1, start.y - self.pos.y);
-        self.pos.go(axis, (start - self.pos)[axis]);
-        self.rise += self.pos.y - start.y;
+        let (body, y) = (self.body(), self.pos.y);
+        let free = |pos, axis, distance| Body { pos, ..body }.free_distance(world, axis, distance);
+        let further = step_up(&mut self.pos, (axis, wanted), moved, free);
+        self.rise += self.pos.y - y;
         further
     }
 
@@ -438,9 +444,14 @@ impl Player {
         self.body().free_distance(world, axis, distance)
     }
 
-    /// Whether any part of the player is inside a cell.
+    /// Where their body is, also while they look around elsewhere.
+    pub(crate) fn stands_at(&self) -> Point {
+        self.body.unwrap_or(self.pos)
+    }
+
+    /// Whether any part of the player's body is inside a cell.
     pub fn overlaps(&self, cell: IVec3) -> bool {
-        self.body().overlaps(cell)
+        Body { pos: self.stands_at(), ..self.body() }.overlaps(cell)
     }
 
     /// The cells with something solid in them that the player is inside of.

@@ -35,6 +35,22 @@ pub fn old_day(save: &str) -> Option<u32> {
     Some(crate::day(lines.find_map(|l| l.strip_prefix("time "))?.parse().ok()?))
 }
 
+/// Add to what's kept somewhere, which is all of one item.
+fn store(stored: &mut Stored, item: Item, batch: Batch) -> Option<()> {
+    if stored.item != item {
+        return None;
+    }
+    stored.pile.add(batch);
+    Some(())
+}
+
+/// Read how worn one of them is.
+fn store_worn(stored: &mut Stored, worn: &str) -> Option<()> {
+    let durability = stored.item.durability()?;
+    stored.worn.push(worn.parse().ok().filter(|&n| n < durability)?);
+    Some(())
+}
+
 impl Sim {
     /// Also returns what's in it that doesn't make sense to this version of the game, and is left out.
     pub fn load_old(save: &str, load_radius: i32, land: Option<Arc<Land>>) -> Result<(Self, Vec<String>), String> {
@@ -80,6 +96,8 @@ impl Sim {
             let item = Item::named(name)?;
             Some((Batch { rot, count: count.parse().ok().filter(|&n| n > 0)? }, item))
         };
+        // How warm the room was that something's kept in, if it was in one.
+        let warmth_of = |s: &str| if s == "-" { Some(None) } else { Some(Some(*numbers(s)?.first()?)) };
         let saved =
             |age, id: f32, mother: f32| super::Life { age, id: id as u32, mother: mother as u32, ..Default::default() };
         match kind {
@@ -244,19 +262,13 @@ impl Sim {
             "stored" => {
                 let (p, rest) = place(rest)?;
                 let (room, rest) = rest.split_once(' ')?;
-                let room = if room == "-" { None } else { Some(numbers(room)?[0]) };
+                let room = warmth_of(room)?;
                 let (batch, item) = batch(rest)?;
-                let stored = self.crates.entry(p).or_insert(Stored { room, ..Stored::new(item) });
-                if stored.item != item {
-                    return None;
-                }
-                stored.pile.add(batch);
+                store(self.crates.entry(p).or_insert(Stored { room, ..Stored::new(item) }), item, batch)?;
             }
             "stored_worn" => {
                 let (p, worn) = place(rest)?;
-                let stored = self.crates.get_mut(&p)?;
-                let durability = stored.item.durability()?;
-                stored.worn.push(worn.parse().ok().filter(|&n| n < durability)?);
+                store_worn(self.crates.get_mut(&p)?, &worn)?;
             }
             "smoked" => {
                 let (p, smoked) = place(rest)?;
@@ -304,21 +316,15 @@ impl Sim {
             }
             "sled_stored" => {
                 let [i, room, rest] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
-                let room = if room == "-" { None } else { Some(numbers(room)?[0]) };
+                let room = warmth_of(room)?;
                 let (batch, item) = batch(rest)?;
                 let loaded = self.sleds.last_mut()?.crates.get_mut(i.parse::<usize>().ok()?)?.as_mut()?;
-                let stored = loaded.stored.get_or_insert_with(|| Stored { room, ..Stored::new(item) });
-                if stored.item != item {
-                    return None;
-                }
-                stored.pile.add(batch);
+                store(loaded.stored.get_or_insert_with(|| Stored { room, ..Stored::new(item) }), item, batch)?;
             }
             "sled_worn" => {
                 let (i, worn) = rest.split_once(' ')?;
                 let loaded = self.sleds.last_mut()?.crates.get_mut(i.parse::<usize>().ok()?)?.as_mut()?;
-                let stored = loaded.stored.as_mut()?;
-                let durability = stored.item.durability()?;
-                stored.worn.push(worn.parse().ok().filter(|&n| n < durability)?);
+                store_worn(loaded.stored.as_mut()?, worn)?;
             }
             "boat" => {
                 let [x, y, z, yaw, dragged, water] = numbers(rest)?[..] else { return None };
@@ -344,23 +350,17 @@ impl Sim {
             }
             "boat_stored" => {
                 let [n, room, rest] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
-                let room = if room == "-" { None } else { Some(numbers(room)?[0]) };
+                let room = warmth_of(room)?;
                 let (batch, item) = batch(rest)?;
                 let boat = self.boats.last_mut()?;
                 let loaded = boat.loaded_mut(boat.len().checked_sub(1)?, n.parse().ok()?)?;
-                let stored = loaded.stored.get_or_insert_with(|| Stored { room, ..Stored::new(item) });
-                if stored.item != item {
-                    return None;
-                }
-                stored.pile.add(batch);
+                store(loaded.stored.get_or_insert_with(|| Stored { room, ..Stored::new(item) }), item, batch)?;
             }
             "boat_worn" => {
                 let (n, worn) = rest.split_once(' ')?;
                 let boat = self.boats.last_mut()?;
                 let loaded = boat.loaded_mut(boat.len().checked_sub(1)?, n.parse().ok()?)?;
-                let stored = loaded.stored.as_mut()?;
-                let durability = stored.item.durability()?;
-                stored.worn.push(worn.parse().ok().filter(|&n| n < durability)?);
+                store_worn(loaded.stored.as_mut()?, worn)?;
             }
             "boat_rower" => {
                 let (s, n) = rest.split_once(' ')?;

@@ -5,6 +5,7 @@
 //! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
 //! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
 
+use crate::FLAT_SIDES;
 use crate::animals::Animal;
 use crate::block::Table;
 use crate::body::Body;
@@ -26,6 +27,8 @@ use std::sync::LazyLock;
 
 /// The weight of a layer of snow. That of planks is 1.
 pub(crate) const LAYER: f32 = 0.1;
+/// How many layers on something weigh on it, at most.
+const MOST_LAYERS: i32 = 8;
 /// How much more a block carries on top of it than sideways.
 const UPRIGHT: f32 = 60.0;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
@@ -49,8 +52,6 @@ const TOGETHER: f32 = 20.0;
 const HURTS: f32 = 1.0;
 /// Slow enough to fall less than a block each tick.
 const MAX_SPEED: f32 = 40.0;
-
-const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 impl Block {
     /// Its weight and strength, if it holds and has to be held.
@@ -115,7 +116,7 @@ impl Block {
             Gravel => (1.8, 5.0),
             Sand | SandyLichen => (1.6, 5.0),
             Mud | Clay => (1.6, 15.0),
-            Planks => (1.0, 22.0),
+            _ if self.is_planks() => (1.0, 22.0),
             Snow => (8.0 * LAYER, 3.0),
             _ if self.is_any_ice() => (0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0, 8.0),
             Lodge | Branches => (0.6, 22.0),
@@ -293,7 +294,7 @@ impl<'a> Frame<'a> {
                     // Ice floats.
                     let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
                         let below = column[bottom as usize - 1];
-                        below.is_water() || below.is_ice()
+                        below.is_wet()
                     };
                     add(bottom, y - 1, bottom == 0 || floats);
                     start = None;
@@ -347,7 +348,7 @@ impl<'a> Frame<'a> {
                 continue;
             }
             let mut links = Vec::new();
-            for side in AROUND {
+            for side in FLAT_SIDES {
                 for to in self.column(run.x + side.x, run.z + side.z) {
                     let other = &self.runs[to];
                     if other.top + 1 < run.bottom || other.bottom > run.top + 1 {
@@ -500,9 +501,7 @@ impl<'a> Frame<'a> {
     }
 
     fn weight(&self, run: &Run) -> f32 {
-        // Snow lies on a step in the same cell.
-        let on_top = run.top + i32::from(!self.at(run.cell(run.top)).has_step());
-        let snow = self.world.snow_at(run.cell(on_top)).map_or(0.0, |(layers, _)| f32::from(layers) * LAYER);
+        let snow = self.world.snow_on(run.cell(run.top)).min(MOST_LAYERS) as f32 * LAYER;
         // Of what's yet to slide, only as much counts as stays anywhere.
         let has_slid = self.world.has_slid(ChunkPos::of_block(run.x, run.z));
         let snow = if has_slid { snow } else { snow.min(STICKS as f32 * LAYER) };
@@ -665,7 +664,7 @@ impl World {
                 let over = floor + IVec3::Y;
                 let open =
                     |side: &IVec3| [over, floor].map(|q| q + side).iter().any(|&q| self.at(q) == Some(Block::Air));
-                let around = AROUND.into_iter().filter(open).map(|side| self.floor_below(over + side + IVec3::Y));
+                let around = FLAT_SIDES.into_iter().filter(open).map(|side| self.floor_below(over + side + IVec3::Y));
                 let Some(next) = around.min_by_key(|&next| height(self, next)) else { break };
                 if height(self, next) > height(self, floor) - STEEPEST {
                     break;
@@ -952,5 +951,19 @@ mod tests {
         assert!(!caves_in(Block::Dirt, 9, 9, true));
         assert!(!caves_in(Block::Stone, 9, 9, false));
         assert!(caves_in(Block::Stone, 23, 23, false));
+    }
+
+    #[test]
+    fn snow_weighs_the_same_on_a_slab() {
+        let mut world = made::world(1, 2);
+        let p = world.prepare(8, 8).floor().as_ivec3() + IVec3::Y * 20;
+        for layers in [0, 1, 3, 8] {
+            for block in [Block::Planks, Block::Slab] {
+                (0..3).for_each(|y| world.set(p + IVec3::Y * y, Block::Air));
+                world.set(p, block);
+                world.pile(p, layers);
+                assert_eq!(world.snow_on(p).min(MOST_LAYERS), layers, "{block:?}");
+            }
+        }
     }
 }

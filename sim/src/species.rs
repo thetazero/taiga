@@ -3,6 +3,7 @@
 
 use crate::animals::Kind;
 use crate::climate;
+use crate::dragons;
 use crate::forage::Plant;
 use crate::young::Life;
 
@@ -388,6 +389,19 @@ const SALMON: Species = Species {
     ..USUAL
 };
 
+const ICE_DRAGON: Species = Species {
+    // Only what's large.
+    eats: &[prey(Kind::Deer, 0.3), prey(Kind::Bear, 0.6), prey(Kind::Wolf, 0.2), Food::Player],
+    endures: 20.0,
+    hunts: Some(Hunt { catches: 0.03, hours: Hours::All, pack: false }),
+    // See `lairs`: there are only those that there always were.
+    young: BORN,
+    lives: dragons::LIVES,
+    stands: -120.0,
+    fakes: &["finds game in land that you were never near, too"],
+    ..USUAL
+};
+
 impl Kind {
     pub fn species(self) -> &'static Species {
         match self {
@@ -408,6 +422,7 @@ impl Kind {
             Kind::Pike => &PIKE,
             Kind::Salmon => &SALMON,
             Kind::Warbler | Kind::Chaffinch | Kind::Robin => &SUMMER_SONGBIRD,
+            Kind::IceDragon => &ICE_DRAGON,
         }
     }
 
@@ -500,7 +515,8 @@ mod tests {
             // Those that live on animals alone need nothing else.
             let others = species.eats.iter().any(|f| f.is_foraged() || f.is_fake());
             assert_eq!(others, species.needs > 0.0, "{kind:?}");
-            assert!((hunts || others) && species.young.a_day > 0.0, "{kind:?}");
+            // Dragons live for so long that they needn't.
+            assert!((hunts || others) && (species.young.a_day > 0.0 || species.lives > 100.0), "{kind:?}");
         }
     }
 }

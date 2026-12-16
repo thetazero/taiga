@@ -4,6 +4,7 @@ use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
 use crate::chests::CHEST_HOLDS;
 use crate::food::Batch;
+use crate::heading;
 use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
 use crate::players::PlayerId;
 use crate::species::Food;
@@ -115,7 +116,7 @@ impl Line {
         if fish.bites.is_some() {
             return Some(to * 3.0 + drift);
         }
-        let ahead = Vec3::new(fish.yaw.sin(), 0.0, -fish.yaw.cos());
+        let ahead = heading::ahead(fish.yaw);
         let seen = to.length() < NOTICES || (to.length() < SEES && to.dot(ahead) > 0.0);
         if self.bitten.is_some() || !seen || !is_clear(world, middle, at) {
             return None;

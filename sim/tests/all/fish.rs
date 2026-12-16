@@ -19,9 +19,7 @@ pub fn lake(time: f64) -> (Sim, IVec3) {
     let feet = IVec3::new(x, WATER_LEVEL + 1, z);
     sim.world.set(feet - IVec3::Y, Block::Stone);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     (sim, feet)
 }
 

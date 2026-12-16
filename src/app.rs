@@ -254,6 +254,7 @@ impl App {
             menu.release();
             return;
         }
+        self.client.act(Action::LowerHands);
         self.save();
         self.show(Page::Paused, None);
     }
@@ -280,12 +281,11 @@ impl App {
         if let Some(lookout) = &mut self.lookout {
             menu.list_nearby(lookout.look());
         }
-        match self.client.opened() {
-            Some(Ok(address)) => menu.opened = Some(address.clone()),
-            Some(Err(error)) if menu.page() == Page::Paused && menu.error.is_none() => {
-                menu.error = Some(format!("Couldn't open to LAN: {error}"));
-            }
-            _ => {}
+        if let Some(Ok(address)) = self.client.opened() {
+            menu.opened = Some(address.clone());
+        }
+        if menu.page() == Page::Paused && menu.error.is_none() {
+            menu.error = self.client.take_open_error().map(|e| format!("Couldn't open to LAN: {e}"));
         }
     }
 
@@ -334,9 +334,14 @@ impl App {
                     globe.reseed(worlds::new_seed());
                 }
             }
-            menu::Action::Create(name, seed) => {
+            menu::Action::OtherMode => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.mode = menu.mode.other();
+                }
+            }
+            menu::Action::Create(name, seed, mode) => {
                 let file = worlds::named(Path::new(worlds::FOLDER), &name);
-                if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed))) {
+                if let Err(error) = file.and_then(|file| self.start(Start::New(file, seed, mode))) {
                     // With what was typed still there.
                     if let hud::Screen::Menu(menu) = &mut self.mode {
                         menu.error = Some(error);
@@ -474,6 +479,15 @@ impl App {
         // Where the system can't do this, the cursor is wherever it was left.
         let _ = window.set_cursor_position(PhysicalPosition::new(cursor.x, cursor.y));
         cursor
+    }
+
+    /// Turn one of the ways to see things on or off. The others are off then.
+    fn toggle_view(&mut self, is_on: fn(&mut Renderer) -> &mut bool) {
+        if let Some(Screen { renderer, .. }) = &mut self.screen {
+            let on = !*is_on(renderer);
+            renderer.see_plainly();
+            *is_on(renderer) = on;
+        }
     }
 
     fn open_inventory(&mut self) {
@@ -852,32 +866,17 @@ impl App {
             KeyCode::KeyM if !open && can_open => self.open_map(),
             KeyCode::Escape | KeyCode::KeyE if open => self.play(),
             KeyCode::Escape => self.pause(),
+            // They're out: there's nothing to do but wait.
+            _ if self.client.out_for > 0 => {}
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.death.is_some() => self.client.act(Action::Respawn),
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.won => self.client.act(Action::CarryOn),
-            KeyCode::KeyT => {
-                if let Some(Screen { renderer, .. }) = &mut self.screen {
-                    let on = !renderer.thermal.on;
-                    renderer.see_plainly();
-                    renderer.thermal.on = on;
-                }
-            }
-            KeyCode::KeyG => {
-                if let Some(Screen { renderer, .. }) = &mut self.screen {
-                    let on = !renderer.stress.on;
-                    renderer.see_plainly();
-                    renderer.stress.on = on;
-                }
-            }
-            KeyCode::KeyR => {
-                if let Some(Screen { renderer, .. }) = &mut self.screen {
-                    let on = !renderer.flow.on;
-                    renderer.see_plainly();
-                    renderer.flow.on = on;
-                }
-            }
-            KeyCode::KeyV if can_open => self.client.act(Action::Spectate),
+            KeyCode::KeyT => self.toggle_view(|renderer| &mut renderer.thermal.on),
+            KeyCode::KeyG => self.toggle_view(|renderer| &mut renderer.stress.on),
+            KeyCode::KeyR => self.toggle_view(|renderer| &mut renderer.flow.on),
+            KeyCode::KeyV if !open && can_open => self.client.act(Action::Spectate),
             // The body is elsewhere.
             KeyCode::KeyE | KeyCode::KeyF | KeyCode::KeyQ if spectates => {}
+            _ if spectates && digits.contains(&key) => {}
             KeyCode::KeyE if can_open => self.open_inventory(),
             KeyCode::KeyF => self.swap_hands(),
             KeyCode::KeyQ => self.throw(),
@@ -963,6 +962,7 @@ impl ApplicationHandler for App {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use taiga_sim::Mode;
     use taiga_sim::PlayerId;
     use taiga_sim::server::Host;
 
@@ -988,7 +988,7 @@ mod tests {
             App::new(Settings::default(), Identity { player: PlayerId(31), address: String::new() }, Audio::silent());
 
         // One here, which can be loaded again right away.
-        for world in [Start::New(file.clone(), 1), Start::Load(file.clone())] {
+        for world in [Start::New(file.clone(), 1, Mode::Normal), Start::Load(file.clone())] {
             app.enter(start(world));
             pass(&mut app);
             assert!(page(&app).is_none() && app.is_playing);
