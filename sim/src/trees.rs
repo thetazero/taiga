@@ -1,15 +1,19 @@
 //! Trees that stand, and the sticks that fall from them.
 
-use crate::chunk::HEIGHT;
+use crate::chunk::{HEIGHT, SIZE};
 use crate::generate::Tree;
-use crate::noise::{hash, hash01};
-use crate::{Block, DAY, Sim, TICK, Weather, World};
-use glam::IVec3;
+use crate::noise::{hash, place_hash, place_hash01};
+use crate::players::chunks_from;
+use crate::torus::settle_chunk;
+use crate::{Block, ChunkPos, DAY, Flat, Sim, TICK, TICK_RATE, Weather, World};
+use glam::{IVec2, IVec3};
 
-/// How far from the player sticks fall, in blocks along x and z.
-const FALL_REACH: i32 = 48;
-/// How often one would fall, in seconds, if there were trees everywhere.
-const FALL_INTERVAL: f32 = 2.0;
+/// How far from players sticks fall, in chunks, squared.
+const FALL_REACH: i32 = 10;
+/// How often one would fall in a chunk, in seconds, if there were trees everywhere.
+const FALL_INTERVAL: f32 = 74.0;
+/// How often it's decided whether one does, in ticks: a second.
+const FALL_TICKS: u32 = TICK_RATE as u32;
 /// How much less often with snow on the ground, and how much more often in a storm.
 const WINTER_FALL: f32 = 0.5;
 const STORM_FALL: f32 = 6.0;
@@ -96,28 +100,97 @@ impl World {
 }
 
 impl Sim {
-    /// Now and then, sticks fall from trees near the player. Like snow, they're only saved where something
-    /// else was changed.
+    /// Now and then, sticks fall from trees. Each chunk near anyone drops its own. Like snow, they're only saved where
+    /// something else was changed.
     pub(crate) fn drop_sticks(&mut self) {
-        let seed = self.world.seed();
-        let tick = (self.time / f64::from(TICK)) as i32;
-        let storm = self.storm().max(Weather::new(seed, self.time - AFTER_STORM).at(self.player.pos).storm);
-        let falls = |calm: f32| {
-            let rate = calm + (STORM_FALL - calm) * storm;
-            hash01(seed ^ 0x571, tick, 0) < rate * TICK / FALL_INTERVAL
-        };
-        if !falls(1.0) {
+        if !self.ticks.is_multiple_of(FALL_TICKS) {
             return;
         }
-        let center = self.player.pos.floor().as_ivec3();
-        let random = |salt: i32| (hash(seed ^ 0x572, tick, salt) % (2 * FALL_REACH as u32 + 1)) as i32 - FALL_REACH;
-        let (x, z) = (center.x + random(0), center.z + random(1));
-        if let Some(p) = self.world.under_tree(x, z)
-            && !self.world.has_sticks_near(p)
-            && falls(if self.world.at(p - IVec3::Y).is_some_and(Block::is_snow) { WINTER_FALL } else { 1.0 })
-        {
-            self.world.set_snow(p, Block::Sticks);
-            self.world.log_change(p, false);
+        let seed = self.world.seed();
+        let tick = (self.time / f64::from(TICK)) as i32;
+        for pos in chunks_near(&self.centers()) {
+            let falls = |rate: f32| falls(seed, tick, pos, rate);
+            // Nearly always, it's not even in the worst storm.
+            if !falls(STORM_FALL) {
+                continue;
+            }
+            let at = column_in(seed, tick, pos);
+            let there = Flat::new(at.x as f32, at.y as f32).with_y(0.0);
+            let before = Weather::new(seed, self.time - AFTER_STORM);
+            let storm = self.weather().at(there).storm.max(before.at(there).storm);
+            if let Some(p) = self.world.under_tree(at.x, at.y)
+                && !self.world.has_sticks_near(p)
+                && falls(fall_rate(self.world.at(p - IVec3::Y).is_some_and(Block::is_snow), storm))
+            {
+                self.world.set_snow(p, Block::Sticks);
+                self.world.log_change(p, false);
+            }
         }
+    }
+}
+
+/// The chunks where sticks fall, each of them once, however many are near it.
+fn chunks_near(centers: &[ChunkPos]) -> Vec<ChunkPos> {
+    let around = centers.iter().flat_map(|center| center.within(FALL_REACH.isqrt() + 1));
+    let mut near: Vec<_> = around.filter(|pos| chunks_from(centers, *pos) <= FALL_REACH).map(settle_chunk).collect();
+    near.sort_unstable_by_key(|pos| (pos.x, pos.z));
+    near.dedup();
+    near
+}
+
+/// Whether a stick comes off in a chunk in the `FALL_TICKS` from this tick. If it does at some rate, it also does at any higher one.
+fn falls(seed: u32, tick: i32, pos: ChunkPos, rate: f32) -> bool {
+    place_hash01(hash(seed ^ 0x571, tick, 0), pos.x * SIZE, pos.z * SIZE)
+        < rate * FALL_TICKS as f32 * TICK / FALL_INTERVAL
+}
+
+/// The column of a chunk that it does so in.
+fn column_in(seed: u32, tick: i32, pos: ChunkPos) -> IVec2 {
+    let corner = IVec2::new(pos.x, pos.z) * SIZE;
+    let i = (place_hash(hash(seed ^ 0x572, tick, 0), corner.x, corner.y) % (SIZE * SIZE) as u32) as i32;
+    corner + IVec2::new(i / SIZE, i % SIZE)
+}
+
+/// How often sticks fall, compared to when it's calm and there's no snow on the ground.
+fn fall_rate(on_snow: bool, storm: f32) -> f32 {
+    let calm = if on_snow { WINTER_FALL } else { 1.0 };
+    calm + (STORM_FALL - calm) * storm
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_chunk_near_anyone_drops_sticks_once() {
+        let one = ChunkPos::new(0, 0);
+        let alone = chunks_near(&[one]).len();
+        assert_eq!(alone, 37);
+        // Up to right next to each other, and too far to share any.
+        for (x, both) in [(0, alone), (1, 44), (7, 2 * alone), (100, 2 * alone)] {
+            let near = chunks_near(&[one, ChunkPos::new(x, 0)]);
+            assert_eq!(near.len(), both, "{x} away");
+        }
+    }
+
+    #[test]
+    fn sticks_fall_as_often_as_they_should() {
+        let pos = ChunkPos::new(3, -5);
+        let hours = 50.0;
+        let ticks = (hours * 3600.0 / TICK) as i32;
+        let fell = (0..ticks).step_by(FALL_TICKS as usize).filter(|&tick| falls(1, tick, pos, 1.0)).count() as f32;
+        let expected = hours * 3600.0 / FALL_INTERVAL;
+        assert!((fell / expected - 1.0).abs() < 0.2, "{fell} {expected}");
+        let inside = |tick| {
+            let at = column_in(1, tick, pos);
+            ChunkPos::of_block(at.x, at.y) == pos
+        };
+        assert!((0..1000).all(inside));
+    }
+
+    #[test]
+    fn more_sticks_fall_in_storms_and_fewer_on_snow() {
+        assert_eq!([false, true].map(|snow| fall_rate(snow, 0.0)), [1.0, WINTER_FALL]);
+        assert_eq!([false, true].map(|snow| fall_rate(snow, 1.0)), [STORM_FALL; 2]);
     }
 }
