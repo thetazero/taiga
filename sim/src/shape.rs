@@ -2,6 +2,7 @@
 
 use crate::FLAT_SIDES;
 use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
+use crate::chairs::SEAT;
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
@@ -141,6 +142,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
+        _ if let Some(back) = block.chair() => chair(back),
         _ if block.is_door() => door(block, next),
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
@@ -602,6 +604,24 @@ fn ladder(on: IVec3, goes_on: bool) -> Vec<Part> {
     let poles = [(-0.38, -0.28), (0.28, 0.38)].map(|across| part((0.02, 0.12), (0.0, top), across));
     let rungs = [0.15, 0.4, 0.65, 0.9].map(|y| part((0.04, 0.1), (y - 0.03, y + 0.03), (-0.28, 0.28)));
     poles.into_iter().chain(rungs).collect()
+}
+
+/// Legs, a seat, and a back between the two that are longer, which is that way.
+fn chair(back: IVec3) -> Vec<Part> {
+    let (way, side) = (back.as_vec3(), back.as_vec3().cross(Vec3::Y));
+    // From and to where: towards the back, up, and to the side.
+    let part = |along: (f32, f32), up: (f32, f32), across: (f32, f32), capped: bool| {
+        let at = |along: f32, up: f32, across: f32| Vec3::new(0.5, up, 0.5) + way * along + side * across;
+        Part { capped, ..Part::between(at(along.0, up.0, across.0), at(along.1, up.1, across.1)) }
+    };
+    let legs = [(-0.34, -0.25), (0.25, 0.34)].into_iter().flat_map(|across| {
+        [((-0.34, -0.25), (0.0, SEAT - 0.07)), ((0.28, 0.37), (0.0, 0.96))]
+            .map(|(along, up)| part(along, up, across, false))
+    });
+    let seat = part((-0.37, 0.28), (SEAT - 0.07, SEAT), (-0.36, 0.36), true);
+    // Thinner than the posts, or they'd flicker.
+    let slats = [(0.64, 0.73), (0.8, 0.93)].map(|up| part((0.3, 0.35), up, (-0.25, 0.25), up.1 > 0.9));
+    legs.chain([seat]).chain(slats).collect()
 }
 
 /// Two posts and a bar.

@@ -101,6 +101,8 @@ saved! {
         winters: u32,
         won: bool,
         bed: Option<IVec3>,
+        /// The one they sit in.
+        chair: Option<IVec3>,
         inventory: Slots,
         selected: u32,
         grass_age: f64,

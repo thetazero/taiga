@@ -20,6 +20,7 @@ pub mod burrows;
 mod by_chunk;
 mod carcasses;
 pub mod caves;
+mod chairs;
 pub mod charcoal;
 pub mod chests;
 pub mod chunk;
