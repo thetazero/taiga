@@ -409,3 +409,14 @@ impl Sim {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floats_scare_fish_but_leaping_salmon_dont() {
+        assert!(Sound::Plop.scares_fish() > 0.0);
+        assert_eq!(Sound::Leap.scares_fish(), 0.0);
+    }
+}

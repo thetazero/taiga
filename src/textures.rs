@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
+use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
 use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
 
@@ -383,9 +384,11 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
-        Block::Candle | Block::LitCandle => Wax,
-        Block::TallowCandle | Block::LitTallowCandle => Tallow,
-        _ if block.torch().is_some() => BirchBark,
+        _ if let Some(torch) = block.torch() => match torch.kind {
+            TorchKind::Torch => BirchBark,
+            TorchKind::Candle => Wax,
+            TorchKind::Tallow => Tallow,
+        },
         Block::BlueberryBush => BlueberryBush,
         Block::RipeBlueberryBush => RipeBlueberryBush,
         Block::LingonberryBush => LingonberryBush,
@@ -913,6 +916,11 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::DeadLadder),
         [" ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ "],
+    ),
+    (Item::Block(Block::Table), ["", "", "MMMMMMMM", "mmmmmmmm", " b    b ", " b    b ", " b    b ", " b    b "]),
+    (
+        Item::Block(Block::Shelf),
+        ["b      b", "b      b", "MMMMMMMM", "bmmmmmmb", "b      b", "b      b", "MMMMMMMM", "bmmmmmmb"],
     ),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::EngineCar, ["----    ", "-  - 55 ", "-  - -- ", "MMM-5-- ", "MMM-5---", "BBBBBBBB", "+-+++-+5", " +   +  "]),

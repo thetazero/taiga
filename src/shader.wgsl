@@ -113,9 +113,12 @@ const WATER_FOG = vec3f(0.02, 0.07, 0.11);
 const CLOUDS_FAR = 2400.0;
 const CLOUDS_SQUARE = 24.0;
 const CLOUDS_HIDE = 0.19;
+// How much cloudier it has to be than where a square starts to have some cloud until it's as thick as any. Less would have
+// squares appear and disappear at once.
+const CLOUDS_FORM = 0.08;
 
 fn weather_at(pos: vec2f) -> vec4f {
-    let uv = ((pos - globals.weather_corner.xy) / 256.0 + 0.5) / 16.0;
+    let uv = ((pos - globals.weather_corner.xy) / 256.0 + 0.5) / vec2f(textureDimensions(weather));
     return textureSampleLevel(weather, weather_sampler, uv, 0.0);
 }
 
@@ -383,6 +386,12 @@ fn cloud_shape(square: vec2f) -> f32 {
     return 0.65 * billow(square / 7.0) + 0.35 * billow(square / 2.0);
 }
 
+// How thick the cloud in a square is, 0 to 1, where it's so cloudy.
+fn cloud_cover(cloudy: f32, shape: f32) -> f32 {
+    // It's closed when it's overcast, whatever the shape.
+    return smoothstep(0.0, CLOUDS_FORM, cloudy * (1.0 + CLOUDS_FORM) - shape);
+}
+
 // The clouds between the eye and something: their color, times how much they hide, 0 to 1, and that.
 fn clouds(from_eye: vec3f) -> vec4f {
     let low = globals.aurora.z;
@@ -413,8 +422,9 @@ fn clouds(from_eye: vec3f) -> vec4f {
     var square = floor(start + ray * t + way * 1e-4);
     var color = vec3f(0.0);
     var through = 1.0;
-    // How high up its side a cloud is entered, 0 to 1, if it has been.
-    var up = -1.0;
+    // How high up its side a cloud is entered, 0 to 1, and how thick it was in the last square.
+    var up = 0.0;
+    var cover = 0.0;
     // As many as there can be on the way.
     for (var i = 0; i < 150 && t < end && through > 0.01; i++) {
         let exits = (square + max(way, vec2f(0.0)) - start) * inverse;
@@ -422,18 +432,16 @@ fn clouds(from_eye: vec3f) -> vec4f {
         let there = weather_at((square + 0.5) * CLOUDS_SQUARE + drift);
         let shape = cloud_shape(square);
         let blocks = (next - t) * distance;
+        // One that goes on from the last square isn't entered here. The thinner it was there, the more it is.
+        let height = clamp((globals.eye.y + from_eye.y * t - low) / (high - low), 0.0, 1.0);
+        up = mix(height, up, cover);
         // Scattered at first, then closed.
-        if shape <= there.x * 1.05 {
+        cover = cloud_cover(there.x, shape);
+        if cover > 0.0 {
             let far = 1.0 - smoothstep(0.6, 1.0, t * length(from_eye.xz) / CLOUDS_FAR);
-            let hidden = (1.0 - exp(-CLOUDS_HIDE * max(blocks - indoors, 0.0))) * far;
-            if up < 0.0 {
-                up = clamp((globals.eye.y + from_eye.y * t - low) / (high - low), 0.0, 1.0);
-            }
-            let cloud = cloud_color(up, shape, there, side);
-            color += through * hidden * cloud;
+            let hidden = (1.0 - exp(-CLOUDS_HIDE * cover * max(blocks - indoors, 0.0))) * far;
+            color += through * hidden * cloud_color(up, shape, there, side);
             through *= 1.0 - hidden;
-        } else {
-            up = -1.0;
         }
         indoors = max(indoors - blocks, 0.0);
         t = next;
@@ -755,16 +763,16 @@ fn blowing(pos: vec2f) -> f32 {
     return globals.wind.x * mix(0.45, 1.6, smoothstep(-0.5, 0.7, sum));
 }
 
-// Where something so high up in a tree is in the wind.
-fn swayed(pos: vec3f, high: f32) -> vec3f {
+// Where leaves that are so far from what holds them, in blocks, are in the wind. Logs don't move.
+fn swayed(pos: vec3f, loose: f32) -> vec3f {
     let wind = blowing(pos.xz);
-    // It leans, and sways back and forth, each tree at another time. It goes by a whole number of times before time repeats.
+    // They lean, and sway back and forth, each tree at another time. It goes by a whole number of times before time repeats.
     let phase = globals.ripples_and_leaves.x * 6.2831853 / 64.0;
     let sway = sin(phase * 19.0 + pos.x * 0.31 + pos.z * 0.23) + 0.5 * sin(phase * 31.0 + pos.z * 0.37 - pos.x * 0.19);
     let shiver = sin(phase * 150.0 + pos.x * 1.7 + pos.y * 1.1 + pos.z * 1.3);
-    // It's stiff at the bottom.
-    let bends = 0.0022 * high * high;
-    let along = bends * wind * (0.55 * wind + 0.3 * sway) + 0.012 * wind * shiver * min(high / 6.0, 1.0);
+    // Little enough that they don't look stretched next to logs, even in the worst gusts.
+    let bends = 0.033 * loose;
+    let along = bends * wind * (0.55 * wind + 0.3 * sway) + 0.012 * wind * shiver * min(loose, 1.0);
     let way = globals.wind.zw / max(globals.wind.x, 1e-4);
     return pos + vec3f(way.x, 0.0, way.y) * along + vec3f(-way.y, 0.0, way.x) * 0.15 * bends * wind * sway;
 }

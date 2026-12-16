@@ -53,6 +53,8 @@ pub enum Sound {
     Shoot,
     /// The float of a fishing line falls into water, or comes out.
     Plop,
+    /// A salmon leaps out of the water, or falls back in. Fish don't mind.
+    Leap,
     /// A fish pulls it down.
     Dip,
     /// An animal is hit.
@@ -153,6 +155,7 @@ impl Material {
                 Material::Wood
             }
             _ if block.is_beehive()
+                || block.has_slots()
                 || block.is_door()
                 || block.is_log()
                 || block.is_campfire()
