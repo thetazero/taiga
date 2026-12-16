@@ -169,12 +169,17 @@ impl World {
 
     /// Make a hole in the ice.
     pub fn break_ice(&mut self, p: IVec3) {
+        self.set(p, Block::Water);
+        self.flow.frozen.push(p);
+        self.open_ice(p);
+    }
+
+    /// The same, as if there had been no ice before: a chunk isn't saved because of it.
+    pub(crate) fn open_ice(&mut self, p: IVec3) {
         if let Some(waters) = self.waters.get_mut(&ChunkPos::of_block(p.x, p.z)).filter(|w| !w.is_empty()) {
             let water = &mut waters[index(p.x, p.z)];
             *water = Water { top: 0.0, ice: 0.0, ..*water };
         }
-        self.set(p, Block::Water);
-        self.flow.frozen.push(p);
         self.freeze(p, Block::Water);
         let mut below = p - IVec3::Y;
         while self.at(below).is_some_and(Block::is_frozen) {

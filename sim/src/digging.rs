@@ -34,8 +34,8 @@ pub(crate) struct Claws {
     pub strength: f32,
     /// The hardest that it gets through.
     pub tier: Tier,
-    /// Whether it also gnaws through logs.
-    pub fells: bool,
+    /// Whether it also gnaws through logs, and through the ice on water.
+    pub gnaws: bool,
 }
 
 /// What came of digging at something for a tick.
@@ -74,7 +74,8 @@ impl Block {
 impl Claws {
     /// Seconds to dig a block, or a layer of snow, if it can.
     pub(crate) fn time(&self, block: Block) -> Option<f32> {
-        let can = block.is_in_the_way() && (block.tier() <= self.tier || (self.fells && block.is_log()));
+        let can =
+            block.is_in_the_way() && (block.tier() <= self.tier || (self.gnaws && (block.is_log() || block.is_ice())));
         can.then(|| stone_tool_time(block) / self.strength)
     }
 }
@@ -276,7 +277,6 @@ mod tests {
         for block in [
             Planks,
             Slab,
-            ThickIce,
             IceBlock,
             ClayBricks,
             CoalSeam,
@@ -296,8 +296,10 @@ mod tests {
         for block in [Stone, StoneBricks, StoneSlab, StoneWall, IronOre, Spring] {
             assert!(Kind::ALL.iter().all(|&kind| !digs(kind, block)), "{block:?}");
         }
-        let fellers = [Kind::Beaver, Kind::CaveSpider];
-        assert!(Kind::ALL.iter().all(|kind| digs(*kind, SpruceLog) == fellers.contains(kind)));
+        let gnawers = [Kind::Beaver, Kind::CaveSpider];
+        for block in [SpruceLog, Ice, ThickIce] {
+            assert!(Kind::ALL.iter().all(|kind| digs(*kind, block) == gnawers.contains(kind)), "{block:?}");
+        }
         assert!(!digs(Kind::CaveSpider, Air), "there's nothing to dig");
     }
 

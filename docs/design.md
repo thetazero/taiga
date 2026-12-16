@@ -29,7 +29,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Power:** water, wind and steam turn axles, which do work like grinding grain and blowing on fires.
 - **Boats:** you design and build your own, and their shape and weight decide how they handle.
 - **Animals:** real populations that eat, breed, hunt and starve, whether you're there or not.
-- **Digging:** animals break blocks in one way, as the player does: as fast as their strength allows, and what's dug drops its item. Most get through soft things: snow, leaves, thin ice and earth. Cave spiders get through all that's softer than stone. Loose snow slows animals down, but stops none. Small ones that fit within a block burrow. Only beavers fell trees.
+- **Digging:** animals break blocks in one way, as the player does: as fast as their strength allows, and what's dug drops its item. Most get through soft things: snow, leaves, thin ice and earth. Cave spiders get through all that's softer than stone. Loose snow slows animals down, but stops none. Small ones that fit within a block burrow. Only beavers fell trees, and break the ice on water that carries them.
 - **Food:** scarce, and it spoils. Getting through winter means storing it.
 - **Dangers:** the strongest creatures live where you choose to go, like dragons in the far north, and what lives in rare, deep caves.
 - **Progress:** stone, then metals.
