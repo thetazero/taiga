@@ -165,11 +165,11 @@ pub use store::Store;
 pub use structure::{Creak, FallingBlock};
 pub use vitals::Vitals;
 pub use walker::Walker;
-pub use waypoints::{Sign, Waypoint};
+pub use waypoints::{MAX_NAME, Sign, Waypoint};
 pub use world::World;
 
 use crate::hash::HashSet;
-use crate::places::Places;
+use crate::places::{Places, same};
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::sync::Arc;
@@ -412,7 +412,7 @@ impl Sim {
         climate::hour(self.time)
     }
 
-    /// Starting from 1.
+    /// Counted from the start of the world, from 1. To show it, see `climate::year_and_day`.
     pub fn day(&self) -> u32 {
         day(self.time)
     }
@@ -724,7 +724,7 @@ impl Sim {
         let torches = torches.chain(on_tables);
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
-            let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
+            let in_burrow = self.animals.burrows.iter().any(|b| b.way.iter().any(|&p| same(p, pos)));
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
         let breaths = self.animals.all.iter().flat_map(|a| a.cold(&self.world));

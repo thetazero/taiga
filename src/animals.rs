@@ -1,7 +1,7 @@
 //! What animals look like: boxes.
 
 use crate::light::{Level, Lights};
-use crate::mesh::{Lit, Vertex, add_box, add_log};
+use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
 use crate::textures::FUR;
 use crate::thermal;
 use crate::{dragons, spiders};
@@ -1014,8 +1014,8 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     };
     let bend = Vec3::Z * bends / 16.0;
     // Even at rest, a bit.
-    let wags = animal.walked * 7.0 + sim.time as f32 * 2.0 + animal.pos.x.raw();
-    let wag = Mat3::from_rotation_y(if animal.is_dead() { 0.0 } else { wags.sin() * 0.4 });
+    let wags = wave(sim.time + f64::from(t * TICK), 2.0, animal.walked * 7.0 + animal.pos.x.raw());
+    let wag = Mat3::from_rotation_y(if animal.is_dead() { 0.0 } else { wags * 0.4 });
     // A beaver's goes up and down while it walks or swims.
     let tail = Vec3::new(0.0, 2.0, TAIL) / 16.0;
     let flap = Mat3::from_rotation_x((animal.walked * 3.0).sin() * 0.12);

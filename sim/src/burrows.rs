@@ -5,7 +5,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::ecology::KNOWS_CAVE;
 use crate::paths::{self, Aim, Through, center};
 use crate::places::{PlaceSet, same};
-use crate::torus::near;
+use crate::torus::{near, off};
 use crate::{Block, DAY, FLAT_SIDES, Point, Sim, Sound, TICK, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -35,6 +35,8 @@ const CAVE_IN_TICKS: u32 = 60;
 const CAVES_IN: f32 = 0.12;
 const ABANDONED: f32 = 0.5;
 const RAIN: f32 = 12.0;
+/// How far from the rest of a tunnel it can go on, in blocks: each caves in by itself.
+const GOES_ON: i32 = 4;
 /// But not with the player this close, in blocks.
 const SPARES: f32 = 3.0;
 
@@ -65,6 +67,11 @@ impl Block {
         use Block::*;
         (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud | Clay | Gravel)
     }
+}
+
+/// Whether what's dug here goes on from what was dug before, rather than being a tunnel of its own.
+fn is_near_dug(dug: &[(IVec3, Block)], p: IVec3) -> bool {
+    dug.iter().any(|d| off(d.0, p).abs().max_element() <= GOES_ON)
 }
 
 pub struct Burrow {
@@ -343,7 +350,8 @@ impl Sim {
     /// Go on a tunnel through this cell. Returns whether nothing is in the way now.
     pub(crate) fn tunnel(&mut self, animal: &mut Animal, p: IVec3) -> bool {
         let all = &mut self.animals.burrows;
-        let i = all.iter().position(|b| b.way.is_empty() && b.kind == animal.kind).unwrap_or_else(|| {
+        let goes_on = |b: &Burrow| b.way.is_empty() && b.kind == animal.kind && is_near_dug(&b.dug, p);
+        let i = all.iter().position(goes_on).unwrap_or_else(|| {
             all.push(Burrow::new(animal.kind, Vec::new()));
             all.len() - 1
         });
@@ -592,5 +600,18 @@ impl Sim {
             self.block_noise(Sound::Break, Block::Dirt, p);
         }
         self.animals.burrows[burrow].dug = kept;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::torus::AROUND;
+
+    #[test]
+    fn tunnels_far_from_each_other_are_not_the_same_one() {
+        let dug = [IVec3::new(5, 60, 5), IVec3::new(6, 60, 5)].map(|p| (p, Block::Dirt));
+        assert!(is_near_dug(&dug, IVec3::new(7, 60, 5)) && is_near_dug(&dug, IVec3::new(7 + AROUND, 61, 5)));
+        assert!(!is_near_dug(&dug, IVec3::new(60, 60, 5)) && !is_near_dug(&[], IVec3::ZERO));
     }
 }

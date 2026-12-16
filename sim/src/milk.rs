@@ -97,15 +97,20 @@ pub(crate) fn make(roamers: &mut [Roamer], days: f32) {
 }
 
 impl Sim {
-    /// Milk the animal that's looked at, if there's a pot or a bucket in hand, and it has enough to fill that. Returns
-    /// whether it's one to milk at all.
-    pub(crate) fn milk(&mut self, pressed: bool) -> bool {
-        let Some(vessel) = self.inventory.held().and_then(Item::vessel) else { return false };
+    /// The animal that's looked at, if it's one to milk, and what's in hand to milk it into.
+    pub(crate) fn to_milk(&self) -> Option<(usize, Vessel)> {
+        let vessel = self.inventory.held().and_then(Item::vessel)?;
         let is_milked = |i: &usize| {
             let animal = &self.animals.all[*i];
             animal.kind.gives_milk() && animal.life.tame && !animal.is_young()
         };
-        let Some(i) = self.animal_in_reach().filter(is_milked) else { return false };
+        self.animal_in_reach().filter(is_milked).map(|i| (i, vessel))
+    }
+
+    /// Milk the animal that's looked at, if there's a pot or a bucket in hand, and it has enough to fill that. Returns
+    /// whether it's one to milk at all.
+    pub(crate) fn milk(&mut self, pressed: bool) -> bool {
+        let Some((i, vessel)) = self.to_milk() else { return false };
         let has_enough = self.animals.all[i].life.milk + ROUNDING >= vessel.takes();
         if pressed && has_enough && self.inventory.take(vessel.empty(), 1) {
             let animal = &mut self.animals.all[i];

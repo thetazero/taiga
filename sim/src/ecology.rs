@@ -1788,9 +1788,10 @@ mod tests {
         assert!(far.len() > 100 && close * 10 > far.len() * 9, "{} {close}", far.len());
     }
 
-    /// How many of each kind there are over the years, also without predators: run it with `--ignored --nocapture`.
+    /// How many of each kind there are over the years, also without predators: run it with
+    /// `--ignored --nocapture report_numbers`.
     #[test]
-    #[ignore]
+    #[ignore = "it only measures"]
     fn report_numbers() {
         let runs = (1..=3).flat_map(|seed| [(seed, true), (seed, false)]);
         let runs: Vec<_> = runs.map(|run| std::thread::spawn(move || (run, numbers(run.0, run.1, 10)))).collect();
@@ -2007,9 +2008,9 @@ mod tests {
     }
 
     /// How many fish there are around lakes over the years, and how many of the salmon are young: run it with
-    /// `--ignored --nocapture`.
+    /// `--ignored --nocapture report_fish`.
     #[test]
-    #[ignore]
+    #[ignore = "it only measures"]
     fn report_fish() {
         let runs: Vec<_> = (1..=4).map(|seed| std::thread::spawn(move || (seed, fish_numbers(seed)))).collect();
         for run in runs {

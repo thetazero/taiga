@@ -11,6 +11,7 @@
 use crate::block::EngineSize;
 use crate::body::Body;
 use crate::engines::beats;
+use crate::places::same;
 use crate::player::GRAVITY;
 use crate::rails::Rolled;
 use crate::sleds::{ALONG, STARTS, STEERS, Sled, pushed_off, rolls_on, slows};
@@ -361,7 +362,7 @@ impl Sled {
             return false;
         }
         let already = self.hits(world, self.pos, self.is_high());
-        hits.iter().any(|p| !already.contains(p))
+        hits.iter().any(|p| !already.iter().any(|q| same(*p, *q)))
     }
 
     pub(crate) fn has_room_for_rider(&self, world: &World) -> bool {

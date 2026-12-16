@@ -100,6 +100,8 @@ const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 const PROWLS: f32 = 6.0;
 /// Seconds that prey can run before it tires.
 const STAMINA: f32 = 6.0;
+/// How fast it runs once it's tired, in blocks per second, and birds that are on foot.
+const TIRED: f32 = 4.6;
 /// A wolf this close to the player growls; farther off, it howls.
 const GROWLS: f32 = 18.0;
 /// Seconds between growls of a wolf, and between howls: the least and the most.
@@ -997,11 +999,12 @@ impl Animal {
         self.until_turn = if random.next() < 0.5 { 0.0 } else { random.between(RESTS.0, RESTS.1) };
     }
 
-    /// It was hurt from here: it fights who did it, if someone did, or runs.
+    /// It was hurt from here: it fights who did it, if someone did, or runs. It's wild again if that was a player.
     fn blame(&mut self, who: Option<Who>, at: Point) {
         self.since_hit = 0.0;
         self.warned_of = None;
         self.flees_from = at;
+        self.life.tame &= !matches!(who, Some(Who::Player(_)));
         if let Some(who) = who.filter(|_| self.fights()) {
             self.anger_at(who, at, HURT_ANGRY);
         }
@@ -1292,7 +1295,7 @@ impl Sim {
         let mothers: HashMap<_, _> =
             self.animals.living().filter(|a| a.life.id > 0).map(|a| (a.life.id, (a.pos, a.home))).collect();
         let spiders = self.animals.living().filter(|a| a.kind == Kind::CaveSpider);
-        let spiders: HashSet<_> = spiders.map(|a| a.middle().floor().as_ivec3()).collect();
+        let spiders: PlaceSet<_> = spiders.map(|a| a.middle().floor().as_ivec3()).collect();
         let felling: Vec<_> = self.animals.living().filter_map(|a| a.felling).collect();
         let mut bitten = Vec::new();
         // Where a block is gone, what's put there next is whole.
@@ -1486,8 +1489,7 @@ impl Sim {
             wanted
         } else if animal.fear > 0.0 {
             animal.stamina = (animal.stamina - TICK).max(0.0);
-            let speed =
-                if animal.stamina > 0.0 && !animal.kind.flies() { animal.speed() } else { animal.speed().min(4.6) };
+            let speed = flees_at(animal.kind, animal.speed(), animal.stamina);
             animal.flee(&self.world, animal.warned_of.unwrap_or(animal.flees_from), speed, random)
         } else if let Some(crop) = crop {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
@@ -2059,6 +2061,7 @@ impl Sim {
         }
         if after >= 1.0 {
             self.animals.chewed.remove(&p);
+            self.spill(p);
             self.world.break_block(p);
             self.fires.remove(&p);
         }
@@ -2310,6 +2313,11 @@ impl World {
     }
 }
 
+/// How fast what's this fast flees, with so many seconds left until it's tired.
+fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
+    if stamina > 0.0 && !kind.flies() { speed } else { speed.min(TIRED) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2343,6 +2351,26 @@ mod tests {
                 assert!(two < hurts(Some(weapon)), "{knife:?}, {weapon:?}");
             }
         }
+    }
+
+    #[test]
+    fn what_is_in_a_chest_is_left_when_it_is_gnawed_through() {
+        let mut sim = made::sim(1, 2);
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(4, 0, 0);
+        sim.world.set(p, Block::Chest);
+        let mut chest = crate::Chest::default();
+        chest.items.add(Item::Rock, 7);
+        sim.chests.insert(p, chest);
+        sim.gnaw(p, TICK, [Sound::Dig, Sound::Break]);
+        assert_eq!((sim.world.at(p), sim.chests.len()), (Some(Block::Air), 0));
+        assert!(sim.drops.iter().any(|d| d.item == Item::Rock && d.batch.count == 7));
+    }
+
+    #[test]
+    fn prey_tires() {
+        let fast = Kind::Deer.speed();
+        assert_eq!(flees_at(Kind::Deer, fast, 1.0), fast);
+        assert!(flees_at(Kind::Deer, fast, 0.0) < 0.6 * fast);
     }
 
     #[test]

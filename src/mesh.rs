@@ -1320,6 +1320,12 @@ fn facing_fire(blocks: &Padded, cell: IVec3, out: IVec3) -> f32 {
     ((ahead - here) * 12.0 + 0.75).clamp(least, 1.0)
 }
 
+/// Where something is that goes back and forth, -1 to 1, after so many seconds, this quickly. It's as smooth in old worlds,
+/// where an `f32` can't tell one frame's time from the next one's.
+pub fn wave(time: f64, quickness: f32, start: f32) -> f32 {
+    (time * f64::from(quickness) + f64::from(start)).sin() as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1711,5 +1717,13 @@ mod tests {
             let top = alone(&stack).iter().map(|v| v.pos[1]).fold(0.0, f32::max);
             assert!(top > 7.5, "{block:?}: {top}");
         }
+    }
+
+    #[test]
+    fn waves_are_smooth_in_old_worlds() {
+        let time = 1e7;
+        let steps = (0..100).map(|i| time + f64::from(i) / 144.0);
+        let all: Vec<_> = steps.map(|time| wave(time, 2.5, 1.0)).collect();
+        assert!(all.windows(2).all(|w| w[0] != w[1] && (w[0] - w[1]).abs() < 0.02));
     }
 }
