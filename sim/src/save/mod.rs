@@ -350,6 +350,7 @@ impl Sim {
                 .map(|w| SavedWalker { pos: w.pos.into(), yaw: w.yaw, formed: w.formed })
                 .collect(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
+            smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
             animals: self
                 .animals
                 .all
@@ -612,6 +613,9 @@ impl Sim {
         }
         for h in &state.heat {
             self.heat.restore(h.section, h.temperatures.clone());
+        }
+        for s in &state.smoke {
+            self.heat.restore_smoke(&s.room, &s.smoky, s.amount);
         }
         self.load_animals(state, unclear);
         for b in &state.bitten {
@@ -1036,6 +1040,7 @@ mod tests {
             boats: vec![Boat { pos: at.as_dvec3(), water: 0.5, sections: vec![section; 3], ..Boat::default() }],
             drops: vec![Dropped { item: n("stick"), count: 3, pos: at.as_dvec3(), age: 4.0, ..Dropped::default() }],
             heat: vec![Heat { section: IVec3::new(0, 5, 0), temperatures: vec![7; 4096] }],
+            smoke: Vec::new(),
             animals: vec![SavedAnimal {
                 kind: n("deer"),
                 pos: at.as_dvec3(),
