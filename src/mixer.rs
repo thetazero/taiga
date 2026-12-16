@@ -4,6 +4,7 @@ use crate::sounds::{Filter, Library, RATE, Random};
 use glam::{IVec3, Vec3};
 use std::sync::Arc;
 use taiga_sim::Point;
+use taiga_sim::places::same;
 
 /// The most sounds at once. Any more aren't heard.
 const VOICES: usize = 48;
@@ -70,6 +71,11 @@ enum Steady {
     Gap,
 }
 
+/// Whether it's one sound, also once the ears have crossed the seam of the world, and it's said to be across that.
+fn is_same(a: (Steady, IVec3), b: (Steady, IVec3)) -> bool {
+    a.0 == b.0 && same(a.1, b.1)
+}
+
 impl Scene {
     fn steady(&self) -> impl Iterator<Item = (Steady, IVec3, f32, f32)> {
         // A fire that's blown on roars and crackles faster.
@@ -119,7 +125,7 @@ impl Voice {
 
     /// Add it to a block of frames. Returns whether it goes on.
     fn mix(&mut self, scene: &Scene, rate: f32, out: &mut [[f32; 2]]) -> bool {
-        let loud = self.steady.map(|s| scene.steady().find(|o| (o.0, o.1) == s).map(|o| (o.2, o.3)));
+        let loud = self.steady.map(|s| scene.steady().find(|o| is_same((o.0, o.1), s)).map(|o| (o.2, o.3)));
         let goes_on = loud != Some(None);
         let target =
             hear(scene, self.at, self.loudness).map(|gain| gain * loud.map_or(1.0, |l| l.map_or(0.0, |l| l.0)));
@@ -313,7 +319,7 @@ impl Mixer {
             Message::Scene(scene) => {
                 self.scene = scene;
                 for (kind, p, _, faster) in scene.steady() {
-                    if self.voices.iter().any(|v| v.steady == Some((kind, p))) {
+                    if self.voices.iter().any(|v| v.steady.is_some_and(|s| is_same(s, (kind, p)))) {
                         continue;
                     }
                     let (samples, loudness) = match kind {
@@ -464,6 +470,18 @@ mod tests {
             (0..48000).for_each(|_| _ = mixer.frame());
         }
         assert!(mixer.voices.is_empty());
+    }
+
+    #[test]
+    fn fires_burn_on_as_the_ears_cross_the_seam() {
+        let mut mixer = Mixer::new(48000.0, vec![0.5; 10].into(), vec![0.0; 10].into(), vec![0.0; 10].into());
+        for x in [3, 3 - AROUND] {
+            let mut fires = [None; FIRES];
+            fires[0] = Some((IVec3::new(x, 0, 0), 1.0));
+            mixer.tell(Message::Scene(Scene { fires, ..SCENE }));
+            (0..4800).for_each(|_| _ = mixer.frame());
+            assert_eq!(mixer.voices.len(), 1);
+        }
     }
 
     #[test]

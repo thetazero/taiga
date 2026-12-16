@@ -520,11 +520,11 @@ impl World {
             && !self.bodies.iter().any(|body| body.distance(middle) < BY_LEAVES)
     }
 
-    /// Let one of the chunks that are due catch up.
+    /// Let one of the chunks that are due catch up: the one that waits the longest.
     pub(crate) fn tend_some(&mut self) {
         let now = steps(self.time);
         let due = |(pos, at): &(&ChunkPos, &i64)| **at < now && self.is_snowed(**pos) && self.is_surrounded(**pos);
-        let next = self.tended.iter().find(due).map(|(&pos, _)| pos);
+        let next = self.tended.iter().filter(due).min_by_key(|(pos, at)| (**at, pos.x, pos.z)).map(|(&pos, _)| pos);
         if let Some(pos) = next {
             self.tend(pos);
         }

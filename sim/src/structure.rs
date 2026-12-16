@@ -15,7 +15,7 @@ use crate::hash::HashSet;
 use crate::item::Item;
 use crate::places::{Places, same};
 use crate::player::{self, GRAVITY};
-use crate::players::chunks_from;
+use crate::players::{PlayerId, chunks_from};
 use crate::slides::STICKS;
 use crate::snow::STEEPEST;
 use crate::standing::add_up;
@@ -705,7 +705,8 @@ pub struct FallingBlock {
     speed: f32,
     /// What it gives if it doesn't stay a block.
     pub(crate) gives: Vec<(Item, Batch)>,
-    has_hurt: bool,
+    /// Each only once.
+    has_hurt: Vec<PlayerId>,
 }
 
 impl FallingBlock {
@@ -842,7 +843,7 @@ impl Sim {
             previous_pos: pos.into(),
             speed: 0.0,
             gives,
-            has_hurt: false,
+            has_hurt: Vec::new(),
         });
     }
 
@@ -859,10 +860,11 @@ impl Sim {
             let hurts = falling.block.weight() * falling.speed * HURTS;
             let animals = self.animals.all.iter().enumerate().filter(|(_, a)| falling.hits(a));
             hit.extend(animals.map(|(i, _)| (i, hurts, falling.middle())));
-            if !falling.has_hurt {
-                let before = hit_players.len();
-                hit_players.extend(players.iter().filter(|p| falling.touches(&p.1)).map(|p| (p.0, hurts)));
-                falling.has_hurt = hit_players.len() > before;
+            for (id, player) in &players {
+                if falling.touches(player) && !falling.has_hurt.contains(id) {
+                    falling.has_hurt.push(*id);
+                    hit_players.push((*id, hurts));
+                }
             }
         }
         let holds = |f: &mut FallingBlock| {

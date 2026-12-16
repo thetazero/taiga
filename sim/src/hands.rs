@@ -1409,13 +1409,12 @@ impl Sim {
     fn to_place(&self, pressed: bool) -> Option<(Block, Target)> {
         let target = self.target()?;
         let held = self.inventory.held();
-        let is_for_animal = |i: usize| {
-            let likes = |item: Item| self.animals.all[i].kind.likes(item) || item.vessel().is_some();
-            held.is_some_and(likes) || self.to_harness().is_some()
-        };
+        let is_fed = |i: usize| held.is_some_and(|item| self.animals.all[i].kind.likes(item));
         if self.line.is_some()
             || (held == Some(Item::Flour) && self.looks_at_water())
-            || self.animal_in_reach().is_some_and(is_for_animal)
+            || self.to_harness().is_some()
+            || self.animal_in_reach().is_some_and(is_fed)
+            || self.to_milk().is_some()
             || self.sled_in_reach().is_some()
             || self.boat_in_reach().is_some()
             || self.is_used(target, pressed)

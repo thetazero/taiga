@@ -137,19 +137,17 @@ fn clothes_wear_out_in_the_cold() {
     sim.inventory = dressed();
     // A spare, which isn't worn yet.
     sim.inventory.add(Item::LeatherHat, 1);
-    let run = |sim: &mut Sim, in_water: bool| {
+    let soak = |sim: &mut Sim| {
         for _ in 0..600 {
             sim.vitals = Default::default();
-            if in_water {
-                let p = sim.player.pos.floor().as_ivec3();
-                (0..2).for_each(|y| {
-                    sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
-                });
-            }
+            let p = sim.player.pos.floor().as_ivec3();
+            (0..2).for_each(|y| {
+                sim.world.set(p + glam::IVec3::Y * y, taiga_sim::Block::Water);
+            });
             sim.tick(&Input::default());
         }
     };
-    run(&mut sim, true);
+    soak(&mut sim);
     assert!(sim.heat.felt() < vitals::COMFORTABLE);
     let worn = |sim: &Sim| (CLOTHES_FROM..ARMOR).map(|i| sim.inventory.condition_in(i)).collect::<Vec<_>>();
     assert!(worn(&sim).iter().all(|c| c.is_some_and(|c| c < 1.0)), "{:?}", worn(&sim));
@@ -159,7 +157,7 @@ fn clothes_wear_out_in_the_cold() {
     let mut save = sim.save();
     save.state.inventory.slots.iter_mut().find(|s| s.slot == CLOTHES_FROM as u32).unwrap().worn = 2399;
     let mut sim = common::load(&save, 1).unwrap();
-    run(&mut sim, true);
+    soak(&mut sim);
     // The spare is put on.
     assert!(sim.inventory.wears(Item::LeatherHat) && sim.inventory.wears(Item::LeatherCoat));
     assert!(sim.inventory.condition_in(CLOTHES_FROM).is_some_and(|c| c > 0.9));
