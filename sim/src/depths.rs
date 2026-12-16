@@ -53,6 +53,16 @@ const ATTEMPTS: u32 = 4;
 const STEPS: i32 = 2;
 /// Halls are at least this wide from the middle.
 const HALL: f32 = 7.0;
+/// How much rock there is over spiders at least, in blocks: so much that they don't feel what's done up on the ground.
+pub(crate) const UNFELT: i32 = 45;
+/// How many halls have a nest of them, at most, how many live in one, and how far from each other those are, in blocks.
+const NESTS: usize = 3;
+const SPIDERS: [u32; 2] = [3, 5];
+const NESTS_APART: f32 = 45.0;
+/// How likely one lives by itself in any other place.
+const LONERS: f32 = 0.08;
+/// How far from the middle of a nest webs are.
+const WEBS: f32 = 10.0;
 
 /// The lowest and highest y of what's hollow, in a column.
 type Span = [i32; 2];
@@ -74,6 +84,15 @@ struct Place {
     height: f32,
 }
 
+/// Where cave spiders live.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SpiderNest {
+    /// On the floor, in the middle.
+    pub at: IVec3,
+    /// How many. One that's alone has no webs.
+    pub spiders: u32,
+}
+
 /// A deep cave system.
 pub struct System {
     /// Where to stand in front of it.
@@ -84,6 +103,7 @@ pub struct System {
     halls: HashMap<(i32, i32), i32>,
     /// The middles of the halls, on their floors.
     pub hall_middles: Vec<IVec3>,
+    pub nests: Vec<SpiderNest>,
 }
 
 impl System {
@@ -95,6 +115,7 @@ impl System {
             hollows: self.hollows.iter().map(|(&(x, z), spans)| ((x + by.x, z + by.y), spans.clone())).collect(),
             halls: self.halls.iter().map(|(&(x, z), &floor)| ((x + by.x, z + by.y), floor)).collect(),
             hall_middles: self.hall_middles.iter().map(|&p| p + by3).collect(),
+            nests: self.nests.iter().map(|n| SpiderNest { at: n.at + by3, ..*n }).collect(),
         }
     }
 
@@ -118,8 +139,34 @@ impl System {
                 } else if let Some(lying) = lying {
                     chunk.set(cx, floor, cz, lying);
                 }
+                let [low, high] = [floor + up, ceiling - down];
+                for (y, block) in self.webs(seed, (x, z), floor, [low, high]).into_iter().flatten() {
+                    chunk.set(cx, y, cz, block);
+                }
             }
         }
+    }
+
+    /// The webs and eggs in a column that's hollow from `low` to `high`, with rock under and over that. There are none where
+    /// one walks through.
+    fn webs(&self, seed: u32, (x, z): (i32, i32), floor: i32, [low, high]: Span) -> [Option<(i32, Block)>; 3] {
+        let far = |n: &SpiderNest| Vec2::new((n.at.x - x) as f32, (n.at.z - z) as f32).length();
+        let here = self.nests.iter().filter(|n| n.spiders > 1 && (n.at.y - floor).abs() <= 4).map(far);
+        let far = here.fold(f32::MAX, f32::min);
+        if far >= WEBS || high <= low || self.halls.get(&(x, z)) != Some(&floor) {
+            return [None; 3];
+        }
+        let random = |salt: u32| place_hash01(seed ^ 0x3EB ^ (salt << 12) ^ (floor as u32) << 20, x, z);
+        let dense = 1.0 - far / WEBS;
+        let on_floor = match random(0) {
+            r if r < 0.5 * dense * dense => Some(Block::SpiderEggs),
+            r if r < 0.6 * dense => Some(Block::Web),
+            _ => None,
+        };
+        // They hang down from the ceiling, some farther than others.
+        let hangs = random(1) < 1.2 * dense && high > low + 1;
+        let farther = hangs && random(2) < 0.5 && high > low + 4;
+        [on_floor.map(|b| (low, b)), hangs.then_some((high, Block::Web)), farther.then_some((high - 1, Block::Web))]
     }
 
     /// How high the rock is that stands on the floor of a column, and how far down it hangs from the ceiling. Both are only
@@ -326,7 +373,31 @@ impl<'a> Digger<'a> {
         }
         let halls = self.places.iter().filter(|p| p.radius >= HALL);
         let hall_middles = halls.map(|p| IVec3::new(p.at.x as i32, p.floor, p.at.y as i32)).collect();
-        Some(System { mouth: self.mouth, hollows: self.hollows, halls: self.halls, hall_middles })
+        let nests = self.settle_spiders(way_down);
+        Some(System { mouth: self.mouth, hollows: self.hollows, halls: self.halls, hall_middles, nests })
+    }
+
+    /// Nests in some of the halls from a place on, and spiders that live alone in other places.
+    fn settle_spiders(&mut self, from: usize) -> Vec<SpiderNest> {
+        let mut nests: Vec<SpiderNest> = Vec::new();
+        let places: Vec<_> = self.places[from..].to_vec();
+        let (halls, others): (Vec<_>, Vec<_>) = places.into_iter().partition(|p| p.radius >= HALL);
+        for (place, is_hall) in halls.into_iter().map(|p| (p, true)).chain(others.into_iter().map(|p| (p, false))) {
+            let at = IVec3::new(place.at.x as i32, place.floor, place.at.y as i32);
+            let luck = self.random.next();
+            // A pillar may stand there.
+            if !self.hollows.contains_key(&(at.x, at.z)) || self.top(at.x, at.z) - place.floor < UNFELT {
+                continue;
+            }
+            let apart = |n: &SpiderNest| n.at.as_vec3().distance(at.as_vec3()) > NESTS_APART;
+            if is_hall && nests.len() < NESTS && nests.iter().all(apart) {
+                let spiders = SPIDERS[0] + (luck * (SPIDERS[1] - SPIDERS[0] + 1) as f32) as u32;
+                nests.push(SpiderNest { at, spiders });
+            } else if luck < LONERS {
+                nests.push(SpiderNest { at, spiders: 1 });
+            }
+        }
+        nests
     }
 
     /// Wind down from the cave to where the galleries are.
@@ -705,11 +776,31 @@ mod tests {
     fn dripstone_never_makes_a_thin_pillar() {
         let halls = (0..3000).map(|x| ((x, 0), 20)).collect();
         let (hollows, hall_middles) = (HashMap::default(), Vec::new());
-        let system = System { mouth: IVec3::ZERO, hollows, halls, hall_middles };
+        let system = System { mouth: IVec3::ZERO, hollows, halls, hall_middles, nests: Vec::new() };
         let of = |x| system.dripstone(1, (x, 0), [20, 20 + x % 12]);
         assert!((0..3000).all(|x| of(x)[0] + of(x)[1] <= x % 12));
         assert!((0..3000).any(|x| of(x)[0] > 1) && (0..3000).any(|x| of(x)[1] > 1));
         assert_eq!(system.dripstone(1, (5000, 0), [20, 30]), [0; 2], "it's not in a hall");
+    }
+
+    #[test]
+    fn webs_are_only_in_nests_and_denser_in_the_middle() {
+        let halls = (0..40).flat_map(|x| (0..40).map(move |z| ((x, z), 20))).collect();
+        let nests = vec![
+            SpiderNest { at: IVec3::new(20, 20, 20), spiders: 4 },
+            SpiderNest { at: IVec3::new(3, 20, 3), spiders: 1 },
+        ];
+        let (mouth, hollows) = (IVec3::ZERO, HashMap::default());
+        let system = System { mouth, hollows, halls, hall_middles: Vec::new(), nests };
+        let count = |range: std::ops::Range<f32>| {
+            let cells = (0..40).flat_map(|x| (0..40).map(move |z| (x, z)));
+            let cells = cells.filter(|&(x, z)| range.contains(&((x - 20) as f32).hypot((z - 20) as f32)));
+            let each: Vec<_> = cells.map(|at| system.webs(1, at, 20, [20, 30]).iter().flatten().count()).collect();
+            each.iter().sum::<usize>() as f32 / each.len() as f32
+        };
+        assert!(count(0.0..4.0) > 2.0 * count(6.0..10.0) && count(6.0..10.0) > 0.0);
+        assert_eq!(count(10.0..40.0), 0.0);
+        assert_eq!(system.webs(1, (20, 20), 20, [20, 20]), [None; 3], "there's no room");
     }
 
     /// How far the roof over a hollow sags that's so wide, and goes on forever the other way.

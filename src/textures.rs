@@ -249,6 +249,10 @@ layers! {
     LarchPlanks,
     BirchPlanks,
     DeadPlanks,
+    Web,
+    SpiderEggs,
+    SpiderShell,
+    SpiderLeg,
 }
 
 use Layer::*;
@@ -327,6 +331,8 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
+        Block::Web => Web,
+        Block::SpiderEggs => SpiderEggs,
         _ if block.is_nest() => Nest,
         _ if block.is_hive() => Hive,
         Block::RockSalt => RockSalt,
@@ -538,6 +544,9 @@ pub const FUR: [u8; 21] = [
 
 /// Of ice dragons: their backs, their bellies, their wings, their horns and claws, and their eyes.
 pub const DRAGON: [u8; 5] = [DragonScales as u8, DragonBelly as u8, DragonWing as u8, Horn as u8, Beak as u8];
+
+/// Of cave spiders: their shells, their legs and their fangs.
+pub const SPIDER: [u8; 3] = [SpiderShell as u8, SpiderLeg as u8, Beak as u8];
 
 /// Of frost walkers.
 pub const SNOW: u8 = Snow as u8;
@@ -1185,7 +1194,7 @@ pub fn paint() -> Vec<Vec<Image>> {
         RUNNING.into_iter().flat_map(|layer| (1..RUN * RUN).map(move |i| (layer, i % RUN * size, i / RUN * size)));
     let image = |pixel: &dyn Fn(i32, i32) -> [u8; 4]| (0..size * size).map(|i| pixel(i % size, i / size)).collect();
     let layers = LAYERS.iter().map(|&layer| (layer, 0, 0)).chain(running).map(|(layer, left, top)| {
-        let thin = tall_grass(layer).is_some() || matches!(layer, LarchTwigs | Glass);
+        let thin = tall_grass(layer).is_some() || matches!(layer, LarchTwigs | Glass | Web);
         mips(image(&|x, y| pixel(layer, left + x, top + y)), thin)
     });
     let meats = Item::meats().map(|meat| mips(image(&|x, y| meat_pixel(meat, x, y)), false));
@@ -1224,6 +1233,18 @@ fn halve(image: &Image, thin: bool) -> Image {
             out
         })
         .collect()
+}
+
+/// Whether a thread of a web is at a pixel: from the middle out, and around that, sagging in between.
+fn is_thread(x: i32, y: i32) -> bool {
+    const SPOKES: f32 = 8.0;
+    let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+    let (far, angle) = (dx.hypot(dy), dy.atan2(dx) / std::f32::consts::TAU * SPOKES);
+    // How far it is from the nearest spoke, along the way around.
+    let off = (angle - angle.round()).abs();
+    let on_spoke = off * std::f32::consts::TAU / SPOKES * far < 0.5;
+    let ring = (far + 3.0 * (0.25 - off * off) - 0.75) % 3.2;
+    on_spoke || ring < 0.8
 }
 
 /// How far along breaking a block is when a pixel cracks, if it does. Cracks spread from the middle, and fork.
@@ -1997,6 +2018,25 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         // Thin skin between bones, darker toward the middle.
         DragonWing => rough(if x % 5 == 0 { [112, 144, 172] } else { [84, 112, 146] }, 0.1),
         Horn => rough([62, 72, 88], 0.12),
+        Web => {
+            return if is_thread(x, y) {
+                let [r, g, b] = rough([206, 210, 212], 0.08);
+                [r, g, b, 255]
+            } else {
+                [0; 4]
+            };
+        }
+        // Wound around them.
+        SpiderEggs => {
+            let wound = (x + 2 * y) % 5 == 0 || (2 * x - y).rem_euclid(7) == 0;
+            rough(if wound { [226, 226, 216] } else { [192, 190, 178] }, 0.08)
+        }
+        // Pale, as nothing sees it, with a darker mark along its back.
+        SpiderShell => {
+            let hair = if hash01(seed + 3, x, y / 2) < 0.25 { 0.82 } else { 1.0 };
+            shade(rough([150, 134, 124], 0.12), hair)
+        }
+        SpiderLeg => rough(if x % 5 == 4 { [78, 62, 58] } else { [116, 98, 90] }, 0.12),
         _ => unreachable!("it's a sprite"),
     };
     [color[0], color[1], color[2], 255]

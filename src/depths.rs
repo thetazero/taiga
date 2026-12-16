@@ -8,7 +8,7 @@ use taiga_sim::generate::ground;
 use taiga_sim::torus::off;
 
 pub const USAGE: &str = "taiga depths FILE.png SEED X Z
-       (draws the deep cave system that's nearest to a place, if there's one around: from above, with the deepest in blue, and from the side. Prints where its mouth and its halls are)";
+       (draws the deep cave system that's nearest to a place, if there's one around: from above, with the deepest in blue, and from the side. Prints where its mouth, its halls and its spiders are)";
 
 /// How far to look for one, in blocks.
 const FAR: i32 = 2000;
@@ -55,6 +55,9 @@ fn draw(file: &str, seed: u32, system: &System) {
     println!("mouth {}", system.mouth);
     for hall in &system.hall_middles {
         println!("hall {hall}");
+    }
+    for nest in &system.nests {
+        println!("{} cave spiders at {}", nest.spiders, nest.at);
     }
     // With the cave that it starts in.
     let mut hollows = system.hollows.clone();

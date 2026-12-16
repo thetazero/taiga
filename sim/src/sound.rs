@@ -26,7 +26,7 @@ pub enum Sound {
     /// The player's.
     Step(Material),
     Land(Material),
-    /// A wolf's step.
+    /// A wolf's step, or a spider that digs.
     Paw(Material),
     /// Still digging, or gnawing.
     Dig(Material),
@@ -104,6 +104,8 @@ pub enum Sound {
     WingBeat,
     /// It breathes cold.
     ColdBreath,
+    /// A cave spider felt someone.
+    Hiss,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

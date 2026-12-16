@@ -30,7 +30,7 @@ const TOLD_REACH: f32 = 12.0;
 /// Seconds the button is held before more is taken out of a crate or off a rack, so that a click isn't.
 const TAKE_MORE: f32 = 0.4;
 /// Seconds between hits.
-const HIT_INTERVAL: f32 = 0.5;
+pub(crate) const HIT_INTERVAL: f32 = 0.5;
 /// Seconds that the button is held to throw a spear or shoot rather than stab or hit, and after which the arm is raised.
 const AIM: f32 = 0.3;
 const RAISE: f32 = 0.1;
@@ -273,6 +273,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Branches => (0.8, Some((Tool::Axe, 0.4))),
         Block::Stump => (1.5, Some((Tool::Axe, 0.4))),
         _ if block.is_dug_out() => (0.4, Some((Tool::Shovel, 0.15))),
+        Block::Web => (1.2, Some((Tool::Knife, 0.35))),
+        Block::SpiderEggs => (0.6, Some((Tool::Knife, 0.3))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
         _ if block.rails().is_some() || block.is_ladder() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
@@ -311,6 +313,8 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if let Some(harvest) = block.harvest() => harvest,
         Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
         Block::LooseDirt => vec![],
+        Block::Web => vec![(Item::Fiber, 1)],
+        Block::SpiderEggs => vec![(Item::Fiber, 2)],
         Block::Lodge => {
             vec![
                 (Item::Stick, 1),
@@ -358,7 +362,7 @@ impl Block {
             || self.snowy_grass().is_some()
             || (self.is_crop() && !self.is_ripe_crop())
             || (self.is_bush() && !self.is_ripe_bush());
-        self.is_plant() && !self.is_nest() && !self.is_hive() && !only_dug
+        self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
     }
 }
 
@@ -881,8 +885,11 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves, and nests of bees hang on trunks.
-        let breaks =
-            |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive()) || b.is_campfire() || b.rails().is_some();
+        let breaks = |b: Block| {
+            (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web)
+                || b.is_campfire()
+                || b.rails().is_some()
+        };
         if !left.is_solid() {
             if let Some(on_it) = self.world.at(above)
                 && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
@@ -1524,7 +1531,8 @@ impl Sim {
 
 /// Whether what's placed where this is takes its place.
 fn gives_way(block: Block) -> bool {
-    block.is_plant() || block.is_thin_snow() || block == Block::LooseDirt
+    // Or it would be easy to get out of webs.
+    (block.is_plant() && !block.is_spun()) || block.is_thin_snow() || block == Block::LooseDirt
 }
 
 #[cfg(test)]

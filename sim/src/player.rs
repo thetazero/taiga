@@ -1,5 +1,6 @@
 use crate::body::{Body, GAP, STEP, columns_between, step_up};
 use crate::ladders::Hold;
+use crate::spiders::{HELD, SAGS};
 use crate::{Block, Point, TICK, World, chunk, eases, heading, ladders, load};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -281,6 +282,8 @@ impl Player {
         } else {
             4.0
         };
+        let webbed = !swimming && world.is_webbed(&self.body());
+        let (speed, grip) = if webbed { (speed * HELD, GRIP) } else { (speed, grip) };
         let blend = eases(grip);
         // Wading counts too.
         let current = if self.aboard { Vec3::ZERO } else { self.current(world) };
@@ -297,10 +300,13 @@ impl Player {
             let target = if input.jump { SWIM_UP_SPEED } else { -SINK_SPEED };
             self.velocity.y += (target - self.velocity.y) * eases(WATER_DRAG);
         } else {
-            if input.jump && self.on_ground {
+            if input.jump && self.on_ground && !webbed {
                 self.velocity.y = JUMP_SPEED;
             }
             self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-MAX_FALL_SPEED);
+        }
+        if webbed {
+            self.velocity.y = self.velocity.y.clamp(-SAGS, SAGS);
         }
         // Also where it's too shallow to swim.
         let wades = || self.on_ground && !self.aboard && world.is_in_water(self.pos + Vec3::Y * 0.02);

@@ -3,6 +3,7 @@
 mod birds;
 mod deer;
 mod dragon;
+mod spider;
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -781,7 +782,7 @@ pub fn all() -> Vec<Sound> {
         Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Cut, Eat, Snap, Howl, Growl,
         Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
-    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap, Roar, WingBeat, ColdBreath]);
+    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap, Roar, WingBeat, ColdBreath, Hiss]);
     all.push(Seet);
     for (i, kind) in Kind::SONGBIRDS.into_iter().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -847,6 +848,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Roar => dragon::roar(random),
         Sound::WingBeat => dragon::wing_beat(random),
         Sound::ColdBreath => dragon::cold_breath(random),
+        Sound::Hiss => spider::hiss(random),
     };
     normalize(&mut out);
     out
@@ -902,6 +904,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Roar => (1.0, 260.0),
         Sound::WingBeat => (0.6, 90.0),
         Sound::ColdBreath => (0.75, 70.0),
+        Sound::Hiss => (0.6, 45.0),
     }
 }
 
