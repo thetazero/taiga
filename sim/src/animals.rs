@@ -946,11 +946,12 @@ impl Animal {
         self.until_turn = if random.next() < 0.5 { 0.0 } else { random.between(RESTS.0, RESTS.1) };
     }
 
-    /// It was hurt from here: it fights who did it, if someone did, or runs.
+    /// It was hurt from here: it fights who did it, if someone did, or runs. It's wild again if that was a player.
     fn blame(&mut self, who: Option<Who>, at: Point) {
         self.since_hit = 0.0;
         self.warned_of = None;
         self.flees_from = at;
+        self.life.tame &= !matches!(who, Some(Who::Player(_)));
         if let Some(who) = who.filter(|_| self.fights()) {
             self.anger_at(who, at, HURT_ANGRY);
         }

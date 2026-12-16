@@ -1,5 +1,5 @@
-//! Tame deer and geese. One that someone feeds by hand is tame from then on: it isn't afraid of players, and comes to
-//! those that hold out something to eat. It has to be looked after:
+//! Tame deer and geese. One that someone feeds by hand is tame until a player hits it: it isn't afraid of players, and
+//! comes to those that hold out something to eat. Others that see one hit stay tame. It has to be looked after:
 //!
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to.
 //! - It doesn't know where to shelter from the cold: see `cold`.
@@ -246,6 +246,32 @@ mod tests {
         let mut animal = Animal::at(kind, sim.player.pos);
         (animal.life.tame, animal.food) = (true, food);
         (sim, animal)
+    }
+
+    #[test]
+    fn only_one_that_a_player_hits_is_wild_again() {
+        let (mut sim, deer) = with(Kind::Deer, 0.6);
+        sim.animals.all = vec![deer.clone(), deer];
+        let tame = |sim: &Sim| [0, 1].map(|i| sim.animals.all[i].life.tame);
+        sim.hurt(0, 0.1, Vec3::X, None, sim.player.pos);
+        assert_eq!(tame(&sim), [true, true], "something fell on it");
+        sim.hurt_as_player(0, 0.1, Vec3::X);
+        assert_eq!(tame(&sim), [false, true]);
+        assert!(sim.animals.all[0].fear > 0.0);
+    }
+
+    #[test]
+    fn one_that_is_wild_again_gets_rid_of_its_sled() {
+        let (mut sim, mut deer) = with(Kind::Deer, 0.6);
+        deer.life.id = 1;
+        sim.sleds.push(crate::Sled::at(deer.pos, 0.0));
+        sim.sleds[0].pulled = Some(Puller::Animal(1));
+        sim.animals.all = vec![deer];
+        sim.tick_sleds();
+        assert!(sim.sleds[0].pulled.is_some());
+        sim.hurt_as_player(0, 0.1, Vec3::X);
+        sim.tick_sleds();
+        assert!(sim.sleds[0].pulled.is_none());
     }
 
     #[test]

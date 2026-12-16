@@ -12,6 +12,20 @@ pub(crate) const SMELLS: f32 = 60.0;
 const MUFFLES: f32 = 8.0;
 /// How far off grown predators are heard, in blocks: as far as the player when they walk.
 pub(crate) const HUNTER_NOISE: f32 = 9.0;
+/// How far off players are heard who run, and who stand still, in blocks, and how much less far when they're crouched.
+const RUN_NOISE: f32 = 14.0;
+const STILL_NOISE: f32 = 5.0;
+const SNEAKS: f32 = 0.5;
+
+/// How far off a player is heard, in blocks.
+fn player_noise(moves: bool, runs: bool, crouched: bool) -> f32 {
+    let upright = match (moves, runs) {
+        (false, _) => STILL_NOISE,
+        (true, true) => RUN_NOISE,
+        (true, false) => HUNTER_NOISE,
+    };
+    if crouched { upright * SNEAKS } else { upright }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Who {
@@ -35,25 +49,20 @@ pub(crate) struct Creature {
     pub noise: f32,
     /// Whether it's on its way somewhere.
     pub moves: bool,
-    /// Whether it's a player who's crouched.
-    pub sneaks: bool,
     /// What a player holds out, unless they run.
     pub offers: Option<Item>,
 }
 
 impl Creature {
     pub fn player(someone: Someone) -> Self {
-        // It's heard from farther when it runs.
-        let noise = match someone.input {
-            input if input.walk == Vec2::ZERO => 5.0,
-            input if someone.player.runs(&input) => 14.0,
-            _ => HUNTER_NOISE,
-        };
-        let Someone { id, player, .. } = someone;
-        let offers = someone.inventory.held().filter(|_| noise <= HUNTER_NOISE);
-        let (who, seen_at, sneaks) = (Who::Player(id), player.eye(1.0), player.crouched > 0.5);
-        let moves = someone.input.walk != Vec2::ZERO || someone.input.jump;
-        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise, moves, sneaks, offers }
+        let Someone { id, player, input, .. } = someone;
+        let walks = input.walk != Vec2::ZERO;
+        let runs = walks && player.runs(&input);
+        let noise = player_noise(walks, runs, player.crouched > 0.5);
+        let offers = someone.inventory.held().filter(|_| !runs);
+        let (who, seen_at) = (Who::Player(id), player.eye(1.0));
+        let moves = walks || input.jump;
+        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise, moves, offers }
     }
 
     /// Which player it is, if it's one.
@@ -75,7 +84,6 @@ impl Creature {
             seen_at: animal.middle(),
             noise: HUNTER_NOISE,
             moves: animal.velocity.length() > 0.1,
-            sneaks: false,
             offers: None,
         }
     }
@@ -152,5 +160,34 @@ impl Sim {
         }
         animal.foe = Some(foe);
         noticed.then_some(there)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Input, made};
+
+    #[test]
+    fn who_crouches_is_heard_from_half_as_far() {
+        assert_eq!(player_noise(true, false, true), HUNTER_NOISE / 2.0);
+        assert_eq!(player_noise(false, false, true), STILL_NOISE / 2.0);
+        assert_eq!(player_noise(true, true, false), RUN_NOISE);
+    }
+
+    #[test]
+    fn all_prey_lets_those_nearer_who_crouch() {
+        let mut sim = made::sim(1, 1);
+        sim.doing = Input { walk: Vec2::Y, ..Input::default() };
+        for kind in [Kind::Deer, Kind::Hare, Kind::Goose, Kind::Grouse] {
+            let mut animal = Animal::at(kind, sim.player.pos);
+            animal.pos.x += HUNTER_NOISE * kind.wary() * 0.75;
+            let mut is_heard = |crouched| {
+                sim.player.crouched = crouched;
+                let players: Vec<_> = sim.everyone().map(Creature::player).collect();
+                animal.hears_any(&players, 1.0).is_some()
+            };
+            assert_eq!([0.0, 1.0].map(&mut is_heard), [true, false], "{kind:?}");
+        }
     }
 }
