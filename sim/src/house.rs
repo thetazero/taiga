@@ -69,6 +69,9 @@ impl Block {
         if let Some(on) = self.ladder() {
             return self.hung_on(spin(on, turns));
         }
+        if let Some(trapdoor) = self.trapdoor() {
+            return self.hinged_on(spin(trapdoor.hinge, turns));
+        }
         let torch = self.torch().and_then(|t| Torch { on: spin(t.on, turns), ..t }.block());
         torch.unwrap_or_else(|| self.turned(spin(self.axis(), turns)))
     }

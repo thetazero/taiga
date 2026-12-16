@@ -321,6 +321,7 @@ fn lies_around_what_stands_in_it() {
         Block::Gate,
         Block::OpenGate,
         Block::OpenDoor,
+        Block::OpenTrapdoor,
         Block::Campfire,
         Block::Mill,
         Block::Cast,

@@ -13,6 +13,7 @@ use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
 use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
+use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::FULL;
 use taiga_sim::wood::Wood;
 use taiga_sim::{Block, Chunk, ChunkPos, Item, World, wind};
@@ -222,11 +223,8 @@ impl Padded {
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
                 trunks.push(wind::trunk(&column[..=top as usize]));
-                // Torches and ladders can be high up on a wall that's in another column, and open gates and doors on each
-                // other.
-                let hangs = |b: Block| {
-                    b.torch().is_some() || b.is_ladder() || b.in_spruce() == Block::OpenGate || b.is_open_door()
-                };
+                // Torches and ladders can be high up on a wall that's in another column, and what's open on each other.
+                let hangs = |b: Block| b.torch().is_some() || b.is_ladder() || b.is_opened();
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
@@ -310,10 +308,10 @@ impl Padded {
         p.y > self.shade[Self::column(p) as usize] || (self.sees_sky(p) && (within.y..2).all(is_open))
     }
 
-    /// Whether stairs or a slab fill an eighth of a cell.
+    /// Whether stairs or a slab fill an eighth of a cell. Trapdoors are too thin to.
     fn is_in_cut(&self, at: IVec3) -> bool {
         let (p, block) = (cell_of(at), self.get(cell_of(at)));
-        light::is_cut(block) && self.light.filled(p, block) & eighth(at & 1) != 0
+        block.is_cut() && self.light.filled(p, block) & eighth(at & 1) != 0
     }
 
     /// Whether there are stairs or slabs near a face, so that what's in front of it isn't all whole cells.
@@ -473,6 +471,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block.is_door() {
         return add_door(mesh, blocks, origin, p, block);
+    }
+    if let Some(trapdoor) = block.trapdoor() {
+        return add_trapdoor(mesh, blocks, origin, p, block, trapdoor);
     }
     if let Some(bed) = block.bed() {
         return add_bed(mesh, blocks, origin, p, bed);
@@ -1164,6 +1165,34 @@ fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
         }
     }
     mesh.solid[leaf..].iter_mut().for_each(|vertex| vertex.tex[1] |= SWINGS);
+}
+
+/// Boards in a frame, held together from below, with hinges and a ring to pull it up by.
+fn add_trapdoor(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, trapdoor: Trapdoor) {
+    let base = (origin + p).as_vec3();
+    let wood = block.wood().unwrap_or_default();
+    let (boards, frame, iron) = (textures::layer(block, 0), textures::trim(wood), textures::CHAR);
+    // What's over a shut one doesn't light what's under it.
+    let (over, under) = (plain_light(blocks, p + IVec3::Y), plain_light(blocks, p));
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8| {
+        let Part { min, max, .. } = trapdoor.place(min.into(), max.into());
+        for face in FACES {
+            let lit = if face.0 == IVec3::Y && !trapdoor.open { over } else { under };
+            add_side(&mut mesh.solid, [min, max], face, layer, from_corner([min, max], face), lit, |p| base + p);
+        }
+    };
+    // From the hinges, down from the top, and to the side.
+    const RIM: f32 = 0.11;
+    const DEEP: f32 = 0.03;
+    for (from, to) in [(0.0, RIM), (1.0 - RIM, 1.0)] {
+        add([from, 0.0, 0.0], [to, LID, 1.0], frame);
+        add([RIM, 0.0, from], [1.0 - RIM, LID, to], frame);
+    }
+    add([RIM, DEEP, RIM], [1.0 - RIM, LID - DEEP, 1.0 - RIM], boards);
+    for (from, to) in [(0.24, 0.32), (0.68, 0.76)] {
+        add([0.02, DEEP - 0.018, from], [0.5, LID - DEEP + 0.018, to], iron);
+    }
+    add([0.72, DEEP - 0.018, 0.43], [0.8, LID - DEEP + 0.018, 0.57], iron);
 }
 
 /// How the corner of a face is lit, from the four cells in front that meet

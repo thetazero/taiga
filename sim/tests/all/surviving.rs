@@ -831,6 +831,7 @@ fn coal_and_anything_made_of_wood_burn() {
     let [plank, stick] = [Item::Block(Block::Planks), Item::Stick].map(|i| i.fuel().unwrap());
     let blocks = [
         (Block::Door, 3.0 * plank),
+        (Block::Trapdoor, 2.0 * plank),
         (Block::Bed, 3.0 * plank),
         (Block::Stairs, 0.75 * plank),
         (Block::Slab, 0.5 * plank),

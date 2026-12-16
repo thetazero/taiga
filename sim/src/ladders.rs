@@ -102,7 +102,7 @@ impl Player {
     fn ladder_at(&self, world: &World) -> Option<(IVec3, IVec3)> {
         let at = |up: f32| {
             let p = (self.pos + Vec3::Y * up).floor().as_ivec3();
-            Some((p, world.at(p)?.ladder()?))
+            Some((p, world.climbed_at(p)?))
         };
         at(0.0).or_else(|| at(HOLDS_AT))
     }
@@ -115,7 +115,7 @@ impl Player {
     /// Get hold of the ladder that they hang on, or let go.
     pub(crate) fn hold_on(&mut self, world: &World) {
         let at = self.ladder_at(world).filter(|_| self.hangs(world)).map(|(p, on)| {
-            let goes_on = |up: &i32| world.at(p + IVec3::Y * *up).and_then(Block::ladder) == Some(on);
+            let goes_on = |up: &i32| world.climbed_at(p + IVec3::Y * *up) == Some(on);
             let parts = (0..=REACHES).take_while(goes_on).count();
             let top = p.as_vec3() + Vec3::new(0.5, parts as f32, 0.5) + on.as_vec3() * 0.5;
             (top.into(), on)

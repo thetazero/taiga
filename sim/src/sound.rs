@@ -154,6 +154,7 @@ impl Material {
             }
             _ if block.is_beehive()
                 || block.is_door()
+                || block.trapdoor().is_some()
                 || block.is_log()
                 || block.is_campfire()
                 || block.bed().is_some() =>

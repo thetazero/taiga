@@ -84,7 +84,7 @@ impl Block {
     }
 
     fn stands(self) -> bool {
-        (self.is_solid() && self != Block::Mound) || self.is_open_door() || self.in_fence()
+        (self.is_solid() && self != Block::Mound) || self.is_opened() || self.in_fence()
     }
 
     /// The strength of what's made of other things, and weighs what those do.
@@ -102,7 +102,8 @@ impl Block {
             Cast | Pot | Mill => 15.0,
             _ if self.turner().is_some() || self.engine().is_some() => 40.0,
             Window | Crate | Chest | Bellows | Rack | OpenGate => 10.0,
-            _ if self.is_fence() || self.is_door() || self.bed().is_some() || self.is_beehive() => 10.0,
+            _ if self.is_fence() || self.is_door() || self.trapdoor().is_some() => 10.0,
+            _ if self.bed().is_some() || self.is_beehive() => 10.0,
             _ => return None,
         })
     }

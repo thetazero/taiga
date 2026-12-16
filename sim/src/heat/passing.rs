@@ -57,6 +57,7 @@ fn find_material(block: Block) -> Option<Material> {
         }
         _ if block.is_planks() => (0.22, 100.0),
         Block::Door | Block::DoorTop | Block::Bellows => (0.22, 100.0),
+        _ if block.is_shut_trapdoor() => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window | Block::Glass => (2.0, 20.0),
         // The best there is.

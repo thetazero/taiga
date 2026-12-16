@@ -72,6 +72,7 @@ fn is_hard(block: Block) -> bool {
         || block.is_rock()
         || block.is_bricks()
         || block.is_planks()
+        || block.is_shut_trapdoor()
         || matches!(block.in_spruce(), Block::Door | Block::DoorTop)
 }
 

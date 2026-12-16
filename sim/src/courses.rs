@@ -1048,7 +1048,7 @@ impl World {
                     if (y as f32) < to {
                         if block.is_wet() {
                             highest = Some(p);
-                        } else if todo.raise && !block.is_open_door() && block.in_spruce() != Block::OpenGate {
+                        } else if todo.raise && !block.is_opened() {
                             self.set(p, Block::Water);
                             highest = Some(p);
                         }
