@@ -69,6 +69,8 @@ fn smoke_and_cold_calm_bees() {
 #[test]
 fn honey_is_made_while_flowers_bloom_and_eaten_in_winter() {
     let (mut sim, _) = at_hive(SUMMER, 1.0);
+    // They stay in when it rains.
+    sim.forced_weather = taiga_sim::Forced::named("clear");
     let flower = sim.player.pos.floor().as_ivec3();
     let made = |sim: &mut Sim, flowers: f32| {
         let before = sim.hives[0].honey;
@@ -80,10 +82,7 @@ fn honey_is_made_while_flowers_bloom_and_eaten_in_winter() {
         sim.hives[0].honey - before
     };
     let (none, few, many) = (made(&mut sim, 0.0), made(&mut sim, 5.0), made(&mut sim, 50.0));
-    // In the rain they stay in, with some seeds.
-    if sim.hives[0].out {
-        assert!(none == 0.0 && few > 0.0 && many > 2.0 * few, "{none} {few} {many}");
-    }
+    assert!(sim.hives[0].out && none == 0.0 && few > 0.0 && many > 2.0 * few, "{none} {few} {many}");
     let (mut sim, _) = at_hive(MIDWINTER, 1.0);
     wait(&mut sim, 5.0);
     assert!(!sim.hives[0].out && sim.hives[0].honey < 1.0 && sim.hives[0].bees);

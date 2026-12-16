@@ -5,6 +5,7 @@ use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
 use crate::settings::{Setting, Settings};
 use glam::Vec2;
 use std::path::{Path, PathBuf};
+use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds::{self, Saved};
 use taiga_sim::{LONGEST_PASSWORD, Nearby, Rules};
 
@@ -112,7 +113,7 @@ struct Button {
     action: Action,
 }
 
-const WIDTH: f32 = 280.0;
+const WIDTH: f32 = 340.0;
 /// How many letters fit in a button.
 const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
@@ -234,9 +235,13 @@ impl Menu {
                 ]
             }
             Page::Load => {
+                let date = |day| {
+                    let (year, day) = year_and_day(day);
+                    format!("Year {year}, day {day}")
+                };
                 let world = |w: &Saved| Button {
                     label: w.name.chars().take(NAME).collect(),
-                    note: w.day.map_or_else(String::new, |day| format!("Day {day}")),
+                    note: w.day.map_or_else(String::new, date),
                     action: Action::Load(w.path.clone()),
                 };
                 let back = button("Back", Action::Show(Page::Main));
@@ -812,6 +817,15 @@ mod tests {
         menu.is_joining = true;
         assert!(menu.erase());
         assert_eq!(menu.password.chars().count(), LONGEST_PASSWORD);
+    }
+
+    #[test]
+    fn the_longest_name_fits_next_to_the_day() {
+        let mut menu = with_worlds(1);
+        (menu.worlds[0].name, menu.worlds[0].day) = ("W".repeat(NAME), Some(24 * 11));
+        let button = &menu.buttons()[0];
+        assert_eq!(button.note, "Year 10, day 24");
+        assert!(button.label.len() + 1 + button.note.len() <= LETTERS);
     }
 
     #[test]

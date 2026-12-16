@@ -1,6 +1,6 @@
 # Moving a house to another world
 
-A world is a `.taiga` file, which also has the land that was generated in it. Older ones are a `.txt` file, and have their land in a `.land` file next to it. Those from before that have none: they're a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt those. Instead, Claude moves the house, and the player, to a new world by hand when asked to. To find the house, the land is generated again: the house is what differs from it. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of `saves/`.
+A world is a `.taiga` file, which also has the land that was generated in it. Older ones are a `.txt` file, and have their land in a `.land` file next to it. Those from before that have none: they're a seed and what the player changed, so when world generation changes, the land moves under their house. The game doesn't adapt those. Instead, Claude moves the house, and the player, to a new world by hand when asked to. To find the house, the land is generated again: the house is what differs from it. None of this opens a window, and none of it changes the old save: work on a copy anyway, outside of the folder that the game has its worlds in: `saves` in the one that the README gives.
 
 `taiga` below is `cargo run --release --`.
 
@@ -55,4 +55,4 @@ taiga house move --save SAVE [--land land.txt] --from X,Z,X,Z [--seed SEED] --at
 
 To bring another house along, do it again with `--into NEW` instead of `--seed`, and another `--out`. Then the players and the date are already there.
 
-Take the same screenshots of the new world, compare them, and try another spot if it doesn't look right. Then put the new save in `saves/`, under a name that isn't taken.
+Take the same screenshots of the new world, compare them, and try another spot if it doesn't look right. Then put the new save in the game's `saves`, under a name that isn't taken.

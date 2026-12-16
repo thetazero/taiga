@@ -377,7 +377,7 @@ fn only_who_crouches_fits_into_a_low_gap() {
         assert!(far > 0.3 && far < 1.0 && sim.player.crouched == 1.0, "{far} with {slab:?}");
         assert!(!sim.player.is_stuck(&sim.world));
         // How far down they are isn't saved.
-        let mut sim = Sim::load(&sim.save(), 4).unwrap();
+        let mut sim = common::load(&sim.save(), 4).unwrap();
         sim.collapses = false;
         let far = walk(&mut sim, 30, run);
         assert!(far > 0.3 && sim.player.crouched == 1.0, "{far} with {slab:?}, loaded");

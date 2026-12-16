@@ -1,8 +1,9 @@
 //! Engine cars: a frame on wheels with a cab, and the boiler that's on it once an engine is fitted. Their wheels turn as far
-//! as they roll.
+//! as they roll. All but the wheels is made of plain boxes, like the rest of the game.
 
 use crate::light::Level;
 use crate::mesh::{Lit, Vertex, add_beam, add_box};
+use crate::sleds;
 use crate::textures;
 use glam::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -23,8 +24,9 @@ const CRANK: f32 = 0.15;
 const ROD: f32 = 1.95;
 /// The floor of the cab, and what's beside the boiler, which is over the wheels.
 const FLOOR: (f32, f32) = (0.83, 0.89);
-/// The middle of the boiler, and where it ends in the cab.
-const BOILER: f32 = 1.3;
+/// How high the top of the boiler is, how far to the sides it is, and where it ends in the cab.
+const BOILER: f32 = 1.69;
+const BOILER_WIDE: f32 = 0.4;
 const BOILER_BACK: f32 = 0.56;
 /// Where the cab starts, how far to the sides its walls are, and how high they and its roof are.
 const CAB: f32 = 0.62;
@@ -32,9 +34,7 @@ const CAB_WIDE: f32 = 0.88;
 const WALLS: f32 = 1.5;
 const ROOF: f32 = 2.74;
 /// Where the top of the chimney is.
-pub const CHIMNEY: Vec3 = Vec3::new(0.0, 2.52, -1.43);
-/// How far apart the ends of the boxes that something round is made of are, so that they don't flicker.
-const UNEVEN: f32 = 0.003;
+pub const CHIMNEY: Vec3 = Vec3::new(0.0, 2.52, -1.38);
 
 struct Builder<'a, P> {
     out: &'a mut Vec<Vertex>,
@@ -58,17 +58,9 @@ impl<P: Fn(Vec3) -> Vec3> Builder<'_, P> {
         [-1.0, 1.0].into_iter().for_each(|side| self.beside(side, x, y, z, layer, shade));
     }
 
-    /// Something round with twelve sides, from one point to another.
-    fn round(&mut self, from: Vec3, to: Vec3, radius: f32, layer: u8, shade: f32) {
-        const BOXES: u8 = 6;
-        let (turn, long) = (Quat::from_rotation_arc(Vec3::Z, (to - from).normalize()), from.distance(to));
-        let step = PI / f32::from(BOXES);
-        let wide = radius * (step / 2.0).tan();
-        for i in (0..BOXES).map(f32::from) {
-            let around = turn * Quat::from_rotation_z(i * step);
-            let (min, max) = (Vec3::new(-wide, -radius, i * UNEVEN), Vec3::new(wide, radius, long - i * UNEVEN));
-            add_box(self.out, min, max, layer, self.lit.times(shade), |p| (self.place)(from + around * p));
-        }
+    /// Something square that stands upright, around a point seen from above.
+    fn upright(&mut self, [x, z]: [f32; 2], half: f32, y: [f32; 2], layer: u8, shade: f32) {
+        self.add([x - half, y[0], z - half], [x + half, y[1], z + half], layer, shade);
     }
 
     fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, layer: u8, shade: f32) {
@@ -81,26 +73,24 @@ impl<P: Fn(Vec3) -> Vec3> Builder<'_, P> {
         add_box(self.out, min.into(), max.into(), textures::EMBERS, lit, &self.place);
     }
 
-    /// A wheel with spokes, turned by so much.
+    /// A wheel, turned by so much, with its hub.
     fn wheel(&mut self, x: f32, z: f32, angle: f32) {
-        const SIDES: u8 = 12;
-        let steel = textures::STEEL;
         let middle = Vec3::new(x, AXLE, z);
+        let place = |p: Vec3| (self.place)(middle + Quat::from_rotation_x(angle) * p);
         // Its corners are as far out as it's round.
-        let (wide, flat) = (PI / f32::from(SIDES)).sin_cos();
-        let (wide, flat) = (WHEEL * wide, WHEEL * flat);
-        for i in 0..SIDES {
-            let turn = Quat::from_rotation_x(angle + f32::from(i) * TAU / f32::from(SIDES));
-            let half = 0.045 - f32::from(i % 2) * UNEVEN;
-            let place = |p: Vec3| (self.place)(middle + turn * p);
-            let (min, max) = (Vec3::new(-half, flat - 0.07, -wide), Vec3::new(half, flat, wide));
-            add_box(self.out, min, max, steel, self.lit.times(0.8), place);
-            if i % 2 == 0 {
-                let (min, max) = (Vec3::new(-0.02, 0.04, -0.022), Vec3::new(0.02, flat - 0.06, 0.022));
-                add_box(self.out, min, max, steel, self.lit.times(0.55), place);
-            }
-        }
-        self.round(middle - Vec3::X * 0.055, middle + Vec3::X * 0.055, 0.085, steel, 0.5);
+        let flat = WHEEL * (PI / 8.0).cos();
+        sleds::wheel(self.out, flat, textures::STEEL, self.lit.times(0.8), place);
+        let half = Vec3::new(0.06, 0.09, 0.09);
+        add_box(self.out, -half, half, textures::STEEL, self.lit.times(0.5), place);
+    }
+
+    /// What holds the rods on a wheel, which turns with it.
+    fn pin(&mut self, side: f32, z: f32, angle: f32, out_to: f32) {
+        let middle = Vec3::new(0.0, AXLE, z) + pin(angle, side);
+        let place = |p: Vec3| (self.place)(middle + Quat::from_rotation_x(angle) * p);
+        let [from, to] = [0.34, out_to].map(|x| x * side);
+        let (min, max) = (Vec3::new(from.min(to), -0.05, -0.05), Vec3::new(from.max(to), 0.05, 0.05));
+        add_box(self.out, min, max, textures::STEEL, self.lit.times(0.6), place);
     }
 }
 
@@ -141,37 +131,29 @@ fn chassis<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>, angle: f32) {
         b.add([-WHEELS, AXLE - 0.04, z - 0.04], [WHEELS, AXLE + 0.04, z + 0.04], steel, 0.45);
         for side in [-1.0, 1.0] {
             b.wheel(side * WHEELS, z, angle);
-            let pin = Vec3::new(0.0, AXLE, z) + pin(angle, side);
-            let out_to = if z > 0.0 { DRIVES + 0.0405 } else { JOINS + 0.04 };
-            b.round(pin + Vec3::X * side * 0.34, pin + Vec3::X * side * out_to, 0.04, steel, 0.6);
+            b.pin(side, z, angle, if z > 0.0 { DRIVES + 0.045 } else { JOINS + 0.045 });
         }
     }
     for side in [-1.0, 1.0] {
         let held = Vec3::new(side * JOINS, AXLE, 0.0) + pin(angle, side);
         let long = Vec3::Z * (CAR_AXLE + 0.05);
-        b.beam(held - long, held + long, 0.026, steel, 1.0);
+        b.beam(held - long, held + long, 0.032, steel, 1.0);
     }
-    // Beside the boiler, with an edge that hangs down.
-    b.both([0.3, 0.82], FLOOR.into(), [-end, CAB], steel, 0.6);
-    b.both([0.78, 0.825], [FLOOR.0 - 0.06, FLOOR.1 + 0.004], [-end - 0.004, CAB], steel, 0.8);
+    // Beside the boiler.
+    b.both([0.3, 0.82], [FLOOR.0 - 0.04, FLOOR.1], [-end, CAB], steel, 0.7);
     // What the boiler rests on.
     for z in [-1.5, -0.1] {
         b.add([-0.3, FLOOR.0 - 0.1, z], [0.3, FLOOR.1 + 0.02, z + 0.16], steel, 0.5);
     }
-    // In front: what pushes the snow aside.
-    for side in [-1.0f32, 1.0] {
-        let (tip, back) = (Vec3::new(0.0, 0.0, -1.93), Vec3::new(side * 0.72, 0.0, -1.68));
-        let apart = if side > 0.0 { 0.002 } else { 0.0 };
-        let turn = Quat::from_rotation_arc(Vec3::X * side, (back - tip).normalize());
-        let long = tip.distance(back);
-        for (i, y) in [0.07, 0.165, 0.26].map(|y| y + apart).into_iter().enumerate() {
-            // Each is further back than the one below it.
-            let z = 0.02 * i as f32 + apart;
-            let (from, to) =
-                (Vec3::new((side * long).min(0.0), y, z), Vec3::new((side * long).max(0.0), y + 0.09, z + 0.05));
-            let shade = if i == 1 { 0.62 } else { 0.72 };
-            add_box(b.out, from, to, steel, b.lit.times(shade), |p| (b.place)(tip + turn * p));
-        }
+    // In front: what pushes the snow aside, in steps.
+    for (i, wide) in [0.24, 0.48, 0.72].into_iter().enumerate() {
+        let i = i as f32;
+        b.add(
+            [-wide, 0.07 + i * 0.004, -1.94 + i * 0.08],
+            [wide, 0.34 - i * 0.004, -1.66 - i * 0.004],
+            steel,
+            0.75 - i * 0.07,
+        );
     }
 }
 
@@ -183,35 +165,28 @@ fn cab<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>) {
         let z = CAB + i as f32 * 0.222;
         b.add([-CAB_WIDE, FLOOR.0, z], [CAB_WIDE, FLOOR.1, z + 0.212], boards, 0.9);
     }
-    b.both(
-        [CAB_WIDE - 0.01, CAB_WIDE + 0.045],
-        [FLOOR.0 - 0.06, FLOOR.1 + 0.02],
-        [CAB - 0.02, back + 0.01],
-        steel,
-        0.6,
-    );
-    // Its walls, with steel along the top.
-    let high = (WALLS - FLOOR.1) / 3.0;
-    for y in (0..3).map(|i| FLOOR.1 + i as f32 * high) {
+    // Its walls.
+    let high = (WALLS - FLOOR.0) / 3.0;
+    for y in (0..3).map(|i| FLOOR.0 - 0.01 + i as f32 * high) {
         let y = [y, y + high - 0.012];
-        b.both([CAB_WIDE - 0.02, CAB_WIDE + 0.03], y, [CAB + 0.03, back - 0.03], boards, 0.95);
-        b.add([-CAB_WIDE + 0.03, y[0], back - 0.05], [CAB_WIDE - 0.03, y[1], back], boards, 0.9);
+        b.both([CAB_WIDE - 0.03, CAB_WIDE + 0.03], y, [CAB + 0.03, back - 0.03], boards, 0.95);
+        b.add([-CAB_WIDE + 0.03, y[0], back - 0.06], [CAB_WIDE - 0.03, y[1], back], boards, 0.9);
     }
-    let top = [WALLS - 0.015, WALLS + 0.035];
-    b.both([CAB_WIDE - 0.035, CAB_WIDE + 0.042], top, [CAB, back - 0.06], steel, 0.6);
-    b.add([-CAB_WIDE, top[0] + 0.002, back - 0.065], [CAB_WIDE, top[1] + 0.002, back + 0.012], steel, 0.6);
     // In front, it's open over the boiler and higher beside it.
-    b.both([0.5, CAB_WIDE - 0.03], [FLOOR.1, 1.76], [CAB - 0.01, CAB + 0.04], boards, 0.85);
-    b.both([0.47, CAB_WIDE - 0.03], [1.75, 1.8], [CAB - 0.02, CAB + 0.055], steel, 0.6);
-    for z in [CAB + 0.01, back - 0.035] {
-        b.both([CAB_WIDE - 0.04, CAB_WIDE + 0.048], [FLOOR.1 - 0.01, ROOF - 0.01], [z - 0.04, z + 0.04], steel, 0.5);
-        b.add([-CAB_WIDE, ROOF - 0.08, z - 0.03], [CAB_WIDE, ROOF - 0.006, z + 0.03], steel, 0.45);
+    b.both([BOILER_WIDE + 0.05, CAB_WIDE - 0.03], [FLOOR.1, 1.76], [CAB - 0.01, CAB + 0.05], boards, 0.85);
+    for z in [CAB + 0.02, back - 0.045] {
+        b.both(
+            [CAB_WIDE - 0.065, CAB_WIDE + 0.06],
+            [FLOOR.0 - 0.05, ROOF - 0.01],
+            [z - 0.0625, z + 0.0625],
+            steel,
+            0.5,
+        );
     }
     // Its roof, which is higher in the middle.
     let (from, to) = (CAB - 0.12, back + 0.07);
-    b.both([0.6, 0.99], [ROOF - 0.02, ROOF + 0.04], [from, to], steel, 0.55);
-    b.add([-0.64, ROOF + 0.015, from - 0.005], [0.64, ROOF + 0.075, to + 0.005], steel, 0.62);
-    b.add([-0.3, ROOF + 0.05, from - 0.01], [0.3, ROOF + 0.1, to + 0.01], steel, 0.68);
+    b.both([0.6, 0.99], [ROOF - 0.03, ROOF + 0.04], [from, to], steel, 0.55);
+    b.add([-0.62, ROOF - 0.026, from - 0.005], [0.62, ROOF + 0.1, to + 0.005], steel, 0.65);
     // The driver's bench.
     let top = CAR_FRAME.1.y + BENCH;
     b.add([-0.45, top - 0.07, 1.14], [0.45, top, 1.62], boards, 1.0);
@@ -220,74 +195,48 @@ fn cab<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>) {
 
 /// What the steam pushes, and the rods that turn the wheels with that.
 fn cylinders<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>, angle: f32) {
-    let (steel, copper) = (textures::STEEL, textures::metal(Metal::Copper));
+    let steel = textures::STEEL;
+    b.both([0.45, 0.73], [AXLE - 0.15, FLOOR.0 - 0.03], [-1.63, -1.22], steel, 0.5);
     for side in [-1.0, 1.0] {
-        let at = |z: f32| Vec3::new(side * 0.58, AXLE + 0.02, z);
-        b.round(at(-1.63), at(-1.24), 0.16, steel, 0.6);
-        b.round(at(-1.645), at(-1.59), 0.175, copper, 0.9);
-        b.round(at(-1.28), at(-1.225), 0.175, copper, 0.9);
         let on = |z: f32| Vec3::new(side * DRIVES, AXLE, z);
         let pin = pin(angle, side);
         let pushed = pushed_at(pin);
-        b.beam(on(-1.26), on(pushed), 0.022, steel, 1.0);
-        b.beam(on(pushed), on(CAR_AXLE) + pin.with_x(0.0), 0.03, steel, 0.95);
-        let x = [DRIVES - 0.036, DRIVES + 0.036];
-        b.beside(side, x, [AXLE - 0.05, AXLE + 0.05], [pushed - 0.06, pushed + 0.06], steel, 0.7);
-        // What keeps it level.
-        for y in [AXLE - 0.085, AXLE + 0.055] {
-            b.beside(side, [DRIVES - 0.028, DRIVES + 0.028], [y, y + 0.03], [-1.25, -0.68], steel, 0.5);
-        }
-        b.beside(side, [DRIVES - 0.033, DRIVES + 0.033], [AXLE - 0.1, FLOOR.0 + 0.01], [-0.69, -0.64], steel, 0.5);
+        b.beam(on(-1.26), on(pushed), 0.028, steel, 1.0);
+        b.beam(on(pushed), on(CAR_AXLE) + pin.with_x(0.0), 0.035, steel, 0.95);
+        let x = [DRIVES - 0.045, DRIVES + 0.045];
+        b.beside(side, x, [AXLE - 0.06, AXLE + 0.06], [pushed - 0.06, pushed + 0.06], steel, 0.7);
     }
-    // The chests over them that let steam in.
-    b.both([0.45, 0.71], [AXLE + 0.12, FLOOR.0 + 0.01], [-1.57, -1.3], steel, 0.5);
 }
 
 /// With its firebox at the cab, and its chimney in front. `fuel` is how much of what it holds is in it, 0 to 1.
 fn boiler<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>, fuel: f32) {
     let (steel, copper) = (textures::STEEL, textures::metal(Metal::Copper));
-    let at = |z: f32| Vec3::new(0.0, BOILER, z);
-    b.round(at(-1.18), at(0.0), 0.41, steel, 0.5);
-    for z in [-1.12, -0.76, -0.4, -0.08] {
-        b.round(at(z), at(z + 0.05), 0.425, copper, 0.9);
+    let mut along = |wide: f32, z: [f32; 2], layer: u8, shade: f32| {
+        // What's wider is higher as well.
+        let over = wide - BOILER_WIDE;
+        b.add([-wide, FLOOR.1 - 0.02 - over, z[0]], [wide, BOILER + over, z[1]], layer, shade);
+    };
+    along(BOILER_WIDE, [-1.12, 0.0], steel, 0.55);
+    for z in [-1.0, -0.2] {
+        along(BOILER_WIDE + 0.03, [z, z + 0.0625], copper, 0.9);
     }
-    // In front, where the smoke goes up, with its door.
-    b.round(at(-1.66), at(-1.16), 0.44, steel, 0.3);
-    b.round(at(-1.69), at(-1.6), 0.36, steel, 0.42);
-    b.round(at(-1.72), at(-1.65), 0.07, copper, 0.9);
-    for y in [-0.16, 0.12] {
-        b.add([-0.34, BOILER + y, -1.705], [0.12, BOILER + y + 0.04, -1.64], steel, 0.75);
-    }
-    b.beam(at(-1.73) + Vec3::new(-0.1, -0.1, 0.0), at(-1.73) + Vec3::new(0.1, 0.1, 0.0), 0.014, steel, 1.0);
-    let up = |y: f32, z: f32| Vec3::new(0.0, y, z);
-    let (top, z) = (CHIMNEY.y, CHIMNEY.z);
-    b.round(up(1.68, z), up(1.8, z), 0.17, steel, 0.4);
-    b.round(up(1.75, z), up(top - 0.05, z), 0.125, steel, 0.35);
-    b.round(up(top - 0.14, z), up(top, z), 0.175, copper, 0.9);
-    b.round(up(top - 0.06, z), up(top + 0.0195, z), 0.12, textures::CHAR, 0.6);
-    // The dome, where the steam gathers, and what lets out too much of it.
-    b.round(up(1.66, -0.56), up(1.75, -0.56), 0.214, copper, 0.75);
-    b.round(up(1.7, -0.56), up(1.92, -0.56), 0.17, copper, 0.95);
-    b.round(up(1.88, -0.56), up(1.98, -0.56), 0.11, copper, 1.0);
-    for x in [-0.09, 0.09] {
-        let at = |y: f32| Vec3::new(x, y, 0.26);
-        b.round(at(1.7), at(1.88), 0.04, copper, 0.9);
-        b.round(at(1.86), at(1.91), 0.055, steel, 0.6);
-    }
-    // Rails to hold on to.
-    for side in [-1.0, 1.0] {
-        let at = |z: f32| Vec3::new(side * 0.49, BOILER + 0.16, z);
-        b.beam(at(-1.5), at(CAB), 0.014, steel, 1.0);
-        for z in [-1.4, -0.6, 0.2] {
-            b.beam(at(z) - Vec3::X * side * 0.12, at(z), 0.018, steel, 0.8);
-        }
-    }
-    // The firebox, down to its grate, which glows between the wheels.
-    b.round(at(-0.03), at(BOILER_BACK), 0.46, steel, 0.4);
-    b.add([-0.455, FLOOR.0 + 0.02, -0.02], [0.455, BOILER, BOILER_BACK - 0.02], steel, 0.4);
+    // In front, where the smoke goes up, and at the cab, where the fire is.
+    along(BOILER_WIDE + 0.05, [-1.66, -1.1], steel, 0.33);
+    along(BOILER_WIDE + 0.05, [-0.06, BOILER_BACK], steel, 0.42);
+    // The door in front, with its knob.
+    let middle = (FLOOR.1 + BOILER) / 2.0;
+    b.add([-0.3, middle - 0.28, -1.7], [0.3, middle + 0.28, -1.64], steel, 0.5);
+    b.add([-0.0625, middle - 0.0625, -1.75], [0.0625, middle + 0.0625, -1.69], copper, 0.9);
+    let (top, at) = (CHIMNEY.y, [CHIMNEY.x, CHIMNEY.z]);
+    b.upright(at, 0.125, [BOILER, top - 0.05], steel, 0.35);
+    b.upright(at, 0.1875, [top - 0.1875, top], copper, 0.9);
+    b.upright(at, 0.125, [top - 0.06, top + 0.01], textures::CHAR, 0.6);
+    // The dome, where the steam gathers.
+    b.upright([0.0, -0.56], 0.1875, [BOILER - 0.01, BOILER + 0.25], copper, 0.95);
+    // The grate, which glows between the wheels.
     b.add([-0.34, 0.5, 0.02], [0.34, FLOOR.0 + 0.03, 0.52], steel, 0.35);
-    // And its door, which the driver feeds it through.
-    let (bottom, half, high, z) = (BOILER - 0.3, 0.17, 0.22, BOILER_BACK);
+    // The firebox's door, which the driver feeds it through.
+    let (bottom, half, high, z) = (1.0, 0.17, 0.22, BOILER_BACK);
     b.add([-half, bottom, z - 0.05], [half, bottom + high, z + 0.012], textures::CHAR, 1.0);
     b.both([half - 0.005, half + 0.04], [bottom - 0.04, bottom + high + 0.04], [z - 0.05, z + 0.035], steel, 0.7);
     for y in [bottom - 0.035, bottom + high - 0.005] {
@@ -301,9 +250,15 @@ fn boiler<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>, fuel: f32) {
         }
     }
     // A gauge, whose needle goes from the left to the right with how much fuel there is.
-    let gauge = |z: f32| Vec3::new(0.0, BOILER + 0.2, BOILER_BACK + z);
-    b.round(gauge(-0.03), gauge(0.05), 0.085, copper, 0.95);
-    b.round(gauge(0.0), gauge(0.0705), 0.065, textures::EGGSHELL, 1.0);
+    let gauge = |z: f32| Vec3::new(0.0, 1.5, BOILER_BACK + z);
+    for (half, from, to, layer) in [(0.095, -0.03, 0.05, copper), (0.07, 0.0, 0.07, textures::EGGSHELL)] {
+        b.add(
+            (gauge(from) - Vec3::new(half, half, 0.0)).into(),
+            (gauge(to) + Vec3::new(half, half, 0.0)).into(),
+            layer,
+            1.0,
+        );
+    }
     let (up, right) = (PI * (1.0 - fuel.clamp(0.0, 1.0))).sin_cos();
     b.beam(gauge(0.074), gauge(0.074) + Vec3::new(right, up, 0.0) * 0.05, 0.008, textures::CHAR, 0.6);
 }

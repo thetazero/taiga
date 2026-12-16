@@ -14,7 +14,7 @@ use crate::lairs::{self, Lair};
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::young::Life;
-use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,8 @@ const COLDS: u8 = 8;
 
 /// How fast ice is thrown and falls, in blocks per second, and per second squared, and after how many seconds it's gone.
 const THROWN: f32 = 26.0;
+/// How quickly its breath follows whom it's after: not as fast as they run.
+const FOLLOWS: f32 = 1.5;
 const FALLS: f32 = 7.0;
 const GONE: f32 = 6.0;
 
@@ -166,6 +168,12 @@ pub fn size(years: f32) -> f32 {
 /// How many times as much health as a bear one this big has.
 pub(crate) fn toughness(size: f32) -> f32 {
     size.powf(1.5)
+}
+
+/// How many of something the carcass of one this big gives, if one that has just hatched gives so many: what fills it, like
+/// meat, goes by its volume, in 3 dimensions, and its hide by its surface, in 2.
+pub(crate) fn yields(hatched: u32, size: f32, dimensions: i32) -> u32 {
+    (hatched as f32 * size.powi(dimensions)).round() as u32
 }
 
 /// How much health each attack takes.
@@ -533,8 +541,7 @@ impl Sim {
             let (lasts, starts, rests) = attack.strike.times();
             let before = attack.time;
             attack.time += TICK;
-            // It follows whom it breathes on, if not as fast as they run.
-            let follows = if before < starts { 1.0 } else { 0.025 };
+            let follows = if before < starts { 1.0 } else { eases(FOLLOWS) };
             let way = (target.at - from).normalize_or(attack.way);
             attack.way = attack.way.lerp(way, follows).normalize_or(way);
             if (before..attack.time).contains(&starts) {
@@ -738,9 +745,7 @@ impl Sim {
         let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
         let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
         cells.sort_by_key(|c| (c.y, c.length_squared()));
-        let takes = |world: &World, p: IVec3| {
-            world.at(p).is_some_and(|b| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::Water)
-        };
+        let takes = |world: &World, p: IVec3| world.at(p).is_some_and(|b| b.can_be_crushed() || b == Block::Water);
         let sides = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
         let mut is_first = true;
         for p in cells.into_iter().map(|c| middle + c) {
@@ -830,6 +835,23 @@ mod tests {
             assert!(damage(strike, old) > 1.5 * damage(strike, young), "{strike:?}");
         }
         assert!(Strike::ALL.into_iter().all(|strike| reach(strike, old) > 1.5 * reach(strike, young)));
+    }
+
+    #[test]
+    fn bigger_ones_give_more_and_old_ones_an_absurd_amount_of_meat() {
+        let gives = |years: f32| {
+            let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+            dragon.life = Life::aged(years);
+            let [meat, _, bones, hide, _] = dragon.gives().map(|g| g.1);
+            [meat, bones, hide]
+        };
+        let ages = [0.0, 10.0, MATURE, 100.0, OLDEST].map(gives);
+        assert_eq!(ages[0], [8, 8, 4]);
+        for i in 0..3 {
+            assert!(ages.is_sorted_by(|a, b| a[i] < b[i]), "{ages:?}");
+        }
+        let [meat, _, hide] = ages[4];
+        assert!(meat > 500 && hide < meat / 5, "{ages:?}");
     }
 
     #[test]

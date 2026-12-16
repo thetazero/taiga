@@ -238,8 +238,7 @@ impl Sim {
         };
         if let Some(time) = fish.leap {
             if fish.leap(world, time) {
-                // Other splashes scare fish.
-                self.make_noise(Sound::Plop, fish.pos);
+                self.make_noise(Sound::Leap, fish.pos);
             }
             return None;
         }

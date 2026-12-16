@@ -2,7 +2,7 @@
 //! water that's much warmer than the air, and what ice dragons breathe.
 
 use crate::light::Lights;
-use crate::mesh::Vertex;
+use crate::mesh::{Vertex, wave};
 use crate::{dragons, engines, friends, hand, sleds};
 use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
@@ -140,6 +140,14 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
             rise(&CANDLE, &way, at, time, placed.flame(), &mut puffs);
         }
     }
+    for (at, foot, candle) in sim.candles_on_tables().filter(|c| c.2.lit && c.2.kind.smoke() > 0.0) {
+        if eye.distance(foot) < CANDLE_SEEN {
+            let mut way = path(sim, at);
+            way.truncate(CANDLE_RISE + 1);
+            way[0] = foot + Vec3::Y * candle.kind.tip();
+            rise(&CANDLE, &way, at, time, candle.flame(), &mut puffs);
+        }
+    }
     let others = friends::torch_tips(sim, t).map(|(tip, kind, high)| (tip.raw(), kind, high));
     let own = hand::torch_tips(sim, t)
         .into_iter()
@@ -186,7 +194,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
         for (p, thick) in room.smoke() {
             for i in 0..IN_CELL {
                 let random = |n: i32| hash01(n as u32, p.x * 31 + p.z, p.y * IN_CELL + i);
-                let sway = |n: i32| 0.25 * (time as f32 % 1000.0 * (0.3 + 0.3 * random(n)) + 7.0 * random(n + 3)).sin();
+                let sway = |n: i32| 0.25 * wave(time, 0.3 + 0.3 * random(n), 7.0 * random(n + 3));
                 let at = Vec3::new(random(0), random(1), random(2)) * 0.6 + 0.2;
                 let pos = p.as_vec3() + at + Vec3::new(sway(3), 0.4 * sway(4), sway(5));
                 puffs.push(Puff { pos, size: 0.5, alpha: 0.55 * thick, what: What::Smoke });
