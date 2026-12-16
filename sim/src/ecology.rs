@@ -1208,10 +1208,10 @@ impl Ecology {
     /// Eggs hatch if their mother is alive. Nests fall apart in winter.
     fn hatch(&mut self, time: f64) {
         let mothers = self.mothers();
-        // Those of tame ones are for whoever keeps them.
+        // Those of tame ones are for whoever keeps them, but go bad like any others.
         let tame: HashSet<u32> = self.roamers.iter().filter(|r| r.life.tame).map(|r| r.life.id).collect();
-        for nest in self.nests.iter_mut().filter(|n| !tame.contains(&n.mother)) {
-            let Some(&pos) = mothers.get(&nest.mother) else {
+        for nest in &mut self.nests {
+            let Some(&pos) = mothers.get(&nest.mother).filter(|_| !tame.contains(&nest.mother)) else {
                 nest.eggs.retain(|laid| time - laid < SPOILS);
                 continue;
             };
@@ -1513,6 +1513,19 @@ mod tests {
                 assert!(young.iter().all(|r| r.life.is_young() && r.life.mother == id && id > 0));
             }
         }
+    }
+
+    #[test]
+    fn eggs_of_tame_ones_do_not_hatch_but_go_bad() {
+        let mut e = Ecology::on(made::land(1));
+        let (kind, life) = (Kind::Goose, Life { id: 1, tame: true, ..Life::default() });
+        let (pos, health) = (Vec2::ZERO.into(), kind.health());
+        e.roamers = vec![Roamer { kind, pos, food: 0.9, health, hibernating: false, life, near: None, carries: None }];
+        e.nests.push(Nest { eggs: vec![WINTER, WINTER + DAY], ..Nest::new(kind, 1, pos) });
+        e.hatch(WINTER + HATCHES);
+        assert_eq!((e.roamers.len(), e.nests[0].eggs.len()), (1, 2));
+        e.hatch(WINTER + SPOILS);
+        assert_eq!((e.roamers.len(), &e.nests[0].eggs[..]), (1, &[WINTER + DAY][..]));
     }
 
     #[test]
