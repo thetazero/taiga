@@ -112,7 +112,8 @@ const ROOMY: f32 = 1000.0;
 const GNATS: f32 = 0.06;
 /// How many of the bats, beetles and salamanders that are missing in a cave turn up in it from nowhere in a step: 1.6% a
 /// day, grown. For every `ROOMY` blocks of floor in an empty cave, that's a beetle every 8 days, a bat every 12 and a
-/// salamander every 80. Those have young, so it takes about a year until half as many live there as usual.
+/// salamander every 80. Those have young, so about half as many bats and beetles as usual live there after a year, and
+/// salamanders after two: see `report_emptied_caves`.
 const TURNS_UP: f32 = 0.0005;
 
 /// How much `Food::Tidbits` there is in the richest area, and besides that in one that's all woods.
