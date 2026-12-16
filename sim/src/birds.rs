@@ -364,7 +364,8 @@ impl Sim {
         if from.is_some() && self.ticks < bird.looked[Aim::Perch as usize] {
             return false;
         }
-        let player = self.nearest(bird.pos).player.pos;
+        let far = |p: &Point| p.distance_squared(bird.pos);
+        let player = self.positions_up().into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(bird.pos);
         let random = &mut self.animals.random;
         let roost =
             if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, bird.pos, random) } else { None };
@@ -452,7 +453,7 @@ impl Sim {
             bird.step(&self.world, Vec3::ZERO, false);
             return true;
         }
-        let players = self.positions();
+        let players = self.positions_up();
         let Some(to) = self.world.snow_bed_near(bird.pos, &players, &mut self.animals.random) else {
             return false;
         };

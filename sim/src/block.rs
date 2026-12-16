@@ -1144,6 +1144,15 @@ impl Block {
         matches!(self, Block::Mound | Block::LooseDirt)
     }
 
+    /// Whether there's nothing but what comes there by itself: air, water, snow, plants or loose dirt. Rails, torches, open
+    /// doors and the like aren't solid either, but someone put them there.
+    pub(crate) fn is_wild_or_air(self) -> bool {
+        matches!(self, Block::Air | Block::Water | Block::ThinIce)
+            || self.is_snow()
+            || self.is_plant()
+            || self.is_dug_out()
+    }
+
     /// Rocks, nuggets or sticks lying on the ground.
     pub fn is_litter(self) -> bool {
         matches!(self, Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Sticks)

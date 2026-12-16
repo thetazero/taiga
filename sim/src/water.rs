@@ -98,6 +98,11 @@ impl Block {
     }
 }
 
+/// Whether a block is still there once water comes into its cell: it goes through open doors and gates, and under ice.
+fn lets_water_in(block: Block) -> bool {
+    block.is_open_door() || block.in_spruce() == Block::OpenGate || block == Block::Water || block.is_frozen()
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Kind {
     /// Its water comes and goes.
@@ -1016,8 +1021,7 @@ impl World {
 
     /// Let water into a cell. It goes through an open door or gate, and under ice, and washes anything else away.
     fn wet(&mut self, p: IVec3) {
-        let stays = |b: Block| b.is_open_door() || b == Block::OpenGate || b == Block::Water || b.is_frozen();
-        if !self.at(p).is_some_and(stays) {
+        if !self.at(p).is_some_and(lets_water_in) {
             self.set(p, Block::Water);
         }
     }
@@ -1126,5 +1130,15 @@ mod tests {
         };
         assert!(is_same_run(&run(16010.3), &run(16010.3 - AROUND as f32)));
         assert!(!is_same_run(&run(16010.3), &run(16018.3)));
+    }
+
+    #[test]
+    fn water_leaves_open_doors_and_gates_of_any_wood() {
+        for block in [Block::OpenGate, Block::OpenDoor, Block::OpenDoorTop] {
+            for wood in crate::wood::Wood::ALL {
+                assert!(lets_water_in(block.of_wood(wood)), "{block:?}, {wood:?}");
+            }
+        }
+        assert!(!lets_water_in(Block::Rails) && !lets_water_in(Block::Air));
     }
 }

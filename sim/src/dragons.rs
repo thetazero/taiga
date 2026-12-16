@@ -333,8 +333,16 @@ impl World {
         let (low, high) = (low.floor().as_ivec3(), high.floor().as_ivec3());
         let cells = (low.x..=high.x).flat_map(|x| (low.z..=high.z).map(move |z| (x, z)));
         for p in cells.flat_map(|(x, z)| (low.y..=high.y).map(move |y| IVec3::new(x, y, z))) {
-            if self.snow_at(p).is_some_and(|s| s.0 > 2) {
-                self.set(p, Block::of_snow(0, false));
+            if self.snow_at(p).is_none_or(|s| s.0 <= 2) {
+                continue;
+            }
+            // What stands in the snow stays.
+            if self.buried(p) > 0 {
+                self.bury(p, 0);
+                self.keep_changes(ChunkPos::of_block(p.x, p.z));
+                self.log_change(p, false);
+            } else {
+                self.set(p, Block::Air);
             }
         }
     }
@@ -738,8 +746,11 @@ impl Sim {
         let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
         let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
         cells.sort_by_key(|c| (c.y, c.length_squared()));
+        // Not its own egg, nor what bees or birds live in.
+        let is_home = |b: Block| b.is_nest() || b.is_hive();
         let takes = |world: &World, p: IVec3| {
-            world.at(p).is_some_and(|b| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::Water)
+            let gives_way = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::Water;
+            world.at(p).is_some_and(|b| gives_way(b) && !is_home(b))
         };
         let sides = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
         let mut is_first = true;
@@ -855,5 +866,25 @@ mod tests {
             }
             assert!(nearest < 1.0, "{to}: {nearest}");
         }
+    }
+
+    #[test]
+    fn its_ice_spares_nests_and_what_stands_in_snow_stays() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.tick(&crate::Input::default());
+        let p = IVec3::new(0, crate::made::GROUND + 1, 0);
+        let nest = Kind::IceDragon.nest_with(1);
+        sim.world.set(p - IVec3::Y, Block::Stone);
+        sim.world.set(p, nest);
+        sim.world.set(p + IVec3::X, Block::Air);
+        sim.freeze_around(p, 1.5);
+        assert_eq!([p, p + IVec3::X].map(|p| sim.world.at(p)), [Some(nest), Some(Block::IceBlock)]);
+
+        let fence = p + IVec3::new(0, 0, 4);
+        sim.world.set(fence, Block::Fence);
+        sim.world.bury(fence, 6);
+        let dragon = Animal::at(Kind::IceDragon, fence.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        sim.world.push_snow_aside(&dragon, Vec3::X, false);
+        assert_eq!((sim.world.at(fence), sim.world.buried(fence)), (Some(Block::Fence), 0));
     }
 }

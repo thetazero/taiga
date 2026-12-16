@@ -419,6 +419,11 @@ impl Sled {
         self.middle() + self.turned(1.0) * seat
     }
 
+    /// Whether it's in water that's over its floor.
+    pub(crate) fn is_wet(&self, world: &World) -> bool {
+        world.is_in_water(self.pos + Vec3::Y * CART_FRAME.1.y)
+    }
+
     /// Whether there's room for the head of someone in it, if it's there.
     fn has_headroom(&self, world: &World, pos: Point) -> bool {
         let head = Body { pos: pos + Vec3::Y * (RIDDEN_HEIGHT - HEAD), width: HEAD, height: HEAD, sinks: 0 };
@@ -856,7 +861,7 @@ impl Sim {
         } else {
             sled.has_headroom(&self.world, sled.pos)
         };
-        if !has_room || self.is_wet(sled) {
+        if !has_room || sled.is_wet(&self.world) {
             return;
         }
         self.let_go();
@@ -878,13 +883,9 @@ impl Sim {
         self.sleds.iter().find(|s| s.rider == Some(self.id)).map(Sled::seat)
     }
 
-    fn is_wet(&self, sled: &Sled) -> bool {
-        self.world.is_in_water(sled.pos + Vec3::Y * CART_FRAME.1.y)
-    }
-
     /// Whether the player sits in a cart that went into water.
     pub(crate) fn rides_into_water(&self) -> bool {
-        self.sleds.iter().any(|s| s.rider == Some(self.id) && self.is_wet(s))
+        self.sleds.iter().any(|s| s.rider == Some(self.id) && s.is_wet(&self.world))
     }
 
     /// Get out of a cart, next to it if there's room, rather than in its way. Returns whether they were in one.

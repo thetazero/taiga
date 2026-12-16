@@ -167,7 +167,7 @@ impl World {
         let on = self.at(top + IVec3::Y)?;
         let roof = |b: Block| b.is_solid() && !b.is_leaves() && !b.is_snow();
         let under_sky = (1..8).all(|dy| !self.at(top + IVec3::Y * dy).is_some_and(roof));
-        let open = (!on.is_solid() || on.is_snow()) && !on.is_water() && !on.is_campfire();
+        let open = (!on.is_solid() || on.is_snow()) && !on.is_water() && !on.is_campfire() && on.rails().is_none();
         (y > self.level(p.x, p.z) && under_sky && open && self.at(top)?.is_diggable()).then_some(y)
     }
 
@@ -263,7 +263,7 @@ impl World {
                 self.set(p, self.left_without(p));
             }
             return;
-        } else if !here.is_solid() || here.is_snow() {
+        } else if here.is_wild_or_air() {
             self.bury(p, 0);
             self.set(p, was);
         } else {
@@ -592,5 +592,25 @@ impl Sim {
             self.block_noise(Sound::Break, Block::Dirt, p);
         }
         self.animals.burrows[burrow].dug = kept;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_was_put_in_a_burrow_is_not_buried() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (crate::made::GROUND + 5);
+        let after =
+            [Block::Rails, Block::Campfire, Block::OpenGate, Block::Air, Block::Shrub, Block::LooseDirt].map(|block| {
+                world.set(p, block);
+                world.fill_in(p, Block::Dirt);
+                world.at(p).unwrap()
+            });
+        assert_eq!(after[..3], [Block::Rails, Block::Campfire, Block::OpenGate]);
+        assert_eq!(after[3..], [Block::Dirt; 3]);
     }
 }

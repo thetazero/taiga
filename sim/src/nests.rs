@@ -117,7 +117,7 @@ impl Kind {
     }
 
     /// Its nest, with so many eggs in it.
-    fn nest_with(self, eggs: u8) -> Block {
+    pub(crate) fn nest_with(self, eggs: u8) -> Block {
         let empty = if self.nests() == Some(Site::Lair) { Block::DragonNest } else { Block::Nest };
         empty.plus(eggs.min(self.clutch()))
     }
@@ -252,7 +252,7 @@ impl Sim {
         let site = nest.kind.nests()?;
         let (x, z) = (nest.pos.x.floor() as i32, nest.pos.z.floor() as i32);
         self.world.chunk(ChunkPos::of_block(x, z))?;
-        let players = self.positions();
+        let players = self.positions_up();
         if site == Site::Lair {
             let lair = self.world.land.lair_near(nest.pos, dragons::RANGE).or_else(|| {
                 let mother = self.animals.living().find(|a| a.life.id == nest.mother);
@@ -329,7 +329,7 @@ impl Sim {
         };
         let is_lair = nest.kind.nests() == Some(Site::Lair);
         let is_free = block.is_nest()
-            || !block.is_solid() && !block.is_water() && block.torch().is_none() && !block.is_ladder()
+            || !block.is_solid() && !block.is_water() && block.is_wild_or_air()
             || is_lair && block.is_snow();
         if !under.is_solid() || !is_free || (nest.shown && !block.is_nest()) {
             if block.is_nest() {

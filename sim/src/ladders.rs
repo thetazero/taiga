@@ -87,7 +87,15 @@ impl World {
     /// A block changed. If water took what was put there, that isn't lost.
     pub(crate) fn wash_away(&mut self, p: IVec3, before: Block, after: Block) {
         if after.is_water() && (before.is_ladder() || before.rails().is_some() || before.is_campfire()) {
-            self.washed_away.push((p, before.as_carried()));
+            self.loose.push((p, before.as_carried()));
+        }
+    }
+
+    /// What was under a cell is gone. Rails and campfires come loose then.
+    pub(crate) fn loosen(&mut self, p: IVec3) {
+        if let Some(block) = self.at(p).filter(|b| b.rails().is_some() || b.is_campfire()) {
+            self.loose.push((p, block.as_carried()));
+            self.set(p, Block::Air);
         }
     }
 }
@@ -149,9 +157,9 @@ impl Sim {
         room(pos).then(|| (pos, held.hung_on(on)))
     }
 
-    /// Ladders come down when their wall is gone, and what water took floats up.
+    /// Ladders come down when their wall is gone, and what came loose can be picked up.
     pub(crate) fn tick_ladders(&mut self) {
-        for (p, block) in std::mem::take(&mut self.world.washed_away) {
+        for (p, block) in std::mem::take(&mut self.world.loose) {
             self.drop_item(Item::Block(block), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
         }
         for p in std::mem::take(&mut self.world.unhung) {
@@ -210,7 +218,7 @@ mod tests {
             world.set(p, block);
             world.set(p, Block::Water);
         }
-        let taken: Vec<_> = world.washed_away.iter().map(|(_, block)| *block).collect();
+        let taken: Vec<_> = world.loose.iter().map(|(_, block)| *block).collect();
         assert_eq!(taken, [Block::SteelRails, Block::PineLadder, Block::Campfire]);
     }
 
@@ -223,5 +231,18 @@ mod tests {
             }
         }
         assert_eq!(Block::ALL.iter().filter(|b| b.is_ladder()).count(), Wood::ALL.len() * WAYS.len());
+    }
+
+    #[test]
+    fn rails_and_fires_do_not_stay_over_open_water() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (crate::made::GROUND + 5);
+        for block in [Block::SteelRailsX, Block::of_fire(100.0), Block::Planks] {
+            world.set(p, block);
+            world.drop_into_water(p - IVec3::Y);
+        }
+        assert_eq!(world.loose, [(p, Block::SteelRails), (p, Block::Campfire)]);
+        assert_eq!(world.at(p), Some(Block::Planks));
     }
 }

@@ -586,7 +586,15 @@ impl Sim {
     /// Turn the engines in trains as these went, and burn what's in them.
     pub(crate) fn tick_motors(&mut self) {
         let mut heard = Vec::new();
-        for sled in &mut self.sleds {
+        let world = &self.world;
+        // Where it isn't loaded, they wait, like engines that are built somewhere.
+        for sled in self.sleds.iter_mut().filter(|sled| world.at(sled.cell()).is_some()) {
+            // Put out by water.
+            if sled.is_wet(world)
+                && let Some(motor) = &mut sled.motor
+            {
+                motor.fuel = 0.0;
+            }
             let went = (sled.pos - sled.previous_pos).with_y(0.0);
             let went = went.length() * sled.facing().dot(went).signum();
             if sled.motor.as_mut().is_some_and(|motor| motor.tick(went)) {
@@ -735,5 +743,18 @@ mod tests {
     fn heavy_carts_hardly_slow_for_light_ones() {
         assert!((together((100.0, 4.0), (10.0, 0.0)) - 3.64).abs() < 0.01);
         assert_eq!(together((10.0, 4.0), (10.0, -4.0)), 0.0);
+    }
+
+    #[test]
+    fn engines_go_out_in_water_and_wait_where_it_is_not_loaded() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.tick(&crate::Input::default());
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
+        let car = |at: Vec3| Sled { kind: SledKind::EngineCar, motor: Some(Motor::new(100.0)), ..Sled::at(at, 0.0) };
+        sim.world.set(p, Block::Water);
+        sim.sleds = [0.0, 4.0, 500.0].map(|x| car(p.as_vec3() + Vec3::new(x + 0.5, 0.0, 0.5))).into();
+        sim.tick_motors();
+        let fuel = [0, 1, 2].map(|i| sim.sleds[i].motor.unwrap().fuel);
+        assert!(fuel[0] == 0.0 && (99.0..100.0).contains(&fuel[1]) && fuel[2] == 100.0, "{fuel:?}");
     }
 }

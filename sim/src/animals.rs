@@ -1973,6 +1973,7 @@ impl Sim {
         }
         if after >= 1.0 {
             self.animals.chewed.remove(&p);
+            self.spill(p);
             self.world.break_block(p);
             self.fires.remove(&p);
         }
@@ -2173,7 +2174,7 @@ impl Sim {
             let bed = bed + Vec3::Y * GAP;
             (animal.home, animal.pos, animal.previous_pos, animal.asleep) = (Some(home), bed, bed, true);
         }
-        let people = self.positions();
+        let people = self.positions_up();
         if kind.flies()
             && tired
             && self.sleeps_in_snow(&animal)
@@ -2215,6 +2216,7 @@ impl World {
             self.set(lying, Block::Air);
             lying += IVec3::Y;
         }
+        self.loosen(p + IVec3::Y);
     }
 }
 
@@ -2321,5 +2323,22 @@ mod tests {
         sim.tick_animals();
         let geese: Vec<_> = sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Goose).collect();
         assert!(geese.iter().any(|r| r.pos.distance(to.xz()) < 0.1));
+    }
+
+    #[test]
+    fn what_is_in_a_crate_is_not_lost_once_something_dug_through_it() {
+        let mut sim = made::sim(1, 1);
+        sim.tick(&Input::default());
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(2, 3, 0);
+        sim.world.set(p, Block::Crate);
+        sim.world.set(p + IVec3::Y, Block::Rails);
+        let mut stored = crate::food::Stored::new(Item::Rock);
+        stored.pile.add(crate::food::Batch { rot: 0.0, count: 7 });
+        sim.crates.insert(p, stored);
+        sim.gnaw(p, TICK, [Sound::Dig, Sound::Break]);
+        sim.tick_ladders();
+        assert_eq!((sim.world.at(p), sim.world.at(p + IVec3::Y)), (Some(Block::Air), Some(Block::Air)));
+        let dropped = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+        assert_eq!((dropped(Item::Rock), dropped(Item::Block(Block::Rails))), (7, 1));
     }
 }

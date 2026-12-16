@@ -495,6 +495,7 @@ impl Sim {
             return;
         }
         let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
+        let block = self.engine_at(pos).map_or(block, |(_, size)| size.block());
         let same = match block.torch() {
             Some(torch) => [torch.lit, false].map(|lit| torch.kind.item(lit)),
             None => [Item::Block(block.upright()); 2],
@@ -723,14 +724,18 @@ impl Sim {
     /// The same for a steam engine.
     fn lacks_engine_fuel(&self, target: Option<Target>) -> bool {
         let engine = target.and_then(|t| self.engine_at(t.pos)).and_then(|(at, _)| self.engines.get(&at));
-        let has_fuel = |slot: usize| self.inventory.slots()[slot].is_some_and(|(item, _)| item.engine_fuel().is_some());
-        engine.is_some_and(|engine| !engine.burns()) && !self.hand_slots().into_iter().any(has_fuel)
+        engine.is_some_and(|engine| !engine.burns()) && !self.holds_engine_fuel()
+    }
+
+    fn holds_engine_fuel(&self) -> bool {
+        let is_fuel = |slot: usize| self.inventory.slots()[slot].is_some_and(|(item, _)| item.engine_fuel().is_some());
+        self.hand_slots().into_iter().any(is_fuel)
     }
 
     /// The same for an engine car that they're in, or that's in reach.
     fn lacks_motor_fuel(&self) -> bool {
         let motor = self.sled_in_reach().and_then(|(i, part)| self.sleds[i].motor.filter(|_| part == SledPart::Motor));
-        motor.is_some_and(|motor| !motor.burns())
+        motor.is_some_and(|motor| !motor.burns()) && !self.holds_engine_fuel()
     }
 
     /// Whether there are rocks or sticks here that snow doesn't cover.
@@ -798,7 +803,9 @@ impl Sim {
         let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
         let sled = self.sled_for(pos).filter(|_| is_full || is_full_chest);
         let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
-        let stays = (is_full || is_full_chest) && sled.is_none() && boat.is_none();
+        // Nor does metal come out of a cast before it has set.
+        let is_molten = self.crates.get(&pos).is_some_and(|stored| stored.molten().is_some());
+        let stays = (is_full || is_full_chest || is_molten) && sled.is_none() && boat.is_none();
         let time = match with {
             _ if stays => f32::INFINITY,
             Some((held, time)) => time / held.speed(),
@@ -1569,5 +1576,35 @@ mod tests {
         for block in [Block::Dirt, Block::Gravel, Block::Mound, Block::LooseDirt, Block::Ice] {
             assert!(wears_tools(block), "{block:?}");
         }
+    }
+
+    #[test]
+    fn molten_metal_stays_in_its_cast_and_any_part_of_an_engine_is_picked() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.collapses = false;
+        let pick = Item::Tool(crate::Tool::Pick, crate::Metal::Steel);
+        sim.inventory.add(pick, 1);
+        sim.inventory.add(Item::Block(Block::MediumEngine), 1);
+        sim.tick(&Input::default());
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+        sim.world.set(p, Block::Cast);
+        for (temperature, stays) in [(5000.0, true), (0.0, false)] {
+            let mut stored = crate::food::Stored::new(Item::Ingot(crate::Metal::Copper));
+            stored.pile.add(Batch { rot: 0.0, count: 2 });
+            stored.temperature = temperature;
+            sim.crates.insert(p, stored);
+            for _ in 0..120 {
+                sim.tick(&Input { dig: true, ..Default::default() });
+            }
+            assert_eq!(sim.world.at(p) == Some(Block::Cast), stays, "{temperature}");
+        }
+
+        let engine = crate::engines::Engine::new(IVec3::X, 0.0);
+        let rest = crate::block::EngineSize::Medium.rest(engine.way).next().unwrap();
+        sim.put_engine(p - rest, crate::block::EngineSize::Medium, engine);
+        assert_eq!((sim.world.at(p), sim.inventory.held()), (Some(Block::EnginePart), Some(pick)));
+        sim.pick_block();
+        assert_eq!(sim.inventory.held(), Some(Item::Block(Block::MediumEngine)));
     }
 }

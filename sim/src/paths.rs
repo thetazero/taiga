@@ -60,7 +60,7 @@ pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
     }
 }
 
-/// Stone, bricks, ice, or anything made of wood.
+/// Stone, bricks, ice, steam engines, or anything made of wood.
 fn is_hard(block: Block) -> bool {
     block.is_log()
         || block.is_fence()
@@ -72,7 +72,10 @@ fn is_hard(block: Block) -> bool {
         || block.is_rock()
         || block.is_bricks()
         || block.is_planks()
-        || matches!(block.in_spruce(), Block::Door | Block::DoorTop)
+        || block.turner().is_some()
+        || block.in_engine()
+        || block.is_beehive()
+        || matches!(block.in_spruce(), Block::Door | Block::DoorTop | Block::Bellows)
 }
 
 /// Whether the first thing over it that isn't ground is stone or wood.
@@ -878,5 +881,13 @@ mod tests {
         assert!(!wolf.could_reach(&world, &goals));
         // A hare is low enough.
         assert!(Animal::at(Kind::Hare, center(here)).could_reach(&world, &goals));
+    }
+
+    #[test]
+    fn bears_do_not_get_through_machines() {
+        let machines =
+            [Block::Axle, Block::WaterWheel, Block::Bellows, Block::SmallEngine, Block::EnginePart, Block::Mill];
+        assert!(machines.into_iter().chain([Block::Beehive]).all(is_hard));
+        assert!(![Block::Dirt, Block::Window, Block::SpruceLeaves].into_iter().any(is_hard));
     }
 }
