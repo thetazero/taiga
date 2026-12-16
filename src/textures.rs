@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
+use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
 use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
 
@@ -270,6 +271,14 @@ layers! {
     LarchTrim,
     BirchTrim,
     DeadTrim,
+    RugFur,
+    Reeds,
+    ReedsTop,
+    Shingles,
+    PineShingles,
+    LarchShingles,
+    BirchShingles,
+    DeadShingles,
 }
 
 use Layer::*;
@@ -293,12 +302,27 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
     ([u & 31, v], u16::from_le_bytes([low, u >> 5]))
 }
 
-/// The boards of planks, the cracks in clay and the pieces in coal seams run on from block to block, so those have a
+/// The boards of planks, shingles, the cracks in clay and the pieces in coal seams run on from block to block, so those have a
 /// picture for each of this many blocks across and down, after which they repeat. So do copper and iron ore, for their
-/// lumps not to be the same in each.
+/// lumps not to be the same in each, and the fur of rugs.
 const RUN: i32 = 4;
-const RUNNING: [Layer; 9] =
-    [Planks, Clay, CopperOre, IronOre, CoalSeam, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks];
+const RUNNING: [Layer; 15] = [
+    Planks,
+    Clay,
+    CopperOre,
+    IronOre,
+    CoalSeam,
+    PinePlanks,
+    LarchPlanks,
+    BirchPlanks,
+    DeadPlanks,
+    Shingles,
+    PineShingles,
+    LarchShingles,
+    BirchShingles,
+    DeadShingles,
+    RugFur,
+];
 
 /// The side of a log whose bark animals ate.
 pub fn stripped(log: Block) -> u8 {
@@ -376,6 +400,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::BirchLeaves => BirchLeaves,
         _ if let Some(wood) = block.wood() => wooden(block, wood),
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
+        Block::Rug => RugFur,
         _ if block.turner().is_some() => SpruceBark,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
@@ -383,9 +408,11 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
-        Block::Candle | Block::LitCandle => Wax,
-        Block::TallowCandle | Block::LitTallowCandle => Tallow,
-        _ if block.torch().is_some() => BirchBark,
+        _ if let Some(torch) = block.torch() => match torch.kind {
+            TorchKind::Torch => BirchBark,
+            TorchKind::Candle => Wax,
+            TorchKind::Tallow => Tallow,
+        },
         Block::BlueberryBush => BlueberryBush,
         Block::RipeBlueberryBush => RipeBlueberryBush,
         Block::LingonberryBush => LingonberryBush,
@@ -395,6 +422,8 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Mushroom => Mushroom,
         Block::Shrub => Shrub,
         Block::Sedge => Sedge,
+        Block::Reeds => Reeds,
+        Block::ReedsTop => ReedsTop,
         Block::SpruceSapling => SpruceSapling,
         Block::BirchSapling => BirchSapling,
         Block::PineSapling => PineSapling,
@@ -449,6 +478,7 @@ fn wooden(block: Block, wood: Wood) -> Layer {
         Block::Window => of([Window, PineWindow, LarchWindow, BirchWindow, DeadWindow]),
         // Darker than what it's likely to be on.
         block if block.is_ladder() => trim_layer(wood),
+        Block::Shingles => of([Shingles, PineShingles, LarchShingles, BirchShingles, DeadShingles]),
         block if block.is_door() => of([Door, PineDoor, LarchDoor, BirchDoor, DeadDoor]),
         _ => of([Planks, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks]),
     }
@@ -465,7 +495,9 @@ pub fn trim(wood: Wood) -> u8 {
 
 /// The texture of a block that is so many blocks across and down a wall or floor, if it's not the same everywhere.
 pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
-    let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam) || block.is_planks();
+    let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam | Block::Rug)
+        || block.is_planks()
+        || block.is_shingles();
     let first = layer(block, 0);
     let nth = RUNNING.iter().position(|&running| runs && running as u8 == first)? as i32;
     let rest = LAYERS.len() as i32 + (RUN * RUN - 1) * nth;
@@ -914,6 +946,11 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::DeadLadder),
         [" ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ "],
     ),
+    (Item::Block(Block::Table), ["", "", "MMMMMMMM", "mmmmmmmm", " b    b ", " b    b ", " b    b ", " b    b "]),
+    (
+        Item::Block(Block::Shelf),
+        ["b      b", "b      b", "MMMMMMMM", "bmmmmmmb", "b      b", "b      b", "MMMMMMMM", "bmmmmmmb"],
+    ),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::EngineCar, ["----    ", "-  - 55 ", "-  - -- ", "MMM-5-- ", "MMM-5---", "BBBBBBBB", "+-+++-+5", " +   +  "]),
     (Item::TrainCar, ["", "b  b  bb", "BMMBMMBB", "bmmbmmbb", "BMMBMMBB", "++++++++", " +-  +- ", " -+  -+ "]),
@@ -1348,7 +1385,7 @@ fn cracks_when(x: i32, y: i32) -> Option<f32> {
     first
 }
 
-/// For grass, barley, sedge and flax: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
+/// For grass, barley, sedge, flax and reeds: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
 fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     Some(match layer {
         TallGrass1 => (0, 0),
@@ -1368,6 +1405,8 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
         Flax2 => (12, 0),
         RipeFlax => (13, 0),
         FrozenFlax => (14, 0),
+        Reeds => (15, 0),
+        ReedsTop => (15, 16),
         _ => return None,
     })
 }
@@ -1376,7 +1415,7 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
 const SNOWY_FROM: f32 = 0.82;
 const SNOW_ON_BLADES: [u8; 3] = [222, 229, 240];
 
-/// Blades of grass, from 5 up of barley, at 10 of sedge, or from 11 up of flax, at a stage of growth, from the roots up. If it's `snowy`,
+/// Blades of grass, from 5 up of barley, at 10 of sedge, from 11 up of flax, or at 15 of reeds, at a stage of growth, from the roots up. If it's `snowy`,
 /// snow lies on their tips.
 fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     // How tall, how many, and the colors of roots and tips.
@@ -1396,18 +1435,20 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
         (10.0, 9, [72, 110, 66], [120, 162, 106]),
         (16.0, 10, [138, 122, 62], [204, 182, 112]),
         (15.0, 8, [98, 92, 76], [150, 148, 136]),
+        (31.0, 6, [70, 94, 48], [134, 138, 76]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
         4 => Some((25.0, 0.78, [158.0, 132.0, 86.0])),
         8 => Some((0.0, 0.6, [226.0, 182.0, 84.0])),
         13 => Some((0.0, 0.85, [152.0, 104.0, 56.0])),
+        15 => Some((25.0, 0.82, [136.0, 108.0, 78.0])),
         _ => None,
     };
     let blade = |i: i32| {
         let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
-        // Frozen crops stand stiff, so that what's above snow doesn't look like it floats.
-        let stiff = matches!(stage, 9 | 14);
+        // Reeds and frozen crops stand stiff, so that what's above snow doesn't look like it floats.
+        let stiff = matches!(stage, 9 | 14 | 15);
         let shortest = if stiff { 0.75 } else { 0.5 };
         let height = tall * if i == 0 { 1.0 } else { shortest + (1.0 - shortest) * random(0) };
         let along = (up as f32 + 0.5) / height;
@@ -1641,6 +1682,37 @@ fn boards(wood: &Boards, seed: u32, x: i32, y: i32) -> [u8; 3] {
     color.map(|c| (c * light).min(255.0) as u8)
 }
 
+/// Shingles over `RUN` blocks each way: in rows that overlap, with grain that runs down them and ends that aren't even.
+fn shingles(wood: &Boards, seed: u32, x: i32, y: i32) -> [u8; 3] {
+    /// How much of each shows, which is as high as a step of stairs, and how wide they are on average, in pixels.
+    const HIGH: i32 = 8;
+    const WIDE: i32 = 4;
+    const ACROSS: i32 = RUN * SIZE as i32 / WIDE;
+    let (row, down) = (y / HIGH, y % HIGH);
+    let random = |salt: u32, n: i32| hash01(seed + salt, row, n.rem_euclid(ACROSS));
+    // Every other row is moved, so that gaps aren't over each other.
+    let x = x + row % 2 * (WIDE / 2);
+    let start = |n: i32| n * WIDE + (random(3, n) * 3.0) as i32 - 1;
+    let n = (x / WIDE - 1..=x / WIDE + 1).rev().find(|&n| start(n) <= x).unwrap_or(x / WIDE - 1);
+
+    let mix = random(4, n);
+    let color: [f32; 3] = std::array::from_fn(|c| wood.colors[0][c] * (1.0 - mix) + wood.colors[1][c] * mix);
+    let mut light = 0.72 + 0.2 * random(5, n);
+    let along = x.rem_euclid(ACROSS * WIDE);
+    light *= 0.88 + 0.2 * hash01(seed + 6, row, along) + 0.06 * hash01(seed + 7, along, y);
+    // Some are shorter than others, so that the ones below show under them.
+    let end = HIGH - 1 - i32::from(random(8, n) < 0.4);
+    if down > end || down == 0 {
+        light *= 0.6;
+    } else if x == start(n) {
+        light *= 0.66;
+    } else {
+        // They're darker where the row above keeps them in its shadow, and their thick ends catch the light.
+        light *= 0.88 + 0.22 * down as f32 / HIGH as f32;
+    }
+    color.map(|c| (c * light).min(255.0) as u8)
+}
+
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let seed = layer as u32 * 7919;
     let fine = hash01(seed, x, y);
@@ -1688,6 +1760,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         LarchPlanks => boards(&LARCH, seed, x, y),
         BirchPlanks => boards(&BIRCH, seed, x, y),
         DeadPlanks => boards(&DEAD, seed, x, y),
+        Shingles => shingles(&SPRUCE, seed, x, y),
+        PineShingles => shingles(&PINE, seed, x, y),
+        LarchShingles => shingles(&LARCH, seed, x, y),
+        BirchShingles => shingles(&BIRCH, seed, x, y),
+        DeadShingles => shingles(&DEAD, seed, x, y),
         // Upright boards.
         Door | PineDoor | LarchDoor | BirchDoor | DeadDoor => {
             let board = hash01(seed + 3, x / 4, 0);
@@ -2060,6 +2137,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Yellow => rough([214, 186, 58], 0.08),
         Olive => rough([112, 116, 58], 0.16),
         BearFur => rough([84, 58, 40], 0.16),
+        // Lighter than on a bear, as it's seen indoors, and in tufts.
+        RugFur => {
+            let tuft = hash01(seed + 3, x, (y + (hash01(seed + 4, x, 0) * 3.0) as i32) / 3);
+            shade(rough([118, 86, 64], 0.1), 0.82 + 0.26 * tuft)
+        }
         Tanned => rough([138, 88, 50], 0.07),
         Cloth => rough([112, 112, 104], 0.08),
         Face => rough([206, 160, 128], 0.04),

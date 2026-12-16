@@ -221,7 +221,7 @@ impl World {
     /// A place for a nest in a lair: beside the dragon, and within the ice around it. It's where there's the least snow.
     fn lair_site(&self, lair: &Lair) -> Option<IVec3> {
         let snow = |p: &IVec3| (0..).take_while(|&y| self.snow_at(p + IVec3::Y * y).is_some()).count();
-        let gives_way = |b: Block| b == Block::Air || b.is_snow() || (b.is_plant() && !b.is_nest());
+        let gives_way = |b: Block| b.has_room() || b.is_snow();
         let fits = |p: &IVec3| {
             let on_ground = self.is(p - IVec3::Y, Block::is_solid) && self.snow_at(p - IVec3::Y).is_none();
             on_ground && self.is(*p, gives_way) && self.is(p + IVec3::Y, gives_way)
@@ -328,9 +328,7 @@ impl Sim {
             return true;
         };
         let is_lair = nest.kind.nests() == Some(Site::Lair);
-        let is_free = block.is_nest()
-            || !block.is_solid() && !block.is_water() && block.torch().is_none() && !block.is_ladder()
-            || is_lair && block.is_snow();
+        let is_free = block.is_nest() || block.has_room() || is_lair && block.is_snow();
         if !under.is_solid() || !is_free || (nest.shown && !block.is_nest()) {
             if block.is_nest() {
                 self.world.show_nest(p, None);

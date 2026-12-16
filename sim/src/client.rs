@@ -311,7 +311,7 @@ impl Client {
     }
 
     fn learn(&mut self, mut news: News) {
-        self.asked -= news.answers.len();
+        self.asked = self.asked.saturating_sub(news.answers.len());
         self.answers.append(&mut news.answers);
         self.not_saved = news.not_saved.take().or(self.not_saved.take());
         self.opened = news.opened.take().or(self.opened.take());

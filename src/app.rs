@@ -18,10 +18,10 @@ use std::time::Instant;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
-use taiga_sim::worlds;
 use taiga_sim::{
     Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim, UNNAMED,
 };
+use taiga_sim::{kept, worlds};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -42,11 +42,11 @@ const SCROLL_STEP: f32 = 40.0;
 const MENU_TURN: f32 = 0.02;
 
 pub fn run() {
-    worlds::go_to_own_folder();
+    let earlier = kept::go_there();
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
-    let settings = Settings::load(Path::new(settings::FILE));
-    let mut app = App::new(settings, Identity::load(), Audio::new());
+    let settings = Settings::load(Path::new(settings::FILE), &earlier);
+    let mut app = App::new(settings, Identity::load(&earlier), Audio::new());
     event_loop.run_app(&mut app).expect("the window failed");
 }
 

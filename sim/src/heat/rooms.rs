@@ -19,9 +19,9 @@ const MAX_OPEN: f32 = 0.25;
 /// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
 const WALL_REACH: i32 = 8;
 const WALLS: usize = 4;
-/// How much smoke a fire makes, and how much clears from a room once it can, in blocks of air per second.
+/// How much smoke a campfire makes, and how much each hole that it gets to lets out, in blocks of air per second.
 const FIRE_SMOKE: f32 = 0.5;
-const SMOKE_CLEARS: f32 = 1.0;
+const HOLE_CLEARS: f32 = 1.0;
 /// Heat it takes to warm a block of air by a degree.
 const AIR_MASS: f32 = 5.0;
 /// The heat that a hole lets through per degree of difference. Each lets through that again for every other, as
@@ -38,7 +38,7 @@ pub struct Room {
     /// What makes smoke: those with flames, engines and tallow candles.
     pub fires: Vec<IVec3>,
     /// How much they make, next to one campfire.
-    makes_smoke: f32,
+    pub(super) makes_smoke: f32,
     /// What fires, torches, engines, players and animals in it give off to the air, per second.
     pub(super) heat: f32,
     pub temperature: f32,
@@ -50,7 +50,9 @@ pub struct Room {
 impl Room {
     /// Something in it makes this much smoke, next to a campfire.
     pub(super) fn add_smoke(&mut self, from: IVec3, makes: f32) {
-        self.fires.push(from);
+        if !self.fires.contains(&from) {
+            self.fires.push(from);
+        }
         self.makes_smoke += makes;
     }
 
@@ -64,7 +66,7 @@ impl Room {
     /// outside. The second is whether it gets there.
     pub fn smoke_way(&self, fire: IVec3) -> (Vec<IVec3>, bool) {
         let spread = self.spread(fire);
-        let is_full = self.smoke > self.smoky.len() as f32 - 0.5;
+        let is_full = self.smoke > spread.trapped().len() as f32 - 0.5;
         match spread.out.filter(|_| is_full) {
             Some(out) => (spread.way_to(out), true),
             None => (spread.way_to(spread.highest()), false),
@@ -92,15 +94,56 @@ impl Room {
         self.smoky.iter().map(move |&p| (p, thickness[&p.y])).filter(|s| s.1 > 0.0)
     }
 
-    /// Fires fill it with smoke, where that can't get out. `before` is where there was some.
+    /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some.
     pub(super) fn fill(&mut self, before: impl Iterator<Item = IVec3>, dt: f32) {
-        self.smoky = self.fires.iter().flat_map(|&fire| self.spread(fire).trapped()).collect();
-        let (most, made) = (self.smoky.len() as f32, self.makes_smoke * FIRE_SMOKE * dt);
-        self.smoke = (self.smoke + made).min(most.max(self.smoke - SMOKE_CLEARS * dt));
+        let before: Vec<_> = before.filter(|p| self.cells.contains(p)).collect();
+        let (mut trapped, mut been) = (PlaceSet::default(), PlaceSet::default());
+        // How low it gets, or the holes that it goes to first.
+        let mut lowest = before.iter().map(|p| p.y).min().unwrap_or(i32::MAX);
+        for &p in self.fires.iter().chain(&before) {
+            // From there it goes the same way.
+            if been.contains(&p) {
+                continue;
+            }
+            let spread = self.spread(p);
+            lowest = lowest.min(spread.out_at().unwrap_or(i32::MAX));
+            trapped.extend(spread.trapped());
+            been.extend(spread.cells);
+        }
+        let ways = self.holes.iter().filter(|&&(p, side)| p.y.min(p.y + side.y) >= lowest).count();
+        let most = trapped.len() as f32;
+        let smoke = smoke_after(self.smoke, self.makes_smoke, ways, most, dt);
+        self.smoke = smoke.min(self.cells.len() as f32);
+        self.smoky = trapped;
         if self.smoke > most {
             // It's still clearing.
-            self.smoky.extend(before.filter(|p| self.cells.contains(p)));
+            self.smoky.extend(before);
         }
+        if self.smoke > self.smoky.len() as f32 {
+            // More is made than gets out, so it backs up.
+            self.smoky = self.cells.clone();
+        }
+    }
+
+    /// The same smoke in the same cells, and nothing else: what's kept of it while its land isn't there.
+    pub(super) fn only_smoke(&self) -> Self {
+        let smoky = self.smoke().map(|s| s.0).collect();
+        Self { cells: self.cells.clone(), smoke: self.smoke, smoky, ..Self::default() }
+    }
+
+    /// Whether all the land that decides what room this is is there.
+    pub(super) fn is_there(&self, world: &World) -> bool {
+        chunks_around(&self.cells).is_some_and(|mut all| all.all(|pos| world.chunk(pos).is_some()))
+    }
+
+    /// How much of its smoke is in another that has some of its cells now. None gets lost to blocks that were placed in it.
+    pub(super) fn smoke_for(&self, world: &World, room: &Room) -> f32 {
+        let shared = self.cells.intersection(&room.cells).count();
+        if shared == 0 {
+            return 0.0;
+        }
+        let is_air = |p: &&IVec3| world.at(**p).is_some_and(|b| material(b).is_none());
+        self.smoke * shared as f32 / self.cells.iter().filter(is_air).count().max(shared) as f32
     }
 
     /// Heat the air, by what gives off heat in it and by what's around it. The blocks around get the opposite of that in their sweep.
@@ -128,6 +171,13 @@ impl Room {
         }
         self.temperature = (heat / loss).max(ABSOLUTE_ZERO);
     }
+}
+
+/// How much smoke there is after a while, if something makes so much, next to a campfire, and it gets to so many holes. They
+/// don't let out the last `most` of it.
+fn smoke_after(smoke: f32, makes: f32, holes: usize, most: f32, dt: f32) -> f32 {
+    let smoke = smoke + makes * FIRE_SMOKE * dt;
+    smoke.min(most.max(smoke - HOLE_CLEARS * holes as f32 * dt))
 }
 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
@@ -173,9 +223,9 @@ pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3
         for side in SIDES {
             let next = p + side;
             let Some(block) = blocks.at(next) else { return Err(room.cells) };
-            // There's a gap above or below a slab in a wall.
+            // There's a gap above or below a slab or a trapdoor in a wall.
             let beyond = next + side;
-            let gap = block.is_slab()
+            let gap = (block.is_slab() || block.is_shut_trapdoor())
                 && side.y == 0
                 && blocks.at(beyond).is_some_and(lets_air_by)
                 && (outdoors.contains(&beyond) || !has_walls(blocks, beyond));
@@ -202,14 +252,18 @@ pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3
 
 /// The chunks that decided what `survey` found, if they were these cells, and their stamps. None if they're many.
 fn looked_at(world: &World, cells: &PlaceSet<IVec3>) -> Option<Stamps> {
+    let all: Vec<_> = chunks_around(cells)?.collect();
+    (all.len() <= 16).then(|| all.into_iter().map(|pos| (pos, world.chunk(pos).map(|c| c.stamp()))).collect())
+}
+
+/// The chunks that `survey` looks at to find these cells.
+fn chunks_around(cells: &PlaceSet<IVec3>) -> Option<impl Iterator<Item = ChunkPos>> {
     // It looks at what's beside them, or past a slab there, and at the walls around that.
     let reach = IVec3::splat(2 + WALL_REACH);
     let first = cells.iter().copied().reduce(IVec3::min)? - reach;
     let last = cells.iter().copied().reduce(IVec3::max)? + reach;
     let (first, last) = (ChunkPos::of_block(first.x, first.z), ChunkPos::of_block(last.x, last.z));
-    let all = (first.x..=last.x).flat_map(|x| (first.z..=last.z).map(move |z| ChunkPos::new(x, z)));
-    let few = (last.x - first.x + 1) * (last.z - first.z + 1) <= 16;
-    few.then(|| all.map(|pos| (pos, world.chunk(pos).map(|c| c.stamp()))).collect())
+    Some((first.x..=last.x).flat_map(move |x| (first.z..=last.z).map(move |z| ChunkPos::new(x, z))))
 }
 
 type Stamps = Vec<(ChunkPos, Option<u64>)>;
@@ -304,10 +358,14 @@ impl Spread {
         inside.iter().copied().min_by_key(|p| -p.y).unwrap_or(self.cells[0])
     }
 
+    /// How high up it gets out, if it does.
+    fn out_at(&self) -> Option<i32> {
+        self.out.map(|out| out.y.min(self.from[&out].y))
+    }
+
     /// The cells it fills up: those above where it gets out, or all.
     fn trapped(&self) -> Vec<IVec3> {
-        let Some(out) = self.out else { return self.cells.clone() };
-        let height = out.y.min(self.from[&out].y);
+        let (Some(out), Some(height)) = (self.out, self.out_at()) else { return self.cells.clone() };
         self.cells.iter().copied().filter(|&p| p.y > height && p != out).collect()
     }
 }
@@ -364,6 +422,62 @@ mod tests {
             let room = survey(&world, middle).unwrap_or_else(|_| panic!("{wall:?} is a wall"));
             assert_eq!((room.cells.len(), room.holes.len()), (27, 0), "{wall:?}");
         }
+    }
+
+    /// A closed room in mid-air, 3 blocks in each direction, and its middle.
+    fn closed() -> (World, IVec3) {
+        let mut world = made::world(1, 2);
+        let middle = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
+        cells(-8, 9).for_each(|c| world.set(middle + c, Block::Air));
+        let shell = cells(-2, 3).filter(|c| c.abs().max_element() == 2);
+        shell.for_each(|c| world.set(middle + c, Block::Planks));
+        (world, middle)
+    }
+
+    /// What's left after a minute in that room, with a hole there, of so much smoke, and how low that gets.
+    fn left(smoke: f32, makes: f32, holes: &[IVec3]) -> (f32, Option<i32>) {
+        let (mut world, middle) = closed();
+        holes.iter().for_each(|&hole| world.set(middle + hole, Block::Air));
+        let mut room = survey(&world, middle).unwrap_or_else(|_| panic!("it's a room"));
+        if makes > 0.0 {
+            room.add_smoke(middle - IVec3::Y, makes);
+        }
+        room.smoke = smoke;
+        room.smoky = if smoke > 0.0 { room.cells.clone() } else { PlaceSet::default() };
+        for _ in 0..240 {
+            let before: Vec<_> = room.smoke().map(|s| s.0).collect();
+            room.fill(before.into_iter(), 0.25);
+        }
+        (room.smoke, room.smoke().map(|(p, _)| p.y - middle.y).min())
+    }
+
+    #[test]
+    fn smoke_stays_until_it_has_a_way_out() {
+        let (roof, floor) = (IVec3::Y * 2, IVec3::new(2, -1, 0));
+        assert_eq!(left(27.0, 0.0, &[]), (27.0, Some(-1)));
+        assert_eq!(left(5.0, 0.0, &[]), (5.0, Some(1)), "under the ceiling");
+        assert_eq!(left(27.0, 0.0, &[roof]), (0.0, None));
+        assert_eq!(left(27.0, 0.0, &[floor]), (18.0, Some(0)), "only what's as low as the hole gets out");
+    }
+
+    #[test]
+    fn what_burns_more_needs_more_holes() {
+        let roof = [IVec3::Y * 2, IVec3::new(1, 2, 0)];
+        assert_eq!(left(0.0, 1.0, &roof[..1]), (0.0, None));
+        assert!(left(0.0, 4.0, &roof[..1]).0 > 20.0, "it backs up");
+        assert_eq!(left(0.0, 4.0, &roof), (0.0, None));
+        let made = |makes| smoke_after(0.0, makes, 0, 100.0, 1.0);
+        assert_eq!(made(4.0), 4.0 * made(1.0));
+    }
+
+    #[test]
+    fn blocks_placed_in_smoke_take_none_of_it() {
+        let (mut world, middle) = closed();
+        let mut old = survey(&world, middle).unwrap_or_else(|_| panic!("it's a room"));
+        old.smoke = 13.0;
+        world.set(middle + 1, Block::Planks);
+        let room = survey(&world, middle).unwrap_or_else(|_| panic!("it's still a room"));
+        assert_eq!((room.cells.len(), old.smoke_for(&world, &room)), (26, 13.0));
     }
 
     #[test]

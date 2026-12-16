@@ -77,6 +77,11 @@ fn wolves_and_fights() {
     let mut heard = Vec::new();
     for _ in 0..600 {
         let health = sim.vitals.health;
+        // They only hit back.
+        if bitten > 0 {
+            let wolf = sim.animals.all[0].pos;
+            sim.player.look_at(wolf + Vec3::Y * 0.5);
+        }
         sim.tick(&Input { dig: true, ..Input::default() });
         bitten += u32::from(sim.vitals.health < health - 5.0);
         heard.extend(sim.noises.iter().map(|n| n.sound));
@@ -84,7 +89,7 @@ fn wolves_and_fights() {
     let count = |sound| heard.iter().filter(|&&s| s == sound).count() as u32;
     assert!(bitten > 0 && count(Sound::Bite) == bitten);
     assert!(count(Sound::Growl) > 0 && count(Sound::Paw(Material::Earth)) > 3);
-    assert_eq!(count(Sound::Strike), count(Sound::Yelp));
+    assert!(count(Sound::Strike) > 0 && count(Sound::Strike) == count(Sound::Yelp));
 }
 
 /// What's heard, and where, while an animal lives its life for some time.

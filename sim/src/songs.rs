@@ -55,9 +55,8 @@ const JOINS: f32 = 15.0;
 const JOINING: f32 = 0.3;
 /// How far off they hear that one saw a bird of prey fly.
 const WARNS: f32 = 30.0;
-/// How far from someone they're silent, of how far off they're heard, and how far from someone who sneaks.
+/// How far from someone they're silent, of how far off they're heard.
 const SILENT: f32 = 1.5;
-const SNEAKS: f32 = 0.5;
 /// How often one scolds until it's used to it, and how many seconds later it would once more.
 const SCOLDS: f32 = 4.0;
 const USED_TO: f32 = 25.0;
@@ -281,14 +280,13 @@ impl Sim {
             }
             return bird.freeze();
         }
-        let reach = |c: &Creature| if c.sneaks { c.noise * SNEAKS } else { c.noise };
-        let minds = |c: &Creature| !c.offers_to(bird.kind) && c.pos.distance(bird.pos) < reach(c) * SILENT;
+        let minds = |c: &Creature| !c.offers_to(bird.kind) && c.pos.distance(bird.pos) < c.noise * SILENT;
         let near = bird.nearest(threats, minds);
-        let moves = |c: &Creature| reach(c) >= crate::senses::HUNTER_NOISE;
+        let moves = |c: &Creature| c.noise >= crate::senses::HUNTER_NOISE;
         if near.as_ref().is_some_and(moves) {
             bird.singer.quiet = bird.singer.quiet.max(HUSHES);
         }
-        let close = near.filter(|c| c.pos.distance(bird.pos) < reach(c));
+        let close = near.filter(|c| c.pos.distance(bird.pos) < c.noise);
         let mobs = || sitting.iter().any(|p| p.distance(eye) < MOBS && self.world.bird_sees(eye, *p));
         let joins = std::mem::take(&mut bird.singer.joins);
         let can = bird.singer.until_scold <= 0.0 && bird.singer.scolded < SCOLDS - 1.0 && self.world.is_aloft(bird.pos);

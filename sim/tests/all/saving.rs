@@ -96,7 +96,7 @@ fn spots() -> impl Iterator<Item = IVec3> {
 
 /// Not a test: what `a_crash_at_any_moment_leaves_a_world_that_loads` kills.
 #[test]
-#[ignore]
+#[ignore = "it runs until it's killed"]
 fn plays_until_it_is_killed() {
     let Ok(path) = std::env::var(KILLED) else { return };
     let mut sim = common::new(1);
@@ -162,7 +162,7 @@ fn a_crash_at_any_moment_leaves_a_world_that_loads() {
 /// `cargo test --release -p taiga-sim --test all -- --ignored --nocapture time_to_save`.
 /// With `WORLD=file.taiga`, of that world. Otherwise of one where that many chunks have been changed.
 #[test]
-#[ignore]
+#[ignore = "it only measures"]
 fn time_to_save() {
     let path = file("time");
     let ms = |t: Duration| t.as_secs_f64() * 1000.0;
