@@ -77,6 +77,7 @@ pub mod point;
 pub mod rails;
 mod raptors;
 pub mod rivers;
+pub mod rules;
 mod salmon;
 pub mod saplings;
 pub mod save;
@@ -125,7 +126,6 @@ pub use crops::{Berry, Crop, Sown};
 pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
-pub use hardcore::Mode;
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
@@ -144,6 +144,7 @@ pub use nearby::{Lookout, Nearby};
 pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use point::{Flat, Point};
+pub use rules::Rules;
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
@@ -187,7 +188,7 @@ pub struct Sim {
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
     pub(crate) goes_on: bool,
-    pub mode: Mode,
+    pub rules: Rules,
     /// Everyone else who's here.
     pub(crate) others: Vec<Person>,
     /// Those who were here before, and may come back.
@@ -320,7 +321,7 @@ impl Sim {
             id: UNNAMED,
             is_empty: false,
             goes_on: false,
-            mode: Mode::default(),
+            rules: Rules::default(),
             others: Vec::new(),
             away: Vec::new(),
             player,

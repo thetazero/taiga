@@ -454,7 +454,7 @@ mod tests {
     use crate::news::{NewsKnown, Teller};
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
-    use crate::{Block, ChunkPos, Item, Mode, Move, UNNAMED, climate, made};
+    use crate::{Block, ChunkPos, Item, Move, Rules, UNNAMED, climate, made};
     use glam::Vec3;
     use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -727,7 +727,7 @@ mod tests {
         assert_eq!(walks(&test), [true; 3]);
 
         // In a hardcore world, they're told how long they have to wait.
-        test.server.sim.mode = Mode::Hardcore;
+        test.server.sim.rules.hardcore = true;
         test.server.sim.vitals.health = 0.0;
         (0..2).for_each(|_| test.tick(Input::default()));
         test.act(Action::Respawn);
@@ -809,7 +809,7 @@ mod tests {
     fn a_world_is_played_saved_and_loaded_through_its_server() {
         let folder = std::env::temp_dir().join(format!("taiga-server-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut client = Client::start(Start::New(file.clone(), 1, Mode::Normal), 2, UNNAMED).unwrap();
+        let mut client = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, UNNAMED).unwrap();
         let start = client.time;
         client.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
         play(&mut client, Input::default(), false, |client| client.time > start + 0.5);
@@ -1870,7 +1870,7 @@ mod tests {
     fn friends_join_over_the_network_and_find_their_things_again() {
         let folder = std::env::temp_dir().join(format!("taiga-friends-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut host = Client::start(Start::New(file.clone(), 1, Mode::Normal), 2, UNNAMED).unwrap();
+        let mut host = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, UNNAMED).unwrap();
         // It's closed until then.
         assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
         host.open();
@@ -1937,7 +1937,7 @@ mod tests {
         let file = crate::worlds::unused(&folder);
         let (me, friend) = (PlayerId(21), PlayerId(22));
         // It was played alone before.
-        let mut alone = Client::start(Start::New(file.clone(), 1, Mode::Normal), 2, me).unwrap();
+        let mut alone = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, me).unwrap();
         alone.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
         alone.leave().unwrap();
         drop(alone);

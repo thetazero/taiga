@@ -177,7 +177,7 @@ impl Sim {
         match *action {
             Action::Step { ref input, .. } if self.walks() => self.walk(input),
             Action::Look { right, up } => self.player.look(right, up),
-            Action::Spectate if self.walks() => self.player.spectate(),
+            Action::Spectate if self.rules.cheats && self.walks() => self.player.spectate(),
             Action::Move(ref step) if step.is_possible(self.open_chest.is_some()) => {
                 self.with_chest(|sim| step.make(&mut sim.inventory));
             }
