@@ -31,6 +31,7 @@ use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
+use crate::wood::Wood;
 use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, young};
 use glam::{DVec2, DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
@@ -768,7 +769,8 @@ fn sled_kind(s: &Sled, unclear: &mut Vec<String>) -> SledKind {
 
 fn loaded(l: &crate::sleds::Loaded) -> Loaded {
     let (chest, room) = (l.chest.as_ref().map(|chest| slots(&chest.items)), l.chest.as_ref().and_then(|c| c.room));
-    Loaded { stored: l.stored.as_ref().map(stored), chest, room }
+    let planks = (l.wood != Wood::Spruce).then(|| l.wood.planks().name().into());
+    Loaded { stored: l.stored.as_ref().map(stored), chest, room, planks }
 }
 
 fn unloaded(l: &Loaded, unclear: &mut Vec<String>) -> crate::sleds::Loaded {
@@ -777,7 +779,12 @@ fn unloaded(l: &Loaded, unclear: &mut Vec<String>) -> crate::sleds::Loaded {
         fill(&mut chest.items, items, CHEST_SLOTS, unclear);
         Box::new(chest)
     });
-    crate::sleds::Loaded { stored: l.stored.as_ref().and_then(|s| unstored(s, unclear)), chest }
+    let planks = l.planks.as_ref().and_then(|name| known(Block::named(name), name, unclear));
+    crate::sleds::Loaded {
+        stored: l.stored.as_ref().and_then(|s| unstored(s, unclear)),
+        chest,
+        wood: planks.and_then(Block::wood).unwrap_or_default(),
+    }
 }
 
 fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
@@ -1059,6 +1066,16 @@ mod tests {
     #[ignore]
     fn write_first_version() {
         std::fs::write("src/save/first-version.bin", to_bytes(&everything()).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn crates_and_chests_on_sleds_keep_their_wood() {
+        for block in [Block::Crate, Block::PineCrate, Block::DeadChest] {
+            let mut unclear = Vec::new();
+            let put = crate::sleds::Loaded::of(block).unwrap();
+            let again = unloaded(&loaded(&put), &mut unclear);
+            assert_eq!((again.block(), unclear.len()), (block, 0));
+        }
     }
 
     /// If this fails, then so will loading the worlds of players.

@@ -69,7 +69,7 @@ fn put_train(sim: &mut Sim, at: IVec3, cars: usize, crates: usize) {
             for place in &mut car.crates[..crates] {
                 let mut stored = Stored::new(LOG);
                 stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / LOG.weight()) as u32 });
-                *place = Some(Loaded { stored: Some(stored), chest: None });
+                *place = Some(Loaded { stored: Some(stored), chest: None, ..Default::default() });
             }
         }
         if i == cars {

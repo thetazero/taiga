@@ -749,14 +749,22 @@ fn digs_crafts_and_places() {
     sim.inventory.add(Item::Stick, 2);
     sim.inventory.add(Item::Fiber, 20);
     sim.inventory.add(Item::Rock, 20);
-    for recipe in RECIPES {
+    let made = [
+        Item::Hatchet,
+        Item::Pick,
+        Item::Shovel,
+        Item::Block(Block::Campfire),
+        Item::Block(Block::Planks),
+        Item::Stick,
+    ];
+    for recipe in RECIPES.iter().filter(|r| made.contains(&r.makes.0)) {
         // Planks and sticks several times, the rest once.
         let several = [Item::Block(Block::Planks), Item::Stick].contains(&recipe.makes.0);
         for _ in 0..if several { 5 } else { 1 } {
             sim.inventory.craft(recipe);
         }
     }
-    for item in [Item::Hatchet, Item::Pick, Item::Shovel, Item::Block(Block::Campfire), Item::Block(Block::Planks)] {
+    for item in made {
         assert!(sim.inventory.count(item) > 0, "no {item:?}: {:?}", sim.inventory);
     }
 

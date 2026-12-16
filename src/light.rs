@@ -48,7 +48,7 @@ impl Cell {
 
     fn of(block: Block) -> Self {
         match block {
-            Block::Window => Cell::Window,
+            _ if block.in_spruce() == Block::Window => Cell::Window,
             _ if block.is_leaves() => Cell::Leaves,
             _ if is_cut(block) => Cell::Cut(filled(block)),
             _ if block.blocks_light() => Cell::Opaque,

@@ -50,7 +50,7 @@ fn load(sled: &mut Sled) {
     for place in &mut sled.crates[..holds] {
         let mut stored = Stored::new(LOG);
         stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / LOG.weight()) as u32 });
-        *place = Some(taiga_sim::sleds::Loaded { stored: Some(stored), chest: None });
+        *place = Some(taiga_sim::sleds::Loaded { stored: Some(stored), chest: None, ..Default::default() });
     }
 }
 

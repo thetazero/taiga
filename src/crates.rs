@@ -29,7 +29,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
     for (&p, stored) in sim.crates.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
         let above = p + IVec3::Y;
         let lit = |cell: IVec3| Lit::at(sim, lights, p, cell.as_vec3() + 0.5);
-        if sim.world.at(p) == Some(Block::Rack) {
+        if sim.world.at(p).map(Block::in_spruce) == Some(Block::Rack) {
             let along_x = is_rack_along_x(|side| sim.world.at(p + side).unwrap_or(Block::Air));
             hang(&mut out, stored, p, along_x, lit(p));
         } else if sim.world.at(p) == Some(Block::Cast) {
@@ -199,7 +199,7 @@ impl Lying {
             Item::Block(block) if !Model::of(item).is_flat => {
                 // Cubes are small, and other things big enough to tell what they are.
                 let is_cube = Model::of(item).size.min_element() > 0.99;
-                let (row, each) = if is_cube && block != Block::Crate { (3, 0.24) } else { (2, 0.36) };
+                let (row, each) = if is_cube && block.in_spruce() != Block::Crate { (3, 0.24) } else { (2, 0.36) };
                 let model = Model::of(item);
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }
@@ -409,7 +409,7 @@ mod tests {
                 stored.pile.add(taiga_sim::food::Batch { rot: 0.0, count });
                 for p in [IVec3::ZERO, IVec3::new(5, 1, -3), IVec3::new(-8, 0, 13)] {
                     let mut out = Vec::new();
-                    crate::mesh::crate_boxes(&mut out, lit, |p| p);
+                    crate::mesh::crate_or_chest(&mut out, Block::Crate, lit, |p| p);
                     fill(&mut out, &stored, p, lit, |p| p);
                     let mut found = flicker::find_from_above(&out);
                     // The sides of small things that lie at random hardly ever meet, and are tiny.

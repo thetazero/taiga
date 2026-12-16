@@ -25,6 +25,11 @@ fn is_material(item: Item) -> bool {
 impl Item {
     /// The weight of one: that of its parts, if it has any.
     pub fn weight(self) -> f32 {
+        if let Item::Block(block) = self
+            && block.in_spruce() != block
+        {
+            return Item::Block(block.in_spruce()).weight();
+        }
         if let Some(weight) = self.parts_weigh() {
             return weight;
         }
@@ -140,7 +145,9 @@ mod tests {
 
     #[test]
     fn what_is_made_weighs_what_its_parts_do() {
-        for recipe in RECIPES.iter().filter(|r| !is_material(r.makes.0)) {
+        // What's of another wood weighs what it does of spruce, also if planks are cut up into sticks for it.
+        let is_of_other_wood = |item: Item| matches!(item, Item::Block(block) if block.in_spruce() != block);
+        for recipe in RECIPES.iter().filter(|r| !is_material(r.makes.0) && !is_of_other_wood(r.makes.0)) {
             let (item, count) = recipe.makes;
             for i in 0..recipe.needs.iter().map(|(need, _)| need.items().len()).max().unwrap() {
                 let part = |need: &crate::Need| need.items()[i.min(need.items().len() - 1)].weight();

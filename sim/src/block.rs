@@ -116,21 +116,21 @@ blocks! {
     LarchLogZ = "larch log along z",
     DeadLogX = "dead log along x",
     DeadLogZ = "dead log along z",
-    /// Of spruce. What's made of any planks looks like these. Those of other wood differ in looks only.
+    /// Of spruce, as is all that's made of planks and doesn't say what of. Those of other wood differ in looks only: see `wood`.
     Planks = "spruce planks",
     PinePlanks = "pine planks",
     LarchPlanks = "larch planks",
     BirchPlanks = "birch planks",
     DeadPlanks = "weathered planks",
     /// The bottom of a door. It's also the item.
-    Door = "door",
+    Door = "spruce door",
     DoorTop = "top of a door",
     /// Too high to jump over, for anything but wolves, bears and dragons.
-    Fence = "fence",
+    Fence = "spruce fence",
     OpenDoor = "open door",
     OpenDoorTop = "top of an open door",
     /// Like a fence until it's opened.
-    Gate = "fence gate",
+    Gate = "spruce fence gate",
     OpenGate = "open fence gate",
     /// The foot of a bed, by which way its head is: in the order of `WAYS`. The first is also the item.
     Bed = "bed",
@@ -143,13 +143,13 @@ blocks! {
     BedHeadSouth = "head of a bed to the south",
     BedHeadWest = "head of a bed to the west",
     /// Holds one kind of anything. What's in it is in `Sim::crates`.
-    Crate = "crate",
+    Crate = "spruce crate",
     /// Rawhide in a frame. Light gets through, but it can't be seen through.
     Window = "rawhide window",
     /// To hang food and hides on, to dry or in smoke. That's in `Sim::crates` too.
     Rack = "rack",
     /// Holds a few of many kinds of things. They're in `Sim::chests`.
-    Chest = "chest",
+    Chest = "spruce chest",
     Campfire = "campfire",
     /// How long it still burns is in `Sim::fires`.
     LitCampfire = "lit campfire",
@@ -264,7 +264,7 @@ blocks! {
     LitTorchSouth = "lit torch on a wall to the south",
     LitTorchWest = "lit torch on a wall to the west",
     /// By which way they go up: in the order of `WAYS`. The first is also the item.
-    Stairs = "stairs",
+    Stairs = "spruce stairs",
     StairsEast = "stairs up to the east",
     StairsSouth = "stairs up to the south",
     StairsWest = "stairs up to the west",
@@ -281,7 +281,7 @@ blocks! {
     Nest3 = "nest with 3 eggs",
     Nest4 = "nest with 4 eggs",
     /// Half of a block of planks, in the lower or the upper half of its cell. The first is also the item.
-    Slab = "slab",
+    Slab = "spruce slab",
     TopSlab = "upper slab",
     /// Two stones that grind grain into flour.
     Mill = "hand mill",
@@ -373,6 +373,107 @@ blocks! {
     /// What's in it is held: see `spiders`.
     Web = "spider web",
     SpiderEggs = "spider eggs",
+    /// What's made of planks, of each other wood, in the order of `wood::MADE`.
+    PineStairs = "pine stairs",
+    PineStairsEast = "pine stairs up to the east",
+    PineStairsSouth = "pine stairs up to the south",
+    PineStairsWest = "pine stairs up to the west",
+    PineUpsideDownStairs = "upside-down pine stairs",
+    PineUpsideDownStairsEast = "upside-down pine stairs up to the east",
+    PineUpsideDownStairsSouth = "upside-down pine stairs up to the south",
+    PineUpsideDownStairsWest = "upside-down pine stairs up to the west",
+    PineSlab = "pine slab",
+    PineTopSlab = "upper pine slab",
+    PineFence = "pine fence",
+    PineGate = "pine fence gate",
+    PineOpenGate = "open pine fence gate",
+    PineLadder = "pine ladder",
+    PineLadderEast = "pine ladder on a wall to the east",
+    PineLadderSouth = "pine ladder on a wall to the south",
+    PineLadderWest = "pine ladder on a wall to the west",
+    PineDoor = "pine door",
+    PineDoorTop = "top of a pine door",
+    PineOpenDoor = "open pine door",
+    PineOpenDoorTop = "top of an open pine door",
+    PineWindow = "pine rawhide window",
+    PineCrate = "pine crate",
+    PineRack = "pine rack",
+    PineChest = "pine chest",
+    LarchStairs = "larch stairs",
+    LarchStairsEast = "larch stairs up to the east",
+    LarchStairsSouth = "larch stairs up to the south",
+    LarchStairsWest = "larch stairs up to the west",
+    LarchUpsideDownStairs = "upside-down larch stairs",
+    LarchUpsideDownStairsEast = "upside-down larch stairs up to the east",
+    LarchUpsideDownStairsSouth = "upside-down larch stairs up to the south",
+    LarchUpsideDownStairsWest = "upside-down larch stairs up to the west",
+    LarchSlab = "larch slab",
+    LarchTopSlab = "upper larch slab",
+    LarchFence = "larch fence",
+    LarchGate = "larch fence gate",
+    LarchOpenGate = "open larch fence gate",
+    LarchLadder = "larch ladder",
+    LarchLadderEast = "larch ladder on a wall to the east",
+    LarchLadderSouth = "larch ladder on a wall to the south",
+    LarchLadderWest = "larch ladder on a wall to the west",
+    LarchDoor = "larch door",
+    LarchDoorTop = "top of a larch door",
+    LarchOpenDoor = "open larch door",
+    LarchOpenDoorTop = "top of an open larch door",
+    LarchWindow = "larch rawhide window",
+    LarchCrate = "larch crate",
+    LarchRack = "larch rack",
+    LarchChest = "larch chest",
+    BirchStairs = "birch stairs",
+    BirchStairsEast = "birch stairs up to the east",
+    BirchStairsSouth = "birch stairs up to the south",
+    BirchStairsWest = "birch stairs up to the west",
+    BirchUpsideDownStairs = "upside-down birch stairs",
+    BirchUpsideDownStairsEast = "upside-down birch stairs up to the east",
+    BirchUpsideDownStairsSouth = "upside-down birch stairs up to the south",
+    BirchUpsideDownStairsWest = "upside-down birch stairs up to the west",
+    BirchSlab = "birch slab",
+    BirchTopSlab = "upper birch slab",
+    BirchFence = "birch fence",
+    BirchGate = "birch fence gate",
+    BirchOpenGate = "open birch fence gate",
+    BirchLadder = "birch ladder",
+    BirchLadderEast = "birch ladder on a wall to the east",
+    BirchLadderSouth = "birch ladder on a wall to the south",
+    BirchLadderWest = "birch ladder on a wall to the west",
+    BirchDoor = "birch door",
+    BirchDoorTop = "top of a birch door",
+    BirchOpenDoor = "open birch door",
+    BirchOpenDoorTop = "top of an open birch door",
+    BirchWindow = "birch rawhide window",
+    BirchCrate = "birch crate",
+    BirchRack = "birch rack",
+    BirchChest = "birch chest",
+    DeadStairs = "weathered stairs",
+    DeadStairsEast = "weathered stairs up to the east",
+    DeadStairsSouth = "weathered stairs up to the south",
+    DeadStairsWest = "weathered stairs up to the west",
+    DeadUpsideDownStairs = "upside-down weathered stairs",
+    DeadUpsideDownStairsEast = "upside-down weathered stairs up to the east",
+    DeadUpsideDownStairsSouth = "upside-down weathered stairs up to the south",
+    DeadUpsideDownStairsWest = "upside-down weathered stairs up to the west",
+    DeadSlab = "weathered slab",
+    DeadTopSlab = "upper weathered slab",
+    DeadFence = "weathered fence",
+    DeadGate = "weathered fence gate",
+    DeadOpenGate = "open weathered fence gate",
+    DeadLadder = "weathered ladder",
+    DeadLadderEast = "weathered ladder on a wall to the east",
+    DeadLadderSouth = "weathered ladder on a wall to the south",
+    DeadLadderWest = "weathered ladder on a wall to the west",
+    DeadDoor = "weathered door",
+    DeadDoorTop = "top of a weathered door",
+    DeadOpenDoor = "open weathered door",
+    DeadOpenDoorTop = "top of an open weathered door",
+    DeadWindow = "weathered rawhide window",
+    DeadCrate = "weathered crate",
+    DeadRack = "weathered rack",
+    DeadChest = "weathered chest",
 }
 
 /// What's built in several shapes of the same thing.
@@ -385,7 +486,7 @@ struct Shapes {
     fence: Block,
 }
 
-const SHAPES: [Shapes; 3] = [
+const SHAPES: [Shapes; 7] = [
     Shapes {
         whole: Block::Planks,
         stairs: [Block::Stairs, Block::UpsideDownStairs],
@@ -403,6 +504,30 @@ const SHAPES: [Shapes; 3] = [
         stairs: [Block::StoneStairs, Block::StoneUpsideDownStairs],
         slabs: [Block::StoneSlab, Block::StoneTopSlab],
         fence: Block::StoneWall,
+    },
+    Shapes {
+        whole: Block::PinePlanks,
+        stairs: [Block::PineStairs, Block::PineUpsideDownStairs],
+        slabs: [Block::PineSlab, Block::PineTopSlab],
+        fence: Block::PineFence,
+    },
+    Shapes {
+        whole: Block::LarchPlanks,
+        stairs: [Block::LarchStairs, Block::LarchUpsideDownStairs],
+        slabs: [Block::LarchSlab, Block::LarchTopSlab],
+        fence: Block::LarchFence,
+    },
+    Shapes {
+        whole: Block::BirchPlanks,
+        stairs: [Block::BirchStairs, Block::BirchUpsideDownStairs],
+        slabs: [Block::BirchSlab, Block::BirchTopSlab],
+        fence: Block::BirchFence,
+    },
+    Shapes {
+        whole: Block::DeadPlanks,
+        stairs: [Block::DeadStairs, Block::DeadUpsideDownStairs],
+        slabs: [Block::DeadSlab, Block::DeadTopSlab],
+        fence: Block::DeadFence,
     },
 ];
 
@@ -553,7 +678,10 @@ impl Block {
     }
 
     pub fn stairs(self) -> Option<Stairs> {
-        SHAPES.iter().find_map(|shapes| shapes.stairs(self))
+        // It's asked all the time.
+        static STAIRS: LazyLock<Table<Option<Stairs>>> =
+            LazyLock::new(|| Block::table(|block| SHAPES.iter().find_map(|shapes| shapes.stairs(block))));
+        STAIRS[self as usize]
     }
 
     /// Stairs of the same, put like that. Anything else is as it is.
@@ -578,12 +706,12 @@ impl Block {
 
     /// Whether it's a slab in the lower half of its cell.
     pub fn is_low_slab(self) -> bool {
-        matches!(self, Block::Slab | Block::ClaySlab | Block::StoneSlab)
+        matches!(self.in_spruce(), Block::Slab | Block::ClaySlab | Block::StoneSlab)
     }
 
     /// Or in the upper half.
     pub fn is_top_slab(self) -> bool {
-        matches!(self, Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab)
+        matches!(self.in_spruce(), Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab)
     }
 
     /// The slab that makes a whole block with this one. Anything else is as it is.
@@ -594,12 +722,22 @@ impl Block {
 
     /// The whole block of what it's built of, like planks for stairs. Anything else is as it is.
     pub fn whole(self) -> Self {
-        let is_of = |s: &&Shapes| s.stairs(self).is_some() || s.slabs.contains(&self) || s.fence == self;
-        SHAPES.iter().find(is_of).map_or(self, |shapes| shapes.whole)
+        // It's asked all the time.
+        static WHOLE: LazyLock<Table<Block>> = LazyLock::new(|| {
+            Block::table(|block| {
+                let is_of = |s: &&Shapes| s.stairs(block).is_some() || s.slabs.contains(&block) || s.fence == block;
+                SHAPES.iter().find(is_of).map_or(block, |shapes| shapes.whole)
+            })
+        });
+        WHOLE[self as usize]
     }
 
     /// What's carried of what was made, whichever way it is, and whether it's open or burns. Anything else is as it is.
     pub(crate) fn as_carried(self) -> Self {
+        self.in_its_wood(Self::find_carried)
+    }
+
+    fn find_carried(self) -> Self {
         match SHAPES.iter().find(|s| s.stairs(self).is_some() || s.slabs.contains(&self)) {
             Some(shapes) if self.is_stairs() => shapes.stairs[0],
             Some(shapes) => shapes.slabs[0],
@@ -641,8 +779,15 @@ impl Block {
             // And of rails.
             "rails" => Block::Rails.name(),
             "rails along x" => Block::RailsX.name(),
-            // And of planks.
+            // And of planks, and what's made of them.
             "planks" => Block::Planks.name(),
+            "stairs" => Block::Stairs.name(),
+            "slab" => Block::Slab.name(),
+            "fence" => Block::Fence.name(),
+            "fence gate" => Block::Gate.name(),
+            "door" => Block::Door.name(),
+            "crate" => Block::Crate.name(),
+            "chest" => Block::Chest.name(),
             _ => name,
         };
         Self::ALL.iter().copied().find(|b| b.name() == name)
@@ -672,7 +817,7 @@ impl Block {
     }
 
     fn find_solid(self) -> bool {
-        !(matches!(self, Block::Air | Block::Water | Block::ThinIce | Block::OpenGate | Block::LooseDirt)
+        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::ThinIce | Block::OpenGate | Block::LooseDirt)
             || self.is_open_door()
             || self.is_campfire()
             || self.torch().is_some()
@@ -765,8 +910,7 @@ impl Block {
 
     /// Whether it's planks, of any wood.
     pub fn is_planks(self) -> bool {
-        use Block::*;
-        matches!(self, Planks | PinePlanks | LarchPlanks | BirchPlanks | DeadPlanks)
+        self.in_spruce() == Block::Planks
     }
 
     pub fn is_log(self) -> bool {
@@ -849,6 +993,11 @@ impl Block {
 
     /// What it becomes when it's opened or closed.
     pub fn toggled(self) -> Option<Self> {
+        let to = self.in_spruce().find_toggled()?;
+        Some(self.in_its_wood(|_| to))
+    }
+
+    fn find_toggled(self) -> Option<Self> {
         Some(match self {
             Block::Door => Block::OpenDoor,
             Block::OpenDoor => Block::Door,
@@ -862,20 +1011,20 @@ impl Block {
 
     /// Whether it's half of a door, open or closed.
     pub fn is_door(self) -> bool {
-        matches!(self, Block::Door | Block::DoorTop) || self.is_open_door()
+        matches!(self.in_spruce(), Block::Door | Block::DoorTop) || self.is_open_door()
     }
 
     pub fn is_open_door(self) -> bool {
-        matches!(self, Block::OpenDoor | Block::OpenDoorTop)
+        matches!(self.in_spruce(), Block::OpenDoor | Block::OpenDoorTop)
     }
 
     pub fn is_door_top(self) -> bool {
-        matches!(self, Block::DoorTop | Block::OpenDoorTop)
+        matches!(self.in_spruce(), Block::DoorTop | Block::OpenDoorTop)
     }
 
     /// Whether it's a fence, or closed off like one.
     pub fn is_fence(self) -> bool {
-        matches!(self, Block::Fence | Block::Gate) || self.is_brick_wall()
+        matches!(self.in_spruce(), Block::Fence | Block::Gate) || self.is_brick_wall()
     }
 
     /// Whether it's like a fence, but of bricks.
@@ -885,7 +1034,7 @@ impl Block {
 
     /// Whether it's part of a fence, even if it's open.
     pub fn in_fence(self) -> bool {
-        self.is_fence() || self == Block::OpenGate
+        self.is_fence() || self.in_spruce() == Block::OpenGate
     }
 
     /// Whether it's the bottom of a bog's pool, so that the water over it is dark: peat, or where coal comes up through it.
@@ -895,7 +1044,8 @@ impl Block {
 
     /// Whether things can be put in or on it: in a mill, only while an axle drives it.
     pub fn holds_things(self) -> bool {
-        matches!(self, Block::Crate | Block::Rack | Block::Chest | Block::Cast | Block::Pot | Block::Mill)
+        use Block::*;
+        matches!(self.in_spruce(), Crate | Rack | Chest | Cast | Pot | Mill)
     }
 
     pub fn is_campfire(self) -> bool {
@@ -1011,7 +1161,7 @@ impl Block {
             || self.is_dug_out()
             || self == Block::Stump
             || self.is_low_ice()
-            || matches!(self, Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
+            || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
             || self.rails().is_some()
             || self.turner().is_some()
@@ -1039,7 +1189,7 @@ impl Block {
     pub fn lit_differently(self, other: Self) -> bool {
         self.blocks_light() != other.blocks_light()
             || self.is_leaves() != other.is_leaves()
-            || (self == Block::Window) != (other == Block::Window)
+            || (self.in_spruce() == Block::Window) != (other.in_spruce() == Block::Window)
             || ((self.is_cut() || other.is_cut()) && self != other)
             || self.glow() != other.glow()
     }
@@ -1078,20 +1228,6 @@ pub fn trodden(layers: u8, sinks: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Item;
-    use crate::sound::Material;
-
-    #[test]
-    fn planks_differ_in_looks_only() {
-        let about = |block: Block| {
-            let item = Item::Block(block);
-            let burns = (item.fuel(), item.engine_fuel());
-            (block.bearing(), item.weight(), burns, Material::of(block), block.is_solid(), block.is_opaque())
-        };
-        let all: Vec<_> = Block::ALL.iter().filter(|b| b.is_planks()).collect();
-        assert_eq!(all.len(), 5);
-        assert!(all.into_iter().all(|&planks| about(planks) == about(Block::Planks)));
-    }
 
     #[test]
     fn planks_from_before_there_were_kinds_are_of_spruce() {
