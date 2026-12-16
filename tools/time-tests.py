@@ -72,9 +72,10 @@ def run(command):
 def main():
     program, *args = sys.argv[1:]
     may_be_slow = allowed(ALLOWED.read_text())
-    slow = slowness(min(work() for _ in range(5)))
+    seconds = min(work() for _ in range(5))
+    slow = slowness(seconds)
     limit = LIMIT * slow
-    print(f"work: {slow * USUAL:.3f}")
+    print(f"work: {seconds:.3f}")
     if slow > 1.05:
         print(f"This machine is {slow:.2f} times as slow as usual, so the limit for a test is {limit:.1f} s.")
     code, took = run([program, *args])
