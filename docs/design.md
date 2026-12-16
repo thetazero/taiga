@@ -15,7 +15,6 @@ An open world where you build because you need to. You survive winter in a huge 
 - Show, don't tell: no explanatory text on screen. Cold is shown on the view itself, besides the warmth bar.
 - Simulate things for real. Behavior follows from a few uniform rules, not from scripts.
 - The player is just another animal.
-- Cheats are off unless a world is made with them, or its JSON file says so. Spectating is one.
 - Fix root causes. No special cases, magic thresholds, timers or hand-kept lists to hide a problem.
 
 ## Systems
