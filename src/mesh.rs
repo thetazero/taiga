@@ -908,12 +908,15 @@ pub fn crate_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Ve
     }
 }
 
-/// A closed box with a lid, two straps around it, and a knob on either side.
 fn add_chest(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
-    let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
+    chest_boxes(&mut mesh.solid, plain_light(blocks, p), |v| base + v);
+}
+
+/// A closed box with a lid, two straps around it, and a knob on either side.
+pub fn chest_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Vec3) {
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
-        add_box(&mut mesh.solid, Vec3::from(min), Vec3::from(max), layer, light.times(shade), |p| base + p);
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
     };
     let (boards, dark) = (textures::layer(Block::Planks, 0), textures::layer(Block::SpruceLog, 0));
     add([0.05, 0.0, 0.05], [0.95, 0.62, 0.95], boards, 0.9);

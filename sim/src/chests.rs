@@ -2,7 +2,7 @@
 
 use crate::food::temperature;
 use crate::hands::REACH;
-use crate::{Block, Inventory, Item, Sim};
+use crate::{Block, Inventory, Item, Point, Sim};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +12,14 @@ pub const CHEST_SLOTS: usize = 30;
 pub const CHEST_HOLDS: f32 = 10.0;
 /// How far from an open one the player can get before it's closed, in blocks.
 const CLOSES: f32 = REACH + 1.5;
+
+/// Where a chest is that's open.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum OpenChest {
+    At(IVec3),
+    /// On which sled, and which of what's on that.
+    On(usize, usize),
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chest {
@@ -27,7 +35,7 @@ impl Default for Chest {
 }
 
 impl Chest {
-    fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.items.slots().iter().all(Option::is_none)
     }
 
@@ -35,17 +43,36 @@ impl Chest {
     pub(crate) fn food(&self) -> Option<Item> {
         self.items.slots().iter().flatten().map(|s| s.0).find(|item| item.keeps().is_some())
     }
+
+    /// Remove a piece of that.
+    pub(crate) fn lose_food(&mut self) {
+        if let Some(item) = self.food() {
+            self.items.take(item, 1);
+        }
+    }
 }
 
 impl Sim {
     /// Do something with the inventory, and with what's in the open chest, if one is.
     pub fn with_chest<T>(&mut self, act: impl FnOnce(&mut Sim) -> T) -> T {
-        let Some(p) = self.open_chest else { return act(self) };
-        let Chest { items, room } = self.chests.remove(&p).unwrap_or_default();
+        let Some(open) = self.open_chest else { return act(self) };
+        let Chest { items, room } = match open {
+            OpenChest::At(p) => self.chests.remove(&p),
+            OpenChest::On(..) => self.chest_on(open).map(std::mem::take),
+        }
+        .unwrap_or_default();
         self.inventory.chest = Some(Box::new(items));
         let result = act(self);
         if let Some(items) = self.inventory.chest.take() {
-            self.put_chest(p, Chest { items: *items, room });
+            let chest = Chest { items: *items, room };
+            match open {
+                OpenChest::At(p) => self.put_chest(p, chest),
+                OpenChest::On(..) => {
+                    if let Some(place) = self.chest_on(open) {
+                        *place = chest;
+                    }
+                }
+            }
         }
         result
     }
@@ -53,10 +80,25 @@ impl Sim {
     /// A copy of the inventory, with what's in the open chest.
     pub fn inventory_and_chest(&self) -> Inventory {
         let mut inventory = self.inventory.clone();
-        inventory.chest = self
-            .open_chest
-            .map(|p| Box::new(self.chests.get(&p).map_or_else(Inventory::of_chest, |chest| chest.items.clone())));
+        inventory.chest = self.open_chest.map(|open| {
+            let chest = self.look_in(open);
+            Box::new(chest.map_or_else(Inventory::of_chest, |chest| chest.items.clone()))
+        });
         inventory
+    }
+
+    /// A chest that isn't empty, or is on a sled.
+    pub(crate) fn look_in(&self, open: OpenChest) -> Option<&Chest> {
+        match open {
+            OpenChest::At(p) => self.chests.get(&p),
+            OpenChest::On(i, n) => self.sleds.get(i)?.crates.get(n)?.as_ref()?.chest.as_deref(),
+        }
+    }
+
+    /// The same, if it's on a sled.
+    pub(crate) fn chest_on(&mut self, open: OpenChest) -> Option<&mut Chest> {
+        let OpenChest::On(i, n) = open else { return None };
+        self.sleds.get_mut(i)?.crates.get_mut(n)?.as_mut()?.chest.as_deref_mut()
     }
 
     /// Unless it's empty.
@@ -68,9 +110,15 @@ impl Sim {
 
     /// Close the open chest, if it's gone or out of reach.
     pub(crate) fn tick_chest(&mut self) {
-        let Some(p) = self.open_chest else { return };
-        let is_near = self.player.eye(1.0).distance(p.as_vec3() + 0.5) < CLOSES;
-        if !is_near || self.death.is_some() || self.won || self.world.at(p) != Some(Block::Chest) {
+        let at = match self.open_chest {
+            None => return,
+            Some(OpenChest::At(p)) => (self.world.at(p) == Some(Block::Chest)).then(|| Point::from(p.as_vec3() + 0.5)),
+            Some(open @ OpenChest::On(i, n)) => {
+                self.look_in(open).map(|_| self.sleds[i].crate_place(n) + Vec3::Y * 0.5)
+            }
+        };
+        let is_near = at.is_some_and(|at| self.player.eye(1.0).distance(at) < CLOSES);
+        if !is_near || self.death.is_some() || self.won {
             self.open_chest = None;
         }
     }
@@ -94,9 +142,7 @@ impl Sim {
     /// Remove a piece of food from a chest.
     pub(crate) fn lose_from_chest(&mut self, p: IVec3) {
         let Some(mut chest) = self.chests.remove(&p) else { return };
-        if let Some(item) = chest.food() {
-            chest.items.take(item, 1);
-        }
+        chest.lose_food();
         self.put_chest(p, chest);
     }
 

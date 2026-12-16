@@ -20,9 +20,10 @@ use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
-use taiga_sim::sleds::Puller;
+use taiga_sim::sleds::{Loaded, Puller, SledKind};
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
+use taiga_sim::trains::{ENGINE, Link, Motor};
 use taiga_sim::young::Life;
 use taiga_sim::{
     Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Walker, Waypoint,
@@ -145,6 +146,9 @@ pub struct Options {
     sled: Option<[f32; 4]>,
     /// The same for carts, which go on rails that are there.
     carts: Vec<[f32; 4]>,
+    /// Where an engine car on rails is, which way its front is, in degrees, and what's in the cars behind it: `c` for a
+    /// full crate, `h` for a chest. One that starts with `x` is for an engine car without its engine.
+    trains: Vec<([f32; 3], Vec<String>)>,
     /// Whether the player sits in the first of those without crates. The first friends sit in the others, or in all of them.
     carts_ridden: Option<bool>,
     /// How many days old those are that are called young, like `young deer`.
@@ -296,6 +300,15 @@ impl Options {
                 // Like `3.5,-2.5,90,4;5.5,-2.5,90,0`.
                 "--carts" => {
                     options.carts.extend(value.split(';').map(numbers).collect::<Option<Vec<_>>>()?);
+                }
+                // Like `3.5,-2.5,90,cccccccc,cchh`, where the last car has two chests.
+                "--trains" => {
+                    for train in value.split(';') {
+                        let mut parts = train.split(',');
+                        let mut number = || parts.next()?.parse().ok();
+                        let at = [number()?, number()?, number()?];
+                        options.trains.push((at, parts.map(String::from).collect()));
+                    }
                 }
                 "--carts-ridden" => {
                     options.carts_ridden = Some(match value.as_str() {
@@ -521,6 +534,33 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
 fn load(sled: &mut Sled, crates: usize) {
     for place in sled.crates.iter_mut().take(crates) {
         *place = Some(full_crate(Item::Block(Block::SpruceLog)));
+    }
+}
+
+/// Put a train on rails that are there, and are straight.
+fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
+    let back = Sled::turn(yaw.to_radians()) * glam::Vec3::Z;
+    let has_engine = cars.first().is_none_or(|first| !first.starts_with('x'));
+    for i in 0..=cars.len() {
+        let at = glam::Vec3::new(x, 0.0, z) + back * 4.0 * i as f32;
+        let (cell_x, cell_z) = (at.x.floor() as i32, at.z.floor() as i32);
+        let top = sim.world.prepare(cell_x, cell_z).y;
+        let is_rails = |y: &i32| sim.world.block(cell_x, *y, cell_z).is_some_and(|b| b.rails().is_some());
+        let y = (0..=top as i32).rev().find(is_rails).map_or(top, |y| y as f32);
+        let mut car = Sled::at(at.with_y(y + 0.1), yaw.to_radians());
+        car.kind = if i == 0 { SledKind::EngineCar } else { SledKind::TrainCar };
+        car.links = [i > 0, i < cars.len()].map(|is| if is { Link::Coupled } else { Link::Open });
+        car.motor = (i == 0 && has_engine).then(|| Motor::new(ENGINE.holds() * 0.7));
+        let holds = if i == 0 { "" } else { cars[i - 1].trim_start_matches('x') };
+        load(&mut car, holds.len());
+        for (place, what) in car.crates.iter_mut().zip(holds.chars()) {
+            match what {
+                'c' => {}
+                'h' => *place = Some(Loaded { stored: None, chest: Some(Box::default()) }),
+                _ => *place = None,
+            }
+        }
+        sim.sleds.push(car);
     }
 }
 
@@ -879,7 +919,10 @@ pub fn take(options: &mut Options) {
         load(&mut cart, crates as usize);
         sim.sleds.push(cart);
     }
-    if !options.carts.is_empty() {
+    for (at, cars) in &options.trains {
+        put_train(&mut sim, *at, cars);
+    }
+    if !options.carts.is_empty() || !options.trains.is_empty() {
         // Until they've turned along with the rails.
         pass(&mut sim, 0.1);
     }
@@ -908,7 +951,7 @@ pub fn take(options: &mut Options) {
     options.boats.iter().for_each(|boat| boat.launch(&mut sim, &mut rowers));
     if let Some(by_player) = options.carts_ridden {
         let mut riders = by_player.then_some(sim.id).into_iter().chain(&mut rowers);
-        for cart in sim.sleds.iter_mut().filter(|s| s.wheels && s.crates.iter().all(Option::is_none)) {
+        for cart in sim.sleds.iter_mut().filter(|s| s.kind.has_wheels() && s.crates.iter().all(Option::is_none)) {
             cart.rider = riders.next();
         }
         pass(&mut sim, 0.5);
@@ -1004,7 +1047,8 @@ pub fn take(options: &mut Options) {
 
     let texture = picture(&device, (width, height));
     if let Some(items) = &options.chest {
-        sim.open_chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p) == Some(Block::Chest));
+        let chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p) == Some(Block::Chest));
+        sim.open_chest = chest.map(taiga_sim::OpenChest::At);
         assert!(sim.open_chest.is_some(), "there's no chest");
         for &(item, count) in items {
             let free = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");

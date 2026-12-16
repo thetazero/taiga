@@ -46,10 +46,11 @@ fn lay(sim: &mut Sim, first: IVec3, count: i32, rails: Block) {
 }
 
 fn load(sled: &mut Sled) {
-    for place in &mut sled.crates {
+    let holds = sled.kind.holds();
+    for place in &mut sled.crates[..holds] {
         let mut stored = Stored::new(LOG);
         stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / LOG.weight()) as u32 });
-        *place = Some(taiga_sim::sleds::Loaded { stored: Some(stored) });
+        *place = Some(taiga_sim::sleds::Loaded { stored: Some(stored), chest: None });
     }
 }
 
@@ -111,7 +112,7 @@ fn carts_are_made_loaded_pushed_and_saved() {
     let saved = common::load(&sim.save(), 4).unwrap();
     assert_eq!(saved.world.at(first), Some(Block::Rails));
     let (was, is) = (&sim.sleds[0], &saved.sleds[0]);
-    assert!(is.wheels && is.crates == was.crates && is.pos == was.pos, "{is:?}, not {was:?}");
+    assert!(is.kind == was.kind && is.crates == was.crates && is.pos == was.pos, "{is:?}, not {was:?}");
 }
 
 /// How far a full cart gets that's pushed for a few seconds.

@@ -103,6 +103,7 @@ mod tame;
 mod terrain;
 pub mod torches;
 pub mod torus;
+pub mod trains;
 mod trees;
 pub mod turning;
 mod turns;
@@ -121,7 +122,7 @@ pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use boats::Boat;
-pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest};
+pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
 pub use climate::{Forced, Season, Weather};
@@ -233,7 +234,7 @@ pub struct Sim {
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
-    pub open_chest: Option<IVec3>,
+    pub open_chest: Option<OpenChest>,
     pub sleds: Vec<Sled>,
     /// Nests of bees.
     pub hives: Vec<bees::Hive>,

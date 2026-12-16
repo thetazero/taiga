@@ -849,6 +849,8 @@ const ICONS: &[(Item, [&str; 8])] = &[
         [" b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb "],
     ),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
+    (Item::EngineCar, ["", "", "+      +", "BBB    b", "BMB    b", "BBBBBBBB", "+-+  +-+", " +    + "]),
+    (Item::TrainCar, ["", "b  b  bb", "BMMBMMBB", "bmmbmmbb", "BMMBMMBB", "++++++++", " +-  +- ", " -+  -+ "]),
     (Item::Bucket, ["  6666  ", " 6    6 ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""]),
     (
         Item::Milk(Vessel::Bucket),
