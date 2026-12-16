@@ -362,7 +362,7 @@ fn food_dries_while_the_player_is_away() {
 fn rawhide_makes_windows() {
     let mut inventory = Inventory::default();
     inventory.add(Item::Rawhide, 1);
-    inventory.add(Item::Stick, 4);
+    inventory.add(Item::Block(Block::Planks), 2);
     let window = Item::Block(Block::Window);
     let recipe = taiga_sim::RECIPES.iter().find(|r| r.makes.0 == window).expect("there's one");
     assert!(inventory.craft(recipe));
