@@ -24,6 +24,7 @@ use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
 use taiga_sim::spiders;
+use taiga_sim::tables::TABLE_SLOTS;
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::trains::{ENGINE, Link, Motor};
@@ -36,6 +37,8 @@ use taiga_sim::{
 const SIZE: (u32, u32) = (1600, 900);
 /// For how many seconds other players do what they do, one after another, if nothing else is said.
 const FRIENDS_DO: f32 = 0.2;
+/// How many frames are drawn in a tick, with `--frames`.
+const FRAMES_PER_TICK: u32 = 3;
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 #[derive(Default)]
@@ -113,7 +116,7 @@ pub struct Options {
     flow: bool,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
-    /// What to put in crates, racks, casts and pots after that: how many of what, and where those are. Charcoal may go
+    /// What to put in crates, racks, casts and pots after that, or on tables, where each goes in the next slot: how many of what, and where those are. Charcoal may go
     /// where there's ore.
     store: Vec<(Item, u32, glam::IVec3)>,
     /// The same as `put`, after waiting, and then how many seconds to wait again.
@@ -125,6 +128,9 @@ pub struct Options {
     size: Option<(u32, u32)>,
     /// How many times to draw it, to tell how long that takes.
     time: u32,
+    /// How many more frames to draw, one after another at 60 per second, each to its own file, and how fast the player goes
+    /// ahead meanwhile, in blocks per second.
+    frames: Option<(f32, f32)>,
     /// The inventory's recipe book, and where the cursor is, in pixels.
     book: Book,
     cursor: (f32, f32),
@@ -437,6 +443,7 @@ impl Options {
                 "--cursor" => options.cursor = pair(value)?,
                 "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
                 "--time" => options.time = value.parse().ok()?,
+                "--frames" => options.frames = Some(pair(value)?),
                 "--low-graphics" => {
                     options.settings.set(Setting::LowGraphics, f32::from(u8::from(value.parse::<bool>().ok()?)))
                 }
@@ -793,6 +800,13 @@ pub fn take(options: &mut Options) {
     }
     put(&mut sim, &options.put);
     for &(item, count, at) in &options.store {
+        if sim.world.at(at).is_some_and(Block::is_table) {
+            let free = (0..TABLE_SLOTS).filter(|&slot| sim.tables.get(&at).is_none_or(|laid| laid.0[slot].is_none()));
+            for slot in free.take(count as usize).collect::<Vec<_>>() {
+                sim.lay_on_table(at, slot, item, Batch { rot: 0.0, count: 1 }, 0);
+            }
+            continue;
+        }
         if let Some(ore) = sim.crates.get_mut(&at).filter(|_| item == Item::Charcoal) {
             ore.charcoal += count;
             continue;
@@ -1128,6 +1142,30 @@ pub fn take(options: &mut Options) {
         }
     }
     viewer.update(&sim);
+    if let Some((count, speed)) = options.frames {
+        let view = texture.create_view(&Default::default());
+        let name = options.file.strip_suffix(".png").unwrap_or(&options.file);
+        for frame in 0..count as u32 {
+            let part = frame % FRAMES_PER_TICK;
+            if part == 0 {
+                pass(&mut sim, TICK);
+                // Where the eye was set to be, not where they fell to.
+                let way = sim.player.look_direction().with_y(0.0).normalize_or_zero();
+                sim.player.pos = sim.player.previous_pos;
+                sim.player.pos += way * speed * TICK;
+                sim.player.velocity = glam::Vec3::ZERO;
+                viewer.update(&sim);
+            }
+            let Viewer { renderer, seen, .. } = &mut viewer;
+            let t = (part + 1) as f32 / FRAMES_PER_TICK as f32;
+            let (flow, here) = (&renderer.flow, renderer.here());
+            let mut camera =
+                Camera::of_player(seen, renderer.lights(), flow, here, renderer.settings.field_of_view(), t, false);
+            camera.cold = Cold::default();
+            renderer.draw(&view, &camera, |_, _| Vec::new());
+            develop(&format!("{name}-{frame:03}.png"), &device, &queue, &texture);
+        }
+    }
     let Viewer { mut renderer, seen, .. } = viewer;
     let view = texture.create_view(&Default::default());
     let mut draw = || {

@@ -1,6 +1,5 @@
 //! Torches: they light up the dark for a while, held, on the ground or on a wall, until they've burned down or get wet.
-//! Candles are the same, but dimmer, last far longer, and don't go on walls. What else is said here of torches goes for
-//! both. Only tallow candles smoke.
+//! Candles are the same, but dimmer, and last far longer. What else is said here of torches goes for both. Only tallow candles smoke.
 
 use crate::block::Torch;
 use crate::chunk::HEIGHT;
@@ -20,7 +19,7 @@ const WEATHER_TICKS: u32 = 15;
 /// How long before it's gone a torch starts to fade, in seconds.
 pub(crate) const FADES: f32 = 20.0;
 /// How much bark comes off a birch.
-const BARK: u32 = 3;
+pub(crate) const BARK: u32 = 3;
 
 /// What burns like a torch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -91,7 +90,7 @@ impl TorchKind {
     }
 
     /// How many layers of snow around one put it out.
-    fn buried(self) -> u8 {
+    pub(crate) fn buried(self) -> u8 {
         match self {
             TorchKind::Torch => 6,
             TorchKind::Candle | TorchKind::Tallow => 3,
@@ -123,7 +122,7 @@ pub struct Placed {
 
 impl Placed {
     /// How often it has been used, as a tool.
-    fn uses(self) -> u32 {
+    pub(crate) fn uses(self) -> u32 {
         (self.kind.lasts() - 1).min((self.kind.lasts() as f32 - self.left).max(0.0) as u32)
     }
 
@@ -146,7 +145,7 @@ fn flame(left: f32) -> f32 {
     (left / FADES).clamp(0.3, 1.0)
 }
 
-fn is_wet(weather: &Local) -> bool {
+pub(crate) fn is_wet(weather: &Local) -> bool {
     weather.rain.max(weather.snowfall) > WET
 }
 
@@ -191,9 +190,12 @@ impl Sim {
     pub(crate) fn put_torch(&mut self, item: Item, target: Target) -> Option<(IVec3, Block)> {
         let (kind, lit) = item.torch()?;
         let target = self.place_at(target);
-        let replaces = self.world.at(target.pos).is_some_and(|b| b.is_plant() || b.is_thin_snow());
+        if self.is_in_the_way(target.pos) {
+            return None;
+        }
+        let replaces = self.world.at(target.pos).is_some_and(Block::makes_way);
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
+        let room = |b: Block| b == Block::Air || b.makes_way();
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return None;
         }
@@ -260,6 +262,7 @@ impl Sim {
     pub(crate) fn tick_torches(&mut self) {
         let look_at_weather = self.ticks.is_multiple_of(WEATHER_TICKS);
         self.each_up(|sim| sim.tick_carried_torches(look_at_weather));
+        self.tick_tables(look_at_weather);
         for torch in self.torches.values_mut().filter(|t| t.lit) {
             torch.left -= TICK;
         }
@@ -328,12 +331,18 @@ mod tests {
     }
 
     #[test]
-    fn candles_do_not_hang_on_walls() {
-        for (kind, block) in [(TorchKind::Candle, Block::LitCandle), (TorchKind::Tallow, Block::LitTallowCandle)] {
-            let candle = |on| Torch { kind, lit: true, on }.block();
-            assert_eq!((candle(IVec3::NEG_Y), candle(IVec3::X)), (Some(block), None));
-            assert_eq!(block.torch(), Some(Torch { kind, lit: true, on: IVec3::NEG_Y }));
+    fn each_goes_on_the_ground_and_on_walls() {
+        for (kind, lit) in TorchKind::ALL.into_iter().flat_map(|kind| [(kind, false), (kind, true)]) {
+            for on in [IVec3::NEG_Y, IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X] {
+                let torch = Torch { kind, lit, on };
+                let block = torch.block().expect("it goes there");
+                assert_eq!((block.torch(), Block::named(block.name())), (Some(torch), Some(block)));
+                assert_eq!(Item::Block(block.as_carried()), kind.item(false));
+            }
+            assert_eq!(Torch { kind, lit, on: IVec3::Y }.block(), None, "not on ceilings");
         }
+        assert_eq!(Block::LitCandleWest.name(), "lit candle on a wall to the west");
+        assert_eq!(Block::LitTallowCandleSouth.glow(), Block::LitTallowCandle.glow());
     }
 
     #[test]

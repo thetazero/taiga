@@ -23,20 +23,6 @@ pub struct Saved {
     pub changed: Option<SystemTime>,
 }
 
-/// Opened from a file manager, a program may start anywhere. Have it be where its worlds are.
-pub fn go_to_own_folder() {
-    if let Some(folder) = std::env::current_exe().ok().as_deref().and_then(own_folder)
-        && let Err(error) = std::env::set_current_dir(folder)
-    {
-        eprintln!("Couldn't go to {}: {error}", folder.display());
-    }
-}
-
-/// Where the program is, if its worlds are there too, as in a download. Otherwise they're where it's started from.
-fn own_folder(exe: &Path) -> Option<&Path> {
-    exe.parent().filter(|folder| folder.join(FOLDER).is_dir())
-}
-
 fn is(path: &Path, extension: &str) -> bool {
     path.extension().is_some_and(|e| e == extension)
 }
@@ -68,6 +54,56 @@ pub fn list(folder: &Path) -> Vec<Saved> {
         .collect();
     worlds.sort_by(|a, b| b.changed.cmp(&a.changed).then_with(|| a.name.cmp(&b.name)));
     worlds
+}
+
+/// Copy a world of an earlier version into this folder, unless it's there already and was played since. Another world of
+/// the same name doesn't get lost for that: this one gets a number.
+pub(crate) fn bring(world: &Saved, folder: &Path) -> Result<(), String> {
+    let text = |error: std::io::Error| error.to_string();
+    let Saved { path, name, changed, .. } = world;
+    let seed = seed(path)?;
+    let numbered = format!("{name} (");
+    let is_same = |kept: &Saved| {
+        (kept.name == *name || kept.name.starts_with(&numbered))
+            && kept.changed >= *changed
+            && self::seed(&kept.path) == Ok(seed)
+    };
+    if list(folder).iter().any(is_same) {
+        return Ok(());
+    }
+    let mut names = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name} ({n})")));
+    let to = names.find_map(|name| Some(file(folder, &name)).filter(|to| !is_taken(to)));
+    let to = to.expect("there's always another number");
+
+    std::fs::create_dir_all(folder).map_err(text)?;
+    for with in [Rules::file(path), path.with_extension(OLD_LAND)] {
+        if with.exists() {
+            std::fs::copy(&with, to.with_extension(with.extension().expect("it has one"))).map_err(text)?;
+        }
+    }
+    // It's only there once it's complete.
+    let unfinished = to.with_extension("unfinished");
+    if is(path, OLD) {
+        std::fs::copy(path, &unfinished).map_err(text)?;
+        if let Some(changed) = changed {
+            // Nothing else says when it was played.
+            let file = std::fs::File::options().write(true).open(&unfinished).map_err(text)?;
+            file.set_modified(*changed).map_err(text)?;
+        }
+        return std::fs::rename(unfinished, to.with_extension(OLD)).map_err(text);
+    }
+    Store::copy(path, &unfinished)?;
+    std::fs::rename(unfinished, to).map_err(text)
+}
+
+/// The seed of the world in this file.
+fn seed(path: &Path) -> Result<u32, String> {
+    if !is(path, OLD) {
+        return Store::seed(path);
+    }
+    let save = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let seed = save.lines().find_map(|line| line.strip_prefix("seed ")?.parse().ok());
+    seed.ok_or("it doesn't say its seed".into())
 }
 
 /// A seed for a new world.
@@ -360,6 +396,24 @@ mod tests {
     }
 
     #[test]
+    fn a_world_is_copied_unless_it_is_there() {
+        let (earlier, kept) = (folder("copied-from"), folder("copied-to"));
+        let path = earlier.join("Home.taiga");
+        let (_, saver) = create(&path, 7);
+        // It's being played.
+        assert!(list(&earlier)[0].day.is_none());
+        drop(saver);
+        for _ in 0..2 {
+            bring(&list(&earlier)[0], &kept).unwrap();
+            let worlds = list(&kept);
+            assert!(worlds.len() == 1 && worlds[0].name == "Home");
+            assert_eq!(seed(&worlds[0].path), Ok(7));
+        }
+        assert!(path.exists());
+        [earlier, kept].map(|folder| std::fs::remove_dir_all(folder).unwrap());
+    }
+
+    #[test]
     fn rules_are_changed_next_to_the_world() {
         let folder = folder("changed-rules");
         let path = folder.join("world.taiga");
@@ -417,17 +471,6 @@ mod tests {
         // It's still there, and doesn't replace what's been played since.
         assert!(path.exists() && open(&path, 2).is_err());
         assert!(!unused(&folder).ends_with("World 1.taiga"));
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-
-    #[test]
-    fn a_download_has_its_worlds_next_to_it() {
-        let folder = std::env::temp_dir().join(format!("taiga-download-{}", std::process::id()));
-        let exe = folder.join("taiga");
-        std::fs::create_dir_all(&folder).unwrap();
-        assert_eq!(own_folder(&exe), None);
-        std::fs::create_dir(folder.join(FOLDER)).unwrap();
-        assert_eq!(own_folder(&exe), Some(&*folder));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

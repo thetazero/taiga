@@ -110,8 +110,10 @@ const WOODS: f32 = 80.0;
 const ROOMY: f32 = 1000.0;
 /// How much the gnats on one that grows in a cave feed.
 const GNATS: f32 = 0.06;
-/// How many of those that are missing in a cave come up through cracks in a step.
-const CREEPS_IN: f32 = 0.0005;
+/// How many of the bats, beetles and salamanders that are missing in a cave turn up in it from nowhere in a step: 1.6% a
+/// day, grown. For every `ROOMY` blocks of floor in an empty cave, that's a beetle every 8 days, a bat every 12 and a
+/// salamander every 80. Those have young, so it takes about a year until half as many live there as usual.
+const TURNS_UP: f32 = 0.0005;
 
 /// How much `Food::Tidbits` there is in the richest area, and besides that in one that's all woods.
 const TIDBITS: f32 = 5.4;
@@ -1049,12 +1051,13 @@ impl Ecology {
         self.lodges.rot(time);
         if self.open {
             self.immigrate(time);
-            self.creep_in(time);
+            self.turn_up(time);
         }
     }
 
-    /// Nothing walks from one cave to another, so where fewer live than usual, a few come up through cracks.
-    fn creep_in(&mut self, time: f64) {
+    /// Nothing walks from one cave to another, so where fewer live than usual, now and then a grown one is added: see
+    /// `TURNS_UP`. Players don't see that happen: see `Sim::cave_comes`.
+    fn turn_up(&mut self, time: f64) {
         let (counts, _, food) = usual(time);
         let caves: Vec<_> = self.areas.iter().filter(|(_, a)| a.cave > 0.0).map(|(pos, a)| (*pos, a.cave)).collect();
         for kind in Kind::IN_CAVES {
@@ -1068,7 +1071,7 @@ impl Ecology {
                 let usual: f32 = around(pos, 1).filter_map(|a| self.areas.get(&a)).map(|a| a.cave).sum();
                 let usual = counts[kind as usize] * usual / ROOMY;
                 let missing = (1.0 - here / usual).max(0.0);
-                if self.random.next() < CREEPS_IN * counts[kind as usize] * cave / ROOMY * missing {
+                if self.random.next() < TURNS_UP * counts[kind as usize] * cave / ROOMY * missing {
                     let at = self.somewhere(kind, pos);
                     self.arrive(kind, at, food, false);
                 }
@@ -1943,6 +1946,40 @@ mod tests {
             println!("seed {seed}, open {open}: year day bats beetles salamanders, fungi left, floor");
             lines.iter().for_each(|line| println!("{line}"));
         }
+    }
+
+    /// How long caves take to fill again once everything in them was killed: run it with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn report_emptied_caves() {
+        let runs: Vec<_> = (1..=4).map(|seed| std::thread::spawn(move || (seed, refill(seed)))).collect();
+        for (seed, lines) in runs.into_iter().map(|run| run.join().unwrap()) {
+            println!("seed {seed}: days since they were emptied, bats beetles salamanders, floor");
+            lines.iter().for_each(|line| println!("{line}"));
+        }
+    }
+
+    fn refill(seed: u32) -> Vec<String> {
+        let systems = crate::depths::near(seed, -1500, -1500, 3000);
+        let Some(system) = systems.first() else { return Vec::new() };
+        let at = Vec2::new(system.mouth.x as f32, system.mouth.z as f32).into();
+        let mut e = Ecology::new(seed);
+        let mut lines = Vec::new();
+        e.advance(&at, 0.0, &Crowd::default());
+        let floor: f32 = e.areas.values().map(|a| a.cave).sum();
+        let mut tell = |e: &Ecology, day: i32| {
+            let [bats, beetles, salamanders] = Kind::IN_CAVES.map(|k| count(e)[k as usize]);
+            lines.push(format!("{day} {bats} {beetles} {salamanders}, {floor}"));
+        };
+        tell(&e, -1);
+        e.roamers.retain(|r| !r.kind.lives_in_caves());
+        for day in 1..=96 {
+            e.advance(&at, f64::from(day) * DAY, &Crowd::default());
+            if day % 4 == 0 {
+                tell(&e, day);
+            }
+        }
+        lines
     }
 
     fn cave_numbers(seed: u32, open: bool) -> Vec<String> {

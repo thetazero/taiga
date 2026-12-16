@@ -1,7 +1,7 @@
-//! What's in crates, casts and mills, and on racks. In crates, it lies in a heap.
+//! What's in crates, casts and mills, and on racks and tables. In crates, it lies in a heap.
 
 use crate::light::Lights;
-use crate::mesh::{FACES, Lit, Vertex, add_box};
+use crate::mesh::{FACES, Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec3, Mat3, Vec3};
@@ -9,6 +9,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 use taiga_sim::food::{CRATE_HOLDS, MILL_HOLDS, RACK_HOLDS, Stored};
 use taiga_sim::noise::hash01;
 use taiga_sim::shape::{BAR, HOLLOW, HOLLOW_HALF, HOLLOWS, is_rack_along_x};
+use taiga_sim::tables::{self, THING_SIZE, Thing};
 use taiga_sim::{Block, Cure, Item, Point, Sim};
 
 /// How far away it's drawn, in blocks.
@@ -43,7 +44,36 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
             fill(&mut out, stored, p, lit(above), |v| p.as_vec3() + v);
         }
     }
+    for (&p, laid) in sim.tables.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
+        let lit = Lit::at(sim, lights, p, (p + IVec3::Y).as_vec3() + 0.5);
+        for (slot, thing) in laid.0.iter().enumerate() {
+            if let Some(thing) = thing {
+                lay(&mut out, thing, slot, p, lit);
+            }
+        }
+    }
     out
+}
+
+/// What's in a slot of a table: candles and blocks stand there, and pictures lie flat.
+fn lay(out: &mut Vec<Vertex>, thing: &Thing, slot: usize, p: IVec3, lit: Lit) {
+    let at = p.as_vec3() + tables::spot(slot) + Vec3::Y * 0.003;
+    if let Some(candle) = thing.candle {
+        return torch_boxes(out, candle.kind, candle.lit, lit, |v| at + v);
+    }
+    let model = Model::of(thing.block().map_or(thing.item(), Item::Block));
+    // As if by hand.
+    let turn = Mat3::from_rotation_y((hash01(0x7AB + slot as u32, p.x * 31 + p.y, p.z) - 0.5) * 0.4);
+    if model.is_flat {
+        let size = THING_SIZE * 0.9;
+        let scale = Vec3::new(size, size, 0.05 / model.size.z);
+        let turn = turn * Mat3::from_rotation_x(-FRAC_PI_2);
+        return model.paint(out, lit, |v| at + Vec3::Y * 0.025 + turn * (v * scale));
+    }
+    // Cubes are smaller than what has a shape of its own, so that they don't look like the blocks that they are.
+    let is_cube = model.size.min_element() > 0.99;
+    let scale = if is_cube { THING_SIZE * 0.6 } else { THING_SIZE * 0.95 / model.longest };
+    model.paint(out, lit, |v| at + turn * (v * scale) + Vec3::Y * model.size.y * scale / 2.0);
 }
 
 /// How many of `most` things are seen, when that's how many are if it's full. `full` is how full it is, 0 to 1.

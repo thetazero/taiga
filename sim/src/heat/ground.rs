@@ -352,7 +352,7 @@ impl Sim {
 
     /// Food keeps and crops grow by how warm the ground is, also where they aren't loaded.
     pub(crate) fn know_far_ground(&mut self) {
-        let places = self.crates.keys().chain(self.chests.keys()).chain(self.crops.keys());
+        let places = self.crates.keys().chain(self.chests.keys()).chain(self.tables.keys()).chain(self.crops.keys());
         let columns = places.map(|p| IVec2::new(p.x, p.z)).collect();
         self.world.know_far_ground(&columns);
     }

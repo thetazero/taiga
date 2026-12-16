@@ -425,11 +425,12 @@ const CAVE_SPIDER: Species = Species {
     ..USUAL
 };
 
-/// What keeps caves from staying empty once all in them died, as nothing walks from one to another.
-const CREEP_IN: &[&str] = &["a few come up through cracks where they're missing"];
+/// What keeps caves from staying empty once all in them died, as nothing walks from one to another. See
+/// `ecology::TURNS_UP`.
+const TURN_UP: &[&str] = &["grown ones turn up from nowhere where fewer than usual live: 1.6% of those missing a day"];
 
 /// As none of them is ever out in the cold.
-const IN_CAVES: Species = Species { stands: -120.0, fakes: CREEP_IN, ..USUAL };
+const IN_CAVES: Species = Species { stands: -120.0, fakes: TURN_UP, ..USUAL };
 
 const BAT: Species =
     Species { eats: &[Food::Gnats], needs: 0.1, young: Young { a_day: 0.3, ..BORN }, lives: 12.0, ..IN_CAVES };
@@ -478,6 +479,11 @@ impl Kind {
 
     pub(crate) fn eats(self, food: Food) -> bool {
         self.species().eats.contains(&food)
+    }
+
+    /// How much fuller something to eat makes it, 0 to 1, counted like `needs`: the bigger it is, the less.
+    pub(crate) fn filled_by(self, feeds: f32) -> f32 {
+        feeds / (self.species().needs * self.species().endures)
     }
 
     /// Whether it goes and eats plants or bark.

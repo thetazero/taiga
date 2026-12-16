@@ -479,11 +479,12 @@ macro_rules! meats {
 }
 
 meats! {
-    /// Of all animals but fish, rats and chipmunks.
+    /// Of all animals but fish, rats, chipmunks and bats.
     Game: "raw meat", "meat", 8.0, 25.0;
     Fish: "raw fish", "fish", 6.0, 18.0;
     Rat: "rat meat", "rat", 3.0, 8.0;
     Chipmunk: "chipmunk meat", "chipmunk", 3.0, 8.0;
+    Bat: "bat meat", "bat", 3.0, 8.0;
 }
 
 /// How many slots are at hand, on the keys 1 to 0.
@@ -1457,7 +1458,7 @@ macro_rules! of_each_wood {
     };
 }
 
-const WOODEN: [[Recipe; Wood::ALL.len()]; 10] = [
+const WOODEN: [[Recipe; Wood::ALL.len()]; 11] = [
     of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
     of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
     of_each_wood!(Building 1 [Door PineDoor LarchDoor BirchDoor DeadDoor]: planks 3),
@@ -1467,6 +1468,7 @@ const WOODEN: [[Recipe; Wood::ALL.len()]; 10] = [
     of_each_wood!(Building 1 [Gate PineGate LarchGate BirchGate DeadGate]: planks 2, Stick 2),
     of_each_wood!(Home 1 [Crate PineCrate LarchCrate BirchCrate DeadCrate]: planks 4, Stick 2),
     of_each_wood!(Home 1 [Chest PineChest LarchChest BirchChest DeadChest]: planks 6, Fiber 4),
+    of_each_wood!(Home 1 [Table PineTable LarchTable BirchTable DeadTable]: planks 2, Stick 4),
     of_each_wood!(Home 1 [Rack PineRack LarchRack BirchRack DeadRack]: planks 2, Fiber 2),
 ];
 

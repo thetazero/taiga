@@ -1066,7 +1066,7 @@ impl Sim {
 
     /// Whether there's room for a crate here, on the ground.
     pub(crate) fn takes_crate(&self, p: IVec3) -> bool {
-        let room = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow();
+        let room = |b: Block| b == Block::Air || b.makes_way();
         self.world.at(p).is_some_and(room)
             && self.world.buried(p) < 8
             && self.world.at(p - IVec3::Y).is_some_and(|b| b.is_solid() && !b.is_thin_snow() && !b.has_step())

@@ -117,6 +117,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_brick_wall() => brick_wall(next),
         Block::Gate | Block::OpenGate => gate(block == Block::OpenGate, next),
         Block::Rack => rack(next),
+        _ if block.is_table() => table(next),
         _ if let Some(stairs) = block.stairs() => Steps::new(stairs, next).parts().into_iter().flatten().collect(),
         _ if block.is_slab() => vec![slab(block)],
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
@@ -603,6 +604,37 @@ fn ladder(on: IVec3, goes_on: bool) -> Vec<Part> {
     let poles = [(-0.38, -0.28), (0.28, 0.38)].map(|across| part((0.02, 0.12), (0.0, top), across));
     let rungs = [0.15, 0.4, 0.65, 0.9].map(|y| part((0.04, 0.1), (y - 0.03, y + 0.03), (-0.28, 0.28)));
     poles.into_iter().chain(rungs).collect()
+}
+
+/// How high the top of a table is. Like that of a crate, it isn't level with snow around it, which would flicker.
+pub const TABLE_TOP: f32 = 0.99;
+
+/// A board, and then boards under its edges, and legs. Tables next to each other are one long one.
+fn table(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let joins = |side: IVec3| next(side).is_table();
+    let (x, z) = ([joins(IVec3::NEG_X), joins(IVec3::X)], [joins(IVec3::NEG_Z), joins(IVec3::Z)]);
+    // From one end to the other, this far from those that are free.
+    let across =
+        |[low, high]: [bool; 2], inset: f32| (if low { 0.0 } else { inset }, if high { 1.0 } else { 1.0 - inset });
+    let part =
+        |x: (f32, f32), y: (f32, f32), z: (f32, f32)| Part::new(Vec3::new(x.0, y.0, z.0), Vec3::new(x.1, y.1, z.1));
+    // Beside the middle of the cell, on either side.
+    let beside = |far: bool, from: f32, to: f32| if far { (1.0 - to, 1.0 - from) } else { (from, to) };
+    let mut parts = vec![part(across(x, 0.02), (0.87, TABLE_TOP), across(z, 0.02))];
+    for far in [false, true] {
+        if !z[usize::from(far)] {
+            parts.push(part(across(x, 0.1), (0.76, 0.88), beside(far, 0.09, 0.14)));
+        }
+        if !x[usize::from(far)] {
+            parts.push(part(beside(far, 0.09, 0.14), (0.765, 0.88), across(z, 0.1)));
+        }
+    }
+    for (far_x, far_z) in [(false, false), (true, false), (false, true), (true, true)] {
+        if !x[usize::from(far_x)] && !z[usize::from(far_z)] {
+            parts.push(part(beside(far_x, 0.06, 0.19), (0.0, 0.88), beside(far_z, 0.06, 0.19)));
+        }
+    }
+    parts
 }
 
 /// Two posts and a bar.

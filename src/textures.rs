@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
+use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
 use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
 
@@ -387,9 +388,11 @@ pub fn layer(block: Block, up: i32) -> u8 {
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
-        Block::Candle | Block::LitCandle => Wax,
-        Block::TallowCandle | Block::LitTallowCandle => Tallow,
-        _ if block.torch().is_some() => BirchBark,
+        _ if let Some(torch) = block.torch() => match torch.kind {
+            TorchKind::Torch => BirchBark,
+            TorchKind::Candle => Wax,
+            TorchKind::Tallow => Tallow,
+        },
         Block::BlueberryBush => BlueberryBush,
         Block::RipeBlueberryBush => RipeBlueberryBush,
         Block::LingonberryBush => LingonberryBush,
@@ -922,6 +925,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         Item::Block(Block::DeadLadder),
         [" ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ "],
     ),
+    (Item::Block(Block::Table), ["", "", "MMMMMMMM", "mmmmmmmm", " b    b ", " b    b ", " b    b ", " b    b "]),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::EngineCar, ["----    ", "-  - 55 ", "-  - -- ", "MMM-5-- ", "MMM-5---", "BBBBBBBB", "+-+++-+5", " +   +  "]),
     (Item::TrainCar, ["", "b  b  bb", "BMMBMMBB", "bmmbmmbb", "BMMBMMBB", "++++++++", " +-  +- ", " -+  -+ "]),
@@ -989,6 +993,8 @@ fn whole(meat: Meat) -> [&'static str; 8] {
         Meat::Rat => ["", "", "  rr    ", " rRRrr  ", " rRxRRr ", "  rrrr c", "     ccc", ""],
         // Smaller still, on a bone.
         Meat::Chipmunk => ["", "", "    rr  ", "   rRRr ", "   rxRr ", "  crrr  ", " cc     ", ""],
+        // As small, with what's left of its wings.
+        Meat::Bat => ["", "", "c      c", "cc rr cc", " crRRrc ", "  rxRr  ", "   rr   ", ""],
     }
 }
 
@@ -998,6 +1004,7 @@ fn strips(meat: Meat) -> [&'static str; 8] {
         Meat::Fish => ["", "  nn   n", " nNNNnN ", "  nn   n", "  nn   n", " nNNNnN ", "  nn   n", ""],
         Meat::Rat => ["", "", "  nN  N ", " nN  nN ", " nN nN  ", "  nNn  c", "   n ccc", ""],
         Meat::Chipmunk => ["", "", "   nN N ", "   nN N ", "  nN nN ", "  nN n  ", "   n    ", ""],
+        Meat::Bat => ["", "", " nN  Nn ", "  nN Nn ", "  nNnN  ", "   nNn  ", "    n   ", ""],
         _ => ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "],
     }
 }

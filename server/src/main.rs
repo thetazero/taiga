@@ -2,16 +2,17 @@
 
 use std::path::{Path, PathBuf};
 use taiga_sim::server::{Host, Start};
-use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, worlds};
+use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, kept, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD.taiga] [--port PORT] [--password PASSWORD] [--seed SEED] [--cheats] [--hardcore]
-       (runs a world for others to join, until it's stopped with Ctrl+C; if there's none in that file, it starts a new one.
+usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--seed SEED] [--cheats] [--hardcore]
+       (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
+       that ends in .taiga: if there's none in that file, it starts a new one.
        --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
-    /// Where the world is, or is to be.
+    /// Where the world is, or is to be, or what it's called in the game.
     file: Option<PathBuf>,
     port: u16,
     /// What others need to join. Without one, anyone can.
@@ -41,14 +42,39 @@ impl Options {
     }
 }
 
+/// Whether it's what a world is called, and not a file.
+fn is_name(file: &Path) -> bool {
+    file.components().count() == 1 && file.extension().is_none_or(|e| e != worlds::EXTENSION)
+}
+
+/// Where the world of this name is.
+fn saved(folder: &Path, name: &str) -> Result<PathBuf, String> {
+    let world = worlds::list(folder).into_iter().find(|world| world.name == name);
+    world.map(|world| world.path).ok_or_else(|| {
+        // It's more likely a typo than a new one.
+        format!(
+            "there's no {name} in {}, and the file of a new world has to end in .{}",
+            folder.display(),
+            worlds::EXTENSION
+        )
+    })
+}
+
 fn run(options: Options) -> Result<(), String> {
     if options.password.as_ref().is_some_and(|password| !fits_password(password)) {
         return Err(format!("a password needs 1 to {LONGEST_PASSWORD} letters, digits or the like"));
     }
-    let file = options.file.unwrap_or_else(|| {
-        worlds::go_to_own_folder();
-        Path::new(worlds::FOLDER).join("Server").with_extension(worlds::EXTENSION)
-    });
+    let file = match options.file {
+        Some(file) if file.exists() || !is_name(&file) => file,
+        name => {
+            kept::go_there();
+            let folder = std::env::current_dir().map_err(|error| error.to_string())?.join(worlds::FOLDER);
+            match name {
+                Some(name) => saved(&folder, &name.to_string_lossy())?,
+                None => folder.join("Server").with_extension(worlds::EXTENSION),
+            }
+        }
+    };
     let start = if file.exists() {
         if options.seed.is_some() {
             return Err(format!("{} has its seed already", file.display()));
@@ -95,6 +121,19 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worlds_go_by_name_or_by_file() {
+        assert!(["World 1", "v1.2"].iter().all(|name| is_name(Path::new(name))));
+        assert!(["World 1.taiga", "saves/World 1", "/data/a.taiga"].iter().all(|file| !is_name(Path::new(file))));
+        let folder = std::env::temp_dir().join(format!("taiga-server-names-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("World 1.taiga");
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(saved(&folder, "World 1"), Ok(file));
+        assert!(saved(&folder, "World 2").is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn options_are_understood() {

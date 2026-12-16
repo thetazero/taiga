@@ -28,6 +28,7 @@ use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::spiders::{self, Crawl};
+use crate::tables::Laid;
 use crate::torus::near;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
@@ -81,10 +82,10 @@ const FED: f32 = 0.45;
 /// How far off prey smells crops, and about how long it takes to eat one, in seconds.
 const SMELLS_CROPS: f32 = 10.0;
 const EATS_CROP: f32 = 4.0;
-/// How full that makes it.
+/// How full that makes a wild one. Tame ones get no more of it than of what grows wild.
 const CROP_FEEDS: f32 = 0.1;
 /// About how long it takes to eat a plant, and the bark of a tree, in seconds.
-const EATS_PLANT: f32 = 2.5;
+pub(crate) const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
 /// Ticks after it ate until it looks for more.
 const SWALLOWS: u32 = 90;
@@ -121,7 +122,7 @@ const BURROW_HEARS: f32 = 0.25;
 const SMELLS_FOOD: f32 = 20.0;
 /// About how long one takes to eat a piece, in seconds, how full that makes it, and from how far off it eats.
 const EATS_FOOD: f32 = 6.0;
-pub(crate) const FOOD_FEEDS: f32 = 0.1;
+const FOOD_FEEDS: f32 = 0.1;
 const FOOD_REACH: f32 = 0.8;
 /// How far off rats get at food in a sled or a boat, from beside it.
 const REACHES_IN: f32 = 1.3;
@@ -160,6 +161,11 @@ pub enum Kind {
     Bat,
     Beetle,
     Salamander,
+}
+
+/// How full a crop makes an animal.
+fn crop_feeds(kind: Kind, tame: bool, plant: Plant) -> f32 {
+    if tame { kind.filled_by(plant.feeds()) } else { CROP_FEEDS }
 }
 
 impl Kind {
@@ -307,8 +313,10 @@ impl Kind {
             Kind::Deer => (Meat::Game, 3 + (food * 2.0).round() as u32),
             Kind::Wolf | Kind::Beaver | Kind::Goose => (Meat::Game, 2),
             Kind::Bear => (Meat::Game, 3 + (food * 7.0).round() as u32),
+            // One that has just hatched. Bigger ones have more: see `dragons::yields`.
             Kind::IceDragon => (Meat::Game, 8),
-            Kind::CaveSpider | Kind::Bat => (Meat::Game, 0),
+            Kind::CaveSpider => (Meat::Game, 0),
+            Kind::Bat => (Meat::Bat, 1),
             // What's under its shell.
             Kind::Beetle | Kind::Salamander => (Meat::Game, 1),
         };
@@ -789,11 +797,17 @@ impl Animal {
     }
 
     /// What it's cut up into when it's dead: its meat, its fat, its bones, its skin and its feathers. The young give
-    /// little.
+    /// little, but for dragons, which give by their size at any age.
     pub fn gives(&self) -> [(Item, u32); 5] {
         let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
         let (feather, feathers) = self.kind.feathers();
         let (fat, bones) = (self.kind.fat(self.food), self.kind.bones());
+        if self.kind == Kind::IceDragon {
+            let size = self.life.size(self.kind);
+            let [meats, bones] = [meats, bones].map(|count| dragons::yields(count, size, 3));
+            let skins = dragons::yields(skins, size, 2);
+            return [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers)];
+        }
         if !self.is_young() {
             return [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers)];
         }
@@ -1481,8 +1495,9 @@ impl Sim {
                 animal.walk(&self.world, 1.2)
             } else {
                 if random.next() < TICK / EATS_CROP {
+                    let feeds = crop_feeds(animal.kind, animal.life.tame, self.world.plant_at(crop));
                     self.eat_crop(crop);
-                    animal.food = (animal.food + CROP_FEEDS).min(1.0);
+                    animal.food = (animal.food + feeds).min(1.0);
                 }
                 Vec3::ZERO
             }
@@ -1498,11 +1513,10 @@ impl Sim {
                     let plant = self.world.plant_at(p);
                     let feeds = if is_tree { TREE } else { plant.feeds() };
                     self.world.eat(p, is_tree);
-                    let needs = animal.kind.species().needs * animal.kind.species().endures;
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
                     }
-                    animal.food = (animal.food + feeds / needs).min(1.0);
+                    animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
                     animal.meal = None;
                     animal.looked[Aim::Meal as usize] = self.ticks + SWALLOWS;
                 }
@@ -1581,10 +1595,11 @@ impl Sim {
     fn stores_near(&self, rat: Point) -> PlaceSet<IVec3> {
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
         let chests = self.chests.iter().filter(|(_, c)| c.food().is_some()).map(|(p, _)| *p);
+        let tables = self.tables.iter().filter(|(_, laid)| laid.has_food()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
         let boats = self.boats.iter().filter_map(|b| Some(b.room_cell(b.food()?)));
-        let all = stores.chain(chests).chain(lying).chain(sleds).chain(boats);
+        let all = stores.chain(chests).chain(tables).chain(lying).chain(sleds).chain(boats);
         let here = rat.floor().as_ivec3();
         all.filter(|p| rat.distance(p.as_vec3() + 0.5) < SMELLS_FOOD).map(|p| near(p, here)).collect()
     }
@@ -1648,6 +1663,14 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
+        if self.tables.get(&next).is_some_and(Laid::has_food) {
+            rat.turn_to(to);
+            if self.finishes_piece(rat) {
+                self.lose_from_table(next);
+                self.block_noise(Sound::Dig, Block::Table, next);
+            }
+            return Some(Vec3::ZERO);
+        }
         let through = rat.route.as_ref().map_or(Through::Nothing, |r| r.through);
         if let Some(p) = self.obstacle(rat, through, next)
             && !self.tunnel(rat, p)
@@ -1657,11 +1680,16 @@ impl Sim {
         Some(rat.walk(&self.world, RAIDS))
     }
 
-    /// Whether an animal that's eating is done with a piece of food, which then feeds it.
-    pub(crate) fn finishes_piece(&mut self, animal: &mut Animal) -> bool {
-        let done = self.animals.random.next() < TICK / EATS_FOOD;
+    /// Whether a rat that's eating is done with a piece of food, which then feeds it.
+    fn finishes_piece(&mut self, rat: &mut Animal) -> bool {
+        self.finishes(rat, EATS_FOOD, FOOD_FEEDS)
+    }
+
+    /// Whether an animal is done with what takes it about so many seconds to eat, which then makes it this much fuller.
+    pub(crate) fn finishes(&mut self, animal: &mut Animal, seconds: f32, fills: f32) -> bool {
+        let done = self.animals.random.next() < TICK / seconds;
         if done {
-            animal.food = (animal.food + FOOD_FEEDS).min(1.0);
+            animal.food = (animal.food + fills).min(1.0);
         }
         done
     }
@@ -2286,6 +2314,21 @@ impl World {
 mod tests {
     use super::*;
     use crate::{Input, Metal, made};
+
+    #[test]
+    fn bats_give_a_small_amount_of_meat() {
+        let (item, count) = Kind::Bat.meat(1.0);
+        let (game, _) = Kind::Hare.meat(1.0);
+        assert_eq!(count, 1);
+        assert!(item.food().unwrap() < game.food().unwrap() / 2.0);
+    }
+
+    #[test]
+    fn crops_feed_tame_ones_no_more_than_what_grows_wild() {
+        let grazed = Kind::Deer.filled_by(Plant::Greens.feeds());
+        assert_eq!(crop_feeds(Kind::Deer, true, Plant::Greens), grazed);
+        assert!(crop_feeds(Kind::Deer, false, Plant::Greens) > grazed);
+    }
 
     #[test]
     fn knives_are_bad_weapons_and_two_are_a_bit_less_bad() {

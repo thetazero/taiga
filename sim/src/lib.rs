@@ -56,6 +56,7 @@ pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
+pub mod kept;
 pub mod kills;
 pub mod ladders;
 pub mod lairs;
@@ -103,6 +104,7 @@ mod standing;
 mod store;
 pub mod structure;
 pub mod sun;
+pub mod tables;
 mod tame;
 mod terrain;
 pub mod torches;
@@ -238,6 +240,8 @@ pub struct Sim {
     pub crates: Places<IVec3, food::Stored>,
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
+    /// What's on the tables that aren't empty.
+    pub tables: Places<IVec3, tables::Laid>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<OpenChest>,
     pub sleds: Vec<Sled>,
@@ -359,6 +363,7 @@ impl Sim {
             crops: Places::default(),
             crates: Places::default(),
             chests: Places::default(),
+            tables: Places::default(),
             open_chest: None,
             sleds: Vec::new(),
             hives: Vec::new(),
@@ -712,6 +717,11 @@ impl Sim {
             let flame = Some(p.as_vec3() + 0.5);
             Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), smoke: t.smoke(), in_burrow: false }
         });
+        let on_tables = self.candles_on_tables().map(|(pos, at, candle)| {
+            let flame = Some(Point::from(at));
+            Warm { pos, heat: candle.heat(), flame, smoke: candle.smoke(), in_burrow: false }
+        });
+        let torches = torches.chain(on_tables);
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));

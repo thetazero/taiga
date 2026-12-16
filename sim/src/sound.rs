@@ -153,6 +153,7 @@ impl Material {
                 Material::Wood
             }
             _ if block.is_beehive()
+                || block.is_table()
                 || block.is_door()
                 || block.is_log()
                 || block.is_campfire()

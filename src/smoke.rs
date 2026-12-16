@@ -140,6 +140,14 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
             rise(&CANDLE, &way, at, time, placed.flame(), &mut puffs);
         }
     }
+    for (at, foot, candle) in sim.candles_on_tables().filter(|c| c.2.lit && c.2.kind.smoke() > 0.0) {
+        if eye.distance(foot) < CANDLE_SEEN {
+            let mut way = path(sim, at);
+            way.truncate(CANDLE_RISE + 1);
+            way[0] = foot + Vec3::Y * candle.kind.tip();
+            rise(&CANDLE, &way, at, time, candle.flame(), &mut puffs);
+        }
+    }
     let others = friends::torch_tips(sim, t).map(|(tip, kind, high)| (tip.raw(), kind, high));
     let own = hand::torch_tips(sim, t)
         .into_iter()
