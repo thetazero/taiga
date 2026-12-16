@@ -50,7 +50,7 @@ taiga house move --save SAVE [--land land.txt] --from X,Z,X,Z [--seed SEED] --at
 - It's put level with most of the ground there. `--up` is for when that isn't right: how much higher than in the old world.
 - The ground is raised or lowered to meet it, and trees in the way are gone.
 - It brings the blocks, what's in crates and chests and on racks, the bed, fires, engines, torches, crops, items lying there, sleds, carts, boats, bees in beehives, tame animals and how warm it is, the date, whether the world is hardcore and has cheats on, and everyone who ever played there, with their inventory, health and bed. Snow is as it should be in the new world, but never indoors. Wild animals, marks on the map, and things built or dropped elsewhere, stay behind.
-- The world knows everyone by the `player.txt` in their game's folder. Whoever plays from a new folder has to take theirs along, or they start as someone new, with nothing.
+- Everyone has their things in the new world too: the game on their computer is the same player in every world and version.
 - `NEW` mustn't exist yet, and ends in `.taiga`.
 
 To bring another house along, do it again with `--into NEW` instead of `--seed`, and another `--out`. Then the players and the date are already there.

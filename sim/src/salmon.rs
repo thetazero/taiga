@@ -316,8 +316,8 @@ mod tests {
         for p in wet.iter().step_by(wet.len().div_ceil(12)) {
             sim.animals.all.push(Animal::at(Kind::Salmon, p.as_vec3() + Vec3::new(0.5, 0.2, 0.5)));
         }
-        let has_climbed = |a: &Animal| a.leap.is_none() && a.pos.y > (WATER_LEVEL + 2) as f32;
-        // Most stay at spawning grounds for a while. How soon a second one is up there depends on luck.
+        // In water that's higher than the lake's. How soon one gets up the next fall too depends on luck.
+        let has_climbed = |a: &Animal| a.leap.is_none() && a.pos.y > (WATER_LEVEL + 1) as f32;
         let climbed = (0..5 * 60 * 60).any(|_| {
             wait(&mut sim);
             assert!(sim.animals.all.iter().all(|a| !a.is_dead()));

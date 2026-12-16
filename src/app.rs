@@ -46,7 +46,7 @@ pub fn run() {
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE));
-    let mut app = App::new(settings, Identity::load(Path::new(settings::IDENTITY_FILE)), Audio::new());
+    let mut app = App::new(settings, Identity::load(), Audio::new());
     event_loop.run_app(&mut app).expect("the window failed");
 }
 
@@ -416,7 +416,7 @@ impl App {
             return;
         }
         (menu.is_joining, menu.error) = (true, None);
-        if let Err(error) = self.identity.save(Path::new(settings::IDENTITY_FILE)) {
+        if let Err(error) = self.identity.save() {
             // They'd be someone else the next time, so it's better not to go.
             (menu.is_joining, menu.error) = (false, Some(format!("Couldn't save who you are: {error}")));
             return;
@@ -452,7 +452,7 @@ impl App {
     /// Start a world here, if it can be, and play it.
     fn start(&mut self, world: Start) -> Result<(), String> {
         // They'd be someone else the next time, so it's better not to start.
-        let saved = self.identity.save(Path::new(settings::IDENTITY_FILE));
+        let saved = self.identity.save();
         saved.map_err(|error| format!("couldn't save who you are: {error}"))?;
         self.enter(Client::start(world, LOAD_RADIUS, self.identity.player)?);
         Ok(())

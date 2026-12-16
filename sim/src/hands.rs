@@ -244,6 +244,7 @@ pub(crate) struct Button {
 
 /// Seconds to dig a block, by hand, which may be forever, and the tool that helps and how long it takes with one of stone.
 fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
+    let block = block.in_spruce();
     match block {
         // Meant to be hopeless by hand.
         _ if block == Block::Stone || block.is_ore() => (30.0, Some((Tool::Pick, 5.0))),
@@ -339,7 +340,8 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
         _ if block.is_nest() => {
-            vec![(Item::Stick, 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
+            let twigs = (block.laid() == Some(Item::Egg)).then_some((Item::Stick, 1));
+            twigs.into_iter().chain(block.laid().map(|egg| (egg, block.eggs().unwrap_or(0).into()))).collect()
         }
         _ if let Some(combs) = block.combs() => {
             let built = u32::from(block.is_beehive());
@@ -951,7 +953,7 @@ impl Sim {
             if block == Block::Bellows && !self.holds_turner() {
                 return self.pump(pos);
             }
-            if block == Block::Chest && self.world.buried(pos) < 8 {
+            if block.in_spruce() == Block::Chest && self.world.buried(pos) < 8 {
                 if pressed {
                     self.open_chest = Some(OpenChest::At(pos));
                     self.block_noise(Sound::Place, block, pos);
@@ -983,7 +985,7 @@ impl Sim {
                 if pressed && eggs > 0 {
                     self.block_noise(Sound::PickUp, block, pos);
                     let (eggs, feathers) = self.take_eggs(pos);
-                    self.inventory.add(Item::Egg, eggs);
+                    self.inventory.add(block.laid().unwrap_or(Item::Egg), eggs);
                     self.inventory.add(Item::Feather, feathers);
                 }
                 if eggs > 0 || !pressed {
@@ -1286,7 +1288,7 @@ impl Sim {
             return if self.is_occupied(p, whole) { Vec::new() } else { vec![(p, whole)] };
         }
         if block.is_ladder() {
-            return self.placed_ladder(target, pos).into_iter().collect();
+            return self.placed_ladder(block, target, pos).into_iter().collect();
         }
         if !(0..HEIGHT).contains(&pos.y) || !self.world.at(pos).is_some_and(room) {
             return Vec::new();
@@ -1294,8 +1296,8 @@ impl Sim {
         if block == Block::Bed {
             return self.placed_bed(pos);
         }
-        if block == Block::Door {
-            return self.placed_door(pos);
+        if block.in_spruce() == Block::Door {
+            return self.placed_door(block, pos);
         }
         if let Some(size) = block.engine() {
             let rest = size.rest(self.engine_way(target)).map(|d| (pos + d, Block::EnginePart));
@@ -1367,13 +1369,13 @@ impl Sim {
     }
 
     /// A door here, up from this cell or else from the one below, if there's room.
-    fn placed_door(&self, pos: IVec3) -> Vec<(IVec3, Block)> {
+    fn placed_door(&self, door: Block, pos: IVec3) -> Vec<(IVec3, Block)> {
         let fits = |p: IVec3| {
             let room = |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow();
-            (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, Block::Door)
+            (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, door)
         };
         let bottom = [pos, pos - IVec3::Y].into_iter().find(|&p| fits(p) && fits(p + IVec3::Y));
-        bottom.map_or_else(Vec::new, |p| vec![(p, Block::Door), (p + IVec3::Y, Block::DoorTop)])
+        bottom.map_or_else(Vec::new, |p| vec![(p, door), (p + IVec3::Y, door.in_its_wood(|_| Block::DoorTop))])
     }
 
     /// Whether an axle or a wheel is in hand. It's put against bellows, rather than pumping them.
@@ -1386,8 +1388,11 @@ impl Sim {
         let Some(at) = self.world.at(pos) else { return false };
         let picks = (pressed || self.hands.picking) && (at.is_litter() || at.is_picked());
         let gives_eggs = at.eggs().is_some_and(|eggs| eggs > 0 || !pressed);
-        let is_for_hands =
-            at.toggled().is_some() || self.holds_things_at(pos) || at == Block::Chest || picks || gives_eggs;
+        let is_for_hands = at.toggled().is_some()
+            || self.holds_things_at(pos)
+            || at.in_spruce() == Block::Chest
+            || picks
+            || gives_eggs;
         if is_for_hands && self.world.buried(pos) < 8 {
             return true;
         }
@@ -1517,8 +1522,10 @@ impl Sim {
         let mut doors = vec![pos];
         for step in [IVec3::Y, IVec3::NEG_Y] {
             doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| {
-                let is_same =
-                    |b: Block| b == block || (b.is_door() && block.is_door() && b.is_solid() == block.is_solid());
+                let is_same = |b: Block| {
+                    b.in_spruce() == block.in_spruce()
+                        || (b.is_door() && block.is_door() && b.is_solid() == block.is_solid())
+                };
                 self.world.at(p).is_some_and(is_same)
             }));
         }
@@ -1548,8 +1555,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_planks_take_as_long_to_break() {
-        assert!(Block::ALL.iter().filter(|b| b.is_planks()).all(|&b| dig_time(b) == dig_time(Block::Planks)));
+    fn every_wood_takes_as_long_to_break() {
+        assert!(Block::ALL.iter().all(|&b| dig_time(b) == dig_time(b.in_spruce())));
     }
 
     #[test]

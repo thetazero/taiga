@@ -2057,7 +2057,9 @@ impl Sim {
         let mut far = std::mem::take(&mut self.animals.ecology.roamers);
         // The young come after their mothers.
         let mothers: HashSet<u32> = far.iter().map(|r| r.life.id).filter(|&id| id > 0).collect();
-        far.retain(|r| (r.life.is_young() && mothers.contains(&r.life.mother)) || !self.comes(r, &crowd));
+        // But for dragons, which are in their lair while she hunts.
+        let waits = |r: &Roamer| r.kind != Kind::IceDragon && r.life.is_young() && mothers.contains(&r.life.mother);
+        far.retain(|r| waits(r) || !self.comes(r, &crowd));
         self.animals.ecology.roamers = far;
     }
 
@@ -2067,8 +2069,17 @@ impl Sim {
         if r.life.tame {
             return self.bear_tame(r);
         }
+        // However close that is.
+        if let Some(at) = self.in_nest(r).filter(|at| players.distance(at.xz()) < COMES) {
+            let Roamer { kind, food, health, life, .. } = *r;
+            let yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
+            // It knows its nest at once, or it would walk out of it.
+            let nest = Some(at.floor().as_ivec3());
+            self.animals.all.push(Animal { yaw, food, health, life, nest, ..Animal::at(kind, at) });
+            return true;
+        }
         if r.kind == Kind::IceDragon {
-            let Some(new) = self.dragon_comes(r.pos, players) else { return false };
+            let Some(new) = self.dragon_comes(&r.life, r.pos, players) else { return false };
             let Roamer { food, health, life, .. } = *r;
             self.animals.all.push(Animal { food, health, life, ..new });
             return true;
@@ -2077,15 +2088,6 @@ impl Sim {
             let Some(new) = self.spider_comes(r, COMES, players) else { return false };
             let Roamer { food, health, life, .. } = *r;
             self.animals.all.push(Animal { food, health, life, ..new });
-            return true;
-        }
-        // However close that is.
-        if let Some(at) = self.in_nest(r).filter(|at| players.distance(at.xz()) < COMES) {
-            let Roamer { kind, food, health, life, .. } = *r;
-            let yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
-            // It knows its nest at once, or it would walk out of it.
-            let nest = Some(at.floor().as_ivec3());
-            self.animals.all.push(Animal { yaw, food, health, life, nest, ..Animal::at(kind, at) });
             return true;
         }
         let mother = self.animals.living().find(|a| r.life.is_young() && a.life.id > 0 && a.life.id == r.life.mother);

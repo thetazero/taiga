@@ -84,13 +84,13 @@ impl Block {
     }
 
     fn stands(self) -> bool {
-        (self.is_solid() && self != Block::Mound) || self.is_open_door() || self == Block::OpenGate
+        (self.is_solid() && self != Block::Mound) || self.is_open_door() || self.in_fence()
     }
 
     /// The strength of what's made of other things, and weighs what those do.
     fn made_strength(self) -> Option<f32> {
         use Block::*;
-        Some(match self {
+        Some(match self.in_spruce() {
             // As the whole block.
             _ if self.is_stairs() => self.whole().own_bearing().1,
             Slab | TopSlab => 15.0,

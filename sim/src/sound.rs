@@ -134,7 +134,7 @@ impl Material {
     ];
 
     pub fn of(block: Block) -> Option<Self> {
-        Some(match block {
+        Some(match block.in_spruce() {
             Block::Air => return None,
             Block::Water => Material::Water,
             _ if block == Block::ThinIce || block.is_any_ice() => Material::Stone,

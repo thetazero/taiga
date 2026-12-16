@@ -189,6 +189,11 @@ impl Lair {
         middle_of(self.at)
     }
 
+    /// How far from its dragon's middle there's room for a nest, in blocks: within the ice. See `ice`.
+    pub(crate) fn beside(&self) -> f32 {
+        1.2 + 0.75 * dragons::size(self.age)
+    }
+
     /// How high the ice over a column of the ground is, in blocks, as if its dragon had always been this old.
     fn ice(&self, seed: u32, x: i32, z: i32) -> i32 {
         if self.mouth.is_some() {

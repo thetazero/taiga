@@ -753,14 +753,22 @@ fn digs_crafts_and_places() {
     sim.inventory.add(Item::Stick, 2);
     sim.inventory.add(Item::Fiber, 20);
     sim.inventory.add(Item::Rock, 20);
-    for recipe in RECIPES {
+    let made = [
+        Item::Hatchet,
+        Item::Pick,
+        Item::Shovel,
+        Item::Block(Block::Campfire),
+        Item::Block(Block::Planks),
+        Item::Stick,
+    ];
+    for recipe in RECIPES.iter().filter(|r| made.contains(&r.makes.0)) {
         // Planks and sticks several times, the rest once.
         let several = [Item::Block(Block::Planks), Item::Stick].contains(&recipe.makes.0);
         for _ in 0..if several { 5 } else { 1 } {
             sim.inventory.craft(recipe);
         }
     }
-    for item in [Item::Hatchet, Item::Pick, Item::Shovel, Item::Block(Block::Campfire), Item::Block(Block::Planks)] {
+    for item in made {
         assert!(sim.inventory.count(item) > 0, "no {item:?}: {:?}", sim.inventory);
     }
 
@@ -829,10 +837,10 @@ fn coal_and_anything_made_of_wood_burn() {
         (Block::Fence, 0.5 * plank + stick),
         (Block::Gate, 2.0 * plank + 2.0 * stick),
         (Block::Crate, 4.0 * plank + 2.0 * stick),
-        (Block::Rack, 4.0 * stick),
-        (Block::Window, 4.0 * stick),
+        (Block::Rack, 2.0 * plank),
+        (Block::Window, 2.0 * plank),
         (Block::Rails, 0.5 * plank + stick),
-        (Block::Ladder, 2.0 * stick),
+        (Block::Ladder, plank),
     ];
     let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();
     for (item, fuel) in things.chain([(Item::Sled, 4.0 * plank + 6.0 * stick), (Item::Coal, 12.0 * plank)]) {

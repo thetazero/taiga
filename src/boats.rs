@@ -2,7 +2,7 @@
 
 use crate::crates;
 use crate::light::{Level, Lights};
-use crate::mesh::{Lit, Vertex, add_beam, add_box, crate_boxes};
+use crate::mesh::{Lit, Vertex, add_beam, add_box, crate_or_chest};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
 use taiga_sim::boats::{Boat, DEPTH, Dragged, FLOOR, Fitting, Hull};
@@ -90,7 +90,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
                     Some(Fitting::Crate(loaded)) => {
                         // From the corner of a whole one.
                         let on = |p: Vec3| place(at + (p - Vec3::new(0.5, 0.0, 0.5)) * CRATE_SIZE);
-                        crate_boxes(&mut out, lit, on);
+                        crate_or_chest(&mut out, loaded.block(), lit, on);
                         if let Some(stored) = &loaded.stored {
                             let cell = IVec3::new(n as i32, i as i32 + 1, k as i32);
                             crates::fill(&mut out, stored, cell, lit, on);
@@ -258,7 +258,7 @@ mod tests {
                                 1 => seat(&mut out, at, lit, |p| p),
                                 _ => {
                                     let on = |p: Vec3| at + (p - Vec3::new(0.5, 0.0, 0.5)) * CRATE_SIZE;
-                                    crate_boxes(&mut out, lit, on);
+                                    crate_or_chest(&mut out, Block::Crate, lit, on);
                                 }
                             }
                         }

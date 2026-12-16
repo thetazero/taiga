@@ -3,6 +3,7 @@
 use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
+use taiga_sim::wood::Wood;
 use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
 
 pub const SIZE: usize = 16;
@@ -207,6 +208,9 @@ layers! {
     Eggshell,
     Egg,
     RoastEgg,
+    DragonEggshell,
+    DragonEgg,
+    RoastDragonEgg,
     Feather,
     BowIcon,
     ArrowIcon,
@@ -253,6 +257,19 @@ layers! {
     SpiderEggs,
     SpiderShell,
     SpiderLeg,
+    /// Of what's made of each wood but spruce: doors, windows, and what's darker than its planks, like posts and ladders.
+    PineDoor,
+    LarchDoor,
+    BirchDoor,
+    DeadDoor,
+    PineWindow,
+    LarchWindow,
+    BirchWindow,
+    DeadWindow,
+    PineTrim,
+    LarchTrim,
+    BirchTrim,
+    DeadTrim,
 }
 
 use Layer::*;
@@ -323,7 +340,6 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Peat => Peat,
         Block::Mud => Mud,
         Block::Clay => Clay,
-        Block::Window => Window,
         Block::ClayBricks => ClayBricks,
         Block::StoneBricks => StoneBricks,
         Block::Glass => Glass,
@@ -334,6 +350,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Stump => Gnawed,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
+        Block::DragonNest | Block::DragonNest1 => ThickIce,
         _ if block.is_nest() => Nest,
         _ if block.is_hive() => Hive,
         Block::RockSalt => RockSalt,
@@ -357,20 +374,12 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::DeadLog => pick(DeadEnd, DeadBark, DeadEnd),
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
-        Block::Planks | Block::Gate | Block::OpenGate => Planks,
-        Block::PinePlanks => PinePlanks,
-        Block::LarchPlanks => LarchPlanks,
-        Block::BirchPlanks => BirchPlanks,
-        Block::DeadPlanks => DeadPlanks,
-        Block::Crate | Block::Rack | Block::Chest => Planks,
+        _ if let Some(wood) = block.wood() => wooden(block, wood),
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         _ if block.turner().is_some() => SpruceBark,
-        // Darker than what it's likely to be on.
-        _ if block.is_ladder() => SpruceBark,
         _ if block.is_beehive() => Planks,
         Block::Cast => Clay,
         Block::Pot => Earthenware,
-        _ if block.is_door() => Door,
         _ if block.bed().is_some() => Blanket,
         Block::Campfire => Campfire,
         _ if block.is_campfire() => Embers,
@@ -432,6 +441,26 @@ pub fn layer(block: Block, up: i32) -> u8 {
         },
     };
     layer as u8
+}
+
+fn wooden(block: Block, wood: Wood) -> Layer {
+    let of = |layers: [Layer; Wood::ALL.len()]| layers[wood as usize];
+    match block.in_spruce() {
+        Block::Window => of([Window, PineWindow, LarchWindow, BirchWindow, DeadWindow]),
+        // Darker than what it's likely to be on.
+        block if block.is_ladder() => trim_layer(wood),
+        block if block.is_door() => of([Door, PineDoor, LarchDoor, BirchDoor, DeadDoor]),
+        _ => of([Planks, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks]),
+    }
+}
+
+fn trim_layer(wood: Wood) -> Layer {
+    [SpruceBark, PineTrim, LarchTrim, BirchTrim, DeadTrim][wood as usize]
+}
+
+/// The posts of crates and the straps of chests that are made of it.
+pub fn trim(wood: Wood) -> u8 {
+    trim_layer(wood) as u8
 }
 
 /// The texture of a block that is so many blocks across and down a wall or floor, if it's not the same everywhere.
@@ -507,6 +536,7 @@ pub const STEEL: u8 = Steel as u8;
 
 /// Of the eggs in a nest.
 pub const EGGSHELL: u8 = Eggshell as u8;
+pub const DRAGON_EGGSHELL: u8 = DragonEggshell as u8;
 
 /// Of the honey in a bees' nest.
 pub const COMB: u8 = Comb as u8;
@@ -580,8 +610,12 @@ pub fn spear_head(spear: Item) -> u8 {
     }
 }
 
-/// The picture of an item.
+/// The picture of an item. Only ladders have one for each wood: the rest of what's made of it is shown as it is.
 pub fn icon(item: Item) -> u16 {
+    let item = match item {
+        Item::Block(block) if !block.is_ladder() && !block.is_planks() => Item::Block(block.in_spruce()),
+        _ => item,
+    };
     if let Some(i) = ICONS.iter().position(|i| i.0 == item) {
         return (ICONS_FROM as usize + i) as u16;
     }
@@ -649,6 +683,8 @@ pub fn icon(item: Item) -> u16 {
         Item::FurBoots => FurBootsIcon,
         Item::Egg => Egg,
         Item::RoastEgg => RoastEgg,
+        Item::DragonEgg => DragonEgg,
+        Item::RoastDragonEgg => RoastDragonEgg,
         Item::Honey => Honey,
         Item::Feather => Feather,
         Item::Rotten => Rotten,
@@ -760,6 +796,10 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         Egg => ["", "   WW   ", "  WWWc  ", "  WWcW  ", " WWWWWc ", " WcWWcc ", "  WWcc  ", "   cc   "],
         RoastEgg => ["", "   tt   ", "  ttth  ", "  tttt  ", " ttHtth ", " tttthh ", "  tthh  ", "   hh   "],
+        DragonEgg => ["   WS   ", "  WSSs  ", "  SISS  ", " WSSSIs ", " SSISSs ", " SISSIs ", " sSSSss ", "  ssss  "],
+        RoastDragonEgg => {
+            ["   tH   ", "  ttHh  ", "  tDHH  ", " ttHHDh ", " tHDHHh ", " HDHHDh ", " hHHHhh ", "  hhhh  "]
+        }
         Feather => ["      sW", "    sWWS", "   sWSW ", "  sWSWS ", "  WSWS  ", " sSWS   ", " cS     ", "c       "],
         Honey => ["", "  FyyF  ", " yFyFyy ", "yyFyyFyf", "yFyyFyyf", " yyFyff ", "  fyff  ", "    f   "],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
@@ -857,6 +897,22 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (
         Item::Block(Block::Ladder),
         [" b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb ", " b    b ", " bBBBBb "],
+    ),
+    (
+        Item::Block(Block::PineLadder),
+        [" #    # ", " #$$$$# ", " #    # ", " #$$$$# ", " #    # ", " #$$$$# ", " #    # ", " #$$$$# "],
+    ),
+    (
+        Item::Block(Block::LarchLadder),
+        [" %    % ", " %&&&&% ", " %    % ", " %&&&&% ", " %    % ", " %&&&&% ", " %    % ", " %&&&&% "],
+    ),
+    (
+        Item::Block(Block::BirchLadder),
+        [" *    * ", " *====* ", " *    * ", " *====* ", " *    * ", " *====* ", " *    * ", " *====* "],
+    ),
+    (
+        Item::Block(Block::DeadLadder),
+        [" ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ "],
     ),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
     (Item::EngineCar, ["----    ", "-  - 55 ", "-  - -- ", "MMM-5-- ", "MMM-5---", "BBBBBBBB", "+-+++-+5", " +   +  "]),
@@ -1171,6 +1227,15 @@ fn sprite_color(letter: u8) -> Option<[u8; 3]> {
         b'P' => [78, 108, 72],
         b'z' => [112, 136, 70],
         b'Z' => [134, 156, 84],
+        // Pine, larch, birch and weathered wood.
+        b'#' => [150, 106, 56],
+        b'$' => [190, 142, 80],
+        b'%' => [96, 54, 38],
+        b'&' => [134, 80, 56],
+        b'*' => [170, 144, 104],
+        b'=' => [212, 188, 144],
+        b'~' => [88, 84, 78],
+        b'^' => [128, 124, 116],
         _ => return None,
     })
 }
@@ -1624,16 +1689,30 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         BirchPlanks => boards(&BIRCH, seed, x, y),
         DeadPlanks => boards(&DEAD, seed, x, y),
         // Upright boards.
-        Door => {
+        Door | PineDoor | LarchDoor | BirchDoor | DeadDoor => {
             let board = hash01(seed + 3, x / 4, 0);
-            shade(rough([140, 100, 62], 0.08), if x % 4 == 3 { 0.6 } else { 0.88 + 0.2 * board })
+            let color = match layer {
+                PineDoor => [176, 126, 68],
+                LarchDoor => [124, 72, 50],
+                BirchDoor => [196, 172, 128],
+                DeadDoor => [116, 112, 104],
+                _ => [140, 100, 62],
+            };
+            shade(rough(color, 0.08), if x % 4 == 3 { 0.6 } else { 0.88 + 0.2 * board })
         }
         // Hide that's stretched in a frame of sticks, and laced to it.
-        Window => {
+        Window | PineWindow | LarchWindow | BirchWindow | DeadWindow => {
+            let frame = match layer {
+                PineWindow => [168, 120, 64],
+                LarchWindow => [110, 62, 44],
+                BirchWindow => [192, 166, 122],
+                DeadWindow => [106, 102, 96],
+                _ => [104, 76, 50],
+            };
             let edge = x.min(y).min(15 - x).min(15 - y);
             let along = if x.min(15 - x) < y.min(15 - y) { y } else { x };
             match edge {
-                0 | 1 => shade(rough([104, 76, 50], 0.14), if edge == 0 { 0.8 } else { 1.0 }),
+                0 | 1 => shade(rough(frame, 0.14), if edge == 0 { 0.8 } else { 1.0 }),
                 2 if along % 4 == 1 => [150, 122, 82],
                 2 => rough([196, 164, 112], 0.05),
                 _ => {
@@ -1641,6 +1720,16 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
                     shade(rough([232, 204, 152], 0.04), 0.9 + 0.06 * blotch)
                 }
             }
+        }
+        // Streaked along the grain.
+        PineTrim | LarchTrim | BirchTrim | DeadTrim => {
+            let color = match layer {
+                PineTrim => [150, 104, 54],
+                LarchTrim => [98, 54, 38],
+                BirchTrim => [174, 148, 106],
+                _ => [88, 84, 78],
+            };
+            shade(rough(color, 0.06), 0.86 + 0.24 * hash01(seed + 3, x, y / 6))
         }
         ClayBricks => {
             // Four rows, whose joints meet those of the next block.
@@ -1690,6 +1779,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             rough(if cell { [226, 150, 34] } else { [255, 196, 64] }, 0.08)
         }
         Eggshell => rough([226, 212, 184], 0.1),
+        // Speckled.
+        DragonEggshell => rough(if hash01(seed + 3, x, y) < 0.22 { [104, 126, 158] } else { [156, 178, 200] }, 0.08),
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
         Char => rough([44, 38, 35], 0.3),
         Embers => match fine {

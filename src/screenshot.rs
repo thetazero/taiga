@@ -18,6 +18,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::nests::Nest;
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
@@ -157,6 +158,8 @@ pub struct Options {
     young: Vec<bool>,
     /// How many years old dragons are.
     dragons_age: Option<f32>,
+    /// How many days ago those that are near in their lairs laid an egg.
+    dragons_laid: Option<f32>,
     /// What those attack with, how many seconds ago that started, and which way.
     dragons_attack: Option<Attack>,
     /// What spiders hold on to best: floors, ceilings, or walls to the west, east, north and south.
@@ -322,6 +325,7 @@ impl Options {
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
                 "--dragons-age" => options.dragons_age = Some(value.parse().ok()?),
+                "--dragons-laid" => options.dragons_laid = Some(value.parse().ok()?),
                 "--spiders-on" => options.spiders_on = value.parse().ok()?,
                 // Like `cold,1.5,0,-0.3,-1`.
                 "--dragons-attack" => {
@@ -560,7 +564,7 @@ fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
         for (place, what) in car.crates.iter_mut().zip(holds.chars()) {
             match what {
                 'c' => {}
-                'h' => *place = Some(Loaded { stored: None, chest: Some(Box::default()) }),
+                'h' => *place = Some(Loaded { chest: Some(Box::default()), ..Loaded::default() }),
                 _ => *place = None,
             }
         }
@@ -615,6 +619,17 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
     viewer.update(sim);
     stand(sim, 0);
     settle(sim);
+}
+
+/// Let each dragon that's near have laid an egg so many days ago.
+fn lay_dragon_eggs(sim: &mut Sim, days: f32) {
+    let laid = sim.time - f64::from(days) * DAY;
+    for (dragon, id) in sim.animals.all.iter_mut().filter(|a| a.kind == Kind::IceDragon).zip(1 << 30..) {
+        dragon.life.id = id;
+        let mut nest = Nest::new(dragon.kind, id, dragon.pos.xz());
+        nest.eggs.push(laid);
+        sim.animals.ecology.nests.push(nest);
+    }
 }
 
 /// From where to look at a bird's nest, and which way.
@@ -777,6 +792,9 @@ pub fn take(options: &mut Options) {
     }
     if !options.walker_last {
         options.walker.into_iter().for_each(|walker| summon(&mut sim, walker));
+    }
+    if let Some(days) = options.dragons_laid {
+        lay_dragon_eggs(&mut sim, days);
     }
     if let Some(seconds) = options.wait {
         sim.collapses = true;
@@ -1057,7 +1075,8 @@ pub fn take(options: &mut Options) {
 
     let texture = picture(&device, (width, height));
     if let Some(items) = &options.chest {
-        let chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p) == Some(Block::Chest));
+        let chest =
+            sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p).map(Block::in_spruce) == Some(Block::Chest));
         sim.open_chest = chest.map(taiga_sim::OpenChest::At);
         assert!(sim.open_chest.is_some(), "there's no chest");
         for &(item, count) in items {

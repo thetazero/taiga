@@ -4,7 +4,7 @@ use crate::animals;
 use crate::crates;
 use crate::light::Lights;
 use crate::locomotive;
-use crate::mesh::{Lit, Vertex, add_beam, add_box, chest_boxes, crate_boxes};
+use crate::mesh::{Lit, Vertex, add_beam, add_box, crate_or_chest};
 use crate::textures;
 use glam::{IVec3, Quat, Vec3};
 use std::f32::consts::FRAC_PI_4;
@@ -46,11 +46,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             let Some(loaded) = loaded else { continue };
             // From the corner of a whole one.
             let on = |p: Vec3| place(sled.crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * sled.crate_size());
-            if loaded.block() == Block::Chest {
-                chest_boxes(&mut out, lit, on);
-            } else {
-                crate_boxes(&mut out, lit, on);
-            }
+            crate_or_chest(&mut out, loaded.block(), lit, on);
             if let Some(stored) = &loaded.stored {
                 crates::fill(&mut out, stored, IVec3::new(n as i32, 0, i as i32), lit, on);
             }
@@ -259,7 +255,9 @@ mod tests {
             let mut out = Vec::new();
             empty(&mut out, &sled, 1.0, lit, |p| p);
             for i in 0..kind.holds() {
-                crate_boxes(&mut out, lit, |p| sled.crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * sled.crate_size());
+                crate_or_chest(&mut out, Block::Crate, lit, |p| {
+                    sled.crate_at(i) + (p - Vec3::new(0.5, 0.0, 0.5)) * sled.crate_size()
+                });
             }
             // The deck hides what stands on it from below.
             let (min, max) = sled.frame();
