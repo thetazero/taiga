@@ -37,8 +37,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
 
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, drop: &Drop, t: f32) {
     let pos = drop.previous_pos.lerp(drop.pos, t).raw();
-    let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.8 };
-    let lit = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
+    let lit = Lit::at(sim, lights, pos.floor().as_ivec3(), pos + Vec3::Y * 0.1);
     if drop.item.is_spear() {
         let (way, tip) = match drop.points {
             Some(way) if drop.flying => (way, pos),

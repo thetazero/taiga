@@ -15,7 +15,7 @@ use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::SledPart;
 use crate::sound::Material;
-use crate::{Block, ChunkPos, Input, Player, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, Input, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -96,6 +96,8 @@ pub struct Hands {
     until_dig_sound: f32,
     /// Seconds since the arm began to swing, if it's swinging.
     pub(crate) swing: Option<f32>,
+    /// Whether the other arm swings along, to hit with a knife in each hand.
+    pub(crate) both_swing: bool,
 }
 
 impl Hands {
@@ -112,6 +114,11 @@ impl Hands {
     /// How far along the swing of the arm is, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
     pub fn swing(&self, t: f32) -> f32 {
         self.swing.map_or(0.0, |time| (time - TICK * (1.0 - t)).max(0.0) / SWING)
+    }
+
+    /// The same, of the other arm.
+    pub fn off_hand_swing(&self, t: f32) -> f32 {
+        if self.both_swing { self.swing(t) } else { 0.0 }
     }
 
     /// How far the arm is raised to throw, 0 to 1, `t` (0 to 1) of the way from the last tick to this one.
@@ -162,7 +169,10 @@ impl Hands {
     fn keep_swinging(&mut self, again: bool) {
         self.swing = match self.swing {
             Some(time) if time + TICK < SWING => Some(time + TICK),
-            _ => again.then_some(0.0),
+            _ => {
+                self.both_swing = false;
+                again.then_some(0.0)
+            }
         };
     }
 
@@ -281,7 +291,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     match block {
         Block::Air => vec![],
         // How thick ice on water is, `gather` knows.
-        _ if block.is_water() || block.is_ice() => vec![],
+        _ if block.is_wet() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
         // It's dropped by `drop_torch`, which knows how much of it is left.
         _ if block.torch().is_some() => vec![],
@@ -404,6 +414,22 @@ impl Sim {
         self.look(REACH, false)
     }
 
+    /// The nearest of what the player looks at, by how far each is, if it's in reach and in front of what they'd otherwise look at.
+    pub(crate) fn nearest_before<T>(
+        &self,
+        hits: impl Iterator<Item = (usize, (f32, T))>,
+        target: Option<Target>,
+        reach: f32,
+    ) -> Option<(usize, T)> {
+        let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
+        let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
+        let block = target.and_then(|t| {
+            let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
+            hits.min_by(f32::total_cmp)
+        });
+        (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
+    }
+
     /// The cell of the block the player is looking at, however far up to this, unless an animal or a sled is in front of
     /// it.
     pub fn looked_at(&self, reach: f32) -> Option<IVec3> {
@@ -458,7 +484,7 @@ impl Sim {
 
     /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
     pub fn pick_block(&mut self) {
-        if self.death.is_some() || self.won || self.sleep.is_some() {
+        if !self.is_up() || self.sleep.is_some() {
             return;
         }
         let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
@@ -628,7 +654,9 @@ impl Sim {
 
     /// What's in hand was used from there, as the player's client says.
     fn use_as_told(&mut self, used: Use, from: Motion) {
-        if !from.is_near(self.player.pos) || self.player.pos.distance(used.target.pos.as_vec3()) > TOLD_REACH {
+        let Target { pos, front } = used.target;
+        let is_far = |p: IVec3| self.player.pos.distance(p.as_vec3()) > TOLD_REACH;
+        if !from.is_near(self.player.pos) || is_far(pos) || is_far(front) {
             return;
         }
         self.standing(from, &used, |sim| {
@@ -710,24 +738,27 @@ impl Sim {
         }
     }
 
-    fn dig_sled(&mut self, i: usize, part: SledPart) {
+    /// Keep taking something off that takes so many seconds. Returns whether that's long enough.
+    fn gets_off(&mut self, seconds: f32) -> bool {
         if self.hands.digging.take().is_some() {
             self.hands.progress = 0.0;
         }
-        self.hands.progress += TICK / self.unloading_time(i, part);
-        if self.hands.progress >= 1.0 {
+        self.hands.progress += TICK / seconds;
+        let is_done = self.hands.progress >= 1.0;
+        if is_done {
             self.hands.progress = 0.0;
+        }
+        is_done
+    }
+
+    fn dig_sled(&mut self, i: usize, part: SledPart) {
+        if self.gets_off(self.unloading_time(i, part)) {
             self.hands.lifted = self.unload(i, part);
         }
     }
 
     fn dig_boat(&mut self, i: usize, part: BoatPart) {
-        if self.hands.digging.take().is_some() {
-            self.hands.progress = 0.0;
-        }
-        self.hands.progress += TICK / self.dismantling_time(i, part);
-        if self.hands.progress >= 1.0 {
-            self.hands.progress = 0.0;
+        if self.gets_off(self.dismantling_time(i, part)) {
             self.hands.lifted = self.dismantle(i, part);
         }
     }
@@ -1364,6 +1395,7 @@ impl Sim {
             held.is_some_and(likes) || self.to_harness().is_some()
         };
         if self.line.is_some()
+            || (held == Some(Item::Flour) && self.looks_at_water())
             || self.animal_in_reach().is_some_and(is_for_animal)
             || self.sled_in_reach().is_some()
             || self.boat_in_reach().is_some()
@@ -1416,8 +1448,7 @@ impl Sim {
         cells.into_iter().flatten().any(|p| {
             let sled = self.sleds.iter().any(|s| s.body().overlaps(p));
             let boat = self.boats.iter().any(|b| b.overlaps(p));
-            let someone = self.everyone().any(|who| who.player.overlaps(p) && who.player.pos.y < top);
-            someone || self.animals.overlap(p) || sled || boat
+            self.someone_overlaps_under(p, top) || self.animals.overlap(p) || sled || boat
         })
     }
 
@@ -1457,8 +1488,7 @@ impl Sim {
             }
             _ => return None,
         };
-        let is_stood_in = |p: &Player| p.overlaps(pos) && p.pos.y < pos.y as f32 + block.standing_height();
-        let in_the_way = self.everyone().any(|p| is_stood_in(p.player));
+        let in_the_way = self.someone_overlaps_under(pos, pos.y as f32 + block.standing_height());
         if !(0..HEIGHT).contains(&pos.y) || in_the_way || !self.inventory.take(Item::Block(Block::Snow1), 1) {
             return None;
         }

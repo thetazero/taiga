@@ -3,14 +3,12 @@
 //! often nuggets lie on top.
 
 use crate::generate::lift;
-use crate::noise::{fractal_over, smoothstep};
-use crate::veins::Veins;
+use crate::noise::{mix, smoothstep};
+use crate::veins::{Veins, region};
 
 /// Where there starts to be iron, and from where on there's as much as the region has, by `generate::lift`. All of it is
 /// tundra, even where the edge of that is ragged.
 const NORTH: [f32; 2] = [54.0, 90.0];
-/// How wide regions with more or less iron are, in blocks.
-const REGION: f32 = 3000.0;
 /// How much there is in the poorest regions of what there is in the richest.
 const POOREST: f32 = 0.2;
 /// How likely a nugget lies in a column where there's the most iron. With less, it's as much less likely.
@@ -26,8 +24,7 @@ pub fn richness(seed: u32, x: i32, z: i32) -> f32 {
     if north == 0.0 {
         return 0.0;
     }
-    let region = smoothstep(-0.55, 0.55, fractal_over(seed ^ 0xFE4, x as f32, z as f32, REGION, 2));
-    north * (POOREST + (1.0 - POOREST) * region)
+    north * (POOREST + (1.0 - POOREST) * region(seed ^ 0xFE4, x, z))
 }
 
 /// How likely a nugget lies in a column.
@@ -39,7 +36,7 @@ pub(crate) fn nuggets(seed: u32, x: i32, z: i32) -> f32 {
 pub(crate) fn ore(seed: u32, x: i32, z: i32, top: i32) -> Vec<i32> {
     match richness(seed, x, z) {
         0.0 => Vec::new(),
-        rich => VEINS.at(seed, x, z, top, THICK[0] + (THICK[1] - THICK[0]) * rich),
+        rich => VEINS.at(seed, x, z, top, mix(THICK, rich)),
     }
 }
 

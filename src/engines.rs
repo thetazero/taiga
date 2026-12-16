@@ -3,6 +3,7 @@
 use crate::light::Level;
 use crate::mesh::{self, Lit, Vertex};
 use crate::textures;
+use crate::turning::UNEVEN;
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 use taiga_sim::block::{AXLE, EngineSize};
@@ -10,7 +11,6 @@ use taiga_sim::heat::lets_air_by;
 use taiga_sim::{Block, Sim, World};
 
 /// What's next to each other is a bit more or less thick, so that it doesn't flicker where it overlaps.
-const UNEVEN: f32 = 0.004;
 /// Instead of a texture: steel that's darker than the rest, for what's around and between that.
 const TRIM: u8 = u8::MAX;
 
@@ -221,6 +221,7 @@ pub fn build(
 mod tests {
     use super::*;
     use crate::flicker;
+    use taiga_sim::FLAT_SIDES;
 
     #[test]
     fn engines_do_not_flicker_and_stay_in_their_blocks() {
@@ -242,7 +243,7 @@ mod tests {
 
     #[test]
     fn they_are_built_where_their_blocks_are() {
-        for way in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        for way in FLAT_SIDES {
             let place = placed(Vec3::ZERO, way);
             assert_eq!(place(Vec3::Z), way.as_vec3());
             assert_eq!(Some(place(Vec3::X)), EngineSize::Medium.rest(way).next().map(|c| c.as_vec3()));

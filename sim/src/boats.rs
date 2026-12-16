@@ -1,14 +1,16 @@
 //! Boats, built piece by piece: a keel, ribs on it, and a hull over those. They carry seats and crates.
 
-use crate::body::{Body, GAP, STEP};
+use crate::body::{Body, GAP, STEP, columns_between, risen};
 use crate::food::{Batch, Holder, Stored};
+use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::metal::Tool;
+use crate::paths::center;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::shape::Part;
-use crate::sleds::{Loaded, angle};
-use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::sleds::{CRATE_SIZE, Loaded};
+use crate::{Block, Input, Material, Player, Point, Sim, Sound, TICK, TICK_RATE, Target, World, eases};
 use glam::{IVec3, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
@@ -19,8 +21,6 @@ pub const WIDEST: usize = 4;
 /// How deep the hull is, in blocks, and how high its floor is.
 pub const DEPTH: f32 = 0.6;
 pub const FLOOR: f32 = 0.1;
-/// How big a crate is in it.
-pub const CRATE_SIZE: f32 = 0.62;
 /// How far apart things in it are, inside of its sides, which slant.
 const APART: f32 = 0.72;
 /// How wide and high each block of it is to what it bumps into.
@@ -388,8 +388,8 @@ impl Boat {
         let y = self.pos.y.floor() as i32;
         let is_icy = |b: &Body| {
             let (lo, hi) = b.cells();
-            let mut columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
-            columns.any(|p| world.at(p).is_some_and(|b| b == Block::ThinIce || b.is_ice()))
+            columns_between(lo, hi)
+                .any(|(x, z)| world.block(x, y, z).is_some_and(|b| b == Block::ThinIce || b.is_ice()))
         };
         self.bodies().iter().filter(|(_, b)| is_icy(b)).map(|(i, _)| *i).collect()
     }
@@ -438,21 +438,12 @@ impl Boat {
         if !self.is_stuck(world) {
             return;
         }
-        let start = self.pos.y;
-        let mut snowed_in = false;
-        for i in 1.. {
-            // Snow gets deep while nobody's there.
-            if i > 16 && !snowed_in {
-                break;
-            }
-            self.pos.y = ((start * 8.0).floor() + i as f32) / 8.0 + GAP;
-            if !self.is_stuck(world) {
-                return;
-            }
-            let mut touched = self.bodies().into_iter().flat_map(|(_, b)| b.touched(world));
-            snowed_in = touched.any(|p| world.snow_at(p).is_some());
-        }
-        self.pos.y = start;
+        let bodies = self.bodies();
+        let touched = |y| {
+            let raised = bodies.iter().map(|(_, b)| Body { pos: b.pos.with_y(y), ..*b });
+            raised.flat_map(|b| b.touched(world)).collect()
+        };
+        self.pos.y = risen(world, self.pos.y, touched).unwrap_or(self.pos.y);
     }
 
     /// How much of its weight is felt here.
@@ -543,7 +534,7 @@ impl Boat {
             // With either end first. This is most at 45 degrees, and nothing both along and across.
             spin += STRAIGHTENS * current.dot(right) * current.normalize_or_zero().dot(self.forward());
         }
-        let ease = 1.0 - (-CARRIED * TICK).exp();
+        let ease = eases(CARRIED);
         self.drift += (current - self.drift) * ease;
         self.drift_spin += (spin.clamp(-1.0, 1.0) - self.drift_spin) * ease;
         if current == Vec3::ZERO && self.drift.length() < 0.01 {
@@ -564,7 +555,7 @@ impl Boat {
         if self.is_empty() || !self.bodies().iter().all(is_loaded) {
             return (false, false);
         }
-        let ease = 1.0 - (-6.0 * TICK).exp();
+        let ease = eases(6.0);
         self.lift += (self.covered(world).min(2.0) - self.lift) * ease;
         // It's stuck.
         if !self.in_ice(world).is_empty() {
@@ -602,8 +593,8 @@ impl Boat {
         let harder = if input.run { 1.25 } else { 1.0 };
         let ahead = if input.walk.y < 0.0 { 0.5 * input.walk.y } else { input.walk.y };
         let turn = (7.0 / self.len() as f32).clamp(0.7, 1.3) * input.walk.x;
-        self.speed += (self.top_speed() * ahead * harder - self.speed) * (1.0 - (-0.9 * TICK).exp());
-        self.spin += (turn - self.spin) * (1.0 - (-2.5 * TICK).exp());
+        self.speed += (self.top_speed() * ahead * harder - self.speed) * eases(0.9);
+        self.spin += (turn - self.spin) * eases(2.5);
         if input.walk != Vec2::ZERO {
             self.stroke = Some(0.0);
         }
@@ -680,9 +671,9 @@ impl Boat {
         if let Some(dragged) = dragged.filter(|_| !is_lost) {
             if far > rope {
                 self.go(world, way * (far - rope).min(FASTEST));
-                let wanted = way.x.atan2(-way.z) + if dragged == Dragged::ByStern { PI } else { 0.0 };
+                let wanted = heading::yaw(way) + if dragged == Dragged::ByStern { PI } else { 0.0 };
                 let yaw = self.yaw;
-                let turn = angle(wanted - yaw) * (1.0 - (-3.0 * TICK).exp());
+                let turn = angle(wanted - yaw) * eases(3.0);
                 self.yaw = (yaw + turn).rem_euclid(TAU);
                 if self.is_stuck(world) || !self.in_ice(world).is_empty() {
                     self.yaw = yaw;
@@ -900,8 +891,7 @@ impl Boat {
 
     /// Where food is in it.
     pub(crate) fn food(&self) -> Option<(usize, usize)> {
-        let is_food = |l: &Loaded| l.stored.as_ref().is_some_and(|s| s.item.keeps().is_some());
-        let is_crate = |f: &Option<Fitting>| matches!(f, Some(Fitting::Crate(l)) if is_food(l));
+        let is_crate = |f: &Option<Fitting>| matches!(f, Some(Fitting::Crate(l)) if l.has_food());
         let found = |(i, s): (usize, &Section)| Some((i, s.room.iter().position(is_crate)?));
         self.sections.iter().enumerate().find_map(found)
     }
@@ -946,15 +936,7 @@ impl Sim {
     pub(crate) fn step_into_boat(&mut self) {
         let was_aboard = std::mem::take(&mut self.player.aboard);
         let player = &mut self.player;
-        let highest = self.boats.iter().filter_map(|b| b.deck(player.pos)).max_by(f32::total_cmp);
-        let Some(deck) = highest.filter(|_| !player.seated) else { return };
-        let up = deck + GAP - player.pos.y;
         let swims = !was_aboard && player.in_water(&self.world);
-        let rises = player.velocity.y > 0.0 && !swims;
-        if up < 0.0 || rises {
-            player.aboard = was_aboard && -up < JUMPS;
-            return;
-        }
         let reach = match () {
             // Onto a crate.
             _ if was_aboard => CRATE_SIZE + 0.1,
@@ -962,8 +944,17 @@ impl Sim {
             _ if self.doing.jump => CLIMBS_IN,
             _ => 0.0,
         };
-        let fell_past = player.previous_pos.y >= deck;
-        if (up > reach && !fell_past) || player.free_distance(&self.world, 1, up) < up {
+        // Not one that's far over them.
+        let gets_to = |deck: &f32| deck + GAP - player.pos.y <= reach || player.previous_pos.y >= *deck;
+        let decks = self.boats.iter().filter_map(|b| b.deck(player.pos)).filter(gets_to);
+        let Some(deck) = decks.max_by(f32::total_cmp).filter(|_| !player.seated) else { return };
+        let up = deck + GAP - player.pos.y;
+        let rises = player.velocity.y > 0.0 && !swims;
+        if up < 0.0 || rises {
+            player.aboard = was_aboard && -up < JUMPS;
+            return;
+        }
+        if player.free_distance(&self.world, 1, up) < up {
             return;
         }
         player.pos.y += up;
@@ -989,7 +980,7 @@ impl Sim {
                 let player = someone.player;
                 let seat = boat.seat_of(someone.id).map(|(s, n)| boat.room_at(s, n));
                 let stood = boat.local(player.pos);
-                let rides = player.aboard && boat.deck(player.pos).is_some();
+                let rides = player.aboard && boat.deck(player.pos).is_some_and(|y| (y - player.pos.y).abs() < JUMPS);
                 if rides {
                     standing.push((someone.id, stood));
                 }
@@ -1058,8 +1049,7 @@ impl Sim {
     fn flatten_grass(&mut self) {
         for body in self.boats.iter().flat_map(Boat::bodies).map(|b| b.1).collect::<Vec<_>>() {
             let (lo, hi) = body.cells();
-            let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| IVec3::new(x, lo.y, z)));
-            for p in columns {
+            for p in columns_between(lo, hi).map(|(x, z)| IVec3::new(x, lo.y, z)) {
                 // Both halves of it.
                 if self.world.at(p).is_some_and(Block::is_tall_grass) {
                     self.world.set(p, Block::Air);
@@ -1079,7 +1069,7 @@ impl Sim {
         if let Some(seat) = seat.or(in_cart) {
             self.player.pos = seat;
             self.player.velocity = Vec3::ZERO;
-            self.player.rise += (SITS - self.player.rise) * (1.0 - (-14.0 * TICK).exp());
+            self.player.rise += (SITS - self.player.rise) * eases(14.0);
             self.player.on_ground = false;
             if in_cart.is_none() {
                 self.player.fell = 0.0;
@@ -1185,12 +1175,7 @@ impl Sim {
     fn boat_before(&self, target: Option<Target>, reach: f32) -> Option<(usize, BoatPart)> {
         let (eye, direction) = (self.player.eye(1.0), self.player.look_direction());
         let hits = self.boats.iter().enumerate().filter_map(|(i, b)| Some((i, b.hit(eye, direction)?)));
-        let (i, (far, part)) = hits.min_by(|a, b| a.1.0.total_cmp(&b.1.0))?;
-        let block = target.and_then(|t| {
-            let hits = self.world.aimed_at(t.pos).into_iter().filter_map(|p| Some(p.hit(eye, direction)?.0));
-            hits.min_by(f32::total_cmp)
-        });
-        (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
+        self.nearest_before(hits, target, reach)
     }
 
     /// Add a piece of keel to a boat, and what's on the other side of that, if it's a frame in line with it: they may be
@@ -1244,7 +1229,7 @@ impl Sim {
             return;
         }
         let way = self.player.way();
-        let mut boat = Boat::at(at, (way.x as f32).atan2(-way.z as f32).rem_euclid(TAU));
+        let mut boat = Boat::at(at, heading::yaw(way.as_vec3()).rem_euclid(TAU));
         boat.sections.push(Section::default());
         boat.rise_out(&self.world);
         if !boat.is_stuck(&self.world) && self.inventory.take(Item::Keel, 1) {
@@ -1401,9 +1386,7 @@ impl Sim {
                     // A full crate goes on the ground.
                     let Some(p) = self.spot_by_player(i) else { return false };
                     self.boats[i].sections[s].room[n] = None;
-                    self.world.set(p, Block::Crate);
-                    self.crates.insert(p, stored);
-                    self.block_noise(Sound::Place, Block::Crate, p);
+                    self.set_down_crate(p, stored);
                     return true;
                 }
                 match self.boats[i].sections[s].room[n].take() {
@@ -1434,14 +1417,14 @@ impl Sim {
     fn spot_by_player(&self, i: usize) -> Option<IVec3> {
         let middle = self.player.pos.floor().as_ivec3();
         let around = (-3..=3).flat_map(|x| (-1..=2).flat_map(move |y| (-3..=3).map(move |z| IVec3::new(x, y, z))));
-        let far = |p: &IVec3| self.player.pos.distance(p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        let far = |p: &IVec3| self.player.pos.distance(center(*p));
         let spots = around.map(|d| middle + d).filter(|p| self.takes_crate(*p) && !self.boats[i].overlaps(*p));
         spots.filter(|p| far(p) < LOADS_FROM).min_by(|a, b| far(a).total_cmp(&far(b)))
     }
 
     /// The nearest room in a boat for a crate that's in the world.
     pub(crate) fn boat_for(&self, crate_at: IVec3) -> Option<(usize, usize, usize)> {
-        let at = crate_at.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+        let at = center(crate_at);
         let boats = self.boats.iter().enumerate().filter(|(_, b)| b.is_whole() && b.water < 1.0);
         let room = boats
             .flat_map(|(i, b)| b.free_room().map(move |(s, n)| (b.place(b.room_at(s, n)).distance(at), (i, s, n))));
@@ -1450,9 +1433,6 @@ impl Sim {
 
     /// Put a crate that's in the world there, with what's in it.
     pub(crate) fn load_boat(&mut self, (i, s, n): (usize, usize, usize), p: IVec3) {
-        let stored = self.crates.remove(&p);
-        self.gather(p, Block::Crate);
-        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(Loaded { stored }));
-        self.block_noise(Sound::Place, Block::Crate, p);
+        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(self.take_up_crate(p)));
     }
 }

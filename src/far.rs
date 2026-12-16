@@ -396,11 +396,7 @@ pub const FULL_GROWN: i32 = 8;
 pub fn leaves(species: Species) -> Option<[u8; 4]> {
     // Up close, leaves shade each other.
     let [r, g, b, _] = shaded(color(species.leaves()?), 0.85);
-    let kind = if matches!(species, Species::Birch | Species::YoungBirch | Species::Larch | Species::YoungLarch) {
-        200
-    } else {
-        205
-    };
+    let kind = if species.loses_leaves() { 200 } else { 205 };
     Some([r, g, b, kind])
 }
 

@@ -30,9 +30,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             if middle.distance(eye) < SEEN {
                 // As light as it is over a mill, or beside bellows.
                 let at = driven.at + driven.side;
-                let shade = if sim.world.sees_sky(at) { 1.0 } else { 0.8 };
                 let middle = middle.near(eye);
-                let lit = Lit { shade, level: lights.at(middle + driven.side.as_vec3()) };
+                let lit = Lit::at(sim, lights, at, middle + driven.side.as_vec3());
                 cogs::build(&mut out, driven, shaft.axis(), shaft.turned(t), lit, middle);
             }
         }
@@ -42,8 +41,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
             let turner = sim.world.turner_at(p, &sim.engines).filter(|t| t.1 == shaft.axis()).map(|t| t.0);
             let Some(turner) = turner.filter(|&t| t != Turner::Axle || middle.distance(eye) < SEEN) else { continue };
             let middle = middle.near(eye);
-            let shade = if sim.world.sees_sky(p) { 1.0 } else { 0.8 };
-            let lit = Lit { shade, level: lights.at(middle) };
+            let lit = Lit::at(sim, lights, p, middle);
             if let (Turner::Engine(size), Some(engine)) = (turner, sim.engines.get(&p)) {
                 let state = engines::state(sim, p, size, shaft.turned(t));
                 engines::build(&mut out, size, state, lit, engines::placed(middle, engine.way));

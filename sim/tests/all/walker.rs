@@ -33,12 +33,7 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
         }
     }
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
-        for y in 0..24 {
-            sim.world.set(feet + IVec3::new(x, y, z), Block::Air);
-        }
-        sim.world.set(feet + IVec3::new(x, -1, z), Block::Dirt);
-    }
+    common::level(&mut sim, feet, 24, -1..24, Block::Dirt);
     (sim, feet)
 }
 

@@ -213,8 +213,8 @@ impl Survey {
                 springs.push((p, column.top));
             }
             let above = &chunk.column(x, z)[column.y as usize + 1..];
-            let Some((species, tip)) = above.first().and_then(|&log| species(log, column.top)) else { continue };
-            let height = above.iter().take_while(|&&b| b == species.log()).count() as i32 + tip;
+            let Some(species) = above.first().and_then(|&log| species(log, column.top)) else { continue };
+            let height = above.iter().take_while(|&&b| b == species.log()).count() as i32 + species.tip();
             trees.push((Tree { x: p.x, y: p.y, z: p.z, height, species }, true));
         }
         Self { columns, trees, grown: Vec::new(), springs }
@@ -243,16 +243,16 @@ impl Survey {
     }
 }
 
-/// The species of a tree whose trunk starts with this block, on this ground, and how much of its height is only leaves.
-fn species(log: Block, ground: Block) -> Option<(Species, i32)> {
+/// The species of a tree whose trunk starts with this block, on this ground.
+fn species(log: Block, ground: Block) -> Option<Species> {
     Some(match log {
-        Block::SpruceLog => (Species::Spruce, 2),
-        Block::ThinBirchLog => (Species::Birch, 1),
-        Block::PineLog => (Species::Pine, 0),
-        Block::LarchLog => (Species::Larch, 1),
-        Block::ThinSpruceLog if ground == Block::BogMoss => (Species::BogSpruce, 1),
-        Block::ThinSpruceLog => (Species::YoungSpruce, 1),
-        Block::DeadLog => (Species::Dead, 0),
+        Block::SpruceLog => Species::Spruce,
+        Block::ThinBirchLog => Species::Birch,
+        Block::PineLog => Species::Pine,
+        Block::LarchLog => Species::Larch,
+        Block::ThinSpruceLog if ground == Block::BogMoss => Species::BogSpruce,
+        Block::ThinSpruceLog => Species::YoungSpruce,
+        Block::DeadLog => Species::Dead,
         _ => return None,
     })
 }

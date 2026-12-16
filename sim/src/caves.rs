@@ -1,9 +1,9 @@
-//! Caves: a few rooms in a rocky hillside, with a mouth to walk in by.
+//! Caves: a few rooms in a rocky hillside, with a mouth to walk in by. Few of them go on into the `depths`.
 
 use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
 use crate::hash::{HashMap, HashSet};
-use crate::noise::{noise_over, place_hash, place_hash01};
+use crate::noise::{along, noise_over, place_hash, place_hash01};
 use crate::torus;
 use glam::{IVec2, IVec3, Vec2};
 use std::cell::RefCell;
@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// Caves are kept apart by having at most one per square cell this wide.
-const CELL: i32 = 128;
+pub(crate) const CELL: i32 = 128;
 /// How far one reaches from its mouth, at most.
 const REACH: i32 = 44;
 /// How many places in a cell are looked at for one.
@@ -41,6 +41,8 @@ pub struct Hollow {
 pub struct Cave {
     /// Where to stand in front of it.
     pub mouth: IVec3,
+    /// The middle of the room that's the farthest in.
+    pub back: IVec3,
     /// By x and z.
     pub hollows: HashMap<(i32, i32), Hollow>,
 }
@@ -83,6 +85,15 @@ impl Cave {
     }
 }
 
+impl Cave {
+    /// The same one, as seen from elsewhere around the world.
+    pub(crate) fn moved(&self, by: IVec2) -> Self {
+        let hollows = self.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
+        let by = IVec3::new(by.x, 0, by.y);
+        Self { mouth: self.mouth + by, back: self.back + by, hollows }
+    }
+}
+
 /// Part of a cave: between two points, which are the same for a room.
 struct Part {
     ends: [Vec2; 2],
@@ -96,7 +107,7 @@ impl Part {
     fn hollow(&self, seed: u32, x: i32, z: i32) -> Option<(i32, i32)> {
         let p = Vec2::new(x as f32, z as f32);
         let [a, b] = self.ends;
-        let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
+        let along = along([a, b], p);
         let is_room = a == b;
         let ragged = noise_over(seed ^ 0xCA5, p.x, p.y, 3.0) * if is_room { 1.0 } else { 0.3 };
         let out = p.distance(a.lerp(b, along)) / (self.radius + ragged);
@@ -130,14 +141,10 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
 }
 
 /// The cave in a cell, if there is one.
-fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
+pub(crate) fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
     let laps = torus::laps(cell_x * CELL, cell_z * CELL);
     if laps != IVec2::ZERO {
-        let cave = find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?;
-        return Some(Cave {
-            mouth: cave.mouth + IVec3::new(laps.x, 0, laps.y),
-            hollows: cave.hollows.into_iter().map(|((x, z), hollow)| ((x + laps.x, z + laps.y), hollow)).collect(),
-        });
+        return Some(find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?.moved(laps));
     }
     (0..TRIES).find_map(|i| {
         let h = place_hash(seed ^ 0xCA7E ^ (i << 16), cell_x * CELL, cell_z * CELL);
@@ -180,7 +187,9 @@ fn cave_at(seed: u32, x: i32, z: i32) -> Option<Cave> {
     if trees_near(seed, mouth, inward) || !has_way_out(seed, mouth_at, &hollows) {
         return None;
     }
-    Some(Cave { mouth: mouth_at, hollows })
+    let last = parts.last()?;
+    let back = last.ends[1].round().as_ivec2();
+    Some(Cave { mouth: mouth_at, back: IVec3::new(back.x, last.floors[1], back.y), hollows })
 }
 
 fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {

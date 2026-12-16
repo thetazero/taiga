@@ -2,12 +2,13 @@
 
 use crate::bow;
 use crate::climbing;
+use crate::figure;
 use crate::fishing;
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box, torch_boxes};
 use crate::models::Model;
 use crate::spear;
-use crate::textures::{CLOTH, FUR, LINEN, TANNED, WARM_FUR};
+use crate::textures::{CLOTH, FUR, TANNED, WARM_FUR};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -59,12 +60,17 @@ const SWAYS: f32 = 0.3;
 pub fn grip_of(kind: TorchKind) -> f32 {
     match kind {
         TorchKind::Torch => 0.14,
-        TorchKind::Candle => 0.04,
+        TorchKind::Candle | TorchKind::Tallow => 0.04,
     }
 }
 
 /// How much smaller they're drawn.
 pub const TORCH_SCALE: f32 = 0.7;
+
+/// How far a hand is out, 0 to 1, this far through a swing: quickly out, and slowly back.
+pub fn struck(swing: f32) -> f32 {
+    (swing.sqrt() * PI).sin()
+}
 
 /// `t` (0 to 1) of the way from the last tick to this one. `wider` is as in `in_world`.
 pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
@@ -73,14 +79,13 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
         return out;
     }
     let eye = sim.eye(t);
-    let shade = if sim.world.sees_sky(eye.floor().as_ivec3()) { 1.0 } else { 0.8 };
-    let lit = Lit { shade, level: lights.at(eye.raw()) };
+    let lit = Lit::at(sim, lights, eye.floor().as_ivec3(), eye.raw());
     // How wide the sleeve is, and what it's of.
-    let sleeve = match () {
-        _ if sim.inventory.wears(Item::FurCoat) => (0.096, WARM_FUR),
-        _ if sim.inventory.wears(Item::LeatherCoat) => (0.088, TANNED),
-        _ if sim.inventory.wears(Item::LinenShirt) => (0.082, LINEN),
-        _ => (0.078, CLOTH),
+    let sleeve = match figure::worn(&sim.inventory, 1) {
+        Some(WARM_FUR) => (0.096, WARM_FUR),
+        Some(TANNED) => (0.088, TANNED),
+        Some(worn) => (0.082, worn),
+        None => (0.078, CLOTH),
     };
     // It may have been the last piece.
     let eats = |off_hand: bool, item: Option<Item>| {
@@ -97,7 +102,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
             off_hand,
             sleeve,
             lit,
-            Moves { eats: eaten, climbs, sways: sways + rests, ..Moves::default() },
+            Moves { swing: sim.hands.off_hand_swing(t), eats: eaten, climbs, sways: sways + rests, ..Moves::default() },
         );
         // It's a mirror image, so the corners of faces go around the other way.
         for face in out.chunks_exact_mut(4) {
@@ -118,7 +123,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
 fn grip(sim: &Sim, is_left: bool, wider: f32, t: f32) -> Option<(Vec3, f32)> {
     let holds = if is_left { sim.inventory.off_hand() } else { sim.inventory.held() };
     let hold = sim.player.hold.as_ref().filter(|_| holds.is_none())?;
-    let faces = climbing::turns(sim.player.facing(t), climbing::yaw(hold)).cos();
+    let faces = (climbing::yaw(hold) - sim.player.facing(t)).cos();
     let firm = climbing::smooth(hold.firm) * climbing::smooth(((faces - 0.2) / 0.4).clamp(0.0, 1.0));
     let feet = sim.player.previous_pos.lerp(sim.player.pos, t).y;
     // How far off the ladder it is can't be seen, and this close by it would swing far aside.
@@ -234,13 +239,13 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
     let turn = turn * rotate_y(TO_MOUTH.1 * at_mouth) * rotate_x(TO_MOUTH.0 * at_mouth);
     // A spear goes straight ahead.
     let spear = held.filter(|item| item.is_spear());
-    let stab = if spear.is_some() { (swing.sqrt() * PI).sin() } else { 0.0 };
+    let stab = if spear.is_some() { struck(swing) } else { 0.0 };
     let hand = if spear.is_some() { HAND + STAB.normalize() * STAB_REACH * stab } else { hand };
     let raised = (aim / BOW_RAISED).min(1.0);
     let hand = hand + if held == Some(Item::Bow) { SHOOTS * raised } else { RAISED * aim };
     let hand = hand + sways;
     // It lets go to hit something.
-    let busy = at_mouth.max((swing.sqrt() * PI).sin());
+    let busy = at_mouth.max(struck(swing));
     let hand = climbs.map_or(hand, |(at, firm)| hand.lerp(at, firm * (1.0 - busy)));
     let start = out.len();
     let arm = Mat3::from_quat(Quat::from_rotation_arc(Vec3::NEG_Z, (hand - ELBOW).normalize()));

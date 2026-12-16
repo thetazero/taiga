@@ -441,9 +441,7 @@ fn escapes(fence: Block, snow: f32) -> bool {
         }
     }
     sim.tick(&Input::default());
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     for _ in 0..60 {
         sim.tick(&Input::default());
     }
@@ -511,8 +509,7 @@ fn a_gate_opens_and_closes() {
     // It's taken whole.
     sim.player.pos = start;
     // At one of its posts.
-    let to = (gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5) - sim.player.eye(1.0)).normalize();
-    (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+    sim.player.look_at(gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5));
     for _ in 0..90 {
         sim.tick(&Input { dig: sim.world.at(gate) == Some(Block::OpenGate), ..Default::default() });
     }
@@ -523,9 +520,7 @@ fn a_gate_opens_and_closes() {
 fn forest() -> (Sim, Point) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let start = sim.player.pos;
     (sim, start)
 }
@@ -584,9 +579,7 @@ fn snowy_night(sim: &Sim) -> f64 {
 fn on_cold_night(sim: &Sim) -> Sim {
     let mut sim = common::load(&sim.save(), 4).unwrap();
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     assert!(sim.weather().outdoors(sim.player.pos) < -10.0);
     sim
 }

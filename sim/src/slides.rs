@@ -6,10 +6,11 @@
 //! gets from one chunk to another, both are kept from then on, so that it's neither there twice nor gone once they're
 //! loaded again.
 
+use crate::FLAT_SIDES;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
 use crate::places::{Places, same};
-use crate::snow::{AROUND, DEEPEST, STEEPEST, lets_snow_by};
+use crate::snow::{DEEPEST, STEEPEST, lets_snow_by};
 use crate::{Block, World};
 use glam::IVec3;
 
@@ -118,7 +119,7 @@ impl Slopes {
             return None;
         }
         let surface = p.with_y((here.ground + here.snow).div_euclid(8));
-        let sides = AROUND.map(|side| self.below(world, surface + side));
+        let sides = FLAT_SIDES.map(|side| self.below(world, surface + side));
         if sides.iter().flatten().any(|c| c.kind == Kind::Unknown) {
             self.waiting.insert(ChunkPos::of_block(p.x, p.z));
         }
@@ -231,7 +232,7 @@ impl Slopes {
             if slumped.is_empty() {
                 break;
             }
-            for p in slumped.into_iter().flat_map(|p| AROUND.map(|side| p + side)) {
+            for p in slumped.into_iter().flat_map(|p| FLAT_SIDES.map(|side| p + side)) {
                 let slid = !world.unslid.contains(&ChunkPos::of_block(p.x, p.z));
                 let top = self.top(world, p);
                 if slid && top.kind == Kind::Ground && known.insert(top.under) {
@@ -263,7 +264,7 @@ impl World {
             }
             here - self.ground_layers(p)
         };
-        AROUND.into_iter().any(|side| {
+        FLAT_SIDES.into_iter().any(|side| {
             let next = down(side);
             if next < STEEPEST {
                 return false;
@@ -353,7 +354,7 @@ impl World {
     /// Have snow slide that fell while chunks weren't loaded, where those around them have theirs by now.
     pub(crate) fn shed_snow(&mut self) {
         let has_all = |pos: &ChunkPos| {
-            let around = AROUND.map(|side| ChunkPos::new(pos.x + side.x, pos.z + side.z));
+            let around = FLAT_SIDES.map(|side| ChunkPos::new(pos.x + side.x, pos.z + side.z));
             self.is_surrounded(*pos) && self.is_snowed(*pos) && around.iter().all(|p| self.is_snowed(*p))
         };
         let mut ready: Vec<_> = self.unslid.iter().copied().filter(has_all).collect();

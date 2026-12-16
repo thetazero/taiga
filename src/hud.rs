@@ -212,7 +212,7 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
         return ui.out;
     }
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
-    let is_up = sim.sleep.is_none() && sim.death.is_none() && !sim.won && !sim.player.is_spectating();
+    let is_up = sim.sleep.is_none() && sim.is_up();
     let is_aiming = is_up && matches!(screen, Screen::Playing);
     if let Some(sleep) = &sim.sleep {
         // Their eyes fall shut, almost.
@@ -256,7 +256,10 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
     {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [60, 0, 0, 110]);
         ui.centered(middle - 20.0, death, WHITE);
-        ui.centered(middle, "Enter: start again", GRAY);
+        match sim.out_for {
+            0 => ui.centered(middle, "Enter: start again", GRAY),
+            seconds => ui.centered(middle, &countdown(seconds), WHITE),
+        }
     } else if sim.won && !matches!(screen, Screen::Menu(_)) {
         ui.rect(0.0, 0.0, ui.size.x, ui.size.y, [20, 34, 24, 120]);
         ui.centered(middle - 20.0, "You made it through the winter.", YELLOW);
@@ -268,6 +271,11 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
     }
     ui.out
+}
+
+/// Like `9:59`.
+fn countdown(seconds: u32) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 /// The crosshair, and an outline of what it's on.
@@ -884,6 +892,11 @@ fn clothes(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn time_is_counted_down_in_minutes_and_seconds() {
+        assert_eq!([600, 599, 65, 9].map(countdown), ["10:00", "9:59", "1:05", "0:09"]);
+    }
 
     #[test]
     fn the_inventory_does_not_cover_the_vitals() {

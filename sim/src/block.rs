@@ -368,6 +368,8 @@ blocks! {
     /// It only stands on things. Otherwise it's like a torch: see `TorchKind`.
     Candle = "candle",
     LitCandle = "lit candle",
+    TallowCandle = "tallow candle",
+    LitTallowCandle = "lit tallow candle",
 }
 
 /// What's built in several shapes of the same thing.
@@ -503,18 +505,26 @@ impl Torch {
     /// None on a ceiling, or for a candle on a wall.
     pub(crate) fn block(self) -> Option<Block> {
         let i = Self::PLACES.iter().position(|&on| on == self.on)?;
-        match self.kind {
-            TorchKind::Torch => Some(if self.lit { Block::LitTorch } else { Block::Torch }.plus(i as u8)),
-            TorchKind::Candle => (i == 0).then_some(if self.lit { Block::LitCandle } else { Block::Candle }),
-        }
+        let [unlit, lit] = match self.kind {
+            TorchKind::Torch => [Block::Torch, Block::LitTorch].map(|first| first.plus(i as u8)),
+            _ if i > 0 => return None,
+            TorchKind::Candle => [Block::Candle, Block::LitCandle],
+            TorchKind::Tallow => [Block::TallowCandle, Block::LitTallowCandle],
+        };
+        Some(if self.lit { lit } else { unlit })
     }
 }
 
 impl Block {
     /// The torch or candle that it is.
     pub fn torch(self) -> Option<Torch> {
-        if matches!(self, Block::Candle | Block::LitCandle) {
-            return Some(Torch { kind: TorchKind::Candle, lit: self == Block::LitCandle, on: IVec3::NEG_Y });
+        let candle = |kind, lit| Some(Torch { kind, lit, on: IVec3::NEG_Y });
+        match self {
+            Block::Candle | Block::LitCandle => return candle(TorchKind::Candle, self == Block::LitCandle),
+            Block::TallowCandle | Block::LitTallowCandle => {
+                return candle(TorchKind::Tallow, self == Block::LitTallowCandle);
+            }
+            _ => {}
         }
         let count = Torch::PLACES.len();
         let i = (self as usize).checked_sub(Block::Torch as usize).filter(|&i| i < 2 * count)?;

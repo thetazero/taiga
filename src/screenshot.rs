@@ -9,17 +9,17 @@ use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::scout;
 use crate::settings::{Setting, Settings};
-use crate::staging::{self, Moored};
+use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
 use std::time::{Duration, Instant};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
-use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
+use taiga_sim::food::{Batch, Stored};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
-use taiga_sim::sleds::{Loaded, Puller};
+use taiga_sim::sleds::Puller;
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::{
@@ -95,6 +95,8 @@ pub struct Options {
     wear: Vec<Item>,
     /// How many seconds ago the player was hurt, and how healthy that left them, 0 to 100.
     hurt: Option<(f32, f32)>,
+    /// For how many more seconds the player is out, who died in a hardcore world.
+    out_for: Option<u32>,
     settings: Settings,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
@@ -189,12 +191,14 @@ pub struct Options {
     burrow: Option<(Kind, (f32, f32))>,
 }
 
+/// So many numbers, with commas in between.
+fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Option<[T; N]> {
+    s.split(',').map(|n| n.parse().ok()).collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
 impl Options {
     pub fn parse(args: &[String]) -> Option<Self> {
-        let pair = |s: &str| {
-            let (a, b) = s.split_once(',')?;
-            Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?))
-        };
+        let pair = |s: &str| numbers::<f32, 2>(s).map(<(f32, f32)>::from);
         // Like `stone,1,2,3,4,5,6;air,7,8,9,7,8,9`, or `@` and the name of a file with that in it.
         let boxes = |s: &str| {
             let file = s.strip_prefix('@').map(std::fs::read_to_string).transpose().ok()?;
@@ -204,8 +208,7 @@ impl Options {
                 .split(';')
                 .map(|part| {
                     let (block, rest) = part.split_once(',')?;
-                    let numbers: Vec<i32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    let [a, b, c, d, e, f] = numbers[..] else { return None };
+                    let [a, b, c, d, e, f] = numbers(rest)?;
                     let (from, to) = (glam::IVec3::new(a, b, c), glam::IVec3::new(d, e, f));
                     Some((taiga_sim::Block::named(block)?, from.min(to), from.max(to)))
                 })
@@ -222,14 +225,8 @@ impl Options {
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
                 "--land" => options.land = Some(value.clone()),
-                "--eye" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.eye = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
-                }
-                "--flock" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.flock = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
-                }
+                "--eye" => options.eye = Some(numbers::<f32, 3>(value)?.into()),
+                "--flock" => options.flock = Some(numbers::<f32, 3>(value)?.into()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--wait" => options.wait = Some(value.parse().ok()?),
                 "--still" => options.still = value.parse().ok()?,
@@ -256,10 +253,7 @@ impl Options {
                         options.animals.push((Kind::named(kind)?, numbers, height));
                     }
                 }
-                "--walker" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.walker = Some(numbers.try_into().ok()?);
-                }
+                "--walker" => options.walker = Some(numbers(value)?),
                 // Like `3,5,180,0,walk,fur coat,stone axe;4,5,0,-10,use,bow`.
                 "--friends" => {
                     for friend in value.split(';') {
@@ -291,20 +285,11 @@ impl Options {
                 "--weather" => options.weather = Some(taiga_sim::Forced::named(value)?),
                 "--write" => options.write = Some(value.clone()),
                 "--globe-far" => options.globe_far = Some(value.parse().ok()?),
-                "--ground" => {
-                    let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.ground = Some(numbers.try_into().ok()?);
-                }
-                "--sled" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.sled = Some(numbers.try_into().ok()?);
-                }
+                "--ground" => options.ground = Some(numbers(value)?),
+                "--sled" => options.sled = Some(numbers(value)?),
                 // Like `3.5,-2.5,90,4;5.5,-2.5,90,0`.
                 "--carts" => {
-                    for cart in value.split(';') {
-                        let numbers: Vec<f32> = cart.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                        options.carts.push(numbers.try_into().ok()?);
-                    }
+                    options.carts.extend(value.split(';').map(numbers).collect::<Option<Vec<_>>>()?);
                 }
                 "--carts-ridden" => {
                     options.carts_ridden = Some(match value.as_str() {
@@ -335,10 +320,7 @@ impl Options {
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
                 "--cast" => options.cast = Some(value.parse().ok()?),
-                "--clear" => {
-                    let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.clear = Some(numbers.try_into().ok()?);
-                }
+                "--clear" => options.clear = Some(numbers(value)?),
                 "--grow" => {
                     for tree in value.split(';') {
                         let parts = tree.split(',').collect::<Vec<_>>();
@@ -352,6 +334,7 @@ impl Options {
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
+                "--out-for" => options.out_for = Some(value.parse().ok()?),
                 "--hurt" => options.hurt = Some(pair(value)?),
                 "--wear" => options.wear = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--off-hand" => options.off_hand = Some(Item::named(value)?),
@@ -419,6 +402,11 @@ impl Options {
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
+                        "hardcore" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.mode = taiga_sim::Mode::Hardcore;
+                            Screen::Menu(menu)
+                        }
                         "named" => {
                             let mut menu = Menu::new(Page::New, Settings::default());
                             menu.type_in("Long winter");
@@ -512,9 +500,7 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
 /// Put crates full of logs on a sled.
 fn load(sled: &mut Sled, crates: usize) {
     for place in sled.crates.iter_mut().take(crates) {
-        let mut stored = Stored::new(Item::Block(Block::SpruceLog));
-        stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / stored.item.weight()) as u32 });
-        *place = Some(Loaded { stored: Some(stored) });
+        *place = Some(full_crate(Item::Block(Block::SpruceLog)));
     }
 }
 
@@ -740,7 +726,7 @@ pub fn take(options: &mut Options) {
     if let Some(kind) = options.nest {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
         options.eye = Some(eye);
-        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+        sim.player.look_along(look);
     }
     if let Some((far, robbed)) = options.hive {
         let count = sim.hives.len();
@@ -753,7 +739,7 @@ pub fn take(options: &mut Options) {
         let eye = hive.middle() + away.normalize() * far + glam::Vec3::Y * -1.2;
         let look = (hive.middle() - eye).normalize();
         options.eye = Some(eye.raw());
-        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+        sim.player.look_along(look);
         pass(&mut sim, TICK);
     }
     if !options.then_put.is_empty() {
@@ -796,6 +782,10 @@ pub fn take(options: &mut Options) {
     if let Some(warmth) = options.warmth {
         sim.vitals.warmth = warmth;
     }
+    if let Some(seconds) = options.out_for {
+        (sim.death, sim.out_for) = (Some("You froze to death."), seconds);
+        (sim.vitals.health, sim.vitals.warmth) = (0.0, 0.0);
+    }
     if let Some((ago, health)) = options.hurt {
         (sim.since_hurt, sim.vitals.health) = (ago, health);
     }
@@ -832,7 +822,7 @@ pub fn take(options: &mut Options) {
         animal.yaw = yaw.to_radians();
         if let Some(rises) = options.animals_leap {
             animal.leap = Some(0.5);
-            animal.velocity = glam::Vec3::new(animal.yaw.sin() * 3.0, rises, -animal.yaw.cos() * 3.0);
+            animal.velocity = (taiga_sim::heading::ahead(animal.yaw) * 3.0).with_y(rises);
         }
         if let Some(milk) = options.animals_milk.filter(|_| !young) {
             (animal.life.tame, animal.life.milk) = (true, milk);

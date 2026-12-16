@@ -493,6 +493,8 @@ pub const TORCH: Item = Item::Block(Block::Torch);
 pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
 pub const CANDLE: Item = Item::Block(Block::Candle);
 pub const LIT_CANDLE: Item = Item::Block(Block::LitCandle);
+pub const TALLOW_CANDLE: Item = Item::Block(Block::TallowCandle);
+pub const LIT_TALLOW_CANDLE: Item = Item::Block(Block::LitTallowCandle);
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
 /// except for tools, clothes and armor, which have one each. None are ever zero.
@@ -560,6 +562,11 @@ impl Inventory {
     /// The first slot with some, other than the cursor.
     fn find(&self, item: Item) -> Option<usize> {
         self.slots[..ALL_SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item))
+    }
+
+    /// The first slot with some of those for what's carried: not worn, nor in the other hand.
+    fn find_carried(&self, item: Item) -> Option<usize> {
+        self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item))
     }
 
     /// The slot of the one that's being used: in hand, if there's one.
@@ -655,7 +662,13 @@ impl Inventory {
 
     /// What's in hand, if it's better to hit with than bare hands.
     pub(crate) fn weapon(&self) -> Option<Item> {
-        self.held().filter(|i| matches!(i.tool(), Some(Tool::Spear | Tool::Sword | Tool::Axe)))
+        self.held().filter(|i| matches!(i.tool(), Some(Tool::Spear | Tool::Sword | Tool::Axe | Tool::Knife)))
+    }
+
+    /// The knife in the other hand, if there's one in each: both are hit with.
+    pub(crate) fn second_knife(&self) -> Option<Item> {
+        let is_knife = |item: &Item| item.tool() == Some(Tool::Knife);
+        self.held().filter(is_knife).and(self.off_hand()).filter(is_knife)
     }
 
     /// Use a tool this many times. If that wears it out, it's gone, but for an ingot of what took several, and another
@@ -666,7 +679,7 @@ impl Inventory {
         if self.worn[i] >= durability {
             let bait = self.bait[i].take();
             self.take_used(tool);
-            let spare = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == tool));
+            let spare = self.find_carried(tool);
             if let Some(spare) = spare.filter(|_| self.slots[i].is_none() && [self.selected, OFF_HAND].contains(&i)) {
                 self.swap(i, spare);
             }
@@ -1123,7 +1136,7 @@ impl Inventory {
             return false;
         }
         (self.slots[slot], self.worn[slot]) = (None, 0);
-        if let Some(spare) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) {
+        if let Some(spare) = self.find_carried(item) {
             self.swap(slot, spare);
         }
         if let Some(remains) = item.remains() {
@@ -1185,7 +1198,7 @@ impl Inventory {
     }
 
     pub fn scroll(&mut self, by: i32) {
-        self.selected = (self.selected as i32 + by).rem_euclid(HOTBAR as i32) as usize;
+        self.selected = (self.selected as i32 + by % HOTBAR as i32).rem_euclid(HOTBAR as i32) as usize;
     }
 
     /// How many there are of what does for something in a recipe, all kinds together.
@@ -1228,7 +1241,7 @@ impl Inventory {
         if self.held() == Some(item) {
             return true;
         }
-        let Some(from) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) else { return false };
+        let Some(from) = self.find_carried(item) else { return false };
         if from < HOTBAR {
             self.selected = from;
             return true;
@@ -1476,6 +1489,7 @@ const SIMPLE: &[Recipe] = &[
     },
     Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(One(Item::BirchBark), 1), (One(Item::Stick), 1)] },
     Recipe { group: Group::Tools, makes: (CANDLE, 6), needs: &[(One(Item::Wax), 1), (One(Item::Linen), 1)] },
+    Recipe { group: Group::Tools, makes: (TALLOW_CANDLE, 6), needs: &[(One(Item::Fat), 1), (One(Item::Linen), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rock), 1)] },
     Recipe {
         group: Group::Tools,
@@ -1667,6 +1681,25 @@ mod tests {
         inventory.send_across(0);
         assert!(inventory.wears(Item::Armor(metal)));
         inventory
+    }
+
+    #[test]
+    fn a_second_knife_takes_one_in_each_hand() {
+        let copper = Item::Tool(Tool::Knife, Metal::Copper);
+        for (held, off_hand, second) in [
+            (Some(Item::Knife), Some(copper), Some(copper)),
+            (Some(Item::Knife), Some(Item::Knife), Some(Item::Knife)),
+            (Some(Item::Knife), None, None),
+            (Some(Item::Knife), Some(Item::Hatchet), None),
+            (Some(Item::Spear), Some(Item::Knife), None),
+            (None, Some(Item::Knife), None),
+        ] {
+            let mut inventory = Inventory::default();
+            for (slot, item) in [(0, held), (OFF_HAND, off_hand)] {
+                assert!(item.is_none_or(|item| inventory.put(slot, item, 1)));
+            }
+            assert_eq!(inventory.second_knife(), second, "{held:?} and {off_hand:?}");
+        }
     }
 
     #[test]

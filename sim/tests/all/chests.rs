@@ -2,7 +2,9 @@
 
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
-use taiga_sim::{Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, OFF_HAND, Point, Sim, TORCH};
+use taiga_sim::{
+    Action, Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, Move, OFF_HAND, Point, Sim, TORCH,
+};
 
 const PLANKS: Item = Item::Block(Block::Planks);
 
@@ -18,8 +20,7 @@ fn by_chest() -> (Sim, IVec3) {
     let p = feet + IVec3::new(0, 0, -2);
     sim.world.set(p, Block::Chest);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    let to: Vec3 = (p.as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at(p.as_vec3() + 0.5);
     (sim, p)
 }
 
@@ -39,6 +40,15 @@ fn send(sim: &mut Sim, slot: usize) {
 
 fn in_chest(sim: &Sim, p: IVec3, slot: usize) -> Option<(Item, u32)> {
     sim.chests.get(&p).and_then(|c| c.items.slots()[slot])
+}
+
+#[test]
+fn nothing_goes_into_a_chest_that_someone_just_broke() {
+    let (mut sim, p) = opened();
+    sim.inventory.add(Item::Stick, 5);
+    sim.world.set(p, Block::Air);
+    sim.act(&Action::Move(Move::SendAcross(0)));
+    assert!(sim.chests.is_empty() && sim.inventory.count(Item::Stick) == 5);
 }
 
 #[test]

@@ -24,6 +24,21 @@ impl Model {
         MADE.lock().unwrap().entry(item).or_insert_with(|| Box::leak(Box::new(Self::new(item))))
     }
 
+    /// A block as it is in its cell, around the middle of that.
+    pub fn in_cell(block: Block) -> &'static Self {
+        static MADE: LazyLock<Mutex<HashMap<Block, &'static Model>>> = LazyLock::new(Default::default);
+        if block.in_engine() || block.turner().is_some() {
+            return Self::of(Item::Block(block));
+        }
+        MADE.lock().unwrap().entry(block).or_insert_with(|| {
+            let mut faces = mesh::alone(&[(IVec3::ZERO, block)]);
+            for vertex in &mut faces {
+                vertex.pos = (Vec3::from(vertex.pos) - 0.5).to_array();
+            }
+            Box::leak(Box::new(Self { faces, size: Vec3::ONE, longest: 1.0, is_flat: false }))
+        })
+    }
+
     fn new(item: Item) -> Self {
         let block = match item {
             // They're far bigger than a block, or have parts too fine to be this small.
@@ -133,6 +148,17 @@ mod tests {
             assert!(model.faces.iter().all(|v| Vec3::from(v.pos).abs().cmple(half).all()), "{item:?}");
         }
         assert!(!Model::of(Item::Block(Block::SpruceLog)).is_flat);
+    }
+
+    #[test]
+    fn blocks_stay_where_they_are_in_their_cell() {
+        let high = |block| {
+            let ys = Model::in_cell(block).faces.iter().map(|v| v.pos[1]);
+            ys.fold((1.0_f32, -1.0_f32), |(low, high), y| (low.min(y), high.max(y)))
+        };
+        let slabs = [Block::Slab, Block::TopSlab].map(high);
+        assert_eq!(slabs, [(-0.5, 0.0), (0.0, 0.5)]);
+        assert!(!Model::in_cell(Block::OpenGate).is_flat);
     }
 
     #[test]
