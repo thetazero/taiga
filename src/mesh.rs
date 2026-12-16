@@ -1380,13 +1380,26 @@ mod tests {
         }
     }
 
+    /// All blocks, but of one wood only: the others are drawn the same.
+    fn shapes() -> impl Iterator<Item = Block> {
+        Block::ALL.iter().copied().filter(|&b| b.in_spruce() == b)
+    }
+
+    #[test]
+    fn every_wood_has_the_same_shapes() {
+        let corners = |block| alone(&[(P, block)]).iter().map(|v| v.pos).collect::<Vec<_>>();
+        for &block in Block::ALL.iter().filter(|b| b.in_spruce() != **b) {
+            assert!(corners(block) == corners(block.in_spruce()), "{block:?}");
+        }
+    }
+
     /// What's outlined and pointed at is as big as what's drawn, for everything but rocks and sticks, which are drawn
     /// and outlined cell by cell.
     #[test]
     fn blocks_look_as_big_as_they_are() {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
-        for &block in Block::ALL {
+        for block in shapes() {
             // What turns is never the same for long.
             if block == Block::Air
                 || block.is_water()
@@ -1566,7 +1579,7 @@ mod tests {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places: [&[IVec3]; 9] = [&[], &x, &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         let mut failed = Vec::new();
-        for &block in Block::ALL.iter().skip(part).step_by(FLICKER_PARTS) {
+        for block in shapes().skip(part).step_by(FLICKER_PARTS) {
             // Whole blocks can't.
             let is_whole = shape::parts(block, P, |_| Block::Air) == [Part::CELL];
             if block == Block::Air || block.is_water() || (is_whole && block != Block::Stone) {
