@@ -82,8 +82,10 @@ pub struct Player {
     pub crouched: f32,
     /// The ladder that they hold on to, or just let go of.
     pub hold: Option<Hold>,
-    /// Whether they sit in a boat or a cart, which moves them.
+    /// Whether they sit in a boat or a cart, which moves them, or in a chair.
     pub seated: bool,
+    /// The chair that they sit in.
+    pub chair: Option<IVec3>,
     /// Whether they stand in a boat, or jumped up from it.
     pub(crate) aboard: bool,
     /// Where their body waits while they only look around the world, flying through anything.
@@ -110,6 +112,7 @@ impl Player {
             crouched: 0.0,
             hold: None,
             seated: false,
+            chair: None,
             aboard: false,
             body: None,
         }

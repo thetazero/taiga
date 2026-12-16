@@ -4,7 +4,7 @@
 use crate::body::Body;
 use crate::places::Places;
 use crate::sleds::Sled;
-use crate::{Inventory, Point, Sim, World};
+use crate::{Inventory, Player, Point, Sim, World};
 use glam::IVec3;
 
 /// The weight of a player, without what they carry.
@@ -62,8 +62,13 @@ impl Sim {
     pub(crate) fn resting(&self) -> Vec<Resting> {
         let world = &self.world;
         let moved = |from: Point, to: Point| from.floor() != to.floor();
-        let players = self.those_up().filter(|p| !p.player.seated && !p.player.aboard).map(|p| {
-            let on = world.shared(&[p.player.body()], p.inventory.weight_with_body());
+        let is_carried = |p: &Player| p.chair.is_none() && (p.seated || p.aboard);
+        let players = self.those_up().filter(|p| !is_carried(p.player)).map(|p| {
+            let weight = p.inventory.weight_with_body();
+            let on = match p.player.chair {
+                Some(chair) => world.bears(chair).map(|p| (p, weight)).into_iter().collect(),
+                None => world.shared(&[p.player.body()], weight),
+            };
             Resting { moved: moved(p.player.previous_pos, p.player.pos), is_car: false, on }
         });
         let sleds = self.sleds.iter();

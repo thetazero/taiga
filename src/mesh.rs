@@ -555,6 +555,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block == Block::Stump
         || block.is_low_ice()
         || block.is_ladder()
+        || block.is_chair()
     {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
@@ -866,7 +867,7 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// Fences, gates, racks, casts, pots, stumps, ladders, mounds and low ice, with some snow on top if there's any around.
+/// Fences, gates, chairs, racks, casts, pots, stumps, ladders, mounds and low ice, with some snow on top if there's any around.
 /// What's on racks and in casts is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();

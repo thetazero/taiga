@@ -285,6 +285,7 @@ impl Sim {
             winters: self.winters,
             won: self.won,
             bed: self.bed,
+            chair: p.chair,
             inventory: slots(&inventory),
             selected: self.inventory.selected() as u32,
             grass_age: world.grass_age,
@@ -529,6 +530,7 @@ impl Sim {
             (self.death, self.died_at) = (Some(death_named(death)), state.died_at);
         }
         (self.winters, self.won, self.bed) = (state.winters, state.won, state.bed);
+        (self.player.chair, self.player.seated) = (state.chair, state.chair.is_some());
         fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);
         self.inventory.select(state.selected as usize);
         self.world.grass_age = state.grass_age;
@@ -1024,6 +1026,7 @@ mod tests {
             winters: 2,
             won: true,
             bed: Some(at),
+            chair: None,
             inventory: items.clone(),
             selected: 2,
             grass_age: 900.0,
