@@ -19,6 +19,7 @@ use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::kills::{Grip, Kill};
+use taiga_sim::nests::Nest;
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
@@ -158,6 +159,8 @@ pub struct Options {
     young: Vec<bool>,
     /// How many years old dragons are.
     dragons_age: Option<f32>,
+    /// How many days ago those that are near in their lairs laid an egg.
+    dragons_laid: Option<f32>,
     /// What those attack with, how many seconds ago that started, and which way.
     dragons_attack: Option<Attack>,
     /// How they have a deer that they killed.
@@ -333,6 +336,7 @@ impl Options {
                         _ => return None,
                     });
                 }
+                "--dragons-laid" => options.dragons_laid = Some(value.parse().ok()?),
                 "--spiders-on" => options.spiders_on = value.parse().ok()?,
                 // Like `cold,1.5,0,-0.3,-1`.
                 "--dragons-attack" => {
@@ -628,6 +632,17 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
     settle(sim);
 }
 
+/// Let each dragon that's near have laid an egg so many days ago.
+fn lay_dragon_eggs(sim: &mut Sim, days: f32) {
+    let laid = sim.time - f64::from(days) * DAY;
+    for (dragon, id) in sim.animals.all.iter_mut().filter(|a| a.kind == Kind::IceDragon).zip(1 << 30..) {
+        dragon.life.id = id;
+        let mut nest = Nest::new(dragon.kind, id, dragon.pos.xz());
+        nest.eggs.push(laid);
+        sim.animals.ecology.nests.push(nest);
+    }
+}
+
 /// From where to look at a bird's nest, and which way.
 fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
     let is_nest = |p: &glam::IVec3| sim.world.at(*p).is_some_and(Block::is_nest);
@@ -788,6 +803,9 @@ pub fn take(options: &mut Options) {
     }
     if !options.walker_last {
         options.walker.into_iter().for_each(|walker| summon(&mut sim, walker));
+    }
+    if let Some(days) = options.dragons_laid {
+        lay_dragon_eggs(&mut sim, days);
     }
     if let Some(seconds) = options.wait {
         sim.collapses = true;

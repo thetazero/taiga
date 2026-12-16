@@ -208,6 +208,9 @@ layers! {
     Eggshell,
     Egg,
     RoastEgg,
+    DragonEggshell,
+    DragonEgg,
+    RoastDragonEgg,
     Feather,
     BowIcon,
     ArrowIcon,
@@ -347,6 +350,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Stump => Gnawed,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
+        Block::DragonNest | Block::DragonNest1 => ThickIce,
         _ if block.is_nest() => Nest,
         _ if block.is_hive() => Hive,
         Block::RockSalt => RockSalt,
@@ -532,6 +536,7 @@ pub const STEEL: u8 = Steel as u8;
 
 /// Of the eggs in a nest.
 pub const EGGSHELL: u8 = Eggshell as u8;
+pub const DRAGON_EGGSHELL: u8 = DragonEggshell as u8;
 
 /// Of the honey in a bees' nest.
 pub const COMB: u8 = Comb as u8;
@@ -678,6 +683,8 @@ pub fn icon(item: Item) -> u16 {
         Item::FurBoots => FurBootsIcon,
         Item::Egg => Egg,
         Item::RoastEgg => RoastEgg,
+        Item::DragonEgg => DragonEgg,
+        Item::RoastDragonEgg => RoastDragonEgg,
         Item::Honey => Honey,
         Item::Feather => Feather,
         Item::Rotten => Rotten,
@@ -789,6 +796,10 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Rotten => ["", "   kk   ", "  kKok  ", " kOokKk ", " koKkOok", "kKkoOokk", " kkKkkk ", ""],
         Egg => ["", "   WW   ", "  WWWc  ", "  WWcW  ", " WWWWWc ", " WcWWcc ", "  WWcc  ", "   cc   "],
         RoastEgg => ["", "   tt   ", "  ttth  ", "  tttt  ", " ttHtth ", " tttthh ", "  tthh  ", "   hh   "],
+        DragonEgg => ["   WS   ", "  WSSs  ", "  SISS  ", " WSSSIs ", " SSISSs ", " SISSIs ", " sSSSss ", "  ssss  "],
+        RoastDragonEgg => {
+            ["   tH   ", "  ttHh  ", "  tDHH  ", " ttHHDh ", " tHDHHh ", " HDHHDh ", " hHHHhh ", "  hhhh  "]
+        }
         Feather => ["      sW", "    sWWS", "   sWSW ", "  sWSWS ", "  WSWS  ", " sSWS   ", " cS     ", "c       "],
         Honey => ["", "  FyyF  ", " yFyFyy ", "yyFyyFyf", "yFyyFyyf", " yyFyff ", "  fyff  ", "    f   "],
         SmokedMushroom => ["", "", "", "  ddd   ", " dDddd  ", " dddDd  ", "   m    ", "   m    "],
@@ -1768,6 +1779,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             rough(if cell { [226, 150, 34] } else { [255, 196, 64] }, 0.08)
         }
         Eggshell => rough([226, 212, 184], 0.1),
+        // Speckled.
+        DragonEggshell => rough(if hash01(seed + 3, x, y) < 0.22 { [104, 126, 158] } else { [156, 178, 200] }, 0.08),
         Straw => shade(rough([190, 162, 98], 0.12), if hash01(seed + 3, x / 3, y) < 0.3 { 0.8 } else { 1.0 }),
         Char => rough([44, 38, 35], 0.3),
         Embers => match fine {

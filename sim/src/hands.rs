@@ -340,7 +340,8 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
         }
         _ if block.is_nest() => {
-            vec![(Item::Stick, 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
+            let twigs = (block.laid() == Some(Item::Egg)).then_some((Item::Stick, 1));
+            twigs.into_iter().chain(block.laid().map(|egg| (egg, block.eggs().unwrap_or(0).into()))).collect()
         }
         _ if let Some(combs) = block.combs() => {
             let built = u32::from(block.is_beehive());
@@ -984,7 +985,7 @@ impl Sim {
                 if pressed && eggs > 0 {
                     self.block_noise(Sound::PickUp, block, pos);
                     let (eggs, feathers) = self.take_eggs(pos);
-                    self.inventory.add(Item::Egg, eggs);
+                    self.inventory.add(block.laid().unwrap_or(Item::Egg), eggs);
                     self.inventory.add(Item::Feather, feathers);
                 }
                 if eggs > 0 || !pressed {

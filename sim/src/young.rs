@@ -57,6 +57,11 @@ impl Life {
         self.age < GROWN
     }
 
+    /// Whether it's old enough to have young. Dragons take far longer than others.
+    pub(crate) fn may_breed(&self, kind: Kind) -> bool {
+        !self.is_young() && (kind != Kind::IceDragon || self.years() >= dragons::MATURE)
+    }
+
     pub(crate) fn is_over(&self, kind: Kind) -> bool {
         self.age >= kind.species().lives * YEAR_DAYS
     }
@@ -100,9 +105,9 @@ impl Animal {
         self.life.is_young()
     }
 
-    /// Whether it hunts, and fights back. The young only run.
+    /// Whether it hunts, and fights back. The young only run, but for dragons, which lie in their mother's lair.
     pub(crate) fn fights(&self) -> bool {
-        self.kind.fights() && !self.is_young()
+        self.kind.fights() && (!self.is_young() || self.kind == Kind::IceDragon)
     }
 
     /// Width and height.

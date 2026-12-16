@@ -1,10 +1,9 @@
 //! What ice dragons do with the animals that they kill: they carry them home in their claws, and eat them there. Not
 //! players.
 
-use crate::animals::{Animal, Kind, is_clear};
+use crate::animals::{Animal, is_clear, share_catch};
 use crate::carcasses::EATEN;
 use crate::dragons::{Strike, reach};
-use crate::ecology::feast;
 use crate::lairs::Lair;
 use crate::{Point, Sim, Sound, TICK, World, eases};
 use glam::Vec3;
@@ -164,10 +163,12 @@ impl Sim {
             kill.at = carcass.middle();
             dragon.kill = Some(kill);
             if is_done {
-                feast(Kind::IceDragon, (carcass.kind, carcass.life), [&mut dragon.food].into_iter());
                 dragon.kill = None;
                 // Nothing is left of it, and it's gone in a moment.
                 (carcass.eaten, carcass.dead_for) = (true, EATEN / 2.0);
+                let (eater, caught, pos) = ((dragon.kind, dragon.life), (carcass.kind, carcass.life), carcass.pos);
+                // Its young get some too.
+                share_catch(all, (eater.0, &eater.1), caught, pos);
             }
         }
     }
@@ -176,6 +177,9 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::Kind;
+    use crate::young::Life;
+    use crate::{Player, World};
 
     #[test]
     fn bigger_ones_eat_faster_and_bigger_animals_take_longer() {
@@ -199,5 +203,21 @@ mod tests {
             dragon.kill = kill;
             assert_eq!(Animal::of_row(&dragon.row()).unwrap().kill, kill);
         }
+    }
+
+    #[test]
+    fn its_young_get_some() {
+        let mut sim = Sim::empty(World::new(1, 2), Player::at(Vec3::ZERO));
+        let mut mother = Animal::at(Kind::IceDragon, Vec3::ZERO);
+        (mother.life, mother.food, mother.tag) = (Life { id: 1, ..Life::aged(50.0) }, 0.9, 1);
+        let mut young = Animal::at(Kind::IceDragon, Vec3::X * 5.0);
+        (young.life, young.food, young.tag) = (Life { age: 1.0, mother: 1, ..Life::default() }, 0.3, 2);
+        let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
+        (deer.health, deer.cut, deer.tag) = (0.0, 0.9999, 3);
+        mother.kill = Some(Kill { grip: Grip::Eaten, ..Kill::of(&deer) });
+        let mut all = [mother, young, deer];
+        sim.tend_kills(&mut all, |_| false);
+        assert!(all[2].eaten && all[0].kill.is_none());
+        assert!(all[1].food > 0.5, "{}", all[1].food);
     }
 }
