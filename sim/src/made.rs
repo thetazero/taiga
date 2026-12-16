@@ -2,13 +2,14 @@
 //! always happens on it, however fast or busy the computer is.
 //!
 //! The player starts in a flat, grassy clearing at the origin, with woods around it. The same round lake lies in the
-//! middle of every square of `LAKES`. The rest is there once: `RIVER`, `POND`, `BOG`, `HILL`, with a cave in it,
-//! and `MOUNTAIN`.
+//! middle of every square of `LAKES`. The rest is there once: `RIVER`, `HOT_SPRING`, `POND`, `BOG`, `HILL`, with a cave
+//! in it, and `MOUNTAIN`.
 
 use crate::caves::{Cave, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
+use crate::lairs::Lair;
 use crate::land::Land;
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Stretch, Tier};
@@ -46,14 +47,14 @@ pub const SADDLE: std::ops::Range<i32> = -40..-28;
 pub const SADDLE_UP: i32 = 6;
 /// The bottom of the other valley, from the river.
 pub const NEXT_VALLEY: i32 = -57;
-/// The springs in it, by z.
+/// The springs in the river, by z.
 const SPRINGS: [(i32, Tier); 3] = [(59, Tier::Large), (20, Tier::Medium), (-20, Tier::Small)];
 /// A hot spring, and how far its short stream reaches along -z from there, into the lake that's nearest to it.
 pub const HOT_SPRING: IVec3 = IVec3::new(200, WATER_LEVEL + 1, 284);
 const HOT_STREAM: i32 = 14;
 /// Within this of the lake's shore, the stream is level with that.
 const HOT_STEP: f32 = 6.0;
-/// How long the stretches are that it's made of.
+/// How long the stretches are that the river is made of.
 const STRETCH: usize = 8;
 
 /// How random things are is the same in all of them.
@@ -122,7 +123,8 @@ pub fn cave() -> Cave {
             hollows.insert((x, z), Hollow { floor, ceiling, open: height_at(x, z) <= ceiling });
         }
     }
-    Cave { mouth: IVec3::new(x, floor, HILL.y), hollows }
+    let at = |x: i32| IVec3::new(x, floor, HILL.y);
+    Cave { mouth: at(x), hall: at(x - 25), back: at(x - 25), hollows }
 }
 
 fn away(x: i32, z: i32, from: IVec2) -> f32 {
@@ -375,6 +377,10 @@ impl Terrain for Made {
         if near(x, HILL.x) && near(z, HILL.y) { vec![Rc::new(cave())] } else { Vec::new() }
     }
 
+    fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
+        Arc::default()
+    }
+
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
         let mut springs = springs();
         springs.sort_by_key(|s| (s.x - x).pow(2) + (s.z - z).pow(2));
@@ -385,7 +391,7 @@ impl Terrain for Made {
         let mut flow = 0;
         let run = |s: Stretch| {
             flow += s.gives;
-            Run { from: s.from, to: s.to, flow }
+            Run { from: s.from, to: s.to, of: [s.from, s.to], flow }
         };
         self.stretches((0, 0)).into_iter().map(run).collect()
     }
@@ -456,7 +462,7 @@ impl Terrain for Around {
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {
         let by = laps(cell_x * TREE_CELL, cell_z * TREE_CELL);
         let tree = Made.tree(cell_x - by.x / TREE_CELL, cell_z - by.y / TREE_CELL)?;
-        Some(Tree { x: tree.x + by.x, z: tree.z + by.y, ..tree })
+        Some(tree.moved(by))
     }
 
     fn plant(&self, x: i32, z: i32, top: (Block, i32), slopes: bool) -> Option<Block> {
@@ -469,23 +475,23 @@ impl Terrain for Around {
 
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
         let by = laps(x, z);
-        let moved = |cave: Rc<Cave>| {
-            let hollows = cave.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
-            Rc::new(Cave { mouth: cave.mouth + IVec3::new(by.x, 0, by.y), hollows })
-        };
-        Made.caves(x - by.x, z - by.y, width).into_iter().map(moved).collect()
+        Made.caves(x - by.x, z - by.y, width).iter().map(|cave| Rc::new(cave.moved(by))).collect()
+    }
+
+    fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
+        Arc::default()
     }
 
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
         let by = laps(x, z);
         let springs = Made.springs(x - by.x, z - by.y).into_iter();
-        springs.map(|s| Spring { x: s.x + by.x, z: s.z + by.y, ..s }).collect()
+        springs.map(|s| s.moved(by)).collect()
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
         let by = laps(x, z).as_vec2();
         let runs = Made.runs_near(x, z, far).into_iter();
-        runs.map(|r| Run { from: r.from + by, to: r.to + by, ..r }).collect()
+        runs.map(|r| Run { from: r.from + by, to: r.to + by, of: r.of.map(|end| end + by), ..r }).collect()
     }
 
     /// There's one, which is known by how far around the world it's seen from.
@@ -506,6 +512,6 @@ impl Terrain for Around {
     fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
         let by = laps(x, z);
         let (warm, springs) = Made.warm_in((x - by.x, z - by.y), width);
-        (warm, springs.into_iter().map(|s| Spring { x: s.x + by.x, z: s.z + by.y, ..s }).collect())
+        (warm, springs.into_iter().map(|s| s.moved(by)).collect())
     }
 }

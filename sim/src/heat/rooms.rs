@@ -35,9 +35,11 @@ pub struct Room {
     pub cells: PlaceSet<IVec3>,
     /// Where it's open to the outdoors: cells of it, and a side of each that is.
     pub holes: Vec<(IVec3, IVec3)>,
-    /// Those with flames.
+    /// What makes smoke: those with flames, engines and tallow candles.
     pub fires: Vec<IVec3>,
-    /// What fires, torches, the player and animals in it give off to the air, per second.
+    /// How much they make, next to one campfire.
+    makes_smoke: f32,
+    /// What fires, torches, engines, players and animals in it give off to the air, per second.
     pub(super) heat: f32,
     pub temperature: f32,
     /// How much smoke is in it, in blocks of air, and the cells where that is, or will be.
@@ -46,6 +48,12 @@ pub struct Room {
 }
 
 impl Room {
+    /// Something in it makes this much smoke, next to a campfire.
+    pub(super) fn add_smoke(&mut self, from: IVec3, makes: f32) {
+        self.fires.push(from);
+        self.makes_smoke += makes;
+    }
+
     /// How smoke from a fire in it spreads, until it gets out.
     fn spread(&self, fire: IVec3) -> Spread {
         let outside: PlaceSet<_> = self.holes.iter().map(|&(p, side)| p + side).collect();
@@ -87,7 +95,7 @@ impl Room {
     /// Fires fill it with smoke, where that can't get out. `before` is where there was some.
     pub(super) fn fill(&mut self, before: impl Iterator<Item = IVec3>, dt: f32) {
         self.smoky = self.fires.iter().flat_map(|&fire| self.spread(fire).trapped()).collect();
-        let (most, made) = (self.smoky.len() as f32, self.fires.len() as f32 * FIRE_SMOKE * dt);
+        let (most, made) = (self.smoky.len() as f32, self.makes_smoke * FIRE_SMOKE * dt);
         self.smoke = (self.smoke + made).min(most.max(self.smoke - SMOKE_CLEARS * dt));
         if self.smoke > most {
             // It's still clearing.
@@ -159,7 +167,7 @@ pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3
     while let Some(p) = queue.pop_front() {
         let Some(here) = blocks.at(p) else { return Err(room.cells) };
         if here.has_flames() {
-            room.fires.push(p);
+            room.add_smoke(p, 1.0);
         }
         room.heat += (1.0 - RADIATED) * FIRE_HEAT * here.fire();
         for side in SIDES {

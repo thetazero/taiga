@@ -1,9 +1,8 @@
-use crate::common::{self, BERRIES, fetch};
+use crate::common::{self, BERRIES, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::climate::YEAR;
 use taiga_sim::litter::Litter;
-use taiga_sim::torches::Placed;
+use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
 
 const EVENING: f32 = 18.0;
@@ -17,18 +16,7 @@ fn at_hour(hour: f32) -> Sim {
     sim
 }
 
-/// The first year in which the first night is clear, so that it gets cold. Returns when its first day starts.
-fn clear_year(sim: &Sim) -> f64 {
-    let clear = |start: f64| {
-        (18..34).all(|h| {
-            let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
-            weather.at(sim.player.pos).clouds == 0.0
-        })
-    };
-    (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
-}
-
-/// Around the player, 3 by 3 by 2 blocks of air inside.
+/// A room with this much air inside, and the player in a corner of it. Returns that corner.
 fn build(sim: &mut Sim, size: IVec3, wall: Block, floor: Block) -> IVec3 {
     let feet = sim.player.pos.floor().as_ivec3();
     for x in -1..=size.x {
@@ -260,6 +248,7 @@ fn walls_do_not_look_cold_as_soon_as_a_door_opens() {
 fn windows_let_heat_out() {
     let warmth = |block: Block| {
         let mut sim = at_hour(23.0);
+        sim.forced_weather = taiga_sim::Forced::named("clear");
         let feet = build(&mut sim, CABIN, Block::SpruceLog, Block::Dirt);
         sim.world.set(feet + IVec3::new(-1, 1, 1), block);
         let fire = feet + IVec3::new(2, 0, 2);
@@ -400,8 +389,7 @@ fn a_campfire_that_is_out_shows_what_lights_it() {
     let mut sim = at_hour(12.0);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
     sim.world.set(feet + IVec3::X, Block::Campfire);
-    let to = (feet + IVec3::X).as_vec3() + Vec3::new(0.5, 0.1, 0.5) - sim.player.eye(1.0);
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.player.look_at((feet + IVec3::X).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     let click = Input { use_held: true, ..Default::default() };
     sim.tick(&click);
     assert_eq!(sim.hands.needs, Some(Item::Stick));
@@ -512,7 +500,7 @@ fn holes_let_out_heat() {
     assert!(one > 15.0 && all < 7.0, "{one} {all}");
 }
 
-/// They close a floor or a roof, but there's a gap over one in a wall.
+/// They close a floor or a roof, but there's a gap over or under one in a wall.
 #[test]
 fn slabs_hold_heat_in_from_above() {
     let mut sim = at_hour(12.0);
@@ -607,9 +595,7 @@ fn coals_warm_less_than_flames_and_catch_fire_again() {
 
     // What's put on them burns for as long as ever.
     sim.inventory.add(Item::Block(Block::SpruceLog), 1);
-    let to = p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5) - sim.player.eye(1.0);
-    sim.player.yaw = to.x.atan2(-to.z);
-    sim.player.pitch = to.normalize().y.asin();
+    sim.player.look_at(p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5));
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!(sim.world.at(p), Some(Block::LitCampfire));
     assert!(sim.fires[&p] > 159.0);
@@ -661,7 +647,7 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.inventory.select(0);
     eat(&mut sim, 200);
     assert_eq!(sim.inventory.count(BERRIES), 7);
-    // Nor what comes to be in hand while the button is held for something else.
+    // What comes to be in hand while the button is held for something else isn't eaten.
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
     sim.vitals.food = 20.0;
@@ -669,13 +655,6 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.inventory.add(BERRIES, 10);
     eat(&mut sim, 200);
     assert_eq!(sim.inventory.count(BERRIES), 10);
-}
-
-/// From nothing to a campfire and tools, with what's really gathered.
-fn hold(sim: &mut Sim, item: Item) {
-    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item));
-    sim.inventory.select(slot.expect("it's carried"));
-    assert_eq!(sim.inventory.held(), Some(item));
 }
 
 /// Or else the last moment of digging could be done with something that doesn't wear.
@@ -770,9 +749,10 @@ fn digs_crafts_and_places() {
     sim.inventory.add(Item::Stick, 2);
     sim.inventory.add(Item::Fiber, 20);
     sim.inventory.add(Item::Rock, 20);
-    for (i, recipe) in RECIPES.iter().enumerate() {
+    for recipe in RECIPES {
         // Planks and sticks several times, the rest once.
-        for _ in 0..if i < 3 { 5 } else { 1 } {
+        let several = [Item::Block(Block::Planks), Item::Stick].contains(&recipe.makes.0);
+        for _ in 0..if several { 5 } else { 1 } {
             sim.inventory.craft(recipe);
         }
     }
@@ -848,6 +828,7 @@ fn coal_and_anything_made_of_wood_burn() {
         (Block::Rack, 4.0 * stick),
         (Block::Window, 4.0 * stick),
         (Block::Rails, 0.5 * plank + stick),
+        (Block::IronRails, stick),
         (Block::Ladder, 2.0 * stick),
     ];
     let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();
@@ -878,7 +859,7 @@ fn doors_are_two_blocks_high() {
     let top = feet + IVec3::new(2, 1, 0);
     let bottom = top - IVec3::Y;
     let door = |sim: &Sim| [bottom, top].map(|p| sim.world.at(p).unwrap());
-    // Against the wall, where the ceiling may leave room for only one more block above the eyes.
+    // Against the wall, where the ceiling leaves no room over the block at the eyes, so it goes one lower.
     sim.world.set(top + IVec3::Y, Block::Planks);
     sim.inventory.add(Item::Block(Block::Door), 1);
     sim.tick(&use_held);
@@ -914,9 +895,10 @@ fn saves_and_loads() {
     let (before, after) = (save.lines(), loaded.save().lines());
     let differs = before.iter().zip(&after).find(|(a, b)| a != b);
     assert!(differs.is_none() && before.len() == after.len(), "{differs:?}");
-    let warm = sim.heat.felt();
+    // Gusts blow the same in both.
+    wait(&mut sim, 0.1);
     wait(&mut loaded, 0.1);
-    assert!((loaded.heat.felt() - warm).abs() < 1.0);
+    assert!((loaded.heat.felt() - sim.heat.felt()).abs() < 1.0);
     assert_eq!(loaded.player.pos, sim.player.pos);
     assert_eq!(loaded.heat.room().unwrap().fires.len(), 1);
 }
@@ -943,10 +925,9 @@ fn points_at_rocks_only_where_they_are() {
     sim.world.set(rocks, Block::Pebbles);
     wait(&mut sim, 0.1);
     let mut look_at = |x: f32, y: f32, z: f32| {
-        let to = rocks.as_vec3() + glam::Vec3::new(x, y, z) - sim.player.eye(1.0);
-        sim.player.pitch = to.normalize().y.asin();
-        sim.player.yaw = to.x.atan2(-to.z);
-        assert!(sim.player.look_direction().dot(to.normalize()) > 0.999);
+        let to = rocks.as_vec3() + glam::Vec3::new(x, y, z);
+        sim.player.look_at(to);
+        assert!(sim.player.look_direction().dot((to - sim.player.eye(1.0)).normalize()) > 0.999);
         sim.target().unwrap().pos
     };
     // Right onto the top of a stone.
@@ -1014,8 +995,7 @@ fn logs_point_away_from_what_they_are_placed_against() {
         // Grass makes way for a log, which stands on the ground, though it's the side of the grass that's seen.
         let p = feet + IVec3::new(3, 0, 3);
         sim.world.set(p, TallGrass3);
-        let to = (p.as_vec3() + glam::Vec3::new(0.05, 0.5, 0.3) - sim.player.eye(1.0)).normalize();
-        (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+        sim.player.look_at(p.as_vec3() + glam::Vec3::new(0.05, 0.5, 0.3));
         assert_eq!(sim.target().unwrap().pos, p);
         sim.tick(&Input { use_held: true, ..Default::default() });
         sim.tick(&Input::default());
@@ -1047,7 +1027,7 @@ fn cabin_with(inside: bool, fill: impl Fn(&mut Sim, IVec3)) -> f32 {
     if inside {
         sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5));
     } else {
-        // On top of a pillar.
+        // On a block up in the air.
         let top = feet + IVec3::new(12, 12, 0);
         sim.world.set(top - IVec3::Y, Block::Stone);
         open_above(&mut sim, top - IVec3::Y);
@@ -1072,7 +1052,7 @@ fn animals(kind: Kind, count: usize) -> impl Fn(&mut Sim, IVec3) {
 
 fn torch(sim: &mut Sim, feet: IVec3) {
     sim.world.set(feet, Block::LitTorch);
-    sim.torches.insert(feet, Placed { left: 240.0, lit: true });
+    sim.torches.insert(feet, Placed { kind: TorchKind::Torch, left: 240.0, lit: true });
 }
 
 #[test]
@@ -1106,7 +1086,7 @@ fn unlit_torches_and_fish_give_no_heat() {
     let unlit = cabin_with(false, |sim, feet| {
         rat()(sim, feet);
         sim.world.set(feet, Block::Torch);
-        sim.torches.insert(feet, Placed { left: 240.0, lit: false });
+        sim.torches.insert(feet, Placed { kind: TorchKind::Torch, left: 240.0, lit: false });
     });
     let fish = cabin_with(false, |sim, feet| {
         rat()(sim, feet);

@@ -62,7 +62,7 @@ pub(crate) fn laps(x: i32, z: i32) -> IVec2 {
     IVec2::new(x - wrap(x), z - wrap(z))
 }
 
-/// The same for what's in square cells, in cells.
+/// The same as `wrap` for what's in square cells, in cells.
 pub fn wrap_cell(v: i32, width: i32) -> i32 {
     debug_assert!(AROUND % width == 0);
     let around = AROUND / width;

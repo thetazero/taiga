@@ -5,6 +5,7 @@
 //! Nests go on while nobody's there. The blocks of wild ones aren't saved: they're put there again. Bees that fly around are only
 //! drawn.
 
+use crate::FLAT_SIDES;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::flowers::{bloom, flower};
 use crate::food::Batch;
@@ -65,8 +66,6 @@ const BUZZ_INTERVAL: u32 = 3;
 
 pub(crate) const STUNG: &str = "Bees stung you to death.";
 
-const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
-
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Hive {
     pub place: IVec3,
@@ -88,6 +87,11 @@ pub struct Hive {
     pub angry: f32,
     /// Whether its block is in the world.
     pub(crate) shown: bool,
+}
+
+/// What so many combs give.
+pub(crate) fn out_of_combs(combs: u32) -> [(Item, u32); 2] {
+    [(Item::Honey, combs), (Item::Wax, combs)]
 }
 
 impl Hive {
@@ -153,25 +157,30 @@ impl Hive {
 impl Block {
     /// How many combs of honey are in it, if it's a nest of bees or a hive for them.
     pub fn combs(self) -> Option<u8> {
-        let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
-        (self as u8).checked_sub(first as u8).filter(|&combs| combs <= COMBS)
+        self.nth(Block::Hive, Block::Hive3).or_else(|| self.nth(Block::Beehive, Block::Beehive3))
     }
 
     /// Whether it's a nest of wild bees.
     pub fn is_hive(self) -> bool {
-        (Block::Hive as u8..=Block::Hive3 as u8).contains(&(self as u8))
+        self.nth(Block::Hive, Block::Hive3).is_some()
     }
 
     /// Whether it's a hive that someone built.
     pub fn is_beehive(self) -> bool {
-        (Block::Beehive as u8..=Block::Beehive3 as u8).contains(&(self as u8))
+        self.nth(Block::Beehive, Block::Beehive3).is_some()
     }
 
     /// The same nest or hive with this many combs.
     fn with_combs(self, combs: u8) -> Self {
         let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
-        Self::ALL[usize::from(first as u8 + combs.min(COMBS))]
+        first.plus(combs.min(COMBS))
     }
+}
+
+/// The columns around a place where flowers count for a nest.
+fn columns_near(p: IVec3) -> impl Iterator<Item = (i32, i32)> {
+    let near = || -REACH..=REACH;
+    near().flat_map(move |x| near().map(move |z| (p.x + x, p.z + z)))
 }
 
 impl World {
@@ -190,7 +199,7 @@ impl World {
         }
         let trunk = IVec3::new(tree.x, tree.y, tree.z);
         let first = (place_hash01(0xBEE, tree.x, tree.z) * 4.0) as usize;
-        let sides = || (0..4).map(move |i| SIDES[(first + i) % 4]);
+        let sides = || (0..4).map(move |i| FLAT_SIDES[(first + i) % 4]);
         let air = |p: IVec3| self.at(p) == Some(Block::Air);
         (HIGH.0 + 1..=HIGH.1).rev().flat_map(|y| sides().map(move |side| (y, side))).find_map(|(y, side)| {
             let log = trunk + IVec3::Y * y;
@@ -205,22 +214,18 @@ impl World {
     /// Whether enough flowers can grow near a place.
     fn is_flowery(&self, p: IVec3) -> bool {
         let seed = self.seed();
-        let near = || -REACH..=REACH;
-        let columns = near().flat_map(|x| near().map(move |z| (p.x + x, p.z + z)));
         let blooms = |&(x, z): &(i32, i32)| {
             crate::grass::grows(seed, x, z)
                 && flower(seed, x, z).is_some()
                 && self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy))
         };
-        columns.filter(blooms).take(FEW).count() == FEW
+        columns_near(p).filter(blooms).take(FEW).count() == FEW
     }
 
     /// The flowers near a place.
     fn flowers_near(&self, p: IVec3) -> Vec<IVec3> {
         let seed = self.seed();
-        let near = || -REACH..=REACH;
-        let columns = near().flat_map(|x| near().map(move |z| (p.x + x, p.z + z)));
-        let columns = columns.filter(|&(x, z)| flower(seed, x, z).is_some());
+        let columns = columns_near(p).filter(|&(x, z)| flower(seed, x, z).is_some());
         let found = columns.filter_map(|(x, z)| {
             let heights = (p.y - REACH..=p.y + REACH).map(|y| IVec3::new(x, y, z));
             heights.into_iter().find(|&p| self.at(p).is_some_and(Block::is_flower))
@@ -325,8 +330,8 @@ impl Sim {
                 // It comes down with its tree.
                 let count = hive.combs().into();
                 self.world.show_hive(p, self.world.left_without(p));
-                if count > 0 {
-                    self.drop_item(Item::Honey, Batch { rot: 0.0, count }, hive.middle());
+                for (item, count) in out_of_combs(count).into_iter().filter(|given| given.1 > 0) {
+                    self.drop_item(item, Batch { rot: 0.0, count }, hive.middle());
                 }
             }
             (hive.gone, hive.out) = (true, false);
@@ -404,7 +409,7 @@ impl Sim {
     }
 
     /// Take a comb of honey out of a nest, which stays. Returns how many were taken.
-    pub(crate) fn take_honey(&mut self, p: IVec3) -> u32 {
+    pub(crate) fn take_comb(&mut self, p: IVec3) -> u32 {
         let block = self.world.at(p).unwrap_or_default();
         let combs = block.combs().unwrap_or(0);
         if combs == 0 {

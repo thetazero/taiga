@@ -14,23 +14,18 @@ fn by_bellows() -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
-        for y in -4..12 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 9, -4..12, Block::Dirt);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     let bellows = feet + IVec3::X * 2;
     sim.world.set(bellows, Block::Bellows);
     let fire = bellows + IVec3::X;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, FUEL);
-    let to = bellows.as_vec3() + 0.5 - sim.player.eye(1.0);
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.player.look_at(bellows.as_vec3() + 0.5);
     (sim, fire)
 }
 
-/// Clay around the fire and this many blocks past it, but for the bellows.
+/// Clay around a room of this size with the fire in its corner, but for where the bellows are.
 fn wall_in(sim: &mut Sim, fire: IVec3, size: IVec3) {
     for p in
         (-1..=size.x).flat_map(|x| (-1..=size.y).flat_map(move |y| (-1..=size.z).map(move |z| IVec3::new(x, y, z))))
@@ -89,8 +84,7 @@ fn an_open_fire_is_felt_more_but_melts_nothing() {
     // Next to them, looking at their side.
     let beside = fire + IVec3::new(0, 0, 2);
     sim.player.pos = Point::from(beside.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    let to = (fire - IVec3::X).as_vec3() + 0.5 - sim.player.eye(1.0);
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.player.look_at((fire - IVec3::X).as_vec3() + 0.5);
     pass(&mut sim, 1.0, false);
     let before = sim.heat.here.radiation;
     pass(&mut sim, 5.0, true);
@@ -116,7 +110,7 @@ fn only_a_small_forge_with_them_melts_copper() {
 const NUGGET: Item = Item::Nugget(Metal::Copper);
 const INGOT: Item = Item::Ingot(Metal::Copper);
 
-/// A forge with a cast or a pot in it, open at the front of that, and the player there.
+/// A forge with a cast or a pot in it, open at the front of that, and the player at the bellows.
 fn at_forge(with: Block) -> (Sim, IVec3, IVec3) {
     let (mut sim, fire) = by_bellows();
     wall_in(&mut sim, fire, IVec3::new(2, 1, 1));
@@ -130,8 +124,7 @@ fn at_forge(with: Block) -> (Sim, IVec3, IVec3) {
 fn use_at(sim: &mut Sim, at: IVec3) {
     let before = (sim.player.pos, sim.player.yaw, sim.player.pitch);
     sim.player.pos = Point::from(at.as_vec3() + Vec3::new(0.5, 0.0, 3.6));
-    let to = at.as_vec3() + Vec3::new(0.5, 0.3, 0.5) - sim.player.eye(1.0);
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.normalize().y.asin());
+    sim.player.look_at(at.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
     sim.tick(&Input::default());
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());

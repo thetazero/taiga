@@ -12,10 +12,9 @@ fn spring(hour: f64) -> f64 {
 /// In the woods, with birds in the trees at these distances.
 fn woods(time: f64, birds: &[(Kind, f32)]) -> Sim {
     let mut sim = common::new(4);
+    sim.forced_weather = taiga_sim::Forced::named("clear");
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     sim.time = time;
     perch(&mut sim, birds);
     sim

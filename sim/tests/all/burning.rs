@@ -2,16 +2,12 @@ use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::{Block, COALS, Input, Sim};
 
-/// A player on flat, open ground, next to a campfire that's lit or not. Returns its cell.
+/// A player on flat, open ground, in a campfire that's lit or not. Returns its cell.
 fn by_fire(lit: bool) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     let fire = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
-        for y in -4..10 {
-            sim.world.set(fire + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, fire, 3, -4..10, Block::Dirt);
     sim.world.set(fire, if lit { Block::LitCampfire } else { Block::Campfire });
     if lit {
         sim.fires.insert(fire, 60.0);

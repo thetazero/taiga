@@ -8,7 +8,7 @@ use crate::milk::Vessel;
 use crate::places::Places;
 use crate::sleds::SledPart;
 use crate::torus::off;
-use crate::{Berry, Block, Cure, DAY, Heat, Item, LIT_TORCH, Metal, Point, Sim, TORCH, Weather, World};
+use crate::{Berry, Block, Cure, DAY, Heat, Item, Metal, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +68,8 @@ impl Item {
         Some(days * DAY as f32)
     }
 
-    /// Whether it can be hung on a rack: food that isn't flour, dough, honey, milk or sauerkraut, and hides, which don't go bad. Crates hold anything.
+    /// Whether it can be hung on a rack: food that isn't flour, dough, honey, milk or sauerkraut, and hides, which don't
+    /// go bad. Crates hold anything.
     pub fn can_hang(self) -> bool {
         let is_loose = matches!(self, Item::Flour | Item::Dough | Item::Honey | Item::Milk(_) | Item::Sauerkraut);
         let is_food = self.keeps().is_some() && !is_loose;
@@ -97,7 +98,8 @@ impl Item {
         }
     }
 
-    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, and clay, pots, stone and gravel are to build with.
+    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, pots are fired, and clay, stone
+    /// and gravel become what's to build with.
     pub(crate) fn roasted(self) -> Option<Self> {
         match self {
             Item::Dough => Some(Item::Flatbread),
@@ -528,11 +530,18 @@ impl Sim {
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)
         });
+        // There may be no slot for what has gone bad.
+        let mut spilled = Vec::new();
         for sled in &mut self.sleds {
             let p = sled.cell();
             for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
                 let temperature = stored.temperature(p, world, heat, fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
+            }
+            for chest in sled.crates.iter_mut().flatten().filter_map(|l| l.chest.as_mut()) {
+                let outdoors = temperature(&mut chest.room, p, world, heat, fires, &weather);
+                chest.items.spoil(outdoors, dt);
+                spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, sled.pos)));
             }
         }
         for boat in &mut self.boats {
@@ -544,6 +553,9 @@ impl Sim {
         }
         for drop in &mut self.drops {
             drop.spoil(heat.temperature(world, &weather, drop.pos.floor().as_ivec3()), dt);
+        }
+        for (item, batch, at) in spilled {
+            self.drop_item(item, batch, at + Vec3::Y);
         }
     }
 
@@ -615,7 +627,7 @@ impl Sim {
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
         let Some(held) = self.inventory.held() else { return false };
         // It goes out.
-        let item = if held == LIT_TORCH { TORCH } else { held };
+        let item = held.put_out();
         // Sleds and boats have crates.
         let block = if let Holder::Block(p) = holder { self.world.at(p) } else { None };
         let is_driven = matches!(holder, Holder::Block(p) if self.world.driven_from(p).is_some());
@@ -673,7 +685,8 @@ impl Sim {
         self.put_stored(holder, stored);
     }
 
-    /// What's in the crate, the cast or the pot, or on the rack, that the player is looking at, and which of those it is, if they can reach it.
+    /// What's in the crate, the cast, the pot or the mill, or on the rack, that the player is looking at, and which of
+    /// those it is, if they can reach it.
     pub fn stored_in_reach(&self) -> Option<(Block, &Stored)> {
         if self.animal_in_reach().is_some() {
             return None;
@@ -700,14 +713,19 @@ impl Sim {
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
     pub(crate) fn lose_stored(&mut self, holder: Holder) {
+        if let Holder::Sled(i, n) = holder
+            && let Some(chest) = self.sleds[i].crates[n].as_mut().and_then(|l| l.chest.as_mut())
+        {
+            return chest.lose_food();
+        }
         if let Some(mut stored) = self.take_all(holder) {
             stored.pile.take(1);
             self.put_stored(holder, stored);
         }
     }
 
-    /// Take this much out of a crate, a cast or a pot, or off a rack, and all that's gone bad, but nothing molten. Tools are taken one by one. Returns whether there was any, and
-    /// room for it.
+    /// Take this much out of a crate, a cast, a pot or a mill, or off a rack, and all that's gone bad, but nothing molten.
+    /// Tools are taken one by one. Returns whether there was any, and room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
         if !self.stored_in(holder).is_some_and(|s| s.molten().is_none() && self.inventory.has_room_for(s.item)) {
             return false;
@@ -791,7 +809,7 @@ mod tests {
         stored
     }
 
-    /// All that can be hung up.
+    /// All that dries when it's hung up, but only one kind of berries.
     fn hangs() -> impl Iterator<Item = Item> {
         let others = [Item::Mushroom, Item::Berries(Berry::Blueberry), Item::Grain, Item::Hide];
         Meat::ALL.map(|meat| Item::Meat(meat, Cure::Raw)).into_iter().chain(others)

@@ -55,7 +55,7 @@ pub struct Water {
     pub warm: f32,
 }
 
-/// What's between the air and ice that's melting in the open keeps in, with layers of snow on it.
+/// How much is kept in by what's between the air and ice that's melting in the open, with layers of snow on it.
 fn thawing(snow: f32) -> f32 {
     AIR_RESISTANCE / THAW + SNOW_RESISTANCE * snow
 }
@@ -195,7 +195,7 @@ impl World {
 
     /// How deep the water in a column is, frozen or not, if it's open to the air. Snow doesn't matter.
     pub(crate) fn open_water(&self, p: IVec3) -> Option<i32> {
-        self.at(p).filter(|b| b.is_water() || b.is_ice())?;
+        self.at(p).filter(|b| b.is_wet())?;
         // Beavers keep the water in their lodge open.
         if (2..=3).any(|y| self.at(p + IVec3::Y * y) == Some(Block::Lodge)) {
             return None;
@@ -264,7 +264,7 @@ impl World {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
                 if let Some(water) = waters.get_mut(index(p.x, p.z)) {
                     water.warm = warm.unwrap_or(water.warm);
-                    if !self.at(p).is_some_and(|b| b.is_water() || b.is_ice()) {
+                    if !self.at(p).is_some_and(Block::is_wet) {
                         *water = Water { ice: 0.0, warm: 0.0, ..becomes(self, p, 1, *water, 0.0) };
                     }
                 }
@@ -278,7 +278,7 @@ impl World {
             // What has just come out of the ground doesn't freeze.
             let from_spring = |(s, block): &(IVec3, Block)| {
                 let away = off(*s, p).with_y(0).as_vec3().length();
-                let tier = Tier::ALL.into_iter().find(|t| t.block() == *block);
+                let tier = Tier::of_block(*block);
                 tier.is_some_and(|t| away < t.pool() + 2.0) && self.at(*s) == Some(*block)
             };
             if springs.iter().any(from_spring) {
@@ -347,9 +347,9 @@ mod tests {
     fn it_freezes_in_stages_whether_or_not_anyone_is_there() {
         let p = Vec3::new(0.0, WATER_LEVEL as f32, 0.0);
         let come_back = |day: f64| Past::new(1, day * DAY).over_water(p).over(Water::default(), 1, 0.0, 1.0);
-        let (mut water, mut snow) = come_back(8.5);
+        let (mut water, mut snow) = come_back(7.0);
         let mut stages = vec![frozen(water.ice)];
-        let days = Past::since(1, 8.5 * DAY, 14.5 * DAY).over_water(p);
+        let days = Past::since(1, 7.0 * DAY, 14.5 * DAY).over_water(p);
         let mut passed = 0.0;
         for step in &days.steps {
             (water, snow) = PastAir { steps: vec![*step], ..days }.over(water, 1, snow, 1.0);
@@ -362,6 +362,6 @@ mod tests {
             }
         }
         assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
-        assert!(frozen(come_back(8.5 + passed / DAY + 1.0).0.ice).is_ice());
+        assert!(frozen(come_back(7.0 + passed / DAY + 1.0).0.ice).is_ice());
     }
 }

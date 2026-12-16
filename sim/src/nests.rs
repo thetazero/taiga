@@ -3,6 +3,7 @@
 //!
 //! Where a nest is exactly is only found once that's loaded. Its block isn't saved: it's put there again.
 
+use crate::FLAT_SIDES;
 use crate::animals::{Animal, Kind};
 use crate::ecology::Roamer;
 use crate::places::same;
@@ -45,8 +46,6 @@ const TICKS: u32 = 30;
 /// How far from its middle a bird is in it.
 const IN: f32 = 0.7;
 
-const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
-
 #[derive(Clone, PartialEq, Debug)]
 pub struct Nest {
     /// Of the bird.
@@ -78,7 +77,7 @@ impl Nest {
 impl Block {
     /// How many eggs are in it, if it's a nest.
     pub fn eggs(self) -> Option<u8> {
-        (self as u8).checked_sub(Block::Nest as u8).filter(|&eggs| eggs <= CLUTCH)
+        self.nth(Block::Nest, Block::Nest4)
     }
 
     pub fn is_nest(self) -> bool {
@@ -86,7 +85,7 @@ impl Block {
     }
 
     fn of_nest(eggs: u8) -> Self {
-        Self::ALL[usize::from(Block::Nest as u8 + eggs.min(CLUTCH))]
+        Block::Nest.plus(eggs.min(CLUTCH))
     }
 }
 
@@ -153,18 +152,18 @@ impl World {
             Site::Ground => {
                 // Hidden beside something.
                 let hides = |b: Block| b.is_log() || b.is_bush() || b == Block::Shrub;
-                (on_ground() && SIDES.iter().any(|&side| self.is(p + side, hides))).then_some(p)
+                (on_ground() && FLAT_SIDES.iter().any(|&side| self.is(p + side, hides))).then_some(p)
             }
             Site::Shore => {
                 let wet = |d: IVec3| (0..=2).any(|down| self.is(p + d - IVec3::Y * down, Block::is_water));
-                let by_water = || SIDES.iter().any(|&side| (1..=ASHORE).any(|i| wet(side * i)));
+                let by_water = || FLAT_SIDES.iter().any(|&side| (1..=ASHORE).any(|i| wet(side * i)));
                 (on_ground() && by_water()).then_some(p)
             }
             // Against the rest of the tree.
             Site::Branch => (ground + ON_BRANCH.0..=ground + ON_BRANCH.1).map(|y| p.with_y(y)).find(|&p| {
                 let branch = p - IVec3::Y;
                 let sturdy = self.is(branch, |b| b.is_leaves() && !b.is_shed()) && in_tree(branch);
-                free(p) && sturdy && SIDES.iter().any(|&side| in_tree(p + side))
+                free(p) && sturdy && FLAT_SIDES.iter().any(|&side| in_tree(p + side))
             }),
             Site::Treetop => {
                 let top = self.treetop(Vec2::new(x as f32 + 0.5, z as f32 + 0.5).into())?.floor().as_ivec3();

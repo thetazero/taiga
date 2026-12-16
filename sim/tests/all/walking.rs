@@ -47,14 +47,9 @@ fn walks_up_and_down_stairs() {
     for turns in 0..4 {
         let mut sim = settled();
         sim.animals.spawning = false;
-        // It may be dug into a river.
         sim.flows = false;
         let feet = sim.player.pos.floor().as_ivec3();
-        for (x, z) in (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))) {
-            for y in -3..12 {
-                sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-            }
-        }
+        common::level(&mut sim, feet, 10, -3..12, Block::Dirt);
         let way = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X][turns];
         let stairs = Item::Block(Block::Stairs);
         sim.inventory = Default::default();
@@ -65,9 +60,7 @@ fn walks_up_and_down_stairs() {
             // From two blocks in front of it, looking down at what it's put on.
             let below = p.as_vec3() + Vec3::new(0.5, 0.0, 0.5);
             sim.player = Player::at(below - way.as_vec3() * 2.0 + Vec3::Y * 1.0);
-            let to = below - sim.player.eye(1.0);
-            sim.player.yaw = to.x.atan2(-to.z);
-            sim.player.pitch = (to.y / to.with_y(0.0).length()).atan();
+            sim.player.look_at(below);
             sim.tick(&Input { use_held: true, ..Default::default() });
             sim.tick(&Input::default());
             assert_eq!(sim.world.at(p), Some(Block::Stairs.up_to(way)), "{turns} {i}");
@@ -110,11 +103,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
     sim.animals.spawning = false;
     sim.flows = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
-        for y in -3..8 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 6, -3..8, Block::Dirt);
     let slab = Item::Block(low);
     sim.inventory = Default::default();
     sim.inventory.add(slab, 6);
@@ -122,9 +111,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
     let wall = feet + IVec3::X * 3;
     let place = |sim: &mut Sim, at: Vec3| {
         sim.player = Player::at(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
-        let to = feet.as_vec3() + at - sim.player.eye(1.0);
-        sim.player.yaw = to.x.atan2(-to.z);
-        sim.player.pitch = (to.y / to.with_y(0.0).length()).atan();
+        sim.player.look_at(feet.as_vec3() + at);
         sim.tick(&Input { use_held: true, ..Default::default() });
         (0..30).for_each(|_| sim.tick(&Input::default()));
     };
@@ -172,7 +159,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
     assert!(sim.player.pos.x - feet.x > 3.5, "{}", sim.player.pos);
 }
 
-/// Wander at random for minutes at a run, jumping, several times, and even
+/// Wander at random for a minute at a run, jumping, several times, and even
 /// outrunning what makes the land: never end up inside a block or out of the world.
 #[test]
 fn never_passes_through_blocks() {
@@ -225,9 +212,7 @@ fn falling_fast_still_lands() {
 fn new_worlds_still_have_to_load() {
     let mut sim = common::new(4);
     assert!(!sim.world.is_settled());
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let here = taiga_sim::ChunkPos::containing(sim.player.pos);
     assert!(here.within(4).iter().all(|&pos| sim.world.chunk(pos).is_some()));
 }
@@ -238,11 +223,7 @@ fn on_pillar(top: Block, snow: f32) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.flows = false;
     let foot = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
-        for y in -3..8 {
-            sim.world.set(foot + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, foot, 6, -3..8, Block::Dirt);
     (0..3).for_each(|y| sim.world.set(foot + IVec3::Y * y, Block::Planks));
     let end = foot + IVec3::Y * 3;
     sim.world.set(end, top);
@@ -347,9 +328,7 @@ fn builds_out_over_an_edge() {
             Block::TopSlab => 0.75,
             _ => 0.45,
         };
-        let to = end.as_vec3() + Vec3::new(0.5, up, 0.0) - sim.player.eye(1.0);
-        sim.player.yaw = to.x.atan2(-to.z);
-        sim.player.pitch = (to.y / to.with_y(0.0).length()).atan();
+        sim.player.look_at(end.as_vec3() + Vec3::new(0.5, up, 0.0));
         sim.tick(&Input { use_held: true, crouch: true, ..Default::default() });
         let placed = sim.world.at(end + IVec3::NEG_Z).unwrap();
         assert!(placed.whole() == top.whole() && placed.is_solid(), "{placed:?} by {top:?}, {snow} snow");
@@ -357,7 +336,7 @@ fn builds_out_over_an_edge() {
     }
 }
 
-/// In front of a tunnel to the north that's 1.5 blocks tall, from 2 to 5 blocks away: with a slab on its floor or under its
+/// In front of a tunnel to the north that's 1.5 blocks tall, from 2 to 4 blocks away: with a slab on its floor or under its
 /// roof.
 fn by_low_tunnel(slab: Block) -> (Sim, glam::IVec3) {
     let mut sim = settled();
@@ -412,6 +391,9 @@ fn spectators_fly_through_anything_and_come_back_to_their_body() {
     let mut sim = common::new(2);
     sim.tick(&Input::default());
     let (body, vitals) = (sim.player.pos, sim.vitals.health);
+    sim.act(&Action::Spectate);
+    assert!(!sim.player.is_spectating(), "without cheats");
+    sim.rules.cheats = true;
     sim.act(&Action::Spectate);
     let down = Input { crouch: true, flies: 20.0, ..Default::default() };
     (0..60).for_each(|_| sim.tick(&down));

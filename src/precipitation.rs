@@ -2,10 +2,10 @@
 //! is how far they've fallen, how many there are, and what's over the ground around the eye.
 
 use crate::light::Lights;
-use glam::{DVec3, IVec2, IVec3, Vec3, Vec4};
+use glam::{DVec2, DVec3, IVec2, IVec3, Vec2, Vec3, Vec4};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::climate::under_clouds;
-use taiga_sim::{ChunkPos, Point, Sim};
+use taiga_sim::{ChunkPos, Point, Sim, TICK};
 
 /// What falls the same way.
 struct Kind {
@@ -13,20 +13,22 @@ struct Kind {
     count: f32,
     /// They're in a box this wide around the eye.
     size: f32,
-    /// Blocks per second.
-    fall: Vec3,
+    /// How fast it falls, and how fast wind of 1 takes it along, in blocks per second.
+    fall: f32,
+    blows: f32,
     /// How much slower and faster than that some are.
     paces: [f32; 2],
 }
 
-/// The shader knows the sizes, the order and how many there are too. First snow, what a storm adds to it, and what the
-/// strongest add to that. Then rain, and its splashes, which don't fall.
+const FLAKES_BLOW: f32 = 17.0;
+/// The shader knows the order and how many there are too. First snow, what a storm adds to it, and what the strongest
+/// add to that. Then rain, and its splashes, which don't fall.
 const KINDS: [Kind; 5] = [
-    Kind { count: 7000.0, size: 36.0, fall: Vec3::new(2.2, -3.2, 0.5), paces: [0.8, 1.2] },
-    Kind { count: 9000.0, size: 36.0, fall: Vec3::new(17.0, -5.0, 3.0), paces: [0.8, 1.2] },
-    Kind { count: 8000.0, size: 36.0, fall: Vec3::new(32.0, -4.0, 6.0), paces: [0.8, 1.2] },
-    Kind { count: 9000.0, size: 30.0, fall: Vec3::new(1.6, -18.0, 0.4), paces: [0.85, 1.15] },
-    Kind { count: 1800.0, size: 24.0, fall: Vec3::ZERO, paces: [1.0, 1.0] },
+    Kind { count: 7000.0, size: 36.0, fall: 3.2, blows: FLAKES_BLOW, paces: [0.8, 1.2] },
+    Kind { count: 9000.0, size: 36.0, fall: 5.0, blows: FLAKES_BLOW, paces: [0.8, 1.2] },
+    Kind { count: 8000.0, size: 36.0, fall: 4.0, blows: FLAKES_BLOW, paces: [0.8, 1.2] },
+    Kind { count: 9000.0, size: 30.0, fall: 18.0, blows: 5.0, paces: [0.85, 1.15] },
+    Kind { count: 1800.0, size: 24.0, fall: 0.0, blows: 0.0, paces: [1.0, 1.0] },
 ];
 /// Which of those are snow, and which are rain.
 pub const SNOW: std::ops::Range<usize> = 0..3;
@@ -47,8 +49,8 @@ const SPLASHES: u8 = 2;
 
 pub struct Precipitation {
     counts: [u32; KINDS.len()],
-    /// How far each kind has fallen at each pace, as a part of its box, as seen from the eye. In w, along the fall, how far
-    /// along splashes are.
+    /// How far each kind has fallen at each pace, as a part of its box, as seen from the eye. In w, how far along
+    /// splashes are.
     pub fallen: [[Vec4; PACES]; KINDS.len()],
     /// Which way each kind falls, and how wide its box is.
     pub falls: [Vec4; KINDS.len()],
@@ -60,7 +62,8 @@ pub struct Precipitation {
 }
 
 impl Precipitation {
-    pub fn around(sim: &Sim, lights: &Lights, eye: Vec3, time: f64, underwater: bool) -> Self {
+    pub fn around(sim: &Sim, lights: &Lights, eye: Vec3, t: f32, underwater: bool) -> Self {
+        let (time, drifted) = (sim.time + f64::from(t * TICK), sim.drifted(t).air);
         // Over the clouds, what falls under them is still seen.
         let here = sim.weather().at(under_clouds(sim.player.pos.raw()));
         let strengths = [here.snowfall, here.storm, here.severity, here.rain, here.rain];
@@ -71,8 +74,8 @@ impl Precipitation {
         let is_dry = counts.iter().all(|&count| count == 0);
         Self {
             counts,
-            fallen: std::array::from_fn(|i| fallen(&KINDS[i], time, eye)),
-            falls: KINDS.map(|kind| kind.fall.extend(kind.size)),
+            fallen: std::array::from_fn(|i| fallen(&KINDS[i], time, drifted, eye)),
+            falls: KINDS.map(|kind| kind.falls(here.goes()).extend(kind.size)),
             corner,
             ground: if is_dry { Vec::new() } else { ground(sim, lights, corner) },
         }
@@ -85,12 +88,20 @@ impl Precipitation {
     }
 }
 
+impl Kind {
+    /// Which way it goes in air that goes like `Local::goes`, in blocks per second.
+    fn falls(&self, wind: Vec2) -> Vec3 {
+        Vec3::new(wind.x * self.blows, -self.fall, wind.y * self.blows)
+    }
+}
+
 /// The GPU's numbers aren't precise enough for how long the world has been there, so this does that part.
-fn fallen(kind: &Kind, time: f64, eye: Vec3) -> [Vec4; PACES] {
+fn fallen(kind: &Kind, time: f64, drifted: DVec2, eye: Vec3) -> [Vec4; PACES] {
     let splash = (time / SPLASH_TIME).rem_euclid(SPLASHES_REPEAT) as f32;
     std::array::from_fn(|i| {
         let pace = kind.paces[0] + (kind.paces[1] - kind.paces[0]) * i as f32 / (PACES - 1) as f32;
-        let moved = (kind.fall * pace).as_dvec3() * time - eye.as_dvec3();
+        let along = drifted * f64::from(kind.blows);
+        let moved = DVec3::new(along.x, -f64::from(kind.fall) * time, along.y) * f64::from(pace) - eye.as_dvec3();
         (moved / f64::from(kind.size)).rem_euclid(DVec3::ONE).as_vec3().extend(splash)
     })
 }
@@ -130,7 +141,8 @@ mod tests {
         // After years, which the GPU's numbers would be far too coarse for.
         let (kind, time) = (&KINDS[2], 1e7);
         let eye = Vec3::new(-300.0, 60.0, 5000.0);
-        let place = |eye: Vec3| (fallen(kind, time, eye.into())[3].truncate() + eye / kind.size).fract_gl();
+        let place =
+            |eye: Vec3| (fallen(kind, time, DVec2::new(1e5, -3e4), eye)[3].truncate() + eye / kind.size).fract_gl();
         let off = (place(eye) - place(eye + Vec3::new(7.0, 0.5, -3.0)) + 0.5).fract_gl() - 0.5;
         assert!(off.length() < 1e-3, "{off}");
     }

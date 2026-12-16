@@ -5,6 +5,7 @@ use crate::bees::Hive;
 use crate::block::Torch;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::Weather;
+use crate::engines::Engine;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::places::{PlaceSet, Places};
@@ -47,7 +48,7 @@ impl Block {
 
     /// Whether it comes and goes without the player.
     fn is_wild(self) -> bool {
-        (self == Block::Air || self.is_water() || self.is_ice() || self == Block::ThinIce)
+        (self == Block::Air || self.is_water() || self.is_frozen())
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
             || (self.is_plant() && !self.is_crop())
             || self.is_dug_out()
@@ -63,7 +64,7 @@ impl Block {
             return self.up_to(spin(stairs.way, turns));
         }
         if let Some(axis) = self.rails() {
-            return Block::of_rails(spin(axis, turns));
+            return self.rails_along(spin(axis, turns));
         }
         if let Some(on) = self.ladder() {
             return Block::of_ladder(spin(on, turns));
@@ -533,7 +534,7 @@ impl House {
         for (x, z) in cells {
             let Some(tree) = world.land.grown_tree(x, z) else { continue };
             let mut parts: Vec<_> = world.land.leaves(&tree, |_| false).into_iter().collect();
-            parts.extend((1..=tree.height).map(|y| IVec3::new(tree.x, tree.y + y, tree.z)));
+            parts.extend(tree.column());
             if regraded.contains(&(tree.x, tree.z)) || parts.iter().any(|p| close.contains(&(p.x, p.z))) {
                 felled.extend(parts);
             } else {
@@ -613,6 +614,9 @@ impl House {
         let here = |p: &IVec3| self.contains(*p);
         let to = |p: &IVec3| self.to_cell(spot, *p);
         sim.fires.extend(old.fires.iter().filter(|(p, _)| here(p)).map(|(p, fuel)| (to(p), *fuel)));
+        for (p, engine) in old.engines.iter().filter(|(p, _)| here(p)) {
+            sim.engines.insert(to(p), Engine::new(spin(engine.way, spot.turns), engine.fuel));
+        }
         sim.torches.extend(old.torches.iter().filter(|(p, _)| here(p)).map(|(p, torch)| (to(p), *torch)));
         for (p, crop) in old.crops.iter().filter(|(p, _)| here(p)) {
             sim.crops.insert(to(p), *crop);
@@ -631,7 +635,13 @@ impl House {
         for sled in old.sleds.iter().filter(|s| here(&s.cell())) {
             let yaw = sled.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
             let new = Sled::at(self.to_place(spot, sled.pos), yaw);
-            sim.sleds.push(Sled { crates: sled.crates.clone(), wheels: sled.wheels, ..new });
+            sim.sleds.push(Sled {
+                crates: sled.crates.clone(),
+                kind: sled.kind,
+                links: sled.links,
+                motor: sled.motor,
+                ..new
+            });
         }
         for boat in old.boats.iter().filter(|b| here(&b.pos.floor().as_ivec3())) {
             let yaw = boat.yaw + f32::from(spot.turns) * std::f32::consts::FRAC_PI_2;
@@ -662,6 +672,7 @@ impl House {
     /// A new world with the house from `old` in it, the date, and everyone who ever played there, with what they have.
     pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
+        sim.rules = old.rules;
         (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
         sim.world.warm_age = old.world.warm_age;
         self.put(old, &mut sim, spot);
@@ -670,6 +681,7 @@ impl House {
             let mut person = Person::new(was.id, was.player.pos);
             person.player.look(was.player.yaw, was.player.pitch);
             (person.winters, person.won, person.death) = (was.winters, was.won, was.death);
+            person.died_at = was.died_at;
             (person.vitals, person.inventory, person.bed) = (was.vitals, was.inventory.clone(), was.bed);
             sim.trade(&mut person);
             self.settle(&mut sim, spot);
@@ -678,6 +690,7 @@ impl House {
         }
         sim.id = old.id;
         (sim.winters, sim.won, sim.death) = (old.winters, old.won, old.death);
+        sim.died_at = old.died_at;
         (sim.vitals, sim.inventory, sim.bed) = (old.vitals, std::mem::take(&mut old.inventory), old.bed);
         sim.player = Player::at(old.player.pos);
         sim.player.look(old.player.yaw, old.player.pitch);
@@ -739,9 +752,10 @@ impl Default for Spot {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::EngineSize;
     use crate::food::{Batch, Hung, Stored};
     use crate::places::same;
-    use crate::torches::Placed;
+    use crate::torches::{Placed, TorchKind};
     use crate::{Crop, DAY, Item, Land, PlayerId, Season, made};
     use std::sync::Arc;
 
@@ -774,8 +788,9 @@ mod tests {
         put(3, 2, 1, Block::LitTorchNorth);
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
-        sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { left: 99.0, lit: true });
+        sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { kind: TorchKind::Torch, left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
+        sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
         sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, lit: true, ..Crop::default() });
         for (x, item) in [(1, Item::Mushroom), (2, Item::Berries(crate::Berry::Blueberry))] {
             let mut stored = Stored::new(item);
@@ -825,9 +840,12 @@ mod tests {
             for x in 1..3 {
                 assert_eq!(new.crates[&to(x, 1, 3)], old.crates[&(floor + IVec3::new(x, 1, 3))]);
             }
+            let way = spin(IVec3::Z, turns);
+            assert_eq!(new.engines[&to(1, 5, 1)], Engine::new(way, 70.0));
+            assert!(same(new.engine_at(to(2, 6, 1)).unwrap().0, to(1, 5, 1)));
             assert_eq!((at(3, 1, 3), new.fires[&to(3, 1, 3)]), (Block::LitCampfire, 500.0));
             let on = to(3, 2, 0) - to(3, 2, 1);
-            assert_eq!(at(3, 2, 1).torch(), Some(Torch { lit: true, on }));
+            assert_eq!(at(3, 2, 1).torch(), Some(Torch { kind: TorchKind::Torch, lit: true, on }));
             assert_eq!(new.torches[&to(3, 2, 1)].left, 99.0);
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, 700.0));
             assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));

@@ -6,10 +6,11 @@ use crate::ecology::{AreaPos, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
+use crate::paths::center;
 use crate::places::{PlaceSet, Places, same};
 use crate::torus::near;
 use crate::{Block, DAY, Land, Point, World, grass};
-use glam::{IVec3, Vec3};
+use glam::IVec3;
 
 impl Block {
     /// Ground that animals eat.
@@ -77,8 +78,8 @@ const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best.
 const FINDS_BERRIES: f32 = 22.0;
 const FINDS_BERRIES_UP: f32 = 5.0;
-/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen, near or far away. That's soon enough for
-/// what winter took to be back in spring.
+/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen, near or far away.
+/// That's soon enough for what winter took to be back in spring.
 pub(crate) const GROWS_BACK: f32 = 3.0;
 /// How many chunks are brought up to date at a time.
 const CHUNKS_AT_A_TIME: usize = 2;
@@ -92,6 +93,18 @@ struct Growth {
     block: Block,
     /// The lower, the sooner it's eaten where nobody sees which one is. 0 to 1.
     rank: f32,
+}
+
+impl Growth {
+    fn of_tree(seed: u32, tree: &Tree) -> Self {
+        let p = tree.foot();
+        Self { p, block: tree.species.log(), rank: rank(seed, p) }
+    }
+}
+
+/// Which plants of a world are eaten first.
+fn rank(seed: u32, p: IVec3) -> f32 {
+    place_hash01(seed ^ 0xEA7, p.x, p.z)
 }
 
 /// What's been eaten. Where the player isn't near, only how much is known; which plants those are follows from
@@ -170,7 +183,6 @@ impl World {
     /// Eat what should be from a chunk. What grows there goes by how it was generated.
     pub(crate) fn forage_in(&mut self, pos: ChunkPos, generated: &Chunk, chunk: &mut Chunk) {
         let seed = self.seed();
-        let rank = |p: IVec3| place_hash01(seed ^ 0xEA7, p.x, p.z);
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let mut plants = Vec::new();
         for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
@@ -187,7 +199,7 @@ impl World {
                 }
                 _ => continue,
             };
-            plants.push(Growth { p, block, rank: rank(p) });
+            plants.push(Growth { p, block, rank: rank(seed, p) });
         }
         // To be looked up while the rest is changed.
         let before = self.forage.taken.remove(&pos).unwrap_or_default();
@@ -206,13 +218,8 @@ impl World {
         }
         let cells = |o: i32| o.div_euclid(TREE_CELL)..(o + SIZE).div_euclid(TREE_CELL);
         let trees = cells(corner.x).flat_map(|x| cells(corner.z).map(move |z| (x, z)));
-        let trees: Vec<_> = trees
-            .filter_map(|(x, z)| tree(&self.land, x, z))
-            .map(|t| {
-                let p = IVec3::new(t.x, t.y + 1, t.z);
-                Growth { p, block: t.species.log(), rank: rank(p) }
-            })
-            .collect();
+        let trees: Vec<_> =
+            trees.filter_map(|(x, z)| tree(&self.land, x, z)).map(|t| Growth::of_tree(seed, &t)).collect();
         let stripped = trees.iter().filter(|t| self.forage.is_eaten(t, true)).map(|t| t.p).collect();
         self.forage.taken.insert(pos, taken);
         self.forage.stripped.insert(pos, stripped);
@@ -222,10 +229,10 @@ impl World {
 
     /// A tree grew here, which animals may eat the bark of.
     pub(crate) fn forage_on(&mut self, tree: &Tree) {
-        let p = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let p = tree.foot();
         let pos = ChunkPos::of_block(p.x, p.z);
         let is_eaten = has_bark(tree);
-        let growth = Growth { p, block: tree.species.log(), rank: place_hash01(self.seed() ^ 0xEA7, p.x, p.z) };
+        let growth = Growth::of_tree(self.seed(), tree);
         let trees = self.forage.trees.entry(pos).or_default();
         trees.retain(|g| !same((g.p.x, g.p.z), (p.x, p.z)));
         if is_eaten {
@@ -322,6 +329,8 @@ impl World {
             return;
         } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(|b| b.is_ground() && !b.is_tilled()) {
             self.set_snow(p, block);
+        } else if here != block {
+            return;
         }
         if let Some(taken) = self.forage.taken.get_mut(&pos) {
             taken.remove(&p);
@@ -339,7 +348,7 @@ impl World {
     ) -> Vec<IVec3> {
         let range = |v: f32| ((v - far).floor() as i32).div_euclid(SIZE)..=((v + far) as i32).div_euclid(SIZE);
         let chunks = range(at.x.raw()).flat_map(|x| range(at.z.raw()).map(move |z| ChunkPos::new(x, z)));
-        let distance = |g: &Growth| (g.p.as_vec3() + Vec3::new(0.5, 0.0, 0.5) - at).with_y(0.0).length();
+        let distance = |g: &Growth| (center(g.p) - at).with_y(0.0).length();
         let here = at.floor().as_ivec3();
         let all = chunks.filter_map(|pos| all.get(&pos)).flatten();
         all.filter(|g| distance(g) < far && (g.p.y as f32 - at.y).abs() < up && is_there(g))
@@ -393,7 +402,7 @@ impl World {
     /// The bottom of the birch whose bark can be peeled off here, if there's any.
     pub(crate) fn bark_at(&self, p: IVec3) -> Option<IVec3> {
         let tree = self.tree_at(p).filter(|t| matches!(t.species, Species::Birch | Species::YoungBirch))?;
-        let bottom = IVec3::new(tree.x, tree.y + 1, tree.z);
+        let bottom = tree.foot();
         (p.y <= bottom.y + 1 && self.buried(p) < 8 && !self.forage.is_stripped(bottom)).then_some(bottom)
     }
 
@@ -444,6 +453,7 @@ mod tests {
     use super::*;
     use crate::animals::Kind;
     use crate::{Animal, Input, Sim, made};
+    use glam::Vec3;
 
     fn settled() -> Sim {
         let mut sim = made::sim(1, 4);
@@ -568,6 +578,10 @@ mod tests {
         sim.world.grass_age += 9.0 * DAY;
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(sim.world.at(g.p), Some(Block::Air));
+        // Once it's gone, it grows.
+        sim.world.set(g.p - IVec3::Y, Block::Dirt);
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!(sim.world.at(g.p), Some(g.block));
     }
 
     #[test]

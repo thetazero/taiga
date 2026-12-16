@@ -3,12 +3,12 @@
 
 use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
-use crate::body::STEP;
+use crate::body::{STEP, cells_between, columns_between};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::torus::{near, off};
-use crate::{Block, Point, Sim, World};
+use crate::{Block, FLAT_SIDES, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::{Cell, RefCell};
@@ -47,10 +47,8 @@ const STRAIGHT: usize = 8;
 /// How close they come to the middle of a cell before they go on.
 const ARRIVES: f32 = 0.3;
 
-/// How near a lit fire wolves don't go, in blocks.
+/// How near a lit fire wolves and bears don't go, in blocks.
 pub(crate) const FEARS_FIRE: f32 = 6.0;
-
-const AROUND: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 
 /// Seconds for a bear to get through a block, if it can.
 pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
@@ -73,7 +71,8 @@ fn is_hard(block: Block) -> bool {
         || block.is_spring()
         || block.is_rock()
         || block.is_bricks()
-        || matches!(block, Block::Planks | Block::Door | Block::DoorTop)
+        || block.is_planks()
+        || matches!(block, Block::Door | Block::DoorTop)
 }
 
 /// Whether the first thing over it that isn't ground is stone or wood.
@@ -210,7 +209,7 @@ pub(crate) fn columns(cells: impl IntoIterator<Item = IVec3>, down: i32, up: i32
 
 /// What's next to a cell, and a bit above and below.
 pub(crate) fn beside(p: IVec3) -> PlaceSet<IVec3> {
-    columns(AROUND.map(|side| p + side), 1, 1)
+    columns(FLAT_SIDES.map(|side| p + side), 1, 1)
 }
 
 /// How a gait sees the world.
@@ -379,7 +378,7 @@ impl<'a> Ground<'a> {
         let half = width / 2.0;
         let (lo, hi) = ((pos.raw() - half).floor().as_ivec3(), (pos.raw() + half).floor().as_ivec3());
         let y = pos.y.floor() as i32;
-        let cells = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+        let cells = columns_between(lo, hi);
         let cells = cells.flat_map(|(x, z)| (y - DOWN..=y + 2).map(move |y| IVec3::new(x, y, z)));
         let far = |p: IVec3, h: f32| 2.0 * (h - pos.y).abs() + (center(p) - pos).with_y(0.0).length();
         let cells = cells.filter_map(|p| Some((p, far(p, self.floor(p)?))));
@@ -548,8 +547,7 @@ impl Ground<'_> {
             for d in sides().flat_map(|x| sides().flat_map(move |y| sides().map(move |z| IVec3::new(x, y, z)))) {
                 // Not across corners.
                 let (lo, hi) = (d.min(IVec3::ZERO), d.max(IVec3::ZERO));
-                let mut cells = (lo.x..=hi.x)
-                    .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
+                let mut cells = cells_between(lo, hi);
                 if d != IVec3::ZERO && cells.all(|c| self.is_free(from + c)) {
                     let cost = [10, 14, 17][d.abs().element_sum() as usize - 1];
                     go(from + d, (from + d).y as f32, cost);
@@ -558,7 +556,7 @@ impl Ground<'_> {
             return;
         }
         if self.gait.swims {
-            for side in AROUND.into_iter().chain([IVec3::Y, IVec3::NEG_Y]) {
+            for side in FLAT_SIDES.into_iter().chain([IVec3::Y, IVec3::NEG_Y]) {
                 let to = from + side;
                 if self.is_free(to) {
                     go(to, to.y as f32, 10);
@@ -576,7 +574,7 @@ impl Ground<'_> {
         let mut level = [false; 4];
         let up = self.gait.leaps.ceil() as i32;
         let leaps = if self.is_water(from) { self.gait.leaps_out } else { self.gait.leaps };
-        for (i, side) in AROUND.into_iter().enumerate().filter(|_| stands) {
+        for (i, side) in FLAT_SIDES.into_iter().enumerate().filter(|_| stands) {
             let there = self.column(from + side);
             for dy in -DOWN..=up {
                 let to = from + side + IVec3::Y * dy;
@@ -612,7 +610,7 @@ impl Ground<'_> {
             }
         }
         for (x, z) in [(0, 2), (0, 3), (1, 2), (1, 3)] {
-            let to = from + AROUND[x] + AROUND[z];
+            let to = from + FLAT_SIDES[x] + FLAT_SIDES[z];
             if !(level[x] && level[z]) {
                 continue;
             }
@@ -781,6 +779,12 @@ impl Sim {
         let height = to.floor(next.y).unwrap_or(next.y as f32);
         let in_the_way = ground.in_the_way((here, animal.pos.y, &from), (next, height, &to));
         in_the_way.into_iter().find(|p| ground.work(*p).is_some())
+    }
+
+    /// Set an animal on its way to a point, or at least closer. Returns whether it can.
+    pub(crate) fn gets_to(&self, animal: &mut Animal, aim: Aim, at: Point) -> bool {
+        let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
+        self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
     }
 
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it

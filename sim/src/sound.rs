@@ -1,5 +1,6 @@
 //! What can be heard. The sim only says what made a sound and where; the game plays it.
 
+use crate::FLAT_SIDES;
 use crate::animals::Kind;
 use crate::body::Body;
 use crate::generate::WATER_LEVEL;
@@ -25,7 +26,7 @@ pub enum Sound {
     /// The player's.
     Step(Material),
     Land(Material),
-    /// A wolf's step.
+    /// A step of a wolf, a bear, a dragon or a frost walker.
     Paw(Material),
     /// Still digging, or gnawing.
     Dig(Material),
@@ -42,6 +43,8 @@ pub enum Sound {
     Groan,
     /// Bellows blow.
     Pump,
+    /// A steam engine lets out steam.
+    Chuff,
     /// Something the player wears is worn out.
     Tear,
     /// A spear is thrown.
@@ -56,6 +59,8 @@ pub enum Sound {
     Strike,
     /// The player is.
     Bite,
+    /// A carcass is cut up.
+    Cut,
     /// The player eats.
     Eat,
     /// A tool, weapon or armor is worn out.
@@ -93,6 +98,12 @@ pub enum Sound {
     Honk,
     /// Bees.
     Buzz,
+    /// A dragon's, that can be heard from far away.
+    Roar,
+    /// Its wings beat once.
+    WingBeat,
+    /// It breathes cold.
+    ColdBreath,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -130,8 +141,11 @@ impl Material {
                 Material::Stone
             }
             Block::Pot => Material::Stone,
+            // It rings, if not quite like that.
+            _ if block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
-            Block::Planks | Block::Window | Block::Fence | Block::Sticks => Material::Wood,
+            _ if block.is_planks() => Material::Wood,
+            Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
                 Material::Wood
@@ -212,7 +226,7 @@ impl World {
             let there = top(p + way);
             there.y < p.y && self.at(there).is_some_and(Block::is_water)
         };
-        let ways = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let ways = FLAT_SIDES;
         let is_loud =
             |p: &IVec3| self.at(*p).is_some_and(Block::is_spring) || ways.into_iter().any(|way| is_lower(*p, way));
         let loud: Vec<_> = wet.iter().copied().filter(is_loud).collect();
@@ -235,6 +249,11 @@ impl Sim {
     pub(crate) fn make_noise_as_loud(&mut self, sound: Sound, at: impl Into<Point>, loud: f32) {
         let at = at.into();
         self.noises.push(Noise { sound, at, loud });
+    }
+
+    /// What animals hear.
+    pub(crate) fn audible(&self) -> impl Iterator<Item = &Noise> {
+        self.late_noises.iter().chain(&self.noises)
     }
 
     /// Use a tool or weapon, which may be the last time.

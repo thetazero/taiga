@@ -2,13 +2,13 @@
 //! grouse sleep under the snow. Jays warn of danger.
 
 use crate::animals::{Animal, Kind, Random};
-use crate::body::GAP;
+use crate::body::{GAP, cells_between};
 use crate::chunk::SIZE;
 use crate::hands::march;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
 use crate::torus::off;
-use crate::{Block, ChunkPos, Flat, Material, Point, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Flat, Material, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -47,7 +47,7 @@ const SEES: f32 = 20.0;
 const ALARMS: f32 = 30.0;
 /// Seconds that it alarms them for.
 const ALARMED: f32 = 5.0;
-/// Seconds between the screams of a jay while it sees a wolf, a bear, or an owl or eagle in the air.
+/// Seconds between the screams of a jay while it sees a wolf, a bear, a dragon, or an owl or eagle in the air.
 const SCREAMS: (f32, f32) = (8.0, 15.0);
 /// It screams once at the player, or an owl or eagle that sits, and again only if it hasn't seen any for this many seconds.
 const USED_TO: f32 = 120.0;
@@ -336,7 +336,7 @@ impl Animal {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
         self.airborne += TICK;
-        self.velocity += (wanted - self.velocity) * (1.0 - (-5.0 * TICK).exp());
+        self.velocity += (wanted - self.velocity) * eases(5.0);
         for axis in [1, 0, 2] {
             let mut body = self.body();
             // It may sit in a block that isn't as wide as its cell, and gets out of that.
@@ -344,8 +344,7 @@ impl Animal {
             let is_in = |p: IVec3| off(p, low).cmpge(IVec3::ZERO).all() && off(p, high).cmple(IVec3::ZERO).all();
             body.pos.go(axis, self.velocity[axis] * TICK);
             let (lo, hi) = body.cells();
-            let mut cells = (lo.x..=hi.x)
-                .flat_map(|x| (lo.y..=hi.y).flat_map(move |y| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z))));
+            let mut cells = cells_between(lo, hi);
             if !cells.any(|p| world.stops_birds(p) && !is_in(p)) {
                 self.pos = body.pos;
                 continue;

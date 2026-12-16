@@ -1,4 +1,4 @@
-use crate::common::{self, BERRIES, load};
+use crate::common::{self, BERRIES, click, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::bees::Hive;
 use taiga_sim::{Block, DAY, Input, Item, Sim};
@@ -29,16 +29,9 @@ fn at_hive(time: f64, honey: f32) -> (Sim, IVec3) {
     let p = trunk + IVec3::new(0, 2, 1);
     sim.world.set(p, Block::Air);
     sim.hives = vec![Hive::new(p, IVec3::NEG_Z, honey)];
-    let to = p.as_vec3() + Vec3::new(0.5, 0.6, 0.3) - sim.player.eye(1.0);
-    sim.player.yaw = to.x.atan2(-to.z);
-    sim.player.pitch = to.normalize().y.asin();
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.6, 0.3));
     wait(&mut sim, 1.1);
     (sim, p)
-}
-
-fn click(sim: &mut Sim) {
-    sim.tick(&Input { use_held: true, ..Input::default() });
-    sim.tick(&Input::default());
 }
 
 #[test]
@@ -53,8 +46,9 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting() {
     click(&mut sim);
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (2, Some(Block::Hive)));
+    // Each comb gives wax too.
+    assert_eq!(sim.inventory.count(Item::Wax), 2);
     // It's food, which keeps.
-    sim.vitals.food = 50.0;
     assert!(Item::Honey.food().is_some() && Item::Honey.keeps() > BERRIES.keeps());
 }
 
@@ -108,7 +102,7 @@ fn nests_are_saved_and_do_not_come_back_once_broken() {
     }
     assert!(!sim.world.at(p).unwrap().is_hive() && sim.hives[0].gone && sim.hives[0].angry > 0.0);
     common::fetch(&mut sim);
-    assert_eq!(sim.inventory.count(Item::Honey), 2);
+    assert_eq!([Item::Honey, Item::Wax].map(|item| sim.inventory.count(item)), [2; 2]);
     wait(&mut sim, 3.0);
     let mut loaded = load(&sim.save(), 2).unwrap();
     wait(&mut loaded, 3.0);
@@ -121,7 +115,8 @@ fn a_nest_comes_down_with_its_tree() {
     sim.world.set(p - IVec3::Z, Block::Air);
     wait(&mut sim, 1.1);
     assert!(sim.hives[0].gone && sim.world.at(p) == Some(Block::Air));
-    assert!(sim.drops.iter().any(|d| d.item == Item::Honey && d.batch.count == 2));
+    let dropped = |item: Item| sim.drops.iter().any(|d| d.item == item && d.batch.count == 2);
+    assert!(dropped(Item::Honey) && dropped(Item::Wax));
 }
 
 #[test]
@@ -150,11 +145,7 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     sim.animals.all.clear();
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-18..=18).flat_map(|x| (-18..=18).map(move |z| (x, z))) {
-        for y in -3..8 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 18, -3..8, Block::Stone);
     sim.player.pitch = -0.6;
     sim.inventory.add(Item::Block(Block::Beehive), 1);
     click(&mut sim);
@@ -169,7 +160,7 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     (sim, p)
 }
 
-/// Let bright days pass, as rain keeps bees in.
+/// Let time pass until something is so, for at most so many seconds. Returns whether it is.
 fn bright(sim: &mut Sim, seconds: f32, until: impl Fn(&Sim) -> bool) -> bool {
     let mut left = seconds;
     while left > 0.0 && !until(sim) {

@@ -31,9 +31,10 @@ struct Globals {
     // How clearly the player's breath shows, in x, and how far along it is, in y;
     // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; how cloudy it is here in w.
+    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether it rains or snows anywhere in
+    // `weather` in z; how cloudy it is here in w.
     season: vec4f,
-    // Where `weather` starts along x and z, how far clouds have drifted, in blocks, and whether it rains or snows anywhere in it.
+    // Where `weather` starts along x and z, and how far clouds have drifted along them, in blocks.
     weather_corner: vec4f,
     // Where `cover` starts along x and z, and the texture of thin ice in z.
     cover_corner: vec4f,
@@ -58,7 +59,7 @@ struct Globals {
     // How bright northern lights are, 0 to 1, in x, and how far along their motion is, in seconds, in y; from where up
     // to where clouds are in z and w.
     aurora: vec4f,
-    // How hard the wind blows, on average, in x, and how many of `doors` there are, in y.
+    // How hard the wind blows, on average, in x, how many of `doors` there are, in y, and then how hard it blows along x and z.
     wind: vec4f,
     // The waves that gusts are made of, as in `wind::waves`.
     gusts: array<vec4f, 5>,
@@ -92,7 +93,7 @@ const AROUND = 32000.0;
 // How much snow lies on open ground, 0 to 1, at four heights; then, in the second half, how thick ice is on water of
 // three depths, and how much snow lies on it.
 @group(0) @binding(5) var cover: texture_2d<f32>;
-// How warm cells are, in two bytes, and how much what's seen of them is like the air at it instead. Alpha is 0 outdoors.
+// How warm cells are, in two bytes. Alpha is 0 outdoors.
 @group(0) @binding(6) var warmth: texture_3d<f32>;
 // How close blocks are to falling. 1 is about to.
 @group(0) @binding(7) var stresses: texture_3d<f32>;
@@ -186,7 +187,7 @@ fn thickness_to(from_eye: vec2f) -> f32 {
 
 // How much falling snow or rain hides of what's this far, 0 to 1.
 fn snow_veil(from_eye: vec3f) -> f32 {
-    if globals.weather_corner.w == 0.0 {
+    if globals.season.z == 0.0 {
         return 0.0;
     }
     // Only under the clouds.
@@ -404,7 +405,7 @@ fn clouds(from_eye: vec3f) -> vec4f {
     let side = sunward(direction) * (1.0 - 0.5 * clamp(direction.y, 0.0, 1.0));
 
     // In big squares, like everything.
-    let drift = vec2f(globals.weather_corner.z, 0.0);
+    let drift = globals.weather_corner.zw;
     let start = (globals.eye.xz - drift) / CLOUDS_SQUARE;
     let ray = from_eye.xz / CLOUDS_SQUARE;
     let way = select(vec2f(-1.0), vec2f(1.0), ray >= vec2f(0.0));
@@ -487,7 +488,7 @@ fn blurred_sky(direction: vec3f) -> vec3f {
         let at = globals.eye.xz + direction.xz * distance;
         let there = weather_at(at);
         // The middle of a square is as the whole square is in the sky.
-        let shape = cloud_shape((at - vec2f(globals.weather_corner.z, 0.0)) / CLOUDS_SQUARE - 0.5);
+        let shape = cloud_shape((at - globals.weather_corner.zw) / CLOUDS_SQUARE - 0.5);
         let side = sunward(direction) * (1.0 - 0.5 * direction.y);
         let cover = smoothstep(-0.2, 0.2, there.x * 1.05 - shape);
         let thick = 1.0 - exp(-CLOUDS_HIDE * (globals.aurora.w - globals.aurora.z) / max(direction.y, 0.001));
@@ -764,7 +765,8 @@ fn swayed(pos: vec3f, high: f32) -> vec3f {
     // It's stiff at the bottom.
     let bends = 0.0022 * high * high;
     let along = bends * wind * (0.55 * wind + 0.3 * sway) + 0.012 * wind * shiver * min(high / 6.0, 1.0);
-    return pos + vec3f(0.984, 0.0, 0.178) * along + vec3f(-0.178, 0.0, 0.984) * 0.15 * bends * wind * sway;
+    let way = globals.wind.zw / max(globals.wind.x, 1e-4);
+    return pos + vec3f(way.x, 0.0, way.y) * along + vec3f(-way.y, 0.0, way.x) * 0.15 * bends * wind * sway;
 }
 
 // Where something on the leaf of a door is.
@@ -849,6 +851,7 @@ struct Sampled {
 
 const SMOKE = vec3f(0.42, 0.42, 0.42);
 const STEAM = vec3f(0.86, 0.88, 0.9);
+const COLD_BREATH = vec3f(0.2, 0.52, 0.86);
 // Grayer than on what's solid, to tell them apart.
 const SMOKE_FIRELIGHT = vec3f(0.6, 0.48, 0.38);
 
@@ -1208,6 +1211,8 @@ struct FlameVertex {
     @location(4) @interpolate(flat) size_and_held: vec2f,
     // How hard bellows blow on them, 0 to 1.
     @location(5) @interpolate(flat) blown: f32,
+    // What makes them flicker unlike others.
+    @location(6) @interpolate(flat) seed: i32,
 }
 
 // `corner` is which corner of the box it is: 0 or 1 along each axis. In w, it's how high the flames are, 0 to 255.
@@ -1218,6 +1223,7 @@ fn flame_vertex(@location(0) at: vec3f, @location(1) corner: vec4u, @location(2)
     let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * look.x;
     out.size_and_held = look.xy;
     out.blown = look.z;
+    out.seed = i32(round(look.w * 255.0));
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
     out.block = block;
@@ -1293,7 +1299,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     }
     let end = select(min(in.clip.z / max(depth, 1e-7), 1.0), 1.0, in.size_and_held.y > 0.5);
 
-    let seed = vec3i(i32(in.block.x) * 37 & 1023, 0, i32(in.block.z) * 37 & 1023);
+    let seed = vec3i(in.seed * 37 & 1023, 0, in.seed * 59 & 1023);
     let way = sign(inverse);
     let scale = length(ray);
     var voxel = clamp(floor(start + ray * t + way * 1e-3), FLAMES_FROM, FLAMES_TO - 1.0);
@@ -1331,7 +1337,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     return vec4f(add_smoke(color / alpha * 1.1, length(in.from_eye)), alpha * (1.0 - in.veil));
 }
 
-// A puff of smoke, or of steam if its layer is 1: thinner towards its edges, in big pixels like the textures.
+// A puff of smoke, or of steam if its layer is 1, or of a dragon's cold breath if it's 2: thinner towards its edges, in big pixels like the textures.
 @fragment
 fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let pixel = floor(in.uv * 8.0);
@@ -1340,7 +1346,9 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let fire = fire_level(in.level.y, in.from_eye);
     let level = vec2f(in.level.x * in.level.x, fire * fire);
     let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
-    let color = select(SMOKE, STEAM, in.layer == 1u);
+    // Splinters of ice glint in the cold.
+    let cold = mix(COLD_BREATH, vec3f(1.0), step(0.85, hash(pixel + 7.5)));
+    let color = select(select(SMOKE, STEAM, in.layer == 1u), cold, in.layer == 2u);
     return vec4f(add_fog(color * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 
@@ -1672,7 +1680,7 @@ fn cold_fragment(@builtin(position) clip: vec4f) -> @location(0) vec4f {
 
 // How many squares the surface of a whole world is made of, around it and around its tube.
 const GLOBE_GRID = vec2u(512u, 320u);
-// How far the middle of the tube is from that of the world, and how thick it is.
+// How far the middle of the tube is from that of the world, and half of how thick it is.
 const GLOBE_RING = 1.0;
 const GLOBE_TUBE = 0.45;
 // How high a block is. It's exaggerated.

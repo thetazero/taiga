@@ -5,7 +5,7 @@ use crate::food::Batch;
 use crate::item::Item;
 use crate::noise::hash01;
 use crate::player::{GRAVITY, HEIGHT};
-use crate::{Block, LIT_TORCH, ON_CURSOR, Player, Point, Sim, TICK, TORCH, World};
+use crate::{Block, ON_CURSOR, Player, Point, Sim, TICK, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -200,6 +200,14 @@ impl Drop {
 }
 
 impl Sim {
+    /// One of what's lying there is gone.
+    pub(crate) fn eat_drop(&mut self, i: usize) {
+        self.drops[i].batch.count -= 1;
+        if self.drops[i].batch.count == 0 {
+            self.drops.remove(i);
+        }
+    }
+
     /// Have an item come out of a point in the world.
     pub(crate) fn drop_item(&mut self, item: Item, batch: Batch, from: impl Into<Point>) {
         let from = from.into();
@@ -253,7 +261,7 @@ impl Sim {
         let from = from.into();
         let Some((item, batches, worn)) = self.inventory.take_from(slot, most) else { return };
         // It goes out.
-        let item = if item == LIT_TORCH { TORCH } else { item };
+        let item = item.put_out();
         for batch in batches {
             self.drop_worn(item, batch, worn, from);
         }

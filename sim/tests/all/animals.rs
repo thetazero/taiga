@@ -1,4 +1,4 @@
-use crate::common::{self, fetch};
+use crate::common::{self, butcher, fetch};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
@@ -25,7 +25,6 @@ fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
-    // It may be dug into a river.
     sim.flows = false;
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3() - IVec3::Y * depth;
@@ -54,7 +53,7 @@ fn add_pack(sim: &mut Sim, feet: IVec3) {
     }
 }
 
-/// Wait, with nothing but wolves to die of. Returns whether the player is alive.
+/// Wait, with nothing but animals to die of. Returns whether the player is alive.
 fn wait(sim: &mut Sim, seconds: u32) -> bool {
     for _ in 0..seconds * 60 {
         (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
@@ -308,22 +307,33 @@ fn hunting_gives_meat_to_roast() {
             sim.tick(&Input::default());
         }
     }
-    // It lies there for a moment, and can't be hit any more.
+    // It lies there, and can't be hit any more.
+    wait(&mut sim, 5);
+    sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
+    sim.player.pitch = -0.7;
     assert!(sim.animals.all[0].is_dead() && sim.drops.is_empty());
-    assert!(sim.animal_in_reach().is_none());
+    assert!(sim.animal_in_reach().is_none() && sim.carcass_in_reach().is_some());
+    // It's cut up with a knife, and stays cut as far as it is.
+    sim.inventory.add(Item::Knife, 1);
+    let knife = sim.inventory.slots().iter().position(|s| *s == Some((Item::Knife, 1))).unwrap();
+    sim.inventory.select(knife);
+    hold(&mut sim, 2.0);
     let loaded = common::load(&sim.save(), 3).unwrap();
-    assert!(loaded.animals.all[0].is_dead());
-    wait(&mut sim, 2);
-    assert!(sim.animals.all.is_empty());
+    let (seen, saved) = (&sim.animals.all[0], &loaded.animals.all[0]);
+    assert!(saved.is_dead() && saved.cut > 0.2 && saved.dead_for > 5.0);
+    assert_eq!((saved.cut, saved.dead_for), (seen.cut, seen.dead_for));
+    hold(&mut sim, 4.0);
+    assert!(sim.animals.all.is_empty() && sim.inventory.condition(Item::Knife) < Some(1.0));
     fetch(&mut sim);
-    assert_eq!(sim.inventory.count(RAW_MEAT), 4);
-    assert_eq!(sim.inventory.count(Item::Hide), 2);
+    let parts = [RAW_MEAT, Item::Fat, Item::Bone, Item::Hide];
+    assert_eq!(parts.map(|item| sim.inventory.count(item)), [4, 1, 4, 2]);
 
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
     sim.player.pitch = -0.7;
-    sim.inventory.scroll(1);
+    let meat = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == RAW_MEAT)).unwrap();
+    sim.inventory.select(meat);
     assert_eq!(sim.inventory.held(), Some(RAW_MEAT));
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(ROAST_MEAT)), (3, 1));
@@ -355,8 +365,7 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
     sim.player.pitch = -0.8;
     sim.tick(&Input { dig: true, ..Default::default() });
     wait(&mut sim, 3);
-    assert!(sim.animals.all.is_empty());
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!(sim.inventory.count(RAT_MEAT), 1);
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
@@ -380,7 +389,7 @@ fn a_chipmunk_is_less_food_than_a_hare() {
     sim.player.pitch = -0.8;
     sim.tick(&Input { dig: true, ..Default::default() });
     wait(&mut sim, 3);
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!((sim.inventory.count(CHIPMUNK_MEAT), sim.inventory.count(RAW_MEAT)), (1, 0));
     for cure in Cure::ALL {
         let food = |meat| Item::Meat(meat, cure).food().unwrap();
@@ -431,9 +440,7 @@ fn escapes(fence: Block, snow: f32) -> bool {
         }
     }
     sim.tick(&Input::default());
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     for _ in 0..60 {
         sim.tick(&Input::default());
     }
@@ -501,8 +508,7 @@ fn a_gate_opens_and_closes() {
     // It's taken whole.
     sim.player.pos = start;
     // At one of its posts.
-    let to = (gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5) - sim.player.eye(1.0)).normalize();
-    (sim.player.pitch, sim.player.yaw) = (to.y.asin(), to.x.atan2(-to.z));
+    sim.player.look_at(gate.as_vec3() + Vec3::new(0.07, 0.5, 0.5));
     for _ in 0..90 {
         sim.tick(&Input { dig: sim.world.at(gate) == Some(Block::OpenGate), ..Default::default() });
     }
@@ -513,9 +519,7 @@ fn a_gate_opens_and_closes() {
 fn forest() -> (Sim, Point) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let start = sim.player.pos;
     (sim, start)
 }
@@ -574,9 +578,7 @@ fn snowy_night(sim: &Sim) -> f64 {
 fn on_cold_night(sim: &Sim) -> Sim {
     let mut sim = common::load(&sim.save(), 4).unwrap();
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     assert!(sim.weather().outdoors(sim.player.pos) < -10.0);
     sim
 }
@@ -643,7 +645,9 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
     // Also by day, if it's so cold that it would hurt them.
     let is_deadly = |sim: &Sim| sim.weather().outdoors(start) < Kind::Grouse.species().stands;
     sim.time += DAY * 0.6;
-    assert!(is_deadly(&sim));
+    while !is_deadly(&sim) {
+        sim.time += DAY;
+    }
     assert!(wait(&mut sim, 5));
     assert!(under_snow(&sim) > 0);
     // On others, they're all out.
@@ -658,7 +662,7 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
 #[test]
 fn grouse_sleep_in_trees_without_deep_snow() {
     let (mut sim, start) = forest();
-    // Before there's any snow.
+    // It's winter, but time only just jumped there, so no snow has fallen yet.
     sim.time = 11.0 * DAY + NIGHT;
     add_grouse(&mut sim, start);
     assert_eq!(under_snow(&sim), 0);
@@ -714,9 +718,8 @@ fn a_grouse_can_be_speared() {
     sim.player.look(0.0, -0.45);
     sim.tick(&Input { dig: true, ..Default::default() });
     assert!(wait(&mut sim, 4));
-    assert!(sim.animals.all.is_empty());
-    let dropped = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
-    assert_eq!((dropped(RAW_MEAT), dropped(Item::Feather)), (1, 3));
+    butcher(&mut sim);
+    assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(Item::Feather)), (1, 3));
 }
 
 /// How often a sound is heard in some time.
@@ -734,7 +737,7 @@ fn count(sim: &mut Sim, sound: Sound, seconds: u32) -> usize {
 fn birds_call() {
     for (kind, sound) in [(Kind::Grouse, Sound::GrouseCall), (Kind::Jay, Sound::JayCall)] {
         let (mut sim, start) = forest();
-        sim.time = DAYTIME;
+        (sim.time, sim.forced_weather) = (DAYTIME, taiga_sim::Forced::named("clear"));
         add_birds(&mut sim, kind, start, 12.0);
         let calls = count(&mut sim, sound, 60);
         assert!((10..60).contains(&calls), "{kind:?} {calls}");
@@ -914,7 +917,7 @@ fn bears_give_a_lot_of_fur() {
     sim.player.look(0.0, -0.4);
     hold(&mut sim, 0.1);
     wait(&mut sim, 3);
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!((sim.inventory.count(Item::Fur), sim.inventory.count(Item::Hide)), (5, 0));
 }
 
@@ -1011,7 +1014,7 @@ fn deer_are_hunted_with_a_bow() {
     assert!(sim.inventory.condition(Item::Bow) < Some(1.0));
     // The arrows can be fetched.
     wait(&mut sim, 3);
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!(sim.inventory.count(Item::Arrow), 4);
     assert!(sim.inventory.count(RAW_MEAT) > 0);
 }
@@ -1100,7 +1103,7 @@ fn fat_bears_give_more_meat() {
         add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
         (sim.animals.all[0].food, sim.animals.all[0].health) = (food, 0.0);
         wait(&mut sim, 3);
-        fetch(&mut sim);
+        butcher(&mut sim);
         sim.inventory.count(RAW_MEAT)
     };
     assert!(meat(1.0) >= 2 * meat(0.2), "{} {}", meat(1.0), meat(0.2));

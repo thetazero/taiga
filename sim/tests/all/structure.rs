@@ -1,4 +1,4 @@
-use crate::common;
+use crate::common::{self, settle};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
@@ -13,12 +13,6 @@ fn run(sim: &mut Sim, seconds: u32) {
     }
 }
 
-fn settle(sim: &mut Sim) {
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
-}
-
 /// Flat, open ground, deep enough to dig in. Returns the middle, above ground.
 fn flat(ground: Block) -> (Sim, IVec3) {
     let mut sim = common::new(4);
@@ -26,11 +20,7 @@ fn flat(ground: Block) -> (Sim, IVec3) {
     let middle = sim.player.pos.floor().as_ivec3();
     // Whole ones, rather than leave halves at the edge.
     sim.clear_trees(middle.x, middle.z, 30);
-    for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
-        for y in -12..30 {
-            sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { ground } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, middle, 24, -12..30, ground);
     settle(&mut sim);
     // Out of the way.
     sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(20.5, 0.1, 20.5));
@@ -446,14 +436,14 @@ fn bridges_bear_what_is_on_them() {
                 sim.world.set(middle + IVec3::new(x, y, 0), Block::Stone);
             }
             sim.world.set(middle + IVec3::new(x, 4, 0), Block::Planks);
-            sim.world.set(middle + IVec3::new(x, 5, 0), Block::RailsX);
+            sim.world.set(middle + IVec3::new(x, 5, 0), Block::SteelRailsX);
         }
         let on = middle.as_vec3() + Vec3::new(0.5, 5.2, 0.5);
         if cart {
             let mut cart = Sled::cart_at(on, 0.0);
             let mut stored = Stored::new(log);
             stored.pile.add(Batch { rot: 0.0, count: logs });
-            cart.crates[0] = Some(Loaded { stored: Some(stored) });
+            cart.crates[0] = Some(Loaded { stored: Some(stored), chest: None });
             sim.sleds.push(cart);
         } else {
             sim.inventory.add(log, logs);

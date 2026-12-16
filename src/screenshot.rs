@@ -9,19 +9,22 @@ use crate::menu::{Menu, Page};
 use crate::render::{Camera, Renderer, open_gpu};
 use crate::scout;
 use crate::settings::{Setting, Settings};
-use crate::staging::{self, Moored};
+use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
 use std::time::{Duration, Instant};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
 use taiga_sim::client::Seen;
-use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
+use taiga_sim::dragons::{Attack, Strike};
+use taiga_sim::food::{Batch, Stored};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
-use taiga_sim::sleds::{Loaded, Puller};
+use taiga_sim::sleds::{Loaded, Puller, SledKind};
 use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
+use taiga_sim::trains::{ENGINE, Link, Motor};
+use taiga_sim::young::Life;
 use taiga_sim::{
     Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Walker, Waypoint,
 };
@@ -89,12 +92,14 @@ pub struct Options {
     carry: Vec<Item>,
     /// What's on the fishing rod they hold, and how much.
     bait: Option<(Item, u32)>,
-    /// And in the off-hand.
+    /// What's in the off-hand.
     off_hand: Option<Item>,
-    /// And wears.
+    /// What the player wears.
     wear: Vec<Item>,
     /// How many seconds ago the player was hurt, and how healthy that left them, 0 to 100.
     hurt: Option<(f32, f32)>,
+    /// For how many more seconds the player is out, who died in a hardcore world.
+    out_for: Option<u32>,
     settings: Settings,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
@@ -103,7 +108,7 @@ pub struct Options {
     stress: bool,
     /// Or in the flow view.
     flow: bool,
-    /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Water gets to flow while waiting.
+    /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     /// What to put in crates, racks, casts and pots after that: how many of what, and where those are. Charcoal may go
     /// where there's ore.
@@ -141,12 +146,19 @@ pub struct Options {
     sled: Option<[f32; 4]>,
     /// The same for carts, which go on rails that are there.
     carts: Vec<[f32; 4]>,
+    /// Where an engine car on rails is, which way its front is, in degrees, and what's in the cars behind it: `c` for a
+    /// full crate, `h` for a chest. One that starts with `x` is for an engine car without its engine.
+    trains: Vec<([f32; 3], Vec<String>)>,
     /// Whether the player sits in the first of those without crates. The first friends sit in the others, or in all of them.
     carts_ridden: Option<bool>,
     /// How many days old those are that are called young, like `young deer`.
     animals_age: Option<f32>,
     young: Vec<bool>,
-    /// How well fed those are, and one in a burrow, 0 to 1.
+    /// How many years old dragons are.
+    dragons_age: Option<f32>,
+    /// What those attack with, how many seconds ago that started, and which way.
+    dragons_attack: Option<Attack>,
+    /// How well fed all of `animals` are, and one in a burrow, 0 to 1.
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
     animals_milk: Option<f32>,
@@ -162,7 +174,7 @@ pub struct Options {
     animals_leap: Option<f32>,
     /// Where a flock of geese is that flies south.
     flock: Option<glam::Vec3>,
-    /// Look at the nest of such a bird, after waiting: the one with the most in it.
+    /// Look at the nest of this kind of bird, after waiting: the one with the most in it.
     nest: Option<Kind>,
     /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
     hive: Option<(f32, f32)>,
@@ -189,12 +201,14 @@ pub struct Options {
     burrow: Option<(Kind, (f32, f32))>,
 }
 
+/// So many numbers, with commas in between.
+fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Option<[T; N]> {
+    s.split(',').map(|n| n.parse().ok()).collect::<Option<Vec<_>>>()?.try_into().ok()
+}
+
 impl Options {
     pub fn parse(args: &[String]) -> Option<Self> {
-        let pair = |s: &str| {
-            let (a, b) = s.split_once(',')?;
-            Some((a.parse::<f32>().ok()?, b.parse::<f32>().ok()?))
-        };
+        let pair = |s: &str| numbers::<f32, 2>(s).map(<(f32, f32)>::from);
         // Like `stone,1,2,3,4,5,6;air,7,8,9,7,8,9`, or `@` and the name of a file with that in it.
         let boxes = |s: &str| {
             let file = s.strip_prefix('@').map(std::fs::read_to_string).transpose().ok()?;
@@ -204,8 +218,7 @@ impl Options {
                 .split(';')
                 .map(|part| {
                     let (block, rest) = part.split_once(',')?;
-                    let numbers: Vec<i32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    let [a, b, c, d, e, f] = numbers[..] else { return None };
+                    let [a, b, c, d, e, f] = numbers(rest)?;
                     let (from, to) = (glam::IVec3::new(a, b, c), glam::IVec3::new(d, e, f));
                     Some((taiga_sim::Block::named(block)?, from.min(to), from.max(to)))
                 })
@@ -222,14 +235,8 @@ impl Options {
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
                 "--land" => options.land = Some(value.clone()),
-                "--eye" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.eye = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
-                }
-                "--flock" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.flock = Some(<[f32; 3]>::try_from(numbers).ok()?.into());
-                }
+                "--eye" => options.eye = Some(numbers::<f32, 3>(value)?.into()),
+                "--flock" => options.flock = Some(numbers::<f32, 3>(value)?.into()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--wait" => options.wait = Some(value.parse().ok()?),
                 "--still" => options.still = value.parse().ok()?,
@@ -256,10 +263,7 @@ impl Options {
                         options.animals.push((Kind::named(kind)?, numbers, height));
                     }
                 }
-                "--walker" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.walker = Some(numbers.try_into().ok()?);
-                }
+                "--walker" => options.walker = Some(numbers(value)?),
                 // Like `3,5,180,0,walk,fur coat,stone axe;4,5,0,-10,use,bow`.
                 "--friends" => {
                     for friend in value.split(';') {
@@ -291,19 +295,19 @@ impl Options {
                 "--weather" => options.weather = Some(taiga_sim::Forced::named(value)?),
                 "--write" => options.write = Some(value.clone()),
                 "--globe-far" => options.globe_far = Some(value.parse().ok()?),
-                "--ground" => {
-                    let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.ground = Some(numbers.try_into().ok()?);
-                }
-                "--sled" => {
-                    let numbers: Vec<f32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.sled = Some(numbers.try_into().ok()?);
-                }
+                "--ground" => options.ground = Some(numbers(value)?),
+                "--sled" => options.sled = Some(numbers(value)?),
                 // Like `3.5,-2.5,90,4;5.5,-2.5,90,0`.
                 "--carts" => {
-                    for cart in value.split(';') {
-                        let numbers: Vec<f32> = cart.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                        options.carts.push(numbers.try_into().ok()?);
+                    options.carts.extend(value.split(';').map(numbers).collect::<Option<Vec<_>>>()?);
+                }
+                // Like `3.5,-2.5,90,cccccccc,cchh`, where the last car has two chests.
+                "--trains" => {
+                    for train in value.split(';') {
+                        let mut parts = train.split(',');
+                        let mut number = || parts.next()?.parse().ok();
+                        let at = [number()?, number()?, number()?];
+                        options.trains.push((at, parts.map(String::from).collect()));
                     }
                 }
                 "--carts-ridden" => {
@@ -314,6 +318,15 @@ impl Options {
                     });
                 }
                 "--animals-age" => options.animals_age = Some(value.parse().ok()?),
+                "--dragons-age" => options.dragons_age = Some(value.parse().ok()?),
+                // Like `cold,1.5,0,-0.3,-1`.
+                "--dragons-attack" => {
+                    let (strike, rest) = value.split_once(',')?;
+                    let numbers: Vec<f32> = rest.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+                    let [time, x, y, z] = numbers[..] else { return None };
+                    let way = glam::Vec3::new(x, y, z).try_normalize()?;
+                    options.dragons_attack = Some(Attack { strike: Strike::named(strike)?, time, way });
+                }
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-carry" => options.animals_carry = Some(Block::named(value)?),
@@ -335,10 +348,7 @@ impl Options {
                 "--turn" => options.turn = Some(pair(value)?),
                 "--throw" => options.throw = Some(value.parse().ok()?),
                 "--cast" => options.cast = Some(value.parse().ok()?),
-                "--clear" => {
-                    let numbers: Vec<i32> = value.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
-                    options.clear = Some(numbers.try_into().ok()?);
-                }
+                "--clear" => options.clear = Some(numbers(value)?),
                 "--grow" => {
                     for tree in value.split(';') {
                         let parts = tree.split(',').collect::<Vec<_>>();
@@ -352,6 +362,7 @@ impl Options {
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
+                "--out-for" => options.out_for = Some(value.parse().ok()?),
                 "--hurt" => options.hurt = Some(pair(value)?),
                 "--wear" => options.wear = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--off-hand" => options.off_hand = Some(Item::named(value)?),
@@ -419,6 +430,16 @@ impl Options {
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
+                        "hardcore" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.rules.hardcore = true;
+                            Screen::Menu(menu)
+                        }
+                        "cheats" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.rules.cheats = true;
+                            Screen::Menu(menu)
+                        }
                         "named" => {
                             let mut menu = Menu::new(Page::New, Settings::default());
                             menu.type_in("Long winter");
@@ -490,14 +511,18 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
                     if block.fire() > 0.0 {
                         sim.fires.insert(p, 300.0);
                     }
+                    if let Some(size) = block.engine() {
+                        let engine = taiga_sim::engines::Engine::new(glam::IVec3::Z, size.holds() * 0.7);
+                        sim.put_engine(p, size, engine);
+                    }
                     if let Some(combs) = block.combs().filter(|_| block.is_beehive()) {
                         // With bees in it.
                         let mut hive = taiga_sim::bees::Hive::built(p);
                         (hive.bees, hive.honey) = (true, f32::from(combs) + 0.5);
                         sim.hives.push(hive);
                     }
-                    if block.torch().is_some_and(|t| t.lit) {
-                        sim.torches.insert(p, Placed { left: 200.0, lit: true });
+                    if let Some(torch) = block.torch().filter(|t| t.lit) {
+                        sim.torches.insert(p, Placed { kind: torch.kind, left: 200.0, lit: true });
                     }
                 }
             }
@@ -508,9 +533,34 @@ fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
 /// Put crates full of logs on a sled.
 fn load(sled: &mut Sled, crates: usize) {
     for place in sled.crates.iter_mut().take(crates) {
-        let mut stored = Stored::new(Item::Block(Block::SpruceLog));
-        stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / stored.item.weight()) as u32 });
-        *place = Some(Loaded { stored: Some(stored) });
+        *place = Some(full_crate(Item::Block(Block::SpruceLog)));
+    }
+}
+
+/// Put a train on rails that are there, and are straight.
+fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
+    let back = Sled::turn(yaw.to_radians()) * glam::Vec3::Z;
+    let has_engine = cars.first().is_none_or(|first| !first.starts_with('x'));
+    for i in 0..=cars.len() {
+        let at = glam::Vec3::new(x, 0.0, z) + back * 4.0 * i as f32;
+        let (cell_x, cell_z) = (at.x.floor() as i32, at.z.floor() as i32);
+        let top = sim.world.prepare(cell_x, cell_z).y;
+        let is_rails = |y: &i32| sim.world.block(cell_x, *y, cell_z).is_some_and(|b| b.rails().is_some());
+        let y = (0..=top as i32).rev().find(is_rails).map_or(top, |y| y as f32);
+        let mut car = Sled::at(at.with_y(y + 0.1), yaw.to_radians());
+        car.kind = if i == 0 { SledKind::EngineCar } else { SledKind::TrainCar };
+        car.links = [i > 0, i < cars.len()].map(|is| if is { Link::Coupled } else { Link::Open });
+        car.motor = (i == 0 && has_engine).then(|| Motor::new(ENGINE.holds() * 0.7));
+        let holds = if i == 0 { "" } else { cars[i - 1].trim_start_matches('x') };
+        load(&mut car, holds.len());
+        for (place, what) in car.crates.iter_mut().zip(holds.chars()) {
+            match what {
+                'c' => {}
+                'h' => *place = Some(Loaded { stored: None, chest: Some(Box::default()) }),
+                _ => *place = None,
+            }
+        }
+        sim.sleds.push(car);
     }
 }
 
@@ -736,7 +786,7 @@ pub fn take(options: &mut Options) {
     if let Some(kind) = options.nest {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
         options.eye = Some(eye);
-        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+        sim.player.look_along(look);
     }
     if let Some((far, robbed)) = options.hive {
         let count = sim.hives.len();
@@ -749,7 +799,7 @@ pub fn take(options: &mut Options) {
         let eye = hive.middle() + away.normalize() * far + glam::Vec3::Y * -1.2;
         let look = (hive.middle() - eye).normalize();
         options.eye = Some(eye.raw());
-        (sim.player.yaw, sim.player.pitch) = (look.x.atan2(-look.z), look.y.asin());
+        sim.player.look_along(look);
         pass(&mut sim, TICK);
     }
     if !options.then_put.is_empty() {
@@ -772,9 +822,10 @@ pub fn take(options: &mut Options) {
         viewer.settle(&sim);
     }
     if let Some(progress) = options.dig {
-        while sim.hands.progress < progress {
+        let done = |sim: &Sim| sim.carcass_in_reach().map_or(sim.hands.progress, |i| sim.animals.all[i].cut);
+        while done(&sim) < progress {
             sim.tick(&Input { dig: true, ..Default::default() });
-            assert!(sim.hands.progress > 0.0, "there's nothing to dig, or it broke");
+            assert!(done(&sim) > 0.0, "there's nothing to dig, or it broke");
         }
     }
     if let Some(seconds) = options.asleep {
@@ -790,6 +841,10 @@ pub fn take(options: &mut Options) {
     }
     if let Some(warmth) = options.warmth {
         sim.vitals.warmth = warmth;
+    }
+    if let Some(seconds) = options.out_for {
+        (sim.death, sim.out_for) = (Some("You froze to death."), seconds);
+        (sim.vitals.health, sim.vitals.warmth) = (0.0, 0.0);
     }
     if let Some((ago, health)) = options.hurt {
         (sim.since_hurt, sim.vitals.health) = (ago, health);
@@ -827,13 +882,17 @@ pub fn take(options: &mut Options) {
         animal.yaw = yaw.to_radians();
         if let Some(rises) = options.animals_leap {
             animal.leap = Some(0.5);
-            animal.velocity = glam::Vec3::new(animal.yaw.sin() * 3.0, rises, -animal.yaw.cos() * 3.0);
+            animal.velocity = (taiga_sim::heading::ahead(animal.yaw) * 3.0).with_y(rises);
         }
         if let Some(milk) = options.animals_milk.filter(|_| !young) {
             (animal.life.tame, animal.life.milk) = (true, milk);
         }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);
+        }
+        if kind == Kind::IceDragon {
+            animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));
+            animal.attack = options.dragons_attack;
         }
         animal.health = health * animal.life.health(kind);
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
@@ -860,7 +919,10 @@ pub fn take(options: &mut Options) {
         load(&mut cart, crates as usize);
         sim.sleds.push(cart);
     }
-    if !options.carts.is_empty() {
+    for (at, cars) in &options.trains {
+        put_train(&mut sim, *at, cars);
+    }
+    if !options.carts.is_empty() || !options.trains.is_empty() {
         // Until they've turned along with the rails.
         pass(&mut sim, 0.1);
     }
@@ -889,7 +951,7 @@ pub fn take(options: &mut Options) {
     options.boats.iter().for_each(|boat| boat.launch(&mut sim, &mut rowers));
     if let Some(by_player) = options.carts_ridden {
         let mut riders = by_player.then_some(sim.id).into_iter().chain(&mut rowers);
-        for cart in sim.sleds.iter_mut().filter(|s| s.wheels && s.crates.iter().all(Option::is_none)) {
+        for cart in sim.sleds.iter_mut().filter(|s| s.kind.has_wheels() && s.crates.iter().all(Option::is_none)) {
             cart.rider = riders.next();
         }
         pass(&mut sim, 0.5);
@@ -985,7 +1047,8 @@ pub fn take(options: &mut Options) {
 
     let texture = picture(&device, (width, height));
     if let Some(items) = &options.chest {
-        sim.open_chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p) == Some(Block::Chest));
+        let chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p) == Some(Block::Chest));
+        sim.open_chest = chest.map(taiga_sim::OpenChest::At);
         assert!(sim.open_chest.is_some(), "there's no chest");
         for &(item, count) in items {
             let free = sim.inventory.slots().iter().position(Option::is_none).expect("there's room");
@@ -1139,6 +1202,12 @@ pub fn take_geothermal(file: &str, seed: u32) {
 pub fn take_world(file: &str, seed: u32, hour: f64) {
     let land = taiga_sim::Land::new(seed);
     let pixels = crate::map::draw_world(&land, hour / 24.0 * DAY, WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
+/// Draw the weather of the whole world, after so many hours.
+pub fn take_weather(file: &str, seed: u32, hour: f64) {
+    let pixels = crate::map::draw_weather(seed, hour / 24.0 * DAY, WORLD as usize);
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 

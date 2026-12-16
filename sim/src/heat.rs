@@ -7,8 +7,8 @@
 //!   beside them (`sideways.rs`). That's what heat from rooms goes to.
 //! - Flames and the sun radiate heat (`flames.rs`, `sun.rs`): that doesn't warm the air, but goes straight to whatever they
 //!   can see. None of it is lost: what it runs into gets it, or the air in front of that. Glass lets the sun's through, so a
-//!   room with a glass roof gets warm from what it shines on in there. Frost walkers are like a few campfires that give off
-//!   less than no heat, so they take it from the same places.
+//!   room with a glass roof gets warm from what it shines on in there. Frost walkers and the breath of ice dragons are
+//!   like campfires that give off less than no heat, so they take it from the same places.
 //!
 //! The rest of the game only needs three things of it:
 //!
@@ -66,6 +66,8 @@ pub(crate) struct Warm {
     pub heat: f32,
     /// Where it radiates from, if it does, like flames.
     pub flame: Option<Point>,
+    /// How much smoke it makes, next to a campfire.
+    pub smoke: f32,
     /// Burrows aren't simulated just because something lives there: there are too many.
     pub in_burrow: bool,
 }
@@ -98,6 +100,13 @@ impl Default for Here {
             water: 0.0,
             rained_on: 0.0,
         }
+    }
+}
+
+#[cfg(test)]
+impl Here {
+    pub(crate) fn in_room(i: usize) -> Self {
+        Self { place: Some(i), ..Self::default() }
     }
 }
 
@@ -162,6 +171,11 @@ impl Heat {
     /// The one the player is in.
     pub fn room(&self) -> Option<&Room> {
         self.here.place.map(|i| &self.rooms[i])
+    }
+
+    /// The player goes. There are other rooms by the time they're back.
+    pub(crate) fn leave_room(&mut self) {
+        self.here.place = None;
     }
 
     /// Those that are simulated.
@@ -265,6 +279,9 @@ impl Heat {
         for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if let Some(i) = find(w.pos, &mut rooms) {
                 rooms[i].heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
+                if w.smoke > 0.0 {
+                    rooms[i].add_smoke(w.pos, w.smoke);
+                }
             } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT {
                 // Torches hardly matter to what's around them.
                 open_fires.push(w.pos);

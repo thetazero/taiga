@@ -49,8 +49,7 @@ fn click(sim: &mut Sim, feet: IVec3, slot: usize) {
 /// The same, holding the button for a number of ticks.
 fn press(sim: &mut Sim, feet: IVec3, slot: usize, ticks: u32) {
     sim.inventory.select(slot);
-    let to: Vec3 = ((feet + CRATE).as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at((feet + CRATE).as_vec3() + 0.5);
     for _ in 0..ticks {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
@@ -201,8 +200,7 @@ fn rock_salt_is_dug_for_salt() {
     let (mut sim, feet) = room(DAY / 2.0);
     sim.inventory.add(Item::Pick, 1);
     sim.world.set(feet + CRATE, Block::RockSalt);
-    let to: Vec3 = ((feet + CRATE).as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at((feet + CRATE).as_vec3() + 0.5);
     for _ in 0..120 {
         if sim.world.at(feet + CRATE) == Some(Block::RockSalt) {
             sim.tick(&Input { dig: true, ..Default::default() });
@@ -377,13 +375,12 @@ fn dried_grain_is_ground() {
     sim.world.set(feet + CRATE, Block::Mill);
     sim.inventory.add(Item::DriedGrain, 3);
     sim.inventory.select(0);
-    let to = ((feet + CRATE).as_vec3() + Vec3::new(0.5, 0.1, 0.5) - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at((feet + CRATE).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flour)), (2, 1));
 }
 
-/// On flat ground with a row of something to pick, looking at the first.
+/// In a closed room with a row of something to pick.
 fn row(block: Block) -> (Sim, [IVec3; 3]) {
     let (mut sim, feet) = room(DAY / 2.0);
     let cells = [0, 1, 2].map(|x| feet + IVec3::new(x, 0, 2));
@@ -395,8 +392,7 @@ fn row(block: Block) -> (Sim, [IVec3; 3]) {
 }
 
 fn look_at(sim: &mut Sim, p: IVec3) {
-    let to = (p.as_vec3() + Vec3::new(0.5, 0.2, 0.5) - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
 }
 
 #[test]

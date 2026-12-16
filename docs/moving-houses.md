@@ -8,7 +8,7 @@ A world is a `.taiga` file, which also has the land that was generated in it. Ol
 
 For a `.taiga` file, or if there's a `.land` file next to the save, there's nothing to do. Copy both. But if the save is from before there were any, and was opened since, that file has land of then: leave it out of the copy.
 
-World generation is what's in `sim/src/generate.rs`, `rivers.rs`, `noise.rs` and `caves.rs`. If it has changed since the save was last played (look at when the file was changed, and at `git log` for those files), generate its land with the last version it was played on:
+World generation is what's in `sim/src/generate.rs` and the modules it uses, like `rivers.rs`, `noise.rs` and `caves.rs`. If it has changed since the save was last played (look at when the file was changed, and at `git log` for those files), generate its land with the last version it was played on:
 
 ```
 tools/old-land.sh COMMIT SAVE land.txt
@@ -49,7 +49,7 @@ taiga house move --save SAVE [--land land.txt] --from X,Z,X,Z [--seed SEED] --at
 - `--at` is where the middle of `--from` goes, and `--turns` how many quarter turns to the right.
 - It's put level with most of the ground there. `--up` is for when that isn't right: how much higher than in the old world.
 - The ground is raised or lowered to meet it, and trees in the way are gone.
-- It brings the blocks, what's in crates and on racks, the bed, fires, torches, crops, items lying there and how warm it is, the date, and everyone who ever played there, with their inventory, health and bed. Snow is as it should be in the new world, but never indoors. Animals, marks on the map, and things built or dropped elsewhere, stay behind.
+- It brings the blocks, what's in crates and chests and on racks, the bed, fires, engines, torches, crops, items lying there, sleds, carts, boats, bees in beehives, tame animals and how warm it is, the date, whether the world is hardcore and has cheats on, and everyone who ever played there, with their inventory, health and bed. Snow is as it should be in the new world, but never indoors. Wild animals, marks on the map, and things built or dropped elsewhere, stay behind.
 - The world knows everyone by the `player.txt` in their game's folder. Whoever plays from a new folder has to take theirs along, or they start as someone new, with nothing.
 - `NEW` mustn't exist yet, and ends in `.taiga`.
 

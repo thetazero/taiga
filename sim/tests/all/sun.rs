@@ -15,7 +15,8 @@ fn sunny(sim: &Sim, after: u32) -> f64 {
     f64::from(days.max_by(|a, b| all_day(a).total_cmp(&all_day(b))).expect("there are some")) * DAY
 }
 
-/// Flat land on a sunny day, and a room on it with walls of planks, 7 by 3 by 7 blocks inside. Returns the middle of that.
+/// Flat land on a sunny day, and a room on it with walls of planks, 7 by 3 by 7 blocks inside. Returns the middle of
+/// that, and when the day begins.
 fn room(roof: Block) -> (Sim, IVec3, f64) {
     let mut sim = common::new(3);
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);

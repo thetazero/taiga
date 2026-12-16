@@ -1,6 +1,6 @@
 //! Carts roll on rails, with crates on them.
 
-use crate::common;
+use crate::common::{self, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::food::{Batch, CRATE_HOLDS, Stored};
 use taiga_sim::{Block, Input, Item, Player, Point, Sim, Sled};
@@ -31,34 +31,26 @@ fn walk(sim: &mut Sim, walk: Vec2, seconds: f32) {
     }
 }
 
-fn look_at(sim: &mut Sim, p: Vec3) {
-    let to = (p - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
-}
-
-fn hold(sim: &mut Sim, item: Item) {
-    assert!(sim.inventory.take_in_hand(item), "there's no {item:?}");
-}
-
 /// Use what's in hand at a point.
 fn use_at(sim: &mut Sim, p: Vec3) {
-    look_at(sim, p);
+    sim.player.look_at(p);
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());
 }
 
 /// Lay rails from the cell ahead of the player, so many away from them.
-fn lay(sim: &mut Sim, first: IVec3, count: i32) {
+fn lay(sim: &mut Sim, first: IVec3, count: i32, rails: Block) {
     for i in 0..count {
-        sim.world.set(first - IVec3::Z * i, Block::Rails);
+        sim.world.set(first - IVec3::Z * i, rails);
     }
 }
 
 fn load(sled: &mut Sled) {
-    for place in &mut sled.crates {
+    let holds = sled.kind.holds();
+    for place in &mut sled.crates[..holds] {
         let mut stored = Stored::new(LOG);
         stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / LOG.weight()) as u32 });
-        *place = Some(taiga_sim::sleds::Loaded { stored: Some(stored) });
+        *place = Some(taiga_sim::sleds::Loaded { stored: Some(stored), chest: None });
     }
 }
 
@@ -84,14 +76,14 @@ fn carts_are_made_loaded_pushed_and_saved() {
     }
     assert_eq!(sim.inventory.count(RAILS), 8);
 
-    // Lay them walking backwards.
+    // Lay them one after another, away from the player.
     hold(&mut sim, RAILS);
     for i in 0..2 {
         use_at(&mut sim, (first - IVec3::Z * i).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
         assert_eq!(sim.world.at(first - IVec3::Z * i), Some(Block::Rails), "{i}");
         walk(&mut sim, Vec2::ZERO, 0.3);
     }
-    lay(&mut sim, first, 25);
+    lay(&mut sim, first, 25, Block::Rails);
     hold(&mut sim, Item::Cart);
     use_at(&mut sim, (first - IVec3::Z).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     assert_eq!((sim.sleds.len(), sim.inventory.count(Item::Cart)), (1, 0));
@@ -120,20 +112,20 @@ fn carts_are_made_loaded_pushed_and_saved() {
     let saved = common::load(&sim.save(), 4).unwrap();
     assert_eq!(saved.world.at(first), Some(Block::Rails));
     let (was, is) = (&sim.sleds[0], &saved.sleds[0]);
-    assert!(is.wheels && is.crates == was.crates && is.pos == was.pos, "{is:?}, not {was:?}");
+    assert!(is.kind == was.kind && is.crates == was.crates && is.pos == was.pos, "{is:?}, not {was:?}");
 }
 
 /// How far a full cart gets that's pushed for a few seconds.
 fn pushed(rails: bool, snow: u8) -> f32 {
     let (mut sim, first) = flat();
     if rails {
-        lay(&mut sim, first, 25);
+        lay(&mut sim, first, 25, Block::SteelRails);
     }
     for i in 0..if snow > 0 { 25 } else { 0 } {
         let at = first - IVec3::Z * i;
         // They go around what was there.
         sim.world.set(at, Block::of_snow(snow, false));
-        sim.world.set(at, Block::Rails);
+        sim.world.set(at, Block::SteelRails);
         assert_eq!(sim.world.buried(at), snow);
     }
     put_cart(&mut sim, first - IVec3::Z, true);
@@ -151,7 +143,7 @@ fn it_takes_rails_that_are_clear() {
 #[test]
 fn carts_push_each_other() {
     let (mut sim, first) = flat();
-    lay(&mut sim, first, 12);
+    lay(&mut sim, first, 12, Block::SteelRails);
     // Nothing gets past this.
     sim.world.set(first - IVec3::Z * 12, Block::Stone);
     for i in [1, 2, 4] {
@@ -201,13 +193,13 @@ fn carts_roll_down_and_around() {
 #[test]
 fn rails_fall_off_what_is_dug_away() {
     let (mut sim, first) = flat();
-    lay(&mut sim, first, 2);
+    lay(&mut sim, first, 2, Block::Rails);
     sim.inventory.add(Item::Shovel, 1);
     hold(&mut sim, Item::Shovel);
     // From the side of it.
     sim.world.set(first + IVec3::new(0, -1, 1), Block::Air);
     sim.player.pos.z += 1.2;
-    look_at(&mut sim, first.as_vec3() + Vec3::new(0.5, -0.4, 1.0));
+    sim.player.look_at(first.as_vec3() + Vec3::new(0.5, -0.4, 1.0));
     for _ in 0..60 {
         sim.tick(&Input { dig: true, ..Default::default() });
         if sim.world.at(first - IVec3::Y) == Some(Block::Air) {
@@ -220,11 +212,34 @@ fn rails_fall_off_what_is_dug_away() {
     assert_eq!(dropped + sim.inventory.count(RAILS), 1);
 }
 
+#[test]
+fn rails_break_under_what_is_too_heavy() {
+    let (mut sim, first) = flat();
+    lay(&mut sim, first, 2, Block::SteelRails);
+    (2..6).for_each(|i| sim.world.set(first - IVec3::Z * i, Block::Rails));
+    put_cart(&mut sim, first - IVec3::Z, true);
+    sim.player.yaw = 0.0;
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    assert!((0..6).all(|i| sim.world.at(first - IVec3::Z * i).unwrap().rails().is_some()), "steel holds it");
+    for _ in 0..40 {
+        walk(&mut sim, Vec2::Y, 0.1);
+        if sim.world.at(first - IVec3::Z * 2) == Some(Block::Air) {
+            break;
+        }
+    }
+    walk(&mut sim, Vec2::ZERO, 0.5);
+    let left = [1, 2, 3].map(|i| sim.world.at(first - IVec3::Z * i).unwrap());
+    assert_eq!(left, [Block::SteelRails, Block::Air, Block::Rails]);
+    assert!(sim.sleds[0].pos.y - (first.y as f32) < 0.05, "it stands on the ground");
+    let dropped: u32 = sim.drops.iter().filter(|d| d.item == RAILS).map(|d| d.batch.count).sum();
+    assert_eq!(dropped + sim.inventory.count(RAILS), 1);
+}
+
 /// Getting in, along a bend, to the side at a junction, under what's too low, and out again.
 #[test]
 fn players_ride_in_carts() {
     let (mut sim, first) = flat();
-    lay(&mut sim, first, 12);
+    lay(&mut sim, first, 12, Block::Rails);
     let bend = first - IVec3::Z * 12;
     for x in 0..10 {
         sim.world.set(bend + IVec3::X * x, Block::RailsX);
@@ -240,7 +255,7 @@ fn players_ride_in_carts() {
     let rider = |sim: &Sim| sim.sleds[0].rider;
 
     // Who crouches takes its rope, and lets go of it.
-    look_at(&mut sim, frame);
+    sim.player.look_at(frame);
     for holds in [true, false] {
         sim.tick(&Input { use_held: true, crouch: true, ..Default::default() });
         sim.tick(&Input { crouch: true, ..Default::default() });
@@ -253,7 +268,7 @@ fn players_ride_in_carts() {
     let saved = common::load(&sim.save(), 4).unwrap();
     assert!(saved.player.seated && saved.sleds[0].rider == Some(saved.id));
     // Nobody takes it apart under them.
-    look_at(&mut sim, frame);
+    sim.player.look_at(frame);
     (0..60).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
     assert_eq!(sim.sleds.len(), 1);
 

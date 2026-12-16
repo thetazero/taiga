@@ -7,11 +7,12 @@
 //! That's worked out in the background. The water itself is blocks, like everywhere: they're changed to what it's come
 //! to, except near the player, where water really moves.
 
+use crate::FLAT_SIDES;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::places::{Place, PlaceSet, Places};
-use crate::rivers::Stretch;
+use crate::rivers::{self, Stretch, ragged_by};
 use crate::torus::{AROUND, off, off_flat};
 use crate::water::{Flow, Kind, PART};
 use crate::{Block, Land, World};
@@ -47,9 +48,7 @@ const SOAKS: f32 = 0.01;
 /// How many chunks are changed at a time.
 const CHUNKS: usize = 4;
 
-const SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
-
-/// An open space in a column, named by its lowest cell, and what's over its highest.
+/// An open space in a column, named by its lowest cell.
 type Space = IVec3;
 
 fn column(p: IVec3) -> IVec2 {
@@ -125,7 +124,7 @@ impl Ground {
     fn beside(&mut self, s: Space) -> Vec<Space> {
         let ceiling = self.space(s).0;
         let mut beside = Vec::new();
-        for side in SIDES {
+        for side in FLAT_SIDES {
             let to = s + side;
             let open = self.spaces(column(to)).iter().filter(|f| f.0.max(s.y) < f.1.min(ceiling));
             beside.extend(open.map(|f| to.with_y(f.0)));
@@ -297,7 +296,7 @@ impl Builder {
         let mut nearest: Places<IVec2, f32> = Places::default();
         for (i, stretch) in self.ground.land.terrain.stretches(id).into_iter().enumerate() {
             let Stretch { from, to, half, .. } = stretch;
-            let wide = half + (half * 0.35).min(1.6) + 0.5;
+            let wide = half + ragged_by(half) + 0.5;
             let (low, high) = ((from.min(to) - wide).floor().as_ivec2(), (from.max(to) + wide).ceil().as_ivec2());
             for c in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| IVec2::new(x, z))) {
                 let away = away(c, &stretch) - half;
@@ -343,7 +342,7 @@ impl Builder {
                 self.model.runs[run].altered = true;
                 return;
             }
-            next.extend(SIDES.map(|s| c + column(s)));
+            next.extend(FLAT_SIDES.map(|s| c + column(s)));
         }
     }
 
@@ -357,7 +356,7 @@ impl Builder {
             let start = if comes_to && gives == 0 {
                 self.ground.under(at, level)
             } else if comes_to || run.altered && gives > 0 {
-                let spring = SIDES.map(|s| at + column(s)).map(|c| self.ground.under(c, level));
+                let spring = FLAT_SIDES.map(|s| at + column(s)).map(|c| self.ground.under(c, level));
                 spring.into_iter().flatten().filter(|s| s.y >= level - 3).min_by_key(|s| s.y)
             } else {
                 continue;
@@ -651,11 +650,8 @@ impl Builder {
 
 /// How far a column is from the middle of a river.
 fn away(c: IVec2, stretch: &Stretch) -> f32 {
-    let (a, b) = (stretch.from, stretch.to);
-    let near = a.floor().as_ivec2();
-    let p = (near + off_flat(c, near)).as_vec2() + 0.5;
-    let along = ((p - a).dot(b - a) / (b - a).length_squared().max(0.01)).clamp(0.0, 1.0);
-    p.distance(a.lerp(b, along))
+    let near = stretch.from.floor().as_ivec2();
+    stretch.away((near + off_flat(c, near)).as_vec2() + 0.5)
 }
 
 impl Model {
@@ -850,7 +846,7 @@ impl Courses {
             }
             let spaces: PlaceSet<Space> = pond.spaces.iter().copied().collect();
             for (_, share, path) in &pond.outs {
-                let half = 0.4 + 0.7 * (pond.goes() * share).sqrt();
+                let half = rivers::half(pond.goes() * share);
                 let wide = half as i32;
                 for s in path.iter().filter(|s| s.y == pond.level) {
                     let around = (-wide..=wide).flat_map(|x| (-wide..=wide).map(move |z| IVec3::new(x, 0, z)));

@@ -7,11 +7,7 @@ fn flat() -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
-        for y in -4..70 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 3, -4..70, Block::Dirt);
     (sim, feet)
 }
 

@@ -26,10 +26,12 @@ use crate::heat;
 use crate::ice::Melting;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
-use crate::sleds::Puller;
+use crate::sleds::{Puller, SledKind};
+use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
+use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
-use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Sim, Sown, World, young};
+use crate::{Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, young};
 use glam::{DVec2, DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -264,6 +266,8 @@ impl Sim {
         State {
             version: VERSION,
             seed: world.seed(),
+            hardcore: self.rules.hardcore,
+            cheats: self.rules.cheats,
             time: self.time,
             pos: p.body.unwrap_or(p.pos).into(),
             yaw: p.yaw,
@@ -274,6 +278,7 @@ impl Sim {
             warmth: v.warmth,
             food: v.food,
             death: self.death.map(Into::into),
+            died_at: self.died_at,
             winters: self.winters,
             won: self.won,
             bed: self.bed,
@@ -285,7 +290,12 @@ impl Sim {
             waypoints: waypoints(&self.waypoints),
             deaths: self.deaths.clone(),
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
-            torches: self.torches.iter().map(|(&at, t)| Torch { at, left: t.left, lit: t.lit }).collect(),
+            engines: self.engines.iter().map(|(&at, e)| Engine { at, way: e.way, fuel: e.fuel }).collect(),
+            torches: self
+                .torches
+                .iter()
+                .map(|(&at, t)| Torch { at, kind: t.kind.name().into(), left: t.left, lit: t.lit })
+                .collect(),
             crops: self
                 .crops
                 .iter()
@@ -306,7 +316,10 @@ impl Sim {
                 .map(|s| Sled {
                     pos: s.pos.into(),
                     yaw: s.yaw,
-                    wheels: s.wheels,
+                    kind: Some(s.item().name().into()),
+                    wheels: s.kind.has_wheels(),
+                    coupled: s.links.map(|link| link == Link::Coupled).into(),
+                    fuel: s.motor.map(|motor| motor.fuel),
                     rolling: s.rolling,
                     // Others come back later, with nothing in their hands.
                     pulled: s.pulled == Some(Puller::Player(self.id)),
@@ -327,6 +340,8 @@ impl Sim {
                 .animals
                 .all
                 .iter()
+                // Nothing is left of those.
+                .filter(|a| !a.eaten)
                 .map(|a| SavedAnimal {
                     kind: a.kind.name().into(),
                     pos: a.pos.into(),
@@ -337,6 +352,8 @@ impl Sim {
                     asleep: a.asleep,
                     life: life(a.life),
                     carries: a.carries.map(|b| b.name().into()),
+                    dead_for: a.dead_for,
+                    cut: a.cut,
                 })
                 .collect(),
             roamers,
@@ -484,6 +501,7 @@ impl Sim {
     }
 
     fn load_state(&mut self, state: &State, unclear: &mut Vec<String>) {
+        self.rules = Rules { cheats: state.cheats, hardcore: state.hardcore };
         self.time = state.time;
         // That's a bit over the ground.
         (self.player.pos, self.player.previous_pos) = (state.pos.into(), state.pos.into());
@@ -491,7 +509,7 @@ impl Sim {
         (self.vitals.health, self.vitals.warmth, self.vitals.food) = (state.health, state.warmth, state.food);
         if let Some(death) = &state.death {
             self.vitals.health = 0.0;
-            self.death = Some(death_named(death));
+            (self.death, self.died_at) = (Some(death_named(death)), state.died_at);
         }
         (self.winters, self.won, self.bed) = (state.winters, state.won, state.bed);
         fill(&mut self.inventory, &state.inventory, usize::MAX, unclear);
@@ -505,7 +523,12 @@ impl Sim {
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.deaths = state.deaths.clone();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
-        self.torches.extend(state.torches.iter().map(|t| (t.at, crate::torches::Placed { left: t.left, lit: t.lit })));
+        self.engines.extend(state.engines.iter().map(|e| (e.at, crate::engines::Engine::new(e.way, e.fuel))));
+        for t in &state.torches {
+            let kind = if t.kind.is_empty() { Some(TorchKind::Torch) } else { TorchKind::named(&t.kind) };
+            let Some(kind) = known(kind, &t.kind, unclear) else { continue };
+            self.torches.insert(t.at, Placed { kind, left: t.left, lit: t.lit });
+        }
         for c in &state.crops {
             let sown = if c.sown.is_empty() { Some(Sown::Barley) } else { Sown::named(&c.sown) };
             let Some(sown) = known(sown, &c.sown, unclear) else { continue };
@@ -523,12 +546,20 @@ impl Sim {
         for s in &state.sleds {
             let animal = (s.puller > 0).then_some(Puller::Animal(s.puller));
             let pulled = animal.or(s.pulled.then_some(Puller::Player(self.id)));
-            let mut sled =
-                crate::Sled { pulled, wheels: s.wheels, rolling: s.rolling, ..crate::Sled::at(s.pos, s.yaw) };
+            let kind = sled_kind(s, unclear);
+            let links = [s.coupled.0, s.coupled.1].map(|is| if is { Link::Coupled } else { Link::Open });
+            let mut sled = crate::Sled {
+                pulled,
+                kind,
+                links,
+                motor: s.fuel.map(Motor::new),
+                rolling: s.rolling,
+                ..crate::Sled::at(s.pos, s.yaw)
+            };
             for (place, saved) in sled.crates.iter_mut().zip(&s.crates) {
                 *place = saved.as_ref().map(|l| unloaded(l, unclear));
             }
-            sled.rider = (s.ridden && s.wheels).then_some(self.id);
+            sled.rider = (s.ridden && kind.has_wheels()).then_some(self.id);
             self.player.seated |= sled.rider.is_some();
             self.sleds.push(sled);
         }
@@ -576,6 +607,7 @@ impl Sim {
                 (a.pos.into(), a.pos.into(), a.yaw, a.health);
             animal.life = self.load_life(&a.life);
             animal.carries = carried(&a.carries, unclear);
+            (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             self.animals.all.push(animal);
         }
         for r in &state.roamers {
@@ -729,12 +761,23 @@ fn roamer(kind: Kind, pos: DVec2, food: f32, health: f32, of: young::Life) -> Sa
     SavedRoamer { kind: kind.name().into(), pos, food, health, hibernating: false, life: life(of), carries: None }
 }
 
+fn sled_kind(s: &Sled, unclear: &mut Vec<String>) -> SledKind {
+    let named = s.kind.as_ref().and_then(|name| known(Item::named(name), name, unclear)).and_then(SledKind::of);
+    named.unwrap_or(if s.wheels { SledKind::Cart } else { SledKind::Sled })
+}
+
 fn loaded(l: &crate::sleds::Loaded) -> Loaded {
-    Loaded { stored: l.stored.as_ref().map(stored) }
+    let (chest, room) = (l.chest.as_ref().map(|chest| slots(&chest.items)), l.chest.as_ref().and_then(|c| c.room));
+    Loaded { stored: l.stored.as_ref().map(stored), chest, room }
 }
 
 fn unloaded(l: &Loaded, unclear: &mut Vec<String>) -> crate::sleds::Loaded {
-    crate::sleds::Loaded { stored: l.stored.as_ref().and_then(|s| unstored(s, unclear)) }
+    let chest = l.chest.as_ref().map(|items| {
+        let mut chest = crate::Chest { room: l.room, ..Default::default() };
+        fill(&mut chest.items, items, CHEST_SLOTS, unclear);
+        Box::new(chest)
+    });
+    crate::sleds::Loaded { stored: l.stored.as_ref().and_then(|s| unstored(s, unclear)), chest }
 }
 
 fn unstored(s: &Stored, unclear: &mut Vec<String>) -> Option<food::Stored> {
@@ -811,6 +854,7 @@ fn guest(p: &Person) -> (Guest, Inventory) {
         warmth: p.vitals.warmth,
         food: p.vitals.food,
         death: p.death.map(Into::into),
+        died_at: p.died_at,
         winters: p.winters,
         won: p.won,
         bed: p.bed,
@@ -829,7 +873,7 @@ fn unguest(g: &Guest, unclear: &mut Vec<String>) -> Person {
     (p.vitals.health, p.vitals.warmth, p.vitals.food) = (g.health, g.warmth, g.food);
     if let Some(death) = &g.death {
         p.vitals.health = 0.0;
-        p.death = Some(death_named(death));
+        (p.death, p.died_at) = (Some(death_named(death)), g.died_at);
     }
     (p.winters, p.won, p.bed) = (g.winters, g.won, g.bed);
     fill(&mut p.inventory, &g.inventory, usize::MAX, unclear);
@@ -903,6 +947,15 @@ mod tests {
     }
     use crate::made;
 
+    #[test]
+    fn carts_from_before_there_were_trains_are_still_carts() {
+        let kind = |kind: Option<Name>, wheels| sled_kind(&Sled { kind, wheels, ..Sled::default() }, &mut Vec::new());
+        assert_eq!([false, true].map(|wheels| kind(None, wheels)), [SledKind::Sled, SledKind::Cart]);
+        for is in SledKind::ALL {
+            assert_eq!(kind(Some(is.item().name().into()), is.has_wheels()), is);
+        }
+    }
+
     /// Something of everything.
     fn everything() -> (State, Chunk) {
         let at = IVec3::new(3, 80, 5);
@@ -915,7 +968,7 @@ mod tests {
             ],
             old: vec![OldFood { item: n("berries"), rot: 0.5, count: 3 }],
         };
-        let loaded = Loaded { stored: Some(stored.clone()) };
+        let loaded = Loaded { stored: Some(stored.clone()), ..Loaded::default() };
         let seat = Fitting { seat: true, loaded: None };
         let section = Section { width: 2, hull: Some(n(Hull::Hide.name())), room: vec![Some(seat), None] };
         let out = IVec3::X;
@@ -923,6 +976,8 @@ mod tests {
         let state = State {
             version: 1,
             seed: 1,
+            hardcore: false,
+            cheats: false,
             time: 12_345.5,
             pos: DVec3::new(8.5, 90.0, 8.5),
             yaw: 1.0,
@@ -932,6 +987,7 @@ mod tests {
             warmth: 60.0,
             food: 70.0,
             death: None,
+            died_at: None,
             winters: 2,
             won: true,
             bed: Some(at),
@@ -943,7 +999,8 @@ mod tests {
             waypoints: vec![Waypoint { at: at.truncate(), sign: n("house"), name: "home sweet home".into() }],
             deaths: vec![at.truncate()],
             fires: vec![Fire { at, fuel: 100.0 }],
-            torches: vec![Torch { at, left: 50.0, lit: true }],
+            engines: vec![],
+            torches: vec![Torch { at, left: 50.0, lit: true, ..Torch::default() }],
             crops: vec![Crop { at, growth: 5.0, chill: 1.0, indoors: false, dark: false, ..Crop::default() }],
             crates: vec![Crate { at, stored }],
             chests: vec![Chest { at, items, room: Some(12.0) }],
@@ -1011,14 +1068,15 @@ mod tests {
         assert!(state == everything().0 && chunk == everything().1);
         let mut save = Save { state, chunks: [((0, 0), chunk)].into() };
         let (sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
-        // Berries have kinds since then, and there's more than barley.
-        let State { inventory, crates, chests, crops, .. } = &mut save.state;
+        // Berries have kinds since then, and there's more than barley, and than torches.
+        let State { inventory, crates, chests, crops, torches, .. } = &mut save.state;
         let items = [inventory].into_iter().chain(chests.iter_mut().map(|c| &mut c.items));
         let names =
             items.flat_map(|i| i.slots.iter_mut().map(|s| &mut s.item).chain(i.old.iter_mut().map(|o| &mut o.item)));
         let names = names.chain(crates.iter_mut().map(|c| &mut c.stored.item));
         names.filter(|n| *n == "berries").for_each(|n| *n = "blueberries".into());
         crops.iter_mut().for_each(|c| c.sown = "barley".into());
+        torches.iter_mut().for_each(|t| t.kind = "torch".into());
         assert_eq!(unclear, Vec::<String>::new());
         let (before, now) = (&save.state, sim.save().state);
         assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, before.bed));
@@ -1033,7 +1091,7 @@ mod tests {
         assert_eq!((&now.hives, &now.melting), (&before.hives, &before.melting));
         let now = &sim.save().chunks[&(0, 0)];
         let at = IVec3::new(3, 80, 5);
-        assert_eq!((now.block(at), now.block(at + IVec3::Y)), (Some("planks"), Some("block of ice")));
+        assert_eq!((now.block(at), now.block(at + IVec3::Y)), (Some("spruce planks"), Some("block of ice")));
         // It has grown since.
         let grown = &save.chunks[&(0, 0)].growing[0];
         assert!(now.growing.iter().any(|g| g.ground == grown.ground && g.species == grown.species));

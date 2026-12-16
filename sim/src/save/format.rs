@@ -85,6 +85,8 @@ saved! {
     State {
         version: u32,
         seed: u32,
+        hardcore: bool,
+        cheats: bool,
         time: f64,
         pos: DVec3,
         yaw: f32,
@@ -94,6 +96,8 @@ saved! {
         warmth: f32,
         food: f32,
         death: Option<Name>,
+        /// When that was, in real seconds since 1970.
+        died_at: Option<f64>,
         winters: u32,
         won: bool,
         bed: Option<IVec3>,
@@ -106,6 +110,7 @@ saved! {
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
         fires: Vec<Fire>,
+        engines: Vec<Engine>,
         torches: Vec<Torch>,
         crops: Vec<Crop>,
         crates: Vec<Crate>,
@@ -145,6 +150,8 @@ saved! {
         warmth: f32,
         food: f32,
         death: Option<Name>,
+        /// When that was, in real seconds since 1970.
+        died_at: Option<f64>,
         winters: u32,
         won: bool,
         bed: Option<IVec3>,
@@ -160,7 +167,9 @@ saved! {
     OldFood { item: Name, rot: f32, count: u32, }
     Waypoint { at: IVec2, sign: Name, name: String, }
     Fire { at: IVec3, fuel: f32, }
-    Torch { at: IVec3, left: f32, lit: bool, }
+    Engine { at: IVec3, way: IVec3, fuel: f32, }
+    /// `kind` is empty if it's a torch from before there were candles.
+    Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
     /// `sown` is empty if it's barley from before there was more.
     Crop { at: IVec3, sown: Name, growth: f32, chill: f32, indoors: bool, dark: bool, }
     Crate { at: IVec3, stored: Stored, }
@@ -182,14 +191,18 @@ saved! {
     }
     Batch { rot: f32, count: u32, }
     Chest { at: IVec3, items: Slots, room: Option<f32>, }
-    /// A crate that's on something.
-    Loaded { stored: Option<Stored>, }
-    /// Or a cart, if it has wheels. `pulled` is by the owner, and `puller` the `id` of the animal that does, if it isn't 0.
-    /// `ridden` is by the owner too.
+    /// A crate that's on something, or a chest.
+    Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, }
+    /// Or what it's carried as, if that's `kind`. Older saves only have `wheels`, which a cart has. `coupled` is whether
+    /// its front and its back are, and `fuel` what's in its engine, if it has one. `pulled` is by who's in
+    /// `State::player`, and `puller` the `id` of the animal that does, if it isn't 0. `ridden` is by that player too.
     Sled {
         pos: DVec3,
         yaw: f32,
+        kind: Option<Name>,
         wheels: bool,
+        coupled: (bool, bool),
+        fuel: Option<f32>,
         rolling: Vec3,
         pulled: bool,
         puller: u32,
@@ -219,6 +232,9 @@ saved! {
         asleep: bool,
         life: Life,
         carries: Option<Name>,
+        /// If it's a carcass.
+        dead_for: f32,
+        cut: f32,
     }
     /// A frost walker.
     SavedWalker { pos: DVec3, yaw: f32, formed: f32, }
@@ -249,7 +265,7 @@ fn is_grass(name: &str) -> bool {
 }
 
 impl Chunk {
-    /// The name of the block that's somewhere now, unless it's as it was generated.
+    /// The name of the block that's somewhere, if it's saved.
     pub fn block(&self, p: IVec3) -> Option<&str> {
         let instead = self.places.iter().position(|&at| at == within(p)).map(|i| self.blocks[i]);
         let mut left = crate::chunk::Chunk::index(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
@@ -287,7 +303,7 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires torches crops crates chests sleds boats drops heat animals walkers roamers burrows areas
+            waypoints deaths fires engines torches crops crates chests sleds boats drops heat animals walkers roamers burrows areas
             lodges nests hives bitten melting altered
         }
         lines.push(format!("state {rest:?}"));

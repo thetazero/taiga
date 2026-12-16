@@ -4,15 +4,16 @@
 //! This also knows what the land is like now where it isn't loaded, for what looks at it from afar: the map, the far
 //! view, and animals.
 
-use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
+use crate::lairs::Lair;
 use crate::places::PlaceSet;
 use crate::rivers::Spring;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
+use crate::{Block, Flat};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -167,7 +168,8 @@ impl Survey {
     fn to_bytes(&self) -> [Vec<u8>; 2] {
         let column = |c: &Column| {
             let ([a, b], [c_, d], [e, f]) = (c.y.to_le_bytes(), c.lowest.to_le_bytes(), c.level.to_le_bytes());
-            [a, b, c_, d, e, f, c.top as u8]
+            let [g, h] = (c.top as u16).to_le_bytes();
+            [a, b, c_, d, e, f, g, h]
         };
         let rest = wire::to_bytes(&(&self.trees, &self.grown, &self.springs));
         [self.columns.iter().flat_map(column).collect(), rest]
@@ -175,8 +177,8 @@ impl Survey {
 
     fn of_bytes(columns: &[u8], rest: &[u8]) -> Option<Self> {
         let (columns, more) = columns.as_chunks();
-        let column = |&[a, b, c, d, e, f, top]: &[u8; 7]| {
-            let [y, lowest, level] = [[a, b], [c, d], [e, f]].map(u16::from_le_bytes);
+        let column = |&[a, b, c, d, e, f, g, h]: &[u8; 8]| {
+            let [y, lowest, level, top] = [[a, b], [c, d], [e, f], [g, h]].map(u16::from_le_bytes);
             Some(Column { y, top: *Block::ALL.get(usize::from(top))?, lowest, level })
         };
         let columns = columns.iter().map(column).collect::<Option<Vec<_>>>()?;
@@ -212,8 +214,8 @@ impl Survey {
                 springs.push((p, column.top));
             }
             let above = &chunk.column(x, z)[column.y as usize + 1..];
-            let Some((species, tip)) = above.first().and_then(|&log| species(log, column.top)) else { continue };
-            let height = above.iter().take_while(|&&b| b == species.log()).count() as i32 + tip;
+            let Some(species) = above.first().and_then(|&log| species(log, column.top)) else { continue };
+            let height = above.iter().take_while(|&&b| b == species.log()).count() as i32 + species.tip();
             trees.push((Tree { x: p.x, y: p.y, z: p.z, height, species }, true));
         }
         Self { columns, trees, grown: Vec::new(), springs }
@@ -242,16 +244,16 @@ impl Survey {
     }
 }
 
-/// The species of a tree whose trunk starts with this block, on this ground, and how much of its height is only leaves.
-fn species(log: Block, ground: Block) -> Option<(Species, i32)> {
+/// The species of a tree whose trunk starts with this block, on this ground.
+fn species(log: Block, ground: Block) -> Option<Species> {
     Some(match log {
-        Block::SpruceLog => (Species::Spruce, 2),
-        Block::ThinBirchLog => (Species::Birch, 1),
-        Block::PineLog => (Species::Pine, 0),
-        Block::LarchLog => (Species::Larch, 1),
-        Block::ThinSpruceLog if ground == Block::BogMoss => (Species::BogSpruce, 1),
-        Block::ThinSpruceLog => (Species::YoungSpruce, 1),
-        Block::DeadLog => (Species::Dead, 0),
+        Block::SpruceLog => Species::Spruce,
+        Block::ThinBirchLog => Species::Birch,
+        Block::PineLog => Species::Pine,
+        Block::LarchLog => Species::Larch,
+        Block::ThinSpruceLog if ground == Block::BogMoss => Species::BogSpruce,
+        Block::ThinSpruceLog => Species::YoungSpruce,
+        Block::DeadLog => Species::Dead,
         _ => return None,
     })
 }
@@ -722,6 +724,13 @@ impl Land {
             }
         }
         leaves
+    }
+
+    /// The closest place to a point where a dragon lives, if there's one within so many blocks.
+    pub(crate) fn lair_near(&self, at: Flat, far: f32) -> Option<Lair> {
+        let lairs = self.terrain.lairs(at.z.floor() as i32, far.ceil() as i32);
+        let away = |l: &Lair| l.middle().xz().distance(at);
+        lairs.iter().copied().filter(|l| away(l) < far).min_by(|a, b| away(a).total_cmp(&away(b)))
     }
 
     /// The ways into the caves where a bear could sleep, if that's within so far of a point, the nearest first.

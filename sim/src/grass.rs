@@ -52,20 +52,19 @@ impl Block {
     }
 
     pub fn is_tall_grass(self) -> bool {
-        (Block::TallGrass1 as u8..=Block::TallGrassTop5 as u8).contains(&(self as u8))
+        self.nth(Block::TallGrass1, Block::TallGrassTop5).is_some()
     }
 
     /// How many layers of snow lie around it, 1 to 7, if it's snowy grass.
     pub fn snowy_grass(self) -> Option<u8> {
-        let first = Block::SnowyGrass1 as u8;
-        (first..=Block::SnowyGrass7 as u8).contains(&(self as u8)).then(|| self as u8 - first + 1)
+        Some(self.nth(Block::SnowyGrass1, Block::SnowyGrass7)? + 1)
     }
 
     /// Snowy grass among this many layers of snow: none of it is air, and a full block hides the grass.
     pub(crate) fn of_snowy_grass(layers: u8) -> Self {
         match layers {
             0 | 8.. => Block::of_snow(layers, false),
-            n => Self::ALL[(Block::SnowyGrass1 as u8 + n - 1) as usize],
+            n => Block::SnowyGrass1.plus(n - 1),
         }
     }
 
@@ -116,7 +115,8 @@ impl World {
 
     /// The same for a chunk, where it's the warmest.
     fn grass_age_in(&self, pos: ChunkPos) -> f64 {
-        self.grass_age_at(IVec3::new(pos.x * SIZE, 0, pos.z * SIZE))
+        let edge = |z: i32| self.grass_age_at(IVec3::new(pos.x * SIZE, 0, pos.z * SIZE + z));
+        edge(0).max(edge(SIZE - 1))
     }
 
     /// Let plants grow for a tick, but not in the cold.

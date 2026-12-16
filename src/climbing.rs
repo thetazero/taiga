@@ -1,8 +1,8 @@
 //! How hands and feet go on a ladder. They stay where they are on it while the body goes by, and then move on to the next
 //! rungs, a hand along with the foot of the other side. So it's all about how high someone is, whichever way they go.
 
-use glam::Vec3;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::PI;
+use taiga_sim::heading;
 use taiga_sim::ladders::Hold;
 
 /// How far they climb until a hand is back where it was, in blocks. It's a number of rungs, which are 0.25 apart.
@@ -38,21 +38,15 @@ pub fn smooth(part: f32) -> f32 {
     part * part * (3.0 - 2.0 * part)
 }
 
-/// How far to turn from one yaw to another, the short way, in radians.
-pub fn turns(from: f32, to: f32) -> f32 {
-    (to - from + PI).rem_euclid(TAU) - PI
-}
-
 /// The yaw of someone who looks at the wall of the ladder.
 pub fn yaw(hold: &Hold) -> f32 {
-    let on: Vec3 = hold.on.as_vec3();
-    on.x.atan2(-on.z)
+    heading::yaw(hold.on.as_vec3())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::IVec3;
+    use glam::{IVec3, Vec3};
 
     const FEET: std::ops::Range<i32> = -2000..2000;
 
@@ -87,13 +81,5 @@ mod tests {
             assert!(feet + hand(&hold, feet, 1.65, false).0 < 5.0, "at {feet}");
         }
         assert_eq!(hand(&hold, 1.0, 1.65, false).0, 1.65);
-    }
-
-    #[test]
-    fn turns_the_short_way() {
-        assert!((turns(0.1, TAU - 0.1) + 0.2).abs() < 1e-5);
-        for (on, look) in [(IVec3::NEG_Z, 0.0), (IVec3::X, PI / 2.0), (IVec3::NEG_X, -PI / 2.0)] {
-            assert!((yaw(&Hold { top: Vec3::ZERO.into(), on, firm: 1.0 }) - look).abs() < 1e-5);
-        }
     }
 }

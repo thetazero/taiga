@@ -33,8 +33,7 @@ fn light(sim: &mut Sim, fire: IVec3, fuel: f32) {
 }
 
 fn look_at(sim: &mut Sim, p: IVec3) {
-    let to = (p.as_vec3() + Vec3::new(0.5, 0.2, 0.5) - sim.player.eye(1.0)).normalize();
-    (sim.player.yaw, sim.player.pitch) = (to.x.atan2(-to.z), to.y.asin());
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
 }
 
 fn pass(sim: &mut Sim, seconds: f32, input: &Input) {
@@ -89,6 +88,7 @@ fn a_hearth_with_a_chimney_is_a_fireplace() {
     // How much warmer than outdoors the room and the back of the hearth are, and that a while after the fire went out.
     let warms = |of: Block| {
         let (mut sim, feet) = room(Block::SpruceLog);
+        sim.forced_weather = taiga_sim::Forced::named("overcast");
         let fire = fireplace(&mut sim, feet, of);
         light(&mut sim, fire, 300.0);
         pass(&mut sim, 280.0, &Input::default());

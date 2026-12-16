@@ -2,11 +2,12 @@
 
 use std::path::{Path, PathBuf};
 use taiga_sim::server::{Host, Start};
-use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, fits_password, worlds};
+use taiga_sim::{LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, worlds};
 
 const USAGE: &str = "\
-usage: taiga-server [WORLD.taiga] [--port PORT] [--password PASSWORD] [--seed SEED]
-       (runs a world for others to join, until it's stopped with Ctrl+C; if there's none in that file, it starts a new one)";
+usage: taiga-server [WORLD.taiga] [--port PORT] [--password PASSWORD] [--seed SEED] [--cheats] [--hardcore]
+       (runs a world for others to join, until it's stopped with Ctrl+C; if there's none in that file, it starts a new one.
+       --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
@@ -17,17 +18,21 @@ struct Options {
     password: Option<String>,
     /// Of a new world.
     seed: Option<u32>,
+    /// The same.
+    rules: Rules,
 }
 
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
-        let mut options = Self { file: None, port: PORT, password: None, seed: None };
+        let mut options = Self { file: None, port: PORT, password: None, seed: None, rules: Rules::default() };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--port" => options.port = args.next()?.parse().ok()?,
                 "--password" => options.password = Some(args.next()?.clone()),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
+                "--cheats" => options.rules.cheats = true,
+                "--hardcore" => options.rules.hardcore = true,
                 file if !file.starts_with('-') && options.file.is_none() => options.file = Some(file.into()),
                 _ => return None,
             }
@@ -48,10 +53,14 @@ fn run(options: Options) -> Result<(), String> {
         if options.seed.is_some() {
             return Err(format!("{} has its seed already", file.display()));
         }
+        if options.rules != Rules::default() {
+            let rules = Rules::file(&file);
+            return Err(format!("{} is there already: change its rules in {}", file.display(), rules.display()));
+        }
         Start::Load(file.clone())
     } else if file.extension().is_some_and(|e| e == worlds::EXTENSION) {
         eprintln!("Starting a new world in {}.", file.display());
-        Start::New(file.clone(), options.seed.unwrap_or_else(worlds::new_seed))
+        Start::New(file.clone(), options.seed.unwrap_or_else(worlds::new_seed), options.rules)
     } else {
         // It's more likely a typo.
         return Err(format!("there's no {}, and a new world has to end in .{}", file.display(), worlds::EXTENSION));
@@ -90,9 +99,18 @@ mod tests {
     #[test]
     fn options_are_understood() {
         let parse = |text: &str| Options::parse(&text.split_whitespace().map(String::from).collect::<Vec<_>>());
-        assert_eq!(parse(""), Some(Options { file: None, port: PORT, password: None, seed: None }));
-        let all = Options { file: Some("a.taiga".into()), port: 25000, password: Some("owl".into()), seed: Some(7) };
-        assert_eq!(parse("--port 25000 a.taiga --password owl --seed 7"), Some(all));
+        assert_eq!(
+            parse(""),
+            Some(Options { file: None, port: PORT, password: None, seed: None, rules: Rules::default() })
+        );
+        let all = Options {
+            file: Some("a.taiga".into()),
+            port: 25000,
+            password: Some("owl".into()),
+            seed: Some(7),
+            rules: Rules { cheats: true, hardcore: true },
+        };
+        assert_eq!(parse("--port 25000 a.taiga --password owl --hardcore --cheats --seed 7"), Some(all));
         assert!(
             ["--port", "--port x", "--password", "a.taiga b.taiga", "--help"].iter().all(|text| parse(text).is_none())
         );

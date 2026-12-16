@@ -2,25 +2,21 @@
 //! they're away. Far from the player that's simulated simply, in long steps.
 
 use crate::animals::{Kind, Random};
-use crate::beavers;
 use crate::chunk::SIZE;
-use crate::climate::{Season, WINTER, YEAR, latitude, season};
-use crate::fish;
+use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
 use crate::forage::{self, Plant};
-use crate::geese;
 use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
+use crate::lairs::Lair;
 use crate::lodges::{Lodges, Search};
 use crate::nests::{CLUTCH, HATCHES, Nest, SPOILS};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
-use crate::raptors;
-use crate::salmon;
 use crate::snow::{Past, settled};
 use crate::species::Food;
 use crate::torus::wrap_cell;
 use crate::young::Life;
-use crate::{Block, DAY, Flat, Land, Point, Weather};
+use crate::{Block, DAY, Flat, Land, Point, Weather, beavers, dragons, fish, geese, raptors, salmon};
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -46,7 +42,7 @@ pub(crate) const TREE_REGROWS: f32 = 4.0;
 const WARM_REGROWS: f32 = 3.0;
 /// How much what lives in water that fish eat feeds, under each block of its surface.
 const MORSEL: f32 = 0.002;
-/// The same while it's freezing.
+/// How many days what can't be seen takes to grow back while it's freezing.
 const COLD_REGROWS: f32 = 12.0;
 /// How much of what they'd need otherwise fish use up in winter, when they're sluggish.
 const SLUGGISH: f32 = 0.5;
@@ -98,7 +94,7 @@ const USUALLY_FAT: f32 = 0.9;
 /// How many birds on land that's new have eggs, while they lay any, and how many those have at most.
 const USUALLY_NESTS: f32 = 0.5;
 const USUALLY_LAID: f32 = 3.0;
-/// How much of what they'd need otherwise they use up in autumn, when they live off what they hoarded.
+/// How much of what they'd need otherwise kinds that hibernate use up in autumn, when they live off what they hoarded.
 const HOARD: f32 = 0.6;
 /// With how little food left they get up early.
 const EMPTY: f32 = 0.12;
@@ -113,6 +109,10 @@ const WOODS: f32 = 80.0;
 const TIDBITS: f32 = 5.4;
 const WOODS_TIDBITS: f32 = 3.8;
 
+/// How likely a dragon finds something to eat in a step on land that nobody was near yet, and how full that makes it.
+const FINDS_GAME: f32 = 0.06;
+const GAME: f32 = 0.3;
+
 /// How many times what it needs a beaver eats of what it stored, at most, and how far from the player it fells trees
 /// without being seen, in blocks.
 const STORED_FEAST: f32 = 1.1;
@@ -123,23 +123,39 @@ const LOOKS_FOR_HOME: f32 = 0.125;
 const KINDS: usize = Kind::ALL.len();
 
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
-/// that's all water, or beavers in one with the most shore, songbirds in one that's full of the trees they live among, how many of its trees have their bark, and how well fed they are.
+/// that's all water, or beavers in one with the most shore, songbirds in one that's full of the trees they live among,
+/// how many of its trees have their bark, and how well fed they are. Ice dragons come with their lairs.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
-    (0.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4], 0.7, 0.9),
+    (
+        0.0,
+        [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4, 0.0],
+        0.7,
+        0.9,
+    ),
     (
         5.0,
-        [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 1.6, 6.0, 0.5, 3.3, 1.6, 1.6, 1.4],
+        [1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 1.6, 6.0, 0.5, 3.3, 1.6, 1.6, 1.4, 0.0],
         0.8,
         0.95,
     ),
-    (14.0, [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 1.4, 6.0, 0.5, 2.7, 1.6, 1.6, 1.4], 0.5, 0.5),
+    (
+        14.0,
+        [0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 1.4, 6.0, 0.5, 2.7, 1.6, 1.6, 1.4, 0.0],
+        0.5,
+        0.5,
+    ),
     (
         19.5,
-        [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 0.8, 6.0, 0.5, 2.3, 1.6, 1.6, 1.4],
+        [0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 0.8, 6.0, 0.5, 2.3, 1.6, 1.6, 1.4, 0.0],
         0.4,
         0.4,
     ),
-    (24.0, [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4], 0.7, 0.9),
+    (
+        24.0,
+        [1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4, 0.0],
+        0.7,
+        0.9,
+    ),
 ];
 
 impl Kind {
@@ -157,6 +173,8 @@ impl Kind {
             Kind::Owl => 12.0,
             Kind::Wolf | Kind::Eagle => 40.0,
             Kind::Bear => 14.0,
+            // As far from its lair as it hunts.
+            Kind::IceDragon => dragons::RANGE,
         }
     }
 
@@ -182,7 +200,7 @@ impl Kind {
 
 /// How fat bears usually are at a time of year. They don't eat more than it takes.
 fn usual_fat(time: f64) -> f32 {
-    let day = (time.rem_euclid(YEAR) / DAY) as f32;
+    let day = day_of_year(time) as f32;
     let i = BEAR_FAT.iter().rposition(|f| f.0 <= day).unwrap_or(0).min(BEAR_FAT.len() - 2);
     let ((from, a), (to, b)) = (BEAR_FAT[i], BEAR_FAT[i + 1]);
     a + (b - a) * (day - from) / (to - from)
@@ -512,6 +530,8 @@ struct Scouted {
     area: Area,
     /// Where bears there could sleep in caves, if that was looked for.
     beds: Option<Vec<Flat>>,
+    /// Where a dragon lives there.
+    lair: Option<Lair>,
 }
 
 impl Scouted {
@@ -520,8 +540,16 @@ impl Scouted {
         // From its corners too.
         let far = KNOWS_CAVE + AREA * std::f32::consts::FRAC_1_SQRT_2;
         let beds = find_beds.then(|| beds_near(land, area.middle.xz(), far));
-        Self { area, beds }
+        let lair = land.lair_near(area.middle.xz(), AREA).filter(|l| area_of(l.middle().xz()) == pos);
+        Self { area, beds, lair }
     }
+}
+
+/// The dragon that lives in a lair, on land that's new.
+fn dragon_of(lair: &Lair, food: f32, time: f64) -> Roamer {
+    let (kind, life) = (Kind::IceDragon, Life::aged(lair.age + (time / YEAR) as f32));
+    let (pos, health) = (lair.middle().xz(), life.health(kind));
+    Roamer { kind, pos, food, health, hibernating: false, life, near: None, carries: None }
 }
 
 /// How many of some kind there usually are of those that are there in summer, 0 to 1.
@@ -531,7 +559,7 @@ fn present(kind: Kind, area: &Area, time: f64) -> f32 {
 
 /// How land usually is at a time of year, with all that leave for winter.
 fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
-    let day = (time.rem_euclid(YEAR) / DAY) as f32;
+    let day = day_of_year(time) as f32;
     let i = USUAL.iter().rposition(|u| u.0 <= day).unwrap_or(0).min(USUAL.len() - 2);
     let (a, b) = (USUAL[i], USUAL[i + 1]);
     let mix = |from: f32, to: f32| from + (to - from) * (day - a.0) / (b.0 - a.0);
@@ -541,7 +569,7 @@ fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
 
 /// Whether animals have young: in spring and summer, or only in spring.
 fn breeds(kind: Kind, time: f64) -> bool {
-    let day = time.rem_euclid(YEAR) / DAY;
+    let day = day_of_year(time);
     day > 19.8 || (day < 4.5 && !kind.species().young.spring_only)
 }
 
@@ -762,12 +790,13 @@ impl Ecology {
             self.add_to_rivers(found, time);
         }
         for pos in new {
-            let Scouted { mut area, beds } =
+            let Scouted { mut area, beds, lair } =
                 scouted.remove(&pos).unwrap_or_else(|| Scouted::new(&self.land, pos, false));
             area.snow = past.cover(area.middle.raw());
             area.trees.eat(area.trees.grow * (1.0 - left));
             let suits = Kind::ALL.map(|kind| area.suits(kind) * present(kind, &area, time));
             self.areas.insert(pos, area);
+            self.roamers.extend(lair.map(|lair| dragon_of(&lair, self.random.between(0.6, 1.0), time)));
             for (kind, count) in Kind::ALL.into_iter().zip(counts) {
                 let group = kind.group();
                 // Spread evenly, so that no land has none by chance.
@@ -1233,6 +1262,12 @@ impl Ecology {
                 self.roamers[i].pos = to;
                 continue;
             }
+            if kind == Kind::IceDragon {
+                if near.is_none() {
+                    self.fly_out(i, &prey[kind as usize], time);
+                }
+                continue;
+            }
             let home = if kind == Kind::Beaver { self.lodges.home(pos) } else { None };
             if near.is_some() || hibernating || (winter && home.is_some()) {
                 continue;
@@ -1323,6 +1358,29 @@ impl Ecology {
         self.roamers.retain(|_| !left.next().unwrap_or(false));
     }
 
+    /// A dragon is in its lair, unless it's hungry. Then it goes where there's the most to hunt. On land that nobody was
+    /// near yet, that isn't known, so it just finds something now and then.
+    fn fly_out(&mut self, i: usize, prey: &HashMap<AreaPos, f32>, time: f64) {
+        let Roamer { kind, pos, food, .. } = self.roamers[i];
+        let home = self.land.lair_near(pos, 2.0 * dragons::RANGE).map_or(pos, |l| l.middle().xz());
+        if !would_hunt(kind, food, time) {
+            self.roamers[i].pos = home;
+            return;
+        }
+        let mut place = || {
+            let way = Vec2::from_angle(self.random.between(0.0, std::f32::consts::TAU));
+            home + way * kind.roams() * self.random.next().sqrt()
+        };
+        let score = |p: Flat| around(area_of(p), 1).filter_map(|a| prey.get(&a)).sum::<f32>();
+        let places = [0; 5].map(|_| place());
+        let best = places.into_iter().max_by(|a, b| score(*a).total_cmp(&score(*b))).unwrap_or(home);
+        if self.areas.contains_key(&area_of(best)) {
+            self.roamers[i].pos = best;
+        } else if self.random.next() < FINDS_GAME {
+            self.roamers[i].food = (food + GAME).min(1.0);
+        }
+    }
+
     /// Salmon come up rivers from lakes that aren't known.
     fn run_up_rivers(&mut self, time: f64) {
         if !salmon::set_off_at(time) {
@@ -1409,7 +1467,7 @@ mod tests {
     #[test]
     fn the_fat_have_young_in_season() {
         let summer = 20.5 * DAY;
-        for kind in Kind::ALL {
+        for kind in Kind::ALL.into_iter().filter(|k| k.species().young.a_day > 0.0) {
             for (time, food, has) in [(summer, 0.9, true), (summer, 0.5, false), (WINTER, 0.9, false)] {
                 let mut e = Ecology::on(made::land(1));
                 let life = Life::default();
@@ -1520,9 +1578,9 @@ mod tests {
             assert!(age(0.9 * year).life.is_young());
             let grown = age(0.2 * year);
             assert!(!grown.life.is_young() && !grown.is_done());
-            assert!((grown.health / kind.health() - 1.0).abs() < 0.01, "{grown:?}");
+            assert!((grown.health / grown.life.health(kind) - 1.0).abs() < 0.01, "{grown:?}");
             assert!(!age(2.0 * year).is_done());
-            assert!(age(25.0 * year).is_done());
+            assert!(age(kind.species().lives * year).is_done());
         }
     }
 

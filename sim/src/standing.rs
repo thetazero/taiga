@@ -14,6 +14,8 @@ const BODY: f32 = 8.0;
 pub(crate) struct Resting {
     /// Whether it got to another cell in this tick.
     pub moved: bool,
+    /// Whether it's a car of a train. Only ice feels those, and only off their rails.
+    pub is_car: bool,
     /// The blocks, and how much of its weight is on each.
     pub on: Vec<(IVec3, f32)>,
 }
@@ -45,7 +47,8 @@ impl World {
     }
 
     fn under_sled(&self, sled: &Sled) -> Vec<(IVec3, f32)> {
-        match self.on_rails(sled.pos).filter(|_| sled.wheels) {
+        match self.on_rails(sled.pos).filter(|_| sled.kind.has_wheels()) {
+            Some(_) if sled.kind.couples() => Vec::new(),
             // Rails aren't solid.
             Some(spot) => self.bears(spot.cell).map(|p| (p, sled.weight())).into_iter().collect(),
             None => self.shared(&[sled.body()], sled.weight()),
@@ -60,22 +63,26 @@ impl Sim {
         let moved = |from: Point, to: Point| from.floor() != to.floor();
         let players = self.those_up().filter(|p| !p.player.seated && !p.player.aboard).map(|p| {
             let on = world.shared(&[p.player.body()], p.inventory.weight_with_body());
-            Resting { moved: moved(p.player.previous_pos, p.player.pos), on }
+            Resting { moved: moved(p.player.previous_pos, p.player.pos), is_car: false, on }
         });
         let sleds = self.sleds.iter();
-        let sleds = sleds.map(|s| Resting { moved: moved(s.previous_pos, s.pos), on: world.under_sled(s) });
+        let sleds = sleds.map(|s| {
+            let moved = moved(s.previous_pos, s.pos);
+            Resting { moved, is_car: s.kind.couples(), on: world.under_sled(s) }
+        });
         let boats = self.boats.iter().filter(|boat| boat.on_ground).map(|boat| {
             let bodies: Vec<_> = boat.bodies().into_iter().map(|b| b.1).collect();
-            Resting { moved: moved(boat.previous_pos, boat.pos), on: world.shared(&bodies, boat.weight()) }
+            let on = world.shared(&bodies, boat.weight());
+            Resting { moved: moved(boat.previous_pos, boat.pos), is_car: false, on }
         });
         players.chain(sleds).chain(boats).collect()
     }
 }
 
 /// How much is on each block.
-pub(crate) fn add_up(resting: &[Resting]) -> Places<IVec3, f32> {
+pub(crate) fn add_up<'a>(resting: impl IntoIterator<Item = &'a Resting>) -> Places<IVec3, f32> {
     let mut weights = Places::default();
-    for &(p, weight) in resting.iter().flat_map(|r| &r.on) {
+    for &(p, weight) in resting.into_iter().flat_map(|r| &r.on) {
         *weights.entry(p).or_insert(0.0) += weight;
     }
     weights
@@ -139,7 +146,7 @@ mod tests {
     #[test]
     fn what_is_on_the_same_block_adds_up() {
         let p = IVec3::new(3, 60, 3);
-        let resting = |weight| Resting { moved: false, on: vec![(p, weight)] };
+        let resting = |weight| Resting { moved: false, is_car: false, on: vec![(p, weight)] };
         assert_eq!(add_up(&[resting(8.0), resting(30.0)]).get(&p), Some(&38.0));
     }
 }

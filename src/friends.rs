@@ -1,16 +1,17 @@
 //! The other players: what they look like, doing what they do. And the player, as they see themselves in bed.
 
 use crate::figure::{self, Limb};
-use crate::hand::{self, GRIP, SPEAR_GRIP, TORCH_SCALE};
+use crate::hand::{self, SPEAR_GRIP, TORCH_SCALE, grip_of};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, torch_boxes};
 use crate::models::Model;
 use crate::{bow, climbing, fishing, spear, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+use taiga_sim::heading::angle;
 use taiga_sim::ladders::Hold;
-use taiga_sim::shape::TORCH_TIP;
-use taiga_sim::{Item, LIT_TORCH, Point, Sim, Sled, Someone, TICK, TORCH};
+use taiga_sim::torches::TorchKind;
+use taiga_sim::{Item, Point, Sim, Sled, Someone, TICK};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
@@ -97,19 +98,19 @@ impl Pose {
         let stride = ((sim.time + f64::from(t * TICK)) % 1000.0) as f32 * STRIDES;
         let swings = stride.sin() * STRIDE * goes;
         let holds = |item: Option<Item>| match item {
-            Some(TORCH | LIT_TORCH) => HOLDS_UP,
+            Some(item) if item.torch().is_some() => HOLDS_UP,
             Some(_) => HOLDS,
             None => 0.0,
         };
-        let strikes = (hands.swing(t).sqrt() * PI).sin() * STRIKES;
+        let strikes = [hands.swing(t), hands.off_hand_swing(t)].map(|swing| hand::struck(swing) * STRIKES);
         let (aim, draw) = match who.inventory.held() {
             Some(Item::Bow) => (0.0, (hands.draw(t) * 4.0).min(1.0)),
             _ => (hands.aim(t), 0.0),
         };
         let rest = |side: f32, item| swings * side * if item == None { 0.7 } else { 0.3 } + holds(item);
         let mut arms = [
-            mix(mix(rest(-1.0, who.inventory.held()), THROWS, aim), SHOOTS, draw) + strikes,
-            mix(rest(1.0, who.inventory.off_hand()), SHOOTS, draw * 0.9),
+            mix(mix(rest(-1.0, who.inventory.held()), THROWS, aim), SHOOTS, draw) + strikes[0],
+            mix(rest(1.0, who.inventory.off_hand()), SHOOTS, draw * 0.9) + strikes[1],
         ];
         // Slowly at first and at last.
         let at_mouth = hands.at_mouth(t);
@@ -134,7 +135,7 @@ impl Pose {
         let turn = tilt * Mat3::from_rotation_y(PI - player.facing(t));
         let mut pose = Self { pos, turn, looks, arms, inwards, legs, crouched: player.crouched, ..Self::STANDS };
         if let Some(hold) = &player.hold {
-            let mut busy = [aim.max(draw).max(strikes / STRIKES), draw];
+            let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
             pose.climb(hold, player.facing(t), busy);
         }
@@ -146,7 +147,7 @@ impl Pose {
         let (firm, feet) = (climbing::smooth(hold.firm), self.pos.y);
         let middle = hold.top.near(self.pos) - hold.on.as_vec3() * CLIMBS_OUT;
         self.pos = self.pos.lerp(middle.with_y(feet), firm);
-        let turns = climbing::turns(yaw, climbing::yaw(hold)) * firm;
+        let turns = angle(climbing::yaw(hold) - yaw) * firm;
         self.turn = Mat3::from_rotation_y(PI - yaw - turns);
         // What's eaten is right in front.
         self.glances = (-turns).clamp(-GLANCES, GLANCES) * (1.0 - busy[0].max(busy[1]));
@@ -233,9 +234,9 @@ impl Pose {
     }
 
     /// Where the tip of a torch in a hand is.
-    fn torch_tip(&self, is_left: bool) -> Vec3 {
+    fn torch_tip(&self, kind: TorchKind, is_left: bool) -> Vec3 {
         let (hand, turn) = self.hand(is_left);
-        hand + turn * Vec3::Y * (TORCH_TIP - GRIP) * TORCH_SCALE
+        hand + turn * Vec3::Y * (kind.tip() - grip_of(kind)) * TORCH_SCALE
     }
 }
 
@@ -288,8 +289,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, is_me: bool, t: f32) {
     let pose = Pose::of(sim, who, t);
     let middle = pose.pos + pose.turn * Vec3::Y * HIPS;
-    let shade = if sim.world.sees_sky(middle.floor().as_ivec3()) { 1.0 } else { 0.8 };
-    let lit = Lit { shade, level: lights.at(middle) };
+    let lit = Lit::at(sim, lights, middle.floor().as_ivec3(), middle);
     let start = out.len();
     if is_me {
         figure::paint_body(out, who.inventory, lit, |limb, p| pose.place(limb, p));
@@ -316,13 +316,13 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
     let held = if is_left { who.inventory.off_hand() } else { who.inventory.held() };
     let Some(item) = held else { return };
     let (hand, turn) = pose.hand(is_left);
-    if [TORCH, LIT_TORCH].contains(&item) {
-        let place = |p: Vec3| hand + turn * (p - Vec3::Y * GRIP) * TORCH_SCALE;
-        torch_boxes(out, item == LIT_TORCH, lit, place);
+    if let Some((kind, burns)) = item.torch() {
+        let place = |p: Vec3| hand + turn * (p - Vec3::Y * grip_of(kind)) * TORCH_SCALE;
+        torch_boxes(out, kind, burns, lit, place);
     } else if item.is_spear() {
         // It goes straight ahead as it's thrown, or stabs.
         let (aim, swing) = if is_left { (0.0, 0.0) } else { (who.hands.aim(t), who.hands.swing(t)) };
-        let ahead = aim.max((swing.sqrt() * PI).sin());
+        let ahead = aim.max(hand::struck(swing));
         let way = (turn * Vec3::Y).lerp(pose.turn * Vec3::Z, ahead);
         let points = Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y));
         spear::paint(out, lit, item, |p| hand + points * (p + Vec3::Y * SPEAR_GRIP));
@@ -349,13 +349,16 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
     }
 }
 
-/// The tips of the burning torches in their hands, and how high the flames are.
-pub fn torch_tips(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
+/// The tips of the burning torches and candles in their hands, and how high the flames are.
+pub fn torch_tips(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, TorchKind, f32)> {
     seen(sim).filter(|p| p.sleep.is_none()).flat_map(move |who| {
-        let (pose, high) = (Pose::of(sim, &who, t), who.inventory.flame());
-        let hands = [who.inventory.held(), who.inventory.off_hand()];
-        let burning = [false, true].into_iter().zip(hands).filter(|(_, item)| *item == Some(LIT_TORCH));
-        burning.map(|(is_left, _)| (pose.torch_tip(is_left).into(), high)).collect::<Vec<_>>()
+        let pose = Pose::of(sim, &who, t);
+        let hands = [(false, who.inventory.held()), (true, who.inventory.off_hand())];
+        let burning = hands.into_iter().filter_map(|(is_left, item)| match item?.torch()? {
+            (kind, true) => Some((pose.torch_tip(kind, is_left).into(), kind, who.inventory.flame(kind))),
+            _ => None,
+        });
+        burning.collect::<Vec<_>>()
     })
 }
 
@@ -363,7 +366,8 @@ pub fn torch_tips(sim: &Sim, t: f32) -> impl Iterator<Item = (Point, f32)> {
 pub fn torches(sim: &Sim, eye: Point, playing: bool, t: f32) -> [Vec4; TORCHES] {
     let mut torches = [Vec4::ZERO; TORCHES];
     torches[0].w = if playing { sim.held_flame() } else { 0.0 };
-    let mut others: Vec<_> = torch_tips(sim, t).map(|(tip, high)| (tip - eye).extend(high)).collect();
+    let mut others: Vec<_> =
+        torch_tips(sim, t).map(|(tip, kind, high)| (tip - eye).extend(high * kind.brightness())).collect();
     others.sort_by(|a, b| a.truncate().length().total_cmp(&b.truncate().length()));
     for (torch, other) in torches[1..].iter_mut().zip(others) {
         *torch = other;
@@ -387,13 +391,14 @@ pub fn lines(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
 mod tests {
     use super::*;
     use crate::light::Level;
+    use taiga_sim::FLAT_SIDES;
     use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, Item, Metal, sleep_eye};
 
     #[test]
     fn ones_own_body_in_bed_is_below_the_eye_and_toward_the_foot() {
         let head = IVec3::new(3, 70, -5);
         let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
-        for way in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        for way in FLAT_SIDES {
             for set in [None, Some(CLOTHES), Some(FUR_CLOTHES)] {
                 let mut inventory = Inventory::default();
                 for item in set.into_iter().flatten().chain([Item::Armor(Metal::Copper)]) {
@@ -413,7 +418,7 @@ mod tests {
 
     #[test]
     fn hands_and_feet_are_on_the_ladder() {
-        for on in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+        for on in FLAT_SIDES {
             let wall = Vec3::new(3.5, 9.0, 7.5) + on.as_vec3() * 0.5;
             let hold = Hold { top: wall.into(), on, firm: 1.0 };
             for feet in (0..160).map(|i| 5.0 + i as f32 / 40.0) {

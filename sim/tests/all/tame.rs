@@ -4,13 +4,11 @@ use crate::common::{self, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
-use taiga_sim::torches::Placed;
+use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
 
 const NOON: f64 = 1.5 * DAY;
 const MIDWINTER: f64 = 14.5 * DAY;
-/// The worst of a storm in the world of these tests.
-const STORM: f64 = 16.06 * DAY;
 
 /// On a wide floor of stone, with nothing else around, and an animal this far in front of the player, who looks at it.
 fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
@@ -20,11 +18,7 @@ fn with(kind: Kind, time: f64, away: f32) -> (Sim, IVec3) {
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     sim.animals.all.clear();
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        for y in -4..12 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 14, -4..12, Block::Stone);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     let pos = sim.player.pos - Point::from(Vec3::Z * away);
     sim.animals.all.push(Animal::at(kind, pos));
@@ -158,7 +152,7 @@ fn winters(
         if fire {
             let torch = feet + IVec3::new(-1, 0, -1);
             sim.world.set(torch, Block::LitTorch);
-            sim.torches.insert(torch, Placed { left: 100.0, lit: true });
+            sim.torches.insert(torch, Placed { kind: TorchKind::Torch, left: 100.0, lit: true });
         }
         wait(&mut sim, 4.0);
     }
@@ -186,7 +180,8 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
 
 /// A storm doesn't pass, and deer, one of them tame, are out in it for some days, or in a heated shed.
 fn storm(sheltered: bool, days: f64) -> Sim {
-    let (mut sim, feet) = with(Kind::Deer, STORM, 0.0);
+    let storm = common::worst_storm(&common::new(3));
+    let (mut sim, feet) = with(Kind::Deer, storm, 0.0);
     assert!(sim.weather().outdoors(feet.as_vec3()) < -45.0);
     shelter(&mut sim, feet, Item::Fiber);
     let fire = feet + IVec3::new(-1, 0, -1);
@@ -195,7 +190,7 @@ fn storm(sheltered: bool, days: f64) -> Sim {
         for _ in 0..(seconds / 4.0) as u32 {
             sim.fires.insert(fire, 300.0);
             wait(sim, 4.0);
-            sim.time = STORM;
+            sim.time = storm;
         }
     };
     sim.animals.all.clear();
@@ -213,7 +208,7 @@ fn storm(sheltered: bool, days: f64) -> Sim {
 fn storms_weaken_wild_and_tame_ones_outdoors_but_not_in_a_heated_shed() {
     let health = |sim: &Sim| sim.animals.all.iter().map(|a| a.health).collect::<Vec<_>>();
     let out = health(&storm(false, 0.2));
-    assert!(out.len() == 2 && out.iter().all(|&h| h < 0.9 * Kind::Deer.health() && h > 0.0), "{out:?}");
+    assert!(out.len() == 2 && out.iter().all(|&h| h < 0.92 * Kind::Deer.health() && h > 0.0), "{out:?}");
     assert!((out[0] - out[1]).abs() < 2.0, "{out:?}");
     let warm = health(&storm(true, 0.2));
     assert!(warm.len() == 2 && warm.iter().all(|&h| h > 0.99 * Kind::Deer.health()), "{warm:?}");

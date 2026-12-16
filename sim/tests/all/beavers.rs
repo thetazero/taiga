@@ -1,4 +1,4 @@
-use crate::common::{self, fetch};
+use crate::common::{self, butcher};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
@@ -17,9 +17,7 @@ fn shore() -> (Sim, Point) {
     sim.animals.spawning = false;
     sim.time = 12.0 / 24.0 * DAY;
     sim.player.pos = sim.world.prepare(x - 25, z);
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     let feet = sim.world.prepare(x, z);
     sim.animals.all.clear();
     sim.animals.all.push(Animal::at(Kind::Beaver, feet));
@@ -103,13 +101,12 @@ fn beavers_can_be_hunted() {
     for _ in 0..4 * 60 {
         tick(&mut sim);
     }
-    assert!(sim.animals.all.is_empty());
-    fetch(&mut sim);
+    butcher(&mut sim);
     assert_eq!(sim.inventory.count(Item::Meat(Meat::Game, Cure::Raw)), 2);
     assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
 
-/// A lodge on a day of the year, with the player some blocks from it along x, and no animals but a beaver
+/// A lodge on a day of the year, with the player some blocks behind it, and no animals but a beaver
 /// that's just come up in front of it.
 fn lodge(day: f64, far: f32) -> (Sim, usize) {
     let mut sim = common::new(5);
@@ -317,7 +314,7 @@ fn beavers_gnaw_at_houses() {
 
 /// A lodge in autumn without a pile, with spruce logs lying on land some way from it, and nothing to fell.
 fn lodge_with_logs(count: u32) -> (Sim, usize) {
-    let (mut sim, i) = lodge(7.5, 45.0);
+    let (mut sim, i) = lodge(6.5, 45.0);
     let l = &mut sim.animals.ecology.lodges.all[i];
     l.pile = 0.0;
     let (middle, out) = (l.middle, l.out);
@@ -341,7 +338,7 @@ fn lying(sim: &Sim) -> u32 {
 /// Let time pass in autumn until something is so. Returns whether it is.
 fn until(sim: &mut Sim, seconds: u32, is: impl Fn(&Sim) -> bool) -> bool {
     (0..seconds * 60).any(|_| {
-        sim.time = 7.5 * DAY;
+        sim.time = 6.5 * DAY;
         sim.animals.all.iter_mut().for_each(|a| a.food = 0.9);
         tick(sim);
         is(sim)
@@ -384,7 +381,10 @@ fn beavers_that_are_killed_drop_their_log() {
     tick(&mut sim);
     assert!(!carries(&sim) && lying(&sim) == 1);
     assert!(sim.drops.iter().any(|d| d.item == LOG && d.pos.distance(at) < 2.0));
-    assert!(until(&mut sim, 5, |sim| sim.animals.all.is_empty()));
+    // That stays when the carcass is gone, after 12 hours.
+    assert!(!until(&mut sim, 5, |sim| sim.animals.all.is_empty()));
+    sim.animals.all[0].dead_for = (DAY / 2.0) as f32 - 1.0;
+    assert!(until(&mut sim, 2, |sim| sim.animals.all.is_empty()));
     assert_eq!((lying(&sim), sim.animals.ecology.lodges.all[i].pile), (1, 0.0));
 }
 

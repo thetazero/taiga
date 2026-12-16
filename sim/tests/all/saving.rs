@@ -144,7 +144,7 @@ fn a_crash_at_any_moment_leaves_a_world_that_loads() {
         let carried = count(&state.inventory);
         assert_eq!(carried + state.chests.iter().map(|c| count(&c.items)).sum::<u32>(), STICKS);
         if !save.chunks.is_empty() {
-            let block = if state.winters % 2 == 0 { "planks" } else { "stone" };
+            let block = if state.winters % 2 == 0 { "spruce planks" } else { "stone" };
             assert_eq!(carried, state.winters % (STICKS - 1) + 1);
             for p in spots() {
                 assert_eq!(save.chunks[&(p.x / 16, p.z / 16)].block(p), Some(block));
@@ -203,7 +203,7 @@ fn time_to_save() {
     }
 }
 
-/// A world with snow, and so many chunks with a footprint in it.
+/// A world in winter, with so many chunks that have snow of different depths put in them.
 fn trodden(chunks: i32) -> Sim {
     let mut sim = common::new(16);
     sim.time = WINTER;

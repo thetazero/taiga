@@ -2,7 +2,8 @@
 //!
 //! Ice isn't saved as blocks: to the rest of the world it's still water, and it's put back by how thick it is.
 
-use crate::body::Body;
+use crate::FLAT_SIDES;
+use crate::body::{Body, columns_between};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::HashMap;
 use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water, index};
@@ -41,13 +42,12 @@ impl Block {
 
     /// How many layers of ice it is, 1 to 8, if that isn't on water.
     pub fn ice_layers(self) -> Option<u8> {
-        let (first, last) = (Block::IceLayer1 as u8, Block::IceBlock as u8);
-        (first..=last).contains(&(self as u8)).then(|| self as u8 - first + 1)
+        Some(self.nth(Block::IceLayer1, Block::IceBlock)? + 1)
     }
 
     /// The block that's this many layers of ice: none is air.
     pub fn of_ice(layers: u8) -> Self {
-        if layers == 0 { Block::Air } else { Self::ALL[(Block::IceLayer1 as u8 + layers.min(8) - 1) as usize] }
+        if layers == 0 { Block::Air } else { Block::IceLayer1.plus(layers.min(8) - 1) }
     }
 
     /// Less than a full block of it.
@@ -107,7 +107,7 @@ impl World {
         if self.at(p) != Some(Block::Water) || self.at(below) != Some(Block::Water) {
             return p;
         }
-        let beside = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
+        let beside = FLAT_SIDES;
         let is_beside = |p: IVec3| beside.iter().any(|&side| self.at(p + side).is_some_and(Block::is_frozen));
         let fill = self.fill(p);
         let sinks = match (is_beside(p), is_beside(below)) {
@@ -257,7 +257,7 @@ pub(crate) struct Melting {
 /// Where the surface of water would be under a body.
 fn surface_under(world: &World, body: &Body) -> Vec<IVec3> {
     let (lo, hi) = body.cells();
-    let columns = (lo.x..=hi.x).flat_map(|x| (lo.z..=hi.z).map(move |z| (x, z)));
+    let columns = columns_between(lo, hi);
     columns.map(|(x, z)| IVec3::new(x, world.water_top(x, z), z)).collect()
 }
 

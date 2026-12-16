@@ -1,9 +1,10 @@
 //! Turns a chunk's blocks into the faces to draw.
 
-use crate::light::{self, ChunkLight, Level, Light, eighth};
+use crate::light::{self, ChunkLight, Level, Light, Lights, eighth};
 use crate::{crates, textures, turning};
-use glam::{IVec3, Mat3, Vec3};
+use glam::{IVec3, Mat3, Quat, Vec3};
 use std::sync::Arc;
+use taiga_sim::Sim;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::driving::driven_from;
@@ -11,6 +12,7 @@ use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
 use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
+use taiga_sim::torches::TorchKind;
 use taiga_sim::water::FULL;
 use taiga_sim::{Block, Chunk, ChunkPos, World, wind};
 
@@ -41,6 +43,11 @@ pub struct Lit {
 impl Lit {
     pub fn vertex(self, pos: Vec3, [u, v, layer]: [u8; 3]) -> Vertex {
         Vertex { pos: pos.to_array(), tex: [u, v, layer, (self.shade * 255.0) as u8], level: self.level.bytes() }
+    }
+
+    /// What's in a cell, with the light at a point: darker if it's under something.
+    pub fn at(sim: &Sim, lights: &Lights, cell: IVec3, light_at: Vec3) -> Self {
+        Self { shade: if sim.world.sees_sky(cell) { 1.0 } else { 0.8 }, level: lights.at(light_at) }
     }
 
     pub fn times(self, shade: f32) -> Self {
@@ -182,7 +189,8 @@ pub fn of_block(world: &World, at: IVec3) -> Vec<Vertex> {
 /// A chunk's blocks plus one more block on each side.
 struct Padded {
     blocks: Vec<Block>,
-    /// The highest solid block or torch of each column, and the highest that shades what's under it.
+    /// The highest block of each column that's solid or hangs there, like a torch, and the highest that shades what's
+    /// under it.
     tops: Vec<i32>,
     shade: Vec<i32>,
     light: Light,
@@ -209,8 +217,9 @@ impl Padded {
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
                 trunks.push(wind::trunk(&column[..=top as usize]));
-                // Torches and ladders can be high up on a wall that's in another column.
-                let hangs = |b: Block| b.torch().is_some() || b.is_ladder();
+                // Torches and ladders can be high up on a wall that's in another column, and open gates and doors on each
+                // other.
+                let hangs = |b: Block| b.torch().is_some() || b.is_ladder() || b == Block::OpenGate || b.is_open_door();
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
@@ -467,9 +476,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if let Some(axis) = block.rails() {
-        return add_rails(mesh, blocks, origin, p, &Track::new(axis, |to| blocks.get(p + to)));
+        return add_rails(mesh, blocks, origin, p, block, &Track::new(axis, |to| blocks.get(p + to)));
     }
-    if block.turner().is_some() {
+    if block.turner().is_some() || block.in_engine() {
         // They're drawn by `turning.rs`.
         return;
     }
@@ -748,7 +757,8 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// Fences, gates, racks, ladders and mounds, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
+/// Fences, gates, racks, casts, pots, stumps, ladders, mounds and low ice, with some snow on top if there's any around.
+/// What's on racks and in casts is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
@@ -771,12 +781,12 @@ fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     }
 }
 
-fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, track: &Track) {
+fn add_rails(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, track: &Track) {
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
-    let [boards, wood] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
+    let [rails, wood] = [block, Block::SpruceLog].map(|block| textures::layer(block, 0));
     for Beam { middle, half, turn, is_rail } in shape::beams(track) {
-        let layer = if is_rail { boards } else { wood };
+        let layer = if is_rail { rails } else { wood };
         add_box(&mut mesh.solid, -half, half, layer, light, |p| base + middle + turn * p);
     }
 }
@@ -795,7 +805,7 @@ fn add_mill(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     }
 }
 
-/// Half of a bed: a frame on legs with a board at its end, and a mattress, a blanket and a pillow.
+/// Half of a bed: a board at its end, a frame and a blanket, and at the head, a mattress and a pillow.
 fn add_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bed: Bed) {
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
@@ -852,18 +862,23 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
 fn add_torch(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, torch: Torch) {
     let (foot, turn) = shape::torch_pose(torch);
     let base = (origin + p).as_vec3() + foot;
-    torch_boxes(&mut mesh.solid, torch.lit, plain_light(blocks, p), |p| base + turn * p);
+    torch_boxes(&mut mesh.solid, torch.kind, torch.lit, plain_light(blocks, p), |p| base + turn * p);
 }
 
-/// A torch, from the middle of its bottom, upright.
-pub fn torch_boxes(out: &mut Vec<Vertex>, lit: bool, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let layers = [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)];
-    for ((min, max), layer) in shape::TORCH.into_iter().zip(layers) {
+/// A torch or a candle, from the middle of its bottom, upright.
+pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let layers = match kind {
+        TorchKind::Torch => [textures::layer(Block::SpruceLog, 0), textures::layer(Block::BirchLog, 0)],
+        TorchKind::Candle => [textures::layer(Block::Candle, 0), textures::CHAR],
+        TorchKind::Tallow => [textures::layer(Block::TallowCandle, 0), textures::CHAR],
+    };
+    for ((min, max), layer) in kind.parts().into_iter().zip(layers) {
         add_box(out, min, max, layer, light, &place);
     }
     // Its end glows.
     if lit {
-        let (min, max) = (Vec3::new(-0.06, shape::TORCH_TIP, -0.06), Vec3::new(0.06, shape::TORCH_TIP + 0.02, 0.06));
+        let (half, tip) = (kind.parts()[1].1.x * 0.8, kind.tip());
+        let (min, max) = (Vec3::new(-half, tip, -half), Vec3::new(half, tip + 0.02, half));
         add_box(out, min, max, textures::EMBERS, light, &place);
     }
 }
@@ -895,12 +910,15 @@ pub fn crate_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Ve
     }
 }
 
-/// A closed box with a lid, two straps around it, and a knob on either side.
 fn add_chest(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
-    let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();
+    chest_boxes(&mut mesh.solid, plain_light(blocks, p), |v| base + v);
+}
+
+/// A closed box with a lid, two straps around it, and a knob on either side.
+pub fn chest_boxes(out: &mut Vec<Vertex>, light: Lit, place: impl Fn(Vec3) -> Vec3) {
     let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
-        add_box(&mut mesh.solid, Vec3::from(min), Vec3::from(max), layer, light.times(shade), |p| base + p);
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
     };
     let (boards, dark) = (textures::layer(Block::Planks, 0), textures::layer(Block::SpruceLog, 0));
     add([0.05, 0.0, 0.05], [0.95, 0.62, 0.95], boards, 0.9);
@@ -912,6 +930,21 @@ fn add_chest(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
         add([x, 0.655, 0.02], [x + 0.1, 0.985, 0.98], dark, 1.0);
     }
     add([0.43, 0.52, 0.01], [0.57, 0.76, 0.99], dark, 1.2);
+}
+
+/// Something straight from one point to another, this far to each side of the line between them.
+pub fn add_beam(
+    out: &mut Vec<Vertex>,
+    a: Vec3,
+    b: Vec3,
+    thick: f32,
+    layer: u8,
+    lit: Lit,
+    place: impl Fn(Vec3) -> Vec3,
+) {
+    let turn = Quat::from_rotation_arc(Vec3::Z, (b - a).normalize_or(Vec3::Z));
+    let half = Vec3::new(thick, thick, a.distance(b) / 2.0);
+    add_box(out, -half, half, layer, lit, |p| place((a + b) / 2.0 + turn * p));
 }
 
 /// A box from corner to corner, put in the world by `place`.
@@ -1290,7 +1323,12 @@ mod tests {
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
         for &block in Block::ALL {
             // What turns is never the same for long.
-            if block == Block::Air || block.is_water() || block.is_litter() || block.turner().is_some() {
+            if block == Block::Air
+                || block.is_water()
+                || block.is_litter()
+                || block.turner().is_some()
+                || block.in_engine()
+            {
                 continue;
             }
             check(block, &[], 0);
@@ -1537,5 +1575,14 @@ mod tests {
             }
         }
         failed
+    }
+
+    #[test]
+    fn open_gates_and_doors_are_seen_however_high_they_are_stacked() {
+        for block in [Block::OpenGate, Block::OpenDoor] {
+            let stack: Vec<_> = (0..8).map(|y| (IVec3::Y * y, block)).collect();
+            let top = alone(&stack).iter().map(|v| v.pos[1]).fold(0.0, f32::max);
+            assert!(top > 7.5, "{block:?}: {top}");
+        }
     }
 }

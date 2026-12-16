@@ -1,7 +1,7 @@
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, OnceLock};
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Berry, Block, DAY, Item, Land, Save, Sim, made};
+use taiga_sim::{Berry, Block, DAY, Input, Item, Land, Save, Sim, Weather, climate::YEAR, made};
 
 pub const BERRIES: Item = Item::Berries(Berry::Blueberry);
 pub const DRIED_BERRIES: Item = Item::DriedBerries(Berry::Blueberry);
@@ -52,9 +52,79 @@ pub fn canal() -> [(IVec3, IVec3); 3] {
     [dig(made::river_x(-43), -44, -42), dig(186, -72, -42), dig(made::river_x(-71), -72, -70)]
 }
 
+/// Let time pass until everything near the player is loaded.
+pub fn settle(sim: &mut Sim) {
+    while !sim.world.is_settled() {
+        sim.tick(&Input::default());
+    }
+}
+
+/// Make level ground around a cell, this far to all sides: from how deep to how high up around it, with only air over it.
+pub fn level(sim: &mut Sim, feet: IVec3, reach: i32, ys: std::ops::Range<i32>, ground: Block) {
+    for (x, z) in (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| (x, z))) {
+        for y in ys.clone() {
+            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { ground } else { Block::Air });
+        }
+    }
+}
+
+/// Press and let go of the right mouse button.
+pub fn click(sim: &mut Sim) {
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    sim.tick(&Input::default());
+}
+
+/// Have the player take something they carry in their hand.
+pub fn hold(sim: &mut Sim, item: Item) {
+    assert!(sim.inventory.take_in_hand(item), "there's no {item:?}");
+}
+
+/// Have them hold what's in the first slot with an item, or nothing.
+pub fn hold_slot(sim: &mut Sim, item: Option<Item>) {
+    let slot = sim.inventory.slots().iter().position(|s| s.map(|s| s.0) == item).expect("there's such a slot");
+    sim.inventory.select(slot);
+}
+
+/// When a year starts whose first night is clear, with the evening before it and the morning after.
+pub fn clear_year(sim: &Sim) -> f64 {
+    let clear = |start: f64| {
+        (18..34).all(|h| {
+            let weather = Weather::new(sim.world.seed(), start + f64::from(h) / 24.0 * DAY);
+            weather.at(sim.player.pos).clouds == 0.0
+        })
+    };
+    (0..100).map(|year| f64::from(year) * YEAR).find(|&start| clear(start)).expect("some night is clear")
+}
+
 /// Fetch everything that lies around.
 pub fn fetch(sim: &mut Sim) {
     for drop in std::mem::take(&mut sim.drops) {
         sim.inventory.add(drop.item, drop.batch.count);
     }
+}
+
+/// Have the player finish cutting up every carcass, and take what's there then.
+pub fn butcher(sim: &mut Sim) {
+    let (before, slot) = ((sim.player.yaw, sim.player.pitch), sim.inventory.selected());
+    let empty = sim.inventory.slots().iter().position(Option::is_none).expect("a hand is free");
+    while let Some(carcass) = sim.animals.all.iter_mut().find(|a| a.is_dead()) {
+        carcass.pos = sim.player.pos + Vec3::NEG_Z * 1.5;
+        carcass.cut = 1.0;
+        (sim.player.yaw, sim.player.pitch) = (0.0, -0.8);
+        sim.inventory.select(empty);
+        let left = sim.animals.all.len();
+        sim.tick(&Input { dig: true, ..Default::default() });
+        assert!(sim.animals.all.len() < left, "it's out of reach");
+    }
+    (sim.player.yaw, sim.player.pitch) = before;
+    sim.inventory.select(slot);
+    fetch(sim);
+}
+
+/// The worst storm of a winter, at its worst.
+pub fn worst_storm(sim: &taiga_sim::Sim) -> f64 {
+    let at = |time: f64| taiga_sim::Weather::new(sim.world.seed(), time).at(sim.player.pos).temperature;
+    let times = (0..((taiga_sim::climate::SPRING - taiga_sim::climate::WINTER) / 10.0) as u32)
+        .map(|i| taiga_sim::climate::WINTER + f64::from(i) * 10.0);
+    times.min_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap()
 }

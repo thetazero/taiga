@@ -4,16 +4,23 @@
 //! junction it takes that curve, and where lines cross it's turned in the middle. It also is at a junction on a slope, which
 //! has no curves.
 
-use crate::block::WAYS;
+use crate::block::{Table, WAYS};
 use crate::body::{Body, GAP};
-use crate::{Block, Point, World};
+use crate::{Block, Metal, Point, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::FRAC_PI_2;
+use std::sync::LazyLock;
 
 /// How high wheels are on them.
 pub const RAIL: f32 = 0.14;
-/// How much of its weight is felt when something rolls on them, and how much more for each layer of snow on them.
-const ROLLS: f32 = 0.02;
+/// What they're of, where nothing is wood, then laid along z and along x.
+const KINDS: [(Option<Metal>, [Block; 2]); 4] = [
+    (None, [Block::Rails, Block::RailsX]),
+    (Some(Metal::Copper), [Block::CopperRails, Block::CopperRailsX]),
+    (Some(Metal::Iron), [Block::IronRails, Block::IronRailsX]),
+    (Some(Metal::Steel), [Block::SteelRails, Block::SteelRailsX]),
+];
+/// How much more of its weight is felt when something rolls on them, for each layer of snow on them.
 const IN_SNOW: f32 = 0.03;
 /// How close to the middle of a cell something is there, in blocks.
 const NEAR: f32 = 1e-4;
@@ -22,9 +29,25 @@ const CHOSEN: f32 = 1e-3;
 /// How far off rails something can be and still be on them, up or down.
 const OFF: f32 = 0.4;
 
-/// How much of its weight is felt when something rolls on rails with this many layers of snow on them.
-pub(crate) fn resists(buried: u8) -> f32 {
-    ROLLS + IN_SNOW * f32::from(buried)
+/// How much of its weight is felt when something rolls on rails of this with so many layers of snow on them.
+pub(crate) fn resists(of: Option<Metal>, buried: u8) -> f32 {
+    let rolls = match of {
+        None => 0.04,
+        Some(Metal::Copper) => 0.02,
+        Some(Metal::Iron) => 0.015,
+        Some(_) => 0.01,
+    };
+    rolls + IN_SNOW * f32::from(buried)
+}
+
+/// The most weight that rails of this hold in one cell: a cart with a full crate on wood, and one more on each metal.
+pub(crate) fn holds(of: Option<Metal>) -> f32 {
+    match of {
+        None => 60.0,
+        Some(Metal::Copper) => 100.0,
+        Some(Metal::Iron) => 150.0,
+        Some(_) => 200.0,
+    }
 }
 
 /// How much of its weight pulls something down a slope, which is how far that goes up in a block.
@@ -35,16 +58,25 @@ pub(crate) fn pulls_down(slope: f32) -> f32 {
 impl Block {
     /// The axis that rails were laid along, if it's those.
     pub fn rails(self) -> Option<IVec3> {
-        match self {
-            Block::Rails => Some(IVec3::Z),
-            Block::RailsX => Some(IVec3::X),
-            _ => None,
-        }
+        // It's asked all the time.
+        static AXES: LazyLock<Table<Option<IVec3>>> = LazyLock::new(|| {
+            Block::table(|block| {
+                let along_x = KINDS.iter().find_map(|kind| kind.1.iter().position(|&b| b == block))? == 1;
+                Some(if along_x { IVec3::X } else { IVec3::Z })
+            })
+        });
+        AXES[self as usize]
     }
 
-    /// Rails along the axis that a direction is on.
-    pub(crate) fn of_rails(way: IVec3) -> Self {
-        if way.x != 0 { Block::RailsX } else { Block::Rails }
+    /// The metal that rails are of, if it's those and they aren't wooden.
+    pub fn rail_metal(self) -> Option<Metal> {
+        KINDS.iter().find(|kind| kind.1.contains(&self))?.0
+    }
+
+    /// The same rails along the axis that a direction is on. Anything else is as it is.
+    pub(crate) fn rails_along(self, way: IVec3) -> Self {
+        let kind = KINDS.iter().find(|kind| kind.1.contains(&self));
+        kind.map_or(self, |(_, [along_z, along_x])| if way.x != 0 { *along_x } else { *along_z })
     }
 }
 
@@ -260,11 +292,18 @@ pub(crate) struct Rolled {
     pub way: Vec3,
     /// Whether it may go on: nothing is in its way, and there are more rails.
     pub goes_on: bool,
+    /// Whether something was in its way after they ended.
+    pub is_stopped: bool,
 }
 
 impl World {
     fn track(&self, cell: IVec3) -> Option<Track> {
         Some(Track::new(self.at(cell)?.rails()?, |to| self.at(cell + to).unwrap_or_default()))
+    }
+
+    /// How much of its weight is felt when something rolls on the rails in a cell.
+    pub(crate) fn rails_resist(&self, cell: IVec3) -> f32 {
+        resists(self.at(cell).and_then(Block::rail_metal), self.buried(cell))
     }
 
     /// Where on rails something is, if it is.
@@ -304,7 +343,12 @@ impl World {
                 let step = left.min(spot.out);
                 (spot.out, left) = (spot.out - step, left - step);
                 if left <= 0.0 {
-                    return Some(Rolled { pos: spot.pos(), way: -spot.route.way(spot.leg, spot.out), goes_on: true });
+                    return Some(Rolled {
+                        pos: spot.pos(),
+                        way: -spot.route.way(spot.leg, spot.out),
+                        goes_on: true,
+                        is_stopped: false,
+                    });
                 }
                 // Where lines cross, it can be turned.
                 (spot.route, spot.leg) = if spot.track.turns_in_middle() {
@@ -322,7 +366,8 @@ impl World {
             let track = if left > 0.0 { self.track(next) } else { None };
             let from = track.as_ref().and_then(|t| t.entered(-leg.way, way));
             let (Some(track), Some((route, back))) = (track, from) else {
-                return Some(Rolled { pos: spot.pos(), way: spot.route.way(spot.leg, spot.out), goes_on: left <= 0.0 });
+                let way = spot.route.way(spot.leg, spot.out);
+                return Some(Rolled { pos: spot.pos(), way, goes_on: left <= 0.0, is_stopped: false });
             };
             spot = Spot { cell: next, track, route, leg: back, out: 0.5 };
             outward = false;
@@ -339,20 +384,21 @@ impl World {
         let out = spot.out + moved;
         let on = Spot { out: out.min(0.5), track: spot.track.clone(), ..*spot };
         let pos = on.pos() + way.as_vec3() * (out - on.out);
-        Rolled { pos, way: way.as_vec3(), goes_on: moved == far && out < 0.5 }
+        Rolled { pos, way: way.as_vec3(), goes_on: moved == far && out < 0.5, is_stopped: moved != far }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::made;
+    use crate::food::CRATE_HOLDS;
+    use crate::{Item, made};
 
     /// Rails, by where they are, and stone under all of them.
     fn laid(rails: &[([i32; 3], IVec3)]) -> impl Fn(IVec3) -> Block {
         let rails: Vec<_> = rails.iter().map(|&(p, way)| (IVec3::from(p), way)).collect();
         move |p| {
-            let here = rails.iter().find(|r| r.0 == p).map(|r| Block::of_rails(r.1));
+            let here = rails.iter().find(|r| r.0 == p).map(|r| Block::Rails.rails_along(r.1));
             let holds = rails.iter().any(|r| r.0 - IVec3::Y == p);
             here.unwrap_or(if holds { Block::Stone } else { Block::Air })
         }
@@ -452,7 +498,7 @@ mod tests {
         world.prepare(0, 0);
         for &(p, way) in rails {
             world.set(BASE + IVec3::from(p) - IVec3::Y, Block::Stone);
-            world.set(BASE + IVec3::from(p), Block::of_rails(way));
+            world.set(BASE + IVec3::from(p), Block::Rails.rails_along(way));
         }
         world
     }
@@ -559,7 +605,36 @@ mod tests {
 
     #[test]
     fn snow_makes_it_harder() {
-        assert!(resists(0) < 0.2 * resists(4) && resists(4) < resists(8));
-        assert!(resists(8) < pulls_down(1.0));
+        assert!(resists(None, 0) < 0.3 * resists(None, 4) && resists(None, 4) < resists(None, 8));
+        assert!(resists(None, 8) < pulls_down(1.0));
+    }
+
+    #[test]
+    fn each_metal_rolls_more_easily_and_holds_another_crate() {
+        let full = CRATE_HOLDS + Item::Block(Block::Crate).weight();
+        for (i, pair) in KINDS.windows(2).enumerate() {
+            let [(worse, _), (better, _)] = pair else { unreachable!() };
+            assert!(resists(*better, 0) < resists(*worse, 0), "{better:?}");
+            let cart = |crates: usize| Item::Cart.weight() + crates as f32 * full;
+            assert!(cart(i + 1) < holds(*worse) && holds(*worse) < cart(i + 2), "{worse:?}");
+            assert!(cart(i + 2) < holds(*better), "{better:?}");
+        }
+    }
+
+    #[test]
+    fn old_worlds_have_wooden_ones() {
+        assert_eq!(["rails", "rails along x"].map(Block::named), [Some(Block::Rails), Some(Block::RailsX)]);
+        assert_eq!(Item::named("rails"), Some(Item::Block(Block::Rails)));
+    }
+
+    #[test]
+    fn rails_of_all_kinds_join_and_turn() {
+        for (metal, [along_z, along_x]) in KINDS {
+            assert_eq!([along_z, along_x].map(Block::rails), [Some(Z), Some(X)]);
+            assert_eq!([along_z, along_x].map(Block::rail_metal), [metal; 2]);
+            assert_eq!([along_z.rails_along(X), along_x.rails_along(-Z)], [along_x, along_z]);
+            let next = |to: IVec3| if to == Z { along_z } else { Block::Air };
+            assert_eq!(Track::new(Z, next).legs.iter().filter(|leg| leg.to.is_some()).count(), 1, "{metal:?}");
+        }
     }
 }

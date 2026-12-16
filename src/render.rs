@@ -4,6 +4,7 @@ use crate::bees;
 use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
+use crate::dragons;
 use crate::far::{self, Far};
 use crate::flames;
 use crate::flow::{self, Flow};
@@ -27,7 +28,7 @@ use crate::turning;
 use crate::walker;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
-use glam::{IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
+use glam::{DVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use taiga_sim::chunk::{HEIGHT, SIZE};
@@ -52,7 +53,7 @@ const CLOUDS_DARKEN: f32 = 0.2;
 const STORM_DARKENS: f32 = 0.2;
 /// And in the strongest storms.
 const SEVERITY_DARKENS: f32 = 0.2;
-/// How much more the snow of a mild storm hides in the strongest. The shader knows this too.
+/// How much more the snow of a mild storm hides in the strongest.
 const SEVERITY_VEIL: f32 = 4.0;
 /// How much the snow of a block of air hides, and that of the strongest storm besides. The shader knows these too.
 const SNOW_HIDES: f32 = 0.009;
@@ -124,8 +125,8 @@ pub struct Camera {
     /// How far along the ripples on water are, in seconds.
     pub ripple_time: f32,
     pub cold: Cold,
-    /// How hard the wind blows, on average, and the waves that gusts are made of.
-    pub wind: f32,
+    /// Which way and how hard the wind blows, on average, and the waves that gusts are made of.
+    pub wind: Vec2,
     pub gusts: [[f32; 4]; 5],
     /// Doors that the wind has swung.
     pub doors: Vec<Leaf>,
@@ -138,7 +139,7 @@ pub struct Camera {
     /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
     pub torches: [Vec4; friends::TORCHES],
     pub animals: Vec<Vertex>,
-    /// What's in crates, and lying around, and sparks, and trees that are falling.
+    /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
     pub items: Vec<Vertex>,
     /// What keeps water from being seen inside of boats.
     pub lids: Vec<Vertex>,
@@ -185,17 +186,17 @@ impl Camera {
             clouds,
             shelter: Shelter::around(sim, p),
             temperature: weather.outdoors(eye),
-            weather: WeatherMap::around(&weather, eye, sim.time + f64::from(t * TICK)),
+            weather: WeatherMap::around(&weather, eye, sim.drifted(t).clouds),
             bareness: climate::bareness(sim.time, eye.z),
             leaf_turn: climate::leaf_turn(sim.time, eye.z),
             ripple_time: ((sim.time + f64::from(t * TICK)) % RIPPLE_PERIOD) as f32,
             cold: Cold::of_player(sim, t),
-            wind: here.wind,
-            gusts: wind::waves(sim.time + f64::from(t * TICK)),
+            wind: here.way * here.wind,
+            gusts: wind::waves(sim.time + f64::from(t * TICK), here.way),
             doors: sim.swung_doors(t),
-            precipitation: Precipitation::around(sim, lights, eye, sim.time + f64::from(t * TICK), underwater),
+            precipitation: Precipitation::around(sim, lights, eye, t, underwater),
             flames: flames::paint(sim, seen_from, wider, t),
-            smoke: smoke::paint(sim, lights, &flow.warm, seen_from, t),
+            smoke: smoke::paint(sim, lights, &flow.warm, seen_from, wider, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             torches: friends::torches(sim, seen_from, playing, t),
@@ -203,6 +204,7 @@ impl Camera {
                 animals::paint(sim, lights, t),
                 friends::paint(sim, lights, seen_from, t),
                 walker::paint(sim, lights, t),
+                dragons::bolts(sim, lights, t),
             ]
             .concat(),
             items: [
@@ -257,8 +259,8 @@ fn veil(weather: &climate::Local) -> f32 {
 /// The weather around the eye.
 pub struct WeatherMap {
     corner: Vec3,
-    /// How far clouds have drifted, in blocks.
-    drift: f32,
+    /// How far clouds have drifted, in blocks, along x and z.
+    drift: Vec2,
     /// How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1. The
     /// second and third are the average from the eye to there, so that the shader needs only one place to know how much is
     /// hidden on the way to it.
@@ -266,7 +268,7 @@ pub struct WeatherMap {
 }
 
 impl WeatherMap {
-    fn around(weather: &taiga_sim::Weather, eye: Vec3, time: f64) -> Self {
+    fn around(weather: &taiga_sim::Weather, eye: Vec3, drifted: DVec2) -> Self {
         let corner = (eye / WEATHER_SPACING).floor() * WEATHER_SPACING
             - Vec3::splat((WEATHER_SIZE / 2 - 1) as f32 * WEATHER_SPACING);
         let at = |x: usize, z: usize| {
@@ -285,7 +287,7 @@ impl WeatherMap {
             Vec4::new(there[z][x].x, average.y, average.z, there[z][x].w)
         };
         let places = std::array::from_fn(|z| std::array::from_fn(|x| averaged(x, z)));
-        Self { corner, drift: (time * climate::DRIFT) as f32, places }
+        Self { corner, drift: drifted.as_vec2(), places }
     }
 
     /// Whether snow or rain hides everything that's this far away or farther, in the direction of a place. The shader works
@@ -328,17 +330,17 @@ struct Globals {
     ripples_and_leaves: Vec4,
     /// The block that's being broken, and how far along that is.
     breaking: Vec4,
-    /// The textures of cracks and of what crumbles.
+    /// The textures of cracks, of what crumbles, of springs, and of saplings that shed their leaves.
     breaking_layers: [u32; 4],
     /// Frost, glow, and the screen's size.
     cold: Vec4,
-    /// The breath, and how far along it is.
+    /// The breath, how far along it is, and how much smoke and firelight there is where the eye is.
     breath: Vec4,
-    /// How much leaves have turned, the texture that does, and clouds.
+    /// How much leaves have turned, the texture that does, whether it rains or snows anywhere, and clouds.
     season: Vec4,
-    /// Where the weather starts along x and z, how far clouds have drifted, and whether it rains or snows anywhere in it.
+    /// Where the weather starts along x and z, and how far clouds have drifted.
     weather_corner: Vec4,
-    /// Where the far view's snow starts along x and z.
+    /// Where the far view's snow starts along x and z, and the texture of thin ice.
     cover_corner: Vec4,
     /// The section that thermal vision or the stress view is around, and 1 or 2 if one of them is on, or 3 for the flow view.
     thermal: [i32; 4],
@@ -356,9 +358,9 @@ struct Globals {
     zenith: Vec4,
     /// The color of a sunrise or sunset.
     glow: Vec4,
-    /// How bright northern lights are, and how far along they are.
+    /// How bright northern lights are, how far along they are, and from where up to where clouds are.
     aurora: Vec4,
-    /// How hard the wind blows, on average, and how many of `doors` there are.
+    /// How hard the wind blows, on average, how many of `doors` there are, and how hard it blows along x and z.
     wind: Vec4,
     gusts: [[f32; 4]; 5],
     /// Doors that the wind has swung: their lower cell and how many cells high they are, then where their hinges are,
@@ -729,7 +731,7 @@ impl Renderer {
         near && self.far.is_settled() && self.cover.is_settled()
     }
 
-    fn upload(&mut self, vertices: &[Vertex]) -> Option<Faces> {
+    fn upload<V: bytemuck::NoUninit>(&mut self, vertices: &[V]) -> Option<Faces> {
         upload(&self.device, &mut self.indices, &mut self.index_faces, vertices)
     }
 
@@ -779,8 +781,8 @@ impl Renderer {
             ],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
-            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), 0.0, camera.clouds),
-            weather_corner: Vec4::new(camera.weather.corner.x, camera.weather.corner.z, camera.weather.drift, snows),
+            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), snows, camera.clouds),
+            weather_corner: camera.weather.corner.xz().extend(camera.weather.drift.x).extend(camera.weather.drift.y),
             cover_corner: self.cover_corner.extend(textures::THIN_ICE.into()).extend(0.0),
             thermal: if self.flow.on {
                 [0, 0, 0, 3]
@@ -797,7 +799,7 @@ impl Renderer {
             horizon: camera.sky.horizon.extend(camera.sky.sun_side().x),
             zenith: camera.sky.zenith.extend(camera.sky.sun_side().y),
             glow: camera.sky.glow.extend(0.0),
-            wind: Vec4::new(camera.wind, camera.doors.len().min(DOORS) as f32, 0.0, 0.0),
+            wind: Vec4::new(camera.wind.length(), camera.doors.len().min(DOORS) as f32, camera.wind.x, camera.wind.y),
             gusts: camera.gusts,
             doors: std::array::from_fn(|i| {
                 let Some(door) = camera.doors.get(i) else { return [Vec4::ZERO; 2] };
@@ -824,16 +826,16 @@ impl Renderer {
         }
         // What's around the player is told from where they are, not from where the camera has gone on to.
         let hud = hud(self.size, &(from_eye * Mat4::from_translation(-camera.raw_eye)));
-        let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud);
+        let hud = self.upload(&hud);
 
-        let flames = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.flames);
-        let smoke = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.smoke);
-        let animals = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.animals);
+        let flames = self.upload(&camera.flames);
+        let smoke = self.upload(&camera.smoke);
+        let animals = self.upload(&camera.animals);
 
-        let items = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.items);
-        let lids = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.lids);
+        let items = self.upload(&camera.items);
+        let lids = self.upload(&camera.lids);
         let ghost = upload(&self.device, &mut self.indices, &mut self.index_faces, &self.stress.ghost);
-        let hand = upload(&self.device, &mut self.indices, &mut self.index_faces, &camera.hand);
+        let hand = self.upload(&camera.hand);
 
         // Those past where the far view starts wouldn't show.
         let is_shown = |pos| {
@@ -844,6 +846,9 @@ impl Renderer {
         // Nearest first, so that the GPU can skip what they hide.
         let here = ChunkPos::containing(camera.eye);
         visible.sort_by_key(|(pos, _)| pos.distance_squared(here));
+
+        // Weather and smoke would hide what's warm, or under stress.
+        let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let start = |pass: &mut wgpu::RenderPass| {
@@ -884,8 +889,6 @@ impl Renderer {
             }
             draw(&mut pass, &animals);
             draw(&mut pass, &items);
-            // It would hide what's warm, or under stress.
-            let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             if plain {
                 pass.set_pipeline(self.pipelines.of(Kind::Snow));
                 camera.precipitation.vertices(precipitation::SNOW).for_each(|flakes| pass.draw(flakes, 0..1));
@@ -924,7 +927,6 @@ impl Renderer {
             for (_, chunk) in visible.iter().rev() {
                 draw(&mut pass, &chunk.water);
             }
-            let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
             if plain {
                 pass.set_pipeline(self.pipelines.of(Kind::Rain));
                 camera.precipitation.vertices(precipitation::RAIN).for_each(|drops| pass.draw(drops, 0..1));
@@ -968,7 +970,7 @@ impl Renderer {
         if !menu.globe.as_ref().is_some_and(globe::Globe::is_alone) {
             menu.paint(&mut hud);
         }
-        let hud = upload(&self.device, &mut self.indices, &mut self.index_faces, &hud.out);
+        let hud = self.upload(&hud.out);
         let Some(globe) = &mut menu.globe else { return };
         if let Some(pixels) = globe.drawn_anew() {
             write_map(&self.queue, &self.map_texture, bytemuck::cast_slice(&pixels));
@@ -1043,13 +1045,13 @@ fn upload<V: bytemuck::NoUninit>(
     Some(Faces { vertices, count })
 }
 
-/// How far a chunk is, horizontally, at its nearest.
 /// The coordinates of a point that are the closest to some others, which may have gone on past the seam of the world.
 fn going_on(from: Vec3, at: Point) -> Vec3 {
     let at = at.raw();
     Vec3::new(closest(at.x, from.x), at.y, closest(at.z, from.z))
 }
 
+/// How far a chunk is, horizontally, at its nearest.
 fn distance_to(chunk: ChunkPos, from: Vec3) -> f32 {
     let (min, max) = bounds(chunk, from);
     let nearest = from.clamp(min, max);

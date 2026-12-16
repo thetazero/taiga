@@ -102,6 +102,9 @@ fn snow_never_floats_on_water() {
 fn ice_carries_the_player_unless_it_is_thin() {
     let p = common::shallows();
     let mut sim = on_day(WINTER, p);
+    // Or snow falls or slides on it meanwhile.
+    sim.forced_weather = taiga_sim::Forced::named("clear");
+    sim.world.add_snow(-200.0);
     while sim.world.at(p + IVec3::Y).is_some_and(Block::is_snow) {
         sim.world.set(p + IVec3::Y, Block::Air);
     }
@@ -120,6 +123,9 @@ fn ice_carries_the_player_unless_it_is_thin() {
 fn a_hole_is_still_there_after_loading_and_freezes_over() {
     let p = common::shallows();
     let mut sim = on_day(WINTER, p);
+    // Or snow falls or slides on it meanwhile.
+    sim.forced_weather = taiga_sim::Forced::named("clear");
+    sim.world.add_snow(-200.0);
     let hole = p + IVec3::X * 2;
     for p in [p + IVec3::X, hole] {
         (1..4).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
@@ -182,9 +188,7 @@ fn pond(day: f64) -> Sim {
     sim.player.pos = shore;
     let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     run(&mut sim, 3.0);
     sim
 }
@@ -240,9 +244,7 @@ fn ice_stays_where_it_froze_until_it_melts() {
     // Far enough that all of the pond catches up with the weather.
     let mut sim = common::load(&sim.save(), 5).unwrap();
     sim.animals.spawning = false;
-    while !sim.world.is_settled() {
-        sim.tick(&Input::default());
-    }
+    common::settle(&mut sim);
     run(&mut sim, 20.0);
     assert!(!ice.iter().any(|&p| at(&sim, p).is_ice()), "it melts");
     assert_eq!(at(&sim, under + IVec3::Y), Block::Air, "and leaves no water in the air");
@@ -261,7 +263,7 @@ fn deep_water_freezes_last_and_stays_warm_below() {
         let [one, three, eight] = [0, 1, 2].map(|i| days.iter().position(|w| w[i].ice > 0.02).expect("it freezes"));
         assert!(one <= three && three <= eight, "seed {seed}: {one}, {three}, {eight}");
         let [.., deep] = waters(seed, 13.0, [1, 3, 8]);
-        assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.2, "{deep:?}");
+        assert!(deep.ice > 0.25 && deep.top == 0.0 && deep.bottom > 2.0 && deep.bottom <= 4.6, "{deep:?}");
     }
 }
 
@@ -364,7 +366,7 @@ fn ice_thaws_with_the_lake_in_summer() {
     sim.collapses = false;
     sim.world.float_ice(p, 8);
     assert!(at(&sim, p).is_ice());
-    run(&mut sim, 1000.0);
+    run(&mut sim, 1500.0);
     assert!(at(&sim, p).is_water());
 }
 

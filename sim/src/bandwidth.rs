@@ -103,7 +103,7 @@ struct Guest {
     up: Way<Vec<Request>>,
     down: Way<News>,
     parts: HashMap<&'static str, Part>,
-    /// The most in a second.
+    /// How many bytes of news there were in each second.
     seconds: Vec<usize>,
     ticks: usize,
     input: Input,

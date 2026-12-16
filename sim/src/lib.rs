@@ -2,6 +2,7 @@
 //! graphics; the renderer reads it.
 
 pub mod action;
+mod air;
 pub mod animals;
 pub mod background;
 #[cfg(test)]
@@ -17,6 +18,7 @@ mod boulders;
 mod bow;
 pub mod burrows;
 mod by_chunk;
+mod carcasses;
 pub mod caves;
 pub mod charcoal;
 pub mod chests;
@@ -29,9 +31,12 @@ pub mod copper;
 mod courses;
 pub mod craters;
 pub mod crops;
+pub mod depths;
+pub mod dragons;
 pub mod driving;
 mod drops;
 pub mod ecology;
+pub mod engines;
 mod fish;
 pub mod fishing;
 pub mod flowers;
@@ -42,13 +47,16 @@ pub mod generate;
 pub mod geothermal;
 pub mod grass;
 pub mod hands;
+pub mod hardcore;
 pub mod hash;
+pub mod heading;
 pub mod heat;
 pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
 pub mod ladders;
+pub mod lairs;
 mod lakes;
 pub mod land;
 pub mod litter;
@@ -72,6 +80,7 @@ pub mod point;
 pub mod rails;
 mod raptors;
 pub mod rivers;
+pub mod rules;
 mod salmon;
 pub mod saplings;
 pub mod save;
@@ -95,6 +104,7 @@ mod tame;
 mod terrain;
 pub mod torches;
 pub mod torus;
+pub mod trains;
 mod trees;
 pub mod turning;
 mod turns;
@@ -113,7 +123,7 @@ pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use boats::Boat;
-pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest};
+pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
 pub use climate::{Forced, Season, Weather};
@@ -124,8 +134,9 @@ pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
-    ALL_SLOTS, ARMOR, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
+    TALLOW_CANDLE, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
@@ -138,6 +149,7 @@ pub use nearby::{Lookout, Nearby};
 pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use point::{Flat, Point};
+pub use rules::Rules;
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
@@ -160,6 +172,11 @@ use std::sync::Arc;
 pub const TICK_RATE: f32 = 60.0;
 pub const TICK: f32 = 1.0 / TICK_RATE;
 
+/// How much of the way something gets in a tick to where it's going, if it's this quick to get there.
+pub(crate) fn eases(quickness: f32) -> f32 {
+    1.0 - (-quickness * TICK).exp()
+}
+
 /// Length of a day, in seconds.
 pub const DAY: f64 = 16.0 * 60.0;
 /// How long before a fire's fuel runs out it starts to fade, and how long its coals last after that, in seconds.
@@ -169,6 +186,8 @@ pub const COALS: f32 = 60.0;
 pub const MORNING: f64 = 10.0 / 24.0 * DAY;
 /// Ticks between updates of rooms and their temperatures.
 const HEAT_TICKS: u32 = 15;
+/// The four cells beside one.
+pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z];
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
@@ -181,6 +200,7 @@ pub struct Sim {
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
     pub(crate) goes_on: bool,
+    pub rules: Rules,
     /// Everyone else who's here.
     pub(crate) others: Vec<Person>,
     /// Those who were here before, and may come back.
@@ -189,7 +209,7 @@ pub struct Sim {
     /// Seconds since midnight before the first day.
     pub time: f64,
     pub vitals: Vitals,
-    /// Seconds since the player was last bitten, or hurt by a fall, a fire, smoke or what fell on them.
+    /// Seconds since the player was last hurt by anything but cold and hunger.
     pub since_hurt: f32,
     /// What they die of if that was too much.
     pub(crate) hurt_by: &'static str,
@@ -199,6 +219,8 @@ pub struct Sim {
     pub animals: Animals,
     /// Frost walkers.
     pub walkers: Vec<Walker>,
+    /// Ice that dragons threw, while it flies.
+    pub bolts: Vec<dragons::Bolt>,
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: Places<IVec3, f32>,
@@ -213,7 +235,7 @@ pub struct Sim {
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
-    pub open_chest: Option<IVec3>,
+    pub open_chest: Option<OpenChest>,
     pub sleds: Vec<Sled>,
     /// Nests of bees.
     pub hives: Vec<bees::Hive>,
@@ -242,8 +264,16 @@ pub struct Sim {
     pub won: bool,
     /// What the player died of, if they're dead.
     pub death: Option<&'static str>,
+    /// When that was, in real seconds since 1970.
+    pub(crate) died_at: Option<f64>,
+    /// How many more real seconds they can't start again for, as of when that was last looked at.
+    pub out_for: u32,
     /// What made a sound in the last tick.
     pub noises: Vec<Noise>,
+    /// What made one in the tick before, after the animals had listened.
+    late_noises: Vec<Noise>,
+    /// How many of `noises` they've heard.
+    heard: usize,
     /// How far the player has walked since their last step.
     stride: f32,
     /// Set while the player is asleep.
@@ -273,8 +303,12 @@ pub struct Sim {
     left_at: Option<(Point, glam::Vec3)>,
     /// What the wind moves.
     moved: wind::Moved,
+    /// See `drifted`.
+    drifted: wind::Drifted,
     /// Axles and the wheels on them.
     pub shafts: Vec<turning::Shaft>,
+    /// Steam engines, by the block that their axle is in.
+    pub engines: Places<IVec3, engines::Engine>,
     ticks: u32,
 }
 
@@ -301,6 +335,7 @@ impl Sim {
             id: UNNAMED,
             is_empty: false,
             goes_on: false,
+            rules: Rules::default(),
             others: Vec::new(),
             away: Vec::new(),
             player,
@@ -313,6 +348,7 @@ impl Sim {
             hands: Hands::default(),
             animals,
             walkers: Vec::new(),
+            bolts: Vec::new(),
             fires: Places::default(),
             blown: Places::default(),
             torches: Places::default(),
@@ -335,7 +371,11 @@ impl Sim {
             winters: 0,
             won: false,
             death: None,
+            died_at: None,
+            out_for: 0,
             noises: Vec::new(),
+            late_noises: Vec::new(),
+            heard: 0,
             stride: 0.0,
             sleep: None,
             bed: None,
@@ -351,14 +391,16 @@ impl Sim {
             moves: 0,
             left_at: None,
             moved: wind::Moved::default(),
+            drifted: wind::Drifted::default(),
             shafts: Vec::new(),
+            engines: Places::default(),
             ticks: 0,
         }
     }
 
     /// The time of day, from 0 up to 24.
     pub fn hour(&self) -> f32 {
-        (self.time.rem_euclid(DAY) / DAY * 24.0) as f32
+        climate::hour(self.time)
     }
 
     /// Starting from 1.
@@ -374,7 +416,8 @@ impl Sim {
 
     /// Advance by one `TICK`, in which everyone does what's in their `steps`.
     pub(crate) fn pass(&mut self) {
-        self.noises.clear();
+        self.late_noises = self.noises.split_off(self.heard.min(self.noises.len()));
+        (self.noises, self.heard) = (Vec::new(), 0);
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
         if self.is_alone() && !self.is_up() && !self.goes_on && !self.player.is_spectating() {
@@ -390,6 +433,7 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
+        self.drift_on(f64::from(TICK));
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
         self.world.pass_weather(&weather, &self.heat);
@@ -430,12 +474,15 @@ impl Sim {
         });
         self.each(Self::tick_fishing);
         self.tick_animals();
+        self.heard = self.noises.len();
+        self.tick_bolts();
         self.tick_walkers();
         self.tick_bees();
         self.tick_structures();
         self.tick_drops();
         self.tick_wind();
         self.tick_shafts();
+        self.tick_engines();
         self.tick_driven();
         self.burn();
         self.tick_torches();
@@ -500,6 +547,7 @@ impl Sim {
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
+            self.died_at = Some(hardcore::now());
         }
     }
 
@@ -518,7 +566,7 @@ impl Sim {
         self.hurt_player(hurts, by);
     }
 
-    /// All of a tick that a client does too, before it's told: move the player, unless they sit in a boat.
+    /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
     pub(crate) fn walk(&mut self, input: &Input) {
         self.player.load = self.inventory.load();
         self.player.tick(&self.world, input);
@@ -570,6 +618,7 @@ impl Sim {
         self.each(Self::lie_still);
         self.animals.hold_still();
         self.walkers.iter_mut().for_each(Walker::hold_still);
+        self.bolts.iter_mut().for_each(dragons::Bolt::hold_still);
         self.sleds.iter_mut().for_each(Sled::hold_still);
         self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
@@ -642,23 +691,30 @@ impl Sim {
     fn warm(&self) -> impl Iterator<Item = Warm> {
         let players = self.those_up().flat_map(|p| {
             let head = p.player.head();
-            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, in_burrow: false };
+            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false };
             // Held up next to the head.
             let at = p.player.pos + glam::Vec3::Y * 1.5;
-            let held = Warm { heat: heat::TORCH_HEAT * p.inventory.flame(), flame: Some(at), ..body };
+            let (heat, smoke) = (p.inventory.torch_heat(), p.inventory.torch_smoke());
+            let held = Warm { heat, flame: Some(at), smoke, ..body };
             [body, held]
         });
         let torches = self.torches.iter().map(|(&p, t)| {
             let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: heat::TORCH_HEAT * t.flame(), flame: flame.map(Point::from), in_burrow: false }
+            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), smoke: t.smoke(), in_burrow: false }
         });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
+        let breaths = self.animals.all.iter().flat_map(|a| a.cold(&self.world));
         let walkers = self.walkers.iter().map(Walker::cold);
-        players.chain(torches).chain(animals).chain(walkers).filter(|w| w.heat != 0.0)
+        let engines = self.engine_heat().map(|(pos, heat)| {
+            let flame = Some(Point::from(pos.as_vec3() + 0.5));
+            // They smoke like any other fire.
+            Warm { pos, heat, flame, smoke: 1.0, in_burrow: false }
+        });
+        players.chain(torches).chain(animals).chain(breaths).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.
@@ -678,7 +734,7 @@ impl Sim {
         self.hands = Hands::default();
         self.let_go();
         self.give_up_seat();
-        self.death = None;
+        (self.death, self.died_at, self.out_for) = (None, None, 0);
         self.sleep = None;
         self.treading = None;
     }

@@ -26,6 +26,7 @@ pub enum Item {
     /// To till the ground with, for sowing.
     Hoe,
     Spear,
+    Knife,
     /// One of metal.
     Tool(Tool, Metal),
     /// Worn over clothes.
@@ -45,6 +46,9 @@ pub enum Item {
     Sled,
     /// The same, on wheels.
     Cart,
+    /// The same, for `trains`.
+    EngineCar,
+    TrainCar,
     /// What a `Boat` is built of. Ribs each make it a block wider.
     Keel,
     Ribs,
@@ -102,6 +106,8 @@ pub enum Item {
     RoastEgg,
     /// A comb of it, out of bees' nests.
     Honey,
+    /// What those combs are built of.
+    Wax,
     /// Of clay, to be fired into a pot.
     UnfiredPot,
     /// Of copper. The other `Vessel` is a block.
@@ -111,6 +117,9 @@ pub enum Item {
     Cheese,
     /// Of birds.
     Feather,
+    /// Of animals.
+    Fat,
+    Bone,
     /// Any food that has gone bad.
     Rotten,
 }
@@ -132,6 +141,7 @@ impl Item {
             Item::Shovel => "stone shovel",
             Item::Hoe => "stone hoe",
             Item::Spear => "spear",
+            Item::Knife => "stone knife",
             Item::Tool(tool, metal) => metal.tool_name(tool),
             Item::Armor(metal) => metal.armor_name(),
             Item::Nugget(metal) => metal.nugget_name(),
@@ -143,6 +153,8 @@ impl Item {
             Item::FishingRod => "fishing rod",
             Item::Sled => "sled",
             Item::Cart => "cart",
+            Item::EngineCar => "engine car",
+            Item::TrainCar => "train car",
             Item::Keel => "keel",
             Item::Ribs => "ribs",
             Item::HidePanel => "hide panel",
@@ -189,12 +201,15 @@ impl Item {
             Item::Egg => "egg",
             Item::RoastEgg => "roast egg",
             Item::Honey => "honey",
+            Item::Wax => "wax",
             Item::UnfiredPot => "unfired pot",
             Item::Bucket => "copper bucket",
             Item::Milk(Vessel::Pot) => "pot of milk",
             Item::Milk(Vessel::Bucket) => "bucket of milk",
             Item::Cheese => "cheese",
             Item::Feather => "feather",
+            Item::Fat => "fat",
+            Item::Bone => "bone",
             Item::Rotten => "rotten food",
         }
     }
@@ -217,11 +232,14 @@ impl Item {
             Item::Shovel,
             Item::Hoe,
             Item::Spear,
+            Item::Knife,
             Item::Bow,
             Item::Arrow,
             Item::FishingRod,
             Item::Sled,
             Item::Cart,
+            Item::EngineCar,
+            Item::TrainCar,
             Item::Keel,
             Item::Ribs,
             Item::HidePanel,
@@ -264,12 +282,15 @@ impl Item {
             Item::Egg,
             Item::RoastEgg,
             Item::Honey,
+            Item::Wax,
             Item::UnfiredPot,
             Item::Bucket,
             Item::Charcoal,
             Item::Coal,
             Item::Cheese,
             Item::Feather,
+            Item::Fat,
+            Item::Bone,
             Item::Rotten,
         ];
         items
@@ -330,7 +351,7 @@ impl Item {
         }
     }
 
-    /// How often it can be used before it's worn out, if it's a tool, a torch, armor or clothes.
+    /// How often it can be used before it's worn out, if it's a tool, a torch, a candle, armor or clothes.
     pub fn durability(self) -> Option<u32> {
         match self {
             // In arrows.
@@ -342,7 +363,7 @@ impl Item {
             // In seconds in the cold: 2.5 days.
             _ if self.worn_in().is_some() => Some(2400),
             // In seconds.
-            TORCH | LIT_TORCH => Some(TORCH_LASTS),
+            _ if let Some((kind, _)) = self.torch() => Some(kind.lasts()),
             _ => self.tool_lasts(),
         }
     }
@@ -372,12 +393,13 @@ impl Item {
         match self {
             Item::Block(block) if block.is_full_log() => Some(160.0),
             Item::Block(block) if block.is_thin_log() => Some(80.0),
-            Item::Block(Block::Planks) => Some(40.0),
+            Item::Block(block) if block.is_planks() => Some(40.0),
             Item::Stick => Some(20.0),
             // Most of a night: as long as three logs.
             Item::Coal => Some(480.0),
             // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire, as are bellows.
             Item::Block(Block::Campfire | Block::Mill | Block::Bellows) => None,
+            Item::Block(block) if block.in_engine() => None,
             _ if self.durability().is_some() => None,
             // As long as the wood that it's made of.
             _ => {
@@ -445,7 +467,7 @@ macro_rules! meats {
 }
 
 meats! {
-    /// Of hares, deer and wolves.
+    /// Of all animals but fish, rats and chipmunks.
     Game: "raw meat", "meat", 8.0, 25.0;
     Fish: "raw fish", "fish", 6.0, 18.0;
     Rat: "rat meat", "rat", 3.0, 8.0;
@@ -476,8 +498,10 @@ const WITH_CURSOR: usize = ON_CURSOR + 1;
 pub const ICE: Item = Item::Block(Block::IceLayer1);
 pub const TORCH: Item = Item::Block(Block::Torch);
 pub const LIT_TORCH: Item = Item::Block(Block::LitTorch);
-/// How long a torch burns, in seconds.
-pub const TORCH_LASTS: u32 = 240;
+pub const CANDLE: Item = Item::Block(Block::Candle);
+pub const LIT_CANDLE: Item = Item::Block(Block::LitCandle);
+pub const TALLOW_CANDLE: Item = Item::Block(Block::TallowCandle);
+pub const LIT_TALLOW_CANDLE: Item = Item::Block(Block::LitTallowCandle);
 
 /// Slots that stay as they are until the player moves things. A slot takes any number of an item,
 /// except for tools, clothes and armor, which have one each. None are ever zero.
@@ -545,6 +569,11 @@ impl Inventory {
     /// The first slot with some, other than the cursor.
     fn find(&self, item: Item) -> Option<usize> {
         self.slots[..ALL_SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item))
+    }
+
+    /// The first slot with some of those for what's carried: not worn, nor in the other hand.
+    fn find_carried(&self, item: Item) -> Option<usize> {
+        self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item))
     }
 
     /// The slot of the one that's being used: in hand, if there's one.
@@ -640,7 +669,13 @@ impl Inventory {
 
     /// What's in hand, if it's better to hit with than bare hands.
     pub(crate) fn weapon(&self) -> Option<Item> {
-        self.held().filter(|i| matches!(i.tool(), Some(Tool::Spear | Tool::Sword | Tool::Axe)))
+        self.held().filter(|i| matches!(i.tool(), Some(Tool::Spear | Tool::Sword | Tool::Axe | Tool::Knife)))
+    }
+
+    /// The knife in the other hand, if there's one in each: both are hit with.
+    pub(crate) fn second_knife(&self) -> Option<Item> {
+        let is_knife = |item: &Item| item.tool() == Some(Tool::Knife);
+        self.held().filter(is_knife).and(self.off_hand()).filter(is_knife)
     }
 
     /// Use a tool this many times. If that wears it out, it's gone, but for an ingot of what took several, and another
@@ -651,7 +686,7 @@ impl Inventory {
         if self.worn[i] >= durability {
             let bait = self.bait[i].take();
             self.take_used(tool);
-            let spare = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == tool));
+            let spare = self.find_carried(tool);
             if let Some(spare) = spare.filter(|_| self.slots[i].is_none() && [self.selected, OFF_HAND].contains(&i)) {
                 self.swap(i, spare);
             }
@@ -773,7 +808,7 @@ impl Inventory {
     pub(crate) fn add_to(&mut self, slot: usize, item: Item, batches: Vec<Batch>, worn: u32) {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
             if let Some(chest) = &mut self.chest {
-                chest.add_to(i, in_chest(item), batches, worn);
+                chest.add_to(i, Item::put_out(item), batches, worn);
             }
             return;
         }
@@ -848,7 +883,8 @@ impl Inventory {
     fn swap_with_chest(&mut self, own: usize, theirs: usize) {
         let Some(chest) = self.chest() else { return };
         let weight = |slot: usize| {
-            self.at(slot).map_or(0.0, |(item, count)| in_chest(item).weight() * count as f32) + self.bait_weight(slot)
+            self.at(slot).map_or(0.0, |(item, count)| Item::put_out(item).weight() * count as f32)
+                + self.bait_weight(slot)
         };
         let heavier = weight(own) - weight(theirs);
         if heavier > 0.0 && chest.weight() + heavier > CHEST_HOLDS + 0.001 {
@@ -869,7 +905,7 @@ impl Inventory {
     /// Whether some of an item can be added to what's in a slot.
     fn accepts(&self, slot: usize, item: Item) -> bool {
         if let Some(i) = slot.checked_sub(CHEST_FROM) {
-            return self.chest().is_some_and(|c| c.accepts(i, in_chest(item)));
+            return self.chest().is_some_and(|c| c.accepts(i, Item::put_out(item)));
         }
         fits_in(slot, item) && self.slots[slot].is_none_or(|s| s.0 == item && !item.is_single())
     }
@@ -916,7 +952,7 @@ impl Inventory {
     /// How many more of an item the open chest can hold.
     fn room_in_chest(&self, item: Item) -> u32 {
         // Not one less for rounding.
-        let room = |chest: &Inventory| (CHEST_HOLDS - chest.weight()) / in_chest(item).weight() + 0.01;
+        let room = |chest: &Inventory| (CHEST_HOLDS - chest.weight()) / Item::put_out(item).weight() + 0.01;
         self.chest().map_or(0, |chest| room(chest).max(0.0) as u32)
     }
 
@@ -1078,6 +1114,13 @@ impl Inventory {
         (1.0 - self.heat_lost()) / FUR_CLOTHES.iter().map(|c| c.insulates()).sum::<f32>()
     }
 
+    /// How much of what hits the player the armor that's worn keeps off, compared to the best armor, 0 to 1.
+    pub fn protection(&self) -> f32 {
+        let keeps_off = |armor: Item| 1.0 - armor.lets_through();
+        let best = Metal::ALL.into_iter().map(|m| keeps_off(Item::Armor(m))).fold(0.0, f32::max);
+        self.slots[ARMOR].map_or(0.0, |(armor, _)| keeps_off(armor) / best)
+    }
+
     /// Wear clothes for a second. Returns whether any wore out.
     pub(crate) fn wear_clothes(&mut self) -> bool {
         (CLOTHES_FROM..ARMOR).fold(false, |tore, i| self.wear_in(i) || tore)
@@ -1100,7 +1143,7 @@ impl Inventory {
             return false;
         }
         (self.slots[slot], self.worn[slot]) = (None, 0);
-        if let Some(spare) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) {
+        if let Some(spare) = self.find_carried(item) {
             self.swap(slot, spare);
         }
         if let Some(remains) = item.remains() {
@@ -1120,34 +1163,36 @@ impl Inventory {
         self.take(tool, 1).then_some(uses)
     }
 
-    /// Light one of the torches in a slot. It stays there, and the others go elsewhere. Returns whether there's one,
-    /// and room.
+    /// Light one of the torches or candles in a slot. It joins those that burn already. If there are none, it stays
+    /// there, and the others go elsewhere. Returns whether there's one, and room.
     pub(crate) fn light_torch(&mut self, slot: usize) -> bool {
-        let Some((TORCH, count)) = self.slots[slot] else { return false };
-        let (lit, empty) = (self.find(LIT_TORCH), self.empty());
+        let Some((unlit, count)) = self.slots[slot] else { return false };
+        let Some((kind, false)) = unlit.torch() else { return false };
+        let burning = kind.item(true);
+        let (lit, empty) = (self.find(burning), self.empty());
         if lit.is_none() && count > 1 && empty.is_none() {
             return false;
         }
-        let uses = self.take_used(TORCH).unwrap_or(0);
+        let uses = self.take_used(unlit).unwrap_or(0);
         if lit.is_none() {
-            let others = self.slots[slot].replace((LIT_TORCH, 1));
+            let others = self.slots[slot].replace((burning, 1));
             if let Some(empty) = empty.filter(|_| others.is_some()) {
                 self.slots[empty] = others;
             }
         } else {
-            self.add(LIT_TORCH, 1);
+            self.add(burning, 1);
         }
-        self.add_wear(LIT_TORCH, uses);
+        self.add_wear(burning, uses);
         true
     }
 
-    /// Put out all torches.
+    /// Put out all torches and candles.
     pub(crate) fn douse_torches(&mut self) {
         for i in 0..WITH_CURSOR {
-            let Some((LIT_TORCH, count)) = self.slots[i] else { continue };
-            let unlit = self.find(TORCH).filter(|_| i != ON_CURSOR);
-            self.slots[i] = Some((TORCH, count));
-            if let Some(to) = unlit {
+            let Some((item, count)) = self.slots[i].filter(|s| s.0.put_out() != s.0) else { continue };
+            let others = self.find(item.put_out()).filter(|_| i != ON_CURSOR);
+            self.slots[i] = Some((item.put_out(), count));
+            if let Some(to) = others {
                 self.shift(i, to, count);
             }
         }
@@ -1160,7 +1205,7 @@ impl Inventory {
     }
 
     pub fn scroll(&mut self, by: i32) {
-        self.selected = (self.selected as i32 + by).rem_euclid(HOTBAR as i32) as usize;
+        self.selected = (self.selected as i32 + by % HOTBAR as i32).rem_euclid(HOTBAR as i32) as usize;
     }
 
     /// How many there are of what does for something in a recipe, all kinds together.
@@ -1203,7 +1248,7 @@ impl Inventory {
         if self.held() == Some(item) {
             return true;
         }
-        let Some(from) = self.slots[..SLOTS].iter().position(|s| s.is_some_and(|s| s.0 == item)) else { return false };
+        let Some(from) = self.find_carried(item) else { return false };
         if from < HOTBAR {
             self.selected = from;
             return true;
@@ -1217,11 +1262,6 @@ impl Inventory {
         self.swap(from, self.selected);
         true
     }
-}
-
-/// What something is in a chest: torches go out.
-fn in_chest(item: Item) -> Item {
-    if item == LIT_TORCH { TORCH } else { item }
 }
 
 /// Whether something can be in a slot.
@@ -1310,6 +1350,17 @@ static THIN_LOGS: Kinds = Kinds {
     ],
 };
 
+static PLANKS: Kinds = Kinds {
+    name: "any planks",
+    items: &[
+        Item::Block(Block::Planks),
+        Item::Block(Block::PinePlanks),
+        Item::Block(Block::LarchPlanks),
+        Item::Block(Block::DeadPlanks),
+        Item::Block(Block::BirchPlanks),
+    ],
+};
+
 pub(crate) static LOGS: [&Kinds; 2] = [&THICK_LOGS, &THIN_LOGS];
 
 #[derive(Clone, Copy)]
@@ -1326,8 +1377,9 @@ impl Recipe {
     }
 }
 
-const PLANKS: Item = Item::Block(Block::Planks);
 const CLAY_BRICKS: Item = Item::Block(Block::ClayBricks);
+const AXLE: Item = Item::Block(Block::Axle);
+const STEEL: Item = Item::Ingot(Metal::Steel);
 const STONE_BRICKS: Item = Item::Block(Block::StoneBricks);
 
 /// The tools of a metal.
@@ -1340,12 +1392,35 @@ macro_rules! metal_tools {
         }),*]
     };
     ($metal:ident) => {
-        metal_tools!($metal: Axe Pick Shovel Hoe Spear Sword)
+        metal_tools!($metal: Axe Pick Shovel Hoe Spear Knife Sword)
     };
 }
 
 const METAL_TOOLS: [[Recipe; Tool::ALL.len()]; Metal::ALL.len()] =
     [metal_tools!(Copper), metal_tools!(Iron), metal_tools!(Steel), metal_tools!(Titanium), metal_tools!(Mystery)];
+
+/// The planks of each kind of log, and how many one gives.
+macro_rules! planks {
+    ($($log:ident: $count:literal $planks:ident)*) => {
+        &[$(Recipe {
+            group: Group::Building,
+            makes: (Item::Block(Block::$planks), $count),
+            needs: &[(One(Item::Block(Block::$log)), 1)],
+        }),*]
+    };
+}
+
+const PLANKS_FROM_LOGS: &[Recipe] = planks!(
+    SpruceLog: 4 Planks
+    PineLog: 4 PinePlanks
+    LarchLog: 4 LarchPlanks
+    BirchLog: 4 BirchPlanks
+    DeadLog: 4 DeadPlanks
+    ThinSpruceLog: 2 Planks
+    ThinPineLog: 2 PinePlanks
+    ThinLarchLog: 2 LarchPlanks
+    ThinBirchLog: 2 BirchPlanks
+);
 
 /// The armor of each metal.
 macro_rules! armor {
@@ -1361,8 +1436,9 @@ macro_rules! armor {
 const METAL_ARMOR: [Recipe; Metal::ALL.len()] = armor!(Copper Iron Steel Titanium Mystery);
 
 pub const RECIPES: &[Recipe] = &{
-    let parts = [SIMPLE, METAL_TOOLS.as_flattened(), &METAL_ARMOR];
-    let mut all = [SIMPLE[0]; SIMPLE.len() + METAL_TOOLS.as_flattened().len() + METAL_ARMOR.len()];
+    let parts = [PLANKS_FROM_LOGS, SIMPLE, METAL_TOOLS.as_flattened(), &METAL_ARMOR];
+    const COUNT: usize = PLANKS_FROM_LOGS.len() + SIMPLE.len() + METAL_TOOLS.as_flattened().len() + METAL_ARMOR.len();
+    let mut all = [SIMPLE[0]; COUNT];
     let (mut i, mut part) = (0, 0);
     while part < parts.len() {
         let mut j = 0;
@@ -1375,11 +1451,9 @@ pub const RECIPES: &[Recipe] = &{
     all
 };
 
-/// Those without metal.
+/// All but planks, and the tools and armor of metal.
 const SIMPLE: &[Recipe] = &[
-    Recipe { group: Group::Building, makes: (PLANKS, 4), needs: &[(Any(&THICK_LOGS), 1)] },
-    Recipe { group: Group::Building, makes: (PLANKS, 2), needs: &[(Any(&THIN_LOGS), 1)] },
-    Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(One(PLANKS), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(One(Item::Block(Block::Stone)), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 1), needs: &[(One(Item::Block(Block::Gravel)), 1)] },
     Recipe {
@@ -1412,16 +1486,23 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::PackedSnow), 1),
         needs: &[(One(Item::Block(Block::Snow1)), 8)],
     },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Stairs), 4), needs: &[(One(PLANKS), 3)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Slab), 2), needs: &[(One(PLANKS), 1)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(One(PLANKS), 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Stairs), 4), needs: &[(Any(&PLANKS), 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Slab), 2), needs: &[(Any(&PLANKS), 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(Any(&PLANKS), 3)] },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Window), 1),
         needs: &[(One(Item::Rawhide), 1), (One(Item::Stick), 4)],
     },
     Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(One(Item::BirchBark), 1), (One(Item::Stick), 1)] },
+    Recipe { group: Group::Tools, makes: (CANDLE, 6), needs: &[(One(Item::Wax), 1), (One(Item::Linen), 1)] },
+    Recipe { group: Group::Tools, makes: (TALLOW_CANDLE, 6), needs: &[(One(Item::Fat), 1), (One(Item::Linen), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Spear, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rock), 1)] },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::Knife, 1),
+        needs: &[(One(Item::Stick), 1), (One(Item::Fiber), 1), (One(Item::Rock), 1)],
+    },
     Recipe { group: Group::Tools, makes: (Item::Bow, 1), needs: &[(One(Item::Stick), 3), (One(Item::Rawhide), 1)] },
     Recipe {
         group: Group::Tools,
@@ -1436,28 +1517,69 @@ const SIMPLE: &[Recipe] = &[
     Recipe {
         group: Group::Tools,
         makes: (Item::Sled, 1),
-        needs: &[(One(PLANKS), 4), (One(Item::Stick), 6), (One(Item::Fiber), 6)],
+        needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 6), (One(Item::Fiber), 6)],
     },
     Recipe {
         group: Group::Tools,
         makes: (Item::Cart, 1),
-        needs: &[(One(PLANKS), 6), (One(Item::Ingot(Metal::Copper)), 2)],
+        needs: &[(Any(&PLANKS), 6), (One(Item::Ingot(Metal::Copper)), 2)],
+    },
+    // The engine that goes in it is made by itself.
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::EngineCar, 1),
+        needs: &[(Any(&PLANKS), 6), (One(Item::Ingot(Metal::Steel)), 6)],
+    },
+    Recipe {
+        group: Group::Tools,
+        makes: (Item::TrainCar, 1),
+        needs: &[(Any(&PLANKS), 10), (One(Item::Ingot(Metal::Steel)), 2)],
     },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Rails), 4),
-        needs: &[(One(PLANKS), 2), (One(Item::Stick), 4)],
+        needs: &[(Any(&PLANKS), 2), (One(Item::Stick), 4)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::CopperRails), 4),
+        needs: &[(One(Item::Ingot(Metal::Copper)), 1), (One(Item::Stick), 4)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::IronRails), 4),
+        needs: &[(One(Item::Ingot(Metal::Iron)), 1), (One(Item::Stick), 4)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::SteelRails), 4),
+        needs: &[(One(Item::Ingot(Metal::Steel)), 1), (One(Item::Stick), 4)],
     },
     Recipe { group: Group::Building, makes: (Item::Block(Block::Axle), 4), needs: &[(Any(&THICK_LOGS), 1)] },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::WaterWheel), 1),
-        needs: &[(One(PLANKS), 8), (One(Item::Stick), 8), (One(Item::Ingot(Metal::Iron)), 1)],
+        needs: &[(Any(&PLANKS), 8), (One(Item::Stick), 8), (One(Item::Ingot(Metal::Iron)), 1)],
     },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Windmill), 1),
-        needs: &[(One(PLANKS), 6), (One(Item::Stick), 8), (One(Item::Linen), 4), (One(Item::Ingot(Metal::Iron)), 1)],
+        needs: &[(Any(&PLANKS), 6), (One(Item::Stick), 8), (One(Item::Linen), 4), (One(Item::Ingot(Metal::Iron)), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::SmallEngine), 1),
+        needs: &[(One(STEEL), 4), (One(AXLE), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::MediumEngine), 1),
+        needs: &[(One(STEEL), 10), (One(AXLE), 1)],
+    },
+    Recipe {
+        group: Group::Building,
+        makes: (Item::Block(Block::LargeEngine), 1),
+        needs: &[(One(STEEL), 24), (One(AXLE), 1)],
     },
     // Of sticks, so that it's there before there's an axe.
     Recipe {
@@ -1468,12 +1590,12 @@ const SIMPLE: &[Recipe] = &[
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Fence), 2),
-        needs: &[(One(PLANKS), 1), (One(Item::Stick), 2)],
+        needs: &[(Any(&PLANKS), 1), (One(Item::Stick), 2)],
     },
     Recipe {
         group: Group::Building,
         makes: (Item::Block(Block::Gate), 1),
-        needs: &[(One(PLANKS), 2), (One(Item::Stick), 2)],
+        needs: &[(Any(&PLANKS), 2), (One(Item::Stick), 2)],
     },
     Recipe { group: Group::Building, makes: (Item::Block(Block::ClayStairs), 4), needs: &[(One(CLAY_BRICKS), 3)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::ClaySlab), 2), needs: &[(One(CLAY_BRICKS), 1)] },
@@ -1484,12 +1606,12 @@ const SIMPLE: &[Recipe] = &[
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Crate), 1),
-        needs: &[(One(PLANKS), 4), (One(Item::Stick), 2)],
+        needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 2)],
     },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Chest), 1),
-        needs: &[(One(PLANKS), 6), (One(Item::Fiber), 4)],
+        needs: &[(Any(&PLANKS), 6), (One(Item::Fiber), 4)],
     },
     Recipe {
         group: Group::Home,
@@ -1504,7 +1626,7 @@ const SIMPLE: &[Recipe] = &[
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Bellows), 1),
-        needs: &[(One(PLANKS), 3), (One(Item::Leather), 2)],
+        needs: &[(Any(&PLANKS), 3), (One(Item::Leather), 2)],
     },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Cast), 1), needs: &[(One(Item::Block(Block::Clay)), 1)] },
     Recipe { group: Group::Home, makes: (Item::UnfiredPot, 1), needs: &[(One(Item::Block(Block::Clay)), 2)] },
@@ -1512,12 +1634,12 @@ const SIMPLE: &[Recipe] = &[
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Beehive), 1),
-        needs: &[(One(PLANKS), 4), (One(Item::Fiber), 4)],
+        needs: &[(Any(&PLANKS), 4), (One(Item::Fiber), 4)],
     },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Bed), 1),
-        needs: &[(One(PLANKS), 3), (One(Item::Fiber), 6)],
+        needs: &[(Any(&PLANKS), 3), (One(Item::Fiber), 6)],
     },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(One(Item::Leather), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(One(Item::Leather), 3)] },
@@ -1535,13 +1657,41 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Boats, makes: (Item::Keel, 2), needs: &[(Any(&THICK_LOGS), 1)] },
     Recipe { group: Group::Boats, makes: (Item::Ribs, 1), needs: &[(One(Item::Stick), 3), (One(Item::Fiber), 1)] },
     Recipe { group: Group::Boats, makes: (Item::HidePanel, 2), needs: &[(One(Item::Hide), 1), (One(Item::Fiber), 2)] },
-    Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(One(PLANKS), 1), (One(Item::Fiber), 1)] },
-    Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(One(PLANKS), 1), (One(Item::Stick), 2)] },
+    Recipe { group: Group::Boats, makes: (Item::WoodPanel, 1), needs: &[(Any(&PLANKS), 1), (One(Item::Fiber), 1)] },
+    Recipe { group: Group::Boats, makes: (Item::Seat, 1), needs: &[(Any(&PLANKS), 1), (One(Item::Stick), 2)] },
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_kind_of_log_gives_its_own_planks() {
+        for log in THICK_LOGS.items.iter().chain(THIN_LOGS.items) {
+            let mut inventory = Inventory::default();
+            inventory.add(*log, 1);
+            let makeable = |r: &&Recipe| inventory.can_craft(r) && PLANKS.items.contains(&r.makes.0);
+            let made: Vec<_> = RECIPES.iter().filter(makeable).map(|r| r.makes.0.name()).collect();
+            let wood = log.name().trim_start_matches("thin ").trim_end_matches(" log");
+            let wood = if wood == "dead" { "weathered" } else { wood };
+            assert_eq!(made, [format!("{wood} planks")], "{log:?}");
+        }
+    }
+
+    #[test]
+    fn what_takes_planks_takes_some_of_each_kind() {
+        let sled = RECIPES.iter().find(|r| r.makes.0 == Item::Sled).unwrap();
+        let mut inventory = Inventory::default();
+        for item in [Item::Stick, Item::Fiber] {
+            inventory.add(item, 6);
+        }
+        for block in [Block::BirchPlanks, Block::LarchPlanks, Block::DeadPlanks] {
+            inventory.add(Item::Block(block), 1);
+        }
+        assert!(!inventory.can_craft(sled));
+        inventory.add(Item::Block(Block::PinePlanks), 1);
+        assert!(inventory.craft(sled) && PLANKS.items.iter().all(|&planks| inventory.count(planks) == 0));
+    }
 
     fn armored(metal: Metal) -> Inventory {
         let mut inventory = Inventory::default();
@@ -1552,11 +1702,39 @@ mod tests {
     }
 
     #[test]
+    fn a_second_knife_takes_one_in_each_hand() {
+        let copper = Item::Tool(Tool::Knife, Metal::Copper);
+        for (held, off_hand, second) in [
+            (Some(Item::Knife), Some(copper), Some(copper)),
+            (Some(Item::Knife), Some(Item::Knife), Some(Item::Knife)),
+            (Some(Item::Knife), None, None),
+            (Some(Item::Knife), Some(Item::Hatchet), None),
+            (Some(Item::Spear), Some(Item::Knife), None),
+            (None, Some(Item::Knife), None),
+        ] {
+            let mut inventory = Inventory::default();
+            for (slot, item) in [(0, held), (OFF_HAND, off_hand)] {
+                assert!(item.is_none_or(|item| inventory.put(slot, item, 1)));
+            }
+            assert_eq!(inventory.second_knife(), second, "{held:?} and {off_hand:?}");
+        }
+    }
+
+    #[test]
     fn armor_of_each_metal_lets_less_through() {
         assert_eq!(Inventory::default().take_hit(30.0), (30.0, false));
         for (metal, damage) in Metal::ALL.into_iter().zip([25.0, 20.8, 17.4, 14.5, 12.1]) {
             let (hurts, broke) = armored(metal).take_hit(30.0);
             assert!((hurts - damage).abs() < 0.1 && !broke, "{metal:?}: {hurts}");
+        }
+    }
+
+    #[test]
+    fn protection_is_full_in_the_best_armor() {
+        assert_eq!(Inventory::default().protection(), 0.0);
+        for (metal, protection) in Metal::ALL.into_iter().zip([0.28, 0.51, 0.70, 0.87, 1.0]) {
+            let protects = armored(metal).protection();
+            assert!((protects - protection).abs() < 0.01, "{metal:?}: {protects}");
         }
     }
 

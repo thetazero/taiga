@@ -44,7 +44,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
         _ if !block.is_solid() || block.is_fence() || block.is_thin_log() => return None,
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
-        _ if block.turner().is_some() => return None,
+        _ if block.turner().is_some() || block.in_engine() => return None,
         Block::Stump | Block::Branches | Block::Mill => return None,
         _ if block.is_beehive() => return None,
         _ if block.is_log() => (0.22, 100.0),
@@ -54,7 +54,8 @@ fn find_material(block: Block) -> Option<Material> {
             let Material { conductivity, mass } = find_material(block.whole())?;
             (conductivity * 2.0, mass / 2.0)
         }
-        Block::Planks | Block::Door | Block::DoorTop | Block::Bellows => (0.22, 100.0),
+        _ if block.is_planks() => (0.22, 100.0),
+        Block::Door | Block::DoorTop | Block::Bellows => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window | Block::Glass => (2.0, 20.0),
         // The best there is.
@@ -92,4 +93,15 @@ impl Material {
 /// What air keeps in over layers of snow, or over nothing but a face.
 pub(super) fn under_snow(snow: f32) -> f32 {
     AIR_RESISTANCE + SNOW_RESISTANCE * snow
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_planks_keep_heat_in_as_well() {
+        let about = |block| material(block).map(|m| (m.conductivity, m.mass));
+        assert!(Block::ALL.iter().filter(|b| b.is_planks()).all(|&b| about(b) == about(Block::Planks)));
+    }
 }

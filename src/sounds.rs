@@ -2,11 +2,13 @@
 
 mod birds;
 mod deer;
+mod dragon;
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 use taiga_sim::animals::Kind;
+use taiga_sim::noise::smoothstep;
 use taiga_sim::songs::Song as Tune;
 use taiga_sim::{Material, Sound};
 
@@ -85,11 +87,7 @@ fn each(seconds: f32, mut sample: impl FnMut(f32) -> f32) -> Vec<f32> {
 
 /// Rises to 1 in `attack` seconds, and falls back to 0 in the last `release`.
 fn envelope(t: f32, length: f32, attack: f32, release: f32) -> f32 {
-    let smooth = |x: f32| {
-        let x = x.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
-    smooth(t / attack) * smooth((length - t) / release)
+    smoothstep(0.0, 1.0, t / attack) * smoothstep(0.0, 1.0, (length - t) / release)
 }
 
 /// Something dull and heavy.
@@ -533,6 +531,15 @@ fn bite(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// A blade goes through skin.
+fn cut(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.3);
+    let pitch = random.between(1300.0, 1900.0);
+    add(&mut out, 0.0, &swish(random, 0.16, pitch), 0.8);
+    add(&mut out, 0.02, &crunch(random, 0.12, 18, (500.0, 1800.0), 0.005), 0.6);
+    out
+}
+
 /// Something's chewed a few times.
 fn eat(random: &mut Random) -> Vec<f32> {
     let mut out = silence(0.8);
@@ -695,6 +702,15 @@ fn pump(random: &mut Random) -> Vec<f32> {
     out
 }
 
+/// Steam that's let out at once, and the clank of the piston at the end of its way.
+fn chuff(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(0.4);
+    add(&mut out, 0.0, &puff(random, 0.3, 900.0), 1.0);
+    add(&mut out, 0.0, &thump(70.0, 0.05), 0.5);
+    add(&mut out, 0.02, &knock(random, 620.0, 0.015), 0.2);
+    out
+}
+
 /// Seconds that a fire burns before it repeats.
 const FIRE: f32 = 9.0;
 
@@ -762,10 +778,10 @@ fn normalize(sound: &mut [f32]) {
 pub fn all() -> Vec<Sound> {
     use Sound::*;
     let mut all = vec![
-        Door, Knock, Groan, Pump, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Eat, Snap, Howl, Growl, Yelp, Wings,
-        JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
+        Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Dip, Strike, Bite, Cut, Eat, Snap, Howl, Growl,
+        Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
-    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap]);
+    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap, Roar, WingBeat, ColdBreath]);
     all.push(Seet);
     for (i, kind) in Kind::SONGBIRDS.into_iter().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -797,6 +813,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Knock => door_knock(random),
         Sound::Groan => groan(random),
         Sound::Pump => pump(random),
+        Sound::Chuff => chuff(random),
         Sound::Tear => tear(random),
         Sound::Throw => swish(random, 0.16, 900.0),
         Sound::Shoot => shoot(random),
@@ -804,6 +821,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Dip => splash(random, 0.3, 8),
         Sound::Strike => strike(random),
         Sound::Bite => bite(random),
+        Sound::Cut => cut(random),
         Sound::Eat => eat(random),
         Sound::Snap => snap(random),
         Sound::Howl => howl(random),
@@ -826,6 +844,9 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Seet => birds::seet(random),
         Sound::Honk => birds::honk(random),
         Sound::Buzz => buzz(random),
+        Sound::Roar => dragon::roar(random),
+        Sound::WingBeat => dragon::wing_beat(random),
+        Sound::ColdBreath => dragon::cold_breath(random),
     };
     normalize(&mut out);
     out
@@ -847,6 +868,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Knock => (0.75, 40.0),
         Sound::Groan => (0.9, 48.0),
         Sound::Pump => (0.35, 24.0),
+        Sound::Chuff => (0.3, 40.0),
         Sound::Tear => (0.6, 16.0),
         Sound::Throw => (0.4, 32.0),
         Sound::Shoot => (0.4, 32.0),
@@ -854,6 +876,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Dip => (0.5, 32.0),
         Sound::Strike => (0.6, 32.0),
         Sound::Bite => (0.9, 32.0),
+        Sound::Cut => (0.4, 16.0),
         Sound::Eat => (0.5, 16.0),
         Sound::Snap => (0.6, 16.0),
         Sound::Howl => (0.8, 130.0),
@@ -876,6 +899,9 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Seet => (0.12, 40.0),
         Sound::Honk => (0.7, 240.0),
         Sound::Buzz => (0.2, 18.0),
+        Sound::Roar => (1.0, 260.0),
+        Sound::WingBeat => (0.6, 90.0),
+        Sound::ColdBreath => (0.75, 70.0),
     }
 }
 

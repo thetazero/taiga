@@ -1,9 +1,11 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
+use crate::FLAT_SIDES;
 use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
+use crate::torches::TorchKind;
 use crate::{Block, World};
 use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::TAU;
@@ -254,8 +256,10 @@ fn turner(turner: Turner, along_x: bool) -> Part {
         Turner::Axle => (AXLE / 2.0 * std::f32::consts::SQRT_2, 0.5),
         Turner::WaterWheel => (0.5, 0.37),
         Turner::Windmill => (0.5, 0.25),
+        // All of its cell, though it isn't a `Block::turner`.
+        Turner::Engine(_) => (0.5, 0.5),
     };
-    let half = turned(Vec3::new(across, across, thick), along_x);
+    let half = turned(Vec3::new(thick, across, across), along_x);
     Part::new(0.5 - half, 0.5 + half)
 }
 
@@ -364,12 +368,29 @@ pub fn slab(block: Block) -> Part {
 }
 
 /// The parts of a torch: its stick, and the bark around its end. They're from the middle of its bottom, upright.
-pub const TORCH: [(Vec3, Vec3); 2] = [
+const TORCH: [(Vec3, Vec3); 2] = [
     (Vec3::new(-0.045, 0.0, -0.045), Vec3::new(0.045, 0.4, 0.045)),
     (Vec3::new(-0.075, 0.36, -0.075), Vec3::new(0.075, 0.6, 0.075)),
 ];
-/// How high its tip is.
-pub const TORCH_TIP: f32 = 0.6;
+/// Of a candle: its wax or tallow, and the wick.
+const CANDLE: [(Vec3, Vec3); 2] = [
+    (Vec3::new(-0.05, 0.0, -0.05), Vec3::new(0.05, 0.3, 0.05)),
+    (Vec3::new(-0.01, 0.3, -0.01), Vec3::new(0.01, 0.34, 0.01)),
+];
+
+impl TorchKind {
+    pub fn parts(self) -> [(Vec3, Vec3); 2] {
+        match self {
+            TorchKind::Torch => TORCH,
+            TorchKind::Candle | TorchKind::Tallow => CANDLE,
+        }
+    }
+
+    /// How high its tip is.
+    pub fn tip(self) -> f32 {
+        self.parts()[1].1.y
+    }
+}
 
 /// Where the bottom of a torch is in its cell, and how it's turned: it leans away from a wall.
 pub fn torch_pose(torch: Torch) -> (Vec3, Mat3) {
@@ -383,7 +404,7 @@ pub fn torch_pose(torch: Torch) -> (Vec3, Mat3) {
 /// All around it.
 fn torch(torch: Torch) -> Part {
     let (foot, turn) = torch_pose(torch);
-    let corners = TORCH.into_iter().flat_map(|(min, max)| {
+    let corners = torch.kind.parts().into_iter().flat_map(|(min, max)| {
         (0..8).map(move |i| Vec3::select(glam::BVec3::new(i & 1 > 0, i & 2 > 0, i & 4 > 0), min, max))
     });
     let part = |p: Vec3| Part::new(p, p);
@@ -457,7 +478,7 @@ fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     let top = if stacked { 1.0 } else { 0.97 };
     let post = Part::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, top, 0.625));
     let mut parts = vec![Part { capped: !stacked, ..post }];
-    for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z] {
+    for side in FLAT_SIDES {
         let next = next(side);
         if next.in_fence() || next.is_wall() {
             let (side, across) = (side.as_vec3(), (IVec3::ONE - side.abs()).with_y(0).as_vec3() * 0.06);
@@ -486,7 +507,7 @@ fn brick_wall(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
         Part { min: turned(min, along_x), max: turned(max, along_x), capped: !is_full }
     };
     let across = (side, 1.0 - side);
-    let [east, west, south, north] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z].map(joins);
+    let [east, west, south, north] = FLAT_SIDES.map(joins);
     let is_straight = east == west && south == north && east != south;
     if is_straight && (above == Block::Air || above.is_brick_wall()) {
         return vec![part((0.0, 1.0), across, top, east)];
@@ -842,7 +863,7 @@ impl Hung {
         self.place_on_leaf(Vec3::ZERO, Vec3::ZERO).min
     }
 
-    /// How far from its frame's edges of the cell the leaf begins and ends, up.
+    /// How high in the cell the leaf begins and ends.
     pub fn bottom_and_top(&self) -> (f32, f32) {
         (if self.is_top { 0.0 } else { 0.03 }, if self.has_top { 1.0 } else { 0.91 })
     }
@@ -888,7 +909,7 @@ pub struct FirePiece {
     pub turn: Mat3,
     /// From the middle of the cell's bottom.
     pub place: Vec3,
-    /// For anything else that's random about it: 4 and up.
+    /// For anything else that's random about it: 4 and up for a log, 5 and up for a stone.
     pub seed: u32,
 }
 
@@ -966,4 +987,20 @@ fn campfire(at: IVec3) -> Vec<Part> {
     let mut pile = bounds(&above);
     pile.min.y = ring.max.y;
     vec![ring, pile]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_turns_lies_along_its_axis() {
+        let size = |block| {
+            let part = parts(block, IVec3::ZERO, |_| Block::Air)[0];
+            part.max - part.min
+        };
+        let (along_z, along_x) = (size(Block::Axle), size(Block::AxleX));
+        assert!(along_z.z == 1.0 && along_z.x < 0.5, "{along_z}");
+        assert!(along_x.x == 1.0 && along_x.z < 0.5, "{along_x}");
+    }
 }
