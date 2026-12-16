@@ -81,7 +81,6 @@ mod tests {
                     count[crop] += 1;
                 }
             }
-            println!("{seed}: {near:?} {count:?}");
             assert!(near.iter().all(|&n| n < FAR as f32) && count.iter().all(|&n| n < 2500), "{near:?} {count:?}");
         }
     }

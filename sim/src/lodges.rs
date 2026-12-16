@@ -551,6 +551,7 @@ impl World {
             let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
             if gives_way(chunk.get(x, p.y, z), block) {
                 chunk.set(x, p.y, z, block);
+                chunk.drop_reeds_top(x, p.y, z);
             }
         }
     }
@@ -585,9 +586,11 @@ impl World {
         let Some(here) = self.known_chunk(pos).map(|c| c.get(x, p.y, z)).filter(|&b| gives_way(b, block)) else {
             return;
         };
+        self.break_up(p, here);
         let loaded = self.chunks.contains_key(&pos);
         let Some(chunk) = self.chunk_mut(pos) else { return };
         chunk.set(x, p.y, z, block);
+        chunk.drop_reeds_top(x, p.y, z);
         let mut above = p + IVec3::Y;
         while block != Block::Lodge && here != Block::Branches && chunk.get(x, above.y, z).is_snow() {
             chunk.set(x, above.y, z, Block::Air);

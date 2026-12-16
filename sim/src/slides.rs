@@ -336,8 +336,7 @@ impl World {
         added.sort_unstable_by_key(|(p, _)| (p.x, p.z, p.y));
         let changed: HashSet<_> = added.iter().map(|(p, _)| ChunkPos::of_block(p.x, p.z)).collect();
         for &pos in &changed {
-            let before = (self.chunks[&pos].clone(), self.buried_in(pos));
-            self.before_snow.entry(pos).or_insert(before);
+            self.note_before_snow(pos);
         }
         for (under, layers) in added {
             self.pile_on(under, layers);

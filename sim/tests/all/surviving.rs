@@ -464,15 +464,28 @@ fn smoke_goes_out_over_a_fire_and_not_up_into_a_loft() {
 }
 
 #[test]
-fn smoke_clears() {
+fn smoke_stays_until_there_is_a_hole() {
+    // The world stops once the player is dead.
+    let an_hour = |sim: &mut Sim| {
+        for _ in 0..40 {
+            sim.vitals.health = 100.0;
+            (0..60).for_each(|_| sim.tick(&Input::default()));
+        }
+    };
     let mut sim = at_hour(12.0);
     let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
     let (fire, head) = (feet + IVec3::new(2, 0, 2), feet + IVec3::Y);
     light_fire(&mut sim, fire);
-    wait(&mut sim, 1.0);
+    an_hour(&mut sim);
+    assert_eq!(sim.heat.smoke_at(head), 1.0);
+    // Not by itself once the fire is out, however cold it gets, nor when it's saved.
+    sim.world.set(fire, Block::Campfire);
+    sim.fires.clear();
+    let mut sim = common::load(&sim.save(), 2).expect("it loads");
+    an_hour(&mut sim);
     assert_eq!(sim.heat.smoke_at(head), 1.0);
     open_above(&mut sim, fire);
-    wait(&mut sim, 1.0);
+    an_hour(&mut sim);
     assert_eq!(sim.heat.smoke_at(head), 0.0);
 }
 
@@ -831,6 +844,7 @@ fn coal_and_anything_made_of_wood_burn() {
     let [plank, stick] = [Item::Block(Block::Planks), Item::Stick].map(|i| i.fuel().unwrap());
     let blocks = [
         (Block::Door, 3.0 * plank),
+        (Block::Trapdoor, 2.0 * plank),
         (Block::Bed, 3.0 * plank),
         (Block::Stairs, 0.75 * plank),
         (Block::Slab, 0.5 * plank),

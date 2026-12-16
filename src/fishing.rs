@@ -3,11 +3,11 @@
 use crate::drops::BLOCK;
 use crate::hand;
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_beam, add_box};
+use crate::mesh::{Lit, Vertex, add_beam, add_box, wave};
 use crate::models::Model;
 use crate::textures;
 use glam::{Quat, Vec3};
-use taiga_sim::{Block, Line, Point, Sim};
+use taiga_sim::{Block, Line, Point, Sim, TICK};
 
 /// How far its tip is from where it's held, in blocks.
 pub const TIP: f32 = 1.35;
@@ -57,10 +57,9 @@ pub fn paint_line(sim: &Sim, lights: &Lights, line: &Line, from: Vec3, t: f32) -
     let lit = Lit::at(sim, lights, pos.floor().as_ivec3(), pos + Vec3::Y * 0.3);
     // Nothing weighs it down once the bait is gone, so it lies flat.
     let turn = if line.on.is_none() && !line.caught { Quat::from_rotation_z(1.45) } else { Quat::IDENTITY };
-    let time = sim.time as f32 % 1000.0;
     match line.bitten {
         Some(bitten) => pos.y -= DIPS * (bitten * 10.0).min(1.0) * (0.8 + 0.2 * (bitten * 25.0).sin()),
-        None if line.floats => pos.y += BOBS * (time * 2.5).sin(),
+        None if line.floats => pos.y += BOBS * wave(sim.time + f64::from(t * TICK), 2.5, 0.0),
         None => {}
     }
     paint_float(&mut out, lit, |p| pos + turn * p);

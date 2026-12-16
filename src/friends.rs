@@ -8,7 +8,7 @@ use crate::models::Model;
 use crate::{bow, climbing, fishing, spear, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
-use taiga_sim::heading::angle;
+use taiga_sim::heading::{self, angle};
 use taiga_sim::ladders::Hold;
 use taiga_sim::torches::TorchKind;
 use taiga_sim::{Item, Point, Sim, Sled, Someone, TICK};
@@ -131,9 +131,13 @@ impl Pose {
             }
             pos -= tilt * Vec3::Y * (HIPS - 0.42);
         }
-        // It's the way that legs go, even when looking straight up.
-        let turn = tilt * Mat3::from_rotation_y(PI - player.facing(t));
-        let mut pose = Self { pos, turn, looks, arms, inwards, legs, crouched: player.crouched, ..Self::STANDS };
+        // It's the way that legs go, even when looking straight up. Those in a chair only turn their head.
+        let chair = player.chair.and_then(|p| sim.world.at(p)?.chair());
+        let body = chair.map_or(player.facing(t), |back| heading::yaw(-back.as_vec3()));
+        let glances = glance(body, player.facing(t)) * (1.0 - at_mouth);
+        let turn = tilt * Mat3::from_rotation_y(PI - body);
+        let mut pose =
+            Self { pos, turn, looks, glances, arms, inwards, legs, crouched: player.crouched, ..Self::STANDS };
         if let Some(hold) = &player.hold {
             let mut busy = [aim.max(draw).max(strikes[0] / STRIKES), draw.max(strikes[1] / STRIKES)];
             busy[eats] = busy[eats].max(at_mouth);
@@ -238,6 +242,11 @@ impl Pose {
         let (hand, turn) = self.hand(is_left);
         hand + turn * Vec3::Y * (kind.tip() - grip_of(kind)) * TORCH_SCALE
     }
+}
+
+/// How far to the right of their body someone's head is turned who looks that way, in radians, as far as it goes.
+fn glance(body: f32, looks: f32) -> f32 {
+    angle(looks - body).clamp(-GLANCES, GLANCES)
 }
 
 /// How a limb is turned that's raised forward this far, in radians.
@@ -393,6 +402,12 @@ mod tests {
     use crate::light::Level;
     use taiga_sim::FLAT_SIDES;
     use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, Item, Metal, sleep_eye};
+
+    #[test]
+    fn a_head_turns_the_short_way_and_only_so_far() {
+        assert!((glance(0.1, 2.0 * PI - 0.1) + 0.2).abs() < 1e-5);
+        assert_eq!([glance(0.0, 3.0), glance(0.0, -3.0)], [GLANCES, -GLANCES]);
+    }
 
     #[test]
     fn ones_own_body_in_bed_is_below_the_eye_and_toward_the_foot() {
