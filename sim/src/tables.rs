@@ -1,20 +1,20 @@
-//! Tables have a few slots, and each holds one thing, so they're no good for storage. Candles stand and burn there as they
-//! do anywhere, and the rest is only there to be looked at.
+//! Tables and shelves have a few slots, and each holds one thing, so they're no good for storage. Candles stand and burn
+//! there as they do anywhere, and the rest is only there to be looked at.
 
 use crate::food::{Batch, Stored};
 use crate::hands::REACH;
-use crate::shape::{Part, TABLE_TOP};
+use crate::shape::{Part, SHELF_BOARDS, SHELF_DEPTH, TABLE_TOP, out_from};
 use crate::torches::{Placed, TorchKind, is_wet};
 use crate::{Block, Item, Point, Sim, Sound, TICK, Vessel};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
-/// How many slots a table has, two by two: along x first, and then along z.
+/// How many slots a table has, two by two: along x first, and then along z. On a shelf, from left to right, and then up.
 pub const TABLE_SLOTS: usize = 4;
 /// How far the middles of slots are from the sides of the cell.
 const INSET: f32 = 0.26;
-/// How wide things are there, at most, and how high.
-pub const THING_SIZE: f32 = 0.46;
+/// How far they are from the middle of a shelf.
+const ASIDE: f32 = 0.235;
 const FLAT: f32 = 0.06;
 
 /// What's in a slot.
@@ -63,31 +63,54 @@ impl Thing {
         self.candle.is_some_and(|candle| candle.lit)
     }
 
-    /// What can be pointed at, from the corner of the table's cell.
-    fn part(&self, slot: usize) -> Part {
+    /// What can be pointed at, from the corner of the cell of what it's on.
+    fn part(&self, on: Block, slot: usize) -> Part {
+        let (size, spot) = (on.thing_size(), on.spot(slot));
         let (half, high) = match self.candle {
             // Not as thin as it is.
             Some(candle) => (0.1, candle.kind.tip()),
-            None if self.block().is_some() => (THING_SIZE / 2.0, THING_SIZE),
-            None => (THING_SIZE / 2.0, FLAT),
+            // Pictures stand on shelves, or they'd hardly be seen.
+            None if self.block().is_some() || on.shelf().is_some() => (size / 2.0, size),
+            None => (size / 2.0, FLAT),
         };
         let half = Vec3::new(half, 0.0, half);
-        Part { min: spot(slot) - half, max: spot(slot) + half + Vec3::Y * high, capped: false }
+        Part { min: spot - half, max: spot + half + Vec3::Y * high, capped: false }
     }
 }
 
-/// Where what's in a slot stands, from the corner of the table's cell.
-pub fn spot(slot: usize) -> Vec3 {
-    let at = |far: bool| if far { 1.0 - INSET } else { INSET };
-    Vec3::new(at(slot % 2 == 1), TABLE_TOP, at(slot / 2 == 1))
+impl Block {
+    /// Where what's in a slot stands, from the corner of the cell of the table or shelf.
+    pub fn spot(self, slot: usize) -> Vec3 {
+        let (second, third) = (slot % 2 == 1, slot / 2 == 1);
+        if let Some(back) = self.shelf() {
+            let across = if second { ASIDE } else { -ASIDE };
+            return out_from(back, SHELF_DEPTH / 2.0, SHELF_BOARDS[usize::from(third)], across);
+        }
+        let at = |far: bool| if far { 1.0 - INSET } else { INSET };
+        Vec3::new(at(second), TABLE_TOP, at(third))
+    }
+
+    /// The slot that a place on it is in, from the corner of its cell.
+    fn slot_at(self, place: Vec3) -> usize {
+        if let Some(back) = self.shelf() {
+            let right = back.as_vec3().cross(Vec3::Y);
+            return usize::from((place - 0.5).dot(right) > 0.0) + 2 * usize::from(place.y >= SHELF_BOARDS[1] - 0.05);
+        }
+        usize::from(place.x > 0.5) + 2 * usize::from(place.z > 0.5)
+    }
+
+    /// The cell that things on it are in, when it's here.
+    pub fn over(self, p: IVec3) -> IVec3 {
+        if self.shelf().is_some() { p } else { p + IVec3::Y }
+    }
+
+    /// How wide things are there, at most, and how high.
+    pub fn thing_size(self) -> f32 {
+        if self.shelf().is_some() { 0.4 } else { 0.46 }
+    }
 }
 
-/// The slot that a place on a table is in, from the corner of its cell.
-fn slot_at(place: Vec3) -> usize {
-    usize::from(place.x > 0.5) + 2 * usize::from(place.z > 0.5)
-}
-
-/// What's on a table, by slot.
+/// What's on a table or a shelf, by slot.
 #[derive(Clone, PartialEq, Default, Debug, Serialize, Deserialize)]
 pub struct Laid(pub [Option<Thing>; TABLE_SLOTS]);
 
@@ -109,7 +132,7 @@ impl Laid {
         self.0.iter().enumerate().filter_map(|(slot, thing)| Some((slot, thing.as_ref()?.candle?)))
     }
 
-    /// The same, after some quarter turns to the right, seen from above.
+    /// The same on a table, after some quarter turns to the right, seen from above.
     pub(crate) fn turned(mut self, turns: u8) -> Self {
         for _ in 0..turns % 4 {
             // What was along z is along x now, from the other end.
@@ -138,24 +161,28 @@ impl Sim {
     }
 
     fn has_room_on(&self, p: IVec3) -> bool {
-        self.world.at(p).is_some_and(Block::is_table) && self.world.at(p + IVec3::Y).is_none_or(has_room)
+        match self.world.at(p) {
+            Some(block) if block.is_table() => self.world.at(p + IVec3::Y).is_none_or(has_room),
+            block => block.is_some_and(Block::has_slots),
+        }
     }
 
     /// Have the table be one that gives light, or not, as the candles on it do.
     fn show_lit(&mut self, p: IVec3) {
-        let Some(block) = self.world.at(p).filter(|b| b.is_table()) else { return };
+        let Some(block) = self.world.at(p).filter(|b| b.has_slots()) else { return };
         let lit = self.tables.get(&p).is_some_and(|laid| laid.candles().any(|(_, candle)| candle.lit));
-        let now = block.in_its_wood(|_| if lit { Block::LitTable } else { Block::Table });
+        let now = block.with_lit_slots(lit);
         if now != block {
             self.world.set(p, now);
         }
     }
 
-    /// How far along a ray the first thing on the table under a cell is, and its slot.
+    /// How far along a ray the first thing on a table or a shelf is, and its slot.
     pub(crate) fn thing_hit(&self, table: IVec3, from: Point, way: Vec3) -> Option<(f32, usize)> {
+        let on = self.world.at(table)?;
         let things = self.tables.get(&table)?.0.iter().enumerate();
         let hits = things.filter_map(|(slot, thing)| {
-            let part = thing.as_ref()?.part(slot).moved(table.as_vec3());
+            let part = thing.as_ref()?.part(on, slot).moved(table.as_vec3());
             Some((part.hit(from, way)?.0, slot))
         });
         hits.filter(|hit| hit.0 <= REACH).min_by(|a, b| a.0.total_cmp(&b.0))
@@ -163,10 +190,20 @@ impl Sim {
 
     /// Which slot of a table the player looks at.
     fn slot_looked_at(&self, p: IVec3) -> Option<usize> {
-        let (eye, way) = (self.player.eye(1.0), self.player.look_direction());
-        let table = self.world.aimed_at(p).into_iter().filter_map(|part| Some(part.hit(eye, way)?.0));
-        let table = table.min_by(f32::total_cmp).map(|at| (at, slot_at((eye + way * at) - Point::from(p.as_vec3()))));
+        let (eye, way, on) = (self.player.eye(1.0), self.player.look_direction(), self.world.at(p)?);
         let thing = self.thing_hit(p, eye, way);
+        if on.shelf().is_some() {
+            // What's pointed at is all of it, so a thing is always behind that. But it may be behind a board too.
+            let boards = self.world.shape(p).into_iter().filter_map(|part| Some(part.hit(eye, way)?.0));
+            let board = boards.min_by(f32::total_cmp).unwrap_or(f32::INFINITY);
+            if let Some((_, slot)) = thing.filter(|thing| thing.0 < board) {
+                return Some(slot);
+            }
+        }
+        let table = self.world.aimed_at(p).into_iter().filter_map(|part| Some(part.hit(eye, way)?.0));
+        let table =
+            table.min_by(f32::total_cmp).map(|at| (at, on.slot_at((eye + way * at) - Point::from(p.as_vec3()))));
+        let thing = thing.filter(|_| on.is_table());
         thing.into_iter().chain(table).min_by(|a, b| a.0.total_cmp(&b.0)).map(|hit| hit.1)
     }
 
@@ -253,19 +290,21 @@ impl Sim {
         }
     }
 
-    /// Have all that's on a table fall off.
+    /// Have all that's on a table or a shelf fall off.
     pub(crate) fn clear_table(&mut self, p: IVec3) {
         let Some(laid) = self.tables.remove(&p) else { return };
+        // It may be gone already.
+        let on = self.world.at(p).filter(|b| b.has_slots());
         for (slot, thing) in laid.0.into_iter().enumerate() {
             if let Some(thing) = thing {
-                self.spill_stored(thing.take_up(), p.as_vec3() + spot(slot));
+                self.spill_stored(thing.take_up(), p.as_vec3() + on.map_or(Vec3::splat(0.5), |on| on.spot(slot)));
             }
         }
         self.show_lit(p);
     }
 
-    /// Candles on tables burn down, and rain and snow put them out. `look_at_weather` is whether those may do that now.
-    /// What has no table or no room anymore falls.
+    /// Candles on tables and shelves burn down, and rain and snow put them out. `look_at_weather` is whether those may do
+    /// that now. What has no table or no room anymore falls.
     pub(crate) fn tick_tables(&mut self, look_at_weather: bool) {
         let weather = self.weather();
         for p in self.tables.keys().copied().collect::<Vec<_>>() {
@@ -285,11 +324,14 @@ impl Sim {
             if laid.is_empty() {
                 self.tables.remove(&p);
             }
-            if any_lit && look_at_weather && self.world.at(p).is_some() {
-                let over = p + IVec3::Y;
+            if any_lit
+                && look_at_weather
+                && let Some(on) = self.world.at(p)
+            {
+                let over = on.over(p);
                 let rained_on = is_wet(&weather.at(over.as_vec3())) && !self.is_covered(over);
-                let layers = self.world.at(over).and_then(Block::snow).map_or(0, |(layers, _)| layers);
                 for slot in 0..TABLE_SLOTS {
+                    let layers = self.snow_around(p, on, slot);
                     let candle = self.thing(p, slot).and_then(|thing| thing.candle);
                     if candle.is_some_and(|c| rained_on || layers >= c.kind.buried()) {
                         self.set_candle_lit(p, slot, false);
@@ -300,10 +342,19 @@ impl Sim {
         }
     }
 
-    /// The candles on tables: the cell that each is in, over its table, the middle of its bottom, and the candle.
+    /// How many layers of snow there are from the bottom of what's in a slot.
+    fn snow_around(&self, p: IVec3, on: Block, slot: usize) -> u8 {
+        if on.shelf().is_none() {
+            return self.world.at(on.over(p)).and_then(Block::snow).map_or(0, |(layers, _)| layers);
+        }
+        self.world.buried(p).saturating_sub((on.spot(slot).y * 8.0) as u8)
+    }
+
+    /// The candles on tables and shelves: the cell that each is in, the middle of its bottom, and the candle.
     pub fn candles_on_tables(&self) -> impl Iterator<Item = (IVec3, Vec3, Placed)> {
         self.tables.iter().flat_map(|(&p, laid)| {
-            laid.candles().map(move |(slot, candle)| (p + IVec3::Y, p.as_vec3() + spot(slot), candle))
+            let on = self.world.at(p).unwrap_or(Block::Table);
+            laid.candles().map(move |(slot, candle)| (on.over(p), p.as_vec3() + on.spot(slot), candle))
         })
     }
 }
@@ -318,6 +369,7 @@ impl TorchKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::block::WAYS;
     use crate::{CANDLE, LIT_CANDLE, LIT_TORCH, TALLOW_CANDLE, TORCH, made};
 
     const FRESH: Batch = Batch { rot: 0.0, count: 1 };
@@ -337,7 +389,7 @@ mod tests {
     fn look_at(sim: &mut Sim, p: IVec3, slot: usize) {
         sim.player.pos = Point::from(p.as_vec3() + Vec3::new(0.5, 0.0, 1.8));
         sim.player.previous_pos = sim.player.pos;
-        let way = (Point::from(p.as_vec3() + spot(slot)) - sim.player.eye(1.0)).normalize();
+        let way = (Point::from(p.as_vec3() + sim.world.at(p).unwrap().spot(slot)) - sim.player.eye(1.0)).normalize();
         (sim.player.yaw, sim.player.pitch) = (0.0, 0.0);
         let ahead = sim.player.look_direction();
         sim.player.look(way.x.atan2(-way.z) - ahead.x.atan2(-ahead.z), way.y.asin() - ahead.y.asin());
@@ -346,7 +398,9 @@ mod tests {
     #[test]
     fn slots_are_where_they_are_pointed_at() {
         for slot in 0..TABLE_SLOTS {
-            assert_eq!(slot_at(spot(slot)), slot);
+            for on in WAYS.map(|way| Block::BirchShelf.shelf_on(way)).into_iter().chain([Block::Table]) {
+                assert_eq!(on.slot_at(on.spot(slot)), slot, "{on:?}");
+            }
         }
     }
 
@@ -435,5 +489,51 @@ mod tests {
         // North-west, north-east, south-east and south-west.
         let turned = |turns| Laid([thing(), None, None, None]).turned(turns).0.iter().position(Option::is_some);
         assert_eq!([0, 1, 2, 3].map(turned), [Some(0), Some(1), Some(3), Some(2)]);
+    }
+
+    #[test]
+    fn shelves_know_their_back() {
+        for (way, lit) in WAYS.into_iter().flat_map(|way| [(way, false), (way, true)]) {
+            for shelf in [Block::Shelf, Block::LarchShelf] {
+                let put = shelf.shelf_on(way).with_lit_slots(lit);
+                assert_eq!((put.shelf(), put.glow() > 0.0, put.as_carried()), (Some(way), lit, shelf));
+                assert_eq!(put.shelf_on(IVec3::X), shelf.shelf_on(IVec3::X).with_lit_slots(lit));
+            }
+        }
+    }
+
+    #[test]
+    fn each_slot_of_a_shelf_is_filled_and_emptied() {
+        let (mut sim, p) = at_table(0);
+        sim.world.set(p, Block::PineShelf);
+        sim.inventory.add(Item::Rock, TABLE_SLOTS as u32);
+        for left in [true, false] {
+            for slot in 0..TABLE_SLOTS {
+                look_at(&mut sim, p, slot);
+                assert_eq!(sim.target().map(|t| t.pos), Some(p));
+                sim.use_table(p);
+                assert_eq!(sim.thing(p, slot).is_some(), left, "{slot}");
+            }
+            // Unlike on a table, they stay with something right over it.
+            sim.world.set(p + IVec3::Y, Block::Planks);
+            sim.tick_tables(false);
+            assert_eq!(sim.tables.contains_key(&p), left);
+            sim.world.set(p + IVec3::Y, Block::Air);
+        }
+        assert_eq!((sim.inventory.count(Item::Rock), sim.tables.len()), (TABLE_SLOTS as u32, 0));
+    }
+
+    #[test]
+    fn snow_puts_out_the_lower_candles_of_a_shelf_first() {
+        let (mut sim, p) = at_table(0);
+        sim.world.set(p, Block::PineShelf);
+        sim.world.set(p + IVec3::Y, Block::Planks);
+        assert!(sim.lay_on_table(p, 0, LIT_CANDLE, FRESH, 0) && sim.lay_on_table(p, 2, LIT_CANDLE, FRESH, 0));
+        for (layers, lit) in [(1, [true, true]), (TorchKind::Candle.buried(), [false, true]), (8, [false, false])] {
+            sim.world.bury(p, layers);
+            sim.tick_tables(true);
+            assert_eq!([0, 2].map(|slot| sim.thing(p, slot).unwrap().is_lit()), lit, "{layers}");
+        }
+        assert_eq!(sim.world.at(p), Some(Block::PineShelf));
     }
 }
