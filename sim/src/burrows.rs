@@ -252,9 +252,10 @@ impl World {
         self.clear_off(p + IVec3::Y);
     }
 
-    /// Remove the snow and plants from here up.
-    fn clear_off(&mut self, mut p: IVec3) {
-        while self.at(p).is_some_and(|b| b.is_plant() || b.is_snow() || b.is_dug_out()) {
+    /// Remove the snow, small things and dirt from burrows from here up.
+    pub(crate) fn clear_off(&mut self, mut p: IVec3) {
+        while let Some(block) = self.at(p).filter(|b| b.is_plant() || b.is_snow() || b.is_dug_out()) {
+            self.break_up(p, block);
             self.bury(p, 0);
             self.set(p, Block::Air);
             p.y += 1;
