@@ -441,6 +441,17 @@ blocks! {
     PineOpenTrapdoorEast = "open pine trapdoor hinged on the east",
     PineOpenTrapdoorSouth = "open pine trapdoor hinged on the south",
     PineOpenTrapdoorWest = "open pine trapdoor hinged on the west",
+    PineShingles = "pine shingles",
+    PineShingleStairs = "pine shingle stairs",
+    PineShingleStairsEast = "pine shingle stairs up to the east",
+    PineShingleStairsSouth = "pine shingle stairs up to the south",
+    PineShingleStairsWest = "pine shingle stairs up to the west",
+    PineShingleUpsideDownStairs = "upside-down pine shingle stairs",
+    PineShingleUpsideDownStairsEast = "upside-down pine shingle stairs up to the east",
+    PineShingleUpsideDownStairsSouth = "upside-down pine shingle stairs up to the south",
+    PineShingleUpsideDownStairsWest = "upside-down pine shingle stairs up to the west",
+    PineShingleSlab = "pine shingle slab",
+    PineShingleTopSlab = "upper pine shingle slab",
     LarchStairs = "larch stairs",
     LarchStairsEast = "larch stairs up to the east",
     LarchStairsSouth = "larch stairs up to the south",
@@ -488,6 +499,17 @@ blocks! {
     LarchOpenTrapdoorEast = "open larch trapdoor hinged on the east",
     LarchOpenTrapdoorSouth = "open larch trapdoor hinged on the south",
     LarchOpenTrapdoorWest = "open larch trapdoor hinged on the west",
+    LarchShingles = "larch shingles",
+    LarchShingleStairs = "larch shingle stairs",
+    LarchShingleStairsEast = "larch shingle stairs up to the east",
+    LarchShingleStairsSouth = "larch shingle stairs up to the south",
+    LarchShingleStairsWest = "larch shingle stairs up to the west",
+    LarchShingleUpsideDownStairs = "upside-down larch shingle stairs",
+    LarchShingleUpsideDownStairsEast = "upside-down larch shingle stairs up to the east",
+    LarchShingleUpsideDownStairsSouth = "upside-down larch shingle stairs up to the south",
+    LarchShingleUpsideDownStairsWest = "upside-down larch shingle stairs up to the west",
+    LarchShingleSlab = "larch shingle slab",
+    LarchShingleTopSlab = "upper larch shingle slab",
     BirchStairs = "birch stairs",
     BirchStairsEast = "birch stairs up to the east",
     BirchStairsSouth = "birch stairs up to the south",
@@ -535,6 +557,17 @@ blocks! {
     BirchOpenTrapdoorEast = "open birch trapdoor hinged on the east",
     BirchOpenTrapdoorSouth = "open birch trapdoor hinged on the south",
     BirchOpenTrapdoorWest = "open birch trapdoor hinged on the west",
+    BirchShingles = "birch shingles",
+    BirchShingleStairs = "birch shingle stairs",
+    BirchShingleStairsEast = "birch shingle stairs up to the east",
+    BirchShingleStairsSouth = "birch shingle stairs up to the south",
+    BirchShingleStairsWest = "birch shingle stairs up to the west",
+    BirchShingleUpsideDownStairs = "upside-down birch shingle stairs",
+    BirchShingleUpsideDownStairsEast = "upside-down birch shingle stairs up to the east",
+    BirchShingleUpsideDownStairsSouth = "upside-down birch shingle stairs up to the south",
+    BirchShingleUpsideDownStairsWest = "upside-down birch shingle stairs up to the west",
+    BirchShingleSlab = "birch shingle slab",
+    BirchShingleTopSlab = "upper birch shingle slab",
     DeadStairs = "weathered stairs",
     DeadStairsEast = "weathered stairs up to the east",
     DeadStairsSouth = "weathered stairs up to the south",
@@ -582,6 +615,17 @@ blocks! {
     DeadOpenTrapdoorEast = "open weathered trapdoor hinged on the east",
     DeadOpenTrapdoorSouth = "open weathered trapdoor hinged on the south",
     DeadOpenTrapdoorWest = "open weathered trapdoor hinged on the west",
+    DeadShingles = "weathered shingles",
+    DeadShingleStairs = "weathered shingle stairs",
+    DeadShingleStairsEast = "weathered shingle stairs up to the east",
+    DeadShingleStairsSouth = "weathered shingle stairs up to the south",
+    DeadShingleStairsWest = "weathered shingle stairs up to the west",
+    DeadShingleUpsideDownStairs = "upside-down weathered shingle stairs",
+    DeadShingleUpsideDownStairsEast = "upside-down weathered shingle stairs up to the east",
+    DeadShingleUpsideDownStairsSouth = "upside-down weathered shingle stairs up to the south",
+    DeadShingleUpsideDownStairsWest = "upside-down weathered shingle stairs up to the west",
+    DeadShingleSlab = "weathered shingle slab",
+    DeadShingleTopSlab = "upper weathered shingle slab",
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
@@ -616,6 +660,18 @@ blocks! {
     /// Two blocks high, by water: see `reeds`.
     Reeds = "reeds",
     ReedsTop = "top of reeds",
+    /// Split from logs, for roofs, and what's made of them, like that of planks. Those of other wood are above.
+    Shingles = "spruce shingles",
+    ShingleStairs = "spruce shingle stairs",
+    ShingleStairsEast = "shingle stairs up to the east",
+    ShingleStairsSouth = "shingle stairs up to the south",
+    ShingleStairsWest = "shingle stairs up to the west",
+    ShingleUpsideDownStairs = "upside-down shingle stairs",
+    ShingleUpsideDownStairsEast = "upside-down shingle stairs up to the east",
+    ShingleUpsideDownStairsSouth = "upside-down shingle stairs up to the south",
+    ShingleUpsideDownStairsWest = "upside-down shingle stairs up to the west",
+    ShingleSlab = "spruce shingle slab",
+    ShingleTopSlab = "upper shingle slab",
     /// Of reeds, for roofs, and keeps heat in well.
     Thatch = "thatch",
     ThatchStairs = "thatch stairs",
@@ -641,7 +697,7 @@ struct Shapes {
     fence: Option<Block>,
 }
 
-const SHAPES: [Shapes; 8] = [
+const SHAPES: [Shapes; 13] = [
     Shapes {
         whole: Block::Planks,
         stairs: [Block::Stairs, Block::UpsideDownStairs],
@@ -683,6 +739,36 @@ const SHAPES: [Shapes; 8] = [
         stairs: [Block::DeadStairs, Block::DeadUpsideDownStairs],
         slabs: [Block::DeadSlab, Block::DeadTopSlab],
         fence: Some(Block::DeadFence),
+    },
+    Shapes {
+        whole: Block::Shingles,
+        stairs: [Block::ShingleStairs, Block::ShingleUpsideDownStairs],
+        slabs: [Block::ShingleSlab, Block::ShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::PineShingles,
+        stairs: [Block::PineShingleStairs, Block::PineShingleUpsideDownStairs],
+        slabs: [Block::PineShingleSlab, Block::PineShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::LarchShingles,
+        stairs: [Block::LarchShingleStairs, Block::LarchShingleUpsideDownStairs],
+        slabs: [Block::LarchShingleSlab, Block::LarchShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::BirchShingles,
+        stairs: [Block::BirchShingleStairs, Block::BirchShingleUpsideDownStairs],
+        slabs: [Block::BirchShingleSlab, Block::BirchShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::DeadShingles,
+        stairs: [Block::DeadShingleStairs, Block::DeadShingleUpsideDownStairs],
+        slabs: [Block::DeadShingleSlab, Block::DeadShingleTopSlab],
+        fence: None,
     },
     Shapes {
         whole: Block::Thatch,
@@ -876,12 +962,18 @@ impl Block {
 
     /// Whether it's a slab in the lower half of its cell.
     pub fn is_low_slab(self) -> bool {
-        matches!(self.in_spruce(), Block::Slab | Block::ClaySlab | Block::StoneSlab | Block::ThatchSlab)
+        matches!(
+            self.in_spruce(),
+            Block::Slab | Block::ClaySlab | Block::StoneSlab | Block::ShingleSlab | Block::ThatchSlab
+        )
     }
 
     /// Or in the upper half.
     pub fn is_top_slab(self) -> bool {
-        matches!(self.in_spruce(), Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab | Block::ThatchTopSlab)
+        matches!(
+            self.in_spruce(),
+            Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab | Block::ShingleTopSlab | Block::ThatchTopSlab
+        )
     }
 
     /// The slab that makes a whole block with this one. Anything else is as it is.
@@ -1096,6 +1188,11 @@ impl Block {
     /// Whether it's planks, of any wood.
     pub fn is_planks(self) -> bool {
         self.in_spruce() == Block::Planks
+    }
+
+    /// Whether it's a whole block of shingles, of any wood.
+    pub fn is_shingles(self) -> bool {
+        self.in_spruce() == Block::Shingles
     }
 
     pub fn is_log(self) -> bool {
@@ -1447,6 +1544,11 @@ impl Block {
     /// Whether it's made of bricks, in any shape.
     pub fn is_bricks(self) -> bool {
         matches!(self.whole(), Block::ClayBricks | Block::StoneBricks)
+    }
+
+    /// Whether it's what roofs are covered with, which lies in rows, in any shape.
+    pub fn is_roofing(self) -> bool {
+        self.whole().is_shingles() || self.is_thatch()
     }
 
     /// Whether it's made of thatch, in any shape.

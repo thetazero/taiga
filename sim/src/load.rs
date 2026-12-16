@@ -16,8 +16,8 @@ const HUNGER: f32 = 40.0;
 const SINKS: f32 = 20.0;
 const DEEPEST: u8 = 4;
 const INGOT: f32 = 0.2;
-/// What wood, stone and reeds are cut up into, rather than put together from. They have weights of their own, which everything
-/// that's made of them adds up from.
+/// What wood, stone and reeds are cut up into, rather than put together from. They have weights of their own, which
+/// everything that's made of them adds up from.
 fn is_material(item: Item) -> bool {
     matches!(item, Item::Stick | Item::Rock | Item::Fiber) || matches!(item, Item::Block(block) if block.is_planks())
 }

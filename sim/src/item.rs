@@ -1416,18 +1416,18 @@ macro_rules! metal_tools {
 const METAL_TOOLS: [[Recipe; Tool::ALL.len()]; Metal::ALL.len()] =
     [metal_tools!(Copper), metal_tools!(Iron), metal_tools!(Steel), metal_tools!(Titanium), metal_tools!(Mystery)];
 
-/// The planks of each kind of log, and how many one gives.
-macro_rules! planks {
-    ($($log:ident: $count:literal $planks:ident)*) => {
+/// What each kind of log is cut up into, and how much of it one gives.
+macro_rules! from_logs {
+    ($($log:ident: $count:literal $makes:ident)*) => {
         &[$(Recipe {
             group: Group::Building,
-            makes: (Item::Block(Block::$planks), $count),
+            makes: (Item::Block(Block::$makes), $count),
             needs: &[(One(Item::Block(Block::$log)), 1)],
         }),*]
     };
 }
 
-const PLANKS_FROM_LOGS: &[Recipe] = planks!(
+const PLANKS_FROM_LOGS: &[Recipe] = from_logs!(
     SpruceLog: 4 Planks
     PineLog: 4 PinePlanks
     LarchLog: 4 LarchPlanks
@@ -1439,7 +1439,20 @@ const PLANKS_FROM_LOGS: &[Recipe] = planks!(
     ThinBirchLog: 2 BirchPlanks
 );
 
-/// What's made of planks, of those of each wood.
+/// As much as of planks.
+const SHINGLES_FROM_LOGS: &[Recipe] = from_logs!(
+    SpruceLog: 4 Shingles
+    PineLog: 4 PineShingles
+    LarchLog: 4 LarchShingles
+    BirchLog: 4 BirchShingles
+    DeadLog: 4 DeadShingles
+    ThinSpruceLog: 2 Shingles
+    ThinPineLog: 2 PineShingles
+    ThinLarchLog: 2 LarchShingles
+    ThinBirchLog: 2 BirchShingles
+);
+
+/// What's made of planks or shingles, of those of each wood.
 macro_rules! of_each_wood {
     ($group:ident $count:literal, $made:ident, $planks:ident $n:literal $(, $item:ident $of_it:literal)*) => {
         Recipe {
@@ -1458,6 +1471,15 @@ macro_rules! of_each_wood {
             of_each_wood!($group $count, $larch, LarchPlanks $n $(, $item $of_it)?),
             of_each_wood!($group $count, $birch, BirchPlanks $n $(, $item $of_it)?),
             of_each_wood!($group $count, $dead, DeadPlanks $n $(, $item $of_it)?),
+        ]
+    };
+    ($group:ident $count:literal [$spruce:ident $pine:ident $larch:ident $birch:ident $dead:ident]: shingles $n:literal) => {
+        [
+            of_each_wood!($group $count, $spruce, Shingles $n),
+            of_each_wood!($group $count, $pine, PineShingles $n),
+            of_each_wood!($group $count, $larch, LarchShingles $n),
+            of_each_wood!($group $count, $birch, BirchShingles $n),
+            of_each_wood!($group $count, $dead, DeadShingles $n),
         ]
     };
 }
@@ -1479,6 +1501,11 @@ const WOODEN: [[Recipe; Wood::ALL.len()]; 14] = [
     of_each_wood!(Home 1 [Chair PineChair LarchChair BirchChair DeadChair]: planks 2, Stick 2),
 ];
 
+const OF_SHINGLES: [[Recipe; Wood::ALL.len()]; 2] = [
+    of_each_wood!(Building 4 [ShingleStairs PineShingleStairs LarchShingleStairs BirchShingleStairs DeadShingleStairs]: shingles 3),
+    of_each_wood!(Building 2 [ShingleSlab PineShingleSlab LarchShingleSlab BirchShingleSlab DeadShingleSlab]: shingles 1),
+];
+
 /// The armor of each metal.
 macro_rules! armor {
     ($($metal:ident)*) => {
@@ -1493,9 +1520,19 @@ macro_rules! armor {
 const METAL_ARMOR: [Recipe; Metal::ALL.len()] = armor!(Copper Iron Steel Titanium Mystery);
 
 pub const RECIPES: &[Recipe] = &{
-    let parts = [PLANKS_FROM_LOGS, WOODEN.as_flattened(), SIMPLE, METAL_TOOLS.as_flattened(), &METAL_ARMOR];
+    let parts = [
+        PLANKS_FROM_LOGS,
+        WOODEN.as_flattened(),
+        SHINGLES_FROM_LOGS,
+        OF_SHINGLES.as_flattened(),
+        SIMPLE,
+        METAL_TOOLS.as_flattened(),
+        &METAL_ARMOR,
+    ];
     const COUNT: usize = PLANKS_FROM_LOGS.len()
         + WOODEN.as_flattened().len()
+        + SHINGLES_FROM_LOGS.len()
+        + OF_SHINGLES.as_flattened().len()
         + SIMPLE.len()
         + METAL_TOOLS.as_flattened().len()
         + METAL_ARMOR.len();
@@ -1512,7 +1549,7 @@ pub const RECIPES: &[Recipe] = &{
     all
 };
 
-/// All but planks, what comes in each kind of them, and the tools and armor of metal.
+/// All but planks and shingles, what comes in each kind of them, and the tools and armor of metal.
 const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Fiber, 1), needs: &[(One(Item::Reeds), 1)] },

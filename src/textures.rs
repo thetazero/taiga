@@ -274,6 +274,11 @@ layers! {
     RugFur,
     Reeds,
     ReedsTop,
+    Shingles,
+    PineShingles,
+    LarchShingles,
+    BirchShingles,
+    DeadShingles,
     Thatch,
 }
 
@@ -298,12 +303,28 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
     ([u & 31, v], u16::from_le_bytes([low, u >> 5]))
 }
 
-/// The boards of planks, the straw of thatch, the cracks in clay and the pieces in coal seams run on from block to block, so those have a
-/// picture for each of this many blocks across and down, after which they repeat. So do copper and iron ore, for their
-/// lumps not to be the same in each, and the fur of rugs.
+/// The boards of planks, shingles, thatch, the cracks in clay and the pieces in coal seams run on from block to block, so
+/// those have a picture for each of this many blocks across and down, after which they repeat. So do copper and iron ore,
+/// for their lumps not to be the same in each, and the fur of rugs.
 const RUN: i32 = 4;
-const RUNNING: [Layer; 11] =
-    [Planks, Clay, CopperOre, IronOre, CoalSeam, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks, RugFur, Thatch];
+const RUNNING: [Layer; 16] = [
+    Planks,
+    Clay,
+    CopperOre,
+    IronOre,
+    CoalSeam,
+    PinePlanks,
+    LarchPlanks,
+    BirchPlanks,
+    DeadPlanks,
+    Shingles,
+    PineShingles,
+    LarchShingles,
+    BirchShingles,
+    DeadShingles,
+    RugFur,
+    Thatch,
+];
 
 /// The side of a log whose bark animals ate.
 pub fn stripped(log: Block) -> u8 {
@@ -460,6 +481,7 @@ fn wooden(block: Block, wood: Wood) -> Layer {
         Block::Window => of([Window, PineWindow, LarchWindow, BirchWindow, DeadWindow]),
         // Darker than what it's likely to be on.
         block if block.is_ladder() => trim_layer(wood),
+        Block::Shingles => of([Shingles, PineShingles, LarchShingles, BirchShingles, DeadShingles]),
         block if block.is_door() => of([Door, PineDoor, LarchDoor, BirchDoor, DeadDoor]),
         _ => of([Planks, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks]),
     }
@@ -478,6 +500,7 @@ pub fn trim(wood: Wood) -> u8 {
 pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
     let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam | Block::Rug)
         || block.is_planks()
+        || block.is_shingles()
         || block == Block::Thatch;
     let first = layer(block, 0);
     let nth = RUNNING.iter().position(|&running| runs && running as u8 == first)? as i32;
@@ -1665,6 +1688,37 @@ fn boards(wood: &Boards, seed: u32, x: i32, y: i32) -> [u8; 3] {
     color.map(|c| (c * light).min(255.0) as u8)
 }
 
+/// Shingles over `RUN` blocks each way: in rows that overlap, with grain that runs down them and ends that aren't even.
+fn shingles(wood: &Boards, seed: u32, x: i32, y: i32) -> [u8; 3] {
+    /// How much of each shows, which is as high as a step of stairs, and how wide they are on average, in pixels.
+    const HIGH: i32 = 8;
+    const WIDE: i32 = 4;
+    const ACROSS: i32 = RUN * SIZE as i32 / WIDE;
+    let (row, down) = (y / HIGH, y % HIGH);
+    let random = |salt: u32, n: i32| hash01(seed + salt, row, n.rem_euclid(ACROSS));
+    // Every other row is moved, so that gaps aren't over each other.
+    let x = x + row % 2 * (WIDE / 2);
+    let start = |n: i32| n * WIDE + (random(3, n) * 3.0) as i32 - 1;
+    let n = (x / WIDE - 1..=x / WIDE + 1).rev().find(|&n| start(n) <= x).unwrap_or(x / WIDE - 1);
+
+    let mix = random(4, n);
+    let color: [f32; 3] = std::array::from_fn(|c| wood.colors[0][c] * (1.0 - mix) + wood.colors[1][c] * mix);
+    let mut light = 0.72 + 0.2 * random(5, n);
+    let along = x.rem_euclid(ACROSS * WIDE);
+    light *= 0.88 + 0.2 * hash01(seed + 6, row, along) + 0.06 * hash01(seed + 7, along, y);
+    // Some are shorter than others, so that the ones below show under them.
+    let end = HIGH - 1 - i32::from(random(8, n) < 0.4);
+    if down > end || down == 0 {
+        light *= 0.6;
+    } else if x == start(n) {
+        light *= 0.66;
+    } else {
+        // They're darker where the row above keeps them in its shadow, and their thick ends catch the light.
+        light *= 0.88 + 0.22 * down as f32 / HIGH as f32;
+    }
+    color.map(|c| (c * light).min(255.0) as u8)
+}
+
 /// Thatch over `RUN` blocks each way: stalks that run down it, in layers with ragged ends.
 fn thatch(seed: u32, x: i32, y: i32) -> [u8; 3] {
     /// How high a layer is, which is as high as a step of stairs, in pixels.
@@ -1736,6 +1790,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         LarchPlanks => boards(&LARCH, seed, x, y),
         BirchPlanks => boards(&BIRCH, seed, x, y),
         DeadPlanks => boards(&DEAD, seed, x, y),
+        Shingles => shingles(&SPRUCE, seed, x, y),
+        PineShingles => shingles(&PINE, seed, x, y),
+        LarchShingles => shingles(&LARCH, seed, x, y),
+        BirchShingles => shingles(&BIRCH, seed, x, y),
+        DeadShingles => shingles(&DEAD, seed, x, y),
         Thatch => thatch(seed, x, y),
         // Upright boards.
         Door | PineDoor | LarchDoor | BirchDoor | DeadDoor => {
