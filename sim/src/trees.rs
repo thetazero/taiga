@@ -5,13 +5,15 @@ use crate::generate::Tree;
 use crate::noise::{hash, place_hash, place_hash01};
 use crate::players::chunks_from;
 use crate::torus::settle_chunk;
-use crate::{Block, ChunkPos, DAY, Flat, Sim, TICK, Weather, World};
+use crate::{Block, ChunkPos, DAY, Flat, Sim, TICK, TICK_RATE, Weather, World};
 use glam::{IVec2, IVec3};
 
 /// How far from players sticks fall, in chunks, squared.
 const FALL_REACH: i32 = 10;
 /// How often one would fall in a chunk, in seconds, if there were trees everywhere.
 const FALL_INTERVAL: f32 = 74.0;
+/// How often it's decided whether one does, in ticks: a second.
+const FALL_TICKS: u32 = TICK_RATE as u32;
 /// How much less often with snow on the ground, and how much more often in a storm.
 const WINTER_FALL: f32 = 0.5;
 const STORM_FALL: f32 = 6.0;
@@ -101,6 +103,9 @@ impl Sim {
     /// Now and then, sticks fall from trees. Each chunk near anyone drops its own. Like snow, they're only saved where
     /// something else was changed.
     pub(crate) fn drop_sticks(&mut self) {
+        if !self.ticks.is_multiple_of(FALL_TICKS) {
+            return;
+        }
         let seed = self.world.seed();
         let tick = (self.time / f64::from(TICK)) as i32;
         for pos in chunks_near(&self.centers()) {
@@ -133,9 +138,9 @@ fn chunks_near(centers: &[ChunkPos]) -> Vec<ChunkPos> {
     near
 }
 
-/// Whether a stick comes off in a chunk in this tick. If it does at some rate, it also does at any higher one.
+/// Whether a stick comes off in a chunk in the `FALL_TICKS` from this tick. If it does at some rate, it also does at any higher one.
 fn falls(seed: u32, tick: i32, pos: ChunkPos, rate: f32) -> bool {
-    place_hash01(hash(seed ^ 0x571, tick, 0), pos.x * SIZE, pos.z * SIZE) < rate * TICK / FALL_INTERVAL
+    place_hash01(hash(seed ^ 0x571, tick, 0), pos.x * SIZE, pos.z * SIZE) < rate * FALL_TICKS as f32 * TICK / FALL_INTERVAL
 }
 
 /// The column of a chunk that it does so in.
@@ -170,9 +175,9 @@ mod tests {
     #[test]
     fn sticks_fall_as_often_as_they_should() {
         let pos = ChunkPos::new(3, -5);
-        let hours = 10.0;
+        let hours = 50.0;
         let ticks = (hours * 3600.0 / TICK) as i32;
-        let fell = (0..ticks).filter(|&tick| falls(1, tick, pos, 1.0)).count() as f32;
+        let fell = (0..ticks).step_by(FALL_TICKS as usize).filter(|&tick| falls(1, tick, pos, 1.0)).count() as f32;
         let expected = hours * 3600.0 / FALL_INTERVAL;
         assert!((fell / expected - 1.0).abs() < 0.2, "{fell} {expected}");
         let inside = |tick| {
