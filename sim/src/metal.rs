@@ -10,7 +10,7 @@ pub enum Tool {
     Shovel,
     Hoe,
     Spear,
-    /// To cut up carcasses with.
+    /// To cut up carcasses with. It's a bad weapon, and one in each hand is a slightly less bad one.
     Knife,
     /// There's none of stone.
     Sword,
