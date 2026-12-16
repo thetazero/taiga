@@ -819,6 +819,14 @@ impl Animal {
         }
     }
 
+    /// Have it be told apart from others, if it can't be yet. `tags` is the last `tag` that was given.
+    fn tag_from(&mut self, tags: &mut u32) {
+        if self.tag == 0 {
+            *tags += 1;
+            self.tag = *tags;
+        }
+    }
+
     /// Which side it falls onto when it dies: 1 is its right, and -1 its left.
     pub fn falls_to(&self) -> f32 {
         if self.tag.is_multiple_of(2) { 1.0 } else { -1.0 }
@@ -1075,6 +1083,12 @@ impl Animals {
         }
     }
 
+    /// One of `all`, which can be told apart from the others from now on.
+    pub(crate) fn tagged(&mut self, i: usize) -> &Animal {
+        self.all[i].tag_from(&mut self.tags);
+        &self.all[i]
+    }
+
     pub(crate) fn living(&self) -> impl Iterator<Item = &Animal> {
         self.all.iter().filter(|a| !a.is_dead())
     }
@@ -1210,10 +1224,7 @@ impl Sim {
             hunted.iter().min_by(|p, q| far(p).total_cmp(&far(q))).is_some_and(|p| p.1)
         };
         let Animals { all, tags, .. } = &mut self.animals;
-        for animal in all.iter_mut().filter(|a| a.tag == 0) {
-            *tags += 1;
-            animal.tag = *tags;
-        }
+        all.iter_mut().for_each(|a| a.tag_from(tags));
         let players: Vec<_> = self.those_up().map(Creature::player).collect();
         let wolves: Vec<_> =
             self.animals.living().filter(|a| a.kind == Kind::Wolf && a.fights()).map(|a| a.pos).collect();
