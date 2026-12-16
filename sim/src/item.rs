@@ -19,6 +19,8 @@ pub enum Item {
     Mushroom,
     /// Cut from tall grass, to tie tools together with.
     Fiber,
+    /// Cut, for thatch. They also give fiber.
+    Reeds,
     /// Peeled off a birch.
     BirchBark,
     Hatchet,
@@ -138,6 +140,7 @@ impl Item {
             Item::Berries(Berry::Raspberry) => "raspberries",
             Item::Mushroom => "mushroom",
             Item::Fiber => "fiber",
+            Item::Reeds => "reeds",
             Item::BirchBark => "birch bark",
             Item::Hatchet => "hatchet",
             Item::Pick => "stone pick",
@@ -231,6 +234,7 @@ impl Item {
             Item::Rock,
             Item::Mushroom,
             Item::Fiber,
+            Item::Reeds,
             Item::BirchBark,
             Item::Hatchet,
             Item::Pick,
@@ -1393,6 +1397,7 @@ const CLAY_BRICKS: Item = Item::Block(Block::ClayBricks);
 const AXLE: Item = Item::Block(Block::Axle);
 const STEEL: Item = Item::Ingot(Metal::Steel);
 const STONE_BRICKS: Item = Item::Block(Block::StoneBricks);
+const THATCH: Item = Item::Block(Block::Thatch);
 
 /// The tools of a metal.
 macro_rules! metal_tools {
@@ -1510,6 +1515,7 @@ pub const RECIPES: &[Recipe] = &{
 /// All but planks, what comes in each kind of them, and the tools and armor of metal.
 const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Fiber, 1), needs: &[(One(Item::Reeds), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(One(Item::Block(Block::Stone)), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 1), needs: &[(One(Item::Block(Block::Gravel)), 1)] },
     Recipe {
@@ -1635,6 +1641,9 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Building, makes: (Item::Block(Block::StoneStairs), 4), needs: &[(One(STONE_BRICKS), 3)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::StoneSlab), 2), needs: &[(One(STONE_BRICKS), 1)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::StoneWall), 2), needs: &[(One(STONE_BRICKS), 1)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::Thatch), 1), needs: &[(One(Item::Reeds), 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ThatchStairs), 4), needs: &[(One(THATCH), 3)] },
+    Recipe { group: Group::Building, makes: (Item::Block(Block::ThatchSlab), 2), needs: &[(One(THATCH), 1)] },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Mill), 1),

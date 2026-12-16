@@ -16,10 +16,10 @@ const HUNGER: f32 = 40.0;
 const SINKS: f32 = 20.0;
 const DEEPEST: u8 = 4;
 const INGOT: f32 = 0.2;
-/// What wood and stone are cut up into, rather than put together from. They have weights of their own, which everything
+/// What wood, stone and reeds are cut up into, rather than put together from. They have weights of their own, which everything
 /// that's made of them adds up from.
 fn is_material(item: Item) -> bool {
-    matches!(item, Item::Stick | Item::Rock) || matches!(item, Item::Block(block) if block.is_planks())
+    matches!(item, Item::Stick | Item::Rock | Item::Fiber) || matches!(item, Item::Block(block) if block.is_planks())
 }
 
 impl Item {
@@ -44,9 +44,12 @@ impl Item {
             Item::Coal => 0.65,
             // As a nugget makes an ingot.
             Item::Nugget(_) | Item::Ingot(_) => INGOT,
-            Item::Hide | Item::Fur | Item::Fat | Item::Bone | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => {
-                0.1
-            }
+            Item::Hide
+            | Item::Fur
+            | Item::Fat
+            | Item::Bone
+            | Item::Reeds
+            | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
             Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,
             Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,

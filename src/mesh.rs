@@ -1133,6 +1133,14 @@ fn add_side(
     }));
 }
 
+/// The top of thatch stairs is turned so that its stalks run down the slope.
+fn down_slope(block: Block, face: Face) -> Face {
+    match block.stairs().filter(|_| face.0 == IVec3::Y && block.is_thatch()) {
+        Some(stairs) => (face.0, stairs.way.cross(IVec3::Y), stairs.way, face.3),
+        None => face,
+    }
+}
+
 /// Stairs or a slab, with snow on their steps if there's any.
 fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, buried: u8) {
     let base = (origin + p).as_vec3();
@@ -1141,6 +1149,7 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
     for at in (0..8).map(|i| IVec3::new(i & 1, i >> 1 & 1, i >> 2)).filter(|&at| filled & eighth(at) != 0) {
         let center = at.as_vec3() / 2.0 + 0.25;
         for face in FACES {
+            let face = down_slope(block, face);
             let (out, right, up, face_light) = face;
             let front = 2 * p + at + out;
             let is_inside = cell_of(front) == p;
@@ -1149,7 +1158,7 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
                 continue;
             }
             let layer = Some(block)
-                .filter(|b| b.is_slab())
+                .filter(|b| b.is_slab() || b.is_thatch())
                 .and_then(|b| textures::running(b.whole(), (origin + p).dot(right), -(origin + p).dot(up)))
                 .unwrap_or_else(|| textures::layer(block, 0).into());
             let [(left, width), (top, height)] = in_cell([center - 0.25, center + 0.25], face);
@@ -1597,6 +1606,19 @@ mod tests {
                 compared += 1;
             }
             assert!(compared >= 2, "{cut:?}: {compared}");
+        }
+    }
+
+    #[test]
+    fn stalks_of_thatch_run_down_the_slope() {
+        for block in Block::ALL.iter().copied().filter(|b| b.is_stairs()) {
+            let way = block.stairs().unwrap().way;
+            for face in FACES {
+                let (out, right, up, _) = down_slope(block, face);
+                assert!(out == face.0 && right.cross(up) == out, "{block:?} is seen from behind");
+                let turns = out == IVec3::Y && block.is_thatch();
+                assert_eq!(up, if turns { way } else { face.2 }, "{block:?}");
+            }
         }
     }
 

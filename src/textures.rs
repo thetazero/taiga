@@ -274,6 +274,7 @@ layers! {
     RugFur,
     Reeds,
     ReedsTop,
+    Thatch,
 }
 
 use Layer::*;
@@ -297,12 +298,12 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
     ([u & 31, v], u16::from_le_bytes([low, u >> 5]))
 }
 
-/// The boards of planks, the cracks in clay and the pieces in coal seams run on from block to block, so those have a
+/// The boards of planks, the straw of thatch, the cracks in clay and the pieces in coal seams run on from block to block, so those have a
 /// picture for each of this many blocks across and down, after which they repeat. So do copper and iron ore, for their
 /// lumps not to be the same in each, and the fur of rugs.
 const RUN: i32 = 4;
-const RUNNING: [Layer; 10] =
-    [Planks, Clay, CopperOre, IronOre, CoalSeam, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks, RugFur];
+const RUNNING: [Layer; 11] =
+    [Planks, Clay, CopperOre, IronOre, CoalSeam, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks, RugFur, Thatch];
 
 /// The side of a log whose bark animals ate.
 pub fn stripped(log: Block) -> u8 {
@@ -404,6 +405,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Sedge => Sedge,
         Block::Reeds => Reeds,
         Block::ReedsTop => ReedsTop,
+        Block::Thatch => Thatch,
         Block::SpruceSapling => SpruceSapling,
         Block::BirchSapling => BirchSapling,
         Block::PineSapling => PineSapling,
@@ -475,7 +477,8 @@ pub fn trim(wood: Wood) -> u8 {
 /// The texture of a block that is so many blocks across and down a wall or floor, if it's not the same everywhere.
 pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
     let runs = matches!(block, Block::Clay | Block::CopperOre | Block::IronOre | Block::CoalSeam | Block::Rug)
-        || block.is_planks();
+        || block.is_planks()
+        || block == Block::Thatch;
     let first = layer(block, 0);
     let nth = RUNNING.iter().position(|&running| runs && running as u8 == first)? as i32;
     let rest = LAYERS.len() as i32 + (RUN * RUN - 1) * nth;
@@ -834,6 +837,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
 
 /// The pictures of items that aren't drawn as anything else, in the same letters.
 const ICONS: &[(Item, [&str; 8])] = &[
+    // A sheaf of them.
+    (Item::Reeds, [" m  m m ", " mM mM  ", "  tMtm  ", "  tott  ", "  EEEE  ", "  totM  ", " tMtto  ", " t ot t "]),
     (Item::Knife, KNIFE),
     (Item::Fat, ["", "   WWW  ", "  WWcWW ", " WcWWWWc", " WWWWcWc", "  cWWWc ", "   ccc  ", ""]),
     (Item::Bone, ["     WW ", "     WWW", "    WWWW", "   Wc W ", " W Wc   ", "WWWc    ", "WWWW    ", " cW     "]),
@@ -1660,6 +1665,30 @@ fn boards(wood: &Boards, seed: u32, x: i32, y: i32) -> [u8; 3] {
     color.map(|c| (c * light).min(255.0) as u8)
 }
 
+/// Thatch over `RUN` blocks each way: stalks that run down it, in layers with ragged ends.
+fn thatch(seed: u32, x: i32, y: i32) -> [u8; 3] {
+    /// How high a layer is, which is as high as a step of stairs, in pixels.
+    const HIGH: i32 = 8;
+    const LAYERS: i32 = RUN * SIZE as i32 / HIGH;
+    // Ends are in tufts, some of which hang over the layer below.
+    let hangs = |row: i32| (hash01(seed + 3, row, x / 2) * 1.6 + hash01(seed + 4, row, x) * 1.6) as i32;
+    let above = (y / HIGH + LAYERS - 1) % LAYERS;
+    let over = y % HIGH - hangs(above);
+    let (row, down) = if over < 0 { (above, HIGH + y % HIGH) } else { (y / HIGH, y % HIGH) };
+    let stalk = hash01(seed + 5, row, x);
+    let color: [f32; 3] =
+        std::array::from_fn(|c| [158.0, 132.0, 82.0][c] * (1.0 - stalk) + [204.0, 178.0, 118.0][c] * stalk);
+    // Stalks end and others begin along it.
+    let mut light = 0.84 + 0.22 * hash01(seed + 6, x, (y + (stalk * 5.0) as i32) / 4);
+    light *= match over {
+        // In the shadow of the ends above.
+        0 => 0.7,
+        1 => 0.85,
+        _ => 0.92 + 0.1 * down as f32 / HIGH as f32,
+    };
+    color.map(|c| (c * light).min(255.0) as u8)
+}
+
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
     let seed = layer as u32 * 7919;
     let fine = hash01(seed, x, y);
@@ -1707,6 +1736,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         LarchPlanks => boards(&LARCH, seed, x, y),
         BirchPlanks => boards(&BIRCH, seed, x, y),
         DeadPlanks => boards(&DEAD, seed, x, y),
+        Thatch => thatch(seed, x, y),
         // Upright boards.
         Door | PineDoor | LarchDoor | BirchDoor | DeadDoor => {
             let board = hash01(seed + 3, x / 4, 0);

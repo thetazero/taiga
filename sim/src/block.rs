@@ -616,6 +616,18 @@ blocks! {
     /// Two blocks high, by water: see `reeds`.
     Reeds = "reeds",
     ReedsTop = "top of reeds",
+    /// Of reeds, for roofs, and keeps heat in well.
+    Thatch = "thatch",
+    ThatchStairs = "thatch stairs",
+    ThatchStairsEast = "thatch stairs up to the east",
+    ThatchStairsSouth = "thatch stairs up to the south",
+    ThatchStairsWest = "thatch stairs up to the west",
+    ThatchUpsideDownStairs = "upside-down thatch stairs",
+    ThatchUpsideDownStairsEast = "upside-down thatch stairs up to the east",
+    ThatchUpsideDownStairsSouth = "upside-down thatch stairs up to the south",
+    ThatchUpsideDownStairsWest = "upside-down thatch stairs up to the west",
+    ThatchSlab = "thatch slab",
+    ThatchTopSlab = "upper thatch slab",
 }
 
 /// What's built in several shapes of the same thing.
@@ -625,51 +637,58 @@ struct Shapes {
     stairs: [Block; 2],
     /// In the lower half of its cell, which is also the item, and in the upper half.
     slabs: [Block; 2],
-    fence: Block,
+    /// If there's one.
+    fence: Option<Block>,
 }
 
-const SHAPES: [Shapes; 7] = [
+const SHAPES: [Shapes; 8] = [
     Shapes {
         whole: Block::Planks,
         stairs: [Block::Stairs, Block::UpsideDownStairs],
         slabs: [Block::Slab, Block::TopSlab],
-        fence: Block::Fence,
+        fence: Some(Block::Fence),
     },
     Shapes {
         whole: Block::ClayBricks,
         stairs: [Block::ClayStairs, Block::ClayUpsideDownStairs],
         slabs: [Block::ClaySlab, Block::ClayTopSlab],
-        fence: Block::ClayWall,
+        fence: Some(Block::ClayWall),
     },
     Shapes {
         whole: Block::StoneBricks,
         stairs: [Block::StoneStairs, Block::StoneUpsideDownStairs],
         slabs: [Block::StoneSlab, Block::StoneTopSlab],
-        fence: Block::StoneWall,
+        fence: Some(Block::StoneWall),
     },
     Shapes {
         whole: Block::PinePlanks,
         stairs: [Block::PineStairs, Block::PineUpsideDownStairs],
         slabs: [Block::PineSlab, Block::PineTopSlab],
-        fence: Block::PineFence,
+        fence: Some(Block::PineFence),
     },
     Shapes {
         whole: Block::LarchPlanks,
         stairs: [Block::LarchStairs, Block::LarchUpsideDownStairs],
         slabs: [Block::LarchSlab, Block::LarchTopSlab],
-        fence: Block::LarchFence,
+        fence: Some(Block::LarchFence),
     },
     Shapes {
         whole: Block::BirchPlanks,
         stairs: [Block::BirchStairs, Block::BirchUpsideDownStairs],
         slabs: [Block::BirchSlab, Block::BirchTopSlab],
-        fence: Block::BirchFence,
+        fence: Some(Block::BirchFence),
     },
     Shapes {
         whole: Block::DeadPlanks,
         stairs: [Block::DeadStairs, Block::DeadUpsideDownStairs],
         slabs: [Block::DeadSlab, Block::DeadTopSlab],
-        fence: Block::DeadFence,
+        fence: Some(Block::DeadFence),
+    },
+    Shapes {
+        whole: Block::Thatch,
+        stairs: [Block::ThatchStairs, Block::ThatchUpsideDownStairs],
+        slabs: [Block::ThatchSlab, Block::ThatchTopSlab],
+        fence: None,
     },
 ];
 
@@ -857,12 +876,12 @@ impl Block {
 
     /// Whether it's a slab in the lower half of its cell.
     pub fn is_low_slab(self) -> bool {
-        matches!(self.in_spruce(), Block::Slab | Block::ClaySlab | Block::StoneSlab)
+        matches!(self.in_spruce(), Block::Slab | Block::ClaySlab | Block::StoneSlab | Block::ThatchSlab)
     }
 
     /// Or in the upper half.
     pub fn is_top_slab(self) -> bool {
-        matches!(self.in_spruce(), Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab)
+        matches!(self.in_spruce(), Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab | Block::ThatchTopSlab)
     }
 
     /// The slab that makes a whole block with this one. Anything else is as it is.
@@ -876,7 +895,8 @@ impl Block {
         // It's asked all the time.
         static WHOLE: LazyLock<Table<Block>> = LazyLock::new(|| {
             Block::table(|block| {
-                let is_of = |s: &&Shapes| s.stairs(block).is_some() || s.slabs.contains(&block) || s.fence == block;
+                let is_of =
+                    |s: &&Shapes| s.stairs(block).is_some() || s.slabs.contains(&block) || s.fence == Some(block);
                 SHAPES.iter().find(is_of).map_or(block, |shapes| shapes.whole)
             })
         });
@@ -1427,6 +1447,11 @@ impl Block {
     /// Whether it's made of bricks, in any shape.
     pub fn is_bricks(self) -> bool {
         matches!(self.whole(), Block::ClayBricks | Block::StoneBricks)
+    }
+
+    /// Whether it's made of thatch, in any shape.
+    pub fn is_thatch(self) -> bool {
+        self.whole() == Block::Thatch
     }
 
     /// Whether it's a whole block that fences, doors and torches can be joined to, also if it's clear.

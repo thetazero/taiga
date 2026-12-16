@@ -60,7 +60,7 @@ pub(crate) fn chew_time(world: &World, p: IVec3) -> Option<f32> {
     }
 }
 
-/// Stone, bricks, ice, or anything made of wood.
+/// Stone, bricks, ice, thatch, or anything made of wood.
 fn is_hard(block: Block) -> bool {
     block.is_log()
         || block.is_fence()
@@ -74,6 +74,7 @@ fn is_hard(block: Block) -> bool {
         || block.is_rock()
         || block.is_bricks()
         || block.is_planks()
+        || block.is_thatch()
         || block.is_shut_trapdoor()
         || matches!(block.in_spruce(), Block::Door | Block::DoorTop)
 }
