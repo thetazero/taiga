@@ -59,12 +59,11 @@ const CARRIES: f32 = 1.5;
 /// Seconds that they stay by the pile, and in between, in winter: the least and the most.
 const EATS: f32 = 5.0;
 const RESTS: (f32, f32) = (40.0, 120.0);
-/// Seconds to gnaw through a tree, how far from its middle they do, in blocks, and seconds between two.
-const GNAWS: f32 = 25.0;
+/// How far from the middle of a tree they gnaw at it, in blocks, and seconds between two.
 const GNAWS_FROM: f32 = 1.4;
 const UNTIL_NEXT: f32 = 45.0;
-/// Ticks between sounds of gnawing.
-const GNAW_TICKS: u32 = 21;
+/// How many ticks it takes to pick up a log, about.
+const PICKS_UP: u32 = 21;
 /// How close they get to a log that's lying there to take it, in blocks.
 const TAKES_FROM: f32 = 1.2;
 /// How far off they flee into their lodge, in blocks.
@@ -898,7 +897,7 @@ impl Sim {
             _ => 2.0,
         };
         let goals = || paths::columns([surface], 2, 2);
-        if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Home, (Through::Snow, true), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, speed))
@@ -926,7 +925,7 @@ impl Sim {
             animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
             let logs = self.world.logs_to_gnaw(middle, taken);
             let goals = || logs.iter().flat_map(|p| paths::beside(*p)).collect();
-            if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
+            if self.finds_way(animal, Aim::Tree, (Through::Snow, false), goals) != Some(true) {
                 return None;
             }
             let end = animal.route.as_ref()?.end()?;
@@ -935,8 +934,7 @@ impl Sim {
         let tree = animal.felling?;
         let to = toward(animal, tree);
         if to.length() > GNAWS_FROM {
-            animal.gnawed = 0.0;
-            if self.finds_way(animal, Aim::Tree, (Through::Nothing, true), || paths::beside(tree)) != Some(true) {
+            if self.finds_way(animal, Aim::Tree, (Through::Snow, true), || paths::beside(tree)) != Some(true) {
                 animal.felling = None;
                 return None;
             }
@@ -947,18 +945,14 @@ impl Sim {
             return None;
         };
         animal.turn_to(to);
-        animal.gnawed += TICK / GNAWS;
-        if self.ticks.is_multiple_of(GNAW_TICKS) {
-            self.block_noise(Sound::Dig, log, tree);
-        }
-        if animal.gnawed >= 1.0 {
-            (animal.felling, animal.gnawed) = (None, 0.0);
+        // What was on it comes down.
+        self.dig_and(animal, tree, |sim, p| sim.world.set(p, Block::Stump));
+        if self.world.at(tree) == Some(Block::Stump) {
+            animal.felling = None;
             // First comes what falls.
             animal.until_fell = UNTIL_NEXT;
             animal.food = (animal.food + 0.2).min(1.0);
             self.block_noise(Sound::Break, log, tree);
-            // What was on it comes down.
-            self.world.set(tree, Block::Stump);
         }
         Some(Vec3::ZERO)
     }
@@ -974,7 +968,7 @@ impl Sim {
         };
         if let Some(n) = self.drops.iter().position(|d| wanted(d) && near(d)) {
             // It takes a moment.
-            if !self.ticks.is_multiple_of(GNAW_TICKS) {
+            if !self.ticks.is_multiple_of(PICKS_UP) {
                 return Some(Vec3::ZERO);
             }
             self.drops[n].batch.count -= 1;
@@ -992,7 +986,7 @@ impl Sim {
             return None;
         }
         let goals = || self.drops.iter().filter(|d| wanted(d)).map(Drop::cell).collect();
-        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Store, (Through::Snow, false), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, 1.5))

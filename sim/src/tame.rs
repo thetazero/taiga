@@ -196,7 +196,7 @@ impl Sim {
             let crates = stores().filter(|p| near(middle(*p).into())).flat_map(paths::beside);
             drops.map(|d| d.cell()).chain(crates).collect()
         };
-        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Store, (Through::Snow, false), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, 1.5))
