@@ -135,7 +135,7 @@ mod tests {
     /// What part of a sled's weight is on each of the blocks.
     fn parts(world: &World, sled: &Sled) -> Vec<([i32; 3], f32)> {
         let under = world.under_sled(sled).into_iter();
-        under.map(|(p, weight)| ((p - BASE).to_array(), weight / sled.weight())).collect()
+        under.map(|(p, weight)| (crate::torus::off(p, BASE).to_array(), weight / sled.weight())).collect()
     }
 
     #[test]
