@@ -2,6 +2,7 @@
 
 use crate::animals::Kind;
 use crate::climate::YEAR;
+use crate::dragons;
 use crate::paths::Aim;
 use crate::{Animal, DAY, Flat, Point, Sim};
 use glam::{Vec2, Vec3};
@@ -60,8 +61,20 @@ impl Life {
         self.age >= kind.species().lives * YEAR_DAYS
     }
 
-    /// How big it is, of a grown one.
-    pub fn size(&self) -> f32 {
+    /// Of one that's so many years old.
+    pub fn aged(years: f32) -> Self {
+        Self { age: years * YEAR_DAYS, ..Self::default() }
+    }
+
+    pub fn years(&self) -> f32 {
+        self.age / YEAR_DAYS
+    }
+
+    /// How big it is, of a grown one. Dragons never stop growing: of one that has just hatched.
+    pub fn size(&self, kind: Kind) -> f32 {
+        if kind == Kind::IceDragon {
+            return dragons::size(self.years());
+        }
         BORN_SIZE + (1.0 - BORN_SIZE) * self.grown_up()
     }
 
@@ -72,7 +85,8 @@ impl Life {
 
     /// How much health it has at most.
     pub fn health(&self, kind: Kind) -> f32 {
-        kind.health() * self.size()
+        let size = self.size(kind);
+        kind.health() * if kind == Kind::IceDragon { dragons::toughness(size) } else { size }
     }
 
     /// How much it feeds predators, of what a grown one does.
@@ -94,7 +108,7 @@ impl Animal {
     /// Width and height.
     pub fn size(&self) -> (f32, f32) {
         let (width, height) = self.kind.size();
-        let size = (Vec2::new(width, height) * self.life.size()).max(SMALLEST);
+        let size = (Vec2::new(width, height) * self.life.size(self.kind)).max(SMALLEST);
         (size.x, size.y)
     }
 

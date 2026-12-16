@@ -10,6 +10,7 @@ use crate::copper;
 use crate::craters;
 use crate::depths;
 use crate::iron;
+use crate::lairs;
 use crate::lakes::{self, Basin};
 use crate::mountains::{self, Mountain};
 use crate::noise::{fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
@@ -764,6 +765,10 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 chunk.set(x, y + 1, z, plant);
             }
         }
+    }
+    let top = |x: i32, z: i32| tops[((x - ox) * SIZE + z - oz) as usize];
+    for (x, z, high) in lairs::ice(seed, (ox, oz), SIZE, top) {
+        (top(x, z) + 1..=top(x, z) + high).for_each(|y| chunk.set(x - ox, y, z - oz, Block::IceBlock));
     }
     chunk
 }

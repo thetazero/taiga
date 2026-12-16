@@ -41,6 +41,8 @@ pub struct Hollow {
 pub struct Cave {
     /// Where to stand in front of it.
     pub mouth: IVec3,
+    /// The middle of the floor of its first room, which is as high. It's a straight way there from the mouth.
+    pub hall: IVec3,
     /// The middle of the room that's the farthest in.
     pub back: IVec3,
     /// By x and z.
@@ -90,7 +92,7 @@ impl Cave {
     pub(crate) fn moved(&self, by: IVec2) -> Self {
         let hollows = self.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
         let by = IVec3::new(by.x, 0, by.y);
-        Self { mouth: self.mouth + by, back: self.back + by, hollows }
+        Self { mouth: self.mouth + by, hall: self.hall + by, back: self.back + by, hollows }
     }
 }
 
@@ -187,9 +189,11 @@ fn cave_at(seed: u32, x: i32, z: i32) -> Option<Cave> {
     if trees_near(seed, mouth, inward) || !has_way_out(seed, mouth_at, &hollows) {
         return None;
     }
+    let hall = parts[1].ends[0].floor().as_ivec2();
     let last = parts.last()?;
     let back = last.ends[1].round().as_ivec2();
-    Some(Cave { mouth: mouth_at, back: IVec3::new(back.x, last.floors[1], back.y), hollows })
+    let (hall, back) = (IVec3::new(hall.x, floor, hall.y), IVec3::new(back.x, last.floors[1], back.y));
+    Some(Cave { mouth: mouth_at, hall, back, hollows })
 }
 
 fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {

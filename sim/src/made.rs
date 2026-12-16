@@ -9,6 +9,7 @@ use crate::caves::{Cave, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
+use crate::lairs::Lair;
 use crate::land::Land;
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Stretch, Tier};
@@ -122,7 +123,8 @@ pub fn cave() -> Cave {
             hollows.insert((x, z), Hollow { floor, ceiling, open: height_at(x, z) <= ceiling });
         }
     }
-    Cave { mouth: IVec3::new(x, floor, HILL.y), back: IVec3::new(x - 25, floor, HILL.y), hollows }
+    let at = |x: i32| IVec3::new(x, floor, HILL.y);
+    Cave { mouth: at(x), hall: at(x - 25), back: at(x - 25), hollows }
 }
 
 fn away(x: i32, z: i32, from: IVec2) -> f32 {
@@ -375,6 +377,10 @@ impl Terrain for Made {
         if near(x, HILL.x) && near(z, HILL.y) { vec![Rc::new(cave())] } else { Vec::new() }
     }
 
+    fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
+        Arc::default()
+    }
+
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
         let mut springs = springs();
         springs.sort_by_key(|s| (s.x - x).pow(2) + (s.z - z).pow(2));
@@ -470,6 +476,10 @@ impl Terrain for Around {
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
         let by = laps(x, z);
         Made.caves(x - by.x, z - by.y, width).iter().map(|cave| Rc::new(cave.moved(by))).collect()
+    }
+
+    fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
+        Arc::default()
     }
 
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {

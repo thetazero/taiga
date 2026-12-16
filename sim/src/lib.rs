@@ -32,6 +32,7 @@ mod courses;
 pub mod craters;
 pub mod crops;
 pub mod depths;
+pub mod dragons;
 pub mod driving;
 mod drops;
 pub mod ecology;
@@ -55,6 +56,7 @@ pub mod ice;
 pub mod iron;
 pub mod item;
 pub mod ladders;
+pub mod lairs;
 mod lakes;
 pub mod land;
 pub mod litter;
@@ -214,6 +216,8 @@ pub struct Sim {
     pub animals: Animals,
     /// Frost walkers.
     pub walkers: Vec<Walker>,
+    /// Ice that dragons threw, while it flies.
+    pub bolts: Vec<dragons::Bolt>,
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
     /// and are out at `-COALS`.
     pub fires: Places<IVec3, f32>,
@@ -341,6 +345,7 @@ impl Sim {
             hands: Hands::default(),
             animals,
             walkers: Vec::new(),
+            bolts: Vec::new(),
             fires: Places::default(),
             blown: Places::default(),
             torches: Places::default(),
@@ -467,6 +472,7 @@ impl Sim {
         self.each(Self::tick_fishing);
         self.tick_animals();
         self.heard = self.noises.len();
+        self.tick_bolts();
         self.tick_walkers();
         self.tick_bees();
         self.tick_structures();
@@ -609,6 +615,7 @@ impl Sim {
         self.each(Self::lie_still);
         self.animals.hold_still();
         self.walkers.iter_mut().for_each(Walker::hold_still);
+        self.bolts.iter_mut().for_each(dragons::Bolt::hold_still);
         self.sleds.iter_mut().for_each(Sled::hold_still);
         self.boats.iter_mut().for_each(Boat::hold_still);
         self.drops.iter_mut().for_each(Drop::hold_still);
@@ -695,15 +702,16 @@ impl Sim {
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat() * a.life.size(), flame: None, smoke: 0.0, in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
+        let breaths = self.animals.all.iter().flat_map(|a| a.cold(&self.world));
         let walkers = self.walkers.iter().map(Walker::cold);
         let engines = self.engine_heat().map(|(pos, heat)| {
             let flame = Some(Point::from(pos.as_vec3() + 0.5));
             // They smoke like any other fire.
             Warm { pos, heat, flame, smoke: 1.0, in_burrow: false }
         });
-        players.chain(torches).chain(animals).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
+        players.chain(torches).chain(animals).chain(breaths).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.

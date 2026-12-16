@@ -1,5 +1,6 @@
 //! What animals look like: boxes.
 
+use crate::dragons;
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box, add_log};
 use crate::textures::FUR;
@@ -547,6 +548,8 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (2.8, 1.2, 1.5, 0.0),
             BEAK,
         ),
+        // It's in parts that bend: see `dragons`.
+        Kind::IceDragon => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
     }
 }
 
@@ -663,7 +666,7 @@ pub fn strap(sim: &Sim, deer: &Animal, t: f32) -> [Vec3; 2] {
     }
     let half = trunk(deer.kind).0 * girth(deer.kind, fatness(deer)) + STRAP_THICK;
     let turn = Mat3::from_rotation_y(-deer.yaw);
-    let at = |side: f32| Vec3::new(side * half, TIED, (STRAP.0 + STRAP.1) / 2.0) * deer.life.size() / 16.0;
+    let at = |side: f32| Vec3::new(side * half, TIED, (STRAP.0 + STRAP.1) / 2.0) * deer.life.size(deer.kind) / 16.0;
     [-1.0, 1.0].map(|side| pos + turn * at(side))
 }
 
@@ -686,6 +689,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Beaver => (4.7, 5.0),
         Kind::Owl => (2.6, 6.0),
         Kind::Eagle => (2.8, 5.5),
+        Kind::IceDragon => (5.0, 12.0),
     }
 }
 
@@ -706,6 +710,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Beaver => 1.0,
         Kind::Owl => 1.2,
         Kind::Eagle => 1.8,
+        Kind::IceDragon => 0.0,
     }
 }
 
@@ -802,6 +807,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Owl => 2..=11,
         Kind::Eagle => 2..=6,
         Kind::Goose => 4..=6,
+        Kind::IceDragon => 0..=0,
     }
 }
 
@@ -852,12 +858,15 @@ fn fatten(kind: Kind, i: usize, (mut min, mut max): ([f32; 3], [f32; 3]), fat: f
 }
 
 /// How much of an animal is red, 0 to 1.
-fn redness(animal: &Animal) -> f32 {
+pub fn redness(animal: &Animal) -> f32 {
     let hurt = (1.0 - animal.health / animal.life.health(animal.kind)).clamp(0.0, 1.0);
     (hurt * BLOODY).max(1.0 - animal.since_hit / FLASH).max(CUT * animal.cut)
 }
 
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
+    if animal.kind == Kind::IceDragon {
+        return dragons::paint_one(out, sim, lights, animal, t);
+    }
     let start = out.len();
     let mut pos = animal.previous_pos.lerp(animal.pos, t).raw();
     // Snow would hide it, and it's light enough to stay on top.
@@ -868,7 +877,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     }
     let floats = animal.kind == Kind::Goose && !animal.is_dead() && sim.world.is_in_water(pos + Vec3::Y * 0.3);
     if floats {
-        pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.size())) / 16.0;
+        pos.y += (AFLOAT + DRAFT * (1.0 - animal.life.size(animal.kind))) / 16.0;
     }
     let dead_for = if animal.is_dead() { (animal.dead_for - TICK * (1.0 - t)).max(0.0) } else { 0.0 };
     // It tips over faster and faster.
@@ -878,7 +887,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let fat = fatness(animal);
     let (half, middle) = trunk(animal.kind);
     let half = half * girth(animal.kind, fat);
-    let size = animal.life.size();
+    let size = animal.life.size(animal.kind);
     let turn = Mat3::from_rotation_y(-animal.yaw);
     // Onto its side, with its middle staying over where it stood.
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
@@ -1088,6 +1097,7 @@ mod tests {
                 match pose {
                     "walking" => (animal.velocity, animal.walked) = (Vec3::NEG_Z * 2.0, 0.3),
                     "asleep" => animal.asleep = true,
+                    "flying" if kind == Kind::IceDragon => animal.airborne = 1.0,
                     "in a nest" if kind.flies() => animal.in_nest = true,
                     "flying" if kind.flies() => animal.airborne = 1.0,
                     "with a log" if kind == Kind::Beaver => animal.carries = Some(Block::BirchLog),
@@ -1098,7 +1108,7 @@ mod tests {
                 let mut out = Vec::new();
                 paint_one(&mut out, &sim, &Lights::default(), &animal, 1.0);
                 for (at, way, layers) in flicker::find(&out, vec![]) {
-                    let at = (at - animal.pos) * 16.0 / animal.life.size();
+                    let at = (at - animal.pos) * 16.0 / animal.life.size(animal.kind);
                     found
                         .push(format!("{kind:?} {pose}, {age} days old, {fed} fed: at {at}, facing {way}, {layers:?}"));
                 }

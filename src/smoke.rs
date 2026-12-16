@@ -3,7 +3,7 @@
 
 use crate::light::Lights;
 use crate::mesh::Vertex;
-use crate::{engines, friends, hand};
+use crate::{dragons, engines, friends, hand};
 use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
 use taiga_sim::heat::{Room, lets_air_by, spread};
@@ -60,8 +60,16 @@ struct Puff {
     size: f32,
     /// 0 to 1.
     alpha: f32,
-    /// Rather than smoke.
-    steam: bool,
+    what: What,
+}
+
+/// What's in the air. The shader knows them by number.
+#[derive(Clone, Copy)]
+enum What {
+    Smoke,
+    Steam,
+    /// What an ice dragon breathes.
+    Cold,
 }
 
 /// How much water steams in air this warm, 0 to 1.
@@ -94,7 +102,7 @@ fn steam(water: &Surface, fill: f32, thick: f32, wind: Vec3, time: f64, puffs: &
             Vec3::new(water.x as f32 + random(2, number), water.y as f32 + fill, water.z as f32 + random(3, number));
         let pos = from + Vec3::Y * (0.1 + STEAM_RISES * went) + wind * went;
         let alpha = 0.5 * (0.4 + 0.6 * thick) * (age * 6.0).min(1.0) * (1.0 - age);
-        puffs.push(Puff { pos, size: 0.25 + 0.6 * age, alpha, steam: true });
+        puffs.push(Puff { pos, size: 0.25 + 0.6 * age, alpha, what: What::Steam });
     }
 }
 
@@ -161,10 +169,12 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
                 let sway = |n: i32| 0.25 * (time as f32 % 1000.0 * (0.3 + 0.3 * random(n)) + 7.0 * random(n + 3)).sin();
                 let at = Vec3::new(random(0), random(1), random(2)) * 0.6 + 0.2;
                 let pos = p.as_vec3() + at + Vec3::new(sway(3), 0.4 * sway(4), sway(5));
-                puffs.push(Puff { pos, size: 0.5, alpha: 0.55 * thick, steam: false });
+                puffs.push(Puff { pos, size: 0.5, alpha: 0.55 * thick, what: What::Smoke });
             }
         }
     }
+    let breath = dragons::breath(sim, t).into_iter().filter(|b| eye.distance(b.0) < SEEN);
+    puffs.extend(breath.map(|(pos, size, alpha)| Puff { pos, size, alpha, what: What::Cold }));
     let look = sim.look_direction(t);
     let right = look.cross(Vec3::Y).normalize();
     let up = right.cross(look).normalize();
@@ -178,7 +188,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
         [(0, 16), (16, 16), (16, 0), (0, 0)].map(|(u, v)| {
             let corner = right * (f32::from(u) / 8.0 - 1.0) + up * (1.0 - f32::from(v) / 8.0);
             let pos = (puff.pos + corner * puff.size).to_array();
-            Vertex { pos, tex: [u, v, puff.steam.into(), 255], level }
+            Vertex { pos, tex: [u, v, puff.what as u8, 255], level }
         })
     };
     puffs.into_iter().flat_map(vertex).collect()
@@ -241,7 +251,7 @@ fn rise(plume: &Plume, path: &[Vec3], fire: IVec3, time: f64, thick: f32, puffs:
         pos += Vec3::new(random(0), random(1), random(2)) * spread;
         let fade = ((length - went) / FADE.min(length / 2.0)).min(1.0);
         let alpha = 0.9 * thick * ((went - plume.unseen) * 2.0 / plume.size).clamp(0.0, 1.0) * fade;
-        puffs.push(Puff { pos, size, alpha, steam: false });
+        puffs.push(Puff { pos, size, alpha, what: What::Smoke });
     }
 }
 

@@ -4,15 +4,16 @@
 //! This also knows what the land is like now where it isn't loaded, for what looks at it from afar: the map, the far
 //! view, and animals.
 
-use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
+use crate::lairs::Lair;
 use crate::places::PlaceSet;
 use crate::rivers::Spring;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
+use crate::{Block, Flat};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -723,6 +724,13 @@ impl Land {
             }
         }
         leaves
+    }
+
+    /// The closest place to a point where a dragon lives, if there's one within so many blocks.
+    pub(crate) fn lair_near(&self, at: Flat, far: f32) -> Option<Lair> {
+        let lairs = self.terrain.lairs(at.z.floor() as i32, far.ceil() as i32);
+        let away = |l: &Lair| l.middle().xz().distance(at);
+        lairs.iter().copied().filter(|l| away(l) < far).min_by(|a, b| away(a).total_cmp(&away(b)))
     }
 
     /// The ways into the caves where a bear could sleep, if that's within so far of a point, the nearest first.

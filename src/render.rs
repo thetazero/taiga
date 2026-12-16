@@ -4,6 +4,7 @@ use crate::bees;
 use crate::boats;
 use crate::cold::Cold;
 use crate::cover::{self, Cover};
+use crate::dragons;
 use crate::far::{self, Far};
 use crate::flames;
 use crate::flow::{self, Flow};
@@ -203,6 +204,7 @@ impl Camera {
                 animals::paint(sim, lights, t),
                 friends::paint(sim, lights, seen_from, t),
                 walker::paint(sim, lights, t),
+                dragons::bolts(sim, lights, t),
             ]
             .concat(),
             items: [
