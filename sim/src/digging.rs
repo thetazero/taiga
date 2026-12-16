@@ -170,7 +170,7 @@ impl Sim {
         self.dig_and(animal, p, Self::dig_out)
     }
 
-    /// The same, but `take` is what takes it away once it's dug: the block that's there, or the snow on that.
+    /// The same, but `take` is what takes the block away once it's dug. Snow that buries it comes off first.
     pub(crate) fn dig_and(&mut self, animal: &mut Animal, p: IVec3, take: impl FnOnce(&mut Self, IVec3)) -> Dug {
         let Some(block) = self.world.outermost(p) else { return Dug::NotYet };
         if block.is_water() {
@@ -201,7 +201,12 @@ impl Sim {
             return Dug::NotYet;
         }
         self.animals.dug.remove(&p);
-        take(self, p);
+        if self.world.buried(p) > 0 {
+            // Only a layer of the snow around it was dug.
+            self.dig_out(p);
+        } else {
+            take(self, p);
+        }
         if self.world.outermost(p).is_some_and(Block::is_in_the_way) {
             // There's more of the snow, which would rattle.
             if is_heard && self.ticks.is_multiple_of(SOUNDS) {
@@ -296,6 +301,28 @@ mod tests {
         }
         sim.world.set(p, Block::Planks);
         assert_eq!(sim.dig_through(&mut Animal::at(Kind::Bear, center(p)), p), Dug::Never);
+    }
+
+    #[test]
+    fn a_thin_tree_in_snow_is_gnawed_through_only_after_the_snow() {
+        let (mut sim, p) = bare();
+        let beaver = &mut Animal::at(Kind::Beaver, center(p - IVec3::X));
+        let mut fells = |layers: u8| {
+            sim.world.set(p, Block::ThinBirchLog);
+            sim.world.bury(p, layers);
+            let is_stump = |sim: &Sim| sim.world.at(p) == Some(Block::Stump);
+            let ticks = (1..60 * 60).find(|_| {
+                sim.dig_and(beaver, p, |sim, p| sim.world.set(p, Block::Stump));
+                is_stump(&sim)
+            });
+            ticks.expect("it gets through") as f32 * TICK
+        };
+        let claws = Kind::Beaver.claws();
+        let (log, layer) = (claws.time(Block::ThinBirchLog).unwrap(), claws.time(Block::Snow1).unwrap());
+        for layers in [0, 1, 5] {
+            let (seconds, expected) = (fells(layers), log + f32::from(layers) * layer);
+            assert!((seconds - expected).abs() < 0.2, "{layers} layers: {seconds} s, and not {expected} s");
+        }
     }
 
     #[test]
