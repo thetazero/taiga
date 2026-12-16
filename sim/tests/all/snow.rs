@@ -909,9 +909,9 @@ fn snow_is_as_even_in_a_world_that_is_loaded_often() {
     assert!(reloaded <= kept + 8, "{reloaded}, not {kept}");
 }
 
-/// They look like any other snow, so building there doesn't pick them.
+/// They look like any other snow, so building there doesn't pick them. What's worth having isn't built over, but against.
 #[test]
-fn plants_deep_in_snow_are_built_over() {
+fn plants_deep_in_snow_do_not_stop_building() {
     for (layers, plant) in [4.0, 9.0].into_iter().flat_map(|l| [Block::Sedge, Block::Pebbles].map(|b| (l, b))) {
         let (mut sim, middle) = flat();
         let p = middle - IVec3::Z * 2;
@@ -934,7 +934,9 @@ fn plants_deep_in_snow_are_built_over() {
         sim.inventory.add(Item::Block(Block::Planks), 1);
         assert_eq!(sim.placing().is_empty(), buried < 8);
         sim.tick(&Input { use_held: true, ..Default::default() });
-        assert_eq!(sim.world.at(p) == Some(Block::Planks), buried == 8, "{plant:?}");
+        let at = if plant == Block::Sedge { p } else { p + IVec3::Z };
+        assert_eq!(sim.world.at(at) == Some(Block::Planks), buried == 8, "{plant:?}");
+        assert!(at == p || sim.world.at(p) == Some(plant), "{plant:?} is still there");
         assert_eq!(sim.inventory.count(Item::Block(Block::Planks)), u32::from(buried < 8));
     }
 }
