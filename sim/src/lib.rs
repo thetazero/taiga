@@ -96,6 +96,7 @@ pub mod songs;
 pub mod sound;
 mod spear;
 pub mod species;
+pub mod spiders;
 mod store;
 pub mod structure;
 pub mod sun;

@@ -25,6 +25,7 @@ use crate::players::{Crowd, PlayerId, Someone};
 use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
+use crate::spiders::{self, Crawl};
 use crate::torus::near;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
@@ -153,10 +154,11 @@ pub enum Kind {
     Chaffinch,
     Robin,
     IceDragon,
+    CaveSpider,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 20] = [
+    pub const ALL: [Kind; 21] = [
         Kind::Hare,
         Kind::Rat,
         Kind::Deer,
@@ -177,6 +179,7 @@ impl Kind {
         Kind::Chaffinch,
         Kind::Robin,
         Kind::IceDragon,
+        Kind::CaveSpider,
     ];
 
     pub const SONGBIRDS: [Kind; 4] = [Kind::GreatTit, Kind::Warbler, Kind::Chaffinch, Kind::Robin];
@@ -203,6 +206,7 @@ impl Kind {
             Kind::Chaffinch => "chaffinch",
             Kind::Robin => "robin",
             Kind::IceDragon => "ice dragon",
+            Kind::CaveSpider => "cave spider",
         }
     }
 
@@ -232,6 +236,8 @@ impl Kind {
             Kind::Bear => (0.9, 1.4),
             // One that has just hatched. It grows: see `dragons`.
             Kind::IceDragon => (1.0, 1.3),
+            // All but its legs. It fits in a cell, whichever side of that it holds on to.
+            Kind::CaveSpider => (0.9, 0.7),
         }
     }
 
@@ -247,7 +253,7 @@ impl Kind {
             Kind::Beaver | Kind::Pike => 18.0,
             Kind::Deer => 45.0,
             Kind::Wolf => 50.0,
-            Kind::Bear | Kind::IceDragon => 120.0,
+            Kind::Bear | Kind::IceDragon | Kind::CaveSpider => 120.0,
         }
     }
 
@@ -257,7 +263,7 @@ impl Kind {
             // They're as cold as the water.
             Kind::Perch | Kind::Pike | Kind::Salmon => 0.0,
             // It's as cold as what's around it.
-            Kind::IceDragon => 0.0,
+            Kind::IceDragon | Kind::CaveSpider => 0.0,
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.1,
             Kind::Jay | Kind::Chipmunk => 0.3,
             Kind::Rat => 0.6,
@@ -285,6 +291,7 @@ impl Kind {
             Kind::Wolf | Kind::Beaver | Kind::Goose => (Meat::Game, 2),
             Kind::Bear => (Meat::Game, 3 + (food * 7.0).round() as u32),
             Kind::IceDragon => (Meat::Game, 8),
+            Kind::CaveSpider => (Meat::Game, 0),
         };
         (Item::Meat(meat, Cure::Raw), count)
     }
@@ -312,11 +319,12 @@ impl Kind {
             Kind::Deer => 4,
             Kind::Bear => 6,
             Kind::IceDragon => 8,
+            Kind::CaveSpider => 0,
             _ => 1,
         }
     }
 
-    /// Its skin, and how many it gives: fur, of those that have the thickest.
+    /// Its skin, and how many it gives: fur, of those that have the thickest. Of a spider, it's what it spins.
     fn skin(self) -> (Item, u32) {
         match self {
             Kind::Rat | Kind::Chipmunk | Kind::Grouse | Kind::Jay => (Item::Hide, 0),
@@ -327,6 +335,7 @@ impl Kind {
             Kind::Hare | Kind::Wolf => (Item::Hide, 1),
             Kind::Deer => (Item::Hide, 2),
             Kind::IceDragon => (Item::Hide, 4),
+            Kind::CaveSpider => (Item::Fiber, 5),
             Kind::Beaver => (Item::Fur, 1),
             Kind::Bear => (Item::Fur, 5),
         }
@@ -350,7 +359,7 @@ impl Kind {
 
     /// Whether it fights back.
     pub(crate) fn fights(self) -> bool {
-        matches!(self, Kind::Wolf | Kind::Bear | Kind::IceDragon)
+        matches!(self, Kind::Wolf | Kind::Bear | Kind::IceDragon | Kind::CaveSpider)
     }
 
     /// Blocks per second, at most: birds in the air, and fish in water. The player runs at 7.
@@ -371,6 +380,7 @@ impl Kind {
             // So it can be run from, but not in snow.
             Kind::Bear => 6.8,
             Kind::IceDragon => dragons::FLIES,
+            Kind::CaveSpider => spiders::RUNS,
             Kind::Perch => 4.5,
             Kind::Salmon => 5.5,
             // So it catches perch.
@@ -408,7 +418,7 @@ impl Kind {
             | Kind::Robin => 0.4,
             // Who wades in with a spear gets close enough.
             Kind::Perch | Kind::Pike | Kind::Salmon => 0.3,
-            Kind::Deer | Kind::Wolf | Kind::Bear | Kind::Eagle | Kind::IceDragon => 1.0,
+            Kind::Deer | Kind::Wolf | Kind::Bear | Kind::Eagle | Kind::IceDragon | Kind::CaveSpider => 1.0,
         }
     }
 
@@ -425,7 +435,7 @@ impl Kind {
             Kind::Beaver => 0.04,
             Kind::Wolf => 0.035,
             Kind::Bear => 0.025,
-            Kind::IceDragon => 0.01,
+            Kind::IceDragon | Kind::CaveSpider => 0.01,
         }
     }
 }
@@ -553,6 +563,8 @@ pub struct Animal {
     /// Whether it fights up close, rather than from the air, and whether it's on its way into its cave.
     pub(crate) closes_in: bool,
     pub(crate) is_entering: bool,
+    /// How a spider gets about.
+    pub crawl: Crawl,
 }
 
 /// For how many seconds after a hit it can be seen.
@@ -560,7 +572,7 @@ const LOOKS_HIT: f32 = 5.0;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
-pub(crate) const ANIMAL: usize = 34;
+pub(crate) const ANIMAL: usize = 37;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
 
@@ -595,10 +607,11 @@ impl Animal {
                 attack.map_or(0, |a| time(a.time)),
             ],
             attack.map_or([0; 3], |a| a.way.to_array().map(fine)),
+            self.crawl.up.to_array().map(fine),
         ];
         let mut all = [0; ANIMAL];
-        all[..33].copy_from_slice(row.as_flattened());
-        all[33] = fine(self.cut);
+        all[..36].copy_from_slice(row.as_flattened());
+        all[36] = fine(self.cut);
         all
     }
 
@@ -611,7 +624,7 @@ impl Animal {
         let [[since_hit, dead_for, leap], [health, food, milk], [age, id, mother], home, rest @ ..] = rest else {
             return None;
         };
-        let [[carries, strike, attacks], way] = rest else { return None };
+        let [[carries, strike, attacks], way, up] = rest else { return None };
         let carries = *Block::ALL.get(usize::try_from(*carries).ok()?)?;
         let strike = usize::try_from(*strike).ok()?.checked_sub(1).map(|i| Strike::ALL.get(i).copied());
         let (attacks, way) = (time(*attacks), Vec3::from_array(way.map(fine)));
@@ -642,6 +655,7 @@ impl Animal {
                 Some(strike) => Some(Attack { strike: strike?, time: attacks, way }),
                 None => None,
             },
+            crawl: Crawl::held(Vec3::from_array(up.map(fine))),
             ..Self::at(*Kind::ALL.get(usize::try_from(*kind).ok()?)?, Vec3::ZERO)
         })
     }
@@ -729,6 +743,7 @@ impl Animal {
             until_attack: 0.0,
             closes_in: false,
             is_entering: false,
+            crawl: Crawl::default(),
         }
     }
 
@@ -751,7 +766,9 @@ impl Animal {
     /// What it's like from afar.
     pub(crate) fn roamer(&self) -> Roamer {
         let Self { kind, food, health, hibernating, life, carries, .. } = *self;
-        Roamer { kind, pos: self.pos.xz(), food, health, hibernating, life, carries, near: None }
+        // A spider goes back to where it lives.
+        let pos = self.nest().unwrap_or(self.pos).xz();
+        Roamer { kind, pos, food, health, hibernating, life, carries, near: None }
     }
 
     /// Whether predators hunt it. Those in burrows are safe.
@@ -791,6 +808,8 @@ impl Animal {
             return;
         }
         self.climb_out(world);
+        let is_held = self.kind != Kind::CaveSpider && world.is_webbed(&self.body());
+        let (wanted, may_jump) = if is_held { (wanted * spiders::HELD, false) } else { (wanted, may_jump) };
         let swimming = world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1));
         let layers = [self.pos, self.pos + Vec3::NEG_Y * 0.1]
             .iter()
@@ -927,7 +946,7 @@ impl Animal {
         self.fear = match self.kind {
             _ if self.is_young() => 6.0,
             Kind::Wolf => 0.4,
-            Kind::Bear | Kind::IceDragon => self.fear,
+            Kind::Bear | Kind::IceDragon | Kind::CaveSpider => self.fear,
             _ => 6.0,
         };
     }
@@ -1001,7 +1020,7 @@ pub struct Animals {
     until_comes: u32,
     /// How many cells were looked at for ways in this tick.
     pub(crate) looks: Cell<usize>,
-    /// How far through blocks bears are, 0 to 1.
+    /// How far through blocks bears and spiders are, 0 to 1.
     chewed: Places<IVec3, f32>,
 }
 
@@ -1084,6 +1103,12 @@ fn hit_with(weapon: Option<Item>) -> (f32, f32) {
         _ => (5.0, 3.0),
     };
     (damage * weapon.map_or(1.0, Item::sharpness), reach)
+}
+
+/// How many hits with a weapon a grown animal that's well takes.
+#[cfg(test)]
+pub(crate) fn hits_to_kill(kind: Kind, weapon: Item) -> u32 {
+    (kind.health() / hit_with(Some(weapon)).0).ceil() as u32
 }
 
 /// How much more it hurts with a knife in the other hand too.
@@ -1187,10 +1212,13 @@ impl Sim {
         let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
         let mothers: HashMap<_, _> =
             self.animals.living().filter(|a| a.life.id > 0).map(|a| (a.life.id, (a.pos, a.home))).collect();
+        let spiders = self.animals.living().filter(|a| a.kind == Kind::CaveSpider);
+        let spiders: HashSet<_> = spiders.map(|a| a.middle().floor().as_ivec3()).collect();
         let felling: Vec<_> = self.animals.living().filter_map(|a| a.felling).collect();
         let mut bitten = Vec::new();
         // Where a block is gone, what's put there next is whole.
-        self.animals.chewed.retain(|p, _| chew_time(&self.world, *p).is_some());
+        let is_there = |p: IVec3| chew_time(&self.world, p).or(self.world.at(p).and_then(spiders::dig_time)).is_some();
+        self.animals.chewed.retain(|p, _| is_there(*p));
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
             self.chill_animal(animal);
@@ -1206,6 +1234,8 @@ impl Sim {
                     // It slides to a stop.
                     animal.step(&self.world, Vec3::ZERO, false);
                 }
+            } else if animal.kind == Kind::CaveSpider {
+                self.tick_spider(animal, &players, &spiders);
             } else if animal.fights() {
                 let walked = animal.walked;
                 if animal.kind == Kind::IceDragon {
@@ -1269,8 +1299,8 @@ impl Sim {
             let stays = a.life.tame || crowd.distance(a.pos.xz()) < gone;
             if !stays && spawning {
                 // What flies gets to where it's going: a goose isn't left on land.
-                let to = a.flight.as_ref().map_or(a.pos, |f| f.to).xz();
-                far.push(Roamer { pos: to, ..a.roamer() });
+                let r = a.roamer();
+                far.push(Roamer { pos: a.flight.as_ref().map_or(r.pos, |f| f.to.xz()), ..r });
             }
             stays
         });
@@ -1899,7 +1929,13 @@ impl Sim {
 
     /// Dig or gnaw through a block.
     fn chew(&mut self, p: IVec3) {
-        let Some(time) = chew_time(&self.world, p) else { return };
+        if let Some(time) = chew_time(&self.world, p) {
+            self.gnaw(p, time, [Sound::Dig, Sound::Break]);
+        }
+    }
+
+    /// The same for what takes so many seconds. `sounds` are what that's heard as, and when it's done.
+    pub(crate) fn gnaw(&mut self, p: IVec3, time: f32, sounds: [fn(Material) -> Sound; 2]) {
         let progress = self.animals.chewed.entry(p).or_default();
         let before = *progress;
         *progress += TICK / time;
@@ -1907,9 +1943,9 @@ impl Sim {
         let gnaws = |progress: f32| (progress * time / GNAW_SOUND).floor();
         let block = self.world.at(p).unwrap_or_default();
         if after >= 1.0 {
-            self.block_noise(Sound::Break, block, p);
+            self.block_noise(sounds[1], block, p);
         } else if gnaws(before) != gnaws(after) {
-            self.block_noise(Sound::Dig, block, p);
+            self.block_noise(sounds[0], block, p);
         }
         if after >= 1.0 {
             self.animals.chewed.remove(&p);
@@ -2033,6 +2069,12 @@ impl Sim {
         }
         if r.kind == Kind::IceDragon {
             let Some(new) = self.dragon_comes(r.pos, players) else { return false };
+            let Roamer { food, health, life, .. } = *r;
+            self.animals.all.push(Animal { food, health, life, ..new });
+            return true;
+        }
+        if r.kind == Kind::CaveSpider {
+            let Some(new) = self.spider_comes(r, COMES, players) else { return false };
             let Roamer { food, health, life, .. } = *r;
             self.animals.all.push(Animal { food, health, life, ..new });
             return true;

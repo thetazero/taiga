@@ -2,6 +2,7 @@
 
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos};
+use crate::depths::{self, SpiderNest};
 use crate::generate::{self, Tree};
 use crate::lairs::{self, Lair};
 use crate::rivers::{self, Run, Spring, Stretch};
@@ -27,6 +28,8 @@ pub(crate) trait Terrain: Send + Sync {
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>>;
     /// Where dragons live, if any of that may be within so many blocks of a column.
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>>;
+    /// Where cave spiders live in a square, given its lowest corner and its width.
+    fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest>;
     /// The springs in the basins around a column, the nearest first.
     fn springs(&self, x: i32, z: i32) -> Vec<Spring>;
     /// The rivers within so many blocks of a column, and some that are farther.
@@ -84,6 +87,11 @@ impl Terrain for Generated {
 
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>> {
         if lairs::may_be_near(z, far) { lairs::all(self.0) } else { Arc::default() }
+    }
+
+    fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest> {
+        let is_in = |n: &SpiderNest| (x..x + width).contains(&n.at.x) && (z..z + width).contains(&n.at.z);
+        depths::near(self.0, x, z, width).iter().flat_map(|s| s.nests.iter().copied()).filter(is_in).collect()
     }
 
     fn springs(&self, x: i32, z: i32) -> Vec<Spring> {

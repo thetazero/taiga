@@ -1,10 +1,10 @@
 //! What animals look like: boxes.
 
-use crate::dragons;
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box, add_log};
 use crate::textures::FUR;
 use crate::thermal;
+use crate::{dragons, spiders};
 use glam::{Mat3, Vec3};
 use std::f32::consts::FRAC_PI_2;
 use taiga_sim::animals::Kind;
@@ -548,8 +548,8 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
             (2.8, 1.2, 1.5, 0.0),
             BEAK,
         ),
-        // It's in parts that bend: see `dragons`.
-        Kind::IceDragon => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
+        // They're in parts that bend: see `dragons` and `spiders`.
+        Kind::IceDragon | Kind::CaveSpider => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
     }
 }
 
@@ -690,6 +690,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Owl => (2.6, 6.0),
         Kind::Eagle => (2.8, 5.5),
         Kind::IceDragon => (5.0, 12.0),
+        Kind::CaveSpider => (5.0, 5.6),
     }
 }
 
@@ -710,7 +711,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Beaver => 1.0,
         Kind::Owl => 1.2,
         Kind::Eagle => 1.8,
-        Kind::IceDragon => 0.0,
+        Kind::IceDragon | Kind::CaveSpider => 0.0,
     }
 }
 
@@ -807,7 +808,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Owl => 2..=11,
         Kind::Eagle => 2..=6,
         Kind::Goose => 4..=6,
-        Kind::IceDragon => 0..=0,
+        Kind::IceDragon | Kind::CaveSpider => 0..=0,
     }
 }
 
@@ -866,6 +867,9 @@ pub fn redness(animal: &Animal) -> f32 {
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
     if animal.kind == Kind::IceDragon {
         return dragons::paint_one(out, sim, lights, animal, t);
+    }
+    if animal.kind == Kind::CaveSpider {
+        return spiders::paint_one(out, sim, lights, animal, t);
     }
     let start = out.len();
     let mut pos = animal.previous_pos.lerp(animal.pos, t).raw();

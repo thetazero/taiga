@@ -33,6 +33,8 @@ pub(crate) struct Creature {
     pub seen_at: Point,
     /// How far off it's heard, in blocks.
     pub noise: f32,
+    /// Whether it's on its way somewhere.
+    pub moves: bool,
     /// Whether it's a player who's crouched.
     pub sneaks: bool,
     /// What a player holds out, unless they run.
@@ -50,7 +52,8 @@ impl Creature {
         let Someone { id, player, .. } = someone;
         let offers = someone.inventory.held().filter(|_| noise <= HUNTER_NOISE);
         let (who, seen_at, sneaks) = (Who::Player(id), player.eye(1.0), player.crouched > 0.5);
-        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise, sneaks, offers }
+        let moves = someone.input.walk != Vec2::ZERO || someone.input.jump;
+        Self { who, kind: None, index: None, pos: player.pos, seen_at, noise, moves, sneaks, offers }
     }
 
     /// Which player it is, if it's one.
@@ -71,6 +74,7 @@ impl Creature {
             pos: animal.pos,
             seen_at: animal.middle(),
             noise: HUNTER_NOISE,
+            moves: animal.velocity.length() > 0.1,
             sneaks: false,
             offers: None,
         }

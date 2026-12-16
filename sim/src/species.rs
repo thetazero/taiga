@@ -402,6 +402,19 @@ const ICE_DRAGON: Species = Species {
     ..USUAL
 };
 
+const CAVE_SPIDER: Species = Species {
+    // What else crawls about down there.
+    eats: &[Food::Plenty],
+    needs: 0.1,
+    // See `depths`: there are only those that there always were.
+    young: BORN,
+    lives: 150.0,
+    // It's never that cold where they are.
+    stands: -120.0,
+    fakes: &["finds enough to eat in the dark"],
+    ..USUAL
+};
+
 impl Kind {
     pub fn species(self) -> &'static Species {
         match self {
@@ -423,6 +436,7 @@ impl Kind {
             Kind::Salmon => &SALMON,
             Kind::Warbler | Kind::Chaffinch | Kind::Robin => &SUMMER_SONGBIRD,
             Kind::IceDragon => &ICE_DRAGON,
+            Kind::CaveSpider => &CAVE_SPIDER,
         }
     }
 
@@ -515,7 +529,7 @@ mod tests {
             // Those that live on animals alone need nothing else.
             let others = species.eats.iter().any(|f| f.is_foraged() || f.is_fake());
             assert_eq!(others, species.needs > 0.0, "{kind:?}");
-            // Dragons live for so long that they needn't.
+            // Dragons and spiders live for so long that they needn't.
             assert!((hunts || others) && (species.young.a_day > 0.0 || species.lives > 100.0), "{kind:?}");
         }
     }

@@ -122,14 +122,22 @@ pub struct Attack {
     pub way: Vec3,
 }
 
-/// Ice that a dragon threw.
+/// What can be thrown like that: ice by dragons, and webs by spiders.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Thrown {
+    Ice,
+    Web,
+}
+
+/// Ice that a dragon threw, or a web that a spider did.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bolt {
+    pub what: Thrown,
     pub pos: Point,
     /// Where it was a tick ago, for drawing in between.
     pub previous_pos: Point,
     pub velocity: Vec3,
-    /// How far from where it lands there's ice then, in blocks.
+    /// How big it is, in blocks. Of ice, that's how far from where it lands there's some then.
     pub size: f32,
     #[serde(skip)]
     age: f32,
@@ -138,6 +146,10 @@ pub struct Bolt {
 }
 
 impl Bolt {
+    pub(crate) fn new(what: Thrown, from: Point, velocity: Vec3, size: f32, by: Biter) -> Self {
+        Self { what, pos: from, previous_pos: from, velocity, size, age: 0.0, by: Some(by) }
+    }
+
     pub(crate) fn hold_still(&mut self) {
         self.previous_pos = self.pos;
     }
@@ -603,8 +615,7 @@ impl Sim {
             Strike::Ice => {
                 let (from, size) = (dragon.mouth(), 0.8 + 0.3 * size);
                 let velocity = throw(target.at - from);
-                let by = Some(Biter::of(dragon, hurts));
-                self.bolts.push(Bolt { pos: from, previous_pos: from, velocity, size, age: 0.0, by });
+                self.bolts.push(Bolt::new(Thrown::Ice, from, velocity, size, Biter::of(dragon, hurts)));
                 self.make_noise(Sound::Throw, from);
                 Vec::new()
             }
@@ -646,7 +657,9 @@ impl Sim {
         bolt.velocity.y -= FALLS * TICK;
         let (from, to) = (bolt.pos, bolt.pos + bolt.velocity * TICK);
         let (direction, far) = ((to - from).normalize_or_zero(), from.distance(to));
-        let mine = |a: &Animal| bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag));
+        // Spiders get through webs.
+        let passes = |a: &Animal| bolt.what == Thrown::Web && a.kind == Kind::CaveSpider;
+        let mine = |a: &Animal| passes(a) || bolt.by.as_ref().is_some_and(|by| by.who == Who::Animal(a.tag));
         let animals = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && !mine(a));
         let animals = animals.filter_map(|(i, a)| Some((a.hit(from, direction)?, None, Some(i))));
         let players = self.those_up().filter_map(|p| Some((p.player.body().hit(from, direction)?, Some(p.id), None)));
@@ -660,6 +673,22 @@ impl Sim {
             return bolt.age < GONE;
         };
         let at = from + direction * (at - 0.05).max(0.0);
+        if bolt.what == Thrown::Web {
+            let caught = match hit {
+                Some((_, Some(id), _)) => self.someone(id).map(|p| p.player.body()),
+                Some((_, _, Some(i))) => Some(self.animals.all[i].body()),
+                _ => None,
+            };
+            // From its feet to its head.
+            let held = caught.map(|body| {
+                let feet = (body.pos + Vec3::Y * 0.1).floor().as_ivec3();
+                let high = (body.height - 0.1).floor() as i32;
+                (0..=high.min(2)).map(move |y| feet + IVec3::Y * y)
+            });
+            let empty = ground.map(|g| g.2).filter(|_| hit.is_none());
+            self.weave(held.into_iter().flatten().chain(empty));
+            return false;
+        }
         if let Some(by) = &bolt.by {
             match hit {
                 Some((_, Some(id), _)) => {
@@ -759,7 +788,7 @@ impl Sim {
 }
 
 /// How to throw something so that it gets so far.
-fn throw(to: Vec3) -> Vec3 {
+pub(crate) fn throw(to: Vec3) -> Vec3 {
     let time = to.length() / THROWN;
     to.normalize_or(Vec3::NEG_Y) * THROWN + Vec3::Y * 0.5 * FALLS * time
 }
