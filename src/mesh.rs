@@ -210,8 +210,9 @@ impl Padded {
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
                 trunks.push(wind::trunk(&column[..=top as usize]));
-                // Torches and ladders can be high up on a wall that's in another column.
-                let hangs = |b: Block| b.torch().is_some() || b.is_ladder();
+                // Torches and ladders can be high up on a wall that's in another column, and open gates and doors on each
+                // other.
+                let hangs = |b: Block| b.torch().is_some() || b.is_ladder() || b == Block::OpenGate || b.is_open_door();
                 let hung = (top + 1..chunk.under_sky(x, z).len() as i32).rev().find(|&y| hangs(column[y as usize]));
                 tops.push(hung.unwrap_or(top));
                 shade.push((0..=top).rev().find(|&y| column[y as usize].blocks_light()).unwrap_or(0));
@@ -1548,5 +1549,14 @@ mod tests {
             }
         }
         failed
+    }
+
+    #[test]
+    fn open_gates_and_doors_are_seen_however_high_they_are_stacked() {
+        for block in [Block::OpenGate, Block::OpenDoor] {
+            let stack: Vec<_> = (0..8).map(|y| (IVec3::Y * y, block)).collect();
+            let top = alone(&stack).iter().map(|v| v.pos[1]).fold(0.0, f32::max);
+            assert!(top > 7.5, "{block:?}: {top}");
+        }
     }
 }

@@ -15,7 +15,7 @@ use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::SledPart;
 use crate::sound::Material;
-use crate::{Block, ChunkPos, Input, Player, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, Input, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -457,7 +457,7 @@ impl Sim {
 
     /// Take in hand what the block that's looked at is made with, or what it gives, if the player has any.
     pub fn pick_block(&mut self) {
-        if self.death.is_some() || self.won || self.sleep.is_some() {
+        if !self.is_up() || self.sleep.is_some() {
             return;
         }
         let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
@@ -627,7 +627,9 @@ impl Sim {
 
     /// What's in hand was used from there, as the player's client says.
     fn use_as_told(&mut self, used: Use, from: Motion) {
-        if !from.is_near(self.player.pos) || self.player.pos.distance(used.target.pos.as_vec3()) > TOLD_REACH {
+        let Target { pos, front } = used.target;
+        let is_far = |p: IVec3| self.player.pos.distance(p.as_vec3()) > TOLD_REACH;
+        if !from.is_near(self.player.pos) || is_far(pos) || is_far(front) {
             return;
         }
         self.standing(from, &used, |sim| {
@@ -1363,6 +1365,7 @@ impl Sim {
             held.is_some_and(likes) || self.to_harness().is_some()
         };
         if self.line.is_some()
+            || (held == Some(Item::Flour) && self.looks_at_water())
             || self.animal_in_reach().is_some_and(is_for_animal)
             || self.sled_in_reach().is_some()
             || self.boat_in_reach().is_some()
@@ -1415,8 +1418,7 @@ impl Sim {
         cells.into_iter().flatten().any(|p| {
             let sled = self.sleds.iter().any(|s| s.body().overlaps(p));
             let boat = self.boats.iter().any(|b| b.overlaps(p));
-            let someone = self.everyone().any(|who| who.player.overlaps(p) && who.player.pos.y < top);
-            someone || self.animals.overlap(p) || sled || boat
+            self.someone_overlaps_under(p, top) || self.animals.overlap(p) || sled || boat
         })
     }
 
@@ -1456,8 +1458,7 @@ impl Sim {
             }
             _ => return None,
         };
-        let is_stood_in = |p: &Player| p.overlaps(pos) && p.pos.y < pos.y as f32 + block.standing_height();
-        let in_the_way = self.everyone().any(|p| is_stood_in(p.player));
+        let in_the_way = self.someone_overlaps_under(pos, pos.y as f32 + block.standing_height());
         if !(0..HEIGHT).contains(&pos.y) || in_the_way || !self.inventory.take(Item::Block(Block::Snow1), 1) {
             return None;
         }

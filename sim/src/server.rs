@@ -614,7 +614,9 @@ impl Server {
         let connection = &mut self.connections[i];
         let is_here = connection.client == HERE;
         match request {
-            Request::Frame { paused, seen } => (connection.paused, connection.seen) = (paused, Some(seen)),
+            Request::Frame { paused, seen } => {
+                (connection.paused, connection.seen) = (paused, Some(seen.min(connection.told)))
+            }
             Request::Act(action) => connection.todo.push_back(action),
             Request::Ask(question) => connection.questions.push(question),
             Request::Finish { .. } if !is_here => {

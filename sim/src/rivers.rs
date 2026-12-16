@@ -152,6 +152,8 @@ impl Spring {
 #[derive(Clone, Copy)]
 struct Reach {
     ends: [Vec2; 2],
+    /// The ends of the `Stretch` that it's a part of.
+    of: [Vec2; 2],
     /// The y of the highest water block, before it's rounded down.
     levels: [f32; 2],
     /// Half of how wide it is.
@@ -734,6 +736,7 @@ impl Rivers {
             if let Some(tier) = springy.get(&cell) {
                 reaches.push(Reach {
                     ends: [at; 2],
+                    of: [at; 2],
                     levels: [level; 2],
                     half: [tier.pool(); 2],
                     flow: 0,
@@ -759,11 +762,16 @@ impl Rivers {
                 down: numbers.get(&down).copied(),
             });
             let levels = [level, wet[&down].level];
-            let leaves = at.lerp(places[&down], in_pond);
+            let of = [at, places[&down]];
+            let leaves = at.lerp(of[1], in_pond);
+            let after = Reach { ends: [leaves, of[1]], of, levels, half, flow, pond: false, warm };
             if in_pond > 0.0 {
-                reaches.push(Reach { ends: [at, leaves], levels: [level; 2], half, flow, pond: false, warm });
+                reaches.push(Reach { ends: [at, leaves], levels: [level; 2], ..after });
+                // It cools down in the pond.
+                reaches.push(Reach { warm: [warm[1]; 2], ..after });
+            } else {
+                reaches.push(after);
             }
-            reaches.push(Reach { ends: [leaves, places[&down]], levels, half, flow, pond: false, warm });
         }
         for pond in ponds {
             let Pond { cells, deepest, level, .. } = pond;
@@ -782,6 +790,7 @@ impl Rivers {
                     if cells.contains(&to) {
                         reaches.push(Reach {
                             ends: [at, corner(to)],
+                            of: [at, corner(to)],
                             levels: [*level; 2],
                             half: [4.6; 2],
                             flow: 0,
@@ -1058,6 +1067,8 @@ pub(crate) fn springs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Spring> {
 pub struct Run {
     pub from: Vec2,
     pub to: Vec2,
+    /// The ends of the `Stretch` that it's a part of.
+    pub of: [Vec2; 2],
     /// In parts.
     pub flow: u32,
 }
@@ -1075,9 +1086,10 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
         let mut seen = HashSet::default();
         for reach in squares.iter().filter_map(|s| rivers.squares.get(&square(s))).flatten().filter(|r| r.flow > 0) {
             let [from, to] = reach.ends.map(|end| end + laps.as_vec2());
+            let of = reach.of.map(|end| end + laps.as_vec2());
             // It's in all the squares that it's close to.
             if seen.insert([from.x, from.y, to.x, to.y].map(f32::to_bits)) {
-                runs.push(Run { from, to, flow: reach.flow });
+                runs.push(Run { from, to, of, flow: reach.flow });
             }
         }
     }
@@ -1169,5 +1181,22 @@ mod tests {
         assert_eq!(warm[&(0, 0)][0], Tier::Hot.warm());
         assert!((0..end).all(|x| warm[&(x, 0)][1] < warm[&(x, 0)][0]), "the air cools it");
         assert!((warm[&(5, 0)][0] - warm[&(4, 0)][1] / 5.0).abs() < 0.01, "it mixes");
+    }
+
+    #[test]
+    fn a_river_out_of_a_pond_is_one_stretch_and_stays_cool() {
+        let wet = HashMap::from_iter([
+            ((0, 0), Wet { down: Some((1, 0)), flow: 1, level: 60.0, in_pond: 0.5, order: 0 }),
+            ((1, 0), Wet { down: None, flow: 1, level: 60.0, in_pond: 0.0, order: 0 }),
+        ]);
+        let order = [(0, 0), (1, 0)];
+        let places = order.iter().map(|&c| (c, corner(c))).collect();
+        let rivers = Rivers::lay(1, &[((0, 0), Tier::Hot)], &wet, &order, &places, &[]);
+        let stretch = &rivers.stretches[0];
+        let parts = || rivers.squares.values().flatten().filter(|r| r.flow > 0);
+        assert!(parts().all(|r| r.of == [stretch.from, stretch.to]));
+        let part = |from: Vec2| parts().find(|r| r.ends[0] == from).expect("it's there");
+        let (before, after) = (part(stretch.from), part(stretch.from.lerp(stretch.to, 0.5)));
+        assert!(before.warm[0] > before.warm[1] && after.warm == [before.warm[1]; 2]);
     }
 }
