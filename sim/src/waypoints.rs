@@ -53,7 +53,7 @@ impl Waypoint {
         Self { at, ..Self::default() }
     }
 
-    /// As in a save, or from before waypoints had signs and names, just where it is.
+    /// As in an old save, or from before waypoints had signs and names, just where it is.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let mut parts = text.splitn(4, ' ');
         let mut number = || parts.next()?.parse().ok();

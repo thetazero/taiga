@@ -460,7 +460,7 @@ macro_rules! meats {
 }
 
 meats! {
-    /// Of hares, deer and wolves.
+    /// Of all animals but fish, rats and chipmunks.
     Game: "raw meat", "meat", 8.0, 25.0;
     Fish: "raw fish", "fish", 6.0, 18.0;
     Rat: "rat meat", "rat", 3.0, 8.0;
@@ -1156,8 +1156,8 @@ impl Inventory {
         self.take(tool, 1).then_some(uses)
     }
 
-    /// Light one of the torches or candles in a slot. It stays there, and the others go elsewhere. Returns whether there's one,
-    /// and room.
+    /// Light one of the torches or candles in a slot. It joins those that burn already. If there are none, it stays
+    /// there, and the others go elsewhere. Returns whether there's one, and room.
     pub(crate) fn light_torch(&mut self, slot: usize) -> bool {
         let Some((unlit, count)) = self.slots[slot] else { return false };
         let Some((kind, false)) = unlit.torch() else { return false };
@@ -1444,7 +1444,7 @@ pub const RECIPES: &[Recipe] = &{
     all
 };
 
-/// The rest, without metal.
+/// All but planks, and the tools and armor of metal.
 const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(One(Item::Block(Block::Stone)), 1)] },

@@ -68,7 +68,8 @@ impl Item {
         Some(days * DAY as f32)
     }
 
-    /// Whether it can be hung on a rack: food that isn't flour, dough, honey, milk or sauerkraut, and hides, which don't go bad. Crates hold anything.
+    /// Whether it can be hung on a rack: food that isn't flour, dough, honey, milk or sauerkraut, and hides, which don't
+    /// go bad. Crates hold anything.
     pub fn can_hang(self) -> bool {
         let is_loose = matches!(self, Item::Flour | Item::Dough | Item::Honey | Item::Milk(_) | Item::Sauerkraut);
         let is_food = self.keeps().is_some() && !is_loose;
@@ -97,7 +98,8 @@ impl Item {
         }
     }
 
-    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, and clay, pots, stone and gravel are to build with.
+    /// What it becomes in a fire: dough, meat, eggs and turnips are cooked, milk curdles, pots are fired, and clay, stone
+    /// and gravel become what's to build with.
     pub(crate) fn roasted(self) -> Option<Self> {
         match self {
             Item::Dough => Some(Item::Flatbread),
@@ -673,7 +675,8 @@ impl Sim {
         self.put_stored(holder, stored);
     }
 
-    /// What's in the crate, the cast or the pot, or on the rack, that the player is looking at, and which of those it is, if they can reach it.
+    /// What's in the crate, the cast, the pot or the mill, or on the rack, that the player is looking at, and which of
+    /// those it is, if they can reach it.
     pub fn stored_in_reach(&self) -> Option<(Block, &Stored)> {
         if self.animal_in_reach().is_some() {
             return None;
@@ -706,8 +709,8 @@ impl Sim {
         }
     }
 
-    /// Take this much out of a crate, a cast or a pot, or off a rack, and all that's gone bad, but nothing molten. Tools are taken one by one. Returns whether there was any, and
-    /// room for it.
+    /// Take this much out of a crate, a cast, a pot or a mill, or off a rack, and all that's gone bad, but nothing molten.
+    /// Tools are taken one by one. Returns whether there was any, and room for it.
     pub(crate) fn take_stored(&mut self, holder: Holder, count: u32) -> bool {
         if !self.stored_in(holder).is_some_and(|s| s.molten().is_none() && self.inventory.has_room_for(s.item)) {
             return false;
@@ -791,7 +794,7 @@ mod tests {
         stored
     }
 
-    /// All that can be hung up.
+    /// All that dries when it's hung up, but only one kind of berries.
     fn hangs() -> impl Iterator<Item = Item> {
         let others = [Item::Mushroom, Item::Berries(Berry::Blueberry), Item::Grain, Item::Hide];
         Meat::ALL.map(|meat| Item::Meat(meat, Cure::Raw)).into_iter().chain(others)

@@ -75,7 +75,7 @@ fn carts_are_made_loaded_pushed_and_saved() {
     }
     assert_eq!(sim.inventory.count(RAILS), 8);
 
-    // Lay them walking backwards.
+    // Lay them one after another, away from the player.
     hold(&mut sim, RAILS);
     for i in 0..2 {
         use_at(&mut sim, (first - IVec3::Z * i).as_vec3() + Vec3::new(0.5, 0.0, 0.5));

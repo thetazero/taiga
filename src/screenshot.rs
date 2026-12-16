@@ -91,9 +91,9 @@ pub struct Options {
     carry: Vec<Item>,
     /// What's on the fishing rod they hold, and how much.
     bait: Option<(Item, u32)>,
-    /// And in the off-hand.
+    /// What's in the off-hand.
     off_hand: Option<Item>,
-    /// And wears.
+    /// What the player wears.
     wear: Vec<Item>,
     /// How many seconds ago the player was hurt, and how healthy that left them, 0 to 100.
     hurt: Option<(f32, f32)>,
@@ -154,7 +154,7 @@ pub struct Options {
     dragons_age: Option<f32>,
     /// What those attack with, how many seconds ago that started, and which way.
     dragons_attack: Option<Attack>,
-    /// How well fed those are, and one in a burrow, 0 to 1.
+    /// How well fed all of `animals` are, and one in a burrow, 0 to 1.
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
     animals_milk: Option<f32>,
@@ -170,7 +170,7 @@ pub struct Options {
     animals_leap: Option<f32>,
     /// Where a flock of geese is that flies south.
     flock: Option<glam::Vec3>,
-    /// Look at the nest of such a bird, after waiting: the one with the most in it.
+    /// Look at the nest of this kind of bird, after waiting: the one with the most in it.
     nest: Option<Kind>,
     /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
     hive: Option<(f32, f32)>,

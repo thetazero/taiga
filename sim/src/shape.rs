@@ -259,7 +259,7 @@ fn turner(turner: Turner, along_x: bool) -> Part {
         // All of its cell, though it isn't a `Block::turner`.
         Turner::Engine(_) => (0.5, 0.5),
     };
-    let half = turned(Vec3::new(across, across, thick), along_x);
+    let half = turned(Vec3::new(thick, across, across), along_x);
     Part::new(0.5 - half, 0.5 + half)
 }
 
@@ -863,7 +863,7 @@ impl Hung {
         self.place_on_leaf(Vec3::ZERO, Vec3::ZERO).min
     }
 
-    /// How far from its frame's edges of the cell the leaf begins and ends, up.
+    /// How high in the cell the leaf begins and ends.
     pub fn bottom_and_top(&self) -> (f32, f32) {
         (if self.is_top { 0.0 } else { 0.03 }, if self.has_top { 1.0 } else { 0.91 })
     }
@@ -909,7 +909,7 @@ pub struct FirePiece {
     pub turn: Mat3,
     /// From the middle of the cell's bottom.
     pub place: Vec3,
-    /// For anything else that's random about it: 4 and up.
+    /// For anything else that's random about it: 4 and up for a log, 5 and up for a stone.
     pub seed: u32,
 }
 
@@ -987,4 +987,20 @@ fn campfire(at: IVec3) -> Vec<Part> {
     let mut pile = bounds(&above);
     pile.min.y = ring.max.y;
     vec![ring, pile]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_turns_lies_along_its_axis() {
+        let size = |block| {
+            let part = parts(block, IVec3::ZERO, |_| Block::Air)[0];
+            part.max - part.min
+        };
+        let (along_z, along_x) = (size(Block::Axle), size(Block::AxleX));
+        assert!(along_z.z == 1.0 && along_z.x < 0.5, "{along_z}");
+        assert!(along_x.x == 1.0 && along_x.z < 0.5, "{along_x}");
+    }
 }

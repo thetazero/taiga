@@ -12,8 +12,8 @@ use taiga_sim::{Block, Metal, Point, Sim};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 96.0;
-/// Where the rope is tied to the sled, how far to each side if a deer pulls it, and where the player holds it, above
-/// their feet.
+/// Where the rope is tied to a sled, and to a cart, how far to each side if a deer pulls it, and where the player holds
+/// it, above their feet.
 const TIED: Vec3 = Vec3::new(0.0, 0.34, -0.95);
 const CART_TIED: Vec3 = Vec3::new(0.0, 0.3, -0.54);
 const APART: f32 = 0.45;

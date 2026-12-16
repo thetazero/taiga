@@ -26,7 +26,7 @@ pub enum Sound {
     /// The player's.
     Step(Material),
     Land(Material),
-    /// A wolf's step.
+    /// A step of a wolf, a bear, a dragon or a frost walker.
     Paw(Material),
     /// Still digging, or gnawing.
     Dig(Material),

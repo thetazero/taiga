@@ -175,7 +175,7 @@ fn touching(a: &Part, b: &Part) -> f32 {
     height.max(0) as f32 * passes(a.resistance, b.resistance)
 }
 
-/// The columns of a chunk and so many around it, along x, then z.
+/// The columns of a chunk and so many around it, along z, then x.
 fn around(pos: ChunkPos, margin: i32) -> impl Iterator<Item = (i32, i32)> {
     let across = move || -margin..SIZE + margin;
     across().flat_map(move |x| across().map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z)))

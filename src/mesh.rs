@@ -189,7 +189,8 @@ pub fn of_block(world: &World, at: IVec3) -> Vec<Vertex> {
 /// A chunk's blocks plus one more block on each side.
 struct Padded {
     blocks: Vec<Block>,
-    /// The highest solid block or torch of each column, and the highest that shades what's under it.
+    /// The highest block of each column that's solid or hangs there, like a torch, and the highest that shades what's
+    /// under it.
     tops: Vec<i32>,
     shade: Vec<i32>,
     light: Light,
@@ -756,7 +757,8 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// Fences, gates, racks, ladders and mounds, with some snow on top if there's any around. What hangs on racks is drawn by `crates.rs`.
+/// Fences, gates, racks, casts, pots, stumps, ladders, mounds and low ice, with some snow on top if there's any around.
+/// What's on racks and in casts is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
@@ -803,7 +805,7 @@ fn add_mill(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     }
 }
 
-/// Half of a bed: a frame on legs with a board at its end, and a mattress, a blanket and a pillow.
+/// Half of a bed: a board at its end, a frame and a blanket, and at the head, a mattress and a pillow.
 fn add_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bed: Bed) {
     let light = plain_light(blocks, p);
     let base = (origin + p).as_vec3();

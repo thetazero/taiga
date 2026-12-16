@@ -29,7 +29,7 @@ pub struct Moored {
 }
 
 impl Moored {
-    /// Like `10,20,90,wood,-.r-.cl.s-`. The last part is its sections from bow to stern, and what's in each block of
+    /// Like `10,20,90,wood,-.r-.lf.s-`. The last part is its sections from bow to stern, and what's in each block of
     /// those: nothing, a seat, a seat with a rower, or a crate of logs or fish.
     pub fn parse(s: &str) -> Option<Self> {
         let [x, z, yaw, hull, layout] = s.split(',').collect::<Vec<_>>()[..] else { return None };

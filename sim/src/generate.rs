@@ -254,12 +254,12 @@ fn lie_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
     if shore.from < 0.0 { height } else { craters::shape(seed, x, z, lakes::shape(seed, x, z, height)) }
 }
 
-/// The same, without the hollows of smaller lakes.
+/// The same, without the hollows of smaller lakes, and without craters.
 pub(crate) fn lie_without_hollows(seed: u32, x: f32, z: f32) -> f32 {
     smooth_by(seed, x, z, &Shore::new(seed, x, z))
 }
 
-/// The same, without craters either. `None` in big lakes and the ocean.
+/// The same, but `None` in big lakes and the ocean.
 pub(crate) fn dry_land(seed: u32, x: f32, z: f32) -> Option<f32> {
     let shore = Shore::new(seed, x, z);
     (!shore.is_lake(seed, x, z)).then(|| smooth_by(seed, x, z, &shore))
@@ -815,7 +815,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
             _ => false,
         }
     };
-    // As do low shrubs.
+    // Low shrubs grow in patches.
     let shrub = || {
         let share = match ground {
             Block::Moss | Block::Needles => 0.6,
@@ -1065,7 +1065,7 @@ impl Tree {
         (1..=(height - species.tip()).max(1)).map(move |dy| IVec3::new(x, y + dy, z))
     }
 
-    /// `height` is where the trunk ends, or what hides its end.
+    /// Put all its blocks. Its `height` is where the trunk ends, or what hides its end.
     pub(crate) fn put(&self, seed: u32, put: &mut impl FnMut(i32, i32, i32, Block)) {
         let Self { x, y, z, height, species } = *self;
         let top = y + height;

@@ -10,7 +10,6 @@ use taiga_sim::block::{AXLE, EngineSize};
 use taiga_sim::heat::lets_air_by;
 use taiga_sim::{Block, Sim, World};
 
-/// What's next to each other is a bit more or less thick, so that it doesn't flicker where it overlaps.
 /// Instead of a texture: steel that's darker than the rest, for what's around and between that.
 const TRIM: u8 = u8::MAX;
 

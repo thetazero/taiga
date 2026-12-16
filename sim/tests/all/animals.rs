@@ -25,7 +25,6 @@ fn sunken(time: f64, ground: Block, depth: i32) -> (Sim, IVec3) {
     let mut sim = common::new(3);
     sim.animals.spawning = false;
     sim.collapses = false;
-    // It may be dug into a river.
     sim.flows = false;
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3() - IVec3::Y * depth;
@@ -54,7 +53,7 @@ fn add_pack(sim: &mut Sim, feet: IVec3) {
     }
 }
 
-/// Wait, with nothing but wolves to die of. Returns whether the player is alive.
+/// Wait, with nothing but animals to die of. Returns whether the player is alive.
 fn wait(sim: &mut Sim, seconds: u32) -> bool {
     for _ in 0..seconds * 60 {
         (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
@@ -663,7 +662,7 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
 #[test]
 fn grouse_sleep_in_trees_without_deep_snow() {
     let (mut sim, start) = forest();
-    // Before there's any snow.
+    // It's winter, but time only just jumped there, so no snow has fallen yet.
     sim.time = 11.0 * DAY + NIGHT;
     add_grouse(&mut sim, start);
     assert_eq!(under_snow(&sim), 0);

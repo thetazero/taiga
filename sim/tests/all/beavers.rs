@@ -106,7 +106,7 @@ fn beavers_can_be_hunted() {
     assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
 
-/// A lodge on a day of the year, with the player some blocks from it along x, and no animals but a beaver
+/// A lodge on a day of the year, with the player some blocks behind it, and no animals but a beaver
 /// that's just come up in front of it.
 fn lodge(day: f64, far: f32) -> (Sim, usize) {
     let mut sim = common::new(5);

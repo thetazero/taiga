@@ -55,7 +55,7 @@ pub struct Water {
     pub warm: f32,
 }
 
-/// What's between the air and ice that's melting in the open keeps in, with layers of snow on it.
+/// How much is kept in by what's between the air and ice that's melting in the open, with layers of snow on it.
 fn thawing(snow: f32) -> f32 {
     AIR_RESISTANCE / THAW + SNOW_RESISTANCE * snow
 }

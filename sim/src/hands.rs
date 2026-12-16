@@ -78,7 +78,8 @@ pub struct Hands {
     aims_with: Option<Item>,
     /// The crate or rack that things are being taken from, for as long as the button is held.
     taking_from: Option<Holder>,
-    /// Whether a crate was put on a sled or taken off it, or a sled taken, for as long as the button is held.
+    /// Whether a crate was put on a sled or in a boat or taken out, or a sled or part of a boat taken, for as long as
+    /// the button is held.
     lifted: bool,
     /// Whether a birch was peeled, for as long as the button is held.
     peeled: bool,
@@ -409,7 +410,7 @@ impl Sim {
         self.sled_before(self.target_block(), REACH)
     }
 
-    /// The same as `target`, through sleds.
+    /// The same as `target`, through sleds and boats.
     pub(crate) fn target_block(&self) -> Option<Target> {
         self.look(REACH, false)
     }
@@ -430,8 +431,8 @@ impl Sim {
         (far <= reach && block.is_none_or(|b| far < b)).then_some((i, part))
     }
 
-    /// The cell of the block the player is looking at, however far up to this, unless an animal or a sled is in front of
-    /// it.
+    /// The cell of the block the player is looking at, however far up to this, unless an animal, a sled or a boat is in
+    /// front of it.
     pub fn looked_at(&self, reach: f32) -> Option<IVec3> {
         let (eye, dir) = (self.player.eye(1.0), self.player.look_direction());
         let in_water = self.world.at(eye.floor().as_ivec3()).is_some_and(Block::is_water);
@@ -999,13 +1000,13 @@ impl Sim {
                 return;
             }
         }
-        // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
         if held == Some(Item::FishingRod) {
             if pressed {
                 self.cast();
             }
             return;
         }
+        // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
         if held.is_some_and(|item| self.use_item(item, target, pressed)) {
             return;
         }

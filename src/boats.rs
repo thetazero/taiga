@@ -102,7 +102,7 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
         }
         for &(_, (i, k)) in &boat.rowers {
             // Or it's held out of the water.
-            let stroke = boat.stroke.unwrap_or(0.25);
+            let stroke = boat.stroke.unwrap_or(0.75);
             let side = boat.sections[i].width as f32 / 2.0 + 0.15;
             paddle(&mut out, boat.room_at(i, k), side, stroke, lit, place);
         }
@@ -202,11 +202,17 @@ fn seat(out: &mut Vec<Vertex>, at: Vec3, lit: Lit, place: impl Fn(Vec3) -> Vec3)
     }
 }
 
+/// How far the blade is out of the water, 0 to 1, and how far ahead, -1 to 1, this far along a stroke.
+fn reach(stroke: f32) -> (f32, f32) {
+    let (sin, cos) = (stroke * std::f32::consts::TAU).sin_cos();
+    ((-sin).max(0.0), cos)
+}
+
 /// At the right side of the boat, this far from its middle. It goes back through the water, then forward over it.
 fn paddle(out: &mut Vec<Vertex>, seat: Vec3, side: f32, stroke: f32, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let (sin, cos) = (stroke * std::f32::consts::TAU).sin_cos();
-    let blade = Vec3::new(side + 0.15, 0.08 + 0.2 * sin.max(0.0), seat.z - 0.75 - 0.45 * cos);
-    let grip = Vec3::new(side - 0.05, 0.95, seat.z - 0.5 - 0.15 * cos);
+    let (lift, ahead) = reach(stroke);
+    let blade = Vec3::new(side + 0.15, 0.08 + 0.2 * lift, seat.z - 0.75 - 0.45 * ahead);
+    let grip = Vec3::new(side - 0.05, 0.95, seat.z - 0.5 - 0.15 * ahead);
     let wood = textures::layer(Block::SpruceLog, 0);
     add_beam(out, blade, grip, 0.018, wood, lit, &place);
     let turn = Quat::from_rotation_arc(Vec3::Y, (grip - blade).normalize());
@@ -219,6 +225,13 @@ fn paddle(out: &mut Vec<Vertex>, seat: Vec3, side: f32, stroke: f32, lit: Lit, p
 mod tests {
     use super::*;
     use crate::flicker;
+
+    #[test]
+    fn paddles_push_water_back() {
+        let way = |stroke: f32| reach(stroke + 0.01).1 - reach(stroke - 0.01).1;
+        assert!(reach(0.25).0 == 0.0 && way(0.25) < 0.0);
+        assert!(reach(0.75).0 == 1.0 && way(0.75) > 0.0);
+    }
 
     #[test]
     fn does_not_flicker() {

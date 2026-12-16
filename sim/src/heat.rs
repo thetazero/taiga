@@ -7,8 +7,8 @@
 //!   beside them (`sideways.rs`). That's what heat from rooms goes to.
 //! - Flames and the sun radiate heat (`flames.rs`, `sun.rs`): that doesn't warm the air, but goes straight to whatever they
 //!   can see. None of it is lost: what it runs into gets it, or the air in front of that. Glass lets the sun's through, so a
-//!   room with a glass roof gets warm from what it shines on in there. Frost walkers are like a few campfires that give off
-//!   less than no heat, so they take it from the same places.
+//!   room with a glass roof gets warm from what it shines on in there. Frost walkers and the breath of ice dragons are
+//!   like campfires that give off less than no heat, so they take it from the same places.
 //!
 //! The rest of the game only needs three things of it:
 //!

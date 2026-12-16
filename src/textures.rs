@@ -272,8 +272,9 @@ pub fn from_corner([u, v, low]: [u8; 3]) -> ([u8; 2], u16) {
     ([u & 31, v], u16::from_le_bytes([low, u >> 5]))
 }
 
-/// The boards of planks and the cracks in clay run on from block to block, so those have a picture for each of this many
-/// blocks across and down, after which they repeat. So do copper and iron ore, for their lumps not to be the same in each.
+/// The boards of planks, the cracks in clay and the pieces in coal seams run on from block to block, so those have a
+/// picture for each of this many blocks across and down, after which they repeat. So do copper and iron ore, for their
+/// lumps not to be the same in each.
 const RUN: i32 = 4;
 const RUNNING: [Layer; 9] =
     [Planks, Clay, CopperOre, IronOre, CoalSeam, PinePlanks, LarchPlanks, BirchPlanks, DeadPlanks];
@@ -511,7 +512,7 @@ pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; and of pike and salmon.
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; and of pike and salmon.
 pub const FUR: [u8; 21] = [
     HareFur as u8,
     DeerFur as u8,
@@ -1259,7 +1260,7 @@ fn cracks_when(x: i32, y: i32) -> Option<f32> {
     first
 }
 
-/// For grass, barley and flax: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
+/// For grass, barley, sedge and flax: the stage of growth that a picture is of, and how far up the grass its bottom is, in pixels.
 fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
     Some(match layer {
         TallGrass1 => (0, 0),
@@ -1994,7 +1995,7 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         }
         // In plates across.
         DragonBelly => rough(if y % 4 == 3 { [166, 186, 196] } else { [212, 226, 232] }, 0.05),
-        // Thin skin between bones, darker toward the middle.
+        // Thin, dark skin between paler bones.
         DragonWing => rough(if x % 5 == 0 { [112, 144, 172] } else { [84, 112, 146] }, 0.1),
         Horn => rough([62, 72, 88], 0.12),
         _ => unreachable!("it's a sprite"),

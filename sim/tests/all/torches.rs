@@ -23,7 +23,7 @@ fn in_room() -> (Sim, IVec3) {
     (sim, feet)
 }
 
-/// Where the wall that the player looks at is, at their eyes.
+/// Where the wall that the player looks at is, at their eyes, and the cell in front of that.
 fn wall(sim: &Sim) -> (IVec3, IVec3) {
     let target = sim.target().expect("there's a wall");
     (target.pos, target.front)

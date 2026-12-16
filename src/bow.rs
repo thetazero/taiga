@@ -9,10 +9,11 @@ use taiga_sim::Block;
 pub const LENGTH: f32 = 1.0;
 /// Where the upper half of a bow bends: up, and back.
 const BENDS: [(f32, f32); 4] = [(0.0, 0.0), (0.22, 0.02), (0.42, 0.09), (0.56, 0.19)];
-/// How far back its string is pulled, and how much more it bends then.
+/// How far back its string is pulled.
 const PULLED: f32 = 0.32;
 /// How far over the hand an arrow is.
 const OVER: f32 = 0.1;
+/// How much more it bends once it's drawn.
 const BENT: f32 = 0.6;
 
 /// It's held at zero, upright, and points to -Z. `drawn` is how far it is, 0 to 1. Then there's an arrow on it.
@@ -56,7 +57,7 @@ pub fn paint_arrow(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3
     add(from, to, 0.004, 0.045, LINEN);
 }
 
-/// A straight piece from one point to another, half as thick as that.
+/// A straight piece from one point to another. `thick` is half of how thick it is.
 fn add_rod(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3, thick: f32, layer: u8, place: impl Fn(Vec3) -> Vec3) {
     let turn = Quat::from_rotation_arc(Vec3::Y, (b - a).normalize_or(Vec3::Y));
     let half = Vec3::new(thick, a.distance(b) / 2.0, thick);

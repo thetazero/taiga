@@ -162,7 +162,7 @@ impl Block {
 }
 
 impl Item {
-    /// Everything of metal, other than blocks.
+    /// The nuggets, ingots, tools and armor of all metals.
     pub fn metals() -> impl Iterator<Item = Self> {
         Metal::ALL.into_iter().flat_map(|metal| {
             let nugget = metal.ore().map(|_| Item::Nugget(metal));

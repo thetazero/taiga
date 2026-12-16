@@ -63,7 +63,7 @@ fn look_at_frame(sim: &mut Sim) {
     sim.player.look_at(p);
 }
 
-/// Put crates full of logs on it, and take its rope.
+/// Put crates on it and fill them with logs. Returns how many logs that takes.
 fn load(sim: &mut Sim) -> u32 {
     sim.inventory.add(CRATE, CRATES as u32);
     sim.inventory.add(LOG, 1000);
@@ -190,7 +190,7 @@ fn sleds_stay_where_they_are_left_and_get_up_hills() {
     assert!(sled.pos.z - middle.z < 0.0);
 }
 
-/// On a lake on a day, with a sled and nothing else by them.
+/// On a lake on a day, with no animals, and no snow by them. Returns the top block of the lake there.
 fn on_ice(day: f64) -> (Sim, IVec3) {
     let p = common::shallows();
     let mut sim = common::new(3);

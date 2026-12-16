@@ -47,7 +47,6 @@ fn walks_up_and_down_stairs() {
     for turns in 0..4 {
         let mut sim = settled();
         sim.animals.spawning = false;
-        // It may be dug into a river.
         sim.flows = false;
         let feet = sim.player.pos.floor().as_ivec3();
         common::level(&mut sim, feet, 10, -3..12, Block::Dirt);
@@ -160,7 +159,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
     assert!(sim.player.pos.x - feet.x > 3.5, "{}", sim.player.pos);
 }
 
-/// Wander at random for minutes at a run, jumping, several times, and even
+/// Wander at random for a minute at a run, jumping, several times, and even
 /// outrunning what makes the land: never end up inside a block or out of the world.
 #[test]
 fn never_passes_through_blocks() {
@@ -335,7 +334,7 @@ fn builds_out_over_an_edge() {
     }
 }
 
-/// In front of a tunnel to the north that's 1.5 blocks tall, from 2 to 5 blocks away: with a slab on its floor or under its
+/// In front of a tunnel to the north that's 1.5 blocks tall, from 2 to 4 blocks away: with a slab on its floor or under its
 /// roof.
 fn by_low_tunnel(slab: Block) -> (Sim, glam::IVec3) {
     let mut sim = settled();

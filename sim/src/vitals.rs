@@ -75,7 +75,8 @@ pub fn warming_in_water(water: f32) -> f32 {
 }
 
 impl Vitals {
-    /// `warming` is how fast warmth changes, per second, and `exertion` is how much food moving takes, compared to just living. Returns what the player died of, if they did.
+    /// `warming` is how fast warmth changes, per second, and `exertion` is how much food moving takes, compared to just
+    /// living. Returns what the player died of, if they did.
     pub(crate) fn tick(
         &mut self,
         warming: f32,

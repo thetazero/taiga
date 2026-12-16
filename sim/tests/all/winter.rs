@@ -14,7 +14,6 @@ fn flat(time: f64) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
-    // It may be dug into a river.
     sim.flows = false;
     sim.time = time;
     settle(&mut sim);
@@ -507,7 +506,6 @@ fn winter_kills_the_unprepared() {
 fn dying_changes_only_the_player() {
     let (mut sim, feet) = flat(WINTER + NOON);
     house(&mut sim, feet, Block::SpruceLog, Block::Planks);
-    // Not where the pond gets to.
     sow(&mut sim, feet - IVec3::X * 8, 0.5);
     sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::X * 10.0));
     run(&mut sim, 1.0);

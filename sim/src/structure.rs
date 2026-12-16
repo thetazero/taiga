@@ -509,7 +509,7 @@ impl<'a> Frame<'a> {
         self.cells(run).map(|(p, b)| weight(b) + self.stored(p)).sum::<f32>() + snow
     }
 
-    /// The weight of what's in a crate or on a rack.
+    /// The weight of what's in a crate or a chest, or on a rack.
     fn stored(&self, p: IVec3) -> f32 {
         self.world.stored.get(&p).copied().unwrap_or(0.0)
     }
@@ -771,7 +771,7 @@ impl Sim {
         self.tick_falling_blocks();
     }
 
-    /// What's put in crates and chests weighs on what holds them.
+    /// What's put in crates and chests, and on racks, weighs on what holds them.
     fn weigh_stored(&mut self) {
         let stored = self.crates.iter().map(|(&p, s)| (p, s.weight()));
         let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));

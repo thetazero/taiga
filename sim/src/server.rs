@@ -280,7 +280,8 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
     })
 }
 
-/// A server without a game, which others can join by its address, and its password if it has one. While nobody's there, the world stands still.
+/// A server without a game, which others can join by its address, and its password if it has one. While nobody's there,
+/// the world stands still.
 pub struct Host {
     /// What others on the same network can reach it by.
     pub address: String,

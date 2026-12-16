@@ -21,8 +21,8 @@ struct Kind {
 }
 
 const FLAKES_BLOW: f32 = 17.0;
-/// The shader knows the sizes, the order and how many there are too. First snow, what a storm adds to it, and what the
-/// strongest add to that. Then rain, and its splashes, which don't fall.
+/// The shader knows the order and how many there are too. First snow, what a storm adds to it, and what the strongest
+/// add to that. Then rain, and its splashes, which don't fall.
 const KINDS: [Kind; 5] = [
     Kind { count: 7000.0, size: 36.0, fall: 3.2, blows: FLAKES_BLOW, paces: [0.8, 1.2] },
     Kind { count: 9000.0, size: 36.0, fall: 5.0, blows: FLAKES_BLOW, paces: [0.8, 1.2] },
@@ -49,8 +49,8 @@ const SPLASHES: u8 = 2;
 
 pub struct Precipitation {
     counts: [u32; KINDS.len()],
-    /// How far each kind has fallen at each pace, as a part of its box, as seen from the eye. In w, along the fall, how far
-    /// along splashes are.
+    /// How far each kind has fallen at each pace, as a part of its box, as seen from the eye. In w, how far along
+    /// splashes are.
     pub fallen: [[Vec4; PACES]; KINDS.len()],
     /// Which way each kind falls, and how wide its box is.
     pub falls: [Vec4; KINDS.len()],

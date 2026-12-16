@@ -338,7 +338,8 @@ impl Sim {
         }
     }
 
-    /// The nearest of the same kind may answer, and gets heated if that's too close. The weaker one leaves then.
+    /// The nearest of the same kind may answer, and gets more heated, above all if that's too close. The weaker one leaves
+    /// then.
     fn hear_song(&mut self, all: &mut [Animal], sung: &Sung) {
         let far = |a: &Animal| a.pos.distance(sung.at);
         let hears = |a: &&mut Animal| {

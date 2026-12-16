@@ -402,7 +402,7 @@ fn uneven_loads_lean_and_only_tip_if_its_overdone() {
 
 #[test]
 fn they_lean_to_where_the_player_stands_but_dont_tip() {
-    // How far they lean with the player this far to the right, carrying so many logs, and whether they're still dry.
+    // How far they lean with the player this far to the right, carrying so many logs, maybe with a crate there too.
     let stand = |widths: &[usize], x: f32, logs: u32, crates: bool| {
         let mut sim = afloat(widths, Hull::Wood);
         sim.inventory.add(LOG, logs);
@@ -448,7 +448,7 @@ fn ice_holds_them() {
 #[test]
 fn they_are_pushed_into_the_water_and_dragged_out() {
     let (mut sim, middle) = shore();
-    // From the shore to the pool, with the player at its bow.
+    // From the shore to the pool, with the player at its stern.
     sim.boats.push(built(&[1; 4], Hull::Hide, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0)));
     wait(&mut sim, 0.5);
     let pushed = |sim: &mut Sim| {

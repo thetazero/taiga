@@ -49,7 +49,6 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting() {
     // Each comb gives wax too.
     assert_eq!(sim.inventory.count(Item::Wax), 2);
     // It's food, which keeps.
-    sim.vitals.food = 50.0;
     assert!(Item::Honey.food().is_some() && Item::Honey.keeps() > BERRIES.keeps());
 }
 
@@ -161,7 +160,7 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     (sim, p)
 }
 
-/// Let bright days pass, as rain keeps bees in.
+/// Let time pass until something is so, for at most so many seconds. Returns whether it is.
 fn bright(sim: &mut Sim, seconds: f32, until: impl Fn(&Sim) -> bool) -> bool {
     let mut left = seconds;
     while left > 0.0 && !until(sim) {

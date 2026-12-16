@@ -138,7 +138,7 @@ fn look(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// The old world, the house in it, and the world it's to be moved to.
+/// The old world, the house in it, the world it's to be moved to if that's a save, and the seed of that.
 fn prepare(options: &Options) -> Result<(Sim, House, Option<Sim>, u32), String> {
     let old = open(&options.save, options.land.as_deref())?;
     let [x0, z0, x1, z1] = options.from.expect("it was checked");
