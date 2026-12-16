@@ -94,7 +94,7 @@ pub struct World {
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// Ladders whose wall may be gone.
     pub(crate) unhung: PlaceSet<IVec3>,
-    /// Ladders, rails and campfires that water took, and where, as they're carried.
+    /// Ladders, rails, rugs and campfires that water took, and where, as they're carried.
     pub(crate) washed_away: Vec<(IVec3, Block)>,
     /// The weight of what's in crates and chests and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: Places<IVec3, f32>,

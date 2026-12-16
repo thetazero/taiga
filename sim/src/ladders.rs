@@ -86,7 +86,7 @@ impl World {
 
     /// A block changed. If water took what was put there, that isn't lost.
     pub(crate) fn wash_away(&mut self, p: IVec3, before: Block, after: Block) {
-        if after.is_water() && (before.is_ladder() || before.rails().is_some() || before.is_campfire()) {
+        if after.is_water() && (before.is_ladder() || before.needs_floor()) {
             self.washed_away.push((p, before.as_carried()));
         }
     }
@@ -203,7 +203,7 @@ mod tests {
         let mut world = crate::made::world(1, 1);
         world.prepare(0, 0);
         let p = IVec3::Y * (crate::made::GROUND + 5);
-        let built = [Block::SteelRails, Block::PineLadder.hung_on(IVec3::X), Block::of_fire(100.0)];
+        let built = [Block::SteelRails, Block::PineLadder.hung_on(IVec3::X), Block::of_fire(100.0), Block::Rug];
         for block in built.into_iter().chain([Block::Shrub]) {
             world.set(p, block);
             world.set(p, Block::Air);
@@ -211,7 +211,7 @@ mod tests {
             world.set(p, Block::Water);
         }
         let taken: Vec<_> = world.washed_away.iter().map(|(_, block)| *block).collect();
-        assert_eq!(taken, [Block::SteelRails, Block::PineLadder, Block::Campfire]);
+        assert_eq!(taken, [Block::SteelRails, Block::PineLadder, Block::Campfire, Block::Rug]);
     }
 
     #[test]
