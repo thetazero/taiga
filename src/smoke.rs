@@ -26,6 +26,8 @@ struct Plume {
 }
 
 const FIRE: Plume = Plume { speed: 1.3, size: 1.0, unseen: 0.6 };
+/// A train's comes right out of its chimney, with no flames under it.
+const CHIMNEY: Plume = Plume { unseen: -0.3, ..FIRE };
 const CANDLE: Plume = Plume { speed: 0.4, size: 0.25, unseen: 0.06 };
 /// They're drawn smaller in a hand.
 const HELD_CANDLE: Plume = Plume { speed: 0.25, size: 0.13, unseen: 0.04 };
@@ -159,9 +161,9 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
             let off = from - path[0];
             path.iter_mut().for_each(|p| *p += off);
             let first = puffs.len();
-            rise(&FIRE, &path, IVec3::ZERO, time, (motor.fuel / FADES).min(1.0), &mut puffs);
+            rise(&CHIMNEY, &path, IVec3::ZERO, time, (motor.fuel / FADES).min(1.0), &mut puffs);
             for puff in &mut puffs[first..] {
-                puff.pos -= velocity * (puff.pos.y - from.y).max(0.0) / FIRE.speed;
+                puff.pos -= velocity * (puff.pos.y - from.y).max(0.0) / CHIMNEY.speed;
             }
         }
     }

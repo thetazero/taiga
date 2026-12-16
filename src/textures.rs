@@ -923,7 +923,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         [" ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ ", " ~    ~ ", " ~^^^^~ "],
     ),
     (Item::Cart, ["", "b      b", "bMMMMMMb", "bmmmmmmb", "bMMMMMMb", "BBBBBBBB", " 56  56 ", " 65  65 "]),
-    (Item::EngineCar, ["", "", "+      +", "BBB    b", "BMB    b", "BBBBBBBB", "+-+  +-+", " +    + "]),
+    (Item::EngineCar, ["----    ", "-  - 55 ", "-  - -- ", "MMM-5-- ", "MMM-5---", "BBBBBBBB", "+-+++-+5", " +   +  "]),
     (Item::TrainCar, ["", "b  b  bb", "BMMBMMBB", "bmmbmmbb", "BMMBMMBB", "++++++++", " +-  +- ", " -+  -+ "]),
     (Item::Bucket, ["  6666  ", " 6    6 ", "5kkkkkk6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""]),
     (

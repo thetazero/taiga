@@ -5,8 +5,8 @@
 //! built into the world: it burns as fast, does as much work and gives off the rest as heat. What it has to do for that is
 //! pull the weight of all that's in the train, over rails that resist it, and up slopes.
 //!
-//! Cars are wider than their rails. They need a gap that's three blocks wide, and as high for an engine or who's in one, and
-//! stop where there's none. Snow isn't in their way: they plow what's too deep for them.
+//! Cars are wider than their rails. They need a gap that's three blocks wide, and as high for an engine car or who's in one,
+//! and stop where there's none. Snow isn't in their way: they plow what's too deep for them.
 
 use crate::block::EngineSize;
 use crate::body::Body;
@@ -22,7 +22,7 @@ use std::f32::consts::TAU;
 /// The engine that fits.
 pub const ENGINE: EngineSize = EngineSize::Medium;
 /// How far a train goes while its engine turns by a radian, in blocks.
-const GEAR: f32 = 4.0;
+pub const GEAR: f32 = 4.0;
 /// How far a unit of work, as in `engines`, moves a weight of 1 against all of its weight, in blocks.
 const LIFTS: f32 = 60.0;
 /// How much of its weight is felt as well when a train brakes: enough to stand on a slope.
@@ -40,9 +40,9 @@ const ALONG_IT: [f32; 5] = [-1.6, -0.8, 0.0, 0.8, 1.6];
 const BESIDE: f32 = 0.8;
 const AROUND: f32 = 0.3;
 const UNDER: f32 = 0.8;
-/// How high it is to what it hits, and with an engine or someone in it: less than three blocks from the ground.
+/// How high it is to what it hits, and the same of an engine car, or with someone in it: less than three blocks from the ground.
 const HIGH: f32 = 1.5;
-const HIGHEST: f32 = 2.8;
+pub const HIGHEST: f32 = 2.8;
 /// How many layers of snow there's room for under its floor.
 const UNDER_FLOOR: u8 = 3;
 const FRONT: usize = 0;
@@ -676,6 +676,8 @@ fn together(a: (f32, f32), b: (f32, f32)) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::players::PlayerId;
+    use crate::sleds::SledKind;
 
     const LEVEL: Ground = Ground { slows: 0.0, resists: 0.01 };
 
@@ -719,6 +721,14 @@ mod tests {
         for slope in [-1.0, 1.0, 2.0] {
             assert_eq!(braked(0.0, Ground { slows: slows(slope), ..LEVEL }), 0.0, "{slope}");
         }
+    }
+
+    #[test]
+    fn engine_cars_are_high_for_their_cab_and_others_for_who_is_in_them() {
+        let car = |kind, rider| Sled { kind, rider, ..Sled::at(Vec3::ZERO, 0.0) };
+        assert!(car(SledKind::EngineCar, None).is_high());
+        assert!(!car(SledKind::TrainCar, None).is_high());
+        assert!(car(SledKind::TrainCar, Some(PlayerId(1))).is_high());
     }
 
     #[test]
