@@ -751,7 +751,7 @@ impl Sim {
         true
     }
 
-    /// Have all that's in a crate or a chest, or on a rack or a table, fall out of it.
+    /// Have all that's in a crate or a chest, or on a rack, a table or a shelf, fall out of it.
     pub(crate) fn spill(&mut self, p: IVec3) {
         if let Some(stored) = self.crates.remove(&p) {
             self.spill_stored(stored, Point::from(p.as_vec3() + 0.5));

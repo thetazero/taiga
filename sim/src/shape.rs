@@ -2,6 +2,7 @@
 
 use crate::FLAT_SIDES;
 use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
+use crate::chairs::SEAT;
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
@@ -34,11 +35,12 @@ impl Part {
     }
 
     /// Between any two opposite corners.
-    fn between(a: Vec3, b: Vec3) -> Self {
+    pub(crate) fn between(a: Vec3, b: Vec3) -> Self {
         Self::new(a.min(b), a.max(b))
     }
 
-    fn around(self, other: Self) -> Self {
+    /// What's just big enough for both.
+    pub fn around(self, other: Self) -> Self {
         Self::new(self.min.min(other.min), self.max.max(other.max))
     }
 
@@ -77,6 +79,10 @@ impl World {
     pub(crate) fn aimed_at(&self, p: IVec3) -> Vec<Part> {
         let shape = self.shape(p);
         match self.at(p) {
+            // Also what stands on it, and where that could.
+            Some(block) if let Some(back) = block.shelf().filter(|_| self.buried(p) == 0) => {
+                vec![against(back, (0.0, SHELF_DEPTH), (0.0, 0.99), (-0.5, 0.5)).moved(p.as_vec3())]
+            }
             // Or else they'd be hard to use. But snow around them is wider.
             Some(block)
                 if (matches!(block.in_spruce(), Block::Gate | Block::Rack) || block.is_ladder())
@@ -118,6 +124,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Gate | Block::OpenGate => gate(block == Block::OpenGate, next),
         Block::Rack => rack(next),
         _ if block.is_table() => table(next),
+        _ if let Some(back) = block.shelf() => shelf(back, next),
         _ if let Some(stairs) = block.stairs() => Steps::new(stairs, next).parts().into_iter().flatten().collect(),
         _ if block.is_slab() => vec![slab(block)],
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
@@ -140,9 +147,12 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
+        Block::Rug => rug(next),
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
+        _ if let Some(back) = block.chair() => chair(back),
         _ if block.is_door() => door(block, next),
+        _ if let Some(trapdoor) = block.trapdoor() => vec![trapdoor.part()],
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
             let parts = vec![plant(block, at, next(IVec3::Y))];
@@ -436,9 +446,11 @@ fn torch(torch: Torch) -> Part {
     corners.map(|p| part(foot + turn * p)).reduce(Part::around).expect("it has corners")
 }
 
-/// Grass, which grows anywhere in its cell.
+/// Grass and reeds, which grow anywhere in their cell.
 fn is_loose(block: Block) -> bool {
-    block.is_tall_grass() || block.snowy_grass().is_some() || block == Block::Sedge
+    block.is_tall_grass()
+        || block.snowy_grass().is_some()
+        || matches!(block, Block::Sedge | Block::Reeds | Block::ReedsTop)
 }
 
 /// How far from the middle of its cell a plant grows.
@@ -447,7 +459,9 @@ pub fn plant_shift(block: Block, at: IVec3) -> Vec3 {
         return Vec3::ZERO;
     }
     // Not in rows. Both blocks of it have to meet.
-    let shift = |seed| (place_hash01(seed, at.x, at.z) - 0.5) * 0.4;
+    // Reeds stay in their cell, or they'd hang over the bank.
+    let far = if matches!(block, Block::Reeds | Block::ReedsTop) { 0.2 } else { 0.4 };
+    let shift = |seed| (place_hash01(seed, at.x, at.z) - 0.5) * far;
     Vec3::new(shift(0x61), 0.0, shift(0x62))
 }
 
@@ -471,6 +485,8 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
         Block::TallGrass3 => (7.0, 16.0),
         Block::Buttercup | Block::Harebell => (8.0, 15.0),
         Block::TallGrassTop4 => (6.0, 8.0),
+        Block::Reeds => (6.0, 16.0),
+        Block::ReedsTop => (6.0, 15.0),
         Block::Barley1 => (6.0, 5.0),
         Block::Barley2 => (7.0, 9.0),
         Block::Barley3 => (7.0, 14.0),
@@ -591,19 +607,79 @@ pub fn is_rack_along_x(next: impl Fn(IVec3) -> Block) -> bool {
     racks(IVec3::X) >= racks(IVec3::Z)
 }
 
+/// How high a rug is.
+const RUG: f32 = 1.0 / 16.0;
+/// How far in each row of pixels begins where a corner of a rug is round, from its edge on, in pixels.
+const ROUND: [u8; 4] = [4, 2, 1, 1];
+
+/// Strips from west to east. Those beside it are the same rug, so it's only round at the corners where there are none
+/// on either side.
+fn rug(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let [east, west, south, north] = FLAT_SIDES.map(|side| next(side) == Block::Rug);
+    // Not quite at the edge, where the sides of snow are.
+    let edge = |joined: bool| if joined { 0.0 } else { 0.005 };
+    let strip = |from: f32, to: f32, inset: [f32; 2]| {
+        let (min, max) = (Vec3::new(edge(west) + inset[0], 0.0, from), Vec3::new(1.0 - edge(east) - inset[1], RUG, to));
+        Part::new(min, max)
+    };
+    // At the north, and the same the other way around at the south.
+    let rows = ROUND.len() as f32 / 16.0;
+    let mut parts = Vec::new();
+    for (joined, is_far) in [(north, false), (south, true)] {
+        if joined || (west && east) {
+            continue;
+        }
+        let mut row = 0;
+        for same in ROUND.chunk_by(|a, b| a == b) {
+            let from = if row == 0 { edge(false) } else { row as f32 / 16.0 };
+            row += same.len();
+            let to = row as f32 / 16.0;
+            let inset = [west, east].map(|joined| if joined { 0.0 } else { f32::from(same[0]) / 16.0 });
+            parts.push(if is_far { strip(1.0 - to, 1.0 - from, inset) } else { strip(from, to, inset) });
+        }
+    }
+    let end = |joined: bool| if joined || (west && east) { edge(joined) } else { rows };
+    parts.push(strip(end(north), 1.0 - end(south), [0.0; 2]));
+    parts
+}
+
+/// A place in a cell with a wall that's this way: how far out from that, how high, and how far right from the middle.
+pub(crate) fn out_from(wall: IVec3, out: f32, up: f32, across: f32) -> Vec3 {
+    let (way, side) = (wall.as_vec3(), wall.as_vec3().cross(Vec3::Y));
+    Vec3::new(0.5, up, 0.5) + way * (0.5 - out) + side * across
+}
+
+/// A part from and to such places.
+fn against(wall: IVec3, out: (f32, f32), up: (f32, f32), across: (f32, f32)) -> Part {
+    Part::between(out_from(wall, out.0, up.0, across.0), out_from(wall, out.1, up.1, across.1))
+}
+
 /// Two poles and the rungs between them, against a wall. `goes_on` is whether there's more of it above.
 fn ladder(on: IVec3, goes_on: bool) -> Vec<Part> {
-    let (way, side) = (on.as_vec3(), on.as_vec3().cross(Vec3::Y));
-    // From and to where: out from the wall, up, and to the side.
-    let part = |out: (f32, f32), up: (f32, f32), across: (f32, f32)| {
-        let at = |out: f32, up: f32, across: f32| Vec3::new(0.5, up, 0.5) + way * (0.5 - out) + side * across;
-        Part::between(at(out.0, up.0, across.0), at(out.1, up.1, across.1))
-    };
+    let part = |out, up, across| against(on, out, up, across);
     // Its end isn't level with snow around it, which would flicker.
     let top = if goes_on { 1.0 } else { 0.98 };
     let poles = [(-0.38, -0.28), (0.28, 0.38)].map(|across| part((0.02, 0.12), (0.0, top), across));
     let rungs = [0.15, 0.4, 0.65, 0.9].map(|y| part((0.04, 0.1), (y - 0.03, y + 0.03), (-0.28, 0.28)));
     poles.into_iter().chain(rungs).collect()
+}
+
+/// Legs, a seat, and a back between the two that are longer, which is that way.
+fn chair(back: IVec3) -> Vec<Part> {
+    let (way, side) = (back.as_vec3(), back.as_vec3().cross(Vec3::Y));
+    // From and to where: towards the back, up, and to the side.
+    let part = |along: (f32, f32), up: (f32, f32), across: (f32, f32), capped: bool| {
+        let at = |along: f32, up: f32, across: f32| Vec3::new(0.5, up, 0.5) + way * along + side * across;
+        Part { capped, ..Part::between(at(along.0, up.0, across.0), at(along.1, up.1, across.1)) }
+    };
+    let legs = [(-0.34, -0.25), (0.25, 0.34)].into_iter().flat_map(|across| {
+        [((-0.34, -0.25), (0.0, SEAT - 0.07)), ((0.28, 0.37), (0.0, 0.96))]
+            .map(|(along, up)| part(along, up, across, false))
+    });
+    let seat = part((-0.37, 0.28), (SEAT - 0.07, SEAT), (-0.36, 0.36), true);
+    // Thinner than the posts, or they'd flicker.
+    let slats = [(0.64, 0.73), (0.8, 0.93)].map(|up| part((0.3, 0.35), up, (-0.25, 0.25), up.1 > 0.9));
+    legs.chain([seat]).chain(slats).collect()
 }
 
 /// How high the top of a table is. Like that of a crate, it isn't level with snow around it, which would flicker.
@@ -635,6 +711,21 @@ fn table(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
         }
     }
     parts
+}
+
+/// How high the tops of the two boards of a shelf are, and how far they go out from its back.
+pub const SHELF_BOARDS: [f32; 2] = [0.07, 0.57];
+pub(crate) const SHELF_DEPTH: f32 = 0.48;
+
+/// Two boards between two sides. Shelves next to each other are one long one, and so are those over each other.
+fn shelf(back: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let right = back.as_vec3().cross(Vec3::Y).as_ivec3();
+    let joins = |side: IVec3| next(side).shelf() == Some(back);
+    let ends = [if joins(-right) { -0.5 } else { -0.48 }, if joins(right) { 0.5 } else { 0.48 }];
+    let boards = SHELF_BOARDS.map(|top| against(back, (0.02, SHELF_DEPTH - 0.01), (top - 0.05, top), ends.into()));
+    let top = if joins(IVec3::Y) { 1.0 } else { 0.72 };
+    let sides = [(-right, (-0.49, -0.45)), (right, (0.45, 0.49))].into_iter().filter(|(side, _)| !joins(*side));
+    boards.into_iter().chain(sides.map(|(_, across)| against(back, (0.01, SHELF_DEPTH), (0.0, top), across))).collect()
 }
 
 /// Two posts and a bar.
@@ -1083,5 +1174,43 @@ mod tests {
         let (along_z, along_x) = (size(Block::Axle), size(Block::AxleX));
         assert!(along_z.z == 1.0 && along_z.x < 0.5, "{along_z}");
         assert!(along_x.x == 1.0 && along_x.z < 0.5, "{along_x}");
+    }
+
+    /// At which corners a rug is round that has others on these sides: northwest, northeast, southwest, southeast.
+    fn round_corners(beside: &[IVec3]) -> [bool; 4] {
+        let next = |to| if beside.contains(&to) { Block::Rug } else { Block::Air };
+        let parts = parts(Block::Rug, IVec3::ZERO, next);
+        let covers =
+            |x: f32, z: f32| parts.iter().any(|p| (p.min.x..p.max.x).contains(&x) && (p.min.z..p.max.z).contains(&z));
+        assert!(covers(0.5, 0.02) && covers(0.5, 0.98) && covers(0.02, 0.5) && covers(0.98, 0.5), "{beside:?}");
+        [(0.02, 0.02), (0.98, 0.02), (0.02, 0.98), (0.98, 0.98)].map(|(x, z)| !covers(x, z))
+    }
+
+    #[test]
+    fn rugs_are_round_only_at_outer_corners() {
+        let (east, west, south, north) = (IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z);
+        assert_eq!(round_corners(&[]), [true; 4]);
+        assert_eq!(round_corners(&[east]), [true, false, true, false]);
+        assert_eq!(round_corners(&[north]), [false, false, true, true]);
+        assert_eq!(round_corners(&[east, south]), [true, false, false, false]);
+        assert_eq!(round_corners(&[east, west]), [false; 4]);
+        assert_eq!(round_corners(&[north, south]), [false; 4]);
+        assert_eq!(round_corners(&[east, west, north, south]), [false; 4]);
+        // One that only touches it at a corner is another rug.
+        assert_eq!(round_corners(&[east + south]), [true; 4]);
+    }
+
+    #[test]
+    fn rugs_go_on_up_to_each_other() {
+        let bounds = |beside: IVec3| {
+            let next = |to| if to == beside { Block::Rug } else { Block::Air };
+            parts(Block::Rug, IVec3::ZERO, next).into_iter().reduce(Part::around).unwrap()
+        };
+        for side in FLAT_SIDES {
+            let (part, way) = (bounds(side), side.as_vec3());
+            let reach = |way: Vec3| ((part.max - 0.5) * way).max((part.min - 0.5) * way).element_sum();
+            assert_eq!(reach(way), 0.5, "{side}");
+            assert!(reach(-way) < 0.5, "{side}");
+        }
     }
 }

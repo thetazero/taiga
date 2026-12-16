@@ -148,15 +148,17 @@ impl Material {
             // It rings, if not quite like that.
             _ if block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
-            _ if block.is_planks() => Material::Wood,
+            _ if block.is_thatch() => Material::Grass,
+            _ if block.is_planks() || block.is_shingles() => Material::Wood,
             Block::Window | Block::Fence | Block::Sticks => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
                 Material::Wood
             }
             _ if block.is_beehive()
-                || block.is_table()
+                || block.has_slots()
                 || block.is_door()
+                || block.trapdoor().is_some()
                 || block.is_log()
                 || block.is_campfire()
                 || block.bed().is_some() =>
@@ -166,10 +168,11 @@ impl Material {
             _ if block.torch().is_some() || block.rails().is_some() || block.is_ladder() || block.is_cut() => {
                 Material::Wood
             }
-            _ if block.turner().is_some() => Material::Wood,
+            _ if block.turner().is_some() || block.is_chair() => Material::Wood,
             _ if block.is_leaves() || block.is_plant() => Material::Leaves,
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
-            Block::LushGrass | Block::SandyLichen => Material::Grass,
+            // As soft.
+            Block::LushGrass | Block::SandyLichen | Block::Rug => Material::Grass,
             _ => Material::Earth,
         })
     }
@@ -192,6 +195,9 @@ impl Material {
         }
         if world.snow_at(feet).is_some() {
             return Some(Material::Snow);
+        }
+        if world.at(feet) == Some(Block::Rug) {
+            return Self::of(Block::Rug);
         }
         // Fences are higher than their cell.
         let ground = [on, on - IVec3::Y]

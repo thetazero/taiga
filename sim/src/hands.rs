@@ -260,9 +260,10 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
-        _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
-        _ if block.is_planks() => (1.0, Some((Tool::Axe, 0.35))),
-        _ if block.is_table() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_thatch() => (0.5, None),
+        _ if block.bed().is_some() || block.is_chair() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.is_planks() || block.is_shingles() => (1.0, Some((Tool::Axe, 0.35))),
+        _ if block.has_slots() => (1.0, Some((Tool::Axe, 0.35))),
         Block::Window | Block::Crate | Block::Rack | Block::Chest => (1.0, Some((Tool::Axe, 0.35))),
         Block::Bellows => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.turner().is_some() => (1.0, Some((Tool::Axe, 0.35))),
@@ -281,10 +282,16 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Web => (1.2, Some((Tool::Knife, 0.35))),
         Block::SpiderEggs => (0.6, Some((Tool::Knife, 0.3))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
-        _ if block.rails().is_some() || block.is_ladder() => (0.4, None),
+        _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
+}
+
+/// Seconds to dig a block with the tool of stone that helps, if any does.
+pub(crate) fn stone_tool_time(block: Block) -> f32 {
+    let (by_hand, tool) = dig_time(block);
+    tool.map_or(by_hand, |t| t.1)
 }
 
 /// Whether digging it wears the tool that helps. Snow is too soft to.
@@ -338,6 +345,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         // Of its bark.
         Block::Shrub => some_fiber(),
         Block::Sedge => vec![(Item::Fiber, 1)],
+        Block::Reeds => vec![(Item::Reeds, 3)],
+        // It's cut along with what's under it.
+        Block::ReedsTop => vec![],
         _ if block.is_leaves() => {
             let stick = u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
@@ -480,7 +490,8 @@ impl Sim {
             // What's on a table is for that, and over it.
             let table = pos - IVec3::Y;
             let shape = self.world.aimed_at(pos);
-            if let Some((at, _)) = self.thing_hit(table, eye, dir)
+            if self.world.at(table).is_some_and(Block::is_table)
+                && let Some((at, _)) = self.thing_hit(table, eye, dir)
                 && shape.iter().filter_map(|part| part.hit(eye, dir)).all(|snow| at <= snow.0)
             {
                 return Some(Target { pos: table, front: pos });
@@ -511,6 +522,7 @@ impl Sim {
             return;
         }
         let Some((pos, block)) = self.target().and_then(|t| Some((t.pos, self.world.at(t.pos)?))) else { return };
+        let block = self.engine_at(pos).map_or(block, |(_, size)| size.block());
         let same = match block.torch() {
             Some(torch) => [torch.lit, false].map(|lit| torch.kind.item(lit)),
             None => [Item::Block(block.upright()); 2],
@@ -740,14 +752,18 @@ impl Sim {
     /// The same for a steam engine.
     fn lacks_engine_fuel(&self, target: Option<Target>) -> bool {
         let engine = target.and_then(|t| self.engine_at(t.pos)).and_then(|(at, _)| self.engines.get(&at));
-        let has_fuel = |slot: usize| self.inventory.slots()[slot].is_some_and(|(item, _)| item.engine_fuel().is_some());
-        engine.is_some_and(|engine| !engine.burns()) && !self.hand_slots().into_iter().any(has_fuel)
+        engine.is_some_and(|engine| !engine.burns()) && !self.holds_engine_fuel()
+    }
+
+    fn holds_engine_fuel(&self) -> bool {
+        let is_fuel = |slot: usize| self.inventory.slots()[slot].is_some_and(|(item, _)| item.engine_fuel().is_some());
+        self.hand_slots().into_iter().any(is_fuel)
     }
 
     /// The same for an engine car that they're in, or that's in reach.
     fn lacks_motor_fuel(&self) -> bool {
         let motor = self.sled_in_reach().and_then(|(i, part)| self.sleds[i].motor.filter(|_| part == SledPart::Motor));
-        motor.is_some_and(|motor| !motor.burns())
+        motor.is_some_and(|motor| !motor.burns()) && !self.holds_engine_fuel()
     }
 
     /// Whether there are rocks or sticks here that snow doesn't cover.
@@ -798,7 +814,7 @@ impl Sim {
         let Some(block) = self.world.at(pos) else { return };
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
-        let dug = if buried > 0 { Block::Snow1 } else { block };
+        let dug = self.world.outermost(pos).unwrap_or(block);
         let (by_hand, tool) = dig_time(dug);
         let with = tool.and_then(|(tool, time)| {
             let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
@@ -815,7 +831,9 @@ impl Sim {
         let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
         let sled = self.sled_for(pos).filter(|_| is_full || is_full_chest);
         let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
-        let stays = (is_full || is_full_chest) && sled.is_none() && boat.is_none();
+        // Nor does metal come out of a cast before it has set.
+        let is_molten = self.crates.get(&pos).is_some_and(|stored| stored.molten().is_some());
+        let stays = (is_full || is_full_chest || is_molten) && sled.is_none() && boat.is_none();
         let time = match with {
             _ if stays => f32::INFINITY,
             Some((held, time)) => time / held.speed(),
@@ -839,20 +857,9 @@ impl Sim {
             } else if let Some(room) = boat {
                 self.load_boat(room, pos);
                 self.hands.lifted = true;
-            } else if buried > 0 {
-                self.sound_broken(dug, pos);
-                let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
-                self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
-                self.world.bury(pos, buried - 1);
-                // So that it's drawn anew, and saved.
-                self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
-                self.world.log_change(pos, false);
-                if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
-                    self.world.set(pos + IVec3::Y, Block::Air);
-                }
             } else {
-                self.sound_broken(block, pos);
-                self.break_block(pos, block);
+                self.sound_broken(dug, pos);
+                self.dig_out(pos);
             }
             if let Some((tool, _)) = with.filter(|_| wears_tools(dug)) {
                 self.wear_tool(tool, 1);
@@ -868,6 +875,26 @@ impl Sim {
         }
     }
 
+    /// Take away what has to be dug first in a cell, and leave what it gives lying there: the block, or a layer of snow.
+    pub(crate) fn dig_out(&mut self, pos: IVec3) {
+        let buried = self.world.buried(pos);
+        if buried == 0 {
+            if let Some(block) = self.world.at(pos) {
+                self.break_block(pos, block);
+            }
+            return;
+        }
+        let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
+        self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
+        self.world.bury(pos, buried - 1);
+        // So that it's drawn anew, and saved.
+        self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
+        self.world.log_change(pos, false);
+        if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
+            self.world.set(pos + IVec3::Y, Block::Air);
+        }
+    }
+
     /// Remove a block, and leave what it gives lying there.
     pub(crate) fn break_block(&mut self, pos: IVec3, block: Block) {
         for (item, batch) in self.gather(pos, block) {
@@ -878,7 +905,7 @@ impl Sim {
 
     /// Remove a block. Returns what it gives.
     pub(crate) fn gather(&mut self, mut pos: IVec3, mut block: Block) -> Vec<(Item, Batch)> {
-        // All of grass, whichever part was cut.
+        // All of grass or reeds, whichever part was cut.
         if let Some(bottom) = self.under_grass_top(pos) {
             pos.y -= 1;
             block = bottom;
@@ -911,11 +938,8 @@ impl Sim {
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Sticks have come down by themselves, and nests of bees hang on trunks.
-        let breaks = |b: Block| {
-            (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web)
-                || b.is_campfire()
-                || b.rails().is_some()
-        };
+        let breaks =
+            |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web) || b.needs_floor();
         if !left.is_solid() {
             if let Some(on_it) = self.world.at(above)
                 && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
@@ -932,9 +956,12 @@ impl Sim {
         given
     }
 
-    /// The bottom of the grass that a cell has the top of, unless snow buried it.
+    /// The bottom of the grass or reeds that a cell has the top of, unless snow buried the grass.
     fn under_grass_top(&self, p: IVec3) -> Option<Block> {
         let bottom = self.world.at(p - IVec3::Y)?;
+        if bottom == Block::Reeds && self.world.at(p)? == Block::ReedsTop {
+            return Some(bottom);
+        }
         let is_grass = bottom.is_tall_grass() || bottom.snowy_grass().is_some();
         (is_grass && self.world.at(p)?.is_grass_top()).then_some(bottom)
     }
@@ -974,7 +1001,7 @@ impl Sim {
                 }
                 return;
             }
-            if block.is_table() {
+            if block.has_slots() && self.world.buried(pos) < 8 {
                 if pressed {
                     self.use_table(pos);
                 }
@@ -986,6 +1013,12 @@ impl Sim {
             if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
                 if pressed {
                     self.go_to_sleep(pos);
+                }
+                return;
+            }
+            if block.is_chair() && held != Some(Item::Block(Block::Snow1)) {
+                if pressed {
+                    self.sit_down(pos);
                 }
                 return;
             }
@@ -1200,8 +1233,10 @@ impl Sim {
 
     /// Where something is placed, if not just at what's looked at.
     pub(crate) fn place_at(&self, mut target: Target) -> Target {
-        // In place of grass, on the ground it grows on.
-        if self.world.at(target.pos).is_some_and(Block::is_tall_grass) {
+        // In place of grass or reeds, on the ground it grows on.
+        let deep = || self.world.buried(target.pos - IVec3::Y) == 8;
+        let of_reeds = || self.world.at(target.pos) == Some(Block::ReedsTop) && !deep();
+        if self.world.at(target.pos).is_some_and(Block::is_tall_grass) || of_reeds() {
             target.pos.y -= i32::from(self.under_grass_top(target.pos).is_some());
             target.front = target.pos;
         }
@@ -1333,7 +1368,7 @@ impl Sim {
         if block.is_solid() && self.is_occupied(pos, if top { block.other_slab() } else { block }) {
             return Vec::new();
         }
-        if block.is_campfire() || block.rails().is_some() {
+        if block.needs_floor() {
             let below = self.world.at(pos - IVec3::Y);
             if self.world.at(pos).is_some_and(Block::is_water) || !below.is_some_and(Block::is_level) {
                 return Vec::new();
@@ -1346,6 +1381,14 @@ impl Sim {
         let block = match block {
             // They go up away from the player.
             _ if block.is_stairs() => block.put_as(Stairs { way: self.player.way(), upside_down: top }),
+            // It faces the player.
+            _ if block.is_chair() => block.backed_to(self.player.way()),
+            // Against the wall that's looked at, or else across from the player.
+            _ if block.trapdoor().is_some() || block.shelf().is_some() => {
+                let on = target.pos - target.front;
+                let on = if replaces || on.y != 0 || on == IVec3::ZERO { self.player.way() } else { on };
+                if block.shelf().is_some() { block.shelf_on(on) } else { block.hinged_on(on) }
+            }
             _ if block.rails().is_some() => block.rails_along(self.player.way()),
             // Axles go on from the side of what they're placed against, or else away from the player.
             _ if block.turner().is_some() => {
@@ -1421,14 +1464,17 @@ impl Sim {
         let is_for_hands = at.toggled().is_some()
             || self.holds_things_at(pos)
             || at.in_spruce() == Block::Chest
-            || at.is_table()
+            || at.has_slots()
             || picks
             || gives_eggs;
         if is_for_hands && self.world.buried(pos) < 8 {
             return true;
         }
         let covers = self.inventory.held() == Some(Item::Block(Block::Snow1));
-        if (at == Block::Bellows && !self.holds_turner()) || (at.bed().is_some() && !covers) || at.combs().is_some() {
+        if (at == Block::Bellows && !self.holds_turner())
+            || ((at.bed().is_some() || at.is_chair()) && !covers)
+            || at.combs().is_some()
+        {
             return true;
         }
         let slots = self.inventory.slots();
@@ -1547,10 +1593,10 @@ impl Sim {
         Some((pos, block))
     }
 
-    /// Open or close a door or gate, and those right above and below it.
+    /// Open or close a door or gate, and those right above and below it, or only a trapdoor.
     fn toggle(&mut self, pos: IVec3, block: Block, to: Block) {
         let mut doors = vec![pos];
-        for step in [IVec3::Y, IVec3::NEG_Y] {
+        for step in [IVec3::Y, IVec3::NEG_Y].into_iter().filter(|_| block.trapdoor().is_none()) {
             doors.extend((1..8).map(|i| pos + step * i).take_while(|&p| {
                 let is_same = |b: Block| {
                     b.in_spruce() == block.in_spruce()
@@ -1635,5 +1681,35 @@ mod tests {
         for block in [Block::Dirt, Block::Gravel, Block::Mound, Block::LooseDirt, Block::Ice] {
             assert!(wears_tools(block), "{block:?}");
         }
+    }
+
+    #[test]
+    fn molten_metal_stays_in_its_cast_and_any_part_of_an_engine_is_picked() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.collapses = false;
+        let pick = Item::Tool(crate::Tool::Pick, crate::Metal::Steel);
+        sim.inventory.add(pick, 1);
+        sim.inventory.add(Item::Block(Block::MediumEngine), 1);
+        sim.tick(&Input::default());
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.3, 0.5));
+        sim.world.set(p, Block::Cast);
+        for (temperature, stays) in [(5000.0, true), (0.0, false)] {
+            let mut stored = crate::food::Stored::new(Item::Ingot(crate::Metal::Copper));
+            stored.pile.add(Batch { rot: 0.0, count: 2 });
+            stored.temperature = temperature;
+            sim.crates.insert(p, stored);
+            for _ in 0..120 {
+                sim.tick(&Input { dig: true, ..Default::default() });
+            }
+            assert_eq!(sim.world.at(p) == Some(Block::Cast), stays, "{temperature}");
+        }
+
+        let engine = crate::engines::Engine::new(IVec3::X, 0.0);
+        let rest = crate::block::EngineSize::Medium.rest(engine.way).next().unwrap();
+        sim.put_engine(p - rest, crate::block::EngineSize::Medium, engine);
+        assert_eq!((sim.world.at(p), sim.inventory.held()), (Some(Block::EnginePart), Some(pick)));
+        sim.pick_block();
+        assert_eq!(sim.inventory.held(), Some(Item::Block(Block::MediumEngine)));
     }
 }

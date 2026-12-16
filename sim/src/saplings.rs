@@ -732,11 +732,14 @@ impl World {
 
 impl Sim {
     pub(crate) fn tick_trees(&mut self) {
-        let players = self.everyone().map(|p| p.player.pos).collect::<Vec<_>>().into_iter();
+        let players =
+            self.everyone().filter(|p| !p.is_dead).map(|p| p.player.stands_at()).collect::<Vec<_>>().into_iter();
         let animals = self.animals.all.iter().map(|a| a.pos);
         self.world.bodies.clear();
         let walkers = self.walkers.iter().map(|w| w.pos);
-        self.world.bodies.extend(players.chain(animals).chain(walkers).chain(self.sleds.iter().map(|s| s.pos)));
+        let boats = self.boats.iter().flat_map(|b| b.bodies()).map(|(_, body)| body.pos);
+        let sleds = self.sleds.iter().map(|s| s.pos);
+        self.world.bodies.extend(players.chain(animals).chain(walkers).chain(sleds).chain(boats));
         self.world.tend_some();
     }
 

@@ -6,6 +6,7 @@
 
 use crate::animals::{Animal, Biter, Kind, Random, is_clear};
 use crate::body::{Body, cells_between};
+use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
 use crate::ecology::Roamer;
 use crate::hash::HashMap;
@@ -100,25 +101,6 @@ fn feels(distance: f32, moves: bool) -> bool {
     distance < if moves { FEELS_STEPS } else { FEELS_STILL }
 }
 
-/// Seconds for one to get through a block, if it's softer than stone.
-pub(crate) fn dig_time(block: Block) -> Option<f32> {
-    let is_stone = match block.whole() {
-        Block::Stone | Block::StoneBricks | Block::StoneWall | Block::Mill => true,
-        b => b.is_ore() || b.is_spring() || b.in_engine(),
-    };
-    if is_stone || !block.is_solid() {
-        return None;
-    }
-    Some(match Material::of(block)? {
-        _ if block == Block::Gravel => 0.7,
-        // Fired clay, coal, salt and ice.
-        Material::Stone => 3.0,
-        Material::Wood => 1.5,
-        Material::Snow | Material::Leaves => 0.3,
-        _ => 0.7,
-    })
-}
-
 /// How far down its middle is from that of its cell, so that its feet reach what it holds on to. It stays in the cell.
 fn middle_in(cell: IVec3, up: Vec3) -> Vec3 {
     cell.as_vec3() + 0.5 - up * Vec3::new(0.05, 0.14, 0.05)
@@ -154,7 +136,11 @@ impl World {
         match block.is_solid() {
             _ if p.y <= 0 || block.is_water() => None,
             false => Some(10),
-            true => dig_time(block).filter(|_| digs).map(|time| 10 + (time * RUNS * 10.0) as u32),
+            true if !digs => None,
+            true => {
+                let time = self.clearing_time(p, &Kind::CaveSpider.claws());
+                time.map(|time| 10 + (time * RUNS * 10.0) as u32)
+            }
         }
     }
 
@@ -302,7 +288,7 @@ impl Sim {
         if spider.crawl.until_look <= 0.0 {
             spider.crawl.until_look = self.animals.random.between(LOOKS.0, LOOKS.1);
             // Not while it's on its way through something, or it would never get there.
-            if spider.digging.is_none() {
+            if !spider.is_digging(self.ticks) {
                 let to = near(at.floor().as_ivec3(), here);
                 spider.crawl.way = self.world.crawlway(here, to, true, crowd);
             }
@@ -327,7 +313,7 @@ impl Sim {
         let (_, left) = spider.crawl.felt.as_mut()?;
         *left -= TICK;
         if *left <= 0.0 {
-            (spider.crawl.felt, spider.foe, spider.digging) = (None, None, None);
+            (spider.crawl.felt, spider.foe) = (None, None);
             return None;
         }
         let prey = spider.nearest(players, |c| feels(spider.body().nearest(c.pos).distance(c.pos), c.moves));
@@ -382,17 +368,9 @@ impl Sim {
 
     /// Get on along its way, through what's in that.
     fn crawl_on(&mut self, spider: &mut Animal, speed: f32) {
-        let Some(blocked) = spider.crawl(&self.world, speed) else {
-            spider.digging = None;
-            return;
-        };
-        match self.world.at(blocked).and_then(dig_time).filter(|_| spider.is_roused()) {
-            Some(time) => {
-                spider.digging = Some((blocked, 0.0));
-                // They don't mind this from each other, so it isn't `Sound::Dig`.
-                self.gnaw(blocked, time, [Sound::Paw, Sound::Land]);
-            }
-            None => (spider.crawl.way, spider.digging) = (Vec::new(), None),
+        let Some(blocked) = spider.crawl(&self.world, speed) else { return };
+        if !spider.is_roused() || self.dig_through(spider, blocked) == Dug::Never {
+            spider.crawl.way.clear();
         }
     }
 
@@ -497,18 +475,6 @@ mod tests {
     #[test]
     fn who_stands_still_is_only_felt_up_close() {
         assert!(feels(8.0, true) && !feels(8.0, false) && feels(1.0, false) && !feels(20.0, true));
-    }
-
-    #[test]
-    fn only_stone_holds_them() {
-        use Block::*;
-        for block in [Stone, StoneBricks, StoneSlab, StoneWall, IronOre, Spring] {
-            assert_eq!(dig_time(block), None, "{block:?}");
-        }
-        for block in [Dirt, Gravel, Planks, SpruceLog, Ice, ClayBricks, CoalSeam, Door, Glass, Fence, Snow] {
-            assert!(dig_time(block).is_some_and(|time| time <= 3.0), "{block:?}");
-        }
-        assert_eq!(dig_time(Air), None, "there's nothing to dig");
     }
 
     /// How much health someone has left after killing two that bite whenever they can, if every hit of theirs lands.

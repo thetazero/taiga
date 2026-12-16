@@ -52,6 +52,8 @@ fn every_block_is_near_the_start() {
         DeadLogZ,
         Shrub,
         Sedge,
+        Reeds,
+        ReedsTop,
         BirchLeaves,
         BogMoss,
         Peat,

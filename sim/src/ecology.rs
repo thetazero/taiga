@@ -519,7 +519,7 @@ impl Area {
             let left = if stock.grow > 0.0 { 1.0 - stock.share() } else { 0.0 };
             left / (left + SCARCE)
         };
-        let reach = (1.0 - self.snow / kind.species().digs).max(0.0);
+        let reach = kind.species().finds_under(self.snow);
         match food {
             Food::Berries => {
                 let left = self.plants[Plant::Berries as usize].left() * reach;
@@ -772,8 +772,10 @@ impl Ecology {
     /// Let time pass, with players here. Wolves that are hungry go for those that are `hunted`.
     pub fn advance(&mut self, players: &Crowd, time: f64, hunted: &Crowd) {
         self.notice_edits();
+        // Nobody has seen any of it yet.
+        let is_new = self.areas.is_empty();
         self.discover(players, time);
-        self.settle_beavers(players, time);
+        self.settle_beavers(time, is_new);
         let last = self.time.get_or_insert(time);
         if time < *last || time > *last + YEAR {
             *last = time;
@@ -941,19 +943,19 @@ impl Ecology {
         self.roamers[i].pos = bed.unwrap_or(pos);
     }
 
-    /// Beavers without lodges look for places for them: those on new land, and now and then one of the others.
-    fn settle_beavers(&mut self, players: &Crowd, time: f64) {
+    /// Beavers without lodges look for places for them: those on new land, and now and then one of the others. In a new
+    /// world, they all have them already.
+    fn settle_beavers(&mut self, time: f64, is_new: bool) {
         let new = std::mem::take(&mut self.new);
         let beavers = self.roamers.iter().filter(|r| r.kind == Kind::Beaver);
         let homeless = beavers.filter(|r| self.lodges.home(r.pos).is_none());
         let mut searches: Vec<_> = homeless.map(|r| Search::new(r.pos, new.contains(&area_of(r.pos)))).collect();
-        if self.lodges.known {
+        if is_new {
+            self.lodges.search_all(&self.land, time, searches);
+        } else {
             let busy = !self.lodges.searches.is_empty();
             searches.retain(|s| s.old || (!busy && self.random.next() < LOOKS_FOR_HOME));
             self.lodges.searches.extend(searches);
-        } else {
-            self.lodges.search_all(&self.land, time, searches, players);
-            self.lodges.known = true;
         }
         self.count_residents();
     }

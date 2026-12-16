@@ -11,8 +11,9 @@ impl Block {
     /// Whether it's small, and nobody minds if it's gone.
     pub(crate) fn is_junk(self) -> bool {
         let is_grass = (self.is_tall_grass() && !self.is_wild_crop()) || self.snowy_grass().is_some();
-        // Sticks are all over the forest.
-        let is_common = is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Sticks);
+        // Sticks are all over the forest, and reeds along the water.
+        let is_common =
+            is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop | Block::Sticks);
         is_common || self.is_thin_snow() || self == Block::LooseDirt
     }
 
@@ -42,12 +43,20 @@ impl World {
 
     /// A block changed. If something else took the place of what was here, that isn't lost.
     pub(crate) fn crush(&mut self, p: IVec3, before: Block, after: Block) {
-        let washes = after.is_water() && (before.is_ladder() || before.rails().is_some() || before.is_campfire());
+        let washes = after.is_water() && (before.is_ladder() || before.needs_floor());
         let grew = before.is_sapling() && after.is_log();
         if washes {
             self.broken.push((p, before));
         } else if after.is_water() || (after.is_solid() && !after.is_snow() && !grew) {
             self.break_up(p, before);
+        }
+    }
+
+    /// What was under a cell is gone. What needs a floor breaks then.
+    pub(crate) fn loosen(&mut self, p: IVec3) {
+        if let Some(block) = self.at(p).filter(|b| b.needs_floor()) {
+            self.set(p, Block::Air);
+            self.broken.push((p, block));
         }
     }
 }
@@ -74,7 +83,9 @@ mod tests {
     #[test]
     fn small_things_are_junk_or_worth_having() {
         use Block::*;
-        for block in [TallGrass1, TallGrass5, TallGrassTop5, Fireweed, SnowyGrass3, Shrub, Sedge, Sticks, Snow3] {
+        for block in
+            [TallGrass1, TallGrass5, TallGrassTop5, Fireweed, SnowyGrass3, Shrub, Sedge, Reeds, ReedsTop, Sticks, Snow3]
+        {
             assert!(block.is_junk() && !block.is_worth_having(), "{block:?}");
         }
         for block in [
@@ -122,9 +133,23 @@ mod tests {
             assert_eq!(broken(before, after), [], "{before:?}");
         }
         let fire = Block::of_fire(100.0);
-        for built in [SteelRails, PineLadder.hung_on(IVec3::X), fire] {
+        for built in [SteelRails, PineLadder.hung_on(IVec3::X), fire, Rug] {
             assert_eq!(broken(built, Water), [built]);
         }
+    }
+
+    #[test]
+    fn what_needs_a_floor_does_not_stay_over_open_water() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (made::GROUND + 20);
+        let fire = Block::of_fire(100.0);
+        for block in [Block::SteelRailsX, fire, Block::Rug, Block::Planks] {
+            world.set(p, block);
+            world.drop_into_water(p - IVec3::Y);
+        }
+        assert_eq!(world.broken, [Block::SteelRailsX, fire, Block::Rug].map(|b| (p, b)));
+        assert_eq!(world.at(p), Some(Block::Planks));
     }
 
     #[test]

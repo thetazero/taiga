@@ -975,7 +975,7 @@ impl Sim {
 
     pub(crate) fn tick_boats(&mut self) {
         self.each_up(|sim| {
-            let leaves = sim.doing.jump || sim.sleep.is_some() || sim.rides_into_water();
+            let leaves = sim.doing.jump || sim.sleep.is_some() || sim.rides_into_water() || sim.lost_chair();
             if leaves && sim.player.seated {
                 sim.leave_seat();
             }
@@ -1057,6 +1057,10 @@ impl Sim {
         for body in self.boats.iter().flat_map(Boat::bodies).map(|b| b.1).collect::<Vec<_>>() {
             let (lo, hi) = body.cells();
             for p in columns_between(lo, hi).map(|(x, z)| IVec3::new(x, lo.y, z)) {
+                if self.world.at(p) == Some(Block::Reeds) {
+                    self.world.pick(p);
+                    self.world.set(p, Block::Air);
+                }
                 // Both halves of it.
                 if let Some(grass) = self.world.at(p).filter(|b| b.is_tall_grass()) {
                     self.world.break_up(p, grass);
@@ -1069,12 +1073,14 @@ impl Sim {
         }
     }
 
-    /// Be where the seat is, if they're in one, or in a cart.
+    /// Be where the seat is, if they're in one, or in a cart or a chair.
     fn sit(&mut self) {
         let seat = self.boats.iter().find_map(|b| b.seat_of(self.id).map(|(s, n)| b.place(b.room_at(s, n))));
         let in_cart = self.cart_seat();
-        self.player.seated = seat.or(in_cart).is_some();
-        if let Some(seat) = seat.or(in_cart) {
+        let seat = seat.or(in_cart).or_else(|| self.chair_seat());
+        // Their chair may not be loaded yet.
+        self.player.seated = seat.is_some() || self.player.chair.is_some();
+        if let Some(seat) = seat {
             self.player.pos = seat;
             self.player.velocity = Vec3::ZERO;
             self.player.rise += (SITS - self.player.rise) * eases(14.0);
@@ -1115,7 +1121,7 @@ impl Sim {
         for sled in self.sleds.iter_mut().filter(|sled| sled.rider == Some(id)) {
             (sled.rider, sled.bears) = (None, 0.0);
         }
-        self.player.seated = false;
+        (self.player.seated, self.player.chair) = (false, None);
     }
 
     /// Where the player could stand around a point, on what's solid, and not in water.
@@ -1139,7 +1145,7 @@ impl Sim {
 
     /// Get out: onto what's solid, if there's any near. Or else stand up, unless the boat sinks.
     pub(crate) fn leave_seat(&mut self) {
-        if self.leave_cart() {
+        if self.leave_cart() || self.leave_chair() {
             return;
         }
         let id = self.id;

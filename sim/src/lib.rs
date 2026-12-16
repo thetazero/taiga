@@ -21,6 +21,7 @@ mod by_chunk;
 mod carcasses;
 mod cave_life;
 pub mod caves;
+mod chairs;
 pub mod charcoal;
 pub mod chests;
 pub mod chunk;
@@ -33,6 +34,7 @@ mod courses;
 pub mod craters;
 pub mod crops;
 pub mod depths;
+mod digging;
 pub mod dragons;
 pub mod driving;
 mod drops;
@@ -82,6 +84,7 @@ pub mod players;
 pub mod point;
 pub mod rails;
 mod raptors;
+mod reeds;
 pub mod rivers;
 pub mod rules;
 mod salmon;
@@ -111,6 +114,7 @@ mod terrain;
 pub mod torches;
 pub mod torus;
 pub mod trains;
+pub mod trapdoors;
 mod trees;
 pub mod turning;
 mod turns;
@@ -241,7 +245,7 @@ pub struct Sim {
     pub crates: Places<IVec3, food::Stored>,
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
-    /// What's on the tables that aren't empty.
+    /// What's on the tables and shelves that aren't empty.
     pub tables: Places<IVec3, tables::Laid>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
     pub open_chest: Option<OpenChest>,
@@ -545,6 +549,7 @@ impl Sim {
         }
         let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
+            _ if self.is_carried() => 0.0,
             _ => load::effort(self.player.load + self.player.pull) + if self.is_running() { 0.8 } else { 0.0 },
         };
         self.death = if self.vitals.health <= 0.0 {
@@ -556,7 +561,17 @@ impl Sim {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
             self.died_at = Some(hardcore::now());
+            // Others go on without them, and may want their seat, or what they pulled.
+            self.take_in_line();
+            self.let_go();
+            self.give_up_seat();
+            self.player.aboard = false;
         }
+    }
+
+    /// Whether the player sits in what goes without any work of theirs, like a train.
+    fn is_carried(&self) -> bool {
+        self.sleds.iter().any(|sled| sled.rider == Some(self.id) && !sled.kind.is_pushed_by_rider())
     }
 
     /// Whether the player does run, and not only hold the key: nobody swims, climbs or rides a cart any faster for that. They
@@ -778,5 +793,18 @@ mod tests {
         cart.rider = Some(sim.id);
         sim.sleds.push(cart);
         assert!(!sim.is_running());
+    }
+
+    #[test]
+    fn trains_carry_who_is_in_them_but_carts_are_pushed_along() {
+        use sleds::SledKind::{Cart, EngineCar, TrainCar};
+        let mut sim = made::sim(1, 1);
+        assert!(!sim.is_carried());
+        sim.sleds.push(Sled { rider: Some(sim.id), ..Sled::at(sim.player.pos, 0.0) });
+        let carried = [Cart, EngineCar, TrainCar].map(|kind| {
+            sim.sleds[0].kind = kind;
+            sim.is_carried()
+        });
+        assert_eq!(carried, [false, true, true]);
     }
 }

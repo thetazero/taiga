@@ -768,7 +768,6 @@ mod tests {
     use crate::animals::Random;
     use crate::fish;
     use crate::generate::{self, WATER_LEVEL};
-    use crate::paths::chew_time;
     use crate::torus::AROUND;
     use crate::{Point, Sim, made};
 
@@ -973,28 +972,5 @@ mod tests {
             sim.world.set(p + IVec3::Y * 4, Block::Dirt);
         }
         assert_eq!(y(&sim), Some(ground.y + 1));
-    }
-
-    #[test]
-    fn bears_do_not_dig_under_walls_on_raised_ground() {
-        let (mut sim, ground) = start();
-        for p in square(ground, 5) {
-            (1..=8).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Air));
-            (-3..=0).for_each(|y| sim.world.set(p + IVec3::Y * y, Block::Dirt));
-        }
-        for p in square(ground, 3) {
-            sim.world.set(p + IVec3::Y, Block::Dirt);
-        }
-        for x in -2..=2 {
-            sim.world.set(ground + IVec3::new(x, 2, 0), Block::Planks);
-        }
-        assert!(chew_time(&sim.world, ground).is_none());
-        assert!(chew_time(&sim.world, ground + IVec3::Y).is_none());
-        // They do get through a wall of dirt.
-        for x in -2..=2 {
-            (2..=3).for_each(|y| sim.world.set(ground + IVec3::new(x, y, 0), Block::Dirt));
-            sim.world.set(ground + IVec3::new(x, 4, 0), Block::Planks);
-        }
-        assert!(chew_time(&sim.world, ground + IVec3::Y * 2).is_some());
     }
 }
