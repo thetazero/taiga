@@ -40,7 +40,7 @@ pub const CART_FRAME: (Vec3, Vec3) = (Vec3::new(-0.48, 0.0, -0.52), Vec3::new(0.
 pub const CAR_FRAME: (Vec3, Vec3) = (Vec3::new(-0.95, 0.0, -1.75), Vec3::new(0.95, 0.62, 1.75));
 /// How high the sides of a train car are.
 pub const SIDES: f32 = 1.18;
-/// Where the engine in an engine car is, which is a bit bigger than one that's built into the world.
+/// Where the engine in an engine car is.
 pub const MOTOR: (Vec3, Vec3) = (Vec3::new(-0.575, 0.62, -1.7), Vec3::new(0.575, 1.77, 0.6));
 /// Where the link at an end of a car is clicked, from its middle: how far out that starts and ends, and how high.
 const LINK: (f32, f32, f32) = (1.7, 2.3, 0.9);
@@ -400,9 +400,9 @@ impl Sled {
         Body { width: WIDTH, ..self.body() }
     }
 
-    /// Whether someone or an engine is in it, which is higher than crates.
+    /// Whether someone is in it or it has a cab, which is higher than crates.
     pub(crate) fn is_high(&self) -> bool {
-        self.rider.is_some() || self.motor.is_some()
+        self.rider.is_some() || self.kind.is_engine()
     }
 
     /// Where the player in it is.
