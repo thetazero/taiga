@@ -296,6 +296,7 @@ impl Kind {
             Kind::Deer => (Meat::Game, 3 + (food * 2.0).round() as u32),
             Kind::Wolf | Kind::Beaver | Kind::Goose => (Meat::Game, 2),
             Kind::Bear => (Meat::Game, 3 + (food * 7.0).round() as u32),
+            // One that has just hatched. Bigger ones have more: see `dragons::yields`.
             Kind::IceDragon => (Meat::Game, 8),
             Kind::CaveSpider => (Meat::Game, 0),
         };
@@ -759,11 +760,17 @@ impl Animal {
     }
 
     /// What it's cut up into when it's dead: its meat, its fat, its bones, its skin and its feathers. The young give
-    /// little.
+    /// little, but for dragons, which give by their size at any age.
     pub fn gives(&self) -> [(Item, u32); 5] {
         let ((meat, meats), (skin, skins)) = (self.kind.meat(self.food), self.kind.skin());
         let (feather, feathers) = self.kind.feathers();
         let (fat, bones) = (self.kind.fat(self.food), self.kind.bones());
+        if self.kind == Kind::IceDragon {
+            let size = self.life.size(self.kind);
+            let [meats, bones] = [meats, bones].map(|count| dragons::yields(count, size, 3));
+            let skins = dragons::yields(skins, size, 2);
+            return [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers)];
+        }
         if !self.is_young() {
             return [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins), (feather, feathers)];
         }
