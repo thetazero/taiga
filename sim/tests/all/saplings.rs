@@ -8,8 +8,11 @@ use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 
+/// No more than these tests need, as loading it is most of the time they take.
+const RADIUS: i32 = 4;
+
 fn start() -> Sim {
-    let mut sim = common::new(5);
+    let mut sim = common::new(RADIUS);
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -31,9 +34,9 @@ fn tick(sim: &mut Sim, ticks: u32, input: &Input) {
 
 /// Be away for some years.
 fn later(sim: &Sim, years: f64) -> Sim {
-    let mut sim = common::load(&sim.save(), 5).unwrap();
+    let mut sim = common::load(&sim.save(), RADIUS).unwrap();
     sim.time += years * YEAR;
-    let mut sim = common::load(&sim.save(), 5).unwrap();
+    let mut sim = common::load(&sim.save(), RADIUS).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -133,12 +136,12 @@ fn a_clearing_grows_back() {
     let before = logs(&sim);
     sim.clear_trees(x, z, 12);
     assert!(before >= 8 && logs(&sim) == 0, "{before}");
-    let after = [1.0, 2.0, 4.0, 8.0].map(|years| logs(&later(&sim, years)));
+    let after = [2.0, 4.0, 8.0].map(|years| logs(&later(&sim, years)));
     println!("{before} trees, then {after:?}");
-    assert!(after[1] > 0 && after[2] >= before / 2 && after[3] <= before * 2, "{before} {after:?}");
+    assert!(after[0] > 0 && after[1] >= before / 2 && after[2] <= before * 2, "{before} {after:?}");
     // Nothing that grew falls apart, and all of it is saved.
     let mut grown = later(&sim, 4.0);
-    let saved = common::load(&grown.save(), 5).unwrap();
+    let saved = common::load(&grown.save(), RADIUS).unwrap();
     let trees = logs(&grown);
     tick(&mut grown, 600, &Input::default());
     assert!(grown.falling_blocks.is_empty() && logs(&grown) == trees);
@@ -158,7 +161,7 @@ fn woods_hold_themselves_in_check() {
     let sim = start();
     // As if they had been seen when the world was new.
     let chunks = taiga_sim::ChunkPos::containing(sim.player.pos).within(5);
-    let mut sim = common::load(&sim.save(), 5).unwrap();
+    let mut sim = common::load(&sim.save(), RADIUS).unwrap();
     sim.time += 3.0 * YEAR;
     let mut save = sim.save();
     for pos in chunks {

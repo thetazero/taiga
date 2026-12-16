@@ -520,7 +520,7 @@ impl Sim {
         let weather = self.weather();
         let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
         self.crates.retain(|&p, stored| {
-            let block = world.at(p);
+            let block = world.at(p).map(Block::in_spruce);
             let around = Around {
                 block,
                 temperature: stored.temperature(p, world, heat, fires, &weather),
@@ -630,7 +630,7 @@ impl Sim {
         // It goes out.
         let item = held.put_out();
         // Sleds and boats have crates.
-        let block = if let Holder::Block(p) = holder { self.world.at(p) } else { None };
+        let block = if let Holder::Block(p) = holder { self.world.at(p).map(Block::in_spruce) } else { None };
         let is_driven = matches!(holder, Holder::Block(p) if self.world.driven_from(p).is_some());
         let fits = match block {
             Some(Block::Rack) => item.can_hang(),
@@ -687,7 +687,7 @@ impl Sim {
     }
 
     /// What's in the crate, the cast, the pot or the mill, or on the rack, that the player is looking at, and which of
-    /// those it is, if they can reach it.
+    /// those it is, of spruce, if they can reach it.
     pub fn stored_in_reach(&self) -> Option<(Block, &Stored)> {
         if self.animal_in_reach().is_some() {
             return None;
@@ -700,7 +700,7 @@ impl Sim {
         }
         let p = self.target()?.pos;
         let block = self.world.at(p).filter(|b| b.holds_things() && self.world.buried(p) < 8)?;
-        Some((block, self.crates.get(&p)?))
+        Some((block.in_spruce(), self.crates.get(&p)?))
     }
 
     /// Whether something can be put in what's there, or taken out. A mill that nothing drives is turned by hand, and only
@@ -772,7 +772,7 @@ impl Sim {
 
     /// Whether it's a crate with something in it, which is too much to take along.
     pub(crate) fn is_full_crate(&self, p: IVec3) -> bool {
-        self.world.at(p) == Some(Block::Crate) && self.crates.contains_key(&p)
+        self.world.at(p).map(Block::in_spruce) == Some(Block::Crate) && self.crates.contains_key(&p)
     }
 }
 

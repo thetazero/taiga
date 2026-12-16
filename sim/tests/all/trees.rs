@@ -30,6 +30,12 @@ fn flat(sim: &mut Sim) -> IVec3 {
     middle
 }
 
+/// They may have leaves already, if they fell through some.
+fn hold(sim: &mut Sim, tool: Item) {
+    sim.inventory.add(tool, 1);
+    assert!(sim.inventory.take_in_hand(tool));
+}
+
 /// A tree that grew near the player.
 fn near(sim: &Sim, species: Species) -> Tree {
     let cell = |v: f32| (v as i32).div_euclid(TREE_CELL);
@@ -119,15 +125,13 @@ fn a_birch_in_snow_is_still_a_tree() {
     run(&mut sim, 2, &Input::default());
     let buried = sim.world.buried(base);
     assert!(buried > 0, "there's snow around it");
-    sim.inventory.add(Item::Shovel, 1);
+    hold(&mut sim, Item::Shovel);
     sim.player.look_at(base.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
     run(&mut sim, 7, &DIG);
     assert!(sim.world.buried(base) < buried && sim.world.at(base) == Some(Block::ThinBirchLog), "only the snow");
     let buried = sim.world.buried(base);
 
-    sim.inventory.add(Item::Hatchet, 1);
-    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == Item::Hatchet));
-    sim.inventory.select(slot.unwrap());
+    hold(&mut sim, Item::Hatchet);
     sim.player.look_at((base + IVec3::Y).as_vec3() + 0.5);
     run(&mut sim, 60 * 6, &DIG);
     fetch(&mut sim);
@@ -186,7 +190,7 @@ fn at_a_birch(sim: &mut Sim) -> IVec3 {
         sim.world.set(base + IVec3::new(x, -1, 0), Block::Dirt);
     }
     sim.player.pos = Point::from(base.as_vec3() + Vec3::new(2.5, 0.0, 0.5));
-    sim.inventory.add(Item::Hatchet, 1);
+    hold(sim, Item::Hatchet);
     run(sim, 2, &Input::default());
     sim.player.look_at((base + IVec3::Y).as_vec3() + 0.5);
     base + IVec3::Y

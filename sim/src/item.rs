@@ -5,6 +5,7 @@ use crate::food::{Batch, Pile};
 use crate::hash::HashMap;
 use crate::metal::{Metal, Tool};
 use crate::milk::Vessel;
+use crate::wood::Wood;
 use crate::{Berry, Block};
 use Need::{Any, One};
 use serde::{Deserialize, Serialize};
@@ -1433,6 +1434,42 @@ const PLANKS_FROM_LOGS: &[Recipe] = planks!(
     ThinBirchLog: 2 BirchPlanks
 );
 
+/// What's made of planks, of those of each wood.
+macro_rules! of_each_wood {
+    ($group:ident $count:literal, $made:ident, $planks:ident $n:literal $(, $item:ident $of_it:literal)*) => {
+        Recipe {
+            group: Group::$group,
+            makes: (Item::Block(Block::$made), $count),
+            needs: &[(One(Item::Block(Block::$planks)), $n) $(, (One(Item::$item), $of_it))*],
+        }
+    };
+    (
+        $group:ident $count:literal [$spruce:ident $pine:ident $larch:ident $birch:ident $dead:ident]:
+        planks $n:literal $(, $item:ident $of_it:literal)?
+    ) => {
+        [
+            of_each_wood!($group $count, $spruce, Planks $n $(, $item $of_it)?),
+            of_each_wood!($group $count, $pine, PinePlanks $n $(, $item $of_it)?),
+            of_each_wood!($group $count, $larch, LarchPlanks $n $(, $item $of_it)?),
+            of_each_wood!($group $count, $birch, BirchPlanks $n $(, $item $of_it)?),
+            of_each_wood!($group $count, $dead, DeadPlanks $n $(, $item $of_it)?),
+        ]
+    };
+}
+
+const WOODEN: [[Recipe; Wood::ALL.len()]; 10] = [
+    of_each_wood!(Building 4 [Stairs PineStairs LarchStairs BirchStairs DeadStairs]: planks 3),
+    of_each_wood!(Building 2 [Slab PineSlab LarchSlab BirchSlab DeadSlab]: planks 1),
+    of_each_wood!(Building 1 [Door PineDoor LarchDoor BirchDoor DeadDoor]: planks 3),
+    of_each_wood!(Building 1 [Window PineWindow LarchWindow BirchWindow DeadWindow]: planks 2, Rawhide 1),
+    of_each_wood!(Building 3 [Ladder PineLadder LarchLadder BirchLadder DeadLadder]: planks 3, Fiber 3),
+    of_each_wood!(Building 2 [Fence PineFence LarchFence BirchFence DeadFence]: planks 1, Stick 2),
+    of_each_wood!(Building 1 [Gate PineGate LarchGate BirchGate DeadGate]: planks 2, Stick 2),
+    of_each_wood!(Home 1 [Crate PineCrate LarchCrate BirchCrate DeadCrate]: planks 4, Stick 2),
+    of_each_wood!(Home 1 [Chest PineChest LarchChest BirchChest DeadChest]: planks 6, Fiber 4),
+    of_each_wood!(Home 1 [Rack PineRack LarchRack BirchRack DeadRack]: planks 2, Fiber 2),
+];
+
 /// The armor of each metal.
 macro_rules! armor {
     ($($metal:ident)*) => {
@@ -1447,8 +1484,12 @@ macro_rules! armor {
 const METAL_ARMOR: [Recipe; Metal::ALL.len()] = armor!(Copper Iron Steel Titanium Mystery);
 
 pub const RECIPES: &[Recipe] = &{
-    let parts = [PLANKS_FROM_LOGS, SIMPLE, METAL_TOOLS.as_flattened(), &METAL_ARMOR];
-    const COUNT: usize = PLANKS_FROM_LOGS.len() + SIMPLE.len() + METAL_TOOLS.as_flattened().len() + METAL_ARMOR.len();
+    let parts = [PLANKS_FROM_LOGS, WOODEN.as_flattened(), SIMPLE, METAL_TOOLS.as_flattened(), &METAL_ARMOR];
+    const COUNT: usize = PLANKS_FROM_LOGS.len()
+        + WOODEN.as_flattened().len()
+        + SIMPLE.len()
+        + METAL_TOOLS.as_flattened().len()
+        + METAL_ARMOR.len();
     let mut all = [SIMPLE[0]; COUNT];
     let (mut i, mut part) = (0, 0);
     while part < parts.len() {
@@ -1462,7 +1503,7 @@ pub const RECIPES: &[Recipe] = &{
     all
 };
 
-/// All but planks, and the tools and armor of metal.
+/// All but planks, what comes in each kind of them, and the tools and armor of metal.
 const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(One(Item::Block(Block::Stone)), 1)] },
@@ -1496,14 +1537,6 @@ const SIMPLE: &[Recipe] = &[
         group: Group::Building,
         makes: (Item::Block(Block::PackedSnow), 1),
         needs: &[(One(Item::Block(Block::Snow1)), 8)],
-    },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Stairs), 4), needs: &[(Any(&PLANKS), 3)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Slab), 2), needs: &[(Any(&PLANKS), 1)] },
-    Recipe { group: Group::Building, makes: (Item::Block(Block::Door), 1), needs: &[(Any(&PLANKS), 3)] },
-    Recipe {
-        group: Group::Building,
-        makes: (Item::Block(Block::Window), 1),
-        needs: &[(One(Item::Rawhide), 1), (One(Item::Stick), 4)],
     },
     Recipe { group: Group::Tools, makes: (TORCH, 1), needs: &[(One(Item::BirchBark), 1), (One(Item::Stick), 1)] },
     Recipe { group: Group::Tools, makes: (CANDLE, 6), needs: &[(One(Item::Wax), 1), (One(Item::Linen), 1)] },
@@ -1592,43 +1625,12 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::LargeEngine), 1),
         needs: &[(One(STEEL), 24), (One(AXLE), 1)],
     },
-    // Of sticks, so that it's there before there's an axe.
-    Recipe {
-        group: Group::Building,
-        makes: (Item::Block(Block::Ladder), 3),
-        needs: &[(One(Item::Stick), 6), (One(Item::Fiber), 3)],
-    },
-    Recipe {
-        group: Group::Building,
-        makes: (Item::Block(Block::Fence), 2),
-        needs: &[(Any(&PLANKS), 1), (One(Item::Stick), 2)],
-    },
-    Recipe {
-        group: Group::Building,
-        makes: (Item::Block(Block::Gate), 1),
-        needs: &[(Any(&PLANKS), 2), (One(Item::Stick), 2)],
-    },
     Recipe { group: Group::Building, makes: (Item::Block(Block::ClayStairs), 4), needs: &[(One(CLAY_BRICKS), 3)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::ClaySlab), 2), needs: &[(One(CLAY_BRICKS), 1)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::ClayWall), 2), needs: &[(One(CLAY_BRICKS), 1)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::StoneStairs), 4), needs: &[(One(STONE_BRICKS), 3)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::StoneSlab), 2), needs: &[(One(STONE_BRICKS), 1)] },
     Recipe { group: Group::Building, makes: (Item::Block(Block::StoneWall), 2), needs: &[(One(STONE_BRICKS), 1)] },
-    Recipe {
-        group: Group::Home,
-        makes: (Item::Block(Block::Crate), 1),
-        needs: &[(Any(&PLANKS), 4), (One(Item::Stick), 2)],
-    },
-    Recipe {
-        group: Group::Home,
-        makes: (Item::Block(Block::Chest), 1),
-        needs: &[(Any(&PLANKS), 6), (One(Item::Fiber), 4)],
-    },
-    Recipe {
-        group: Group::Home,
-        makes: (Item::Block(Block::Rack), 1),
-        needs: &[(One(Item::Stick), 4), (One(Item::Fiber), 2)],
-    },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Mill), 1),

@@ -39,6 +39,7 @@ pub(super) fn material(block: Block) -> Option<Material> {
 }
 
 fn find_material(block: Block) -> Option<Material> {
+    let block = block.in_spruce();
     let (conductivity, mass) = match block {
         _ if block.is_water() => (0.6, WATER_MASS),
         _ if block.is_any_ice() => (ICE_CONDUCTIVITY, 25.0 * f32::from(block.ice_layers().unwrap_or(8))),
@@ -100,8 +101,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_planks_keep_heat_in_as_well() {
+    fn every_wood_keeps_heat_in_as_well() {
         let about = |block| material(block).map(|m| (m.conductivity, m.mass));
-        assert!(Block::ALL.iter().filter(|b| b.is_planks()).all(|&b| about(b) == about(Block::Planks)));
+        assert!(Block::ALL.iter().all(|&b| about(b) == about(b.in_spruce())));
     }
 }

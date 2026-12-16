@@ -253,7 +253,7 @@ mod tests {
     fn some_are_flooded_and_some_are_not() {
         let is_wet = |seed: u32, c: &Crater| {
             let near = (0..16).map(|i| c.middle + Vec2::from_angle(i as f32 / 16.0 * TAU) * c.radius * 0.3);
-            near.filter(|p| generate::is_wet(seed, p.x as i32, p.y as i32)).count() >= 8
+            near.filter(|p| generate::glimpse(seed, p.x as i32, p.y as i32).is_wet()).count() >= 8
         };
         let craters: Vec<_> = (1..4).flat_map(|s| all(s).iter().map(|c| is_wet(s, c)).collect::<Vec<_>>()).collect();
         let wet = craters.iter().filter(|w| **w).count();

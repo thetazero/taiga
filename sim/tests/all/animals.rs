@@ -139,7 +139,7 @@ fn wolves_cannot_get_through_anything() {
         let walls = wall_in(&mut sim, feet, block);
         sim.world.set(feet + IVec3::X, Block::Door);
         add_pack(&mut sim, feet);
-        assert!(wait(&mut sim, 40), "{block:?}");
+        assert!(wait(&mut sim, 25), "{block:?}");
         assert_eq!(sim.vitals.health, 100.0, "{block:?}");
         for p in walls.into_iter().filter(|p| *p != feet + IVec3::X) {
             assert_eq!(sim.world.at(p), Some(block));

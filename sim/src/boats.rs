@@ -31,8 +31,6 @@ const BEARS: f32 = 45.0;
 const END_BEARS: f32 = 20.0;
 /// How deep it's in the water with nothing in it, at least.
 const SHALLOWEST: f32 = 0.08;
-/// The weight of the player, without what they carry.
-pub(crate) const BODY: f32 = 8.0;
 /// How uneven a load tips it over: about all of it on one side.
 const TIPS: f32 = 0.25;
 /// The most that any one thing in it adds to that, also the player: no two of them tip it.
@@ -117,6 +115,15 @@ pub enum Fitting {
 }
 
 impl Fitting {
+    /// What's put in a boat as it is in hand, if it's for that.
+    fn of(item: Item) -> Option<Self> {
+        match item {
+            Item::Seat => Some(Fitting::Seat),
+            Item::Block(block) if block.in_spruce() == Block::Crate => Loaded::of(block).map(Fitting::Crate),
+            _ => None,
+        }
+    }
+
     fn weight(&self) -> f32 {
         match self {
             Fitting::Seat => Item::Seat.weight(),
@@ -362,7 +369,7 @@ impl Boat {
     }
 
     /// What bumps into things, and the section that each is of.
-    fn bodies(&self) -> Vec<(usize, Body)> {
+    pub(crate) fn bodies(&self) -> Vec<(usize, Body)> {
         let turn = Quat::from_rotation_y(-self.yaw);
         let mut bodies = Vec::new();
         for (i, s) in self.sections.iter().enumerate() {
@@ -985,7 +992,7 @@ impl Sim {
                     standing.push((someone.id, stood));
                 }
                 let at = seat.or(rides.then_some(stood));
-                bears.extend(at.map(|at| (at, BODY + someone.inventory.weight())));
+                bears.extend(at.map(|at| (at, someone.inventory.weight_with_body())));
                 if seat.is_some() && someone.is_up {
                     input.walk += someone.input.walk;
                     input.run |= someone.input.run;
@@ -1091,7 +1098,7 @@ impl Sim {
                 }
                 let from = boat.place(boat.room_at(s, n)) + Vec3::Y * 0.4;
                 if let Some(Fitting::Crate(loaded)) = boat.sections[s].room[n].take() {
-                    self.drop_item(Item::Block(Block::Crate), Batch { rot: 0.0, count: 1 }, from);
+                    self.drop_item(Item::Block(loaded.block()), Batch { rot: 0.0, count: 1 }, from);
                     if let Some(stored) = loaded.stored {
                         self.spill_stored(stored, from);
                     }
@@ -1310,7 +1317,7 @@ impl Sim {
                 }
                 added
             }
-            Item::Seat | Item::Block(Block::Crate) => {
+            _ if let Some(fitting) = Fitting::of(item) => {
                 let pointed = match part {
                     BoatPart::Floor(s, n) | BoatPart::Fitting(s, n) => Some((s, n)),
                     BoatPart::Side(_) => None,
@@ -1321,7 +1328,6 @@ impl Sim {
                 let Some((s, n)) = room else { return !matches!(part, BoatPart::Fitting(..)) };
                 let added = self.inventory.take(item, 1);
                 if added {
-                    let fitting = if item == Item::Seat { Fitting::Seat } else { Fitting::Crate(Loaded::default()) };
                     boat.sections[s].room[n] = Some(fitting);
                 }
                 added
@@ -1391,7 +1397,8 @@ impl Sim {
                 }
                 match self.boats[i].sections[s].room[n].take() {
                     Some(Fitting::Seat) => (Item::Seat, 1),
-                    _ => (Item::Block(Block::Crate), 1),
+                    Some(Fitting::Crate(loaded)) => (Item::Block(loaded.block()), 1),
+                    None => return false,
                 }
             }
             _ => {
@@ -1433,7 +1440,8 @@ impl Sim {
 
     /// Put a crate that's in the world there, with what's in it.
     pub(crate) fn load_boat(&mut self, (i, s, n): (usize, usize, usize), p: IVec3) {
-        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(self.take_up(p, Block::Crate)));
+        let Some(block) = self.world.at(p) else { return };
+        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(self.take_up(p, block)));
     }
 }
 

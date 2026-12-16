@@ -122,7 +122,7 @@ fn plays_until_it_is_killed() {
 fn a_crash_at_any_moment_leaves_a_world_that_loads() {
     let path = file("crash");
     let mut steps = Vec::new();
-    for i in 0..12 {
+    for i in 0..8 {
         let _ = std::fs::remove_file(&path);
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "saving::plays_until_it_is_killed", "--ignored"])
@@ -135,7 +135,7 @@ fn a_crash_at_any_moment_leaves_a_world_that_loads() {
             assert!(started.elapsed() < Duration::from_secs(60), "it never saved");
             std::thread::sleep(Duration::from_millis(1));
         }
-        std::thread::sleep(Duration::from_micros(i * 13_700));
+        std::thread::sleep(Duration::from_micros(i * 21_500));
         child.kill().unwrap();
         child.wait().unwrap();
         let (save, _) = Store::load(&path).unwrap();

@@ -78,7 +78,10 @@ impl World {
         let shape = self.shape(p);
         match self.at(p) {
             // Or else they'd be hard to use. But snow around them is wider.
-            Some(block) if (matches!(block, Block::Gate | Block::Rack) || block.is_ladder()) && self.buried(p) == 0 => {
+            Some(block)
+                if (matches!(block.in_spruce(), Block::Gate | Block::Rack) || block.is_ladder())
+                    && self.buried(p) == 0 =>
+            {
                 shape.into_iter().reduce(Part::around).into_iter().collect()
             }
             _ => shape,
@@ -106,6 +109,7 @@ pub fn in_snow(mut parts: Vec<Part>, layers: u8) -> Vec<Part> {
 /// The parts of a block at a position. `next` is the block that's some way from it. New blocks fill their cell until
 /// it's said here that they don't, and a test compares that with how they're drawn.
 pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
+    let block = block.in_spruce();
     match block {
         Block::Air | Block::Water | Block::ThinIce => vec![],
         _ if block.is_litter() => vec![],
@@ -136,7 +140,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
-        _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y) == block),
+        _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
         _ if block.is_door() => door(block, next),
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
@@ -494,7 +498,7 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
 
 /// A post, and rails to what's next to it. No top is level with snow around it, which would flicker.
 fn fence(next: impl Fn(IVec3) -> Block) -> Vec<Part> {
-    let stacked = next(IVec3::Y) == Block::Fence;
+    let stacked = next(IVec3::Y).in_spruce() == Block::Fence;
     let top = if stacked { 1.0 } else { 0.97 };
     let post = Part::new(Vec3::new(0.375, 0.0, 0.375), Vec3::new(0.625, top, 0.625));
     let mut parts = vec![Part { capped: !stacked, ..post }];
@@ -581,7 +585,7 @@ fn gate(open: bool, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
 
 /// Whether the bar of a rack is along x, rather than z: in line with the racks next to it.
 pub fn is_rack_along_x(next: impl Fn(IVec3) -> Block) -> bool {
-    let racks = |side: IVec3| [side, -side].into_iter().filter(|&side| next(side) == Block::Rack).count();
+    let racks = |side: IVec3| [side, -side].into_iter().filter(|&side| next(side).in_spruce() == Block::Rack).count();
     racks(IVec3::X) >= racks(IVec3::Z)
 }
 

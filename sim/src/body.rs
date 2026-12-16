@@ -6,6 +6,8 @@ use glam::{IVec3, Vec3};
 
 /// Kept between a body and what it touches, so rounding never puts it inside.
 pub(crate) const GAP: f32 = 0.001;
+/// How close to it what something rests on is.
+const NEAR: f32 = 0.01;
 /// What's walked up without jumping, like snow.
 pub(crate) const STEP: f32 = 0.51;
 
@@ -166,6 +168,26 @@ impl Body {
             }
         }
         free
+    }
+
+    /// The cells that what's right under it is in, and how much of it is on each.
+    pub fn rests_on(&self, world: &World) -> Vec<(IVec3, f32)> {
+        let (base, min, max) = self.local();
+        let (lo, hi) = ((min - Vec3::Y * NEAR).floor().as_ivec3(), max.floor().as_ivec3());
+        let mut found = Vec::new();
+        // From one lower, because fences are higher than their block.
+        for (x, y) in (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=min.y.floor() as i32).map(move |y| (x, y))) {
+            for cell in (lo.z..=hi.z).map(|z| IVec3::new(x, y, z)) {
+                let parts = world.obstacles(base + cell, cell.as_vec3(), self.sinks);
+                let under = |part: &Part| part.min.y < min.y && part.max.y > min.y - NEAR;
+                let over = |part: Part| (max.min(part.max) - min.max(part.min)).with_y(0.0).max(Vec3::ZERO);
+                let area: f32 = parts.filter(under).map(over).map(|over| over.x * over.z).sum();
+                if area > 0.0 {
+                    found.push((base + cell, area));
+                }
+            }
+        }
+        found
     }
 
     /// The cells with something solid in them that it's inside of.

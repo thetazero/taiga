@@ -868,7 +868,7 @@ impl World {
             self.at(p).is_some_and(|b| {
                 // An open gate too: drifts don't depend on whether it's open when they're added to, or melt.
                 (b.is_solid() && !b.is_snow() && !b.is_dug_out() && !b.is_shed() && b != Block::Lodge)
-                    || b == Block::OpenGate
+                    || b.in_spruce() == Block::OpenGate
             })
         };
         // The wind goes around what's only a block wide.
