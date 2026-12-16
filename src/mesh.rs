@@ -1387,7 +1387,7 @@ mod tests {
 
     #[test]
     fn every_wood_has_the_same_shapes() {
-        let corners = |block| alone(&[(P, block)]).iter().map(|v| v.pos).collect::<Vec<_>>();
+        let corners = |block| alone(&[(IVec3::ZERO, block)]).iter().map(|v| v.pos).collect::<Vec<_>>();
         for &block in Block::ALL.iter().filter(|b| b.in_spruce() != **b) {
             assert!(corners(block) == corners(block.in_spruce()), "{block:?}");
         }
