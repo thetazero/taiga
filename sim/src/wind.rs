@@ -2,6 +2,7 @@
 //! creak. How hard it blows on average is up to the weather (`climate.rs`).
 
 use crate::chunk::SIZE;
+use crate::hash::HashMap;
 use crate::heat::is_indoors;
 use crate::noise::{noise, place_hash01, smoothstep};
 use crate::places::Places;
@@ -134,6 +135,8 @@ struct Trunk {
 pub(crate) struct Moved {
     doors: Places<IVec3, Door>,
     trunks: Places<IVec3, Trunk>,
+    /// The `stamp` each chunk had when those in it were looked for: until it changes, they're all that's there.
+    seen: HashMap<ChunkPos, u64>,
     /// Which of the chunks around is looked through next.
     next: i32,
 }
@@ -173,40 +176,51 @@ impl Moved {
 
     pub(crate) fn learn(&mut self, swung: Vec<(IVec3, Door)>) {
         self.doors = swung.into_iter().collect();
+        self.seen.clear();
     }
 
     pub(crate) fn hold_still(&mut self) {
         self.doors.values_mut().for_each(|door| door.previous_angle = door.angle);
     }
 
-    /// Find what there is to move in a chunk.
+    /// Find what there is to move in a chunk, and which of its doors the wind gets to.
     fn look_through(&mut self, world: &World, pos: ChunkPos, chunk: &Chunk) {
         let is_here = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos;
-        let (mut doors, mut trunks) = (Vec::new(), Places::default());
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
-            let column = chunk.under_sky(x, z);
-            // Most have neither. Looking at all of it is quicker than stopping at the first.
-            if !column.iter().fold(false, |moves, b| moves | b.is_leaves() | b.is_door()) {
-                continue;
+        if self.seen.insert(pos, chunk.stamp()) != Some(chunk.stamp()) {
+            let (doors, trunks) = find(pos, chunk);
+            self.trunks.retain(|p, _| !is_here(p) || trunks.contains_key(p));
+            for (p, logs) in trunks {
+                self.trunks.entry(p).or_default().logs = logs;
             }
-            let at = |y: usize| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z);
-            trunks.extend(trunk(column).map(|(y, logs)| (at(y), logs)));
-            let lower = |b: &Block| b.is_door() && !b.is_door_top();
-            doors.extend(column.iter().enumerate().filter(|(_, b)| lower(b)).map(|(y, _)| at(y)));
+            for p in doors {
+                let open = world.at(p).unwrap_or_default().is_open_door();
+                let door = Door { open, exposed: false, angle: 0.0, previous_angle: 0.0, speed: 0.0 };
+                self.doors.entry(p).or_insert(door);
+            }
         }
-        self.trunks.retain(|p, _| !is_here(p) || trunks.contains_key(p));
-        for (p, logs) in trunks {
-            self.trunks.entry(p).or_default().logs = logs;
-        }
-        for p in doors {
-            let block = world.at(p).unwrap_or_default();
-            let open = block.is_open_door();
-            let out = hung(world, p, block).out;
-            let exposed = [out, -out].into_iter().any(|side| !is_indoors(world, p + side));
-            let door = Door { open, exposed, angle: 0.0, previous_angle: 0.0, speed: 0.0 };
-            self.doors.entry(p).or_insert(door).exposed = exposed;
+        // What's around them may have changed.
+        for (&p, door) in self.doors.iter_mut().filter(|(p, _)| is_here(p)) {
+            let out = hung(world, p, world.at(p).unwrap_or_default()).out;
+            door.exposed = [out, -out].into_iter().any(|side| !is_indoors(world, p + side));
         }
     }
+}
+
+/// The lower halves of the doors in a chunk, and its trees that bend, with how many logs they have.
+fn find(pos: ChunkPos, chunk: &Chunk) -> (Vec<IVec3>, Places<IVec3, usize>) {
+    let (mut doors, mut trunks) = (Vec::new(), Places::default());
+    for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        let column = chunk.under_sky(x, z);
+        // Most have neither. Looking at all of it is quicker than stopping at the first.
+        if !column.iter().fold(false, |moves, b| moves | b.is_leaves() | b.is_door()) {
+            continue;
+        }
+        let at = |y: usize| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z);
+        trunks.extend(trunk(column).map(|(y, logs)| (at(y), logs)));
+        let lower = |b: &Block| b.is_door() && !b.is_door_top();
+        doors.extend(column.iter().enumerate().filter(|(_, b)| lower(b)).map(|(y, _)| at(y)));
+    }
+    (doors, trunks)
 }
 
 /// How far what's in the air where the player is has gone since the world was opened, along x and z.
@@ -230,11 +244,12 @@ impl Sim {
                 moved.look_through(&self.world, pos, chunk);
             }
         }
-        let is_near = |p: &IVec3| {
-            let pos = ChunkPos::of_block(p.x, p.z);
+        let is_chunk_near = |pos: ChunkPos| {
             let reaches = |here: &ChunkPos| here.is_within(pos, REACH);
             centers.iter().any(reaches) && self.world.chunk(pos).is_some()
         };
+        let is_near = |p: &IVec3| is_chunk_near(ChunkPos::of_block(p.x, p.z));
+        moved.seen.retain(|&pos, _| is_chunk_near(pos));
         moved.trunks.retain(|p, _| is_near(p));
         moved.doors.retain(|p, _| is_near(p) && self.world.at(*p).is_some_and(|b| b.is_door() && !b.is_door_top()));
 
@@ -376,5 +391,23 @@ mod tests {
         assert!(off(2.0) < 0.5 * off(0.0), "{} {}", off(2.0), off(0.0));
         // It's the same all the way around the world.
         assert!((at(5.0, 3.0) - at(5.0, 3.0 + AROUND as f32)).abs() < 0.03);
+    }
+
+    #[test]
+    fn doors_are_found_when_their_chunk_changes() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let (pos, p) = (ChunkPos::of_block(2, 2), IVec3::new(2, crate::made::GROUND + 20, 2));
+        let mut moved = Moved::default();
+        let mut finds = |world: &World| {
+            moved.look_through(world, pos, world.chunk(pos).unwrap());
+            moved.doors.get(&p).map(|door| door.exposed)
+        };
+        assert_eq!(finds(&world), None);
+        assert_eq!(finds(&world), None);
+        world.set(p, Block::Door);
+        assert_eq!(finds(&world), Some(true));
+        // It's kept although nothing has changed since.
+        assert_eq!(finds(&world), Some(true));
     }
 }

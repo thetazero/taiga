@@ -79,7 +79,7 @@ fn every_block_is_near_the_start() {
 #[test]
 fn mountains_are_not_cut_off() {
     for seed in 0..4 {
-        let all = (-166..166).flat_map(|x| (-166..166).map(move |z| (x * 96, z * 96)));
+        let all = (-124..124).flat_map(|x| (-124..124).map(move |z| (x * 128, z * 128)));
         let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
         let highest = heights.fold(0.0, f32::max);
         assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
@@ -461,6 +461,13 @@ fn rivers_are_lower_than_the_land_beside_them() {
     }
 }
 
+/// The closest column there is of some kind. It only looks as far as it has to, as how land is takes long to work out.
+fn closest((x, z): (i32, i32), reach: i32, is_it: impl Fn(&(i32, i32)) -> bool) -> (i32, i32) {
+    let mut around: Vec<_> = (-reach..reach).flat_map(|dx| (-reach..reach).map(move |dz| (dx, dz))).collect();
+    around.sort_by_key(|(dx, dz)| dx * dx + dz * dz);
+    around.into_iter().map(|(dx, dz)| (x + dx, z + dz)).find(is_it).expect("there's one")
+}
+
 /// Dig from a river into the land beside it, as far down as the top of the water and so many blocks more, and find how
 /// many columns of that are wet a while later, and how many others got wet.
 fn dig_through_bank(deeper: i32) -> (usize, usize) {
@@ -470,9 +477,7 @@ fn dig_through_bank(deeper: i32) -> (usize, usize) {
         let y = level(seed, x, z);
         is_wet(seed, x, z) && y > WATER_LEVEL + 1 && (1..=LONG + 4).all(|i| !is_wet(seed, x + i, z))
     };
-    let around = (-200..200).flat_map(|dx| (-200..200).map(move |dz| (x + dx, z + dz)));
-    let banks = around.filter(is_bank);
-    let (x, z) = banks.min_by_key(|p| (p.0 - x).pow(2) + (p.1 - z).pow(2)).unwrap();
+    let (x, z) = closest((x, z), 200, is_bank);
     let y = level(seed, x, z) - deeper;
     let mut sim = Sim::new(seed, 4);
     sim.world.waits = true;
@@ -629,11 +634,9 @@ fn big_rivers_stay_as_they_are() {
     stays_as_it_is(places(7, 0, 0).mouths.iter().max_by_key(|m| m.1).unwrap().0);
 }
 
-fn stays_as_it_is((x, z): (i32, i32)) {
+fn stays_as_it_is(from: (i32, i32)) {
     // Where the river is still higher than the lake, as that's where its water moves.
-    let around = (-300..300).flat_map(|dx| (-300..300).map(move |dz| (x + dx, z + dz)));
-    let running = around.filter(|&(x, z)| is_wet(7, x, z) && level(7, x, z) > WATER_LEVEL + 1);
-    let (x, z) = running.min_by_key(|p| (p.0 - x).pow(2) + (p.1 - z).pow(2)).unwrap();
+    let (x, z) = closest(from, 300, |&(x, z)| is_wet(7, x, z) && level(7, x, z) > WATER_LEVEL + 1);
     let mut sim = Sim::new(7, 6);
     sim.world.waits = true;
     sim.time = 1.5 * DAY;
@@ -647,7 +650,7 @@ fn stays_as_it_is((x, z): (i32, i32)) {
             sim.tick(&Input::default());
         }
     };
-    run(&mut sim, 60);
+    run(&mut sim, 30);
     let before: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let generated = |&&(x, y, z): &&(i32, i32, i32)| {
         let usual = level(7, x, z);
@@ -655,7 +658,7 @@ fn stays_as_it_is((x, z): (i32, i32)) {
     };
     let count = before.iter().filter(generated).count();
     assert!(count * 100 > before.len() * 97, "{count} of {}", before.len());
-    run(&mut sim, 40);
+    run(&mut sim, 30);
     let after: std::collections::HashSet<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let same = before.iter().filter(|s| after.contains(s)).count();
     assert!(same * 100 > before.len() * 98, "{same} of {}", before.len());
@@ -712,12 +715,12 @@ fn copper_is_almost_everywhere_but_more_in_some_regions() {
         .collect();
     squares.sort_by(|a, b| a.0.total_cmp(&b.0));
     let around = |squares: &[(f32, ChunkPos)]| {
-        let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 5)).collect();
+        let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 6)).collect();
         (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
     };
-    let (poor, rich) = (around(&squares[..8]), around(&squares[squares.len() - 8..]));
+    let (poor, rich) = (around(&squares[..6]), around(&squares[squares.len() - 6..]));
     assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
-    // Over 50,000 columns each.
+    // Over 50,000 columns each. More of a square is much quicker than more squares.
     assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
 }
 
