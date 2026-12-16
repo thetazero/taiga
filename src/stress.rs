@@ -40,6 +40,14 @@ fn place(pos: ChunkPos) -> (i32, i32) {
     (pos.x.rem_euclid(CHUNKS), pos.z.rem_euclid(CHUNKS))
 }
 
+/// The chunks where stress may be different once a block is.
+fn in_reach(at: IVec3) -> impl Iterator<Item = ChunkPos> {
+    // Its own may be between those.
+    const _: () = assert!(REACH <= SIZE);
+    let by = [-REACH, 0, REACH];
+    by.into_iter().flat_map(move |x| by.map(|z| ChunkPos::of_block(at.x + x, at.z + z)))
+}
+
 impl Stress {
     /// Returns what to ask to catch up with the simulation.
     pub fn ask(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture, sim: &Sim) -> Option<Question> {
@@ -56,9 +64,7 @@ impl Stress {
             return None;
         }
         for change in &log[self.log_seen.min(log.len())..] {
-            for (dx, dz) in [(-REACH, -REACH), (-REACH, REACH), (REACH, -REACH), (REACH, REACH)] {
-                self.stale.insert(ChunkPos::of_block(change.at.x + dx, change.at.z + dz));
-            }
+            self.stale.extend(in_reach(change.at));
         }
         self.log_seen = log.len();
 
@@ -169,4 +175,19 @@ pub fn texture(device: &wgpu::Device) -> wgpu::Texture {
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_change_is_noticed_in_every_chunk_that_it_reaches() {
+        for at in (0..SIZE).map(|v| IVec3::new(v, 60, SIZE - 1 - v)) {
+            let found: HashSet<_> = in_reach(at).collect();
+            let reached = (-REACH..=REACH).flat_map(|x| (-REACH..=REACH).map(move |z| (x, z)));
+            let reached: HashSet<_> = reached.map(|(x, z)| ChunkPos::of_block(at.x + x, at.z + z)).collect();
+            assert!(found == reached, "{at}");
+        }
+    }
 }

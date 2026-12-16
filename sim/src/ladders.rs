@@ -83,21 +83,6 @@ impl World {
             self.unhung.extend(on_it);
         }
     }
-
-    /// A block changed. If water took what was put there, that isn't lost.
-    pub(crate) fn wash_away(&mut self, p: IVec3, before: Block, after: Block) {
-        if after.is_water() && (before.is_ladder() || before.rails().is_some() || before.is_campfire()) {
-            self.loose.push((p, before.as_carried()));
-        }
-    }
-
-    /// What was under a cell is gone. Rails and campfires come loose then.
-    pub(crate) fn loosen(&mut self, p: IVec3) {
-        if let Some(block) = self.at(p).filter(|b| b.rails().is_some() || b.is_campfire()) {
-            self.loose.push((p, block.as_carried()));
-            self.set(p, Block::Air);
-        }
-    }
 }
 
 impl Player {
@@ -110,7 +95,7 @@ impl Player {
     fn ladder_at(&self, world: &World) -> Option<(IVec3, IVec3)> {
         let at = |up: f32| {
             let p = (self.pos + Vec3::Y * up).floor().as_ivec3();
-            Some((p, world.at(p)?.ladder()?))
+            Some((p, world.climbed_at(p)?))
         };
         at(0.0).or_else(|| at(HOLDS_AT))
     }
@@ -123,7 +108,7 @@ impl Player {
     /// Get hold of the ladder that they hang on, or let go.
     pub(crate) fn hold_on(&mut self, world: &World) {
         let at = self.ladder_at(world).filter(|_| self.hangs(world)).map(|(p, on)| {
-            let goes_on = |up: &i32| world.at(p + IVec3::Y * *up).and_then(Block::ladder) == Some(on);
+            let goes_on = |up: &i32| world.climbed_at(p + IVec3::Y * *up) == Some(on);
             let parts = (0..=REACHES).take_while(goes_on).count();
             let top = p.as_vec3() + Vec3::new(0.5, parts as f32, 0.5) + on.as_vec3() * 0.5;
             (top.into(), on)
@@ -136,10 +121,7 @@ impl Sim {
     /// The ladder there would be if one is placed: on the wall that's looked at, or else the one ahead. One that's used
     /// on another makes that longer: up, or else down.
     pub(crate) fn placed_ladder(&self, held: Block, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
-        let room = |p: IVec3| {
-            let gives_way = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
-            (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(gives_way)
-        };
+        let room = |p: IVec3| (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(Block::has_room);
         let holds = |p: IVec3, on: IVec3| self.world.at(p + on).is_some_and(Block::holds_ladder);
         // Those who are on one look past it, at the wall.
         let ladder = [target.pos, pos].into_iter().find_map(|p| Some((p, self.world.at(p).filter(|b| b.is_ladder())?)));
@@ -157,11 +139,8 @@ impl Sim {
         room(pos).then(|| (pos, held.hung_on(on)))
     }
 
-    /// Ladders come down when their wall is gone, and what came loose can be picked up.
+    /// Ladders come down when their wall is gone, and what water took floats up.
     pub(crate) fn tick_ladders(&mut self) {
-        for (p, block) in std::mem::take(&mut self.world.loose) {
-            self.drop_item(Item::Block(block), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
-        }
         for p in std::mem::take(&mut self.world.unhung) {
             let Some(block) = self.world.at(p) else { continue };
             // Someone may have taken it.
@@ -207,22 +186,6 @@ mod tests {
     }
 
     #[test]
-    fn water_takes_what_was_put_there_but_not_for_good() {
-        let mut world = crate::made::world(1, 1);
-        world.prepare(0, 0);
-        let p = IVec3::Y * (crate::made::GROUND + 5);
-        let built = [Block::SteelRails, Block::PineLadder.hung_on(IVec3::X), Block::of_fire(100.0)];
-        for block in built.into_iter().chain([Block::Shrub]) {
-            world.set(p, block);
-            world.set(p, Block::Air);
-            world.set(p, block);
-            world.set(p, Block::Water);
-        }
-        let taken: Vec<_> = world.loose.iter().map(|(_, block)| *block).collect();
-        assert_eq!(taken, [Block::SteelRails, Block::PineLadder, Block::Campfire]);
-    }
-
-    #[test]
     fn ladders_know_their_wall() {
         for way in WAYS {
             for ladder in [Block::Ladder, Block::BirchLadder] {
@@ -231,18 +194,5 @@ mod tests {
             }
         }
         assert_eq!(Block::ALL.iter().filter(|b| b.is_ladder()).count(), Wood::ALL.len() * WAYS.len());
-    }
-
-    #[test]
-    fn rails_and_fires_do_not_stay_over_open_water() {
-        let mut world = crate::made::world(1, 1);
-        world.prepare(0, 0);
-        let p = IVec3::Y * (crate::made::GROUND + 5);
-        for block in [Block::SteelRailsX, Block::of_fire(100.0), Block::Planks] {
-            world.set(p, block);
-            world.drop_into_water(p - IVec3::Y);
-        }
-        assert_eq!(world.loose, [(p, Block::SteelRails), (p, Block::Campfire)]);
-        assert_eq!(world.at(p), Some(Block::Planks));
     }
 }

@@ -730,7 +730,7 @@ mod tests {
     }
 
     #[test]
-    fn a_boat_is_paddled_by_all_in_it() {
+    fn whoever_leaves_is_no_longer_in_the_boat() {
         let mut sim = two(3.0);
         let mut boat = crate::Boat::at(sim.player.pos, 0.0);
         boat.sections = vec![crate::boats::Section { width: 1, ..Default::default() }; 2];

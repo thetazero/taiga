@@ -14,7 +14,7 @@ use crate::lairs::{self, Lair};
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::young::Life;
-use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World};
+use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -77,6 +77,8 @@ const COLDS: u8 = 8;
 
 /// How fast ice is thrown and falls, in blocks per second, and per second squared, and after how many seconds it's gone.
 const THROWN: f32 = 26.0;
+/// How quickly its breath follows whom it's after: not as fast as they run.
+const FOLLOWS: f32 = 1.5;
 const FALLS: f32 = 7.0;
 const GONE: f32 = 6.0;
 
@@ -166,6 +168,12 @@ pub fn size(years: f32) -> f32 {
 /// How many times as much health as a bear one this big has.
 pub(crate) fn toughness(size: f32) -> f32 {
     size.powf(1.5)
+}
+
+/// How many of something the carcass of one this big gives, if one that has just hatched gives so many: what fills it, like
+/// meat, goes by its volume, in 3 dimensions, and its hide by its surface, in 2.
+pub(crate) fn yields(hatched: u32, size: f32, dimensions: i32) -> u32 {
+    (hatched as f32 * size.powi(dimensions)).round() as u32
 }
 
 /// How much health each attack takes.
@@ -321,30 +329,19 @@ impl World {
         corners(body).filter_map(|at| self.skyline(at)).any(|top| (body.pos.y - top).abs() < 1.1)
     }
 
-    /// Snow drifts into the way to its lair. It shoulders that out of the way, down to what it can step on, and
-    /// what's right under it too, if it digs.
-    fn push_snow_aside(&mut self, dragon: &Animal, way: Vec3, digs: bool) {
+    /// The snow in a dragon's way, which is deeper than what it can step on, the highest first. `down` is whether what's
+    /// right under it is, too.
+    fn snow_before(&self, dragon: &Animal, way: Vec3, down: bool) -> Vec<IVec3> {
         let (width, height) = dragon.size();
         // Counted from here, as the seam of the world may go through the snow.
         let from = dragon.pos.raw() + way * 0.5;
         let reach = Vec3::new(width / 2.0 + 0.1, 0.0, width / 2.0 + 0.1);
-        let down = if digs { Vec3::NEG_Y } else { Vec3::ZERO };
+        let down = if down { Vec3::NEG_Y } else { Vec3::ZERO };
         let (low, high) = (from - reach + down, from + reach + Vec3::Y * (height + 0.5));
         let (low, high) = (low.floor().as_ivec3(), high.floor().as_ivec3());
         let cells = (low.x..=high.x).flat_map(|x| (low.z..=high.z).map(move |z| (x, z)));
-        for p in cells.flat_map(|(x, z)| (low.y..=high.y).map(move |y| IVec3::new(x, y, z))) {
-            if self.snow_at(p).is_none_or(|s| s.0 <= 2) {
-                continue;
-            }
-            // What stands in the snow stays.
-            if self.buried(p) > 0 {
-                self.bury(p, 0);
-                self.keep_changes(ChunkPos::of_block(p.x, p.z));
-                self.log_change(p, false);
-            } else {
-                self.set(p, Block::Air);
-            }
-        }
+        let cells = cells.flat_map(|(x, z)| (low.y..=high.y).rev().map(move |y| IVec3::new(x, y, z)));
+        cells.filter(|&p| self.snow_at(p).is_some_and(|s| s.0 > 2)).collect()
     }
 
     /// Fly towards a point for a tick, over whatever is in the way.
@@ -494,7 +491,10 @@ impl Sim {
                 };
                 dragon.is_entering = goes_home;
                 let way = flat(aim - dragon.pos).clamp_length_max(0.25) * 4.0;
-                self.world.push_snow_aside(dragon, way, goes_home && is_over);
+                // Snow drifts in there.
+                for p in self.world.snow_before(dragon, way, goes_home && is_over) {
+                    self.dig_through(dragon, p);
+                }
                 return dragon.step(&self.world, way * WALKS, true);
             }
             if goes_home {
@@ -541,8 +541,7 @@ impl Sim {
             let (lasts, starts, rests) = attack.strike.times();
             let before = attack.time;
             attack.time += TICK;
-            // It follows whom it breathes on, if not as fast as they run.
-            let follows = if before < starts { 1.0 } else { 0.025 };
+            let follows = if before < starts { 1.0 } else { eases(FOLLOWS) };
             let way = (target.at - from).normalize_or(attack.way);
             attack.way = attack.way.lerp(way, follows).normalize_or(way);
             if (before..attack.time).contains(&starts) {
@@ -748,10 +747,8 @@ impl Sim {
         cells.sort_by_key(|c| (c.y, c.length_squared()));
         // Not its own egg, nor what bees or birds live in.
         let is_home = |b: Block| b.is_nest() || b.is_hive();
-        let takes = |world: &World, p: IVec3| {
-            let gives_way = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::Water;
-            world.at(p).is_some_and(|b| gives_way(b) && !is_home(b))
-        };
+        let gives_way = |b: Block| (b.can_be_crushed() && !is_home(b)) || b == Block::Water;
+        let takes = |world: &World, p: IVec3| world.at(p).is_some_and(gives_way);
         let sides = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
         let mut is_first = true;
         for p in cells.into_iter().map(|c| middle + c) {
@@ -844,6 +841,23 @@ mod tests {
     }
 
     #[test]
+    fn bigger_ones_give_more_and_old_ones_an_absurd_amount_of_meat() {
+        let gives = |years: f32| {
+            let mut dragon = Animal::at(Kind::IceDragon, Vec3::ZERO);
+            dragon.life = Life::aged(years);
+            let [meat, _, bones, hide, _] = dragon.gives().map(|g| g.1);
+            [meat, bones, hide]
+        };
+        let ages = [0.0, 10.0, MATURE, 100.0, OLDEST].map(gives);
+        assert_eq!(ages[0], [8, 8, 4]);
+        for i in 0..3 {
+            assert!(ages.is_sorted_by(|a, b| a[i] < b[i]), "{ages:?}");
+        }
+        let [meat, _, hide] = ages[4];
+        assert!(meat > 500 && hide < meat / 5, "{ages:?}");
+    }
+
+    #[test]
     fn it_fights_with_what_reaches() {
         let choose = |far, behind, luck| choose(2.0, far, behind, true, false, luck);
         assert_eq!(choose(1.0, false, 0.0), Some(Strike::Claws));
@@ -869,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn its_ice_spares_nests_and_what_stands_in_snow_stays() {
+    fn its_ice_spares_nests() {
         let mut sim = crate::made::sim(1, 1);
         sim.tick(&crate::Input::default());
         let p = IVec3::new(0, crate::made::GROUND + 1, 0);
@@ -879,12 +893,5 @@ mod tests {
         sim.world.set(p + IVec3::X, Block::Air);
         sim.freeze_around(p, 1.5);
         assert_eq!([p, p + IVec3::X].map(|p| sim.world.at(p)), [Some(nest), Some(Block::IceBlock)]);
-
-        let fence = p + IVec3::new(0, 0, 4);
-        sim.world.set(fence, Block::Fence);
-        sim.world.bury(fence, 6);
-        let dragon = Animal::at(Kind::IceDragon, fence.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        sim.world.push_snow_aside(&dragon, Vec3::X, false);
-        assert_eq!((sim.world.at(fence), sim.world.buried(fence)), (Some(Block::Fence), 0));
     }
 }

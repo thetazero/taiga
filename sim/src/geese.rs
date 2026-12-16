@@ -7,7 +7,7 @@ use crate::ecology::Roamer;
 use crate::noise::place_hash01;
 use crate::paths::Aim;
 use crate::senses::Creature;
-use crate::{Flat, Point, Sim, Sound, TICK, World, heading};
+use crate::{Flat, Point, Sim, Sound, TICK, TICK_RATE, World, heading};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -283,7 +283,7 @@ impl Sim {
     }
 
     pub(crate) fn tick_flocks(&mut self) {
-        if self.animals.spawning && self.ticks.is_multiple_of(60) {
+        if self.animals.spawning && self.ticks.is_multiple_of(TICK_RATE as u32) {
             self.welcome_geese();
             self.send_off();
             self.pass_geese();
@@ -291,7 +291,7 @@ impl Sim {
         let players = self.whereabouts();
         let mut flocks = std::mem::take(&mut self.animals.flocks);
         for flock in &mut flocks {
-            if self.ticks.is_multiple_of(60) {
+            if self.ticks.is_multiple_of(TICK_RATE as u32) {
                 flock.cruise = self.flock_height(flock.lead.xz());
             }
             flock.tick();

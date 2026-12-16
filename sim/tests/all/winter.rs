@@ -241,8 +241,7 @@ fn crops_are_saved() {
 
 #[test]
 fn seasons_pass() {
-    let (sim, _) = flat(0.0);
-    assert_eq!(sim.season(), Season::LateSummer);
+    assert_eq!(climate::season(0.0), Season::LateSummer);
     assert_eq!(climate::season(WINTER), Season::Winter);
     assert_eq!(climate::season(SPRING), Season::Spring);
     assert_eq!(climate::season(YEAR), Season::LateSummer);
@@ -398,9 +397,9 @@ fn storms_differ_in_strength() {
     assert!((-53.0..-49.0).contains(&coldest));
 }
 
-/// They make it colder by as much everywhere.
+/// Also in a storm: those make it colder by as much everywhere.
 #[test]
-fn storms_are_worse_in_the_north() {
+fn the_north_is_always_as_much_colder() {
     for (seed, time) in years() {
         let weather = Weather::new(seed, time);
         let [here, north] = [0.0, -8000.0].map(|z| weather.typical(z));

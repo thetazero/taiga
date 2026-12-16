@@ -94,8 +94,8 @@ pub struct World {
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// Ladders whose wall may be gone.
     pub(crate) unhung: PlaceSet<IVec3>,
-    /// Ladders, rails and campfires that water took, or that nothing is under anymore, and where, as they're carried.
-    pub(crate) loose: Vec<(IVec3, Block)>,
+    /// What broke because something took its place, or the floor under it is gone, and where. See `small`.
+    pub(crate) broken: Vec<(IVec3, Block)>,
     /// The weight of what's in crates and chests and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: Places<IVec3, f32>,
     /// And of who and what rests on blocks, as of `Sim::weigh_resting`.
@@ -171,7 +171,7 @@ const _: fn(World) = |world| {
         courses: _,
         disturbed: _,
         unhung: _,
-        loose: _,
+        broken: _,
         stored: _,
         resting: _,
         beavers_work: _,
@@ -298,7 +298,7 @@ impl World {
             caught_up: HashSet::default(),
             unsettled: PlaceSet::default(),
             unhung: PlaceSet::default(),
-            loose: Vec::new(),
+            broken: Vec::new(),
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
@@ -486,10 +486,14 @@ impl World {
         if let Some(before) = self.at(p) {
             self.turners.change(p, before, block);
             self.unhang(p, before, block);
-            self.wash_away(p, before, block);
+            self.crush(p, before, block);
         }
+        let before = self.at(p);
         if let Some(chunk) = self.chunk_mut(ChunkPos::of_block(p.x, p.z)) {
             chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+        }
+        if let Some(before) = before {
+            self.match_reeds_top(p, before, block);
         }
     }
 

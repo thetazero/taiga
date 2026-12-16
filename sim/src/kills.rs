@@ -33,6 +33,23 @@ pub enum Grip {
     Eaten,
 }
 
+impl Grip {
+    const ALL: [Grip; 3] = [Grip::Lies, Grip::Held, Grip::Eaten];
+
+    /// What it's saved as.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Grip::Lies => "lies",
+            Grip::Held => "held",
+            Grip::Eaten => "eaten",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|grip| grip.name() == name)
+    }
+}
+
 /// What a dragon killed, and will eat.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Kill {

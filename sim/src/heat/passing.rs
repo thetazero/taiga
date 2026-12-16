@@ -47,7 +47,7 @@ fn find_material(block: Block) -> Option<Material> {
         _ if block.bed().is_some() || block.holds_things() || block.is_dug_out() => return None,
         _ if block.turner().is_some() || block.in_engine() => return None,
         Block::Stump | Block::Branches | Block::Mill => return None,
-        _ if block.is_beehive() => return None,
+        _ if block.is_beehive() || block.is_chair() || block.has_slots() => return None,
         _ if block.is_log() => (0.22, 100.0),
         _ if block.is_stairs() => return find_material(block.whole()),
         // Half as thick as a whole block.
@@ -55,10 +55,13 @@ fn find_material(block: Block) -> Option<Material> {
             let Material { conductivity, mass } = find_material(block.whole())?;
             (conductivity * 2.0, mass / 2.0)
         }
-        _ if block.is_planks() => (0.22, 100.0),
+        _ if block.is_planks() || block.is_shingles() => (0.22, 100.0),
         Block::Door | Block::DoorTop | Block::Bellows => (0.22, 100.0),
+        _ if block.is_shut_trapdoor() => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window | Block::Glass => (2.0, 20.0),
+        // The best that roofs are built of. If it were better than clay, forges would be made of it.
+        Block::Thatch => (0.16, 100.0),
         // The best there is.
         Block::Clay => (0.15, 150.0),
         // They hold as much heat as stone, but keep it in better.
@@ -104,5 +107,15 @@ mod tests {
     fn every_wood_keeps_heat_in_as_well() {
         let about = |block| material(block).map(|m| (m.conductivity, m.mass));
         assert!(Block::ALL.iter().all(|&b| about(b) == about(b.in_spruce())));
+    }
+
+    #[test]
+    fn only_clay_keeps_heat_in_better_than_thatch() {
+        let keeps = |block| material(block).map_or(0.0, Material::resistance);
+        let better = Block::ALL.iter().copied().filter(|&b| keeps(b) > keeps(Block::Thatch));
+        assert_eq!(better.collect::<Vec<_>>(), [Block::Clay]);
+        for (thatch, planks) in [(Block::ThatchStairs, Block::Stairs), (Block::ThatchSlab, Block::Slab)] {
+            assert!(keeps(thatch) > 1.3 * keeps(planks), "{thatch:?}");
+        }
     }
 }

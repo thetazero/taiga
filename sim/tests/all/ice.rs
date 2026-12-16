@@ -81,6 +81,7 @@ fn there_is_no_ice_in_summer() {
 #[test]
 fn snow_never_floats_on_water() {
     let p = shallows();
+    let mut seen = 0;
     for day in [6.5, 7.0, 19.5, 20.0, 20.5, 21.0] {
         let mut sim = on_day(day, p);
         // So that its snow is saved, and it thaws while it's away.
@@ -92,10 +93,12 @@ fn snow_never_floats_on_water() {
                 let q = p + IVec3::new(x, 0, z);
                 if sim.world.at(q).is_some_and(Block::is_water) {
                     assert!(!sim.world.at(q + IVec3::Y).is_some_and(Block::is_snow), "day {day} at {q}");
+                    seen += 1;
                 }
             }
         }
     }
+    assert!(seen > 100, "{seen}");
 }
 
 #[test]
@@ -500,6 +503,7 @@ fn ice_is_placed_by_the_block_and_starts_at_zero() {
 #[test]
 fn ice_put_back_is_not_more_than_it_was() {
     let p = common::shallows();
+    let mut mined = 0;
     for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
         let p = p + IVec3::new(4 * x, 0, 4 * z);
         let mut sim = on_day(LATE_SUMMER, p);
@@ -509,6 +513,8 @@ fn ice_put_back_is_not_more_than_it_was() {
         sim.world.float_ice(p, 4);
         if at(&sim, p).is_ice() {
             assert_eq!(sim.world.mine_ice(p), 4);
+            mined += 1;
         }
     }
+    assert!(mined > 0);
 }

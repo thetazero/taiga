@@ -1,4 +1,5 @@
-//! What's made of planks comes in each kind of wood, which differ in looks only. So rules ask about the one of spruce.
+//! Shingles and what's made of planks come in each kind of wood, which differ in looks only. So rules ask about the one of
+//! spruce.
 
 use crate::Block;
 use crate::block::Table;
@@ -18,7 +19,7 @@ pub enum Wood {
 }
 
 /// What there is of each wood but the planks, of spruce. The blocks of every other wood follow each other in this order.
-const MADE: [Block; 25] = [
+const MADE: [Block; 58] = [
     Block::Stairs,
     Block::StairsEast,
     Block::StairsSouth,
@@ -44,6 +45,39 @@ const MADE: [Block; 25] = [
     Block::Crate,
     Block::Rack,
     Block::Chest,
+    Block::Chair,
+    Block::ChairEast,
+    Block::ChairSouth,
+    Block::ChairWest,
+    Block::Table,
+    Block::LitTable,
+    Block::Shelf,
+    Block::ShelfEast,
+    Block::ShelfSouth,
+    Block::ShelfWest,
+    Block::LitShelf,
+    Block::LitShelfEast,
+    Block::LitShelfSouth,
+    Block::LitShelfWest,
+    Block::Trapdoor,
+    Block::TrapdoorEast,
+    Block::TrapdoorSouth,
+    Block::TrapdoorWest,
+    Block::OpenTrapdoor,
+    Block::OpenTrapdoorEast,
+    Block::OpenTrapdoorSouth,
+    Block::OpenTrapdoorWest,
+    Block::Shingles,
+    Block::ShingleStairs,
+    Block::ShingleStairsEast,
+    Block::ShingleStairsSouth,
+    Block::ShingleStairsWest,
+    Block::ShingleUpsideDownStairs,
+    Block::ShingleUpsideDownStairsEast,
+    Block::ShingleUpsideDownStairsSouth,
+    Block::ShingleUpsideDownStairsWest,
+    Block::ShingleSlab,
+    Block::ShingleTopSlab,
 ];
 
 impl Wood {
@@ -57,6 +91,10 @@ impl Wood {
             Wood::Birch => Block::BirchPlanks,
             Wood::Dead => Block::DeadPlanks,
         }
+    }
+
+    pub fn shingles(self) -> Block {
+        Block::Shingles.of_wood(self)
     }
 
     /// The first block that's made of it, unless it's spruce.
@@ -126,7 +164,7 @@ mod tests {
             let light = (block.is_opaque(), block.blocks_light(), block.is_wall());
             let holds = (block.is_solid(), block.standing_height(), block.stands_in_snow(), block.holds_things());
             let parts = (block.stairs(), block.is_low_slab(), block.is_top_slab(), block.in_fence(), block.is_fence());
-            let looks = (block.ladder(), block.is_door(), block.is_door_top(), block.is_open_door());
+            let looks = (block.ladder(), block.is_door(), block.is_door_top(), block.is_open_door(), block.trapdoor());
             (burns, light, holds, parts, looks, Material::of(block))
         };
         for &block in Block::ALL {
@@ -154,18 +192,29 @@ mod tests {
     }
 
     #[test]
-    fn it_is_made_of_planks_of_its_wood_and_takes_as_much_as_of_spruce() {
+    fn it_is_made_of_its_wood_and_takes_as_much_as_of_spruce() {
         for recipe in RECIPES {
             let (Item::Block(made), count) = recipe.makes else { continue };
             let Some(wood) = made.wood().filter(|_| !made.is_planks()) else { continue };
-            let of_spruce = RECIPES.iter().find(|r| r.makes.0 == Item::Block(made.in_spruce())).unwrap();
+            // Thin logs give less.
+            let of_spruce = (Item::Block(made.in_spruce()), count);
+            let of_spruce = RECIPES.iter().find(|r| r.makes == of_spruce).expect("as many are made of spruce");
             let burns = |recipe: &crate::Recipe| {
                 recipe.needs.iter().filter_map(|(need, n)| Some(need.items()[0].fuel()? * *n as f32)).sum::<f32>()
             };
-            assert_eq!((count, burns(recipe)), (of_spruce.makes.1, burns(of_spruce)), "{made:?}");
-            let planks = |item: Item| matches!(item, Item::Block(block) if block.is_planks());
-            let mut takes = recipe.needs.iter().flat_map(|(need, _)| need.items()).filter(|&&item| planks(item));
-            assert_eq!((takes.next(), takes.next()), (Some(&Item::Block(wood.planks())), None), "{made:?}");
+            assert_eq!(burns(recipe), burns(of_spruce), "{made:?}");
+            let blocks = |&item: &Item| if let Item::Block(block) = item { Some(block) } else { None };
+            let mut takes = recipe.needs.iter().flat_map(|(need, _)| need.items()).filter_map(blocks);
+            let (from, other) = (takes.next().unwrap(), takes.next());
+            let is_right = match made.whole().is_shingles() {
+                // Those are split from logs, which planks of the same wood are from.
+                true if made.is_shingles() => RECIPES.iter().any(|r| {
+                    r.makes.0 == Item::Block(wood.planks()) && r.needs[0].0.items().contains(&Item::Block(from))
+                }),
+                true => from == wood.shingles(),
+                false => from == wood.planks(),
+            };
+            assert!(is_right && other.is_none(), "{made:?} is made of {from:?}");
         }
     }
 

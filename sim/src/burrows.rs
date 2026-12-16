@@ -2,10 +2,11 @@
 //! again.
 
 use crate::animals::{Animal, Kind, Random};
+use crate::digging::Dug;
 use crate::ecology::KNOWS_CAVE;
 use crate::paths::{self, Aim, Through, center};
 use crate::places::{PlaceSet, same};
-use crate::torus::near;
+use crate::torus::{near, off};
 use crate::{Block, DAY, FLAT_SIDES, Point, Sim, Sound, TICK, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -18,9 +19,6 @@ const PLACES: u32 = 24;
 const LONGEST: i32 = 7;
 /// How much of it has ground above.
 const COVERED: i32 = 3;
-/// Seconds to dig through a block, and through snow.
-const DIGS: f32 = 2.5;
-const DIGS_SNOW: f32 = 0.8;
 /// Seconds between looking for a burrow.
 const LOOKS: f32 = 60.0;
 /// How far up in the snow over its burrow an animal can be, in blocks.
@@ -35,17 +33,25 @@ const CAVE_IN_TICKS: u32 = 60;
 const CAVES_IN: f32 = 0.12;
 const ABANDONED: f32 = 0.5;
 const RAIN: f32 = 12.0;
+/// How far from the rest of a tunnel it can go on, in blocks: each caves in by itself.
+const GOES_ON: i32 = 4;
 /// But not with the player this close, in blocks.
 const SPARES: f32 = 3.0;
 
 impl Kind {
+    /// Those that fit within a block.
     pub(crate) fn burrows(self) -> bool {
-        matches!(self, Kind::Hare | Kind::Rat | Kind::Chipmunk | Kind::Bear)
+        matches!(self, Kind::Hare | Kind::Rat | Kind::Chipmunk)
+    }
+
+    /// Whether there are holes that it digs to sleep in.
+    pub(crate) fn digs_holes(self) -> bool {
+        self.burrows() || self == Kind::Bear
     }
 
     /// Bears only dig a den for the winter.
     pub(crate) fn sleeps_in_burrow(self, hibernating: bool) -> bool {
-        self.burrows() && (self != Kind::Bear || hibernating)
+        self.burrows() || (self == Kind::Bear && hibernating)
     }
 
     /// How many blocks high its burrow is.
@@ -60,11 +66,16 @@ impl Kind {
 }
 
 impl Block {
-    /// Whether animals dig through it: ground, but not stone.
+    /// Whether it's ground that burrows are dug in. Fields aren't.
     pub(crate) fn is_diggable(self) -> bool {
         use Block::*;
         (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud | Clay | Gravel)
     }
+}
+
+/// Whether what's dug here goes on from what was dug before, rather than being a tunnel of its own.
+fn is_near_dug(dug: &[(IVec3, Block)], p: IVec3) -> bool {
+    dug.iter().any(|d| off(d.0, p).abs().max_element() <= GOES_ON)
 }
 
 pub struct Burrow {
@@ -82,6 +93,12 @@ pub struct Burrow {
 impl Burrow {
     pub(crate) fn new(kind: Kind, way: Vec<IVec3>) -> Self {
         Self { kind, way, dug: Vec::new(), cave: false, residents: 0 }
+    }
+
+    fn note_dug(&mut self, p: IVec3, was: Block) {
+        if was.is_diggable() && self.dug.iter().all(|d| !same(d.0, p)) {
+            self.dug.push((p, was));
+        }
     }
 
     /// How far along the way something is, if it's in there.
@@ -153,12 +170,6 @@ pub(crate) fn toward(animal: &Animal, p: IVec3) -> Vec3 {
     (center(p) - animal.pos).with_y(0.0)
 }
 
-enum Dug {
-    Through,
-    NotYet,
-    Never,
-}
-
 impl World {
     /// Where the ground is in a column, if nothing is on or over it and it can be dug.
     fn open_ground(&self, p: IVec3) -> Option<i32> {
@@ -167,7 +178,7 @@ impl World {
         let on = self.at(top + IVec3::Y)?;
         let roof = |b: Block| b.is_solid() && !b.is_leaves() && !b.is_snow();
         let under_sky = (1..8).all(|dy| !self.at(top + IVec3::Y * dy).is_some_and(roof));
-        let open = (!on.is_solid() || on.is_snow()) && !on.is_water() && !on.is_campfire() && on.rails().is_none();
+        let open = (!on.is_solid() || on.is_snow()) && !on.is_water() && !on.needs_floor();
         (y > self.level(p.x, p.z) && under_sky && open && self.at(top)?.is_diggable()).then_some(y)
     }
 
@@ -243,11 +254,13 @@ impl World {
     fn hollow_out(&mut self, p: IVec3) {
         self.set(p, Block::Air);
         self.clear_off(p + IVec3::Y);
+        self.loosen(p + IVec3::Y);
     }
 
-    /// Remove the snow and plants from here up.
-    fn clear_off(&mut self, mut p: IVec3) {
-        while self.at(p).is_some_and(|b| b.is_plant() || b.is_snow() || b.is_dug_out()) {
+    /// Remove the snow, small things and dirt from burrows from here up.
+    pub(crate) fn clear_off(&mut self, mut p: IVec3) {
+        while let Some(block) = self.at(p).filter(|b| b.is_plant() || b.is_snow() || b.is_dug_out()) {
+            self.break_up(p, block);
             self.bury(p, 0);
             self.set(p, Block::Air);
             p.y += 1;
@@ -263,7 +276,7 @@ impl World {
                 self.set(p, self.left_without(p));
             }
             return;
-        } else if here.is_wild_or_air() {
+        } else if here.can_be_crushed() || here.is_water() || here.is_snow() {
             self.bury(p, 0);
             self.set(p, was);
         } else {
@@ -288,14 +301,31 @@ impl World {
 }
 
 impl Sim {
-    /// Remove a block for a burrow.
+    /// Take what was dug for a burrow away. What small animals dig for the one they live in goes on the heap outside, and
+    /// anything else drops its item.
+    fn take_for(&mut self, burrow: usize, p: IVec3) {
+        let Burrow { kind, way, .. } = &self.animals.burrows[burrow];
+        let ground = self.world.outermost(p).filter(|b| b.is_diggable());
+        if ground.is_some() && kind.burrows() && !way.is_empty() {
+            return self.dig_for(burrow, p);
+        }
+        self.dig_out(p);
+        if let Some(ground) = ground {
+            // However deep the snow is.
+            self.world.clear_off(p + IVec3::Y);
+            self.animals.burrows[burrow].note_dug(p, ground);
+        }
+    }
+
+    /// Remove a block for a burrow, and heap it up outside if that's what they do.
     fn dig_for(&mut self, burrow: usize, p: IVec3) {
         let Some(block) = self.world.at(p) else { return };
         self.world.hollow_out(p);
         let i = burrow;
         let burrow = &mut self.animals.burrows[i];
-        if block.is_diggable() && burrow.dug.iter().all(|d| !same(d.0, p)) {
-            burrow.dug.push((p, block));
+        burrow.note_dug(p, block);
+        if !burrow.kind.burrows() {
+            return;
         }
         let holes = burrow.dug.iter().filter(|d| d.1 != Block::Air).count();
         let way = burrow.way.clone();
@@ -315,39 +345,30 @@ impl Sim {
     }
 
     /// Dig through a cell, if something is in it.
-    fn dig_through(&mut self, animal: &mut Animal, burrow: usize, p: IVec3) -> Dug {
-        let Some(block) = self.world.at(p) else { return Dug::NotYet };
-        let snow = self.world.snow_at(p).is_some();
-        if block.is_water() || (block.is_solid() && !snow && !block.is_diggable()) {
-            return Dug::Never;
+    fn burrow_through(&mut self, animal: &mut Animal, burrow: usize, p: IVec3) -> Dug {
+        let dug = self.dig_and(animal, p, |sim, p| sim.take_for(burrow, p));
+        if dug == Dug::NotYet {
+            animal.turn_to(toward(animal, p));
         }
-        if !block.is_solid() && !snow {
-            return Dug::Through;
-        }
-        let before = animal.digging.filter(|d| same(d.0, p)).map_or(0.0, |d| d.1);
-        let progress = before + TICK / if snow { DIGS_SNOW } else { DIGS };
-        animal.digging = Some((p, progress));
-        animal.turn_to(toward(animal, p));
-        if progress < 1.0 {
-            if before == 0.0 {
-                self.block_noise(Sound::Dig, block, p);
-            }
-            return Dug::NotYet;
-        }
-        animal.digging = None;
-        self.block_noise(Sound::Break, block, p);
-        self.dig_for(burrow, p);
-        Dug::Through
+        dug
     }
 
     /// Go on a tunnel through this cell. Returns whether nothing is in the way now.
     pub(crate) fn tunnel(&mut self, animal: &mut Animal, p: IVec3) -> bool {
-        let all = &mut self.animals.burrows;
-        let i = all.iter().position(|b| b.way.is_empty() && b.kind == animal.kind).unwrap_or_else(|| {
-            all.push(Burrow::new(animal.kind, Vec::new()));
-            all.len() - 1
+        let kind = animal.kind;
+        let dug = self.dig_and(animal, p, |sim, p| {
+            let all = &mut sim.animals.burrows;
+            let goes_on = |b: &Burrow| b.way.is_empty() && b.kind == kind && is_near_dug(&b.dug, p);
+            let i = all.iter().position(goes_on).unwrap_or_else(|| {
+                all.push(Burrow::new(kind, Vec::new()));
+                all.len() - 1
+            });
+            sim.take_for(i, p);
         });
-        matches!(self.dig_through(animal, i, p), Dug::Through)
+        if dug == Dug::NotYet {
+            animal.turn_to(toward(animal, p));
+        }
+        dug == Dug::Through
     }
 
     /// A cave for a bear to hibernate in, near a point. Returns where it is.
@@ -476,7 +497,7 @@ impl Sim {
         let Some(at) = self.animals.burrows[i].index(&self.world, animal.pos) else {
             animal.asleep = false;
             let goals = || entrance(way[0]);
-            if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) == Some(false) {
+            if self.finds_way(animal, Aim::Home, (Through::Snow, true), goals) == Some(false) {
                 // It can't get there.
                 animal.shuns_caves |= self.animals.burrows[i].cave;
                 animal.home = None;
@@ -503,7 +524,7 @@ impl Sim {
 
     /// Get out of a burrow, if it's in one: how it moves.
     pub(crate) fn turn_out(&mut self, animal: &mut Animal, speed: f32) -> Option<Vec3> {
-        if !animal.kind.burrows() {
+        if !animal.kind.digs_holes() {
             return None;
         }
         let near = |b: &Burrow| b.is_near(animal.pos, b.way.len().max(LONGEST as usize) as f32 + 3.0);
@@ -524,7 +545,7 @@ impl Sim {
             if cave && self.world.snow_at(p).is_some() {
                 continue;
             }
-            match self.dig_through(animal, burrow, p) {
+            match self.burrow_through(animal, burrow, p) {
                 Dug::Through => {}
                 Dug::NotYet => return Vec3::ZERO,
                 Dug::Never => {
@@ -598,6 +619,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::torus::AROUND;
 
     #[test]
     fn what_was_put_in_a_burrow_is_not_buried() {
@@ -612,5 +634,12 @@ mod tests {
             });
         assert_eq!(after[..3], [Block::Rails, Block::Campfire, Block::OpenGate]);
         assert_eq!(after[3..], [Block::Dirt; 3]);
+    }
+
+    #[test]
+    fn tunnels_far_from_each_other_are_not_the_same_one() {
+        let dug = [IVec3::new(5, 60, 5), IVec3::new(6, 60, 5)].map(|p| (p, Block::Dirt));
+        assert!(is_near_dug(&dug, IVec3::new(7, 60, 5)) && is_near_dug(&dug, IVec3::new(7 + AROUND, 61, 5)));
+        assert!(!is_near_dug(&dug, IVec3::new(60, 60, 5)) && !is_near_dug(&[], IVec3::ZERO));
     }
 }

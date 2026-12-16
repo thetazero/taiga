@@ -48,9 +48,16 @@ pub struct Waypoint {
     pub name: String,
 }
 
+/// The most letters in the name of a waypoint.
+pub const MAX_NAME: usize = 24;
+
 impl Waypoint {
     pub fn new(at: IVec2) -> Self {
         Self { at, ..Self::default() }
+    }
+
+    pub(crate) fn rename(&mut self, name: &str) {
+        self.name = name.chars().take(MAX_NAME).collect();
     }
 
     /// As in an old save, or from before waypoints had signs and names, just where it is.
@@ -69,6 +76,20 @@ impl std::fmt::Display for Waypoint {
         match self.name.trim() {
             "" => Ok(()),
             name => write!(f, " {name}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_only_so_long() {
+        let mut waypoint = Waypoint::new(IVec2::ZERO);
+        for (name, kept) in [("Camp", 4), (&"é".repeat(1000), MAX_NAME)] {
+            waypoint.rename(name);
+            assert_eq!(waypoint.name.chars().count(), kept);
         }
     }
 }

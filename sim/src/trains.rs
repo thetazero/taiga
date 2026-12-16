@@ -11,6 +11,7 @@
 use crate::block::EngineSize;
 use crate::body::Body;
 use crate::engines::beats;
+use crate::places::same;
 use crate::player::GRAVITY;
 use crate::rails::Rolled;
 use crate::sleds::{ALONG, STARTS, STEERS, Sled, pushed_off, rolls_on, slows};
@@ -361,7 +362,7 @@ impl Sled {
             return false;
         }
         let already = self.hits(world, self.pos, self.is_high());
-        hits.iter().any(|p| !already.contains(p))
+        hits.iter().any(|p| !already.iter().any(|q| same(*p, *q)))
     }
 
     pub(crate) fn has_room_for_rider(&self, world: &World) -> bool {
@@ -633,9 +634,12 @@ impl Sim {
         true
     }
 
-    /// The engines in trains that burn: the cell that each is in, and the heat that it gives off, per second.
-    pub(crate) fn motor_heat(&self) -> impl Iterator<Item = (IVec3, f32)> {
-        self.sleds.iter().filter_map(|sled| Some((sled.cell(), sled.motor.filter(Motor::burns)?.heat())))
+    /// The engines in trains that burn: the cell that each is in, the heat that it gives off, per second, and how many
+    /// times as fast as a campfire it burns.
+    pub(crate) fn motor_heat(&self) -> impl Iterator<Item = (IVec3, f32, f32)> {
+        self.sleds
+            .iter()
+            .filter_map(|sled| Some((sled.cell(), sled.motor.filter(Motor::burns)?.heat(), ENGINE.burns())))
     }
 }
 
