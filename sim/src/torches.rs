@@ -20,7 +20,7 @@ const WEATHER_TICKS: u32 = 15;
 /// How long before it's gone a torch starts to fade, in seconds.
 pub(crate) const FADES: f32 = 20.0;
 /// How much bark comes off a birch.
-const BARK: u32 = 3;
+pub(crate) const BARK: u32 = 3;
 
 /// What burns like a torch.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]

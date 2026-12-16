@@ -8,7 +8,8 @@ use crate::sound::Material;
 use crate::{Block, Item, Sim, Sound};
 use serde::{Deserialize, Serialize};
 
-/// How much milk one that's fed makes in a day, of the most that it has, and how much food all of that takes.
+/// How much milk one that's fed makes in a day, of the most that it has, and how much food all of that takes: about two
+/// thirds of what it eats in a day besides.
 const A_DAY: f32 = 1.0;
 const COSTS: f32 = 0.1;
 /// It makes some as long as it has at least this much food in it.
