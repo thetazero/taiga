@@ -399,6 +399,17 @@ blocks! {
     PineCrate = "pine crate",
     PineRack = "pine rack",
     PineChest = "pine chest",
+    PineShingles = "pine shingles",
+    PineShingleStairs = "pine shingle stairs",
+    PineShingleStairsEast = "pine shingle stairs up to the east",
+    PineShingleStairsSouth = "pine shingle stairs up to the south",
+    PineShingleStairsWest = "pine shingle stairs up to the west",
+    PineShingleUpsideDownStairs = "upside-down pine shingle stairs",
+    PineShingleUpsideDownStairsEast = "upside-down pine shingle stairs up to the east",
+    PineShingleUpsideDownStairsSouth = "upside-down pine shingle stairs up to the south",
+    PineShingleUpsideDownStairsWest = "upside-down pine shingle stairs up to the west",
+    PineShingleSlab = "pine shingle slab",
+    PineShingleTopSlab = "upper pine shingle slab",
     LarchStairs = "larch stairs",
     LarchStairsEast = "larch stairs up to the east",
     LarchStairsSouth = "larch stairs up to the south",
@@ -424,6 +435,17 @@ blocks! {
     LarchCrate = "larch crate",
     LarchRack = "larch rack",
     LarchChest = "larch chest",
+    LarchShingles = "larch shingles",
+    LarchShingleStairs = "larch shingle stairs",
+    LarchShingleStairsEast = "larch shingle stairs up to the east",
+    LarchShingleStairsSouth = "larch shingle stairs up to the south",
+    LarchShingleStairsWest = "larch shingle stairs up to the west",
+    LarchShingleUpsideDownStairs = "upside-down larch shingle stairs",
+    LarchShingleUpsideDownStairsEast = "upside-down larch shingle stairs up to the east",
+    LarchShingleUpsideDownStairsSouth = "upside-down larch shingle stairs up to the south",
+    LarchShingleUpsideDownStairsWest = "upside-down larch shingle stairs up to the west",
+    LarchShingleSlab = "larch shingle slab",
+    LarchShingleTopSlab = "upper larch shingle slab",
     BirchStairs = "birch stairs",
     BirchStairsEast = "birch stairs up to the east",
     BirchStairsSouth = "birch stairs up to the south",
@@ -449,6 +471,17 @@ blocks! {
     BirchCrate = "birch crate",
     BirchRack = "birch rack",
     BirchChest = "birch chest",
+    BirchShingles = "birch shingles",
+    BirchShingleStairs = "birch shingle stairs",
+    BirchShingleStairsEast = "birch shingle stairs up to the east",
+    BirchShingleStairsSouth = "birch shingle stairs up to the south",
+    BirchShingleStairsWest = "birch shingle stairs up to the west",
+    BirchShingleUpsideDownStairs = "upside-down birch shingle stairs",
+    BirchShingleUpsideDownStairsEast = "upside-down birch shingle stairs up to the east",
+    BirchShingleUpsideDownStairsSouth = "upside-down birch shingle stairs up to the south",
+    BirchShingleUpsideDownStairsWest = "upside-down birch shingle stairs up to the west",
+    BirchShingleSlab = "birch shingle slab",
+    BirchShingleTopSlab = "upper birch shingle slab",
     DeadStairs = "weathered stairs",
     DeadStairsEast = "weathered stairs up to the east",
     DeadStairsSouth = "weathered stairs up to the south",
@@ -474,9 +507,32 @@ blocks! {
     DeadCrate = "weathered crate",
     DeadRack = "weathered rack",
     DeadChest = "weathered chest",
+    DeadShingles = "weathered shingles",
+    DeadShingleStairs = "weathered shingle stairs",
+    DeadShingleStairsEast = "weathered shingle stairs up to the east",
+    DeadShingleStairsSouth = "weathered shingle stairs up to the south",
+    DeadShingleStairsWest = "weathered shingle stairs up to the west",
+    DeadShingleUpsideDownStairs = "upside-down weathered shingle stairs",
+    DeadShingleUpsideDownStairsEast = "upside-down weathered shingle stairs up to the east",
+    DeadShingleUpsideDownStairsSouth = "upside-down weathered shingle stairs up to the south",
+    DeadShingleUpsideDownStairsWest = "upside-down weathered shingle stairs up to the west",
+    DeadShingleSlab = "weathered shingle slab",
+    DeadShingleTopSlab = "upper weathered shingle slab",
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
+    /// Split from logs, for roofs, and what's made of them, like that of planks. Those of other wood are above.
+    Shingles = "spruce shingles",
+    ShingleStairs = "spruce shingle stairs",
+    ShingleStairsEast = "shingle stairs up to the east",
+    ShingleStairsSouth = "shingle stairs up to the south",
+    ShingleStairsWest = "shingle stairs up to the west",
+    ShingleUpsideDownStairs = "upside-down shingle stairs",
+    ShingleUpsideDownStairsEast = "upside-down shingle stairs up to the east",
+    ShingleUpsideDownStairsSouth = "upside-down shingle stairs up to the south",
+    ShingleUpsideDownStairsWest = "upside-down shingle stairs up to the west",
+    ShingleSlab = "spruce shingle slab",
+    ShingleTopSlab = "upper shingle slab",
 }
 
 /// What's built in several shapes of the same thing.
@@ -486,51 +542,82 @@ struct Shapes {
     stairs: [Block; 2],
     /// In the lower half of its cell, which is also the item, and in the upper half.
     slabs: [Block; 2],
-    fence: Block,
+    /// If there's one.
+    fence: Option<Block>,
 }
 
-const SHAPES: [Shapes; 7] = [
+const SHAPES: [Shapes; 12] = [
     Shapes {
         whole: Block::Planks,
         stairs: [Block::Stairs, Block::UpsideDownStairs],
         slabs: [Block::Slab, Block::TopSlab],
-        fence: Block::Fence,
+        fence: Some(Block::Fence),
     },
     Shapes {
         whole: Block::ClayBricks,
         stairs: [Block::ClayStairs, Block::ClayUpsideDownStairs],
         slabs: [Block::ClaySlab, Block::ClayTopSlab],
-        fence: Block::ClayWall,
+        fence: Some(Block::ClayWall),
     },
     Shapes {
         whole: Block::StoneBricks,
         stairs: [Block::StoneStairs, Block::StoneUpsideDownStairs],
         slabs: [Block::StoneSlab, Block::StoneTopSlab],
-        fence: Block::StoneWall,
+        fence: Some(Block::StoneWall),
     },
     Shapes {
         whole: Block::PinePlanks,
         stairs: [Block::PineStairs, Block::PineUpsideDownStairs],
         slabs: [Block::PineSlab, Block::PineTopSlab],
-        fence: Block::PineFence,
+        fence: Some(Block::PineFence),
     },
     Shapes {
         whole: Block::LarchPlanks,
         stairs: [Block::LarchStairs, Block::LarchUpsideDownStairs],
         slabs: [Block::LarchSlab, Block::LarchTopSlab],
-        fence: Block::LarchFence,
+        fence: Some(Block::LarchFence),
     },
     Shapes {
         whole: Block::BirchPlanks,
         stairs: [Block::BirchStairs, Block::BirchUpsideDownStairs],
         slabs: [Block::BirchSlab, Block::BirchTopSlab],
-        fence: Block::BirchFence,
+        fence: Some(Block::BirchFence),
     },
     Shapes {
         whole: Block::DeadPlanks,
         stairs: [Block::DeadStairs, Block::DeadUpsideDownStairs],
         slabs: [Block::DeadSlab, Block::DeadTopSlab],
-        fence: Block::DeadFence,
+        fence: Some(Block::DeadFence),
+    },
+    Shapes {
+        whole: Block::Shingles,
+        stairs: [Block::ShingleStairs, Block::ShingleUpsideDownStairs],
+        slabs: [Block::ShingleSlab, Block::ShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::PineShingles,
+        stairs: [Block::PineShingleStairs, Block::PineShingleUpsideDownStairs],
+        slabs: [Block::PineShingleSlab, Block::PineShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::LarchShingles,
+        stairs: [Block::LarchShingleStairs, Block::LarchShingleUpsideDownStairs],
+        slabs: [Block::LarchShingleSlab, Block::LarchShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::BirchShingles,
+        stairs: [Block::BirchShingleStairs, Block::BirchShingleUpsideDownStairs],
+        slabs: [Block::BirchShingleSlab, Block::BirchShingleTopSlab],
+        fence: None,
+    },
+    Shapes {
+        whole: Block::DeadShingles,
+        stairs: [Block::DeadShingleStairs, Block::DeadShingleUpsideDownStairs],
+        slabs: [Block::DeadShingleSlab, Block::DeadShingleTopSlab],
+        fence: None,
     },
 ];
 
@@ -709,12 +796,12 @@ impl Block {
 
     /// Whether it's a slab in the lower half of its cell.
     pub fn is_low_slab(self) -> bool {
-        matches!(self.in_spruce(), Block::Slab | Block::ClaySlab | Block::StoneSlab)
+        matches!(self.in_spruce(), Block::Slab | Block::ClaySlab | Block::StoneSlab | Block::ShingleSlab)
     }
 
     /// Or in the upper half.
     pub fn is_top_slab(self) -> bool {
-        matches!(self.in_spruce(), Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab)
+        matches!(self.in_spruce(), Block::TopSlab | Block::ClayTopSlab | Block::StoneTopSlab | Block::ShingleTopSlab)
     }
 
     /// The slab that makes a whole block with this one. Anything else is as it is.
@@ -728,7 +815,8 @@ impl Block {
         // It's asked all the time.
         static WHOLE: LazyLock<Table<Block>> = LazyLock::new(|| {
             Block::table(|block| {
-                let is_of = |s: &&Shapes| s.stairs(block).is_some() || s.slabs.contains(&block) || s.fence == block;
+                let is_of =
+                    |s: &&Shapes| s.stairs(block).is_some() || s.slabs.contains(&block) || s.fence == Some(block);
                 SHAPES.iter().find(is_of).map_or(block, |shapes| shapes.whole)
             })
         });
@@ -917,6 +1005,11 @@ impl Block {
     /// Whether it's planks, of any wood.
     pub fn is_planks(self) -> bool {
         self.in_spruce() == Block::Planks
+    }
+
+    /// Whether it's a whole block of shingles, of any wood.
+    pub fn is_shingles(self) -> bool {
+        self.in_spruce() == Block::Shingles
     }
 
     pub fn is_log(self) -> bool {

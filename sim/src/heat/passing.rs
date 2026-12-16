@@ -55,7 +55,7 @@ fn find_material(block: Block) -> Option<Material> {
             let Material { conductivity, mass } = find_material(block.whole())?;
             (conductivity * 2.0, mass / 2.0)
         }
-        _ if block.is_planks() => (0.22, 100.0),
+        _ if block.is_planks() || block.is_shingles() => (0.22, 100.0),
         Block::Door | Block::DoorTop | Block::Bellows => (0.22, 100.0),
         // Nearly twice what planks let through, with the air at its faces.
         Block::Window | Block::Glass => (2.0, 20.0),
