@@ -369,6 +369,20 @@ impl Block {
             || (self.is_bush() && !self.is_ripe_bush());
         self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
     }
+
+    /// Whether what's placed where this is takes its place.
+    pub(crate) fn makes_way(self) -> bool {
+        let is_grass = (self.is_tall_grass() && !self.is_wild_crop()) || self.snowy_grass().is_some();
+        // Sticks are all over the forest.
+        let is_common = is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Sticks);
+        is_common || self.is_thin_snow() || self == Block::LooseDirt
+    }
+
+    /// Whether it's small, but nobody would want to lose it by building over it.
+    fn is_worth_having(self) -> bool {
+        // Webs don't make way either, or it would be easy to get out of them. But they can be built against.
+        self.is_plant() && !self.is_spun() && !self.makes_way()
+    }
 }
 
 /// A ray passing through a cell.
@@ -1280,9 +1294,12 @@ impl Sim {
     /// The blocks there would be if one is placed, if it can be.
     fn placed(&self, block: Block, target: Target) -> Vec<(IVec3, Block)> {
         let target = self.place_at(target);
-        let replaces = self.world.at(target.pos).is_some_and(gives_way);
+        if self.is_in_the_way(target.pos) {
+            return Vec::new();
+        }
+        let replaces = self.world.at(target.pos).is_some_and(Block::makes_way);
         let pos = if replaces { target.pos } else { target.front };
-        let room = |b: Block| b == Block::Air || b.is_water() || gives_way(b);
+        let room = |b: Block| b == Block::Air || b.is_water() || b.makes_way();
         let top = block.is_cut() && !replaces && self.is_high(target);
         if block.is_slab()
             && let Some(p) = self.completed(if top { block.other_slab() } else { block }, target)
@@ -1342,10 +1359,16 @@ impl Sim {
         vec![(pos, block)]
     }
 
+    /// Whether something worth having is here, so that nothing is built there, nor against it. Under a whole block of snow
+    /// it's only snow to build on.
+    pub(crate) fn is_in_the_way(&self, p: IVec3) -> bool {
+        self.world.at(p).is_some_and(Block::is_worth_having) && self.world.buried(p) < 8
+    }
+
     /// Which way an engine faces that's put there: away from the side of what it's against, or else from the player.
     fn engine_way(&self, target: Target) -> IVec3 {
         let out = target.front - target.pos;
-        let replaces = self.world.at(target.pos).is_some_and(gives_way);
+        let replaces = self.world.at(target.pos).is_some_and(Block::makes_way);
         if replaces || out.y != 0 || out == IVec3::ZERO { self.player.way() } else { out }
     }
 
@@ -1374,7 +1397,7 @@ impl Sim {
     /// A door here, up from this cell or else from the one below, if there's room.
     fn placed_door(&self, door: Block, pos: IVec3) -> Vec<(IVec3, Block)> {
         let fits = |p: IVec3| {
-            let room = |b: Block| b == Block::Air || b.is_water() || b.is_plant() || b.is_thin_snow();
+            let room = |b: Block| b == Block::Air || b.is_water() || b.makes_way();
             (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(room) && !self.is_occupied(p, door)
         };
         let bottom = [pos, pos - IVec3::Y].into_iter().find(|&p| fits(p) && fits(p + IVec3::Y));
@@ -1547,12 +1570,6 @@ impl Sim {
     }
 }
 
-/// Whether what's placed where this is takes its place.
-fn gives_way(block: Block) -> bool {
-    // Or it would be easy to get out of webs.
-    (block.is_plant() && !block.is_spun()) || block.is_thin_snow() || block == Block::LooseDirt
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1560,6 +1577,70 @@ mod tests {
     #[test]
     fn every_wood_takes_as_long_to_break() {
         assert!(Block::ALL.iter().all(|&b| dig_time(b) == dig_time(b.in_spruce())));
+    }
+
+    #[test]
+    fn only_what_nobody_would_miss_makes_way() {
+        use Block::*;
+        for block in [TallGrass1, TallGrass5, TallGrassTop5, Fireweed, SnowyGrass3, Shrub, Sedge, Sticks, Snow3] {
+            assert!(block.makes_way() && !block.is_worth_having(), "{block:?}");
+        }
+        for block in [
+            CopperNugget,
+            IronNugget,
+            Pebbles,
+            Mushroom,
+            BlueberryBush,
+            RipeBlueberryBush,
+            SpruceSapling,
+            Barley1,
+            RipeTurnip,
+            WildFlax,
+            Nest,
+            DragonNest,
+            Hive,
+        ] {
+            assert!(!block.makes_way() && block.is_worth_having(), "{block:?}");
+        }
+        // Webs can be built against, but not over.
+        assert!(!Web.makes_way() && !Web.is_worth_having());
+        assert!(!Stone.makes_way() && !Stone.is_worth_having());
+    }
+
+    #[test]
+    fn nothing_is_built_where_something_worth_having_is() {
+        use crate::item::TORCH;
+
+        let mut sim = crate::made::sim(1, 2);
+        sim.animals.spawning = false;
+        let feet = sim.player.pos.floor().as_ivec3();
+        for (x, y, z) in (-4..=4).flat_map(|x| (-1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
+            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
+        }
+        let (bush, next) = (feet - IVec3::Z * 2, feet - IVec3::new(1, 0, 2));
+        let on = |pos: IVec3, way: IVec3| Target { pos, front: pos + way };
+        // At it, at the ground under it, and from beside it.
+        let aims = [on(bush, IVec3::Y), on(bush, IVec3::Z), on(bush - IVec3::Y, IVec3::Y), on(next, IVec3::X)];
+        sim.world.set(bush, Block::BlueberryBush);
+        sim.world.set(next, Block::Stone);
+        for item in
+            [Block::Planks, Block::Door, Block::Bed, Block::Campfire].map(Item::Block).into_iter().chain([TORCH])
+        {
+            sim.inventory.add(item, 1);
+            let Item::Block(block) = item else { unreachable!() };
+            for aim in aims {
+                assert_eq!(sim.put(block, aim), None, "{item:?} at {aim:?}");
+                assert_eq!((sim.world.at(bush), sim.inventory.count(item)), (Some(Block::BlueberryBush), 1));
+            }
+        }
+        // What's deep in snow can be built on.
+        sim.world.bury(bush, 8);
+        assert_eq!(sim.put(Block::Planks, aims[0]), Some((bush + IVec3::Y, Block::Planks)));
+        assert_eq!(sim.world.at(bush), Some(Block::BlueberryBush));
+        // And shrubs are built over.
+        sim.world.set(bush, Block::Shrub);
+        sim.inventory.add(Item::Block(Block::Planks), 1);
+        assert_eq!(sim.put(Block::Planks, aims[0]), Some((bush, Block::Planks)));
     }
 
     #[test]

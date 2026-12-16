@@ -129,7 +129,7 @@ impl Sim {
     /// on another makes that longer: up, or else down.
     pub(crate) fn placed_ladder(&self, held: Block, target: Target, pos: IVec3) -> Option<(IVec3, Block)> {
         let room = |p: IVec3| {
-            let gives_way = |b: Block| b == Block::Air || b.is_plant() || b.is_thin_snow() || b == Block::LooseDirt;
+            let gives_way = |b: Block| b == Block::Air || b.makes_way();
             (0..HEIGHT).contains(&p.y) && self.world.at(p).is_some_and(gives_way)
         };
         let holds = |p: IVec3, on: IVec3| self.world.at(p + on).is_some_and(Block::holds_ladder);
