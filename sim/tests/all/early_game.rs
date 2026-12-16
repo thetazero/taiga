@@ -63,11 +63,7 @@ fn stand_next_to(sim: &mut Sim, p: IVec3) -> IVec3 {
 
 fn flat(sim: &mut Sim) -> IVec3 {
     let middle = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
-        for y in -3..20 {
-            sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(sim, middle, 6, -3..20, Block::Dirt);
     run(sim, 60, &IDLE);
     middle
 }

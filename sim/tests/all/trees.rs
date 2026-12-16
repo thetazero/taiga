@@ -25,11 +25,7 @@ fn run(sim: &mut Sim, ticks: u32, input: &Input) {
 /// Flat ground around the player, out in the open.
 fn flat(sim: &mut Sim) -> IVec3 {
     let middle = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
-        for y in -3..24 {
-            sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(sim, middle, 6, -3..24, Block::Dirt);
     run(sim, 60, &Input::default());
     middle
 }

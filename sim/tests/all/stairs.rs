@@ -13,11 +13,7 @@ fn open() -> (Sim, IVec3) {
     sim.flows = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
-        for y in -3..9 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 8, -3..9, Block::Dirt);
     (sim, feet)
 }
 

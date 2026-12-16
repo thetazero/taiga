@@ -18,11 +18,7 @@ fn flat(ground: Block) -> (Sim, IVec3) {
     let middle = sim.player.pos.floor().as_ivec3();
     // Whole ones, rather than leave halves at the edge.
     sim.clear_trees(middle.x, middle.z, 30);
-    for (x, z) in (-24..=24).flat_map(|x| (-24..=24).map(move |z| (x, z))) {
-        for y in -12..30 {
-            sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { ground } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, middle, 24, -12..30, ground);
     settle(&mut sim);
     // Out of the way.
     sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(20.5, 0.1, 20.5));

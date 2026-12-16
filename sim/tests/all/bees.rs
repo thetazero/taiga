@@ -146,11 +146,7 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     sim.animals.all.clear();
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-18..=18).flat_map(|x| (-18..=18).map(move |z| (x, z))) {
-        for y in -3..8 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 18, -3..8, Block::Stone);
     sim.player.pitch = -0.6;
     sim.inventory.add(Item::Block(Block::Beehive), 1);
     click(&mut sim);

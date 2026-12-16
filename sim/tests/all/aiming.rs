@@ -9,9 +9,7 @@ fn start(block: Block) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.tick(&Input::default());
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, y, z) in (-4..=4).flat_map(|x| (-1..4).flat_map(move |y| (-4..=4).map(move |z| (x, y, z)))) {
-        sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Soil } else { Block::Air });
-    }
+    common::level(&mut sim, feet, 4, -1..4, Block::Soil);
     let p = feet + IVec3::X * 2;
     sim.world.set(p, block);
     (sim, p)

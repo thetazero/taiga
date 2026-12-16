@@ -33,7 +33,7 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
         }
     }
     let feet = sim.player.pos.floor().as_ivec3();
-    common::level(&mut sim, feet, 24, 24, Block::Dirt);
+    common::level(&mut sim, feet, 24, -1..24, Block::Dirt);
     (sim, feet)
 }
 

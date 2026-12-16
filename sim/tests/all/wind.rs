@@ -10,11 +10,7 @@ fn windy(weather: &str) -> (Sim, IVec3) {
     let pos = sim.player.pos;
     sim.forced_weather = Forced::named(weather);
     let feet = pos.floor().as_ivec3();
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        for y in -2..20 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Planks } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 14, -2..20, Block::Planks);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim, feet)
 }

@@ -59,11 +59,12 @@ pub fn settle(sim: &mut Sim) {
     }
 }
 
-/// Make level ground around a cell, this far to all sides, with nothing over it for so many blocks.
-pub fn level(sim: &mut Sim, feet: IVec3, reach: i32, high: i32, ground: Block) {
+/// Make level ground around a cell, this far to all sides: from how deep to how high up around it, with only air over it.
+pub fn level(sim: &mut Sim, feet: IVec3, reach: i32, ys: std::ops::Range<i32>, ground: Block) {
     for (x, z) in (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| (x, z))) {
-        (0..high).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Air));
-        sim.world.set(feet + IVec3::new(x, -1, z), ground);
+        for y in ys.clone() {
+            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { ground } else { Block::Air });
+        }
     }
 }
 

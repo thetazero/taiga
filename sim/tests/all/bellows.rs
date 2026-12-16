@@ -14,11 +14,7 @@ fn by_bellows() -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.collapses = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
-        for y in -4..12 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 9, -4..12, Block::Dirt);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
     let bellows = feet + IVec3::X * 2;
     sim.world.set(bellows, Block::Bellows);

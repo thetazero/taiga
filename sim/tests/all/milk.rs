@@ -18,11 +18,7 @@ fn with_deer() -> (Sim, IVec3) {
     let mut sim = load(&sim.save(), 3).unwrap();
     (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        for y in -4..12 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 14, -4..12, Block::Stone);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim.player.yaw, sim.player.pitch) = (0.0, -0.35);
     let mut mother = Animal::at(Kind::Deer, sim.player.pos - Point::from(Vec3::Z * 2.0));

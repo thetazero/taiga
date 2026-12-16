@@ -16,11 +16,7 @@ fn clearing(time: f64) -> (Sim, IVec3) {
     common::settle(&mut sim);
     sim.time = time;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-16..=16).flat_map(|x| (-16..=16).map(move |z| (x, z))) {
-        for y in -2..30 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 16, -2..30, Block::Stone);
     for y in 0..8 {
         sim.world.set(feet + IVec3::new(0, y, 0), Block::SpruceLog);
     }

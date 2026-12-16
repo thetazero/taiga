@@ -19,7 +19,7 @@ fn flat(time: f64) -> (Sim, IVec3) {
     sim.time = time;
     settle(&mut sim);
     let feet = sim.player.pos.floor().as_ivec3();
-    common::level(&mut sim, feet, 14, 24, Block::Dirt);
+    common::level(&mut sim, feet, 14, -1..24, Block::Dirt);
     (sim, feet)
 }
 

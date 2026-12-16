@@ -14,11 +14,7 @@ fn flat() -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.time = DAY / 2.0;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
-        for y in -3..12 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 8, -3..12, Block::Dirt);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
     run(&mut sim, 10, Input::default());
     (sim, feet)

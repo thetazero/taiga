@@ -50,11 +50,7 @@ fn walks_up_and_down_stairs() {
         // It may be dug into a river.
         sim.flows = false;
         let feet = sim.player.pos.floor().as_ivec3();
-        for (x, z) in (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))) {
-            for y in -3..12 {
-                sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-            }
-        }
+        common::level(&mut sim, feet, 10, -3..12, Block::Dirt);
         let way = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X][turns];
         let stairs = Item::Block(Block::Stairs);
         sim.inventory = Default::default();
@@ -108,11 +104,7 @@ fn builds_with(low: Block, top: Block, whole: Block) {
     sim.animals.spawning = false;
     sim.flows = false;
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
-        for y in -3..8 {
-            sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, feet, 6, -3..8, Block::Dirt);
     let slab = Item::Block(low);
     sim.inventory = Default::default();
     sim.inventory.add(slab, 6);
@@ -232,11 +224,7 @@ fn on_pillar(top: Block, snow: f32) -> (Sim, IVec3) {
     sim.animals.spawning = false;
     sim.flows = false;
     let foot = sim.player.pos.floor().as_ivec3();
-    for (x, z) in (-6..=6).flat_map(|x| (-6..=6).map(move |z| (x, z))) {
-        for y in -3..8 {
-            sim.world.set(foot + IVec3::new(x, y, z), if y < 0 { Block::Dirt } else { Block::Air });
-        }
-    }
+    common::level(&mut sim, foot, 6, -3..8, Block::Dirt);
     (0..3).for_each(|y| sim.world.set(foot + IVec3::Y * y, Block::Planks));
     let end = foot + IVec3::Y * 3;
     sim.world.set(end, top);

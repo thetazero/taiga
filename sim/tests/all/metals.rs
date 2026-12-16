@@ -15,9 +15,7 @@ fn start() -> (Sim, IVec3) {
     sim.collapses = false;
     sim.tick(&Input::default());
     let feet = sim.player.pos.floor().as_ivec3();
-    for (x, y, z) in (-6..=6).flat_map(|x| (-3..6).flat_map(move |y| (-6..=6).map(move |z| (x, y, z)))) {
-        sim.world.set(feet + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air });
-    }
+    common::level(&mut sim, feet, 6, -3..6, Block::Stone);
     (sim, feet)
 }
 
