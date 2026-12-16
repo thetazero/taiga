@@ -288,6 +288,12 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
     }
 }
 
+/// Seconds to dig a block with the tool of stone that helps, if any does.
+pub(crate) fn stone_tool_time(block: Block) -> f32 {
+    let (by_hand, tool) = dig_time(block);
+    tool.map_or(by_hand, |t| t.1)
+}
+
 /// Whether digging it wears the tool that helps. Snow is too soft to.
 fn wears_tools(block: Block) -> bool {
     !block.is_snow()
@@ -803,7 +809,7 @@ impl Sim {
         let Some(block) = self.world.at(pos) else { return };
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
-        let dug = if buried > 0 { Block::Snow1 } else { block };
+        let dug = self.world.outermost(pos).unwrap_or(block);
         let (by_hand, tool) = dig_time(dug);
         let with = tool.and_then(|(tool, time)| {
             let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
@@ -844,20 +850,9 @@ impl Sim {
             } else if let Some(room) = boat {
                 self.load_boat(room, pos);
                 self.hands.lifted = true;
-            } else if buried > 0 {
-                self.sound_broken(dug, pos);
-                let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
-                self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
-                self.world.bury(pos, buried - 1);
-                // So that it's drawn anew, and saved.
-                self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
-                self.world.log_change(pos, false);
-                if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
-                    self.world.set(pos + IVec3::Y, Block::Air);
-                }
             } else {
-                self.sound_broken(block, pos);
-                self.break_block(pos, block);
+                self.sound_broken(dug, pos);
+                self.dig_out(pos);
             }
             if let Some((tool, _)) = with.filter(|_| wears_tools(dug)) {
                 self.wear_tool(tool, 1);
@@ -870,6 +865,26 @@ impl Sim {
         if self.hands.until_dig_sound <= DIG_SOUND - BREAK_SOUND {
             self.hands.until_dig_sound = DIG_SOUND;
             self.block_noise(Sound::Break, block, pos);
+        }
+    }
+
+    /// Take away what has to be dug first in a cell, and leave what it gives lying there: the block, or a layer of snow.
+    pub(crate) fn dig_out(&mut self, pos: IVec3) {
+        let buried = self.world.buried(pos);
+        if buried == 0 {
+            if let Some(block) = self.world.at(pos) {
+                self.break_block(pos, block);
+            }
+            return;
+        }
+        let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
+        self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
+        self.world.bury(pos, buried - 1);
+        // So that it's drawn anew, and saved.
+        self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
+        self.world.log_change(pos, false);
+        if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
+            self.world.set(pos + IVec3::Y, Block::Air);
         }
     }
 

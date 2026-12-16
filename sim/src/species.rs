@@ -3,6 +3,7 @@
 
 use crate::animals::Kind;
 use crate::climate::{self, YEAR};
+use crate::digging::{Claws, Tier};
 use crate::dragons;
 use crate::forage::Plant;
 use crate::nests::HATCHES;
@@ -145,8 +146,8 @@ pub struct Species {
     pub stands: f32,
     /// How many layers of snow keep it from all food on the ground.
     pub(crate) digs: f32,
-    /// Whether it breaks through soft blocks to get at the player.
-    pub(crate) breaks_in: bool,
+    /// How it digs: see `digging`.
+    pub(crate) claws: Claws,
     /// Whether it finds nothing but animals in winter.
     pub(crate) fasts: bool,
     /// Whether greens and moss only keep it going, and don't make it fat.
@@ -169,6 +170,11 @@ const fn hatched(site: Site, a_day: f32) -> Young {
     Young { a_day, eggs: Eggs::Nest(site), ..BORN }
 }
 
+/// Through what's soft, this fast.
+const fn digs_at(strength: f32) -> Claws {
+    Claws { strength, tier: Tier::Soft, fells: false }
+}
+
 const USUAL: Species = Species {
     eats: &[],
     needs: 0.0,
@@ -176,7 +182,7 @@ const USUAL: Species = Species {
     full: 0.97,
     stands: -25.0,
     digs: 6.5,
-    breaks_in: false,
+    claws: digs_at(0.05),
     fasts: false,
     lean: false,
     hunts: None,
@@ -206,6 +212,7 @@ const HARE: Species = Species {
     needs: 0.7,
     endures: 5.5,
     young: Young { a_day: 0.75, ..BORN },
+    claws: digs_at(0.1),
     ..USUAL
 };
 
@@ -217,6 +224,7 @@ const RAT: Species = Species {
     young: Young { a_day: 0.9, ..BORN },
     lives: 4.0,
     stands: -15.0,
+    claws: digs_at(0.1),
     ..USUAL
 };
 
@@ -249,6 +257,7 @@ const CHIPMUNK: Species = Species {
     hibernates: Some(Hibernation { fat: 0.7, uses: 0.06 }),
     fakes: &["needs less in autumn, as if it had a hoard"],
     stands: -15.0,
+    claws: digs_at(0.1),
     ..USUAL
 };
 
@@ -275,7 +284,7 @@ const BEAR: Species = Species {
     eats: &[Food::Berries, prey(Kind::Salmon, 0.05), prey(Kind::Deer, 0.4), Food::Greens, Food::Crops, Food::Player],
     needs: 1.5,
     endures: 6.0,
-    breaks_in: true,
+    claws: digs_at(0.1),
     fasts: true,
     lean: true,
     hunts: Some(Hunt { catches: 0.002, hours: Hours::All, pack: false }),
@@ -305,6 +314,7 @@ const BEAVER: Species = Species {
     young: Young { a_day: 0.5, ..BORN },
     lives: 12.0,
     fakes: &["stores twigs from nowhere once no trees are left"],
+    claws: Claws { fells: true, ..digs_at(0.1) },
     ..USUAL
 };
 
@@ -404,6 +414,7 @@ const ICE_DRAGON: Species = Species {
     lives: dragons::LIVES,
     stands: -120.0,
     fakes: &["finds game in land that you were never near, too"],
+    claws: digs_at(1.0),
     ..USUAL
 };
 
@@ -417,6 +428,7 @@ const CAVE_SPIDER: Species = Species {
     // It's never that cold where they are.
     stands: -120.0,
     fakes: &["finds enough to eat in the dark"],
+    claws: Claws { tier: Tier::Firm, ..digs_at(0.4) },
     ..USUAL
 };
 
