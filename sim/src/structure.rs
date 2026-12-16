@@ -101,7 +101,8 @@ impl Block {
             PackedSnow => 8.0,
             Cast | Pot | Mill => 15.0,
             _ if self.turner().is_some() || self.engine().is_some() => 40.0,
-            Window | Crate | Chest | Bellows | Rack | Table | LitTable | OpenGate => 10.0,
+            Window | Crate | Chest | Bellows | Rack | OpenGate => 10.0,
+            _ if self.has_slots() => 10.0,
             _ if self.is_fence() || self.is_door() || self.bed().is_some() || self.is_beehive() => 10.0,
             _ => return None,
         })
@@ -784,7 +785,7 @@ impl Sim {
         self.tick_falling_blocks();
     }
 
-    /// What's put in crates and chests, and on racks and tables, weighs on what holds them.
+    /// What's put in crates and chests, and on racks, tables and shelves, weighs on what holds them.
     fn weigh_stored(&mut self) {
         let stored = self.crates.iter().map(|(&p, s)| (p, s.weight()));
         let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));

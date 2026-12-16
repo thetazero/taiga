@@ -16,6 +16,8 @@ pub struct Model {
     pub longest: f32,
     /// Whether it's a picture.
     pub is_flat: bool,
+    /// How low the lowest of it is. Pictures may be empty at the bottom.
+    pub lowest: f32,
 }
 
 impl Model {
@@ -35,7 +37,7 @@ impl Model {
             for vertex in &mut faces {
                 vertex.pos = (Vec3::from(vertex.pos) - 0.5).to_array();
             }
-            Box::leak(Box::new(Self { faces, size: Vec3::ONE, longest: 1.0, is_flat: false }))
+            Box::leak(Box::new(Self { faces, size: Vec3::ONE, longest: 1.0, is_flat: false, lowest: -0.5 }))
         })
     }
 
@@ -59,7 +61,10 @@ impl Model {
                 vertex.pos = (Vec3::from(vertex.pos) - (min + max) / 2.0).to_array();
             }
         }
-        Self { faces, size, longest: size.max_element(), is_flat: block.is_none() }
+        // The front and back of a picture are whole squares, also where there's nothing in it.
+        let is_side = |face: &&[Vertex]| face.iter().any(|v| v.pos[2] != face[0].pos[2]);
+        let lowest = faces.chunks(4).filter(is_side).flatten().map(|v| v.pos[1]).fold(0.0, f32::min);
+        Self { faces, size, longest: size.max_element(), is_flat: block.is_none(), lowest }
     }
 
     /// Put it where `place` says.

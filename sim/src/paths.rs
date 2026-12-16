@@ -66,7 +66,7 @@ fn is_hard(block: Block) -> bool {
         || block.is_fence()
         || block.bed().is_some()
         || block.holds_things()
-        || block.is_table()
+        || block.has_slots()
         || block.is_cut()
         || block.is_any_ice()
         || block.is_spring()
