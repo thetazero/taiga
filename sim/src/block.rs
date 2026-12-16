@@ -433,6 +433,14 @@ blocks! {
     PineLitShelfEast = "lit pine shelf facing west",
     PineLitShelfSouth = "lit pine shelf facing north",
     PineLitShelfWest = "lit pine shelf facing east",
+    PineTrapdoor = "pine trapdoor",
+    PineTrapdoorEast = "pine trapdoor hinged on the east",
+    PineTrapdoorSouth = "pine trapdoor hinged on the south",
+    PineTrapdoorWest = "pine trapdoor hinged on the west",
+    PineOpenTrapdoor = "open pine trapdoor",
+    PineOpenTrapdoorEast = "open pine trapdoor hinged on the east",
+    PineOpenTrapdoorSouth = "open pine trapdoor hinged on the south",
+    PineOpenTrapdoorWest = "open pine trapdoor hinged on the west",
     PineShingles = "pine shingles",
     PineShingleStairs = "pine shingle stairs",
     PineShingleStairsEast = "pine shingle stairs up to the east",
@@ -483,6 +491,14 @@ blocks! {
     LarchLitShelfEast = "lit larch shelf facing west",
     LarchLitShelfSouth = "lit larch shelf facing north",
     LarchLitShelfWest = "lit larch shelf facing east",
+    LarchTrapdoor = "larch trapdoor",
+    LarchTrapdoorEast = "larch trapdoor hinged on the east",
+    LarchTrapdoorSouth = "larch trapdoor hinged on the south",
+    LarchTrapdoorWest = "larch trapdoor hinged on the west",
+    LarchOpenTrapdoor = "open larch trapdoor",
+    LarchOpenTrapdoorEast = "open larch trapdoor hinged on the east",
+    LarchOpenTrapdoorSouth = "open larch trapdoor hinged on the south",
+    LarchOpenTrapdoorWest = "open larch trapdoor hinged on the west",
     LarchShingles = "larch shingles",
     LarchShingleStairs = "larch shingle stairs",
     LarchShingleStairsEast = "larch shingle stairs up to the east",
@@ -533,6 +549,14 @@ blocks! {
     BirchLitShelfEast = "lit birch shelf facing west",
     BirchLitShelfSouth = "lit birch shelf facing north",
     BirchLitShelfWest = "lit birch shelf facing east",
+    BirchTrapdoor = "birch trapdoor",
+    BirchTrapdoorEast = "birch trapdoor hinged on the east",
+    BirchTrapdoorSouth = "birch trapdoor hinged on the south",
+    BirchTrapdoorWest = "birch trapdoor hinged on the west",
+    BirchOpenTrapdoor = "open birch trapdoor",
+    BirchOpenTrapdoorEast = "open birch trapdoor hinged on the east",
+    BirchOpenTrapdoorSouth = "open birch trapdoor hinged on the south",
+    BirchOpenTrapdoorWest = "open birch trapdoor hinged on the west",
     BirchShingles = "birch shingles",
     BirchShingleStairs = "birch shingle stairs",
     BirchShingleStairsEast = "birch shingle stairs up to the east",
@@ -583,6 +607,14 @@ blocks! {
     DeadLitShelfEast = "lit weathered shelf facing west",
     DeadLitShelfSouth = "lit weathered shelf facing north",
     DeadLitShelfWest = "lit weathered shelf facing east",
+    DeadTrapdoor = "weathered trapdoor",
+    DeadTrapdoorEast = "weathered trapdoor hinged on the east",
+    DeadTrapdoorSouth = "weathered trapdoor hinged on the south",
+    DeadTrapdoorWest = "weathered trapdoor hinged on the west",
+    DeadOpenTrapdoor = "open weathered trapdoor",
+    DeadOpenTrapdoorEast = "open weathered trapdoor hinged on the east",
+    DeadOpenTrapdoorSouth = "open weathered trapdoor hinged on the south",
+    DeadOpenTrapdoorWest = "open weathered trapdoor hinged on the west",
     DeadShingles = "weathered shingles",
     DeadShingleStairs = "weathered shingle stairs",
     DeadShingleStairsEast = "weathered shingle stairs up to the east",
@@ -616,6 +648,15 @@ blocks! {
     LitTallowCandleWest = "lit tallow candle on a wall to the west",
     /// Of fur, on a floor. It's one with those beside it.
     Rug = "fur rug",
+    /// By which side its hinges are on: see `trapdoors`.
+    Trapdoor = "spruce trapdoor",
+    TrapdoorEast = "spruce trapdoor hinged on the east",
+    TrapdoorSouth = "spruce trapdoor hinged on the south",
+    TrapdoorWest = "spruce trapdoor hinged on the west",
+    OpenTrapdoor = "open spruce trapdoor",
+    OpenTrapdoorEast = "open spruce trapdoor hinged on the east",
+    OpenTrapdoorSouth = "open spruce trapdoor hinged on the south",
+    OpenTrapdoorWest = "open spruce trapdoor hinged on the west",
     /// Split from logs, for roofs, and what's made of them, like that of planks. Those of other wood are above.
     Shingles = "spruce shingles",
     ShingleStairs = "spruce shingle stairs",
@@ -941,6 +982,7 @@ impl Block {
             None if self == Block::OpenGate => Block::Gate,
             None if self == Block::LitTable => Block::Table,
             None if self.shelf().is_some() => Block::Shelf,
+            None if self.trapdoor().is_some() => Block::Trapdoor,
             None if self.rails().is_some() => self.rails_along(IVec3::Z),
             None if self.turner().is_some() => self.turned(IVec3::Z),
             None if self.is_ladder() => Block::Ladder,
@@ -959,10 +1001,14 @@ impl Block {
         self.is_low_slab() || self.stairs().is_some_and(|stairs| !stairs.upside_down)
     }
 
-    /// Whether what's put on it stands right on it, as its top is at the top of its cell. Those with slots
-    /// have things in them instead.
+    /// Whether what's put on it stands right on it, as its top is at the top of its cell, and stays there. Those with
+    /// slots have things in them instead.
     pub(crate) fn is_level(self) -> bool {
-        self.is_solid() && !self.has_slots() && !self.has_step() && self.standing_height() >= 1.0
+        self.is_solid()
+            && !self.has_slots()
+            && !self.has_step()
+            && !self.is_shut_trapdoor()
+            && self.standing_height() >= 1.0
     }
 
     /// Whether it's like a whole block, but for a part that's cut out.
@@ -1019,8 +1065,8 @@ impl Block {
     }
 
     fn find_solid(self) -> bool {
-        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::ThinIce | Block::OpenGate | Block::LooseDirt)
-            || self.is_open_door()
+        !(matches!(self.in_spruce(), Block::Air | Block::Water | Block::ThinIce | Block::LooseDirt)
+            || self.is_opened()
             || self.is_campfire()
             || self.torch().is_some()
             || self.rails().is_some()
@@ -1214,8 +1260,13 @@ impl Block {
             Block::OpenDoorTop => Block::DoorTop,
             Block::Gate => Block::OpenGate,
             Block::OpenGate => Block::Gate,
-            _ => return None,
+            _ => return self.swung(),
         })
+    }
+
+    /// Whether it's a door, gate or trapdoor that's open, so that water and whoever walks get through.
+    pub fn is_opened(self) -> bool {
+        self.is_open_door() || self.is_open_trapdoor() || self.in_spruce() == Block::OpenGate
     }
 
     /// Whether it's half of a door, open or closed.
@@ -1411,6 +1462,7 @@ impl Block {
             || self.bed().is_some()
             || self.is_chair()
             || self.is_open_door()
+            || self.is_open_trapdoor()
             || self.is_dug_out()
             || self == Block::Stump
             || self.is_low_ice()
@@ -1445,6 +1497,7 @@ impl Block {
     /// Whether it makes a difference to the light around if one becomes the other.
     pub fn lit_differently(self, other: Self) -> bool {
         self.blocks_light() != other.blocks_light()
+            || self.is_shut_trapdoor() != other.is_shut_trapdoor()
             || self.is_leaves() != other.is_leaves()
             || (self.in_spruce() == Block::Window) != (other.in_spruce() == Block::Window)
             || ((self.is_cut() || other.is_cut()) && self != other)
@@ -1458,7 +1511,7 @@ impl Block {
 
     /// Whether enough daylight gets through for crops: through leaves and snow, but not through a roof.
     pub(crate) fn lets_daylight_by(self) -> bool {
-        !(self.is_opaque() || self.is_cut()) || self.is_snow()
+        !(self.is_opaque() || self.is_cut() || self.is_shut_trapdoor()) || self.is_snow()
     }
 
     /// Whether it's made of bricks, in any shape.
@@ -1473,7 +1526,9 @@ impl Block {
 
     /// Whether it completely hides what's behind it.
     pub fn is_opaque(self) -> bool {
-        (self.blocks_light() && !self.is_leaves() && !self.is_cut()) || self.is_ice() || self == Block::IceBlock
+        (self.blocks_light() && !self.is_leaves() && !self.is_cut() && !self.is_shut_trapdoor())
+            || self.is_ice()
+            || self == Block::IceBlock
     }
 }
 
