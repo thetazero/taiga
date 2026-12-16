@@ -128,8 +128,7 @@ impl System {
             let Some(spans) = self.hollows.get(&(x, z)) else { continue };
             for &[floor, ceiling] in spans {
                 (floor..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Air));
-                // Not the same on every level.
-                let (ground, lying) = caves::floor(seed ^ (floor as u32 / 8) << 8, x, z);
+                let (ground, lying) = floor_on(seed, (x, z), floor);
                 if ground != Block::Stone && chunk.get(cx, floor - 1, cz) == Block::Stone {
                     chunk.set(cx, floor - 1, cz, ground);
                 }
@@ -150,6 +149,19 @@ impl System {
                 }
             }
         }
+    }
+
+    /// All its floors in a square, but for that of the cave that it starts in.
+    pub(crate) fn floors(&self, seed: u32, x: i32, z: i32, width: i32) -> Vec<caves::Floor> {
+        let columns = (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
+        let spans = columns.filter_map(|at| Some((at, self.hollows.get(&at)?)));
+        let all = spans.flat_map(|(at, spans)| spans.iter().map(move |&span| (at, span)));
+        all.filter(|&(at, span)| self.dripstone(seed, at, span)[0] == 0)
+            .map(|((x, z), [y, _])| {
+                let fungi = floor_on(seed, (x, z), y).1 == Some(Block::CaveFungus);
+                caves::Floor { at: IVec3::new(x, y, z), fungi }
+            })
+            .collect()
     }
 
     /// The webs and eggs in a column that's hollow from `low` to `high`, with rock under and over that. There are none where
@@ -180,6 +192,11 @@ impl System {
         let in_hall = self.halls.get(&at) == Some(&floor);
         dripstone::grown(seed, at, ceiling + 1 - floor, in_hall, if in_hall { 3 } else { 4 })
     }
+}
+
+/// What a floor that's this high is made of, and what's on it: not the same on every level.
+fn floor_on(seed: u32, (x, z): (i32, i32), floor: i32) -> (Block, Option<Block>) {
+    caves::floor(seed ^ (floor as u32 / 8) << 8, x, z)
 }
 
 /// The systems that may reach into a square, given its lowest corner and its width.

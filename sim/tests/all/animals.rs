@@ -186,32 +186,39 @@ fn light(sim: &mut Sim, fire: IVec3) {
 }
 
 #[test]
-fn fire_scares_wolves_anywhere() {
-    for walls in [None, Some(Block::ClayBricks)] {
-        let (mut sim, feet) = flat(NIGHT, Block::Stone);
-        if let Some(block) = walls {
-            for (x, y, z) in (-2..=2).flat_map(|x| (0..=2).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
-                let inside = (-1..=1).contains(&x) && y < 2 && (-1..=1).contains(&z);
-                if !inside {
-                    sim.world.set(feet + IVec3::new(x, y, z), block);
-                }
+fn fire_scares_wolves_outdoors() {
+    fire_scares_wolves(None);
+}
+
+#[test]
+fn fire_scares_wolves_from_a_house() {
+    fire_scares_wolves(Some(Block::ClayBricks));
+}
+
+fn fire_scares_wolves(walls: Option<Block>) {
+    let (mut sim, feet) = flat(NIGHT, Block::Stone);
+    if let Some(block) = walls {
+        for (x, y, z) in (-2..=2).flat_map(|x| (0..=2).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+            let inside = (-1..=1).contains(&x) && y < 2 && (-1..=1).contains(&z);
+            if !inside {
+                sim.world.set(feet + IVec3::new(x, y, z), block);
             }
         }
-        let fire = feet + IVec3::new(1, 0, 1);
-        light(&mut sim, fire);
-        // A hole for the smoke.
-        sim.world.set(fire + IVec3::Y * 2, Block::Air);
-        add_pack(&mut sim, feet);
-        for _ in 0..60 {
-            assert!(wait(&mut sim, 1));
-            let near = |a: &Animal| a.pos.distance(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-            assert!(sim.animals.all.iter().all(|a| near(a) > 5.0), "{walls:?}");
-        }
-        assert_eq!(sim.vitals.health, 100.0);
-        // It burns out, and only walls keep them off.
-        sim.fires.insert(fire, 0.1);
-        assert_eq!(wait(&mut sim, 60), walls.is_some(), "{walls:?}");
     }
+    let fire = feet + IVec3::new(1, 0, 1);
+    light(&mut sim, fire);
+    // A hole for the smoke.
+    sim.world.set(fire + IVec3::Y * 2, Block::Air);
+    add_pack(&mut sim, feet);
+    for _ in 0..60 {
+        assert!(wait(&mut sim, 1));
+        let near = |a: &Animal| a.pos.distance(fire.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        assert!(sim.animals.all.iter().all(|a| near(a) > 5.0), "{walls:?}");
+    }
+    assert_eq!(sim.vitals.health, 100.0);
+    // It burns out, and only walls keep them off.
+    sim.fires.insert(fire, 0.1);
+    assert_eq!(wait(&mut sim, 60), walls.is_some(), "{walls:?}");
 }
 
 #[test]
@@ -811,7 +818,7 @@ fn jays_get_used_to_the_player() {
 
 #[test]
 fn every_bird_nests_and_gives_feathers() {
-    for kind in Kind::ALL.into_iter().filter(|k| k.flies()) {
+    for kind in Kind::ALL.into_iter().filter(|k| k.flies() && *k != Kind::Bat) {
         assert!(kind.nests().is_some(), "{kind:?}");
         let feathers = |(item, count): (Item, u32)| item == Item::Feather && count > 0;
         assert!(Animal::at(kind, Vec3::ZERO).gives().into_iter().any(feathers), "{kind:?}");
@@ -1113,7 +1120,7 @@ fn bears_hunt_deer_until_they_are_fat() {
         let deer = sim.animals.all.iter().any(|a| a.kind == Kind::Deer);
         assert_eq!(!deer, hunts, "{food}");
         assert!(sim.animals.all[0].food >= food && sim.drops.is_empty());
-        assert!(!hunts || sim.animals.all[0].food > food + 0.3);
+        assert!(!hunts || sim.animals.all[0].food > food + 0.05);
     }
 }
 

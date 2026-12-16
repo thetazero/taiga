@@ -30,7 +30,21 @@ const ROOMY: i32 = 1;
 /// live there.
 const FREE: f32 = 3.0;
 
+/// How likely fungi grow on a block of the floor, in the patches where they do and elsewhere.
+const FUNGI: [f32; 2] = [0.16, 0.012];
+/// How much of it those patches leave out, from -1 to 1.
+const BARE: f32 = 0.2;
+
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+/// Part of the floor of a cave.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Floor {
+    /// Where one stands on it.
+    pub at: IVec3,
+    /// Whether fungi grow there.
+    pub fungi: bool,
+}
 
 /// What's hollow in a column.
 #[derive(Clone, Copy, Debug)]
@@ -93,7 +107,7 @@ impl Cave {
 
 impl Cave {
     /// How high a stalagmite stands in a column, and how far down a stalactite hangs, where there are any. Stalagmites are out
-    /// of the way of what sleeps there and has to get in, and there's always a way around each.
+    /// of the way of what sleeps there and has to get in, and of fungi, and there's always a way around each.
     pub(crate) fn dripstone(&self, seed: u32) -> Vec<((i32, i32), Hollow, [i32; 2])> {
         let way: HashSet<_> = self.den().unwrap_or_default().iter().map(|p| (p.x, p.z)).collect();
         let around = |(x, z): (i32, i32)| {
@@ -109,6 +123,7 @@ impl Cave {
             let drips = dripstone::drips(seed, at);
             let on_way = way.contains(&at) || around(at).any(|at| way.contains(&at));
             let stands = !on_way
+                && !fungi(seed, at.0, at.1)
                 && around(at).all(|next| {
                     let level = |h: &Hollow| !h.open && (h.floor - hollow.floor).abs() <= 1;
                     self.hollows.get(&next).is_some_and(level) && dripstone::drips(seed, next) < drips
@@ -116,6 +131,15 @@ impl Cave {
             (at, *hollow, dripstone::grown(seed, at, hollow.ceiling + 1 - hollow.floor, stands, 3))
         });
         found.filter(|f| f.2 != [0; 2]).collect()
+    }
+
+    /// Its floor in a square, where it has a roof.
+    pub(crate) fn floors(&self, seed: u32, x: i32, z: i32, width: i32) -> impl Iterator<Item = Floor> {
+        let is_in = move |&(&(cx, cz), hollow): &(&(i32, i32), &Hollow)| {
+            (x..x + width).contains(&cx) && (z..z + width).contains(&cz) && !hollow.open
+        };
+        let roofed = self.hollows.iter().filter(is_in);
+        roofed.map(move |(&(x, z), h)| Floor { at: IVec3::new(x, h.floor, z), fungi: fungi(seed, x, z) })
     }
 
     /// The same one, as seen from elsewhere around the world.
@@ -345,12 +369,29 @@ pub(crate) fn floor(seed: u32, x: i32, z: i32) -> (Block, Option<Block>) {
     let gravel = noise_over(seed ^ 0xCAF, x as f32, z as f32, 5.0) > 0.15;
     let chance = if gravel { 0.1 } else { 0.03 };
     let pebbles = place_hash01(seed ^ 0xCAB, x, z) < chance;
-    (if gravel { Block::Gravel } else { Block::Stone }, pebbles.then_some(Block::Pebbles))
+    let lying = if fungi(seed, x, z) { Some(Block::CaveFungus) } else { pebbles.then_some(Block::Pebbles) };
+    (if gravel { Block::Gravel } else { Block::Stone }, lying)
+}
+
+/// Whether fungi grow in a column, in patches.
+fn fungi(seed: u32, x: i32, z: i32) -> bool {
+    let in_patch = noise_over(seed ^ 0xF06, x as f32, z as f32, 7.0) > BARE;
+    place_hash01(seed ^ 0xF07, x, z) < FUNGI[usize::from(!in_patch)]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn some_fungi_grow_on_floors_in_patches() {
+        let all: Vec<_> = (0..200).flat_map(|x| (0..200).map(move |z| (x, z))).collect();
+        let grow: Vec<_> = all.iter().filter(|(x, z)| fungi(1, *x, *z)).collect();
+        let share = grow.len() as f32 / all.len() as f32;
+        assert!((0.02..0.1).contains(&share), "{share}");
+        let beside = grow.iter().filter(|(x, z)| AROUND.iter().any(|(dx, dz)| fungi(1, x + dx, z + dz))).count();
+        assert!(beside as f32 / grow.len() as f32 > 5.0 * share, "{beside} of {}", grow.len());
+    }
 
     #[test]
     fn dripstone_is_in_nobodys_way() {
@@ -366,6 +407,7 @@ mod tests {
                 assert!(Vec2::new((x - cave.hall.x) as f32, (z - cave.hall.z) as f32).length() > FREE);
                 let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
                 let is_free = |at: (i32, i32)| cave.hollows.contains_key(&at) && !way.contains(&at);
+                assert!(up == 0 || !fungi(1, x, z), "{x} {z}");
                 assert!(up == 0 || around.clone().all(is_free), "{x} {z}");
                 assert!(up == 0 || around.filter(|at| ups.contains(at)).count() == 1, "{x} {z}");
             }

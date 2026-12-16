@@ -1,6 +1,6 @@
 //! What land is like before anything happens to it: as it's generated from a seed, or as it was made up for tests.
 
-use crate::caves::{self, Cave};
+use crate::caves::{self, Cave, Floor};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::depths::{self, SpiderNest};
 use crate::generate::{self, Tree};
@@ -26,6 +26,8 @@ pub(crate) trait Terrain: Send + Sync {
     fn berries(&self, x: i32, z: i32, ground: Block) -> f32;
     /// The caves that may reach into a square, given its lowest corner and its width.
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>>;
+    /// The floors of caves in a square, given its lowest corner and its width.
+    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor>;
     /// Where dragons live, if any of that may be within so many blocks of a column.
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>>;
     /// Where cave spiders live in a square, given its lowest corner and its width.
@@ -83,6 +85,13 @@ impl Terrain for Generated {
 
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
         caves::near(self.0, x, z, width)
+    }
+
+    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor> {
+        let mut floors: Vec<_> =
+            caves::near(self.0, x, z, width).iter().flat_map(|c| c.floors(self.0, x, z, width)).collect();
+        floors.extend(depths::near(self.0, x, z, width).iter().flat_map(|s| s.floors(self.0, x, z, width)));
+        floors
     }
 
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>> {

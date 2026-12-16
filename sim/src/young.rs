@@ -17,8 +17,6 @@ const BORN_SIZE: f32 = 0.45;
 const BORN_SPEED: f32 = 0.65;
 /// How wide and how high it is at least, so that it can be hit.
 const SMALLEST: Vec2 = Vec2::new(0.3, 0.35);
-/// How much of what a grown one feeds whoever catches it.
-const YOUNG_FEEDS: f32 = 0.3;
 /// How far from its mother it gets, in blocks, how close it comes then, and how much farther it gets until it runs to her.
 const STAYS_CLOSE: f32 = 3.5;
 const COMES_CLOSE: f32 = 2.0;
@@ -93,11 +91,6 @@ impl Life {
         let size = self.size(kind);
         kind.health() * if kind == Kind::IceDragon { dragons::toughness(size) } else { size }
     }
-
-    /// How much it feeds predators, of what a grown one does.
-    pub(crate) fn feeds(&self) -> f32 {
-        if self.is_young() { YOUNG_FEEDS } else { 1.0 }
-    }
 }
 
 impl Animal {
@@ -108,6 +101,11 @@ impl Animal {
     /// Whether it hunts, and fights back. The young only run, but for dragons, which lie in their mother's lair.
     pub(crate) fn fights(&self) -> bool {
         self.kind.fights() && (!self.is_young() || self.kind == Kind::IceDragon)
+    }
+
+    /// Whether others keep away from it. Beetles only fight those that hurt them.
+    pub(crate) fn is_feared(&self) -> bool {
+        self.fights() && self.kind != Kind::Beetle
     }
 
     /// Width and height.

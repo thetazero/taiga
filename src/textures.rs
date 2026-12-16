@@ -13,7 +13,7 @@ pub const SIZE: usize = 16;
 macro_rules! layers {
     ($($(#[$doc:meta])* $layer:ident,)*) => {
         #[derive(Clone, Copy, PartialEq)]
-        #[repr(u8)]
+        #[repr(u16)]
         enum Layer {
             $($(#[$doc])* $layer,)*
         }
@@ -45,25 +45,13 @@ layers! {
     BirchLeaves,
     Planks,
     Door,
-    DoorIcon,
     Campfire,
     Embers,
     Coals,
     Char,
     Mushroom,
     Pebbles,
-    Stick,
-    Hatchet,
-    Pick,
-    Shovel,
-    Hoe,
     PackedSnow,
-    Spear,
-    Salt,
-    SaltedMushroom,
-    DriedMushroom,
-    DriedGrain,
-    SmokedMushroom,
     HareFur,
     DeerFur,
     WolfFur,
@@ -72,11 +60,6 @@ layers! {
     RatFur,
     RatSkin,
     BearFur,
-    FenceIcon,
-    GateIcon,
-    BedIcon,
-    CrateIcon,
-    Rotten,
     Straw,
     Blanket,
     Linen,
@@ -90,8 +73,6 @@ layers! {
     SnowyGrass3,
     SnowyGrass4,
     SnowyGrass5,
-    Grain,
-    Flatbread,
     Soil,
     Barley1,
     Barley2,
@@ -119,7 +100,6 @@ layers! {
     RipeFlax,
     FrozenFlax,
     Twig,
-    Fiber,
     LichenTop,
     LichenSide,
     BogMossTop,
@@ -136,8 +116,6 @@ layers! {
     DeadBark,
     DeadEnd,
     Shrub,
-    ThinBirchIcon,
-    ThinSpruceIcon,
     Sedge,
     ShrubTop,
     Cracks,
@@ -149,12 +127,6 @@ layers! {
     StrippedPine,
     StrippedLarch,
     Window,
-    Hide,
-    Rawhide,
-    Leather,
-    Bark,
-    TorchIcon,
-    LitTorchIcon,
     Plumage,
     Rust,
     Scales,
@@ -165,7 +137,6 @@ layers! {
     DragonBelly,
     DragonWing,
     Horn,
-    Sled,
     BeaverFur,
     BeaverTail,
     Yellow,
@@ -173,50 +144,24 @@ layers! {
     Lodge,
     Branches,
     Gnawed,
-    HatIcon,
-    CoatIcon,
-    TrousersIcon,
-    BootsIcon,
     Tanned,
     Cloth,
     Face,
-    Fur,
-    FurHatIcon,
-    FurCoatIcon,
-    FurTrousersIcon,
-    FurBootsIcon,
     SmallSpring,
     Spring,
     LargeSpring,
     HotSpring,
     WetStone,
-    FishingRod,
     SpruceSapling,
     PineSapling,
     BirchSapling,
     LarchSapling,
-    ThinPineIcon,
-    ThinLarchIcon,
-    KeelIcon,
-    RibsIcon,
-    HidePanelIcon,
-    WoodPanelIcon,
-    SeatIcon,
     OwlFeathers,
     EagleFeathers,
     Beak,
     Nest,
     Eggshell,
-    Egg,
-    RoastEgg,
     DragonEggshell,
-    DragonEgg,
-    RoastDragonEgg,
-    Feather,
-    BowIcon,
-    ArrowIcon,
-    Flour,
-    Dough,
     Bellows,
     CopperOre,
     IronOre,
@@ -233,12 +178,10 @@ layers! {
     Harebell,
     Hive,
     Comb,
-    Honey,
     Molten,
     ClayBricks,
     StoneBricks,
     Glass,
-    BeehiveIcon,
     DarkEarth,
     LushGrassTop,
     LushGrassSide,
@@ -255,6 +198,9 @@ layers! {
     BirchPlanks,
     DeadPlanks,
     Web,
+    CaveFungus,
+    BeetleShell,
+    SalamanderSkin,
     SpiderEggs,
     SpiderShell,
     SpiderLeg,
@@ -281,9 +227,72 @@ layers! {
     DeadShingles,
     Thatch,
     Dripstone,
+    // From here on, only pictures of items: see `ITEMS_FROM`.
+    DoorIcon,
+    Stick,
+    Hatchet,
+    Pick,
+    Shovel,
+    Hoe,
+    Spear,
+    Salt,
+    SaltedMushroom,
+    DriedMushroom,
+    DriedGrain,
+    SmokedMushroom,
+    FenceIcon,
+    GateIcon,
+    BedIcon,
+    CrateIcon,
+    Rotten,
+    Grain,
+    Flatbread,
+    Fiber,
+    ThinBirchIcon,
+    ThinSpruceIcon,
+    Hide,
+    Rawhide,
+    Leather,
+    Bark,
+    TorchIcon,
+    LitTorchIcon,
+    Sled,
+    HatIcon,
+    CoatIcon,
+    TrousersIcon,
+    BootsIcon,
+    Fur,
+    FurHatIcon,
+    FurCoatIcon,
+    FurTrousersIcon,
+    FurBootsIcon,
+    FishingRod,
+    ThinPineIcon,
+    ThinLarchIcon,
+    KeelIcon,
+    RibsIcon,
+    HidePanelIcon,
+    WoodPanelIcon,
+    SeatIcon,
+    Egg,
+    RoastEgg,
+    DragonEgg,
+    RoastDragonEgg,
+    Feather,
+    BowIcon,
+    ArrowIcon,
+    Flour,
+    Dough,
+    Honey,
+    BeehiveIcon,
 }
 
 use Layer::*;
+
+/// The first of those that are only pictures of items. What blocks and animals are made of comes before it, as that has
+/// to fit in a byte. New pictures of items go in `ICONS`.
+const ITEMS_FROM: Layer = DoorIcon;
+const _: () = assert!(ITEMS_FROM as u32 <= u8::MAX as u32 + 1);
 
 /// After `LAYERS` come the rest of the pictures of each of `RUNNING`, then all `Item::meats`, then all `Item::metals`, then `ICONS`.
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * RUNNING.len() as u32;
@@ -293,7 +302,7 @@ const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) 
 pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
 
 /// A corner of a picture as vertices have it. As u and v are at most 16, the layer goes on in the upper bits of u: those
-/// in `LAYERS` fit in a byte, but the rest don't.
+/// before `ITEMS_FROM` fit in a byte, but the rest don't.
 pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
     let [low, high] = layer.to_le_bytes();
     [u | high << 5, v, low]
@@ -378,6 +387,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Stalagmite | Block::Stalactite => Dripstone,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
+        Block::CaveFungus => CaveFungus,
         Block::DragonNest | Block::DragonNest1 => ThickIce,
         _ if block.is_nest() => Nest,
         _ if block.is_hive() => Hive,
@@ -586,8 +596,8 @@ pub const STRAW: u8 = Straw as u8;
 pub const BLANKET: u8 = Blanket as u8;
 pub const LINEN: u8 = Linen as u8;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; and of pike and salmon.
-pub const FUR: [u8; 21] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; and of giant beetles and salamanders.
+pub const FUR: [u8; 23] = [
     HareFur as u8,
     DeerFur as u8,
     WolfFur as u8,
@@ -609,6 +619,8 @@ pub const FUR: [u8; 21] = [
     Olive as u8,
     PikeScales as u8,
     SalmonScales as u8,
+    BeetleShell as u8,
+    SalamanderSkin as u8,
 ];
 
 /// Of ice dragons: their backs, their bellies, their wings, their horns and claws, and their eyes.
@@ -792,6 +804,8 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
             ["  bBhb  ", "  hBbb  ", "  bhBb  ", "  Bbbh  ", "  Bhbb  ", "  bbBh  ", "  hBbb  ", "  bBhb  "]
         }
         Mushroom => ["", "", "", "  mmm   ", " mMmmm  ", " mmmMm  ", "   c    ", "   c    "],
+        // A clump, of several sizes.
+        CaveFungus => ["", "", "  OOo   ", " OWWOo  ", "   c OO ", "OO c OWO", " c cc c ", " c  c c "],
         Pebbles => ["", "", "", "", "", "    s   ", " ss SSs ", "sSSs sSs"],
         Stick => ["", "      b ", "     bB ", "    bB  ", "   bB   ", "  bB b  ", " bB     ", "        "],
         Hatchet => ["   ss   ", "  sSSb  ", " sSSbB  ", "  sbBSs ", "   bB s ", "  bB    ", " bB     ", " b      "],
@@ -1026,6 +1040,8 @@ fn whole(meat: Meat) -> [&'static str; 8] {
         Meat::Rat => ["", "", "  rr    ", " rRRrr  ", " rRxRRr ", "  rrrr c", "     ccc", ""],
         // Smaller still, on a bone.
         Meat::Chipmunk => ["", "", "    rr  ", "   rRRr ", "   rxRr ", "  crrr  ", " cc     ", ""],
+        // As small, with what's left of its wings.
+        Meat::Bat => ["", "", "c      c", "cc rr cc", " crRRrc ", "  rxRr  ", "   rr   ", ""],
     }
 }
 
@@ -1035,6 +1051,7 @@ fn strips(meat: Meat) -> [&'static str; 8] {
         Meat::Fish => ["", "  nn   n", " nNNNnN ", "  nn   n", "  nn   n", " nNNNnN ", "  nn   n", ""],
         Meat::Rat => ["", "", "  nN  N ", " nN  nN ", " nN nN  ", "  nNn  c", "   n ccc", ""],
         Meat::Chipmunk => ["", "", "   nN N ", "   nN N ", "  nN nN ", "  nN n  ", "   n    ", ""],
+        Meat::Bat => ["", "", " nN  Nn ", "  nN Nn ", "  nNnN  ", "   nNn  ", "    n   ", ""],
         _ => ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "],
     }
 }
@@ -2245,6 +2262,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             let wound = (x + 2 * y) % 5 == 0 || (2 * x - y).rem_euclid(7) == 0;
             rough(if wound { [226, 226, 216] } else { [192, 190, 178] }, 0.08)
         }
+        // Dark and shiny, with grooves along it.
+        BeetleShell => rough(if x % 4 == 3 { [52, 26, 18] } else { [98, 50, 30] }, 0.12),
+        // With dark spots.
+        SalamanderSkin if hash01(seed + 9, x / 2, y / 2) < 0.2 => rough([44, 32, 34], 0.1),
+        SalamanderSkin => rough([214, 112, 48], 0.1),
         // Pale, as nothing sees it, with a darker mark along its back.
         SpiderShell => {
             let hair = if hash01(seed + 3, x, y / 2) < 0.25 { 0.82 } else { 1.0 };

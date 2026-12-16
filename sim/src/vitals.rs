@@ -1,6 +1,7 @@
 use crate::TICK;
 use crate::animals::{KILLED_BY_BEAR, KILLED_BY_WOLVES};
 use crate::bees::STUNG;
+use crate::cave_life::KILLED_BY_BEETLE;
 use crate::dragons::KILLED_BY_DRAGON;
 use crate::spiders::KILLED_BY_SPIDER;
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,7 @@ pub(crate) const STARVED: &str = "You starved.";
 
 /// What the player died of, from a save or a server. If it's no longer in the game, they froze.
 pub(crate) fn death_named(death: &str) -> &'static str {
-    let attacked = [KILLED_BY_WOLVES, KILLED_BY_BEAR, KILLED_BY_DRAGON, KILLED_BY_SPIDER, STUNG];
+    let attacked = [KILLED_BY_WOLVES, KILLED_BY_BEAR, KILLED_BY_DRAGON, KILLED_BY_SPIDER, KILLED_BY_BEETLE, STUNG];
     let deaths = [FROZE, BURNED, CHOKED, SUFFOCATED, STARVED, FELL, CRUSHED].into_iter().chain(attacked);
     deaths.into_iter().find(|d| *d == death).unwrap_or(FROZE)
 }

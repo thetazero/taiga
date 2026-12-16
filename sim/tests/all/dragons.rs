@@ -88,9 +88,9 @@ fn a_hungry_one_carries_a_deer_home_and_eats_it() {
                 assert!(deer.pos.distance(dragon.pos) < 4.0, "it isn't in its claws");
                 high = high.max(deer.pos.y - home.y);
             }
-            assert!(dragon.food < 0.6 || deer.gone_in() < 2.0, "it ate on the way");
+            assert!(dragon.food < 0.53 || deer.gone_in() < 2.0, "it ate on the way");
         }
-        dragon.food > 0.7
+        dragon.food > 0.55
     });
     assert!(high > 1.0, "it didn't fly with it");
     let deer = &sim.animals.all[1];

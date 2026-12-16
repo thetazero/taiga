@@ -9,6 +9,7 @@ use crate::chunk::SIZE;
 use crate::drops::Drop;
 use crate::ecology::{AreaPos, Eaten, Roamer};
 use crate::food::{Batch, Hung, Stored};
+use crate::forage::Plant;
 use crate::generate::Species;
 use crate::heat::Water;
 use crate::ice::Melting;
@@ -167,12 +168,12 @@ impl Sim {
             }
             "area" => {
                 let [x, z, greens, trees, snow, water, _, berries, tidbits] = numbers(rest)?[..] else { return None };
-                let eaten = Eaten { greens, berries, trees, water, tidbits };
+                let eaten = Eaten { plants: [greens, berries, 0.0, 0.0, 0.0, 0.0], trees, water, tidbits };
                 self.animals.ecology.add_area(AreaPos::new(x as i32, z as i32), snow, eaten);
             }
             "moss" => {
                 let [x, z, eaten] = numbers(rest)?[..] else { return None };
-                self.animals.ecology.add_moss(AreaPos::new(x as i32, z as i32), eaten);
+                self.animals.ecology.add_eaten(AreaPos::new(x as i32, z as i32), Plant::Moss, eaten);
             }
             "lodge" => {
                 let [x, y, z, out_x, out_z, pile] = numbers(rest)?[..] else { return None };
@@ -186,7 +187,6 @@ impl Sim {
                 let lodges = &mut self.animals.ecology.lodges;
                 lodges.all.push(lodge);
                 lodges.dirty.insert(middle);
-                lodges.known = true;
             }
             // Of the last lodge.
             "felled" => {

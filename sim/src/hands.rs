@@ -345,8 +345,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         // They'd be no use to build with: they let snow through.
         _ if block.is_shed() => vec![(Item::Stick, u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3)))],
         // Of its bark.
-        Block::Shrub => some_fiber(),
-        Block::Sedge => vec![(Item::Fiber, 1)],
+        Block::Shrub | Block::Sedge => vec![(Item::Fiber, 1)],
         Block::Reeds => vec![(Item::Reeds, 3)],
         // It's cut along with what's under it.
         Block::ReedsTop => vec![],
@@ -364,7 +363,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
             given.extend(out_of_combs(combs.into()));
             given
         }
-        Block::Mushroom => vec![(Item::Mushroom, 1)],
+        Block::Mushroom | Block::CaveFungus => vec![(Item::Mushroom, 1)],
         Block::Pebbles | Block::Stalagmite | Block::Stalactite => vec![(Item::Rock, 2)],
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],
@@ -1629,6 +1628,12 @@ mod tests {
     #[test]
     fn every_wood_takes_as_long_to_break() {
         assert!(Block::ALL.iter().all(|&b| dig_time(b) == dig_time(b.in_spruce())));
+    }
+
+    #[test]
+    fn cave_fungi_give_something_to_eat() {
+        let given = drops(Block::CaveFungus, IVec3::ZERO);
+        assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
     }
 
     #[test]
