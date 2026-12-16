@@ -75,15 +75,19 @@ impl Block {
 }
 
 impl World {
-    /// A block changed, which may have held ladders, or been one. This is asked all the time.
+    /// A block changed, which may have held ladders. This is asked all the time.
     pub(crate) fn unhang(&mut self, p: IVec3, before: Block, after: Block) {
         if before.holds_ladder() && !after.holds_ladder() {
             let on_it = WAYS.into_iter().filter(|&way| self.at(p - way).and_then(Block::ladder) == Some(way));
             let on_it: Vec<_> = on_it.map(|way| p - way).collect();
             self.unhung.extend(on_it);
         }
-        if before.is_ladder() && after.is_water() {
-            self.unhung.insert(p);
+    }
+
+    /// A block changed. If water took what was put there, that isn't lost.
+    pub(crate) fn wash_away(&mut self, p: IVec3, before: Block, after: Block) {
+        if after.is_water() && (before.is_ladder() || before.rails().is_some() || before.is_campfire()) {
+            self.washed_away.push((p, before.as_carried()));
         }
     }
 }
@@ -144,20 +148,20 @@ impl Sim {
         room(pos).then(|| (pos, Block::of_ladder(on)))
     }
 
-    /// Ladders come down when their wall is gone, or water takes them.
+    /// Ladders come down when their wall is gone, and what water took floats up.
     pub(crate) fn tick_ladders(&mut self) {
+        for (p, block) in std::mem::take(&mut self.world.washed_away) {
+            self.drop_item(Item::Block(block), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
+        }
         for p in std::mem::take(&mut self.world.unhung) {
             let Some(block) = self.world.at(p) else { continue };
-            if let Some(on) = block.ladder() {
-                if self.world.at(p + on).is_none_or(Block::holds_ladder) {
-                    continue;
-                }
-                self.world.set(p, self.world.left_without(p));
-                self.block_noise(Sound::Break, block, p);
-            } else if !block.is_water() {
-                // Someone took it.
+            // Someone may have taken it.
+            let Some(on) = block.ladder() else { continue };
+            if self.world.at(p + on).is_none_or(Block::holds_ladder) {
                 continue;
             }
+            self.world.set(p, self.world.left_without(p));
+            self.block_noise(Sound::Break, block, p);
             self.drop_item(Item::Block(Block::Ladder), Batch { rot: 0.0, count: 1 }, p.as_vec3() + 0.5);
         }
     }
@@ -190,6 +194,22 @@ mod tests {
         let gone = Hold::next(held, None).unwrap();
         assert!(gone.firm < 1.0 && gone.on == IVec3::X);
         assert_eq!((after(held, None), Hold::next(None, None)), (None, None));
+    }
+
+    #[test]
+    fn water_takes_what_was_put_there_but_not_for_good() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (crate::made::GROUND + 5);
+        let built = [Block::SteelRails, Block::of_ladder(IVec3::X), Block::of_fire(100.0)];
+        for block in built.into_iter().chain([Block::Shrub]) {
+            world.set(p, block);
+            world.set(p, Block::Air);
+            world.set(p, block);
+            world.set(p, Block::Water);
+        }
+        let taken: Vec<_> = world.washed_away.iter().map(|(_, block)| *block).collect();
+        assert_eq!(taken, [Block::SteelRails, Block::Ladder, Block::Campfire]);
     }
 
     #[test]

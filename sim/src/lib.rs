@@ -508,10 +508,7 @@ impl Sim {
         }
         let exertion = match self.doing.walk {
             glam::Vec2::ZERO => 0.0,
-            _ => {
-                load::effort(self.player.load + self.player.pull)
-                    + if self.player.runs(&self.doing) { 0.8 } else { 0.0 }
-            }
+            _ => load::effort(self.player.load + self.player.pull) + if self.is_running() { 0.8 } else { 0.0 },
         };
         self.death = if self.vitals.health <= 0.0 {
             Some(self.hurt_by)
@@ -523,6 +520,15 @@ impl Sim {
             self.deaths.push(IVec2::new(p.x, p.z));
             self.died_at = Some(hardcore::now());
         }
+    }
+
+    /// Whether the player does run, and not only hold the key: nobody swims, climbs or rides a cart any faster for that. They
+    /// do paddle harder.
+    fn is_running(&self) -> bool {
+        self.player.runs(&self.doing)
+            && !self.heat.here.in_water
+            && !self.player.hangs(&self.world)
+            && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
     }
 
     /// Hurt the player. If that's too much for them, this is what they died of.
@@ -709,5 +715,25 @@ impl Sim {
         (self.death, self.died_at, self.out_for) = (None, None, 0);
         self.sleep = None;
         self.treading = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_those_whom_it_makes_faster_run() {
+        let mut sim = made::sim(1, 1);
+        sim.player.on_ground = true;
+        sim.doing = Input { walk: glam::Vec2::Y, run: true, ..Input::default() };
+        assert!(sim.is_running());
+        sim.heat.here.in_water = true;
+        assert!(!sim.is_running());
+        sim.heat.here.in_water = false;
+        let mut cart = Sled::at(sim.player.pos, 0.0);
+        cart.rider = Some(sim.id);
+        sim.sleds.push(cart);
+        assert!(!sim.is_running());
     }
 }

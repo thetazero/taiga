@@ -425,3 +425,21 @@ fn spectators_fly_through_anything_and_come_back_to_their_body() {
     (0..30).for_each(|_| sim.tick(&Input::default()));
     assert!(sim.player.pos.distance(body) < 1.0 && sim.death.is_none());
 }
+
+#[test]
+fn looking_around_does_not_break_a_fall() {
+    let mut sim = common::new(2);
+    sim.tick(&Input::default());
+    sim.player.pos.y += 12.0;
+    for _ in 0..600 {
+        sim.tick(&Input::default());
+        // As often as they like.
+        sim.act(&Action::Spectate);
+        sim.tick(&Input::default());
+        sim.act(&Action::Spectate);
+        if sim.player.on_ground {
+            break;
+        }
+    }
+    assert!(sim.player.on_ground && sim.vitals.health < 60.0, "{}", sim.vitals.health);
+}

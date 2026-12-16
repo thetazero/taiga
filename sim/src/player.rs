@@ -161,7 +161,8 @@ impl Player {
             Some(body) => (self.pos, self.previous_pos) = (body, body),
             None => self.body = Some(self.pos),
         }
-        (self.velocity, self.fell, self.rise, self.crouched) = (Vec3::ZERO, 0.0, 0.0, 0.0);
+        // Their body keeps its velocity, so that this doesn't break a fall.
+        (self.fell, self.rise, self.crouched) = (0.0, 0.0, 0.0);
         self.hold = None;
     }
 
@@ -173,7 +174,6 @@ impl Player {
         let speed = if input.flies.is_finite() { input.flies.clamp(0.0, FASTEST_FLIGHT) } else { 0.0 };
         self.pos += way.clamp_length_max(1.0) * speed * TICK;
         self.pos.y = self.pos.y.clamp(1.0, 2.0 * chunk::HEIGHT as f32);
-        self.velocity = Vec3::ZERO;
     }
 
     pub fn eye(&self, t: f32) -> Point {
