@@ -13,9 +13,10 @@ use std::time::{Duration, Instant};
 const EVERYONE: SocketAddrV4 =
     SocketAddrV4::new(Ipv4Addr::new(239, 255, 84, 71), if cfg!(test) { net::PORT + 1 } else { net::PORT });
 const VIA: Ipv4Addr = if cfg!(test) { Ipv4Addr::LOCALHOST } else { Ipv4Addr::UNSPECIFIED };
-const OFTEN: Duration = Duration::from_millis(1500);
+/// Tests don't have the time to wait for as long as games do.
+const OFTEN: Duration = Duration::from_millis(if cfg!(test) { 250 } else { 1500 });
 /// Some of it may get lost on the way.
-const FORGOTTEN: Duration = Duration::from_secs(6);
+const FORGOTTEN: Duration = Duration::from_millis(if cfg!(test) { 1000 } else { 6000 });
 /// What it starts with, to tell it from what else may be sent there.
 const TAIGA: &str = "taiga world";
 const LONGEST: usize = 1024;

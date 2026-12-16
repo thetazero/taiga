@@ -7,7 +7,7 @@ use taiga_sim::{Block, Input, Item, Need, Point, RECIPES, Sim};
 
 /// The player in the corner of a room, 5 by 3 by 5 blocks of air inside, on a winter's day.
 fn room(wall: Block) -> (Sim, IVec3) {
-    let mut sim = common::new(3);
+    let mut sim = common::new(2);
     sim.animals.spawning = false;
     sim.collapses = false;
     sim.time = WINTER;

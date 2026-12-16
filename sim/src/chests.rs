@@ -112,7 +112,9 @@ impl Sim {
     pub(crate) fn tick_chest(&mut self) {
         let at = match self.open_chest {
             None => return,
-            Some(OpenChest::At(p)) => (self.world.at(p) == Some(Block::Chest)).then(|| Point::from(p.as_vec3() + 0.5)),
+            Some(OpenChest::At(p)) => {
+                self.world.at(p).is_some_and(|b| b.in_spruce() == Block::Chest).then(|| Point::from(p.as_vec3() + 0.5))
+            }
             Some(open @ OpenChest::On(i, n)) => {
                 self.look_in(open).map(|_| self.sleds[i].crate_place(n) + Vec3::Y * 0.5)
             }
@@ -132,7 +134,7 @@ impl Sim {
             chest.items.spoil(temperature(&mut chest.room, p, world, heat, fires, &weather), dt);
             // There may be no slot for what has gone bad.
             spilled.extend(chest.items.take_spilled().into_iter().map(|s| (p, s)));
-            block.is_none_or(|b| b == Block::Chest) && !chest.is_empty()
+            block.is_none_or(|b| b.in_spruce() == Block::Chest) && !chest.is_empty()
         });
         for (p, (item, batch)) in spilled {
             self.drop_item(item, batch, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5));

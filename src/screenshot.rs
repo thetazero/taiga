@@ -571,7 +571,7 @@ fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
         for (place, what) in car.crates.iter_mut().zip(holds.chars()) {
             match what {
                 'c' => {}
-                'h' => *place = Some(Loaded { stored: None, chest: Some(Box::default()) }),
+                'h' => *place = Some(Loaded { chest: Some(Box::default()), ..Loaded::default() }),
                 _ => *place = None,
             }
         }
@@ -1079,7 +1079,8 @@ pub fn take(options: &mut Options) {
 
     let texture = picture(&device, (width, height));
     if let Some(items) = &options.chest {
-        let chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p) == Some(Block::Chest));
+        let chest =
+            sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p).map(Block::in_spruce) == Some(Block::Chest));
         sim.open_chest = chest.map(taiga_sim::OpenChest::At);
         assert!(sim.open_chest.is_some(), "there's no chest");
         for &(item, count) in items {

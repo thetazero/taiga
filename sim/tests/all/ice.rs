@@ -366,7 +366,7 @@ fn ice_thaws_with_the_lake_in_summer() {
     sim.collapses = false;
     sim.world.float_ice(p, 8);
     assert!(at(&sim, p).is_ice());
-    run(&mut sim, 1500.0);
+    run(&mut sim, 900.0);
     assert!(at(&sim, p).is_water());
 }
 

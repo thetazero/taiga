@@ -125,7 +125,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: |
-            Unpack it and start `taiga` in its folder. Worlds are saved in `saves`, next to it: to update, move that folder, `settings.txt` and `player.txt` to the new version's.
+            Unpack it and start `taiga` in its folder. Worlds are saved in `saves`, next to it: to update, move that folder and `settings.txt` to the new version's. You stay the same player.
 
             - **Windows:** if it says that it protected your PC, choose “More info”, then “Run anyway”.
             - **Mac:** it won't open at first, as Apple hasn't checked it. Try once, then choose “Open Anyway” in System Settings → Privacy & Security.

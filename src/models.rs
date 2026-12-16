@@ -72,13 +72,13 @@ impl Model {
 }
 
 fn block_faces(block: Block) -> Vec<Vertex> {
-    match block {
+    match block.in_spruce() {
         // One post would hardly look like a fence.
         Block::Fence => mesh::alone(&[(IVec3::ZERO, block), (IVec3::X, block)]),
         Block::Bed => mesh::alone(&[(IVec3::ZERO, block), (IVec3::NEG_Z, Block::BedHead)]),
         // Without its frame, which is as thick as a wall.
         Block::Door => {
-            let faces = mesh::alone(&[(IVec3::ZERO, block), (IVec3::Y, Block::DoorTop)]);
+            let faces = mesh::alone(&[(IVec3::ZERO, block), (IVec3::Y, block.in_its_wood(|_| Block::DoorTop))]);
             let in_leaf = |face: &&[Vertex]| face.iter().all(|v| (v.pos[2] - 0.5).abs() < 0.2);
             faces.chunks(4).filter(in_leaf).flatten().copied().collect()
         }

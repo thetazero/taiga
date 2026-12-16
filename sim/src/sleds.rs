@@ -21,6 +21,7 @@ use crate::players::PlayerId;
 use crate::rails::{Rolled, holds, pulls_down};
 use crate::shape::Part;
 use crate::trains::{Link, Motor};
+use crate::wood::Wood;
 use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World, eases};
 use glam::{IVec3, Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -174,6 +175,8 @@ pub struct Loaded {
     pub stored: Option<Stored>,
     /// If it's a chest. Then nothing is `stored`.
     pub chest: Option<Box<Chest>>,
+    /// What it's made of.
+    pub wood: Wood,
 }
 
 impl Loaded {
@@ -184,16 +187,17 @@ impl Loaded {
 
     /// What it is when it's put down.
     pub fn block(&self) -> Block {
-        if self.chest.is_some() { Block::Chest } else { Block::Crate }
+        if self.chest.is_some() { Block::Chest } else { Block::Crate }.of_wood(self.wood)
     }
 
     /// What's put on a sled as it is in hand, if it's for that.
-    fn of(block: Block) -> Option<Self> {
-        match block {
-            Block::Crate => Some(Self::default()),
-            Block::Chest => Some(Self { stored: None, chest: Some(Box::default()) }),
-            _ => None,
-        }
+    pub(crate) fn of(block: Block) -> Option<Self> {
+        let chest = match block.in_spruce() {
+            Block::Crate => None,
+            Block::Chest => Some(Box::default()),
+            _ => return None,
+        };
+        Some(Self { stored: None, chest, wood: block.wood()? })
     }
 
     fn is_empty(&self) -> bool {
@@ -1085,7 +1089,8 @@ impl Sim {
 
     /// Take a crate or a chest that's in the world to load it, with what's in it.
     pub(crate) fn take_up(&mut self, p: IVec3, block: Block) -> Loaded {
-        let loaded = Loaded { stored: self.crates.remove(&p), chest: self.chests.remove(&p).map(Box::new) };
+        let chest = self.chests.remove(&p).map(Box::new);
+        let loaded = Loaded { stored: self.crates.remove(&p), chest, wood: block.wood().unwrap_or_default() };
         self.gather(p, block);
         self.block_noise(Sound::Place, block, p);
         loaded

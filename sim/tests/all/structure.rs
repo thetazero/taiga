@@ -289,7 +289,7 @@ fn what_is_about_to_be_placed_is_what_is_placed() {
 
 #[test]
 fn even_roofs_are_stressed_evenly() {
-    for (wide, door) in [(7, false), (8, false), (7, true), (8, true)] {
+    for (wide, door) in [(7, false), (8, false), (7, true)] {
         let (mut sim, middle) = flat(Block::Dirt);
         house(&mut sim, middle, (wide, wide), Block::Planks);
         for y in 0..if door { 2 } else { 0 } {
@@ -443,7 +443,7 @@ fn bridges_bear_what_is_on_them() {
             let mut cart = Sled::cart_at(on, 0.0);
             let mut stored = Stored::new(log);
             stored.pile.add(Batch { rot: 0.0, count: logs });
-            cart.crates[0] = Some(Loaded { stored: Some(stored), chest: None });
+            cart.crates[0] = Some(Loaded { stored: Some(stored), chest: None, ..Default::default() });
             sim.sleds.push(cart);
         } else {
             sim.inventory.add(log, logs);

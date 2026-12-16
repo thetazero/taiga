@@ -1891,7 +1891,7 @@ mod tests {
     fn friends_join_over_the_network_and_find_their_things_again() {
         let folder = std::env::temp_dir().join(format!("taiga-friends-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut host = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, UNNAMED).unwrap();
+        let mut host = Client::start(Start::New(file.clone(), 1, Rules::default()), 1, UNNAMED).unwrap();
         // It's closed until then.
         assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
         host.open();
@@ -1933,7 +1933,7 @@ mod tests {
         }
         drop((host, a, b));
         assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
-        let mut host = Client::start(Start::Load(file), 2, UNNAMED).unwrap();
+        let mut host = Client::start(Start::Load(file), 1, UNNAMED).unwrap();
         host.open();
         play_all(&mut [&mut host], Input::default(), |all| all[0].opened().is_some());
         let a = friend(11);
@@ -1942,27 +1942,20 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    #[test]
-    fn a_server_runs_a_world_without_a_game() {
-        let folder = std::env::temp_dir().join(format!("taiga-host-{}", std::process::id()));
-        let file = crate::worlds::unused(&folder);
-        let (me, friend) = (PlayerId(21), PlayerId(22));
-        // It was played alone before.
-        let mut alone = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, me).unwrap();
-        alone.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
-        alone.leave().unwrap();
-        drop(alone);
+    /// Run a world without a game, not at the usual port, which another test needs. Returns where it can be joined, too.
+    fn serve(start: Start) -> (Host, String) {
+        let host = Host::start(start, 2, 0, None).unwrap();
+        let port = host.address.rsplit_once(':').unwrap().1.to_string();
+        (host, format!("127.0.0.1:{port}"))
+    }
 
-        let serve = || {
-            // Not the usual port, which another test needs.
-            let host = Host::start(Start::Load(file.clone()), 2, 0, None).unwrap();
-            let port = host.address.rsplit_once(':').unwrap().1.to_string();
-            (host, format!("127.0.0.1:{port}"))
-        };
-        let (host, address) = serve();
-        // It shows up by itself, even for two who look on the same computer.
+    #[test]
+    fn a_server_shows_up_by_itself_while_it_runs() {
+        let folder = std::env::temp_dir().join(format!("taiga-shown-{}", std::process::id()));
+        let (host, address) = serve(Start::New(crate::worlds::unused(&folder), 1, Rules::default()));
+        // Even for two who look on the same computer.
         let mut lookouts = [crate::Lookout::new().unwrap(), crate::Lookout::new().unwrap()];
-        let port = address.rsplit_once(':').unwrap().1.to_string();
+        let port = address.rsplit_once(':').unwrap().1;
         let shows = |lookout: &mut crate::Lookout| {
             lookout.look().iter().any(|w| w.name == "World 1" && w.address.ends_with(&format!(":{port}")))
         };
@@ -1975,52 +1968,79 @@ mod tests {
             assert!((0..100).any(is_so), "it should be shown: {shown}");
         };
         wait(true);
+        host.stopper()();
+        host.wait().unwrap();
+        wait(false);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_server_runs_a_world_while_anyone_is_there() {
+        let (me, friend) = (PlayerId(21), PlayerId(22));
+        let (host, address) = serve(Start::Unsaved(1));
+        let mut a = Client::join(&address, me, None).unwrap();
+        let mut b = Client::join(&address, friend, None).unwrap();
+        play_all(&mut [&mut a, &mut b], Input::default(), |all| all.iter().all(|c| c.others().count() == 1));
+        // The first one goes, and the other stays.
+        drop(a);
+        play_all(&mut [&mut b], Input::default(), |all| all[0].is_alone());
+        // Even if they pause.
+        let time = b.time;
+        assert!(!b.can_pause());
+        for _ in 0..30 {
+            b.frame(Input::default(), true, TICK, |_| ());
+            std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
+        }
+        assert!(b.time > time + 0.25);
+
+        // Once nobody's there, no time goes by.
+        drop(b);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let time = Client::join(&address, me, None).unwrap().time;
+        std::thread::sleep(std::time::Duration::from_millis(1000));
+        let a = Client::join(&address, me, None).unwrap();
+        assert!(a.time < time + 0.7, "{} from {time}", a.time);
+        drop(a);
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
+    fn a_server_keeps_where_everyone_was_and_what_they_had() {
+        let folder = std::env::temp_dir().join(format!("taiga-host-{}", std::process::id()));
+        let file = crate::worlds::unused(&folder);
+        let (me, friend) = (PlayerId(21), PlayerId(22));
+        // It was played alone before.
+        let mut alone = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, me).unwrap();
+        alone.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
+        alone.leave().unwrap();
+        drop(alone);
+
+        let (host, address) = serve(Start::Load(file.clone()));
         // Nobody else can open it meanwhile.
         assert!(Client::start(Start::Load(file.clone()), 2, me).is_err());
         let mut b = Client::join(&address, friend, None).unwrap();
         assert!(b.waypoints.is_empty() && b.is_alone());
         let mut a = Client::join(&address, me, None).unwrap();
         assert_eq!(a.waypoints, [Waypoint::new(IVec2::new(3, 4))]);
-        play_all(&mut [&mut a, &mut b], Input::default(), |all| all.iter().all(|c| c.others().count() == 1));
-        // The one who started the world goes, and the other stays.
         let from = a.player.pos;
         play_all(&mut [&mut a, &mut b], WALK, |all| all[0].player.pos.distance(from) > 3.0);
         let at = a.player.pos;
         a.leave().unwrap();
         drop(a);
-        play_all(&mut [&mut b], Input::default(), |all| all[0].is_alone());
-        // Even if they pause.
-        let time = b.time;
-        assert!(!b.can_pause());
-        for _ in 0..60 {
-            b.frame(Input::default(), true, TICK, |_| ());
-            std::thread::sleep(std::time::Duration::from_secs_f32(TICK));
-        }
-        assert!(b.time > time + 0.5);
         b.act(Action::Move(Move::Select(4)));
         let is_step = |(_, action): &(u64, Action)| matches!(action, Action::Step { .. });
         play_all(&mut [&mut b], Input::default(), |all| all[0].unheard.iter().all(is_step));
-        let a = Client::join(&address, me, None).unwrap();
+        drop(b);
+        let mut a = Client::join(&address, me, None).unwrap();
         assert!(a.player.pos.distance(at) < 1.0, "{} from {at}", a.player.pos);
 
-        // Once nobody's there, no time goes by.
-        drop((a, b));
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        let a = Client::join(&address, me, None).unwrap();
-        let time = a.time;
-        drop(a);
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        let mut a = Client::join(&address, me, None).unwrap();
-        assert!(a.time < time + 1.0, "{} from {time}", a.time);
-
         // It's stopped, with someone in it, and started again.
-        let stop = host.stopper();
-        stop();
+        host.stopper()();
         host.wait().unwrap();
-        wait(false);
         play_all(&mut [&mut a], Input::default(), |all| all[0].is_lost());
         drop(a);
-        let (host, address) = serve();
+        let (host, address) = serve(Start::Load(file.clone()));
         let (a, b) = (Client::join(&address, me, None).unwrap(), Client::join(&address, friend, None).unwrap());
         assert!(a.player.pos.distance(at) < 1.0 && a.waypoints.len() == 1);
         assert!(b.inventory.selected() == 4 && b.waypoints.is_empty());
