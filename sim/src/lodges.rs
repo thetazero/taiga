@@ -9,16 +9,20 @@ use crate::body::GAP;
 use crate::burrows::toward;
 use crate::chunk::{Chunk, SIZE};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
+use crate::digging::Dug;
 use crate::drops::Drop;
+use crate::ecology::Ecology;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::players::Crowd;
 use crate::senses::Creature;
-use crate::{Block, ChunkPos, DAY, FLAT_SIDES, Flat, Item, Land, Point, Sim, Sound, TICK, World, fish, heading};
+use crate::{
+    Block, ChunkPos, DAY, FLAT_SIDES, Flat, Item, LOAD_RADIUS, Land, Point, Sim, Sound, TICK, World, fish, heading,
+};
 use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -38,8 +42,8 @@ const FROM_WATER: i32 = 12;
 const BOTHERS: f32 = 40.0;
 /// How many trees they like there have to be around a new lodge.
 const ENOUGH_TREES: usize = 6;
-/// Lodges don't turn up this close to a player.
-const UNSEEN: f32 = 64.0;
+/// How far off a player could see a lodge turn up, or the trees by it fall: as far as land is loaded.
+const SEEN: f32 = ((LOAD_RADIUS + 1) * SIZE + FELLS) as f32;
 /// How many blocks of branches a beaver stores for the winter, how many a log makes, how many a tree that nobody sees
 /// them fell does, the twigs they gather in a step, and how much one feeds.
 const STORES: f32 = 1.6;
@@ -320,6 +324,11 @@ impl Lodge {
     fn surface(&self) -> IVec3 {
         self.middle + self.out * OUTSIDE - IVec3::Y
     }
+
+    /// Where ice would close their way in and out: in the floor of the room, and where they come up.
+    fn holes(&self) -> [IVec3; 2] {
+        [self.tunnel()[0], self.surface()]
+    }
 }
 
 fn length(way: &[Point]) -> f32 {
@@ -382,8 +391,6 @@ pub struct Lodges {
     pub all: Vec<Lodge>,
     /// Beavers that look for a place for one. The first in line goes on until it's done.
     pub(crate) searches: VecDeque<Search>,
-    /// Whether the world has had them before, so that new ones don't turn up in sight.
-    pub(crate) known: bool,
     /// What's yet to be put into the world: the lodges that are new or changed.
     pub(crate) dirty: PlaceSet<IVec3>,
 }
@@ -403,7 +410,8 @@ impl Lodges {
         }
     }
 
-    /// Let the next beaver that searches look for a bit. If it finds a place, it builds a lodge.
+    /// Let the next beaver that searches look for a bit. If it finds a place, it builds a lodge, unless a player would see
+    /// that turn up.
     pub(crate) fn search(&mut self, land: &Land, time: f64, players: &Crowd) {
         let Some(mut search) = self.searches.pop_front() else { return };
         if self.home(search.pos).is_some() {
@@ -416,7 +424,7 @@ impl Lodges {
             let far = self.all.iter().all(|l| l.dry || l.xz().distance(p.as_vec2()) > APART);
             let Some(fits) = far.then(|| Lodge::fits(land, p.x, p.y)).flatten() else { continue };
             if let Some(lodge) = Lodge::at(land, fits, &mut search.known) {
-                if !self.known || players.distance(lodge.xz()) >= UNSEEN {
+                if players.distance(lodge.xz()) >= SEEN {
                     self.build(land, time, lodge, search.old);
                 }
                 return;
@@ -429,11 +437,11 @@ impl Lodges {
         }
     }
 
-    /// The same at once, for many.
-    pub(crate) fn search_all(&mut self, land: &Land, time: f64, searches: Vec<Search>, players: &Crowd) {
+    /// The same at once, for many, in a world that nobody has seen yet.
+    pub(crate) fn search_all(&mut self, land: &Land, time: f64, searches: Vec<Search>) {
         self.searches.extend(searches);
         while !self.searches.is_empty() {
-            self.search(land, time, players);
+            self.search(land, time, &Crowd::default());
         }
     }
 
@@ -677,11 +685,30 @@ impl World {
 }
 
 impl Sim {
-    /// Break the ice over a beaver's way in.
-    fn keep_open(&mut self, surface: IVec3) {
-        if self.world.at(surface).is_some_and(Block::is_ice) {
-            self.block_noise(Sound::Break, Block::Ice, surface);
-            self.world.break_ice(surface);
+    /// A beaver breaks the ice in a cell, if there is any. Returns whether there's none left: what carries something takes
+    /// it a while.
+    fn break_through(&mut self, animal: &mut Animal, p: IVec3) -> bool {
+        match self.world.at(p) {
+            Some(Block::ThinIce) => {
+                self.block_noise(Sound::Break, Block::ThinIce, p);
+                self.world.break_ice(p);
+                true
+            }
+            Some(block) if block.is_ice() => self.dig_and(animal, p, |sim, p| sim.world.break_ice(p)) == Dug::Through,
+            _ => true,
+        }
+    }
+
+    /// Beavers that aren't near a player break the ice on their way in and out too, where that's loaded.
+    fn keep_open(&mut self) {
+        let Ecology { lodges, roamers, .. } = &self.animals.ecology;
+        let beavers = roamers.iter().filter(|r| r.kind.has_lodge());
+        let lived_in: HashSet<_> = beavers.filter_map(|r| lodges.home(r.pos)).collect();
+        let holes: Vec<_> = lived_in.into_iter().flat_map(|i| lodges.all[i].holes()).collect();
+        for p in holes {
+            if self.world.at(p).is_some_and(Block::is_frozen) {
+                self.world.open_ice(p);
+            }
         }
     }
 
@@ -725,11 +752,12 @@ impl Sim {
             }
         }
         self.show_lodges(true);
+        self.keep_open();
     }
 
-    /// Whether nothing is in the way into a lodge.
+    /// Whether nothing is in the way into a lodge, but for ice, which they break.
     fn is_open(&self, lodge: &Lodge) -> bool {
-        let clear = |p: IVec3| self.world.at(p).is_some_and(|b| !b.is_solid());
+        let clear = |p: IVec3| self.world.at(p).is_some_and(|b| !b.is_solid() || b.is_ice());
         lodge.tunnel().into_iter().all(clear) && clear(lodge.middle) && clear(lodge.middle + lodge.out)
     }
 
@@ -769,12 +797,17 @@ impl Sim {
         let tired = animal.kind.sleeps(self.hour(), animal.habit);
         let scared = animal.fear > 0.0;
         let (way, to_surface) = (lodge.way(animal.habit, den.to_pile), lodge.way(animal.habit, false));
+        let out = lodge.out;
         let shared = length(&way[..4]);
         let end = length(&way);
         den.wait -= TICK;
         // Whoever breaks in finds that they've left underwater.
         let brings = animal.carries.is_some();
-        let wants_pile = scared || brings || (winter && !tired && den.wait <= 0.0);
+        // It gets up to break ice, unless that's on its way back in.
+        let [inner, outer] = lodge.holes().map(|p| self.world.at(p).is_some_and(Block::is_ice));
+        let is_inside = den.far < length(&way[..3]) - 0.5;
+        let iced = outer || (inner && is_inside);
+        let wants_pile = scared || brings || iced || (winter && !tired && den.wait <= 0.0);
         let leaves = !winter && !tired && !scared && !brings && animal.fear < -3.0;
         // Where the two ways part, it can take the other.
         if den.far <= shared && (wants_pile || leaves) {
@@ -791,7 +824,12 @@ impl Sim {
         }
         let way = if den.to_pile { way } else { to_surface };
         let speed = if scared { DARTS } else { SWIMS } * TICK;
-        den.far += (target - den.far).clamp(-speed, speed);
+        let far = den.far + (target - den.far).clamp(-speed, speed);
+        // It breaks the ice that it gets to, and what's right over it as it comes by.
+        let cell = along(&way, far).floor().as_ivec3();
+        if self.break_through(animal, cell) && (scared || self.break_through(animal, cell + IVec3::Y)) {
+            den.far = far;
+        }
         let pos = along(&way, den.far);
         let moved = pos - animal.pos;
         animal.previous_pos = animal.pos;
@@ -804,11 +842,8 @@ impl Sim {
         animal.asleep = tired && !scared && den.far <= 0.0;
         animal.den = Some(den);
         if !den.to_pile && leaves && den.far >= end - 0.01 {
-            let surface = lodge.surface();
-            animal.heading = heading::yaw(lodge.out.as_vec3());
+            animal.heading = heading::yaw(out.as_vec3());
             animal.den = None;
-            // It keeps a hole open.
-            self.keep_open(surface);
         }
         if den.to_pile && den.far >= end - 0.05 {
             self.store_log(animal, home);
@@ -889,8 +924,10 @@ impl Sim {
                 return Some(Vec3::ZERO);
             }
             let far = length(&lodge.way(animal.habit, false));
-            animal.den = Some(Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 });
-            self.keep_open(surface);
+            let den = Den { lodge: lodge.middle, far, to_pile: false, wait: RESTS.0 };
+            if self.break_through(animal, surface) {
+                animal.den = Some(den);
+            }
             return Some(Vec3::ZERO);
         }
         let speed = match () {
@@ -1014,13 +1051,13 @@ mod tests {
         let land = sim.world.land.clone();
         let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
         let mut lodges = Lodges::default();
-        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake.into(), false)], &Vec2::ZERO.into());
+        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake.into(), false)]);
         let pos = lodges.all[0].xz();
         assert!(lodges.home(pos).is_some());
 
         let builds = |lodges: &mut Lodges| {
             let before = lodges.all.len();
-            lodges.search_all(&land, 1.5 * DAY, vec![Search::new(pos, false)], &Vec2::ZERO.into());
+            lodges.search_all(&land, 1.5 * DAY, vec![Search::new(pos, false)]);
             lodges.all.len() > before
         };
         let known = land.edits(0).len();
@@ -1042,13 +1079,88 @@ mod tests {
         assert!(builds(&mut lodges));
     }
 
+    /// A lodge at a lake in deep winter, with the player by it, and its way in and out.
+    fn in_winter() -> (Sim, [IVec3; 2]) {
+        let mut sim = made::sim(1, 3);
+        sim.time = 14.5 * DAY;
+        sim.world.time = sim.time;
+        let land = sim.world.land.clone();
+        let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
+        let mut lodges = Lodges::default();
+        lodges.search_all(&land, sim.time, vec![Search::new(lake.into(), false)]);
+        let (middle, holes) = (lodges.all[0].middle, lodges.all[0].holes());
+        sim.animals.ecology.lodges = lodges;
+        sim.show_lodges(true);
+        sim.player.pos = sim.world.prepare(middle.x, middle.z);
+        (sim, holes)
+    }
+
+    #[test]
+    fn a_way_in_stays_open_only_where_beavers_live() {
+        let (mut sim, holes) = in_winter();
+        let frozen = |sim: &Sim| holes.map(|p| sim.world.at(p).is_some_and(Block::is_ice));
+        sim.tick_lodges();
+        assert_eq!(frozen(&sim), [true; 2], "nobody lives there");
+        // One that isn't near enough to a player to be seen.
+        let middle = sim.animals.ecology.lodges.all[0].middle;
+        let beaver = Animal::at(Kind::Beaver, Point::from(middle.as_vec3())).roamer();
+        sim.animals.ecology.roamers.push(beaver);
+        sim.tick_lodges();
+        assert_eq!(holes.map(|p| sim.world.at(p)), [Some(Block::Water); 2]);
+        sim.animals.ecology.roamers.clear();
+        // At night, as the sun could keep it open.
+        sim.time = 14.0 * DAY;
+        let weather = sim.weather();
+        let chunks: HashSet<_> = holes.into_iter().map(|p| ChunkPos::of_block(p.x, p.z)).collect();
+        // Days later.
+        for (_, &pos) in (0..150).flat_map(|i| chunks.iter().map(move |pos| (i, pos))) {
+            sim.world.pass_heat(pos, &weather, &sim.heat, 100.0);
+        }
+        assert_eq!(frozen(&sim), [true; 2], "they're gone");
+    }
+
+    #[test]
+    fn a_beaver_breaks_the_ice_on_its_way() {
+        let (mut sim, holes) = in_winter();
+        let lodge = &sim.animals.ecology.lodges.all[0];
+        let mut beaver = Animal::at(Kind::Beaver, lodge.way(0.5, false)[0]);
+        beaver.den = Some(Den { lodge: lodge.middle, far: 0.0, to_pile: false, wait: RESTS.1 });
+        // From inside, and then it gets back in from outside.
+        for closed in [&holes[..], &holes[..1]] {
+            closed.iter().for_each(|&p| sim.world.freeze(p, Block::Ice));
+            let ticks = (1..90 * 60).find(|_| {
+                sim.ticks += 1;
+                assert!(sim.tick_den(&mut beaver));
+                holes.iter().all(|&p| sim.world.at(p) == Some(Block::Water))
+            });
+            let seconds = ticks.expect("it breaks all of it") as f32 * TICK;
+            assert!(seconds > Kind::Beaver.claws().time(Block::Ice).unwrap(), "{seconds} s");
+        }
+    }
+
+    #[test]
+    fn lodges_turn_up_only_out_of_sight() {
+        let land = made::land(1);
+        let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
+        let builds = |away: f32| {
+            let mut lodges = Lodges::default();
+            lodges.searches.push_back(Search::new(lake.into(), false));
+            while !lodges.searches.is_empty() {
+                lodges.search(&land, 1.5 * DAY, &(lake + Vec2::X * away).into());
+            }
+            !lodges.all.is_empty()
+        };
+        assert!(!builds(0.0) && !builds((LOAD_RADIUS * SIZE) as f32));
+        assert!(builds(SEEN + LOOKS as f32));
+    }
+
     #[test]
     fn a_pile_grows_by_a_player_and_shrinks_by_what_they_take() {
         let mut sim = made::sim(1, 3);
         let land = sim.world.land.clone();
         let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
         let mut lodges = Lodges::default();
-        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake.into(), false)], &Vec2::ZERO.into());
+        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake.into(), false)]);
         lodges.all.truncate(1);
         let (middle, first) = (lodges.all[0].middle, lodges.all[0].stack[0]);
         sim.player.pos = sim.world.prepare(middle.x, middle.z);
