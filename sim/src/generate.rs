@@ -611,7 +611,7 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
     let top = ground.top;
     let wooded = match () {
         _ if up < 0.0 || up + lift > TREE_LINE - 5.0 => 0.0,
-        _ if top == Block::Stone => 0.1 * smoothstep(0.0, 0.2, forest),
+        _ if top == Block::Stone => CRACKS * smoothstep(0.0, 0.2, forest),
         _ => {
             let stands = stands(seed, x, z, ground.soil(up as i32), forest);
             stands.iter().map(|s| s.1).sum::<f32>()
@@ -622,6 +622,8 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
 
 /// How likely there's a tree in a tree cell in a clearing, and how much likelier in the woods, if the soil feeds that many.
 const WOODS: [f32; 2] = [0.04, 0.88];
+/// The same for a pine on bare rock, in the woods.
+const CRACKS: f32 = 0.1;
 
 /// How likely there's each kind of tree in a tree cell. The better one does on the soil, the more of them there are, up to
 /// as many as it feeds.
@@ -786,24 +788,16 @@ pub(crate) fn berries(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
     BERRIES_SPARSE + (BERRIES_RICH - BERRIES_SPARSE) * patch
 }
 
+/// Whether nuggets can lie there: anywhere but in bogs.
+fn is_dry(ground: Block) -> bool {
+    use Block::{CoalSeam, CopperOre, Gravel, IronOre, Mud, Stone};
+    ground.earth().is_some() || matches!(ground, Gravel | Mud | Stone | CopperOre | IronOre | CoalSeam)
+}
+
 /// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
 pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
     let chance = place_hash01(seed ^ 0xF00D, x, z);
     let wooded = matches!(ground, Block::Needles | Block::Moss | Block::Lichen);
-    // Where nuggets lie.
-    let dry = matches!(
-        ground,
-        Block::Gravel
-            | Block::Grass
-            | Block::Needles
-            | Block::Moss
-            | Block::Lichen
-            | Block::Mud
-            | Block::Stone
-            | Block::CopperOre
-            | Block::IronOre
-            | Block::CoalSeam
-    );
     let on_shore = (0..=2).contains(&(y - level(seed, x, z)));
     let sedge = || {
         let thick = noise_over(seed ^ 0x5ED6, x as f32, z as f32, 8.0);
@@ -831,8 +825,10 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
     };
     match ground {
         _ if chance < berries(seed, x, z, ground) => Berry::on(ground).map(|b| b.bush(true)),
-        _ if dry && place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) => Some(Block::CopperNugget),
-        _ if dry && place_hash01(seed ^ 0xFE5, x, z) < iron::nuggets(seed, x, z) => Some(Block::IronNugget),
+        _ if is_dry(ground) && place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) => {
+            Some(Block::CopperNugget)
+        }
+        _ if is_dry(ground) && place_hash01(seed ^ 0xFE5, x, z) < iron::nuggets(seed, x, z) => Some(Block::IronNugget),
         _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
         _ if (ground.earth().is_some() || matches!(ground, Block::Mud | Block::Stone)) && chance > 0.99 => {
@@ -967,7 +963,7 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     let soil = ground.soil(y - level(seed, x, z));
     let stands = match ground.top {
         // A few find a crack to grow in.
-        Block::Stone => [(Species::Pine, 0.04 * smoothstep(0.0, 0.2, forest)); 4],
+        Block::Stone => [(Species::Pine, CRACKS * smoothstep(0.0, 0.2, forest) / 4.0); 4],
         Block::BogMoss => stands(seed, x, z, soil, forest),
         _ if ground.top.earth().is_some() => stands(seed, x, z, soil, forest),
         _ => return None,

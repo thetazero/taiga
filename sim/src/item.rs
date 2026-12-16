@@ -399,11 +399,14 @@ impl Item {
             Item::Coal => Some(480.0),
             // Mostly stone, or too easily burned by mistake: tools and torches are often in hand at a fire, as are bellows.
             Item::Block(Block::Campfire | Block::Mill | Block::Bellows) => None,
-            Item::Block(block) if block.in_engine() => None,
             _ if self.durability().is_some() => None,
             // As long as the wood that it's made of.
             _ => {
                 let recipe = RECIPES.iter().find(|r| r.makes.0 == self)?;
+                // The metal would be lost.
+                if recipe.needs.iter().any(|(need, _)| matches!(need, One(Item::Ingot(_)))) {
+                    return None;
+                }
                 let wood: f32 =
                     recipe.needs.iter().filter_map(|(need, n)| Some(need.items()[0].fuel()? * *n as f32)).sum();
                 (wood > 0.0).then_some(wood / recipe.makes.1 as f32)

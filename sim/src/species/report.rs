@@ -10,7 +10,7 @@ const HEAD: [&str; 7] = ["Animal", "Eats", "Eaten by", "Young", "Lives, at most"
 const NOTES: &str = "
 * marks food that isn't really in the world.
 Greens are grass, shrubs, sedge and mushrooms.
-Only near you do animals eat crops, stored food and bait, or go for you. Bait feeds nobody.
+Only near you do animals eat crops, stored food and bait, or go for you.
 
 Faked for all of them:
 - Land that you come near for the first time already has animals on it.

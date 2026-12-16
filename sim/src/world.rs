@@ -92,8 +92,10 @@ pub struct World {
     pub(crate) courses: Courses,
     /// Where something may not be held up anymore.
     pub(crate) disturbed: HashSet<ChunkPos>,
-    /// Ladders whose wall may be gone, or that water may have taken.
+    /// Ladders whose wall may be gone.
     pub(crate) unhung: PlaceSet<IVec3>,
+    /// Ladders, rails and campfires that water took, and where, as they're carried.
+    pub(crate) washed_away: Vec<(IVec3, Block)>,
     /// The weight of what's in crates and chests and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: Places<IVec3, f32>,
     /// And of who and what rests on blocks, as of `Sim::weigh_resting`.
@@ -169,6 +171,7 @@ const _: fn(World) = |world| {
         courses: _,
         disturbed: _,
         unhung: _,
+        washed_away: _,
         stored: _,
         resting: _,
         beavers_work: _,
@@ -295,6 +298,7 @@ impl World {
             caught_up: HashSet::default(),
             unsettled: PlaceSet::default(),
             unhung: PlaceSet::default(),
+            washed_away: Vec::new(),
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
@@ -482,6 +486,7 @@ impl World {
         if let Some(before) = self.at(p) {
             self.turners.change(p, before, block);
             self.unhang(p, before, block);
+            self.wash_away(p, before, block);
         }
         if let Some(chunk) = self.chunk_mut(ChunkPos::of_block(p.x, p.z)) {
             chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);

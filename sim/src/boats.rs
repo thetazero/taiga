@@ -58,7 +58,7 @@ const CLIMBS: f32 = 1.3;
 /// How much of its weight is felt when it's moved: on ground, on snow or ice, and in water.
 const ON_GROUND: f32 = 1.5;
 const ON_SNOW: f32 = 0.5;
-const IN_WATER: f32 = 0.05;
+pub(crate) const IN_WATER: f32 = 0.05;
 /// How much lower the eyes are sitting down.
 pub(crate) const SITS: f32 = 0.65;
 /// How quickly it comes to go as fast as the water, per second.
@@ -484,14 +484,13 @@ impl Boat {
 
     /// Let water in, or out.
     fn fill(&mut self, world: &World) {
-        let Some((top, _)) = self.surface(world).filter(|s| self.pos.y < s.0) else {
+        if self.surface(world).is_none_or(|s| self.pos.y >= s.0) {
             self.water = (self.water - TICK / DRAINS).max(0.0);
             return;
-        };
+        }
         let torn = self.sections.iter().filter(|s| s.hull == Some(Hull::Torn)).count() as f32;
         let tipped = self.afloat && self.imbalance().x.abs() > TIPS;
-        let under = top > self.pos.y + DEPTH + 0.3;
-        if !self.is_whole() || tipped || (under && self.water >= 1.0) {
+        if !self.is_whole() || tipped {
             self.water = 1.0;
         } else if self.water < 1.0 {
             let overloaded = f32::from(u8::from(self.burden() > 1.0));
@@ -874,7 +873,8 @@ impl Boat {
         let s = &self.sections[i];
         match s.hull {
             _ if !s.is_empty() => None,
-            Some(Hull::Torn) => Some((Item::HidePanel, 0)),
+            // One of them is in shreds: a patch is one too.
+            Some(Hull::Torn) => Some((Item::HidePanel, s.width.saturating_sub(1) as u32)),
             Some(hull) => Some((hull.panel(), s.width as u32)),
             // All of them, if it would be too narrow beside the others.
             None if s.width > 0 => Some((Item::Ribs, if self.fits(i, s.width - 1) { 1 } else { s.width as u32 })),
@@ -1432,5 +1432,22 @@ impl Sim {
     /// Put a crate that's in the world there, with what's in it.
     pub(crate) fn load_boat(&mut self, (i, s, n): (usize, usize, usize), p: IVec3) {
         self.boats[i].sections[s].room[n] = Some(Fitting::Crate(self.take_up(p, Block::Crate)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_patch_gives_no_more_panels_than_it_took() {
+        let panels = |width: usize, hull: Hull| {
+            let mut boat = Boat::at(Vec3::ZERO, 0.0);
+            boat.sections = vec![Section { width, hull: Some(hull), ..Section::default() }];
+            boat.removable(0).map(|(_, count)| count)
+        };
+        for width in 1..=4 {
+            assert_eq!(panels(width, Hull::Torn).map(|n| n + 1), panels(width, Hull::Hide));
+        }
     }
 }

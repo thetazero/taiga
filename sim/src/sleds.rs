@@ -7,6 +7,7 @@
 //!
 //! `trains` are of engine cars and train cars, which are twice as long and couple. How all of them roll is in there.
 
+use crate::boats::IN_WATER;
 use crate::body::{Body, GAP, columns_between, risen};
 use crate::chests::{Chest, OpenChest};
 use crate::food::{Batch, Holder, Stored};
@@ -465,8 +466,22 @@ impl Sled {
         nearest(&on_it).or_else(|| nearest(&frame))
     }
 
+    /// The cell that the surface is in when it floats.
+    fn waterline(&self) -> IVec3 {
+        (self.pos + Vec3::Y * UNDER).floor().as_ivec3()
+    }
+
+    /// The water that it floats in, if it does.
+    fn floats_in(&self, world: &World) -> Option<IVec3> {
+        let surface = self.waterline();
+        (!self.sinks() && world.at(surface).is_some_and(Block::is_water)).then_some(surface)
+    }
+
     /// How much of its weight is felt here.
     fn friction(&self, world: &World) -> f32 {
+        if self.floats_in(world).is_some() {
+            return IN_WATER;
+        }
         if self.kind.has_wheels() {
             // Its wheels are small, and sink in.
             return world.on_rails(self.pos).map_or(ON_GROUND, |spot| world.rails_resist(spot.cell));
@@ -517,14 +532,12 @@ impl Sled {
         self.aside = Vec3::ZERO;
         self.rise_out(world);
         self.lift += (self.snow_over(world) - self.lift) * eases(14.0);
-        let surface = (self.pos + Vec3::Y * UNDER).floor().as_ivec3();
-        let in_water = world.at(surface).is_some_and(Block::is_water);
-        let floats = in_water && !self.sinks();
-        if floats {
+        let floats = self.floats_in(world);
+        if let Some(surface) = floats {
             let up = (surface.y as f32 + world.fill(surface) - UNDER - self.pos.y) * 4.0;
             let deep = world.at(surface + IVec3::Y).is_some_and(Block::is_water);
             self.falling = if deep { -FLOATS } else { -up.clamp(-FLOATS, FLOATS) };
-        } else if in_water {
+        } else if world.at(self.waterline()).is_some_and(Block::is_water) {
             self.falling = SINKS;
         } else {
             self.falling = (self.falling + GRAVITY * TICK).min(50.0);
@@ -532,7 +545,7 @@ impl Sled {
         let wanted = -self.falling * TICK;
         let moved = self.body().free_distance(world, 1, wanted);
         self.pos.y += moved;
-        self.on_ground = floats || moved != wanted;
+        self.on_ground = floats.is_some() || moved != wanted;
         if moved != wanted {
             self.falling = 0.0;
         }
@@ -1093,6 +1106,22 @@ mod tests {
     use super::*;
     use crate::Metal;
     use crate::rails::resists;
+
+    #[test]
+    fn they_are_light_afloat_but_not_once_they_sink() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::Y * (crate::made::GROUND + 5);
+        world.set(p - IVec3::Y, Block::Stone);
+        let mut sled = Sled::at(p.as_vec3() + Vec3::new(0.5, GAP, 0.5), 0.0);
+        assert_eq!(sled.friction(&world), ON_GROUND);
+        world.set(p, Block::Water);
+        assert_eq!(sled.friction(&world), IN_WATER);
+        let mut stones = Stored::new(Item::Block(Block::Stone));
+        stones.pile.add(Batch { rot: 0.0, count: 20 });
+        sled.crates[0] = Some(Loaded { stored: Some(stones), ..Default::default() });
+        assert_eq!(sled.friction(&world), ON_GROUND);
+    }
 
     #[test]
     fn carts_roll_on_for_a_while_and_down_slopes() {
