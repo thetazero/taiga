@@ -1,10 +1,10 @@
 //! Heat that passes sideways between columns of ground and water beside each other. What's at the same height touches, be
 //! it ground or water, and heat passes by how much of it does, and by what both keep in.
 
-use super::ground::{Column, Ground, LAYERS, THICK, between, index};
+use super::ground::{Column, Ground, LAYERS, THICK, between};
 use super::passing::{EARTH, EARTH_MASS, TOUCHING, WATER_MASS, passes};
 use super::water::{DEEPEST, Water, mass_below};
-use crate::chunk::{ChunkPos, SIZE};
+use crate::chunk::{ChunkPos, SIZE, nth_column};
 use crate::{Block, World};
 use glam::IVec3;
 use std::ops::Range;
@@ -191,7 +191,7 @@ impl World {
     /// The water over the ground in a column, if there is any. Where it isn't known, it's as warm as `usual`.
     fn wet_in(&self, x: i32, z: i32, ground: i32, usual: Water) -> Option<Wet> {
         let pos = ChunkPos::of_block(x, z);
-        let y = self.chunks.get(&pos)?.water_top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let y = self.chunks.get(&pos)?.water_top(x, z);
         let p = IVec3::new(x, y, z);
         if y <= ground || !self.at(p).is_some_and(Block::is_wet) {
             return None;
@@ -240,7 +240,7 @@ impl World {
         for (x, z) in around(pos, 1) {
             let there = ChunkPos::of_block(x, z);
             let known = if there == pos { Some(&*ground) } else { self.grounds.get(&there) };
-            let column = known.map(|g| &g.columns[index(x, z)]);
+            let column = known.map(|g| &g.columns[nth_column(x, z)]);
             columns.add(column.map(|c| (c, self.wet_in(x, z, c.top, Water::default()))));
             if there != pos {
                 // It stays as warm as it is.
@@ -272,7 +272,7 @@ impl World {
         }
         let Some(kept) = self.waters.get_mut(&pos) else { return };
         for (p, top, below) in waters {
-            if let Some(water) = kept.get_mut(index(p.x, p.z)) {
+            if let Some(water) = kept.get_mut(nth_column(p.x, p.z)) {
                 water.soak(top);
                 water.bottom += below;
             }

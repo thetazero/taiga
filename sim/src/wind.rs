@@ -1,7 +1,7 @@
 //! Wind, which comes in gusts that cross the land, and what it moves: doors swing and knock, and trees strain until they
 //! creak. How hard it blows on average is up to the weather (`climate.rs`).
 
-use crate::chunk::SIZE;
+use crate::chunk::{SIZE, all_columns};
 use crate::hash::HashMap;
 use crate::heat::is_indoors;
 use crate::noise::{noise, place_hash01, smoothstep};
@@ -209,7 +209,7 @@ impl Moved {
 /// The lower halves of the doors in a chunk, and its trees that bend, with how many logs they have.
 fn find(pos: ChunkPos, chunk: &Chunk) -> (Vec<IVec3>, Places<IVec3, usize>) {
     let (mut doors, mut trunks) = (Vec::new(), Places::default());
-    for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+    for (x, z) in all_columns() {
         let column = chunk.under_sky(x, z);
         // Most have neither. Looking at all of it is quicker than stopping at the first.
         if !column.iter().fold(false, |moves, b| moves | b.is_leaves() | b.is_door()) {

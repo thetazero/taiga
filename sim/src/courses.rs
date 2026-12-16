@@ -8,7 +8,7 @@
 //! to, except near the player, where water really moves.
 
 use crate::FLAT_SIDES;
-use crate::chunk::{Chunk, ChunkPos, SIZE};
+use crate::chunk::{Chunk, ChunkPos, all_columns, nth_column};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::places::{Place, PlaceSet, Places};
@@ -87,8 +87,7 @@ impl Ground {
                 chunk.find_lakes();
                 Arc::new(chunk)
             });
-            let all = || (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
-            let spaces = all().map(|(x, z)| {
+            let spaces = all_columns().map(|(x, z)| {
                 let (mut spaces, mut y) = (Vec::new(), 0);
                 for part in chunk.whole_column(x, z).chunk_by(|a, b| passes(*a) == passes(*b)) {
                     let end = y + part.len() as i32;
@@ -100,12 +99,12 @@ impl Ground {
                 }
                 spaces
             });
-            Known { spaces: spaces.collect(), lakes: all().map(|(x, z)| chunk.is_lake(x, z)).collect() }
+            Known { spaces: spaces.collect(), lakes: all_columns().map(|(x, z)| chunk.is_lake(x, z)).collect() }
         })
     }
 
     fn spaces(&mut self, c: IVec2) -> &[(i32, i32, i32)] {
-        &self.known(chunk_of(c)).spaces[(c.x.rem_euclid(SIZE) * SIZE + c.y.rem_euclid(SIZE)) as usize]
+        &self.known(chunk_of(c)).spaces[nth_column(c.x, c.y)]
     }
 
     /// The ceiling of a space, and the top of the water in it.
@@ -116,8 +115,7 @@ impl Ground {
 
     /// Whether it's part of a big lake.
     fn is_lake(&mut self, s: Space) -> bool {
-        let is_lake = self.known(ChunkPos::of_block(s.x, s.z)).lakes
-            [(s.x.rem_euclid(SIZE) * SIZE + s.z.rem_euclid(SIZE)) as usize];
+        let is_lake = self.known(ChunkPos::of_block(s.x, s.z)).lakes[nth_column(s.x, s.z)];
         is_lake && s.y <= WATER_LEVEL && self.space(s).0 > WATER_LEVEL
     }
 
@@ -544,7 +542,7 @@ impl Builder {
         left.retain(|s| {
             let pos = chunk_of(column(*s));
             let chunk = chunks.entry(pos).or_insert_with(|| self.ground.land.chunk(pos));
-            !chunk.column(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE)).iter().any(|b| b.is_water())
+            !chunk.column(s.x, s.z).iter().any(|b| b.is_water())
         });
         let mut down: Places<Space, i32> = Places::default();
         let mut next = BinaryHeap::new();
@@ -1007,10 +1005,10 @@ impl World {
             let chunk = self.chunks.get(&pos).cloned().unwrap_or_else(|| self.chunk_now(pos));
             let mut made = None;
             for (s, todo) in todo {
-                if chunk.is_lake(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE)) {
+                if chunk.is_lake(s.x, s.z) {
                     continue;
                 }
-                let blocks = chunk.whole_column(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE));
+                let blocks = chunk.whole_column(s.x, s.z);
                 let at = |y: i32| blocks.get(y as usize).copied().unwrap_or(Block::Stone);
                 let mut top = todo.to.ceil() as i32;
                 let mut y = s.y;
@@ -1019,7 +1017,7 @@ impl World {
                     // All of a bed, up to where water was to begin with: there may be a waterfall.
                     if todo.raise {
                         let made = made.get_or_insert_with(|| self.land.make(pos));
-                        let column = made.column(s.x.rem_euclid(SIZE), s.z.rem_euclid(SIZE));
+                        let column = made.column(s.x, s.z);
                         let Some(wet) = column.iter().rposition(|b| b.is_wet()) else { continue };
                         to = to.min(wet as f32 + 0.5);
                     }

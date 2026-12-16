@@ -5,12 +5,11 @@
 //! `heat.rs`.
 
 use crate::body::{Body, GAP};
-use crate::chunk::SIZE;
 use crate::heat::{FIRE_HEAT, Warm};
 use crate::noise::hash01;
 use crate::paths::{self, Route};
 use crate::player::GRAVITY;
-use crate::{Block, ChunkPos, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases, heading};
+use crate::{Block, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases, heading};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -277,8 +276,7 @@ impl Sim {
 
     /// The top of the ground in a column, if it's loaded, with nothing but snow on it.
     fn open_snow(&self, x: i32, z: i32) -> Option<Point> {
-        let chunk = self.world.chunk(ChunkPos::of_block(x, z))?;
-        let top = IVec3::new(x, chunk.top(x.rem_euclid(SIZE), z.rem_euclid(SIZE)), z);
+        let top = IVec3::new(x, self.world.top(x, z)?, z);
         let is_open = self.world.is_ground(top) || self.world.at(top).is_some_and(Block::is_snow);
         let snowy = self.world.snow_on(top) > 0 || self.world.at(top).is_some_and(Block::is_snow);
         (is_open && snowy).then(|| (top + IVec3::Y).as_vec3() + Vec3::new(0.5, 0.0, 0.5)).map(Point::from)

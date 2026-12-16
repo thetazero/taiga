@@ -1,7 +1,7 @@
 use crate::Block;
 use crate::Point;
 use crate::by_chunk::ByChunk;
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, in_chunk};
 use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
@@ -194,24 +194,27 @@ pub struct Change {
 /// Looks up blocks like `World::at`. It's quicker for many that are near each other, as it goes by the last one's chunk.
 pub(crate) struct Lookup<'a> {
     world: &'a World,
-    last: Cell<(ChunkPos, Option<&'a Chunk>)>,
+    /// Nothing's there if it isn't loaded.
+    last: Cell<Option<(ChunkPos, Option<&'a Chunk>)>>,
 }
 
 impl<'a> Lookup<'a> {
-    pub fn new(world: &'a World, near: IVec3) -> Self {
-        let pos = ChunkPos::of_block(near.x, near.z);
-        Self { world, last: Cell::new((pos, world.chunks.get(&pos).map(|c| &**c))) }
+    pub fn new(world: &'a World) -> Self {
+        Self { world, last: Cell::default() }
     }
 
     #[inline]
     pub fn at(&self, p: IVec3) -> Option<Block> {
         let pos = ChunkPos::of_block(p.x, p.z);
-        if self.last.get().0 != pos {
-            self.last.set((pos, self.world.chunks.get(&pos).map(|c| &**c)));
-        }
-        let chunk = self.last.get().1?;
-        let inside = (0..HEIGHT).contains(&p.y);
-        Some(if inside { chunk.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)) } else { Block::Air })
+        let chunk = match self.last.get() {
+            Some((last, chunk)) if last == pos => chunk,
+            _ => {
+                let chunk = self.world.chunks.get(&pos).map(|c| &**c);
+                self.last.set(Some((pos, chunk)));
+                chunk
+            }
+        };
+        chunk.map(|chunk| chunk.at(p))
     }
 }
 
@@ -342,17 +345,18 @@ impl World {
 
     /// The block at a position; `None` where the world isn't loaded.
     pub fn block(&self, x: i32, y: i32, z: i32) -> Option<Block> {
-        let chunk = self.chunks.get(&ChunkPos::of_block(x, z))?;
-        if !(0..HEIGHT).contains(&y) {
-            return Some(Block::Air);
-        }
-        Some(chunk.get(x.rem_euclid(SIZE), y, z.rem_euclid(SIZE)))
+        self.at(IVec3::new(x, y, z))
     }
 
     /// The y of the highest block of the water in a column, or of what there was, or of water close by.
     pub(crate) fn level(&self, x: i32, z: i32) -> i32 {
         let chunk = self.chunks.get(&ChunkPos::of_block(x, z));
-        chunk.map_or(WATER_LEVEL, |c| c.level(x.rem_euclid(SIZE), z.rem_euclid(SIZE)))
+        chunk.map_or(WATER_LEVEL, |c| c.level(x, z))
+    }
+
+    /// The y of the highest solid block in a column, as `Chunk::top`, if it's loaded.
+    pub(crate) fn top(&self, x: i32, z: i32) -> Option<i32> {
+        Some(self.chunks.get(&ChunkPos::of_block(x, z))?.top(x, z))
     }
 
     /// Tell `land` about this many of the chunks that changed.
@@ -366,7 +370,7 @@ impl World {
 
     /// Whether this is part of the ground, rather than of a wall or a roof: there's more of it below and around.
     pub(crate) fn is_ground(&self, p: IVec3) -> bool {
-        let blocks = Lookup::new(self, p);
+        let blocks = Lookup::new(self);
         let ground = |p: IVec3| blocks.at(p).is_none_or(Block::is_ground);
         let deep = || (1..=2).all(|y| blocks.at(p - IVec3::Y * y).is_none_or(Block::is_solid));
         let range = || -WIDE_REACH..=WIDE_REACH;
@@ -377,12 +381,12 @@ impl World {
 
     /// The y of the highest ground in a column, if it's loaded.
     pub(crate) fn ground(&self, x: i32, z: i32) -> Option<i32> {
-        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x, z);
         (0..column.len() as i32).rev().find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
     }
 
     pub fn at(&self, p: IVec3) -> Option<Block> {
-        self.block(p.x, p.y, p.z)
+        Some(self.chunks.get(&ChunkPos::of_block(p.x, p.z))?.at(p))
     }
 
     /// Change a block, whether it's loaded or not. If that lets water in, it comes.
@@ -490,7 +494,8 @@ impl World {
         }
         let before = self.at(p);
         if let Some(chunk) = self.chunk_mut(ChunkPos::of_block(p.x, p.z)) {
-            chunk.set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+            let (x, z) = in_chunk(p.x, p.z);
+            chunk.set(x, p.y, z, block);
         }
         if let Some(before) = before {
             self.match_reeds_top(p, before, block);
@@ -707,7 +712,7 @@ impl World {
         }
         let behind: Vec<_> = self.behind().collect();
         self.catch_up(&behind);
-        let top = self.chunks[&center].top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let top = self.chunks[&center].top(x, z);
         Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5).into()
     }
 

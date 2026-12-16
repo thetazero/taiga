@@ -1,9 +1,8 @@
 //! What animals notice of each other, and of players, who are just other animals to them.
 
 use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
-use crate::chunk::SIZE;
 use crate::players::PlayerId;
-use crate::{Block, ChunkPos, Item, Point, Sim, Someone, TICK, World};
+use crate::{Block, Item, Point, Sim, Someone, TICK, World};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
@@ -125,8 +124,7 @@ impl World {
     /// How far off something here is smelled, in blocks. What's over it keeps the smell in.
     pub(crate) fn scent(&self, at: Point) -> f32 {
         let p = at.floor().as_ivec3();
-        let Some(chunk) = self.chunk(ChunkPos::of_block(p.x, p.z)) else { return SMELLS };
-        let top = chunk.top(p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+        let Some(top) = self.top(p.x, p.z) else { return SMELLS };
         let covers = |b: Block| b.is_solid() && !b.is_leaves() && !b.is_log();
         let over = (p.y + 1..=top).filter(|&y| self.at(p.with_y(y)).is_some_and(covers));
         let most = (SMELLS / MUFFLES).ceil() as usize;

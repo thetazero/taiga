@@ -16,7 +16,7 @@ pub use old::old_day;
 use crate::animals::{Animal, Kind};
 use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
-use crate::chunk::{HEIGHT, SIZE};
+use crate::chunk::{HEIGHT, SIZE, in_chunk};
 use crate::climate::YEAR;
 use crate::ecology::{AreaPos, Roamer};
 use crate::food::{self, Hung};
@@ -89,7 +89,8 @@ struct Parts {
 
 /// Where a block is in its chunk, as one number. Those up to a height of 256 are as they were when the world was that high.
 fn within(p: IVec3) -> u32 {
-    ((p.y >> 8 << 16) | (p.x.rem_euclid(SIZE) << 12) | (p.z.rem_euclid(SIZE) << 8) | (p.y & 255)) as u32
+    let (x, z) = in_chunk(p.x, p.z);
+    ((p.y >> 8 << 16) | (x << 12) | (z << 8) | (p.y & 255)) as u32
 }
 
 /// The block that `within` is about.
@@ -737,7 +738,7 @@ impl Sim {
         for m in &save.state.melting {
             let p = wrapped(m.at);
             let chunk = world.known_chunk(ChunkPos::of_block(p.x, p.z));
-            let here = chunk.map(|c| c.get(p.x.rem_euclid(SIZE), p.y.clamp(0, HEIGHT - 1), p.z.rem_euclid(SIZE)));
+            let here = chunk.map(|c| c.at(p.with_y(p.y.clamp(0, HEIGHT - 1))));
             if here.is_some_and(|b| b.ice_layers().is_some()) {
                 world.melting.insert(p, Melting { heat: m.heat, until: m.until });
             }

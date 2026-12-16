@@ -3,12 +3,11 @@
 
 use crate::animals::{Animal, Kind, Random};
 use crate::body::{GAP, cells_between};
-use crate::chunk::SIZE;
 use crate::hands::march;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
 use crate::torus::off;
-use crate::{Block, ChunkPos, Flat, Material, Point, Sim, Sound, TICK, World, eases};
+use crate::{Block, Flat, Material, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -161,7 +160,7 @@ impl World {
     /// Where to sit on the tree in a column, if there's one.
     pub(crate) fn treetop(&self, at: Flat) -> Option<Point> {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
-        let top = self.chunk(ChunkPos::of_block(x, z))?.top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let top = self.top(x, z)?;
         // Under snow.
         let on = (0..=top).rev().find(|&y| self.block(x, y, z).is_some_and(|b| !b.is_snow()))?;
         let is_tree = self.block(x, on, z).is_some_and(|b| b.is_leaves() || b.is_log());

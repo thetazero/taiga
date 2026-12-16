@@ -2,7 +2,6 @@
 
 use super::{Save, within};
 use crate::Block;
-use crate::chunk::SIZE;
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec3};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -285,7 +284,7 @@ impl Chunk {
     /// The name of the block that's somewhere, if it's saved.
     pub fn block(&self, p: IVec3) -> Option<&str> {
         let instead = self.places.iter().position(|&at| at == within(p)).map(|i| self.blocks[i]);
-        let mut left = crate::chunk::Chunk::index(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
+        let mut left = crate::chunk::Chunk::index(p);
         let run = self.runs.iter().find(|r| {
             let here = left < usize::from(r.1);
             left = left.saturating_sub(r.1.into());

@@ -11,6 +11,24 @@ pub const SIZE: i32 = 16;
 /// Height of the world, in blocks.
 pub const HEIGHT: i32 = 512;
 
+/// All columns of a chunk, in the order of `nth_column`.
+pub fn all_columns() -> impl Iterator<Item = (i32, i32)> + Clone {
+    (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)))
+}
+
+/// Where a column of the world is in its chunk.
+#[inline]
+pub fn in_chunk(x: i32, z: i32) -> (i32, i32) {
+    (x.rem_euclid(SIZE), z.rem_euclid(SIZE))
+}
+
+/// Which of `all_columns` a column is, of the world or of a chunk.
+#[inline]
+pub fn nth_column(x: i32, z: i32) -> usize {
+    let (x, z) = in_chunk(x, z);
+    (x * SIZE + z) as usize
+}
+
 /// Where a chunk is. It's the same one however often someone went around the world to get there: see `torus`.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct ChunkPos {
@@ -47,6 +65,11 @@ impl ChunkPos {
 
     pub fn of_block(x: i32, z: i32) -> Self {
         Self::new(x.div_euclid(SIZE), z.div_euclid(SIZE))
+    }
+
+    /// Its columns, as in the world.
+    pub(crate) fn columns(self) -> impl Iterator<Item = (i32, i32)> + Clone {
+        all_columns().map(move |(x, z)| (self.x * SIZE + x, self.z * SIZE + z))
     }
 
     /// Whether it's no more than so many chunks from another along either axis.
@@ -103,6 +126,8 @@ const USUAL: i32 = 2 * STEP;
 ///
 /// Most of it is sky, which would take most of the memory. So it's only stored up to some height, and there's nothing but air
 /// over that.
+///
+/// A column can be given by where it is in the world or in the chunk: that's the same one.
 #[derive(Clone)]
 pub struct Chunk {
     /// By x, z and y, as high as `stored`.
@@ -209,9 +234,9 @@ impl Chunk {
     }
 
     /// Where a block is in a list of all.
-    pub(crate) fn index(x: i32, y: i32, z: i32) -> usize {
-        debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
-        ((x * SIZE + z) * HEIGHT + y) as usize
+    pub(crate) fn index(p: glam::IVec3) -> usize {
+        debug_assert!((0..HEIGHT).contains(&p.y));
+        nth_column(p.x, p.z) * HEIGHT as usize + p.y as usize
     }
 
     /// Where the block is that's so far into a list of all.
@@ -240,6 +265,13 @@ impl Chunk {
         if y < self.stored { self.blocks[((x * SIZE + z) * self.stored + y) as usize] } else { Block::Air }
     }
 
+    /// The block at a place in the world that's in this chunk. Above and below the world, there's air.
+    #[inline]
+    pub fn at(&self, p: glam::IVec3) -> Block {
+        let (x, z) = in_chunk(p.x, p.z);
+        if (0..HEIGHT).contains(&p.y) { self.get(x, p.y, z) } else { Block::Air }
+    }
+
     /// Change a block and nothing else. Returns what it was.
     fn put(&mut self, x: i32, y: i32, z: i32, block: Block) -> Block {
         debug_assert!((0..SIZE).contains(&x) && (0..HEIGHT).contains(&y) && (0..SIZE).contains(&z));
@@ -262,16 +294,16 @@ impl Chunk {
     /// The y of the highest block of the water in a column, frozen or not. If there's none, of what there was, or of
     /// water close by.
     pub fn level(&self, x: i32, z: i32) -> i32 {
-        self.levels[(x * SIZE + z) as usize].into()
+        self.levels[nth_column(x, z)].into()
     }
 
     pub(crate) fn set_level(&mut self, x: i32, z: i32, y: i32) {
-        self.levels[(x * SIZE + z) as usize] = y as u16;
+        self.levels[nth_column(x, z)] = y as u16;
     }
 
     /// Note which columns are of big lakes.
     pub(crate) fn find_lakes(&mut self) {
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             if self.level(x, z) == WATER_LEVEL && self.get(x, WATER_LEVEL, z) == Block::Water {
                 self.lakes[x as usize] |= 1 << z;
             }
@@ -279,6 +311,7 @@ impl Chunk {
     }
 
     pub(crate) fn is_lake(&self, x: i32, z: i32) -> bool {
+        let (x, z) = in_chunk(x, z);
         self.lakes[x as usize] >> z & 1 == 1
     }
 
@@ -295,8 +328,9 @@ impl Chunk {
 
     /// The blocks in a column, from the bottom up. There may be more over those, which is all air.
     pub fn column(&self, x: i32, z: i32) -> &[Block] {
-        let start = ((x * SIZE + z) * self.stored) as usize;
-        &self.blocks[start..start + self.stored as usize]
+        let stored = self.stored as usize;
+        let start = nth_column(x, z) * stored;
+        &self.blocks[start..start + stored]
     }
 
     /// The same, with all the air on top.
@@ -354,13 +388,28 @@ mod tests {
     }
 
     #[test]
+    fn places_in_the_world_are_found_in_the_chunk() {
+        let mut chunk = Chunk::default();
+        chunk.set(15, 70, 4, Block::Stone);
+        // West of the middle of the world.
+        let p = glam::IVec3::new(-1, 70, 2 * SIZE + 4);
+        assert_eq!([0, 1, -100, HEIGHT].map(|up| chunk.at(p + glam::IVec3::Y * up)), {
+            [Block::Stone, Block::Air, Block::Air, Block::Air]
+        });
+        assert_eq!((chunk.top(p.x, p.z), chunk.top(15, 4), chunk.top(14, 4)), (70, 70, 0));
+        let pos = ChunkPos::of_block(p.x, p.z);
+        assert_eq!(Chunk::cell(pos, Chunk::index(p)), p);
+        assert_eq!(pos.columns().nth(nth_column(p.x, p.z)), Some((p.x, p.z)));
+    }
+
+    #[test]
     fn how_much_is_stored_makes_no_difference() {
         let (mut low, mut high) = (Chunk::default(), Chunk::default());
         low.set(3, 10, 4, Block::Stone);
         high.set(3, 10, 4, Block::Stone);
         high.set(5, 300, 6, Block::Stone);
         assert!(!low.has_same_column(&high, 5, 6) && !high.has_same_column(&low, 5, 6));
-        let there = Chunk::index(5, 300, 6);
+        let there = Chunk::index(glam::IVec3::new(5, 300, 6));
         assert_eq!(low.unlike(&high), [(there, Block::Stone, Block::Air)]);
         high.set(5, 300, 6, Block::Air);
         assert!(high.stored > low.stored);
@@ -369,6 +418,6 @@ mod tests {
         let whole: Vec<_> = low.runs().into_iter().flat_map(|(b, count)| std::iter::repeat_n(b, count)).collect();
         let again = Chunk::new(&whole, high.levels.clone());
         assert!(again.stored == low.stored && again.unlike(&low).is_empty());
-        assert_eq!(whole[Chunk::index(3, 10, 4)], Block::Stone);
+        assert_eq!(whole[Chunk::index(glam::IVec3::new(3, 10, 4))], Block::Stone);
     }
 }

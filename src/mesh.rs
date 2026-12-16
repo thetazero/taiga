@@ -6,7 +6,7 @@ use glam::{IVec3, Mat3, Quat, Vec3};
 use std::sync::Arc;
 use taiga_sim::Sim;
 use taiga_sim::block::{Bed, THIN_LOG, Torch};
-use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::chunk::{HEIGHT, SIZE, in_chunk};
 use taiga_sim::driving::driven_from;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
@@ -231,7 +231,7 @@ impl Padded {
             for z in -1..=SIZE {
                 let index = (x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1;
                 let chunk = &around.chunks[index as usize];
-                let (x, z) = (x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+                let (x, z) = in_chunk(x, z);
                 let column = chunk.whole_column(x, z);
                 blocks.extend_from_slice(&column);
                 let top = chunk.top(x, z);
@@ -358,7 +358,7 @@ impl Looseness {
         let columns = 1 - LOOSE..SIZE + LOOSE - 1;
         for (x, z) in columns.clone().flat_map(|x| columns.clone().map(move |z| (x, z))) {
             let chunk = &around.chunks[((x.div_euclid(SIZE) + 1) * 3 + z.div_euclid(SIZE) + 1) as usize];
-            let column = chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+            let column = chunk.under_sky(x, z);
             let mut y = 0;
             for run in column.chunk_by(|a, b| a.is_log() == b.is_log()) {
                 let (bottom, top) = (y, y + run.len() as i32);
@@ -1415,6 +1415,7 @@ mod tests {
     use crate::flicker;
     use std::sync::LazyLock;
     use taiga_sim::block::Stairs;
+    use taiga_sim::chunk::all_columns;
     use taiga_sim::hash::HashMap;
     use taiga_sim::shape::in_snow;
 
@@ -1653,7 +1654,7 @@ mod tests {
         };
         // A river bed with steps in it, and water that's as deep as it happens to be.
         let (mut chunk, mut fills) = (Chunk::default(), Places::default());
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             let (bed, top) = (3 + below(5) as i32, 7 + below(2) as i32);
             (0..=bed).for_each(|y| chunk.set(x, y, z, Block::Stone));
             (bed + 1..=top).for_each(|y| chunk.set(x, y, z, Block::Water));

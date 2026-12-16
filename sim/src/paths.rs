@@ -4,15 +4,15 @@
 use crate::animals::{Animal, Kind, RAIDS, SWIMS};
 use crate::block::Table;
 use crate::body::{STEP, cells_between, columns_between};
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::digging::Claws;
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::torus::{near, off};
+use crate::world::Lookup;
 use crate::{Block, FLAT_SIDES, Point, Sim, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::LazyLock;
@@ -182,29 +182,18 @@ pub(crate) fn beside(p: IVec3) -> PlaceSet<IVec3> {
 struct Ground<'a> {
     world: &'a World,
     gait: &'a Gait,
-    /// The chunk that was looked at last, as the next cell is mostly in it too.
-    last: Cell<Option<(ChunkPos, &'a Chunk)>>,
+    blocks: Lookup<'a>,
     /// What's known of `work`.
     worked: RefCell<Places<IVec3, Option<u32>>>,
 }
 
 impl<'a> Ground<'a> {
     fn new(world: &'a World, gait: &'a Gait) -> Self {
-        Self { world, gait, last: Cell::default(), worked: RefCell::default() }
+        Self { world, gait, blocks: Lookup::new(world), worked: RefCell::default() }
     }
 
     fn block(&self, p: IVec3) -> Option<Block> {
-        let pos = ChunkPos::of_block(p.x, p.z);
-        let chunk = match self.last.get().filter(|l| l.0 == pos) {
-            Some((_, chunk)) => chunk,
-            None => {
-                let chunk = &**self.world.chunk(pos)?;
-                self.last.set(Some((pos, chunk)));
-                chunk
-            }
-        };
-        let is_in = (0..HEIGHT).contains(&p.y);
-        Some(if is_in { chunk.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)) } else { Block::Air })
+        self.blocks.at(p)
     }
 
     /// How much of a cell is in the way, from the bottom.

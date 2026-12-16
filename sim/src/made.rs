@@ -6,7 +6,7 @@
 //! in it, and `MOUNTAIN`.
 
 use crate::caves::{Cave, Floor, Hollow};
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
 use crate::depths::SpiderNest;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
@@ -240,8 +240,7 @@ impl Terrain for Made {
     fn chunk(&self, pos: ChunkPos) -> Chunk {
         let mut chunk = Chunk::default();
         let (ox, oz) = (pos.x * SIZE, pos.z * SIZE);
-        let columns = || (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
-        for (x, z) in columns() {
+        for (x, z) in all_columns() {
             let (top, surface) = self.top(ox + x, oz + z);
             let under = if surface == Block::Stone { Block::Stone } else { Block::Dirt };
             for y in 0..=top {
@@ -281,7 +280,7 @@ impl Terrain for Made {
                 }
             });
         }
-        for (x, z) in columns() {
+        for (x, z) in all_columns() {
             let (wx, wz) = (ox + x, oz + z);
             let (y, ground) = self.top(wx, wz);
             if chunk.get(x, y, z) != ground || chunk.get(x, y + 1, z) != Block::Air {
@@ -437,12 +436,12 @@ impl Terrain for Made {
     }
 
     fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
-        let columns = || (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
+        let _columns = || (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
         let is_warm = |(x, z)| from_lake(x, z) >= 0.0 && hot_stream(x, z).is_some();
-        if !columns().any(is_warm) {
+        if !all_columns().any(is_warm) {
             return Default::default();
         }
-        let warm = columns().map(|c| if is_warm(c) { Tier::Hot.warm() } else { 0.0 }).collect();
+        let warm = all_columns().map(|c| if is_warm(c) { Tier::Hot.warm() } else { 0.0 }).collect();
         (warm, springs().into_iter().filter(|s| s.tier == Tier::Hot).collect())
     }
 }

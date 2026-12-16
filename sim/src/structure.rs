@@ -277,7 +277,7 @@ impl<'a> Frame<'a> {
             // Whatever is there, it holds.
             return add(0, HEIGHT - 1, true);
         };
-        let mut column = Cow::Borrowed(chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE)));
+        let mut column = Cow::Borrowed(chunk.under_sky(x, z));
         for (p, block) in self.added.iter().filter(|(p, _)| same((p.x, p.z), (x, z))) {
             let column = column.to_mut();
             column.resize(column.len().max(p.y as usize + 1), Block::Air);

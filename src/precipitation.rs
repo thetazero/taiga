@@ -3,7 +3,7 @@
 
 use crate::light::Lights;
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec2, Vec3, Vec4};
-use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::chunk::{HEIGHT, in_chunk};
 use taiga_sim::climate::under_clouds;
 use taiga_sim::{ChunkPos, Point, Sim, TICK};
 
@@ -111,7 +111,7 @@ fn ground(sim: &Sim, lights: &Lights, corner: IVec2) -> Vec<[u8; 4]> {
     let columns = (0..GROUND as i32).flat_map(|z| (0..GROUND as i32).map(move |x| corner + IVec2::new(x, z)));
     let column = |at: IVec2| {
         let Some(chunk) = sim.world.chunk(ChunkPos::of_block(at.x, at.y)) else { return [0; 4] };
-        let (x, z) = (at.x.rem_euclid(SIZE), at.y.rem_euclid(SIZE));
+        let (x, z) = in_chunk(at.x, at.y);
         let mut y = chunk.top(x, z);
         while y + 1 < HEIGHT && chunk.get(x, y + 1, z).is_water() {
             y += 1;

@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec3};
 use std::collections::{HashMap, HashSet, VecDeque};
 use taiga_sim::caves;
-use taiga_sim::chunk::SIZE;
+use taiga_sim::chunk::{SIZE, all_columns};
 use taiga_sim::depths;
 use taiga_sim::generate::{self, WATER_LEVEL, ground, is_wet, level};
 use taiga_sim::rivers::{Spring, Tier, places};
@@ -65,7 +65,7 @@ fn every_block_is_near_the_start() {
             break;
         }
         let chunk = generate::generate(1, pos);
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             for y in 0..taiga_sim::chunk::HEIGHT {
                 let block = chunk.get(x, y, z);
                 missing.retain(|&m| m != block);
@@ -332,7 +332,7 @@ fn rare_caves_go_deep() {
     let mut at = |p: IVec3| {
         let pos = ChunkPos::of_block(p.x, p.z);
         let chunk = chunks.entry(pos).or_insert_with(|| generate::generate(1, pos));
-        chunk.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE))
+        chunk.at(p)
     };
     let cells = || {
         let spans = system.hollows.iter().flat_map(|(&at, spans)| spans.iter().map(move |&s| (at, s)));
@@ -669,7 +669,7 @@ fn berries_grow_in_rich_patches() {
     let mut bushes = Vec::new();
     for (seed, x, z) in (1..=3).flat_map(|seed| (-6..6).flat_map(move |x| (-6..6).map(move |z| (seed, x, z)))) {
         let chunk = generate::generate(seed, ChunkPos::new(x * 6, z * 6));
-        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
+        let columns = all_columns();
         let is_bush = |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());
         bushes.push(columns.filter(is_bush).count());
     }
@@ -695,7 +695,7 @@ fn copper(seed: u32, from: ChunkPos, width: i32) -> (f32, u32) {
     let (mut rock, mut ore, mut nuggets) = (0, 0, 0);
     for (x, z) in (0..width).flat_map(|x| (0..width).map(move |z| (x, z))) {
         let chunk = generate::generate(seed, ChunkPos::new(from.x + x, from.z + z));
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             for block in chunk.column(x, z) {
                 rock += u32::from(matches!(block, Block::Stone | Block::CopperOre));
                 ore += u32::from(*block == Block::CopperOre);
@@ -728,7 +728,7 @@ fn copper_is_almost_everywhere_but_more_in_some_regions() {
 fn iron_ore_is_in_the_rock_of_the_north_but_not_of_the_taiga() {
     let iron = |z: i32| {
         let chunks = (0..6).map(|x| generate::generate(1, ChunkPos::of_block(x * 400, z)));
-        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
+        let columns = all_columns();
         let count = |chunk: taiga_sim::chunk::Chunk| {
             columns.clone().flat_map(|(x, z)| chunk.column(x, z).to_vec()).filter(|b| *b == Block::IronOre).count()
         };

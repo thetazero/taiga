@@ -101,12 +101,9 @@ impl<'a> View<'a> {
 
     /// A block as it was generated.
     fn land(&mut self, p: IVec3) -> Block {
-        if !(0..HEIGHT).contains(&p.y) {
-            return Block::Air;
-        }
         let (pos, world) = (ChunkPos::of_block(p.x, p.z), self.world);
         let chunk = self.chunks.entry(pos).or_insert_with(|| world.land.chunk(pos));
-        chunk.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE))
+        chunk.at(p)
     }
 
     /// A block as it is, where that's saved.
@@ -115,7 +112,7 @@ impl<'a> View<'a> {
         if !(0..HEIGHT).contains(&p.y) || !self.world.changed.contains_key(&pos) {
             return None;
         }
-        Some(self.world.known_chunk(pos)?.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)))
+        Some(self.world.known_chunk(pos)?.at(p))
     }
 
     fn at(&mut self, p: IVec3) -> Block {

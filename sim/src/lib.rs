@@ -709,9 +709,7 @@ impl Sim {
 
     /// Whether something over a cell keeps rain out of it.
     fn is_covered(&self, p: IVec3) -> bool {
-        let within = |v: i32| v.rem_euclid(chunk::SIZE);
-        let chunk = self.world.chunk(ChunkPos::of_block(p.x, p.z));
-        chunk.is_some_and(|c| c.top(within(p.x), within(p.z)) > p.y)
+        self.world.top(p.x, p.z).is_some_and(|top| top > p.y)
     }
 
     /// Hurt the player if they just landed too hard.

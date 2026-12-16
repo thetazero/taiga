@@ -7,7 +7,7 @@
 use crate::Block;
 use crate::animals::Random;
 use crate::caves::{self, Cave};
-use crate::chunk::{Chunk, ChunkPos, SIZE};
+use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::generate::{ground, under_bridge};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{mix, noise_over, place_hash, place_hash01, smoothstep};
@@ -124,7 +124,7 @@ impl System {
 
     /// Hollow it out of a chunk.
     pub(crate) fn carve(&self, seed: u32, chunk: &mut Chunk, pos: ChunkPos) {
-        for (cx, cz) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (cx, cz) in all_columns() {
             let (x, z) = (pos.x * SIZE + cx, pos.z * SIZE + cz);
             let Some(spans) = self.hollows.get(&(x, z)) else { continue };
             for &[floor, ceiling] in spans {

@@ -69,7 +69,7 @@ pub(crate) fn hit_by(world: &World, step: &Step, block: Block, from: impl Into<V
 /// What radiation of flames from a point runs into first.
 fn first_hit(world: &World, from: impl Into<Vec3>, direction: Vec3, reach: f32) -> Option<Hit> {
     let from = from.into();
-    let blocks = Lookup::new(world, from.floor().as_ivec3());
+    let blocks = Lookup::new(world);
     for step in march(from, direction, reach) {
         let block = blocks.at(step.pos)?;
         if let Some(hit) = hit_by(world, &step, block, from, direction) {
