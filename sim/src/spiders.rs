@@ -103,7 +103,7 @@ fn feels(distance: f32, moves: bool) -> bool {
 pub(crate) fn dig_time(block: Block) -> Option<f32> {
     let is_stone = match block.whole() {
         Block::Stone | Block::StoneBricks | Block::StoneWall | Block::Mill => true,
-        b => b.is_ore() || b.is_spring() || b.in_engine(),
+        b => b.is_ore() || b.is_dripstone() || b.is_spring() || b.in_engine(),
     };
     if is_stone || !block.is_solid() {
         return None;

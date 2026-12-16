@@ -258,6 +258,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block == Block::RockSalt || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
         Block::Glass => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
+        // Brittle, and not as thick as a block.
+        _ if block.is_dripstone() => (4.0, Some((Tool::Pick, 0.8))),
         _ if block.is_spring() => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.bed().is_some() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),
@@ -353,7 +355,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
             given
         }
         Block::Mushroom => vec![(Item::Mushroom, 1)],
-        Block::Pebbles => vec![(Item::Rock, 2)],
+        Block::Pebbles | Block::Stalagmite | Block::Stalactite => vec![(Item::Rock, 2)],
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],
         Block::Sticks => vec![(Item::Stick, 2)],

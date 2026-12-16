@@ -2,7 +2,7 @@
 //! A chunk depends only on the seed and its position.
 
 use crate::boulders;
-use crate::caves;
+use crate::caves::{self, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::climate::latitude;
 use crate::coal;
@@ -721,6 +721,29 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
 
     for system in depths::near(seed, ox, oz, SIZE) {
         system.carve(seed, &mut chunk, pos);
+    }
+    // Only now, as that may have taken what it would be on.
+    for cave in caves::near(seed, ox, oz, SIZE) {
+        let is_here = |x: i32, z: i32| (0..SIZE).contains(&(x - ox)) && (0..SIZE).contains(&(z - oz));
+        if !cave.hollows.keys().any(|&(x, z)| is_here(x, z)) {
+            continue;
+        }
+        for ((x, z), Hollow { floor, ceiling, .. }, [up, down]) in cave.dripstone(seed) {
+            if !is_here(x, z) {
+                continue;
+            }
+            let (cx, cz) = (x - ox, z - oz);
+            if (floor..=ceiling).any(|y| chunk.get(cx, y, cz).is_dripstone()) {
+                continue;
+            }
+            if up > 0 && chunk.get(cx, floor - 1, cz).is_solid() {
+                chunk.set(cx, floor - 1, cz, Block::Stone);
+                (floor..floor + up).for_each(|y| chunk.set(cx, y, cz, Block::Stalagmite));
+            }
+            if down > 0 && chunk.get(cx, ceiling + 1, cz).is_rock() {
+                (ceiling + 1 - down..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Stalactite));
+            }
+        }
     }
 
     // Trees rooted outside the chunk can reach into it.

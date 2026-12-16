@@ -546,6 +546,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         || block.in_fence()
         || block.is_dug_out()
         || block == Block::Stump
+        || block.is_dripstone()
         || block.is_low_ice()
         || block.is_ladder()
     {
@@ -852,16 +853,17 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     }
 }
 
-/// Fences, gates, racks, casts, pots, stumps, ladders, mounds and low ice, with some snow on top if there's any around.
+/// Fences, gates, racks, casts, pots, stumps, dripstone, ladders, mounds and low ice, with some snow on top if there's any around.
 /// What's on racks and in casts is drawn by `crates.rs`.
 fn add_parts(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block, snowy: bool) {
     let base = (origin + p).as_vec3();
     let light = plain_light(blocks, p);
     let (layer, snow) = (textures::layer(block, 0), textures::layer(Block::Snow, 0));
     let parts = shape::parts(block, origin + p, |to| blocks.get(p + to));
+    let goes_on = block.is_brick_wall() || block.is_dripstone();
     for (i, Part { min, max, capped }) in parts.into_iter().enumerate() {
         for face in FACES {
-            let uv = if block.is_brick_wall() { in_cell([min, max], face) } else { from_corner([min, max], face) };
+            let uv = if goes_on { in_cell([min, max], face) } else { from_corner([min, max], face) };
             add_side(&mut mesh.solid, [min, max], face, layer, uv, light, |p| base + p);
         }
         if capped && snowy {

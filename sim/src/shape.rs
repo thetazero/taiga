@@ -2,6 +2,7 @@
 
 use crate::FLAT_SIDES;
 use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
+use crate::dripstone;
 use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
@@ -29,7 +30,7 @@ pub const CROSS: f32 = 0.45;
 impl Part {
     pub const CELL: Self = Self::new(Vec3::ZERO, Vec3::ONE);
 
-    const fn new(min: Vec3, max: Vec3) -> Self {
+    pub(crate) const fn new(min: Vec3, max: Vec3) -> Self {
         Self { min, max, capped: false }
     }
 
@@ -38,7 +39,7 @@ impl Part {
         Self::new(a.min(b), a.max(b))
     }
 
-    fn around(self, other: Self) -> Self {
+    pub(crate) fn around(self, other: Self) -> Self {
         Self::new(self.min.min(other.min), self.max.max(other.max))
     }
 
@@ -122,6 +123,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_slab() => vec![slab(block)],
         _ if block.is_dug_out() => mound(block == Block::Mound, at, next),
         Block::Stump => stump(),
+        _ if block.is_dripstone() => dripstone::parts(block, at, next),
         Block::Mill => mill(driven_from(block, next).is_some()),
         Block::Cast => cast(),
         Block::Pot => pot(),

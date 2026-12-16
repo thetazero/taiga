@@ -21,6 +21,7 @@ Everything follows from the seed and the place. Land is made when someone first 
 - **Bogs** are in flat lowland near lakes, where water doesn't drain away.
 - **Caves** are in steep, rocky hillsides.
 - **Deep cave systems:** a few of those caves go on from the room at the back, down to galleries and halls near the bottom of the world. They follow the same rules of weight and strength as everything else, so they have pillars where their roofs wouldn't hold otherwise. See `sim/src/depths.rs`, and `taiga depths FILE SEED X Z` draws the nearest.
+- **Stalactites and stalagmites** are in all of those, more where more water drips. They're out of the way of what lives there. See `sim/src/dripstone.rs`.
 - **Nests of cave spiders** are in some halls of those, under so much rock that nothing done on the ground disturbs them. A few more spiders live alone elsewhere down there.
 - **Boulders** lie alone on dry, rather flat ground, where ice left them. Most are small, and a few are as big as a house. Some regions have more than others.
 - **Craters**, where meteorites hit: 5 to 10 in the whole world, of any size and shape, with a lot of iron ore in the middle. Nothing decides which are flooded: water is in those that are lower than the lakes, or that a river runs into.

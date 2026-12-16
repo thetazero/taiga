@@ -32,6 +32,10 @@ impl World {
         let parts = match self.steps(p) {
             Some(steps) if self.buried(p) < 8 => steps.parts(),
             _ if block.is_slab() && self.buried(p) < 8 => [Some(shape::slab(block)), None, None],
+            _ if block.is_dripstone() && self.buried(p) == 0 => {
+                let parts = shape::parts(block, p, |to| self.at(p + to).unwrap_or_default());
+                [parts.into_iter().reduce(Part::around), None, None]
+            }
             _ => {
                 let height = self.standing_height_with(p, sinks);
                 let inset = self.inset(p).with_y(0.0);

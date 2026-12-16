@@ -1,6 +1,7 @@
 //! Caves: a few rooms in a rocky hillside, with a mouth to walk in by. Few of them go on into the `depths`.
 
 use crate::Block;
+use crate::dripstone;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, noise_over, place_hash, place_hash01};
@@ -25,6 +26,9 @@ const ROOF: i32 = 2;
 const WAY_OUT: i32 = 14;
 /// How far around it a sleeping bear needs the floor to be level.
 const ROOMY: i32 = 1;
+/// How far from the middle of the way to its first room there are no stalactites and stalagmites, in blocks: young dragons
+/// live there.
+const FREE: f32 = 3.0;
 
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
@@ -88,6 +92,32 @@ impl Cave {
 }
 
 impl Cave {
+    /// How high a stalagmite stands in a column, and how far down a stalactite hangs, where there are any. Stalagmites are out
+    /// of the way of what sleeps there and has to get in, and there's always a way around each.
+    pub(crate) fn dripstone(&self, seed: u32) -> Vec<((i32, i32), Hollow, [i32; 2])> {
+        let way: HashSet<_> = self.den().unwrap_or_default().iter().map(|p| (p.x, p.z)).collect();
+        let around = |(x, z): (i32, i32)| {
+            (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (x + dx, z + dz))).filter(move |&at| at != (x, z))
+        };
+        let to_hall = [self.mouth, self.hall].map(|p| Vec2::new(p.x as f32, p.z as f32));
+        let is_clear = |at: (i32, i32)| {
+            let p = Vec2::new(at.0 as f32, at.1 as f32);
+            p.distance(to_hall[0].lerp(to_hall[1], along(to_hall, p))) > FREE
+        };
+        let columns = self.hollows.iter().filter(|(at, hollow)| !hollow.open && is_clear(**at));
+        let found = columns.map(|(&at, hollow)| {
+            let drips = dripstone::drips(seed, at);
+            let on_way = way.contains(&at) || around(at).any(|at| way.contains(&at));
+            let stands = !on_way
+                && around(at).all(|next| {
+                    let level = |h: &Hollow| !h.open && (h.floor - hollow.floor).abs() <= 1;
+                    self.hollows.get(&next).is_some_and(level) && dripstone::drips(seed, next) < drips
+                });
+            (at, *hollow, dripstone::grown(seed, at, hollow.ceiling + 1 - hollow.floor, stands, 3))
+        });
+        found.filter(|f| f.2 != [0; 2]).collect()
+    }
+
     /// The same one, as seen from elsewhere around the world.
     pub(crate) fn moved(&self, by: IVec2) -> Self {
         let hollows = self.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
@@ -316,4 +346,30 @@ pub(crate) fn floor(seed: u32, x: i32, z: i32) -> (Block, Option<Block>) {
     let chance = if gravel { 0.1 } else { 0.03 };
     let pebbles = place_hash01(seed ^ 0xCAB, x, z) < chance;
     (if gravel { Block::Gravel } else { Block::Stone }, pebbles.then_some(Block::Pebbles))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dripstone_is_in_nobodys_way() {
+        let mut found = [0; 2];
+        for cave in near(1, -600, -600, 1200) {
+            let all = cave.dripstone(1);
+            let ups: HashSet<_> = all.iter().filter(|d| d.2[0] > 0).map(|d| d.0).collect();
+            let way: HashSet<_> = cave.den().unwrap_or_default().iter().map(|p| (p.x, p.z)).collect();
+            for &((x, z), hollow, [up, down]) in &all {
+                found = [found[0] + i32::from(up > 0), found[1] + i32::from(down > 0)];
+                let room = hollow.ceiling + 1 - hollow.floor;
+                assert!(up + down < room && (up > 0 || room - down >= 3), "{x} {z}");
+                assert!(Vec2::new((x - cave.hall.x) as f32, (z - cave.hall.z) as f32).length() > FREE);
+                let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
+                let is_free = |at: (i32, i32)| cave.hollows.contains_key(&at) && !way.contains(&at);
+                assert!(up == 0 || around.clone().all(is_free), "{x} {z}");
+                assert!(up == 0 || around.filter(|at| ups.contains(at)).count() == 1, "{x} {z}");
+            }
+        }
+        assert!(found[0] > 5 && found[1] > 50, "{found:?}");
+    }
 }
