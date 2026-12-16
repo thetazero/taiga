@@ -1382,11 +1382,11 @@ impl Sim {
         let from = boat.place(Vec3::new(0.0, 0.5, boat.along(s)));
         let (item, count) = match part {
             BoatPart::Fitting(s, n) => {
-                if let Some(stored) = boat.loaded(s, n).and_then(|l| l.stored.clone()) {
+                if let Some(loaded) = boat.loaded(s, n).filter(|l| l.stored.is_some()).cloned() {
                     // A full crate goes on the ground.
                     let Some(p) = self.spot_by_player(i) else { return false };
                     self.boats[i].sections[s].room[n] = None;
-                    self.set_down_crate(p, stored);
+                    self.set_down(p, loaded);
                     return true;
                 }
                 match self.boats[i].sections[s].room[n].take() {
@@ -1433,6 +1433,6 @@ impl Sim {
 
     /// Put a crate that's in the world there, with what's in it.
     pub(crate) fn load_boat(&mut self, (i, s, n): (usize, usize, usize), p: IVec3) {
-        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(self.take_up_crate(p)));
+        self.boats[i].sections[s].room[n] = Some(Fitting::Crate(self.take_up(p, Block::Crate)));
     }
 }

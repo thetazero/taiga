@@ -292,6 +292,8 @@ pub(crate) struct Rolled {
     pub way: Vec3,
     /// Whether it may go on: nothing is in its way, and there are more rails.
     pub goes_on: bool,
+    /// Whether something was in its way after they ended.
+    pub is_stopped: bool,
 }
 
 impl World {
@@ -341,7 +343,12 @@ impl World {
                 let step = left.min(spot.out);
                 (spot.out, left) = (spot.out - step, left - step);
                 if left <= 0.0 {
-                    return Some(Rolled { pos: spot.pos(), way: -spot.route.way(spot.leg, spot.out), goes_on: true });
+                    return Some(Rolled {
+                        pos: spot.pos(),
+                        way: -spot.route.way(spot.leg, spot.out),
+                        goes_on: true,
+                        is_stopped: false,
+                    });
                 }
                 // Where lines cross, it can be turned.
                 (spot.route, spot.leg) = if spot.track.turns_in_middle() {
@@ -359,7 +366,8 @@ impl World {
             let track = if left > 0.0 { self.track(next) } else { None };
             let from = track.as_ref().and_then(|t| t.entered(-leg.way, way));
             let (Some(track), Some((route, back))) = (track, from) else {
-                return Some(Rolled { pos: spot.pos(), way: spot.route.way(spot.leg, spot.out), goes_on: left <= 0.0 });
+                let way = spot.route.way(spot.leg, spot.out);
+                return Some(Rolled { pos: spot.pos(), way, goes_on: left <= 0.0, is_stopped: false });
             };
             spot = Spot { cell: next, track, route, leg: back, out: 0.5 };
             outward = false;
@@ -376,7 +384,7 @@ impl World {
         let out = spot.out + moved;
         let on = Spot { out: out.min(0.5), track: spot.track.clone(), ..*spot };
         let pos = on.pos() + way.as_vec3() * (out - on.out);
-        Rolled { pos, way: way.as_vec3(), goes_on: moved == far && out < 0.5 }
+        Rolled { pos, way: way.as_vec3(), goes_on: moved == far && out < 0.5, is_stopped: moved != far }
     }
 }
 

@@ -3,7 +3,8 @@
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
 use taiga_sim::{
-    Action, Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, Move, OFF_HAND, Point, Sim, TORCH,
+    Action, Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, Move, OFF_HAND, OpenChest, Point, Sim,
+    TORCH,
 };
 
 const PLANKS: Item = Item::Block(Block::Planks);
@@ -29,7 +30,7 @@ fn opened() -> (Sim, IVec3) {
     let (mut sim, p) = by_chest();
     sim.tick(&Input { use_held: true, ..Default::default() });
     sim.tick(&Input::default());
-    assert_eq!(sim.open_chest, Some(p));
+    assert_eq!(sim.open_chest, Some(OpenChest::At(p)));
     (sim, p)
 }
 
@@ -125,7 +126,7 @@ fn a_chest_keeps_what_is_in_it_as_it_was() {
     let items = &sim.chests[&p].items;
     assert_eq!((items.condition_in(0), items.slots()[1]), (worn, Some((BERRIES, 10))));
     assert!((items.rot(BERRIES) - rot).abs() < 0.01);
-    sim.open_chest = Some(p);
+    sim.open_chest = Some(OpenChest::At(p));
     (0..3).for_each(|i| send(&mut sim, CHEST_FROM + i));
     assert_eq!((sim.inventory.condition_in(0), sim.chests.len()), (worn, 0));
     assert!((sim.inventory.rot(BERRIES) - rot).abs() < 0.01);

@@ -80,6 +80,7 @@ pub mod point;
 pub mod rails;
 mod raptors;
 pub mod rivers;
+pub mod rules;
 mod salmon;
 pub mod saplings;
 pub mod save;
@@ -103,6 +104,7 @@ mod tame;
 mod terrain;
 pub mod torches;
 pub mod torus;
+pub mod trains;
 mod trees;
 pub mod turning;
 mod turns;
@@ -121,7 +123,7 @@ pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use boats::Boat;
-pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest};
+pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
 pub use climate::{Forced, Season, Weather};
@@ -129,7 +131,6 @@ pub use crops::{Berry, Crop, Sown};
 pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
-pub use hardcore::Mode;
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
@@ -148,6 +149,7 @@ pub use nearby::{Lookout, Nearby};
 pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
 pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use point::{Flat, Point};
+pub use rules::Rules;
 pub use saplings::Stage;
 pub use save::{Save, Snapshot};
 pub use sleds::Sled;
@@ -198,7 +200,7 @@ pub struct Sim {
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
     pub(crate) goes_on: bool,
-    pub mode: Mode,
+    pub rules: Rules,
     /// Everyone else who's here.
     pub(crate) others: Vec<Person>,
     /// Those who were here before, and may come back.
@@ -233,7 +235,7 @@ pub struct Sim {
     /// The chests that aren't empty.
     pub chests: Places<IVec3, Chest>,
     /// The one that the player has open. It's closed if they can't reach it anymore.
-    pub open_chest: Option<IVec3>,
+    pub open_chest: Option<OpenChest>,
     pub sleds: Vec<Sled>,
     /// Nests of bees.
     pub hives: Vec<bees::Hive>,
@@ -333,7 +335,7 @@ impl Sim {
             id: UNNAMED,
             is_empty: false,
             goes_on: false,
-            mode: Mode::default(),
+            rules: Rules::default(),
             others: Vec::new(),
             away: Vec::new(),
             player,

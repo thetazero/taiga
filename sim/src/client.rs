@@ -9,7 +9,7 @@ use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
-use crate::{Action, Chest, Forced, Input, Inventory, Player, PlayerId, Point, Sim, TICK, Waypoint};
+use crate::{Action, Chest, Forced, Input, Inventory, OpenChest, Player, PlayerId, Point, Sim, TICK, Waypoint};
 use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
@@ -51,8 +51,10 @@ pub struct Seen {
 struct Own {
     player: Player,
     inventory: Inventory,
-    open_chest: Option<IVec3>,
+    open_chest: Option<OpenChest>,
     chests: Places<IVec3, Chest>,
+    /// The one that's open, if it's on a sled.
+    on_sled: Option<Chest>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
     torches: Places<IVec3, Placed>,
@@ -67,6 +69,10 @@ impl Own {
             inventory: sim.inventory.clone(),
             open_chest: sim.open_chest,
             chests: sim.chests.clone(),
+            on_sled: sim
+                .open_chest
+                .filter(|open| matches!(open, OpenChest::On(..)))
+                .and_then(|open| sim.look_in(open).cloned()),
             waypoints: sim.waypoints.clone(),
             deaths: sim.deaths.clone(),
             torches: sim.torches.clone(),
@@ -75,8 +81,13 @@ impl Own {
     }
 
     fn put_back(self, sim: &mut Sim) {
-        let Self { player, inventory, open_chest, chests, waypoints, deaths, torches, chunks } = self;
+        let Self { player, inventory, open_chest, chests, on_sled, waypoints, deaths, torches, chunks } = self;
         (sim.player, sim.inventory) = (player, inventory);
+        if let (Some(open), Some(chest)) = (open_chest, on_sled)
+            && let Some(place) = sim.chest_on(open)
+        {
+            *place = chest;
+        }
         (sim.open_chest, sim.chests) = (open_chest, chests);
         (sim.waypoints, sim.deaths, sim.torches) = (waypoints, deaths, torches);
         chunks.into_iter().for_each(|chunk| sim.world.learn_chunk(chunk));
@@ -454,7 +465,7 @@ mod tests {
     use crate::news::{NewsKnown, Teller};
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
-    use crate::{Block, ChunkPos, Item, Mode, Move, UNNAMED, climate, made};
+    use crate::{Block, ChunkPos, Item, Move, Rules, UNNAMED, climate, made};
     use glam::Vec3;
     use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -651,7 +662,7 @@ mod tests {
         let open = |test: &Test| [&test.server.sim, &test.seen.sim, &test.far.sim].map(|sim| sim.open_chest);
         for _ in 0..3 {
             test.tick(Input { use_held: true, ..Input::default() });
-            assert_eq!(open(&test), [Some(chest); 3]);
+            assert_eq!(open(&test), [Some(OpenChest::At(chest)); 3]);
             test.tick(Input::default());
             test.act(Action::CloseInventory);
             for _ in 0..5 {
@@ -725,7 +736,7 @@ mod tests {
         assert_eq!(walks(&test), [true; 3]);
 
         // In a hardcore world, they're told how long they have to wait.
-        test.server.sim.mode = Mode::Hardcore;
+        test.server.sim.rules.hardcore = true;
         test.server.sim.vitals.health = 0.0;
         (0..2).for_each(|_| test.tick(Input::default()));
         test.act(Action::Respawn);
@@ -819,7 +830,7 @@ mod tests {
     fn a_world_is_played_saved_and_loaded_through_its_server() {
         let folder = std::env::temp_dir().join(format!("taiga-server-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut client = Client::start(Start::New(file.clone(), 1, Mode::Normal), 2, UNNAMED).unwrap();
+        let mut client = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, UNNAMED).unwrap();
         let start = client.time;
         client.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
         play(&mut client, Input::default(), false, |client| client.time > start + 0.5);
@@ -1880,7 +1891,7 @@ mod tests {
     fn friends_join_over_the_network_and_find_their_things_again() {
         let folder = std::env::temp_dir().join(format!("taiga-friends-{}", std::process::id()));
         let file = crate::worlds::unused(&folder);
-        let mut host = Client::start(Start::New(file.clone(), 1, Mode::Normal), 2, UNNAMED).unwrap();
+        let mut host = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, UNNAMED).unwrap();
         // It's closed until then.
         assert!(Client::join("127.0.0.1", PlayerId(11), None).is_err());
         host.open();
@@ -1937,7 +1948,7 @@ mod tests {
         let file = crate::worlds::unused(&folder);
         let (me, friend) = (PlayerId(21), PlayerId(22));
         // It was played alone before.
-        let mut alone = Client::start(Start::New(file.clone(), 1, Mode::Normal), 2, me).unwrap();
+        let mut alone = Client::start(Start::New(file.clone(), 1, Rules::default()), 2, me).unwrap();
         alone.act(Action::AddWaypoint(Waypoint::new(IVec2::new(3, 4))));
         alone.leave().unwrap();
         drop(alone);

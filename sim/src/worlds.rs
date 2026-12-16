@@ -1,7 +1,7 @@
 //! The saved worlds: a file each, named after the world.
 
 use crate::save::old_day;
-use crate::{Land, Sim, Snapshot, Store};
+use crate::{Land, Rules, Sim, Snapshot, Store};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -130,11 +130,22 @@ pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
     if saver.everything {
         saver.finish(&mut sim)?;
     }
+    if !Rules::file(path).exists() {
+        // So that they can be changed there.
+        sim.rules.write(path)?;
+    }
     Ok((sim, saver))
 }
 
 /// Load a world without changing it, on other land than its own if there's any.
 pub fn read(path: &Path, land: Option<Arc<Land>>, load_radius: i32) -> Result<Sim, String> {
+    let rules = Rules::read(path)?;
+    let mut sim = read_save(path, land, load_radius)?;
+    sim.rules = rules.unwrap_or(sim.rules);
+    Ok(sim)
+}
+
+fn read_save(path: &Path, land: Option<Arc<Land>>, load_radius: i32) -> Result<Sim, String> {
     if !is(path, OLD) {
         let (save, own) = Store::load(path)?;
         return Sim::load_on(&save, load_radius, Some(land.unwrap_or_else(|| Arc::new(own))));
@@ -345,6 +356,27 @@ mod tests {
             assert!(named(&folder, wrong).is_err(), "{wrong}");
         }
         assert!(named(&folder, "Console").is_ok() && named(&folder, "Com").is_ok());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn rules_are_changed_next_to_the_world() {
+        let folder = folder("changed-rules");
+        let path = folder.join("world.taiga");
+        let (mut sim, mut saver) = create(&path, 1);
+        let opened = || open(&path, 2).map(|(sim, _)| sim.rules);
+        // One from before there were such files gets one.
+        sim.rules.hardcore = true;
+        saver.finish(&mut sim).unwrap();
+        drop(saver);
+        let old = Rules { cheats: false, hardcore: true };
+        assert_eq!((opened(), Rules::read(&path)), (Ok(old), Ok(Some(old))));
+
+        let new = Rules { cheats: true, hardcore: false };
+        new.write(&path).unwrap();
+        assert_eq!(opened(), Ok(new));
+        std::fs::write(Rules::file(&path), "cheats please").unwrap();
+        assert!(opened().is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
