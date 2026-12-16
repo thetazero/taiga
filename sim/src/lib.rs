@@ -31,6 +31,7 @@ pub mod copper;
 mod courses;
 pub mod craters;
 pub mod crops;
+pub mod depths;
 pub mod dragons;
 pub mod driving;
 mod drops;
@@ -46,6 +47,7 @@ pub mod generate;
 pub mod geothermal;
 pub mod grass;
 pub mod hands;
+pub mod hardcore;
 pub mod hash;
 pub mod heat;
 pub mod house;
@@ -125,11 +127,13 @@ pub use crops::{Berry, Crop, Sown};
 pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
+pub use hardcore::Mode;
 pub use heat::Heat;
 pub use house::{House, Spot};
 pub use item::{
     ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS, TORCH,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
+    TALLOW_CANDLE, TORCH,
 };
 pub use land::Land;
 pub use metal::{Metal, Tool};
@@ -185,6 +189,7 @@ pub struct Sim {
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
     pub(crate) goes_on: bool,
+    pub mode: Mode,
     /// Everyone else who's here.
     pub(crate) others: Vec<Person>,
     /// Those who were here before, and may come back.
@@ -248,8 +253,16 @@ pub struct Sim {
     pub won: bool,
     /// What the player died of, if they're dead.
     pub death: Option<&'static str>,
+    /// When that was, in real seconds since 1970.
+    pub(crate) died_at: Option<f64>,
+    /// How many more real seconds they can't start again for, as of when that was last looked at.
+    pub out_for: u32,
     /// What made a sound in the last tick.
     pub noises: Vec<Noise>,
+    /// What made one in the tick before, after the animals had listened.
+    late_noises: Vec<Noise>,
+    /// How many of `noises` they've heard.
+    heard: usize,
     /// How far the player has walked since their last step.
     stride: f32,
     /// Set while the player is asleep.
@@ -311,6 +324,7 @@ impl Sim {
             id: UNNAMED,
             is_empty: false,
             goes_on: false,
+            mode: Mode::default(),
             others: Vec::new(),
             away: Vec::new(),
             player,
@@ -346,7 +360,11 @@ impl Sim {
             winters: 0,
             won: false,
             death: None,
+            died_at: None,
+            out_for: 0,
             noises: Vec::new(),
+            late_noises: Vec::new(),
+            heard: 0,
             stride: 0.0,
             sleep: None,
             bed: None,
@@ -387,7 +405,8 @@ impl Sim {
 
     /// Advance by one `TICK`, in which everyone does what's in their `steps`.
     pub(crate) fn pass(&mut self) {
-        self.noises.clear();
+        self.late_noises = self.noises.split_off(self.heard.min(self.noises.len()));
+        (self.noises, self.heard) = (Vec::new(), 0);
         self.each(Self::tick_chest);
         self.each(Self::add_up_input);
         if self.is_alone() && !self.is_up() && !self.goes_on && !self.player.is_spectating() {
@@ -444,6 +463,7 @@ impl Sim {
         });
         self.each(Self::tick_fishing);
         self.tick_animals();
+        self.heard = self.noises.len();
         self.tick_bolts();
         self.tick_walkers();
         self.tick_bees();
@@ -516,6 +536,7 @@ impl Sim {
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
+            self.died_at = Some(hardcore::now());
         }
     }
 
@@ -659,26 +680,28 @@ impl Sim {
     fn warm(&self) -> impl Iterator<Item = Warm> {
         let players = self.those_up().flat_map(|p| {
             let head = p.player.head();
-            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, in_burrow: false };
+            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false };
             // Held up next to the head.
             let at = p.player.pos + glam::Vec3::Y * 1.5;
-            let held = Warm { heat: p.inventory.torch_heat(), flame: Some(at), ..body };
+            let (heat, smoke) = (p.inventory.torch_heat(), p.inventory.torch_smoke());
+            let held = Warm { heat, flame: Some(at), smoke, ..body };
             [body, held]
         });
         let torches = self.torches.iter().map(|(&p, t)| {
             let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), in_burrow: false }
+            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), smoke: t.smoke(), in_burrow: false }
         });
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = self.animals.burrows.iter().any(|b| b.way.contains(&pos));
-            Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, in_burrow }
+            Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
         let breaths = self.animals.all.iter().flat_map(|a| a.cold(&self.world));
         let walkers = self.walkers.iter().map(Walker::cold);
         let engines = self.engine_heat().map(|(pos, heat)| {
             let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            Warm { pos, heat, flame, in_burrow: false }
+            // They smoke like any other fire.
+            Warm { pos, heat, flame, smoke: 1.0, in_burrow: false }
         });
         players.chain(torches).chain(animals).chain(breaths).chain(walkers).chain(engines).filter(|w| w.heat != 0.0)
     }
@@ -700,7 +723,7 @@ impl Sim {
         self.hands = Hands::default();
         self.let_go();
         self.give_up_seat();
-        self.death = None;
+        (self.death, self.died_at, self.out_for) = (None, None, 0);
         self.sleep = None;
         self.treading = None;
     }

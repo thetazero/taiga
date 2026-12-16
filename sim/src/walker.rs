@@ -120,7 +120,7 @@ impl Walker {
     /// The heat that it takes, less of it while there's less of the walker.
     pub(crate) fn cold(&self) -> Warm {
         let at = self.middle();
-        Warm { pos: at.floor().as_ivec3(), heat: HEAT * self.formed, flame: Some(at), in_burrow: false }
+        Warm { pos: at.floor().as_ivec3(), heat: HEAT * self.formed, flame: Some(at), smoke: 0.0, in_burrow: false }
     }
 
     /// Which way to go to get to a point.

@@ -1,4 +1,4 @@
-//! Caves: a few rooms in a rocky hillside, with a mouth to walk in by.
+//! Caves: a few rooms in a rocky hillside, with a mouth to walk in by. Few of them go on into the `depths`.
 
 use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// Caves are kept apart by having at most one per square cell this wide.
-const CELL: i32 = 128;
+pub(crate) const CELL: i32 = 128;
 /// How far one reaches from its mouth, at most.
 const REACH: i32 = 44;
 /// How many places in a cell are looked at for one.
@@ -43,6 +43,8 @@ pub struct Cave {
     pub mouth: IVec3,
     /// The middle of the floor of its first room, which is as high. It's a straight way there from the mouth.
     pub hall: IVec3,
+    /// The middle of the room that's the farthest in.
+    pub back: IVec3,
     /// By x and z.
     pub hollows: HashMap<(i32, i32), Hollow>,
 }
@@ -132,13 +134,14 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>> {
 }
 
 /// The cave in a cell, if there is one.
-fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
+pub(crate) fn find(seed: u32, cell_x: i32, cell_z: i32) -> Option<Cave> {
     let laps = torus::laps(cell_x * CELL, cell_z * CELL);
     if laps != IVec2::ZERO {
         let cave = find(seed, cell_x - laps.x / CELL, cell_z - laps.y / CELL)?;
         return Some(Cave {
             mouth: cave.mouth + IVec3::new(laps.x, 0, laps.y),
             hall: cave.hall + IVec3::new(laps.x, 0, laps.y),
+            back: cave.back + IVec3::new(laps.x, 0, laps.y),
             hollows: cave.hollows.into_iter().map(|((x, z), hollow)| ((x + laps.x, z + laps.y), hollow)).collect(),
         });
     }
@@ -184,7 +187,10 @@ fn cave_at(seed: u32, x: i32, z: i32) -> Option<Cave> {
         return None;
     }
     let hall = parts[1].ends[0].floor().as_ivec2();
-    Some(Cave { mouth: mouth_at, hall: IVec3::new(hall.x, floor, hall.y), hollows })
+    let last = parts.last()?;
+    let back = last.ends[1].round().as_ivec2();
+    let (hall, back) = (IVec3::new(hall.x, floor, hall.y), IVec3::new(back.x, last.floors[1], back.y));
+    Some(Cave { mouth: mouth_at, hall, back, hollows })
 }
 
 fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {

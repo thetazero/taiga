@@ -30,7 +30,7 @@ To have a world that's there for everyone at any time, run it on a server.
 taiga-server "saves/World 1.taiga"
 ```
 
-That can be a world you've played alone, or one that isn't there yet, which it starts. Without a file, it's `saves/Server.taiga`. To build and run it: `cargo run --release -p taiga-server -- "saves/World 1.taiga"`.
+That can be a world you've played alone, or one that isn't there yet, which it starts. Without a file, it's `saves/Server.taiga`. A new one is in hardcore mode with `--hardcore`: whoever dies is out for 10 minutes. To build and run it: `cargo run --release -p taiga-server -- "saves/World 1.taiga"`.
 
 - **Join** it under “Join a world”, where it's listed on the same network. From elsewhere, type in its address. Everyone needs the same version of the game as the server.
 - **With a password**, only those who know it can join: `taiga-server --password "long winter"`. The game asks for it. It isn't saved, so give it each time you start the server. Others who use that computer may see it among the running programs.

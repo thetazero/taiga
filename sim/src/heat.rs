@@ -66,6 +66,8 @@ pub(crate) struct Warm {
     pub heat: f32,
     /// Where it radiates from, if it does, like flames.
     pub flame: Option<Point>,
+    /// How much smoke it makes, next to a campfire.
+    pub smoke: f32,
     /// Burrows aren't simulated just because something lives there: there are too many.
     pub in_burrow: bool,
 }
@@ -98,6 +100,13 @@ impl Default for Here {
             water: 0.0,
             rained_on: 0.0,
         }
+    }
+}
+
+#[cfg(test)]
+impl Here {
+    pub(crate) fn in_room(i: usize) -> Self {
+        Self { place: Some(i), ..Self::default() }
     }
 }
 
@@ -162,6 +171,11 @@ impl Heat {
     /// The one the player is in.
     pub fn room(&self) -> Option<&Room> {
         self.here.place.map(|i| &self.rooms[i])
+    }
+
+    /// The player goes. There are other rooms by the time they're back.
+    pub(crate) fn leave_room(&mut self) {
+        self.here.place = None;
     }
 
     /// Those that are simulated.
@@ -265,9 +279,8 @@ impl Heat {
         for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if let Some(i) = find(w.pos, &mut rooms) {
                 rooms[i].heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
-                if world.at(w.pos).is_some_and(|b| b.engine().is_some()) {
-                    // They smoke like any other fire.
-                    rooms[i].fires.push(w.pos);
+                if w.smoke > 0.0 {
+                    rooms[i].add_smoke(w.pos, w.smoke);
                 }
             } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT {
                 // Torches hardly matter to what's around them.

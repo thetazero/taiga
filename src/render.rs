@@ -196,7 +196,7 @@ impl Camera {
             doors: sim.swung_doors(t),
             precipitation: Precipitation::around(sim, lights, eye, t, underwater),
             flames: flames::paint(sim, seen_from, wider, t),
-            smoke: smoke::paint(sim, lights, &flow.warm, seen_from, t),
+            smoke: smoke::paint(sim, lights, &flow.warm, seen_from, wider, t),
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             torches: friends::torches(sim, seen_from, playing, t),

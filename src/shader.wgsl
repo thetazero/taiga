@@ -1211,6 +1211,8 @@ struct FlameVertex {
     @location(4) @interpolate(flat) size_and_held: vec2f,
     // How hard bellows blow on them, 0 to 1.
     @location(5) @interpolate(flat) blown: f32,
+    // What makes them flicker unlike others.
+    @location(6) @interpolate(flat) seed: i32,
 }
 
 // `corner` is which corner of the box it is: 0 or 1 along each axis. In w, it's how high the flames are, 0 to 255.
@@ -1221,6 +1223,7 @@ fn flame_vertex(@location(0) at: vec3f, @location(1) corner: vec4u, @location(2)
     let pos = block + mix(FLAMES_FROM, FLAMES_TO, vec3f(corner.xyz)) / 16.0 * look.x;
     out.size_and_held = look.xy;
     out.blown = look.z;
+    out.seed = i32(round(look.w * 255.0));
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
     out.from_eye = pos - globals.eye;
     out.block = block;
@@ -1296,7 +1299,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
     }
     let end = select(min(in.clip.z / max(depth, 1e-7), 1.0), 1.0, in.size_and_held.y > 0.5);
 
-    let seed = vec3i(i32(in.block.x) * 37 & 1023, 0, i32(in.block.z) * 37 & 1023);
+    let seed = vec3i(in.seed * 37 & 1023, 0, in.seed * 59 & 1023);
     let way = sign(inverse);
     let scale = length(ray);
     var voxel = clamp(floor(start + ray * t + way * 1e-3), FLAMES_FROM, FLAMES_TO - 1.0);

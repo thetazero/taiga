@@ -136,6 +136,7 @@ same! {
     engines: Places<IVec3, Engine>,
     winters: u32,
     won: bool,
+    out_for: u32,
     sleep: Option<Sleep>,
     waypoints: Vec<Waypoint>,
     deaths: Vec<IVec2>,
@@ -180,6 +181,7 @@ const _: fn(Sim) = |sim| {
         engines: _,
         winters: _,
         won: _,
+        out_for: _,
         sleep: _,
         waypoints: _,
         deaths: _,
@@ -189,6 +191,8 @@ const _: fn(Sim) = |sim| {
         away: _,
         is_empty: _,
         goes_on: _,
+        mode: _,
+        died_at: _,
         hurt_by: _,
         steps: _,
         uses: _,
@@ -205,6 +209,8 @@ const _: fn(Sim) = |sim| {
         bed: _,
         treading: _,
         ticks: _,
+        late_noises: _,
+        heard: _,
         // It works that out by itself.
         drifted: _,
     } = sim;

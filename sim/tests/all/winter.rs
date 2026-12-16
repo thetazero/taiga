@@ -540,7 +540,8 @@ fn dying_changes_only_the_player() {
         let mut save = sim.save();
         let state = &mut save.state;
         (state.pos, state.yaw, state.pitch, state.falling) = (DVec3::ZERO, 0.0, 0.0, 0.0);
-        (state.health, state.warmth, state.food, state.death) = (0.0, 0.0, 0.0, None);
+        (state.health, state.warmth, state.food) = (0.0, 0.0, 0.0);
+        (state.death, state.died_at) = (None, None);
         save.lines()
     };
     let before = saved(&sim);

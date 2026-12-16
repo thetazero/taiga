@@ -124,7 +124,7 @@ pub fn cave() -> Cave {
         }
     }
     let at = |x: i32| IVec3::new(x, floor, HILL.y);
-    Cave { mouth: at(x), hall: at(x - 25), hollows }
+    Cave { mouth: at(x), hall: at(x - 25), back: at(x - 25), hollows }
 }
 
 fn away(x: i32, z: i32, from: IVec2) -> f32 {
@@ -391,7 +391,7 @@ impl Terrain for Made {
         let mut flow = 0;
         let run = |s: Stretch| {
             flow += s.gives;
-            Run { from: s.from, to: s.to, flow }
+            Run { from: s.from, to: s.to, of: [s.from, s.to], flow }
         };
         self.stretches((0, 0)).into_iter().map(run).collect()
     }
@@ -478,7 +478,7 @@ impl Terrain for Around {
         let moved = |cave: Rc<Cave>| {
             let hollows = cave.hollows.iter().map(|(&(x, z), &hollow)| ((x + by.x, z + by.y), hollow)).collect();
             let by = IVec3::new(by.x, 0, by.y);
-            Rc::new(Cave { mouth: cave.mouth + by, hall: cave.hall + by, hollows })
+            Rc::new(Cave { mouth: cave.mouth + by, hall: cave.hall + by, back: cave.back + by, hollows })
         };
         Made.caves(x - by.x, z - by.y, width).into_iter().map(moved).collect()
     }
@@ -496,7 +496,7 @@ impl Terrain for Around {
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
         let by = laps(x, z).as_vec2();
         let runs = Made.runs_near(x, z, far).into_iter();
-        runs.map(|r| Run { from: r.from + by, to: r.to + by, ..r }).collect()
+        runs.map(|r| Run { from: r.from + by, to: r.to + by, of: r.of.map(|end| end + by), ..r }).collect()
     }
 
     /// There's one, which is known by how far around the world it's seen from.

@@ -97,6 +97,8 @@ pub struct Options {
     wear: Vec<Item>,
     /// How many seconds ago the player was hurt, and how healthy that left them, 0 to 100.
     hurt: Option<(f32, f32)>,
+    /// For how many more seconds the player is out, who died in a hardcore world.
+    out_for: Option<u32>,
     settings: Settings,
     hud: Option<Screen>,
     /// Whether to show it in thermal vision.
@@ -367,6 +369,7 @@ impl Options {
                 "--warmth" => options.warmth = Some(value.parse().ok()?),
                 "--asleep" => options.asleep = Some(value.parse().ok()?),
                 "--carry" => options.carry = value.split(',').map(Item::named).collect::<Option<_>>()?,
+                "--out-for" => options.out_for = Some(value.parse().ok()?),
                 "--hurt" => options.hurt = Some(pair(value)?),
                 "--wear" => options.wear = value.split(',').map(Item::named).collect::<Option<_>>()?,
                 "--off-hand" => options.off_hand = Some(Item::named(value)?),
@@ -434,6 +437,11 @@ impl Options {
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
+                        "hardcore" => {
+                            let mut menu = Menu::new(Page::New, Settings::default());
+                            menu.mode = taiga_sim::Mode::Hardcore;
+                            Screen::Menu(menu)
+                        }
                         "named" => {
                             let mut menu = Menu::new(Page::New, Settings::default());
                             menu.type_in("Long winter");
@@ -810,6 +818,10 @@ pub fn take(options: &mut Options) {
     }
     if let Some(warmth) = options.warmth {
         sim.vitals.warmth = warmth;
+    }
+    if let Some(seconds) = options.out_for {
+        (sim.death, sim.out_for) = (Some("You froze to death."), seconds);
+        (sim.vitals.health, sim.vitals.warmth) = (0.0, 0.0);
     }
     if let Some((ago, health)) = options.hurt {
         (sim.since_hurt, sim.vitals.health) = (ago, health);

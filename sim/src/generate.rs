@@ -8,6 +8,7 @@ use crate::climate::latitude;
 use crate::coal;
 use crate::copper;
 use crate::craters;
+use crate::depths;
 use crate::iron;
 use crate::lairs;
 use crate::lakes::{self, Basin};
@@ -718,6 +719,10 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 chunk.set(cx, hollow.floor, cz, lying);
             }
         }
+    }
+
+    for system in depths::near(seed, ox, oz, SIZE) {
+        system.carve(seed, &mut chunk, pos);
     }
 
     // Trees rooted outside the chunk can reach into it.
