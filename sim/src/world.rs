@@ -94,7 +94,7 @@ pub struct World {
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// Ladders whose wall may be gone.
     pub(crate) unhung: PlaceSet<IVec3>,
-    /// What broke because something took its place, and where. See `small`.
+    /// What broke because something took its place, or the floor under it is gone, and where. See `small`.
     pub(crate) broken: Vec<(IVec3, Block)>,
     /// The weight of what's in crates and chests and on racks, as of `Sim::weigh_stored`.
     pub(crate) stored: Places<IVec3, f32>,
@@ -110,7 +110,7 @@ pub struct World {
     pub(crate) grown_blocks: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// How far along trees were when they were last brought up to date. Kept like `buried`, and with `growing`.
     pub(crate) tended: ByChunk<i64>,
-    /// Where players, animals, frost walkers and sleds are: trees don't grow into them.
+    /// Where players, animals, frost walkers, sleds and boats are: trees don't grow into them.
     pub(crate) bodies: Vec<Point>,
     /// Where there are axles and wheels in loaded chunks.
     pub(crate) turners: Turners,

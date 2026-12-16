@@ -745,7 +745,10 @@ impl Sim {
         let cells = range().flat_map(|x| range().flat_map(move |y| range().map(move |z| IVec3::new(x, y, z))));
         let mut cells: Vec<_> = cells.filter(|c| c.as_vec3().length() <= size).collect();
         cells.sort_by_key(|c| (c.y, c.length_squared()));
-        let takes = |world: &World, p: IVec3| world.at(p).is_some_and(|b| b.can_be_crushed() || b == Block::Water);
+        // Not its own egg, nor what bees or birds live in.
+        let is_home = |b: Block| b.is_nest() || b.is_hive();
+        let gives_way = |b: Block| (b.can_be_crushed() && !is_home(b)) || b == Block::Water;
+        let takes = |world: &World, p: IVec3| world.at(p).is_some_and(gives_way);
         let sides = [IVec3::NEG_Y, IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y];
         let mut is_first = true;
         for p in cells.into_iter().map(|c| middle + c) {
@@ -877,5 +880,18 @@ mod tests {
             }
             assert!(nearest < 1.0, "{to}: {nearest}");
         }
+    }
+
+    #[test]
+    fn its_ice_spares_nests() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.tick(&crate::Input::default());
+        let p = IVec3::new(0, crate::made::GROUND + 1, 0);
+        let nest = Kind::IceDragon.nest_with(1);
+        sim.world.set(p - IVec3::Y, Block::Stone);
+        sim.world.set(p, nest);
+        sim.world.set(p + IVec3::X, Block::Air);
+        sim.freeze_around(p, 1.5);
+        assert_eq!([p, p + IVec3::X].map(|p| sim.world.at(p)), [Some(nest), Some(Block::IceBlock)]);
     }
 }

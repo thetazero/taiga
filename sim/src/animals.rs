@@ -2197,7 +2197,7 @@ impl Sim {
             let bed = bed + Vec3::Y * GAP;
             (animal.home, animal.pos, animal.previous_pos, animal.asleep) = (Some(home), bed, bed, true);
         }
-        let people = self.positions();
+        let people = self.positions_up();
         if kind.flies()
             && tired
             && self.sleeps_in_snow(&animal)
