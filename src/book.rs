@@ -20,8 +20,8 @@ pub struct Book {
     pub only_makeable: bool,
     /// What to show if it's only what can be made.
     makeable: Vec<Entry>,
-    /// Which planks there are.
-    woods: Vec<Wood>,
+    /// What's of other wood than spruce, and there's some of that wood for.
+    of_wood: Vec<Entry>,
     /// How many rows are scrolled past.
     scrolled: usize,
 }
@@ -59,10 +59,10 @@ impl Entry {
         }
     }
 
-    /// What other wood than spruce it's for the look of.
-    fn other_wood(self) -> Option<Wood> {
-        let Item::Block(block) = self.makes().0 else { return None };
-        block.wood().filter(|&wood| wood != Wood::Spruce && !block.is_planks())
+    /// Whether it's of other wood than spruce for the look of it.
+    fn is_of_other_wood(self) -> bool {
+        let Item::Block(block) = self.makes().0 else { return false };
+        block.wood().is_some_and(|wood| wood != Wood::Spruce) && !block.is_planks()
     }
 
     fn needs(self) -> &'static [(Need, u32)] {
@@ -156,12 +156,12 @@ impl Place {
 }
 
 impl Book {
-    /// What to show. What's made of other wood than spruce is only there with planks of it, or if it's looked for: it would
-    /// be the same over and over.
+    /// What to show. What's made of other wood than spruce is only there with some of what it's made of, like its planks, or if
+    /// it's looked for: it would be the same over and over.
     fn listed(&self) -> Vec<Entry> {
         let search = self.search.trim().to_lowercase();
         let is_listed = |entry: &Entry| {
-            let has_wood = || entry.other_wood().is_none_or(|wood| self.woods.contains(&wood));
+            let has_wood = || !entry.is_of_other_wood() || self.of_wood.contains(entry);
             let found = match search.as_str() {
                 "" => entry.group() == self.group && has_wood(),
                 search => entry.makes().0.name().contains(search),
@@ -175,8 +175,11 @@ impl Book {
     /// under the cursor.
     pub fn update(&mut self, inventory: &Inventory, layout: &Layout, cursor: Vec2) {
         if !matches!(self.at(layout, cursor), Some(Spot::Entry(_))) {
-            let has = |wood: &Wood| inventory.count(Item::Block(wood.planks())) > 0;
-            self.woods = Wood::ALL.into_iter().filter(has).collect();
+            let has_some = |need: &(Need, u32)| {
+                need.0.items().iter().any(|&item| matches!(item, Item::Block(_)) && inventory.count(item) > 0)
+            };
+            let has_wood = |entry: &Entry| entry.is_of_other_wood() && entry.needs().iter().any(has_some);
+            self.of_wood = Entry::all().filter(has_wood).collect();
             self.makeable = Entry::all().filter(|entry| inventory.has(entry.needs())).collect();
         }
     }
@@ -497,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn what_is_made_of_other_wood_is_there_with_planks_of_it_or_if_it_is_searched_for() {
+    fn what_is_of_other_wood_is_there_with_some_to_make_it_of_or_if_it_is_searched_for() {
         let layout = Layout::new((1280, 720));
         let mut book = Book { group: Group::Building, ..Book::default() };
         let has = |book: &Book, block| book.listed().iter().any(|e| e.makes().0 == Item::Block(block));
@@ -507,6 +510,12 @@ mod tests {
         let stairs = [Block::Stairs, Block::PineStairs, Block::LarchStairs];
         assert_eq!(stairs.map(|block| has(&book, block)), [true, true, false]);
         assert!(has(&book, Block::LarchPlanks));
+        // Shingles are split from logs.
+        let shingles = [Block::Shingles, Block::PineShingles, Block::LarchShingles];
+        assert_eq!(shingles.map(|block| has(&book, block)), [true, false, false]);
+        inventory.add(Item::Block(Block::LarchLog), 1);
+        book.update(&inventory, &layout, Vec2::ZERO);
+        assert_eq!(shingles.map(|block| has(&book, block)), [true, false, true]);
         assert!(book.type_in("stairs"));
         assert_eq!(stairs.map(|block| has(&book, block)), [true; 3]);
     }

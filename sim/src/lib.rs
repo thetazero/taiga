@@ -83,6 +83,7 @@ pub mod players;
 pub mod point;
 pub mod rails;
 mod raptors;
+mod reeds;
 pub mod rivers;
 pub mod rules;
 mod salmon;

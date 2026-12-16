@@ -11,8 +11,9 @@ impl Block {
     /// Whether it's small, and nobody minds if it's gone.
     pub(crate) fn is_junk(self) -> bool {
         let is_grass = (self.is_tall_grass() && !self.is_wild_crop()) || self.snowy_grass().is_some();
-        // Sticks are all over the forest.
-        let is_common = is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Sticks);
+        // Sticks are all over the forest, and reeds along the water.
+        let is_common =
+            is_grass || matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop | Block::Sticks);
         is_common || self.is_thin_snow() || self == Block::LooseDirt
     }
 
@@ -74,7 +75,9 @@ mod tests {
     #[test]
     fn small_things_are_junk_or_worth_having() {
         use Block::*;
-        for block in [TallGrass1, TallGrass5, TallGrassTop5, Fireweed, SnowyGrass3, Shrub, Sedge, Sticks, Snow3] {
+        for block in
+            [TallGrass1, TallGrass5, TallGrassTop5, Fireweed, SnowyGrass3, Shrub, Sedge, Reeds, ReedsTop, Sticks, Snow3]
+        {
             assert!(block.is_junk() && !block.is_worth_having(), "{block:?}");
         }
         for block in [
