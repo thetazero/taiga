@@ -30,9 +30,9 @@ pub struct Vertex {
     pub level: [u8; 4],
 }
 
-/// Added to a vertex's v: it moves with the leaves of a tree in the wind, or it's on the leaf of a door. The shader knows these too.
-const SWAYS: u8 = 1 << 5;
-const SWINGS: u8 = 2 << 5;
+/// Added to a vertex's v: it moves with the leaves of a tree in the wind, or it's on the leaf of a door.
+pub const SWAYS: u8 = 1 << 5;
+pub const SWINGS: u8 = 2 << 5;
 
 /// How far from logs leaves are as loose as can be, in blocks.
 const LOOSE: i32 = 3;

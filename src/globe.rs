@@ -14,7 +14,7 @@ use taiga_sim::background;
 use taiga_sim::generate::{self, WATER_LEVEL};
 use taiga_sim::torus::AROUND;
 
-/// How many squares it's made of, around the world and around its tube. The shader knows this too.
+/// How many squares it's made of, around the world and around its tube.
 pub const GRID: (u32, u32) = (512, 320);
 /// It's drawn ever finer: every so many pixels.
 const STEPS: [usize; 3] = [16, 4, 1];

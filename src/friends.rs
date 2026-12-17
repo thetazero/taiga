@@ -1,11 +1,11 @@
 //! The other players: what they look like, doing what they do. And the player, as they see themselves in bed.
 
 use crate::figure::{self, Limb};
-use crate::hand::{self, SPEAR_GRIP, TORCH_SCALE, grip_of};
+use crate::hand;
+use crate::held::{self, Held};
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, torch_boxes};
-use crate::models::Model;
-use crate::{bow, climbing, fishing, spear, thermal};
+use crate::mesh::{Lit, Vertex};
+use crate::{climbing, fishing, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::heading::{self, angle};
@@ -15,7 +15,7 @@ use taiga_sim::{Item, Point, Sim, Sled, Someone, TICK};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
-/// How many torches in hands give light at once. The shader knows this too.
+/// How many torches in hands give light at once.
 pub const TORCHES: usize = 4;
 
 /// What limbs turn around, above the feet, in blocks, and how far from the middle hands are.
@@ -240,7 +240,7 @@ impl Pose {
     /// Where the tip of a torch in a hand is.
     fn torch_tip(&self, kind: TorchKind, is_left: bool) -> Vec3 {
         let (hand, turn) = self.hand(is_left);
-        hand + turn * Vec3::Y * (kind.tip() - grip_of(kind)) * TORCH_SCALE
+        hand + turn * Vec3::Y * held::torch_tip(kind)
     }
 }
 
@@ -325,37 +325,31 @@ fn paint_held(out: &mut Vec<Vertex>, who: &Someone, pose: &Pose, is_left: bool, 
     let held = if is_left { who.inventory.off_hand() } else { who.inventory.held() };
     let Some(item) = held else { return };
     let (hand, turn) = pose.hand(is_left);
-    if let Some((kind, burns)) = item.torch() {
-        let place = |p: Vec3| hand + turn * (p - Vec3::Y * grip_of(kind)) * TORCH_SCALE;
-        torch_boxes(out, kind, burns, lit, place);
-    } else if item.is_spear() {
-        // It goes straight ahead as it's thrown, or stabs.
-        let (aim, swing) = if is_left { (0.0, 0.0) } else { (who.hands.aim(t), who.hands.swing(t)) };
-        let ahead = aim.max(hand::struck(swing));
-        let way = (turn * Vec3::Y).lerp(pose.turn * Vec3::Z, ahead);
-        let points = Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y));
-        spear::paint(out, lit, item, |p| hand + points * (p + Vec3::Y * SPEAR_GRIP));
-    } else if item == Item::Bow {
-        let ahead = pose.turn * Mat3::from_rotation_y(PI);
-        let drawn = if is_left { 0.0 } else { who.hands.draw(t) };
-        bow::paint(out, lit, drawn, |p| hand + ahead * p);
-    } else if item == Item::FishingRod {
-        fishing::paint_rod(out, lit, |p| hand + turn * p);
-    } else {
-        let model = Model::of(item);
-        let (how, scale, at) = match () {
-            _ if !model.is_flat => {
-                let scale = 0.3 / model.longest;
-                (Mat3::IDENTITY, scale, Vec3::new(0.0, 0.07 + model.size.y * scale / 2.0, -0.05))
-            }
-            // By the end of its handle, which is at the bottom left of the picture.
-            _ if hand::is_long(item) => {
-                (Mat3::from_rotation_y(FRAC_PI_2) * Mat3::from_rotation_z(FRAC_PI_4), 0.65, Vec3::Y * 0.3)
-            }
-            _ => (Mat3::from_rotation_y(FRAC_PI_2), 0.35, Vec3::Y * 0.18),
-        };
-        model.paint(out, lit, |p| hand + turn * (at + how * p * scale));
-    }
+    let held = Held::of(item);
+    let drawn = if is_left { 0.0 } else { who.hands.draw(t) };
+    let on_its_side = Mat3::from_rotation_y(FRAC_PI_2);
+    let pose = match held {
+        Held::Torch(..) | Held::Rod => held::Pose::turned(turn),
+        Held::Spear(_) => {
+            // It goes straight ahead as it's thrown, or stabs.
+            let (aim, swing) = if is_left { (0.0, 0.0) } else { (who.hands.aim(t), who.hands.swing(t)) };
+            let ahead = aim.max(hand::struck(swing));
+            let way = (turn * Vec3::Y).lerp(pose.turn * Vec3::Z, ahead);
+            held::Pose::turned(Mat3::from_quat(Quat::from_rotation_arc(Vec3::Y, way.normalize_or(Vec3::Y))))
+        }
+        Held::Bow => held::Pose::turned(pose.turn * Mat3::from_rotation_y(PI)),
+        Held::Thick(model) => {
+            let scale = 0.3 / model.longest;
+            let at = turn * Vec3::new(0.0, 0.07 + model.size.y * scale / 2.0, -0.05);
+            held::Pose { turn, at, scale }
+        }
+        Held::Long(_) => {
+            let turned = turn * on_its_side * Mat3::from_rotation_z(FRAC_PI_4);
+            held::Pose { turn: turned, at: turn * Vec3::Y * 0.3, scale: 0.65 }
+        }
+        Held::Flat(_) => held::Pose { turn: turn * on_its_side, at: turn * Vec3::Y * 0.18, scale: 0.35 },
+    };
+    held.paint(out, lit, drawn, hand, &pose);
 }
 
 /// The tips of the burning torches and candles in their hands, and how high the flames are.

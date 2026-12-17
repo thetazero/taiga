@@ -19,13 +19,15 @@ use std::f64::consts::TAU;
 const WAYS: usize = 15;
 /// What they're like, in turn: how many there are around the world, how fast they go, in blocks per second, and how much of a
 /// gust they are. Any that are next to each other, this many, have one of each.
-const WAVES: [(f32, f64, f32); 5] =
+pub const WAVES: [(f32, f64, f32); 5] =
     [(178.0, 13.0, 0.3), (450.0, 14.0, 0.2), (258.0, 12.0, 0.1), (297.0, 15.0, 0.25), (657.0, 17.0, 0.15)];
 /// How much they are all together, if each has an equal part of what they are at most.
 const WHOLE: f32 = 0.474;
 /// How hard it blows between gusts, next to the average, and in the strongest.
-const LULL: f32 = 0.45;
-const GUST: f32 = 1.6;
+pub const LULL: f32 = 0.45;
+pub const GUST: f32 = 1.6;
+/// What the waves have to add up to for a gust to start, and to be as strong as any.
+pub const GUSTY: [f32; 2] = [-0.5, 0.7];
 
 /// How far away doors and trees are moved, in chunks.
 const REACH: i32 = 2;
@@ -77,7 +79,7 @@ pub fn waves(time: f64, way: Vec2) -> [[f32; 4]; WAVES.len()] {
 /// How hard it blows at a place, next to the average. The shader does this too.
 fn gust(waves: &[[f32; 4]], x: f32, z: f32) -> f32 {
     let sum: f32 = waves.iter().map(|w| w[3] * (w[0] * x + w[1] * z + w[2]).sin()).sum();
-    LULL + (GUST - LULL) * smoothstep(-0.5, 0.7, sum)
+    LULL + (GUST - LULL) * smoothstep(GUSTY[0], GUSTY[1], sum)
 }
 
 impl Weather {

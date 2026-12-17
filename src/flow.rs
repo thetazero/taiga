@@ -14,8 +14,6 @@ const TOLD: f32 = 48.0;
 
 #[derive(Default)]
 pub struct Flow {
-    /// Whether the flow view is on.
-    pub on: bool,
     updated: Option<Instant>,
     /// The water that may steam, if it's cold enough.
     pub warm: Vec<Surface>,
@@ -29,13 +27,14 @@ impl Flow {
         self.updated = None;
     }
 
-    pub fn ask(&mut self, sim: &Sim) -> Vec<Question> {
+    /// `is_seen` is whether the flow view is on.
+    pub fn ask(&mut self, sim: &Sim, is_seen: bool) -> Vec<Question> {
         let mut questions = Vec::new();
         if self.updated.is_none_or(|at| at.elapsed() >= EVERY) {
             self.updated = Some(Instant::now());
             questions.push(Question::Surfaces);
         }
-        if self.on {
+        if is_seen {
             questions.extend(sim.looked_at(TOLD).map(Question::Flowing));
         }
         questions

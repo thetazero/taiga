@@ -5,8 +5,8 @@ use taiga_sim::heat::lets_air_by;
 use taiga_sim::torus::off;
 use taiga_sim::{Block, Sim};
 
-/// How many blocks around the eye it's known for, along each axis. The shader knows this too.
-const SIZE: i32 = 32;
+/// How many blocks around the eye it's known for, along each axis.
+pub const SIZE: i32 = 32;
 const SIDES: [IVec3; 6] = [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z];
 
 pub struct Shelter {

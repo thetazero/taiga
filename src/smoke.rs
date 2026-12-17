@@ -65,9 +65,9 @@ struct Puff {
     what: What,
 }
 
-/// What's in the air. The shader knows them by number.
+/// What's in the air. The shader gets them by number.
 #[derive(Clone, Copy)]
-enum What {
+pub enum What {
     Smoke,
     Steam,
     /// What an ice dragon breathes.

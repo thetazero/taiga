@@ -245,10 +245,9 @@ pub struct Surface {
     pub temperature: f32,
 }
 
-/// How many blocks of water around the player are seen to flow, along x and z. The shader knows this too.
+/// How many blocks of water around the player are seen to flow, along x and z.
 pub const SHOWN: usize = 256;
-/// How fast water is told apart from water that's faster yet, in blocks per second, and in how many steps. The shader knows
-/// both too.
+/// How fast water is told apart from water that's faster yet, in blocks per second, and in how many steps.
 pub const FASTEST: f32 = 4.0;
 pub const STEPS: f32 = 127.0;
 

@@ -2,9 +2,9 @@
 //! come too late.
 
 use crate::hud::Screen;
-use crate::render::{Camera, Renderer, open_gpu};
+use crate::render::{Renderer, open_gpu};
 use crate::settings::{Setting, Settings};
-use crate::{SEED, hud, screenshot};
+use crate::{SEED, screenshot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -131,11 +131,10 @@ pub fn run(options: &Options) {
         took.client = begun.elapsed();
 
         let at = Instant::now();
-        renderer.update(&client);
+        renderer.follow(&mut client);
         if settled.is_none() && renderer.is_settled() {
             settled = Some(since_open);
         }
-        client.answers().iter().for_each(|answer| renderer.learn(answer));
         if client.is_answered() {
             let questions = renderer.ask(&client);
             client.ask(questions);
@@ -144,18 +143,8 @@ pub fn run(options: &Options) {
         took.update = at.elapsed();
 
         let at = Instant::now();
-        let field_of_view = renderer.settings.field_of_view();
-        let camera = Camera::of_player(
-            &client,
-            renderer.lights(),
-            &renderer.flow,
-            renderer.here(),
-            field_of_view,
-            client.between(),
-            true,
-        );
-        let told = renderer.told(&client);
-        renderer.draw(&view, &camera, |size, view| hud::paint(&client, &Screen::Playing, size, view, told));
+        let camera = renderer.camera(&client, client.between(), true);
+        renderer.show(&view, &camera, &client, Some(&Screen::Playing));
         submitted.push_back(renderer.queue().submit([]));
         took.draw = at.elapsed();
 

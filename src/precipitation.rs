@@ -21,7 +21,7 @@ struct Kind {
 }
 
 const FLAKES_BLOW: f32 = 17.0;
-/// The shader knows the order and how many there are too. First snow, what a storm adds to it, and what the strongest
+/// First snow, what a storm adds to it, and what the strongest
 /// add to that. Then rain, and its splashes, which don't fall.
 const KINDS: [Kind; 5] = [
     Kind { count: 7000.0, size: 36.0, fall: 3.2, blows: FLAKES_BLOW, paces: [0.8, 1.2] },
@@ -33,10 +33,13 @@ const KINDS: [Kind; 5] = [
 /// Which of those are snow, and which are rain.
 pub const SNOW: std::ops::Range<usize> = 0..3;
 pub const RAIN: std::ops::Range<usize> = 3..5;
-/// Each kind falls at this many paces. The shader knows this too.
-const PACES: usize = 4;
-/// Where the numbers of each kind start, after those of the one before. The shader knows this too.
-const NUMBERS: u32 = 1 << 16;
+/// The last of them.
+pub const SPLASHES: usize = RAIN.end - 1;
+pub const ALL_KINDS: usize = KINDS.len();
+/// Each kind falls at this many paces.
+pub const PACES: usize = 4;
+/// Where the numbers of each kind start, after those of the one before.
+pub const NUMBERS: u32 = 1 << 16;
 /// How many seconds a splash lasts, and after how many they repeat.
 const SPLASH_TIME: f64 = 0.25;
 const SPLASHES_REPEAT: f64 = 4096.0;
@@ -45,7 +48,7 @@ const SPLASHES_REPEAT: f64 = 4096.0;
 pub const GROUND: usize = 40;
 /// In the second value of a column: the highest bit of its y, and whether drops splash there.
 const IS_HIGH: u8 = 1;
-const SPLASHES: u8 = 2;
+const IS_WET: u8 = 2;
 
 pub struct Precipitation {
     counts: [u32; KINDS.len()],
@@ -125,7 +128,7 @@ fn ground(sim: &Sim, lights: &Lights, corner: IVec2) -> Vec<[u8; 4]> {
             _ => sim.world.standing_height(p.x, p.y, p.z),
         };
         let high = if y > 255 { IS_HIGH } else { 0 };
-        let splashes = if block.is_leaves() { 0 } else { SPLASHES };
+        let splashes = if block.is_leaves() { 0 } else { IS_WET };
         let fire = if is_lit { lights.at(p.as_vec3() + Vec3::new(0.5, 1.5, 0.5)).fire } else { 0.0 };
         [y as u8, high | splashes, (height * 255.0) as u8, (fire * 255.0) as u8]
     };

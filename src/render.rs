@@ -17,13 +17,15 @@ use crate::menu::Menu;
 use crate::mesh::{Mesh, Neighborhood, Vertex};
 use crate::precipitation::{self, Precipitation};
 use crate::settings::Settings;
+use crate::shader;
 use crate::shelter::Shelter;
+use crate::sight::Sight;
 use crate::sky::{self, Sky};
 use crate::sleds;
 use crate::smoke;
-use crate::stress::{self, Stress};
+use crate::stress::Stress;
 use crate::textures;
-use crate::thermal::{self, Thermal};
+use crate::thermal::Thermal;
 use crate::turning;
 use crate::walker;
 use crate::workers::Workers;
@@ -38,7 +40,7 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
 use taiga_sim::torus::{closest, near};
 use taiga_sim::wind::{self, Leaf};
-use taiga_sim::{Block, ChunkPos, Flat, Land, Point, Sim, TICK, climate};
+use taiga_sim::{Block, ChunkPos, Client, Flat, Land, Point, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
 /// How the player's hands are seen, in degrees, whatever the field of view is.
@@ -46,10 +48,10 @@ const HANDS_FIELD_OF_VIEW: f32 = 70.0;
 /// With low graphics, how many chunks from the player the far view starts, at most, with a margin of 3.
 const LOW_RADIUS: i32 = 10;
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
-/// The shader gets the weather at this many places along x and z, this many blocks apart. It knows the latter too. They reach
+/// The shader gets the weather at this many places along x and z, this many blocks apart. They reach
 /// as far as clouds are seen, or those farther out would change at once when the places move along with the eye.
 const WEATHER_SIZE: usize = 22;
-const WEATHER_SPACING: f32 = 256.0;
+pub const WEATHER_SPACING: f32 = 256.0;
 /// How much darker it gets under clouds, and in a storm besides.
 const CLOUDS_DARKEN: f32 = 0.2;
 const STORM_DARKENS: f32 = 0.2;
@@ -57,21 +59,25 @@ const STORM_DARKENS: f32 = 0.2;
 const SEVERITY_DARKENS: f32 = 0.2;
 /// How much more the snow of a mild storm hides in the strongest.
 const SEVERITY_VEIL: f32 = 4.0;
-/// How much the snow of a block of air hides, and that of the strongest storm besides. The shader knows these too.
-const SNOW_HIDES: f32 = 0.009;
-const STORM_HIDES: f32 = 0.14;
-/// How much of those it takes for nothing to be seen anymore: a bit more than what the shader calls hidden.
+/// How much the snow of a block of air hides, and that of the strongest storm besides.
+pub const SNOW_HIDES: f32 = 0.009;
+pub const STORM_HIDES: f32 = 0.14;
+/// How much of those it takes for nothing to be seen anymore: a bit more than `HIDDEN_VEIL`.
 const HIDDEN: f32 = 5.5;
+/// How much snow or rain has to hide for the shader not to draw what's behind it, 0 to 1.
+pub const HIDDEN_VEIL: f32 = 0.995;
+/// How far off clouds are seen, in blocks.
+pub const CLOUDS_FAR: f32 = 2400.0;
 /// How many places between the eye and another tell how much is hidden on the way there.
 const WEATHER_STEPS: usize = 8;
 /// How much of what snow would hide, rain does.
 const RAIN_VEIL: f32 = 0.4;
-/// Seconds until the ripples on water repeat. The shader knows this too.
-const RIPPLE_PERIOD: f64 = 64.0;
+/// Seconds until the ripples on water repeat.
+pub const RIPPLE_PERIOD: f64 = 64.0;
 /// What's behind a whole world.
 const SPACE: wgpu::Color = wgpu::Color { r: 0.004, g: 0.006, b: 0.011, a: 1.0 };
-/// The most doors that swing at once. The shader knows this too.
-const DOORS: usize = 16;
+/// The most doors that swing at once.
+pub const DOORS: usize = 16;
 const MESH_THREADS: usize = 4;
 const MAX_MESHING: usize = 24;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
@@ -344,8 +350,8 @@ struct Globals {
     weather_corner: Vec4,
     /// Where the far view's snow starts along x and z, and the texture of thin ice.
     cover_corner: Vec4,
-    /// The section that thermal vision or the stress view is around, and 1 or 2 if one of them is on, or 3 for the flow view.
-    thermal: [i32; 4],
+    /// The section that thermal vision or the stress view is around, and then the number of the `Sight`.
+    sight: [i32; 4],
     /// The temperature outdoors, and the height above which it gets colder.
     outdoor_heat: Vec4,
     torches: [Vec4; friends::TORCHES],
@@ -428,10 +434,9 @@ pub struct Renderer {
     cover_corner: Vec2,
     /// Where the player is, counted on from where they were, also past the seam of the world.
     here: Vec3,
-    thermal_texture: wgpu::Texture,
-    pub thermal: Thermal,
-    stress_texture: wgpu::Texture,
-    pub stress: Stress,
+    pub sight: Sight,
+    thermal: Thermal,
+    stress: Stress,
     flow_texture: wgpu::Texture,
     pub flow: Flow,
     map_texture: wgpu::Texture,
@@ -482,11 +487,11 @@ impl Renderer {
         let weather = texture_of(&device, WEATHER_SIZE, WEATHER_SIZE, wgpu::TextureFormat::Rgba16Float);
         let ground = map_texture(&device, precipitation::GROUND, precipitation::GROUND);
         let cover_texture = map_texture(&device, cover::SIZE, 2 * cover::SIZE);
-        let thermal_texture = thermal::texture(&device);
-        let stress_texture = stress::texture(&device);
+        let (thermal, stress) = (Thermal::new(&device), Stress::new(&device));
         let flow_texture = map_texture(&device, flow::SIZE, flow::SIZE);
         let map_texture = map_texture(&device, map::WIDTH, map::HEIGHT);
-        let seen = [&weather, &cover_texture, &thermal_texture, &stress_texture, &map_texture, &flow_texture, &ground];
+        let (warmth, stresses) = (thermal.nearby.texture(), stress.nearby.texture());
+        let seen = [&weather, &cover_texture, warmth, stresses, &map_texture, &flow_texture, &ground];
         let bind_group = bind_group(&device, &queue, &layout, &globals, seen);
         let pipelines = Pipelines::new(&device, &layout, format, false);
         let (color, depth) = targets(&device, format, width, height, false);
@@ -503,10 +508,9 @@ impl Renderer {
             cover_texture,
             cover_corner: Vec2::ZERO,
             here: Vec3::ZERO,
-            thermal_texture,
-            thermal: Thermal::default(),
-            stress_texture,
-            stress: Stress::default(),
+            sight: Sight::default(),
+            thermal,
+            stress,
             flow_texture,
             flow: Flow::default(),
             map_texture,
@@ -551,30 +555,17 @@ impl Renderer {
         self.meshes = start_meshing();
     }
 
-    /// Turn off thermal vision, the stress view and the flow view.
-    pub fn see_plainly(&mut self) {
-        (self.thermal.on, self.stress.on, self.flow.on) = (false, false, false);
-    }
-
     /// What's told about what's looked at, if anything is.
-    pub fn told(&self, sim: &Sim) -> Option<String> {
-        match () {
-            _ if self.thermal.on => self.thermal.told(sim),
-            _ if self.flow.on => self.flow.told(sim),
-            _ => None,
+    fn told(&self, sim: &Sim) -> Option<String> {
+        match self.sight {
+            Sight::Thermal => self.thermal.told(sim),
+            Sight::Flow => self.flow.told(sim),
+            Sight::Plain | Sight::Stress => None,
         }
     }
 
     pub fn device(&self) -> &wgpu::Device {
         &self.device
-    }
-
-    pub fn here(&self) -> Vec3 {
-        self.here
-    }
-
-    pub fn lights(&self) -> &Lights {
-        &self.lights
     }
 
     pub fn queue(&self) -> &wgpu::Queue {
@@ -678,18 +669,39 @@ impl Renderer {
         }
     }
 
+    /// Catch up with what a client knows by now: a new frame starts. Returns the answers there were to what it asked, for
+    /// whoever else asked any of it.
+    pub fn follow(&mut self, client: &mut Client) -> Vec<Answer> {
+        self.update(client);
+        let answers = client.answers();
+        answers.iter().for_each(|answer| self.learn(answer));
+        answers
+    }
+
     /// What to ask about the world, for the views of what can't be seen. Only once the answers to the last questions are
     /// there: see `learn`.
     pub fn ask(&mut self, sim: &Sim) -> Vec<Question> {
-        let mut questions = self.thermal.ask(&self.queue, &self.thermal_texture, sim);
-        questions.extend(self.stress.ask(&self.queue, &self.stress_texture, sim));
-        questions.extend(self.flow.ask(sim));
+        let mut questions = self.flow.ask(sim, self.sight == Sight::Flow);
+        if self.sight == Sight::Thermal {
+            questions.extend(self.thermal.ask(&self.queue, sim));
+        } else {
+            self.thermal.forget(&self.queue);
+        }
+        if self.sight == Sight::Stress {
+            questions.extend(self.stress.ask(&self.queue, sim));
+        } else {
+            self.stress.forget(&self.queue, sim);
+        }
         questions
     }
 
     pub fn learn(&mut self, answer: &Answer) {
-        self.thermal.learn(&self.queue, &self.thermal_texture, answer);
-        self.stress.learn(&self.queue, &self.stress_texture, answer);
+        // It may have been turned off since that was asked.
+        match self.sight {
+            Sight::Thermal => self.thermal.learn(&self.queue, answer),
+            Sight::Stress => self.stress.learn(&self.queue, answer),
+            Sight::Plain | Sight::Flow => {}
+        }
         if let Some(columns) = self.flow.learn(answer) {
             write_map(&self.queue, &self.flow_texture, bytemuck::cast_slice(&columns));
         }
@@ -743,8 +755,21 @@ impl Renderer {
         if self.color.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store }
     }
 
+    /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` as in `Camera::of_player`.
+    pub fn camera(&self, sim: &Sim, t: f32, playing: bool) -> Camera {
+        Camera::of_player(sim, &self.lights, &self.flow, self.here, self.settings.field_of_view(), t, playing)
+    }
+
+    /// Draw that, with what's on the screen on top, if anything is.
+    pub fn show(&mut self, target: &wgpu::TextureView, camera: &Camera, sim: &Sim, screen: Option<&hud::Screen>) {
+        let told = self.told(sim);
+        self.draw(target, camera, |size, view| {
+            screen.map_or_else(Vec::new, |screen| hud::paint(sim, screen, size, view, told))
+        });
+    }
+
     /// `hud` makes what goes on top.
-    pub fn draw(
+    fn draw(
         &mut self,
         target: &wgpu::TextureView,
         camera: &Camera,
@@ -787,13 +812,13 @@ impl Renderer {
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), snows, camera.clouds),
             weather_corner: camera.weather.corner.xz().extend(camera.weather.drift.x).extend(camera.weather.drift.y),
             cover_corner: self.cover_corner.extend(textures::THIN_ICE.into()).extend(0.0),
-            thermal: if self.flow.on {
-                [0, 0, 0, 3]
-            } else if self.stress.on {
-                section(self.stress.center).extend(2).to_array()
-            } else {
-                section(self.thermal.center).extend(self.thermal.on.into()).to_array()
-            },
+            sight: match self.sight {
+                Sight::Plain | Sight::Flow => IVec3::ZERO,
+                Sight::Thermal => section(self.thermal.center),
+                Sight::Stress => section(self.stress.center),
+            }
+            .extend(self.sight as i32)
+            .to_array(),
             outdoor_heat: Vec4::new(camera.temperature, WATER_LEVEL as f32 + 20.0, 0.0, 0.0),
             torches: camera.torches,
             sun: camera.sky.sun.extend(camera.sky.glow_strength),
@@ -852,7 +877,7 @@ impl Renderer {
         visible.sort_by_key(|(pos, _)| pos.distance_squared(here));
 
         // Weather and smoke would hide what's warm, or under stress.
-        let plain = !self.thermal.on && !self.stress.on && !self.flow.on;
+        let plain = self.sight == Sight::Plain;
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
         let start = |pass: &mut wgpu::RenderPass| {
@@ -1431,12 +1456,9 @@ impl<'a> PipelineMaker<'a> {
             })
         };
         let samples = samples(low);
-        let depths = if low { "texture_depth_2d" } else { "texture_depth_multisampled_2d" };
-        // What the rest of it needs to know about the quality.
-        let start = format!("const SAMPLES = {samples};\nalias Depths = {depths};\n");
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("shader.wgsl"),
-            source: wgpu::ShaderSource::Wgsl((start + include_str!("shader.wgsl")).into()),
+            source: wgpu::ShaderSource::Wgsl(shader::source(samples).into()),
         });
         let (layout, depth_layout) = (make(&[Some(layout)]), make(&[Some(layout), Some(depth_layout)]));
         Self { device, shader, layout, depth_layout, format, samples }
@@ -1546,9 +1568,12 @@ mod tests {
     }
 
     #[test]
+    fn what_is_left_out_would_be_hidden() {
+        assert!(1.0 - (-HIDDEN).exp() > HIDDEN_VEIL);
+    }
+
+    #[test]
     fn far_weather_stays_when_the_eye_passes_where_its_places_move() {
-        // As in the shader.
-        let seen = 2400.0;
         let weather = taiga_sim::Weather::new(1, 13.5 * taiga_sim::DAY);
         let line = Vec3::new(WEATHER_SPACING, 100.0, WEATHER_SPACING);
         let [before, after] = [-0.01, 0.01].map(|by| WeatherMap::around(&weather, line + by, DVec2::ZERO));
@@ -1556,7 +1581,7 @@ mod tests {
         for i in 0..64 {
             let way = Vec2::from_angle(i as f32 / 64.0 * std::f32::consts::TAU);
             let [a, b] = [&before, &after].map(|map| {
-                between(&map.places, (line - map.corner).xz() / WEATHER_SPACING + way * seen / WEATHER_SPACING)
+                between(&map.places, (line - map.corner).xz() / WEATHER_SPACING + way * CLOUDS_FAR / WEATHER_SPACING)
             });
             assert!((a.x - b.x).abs() < 1e-3, "{way}: {a} {b}");
         }
