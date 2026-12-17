@@ -1092,6 +1092,9 @@ pub fn take(options: &mut Options) {
         sim.player.previous_pos = sim.player.pos;
     }
     if let Some(eye) = options.eye {
+        // From in there, all that's solid would be see-through, down to the sky under the world.
+        let within = sim.world.at(eye.floor().as_ivec3()).filter(|b| b.is_opaque());
+        assert!(within.is_none(), "--eye {eye} is inside a block: {within:?}");
         sim.player.pos = (eye - glam::Vec3::Y * EYE_HEIGHT).into();
         sim.player.previous_pos = sim.player.pos;
     }
