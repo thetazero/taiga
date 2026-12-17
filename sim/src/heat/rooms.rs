@@ -183,7 +183,7 @@ fn smoke_after(smoke: f32, makes: f32, holes: usize, most: f32, dt: f32) -> f32 
 /// Whether air is indoors: it mostly has walls, a floor or a roof around it, so it doesn't matter if one has a
 /// hole in it.
 pub(crate) fn is_indoors(world: &World, p: IVec3) -> bool {
-    has_walls(&Lookup::new(world, p), p)
+    has_walls(&Lookup::new(world), p)
 }
 
 fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
@@ -206,7 +206,7 @@ fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
 
 /// The room around a block of air, or else cells there that aren't in one. Its temperature isn't known yet.
 pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3>> {
-    let blocks = &Lookup::new(world, start);
+    let blocks = &Lookup::new(world);
     if !has_walls(blocks, start) {
         return Err(PlaceSet::from_iter([start]));
     }

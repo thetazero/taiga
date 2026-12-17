@@ -14,7 +14,7 @@ use crate::lairs::{self, Lair};
 use crate::players::Crowd;
 use crate::senses::{Creature, Foe, Who};
 use crate::young::Life;
-use crate::{Block, ChunkPos, Flat, Point, Sim, Sound, TICK, World, eases};
+use crate::{Block, Flat, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -310,9 +310,7 @@ impl World {
     /// The y over all that's in a column, if it's loaded.
     fn skyline(&self, at: Point) -> Option<f32> {
         let p = at.floor().as_ivec3();
-        let chunk = self.chunk(ChunkPos::of_block(p.x, p.z))?;
-        let size = crate::chunk::SIZE;
-        Some(chunk.top(p.x.rem_euclid(size), p.z.rem_euclid(size)) as f32 + 1.0)
+        Some(self.top(p.x, p.z)? as f32 + 1.0)
     }
 
     pub(crate) fn is_roofed(&self, at: Point) -> bool {

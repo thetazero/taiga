@@ -27,8 +27,15 @@ const SPLIT: f32 = 1.5;
 const LOW_SPLIT: f32 = 0.5;
 /// Deep water freezes later: these are told apart, in blocks.
 pub const DEPTHS: [i32; 3] = [1, 4, 8];
-/// The shader knows this too.
-const WATER_SIDE: u8 = 4;
+/// Ice looks different in stages: from how thick to how thick, in blocks, it starts to show, then carries, then turns white.
+pub const ICE_THIN: [f32; 2] = [0.015, 0.03];
+pub const ICE_CARRIES: [f32; 2] = [0.2, 0.3];
+pub const ICE_THICK: [f32; 2] = [0.55, 0.85];
+/// `color[3]` of trees that turn in autumn, and how much lower it is on the sides of any tree.
+pub const TURNS: u8 = 200;
+pub const TREE_SIDE: u8 = 64;
+/// Added to water's `color[3]` where it steps down.
+pub const WATER_SIDE: u8 = 4;
 const THREADS: usize = 4;
 /// Few enough that the nearest tiles still come first when the player moves.
 const MAX_PENDING: usize = 8;
@@ -396,7 +403,7 @@ pub const FULL_GROWN: i32 = 8;
 pub fn leaves(species: Species) -> Option<[u8; 4]> {
     // Up close, leaves shade each other.
     let [r, g, b, _] = shaded(color(species.leaves()?), 0.85);
-    let kind = if species.loses_leaves() { 200 } else { 205 };
+    let kind = if species.loses_leaves() { TURNS } else { 205 };
     Some([r, g, b, kind])
 }
 
@@ -411,7 +418,7 @@ fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8
         // Snow hardly stays on the sides of trees; those of the ground are only steps in a slope.
         color[3] = match color[3] {
             255 => 220,
-            tree => tree - 64,
+            tree => tree - TREE_SIDE,
         };
     }
     out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {

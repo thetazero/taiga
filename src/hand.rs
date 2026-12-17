@@ -1,13 +1,11 @@
 //! The player's arms, and what's in their hands.
 
-use crate::bow;
 use crate::climbing;
 use crate::figure;
 use crate::fishing;
+use crate::held::{self, Held, Pose};
 use crate::light::Lights;
-use crate::mesh::{Lit, Vertex, add_box, torch_boxes};
-use crate::models::Model;
-use crate::spear;
+use crate::mesh::{Lit, Vertex, add_box};
 use crate::textures::{CLOTH, FUR, TANNED, WARM_FUR};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
@@ -23,11 +21,10 @@ const ELBOW: Vec3 = Vec3::new(1.0, -1.1, -0.2);
 const RAISED: Vec3 = Vec3::new(0.0, 0.36, 0.12);
 const READY: Vec3 = Vec3::new(-0.3, 0.05, -1.0);
 
-/// Which way a spear points, at rest and as it stabs, how far that goes, and how far behind its tip it's held.
+/// Which way a spear points, at rest and as it stabs, and how far that goes.
 const SPEAR: Vec3 = Vec3::new(-0.3, 0.6, -0.75);
 const STAB: Vec3 = Vec3::new(-0.45, 0.2, -1.0);
 const STAB_REACH: f32 = 0.4;
-pub const SPEAR_GRIP: f32 = 1.15;
 
 /// How far the hand is moved to shoot, how a bow is turned, at rest and then, in degrees around the way it
 /// points and then up and left, and how much of the draw that takes.
@@ -56,17 +53,6 @@ const IN_VIEW: f32 = 0.6;
 const DOWN: Vec3 = Vec3::new(0.0, -0.7, 0.0);
 /// How far hands that hold something go on a ladder, next to empty ones.
 const SWAYS: f32 = 0.3;
-
-/// How far up its stick a torch is held, or a candle.
-pub fn grip_of(kind: TorchKind) -> f32 {
-    match kind {
-        TorchKind::Torch => 0.14,
-        TorchKind::Candle | TorchKind::Tallow => 0.04,
-    }
-}
-
-/// How much smaller they're drawn.
-pub const TORCH_SCALE: f32 = 0.7;
 
 /// How far a hand is out, 0 to 1, this far through a swing: quickly out, and slowly back.
 pub fn struck(swing: f32) -> f32 {
@@ -159,7 +145,7 @@ fn are_seen(sim: &Sim) -> bool {
 pub fn torch_tips(sim: &Sim, t: f32) -> Vec<(Vec3, TorchKind)> {
     let tip = |kind: TorchKind, swing: f32| {
         let (hand, turn) = swung(swing);
-        hand + turn * torch_pose() * Vec3::Y * (kind.tip() - grip_of(kind)) * TORCH_SCALE
+        hand + turn * torch_pose() * Vec3::Y * held::torch_tip(kind)
     };
     let mut tips = Vec::new();
     if are_seen(sim) {
@@ -266,45 +252,34 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
         vertex.level[3] = thermal::MITTEN;
     }
 
-    if let Some((kind, burns)) = held.and_then(Item::torch) {
-        let pose = turn * torch_pose() * TORCH_SCALE;
-        torch_boxes(out, kind, burns, lit, |p| hand + pose * (p - Vec3::Y * grip_of(kind)));
-    } else if let Some(spear) = spear {
-        let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim);
-        let pose = Quat::from_rotation_arc(Vec3::Y, way.normalize());
-        spear::paint(out, lit, spear, |p| hand + pose * (p + Vec3::Y * SPEAR_GRIP));
-    } else if held == Some(Item::Bow) {
-        let angles = BOW.lerp(BOW_DRAWN, raised);
-        let pose = turn * rotate_y(angles.z) * rotate_x(angles.y) * Mat3::from_rotation_z(angles.x.to_radians());
-        bow::paint(out, lit, aim, |p| hand + pose * p);
-    } else if held == Some(Item::FishingRod) {
-        let pose = turn * rod_pose();
-        fishing::paint_rod(out, lit, |p| hand + pose * p);
-    } else if let Some(item) = held {
-        let model = Model::of(item);
-        let (pose, scale, at) = match () {
-            // On top of the hand.
-            _ if !model.is_flat => {
-                let scale = 0.26 / model.longest;
-                // Over the hand, however thin it is.
-                let up = (0.06 + model.size.y * scale / 2.0).max(0.09);
-                (rotate_x(8.0) * rotate_y(8.0), scale, Vec3::new(-0.03, up, -0.03))
-            }
-            // By the end of its handle, at the bottom left of the picture, with the blade to the front.
-            _ if is_long(item) => {
-                let flip = Mat3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0).normalize(), PI);
-                let pose = rotate_y(118.0) * Mat3::from_rotation_z(0.25) * flip;
-                (pose, 0.62, pose * Vec3::new(0.32, 0.32, 0.0) * 0.62)
-            }
-            _ => (rotate_y(-20.0), 0.3, Vec3::new(-0.03, 0.15, -0.03)),
-        };
-        model.paint(out, lit, |p| hand + turn * (at + pose * p * scale));
-    }
-}
-
-/// Whether it's held by the end of its handle.
-pub fn is_long(item: Item) -> bool {
-    (item.durability().is_some() && item.worn_in().is_none()) || item == Item::Stick
+    let Some(held) = held.map(Held::of) else { return };
+    let pose = match held {
+        Held::Torch(..) => Pose::turned(turn * torch_pose()),
+        Held::Spear(_) => {
+            let way = SPEAR.normalize().lerp(STAB.normalize(), stab).lerp(READY.normalize(), aim);
+            Pose::turned(Mat3::from_quat(Quat::from_rotation_arc(Vec3::Y, way.normalize())))
+        }
+        Held::Bow => {
+            let angles = BOW.lerp(BOW_DRAWN, raised);
+            let pose = rotate_y(angles.z) * rotate_x(angles.y) * Mat3::from_rotation_z(angles.x.to_radians());
+            Pose::turned(turn * pose)
+        }
+        Held::Rod => Pose::turned(turn * rod_pose()),
+        Held::Thick(model) => {
+            let scale = 0.26 / model.longest;
+            // Over the hand, however thin it is.
+            let up = (0.06 + model.size.y * scale / 2.0).max(0.09);
+            Pose { turn: turn * rotate_x(8.0) * rotate_y(8.0), at: turn * Vec3::new(-0.03, up, -0.03), scale }
+        }
+        // With the blade to the front.
+        Held::Long(_) => {
+            let flip = Mat3::from_axis_angle(Vec3::new(1.0, 1.0, 0.0).normalize(), PI);
+            let turn = turn * rotate_y(118.0) * Mat3::from_rotation_z(0.25) * flip;
+            Pose { turn, at: turn * Vec3::new(0.32, 0.32, 0.0) * 0.62, scale: 0.62 }
+        }
+        Held::Flat(_) => Pose { turn: turn * rotate_y(-20.0), at: turn * Vec3::new(-0.03, 0.15, -0.03), scale: 0.3 },
+    };
+    held.paint(out, lit, aim, hand, &pose);
 }
 
 fn rotate_x(degrees: f32) -> Mat3 {

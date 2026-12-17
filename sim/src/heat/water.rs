@@ -5,11 +5,10 @@
 //! slower it gets thicker. What blocks that makes of it is up to `ice.rs`.
 
 use super::Heat;
-use super::ground::index;
 use super::passing::{
     AIR_RESISTANCE, ICE_CONDUCTIVITY, SIDES, SNOW_RESISTANCE, TOUCHING, WATER_MASS, lets_air_by, passes, under_snow,
 };
-use crate::chunk::{ChunkPos, SIZE};
+use crate::chunk::{ChunkPos, SIZE, nth_column};
 use crate::generate::WATER_LEVEL;
 use crate::ice::CARRIES;
 use crate::places::Places;
@@ -160,7 +159,7 @@ impl World {
     /// The column of water at a place. Where it isn't known, it's as water is at first.
     pub(crate) fn water_in(&self, p: IVec3) -> Water {
         let waters = self.waters.get(&ChunkPos::of_block(p.x, p.z));
-        waters.and_then(|w| w.get(index(p.x, p.z))).copied().unwrap_or_default()
+        waters.and_then(|w| w.get(nth_column(p.x, p.z))).copied().unwrap_or_default()
     }
 
     /// How much warmer water is than other water there, because it came from a hot spring.
@@ -175,7 +174,7 @@ impl World {
 
     /// The column of water at a place, to change it, if it's known.
     pub(crate) fn water_at(&mut self, p: IVec3) -> Option<&mut Water> {
-        self.waters.get_mut(&ChunkPos::of_block(p.x, p.z))?.get_mut(index(p.x, p.z))
+        self.waters.get_mut(&ChunkPos::of_block(p.x, p.z))?.get_mut(nth_column(p.x, p.z))
     }
 
     /// The top of every column of water there could be in a chunk.
@@ -255,10 +254,10 @@ impl World {
         let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         let springs: Vec<_> = around.flat_map(|pos| self.land.springs(pos)).collect();
         for p in self.surface(pos) {
-            let warm = self.flow.warm(p).or(usual.get(index(p.x, p.z)).copied());
+            let warm = self.flow.warm(p).or(usual.get(nth_column(p.x, p.z)).copied());
             let Some(depth) = self.open_water(p) else {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
-                if let Some(water) = waters.get_mut(index(p.x, p.z)) {
+                if let Some(water) = waters.get_mut(nth_column(p.x, p.z)) {
                     water.warm = warm.unwrap_or(water.warm);
                     if !self.at(p).is_some_and(Block::is_wet) {
                         *water = Water { ice: 0.0, warm: 0.0, ..becomes(self, p, 1, *water, 0.0) };
@@ -268,7 +267,7 @@ impl World {
             };
             any = true;
             waters.resize((SIZE * SIZE) as usize, Water::default());
-            let water = &mut waters[index(p.x, p.z)];
+            let water = &mut waters[nth_column(p.x, p.z)];
             water.warm = warm.unwrap_or(water.warm);
             *water = becomes(self, p, depth, *water, self.snow_on(p) as f32);
             // What has just come out of the ground doesn't freeze.

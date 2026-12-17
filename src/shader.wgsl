@@ -1,5 +1,5 @@
-// Before this go `SAMPLES`, how many each pixel has, and `Depths`, the type of `depths`:
-// see `PipelineMaker`.
+// Before this go the constants that it shares with the rest of the game, and `Depths`, the type of `depths`:
+// see `shader.rs`.
 
 struct Globals {
     // From where something is, as seen from the eye, to clip space.
@@ -38,13 +38,13 @@ struct Globals {
     weather_corner: vec4f,
     // Where `cover` starts along x and z, and the texture of thin ice in z.
     cover_corner: vec4f,
-    // The section that thermal vision or the stress view is around in xyz; in w, 1 if it's the first that's on, 2
-    // if it's the second, and 3 if it's the flow view.
-    thermal: vec4i,
+    // The section that thermal vision or the stress view is around in xyz; in w, how the world is seen: one of `THERMAL`,
+    // `STRESS` and `FLOW`, or 0.
+    sight: vec4i,
     // The temperature outdoors at the eye, and the height above which it gets colder.
     outdoor_heat: vec4f,
     // Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
-    torches: array<vec4f, 4>,
+    torches: array<vec4f, TORCHES>,
     // Which way the sun is, and how strong a sunrise or sunset is, 0 to 1.
     sun: vec4f,
     // Which way the moon is, and how well stars are seen, 0 to 1.
@@ -62,28 +62,26 @@ struct Globals {
     // How hard the wind blows, on average, in x, how many of `doors` there are, in y, and then how hard it blows along x and z.
     wind: vec4f,
     // The waves that gusts are made of, as in `wind::waves`.
-    gusts: array<vec4f, 5>,
+    gusts: array<vec4f, GUSTS>,
     // Doors that the wind has swung, two for each: their lower cell and how many cells high they are; then where their
     // hinges are, along x and z, and how far they're turned.
-    doors: array<vec4f, 32>,
+    doors: array<vec4f, 2 * DOORS>,
     // How far each kind of snow and rain has fallen at each of four paces, as a part of the box it's in, as seen from the eye.
     // In w, how far along splashes are.
-    fallen: array<vec4f, 20>,
+    fallen: array<vec4f, FALL_KINDS * FALL_PACES>,
     // Which way each kind falls, in blocks per second, and how wide its box is.
-    falls: array<vec4f, 5>,
+    falls: array<vec4f, FALL_KINDS>,
     // Where `ground` starts along x and z.
     ground_corner: vec4f,
     // Where `sheltered` starts, and from where up to where, from there, there's something in it.
     shelter_corner: vec4f,
     shelter_from: vec4f,
     shelter_to: vec4f,
-    // The cells around the eye that are indoors: a bit for each of 32 along x, then z, then y.
-    sheltered: array<vec4u, 256>,
+    // The cells around the eye that are indoors: a bit for each of `SHELTER_SIZE` along x, then z, then y.
+    sheltered: array<vec4u, SHELTER_SIZE * SHELTER_SIZE / 4>,
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
-// How far it is around the world.
-const AROUND = 32000.0;
 @group(0) @binding(1) var textures: texture_2d_array<f32>;
 @group(0) @binding(2) var texture_sampler: sampler;
 // How cloudy it is, how thick snow or rain is, how much a storm hides, and how dark the clouds are, each 0 to 1. The second
@@ -109,8 +107,7 @@ const AROUND = 32000.0;
 
 const WATER_FOG = vec3f(0.02, 0.07, 0.11);
 
-// How far off clouds are seen, how wide the squares are that they're in, and how much a block of one hides.
-const CLOUDS_FAR = 2400.0;
+// How wide the squares are that clouds are in, and how much a block of one hides.
 const CLOUDS_SQUARE = 24.0;
 const CLOUDS_HIDE = 0.19;
 // How much cloudier it has to be than where a square starts to have some cloud until it's as thick as any. Less would have
@@ -118,24 +115,24 @@ const CLOUDS_HIDE = 0.19;
 const CLOUDS_FORM = 0.08;
 
 fn weather_at(pos: vec2f) -> vec4f {
-    let uv = ((pos - globals.weather_corner.xy) / 256.0 + 0.5) / vec2f(textureDimensions(weather));
+    let uv = ((pos - globals.weather_corner.xy) / WEATHER_SPACING + 0.5) / vec2f(textureDimensions(weather));
     return textureSampleLevel(weather, weather_sampler, uv, 0.0);
 }
 
 // Layers of snow on open ground.
 fn cover_at(pos: vec3f) -> f32 {
-    let uv = ((pos.xz - globals.cover_corner.xy) / 256.0 + 0.5) / vec2f(textureDimensions(cover));
+    let uv = ((pos.xz - globals.cover_corner.xy) / COVER_SPACING + 0.5) / vec2f(textureDimensions(cover));
     let heights = textureSampleLevel(cover, weather_sampler, uv, 0.0);
-    let up = clamp((pos.y - 68.0) / 40.0, 0.0, 3.0);
+    let up = clamp((pos.y - COVER_LOWEST) / COVER_HEIGHTS, 0.0, 3.0);
     let low = u32(min(up, 2.0));
-    return 16.0 * mix(heights[low], heights[low + 1u], up - f32(low));
+    return MAX_COVER * mix(heights[low], heights[low + 1u], up - f32(low));
 }
 
 // How thick the ice is on water of three depths, in blocks, and the layers of snow on it.
 fn ice_at(pos: vec2f) -> vec4f {
     let size = vec2f(textureDimensions(cover));
-    let uv = ((pos - globals.cover_corner.xy) / 256.0 + 0.5 + vec2f(0.0, size.y / 2.0)) / size;
-    return textureSampleLevel(cover, weather_sampler, uv, 0.0) * vec4f(1.0, 1.0, 1.0, 16.0);
+    let uv = ((pos - globals.cover_corner.xy) / COVER_SPACING + 0.5 + vec2f(0.0, size.y / 2.0)) / size;
+    return textureSampleLevel(cover, weather_sampler, uv, 0.0) * vec4f(1.0, 1.0, 1.0, MAX_COVER);
 }
 
 // How many of the blocks between the eye and something are indoors.
@@ -163,11 +160,11 @@ fn indoor_length(from_eye: vec3f) -> f32 {
     var cell = clamp(floor(start + direction * t + way * 1e-4), low, high - 1.0);
     var indoors = 0.0;
     // As many as there can be on the way through.
-    for (var i = 0; i < 96 && t < end; i++) {
+    for (var i = 0; i < 3 * SHELTER_SIZE && t < end; i++) {
         let exits = (cell + max(way, vec3f(0.0)) - start) * inverse;
         let next = min(exits.x, min(exits.y, exits.z));
         let at = vec3u(cell);
-        let word = at.y * 32u + at.z;
+        let word = at.y * SHELTER_SIZE + at.z;
         if ((globals.sheltered[word / 4u][word % 4u] >> at.x) & 1u) != 0u {
             indoors += max(min(next, end) - t, 0.0);
         }
@@ -185,7 +182,7 @@ fn not_zero(x: f32) -> f32 {
 // How much the snow or rain in a block of air hides, on average from the eye to a place.
 fn thickness_to(from_eye: vec2f) -> f32 {
     let there = weather_at(globals.eye.xz + from_eye);
-    return 0.009 * there.y + 0.14 * there.z;
+    return SNOW_HIDES * there.y + STORM_HIDES * there.z;
 }
 
 // How much falling snow or rain hides of what's this far, 0 to 1.
@@ -205,9 +202,6 @@ fn snow_veil(from_eye: vec3f) -> f32 {
     let ray = from_eye * select(1.0, crosses, from_eye.y > 0.0);
     return 1.0 - exp(-thickness_to(ray.xz) * (length(ray) - indoor_length(ray)));
 }
-
-// From here on, nothing of what's behind snow or rain is seen. `WeatherMap::hides` knows this too.
-const HIDDEN = 0.995;
 
 // Pale all around, but dark from outside of it.
 fn snow_color() -> vec3f {
@@ -452,7 +446,7 @@ fn clouds(from_eye: vec3f) -> vec4f {
 
 // The clouds, and the snow or rain under them, between the eye and something. `veil` is how much of it that hides.
 fn add_weather(color: vec3f, from_eye: vec3f, veil: f32) -> vec3f {
-    if veil > HIDDEN && globals.eye.y <= globals.aurora.z {
+    if veil > HIDDEN_VEIL && globals.eye.y <= globals.aurora.z {
         return snow_color();
     }
     let clouds = clouds(from_eye);
@@ -478,7 +472,7 @@ fn sky(direction: vec3f) -> vec3f {
     }
     let seen = direction * CLOUDS_FAR;
     let veil = snow_veil(seen);
-    if veil > HIDDEN && globals.eye.y <= globals.aurora.z {
+    if veil > HIDDEN_VEIL && globals.eye.y <= globals.aurora.z {
         return snow_color();
     }
     return add_weather(clear_sky(direction), seen, veil);
@@ -507,28 +501,28 @@ fn blurred_sky(direction: vec3f) -> vec3f {
 }
 
 fn is_thermal() -> bool {
-    return globals.thermal.w == 1;
+    return globals.sight.w == THERMAL;
 }
 
 // Also in the flow view, which looks the same, but for water.
 fn is_stress() -> bool {
-    return globals.thermal.w >= 2;
+    return globals.sight.w == STRESS || is_flow();
 }
 
 fn is_flow() -> bool {
-    return globals.thermal.w == 3;
+    return globals.sight.w == FLOW;
 }
 
 // The water in a column: how fast it goes along x and z, in blocks per second, how white it is, 0 to 1, and the y of the
 // topmost block of it, or 0.
 fn flow_in(column: vec2i) -> vec4f {
-    let found = textureLoad(flows, column & vec2i(255), 0);
-    let velocity = (found.xy * 255.0 - 128.0) / 127.0 * 4.0;
+    let found = textureLoad(flows, column & vec2i(FLOW_SIZE - 1), 0);
+    let velocity = (found.xy * 255.0 - 128.0) / FLOW_STEPS * FASTEST;
     // Those farther off are of other water.
-    let near = all(abs(vec2f(column) - globals.eye.xz) < vec2f(127.0));
+    let near = all(abs(vec2f(column) - globals.eye.xz) < vec2f(f32(FLOW_SIZE / 2 - 1)));
     let white = u32(round(found.z * 255.0));
     let y = f32(((white >> 7u) << 8u) + u32(round(found.w * 255.0)));
-    return select(vec4f(0.0), vec4f(velocity, f32(white & 127u) / 127.0, y), near && y > 0.0);
+    return select(vec4f(0.0), vec4f(velocity, f32(white & 127u) / FLOW_STEPS, y), near && y > 0.0);
 }
 
 // In between columns.
@@ -634,11 +628,12 @@ fn surface_stress(pos: vec3f, normal: vec3f) -> f32 {
         return 0.0;
     }
     let cell = vec3i(floor(pos - normal * 0.02));
-    let chunk = (cell.xz >> vec2u(4u)) - globals.thermal.xz;
-    if any(chunk < vec2i(-4)) || any(chunk >= vec2i(4)) || cell.y < 0 || cell.y > 511 {
+    let chunk = (cell.xz >> vec2u(CHUNK_BITS)) - globals.sight.xz;
+    if any(chunk < vec2i(-STRESS_CHUNKS / 2)) || any(chunk >= vec2i(STRESS_CHUNKS / 2)) || cell.y < 0 || cell.y >= HEIGHT {
         return 0.0;
     }
-    return textureLoad(stresses, vec3i(cell.x & 127, cell.y, cell.z & 127), 0).r;
+    let last = (STRESS_CHUNKS << CHUNK_BITS) - 1;
+    return textureLoad(stresses, vec3i(cell.x & last, cell.y, cell.z & last), 0).r;
 }
 
 fn stress_sky(direction: vec3f) -> vec3f {
@@ -685,9 +680,9 @@ fn outdoor_temperature(y: f32) -> f32 {
 // The temperature of what's in a cell.
 fn temperature_in(pos: vec3f) -> f32 {
     let cell = vec3i(floor(pos));
-    let section = (cell >> vec3u(4u)) - globals.thermal.xyz;
-    if all(section >= vec3i(-4)) && all(section < vec3i(4)) {
-        let stored = textureLoad(warmth, cell & vec3i(127), 0);
+    let section = (cell >> vec3u(CHUNK_BITS)) - globals.sight.xyz;
+    if all(section >= vec3i(-THERMAL_SECTIONS / 2)) && all(section < vec3i(THERMAL_SECTIONS / 2)) {
+        let stored = textureLoad(warmth, cell & vec3i((THERMAL_SECTIONS << CHUNK_BITS) - 1), 0);
         if stored.a > 0.5 {
             return dot(stored.rg, vec2f(255.0, 255.0 / 256.0)) - 128.0;
         }
@@ -730,7 +725,7 @@ fn glows(layer: u32) -> bool {
 fn thermal_block(in: BlockVertex, pos: vec3f, normal: vec3f, rgb: vec3f) -> vec3f {
     var temperature = mix(surface_temperature(pos, normal), 34.0, in.heat);
     if glows(in.layer) {
-        temperature = 60.0;
+        temperature = FIRE;
     }
     return thermal_look(temperature, in.light * mix(0.45, 1.1, brightness(rgb)), in.from_eye, in.veil);
 }
@@ -756,18 +751,18 @@ struct BlockVertex {
 // How hard the wind blows at a place now, in gusts, as in `wind.rs`.
 fn blowing(pos: vec2f) -> f32 {
     var sum = 0.0;
-    for (var i = 0; i < 5; i++) {
+    for (var i = 0; i < GUSTS; i++) {
         let wave = globals.gusts[i];
         sum += wave.w * sin(dot(wave.xy, pos) + wave.z);
     }
-    return globals.wind.x * mix(0.45, 1.6, smoothstep(-0.5, 0.7, sum));
+    return globals.wind.x * mix(LULL, GUST, smoothstep(GUSTY.x, GUSTY.y, sum));
 }
 
 // Where leaves that are so far from what holds them, in blocks, are in the wind. Logs don't move.
 fn swayed(pos: vec3f, loose: f32) -> vec3f {
     let wind = blowing(pos.xz);
     // They lean, and sway back and forth, each tree at another time. It goes by a whole number of times before time repeats.
-    let phase = globals.ripples_and_leaves.x * 6.2831853 / 64.0;
+    let phase = globals.ripples_and_leaves.x * 6.2831853 / RIPPLE_PERIOD;
     let sway = sin(phase * 19.0 + pos.x * 0.31 + pos.z * 0.23) + 0.5 * sin(phase * 31.0 + pos.z * 0.37 - pos.x * 0.19);
     let shiver = sin(phase * 150.0 + pos.x * 1.7 + pos.y * 1.1 + pos.z * 1.3);
     // Little enough that they don't look stretched next to logs, even in the worst gusts.
@@ -804,11 +799,11 @@ fn near_eye(pos: vec3f) -> vec3f {
 fn block_vertex(@location(0) at: vec3f, @location(1) tex: vec4u, @location(2) level: vec4f) -> BlockVertex {
     var out: BlockVertex;
     // As in `mesh.rs`.
-    let moves = tex.y >> 5u;
+    let moves = tex.y & ~31u;
     var pos = near_eye(at);
-    if moves == 1u {
+    if moves == SWAYS {
         pos = swayed(pos, level.z * 25.5);
-    } else if moves == 2u {
+    } else if moves == SWINGS {
         pos = swung(pos);
     }
     out.clip = globals.view_proj * vec4f(pos - globals.eye, 1.0);
@@ -818,7 +813,7 @@ fn block_vertex(@location(0) at: vec3f, @location(1) tex: vec4u, @location(2) le
     out.light = f32(tex.w) / 255.0;
     out.level = level.xy;
     out.veil = snow_veil(out.from_eye);
-    out.alpha = select(level.z, 0.0, moves == 1u);
+    out.alpha = select(level.z, 0.0, moves == SWAYS);
     out.heat = level.w;
     return out;
 }
@@ -907,7 +902,7 @@ fn darkness(distance: f32) -> vec3f {
 
 // How bright firelight is at the moment.
 fn flicker() -> f32 {
-    let turn = globals.ripples_and_leaves.x * 6.2831853 / 64.0;
+    let turn = globals.ripples_and_leaves.x * 6.2831853 / RIPPLE_PERIOD;
     return 1.0 + 0.03 * sin(turn * 83.0) + 0.025 * sin(turn * 211.0 + 2.0 * sin(turn * 47.0)) + 0.015 * sin(turn * 397.0);
 }
 
@@ -932,7 +927,7 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
         // Each pixel glows brighter and dimmer by itself.
         let pixel = floor(in.uv * 16.0) + 0.5;
         let cycles = 20.0 + floor(hash(pixel) * 40.0);
-        let glow = sin(6.2831853 * (hash(pixel.yx + 9.0) + globals.ripples_and_leaves.x * cycles / 64.0));
+        let glow = sin(6.2831853 * (hash(pixel.yx + 9.0) + globals.ripples_and_leaves.x * cycles / RIPPLE_PERIOD));
         return add_smoke(add_weather(color * (1.0 + 0.35 * glow), in.from_eye, in.veil), length(in.from_eye));
     }
     // Squared because the light values were chosen by eye, not linear.
@@ -958,7 +953,7 @@ fn mirror_sky(color: vec3f, direction: vec3f, sky_level: f32) -> vec3f {
 // How high one set of waves is, -1 to 1: `wave` is its direction, as radians per block,
 // and it goes by `cycles` times before all ripples repeat, every 64 seconds.
 fn wave_height(pos: vec2f, wave: vec2f, cycles: f32, time: f32) -> f32 {
-    return sin(dot(pos, wave) - time * cycles * 6.2831853 / 64.0);
+    return sin(dot(pos, wave) - time * cycles * 6.2831853 / RIPPLE_PERIOD);
 }
 
 fn hash(cell: vec2f) -> f32 {
@@ -978,7 +973,7 @@ fn ripple_dashes(pos: vec2f, width: f32) -> f32 {
     // Each bobs by itself, and waves go through them.
     let bob = hash(dash + 0.5);
     let cycles = 16.0 + floor(hash(dash.yx + 3.5) * 12.0);
-    var height = sin(6.2831853 * (bob + time * cycles / 64.0));
+    var height = sin(6.2831853 * (bob + time * cycles / RIPPLE_PERIOD));
     height += 0.5 * wave_height(at, vec2f(0.4, 1.3), 13.0, time) + 0.5 * wave_height(at, vec2f(-0.7, 0.9), 11.0, time);
     return clamp(round(height * 0.9), -1.0, 1.0) + step(1.65, height);
 }
@@ -1051,7 +1046,7 @@ fn bubbling(rgb: vec3f, pixel: vec2f, tier: f32) -> vec3f {
     let time = globals.ripples_and_leaves.x;
     let cell = floor(pixel / 2.0);
     let cycles = 32.0 + floor(hash(cell + 11.5) * 40.0);
-    let part = time * cycles / 64.0 + hash(cell.yx + 5.5);
+    let part = time * cycles / RIPPLE_PERIOD + hash(cell.yx + 5.5);
     let born = hash(cell + 0.5 + 3.0 * (floor(part) % 16.0));
     let middle = 1.0 - length(pixel - 7.5) / (4.0 + 3.0 * tier);
     // Each is there for a moment, then bursts.
@@ -1265,7 +1260,7 @@ fn billow3(p: vec3f, seed: vec3i) -> f32 {
 fn flame_heat(voxel: vec3f, seed: vec3i, high: f32, blown: f32) -> f32 {
     let p = (voxel + 0.5) / 16.0 - vec3f(0.5, 0.0, 0.5);
     let time = globals.ripples_and_leaves.x;
-    let turn = time * 6.2831853 / 64.0;
+    let turn = time * 6.2831853 / RIPPLE_PERIOD;
     // Low flames are small, and the last of them are faint.
     let size = mix(0.4, 1.0, high);
     let up = p.y / (1.25 * size);
@@ -1337,7 +1332,7 @@ fn flame_fragment(in: FlameVertex) -> @location(0) vec4f {
         discard;
     }
     if is_thermal() {
-        return vec4f(thermal_color(60.0), alpha * (1.0 - in.veil));
+        return vec4f(thermal_color(FIRE), alpha * (1.0 - in.veil));
     }
     if is_stress() {
         return vec4f(stress_color(0.0) * 1.3, alpha * 0.5 * (1.0 - in.veil));
@@ -1356,7 +1351,7 @@ fn smoke_fragment(in: BlockVertex) -> @location(0) vec4f {
     let light = mix(darkness(length(in.from_eye)), SUNLIGHT * globals.daylight.rgb, level.x) + level.y * SMOKE_FIRELIGHT;
     // Splinters of ice glint in the cold.
     let cold = mix(COLD_BREATH, vec3f(1.0), step(0.85, hash(pixel + 7.5)));
-    let color = select(select(SMOKE, STEAM, in.layer == 1u), cold, in.layer == 2u);
+    let color = select(select(SMOKE, STEAM, in.layer == PUFF_STEAM), cold, in.layer == PUFF_COLD);
     return vec4f(add_fog(color * light, in.from_eye, in.level.x, in.veil), thick * in.alpha);
 }
 
@@ -1366,8 +1361,6 @@ struct FallVertex {
     @location(0) @interpolate(flat) color: vec4f,
 }
 
-const RAINS = 3u;
-const SPLASHES = 4u;
 // Half the width of a flake, in blocks; half that of a drop's streak, and its length; and how big splashes get.
 const FLAKE = 0.028;
 const DROP = vec2f(0.006, 0.7);
@@ -1401,12 +1394,12 @@ fn fall_vertex(@builtin(vertex_index) i: u32) -> FallVertex {
     // Nowhere, if it's not seen.
     out.clip = vec4f(0.0, 0.0, -1.0, 1.0);
     let quad = i / 6u;
-    let kind = quad >> 16u;
-    let number = quad & 0xffffu;
+    let kind = quad / FALL_NUMBERS;
+    let number = quad % FALL_NUMBERS;
     let corner = array(vec2f(-1.0), vec2f(1.0, -1.0), vec2f(1.0), vec2f(-1.0), vec2f(1.0), vec2f(-1.0, 1.0))[i % 6u];
 
     let fall = globals.falls[kind];
-    let fallen = globals.fallen[kind * 4u + (number & 3u)];
+    let fallen = globals.fallen[kind * FALL_PACES + number % FALL_PACES];
     var seed = vec2u(quad, 0u);
     var age = 0.0;
     if kind == SPLASHES {
@@ -1418,7 +1411,7 @@ fn fall_vertex(@builtin(vertex_index) i: u32) -> FallVertex {
     // Wherever the eye is, the box around it is full.
     var p = (fract(random(seed) + fallen.xyz) - 0.5) * fall.w;
     if kind < RAINS {
-        p.x += 0.3 * sin(globals.ripples_and_leaves.x * 6.2831853 / 64.0 * 15.0 + f32(number));
+        p.x += 0.3 * sin(globals.ripples_and_leaves.x * 6.2831853 / RIPPLE_PERIOD * 15.0 + f32(number));
     }
     let under = ground_at(p);
     if kind == SPLASHES {
@@ -1494,7 +1487,7 @@ fn far_fragment(in: FarVertex) -> Sampled {
     // Trees that turn in autumn, then shed their leaves.
     let kind = u32(round(in.color.a * 255.0));
     var rgb = in.color.rgb;
-    if kind == 200u || kind == 136u {
+    if kind == TURNS || kind == TURNS - TREE_SIDE {
         rgb = mix(turned(rgb), vec3f(0.1, 0.075, 0.055), globals.ripples_and_leaves.y);
     }
     let layers = cover_at(globals.eye + in.from_eye);
@@ -1503,7 +1496,7 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if is_tree {
         snowy = min(layers * 0.35, 1.0) * select(0.03, 0.95, in.color.a > 0.7);
     }
-    if kind == 200u || kind == 136u {
+    if kind == TURNS || kind == TURNS - TREE_SIDE {
         snowy *= 1.0 - 0.8 * globals.ripples_and_leaves.y;
     }
     // The sides of things are darker, snowy or not.
@@ -1512,14 +1505,14 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if in.color.a < 0.5 {
         // It freezes over in stages.
         let ice = ice_at((globals.eye + in.from_eye).xz);
-        let thickness = ice[min(kind & 3u, 2u)];
+        let thickness = ice[min(kind % WATER_SIDE, 2u)];
         // Where it steps down, it's darker, like the sides of the land.
-        let light = select(1.0, 0.7, kind >= 4u);
-        let thin = smoothstep(0.015, 0.03, thickness);
-        let carries = smoothstep(0.2, 0.3, thickness);
+        let light = select(1.0, 0.7, kind >= WATER_SIDE);
+        let thin = smoothstep(ICE_THIN.x, ICE_THIN.y, thickness);
+        let carries = smoothstep(ICE_CARRIES.x, ICE_CARRIES.y, thickness);
         rgb = mix(rgb, vec3f(0.12, 0.21, 0.26) * light, thin);
         rgb = mix(rgb, vec3f(0.16, 0.29, 0.38) * light, carries);
-        rgb = mix(rgb, vec3f(0.38, 0.52, 0.61) * light, smoothstep(0.55, 0.85, thickness));
+        rgb = mix(rgb, vec3f(0.38, 0.52, 0.61) * light, smoothstep(ICE_THICK.x, ICE_THICK.y, thickness));
         let snow = carries * min(ice.w, 1.0);
         rgb = mix(rgb, vec3f(0.82, 0.86, 0.92) * light, snow);
         let frozen = rgb * SUNLIGHT * globals.daylight.rgb;
@@ -1527,7 +1520,7 @@ fn far_fragment(in: FarVertex) -> Sampled {
     }
     if is_thermal() {
         var temperature = outdoor_temperature(globals.eye.y + in.from_eye.y);
-        if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind & 3u, 2u)] < 0.02 {
+        if in.color.a < 0.5 && ice_at((globals.eye + in.from_eye).xz)[min(kind % WATER_SIDE, 2u)] < 0.02 {
             temperature = max(temperature, 0.0);
         }
         // Like blocks, whose sides are darker too.
@@ -1594,16 +1587,16 @@ fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
     if in.textured == 1u {
         return in.color * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0);
     }
-    if in.textured == 4u {
+    if in.textured == HUD_SHAPE {
         return vec4f(in.color.rgb, in.color.a * textureSampleLevel(textures, texture_sampler, in.uv, in.layer, 0.0).a);
     }
-    if in.textured == 3u {
+    if in.textured == HUD_MAP {
         let size = vec2f(textureDimensions(map));
         let texel = clamp(in.uv * size, vec2f(0.0), size - 1.0);
         return vec4f(pow(textureLoad(map, vec2u(texel), 0).rgb, vec3f(2.2)), 1.0);
     }
     // An outline, behind something. What it's around is just as near.
-    if in.textured == 2u && textureLoad(depths, vec2i(in.clip.xy), 0) > in.depth * 1.01 {
+    if in.textured == HUD_OUTLINE && textureLoad(depths, vec2i(in.clip.xy), 0) > in.depth * 1.01 {
         discard;
     }
     return in.color;
@@ -1640,7 +1633,7 @@ fn frost_time(p: vec2f, inward: f32) -> f32 {
 // The breath, as how much it hides: a puff that starts below the middle, then rises, spreads and fades.
 fn breath(p: vec2f) -> f32 {
     let age = globals.breath.y / 0.7;
-    if age > 1.0 || globals.underwater != 0u || globals.thermal.w != 0 {
+    if age > 1.0 || globals.underwater != 0u || globals.sight.w != 0 {
         return 0.0;
     }
     let puff = p - vec2f(0.03 * age, 0.3 - 0.16 * age);
@@ -1686,8 +1679,6 @@ fn cold_fragment(@builtin(position) clip: vec4f) -> @location(0) vec4f {
     return vec4f(color, total);
 }
 
-// How many squares the surface of a whole world is made of, around it and around its tube.
-const GLOBE_GRID = vec2u(512u, 320u);
 // How far the middle of the tube is from that of the world, and half of how thick it is.
 const GLOBE_RING = 1.0;
 const GLOBE_TUBE = 0.45;

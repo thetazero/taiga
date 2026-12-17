@@ -7,7 +7,7 @@
 use crate::animals::{Animal, Kind};
 use crate::body::GAP;
 use crate::burrows::toward;
-use crate::chunk::{Chunk, SIZE};
+use crate::chunk::{Chunk, SIZE, in_chunk};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::digging::Dug;
 use crate::drops::Drop;
@@ -555,7 +555,7 @@ impl World {
     /// Put what beavers did into a chunk that was just generated.
     pub(crate) fn add_beavers_work(&self, pos: ChunkPos, chunk: &mut Chunk) {
         for (p, &block) in self.beavers_work.get(&pos).into_iter().flatten() {
-            let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+            let (x, z) = in_chunk(p.x, p.z);
             if gives_way(chunk.get(x, p.y, z), block) {
                 chunk.set(x, p.y, z, block);
                 chunk.drop_reeds_top(x, p.y, z);
@@ -589,7 +589,7 @@ impl World {
         if !now && self.changed.contains_key(&pos) && !self.unworked.contains(&pos) {
             return;
         }
-        let (x, z) = (p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+        let (x, z) = in_chunk(p.x, p.z);
         let Some(here) = self.known_chunk(pos).map(|c| c.get(x, p.y, z)).filter(|&b| gives_way(b, block)) else {
             return;
         };

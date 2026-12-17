@@ -13,7 +13,7 @@
 //! The rest of the world sees blocks of water, and how full the topmost is. Ice counts as water, so that this flows on
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
-use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
 use crate::generate::WATER_LEVEL;
 use crate::hash::HashSet;
 use crate::heat::{WATER_MASS, loses};
@@ -245,10 +245,9 @@ pub struct Surface {
     pub temperature: f32,
 }
 
-/// How many blocks of water around the player are seen to flow, along x and z. The shader knows this too.
+/// How many blocks of water around the player are seen to flow, along x and z.
 pub const SHOWN: usize = 256;
-/// How fast water is told apart from water that's faster yet, in blocks per second, and in how many steps. The shader knows
-/// both too.
+/// How fast water is told apart from water that's faster yet, in blocks per second, and in how many steps.
 pub const FASTEST: f32 = 4.0;
 pub const STEPS: f32 = 127.0;
 
@@ -583,7 +582,7 @@ impl World {
     /// The y of the topmost water in a column, frozen or not, or where there'd be some as generated.
     pub(crate) fn water_top(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunks.get(&ChunkPos::of_block(x, z)) else { return WATER_LEVEL };
-        chunk.water_top(x.rem_euclid(SIZE), z.rem_euclid(SIZE))
+        chunk.water_top(x, z)
     }
 
     /// What the water in a cell does, if it's near the player and not a big lake. Clients don't know, and ask
@@ -694,7 +693,7 @@ impl World {
         let mut new: Vec<_> = flow.near.iter().copied().filter(|pos| !before.contains(pos)).collect();
         new.sort_by_key(|pos| (pos.x, pos.z));
         for pos in new {
-            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            for (x, z) in all_columns() {
                 let column = IVec2::new(pos.x * SIZE + x, pos.z * SIZE + z);
                 let chunk = &self.chunks[&pos];
                 if chunk.is_lake(x, z) {
@@ -721,8 +720,7 @@ impl World {
     }
 
     fn in_big_lake(&self, column: IVec2) -> bool {
-        let within = |v: i32| v.rem_euclid(SIZE);
-        self.chunks.get(&chunk_of(column)).is_some_and(|c| c.is_lake(within(column.x), within(column.y)))
+        self.chunks.get(&chunk_of(column)).is_some_and(|c| c.is_lake(column.x, column.y))
     }
 
     /// Whether the water of a lake beside a column would get in.
@@ -862,7 +860,7 @@ impl World {
         if !is_near && self.comes_in(flow, column) {
             return 0.0;
         }
-        let (x, z) = (column.x.rem_euclid(SIZE), column.y.rem_euclid(SIZE));
+        let (x, z) = in_chunk(column.x, column.y);
         let blocks = chunk.whole_column(x, z);
         // So that it's known not to have any.
         flow.columns.entry(column).or_default();

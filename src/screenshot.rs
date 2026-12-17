@@ -6,9 +6,10 @@ use crate::cold::Cold;
 use crate::hud::{self, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
-use crate::render::{Camera, Renderer, open_gpu};
+use crate::render::{Renderer, open_gpu};
 use crate::scout;
 use crate::settings::{Setting, Settings};
+use crate::sight::Sight;
 use crate::staging::{self, Moored, full_crate};
 use crate::stress::Stress;
 use crate::thermal::Thermal;
@@ -108,12 +109,7 @@ pub struct Options {
     out_for: Option<u32>,
     settings: Settings,
     hud: Option<Screen>,
-    /// Whether to show it in thermal vision.
-    thermal: bool,
-    /// Or in the stress view.
-    stress: bool,
-    /// Or in the flow view.
-    flow: bool,
+    sight: Sight,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     /// What to put in crates, racks, casts and pots after that, or on tables and shelves, where each goes in the next slot: how many of what, and where those are. Charcoal may go
@@ -222,6 +218,15 @@ fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Option<[T; N]> {
 }
 
 impl Options {
+    /// Turn a way to see things on or off, as `value` says.
+    fn see(&mut self, sight: Sight, value: &str) -> Option<()> {
+        let is_on: bool = value.parse().ok()?;
+        if is_on {
+            self.sight = sight;
+        }
+        Some(())
+    }
+
     pub fn parse(args: &[String]) -> Option<Self> {
         let pair = |s: &str| numbers::<f32, 2>(s).map(<(f32, f32)>::from);
         // Like `stone,1,2,3,4,5,6;air,7,8,9,7,8,9`, or `@` and the name of a file with that in it.
@@ -413,8 +418,8 @@ impl Options {
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
-                "--stress" => options.stress = value.parse().ok()?,
-                "--flow" => options.flow = value.parse().ok()?,
+                "--stress" => options.see(Sight::Stress, value)?,
+                "--flow" => options.see(Sight::Flow, value)?,
                 "--put" => options.put = boxes(value)?,
                 // Like `copper nugget,3,1,2,3;stick,1,4,5,6`.
                 "--store" => {
@@ -428,7 +433,7 @@ impl Options {
                 "--then-put" => options.then_put = boxes(value)?,
                 "--away" => options.away = Some(value.parse().ok()?),
                 "--then-wait" => options.then_wait = value.parse().ok()?,
-                "--thermal" => options.thermal = value.parse().ok()?,
+                "--thermal" => options.see(Sight::Thermal, value)?,
                 "--zoom-out" => options.zoom_out = value.parse().ok()?,
                 // Like `10,-20,house,Home;30,40,fish,`.
                 "--waypoints" => {
@@ -1093,16 +1098,14 @@ pub fn take(options: &mut Options) {
     // They're somewhere else now than where what draws this had them.
     sim.notice_move();
     let renderer = &mut viewer.renderer;
-    (renderer.thermal.on, renderer.stress.on) = (options.thermal, options.stress);
-    renderer.flow.on = options.flow;
+    renderer.sight = options.sight;
     renderer.flow.renew();
-    for _ in 0..if options.stress {
-        Stress::UPDATES
-    } else if options.thermal {
-        Thermal::UPDATES
-    } else {
-        1
-    } {
+    let updates = match options.sight {
+        Sight::Stress => Stress::UPDATES,
+        Sight::Thermal => Thermal::UPDATES,
+        Sight::Plain | Sight::Flow => 1,
+    };
+    for _ in 0..updates {
         viewer.update(&sim);
     }
     let lodges = sim.animals.ecology.lodges.all.iter().map(|l| (l.middle, l.out));
@@ -1158,34 +1161,21 @@ pub fn take(options: &mut Options) {
             }
             let Viewer { renderer, seen, .. } = &mut viewer;
             let t = (part + 1) as f32 / FRAMES_PER_TICK as f32;
-            let (flow, here) = (&renderer.flow, renderer.here());
-            let mut camera =
-                Camera::of_player(seen, renderer.lights(), flow, here, renderer.settings.field_of_view(), t, false);
+            let mut camera = renderer.camera(seen, t, false);
             camera.cold = Cold::default();
-            renderer.draw(&view, &camera, |_, _| Vec::new());
+            renderer.show(&view, &camera, seen, None);
             develop(&format!("{name}-{frame:03}.png"), &device, &queue, &texture);
         }
     }
     let Viewer { mut renderer, seen, .. } = viewer;
     let view = texture.create_view(&Default::default());
     let mut draw = || {
-        let mut camera = Camera::of_player(
-            &seen,
-            renderer.lights(),
-            &renderer.flow,
-            renderer.here(),
-            renderer.settings.field_of_view(),
-            1.0,
-            options.hud.as_ref().is_some_and(Screen::is_in_world),
-        );
+        let mut camera = renderer.camera(&seen, 1.0, options.hud.as_ref().is_some_and(Screen::is_in_world));
         if options.eye.is_some() {
             // It isn't the player who's looking.
             camera.cold = Cold::default();
         }
-        let told = renderer.told(&seen);
-        renderer.draw(&view, &camera, |size, view| {
-            options.hud.as_ref().map_or_else(Vec::new, |screen| hud::paint(&seen, screen, size, view, told))
-        });
+        renderer.show(&view, &camera, &seen, options.hud.as_ref());
     };
     draw();
     if options.time > 0 {

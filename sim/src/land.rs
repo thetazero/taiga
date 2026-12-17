@@ -4,7 +4,7 @@
 //! This also knows what the land is like now where it isn't loaded, for what looks at it from afar: the map, the far
 //! view, and animals.
 
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
@@ -225,12 +225,12 @@ impl Survey {
     /// Of the same chunk after it changed.
     fn changed(&self, chunk: &Chunk, grown: Vec<Tree>) -> Self {
         let stands = |t: &Tree| {
-            let column = chunk.column(t.x.rem_euclid(SIZE), t.z.rem_euclid(SIZE));
+            let column = chunk.column(t.x, t.z);
             t.trunk().all(|p| column.get(p.y as usize) == Some(&t.species.log()))
         };
         let trees: Vec<_> = self.trees.iter().map(|(t, _)| (*t, stands(t))).collect();
         let is_tree = |x: i32, z: i32| {
-            let here = |t: &Tree| (t.x.rem_euclid(SIZE), t.z.rem_euclid(SIZE)) == (x, z);
+            let here = |t: &Tree| in_chunk(t.x, t.z) == (x, z);
             trees.iter().any(|(t, stands)| *stands && here(t)) || grown.iter().any(here)
         };
         let mut columns = Self::columns(chunk, is_tree);
@@ -241,7 +241,7 @@ impl Survey {
     }
 
     fn column(&self, x: i32, z: i32) -> Column {
-        self.columns[(x.rem_euclid(SIZE) * SIZE + z.rem_euclid(SIZE)) as usize]
+        self.columns[nth_column(x, z)]
     }
 }
 
@@ -719,7 +719,7 @@ impl Land {
             let nearer: Vec<_> = others.iter().filter(nearer).collect();
             for y in tree.y + 1..=(tree.y + tree.height + OVER).min(HEIGHT - 1) {
                 let is_others = |t: &&Tree| (t.y + 1..=t.y + t.height + OVER).contains(&y);
-                if chunk.get(x.rem_euclid(SIZE), y, z.rem_euclid(SIZE)) == block && !nearer.iter().any(is_others) {
+                if chunk.at(IVec3::new(x, y, z)) == block && !nearer.iter().any(is_others) {
                     leaves.insert(IVec3::new(x, y, z));
                 }
             }
@@ -766,6 +766,7 @@ impl Land {
 mod tests {
     use super::*;
     use crate::animals::Random;
+    use crate::chunk::all_columns;
     use crate::fish;
     use crate::generate::{self, WATER_LEVEL};
     use crate::torus::AROUND;
@@ -801,7 +802,7 @@ mod tests {
                     let cell = (pos.x * cells + x, pos.z * cells + z);
                     assert_eq!(land.tree(cell.0, cell.1), generated.tree(cell.0, cell.1));
                 }
-                for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z))) {
+                for (x, z) in pos.columns() {
                     assert_eq!(land.is_wet(x, z), generated.is_wet(x, z));
                     if land.is_wet(x, z) {
                         assert_eq!(land.level(x, z), generated.level(x, z));
@@ -880,7 +881,7 @@ mod tests {
         old.extend([WATER_LEVEL as u8, 255]);
         (0..SIZE * SIZE).for_each(|i| old.extend([0, i as u8 / 2, 1, 254 - i as u8 / 2]));
         let loaded = unpack(&old).unwrap();
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             assert_eq!((loaded.top(x, z), loaded.level(x, z)), ((x * SIZE + z) / 2, WATER_LEVEL));
         }
         assert!(unpack(&old[..old.len() - 2]).is_none());

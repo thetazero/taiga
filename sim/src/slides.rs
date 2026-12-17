@@ -7,7 +7,7 @@
 //! loaded again.
 
 use crate::FLAT_SIDES;
-use crate::chunk::{ChunkPos, SIZE};
+use crate::chunk::{ChunkPos, SIZE, nth_column};
 use crate::hash::{HashMap, HashSet};
 use crate::places::{Places, same};
 use crate::snow::{DEEPEST, STEEPEST, lets_snow_by};
@@ -64,7 +64,7 @@ pub(crate) struct Slopes {
 }
 
 fn index(p: IVec3) -> usize {
-    (p.x.rem_euclid(SIZE) * SIZE + p.z.rem_euclid(SIZE)) as usize
+    nth_column(p.x, p.z)
 }
 
 impl Slopes {

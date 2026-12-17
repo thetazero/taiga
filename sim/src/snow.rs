@@ -3,7 +3,7 @@
 
 use crate::FLAT_SIDES;
 use crate::block::Table;
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
 use crate::hash::HashSet;
 use crate::heat::Heat;
@@ -338,7 +338,7 @@ impl World {
     fn settle_chunk(&mut self, pos: ChunkPos) {
         let Some(chunk) = self.chunks.get(&pos).cloned() else { return };
         let mut lying: Vec<IVec3> = self.buried_in(pos).into_keys().collect();
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             let column = chunk.column(x, z).iter().enumerate().filter(|(_, b)| b.lying_snow().is_some());
             lying.extend(column.map(|(y, _)| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z)));
         }
@@ -437,7 +437,7 @@ impl World {
             block != Block::Air
                 && (!lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
         };
-        let mut down = chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE)).iter().enumerate().rev();
+        let mut down = chunk.under_sky(x, z).iter().enumerate().rev();
         down.find(|&at| stops(at)).map_or(0, |(y, _)| y as i32)
     }
 
@@ -639,7 +639,7 @@ impl World {
         }
         if self.changed.contains_key(&pos) {
             self.settle_chunk(pos);
-            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            for (x, z) in all_columns() {
                 self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
             }
         }
@@ -721,12 +721,12 @@ impl World {
     pub(crate) fn log_changes_since(&mut self, pos: ChunkPos, blocks: &Chunk, buried: &Places<IVec3, u8>) {
         let origin = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let Some(chunk) = self.chunks.get(&pos) else { return };
-        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
+        let columns = all_columns();
         let mut changed: HashSet<_> = columns.filter(|&(x, z)| !chunk.has_same_column(blocks, x, z)).collect();
         let buried_now = self.buried_in(pos);
         for p in buried.keys().chain(buried_now.keys()) {
             if buried.get(p) != buried_now.get(p) {
-                changed.insert((p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE)));
+                changed.insert(in_chunk(p.x, p.z));
             }
         }
         let part = |v: i32| if v == 0 || v == SIZE - 1 { v } else { SIZE / 2 };
@@ -848,9 +848,9 @@ impl World {
     /// Melt the snow in a chunk that's under something, from the top of each pile of it. Returns whether there was any.
     fn melt_covered(&mut self, pos: ChunkPos, melt: Melt, turn: u32) -> bool {
         let mut tops = Vec::new();
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z))) {
+        for (x, z) in pos.columns() {
             let under = self.under_snow(IVec3::new(x, self.highest(x, z), z));
-            let column = self.chunks[&pos].column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+            let column = self.chunks[&pos].column(x, z);
             let below = column.iter().enumerate().take(under.y.max(0) as usize);
             // Most of it is ground.
             let may_hold = below.filter(|(_, b)| b.lying_snow().is_some() || b.stands_in_snow());

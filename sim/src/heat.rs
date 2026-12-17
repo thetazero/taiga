@@ -27,7 +27,7 @@ mod sideways;
 mod water;
 
 pub(crate) use flames::{FIRE_HEAT, Hit, PLAYER_HEAT, TORCH_HEAT, hit_by};
-pub(crate) use ground::{Far, Ground, index};
+pub(crate) use ground::{Far, Ground};
 pub use passing::lets_air_by;
 pub(crate) use passing::{AIR_RESISTANCE, SIDES, WATER_MASS};
 pub use rooms::{Room, Spread, spread};

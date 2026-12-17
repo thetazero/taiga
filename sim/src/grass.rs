@@ -4,7 +4,7 @@
 //!
 //! The ground itself is different: what grows on it spreads onto bare earth, and that's a change like any other.
 
-use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{ChunkPos, HEIGHT, SIZE, all_columns};
 use crate::climate::warmth;
 use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};
@@ -168,7 +168,7 @@ impl World {
 
     /// The highest block in a column that isn't leaves or glass, if it's bare earth that something could grow on.
     fn bare_earth(&self, x: i32, z: i32) -> Option<IVec3> {
-        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x, z);
         let y = column.iter().take(HEIGHT as usize - 1).rposition(|b| b.shades())?;
         let above = column.get(y + 1).copied().unwrap_or_default();
         let free = above == Block::Air || above.is_leaves() || (above.is_plant() && above.snowy_grass().is_none());
@@ -178,7 +178,7 @@ impl World {
 
     /// Grass, moss and lichen spread onto bare earth in a chunk, as far as they should have by now.
     fn spread_grass(&mut self, pos: ChunkPos) {
-        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z)));
+        let columns = pos.columns();
         let mut bare: Vec<_> = columns.filter_map(|(x, z)| self.bare_earth(x, z)).collect();
         // What one becomes spreads on from there.
         loop {
@@ -228,7 +228,7 @@ impl World {
         let room = |b: Block| b == Block::Air || b.is_tall_grass();
         let chunk = &self.chunks[&pos];
         let mut grown = Vec::new();
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             let column = IVec3::new(pos.x * SIZE + x, 0, pos.z * SIZE + z);
             if !grows(self.seed(), column.x, column.z) {
                 continue;

@@ -94,7 +94,7 @@ pub(crate) fn shines_on(world: &World, from: impl Into<Point>, direction: Vec3, 
     let from = from.into();
     let mut left = 1.0;
     let mut in_glass = false;
-    let blocks = Lookup::new(world, from.floor().as_ivec3());
+    let blocks = Lookup::new(world);
     for step in march(from, direction, reach) {
         // Most of it is air.
         let block = blocks.at(step.pos).unwrap_or(Block::Air);
@@ -120,7 +120,7 @@ impl World {
     /// at any angle, and snow on those, but not through a roof.
     pub(crate) fn open_to_sun(&self, p: IVec3) -> f32 {
         let Some(chunk) = self.chunk(ChunkPos::of_block(p.x, p.z)) else { return 1.0 };
-        let column = chunk.under_sky(p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+        let column = chunk.under_sky(p.x, p.z);
         let (mut open, mut in_glass) = (1.0, false);
         for &block in column.iter().skip((p.y + 1).max(0) as usize) {
             if !block.lets_daylight_by() {

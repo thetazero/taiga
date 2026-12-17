@@ -403,7 +403,7 @@ impl World {
         for (p, block) in planted {
             if self.growing_in(p.x, p.z).is_none() {
                 let ground = p - IVec3::Y;
-                let on = chunk.get(p.x.rem_euclid(SIZE), ground.y.max(0), p.z.rem_euclid(SIZE));
+                let on = chunk.at(ground.with_y(ground.y.max(0)));
                 let species = Species::of_sapling(block, on).expect("it's a sapling");
                 self.add_growing(Growing { ground, species, stage: Stage::Sapling, age: 0.0, height: 0 });
             }
@@ -528,7 +528,7 @@ impl World {
     fn daylight(&self, p: IVec3) -> f32 {
         let is_open = |x: i32, z: i32, roof: bool| {
             let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return true };
-            let column = chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+            let column = chunk.under_sky(x, z);
             !column
                 .iter()
                 .skip(p.y.max(0) as usize)
@@ -561,7 +561,7 @@ impl World {
             let random = |salt: u32| place_hash(seed ^ salt, pos.x * SIZE + i, pos.z * SIZE) as i32 & 0xFFFF;
             let (x, z) = (pos.x * SIZE + random(0x5EED) % SIZE, pos.z * SIZE + random(0x5EEE) % SIZE);
             let Some(chunk) = self.chunk(pos) else { return };
-            let column = chunk.column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+            let column = chunk.column(x, z);
             let is_over = |b: &Block| b.has_room() || b.is_leaves();
             let Some(y) = column.iter().rposition(|b| !is_over(b)) else { continue };
             let foot = IVec3::new(x, y as i32 + 1, z);

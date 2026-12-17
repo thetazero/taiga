@@ -282,9 +282,8 @@ mod tests {
         let c = all(1)[0].clone();
         let (x, z) = (c.middle.x as i32, c.middle.y as i32);
         let chunk = generate::generate(1, ChunkPos::of_block(x, z));
-        let (cx, cz) = (x.rem_euclid(crate::chunk::SIZE), z.rem_euclid(crate::chunk::SIZE));
         let top = generate::ground(1, x, z);
-        let ore = (top - 6..top).filter(|&y| chunk.get(cx, y, cz) == Block::IronOre).count();
+        let ore = (top - 6..top).filter(|&y| chunk.at(glam::IVec3::new(x, y, z)) == Block::IronOre).count();
         assert!(ore >= 2, "{ore}");
         assert_eq!((density(0.0), density(1.0)), (DENSE, 0.0));
         assert!(ore_in(&c, 0.0) > 0.5 && ore_in(&c, 1.5) == 0.0);
