@@ -268,7 +268,7 @@ fn add_piece(out: &mut Vec<Vertex>, item: Item, patch: Patch, half: Vec3, lit: L
         out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let uv = [if r > 0 { left + width } else { left }, if u < 0 { top + height } else { top }];
             let pos = place(half * (face + right * r + up * u).as_vec3());
-            lit.times(face_light).vertex(pos, textures::corner(uv, layer))
+            lit.times(face_light).vertex(pos, uv, layer)
         }));
     }
 }

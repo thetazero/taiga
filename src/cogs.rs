@@ -80,7 +80,7 @@ fn add_bar(out: &mut Vec<Vertex>, way: f32, up: f32, lit: Lit, place: impl Fn(Ve
 fn add_millstone(out: &mut Vec<Vertex>, side: IVec3, angle: f32, lit: Lit, middle: Vec3) {
     let [stone, wood, boards] = [Block::Mill, Block::SpruceLog, Block::Planks].map(|block| textures::layer(block, 0));
     let to_side = (side.x as f32).atan2(side.z as f32);
-    let add = |out: &mut Vec<Vertex>, turn: f32, min: Vec3, max: Vec3, layer: u8| {
+    let add = |out: &mut Vec<Vertex>, turn: f32, min: Vec3, max: Vec3, layer: u16| {
         let turn = Mat3::from_rotation_y(turn + angle);
         add_box(out, min, max, layer, lit, |p| middle + turn * (p - 0.5));
     };

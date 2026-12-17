@@ -30,6 +30,20 @@ pub struct Vertex {
     pub level: [u8; 4],
 }
 
+impl Vertex {
+    /// Its texture.
+    pub fn layer(&self) -> u16 {
+        let [u, v, low, _] = self.tex;
+        textures::from_corner([u, v, low]).1
+    }
+
+    fn set_layer(&mut self, layer: u16) {
+        let [u, v, low, light] = self.tex;
+        let [u, v, low] = textures::corner(textures::from_corner([u, v, low]).0, layer);
+        self.tex = [u, v, low, light];
+    }
+}
+
 /// Added to a vertex's v: it moves with the leaves of a tree in the wind, or it's on the leaf of a door.
 pub const SWAYS: u8 = 1 << 5;
 pub const SWINGS: u8 = 2 << 5;
@@ -46,7 +60,8 @@ pub struct Lit {
 }
 
 impl Lit {
-    pub fn vertex(self, pos: Vec3, [u, v, layer]: [u8; 3]) -> Vertex {
+    pub fn vertex(self, pos: Vec3, uv: [u8; 2], layer: u16) -> Vertex {
+        let [u, v, layer] = textures::corner(uv, layer);
         Vertex { pos: pos.to_array(), tex: [u, v, layer, (self.shade * 255.0) as u8], level: self.level.bytes() }
     }
 
@@ -135,8 +150,8 @@ impl Neighborhood {
                         add_block(&mut mesh, &blocks, self.pos, p, block, buried.unwrap_or(0));
                         if block.is_log() && self.stripped.contains(&at) {
                             let bark = textures::layer(block, 0);
-                            for vertex in mesh.solid[start..].iter_mut().filter(|v| v.tex[2] == bark) {
-                                vertex.tex[2] = textures::stripped(block);
+                            for vertex in mesh.solid[start..].iter_mut().filter(|v| v.layer() == bark) {
+                                vertex.set_layer(textures::stripped(block));
                             }
                         }
                         if blocks.moves_in_wind(p, block) {
@@ -626,7 +641,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
                     let lit = eighth_light(blocks, front, out, right * r, up * u).times(face_light);
                     let lit = if block.in_spruce() == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
                     let [a, b] = [a + r, -b - u].map(|n| (n + 2) as u8 * (GRID as u8 / 4));
-                    lit.vertex(pos, textures::corner(if across { [b, a] } else { [a, b] }, layer))
+                    lit.vertex(pos, if across { [b, a] } else { [a, b] }, layer)
                 });
             }
             continue;
@@ -660,7 +675,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             };
             let lit = if block.in_spruce() == Block::Window { shining(lit, blocks.light.get(p)) } else { lit };
             let [a, b] = [pixels(r > 0), pixels(u < 0)];
-            lit.vertex(pos, textures::corner(if across { [b, a] } else { [a, b] }, layer))
+            lit.vertex(pos, if across { [b, a] } else { [a, b] }, layer)
         });
     }
 }
@@ -719,7 +734,8 @@ fn add_layers(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: 
             }
             light.times(face_light).vertex(
                 center + half * (out + right * r + up * u).as_vec3(),
-                [pixels(r > 0), pixels(u < 0), textures::layer(block, out.y)],
+                [pixels(r > 0), pixels(u < 0)],
+                textures::layer(block, out.y),
             )
         }));
     }
@@ -745,7 +761,7 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
             for up in [1.0, -1.0] {
                 mesh.solid.extend([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
                     let pos = base + Vec3::new(r * 0.5 * size, y, -u * up * 0.5 * size);
-                    lit.times(0.66 + y).vertex(pos, [pixels(r > 0.0), pixels(u < 0.0), textures::SHRUB_TOP])
+                    lit.times(0.66 + y).vertex(pos, [pixels(r > 0.0), pixels(u < 0.0)], textures::SHRUB_TOP)
                 }));
             }
         }
@@ -753,7 +769,7 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
     for side in [Vec3::new(CROSS, 0.0, CROSS), Vec3::new(CROSS, 0.0, -CROSS)] {
         for side in [side, -side] {
             mesh.solid.extend([(-1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
-                lit.vertex(base + side * r + Vec3::Y * u * height, [pixels(r > 0.0), pixels(u == 0.0), layer])
+                lit.vertex(base + side * r + Vec3::Y * u * height, [pixels(r > 0.0), pixels(u == 0.0)], layer)
             }));
         }
     }
@@ -772,7 +788,7 @@ fn add_web(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
     for (right, up) in sheets {
         for right in [right, -right] {
             mesh.solid.extend([(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(r, u): (f32, f32)| {
-                lit.vertex(middle + right * r + up * u, [pixels(r > 0.0), pixels(u < 0.0), layer])
+                lit.vertex(middle + right * r + up * u, [pixels(r > 0.0), pixels(u < 0.0)], layer)
             }));
         }
     }
@@ -782,7 +798,7 @@ fn add_web(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
 const PIECE_LIGHT: [f32; 4] = [0.92, 1.0, 1.0, 0.92];
 
 /// Scattered rocks or sticks, cell by cell.
-fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, lit: Lit) {
+fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u16, lit: Lit) {
     let cells: Vec<_> = (0..GRID.pow(3))
         .map(|i| IVec3::new(i / GRID / GRID, i / GRID % GRID, i % GRID))
         .map(|cell| litter.piece_in(cell))
@@ -823,9 +839,10 @@ fn add_litter(mesh: &mut Mesh, litter: Litter, layer: u8, lit: Lit) {
                     let base = line.as_vec3() + 0.5 + (out - right - up).as_vec3() * 0.5;
                     mesh.solid.extend([(from, 0), (to, 0), (to, 1), (from, 1)].map(|(r, u)| {
                         let pos = (base + (right * r + up * u).as_vec3()) / GRID as f32;
+                        let [u, v, layer] = textures::corner([r as u8, (GRID - row - u) as u8], layer);
                         Vertex {
                             pos: (litter.corner() + pos).to_array(),
-                            tex: [r as u8, (GRID - row - u) as u8, layer, light],
+                            tex: [u, v, layer, light],
                             level: lit.level.bytes(),
                         }
                     }));
@@ -860,10 +877,10 @@ fn add_thin_log(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
         mesh.solid.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
             let [a, b] = [along(right, r > 0), along(up, u < 0)];
             // The bark of one on its side runs across the face.
-            let texture = if right.abs() == axis { [b, a, layer] } else { [a, b, layer] };
+            let uv = if right.abs() == axis { [b, a] } else { [a, b] };
             // Its ends aren't quite at the edge, where snow around it ends too.
             let inset = if is_end { out.as_vec3() * 0.003 } else { Vec3::ZERO };
-            light.times(face_light).vertex(center + half * (out + right * r + up * u).as_vec3() - inset, texture)
+            light.times(face_light).vertex(center + half * (out + right * r + up * u).as_vec3() - inset, uv, layer)
         }));
     }
 }
@@ -925,7 +942,7 @@ fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
             push_face(&mut mesh.solid, |r, u| {
                 let at = side + half * (right * r + up * u).as_vec3();
                 let uv = [if r > 0 { width } else { left }, if u < 0 { height } else { top }];
-                light(at).times(face_light).vertex(base + at, textures::corner(uv, layer))
+                light(at).times(face_light).vertex(base + at, uv, layer)
             });
         }
     }
@@ -975,7 +992,7 @@ fn add_campfire(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     bed(0.27, 0.03, 0.4);
     bed(0.16, 0.08, 1.1);
     for (i, piece) in shape::fire_pieces(at).iter().enumerate() {
-        let mut add = |from: f32, to: f32, wide: f32, layer: u8, lit: Lit| {
+        let mut add = |from: f32, to: f32, wide: f32, layer: u16, lit: Lit| {
             let half = piece.half_width * wide;
             let (min, max) = (Vec3::Y * from - half, Vec3::Y * to + half);
             add_box(&mut mesh.solid, min, max, layer, lit, |p| middle + piece.place + piece.turn * p);
@@ -1035,7 +1052,7 @@ pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: im
 
 /// A box of boards, with a rim around the top. What's in it is drawn by `crates.rs`.
 fn crate_boxes(out: &mut Vec<Vertex>, wood: Wood, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, shade: f32| {
         add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
     };
     let (boards, posts) = (textures::layer(wood.planks(), 0), textures::trim(wood));
@@ -1055,7 +1072,7 @@ fn crate_boxes(out: &mut Vec<Vertex>, wood: Wood, light: Lit, place: impl Fn(Vec
 
 /// A closed box with a lid, two straps around it, and a knob on either side.
 fn chest_boxes(out: &mut Vec<Vertex>, wood: Wood, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, shade: f32| {
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, shade: f32| {
         add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
     };
     let (boards, dark) = (textures::layer(wood.planks(), 0), textures::trim(wood));
@@ -1076,7 +1093,7 @@ pub fn add_beam(
     a: Vec3,
     b: Vec3,
     thick: f32,
-    layer: u8,
+    layer: u16,
     lit: Lit,
     place: impl Fn(Vec3) -> Vec3,
 ) {
@@ -1086,7 +1103,7 @@ pub fn add_beam(
 }
 
 /// A box from corner to corner, put in the world by `place`.
-pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u16, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     for face in FACES {
         add_side(out, [min, max], face, layer, from_corner([min, max], face), lit, &place);
     }
@@ -1121,7 +1138,7 @@ fn add_side(
     out: &mut Vec<Vertex>,
     [min, max]: [Vec3; 2],
     (face, right, up, face_light): Face,
-    layer: u8,
+    layer: u16,
     [(left, width), (top, height)]: [(u8, u8); 2],
     lit: Lit,
     place: impl Fn(Vec3) -> Vec3,
@@ -1129,7 +1146,8 @@ fn add_side(
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
     out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
         let pos = place(center + half * (face + right * r + up * u).as_vec3());
-        lit.times(face_light).vertex(pos, [if r > 0 { width } else { left }, if u < 0 { height } else { top }, layer])
+        let uv = [if r > 0 { width } else { left }, if u < 0 { height } else { top }];
+        lit.times(face_light).vertex(pos, uv, layer)
     }));
 }
 
@@ -1167,7 +1185,7 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
                 let pos = base + center + (out + right * r + up * u).as_vec3() * 0.25;
                 let lit = eighth_light(blocks, front, out, right * r, up * u).times(face_light);
                 let uv = [if r > 0 { width } else { left }, if u < 0 { height } else { top }];
-                lit.vertex(pos, textures::corner(uv, layer))
+                lit.vertex(pos, uv, layer)
             });
         }
     }
@@ -1203,7 +1221,7 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
                 let front = 2 * p + (front * 2.0).floor().as_ivec3();
                 let lit = eighth_light(blocks, front, out, right * r, up * u).times(face_light);
                 let layer = textures::layer(Block::Snow, out.y);
-                lit.vertex(base + pos, [if r > 0 { width } else { left }, if u < 0 { height } else { top }, layer])
+                lit.vertex(base + pos, [if r > 0 { width } else { left }, if u < 0 { height } else { top }], layer)
             });
         }
     }
@@ -1215,10 +1233,10 @@ fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
     let hung = Hung::new(block, |to| blocks.get(p + to));
     let Hung { open, is_top, has_top, out, .. } = hung;
     let base = (origin + p).as_vec3();
-    let mut add_part = |part: Part, layer: u8, lit: Lit| {
+    let mut add_part = |part: Part, layer: u16, lit: Lit| {
         add_box(&mut mesh.solid, part.min, part.max, layer, lit, |p| base + p);
     };
-    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, lit: Lit| {
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, lit: Lit| {
         add_part(hung.place(min.into(), max.into()), layer, lit);
     };
     // There's no light in a closed door, so each half of its thickness is lit from that side.
@@ -1248,10 +1266,10 @@ fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
     // The leaf, as if it were closed: how far from the hinges, up, and out from the middle of the boards.
     const THICK: f32 = shape::LEAF;
     let leaf = mesh.solid.len();
-    let mut add_part = |part: Part, layer: u8, lit: Lit| {
+    let mut add_part = |part: Part, layer: u16, lit: Lit| {
         add_box(&mut mesh.solid, part.min, part.max, layer, lit, |p| base + p);
     };
-    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8, lit: Lit| {
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, lit: Lit| {
         add_part(hung.place_on_leaf(min.into(), max.into()), layer, lit);
     };
     for front in [false, true] {
@@ -1286,7 +1304,7 @@ fn add_trapdoor(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block
     let (boards, frame, iron) = (textures::layer(block, 0), textures::trim(wood), textures::CHAR);
     // What's over a shut one doesn't light what's under it.
     let (over, under) = (plain_light(blocks, p + IVec3::Y), plain_light(blocks, p));
-    let mut add = |min: [f32; 3], max: [f32; 3], layer: u8| {
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16| {
         let Part { min, max, .. } = trapdoor.place(min.into(), max.into());
         for face in FACES {
             let lit = if face.0 == IVec3::Y && !trapdoor.open { over } else { under };

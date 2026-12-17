@@ -11,9 +11,9 @@ use taiga_sim::heat::lets_air_by;
 use taiga_sim::{Block, Sim, World};
 
 /// Instead of a texture: steel that's darker than the rest, for what's around and between that.
-const TRIM: u8 = u8::MAX;
+const TRIM: u16 = u16::MAX;
 
-fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u16, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let (layer, lit) = if layer == TRIM { (textures::STEEL, lit.times(0.5)) } else { (layer, lit) };
     mesh::add_box(out, min, max, layer, lit, place);
 }
@@ -69,12 +69,12 @@ struct Builder<'a, P> {
 }
 
 impl<P: Fn(Vec3) -> Vec3 + Copy> Builder<'_, P> {
-    fn add(&mut self, min: [f32; 3], max: [f32; 3], layer: u8) {
+    fn add(&mut self, min: [f32; 3], max: [f32; 3], layer: u16) {
         add_box(self.out, min.into(), max.into(), layer, self.lit, self.place);
     }
 
     /// Something round, from one point to another.
-    fn round(&mut self, from: Vec3, to: Vec3, radius: f32, layer: u8) {
+    fn round(&mut self, from: Vec3, to: Vec3, radius: f32, layer: u16) {
         let (turn, long) = (Quat::from_rotation_arc(Vec3::Z, (to - from).normalize()), from.distance(to));
         let wide = radius * (FRAC_PI_4 / 2.0).tan();
         for i in 0..4 {

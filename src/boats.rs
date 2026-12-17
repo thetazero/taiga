@@ -60,11 +60,11 @@ fn cuts(boat: &Boat, i: usize) -> [Cut; 3] {
 }
 
 /// Seen from both sides.
-fn add_sheet(out: &mut Vec<Vertex>, corners: [Vec3; 4], layer: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+fn add_sheet(out: &mut Vec<Vertex>, corners: [Vec3; 4], layer: u16, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let wide = (corners[0].distance(corners[1]) * 16.0).round().clamp(1.0, 16.0) as u8;
     let high = (corners[1].distance(corners[2]) * 16.0).round().clamp(1.0, 16.0) as u8;
     let uv = [[0, high], [wide, high], [wide, 0], [0, 0]];
-    let face = [0, 1, 2, 3].map(|i| lit.vertex(place(corners[i]), [uv[i][0], uv[i][1], layer]));
+    let face = [0, 1, 2, 3].map(|i| lit.vertex(place(corners[i]), uv[i], layer));
     out.extend(face);
     out.extend(face.into_iter().rev());
 }

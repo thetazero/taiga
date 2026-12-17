@@ -98,7 +98,7 @@ fn ends(out: &mut Vec<Vertex>, links: [Link; 2], lit: Lit, place: impl Fn(Vec3) 
     let (wood, steel) = (textures::layer(Block::SpruceLog, 0), textures::metal(Metal::Steel));
     let (min, max) = CAR_FRAME;
     for (side, link) in [-1.0f32, 1.0].into_iter().zip(links) {
-        let mut out_to = |x: [f32; 2], y: [f32; 2], from: f32, to: f32, layer: u8, shade: f32| {
+        let mut out_to = |x: [f32; 2], y: [f32; 2], from: f32, to: f32, layer: u16, shade: f32| {
             let (from, to) = (side * (max.z + from), side * (max.z + to));
             let (from, to) = (Vec3::new(x[0], y[0], from.min(to)), Vec3::new(x[1], y[1], from.max(to)));
             add_box(out, from, to, layer, lit.times(shade), &place);
@@ -121,7 +121,7 @@ fn car(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let (min, max) = CAR_FRAME;
     let deck = max.y - 0.07;
     car_wheels(out, steel, lit, &place);
-    let mut add = |from: [f32; 3], to: [f32; 3], layer: u8, shade: f32| {
+    let mut add = |from: [f32; 3], to: [f32; 3], layer: u16, shade: f32| {
         add_box(out, Vec3::from(from), Vec3::from(to), layer, lit.times(shade), &place);
     };
     for x in [-0.9, -0.24, 0.14, 0.8] {
@@ -147,7 +147,7 @@ fn car(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
 }
 
 /// Those of a train car, which are round, and its axles.
-fn car_wheels(out: &mut Vec<Vertex>, metal: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+fn car_wheels(out: &mut Vec<Vertex>, metal: u16, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let high = CAR_WHEEL + 0.01;
     for z in [-CAR_AXLE, CAR_AXLE] {
         let (from, to) = (Vec3::new(-0.39, high - 0.04, z - 0.04), Vec3::new(0.39, high + 0.04, z + 0.04));
@@ -159,7 +159,7 @@ fn car_wheels(out: &mut Vec<Vertex>, metal: u8, lit: Lit, place: impl Fn(Vec3) -
 }
 
 /// One with eight sides, around its middle.
-pub fn wheel(out: &mut Vec<Vertex>, radius: f32, metal: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+pub fn wheel(out: &mut Vec<Vertex>, radius: f32, metal: u16, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     for i in (0..4).map(|i| i as f32) {
         let turn = Quat::from_rotation_x(i * FRAC_PI_4);
         let half = Vec3::new(0.045 - i * 0.003, radius, radius * (FRAC_PI_4 / 2.0).tan());
@@ -168,7 +168,7 @@ pub fn wheel(out: &mut Vec<Vertex>, radius: f32, metal: u8, lit: Lit, place: imp
 }
 
 /// On two axles that are so far from the middle.
-fn wheels(out: &mut Vec<Vertex>, axle: f32, metal: u8, rim: u8, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
+fn wheels(out: &mut Vec<Vertex>, axle: f32, metal: u16, rim: u16, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     for z in [-axle, axle] {
         add_box(out, Vec3::new(-0.38, 0.11, z - 0.025), Vec3::new(0.38, 0.16, z + 0.025), metal, lit, &place);
     }
@@ -185,7 +185,7 @@ fn wheels(out: &mut Vec<Vertex>, axle: f32, metal: u8, rim: u8, lit: Lit, place:
 fn frame(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let [boards, wood] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
     let (min, max) = FRAME;
-    let mut add = |from: [f32; 3], to: [f32; 3], layer: u8| {
+    let mut add = |from: [f32; 3], to: [f32; 3], layer: u16| {
         add_box(out, Vec3::from(from), Vec3::from(to), layer, lit, &place);
     };
     let deck = max.y - 0.07;
@@ -218,7 +218,7 @@ fn cart(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let [boards, wood] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
     let metal = textures::metal(Metal::Copper);
     let (min, max) = CART_FRAME;
-    let mut add = |from: [f32; 3], to: [f32; 3], layer: u8| {
+    let mut add = |from: [f32; 3], to: [f32; 3], layer: u16| {
         add_box(out, Vec3::from(from), Vec3::from(to), layer, lit, &place);
     };
     let deck = max.y - 0.07;

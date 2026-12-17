@@ -311,7 +311,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, i
         figure::paint_eyes(out, lit, |p| pose.place(Limb::Head, p + Vec3::Z * 0.005));
     }
     for vertex in &mut out[start..] {
-        let is_bare = vertex.tex[2] == crate::textures::FACE;
+        let is_bare = vertex.layer() == crate::textures::FACE;
         vertex.level[3] = if is_bare { thermal::BODY } else { thermal::MITTEN };
     }
     if who.sleep.is_none() {

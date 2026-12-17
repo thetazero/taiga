@@ -11,29 +11,29 @@ use taiga_sim::animals::Kind;
 use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Sim, TICK};
 
-const HARE: u8 = FUR[0];
-const DEER: u8 = FUR[1];
-const WOLF: u8 = FUR[2];
-const PALE: u8 = FUR[3];
-const DARK: u8 = FUR[4];
-const RAT: u8 = FUR[5];
-const SKIN: u8 = FUR[6];
-const PLUMAGE: u8 = FUR[7];
-const RUST: u8 = FUR[8];
-const BEAR: u8 = FUR[9];
-const SCALES: u8 = FUR[10];
-const FIN: u8 = FUR[11];
-const BEAVER: u8 = FUR[12];
-const PADDLE: u8 = FUR[13];
-const OWL: u8 = FUR[14];
-const EAGLE: u8 = FUR[15];
-const BEAK: u8 = FUR[16];
-const YELLOW: u8 = FUR[17];
-const OLIVE: u8 = FUR[18];
-const PIKE: u8 = FUR[19];
-const SALMON: u8 = FUR[20];
-const BEETLE: u8 = FUR[21];
-const SALAMANDER: u8 = FUR[22];
+const HARE: u16 = FUR[0];
+const DEER: u16 = FUR[1];
+const WOLF: u16 = FUR[2];
+const PALE: u16 = FUR[3];
+const DARK: u16 = FUR[4];
+const RAT: u16 = FUR[5];
+const SKIN: u16 = FUR[6];
+const PLUMAGE: u16 = FUR[7];
+const RUST: u16 = FUR[8];
+const BEAR: u16 = FUR[9];
+const SCALES: u16 = FUR[10];
+const FIN: u16 = FUR[11];
+const BEAVER: u16 = FUR[12];
+const PADDLE: u16 = FUR[13];
+const OWL: u16 = FUR[14];
+const EAGLE: u16 = FUR[15];
+const BEAK: u16 = FUR[16];
+const YELLOW: u16 = FUR[17];
+const OLIVE: u16 = FUR[18];
+const PIKE: u16 = FUR[19];
+const SALMON: u16 = FUR[20];
+const BEETLE: u16 = FUR[21];
+const SALAMANDER: u16 = FUR[22];
 
 /// How much higher than where it is a goose on the water is drawn, in sixteenths of a block.
 const AFLOAT: f32 = 0.5;
@@ -131,15 +131,15 @@ impl Boxes {
 struct Part {
     min: [f32; 3],
     max: [f32; 3],
-    layer: u8,
+    layer: u16,
 }
 
-const fn part(min: [f32; 3], max: [f32; 3], layer: u8) -> Part {
+const fn part(min: [f32; 3], max: [f32; 3], layer: u16) -> Part {
     Part { min, max, layer }
 }
 
 /// The body, and how long and thick the legs are and how far from the middle, sideways and lengthwise.
-fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u8) {
+fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
     match kind {
         Kind::Hare => (
             const {
@@ -648,8 +648,8 @@ struct Wing {
     thick: f32,
     along: (f32, f32),
     height: f32,
-    layer: u8,
-    tip: u8,
+    layer: u16,
+    tip: u16,
     /// How fast it beats.
     beats: f32,
 }
