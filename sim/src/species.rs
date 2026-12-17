@@ -440,17 +440,17 @@ const ICE_DRAGON: Species = Species {
 };
 
 const CAVE_SPIDER: Species = Species {
-    // What else crawls about down there.
-    eats: &[Food::Plenty],
-    needs: 3.75,
-    // See `depths`: there are only those that there always were.
-    young: BORN,
+    // Salamanders run from them, and bats are only caught in their webs, and mostly get loose again.
+    eats: &[prey(Kind::Beetle), quick(Kind::Salamander, 0.8), quick(Kind::Bat, 0.7)],
+    // It mostly sits and waits.
+    needs: 0.25,
+    endures: 80.0,
+    hunts: Some(Hunt { catches: 0.001, hours: Hours::All, pack: false }),
+    // They're born in the nest: see `depths`.
+    young: Young { a_day: 0.004, ..BORN },
     lives: 150.0,
-    // It's never that cold where they are.
-    stands: -120.0,
-    fakes: &["finds enough to eat in the dark"],
     claws: Claws { tier: Tier::Firm, ..digs_at(0.4) },
-    ..USUAL
+    ..IN_CAVES
 };
 
 /// What keeps caves from staying empty once all in them died, as nothing walks from one to another. See
@@ -604,8 +604,7 @@ mod tests {
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");
             assert!(species.needs > 0.0, "{kind:?}");
             let others = !species.only_hunts();
-            // Spiders live for so long that they needn't.
-            assert!((hunts || others) && (species.young.a_day > 0.0 || species.lives > 100.0), "{kind:?}");
+            assert!((hunts || others) && species.young.a_day > 0.0, "{kind:?}");
         }
     }
 }

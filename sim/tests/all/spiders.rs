@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec3};
+use taiga_sim::young::Life;
 use taiga_sim::{Block, Input, Point, Sim, TICK, spiders};
 
 /// A cave in stone with a spider on its far wall, and the player behind planks, who stands on dirt.
@@ -18,7 +19,7 @@ fn cave() -> (Sim, IVec3) {
     for (y, z) in (0..=5).flat_map(|y| (-3..=3).map(move |z| (y, z))) {
         sim.world.set(feet + IVec3::new(3, y, z), Block::Planks);
     }
-    let spider = spiders::put_at(&sim.world, feet + IVec3::new(13, 3, 0), Vec3::NEG_X);
+    let spider = spiders::put_at(&sim.world, feet + IVec3::new(13, 3, 0), Vec3::NEG_X, Life::default());
     sim.animals.all.push(spider);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     (sim, feet)

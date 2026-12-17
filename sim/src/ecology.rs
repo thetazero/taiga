@@ -19,7 +19,7 @@ use crate::species::{Food, Site};
 use crate::torus::wrap_cell;
 use crate::young::Life;
 use crate::{Block, DAY, Flat, Land, Point, Weather, beavers, dragons, fish, geese, raptors, salmon};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -114,7 +114,10 @@ const GNATS: f32 = 2.25;
 /// day, grown. For every `ROOMY` blocks of floor in an empty cave, that's a beetle every 8 days, a bat every 12 and a
 /// salamander every 80. Those have young, so about half as many bats and beetles as usual live there after a year, and
 /// salamanders after two: see `report_emptied_caves`.
+/// Of the spiders that are missing in a nest, just as many do, so about a quarter of them are back after a year.
 const TURNS_UP: f32 = 0.0005;
+/// How well fed a spider is that turns up.
+const USUALLY_FED: f32 = 0.6;
 
 /// How much `Food::Tidbits` feed in the richest area, and besides that in one that's all woods.
 const TIDBITS: f32 = 200.0;
@@ -201,7 +204,7 @@ impl Kind {
             Kind::Bear => 14.0,
             // As far from its lair as it hunts.
             Kind::IceDragon => dragons::RANGE,
-            // It stays in its cave.
+            // It stays in its nest.
             Kind::CaveSpider => 0.0,
             Kind::Bat => 12.0,
             Kind::Beetle => 4.0,
@@ -392,6 +395,8 @@ pub(crate) struct Area {
     big_lake: f32,
     /// How many blocks of floor the caves under it have.
     cave: f32,
+    /// Where cave spiders live under it.
+    nests: Vec<SpiderNest>,
     /// How many old trees there are, for owls.
     old: f32,
     /// How many trees there are with each of `CROWNS`, for songbirds.
@@ -412,6 +417,7 @@ impl Area {
         };
         let mut plants = [Stock::default(); PLANTS];
         let floors = land.terrain.cave_floors(x, z, AREA as i32);
+        let nests = land.terrain.nests(x, z, AREA as i32);
         plants[Plant::Fungi as usize].grow = floors.iter().filter(|f| f.fungi).count() as f32;
         for plant in some(8).filter_map(|(x, z)| forage::grows(land, x, z)) {
             plants[plant as usize].grow += 64.0;
@@ -447,6 +453,7 @@ impl Area {
             lake,
             big_lake,
             cave: floors.len() as f32,
+            nests,
             old,
             leaves,
             snow: 0.0,
@@ -599,8 +606,6 @@ struct Scouted {
     beds: Option<Vec<Flat>>,
     /// Where a dragon lives there.
     lair: Option<Lair>,
-    /// Where cave spiders do, under it.
-    nests: Vec<SpiderNest>,
 }
 
 impl Scouted {
@@ -610,8 +615,7 @@ impl Scouted {
         let far = KNOWS_CAVE + AREA * std::f32::consts::FRAC_1_SQRT_2;
         let beds = find_beds.then(|| beds_near(land, area.middle.xz(), far));
         let lair = land.lair_near(area.middle.xz(), AREA).filter(|l| area_of(l.middle().xz()) == pos);
-        let nests = land.terrain.nests(pos.x * AREA as i32, pos.z * AREA as i32, AREA as i32);
-        Self { area, beds, lair, nests }
+        Self { area, beds, lair }
     }
 }
 
@@ -878,16 +882,19 @@ impl Ecology {
             self.add_to_rivers(found, time);
         }
         for pos in new {
-            let Scouted { mut area, beds, lair, nests } =
+            let Scouted { mut area, beds, lair } =
                 scouted.remove(&pos).unwrap_or_else(|| Scouted::new(&self.land, pos, false));
             area.snow = past.cover(area.middle.raw());
             area.trees.eat(area.trees.grow * (1.0 - left));
             let suits = Kind::ALL.map(|kind| area.suits(kind) * present(kind, &area, time));
+            let nests = area.nests.clone();
             self.areas.insert(pos, area);
             self.roamers.extend(lair.map(|lair| dragon_of(&lair, self.random.between(0.6, 1.0), time)));
             for nest in nests {
-                let pos = Point::from(nest.at.as_vec3() + 0.5).xz();
-                (0..nest.spiders).for_each(|_| self.arrive(Kind::CaveSpider, pos, 1.0, false));
+                for _ in 0..nest.spiders {
+                    let food = self.random.between(0.6, 1.0);
+                    self.arrive(Kind::CaveSpider, nest.middle(), food, false);
+                }
             }
             for (kind, count) in Kind::ALL.into_iter().zip(counts) {
                 let group = kind.group();
@@ -1063,6 +1070,7 @@ impl Ecology {
         if self.open {
             self.immigrate(time);
             self.turn_up(time);
+            self.turn_up_in_nests();
         }
     }
 
@@ -1086,6 +1094,22 @@ impl Ecology {
                     let at = self.somewhere(kind, pos);
                     self.arrive(kind, at, food, false);
                 }
+            }
+        }
+    }
+
+    /// The same of spiders, in each nest of which some are missing.
+    fn turn_up_in_nests(&mut self) {
+        let mut there: HashMap<IVec2, u32> = HashMap::default();
+        let cell = |p: Flat| p.floor().as_ivec2();
+        for r in self.roamers.iter().filter(|r| r.kind == Kind::CaveSpider) {
+            *there.entry(cell(r.pos)).or_default() += 1;
+        }
+        let nests: Vec<_> = self.areas.values().flat_map(|a| a.nests.iter().copied()).collect();
+        for nest in nests {
+            let here = there.get(&cell(nest.middle())).copied().unwrap_or(0);
+            if self.random.next() < TURNS_UP * nest.spiders.saturating_sub(here) as f32 {
+                self.arrive(Kind::CaveSpider, nest.middle(), USUALLY_FED, false);
             }
         }
     }
@@ -1946,6 +1970,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn spiders_far_away_hunt_what_lives_in_caves_and_starve_without() {
+        let mut e = Ecology::on(made::land(1));
+        let (pos, life) = (Vec2::ZERO.into(), Life::default());
+        let of = |kind: Kind, food: f32| Roamer {
+            kind,
+            pos,
+            food,
+            health: kind.health(),
+            hibernating: false,
+            life,
+            near: None,
+            carries: None,
+        };
+        for kind in Kind::IN_CAVES {
+            e.roamers = vec![of(Kind::CaveSpider, 0.3)];
+            e.roamers.extend(vec![of(kind, 1.0); 200]);
+            let fed = (0..400).any(|_| {
+                e.hunt(0.0);
+                e.roamers[0].food > 0.3
+            });
+            assert!(fed && e.roamers.len() == 200, "{kind:?}");
+        }
+        e.roamers = vec![of(Kind::CaveSpider, 0.3)];
+        let days = Kind::CaveSpider.species().endures * 0.3;
+        (0..(days / DAYS) as u32 + 2).for_each(|_| e.graze(0.0));
+        assert!(e.roamers[0].is_done());
+    }
+
     /// How many live in and around a deep cave system over the years, if nothing comes from elsewhere, or if it may: run
     /// it with `--ignored --nocapture`.
     #[test]
@@ -1955,7 +2008,9 @@ mod tests {
         let runs: Vec<_> = runs.map(|run| std::thread::spawn(move || (run, cave_numbers(run.0, run.1)))).collect();
         for run in runs {
             let ((seed, open), lines) = run.join().unwrap();
-            println!("seed {seed}, open {open}: year day bats beetles salamanders, fungi left, floor");
+            println!(
+                "seed {seed}, open {open}: year day bats beetles salamanders spiders+young (how fed), fungi left, floor"
+            );
             lines.iter().for_each(|line| println!("{line}"));
         }
     }
@@ -1966,7 +2021,9 @@ mod tests {
     fn report_emptied_caves() {
         let runs: Vec<_> = (1..=4).map(|seed| std::thread::spawn(move || (seed, refill(seed)))).collect();
         for (seed, lines) in runs.into_iter().map(|run| run.join().unwrap()) {
-            println!("seed {seed}: days since they were emptied, bats beetles salamanders, floor");
+            println!(
+                "seed {seed}: days since they were emptied, bats beetles salamanders spiders+young (how fed), floor"
+            );
             lines.iter().for_each(|line| println!("{line}"));
         }
     }
@@ -1981,10 +2038,11 @@ mod tests {
         let floor: f32 = e.areas.values().map(|a| a.cave).sum();
         let mut tell = |e: &Ecology, day: i32| {
             let [bats, beetles, salamanders] = Kind::IN_CAVES.map(|k| count(e)[k as usize]);
-            lines.push(format!("{day} {bats} {beetles} {salamanders}, {floor}"));
+            let spiders = count(e)[Kind::CaveSpider as usize];
+            lines.push(format!("{day} {bats} {beetles} {salamanders} {spiders}, {floor}"));
         };
         tell(&e, -1);
-        e.roamers.retain(|r| !r.kind.lives_in_caves());
+        e.roamers.retain(|r| !r.kind.lives_in_caves() && r.kind != Kind::CaveSpider);
         for day in 1..=96 {
             e.advance(&at, f64::from(day) * DAY, &Crowd::default());
             if day % 4 == 0 {
@@ -2005,11 +2063,15 @@ mod tests {
             e.advance(&at.into(), f64::from(step) * 4.0 * DAY, &Crowd::default());
             let numbers = count(&e);
             let [bats, beetles, salamanders] = Kind::IN_CAVES.map(|k| numbers[k as usize]);
+            let spiders = e.roamers.iter().filter(|r| r.kind == Kind::CaveSpider);
+            let (young, old): (Vec<_>, Vec<_>) = spiders.partition(|r| r.life.is_young());
+            let (young, grown) = (young.len(), old.len());
+            let fed = old.iter().map(|r| r.food).sum::<f32>() / grown as f32;
             let fungi = e.areas.values().map(|a| a.plants[Plant::Fungi as usize]);
             let (left, grow) = fungi.fold((0.0, 0.0), |(l, g), f| (l + f.left(), g + f.grow));
             let floor: f32 = e.areas.values().map(|a| a.cave).sum();
             lines.push(format!(
-                "{} {} {bats} {beetles} {salamanders}, {left:.0} of {grow:.0}, {floor}",
+                "{} {} {bats} {beetles} {salamanders} {grown}+{young} ({fed:.2}), {left:.0} of {grow:.0}, {floor}",
                 step / 6 + 1,
                 step % 6 * 4
             ));

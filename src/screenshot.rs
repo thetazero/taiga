@@ -943,7 +943,7 @@ pub fn take(options: &mut Options) {
         if kind == Kind::CaveSpider {
             let mut sides = [glam::Vec3::Y, glam::Vec3::X, glam::Vec3::Z].into_iter().flat_map(|side| [side, -side]);
             let up = sides.nth(options.spiders_on).unwrap_or(glam::Vec3::Y);
-            animal = spiders::put_at(&sim.world, animal.pos.floor().as_ivec3(), up);
+            animal = spiders::put_at(&sim.world, animal.pos.floor().as_ivec3(), up, animal.life);
             animal.yaw = yaw.to_radians();
         }
         if kind == Kind::IceDragon {

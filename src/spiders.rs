@@ -97,13 +97,13 @@ pub fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, spider: &Ani
     let curled = (dead_for / CURLS).min(1.0);
     let middle = spider.previous_pos.lerp(spider.pos, t).raw() + Vec3::Y * half;
     // How far its middle is from what it holds on to: less along a wall, as it's wider than high.
-    let off = up.abs().dot(Vec3::new(0.45, 0.36, 0.45));
+    let off = up.abs().dot(spider.off_wall());
     // A dead one lies on its back.
     let turn = spider.clings_as() * Quat::from_rotation_z(curled * TAU / 2.0);
-    let rises = mix(HIGH, 4.6, curled) / 16.0;
+    let size = spider.life.size(spider.kind);
+    let rises = mix(HIGH, 4.6, curled) / 16.0 * size;
     let foot = if spider.is_dead() { middle - Vec3::Y * half } else { middle - up * off };
     let pos = foot + if spider.is_dead() { Vec3::Y * rises } else { up * rises };
-    let size = spider.life.size(spider.kind);
     let shade = if sim.world.sees_sky(middle.floor().as_ivec3()) { 1.0 } else { 0.72 };
     let lit = Lit { shade, level: lights.at(middle) };
     let place =
@@ -152,7 +152,7 @@ mod tests {
         let p = IVec3::new(0, 90, 0);
         sim.world.prepare(0, 0);
         sim.world.set(p - up.as_ivec3(), Block::Stone);
-        let spider = spiders::put_at(&sim.world, p, up);
+        let spider = spiders::put_at(&sim.world, p, up, Default::default());
         assert_eq!(spider.crawl.up, up);
         let mut out = Vec::new();
         paint_one(&mut out, &sim, &Lights::default(), &spider, 1.0);

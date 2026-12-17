@@ -1,5 +1,5 @@
 //! What lives in caves, besides spiders. Fungi grow on the floors all year, from nothing. Giant beetles eat them, and bats
-//! eat the gnats that live on them; and salamanders eat both. How many there are is up to `ecology`, as for others.
+//! eat the gnats that live on them; and salamanders eat both. Spiders eat all of these: see `spiders`. How many there are is up to `ecology`, as for others.
 
 use crate::animals::{Animal, BACK_OFF, Kind, Random, SEES_PREY};
 use crate::body::GAP;
@@ -25,6 +25,8 @@ const HIGHEST: i32 = 28;
 /// How many seconds they hang in one place while they're out for gnats, and while they rest.
 const HANGS: (f32, f32) = (1.0, 6.0);
 const RESTS: (f32, f32) = (60.0, 240.0);
+/// How many seconds it takes one that flew into a web to get loose, about.
+const STRUGGLES: f32 = 60.0;
 /// Seconds until one that found no way looks again.
 const LOOKS_AGAIN: f32 = 2.0;
 /// How far from where it was it may turn up, in blocks.
@@ -93,8 +95,23 @@ impl World {
 impl Sim {
     /// It hangs from the ceiling, by day for long and at night only now and then, and flies off from whoever comes near.
     pub(crate) fn tick_bat(&mut self, bat: &mut Animal, threats: &[Creature]) {
+        let was_webbed = self.world.is_webbed(&bat.body());
         if bat.flight.is_some() {
-            return bat.fly(&self.world);
+            bat.fly(&self.world);
+            // One that got loose gets out of there.
+            if !was_webbed && self.world.is_webbed(&bat.body()) {
+                bat.flight = None;
+            }
+            return;
+        }
+        // It can't fly off from whoever comes, until it's loose.
+        if was_webbed {
+            if self.animals.random.next() >= TICK / STRUGGLES {
+                (bat.previous_pos, bat.velocity, bat.asleep) = (bat.pos, Vec3::ZERO, false);
+                bat.since_hit += TICK;
+                return;
+            }
+            (bat.until_flight, bat.until_turn) = (0.0, 0.0);
         }
         let hangs = bat.hangs_upside_down(&self.world);
         let tired = bat.is_tired(self.hour());
@@ -252,6 +269,27 @@ mod tests {
         sim.player.pos = center(middle - IVec3::new(9, 0, 9));
         assert!(until(&mut sim, 20.0, hangs));
         assert!(sim.animals.all[0].pos.distance(there) > 2.0);
+    }
+
+    #[test]
+    fn a_web_holds_a_bat_that_flies_into_it_until_it_gets_loose() {
+        let (mut sim, middle) = hall(9);
+        for y in 0..4 {
+            (-9..=9).for_each(|z| sim.world.set(middle + IVec3::new(3, y, z), Block::Web));
+        }
+        sim.animals.all.push(Animal::at(Kind::Bat, center(middle + IVec3::Y * 2)));
+        let mut bat = sim.animals.all[0].clone();
+        assert!(sim.fly_to(&mut bat, center(middle + IVec3::new(7, 2, 0)), 5.0, false));
+        sim.animals.all[0] = bat;
+        let is_caught = |sim: &mut Sim| {
+            let bat = &sim.animals.all[0];
+            bat.flight.is_none() && sim.world.is_webbed(&bat.body())
+        };
+        assert!(until(&mut sim, 5.0, is_caught), "it flew through");
+        let there = sim.animals.all[0].pos;
+        assert!(until(&mut sim, 10.0 * STRUGGLES, |sim| !is_caught(sim)));
+        assert!(sim.animals.all[0].pos.distance(there) < 1.0);
+        assert!(until(&mut sim, 20.0, |sim| !sim.world.is_webbed(&sim.animals.all[0].body())));
     }
 
     #[test]
