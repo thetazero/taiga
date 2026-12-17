@@ -134,7 +134,7 @@ fn bears_far_away_hibernate_in_caves_one_in_each() {
 /// A stream runs through a deep cave to a lake, which neither freezes, runs out nor fills the cave.
 #[test]
 fn water_in_deep_caves_stays_where_it_is() {
-    let systems = depths::near(1, 1415, -2479, 1);
+    let systems = depths::near(1, 1639, -4418, 1);
     let (system, water) = systems.iter().find_map(|s| Some((s, s.water.as_ref()?))).expect("one has a lake");
     let spring = water.springs[0].0;
     let mut sim = Sim::new(1, 3);
