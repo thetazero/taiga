@@ -108,7 +108,12 @@ impl Walker {
         self.previous_pos = self.pos;
     }
 
-    fn body(&self) -> Body {
+    /// That of as much snow.
+    pub(crate) fn weight(&self) -> f32 {
+        Block::Snow.weight() * WIDTH * WIDTH * TALL * self.formed
+    }
+
+    pub(crate) fn body(&self) -> Body {
         Body { pos: self.pos, width: WIDTH, height: STOOPS, sinks: 0 }
     }
 

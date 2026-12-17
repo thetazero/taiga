@@ -400,23 +400,17 @@ impl<'a> Digger<'a> {
     fn dig(mut self, cave: &Cave) -> Option<System> {
         let first = Place { at: self.back, floor: cave.back.y, radius: 5.0, height: 3.0 };
         self.places.push(first);
-        let down = self.go_down((self.back - cave.mouth.as_vec3().xz()).to_angle());
-        if down.is_none() {
-            eprintln!("DBG no way down, {} places", self.places.len());
-        }
-        down?;
+        self.go_down((self.back - cave.mouth.as_vec3().xz()).to_angle())?;
         // Not from higher up.
         let way_down = self.places.len() - 1;
         self.spread_out(way_down);
         if self.places.len() - way_down < FEWEST {
-            eprintln!("DBG few places: {}", self.places.len() - way_down);
             return None;
         }
         self.go_around(way_down);
         self.sink_shafts(way_down);
         let holds = self.leave_pillars();
         let walked = self.walked((cave.back.x, cave.back.z), cave.back.y);
-        eprintln!("DBG places {} holds {holds} walked {walked}", self.places.len() - way_down);
         if !holds || walked < WALKED {
             return None;
         }

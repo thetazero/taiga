@@ -12,5 +12,5 @@ mod strength;
 
 pub use fall::{Creak, FallingBlock};
 pub use frame::{Failing, REACH};
-pub(crate) use loads::add_up;
+pub(crate) use loads::Loads;
 pub(crate) use strength::LAYER;
