@@ -302,7 +302,8 @@ struct Digger<'a> {
     tops: &'a mut HashMap<(i32, i32), i32>,
 }
 
-/// What each block of rock weighs, and how much it carries, as in `structure`.
+/// What each block of rock weighs, and how much it carries, as in `stress`. This goes by about the same rules, only for rock,
+/// and leaves plenty of room: see `LOADED`.
 const WEIGHT: f32 = 2.6;
 const STRENGTH: f32 = 100.0;
 /// How much more what stands carries on top of it.
