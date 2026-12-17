@@ -38,7 +38,6 @@ pub mod crops;
 pub mod depths;
 mod digging;
 pub mod dragons;
-pub mod dripstone;
 pub mod driving;
 mod drops;
 pub mod ecology;

@@ -56,9 +56,6 @@ fn draw(file: &str, seed: u32, system: &System) {
     for hall in &system.hall_middles {
         println!("hall {hall} {:?}", areas::at(seed, hall.x, hall.z));
     }
-    if let Some((hall, _)) = system.dripping {
-        println!("stalactites {hall}");
-    }
     if let Some(water) = &system.water {
         println!("lake {}, from a spring at {}", water.lake, water.springs[0].0);
     }

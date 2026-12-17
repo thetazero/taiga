@@ -9,7 +9,6 @@ use crate::areas::{self, Area};
 use crate::cave_water::{self, CaveWater, Wet};
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::dripstone;
 use crate::generate::{ground, under_bridge};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
@@ -72,10 +71,8 @@ const SPIDERS: [u32; 2] = [3, 5];
 const NESTS_APART: f32 = 45.0;
 /// How likely one lives by itself in any other place.
 const LONERS: f32 = 0.08;
-/// How many systems have a hall full of stalactites and stalagmites.
-const DRIPPING: f32 = 0.3;
 /// How many systems have a stream and a lake, if there's room for them.
-const WET: f32 = 0.4;
+const WET: f32 = 0.6;
 /// How far around a column it's looked at how high the floor is for the ice on it, in blocks.
 const AROUND_IT: i32 = 2;
 /// How far from the middle of a nest webs are.
@@ -130,8 +127,6 @@ pub struct System {
     pub nests: Vec<SpiderNest>,
     /// The columns that one can walk by from place to place.
     ways: HashSet<(i32, i32)>,
-    /// The middle of the hall that's full of stalactites and stalagmites, if there's one, and how far that reaches.
-    pub dripping: Option<(IVec3, f32)>,
     pub water: Option<CaveWater>,
 }
 
@@ -142,8 +137,6 @@ struct Filled {
     on: Option<Block>,
     up: i32,
     layers: u8,
-    /// How far down stalactites hang.
-    down: i32,
 }
 
 impl System {
@@ -157,7 +150,6 @@ impl System {
             hall_middles: self.hall_middles.iter().map(|&p| p + by3).collect(),
             nests: self.nests.iter().map(|n| SpiderNest { at: n.at + by3, ..*n }).collect(),
             ways: self.ways.iter().map(|&(x, z)| (x + by.x, z + by.y)).collect(),
-            dripping: self.dripping.map(|(at, far)| (at + by3, far)),
             water: self.water.as_ref().map(|w| w.moved(by)),
         }
     }
@@ -178,21 +170,18 @@ impl System {
                     (bed..=top).for_each(|y| chunk.set(cx, y, cz, Block::Water));
                 }
                 let filled = self.filled(seed, (x, z), [floor, ceiling]);
-                let Filled { on, up, layers, down } = filled;
+                let Filled { on, up, layers } = filled;
                 let low = floor + up;
                 (floor..low).for_each(|y| chunk.set(cx, y, cz, on.unwrap_or_default()));
-                (ceiling + 1 - down..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Stalactite));
                 if layers > 0 {
                     chunk.set(cx, low, cz, Block::of_ice(layers));
                 }
-                if on == Some(Block::Stalagmite) {
-                    chunk.set(cx, floor - 1, cz, Block::Stone);
-                } else if let Some(lying) = lying.filter(|_| filled.is_bare() && self.wet((x, z), floor).is_none()) {
+                if let Some(lying) = lying.filter(|_| filled.is_bare() && self.wet((x, z), floor).is_none()) {
                     chunk.set(cx, floor, cz, lying);
                 }
-                for (y, block) in self.webs(seed, (x, z), floor, [low, ceiling - down]).into_iter().flatten() {
-                    // No eggs on the tip of a stalagmite.
-                    if y > low || filled.is_bare() || layers == 0 && block == Block::Web {
+                for (y, block) in self.webs(seed, (x, z), floor, [low, ceiling]).into_iter().flatten() {
+                    // Not in low ice.
+                    if y > low || layers == 0 {
                         chunk.set(cx, y, cz, block);
                     }
                 }
@@ -255,10 +244,6 @@ impl System {
 
     /// What the part of it is like that a column is in.
     fn area(&self, seed: u32, (x, z): (i32, i32)) -> Area {
-        let drips = |(at, far): (IVec3, f32)| ((at.x - x) as f32).hypot((at.z - z) as f32) < far;
-        if self.dripping.is_some_and(drips) {
-            return Area::Dripstone;
-        }
         match areas::at(seed, x, z) {
             // It's too warm for that by the water.
             Area::Ice if self.water.as_ref().is_some_and(|w| w.banks.contains(&(x, z))) => Area::Plain,
@@ -266,30 +251,24 @@ impl System {
         }
     }
 
-    /// What stands on the floor of a column, or hangs from its ceiling. Only ice is where one walks through.
+    /// What stands on the floor of a column. Only ice is where one walks through.
     fn filled(&self, seed: u32, at: (i32, i32), [floor, ceiling]: Span) -> Filled {
         if self.wet(at, floor).is_some() {
             return Filled::default();
         }
-        let in_hall = self.halls.get(&at) == Some(&floor);
         let walks = self.ways.contains(&at);
         let room = ceiling + 1 - floor;
         match self.area(seed, at) {
-            Area::Dripstone => {
-                let lying = self.floor_on(seed, at, floor).1;
-                let [up, down] = dripstone::grown(seed, at, room, (in_hall, lying), if in_hall { 3 } else { 4 });
-                Filled { on: (up > 0).then_some(Block::Stalagmite), up, down, layers: 0 }
-            }
             Area::Fallen if !walks => {
                 let up = areas::rocks(seed, at, room);
                 // They're of what's right over them.
                 let on = (up > 0).then(|| rock::Column::new(seed, at.0, at.1).at(ceiling + 2));
-                Filled { on, up, ..Filled::default() }
+                Filled { on, up, layers: 0 }
             }
             Area::Ice => {
                 let layers = areas::ice(seed, at, room, walks, self.around(at, floor));
                 let up = layers / 8;
-                Filled { on: (up > 0).then_some(Block::IceBlock), up, layers: (layers % 8) as u8, down: 0 }
+                Filled { on: (up > 0).then_some(Block::IceBlock), up, layers: (layers % 8) as u8 }
             }
             _ => Filled::default(),
         }
@@ -520,9 +499,8 @@ impl<'a> Digger<'a> {
         let hall_middles =
             halls.map(|p| self.middle(p).unwrap_or(p.at.extend(p.floor as f32).xzy().as_ivec3())).collect();
         let nests = self.settle_spiders(way_down, water.as_ref());
-        let dripping = self.drip(way_down, &nests);
         let Self { mouth, hollows, halls, ways, .. } = self;
-        Some(System { mouth, hollows, halls, hall_middles, nests, ways, dripping, water })
+        Some(System { mouth, hollows, halls, hall_middles, nests, ways, water })
     }
 
     /// Let a stream run down to a lake in one of the halls from a place on, if there's to be one, and room for that.
@@ -580,19 +558,6 @@ impl<'a> Digger<'a> {
             }
         }
         nests
-    }
-
-    /// The hall that's full of stalactites and stalagmites, if there's to be one. Not where spiders nest.
-    fn drip(&mut self, from: usize, nests: &[SpiderNest]) -> Option<(IVec3, f32)> {
-        if self.random.next() >= DRIPPING {
-            return None;
-        }
-        let halls: Vec<_> = self.places[from..].iter().filter(|p| p.radius >= HALL).copied().collect();
-        let halls = halls.iter().filter_map(|p| Some((self.middle(p)?, 1.9 * p.radius)));
-        let quiet = |(at, far): &(IVec3, f32)| {
-            nests.iter().all(|n| n.spiders == 1 || n.at.as_vec3().distance(at.as_vec3()) > far + WEBS)
-        };
-        halls.filter(quiet).max_by(|a, b| a.1.total_cmp(&b.1))
     }
 
     /// The middle of a place, on the floor, unless a pillar stands there.
@@ -1171,7 +1136,6 @@ mod tests {
             hall_middles: Vec::new(),
             nests: Vec::new(),
             ways: HashSet::default(),
-            dripping: None,
             water: None,
         }
     }
@@ -1199,19 +1163,6 @@ mod tests {
             add(&mut spans, span);
         }
         assert_eq!(spans, [[8, 15], [20, 26]]);
-    }
-
-    #[test]
-    fn dripstone_is_only_in_one_hall() {
-        let columns = || (0..60).flat_map(|x| (0..60).map(move |z| (x, z)));
-        let halls = columns().filter(|at| at.0 < 30).map(|at| (at, 20)).collect();
-        let dripping = Some((IVec3::new(30, 20, 30), 20.0));
-        let system = System { halls, dripping, ..empty() };
-        let of = |at| system.filled(1, at, [20, 29]);
-        let is_in = |(x, z): (i32, i32)| ((x - 30) as f32).hypot((z - 30) as f32) < 20.0;
-        let stands = |at| of(at).on == Some(Block::Stalagmite);
-        assert!(columns().any(stands) && columns().all(|at| at.0 < 30 && is_in(at) || !stands(at)));
-        assert!(columns().any(|at| of(at).down > 1) && columns().all(|at| is_in(at) || of(at).down == 0));
     }
 
     #[test]
