@@ -10,7 +10,7 @@ use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water};
 use crate::noise::noise_over;
 use crate::places::same;
 use crate::snow::Past;
-use crate::standing::add_up;
+use crate::stress::add_up;
 use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};

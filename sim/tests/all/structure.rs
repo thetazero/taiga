@@ -47,7 +47,7 @@ fn count(sim: &Sim, middle: IVec3, block: Block, ys: std::ops::Range<i32>) -> us
     cells.by_ref().filter(|p| sim.world.at(middle + p) == Some(block)).count()
 }
 
-fn failing(sim: &Sim, p: IVec3) -> taiga_sim::structure::Failing {
+fn failing(sim: &Sim, p: IVec3) -> taiga_sim::stress::Failing {
     sim.world.failing(ChunkPos::of_block(p.x, p.z))
 }
 
@@ -198,7 +198,7 @@ fn dig(ground: Block, wide: i32, long: i32, prop: bool) -> usize {
     count(&sim, floor, Block::Air, 3..9) - room
 }
 
-/// Which ones do is tested in `sim/src/structure.rs`.
+/// Which ones do is tested in `sim/src/stress/frame.rs`.
 #[test]
 fn a_mine_that_is_too_wide_caves_in() {
     assert!(dig(Block::Dirt, 9, 9, false) > 0);
