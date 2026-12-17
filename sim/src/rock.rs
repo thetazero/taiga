@@ -107,4 +107,11 @@ mod tests {
         assert!(like(1, 0) > like(0, 1), "they're flat rather than upright");
         assert!(like(1, 0) < places().count() - 100, "they aren't quite flat");
     }
+
+    #[test]
+    fn some_layers_are_harder_than_others() {
+        let all: Vec<_> = (0..200).map(|y| hardness(&Column::new(1, 40, 40), y)).collect();
+        assert!(all.iter().all(|h| (-1.0..=1.0).contains(h)));
+        assert!(all.iter().any(|&h| h < -0.5) && all.iter().any(|&h| h > 0.5));
+    }
 }

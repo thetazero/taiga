@@ -144,7 +144,8 @@ impl System {
             for &[floor, ceiling] in spans {
                 (floor..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Air));
                 let (ground, lying) = floor_on(seed, (x, z), floor);
-                if ground != Block::Stone && chunk.get(cx, floor - 1, cz) == Block::Stone {
+                if ground != Block::Stone && self.gathers((x, z), floor) && chunk.get(cx, floor - 1, cz) == Block::Stone
+                {
                     chunk.set(cx, floor - 1, cz, ground);
                 }
                 let [up, down] = self.dripstone(seed, (x, z), [floor, ceiling]);
@@ -161,6 +162,14 @@ impl System {
                 }
             }
         }
+    }
+
+    /// Whether what's loose stays on a floor: nothing beside it is lower.
+    fn gathers(&self, (x, z): (i32, i32), floor: i32) -> bool {
+        AROUND.iter().all(|(dx, dz)| {
+            let beside = self.hollows.get(&(x + dx, z + dz)).into_iter().flatten();
+            beside.into_iter().all(|&[low, high]| !(low..=high).contains(&(floor - 1)))
+        })
     }
 
     /// All its floors in a square, but for that of the cave that it starts in.
@@ -409,9 +418,7 @@ impl<'a> Digger<'a> {
         }
         self.go_around(way_down);
         self.sink_shafts(way_down);
-        let holds = self.leave_pillars();
-        let walked = self.walked((cave.back.x, cave.back.z), cave.back.y);
-        if !holds || walked < WALKED {
+        if !self.leave_pillars() || self.walked((cave.back.x, cave.back.z), cave.back.y) < WALKED {
             return None;
         }
         let halls = self.places.iter().filter(|p| p.radius >= HALL);
@@ -1002,6 +1009,22 @@ fn add(spans: &mut Vec<Span>, span: Span) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_too_low_to_be_in_is_not_hollow() {
+        assert_eq!(runs(0, 12, |y| [0, 1, 2, 5, 8, 9].contains(&y)), [[0, 2], [8, 9]]);
+        assert_eq!(runs(3, 4, |_| true), [[3, 4]]);
+        assert!(runs(0, 5, |_| false).is_empty());
+    }
+
+    #[test]
+    fn gravel_gathers_only_where_it_is_lowest() {
+        let hollows = HashMap::from_iter([((0, 0), vec![[20, 25]]), ((1, 0), vec![[21, 26]]), ((2, 0), vec![[5, 9]])]);
+        let (halls, hall_middles) = (HashMap::default(), Vec::new());
+        let system = System { mouth: IVec3::ZERO, hollows, halls, hall_middles, nests: Vec::new() };
+        assert!(system.gathers((0, 0), 20));
+        assert!(!system.gathers((1, 0), 21), "it would fall down to the side");
+    }
 
     #[test]
     fn what_is_hollow_in_a_column_stays_in_order() {

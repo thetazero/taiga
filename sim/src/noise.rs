@@ -150,3 +150,18 @@ pub fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
     let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noise_in_all_directions_is_smooth_and_changes_along_each() {
+        for along in [Vec3::X, Vec3::Y, Vec3::Z] {
+            let line: Vec<_> = (0..2000).map(|i| noise_in(5, Vec3::splat(0.2) + along * i as f32 / 20.0)).collect();
+            assert!(line.iter().all(|n| (-1.0..=1.0).contains(n)));
+            assert!(line.iter().any(|&n| n < -0.4) && line.iter().any(|&n| n > 0.4));
+            assert!(line.windows(2).all(|w| (w[0] - w[1]).abs() < 0.2));
+        }
+    }
+}
