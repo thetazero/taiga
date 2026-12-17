@@ -4,7 +4,7 @@
 
 use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::noise::{hash01, noise_over};
+use crate::noise::{hash01, mix, noise_over, smoothstep};
 
 /// How high layers are folded, and about how wide the folds are, in blocks: from whole regions down to a hillside.
 const FOLDS: [(f32, f32); 3] = [(110.0, 600.0), (22.0, 110.0), (2.5, 24.0)];
@@ -56,6 +56,15 @@ impl Column {
             _ => Block::Limestone,
         }
     }
+}
+
+/// How hard the layer at a y is, from -1 to 1. Caves are wider where it's soft, and hard ones stick out of their walls.
+pub(crate) fn hardness(column: &Column, y: i32) -> f32 {
+    let at = (y as f32 - column.fold) / THIN;
+    let of = |i: i32| 2.0 * hash01(column.seed ^ 0x60E0, i, 0) - 1.0;
+    let (i, along) = (at.floor() as i32, at - at.floor());
+    // It changes quickly between them.
+    mix([of(i), of(i + 1)], smoothstep(0.7, 1.0, along))
 }
 
 /// What a block of the ground is made of, if that's stone.

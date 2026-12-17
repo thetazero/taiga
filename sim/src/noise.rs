@@ -1,5 +1,5 @@
 use crate::torus::{AROUND, wrap};
-use glam::Vec2;
+use glam::{Vec2, Vec3};
 use std::cell::RefCell;
 
 /// A well-mixed hash of a column.
@@ -121,6 +121,18 @@ pub fn noise_over(seed: u32, x: f32, z: f32, across: f32) -> f32 {
     let around = features(across);
     let scale = around as f32 / AROUND as f32;
     noise_around(seed, x * scale, z * scale, around)
+}
+
+/// Smooth noise in all three directions, -1 to 1, with features about one unit across. It's not the same from around the
+/// world, so it's for what's only worked out from one side.
+pub(crate) fn noise_in(seed: u32, p: Vec3) -> f32 {
+    let corner = p.floor();
+    let fade = (p - corner) * (p - corner) * (3.0 - 2.0 * (p - corner));
+    let [x, y, z] = corner.as_ivec3().to_array();
+    let at = |dx: i32, dy: i32, dz: i32| hash01(seed ^ ((y + dy) as u32).wrapping_mul(0x9E37_79B1), x + dx, z + dz);
+    let along_x = |dy, dz| mix([at(0, dy, dz), at(1, dy, dz)], fade.x);
+    let along_z = |dy| mix([along_x(dy, 0), along_x(dy, 1)], fade.z);
+    2.0 * mix([along_z(0), along_z(1)], fade.y) - 1.0
 }
 
 /// Several octaves of that.
