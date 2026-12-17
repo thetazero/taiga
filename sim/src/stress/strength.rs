@@ -114,6 +114,14 @@ impl Block {
         self.is_solid() && self != Block::Snow
     }
 
+    /// Whether it gives way under too much. Ground only gets packed.
+    pub(super) fn is_crushable(self) -> bool {
+        // It's asked all the time.
+        static CRUSHED: LazyLock<Table<bool>> =
+            LazyLock::new(|| Block::table(|b| b.bearing().is_some() && b.rubble().is_none()));
+        CRUSHED[self as usize]
+    }
+
     /// What it lies there as after it fell, if not as an item.
     pub(super) fn rubble(self) -> Option<Self> {
         use Block::*;

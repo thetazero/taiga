@@ -10,6 +10,7 @@ use crate::torus::wrap;
 use crate::{Block, World};
 use glam::IVec3;
 use std::borrow::Cow;
+use std::ops::{Range, RangeInclusive};
 /// How many layers on something weigh on it, at most.
 const MOST_LAYERS: i32 = 8;
 /// How much more a block carries on top of it than sideways.
@@ -36,6 +37,8 @@ struct Link {
 struct Run {
     x: i32,
     z: i32,
+    /// Which column of the frame that is.
+    column: usize,
     /// The lowest and highest y.
     bottom: i32,
     top: i32,
@@ -45,6 +48,8 @@ struct Run {
     /// How far it is to the ground, sideways.
     reach: f32,
     stress: f32,
+    /// The block that gives way if it's grounded and too much is on it.
+    crushed: Option<i32>,
 }
 
 impl Run {
@@ -58,12 +63,51 @@ fn upright(load: f32, strength: f32) -> f32 {
     load / (strength * UPRIGHT)
 }
 
+/// How much harder it is to hold a run at its side than straight from there, by the top of what holds it, and whether it's
+/// between that and something on its other side.
+fn lever(run: RangeInclusive<i32>, top: i32, is_between: bool) -> f32 {
+    // Arches and steep roofs lean on what's lower.
+    let lower = (run.start() - top).max(0);
+    // What's held by its foot tips over, the more the higher it goes past what holds it.
+    let higher = if is_between { 0 } else { (run.end() - top - 1).max(0) };
+    (1 + higher) as f32 / (1 + lower) as f32
+}
+
+/// How many blocks of a column there are from the bottom up that are stone, about.
+fn stone(column: &[Block]) -> usize {
+    // In big steps, as most of it is.
+    let is_stone = |part: &&[Block]| part.iter().fold(true, |stone, &b| stone & (b == Block::Stone));
+    column.chunks_exact(16).take_while(is_stone).count() * 16
+}
+
 /// How many blocks of a column there are from the bottom up until a run ends.
 fn deep(column: &[Block]) -> i32 {
-    // In big steps, as most of it is stone.
-    let is_stone = |part: &&[Block]| part.iter().fold(true, |stone, &b| stone & (b == Block::Stone));
-    let stone = column.chunks_exact(16).take_while(is_stone).count() * 16;
+    let stone = stone(column);
     (stone + column[stone..].iter().take_while(|b| b.goes_on()).count()) as i32
+}
+
+/// What's beside each run. They're all in one list, as it's much faster than one for each.
+struct Beside {
+    all: Vec<(usize, f32, f32)>,
+    starts: Vec<usize>,
+    ends: Vec<usize>,
+}
+
+impl Beside {
+    fn of(&self, run: usize) -> &[(usize, f32, f32)] {
+        &self.all[self.starts[run]..self.ends[run]]
+    }
+
+    fn add(&mut self, run: usize, (other, held, holds): (usize, f32, f32)) {
+        let end = self.ends[run];
+        match self.all[self.starts[run]..end].iter_mut().find(|b| b.0 == other) {
+            Some(b) => (b.1, b.2) = (b.1 + held, b.2 + holds),
+            None => {
+                self.all[end] = (other, held, holds);
+                self.ends[run] += 1;
+            }
+        }
+    }
 }
 
 /// The runs in a chunk and around it.
@@ -72,9 +116,11 @@ struct Frame<'a> {
     /// Blocks that it's as if they were there.
     added: &'a [(IVec3, Block)],
     pos: ChunkPos,
+    /// The blocks of each column, up to the sky. Where it isn't loaded, whatever is there holds.
+    blocks: Vec<Option<Cow<'a, [Block]>>>,
     runs: Vec<Run>,
-    /// Those in each column.
-    columns: Vec<std::ops::Range<usize>>,
+    /// The runs in each column.
+    columns: Vec<Range<usize>>,
     /// The runs that each run holds up.
     holds: Vec<Vec<usize>>,
     /// The stress in grounded runs, from where they carry others down.
@@ -101,8 +147,8 @@ impl<'a> Frame<'a> {
     }
 
     fn with(world: &'a World, pos: ChunkPos, added: &'a [(IVec3, Block)]) -> Self {
-        let (runs, columns, holds, upright) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let mut frame = Self { world, added, pos, runs, columns, holds, upright };
+        let (blocks, runs, columns, holds, upright) = Default::default();
+        let mut frame = Self { world, added, pos, blocks, runs, columns, holds, upright };
         let corner = frame.corner();
         for (x, z) in (0..Self::WIDTH).flat_map(|x| (0..Self::WIDTH).map(move |z| (x, z))) {
             let first = frame.runs.len();
@@ -122,13 +168,14 @@ impl<'a> Frame<'a> {
 
     fn add_column(&mut self, x: i32, z: i32) {
         let runs = &mut self.runs;
+        let index = self.blocks.len();
         let mut add = |bottom: i32, top: i32, grounded: bool| {
             let reach = if grounded { 0.0 } else { f32::INFINITY };
             let links = Vec::new();
-            runs.push(Run { x, z, bottom, top, grounded, links, reach, stress: 0.0 });
+            runs.push(Run { x, z, column: index, bottom, top, grounded, links, reach, stress: 0.0, crushed: None });
         };
         let Some(chunk) = self.world.chunk(ChunkPos::of_block(x, z)) else {
-            // Whatever is there, it holds.
+            self.blocks.push(None);
             return add(0, HEIGHT - 1, true);
         };
         let mut column = Cow::Borrowed(chunk.under_sky(x, z));
@@ -138,22 +185,26 @@ impl<'a> Frame<'a> {
             column[p.y as usize] = *block;
         }
         self.world.each_run(&column, x, z, add);
+        self.blocks.push(Some(column));
     }
 
-    fn column(&self, x: i32, z: i32) -> std::ops::Range<usize> {
+    fn column(&self, x: i32, z: i32) -> Range<usize> {
         let corner = self.corner();
         let (x, z) = (wrap(x - corner.x), wrap(z - corner.z));
         let inside = (0..Self::WIDTH).contains(&x) && (0..Self::WIDTH).contains(&z);
         if inside { self.columns[(x * Self::WIDTH + z) as usize].clone() } else { 0..0 }
     }
 
-    fn at(&self, p: IVec3) -> Block {
-        let added = self.added.iter().find(|a| same(a.0, p)).map(|a| a.1);
-        added.or_else(|| self.world.at(p)).unwrap_or(Block::Stone)
+    /// What's in a run's column.
+    fn block(&self, run: &Run, y: i32) -> Block {
+        match &self.blocks[run.column] {
+            Some(column) => column.get(y as usize).copied().unwrap_or(Block::Air),
+            None => Block::Stone,
+        }
     }
 
-    fn cells(&self, run: &Run) -> impl Iterator<Item = (IVec3, Block)> {
-        (run.bottom..=run.top).map(|y| IVec3::new(run.x, y, run.z)).map(|p| (p, self.at(p)))
+    fn cells(&self, run: &Run) -> impl DoubleEndedIterator<Item = (IVec3, Block)> {
+        (run.bottom..=run.top).map(|y| (run.cell(y), self.block(run, y)))
     }
 
     /// How well a run holds on to another beside it, from some y up.
@@ -163,9 +214,9 @@ impl<'a> Frame<'a> {
         // And only snow hangs on by snow.
         let by_snow = self.cells(run).all(|(_, b)| b == Block::Snow);
         let pair = |y: i32, other_y: i32| {
-            let block = self.at(run.cell(y));
+            let block = self.block(run, y);
             let slips = (block.is_leaves() && !by_leaves) || (block == Block::Snow && !by_snow);
-            if slips { 0.0 } else { block.grip(self.at(other.cell(other_y))) }
+            if slips { 0.0 } else { block.grip(self.block(other, other_y)) }
         };
         // By its sides, and by an edge if it's a bit higher or lower.
         let mut holds = [0.0f32; 3];
@@ -183,7 +234,8 @@ impl<'a> Frame<'a> {
             if run.grounded {
                 continue;
             }
-            let mut links = Vec::new();
+            // With the side that each is on.
+            let mut links: Vec<(IVec3, Link)> = Vec::new();
             for side in FLAT_SIDES {
                 for to in self.column(run.x + side.x, run.z + side.z) {
                     let other = &self.runs[to];
@@ -191,16 +243,19 @@ impl<'a> Frame<'a> {
                         continue;
                     }
                     let strength = self.grip(run, other, 0);
-                    // Arches and steep roofs lean on what's lower.
-                    let lower = if other.grounded { run.bottom - other.top } else { run.bottom - other.bottom };
-                    // What's held by its foot tips over, the more the higher it goes past what holds it.
-                    let higher = run.top - other.top - 1;
-                    let lever = (1 + higher.max(0)) as f32 / (1 + lower.max(0)) as f32;
                     if strength > 0.0 {
-                        links.push(Link { to, lever, strength });
+                        links.push((side, Link { to, lever: 1.0, strength }));
                     }
                 }
             }
+            // Leaves are too limp for it to matter. Otherwise, those of a felled tree would stay up between others.
+            let is_limp = self.cells(run).all(|(_, b)| b.is_leaves());
+            let sides: Vec<IVec3> = links.iter().map(|link| link.0).collect();
+            for (side, link) in &mut links {
+                let is_between = !is_limp && sides.contains(&-*side);
+                link.lever = lever(run.bottom..=run.top, self.runs[link.to].top, is_between);
+            }
+            let links = links.into_iter().map(|link| link.1).collect();
             self.runs[i].links = links;
         }
     }
@@ -227,33 +282,44 @@ impl<'a> Frame<'a> {
         }
     }
 
+    /// For each run, those beside it, with how stiffly they hold it and it holds them.
+    fn beside(&self, hanging: &[usize]) -> Beside {
+        let held = |i: usize| self.runs[i].links.iter().filter(|l| self.runs[l.to].reach.is_finite());
+        // First find how many there may be.
+        let mut starts = vec![0; self.runs.len() + 1];
+        for &i in hanging {
+            for link in held(i) {
+                starts[i + 1] += 1;
+                starts[link.to + 1] += 1;
+            }
+        }
+        (1..starts.len()).for_each(|i| starts[i] += starts[i - 1]);
+        let mut beside = Beside { all: vec![(0, 0.0, 0.0); starts[self.runs.len()]], ends: starts.clone(), starts };
+        for &i in hanging {
+            for link in held(i) {
+                let stiffness = link.strength / link.lever;
+                // The ground stays where it is.
+                let back = if self.runs[link.to].grounded { stiffness } else { 0.0 };
+                beside.add(i, (link.to, stiffness, back));
+                beside.add(link.to, (i, 0.0, stiffness));
+            }
+        }
+        beside
+    }
+
     /// Find how far each run sags, with what it carries passed on to those beside it that sag less. Past a link, that's
     /// by the load times the lever, for its strength.
     fn settle(&mut self) {
         let hangs = |run: &Run| !run.grounded && run.reach.is_finite();
         let mut order: Vec<usize> = (0..self.runs.len()).filter(|&i| hangs(&self.runs[i])).collect();
         order.sort_by(|&a, &b| self.runs[a].reach.total_cmp(&self.runs[b].reach));
-        // For each run, those beside it, with how stiffly they hold it and it holds them.
-        let mut beside: Vec<Vec<(usize, f32, f32)>> = vec![Vec::new(); self.runs.len()];
-        for &i in &order {
-            for link in self.runs[i].links.iter().filter(|l| self.runs[l.to].reach.is_finite()) {
-                let stiffness = link.strength / link.lever;
-                for (run, other, held, holds) in [(i, link.to, stiffness, 0.0), (link.to, i, 0.0, stiffness)] {
-                    // The ground stays where it is.
-                    let holds = if self.runs[other].grounded { held } else { holds };
-                    match beside[run].iter_mut().find(|b| b.0 == other) {
-                        Some(b) => (b.1, b.2) = (b.1 + held, b.2 + holds),
-                        None => beside[run].push((other, held, holds)),
-                    }
-                }
-            }
-        }
+        let beside = self.beside(&order);
         let weights: Vec<f32> = order.iter().map(|&i| self.weight(&self.runs[i])).collect();
         // Each starts out with something lower to rest on.
         let mut sag: Vec<f32> = self.runs.iter().map(|r| if hangs(r) { r.reach * 0.01 } else { 0.0 }).collect();
         let mut unsettled = vec![true; self.runs.len()];
         // Others might go back and forth if hurried.
-        let even: Vec<bool> = beside.iter().map(|b| b.iter().all(|b| b.1 == b.2)).collect();
+        let even: Vec<bool> = (0..self.runs.len()).map(|i| beside.of(i).iter().all(|b| b.1 == b.2)).collect();
         for _ in 0..SWEEPS {
             let mut done = true;
             for (&i, &weight) in order.iter().zip(&weights) {
@@ -263,7 +329,7 @@ impl<'a> Frame<'a> {
                 let mut next = sag[i];
                 for _ in 0..4 {
                     let (mut pull, mut stiffness) = (weight, 0.0);
-                    for &(other, held, holds) in &beside[i] {
+                    for &(other, held, holds) in beside.of(i) {
                         let k = if sag[other] < next { held } else { holds };
                         pull += k * sag[other];
                         stiffness += k;
@@ -273,7 +339,7 @@ impl<'a> Frame<'a> {
                         pull / stiffness
                     } else {
                         // All that could hold it sags more.
-                        let held = beside[i].iter().filter(|b| b.1 > 0.0).map(|b| sag[b.0] + weight / b.1);
+                        let held = beside.of(i).iter().filter(|b| b.1 > 0.0).map(|b| sag[b.0] + weight / b.1);
                         held.fold(f32::INFINITY, f32::min)
                     };
                     // What holds it may be what it held.
@@ -287,7 +353,7 @@ impl<'a> Frame<'a> {
                 if (next - sag[i]).abs() > SETTLED * (1.0 + next) {
                     done = false;
                     unsettled[i] = even[i];
-                    beside[i].iter().for_each(|b| unsettled[b.0] = true);
+                    beside.of(i).iter().for_each(|b| unsettled[b.0] = true);
                 }
                 sag[i] = next;
             }
@@ -317,22 +383,43 @@ impl<'a> Frame<'a> {
             }
         }
         carried.sort_unstable_by_key(|c| (c.0, -c.1));
-        for parts in carried.chunk_by(|a, b| a.0 == b.0) {
-            let run = &self.runs[parts[0].0];
-            let (mut load, mut stress, mut parts_left) = (0.0, 0.0f32, parts.iter().peekable());
-            for y in (run.bottom..=run.top).rev() {
-                while let Some(part) = parts_left.next_if(|part| part.1 >= y) {
+        let mut carried = carried.into_iter().peekable();
+        for i in 0..self.runs.len() {
+            let run = &self.runs[i];
+            let Some(column) = self.blocks[run.column].as_ref().filter(|_| run.grounded) else {
+                while carried.next_if(|part| part.0 == i).is_some() {}
+                continue;
+            };
+            let holds_any = carried.peek().is_some_and(|part| part.0 == i);
+            let bottom = if holds_any {
+                run.bottom
+            } else {
+                let from = (run.bottom as usize).max(stone(column));
+                let crushable = column.iter().take(run.top as usize + 1).skip(from).position(|b| b.is_crushable());
+                let Some(up) = crushable else { continue };
+                (from + up) as i32
+            };
+            let (mut load, mut stress, mut hangs) = (0.0, 0.0f32, false);
+            let mut crushed = None;
+            for y in (bottom..=run.top).rev() {
+                while let Some(part) = carried.next_if(|part| part.0 == i && part.1 >= y) {
                     load += part.2;
+                    hangs = true;
                 }
-                let Some((weight, strength)) = self.at(run.cell(y)).bearing() else { continue };
+                let block = self.block(run, y);
+                let Some((weight, strength)) = block.bearing() else { continue };
                 load += weight + self.put_on(run.cell(y));
-                if parts_left.len() < parts.len() {
-                    let here = upright(load, strength);
+                let here = upright(load, strength);
+                let is_crushed = block.is_crushable() && here > EASY;
+                if hangs || is_crushed {
                     self.upright.push((run.cell(y), here));
-                    stress = stress.max(here);
+                }
+                if (hangs || is_crushed) && here > stress {
+                    stress = here;
+                    crushed = is_crushed.then_some(y);
                 }
             }
-            self.runs[parts[0].0].stress = stress;
+            (self.runs[i].stress, self.runs[i].crushed) = (stress, crushed);
         }
     }
 
@@ -359,7 +446,7 @@ impl<'a> Frame<'a> {
         let rest = Run { bottom: low.y + 1, top: high.y, links: Vec::new(), ..*run };
         let held = run.links.iter().any(|l| self.grip(&rest, &self.runs[l.to], low.y + 1) > 0.0);
         // On top of others, rubble would just land where it was.
-        let stays = self.at(high).rubble().is_some();
+        let stays = self.block(run, high.y).rubble().is_some();
         if held || stays { low } else { high }
     }
 
@@ -433,7 +520,10 @@ impl<'a> Frame<'a> {
                 let hangs = b_run.grounded.cmp(&a_run.grounded);
                 hangs.then(a_run.stress.total_cmp(&b_run.stress)).then(b_run.bottom.cmp(&a_run.bottom)).then(a.cmp(&b))
             });
-            failing.next = farthest.map(|i| self.loosest(&self.runs[i]));
+            failing.next = farthest.map(|i| {
+                let run = &self.runs[i];
+                run.crushed.filter(|_| run.grounded).map_or_else(|| self.loosest(run), |y| run.cell(y))
+            });
         }
         failing
     }
@@ -569,6 +659,47 @@ mod tests {
         assert!(!caves_in(Block::Dirt, 9, 9, true));
         assert!(!caves_in(Block::Stone, 9, 9, false));
         assert!(caves_in(Block::Stone, 23, 23, false));
+    }
+
+    #[test]
+    fn only_what_is_held_from_one_side_tips_over() {
+        assert_eq!(lever(5..=5, 5, false), 1.0);
+        assert_eq!(lever(5..=8, 5, true), 1.0);
+        assert_eq!(lever(5..=8, 5, false), 3.0);
+        assert_eq!(lever(6..=6, 5, false), 0.5, "it leans on it");
+    }
+
+    /// The worst stress around a floor of planks, 7 from wall to wall, with these on it, from its middle.
+    fn floor_with(on: &[([i32; 3], Block)]) -> f32 {
+        let mut world = made::world(1, 3);
+        let middle = world.prepare(8, 8).floor().as_ivec3() + IVec3::Y * 3;
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            for y in if x == -4 || x == 4 { -6..1 } else { 0..1 } {
+                world.set(middle + IVec3::new(x, y, z), if x.abs() == 4 { Block::Stone } else { Block::Planks });
+            }
+        }
+        on.iter().for_each(|&(p, block)| world.set(middle + IVec3::from(p), block));
+        world.failing(ChunkPos::of_block(middle.x, middle.z)).stress
+    }
+
+    #[test]
+    fn floors_bear_a_stack_about_as_well_as_the_same_spread_out() {
+        let stack = floor_with(&[1, 2, 3].map(|y| ([0, y, 0], Block::StoneBricks)));
+        let spread = floor_with(&[-1, 0, 1].map(|z| ([0, 1, z], Block::StoneBricks)));
+        assert!(spread < stack && stack < 1.5 * spread, "{spread} {stack}");
+    }
+
+    #[test]
+    fn too_much_on_a_pillar_crushes_its_weakest_block() {
+        let mut world = made::world(1, 2);
+        let foot = world.prepare(8, 8).floor().as_ivec3();
+        let pos = ChunkPos::of_block(foot.x, foot.z);
+        (1..=20).for_each(|y| world.set(foot + IVec3::Y * y, Block::Stone));
+        for (block, gives_way) in [(Block::Planks, false), (Block::SpruceLeaves, true), (Block::Dirt, false)] {
+            world.set(foot, block);
+            world.loads = Places::from_iter([(foot + IVec3::Y * 20, 150.0)]);
+            assert_eq!(world.failing(pos).next, gives_way.then_some(foot), "{block:?}");
+        }
     }
 
     #[test]
