@@ -7,6 +7,7 @@
 use crate::animals::Random;
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
+use crate::dripstone;
 use crate::generate::{ground, under_bridge};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
@@ -69,8 +70,6 @@ const SPIDERS: [u32; 2] = [3, 5];
 const NESTS_APART: f32 = 45.0;
 /// How likely one lives by itself in any other place.
 const LONERS: f32 = 0.08;
-/// Dripstone is kept apart by having at most one per square cell this wide.
-const DRIPS: i32 = 5;
 /// How far from the middle of a nest webs are.
 const WEBS: f32 = 12.0;
 
@@ -149,8 +148,8 @@ impl System {
                     chunk.set(cx, floor - 1, cz, ground);
                 }
                 let [up, down] = self.dripstone(seed, (x, z), [floor, ceiling]);
-                (floor..floor + up).for_each(|y| chunk.set(cx, y, cz, Block::Stone));
-                (ceiling + 1 - down..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Stone));
+                (floor..floor + up).for_each(|y| chunk.set(cx, y, cz, Block::Stalagmite));
+                (ceiling + 1 - down..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Stalactite));
                 if up > 0 {
                     chunk.set(cx, floor - 1, cz, Block::Stone);
                 } else if let Some(lying) = lying {
@@ -158,7 +157,10 @@ impl System {
                 }
                 let [low, high] = [floor + up, ceiling - down];
                 for (y, block) in self.webs(seed, (x, z), floor, [low, high]).into_iter().flatten() {
-                    chunk.set(cx, y, cz, block);
+                    // No eggs on the tip of a stalagmite.
+                    if up == 0 || block == Block::Web {
+                        chunk.set(cx, y, cz, block);
+                    }
                 }
             }
         }
@@ -207,27 +209,12 @@ impl System {
         [on_floor.map(|b| (low, b)), hangs.then_some((high, Block::Web)), farther.then_some((high - 1, Block::Web))]
     }
 
-    /// How high the rock is that stands on the floor of a column, and how far down it hangs from the ceiling. Both are only
-    /// in halls, and not in the middle, where one walks.
-    fn dripstone(&self, seed: u32, (x, z): (i32, i32), [floor, ceiling]: Span) -> [i32; 2] {
-        if self.halls.get(&(x, z)) != Some(&floor) {
-            return [0; 2];
-        }
-        let room = ceiling + 1 - floor;
-        // Each is in the middle of a cell, more or less, and the columns around that have some of it.
-        let (cell_x, cell_z) = (x.div_euclid(DRIPS), z.div_euclid(DRIPS));
-        let random = |salt: u32| place_hash01(seed ^ 0xD21 ^ (salt << 12), cell_x * DRIPS, cell_z * DRIPS);
-        let middle = [random(1), random(2)].map(|r| 1 + (r * (DRIPS - 2) as f32) as i32);
-        let off = (x - cell_x * DRIPS - middle[0]).abs() + (z - cell_z * DRIPS - middle[1]).abs();
-        let share = [1.0, 0.35, 0.0][off.min(2) as usize] * room as f32;
-        let long = |chance: f32, most: f32, salt: u32| {
-            if random(salt) < chance { (mix([0.3, 1.0], random(salt + 1)) * most * share).round() as i32 } else { 0 }
-        };
-        // What drips from the ceiling is what grows on the floor.
-        let (down, up) = (long(0.5, 0.5, 3), if random(3) < 0.5 { long(0.6, 0.35, 5) } else { 0 });
-        // They don't meet: so thin a pillar would be crushed.
-        let up = up.min(room - 1);
-        [up, down.min(room - 1 - up)]
+    /// How high a stalagmite stands on the floor of a column, and how far down a stalactite hangs. The first are only in
+    /// halls, and not where one walks through.
+    fn dripstone(&self, seed: u32, at: (i32, i32), [floor, ceiling]: Span) -> [i32; 2] {
+        let in_hall = self.halls.get(&at) == Some(&floor);
+        let lying = floor_on(seed, at, floor).1;
+        dripstone::grown(seed, at, ceiling + 1 - floor, (in_hall, lying), if in_hall { 3 } else { 4 })
     }
 }
 
@@ -1036,15 +1023,14 @@ mod tests {
     }
 
     #[test]
-    fn dripstone_never_makes_a_thin_pillar() {
+    fn stalagmites_are_only_in_halls() {
         let columns = || (0..60).flat_map(|x| (0..60).map(move |z| (x, z)));
-        let halls = columns().map(|at| (at, 20)).collect();
+        let halls = columns().filter(|at| at.0 < 30).map(|at| (at, 20)).collect();
         let (hollows, hall_middles) = (HashMap::default(), Vec::new());
         let system = System { mouth: IVec3::ZERO, hollows, halls, hall_middles, nests: Vec::new() };
-        let of = |(x, z)| system.dripstone(1, (x, z), [20, 20 + (x + z) % 12]);
-        assert!(columns().all(|at| of(at)[0] + of(at)[1] <= (at.0 + at.1) % 12));
-        assert!(columns().any(|at| of(at)[0] > 1) && columns().any(|at| of(at)[1] > 1));
-        assert_eq!(system.dripstone(1, (5000, 0), [20, 30]), [0; 2], "it's not in a hall");
+        let of = |at| system.dripstone(1, at, [20, 29]);
+        assert!(columns().any(|at| of(at)[0] > 1) && columns().all(|at| at.0 < 30 || of(at)[0] == 0));
+        assert!(columns().any(|at| at.0 >= 30 && of(at)[1] > 1));
     }
 
     #[test]

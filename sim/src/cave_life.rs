@@ -65,14 +65,15 @@ impl Animal {
 }
 
 impl World {
-    /// The topmost empty cell under the ceiling over a cell, if there's one that isn't too high.
+    /// The topmost empty cell under the ceiling over a cell, if there's one that isn't too high. Not under a stalactite: bats
+    /// can't hold on to its tip.
     fn ceiling(&self, p: IVec3) -> Option<IVec3> {
         let is_free = |p: IVec3| self.at(p) == Some(Block::Air);
         let mut cells = (0..HIGHEST).map(|y| p + IVec3::Y * y);
         cells
             .find(|&p| !is_free(p + IVec3::Y))
             .filter(|&p| is_free(p) && !self.stops_birds(p))
-            .filter(|&p| self.stops_birds(p + IVec3::Y))
+            .filter(|&p| self.stops_birds(p + IVec3::Y) && !self.at(p + IVec3::Y).is_some_and(Block::is_dripstone))
     }
 
     /// Somewhere else under the ceiling of a cave, and away from something if need be.
@@ -269,6 +270,15 @@ mod tests {
         sim.player.pos = center(middle - IVec3::new(9, 0, 9));
         assert!(until(&mut sim, 20.0, hangs));
         assert!(sim.animals.all[0].pos.distance(there) > 2.0);
+    }
+
+    #[test]
+    fn bats_do_not_hang_from_stalactites() {
+        let (mut sim, middle) = hall(2);
+        let top = middle + IVec3::Y * 3;
+        assert_eq!(sim.world.ceiling(middle), Some(top));
+        sim.world.set(top, Block::Stalactite);
+        assert_eq!(sim.world.ceiling(middle), None);
     }
 
     #[test]

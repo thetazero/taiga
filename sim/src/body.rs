@@ -32,6 +32,10 @@ impl World {
         let parts = match self.steps(p) {
             Some(steps) if self.buried(p) < 8 => steps.parts(),
             _ if block.is_slab() && self.buried(p) < 8 => [Some(shape::slab(block)), None, None],
+            _ if block.is_dripstone() && self.buried(p) == 0 => {
+                let parts = shape::parts(block, p, |to| self.at(p + to).unwrap_or_default());
+                [parts.into_iter().reduce(Part::around), None, None]
+            }
             _ if let Some(lid) = block.trapdoor().filter(|t| !t.open && self.buried(p) == 0) => {
                 [Some(lid.part()), None, None]
             }

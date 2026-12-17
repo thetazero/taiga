@@ -81,6 +81,8 @@ impl Block {
             _ if self.is_any_ice() => (0.9 * f32::from(self.ice_layers().unwrap_or(8)) / 8.0, 8.0),
             Lodge | Branches => (0.6, 22.0),
             Stump => (0.4, 15.0),
+            // Thinner than a block of stone.
+            Stalagmite | Stalactite => (1.2, 40.0),
             // As much as the planks that they're cut up into.
             _ if self.is_thin_log() => (2.0, 75.0),
             _ if self.is_log() => (4.0, 133.0),
@@ -103,11 +105,16 @@ impl Block {
     }
 
     /// How well it holds on to another that's beside it: as well as the weaker of them does. Nothing else holds on to
-    /// leaves and loose snow.
+    /// leaves and loose snow, and dripstone is too thin to touch what's beside it.
     pub(super) fn grip(self, other: Block) -> f32 {
         let slips = |is: fn(Block) -> bool| is(other) && !is(self);
         let strength = |b: Block| b.bearing().map_or(0.0, |b| b.1);
-        if slips(Block::is_leaves) || slips(|b| b == Block::Snow) { 0.0 } else { strength(self).min(strength(other)) }
+        let is_thin = self.is_dripstone() || other.is_dripstone();
+        if is_thin || slips(Block::is_leaves) || slips(|b| b == Block::Snow) {
+            0.0
+        } else {
+            strength(self).min(strength(other))
+        }
     }
 
     /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.

@@ -54,6 +54,7 @@ impl Block {
         let is_stone = self.is_stone()
             || matches!(self.whole(), StoneBricks | StoneWall | Mill)
             || self.is_ore()
+            || self.is_dripstone()
             || self.is_spring()
             || self.in_engine();
         let is_earth =
@@ -298,7 +299,9 @@ mod tests {
         ] {
             assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::CaveSpider)), "{block:?}");
         }
-        for block in [Stone, StoneBricks, StoneSlab, StoneWall, IronOre, Spring, SmallEngine, EnginePart, Mill] {
+        for block in
+            [Stone, StoneBricks, StoneSlab, StoneWall, IronOre, Spring, Stalagmite, SmallEngine, EnginePart, Mill]
+        {
             assert!(Kind::ALL.iter().all(|&kind| !digs(kind, block)), "{block:?}");
         }
         let gnawers = [Kind::Beaver, Kind::CaveSpider];
