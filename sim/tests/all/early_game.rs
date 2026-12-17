@@ -3,7 +3,7 @@
 use crate::common::{self, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::WINTER;
-use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, Need, Point, RECIPES, Sim};
+use taiga_sim::{Block, ChunkPos, DAY, Input, Inventory, Item, Point, RECIPES, Sim};
 
 const RADIUS: i32 = 4;
 const DIG: Input = Input { dig: true, ..IDLE };

@@ -244,11 +244,11 @@ fn kinds_that_do_for_each_other_are_mixed() {
 }
 
 #[test]
-fn any_log_is_every_log_of_its_thickness_and_any_planks_are_all_planks() {
+fn any_log_planks_or_stone_is_every_one_there_is() {
     for recipe in RECIPES {
         for (need, _) in recipe.needs.iter().filter(|n| matches!(n.0, Need::Any(_))) {
             let Item::Block(first) = need.items()[0] else { panic!("{need:?}") };
-            let kind = |b: Block| (b.is_log(), b.is_thin_log(), b.is_planks());
+            let kind = |b: Block| (b.is_log(), b.is_thin_log(), b.is_planks(), b.is_stone());
             let alike = |b: &Block| b.upright() == *b && kind(*b) == kind(first);
             let all = Block::ALL.iter().filter(|b| alike(b));
             assert!(all.clone().all(|&b| need.items().contains(&Item::Block(b))), "{need:?}");

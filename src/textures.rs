@@ -1949,9 +1949,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Granite => {
             // Grains of three minerals.
             let color = match hash01(seed + 3, x, y) {
-                grain if grain < 0.14 => [98, 96, 97],
-                grain if grain < 0.5 => [136, 127, 124],
-                _ => [146, 141, 138],
+                grain if grain < 0.14 => [116, 113, 113],
+                grain if grain < 0.5 => [134, 128, 126],
+                _ => [141, 137, 135],
             };
             shade(rough(color, 0.05), 0.95 + 0.1 * coarse)
         }
