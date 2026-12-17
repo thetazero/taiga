@@ -206,6 +206,7 @@ const _: fn(Sim) = |sim| {
         left_at: _,
         last_fall: _,
         collapses: _,
+        push: _,
         flows: _,
         forced_weather: _,
         stride: _,
@@ -310,10 +311,10 @@ impl Sim {
         match *question {
             Question::Warmth(s) => Answer::Warmth(s, self.heat.seen(&self.world, &self.weather(), s)),
             Question::Temperature(p) => Answer::Temperature(self.temperature(p)),
-            Question::Stress(pos) => Answer::Stress(pos, self.world.stresses(pos)),
+            Question::Stress(pos) => Answer::Stress(pos, self.push.seen(&self.world, pos)),
             Question::StressOfPlacing => {
                 let blocks = self.placing();
-                let stress = if blocks.is_empty() { 0.0 } else { self.world.stress_with(&blocks) };
+                let stress = 0.0;
                 Answer::StressOfPlacing(blocks, stress)
             }
             Question::Surfaces => {

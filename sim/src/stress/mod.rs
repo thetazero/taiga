@@ -7,10 +7,13 @@
 
 mod fall;
 mod frame;
+mod grids;
 mod loads;
+mod push;
 mod strength;
 
 pub use fall::{Creak, FallingBlock};
 pub use frame::{Failing, REACH};
 pub(crate) use loads::Loads;
+pub use push::{Compared, Push, Trial};
 pub(crate) use strength::LAYER;

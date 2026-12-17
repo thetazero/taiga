@@ -16,7 +16,7 @@ pub const CHUNKS: i32 = 8;
 /// nothing seems to have changed.
 const GHOST_TIMES: u32 = 5;
 /// How many times it asks until it does so about a chunk that didn't change.
-const TURN_TIMES: usize = 2;
+const TURN_TIMES: usize = 1;
 
 pub struct Stress {
     /// The chunk that the player is in, with a y of 0.
@@ -91,7 +91,8 @@ impl Stress {
         // Any that changed, or else any that's missing, or else the next in turn, as snow isn't in the log.
         let changed = near.iter().find(|pos| self.stale.contains(pos));
         let missing = || near.iter().find(|&&pos| !self.nearby.has(pos));
-        let turn = || near.get(self.times / TURN_TIMES % near.len().max(1));
+        // Nothing is known of those farther off.
+        let turn = || near.get(self.times / TURN_TIMES % near.len().clamp(1, 25));
         let is_turn = self.times.is_multiple_of(TURN_TIMES);
         let pos = *changed.or_else(missing).or_else(|| turn().filter(|_| is_turn))?;
         self.stale.remove(&pos);

@@ -48,6 +48,9 @@ pub fn run() {
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE), &earlier);
     let mut app = App::new(settings, Identity::load(&earlier), Audio::new());
+    if let Some(world) = std::env::var_os("TAIGA_OPEN") {
+        app.start(Start::Load(world.into())).expect("couldn't open that world");
+    }
     event_loop.run_app(&mut app).expect("the window failed");
 }
 
@@ -889,7 +892,7 @@ impl ApplicationHandler for App {
         if self.screen.is_none() {
             self.screen = Some(Screen::open(event_loop, &self.client.world.land));
             self.apply_settings();
-            self.capture_mouse(false);
+            self.capture_mouse(self.is_playing);
             self.last_frame = Instant::now();
         }
     }

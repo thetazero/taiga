@@ -115,14 +115,14 @@ impl Block {
         self.is_solid() && self != Block::Snow
     }
 
-    /// What it lies there as after it fell, if not as an item.
+    /// What it lies there as after it fell, if not as items: itself, unless it's more than one block, works, or is leaves.
     pub(super) fn rubble(self) -> Option<Self> {
-        use Block::*;
-        match self {
-            _ if self.earth().is_some() => self.earth(),
-            Gravel | Mud | Clay | Peat | BogMoss | RockSalt | CoalSeam => Some(self),
-            _ if self.is_stone() || self.is_spring() || self.is_ore() => Some(self),
-            _ => None,
+        let is_more = self.is_door() || self.bed().is_some() || self.engine().is_some() || self == Block::EnginePart;
+        let works = self.turner().is_some() || self.has_slots() || self.is_beehive() || self.is_chair();
+        let breaks = self.is_leaves() || self.is_any_ice() || self == Block::Stump;
+        if is_more || works || breaks {
+            return None;
         }
+        Some(self.earth().unwrap_or(self))
     }
 }

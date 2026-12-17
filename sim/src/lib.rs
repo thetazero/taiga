@@ -268,6 +268,8 @@ pub struct Sim {
     last_fall: Option<(IVec3, f64)>,
     /// Whether things fall if they aren't held up well enough.
     pub collapses: bool,
+    /// What pushes and pulls on blocks.
+    pub push: stress::Push,
     /// Whether water flows.
     pub flows: bool,
     /// Weather to have instead of what there would be.
@@ -413,6 +415,7 @@ impl Sim {
             creaks: Vec::new(),
             last_fall: None,
             collapses: true,
+            push: Default::default(),
             flows: true,
             forced_weather: None,
             winters,

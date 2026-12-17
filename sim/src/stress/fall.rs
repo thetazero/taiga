@@ -4,10 +4,9 @@ use crate::animals::Animal;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT};
 use crate::food::Batch;
-use crate::hash::HashSet;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
-use crate::players::{PlayerId, chunks_from};
+use crate::players::PlayerId;
 use crate::torus::off;
 use crate::vitals::CRUSHED;
 use crate::{Block, Point, Sim, Sound, TICK, World};
@@ -30,16 +29,6 @@ const HURTS: f32 = 1.0;
 const MAX_SPEED: f32 = 40.0;
 
 impl World {
-    /// The nearest chunk to check. What was built and what moved take turns, so that neither waits for all of the other.
-    fn next_to_check(&mut self, centers: &[ChunkPos], turn: u32) -> Option<ChunkPos> {
-        let nearest = |of: &HashSet<ChunkPos>| of.iter().min_by_key(|p| (chunks_from(centers, **p), p.x, p.z)).copied();
-        let [built, moved] = [&self.disturbed, &self.shifted].map(nearest);
-        let next = if turn.is_multiple_of(2) { built.or(moved) } else { moved.or(built) }?;
-        self.disturbed.remove(&next);
-        self.shifted.remove(&next);
-        Some(next)
-    }
-
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
         let is_stump = |b: Block| b == Block::Stump;
@@ -108,10 +97,11 @@ impl Sim {
                 self.weigh(self.loads());
             }
             let centers = self.centers();
-            if let Some(pos) = self.world.next_to_check(&centers, self.ticks / CHECK_TICKS)
-                && self.world.chunk(pos).is_some()
-            {
-                self.check(pos);
+            if let Some(verdict) = self.push.finished() {
+                self.judge(verdict);
+            }
+            if let Some(&here) = centers.first() {
+                self.push.go_on(&mut self.world, here);
             }
         }
         let mut heard = Vec::new();
@@ -128,31 +118,38 @@ impl Sim {
             self.block_noise(Sound::Creak, block, at);
         }
         for creak in self.creaks.extract_if(.., |c| c.left <= 0.0).collect::<Vec<_>>() {
-            // It may have been propped up.
-            let failing = self.world.failing(ChunkPos::of_block(creak.at.x, creak.at.z));
-            if let Some(next) = failing.next {
-                self.last_fall = Some((next, self.time));
-            }
-            for p in failing.floating.into_iter().chain(failing.next) {
-                self.let_fall(p);
-            }
-            self.world.disturbed.insert(ChunkPos::of_block(creak.at.x, creak.at.z));
+            self.last_fall = Some((creak.at, self.time));
+            self.let_fall(creak.at);
+            // The rest may hold without it. It's looked at again first.
+            self.creaks.retain(|c| off(c.at, creak.at).as_vec3().length() >= TOGETHER);
         }
         self.tick_falling_blocks();
     }
 
-    /// Have what nothing holds up fall in and around a chunk, and creak what's overloaded.
-    fn check(&mut self, pos: ChunkPos) {
-        let failing = self.world.failing(pos);
-        for p in failing.floating {
+    /// Have what nothing holds up fall, and creak what's overloaded: each place for itself.
+    fn judge(&mut self, verdict: super::push::Verdict) {
+        for p in verdict.floating {
+            if std::env::var("STRESS_WHAT").is_ok() {
+                eprintln!("loose: {p} {:?} on {:?}", self.world.at(p), self.world.at(p - IVec3::Y));
+            }
             self.let_fall(p);
         }
-        let Some(next) = failing.next else { return };
-        let near = |p: IVec3| off(p, next).as_vec3().length() < TOGETHER;
-        if !self.creaks.iter().any(|c| near(c.at)) {
-            let going_on = self.last_fall.is_some_and(|(p, time)| near(p) && self.time - time < f64::from(2.0 * NEXT));
-            let left = if going_on { NEXT } else { WARNING };
-            self.creaks.push(Creak { at: next, left, until_heard: 0.0 });
+        for p in verdict.shattering {
+            self.shatter(p);
+        }
+        let near = |a: IVec3, b: IVec3| off(a, b).as_vec3().length() < TOGETHER;
+        // What's propped up by now, or has less on it, is safe.
+        let is_there = |at: IVec3| verdict.acts.contains(&ChunkPos::of_block(at.x, at.z));
+        self.creaks.retain(|c| !is_there(c.at) || verdict.breaking.iter().any(|(p, _)| near(*p, c.at)));
+        for (p, _) in verdict.breaking {
+            if let Some(creak) = self.creaks.iter_mut().find(|c| near(c.at, p)) {
+                // Something else may be the worst by now.
+                creak.at = p;
+                continue;
+            }
+            let going_on =
+                self.last_fall.is_some_and(|(at, time)| near(p, at) && self.time - time < f64::from(8.0 * NEXT));
+            self.creaks.push(Creak { at: p, left: if going_on { NEXT } else { WARNING }, until_heard: 0.0 });
         }
     }
 
@@ -161,6 +158,20 @@ impl Sim {
         if self.noises.iter().filter(|n| matches!(n.sound, Sound::Break(_))).count() < 4 {
             self.block_noise(Sound::Break, block, p);
         }
+    }
+
+    /// It's so overloaded that nothing is left of it but items.
+    fn shatter(&mut self, p: IVec3) {
+        let Some(block) = self.world.at(p).filter(|b| b.bearing().is_some()) else { return };
+        if block.snow().is_some() {
+            self.let_fall(p);
+            return;
+        }
+        self.crash(block, p);
+        for (item, batch) in self.gather(p, block) {
+            self.drop_item(item, batch, p.as_vec3() + 0.5);
+        }
+        self.world.drop_snow(p);
     }
 
     fn let_fall(&mut self, p: IVec3) {
@@ -251,21 +262,5 @@ impl Sim {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::made;
-
-    #[test]
-    fn what_is_built_and_what_moves_take_turns() {
-        let mut world = made::world(1, 2);
-        let [near, far, other] = [0, 1, 2].map(|x| ChunkPos::new(x, 0));
-        world.disturbed = HashSet::from_iter([near, far]);
-        world.shifted = HashSet::from_iter([near, other]);
-        let order: Vec<_> = (0..4).map(|turn| world.next_to_check(&[near], turn)).collect();
-        assert_eq!(order, [Some(near), Some(other), Some(far), None]);
     }
 }

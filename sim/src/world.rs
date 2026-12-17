@@ -99,7 +99,7 @@ pub struct World {
     /// What broke because something took its place, or the floor under it is gone, and where. See `small`.
     pub(crate) broken: Vec<(IVec3, Block)>,
     /// How much presses on blocks, besides other blocks, as of `Sim::weigh`.
-    pub(crate) loads: Places<IVec3, f32>,
+    pub loads: Places<IVec3, f32>,
     /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
     pub(crate) beavers_work: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// But for these, which are from an old save.
