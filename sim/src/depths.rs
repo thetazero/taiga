@@ -525,7 +525,8 @@ impl<'a> Digger<'a> {
             hall.sort_unstable();
             let water = CaveWater::find(self.seed, &self.taken, &hall, |at| self.ways.contains(&at), is_cold)?;
             let before = (self.taken.clone(), self.hollows.clone());
-            [&mut self.taken, &mut self.hollows].map(|hollows| water.dig(hollows));
+            water.dig(&mut self.taken);
+            water.dig(&mut self.hollows);
             if self.walked(back, floor) < WALKED {
                 (self.taken, self.hollows) = before;
                 return None;

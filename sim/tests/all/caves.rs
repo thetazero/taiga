@@ -7,7 +7,7 @@ use taiga_sim::climate::{SPRING, WINTER, YEAR};
 use taiga_sim::ecology::{Ecology, Roamer};
 use taiga_sim::places::same;
 use taiga_sim::torus::near;
-use taiga_sim::{Animal, Block, Crowd, DAY, Input, Point, Sim, made};
+use taiga_sim::{Animal, Block, Crowd, DAY, Input, Point, Sim, depths, made};
 
 fn at(sim: &Sim, p: IVec3) -> Block {
     sim.world.at(p).expect("it's loaded")
@@ -129,4 +129,28 @@ fn bears_far_away_hibernate_in_caves_one_in_each() {
     let beds: Vec<_> = e.roamers.iter().filter(in_cave).map(|r| r.pos.floor().as_ivec2()).collect();
     assert!(!beds.is_empty());
     assert_eq!(HashSet::<_>::from_iter(&beds).len(), beds.len());
+}
+
+/// A stream runs through a deep cave to a lake, which neither freezes, runs out nor fills the cave.
+#[test]
+fn water_in_deep_caves_stays_where_it_is() {
+    let systems = depths::near(1, 1415, -2479, 1);
+    let (system, water) = systems.iter().find_map(|s| Some((s, s.water.as_ref()?))).expect("one has a lake");
+    let spring = water.springs[0].0;
+    let mut sim = Sim::new(1, 5);
+    let middle = (water.lake + spring) / 2;
+    sim.player.pos = sim.world.prepare(middle.x, middle.z);
+    for _ in 0..60 * 20 {
+        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.tick(&Input::default());
+    }
+    assert_eq!(sim.world.at(spring + IVec3::Y), Some(Block::Water));
+    assert_eq!(sim.world.at(water.lake), Some(Block::Water), "it's as high as before");
+    assert_eq!(sim.world.at(water.lake + IVec3::Y), Some(Block::Air));
+    let spilled = system
+        .hollows
+        .iter()
+        .filter(|((x, z), _)| water.wet_at(*x, *z).is_none())
+        .flat_map(|(&(x, z), spans)| spans.iter().map(move |s| IVec3::new(x, s[0], z)));
+    assert_eq!(spilled.filter(|&p| sim.world.at(p).is_some_and(Block::is_wet)).count(), 0);
 }

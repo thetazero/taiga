@@ -133,10 +133,7 @@ impl CaveWater {
         is_whole.then_some(Self { wet, banks, springs, cracks, lake: IVec3::new(middle.0, level, middle.1) })
     }
 
-    pub fn is_wet_at(&self, x: i32, z: i32) -> bool {
-        self.wet.contains_key(&(x, z))
-    }
-
+    /// The y of the lowest and the highest block of water that was generated in a column.
     pub fn wet_at(&self, x: i32, z: i32) -> Option<[i32; 2]> {
         self.wet.get(&(x, z)).map(|w| [w.bed, w.top])
     }

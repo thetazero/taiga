@@ -2115,8 +2115,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         }
         Crack => {
             // Dark, and wet around it.
-            let middle = 7.5 + 2.5 * (y as f32 * 0.9).sin() + 1.5 * (y as f32 * 0.4 + 1.0).cos();
-            let wide = 1.0 + 1.4 * hash01(seed + 3, 0, y / 3);
+            let middle = 7.5 + 2.0 * (y as f32 * 0.39).sin() + hash01(seed + 4, 0, y / 2);
+            let wide = 0.6 + 0.9 * hash01(seed + 3, 0, y / 3);
             let [r, g, b, _] = pixel(Stone, x, y);
             match (x as f32 - middle).abs() - wide {
                 d if d < 0.0 => [14, 16, 18],
