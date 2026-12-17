@@ -980,6 +980,46 @@ impl World {
         }
         floor
     }
+
+    /// Have the loose snow on top of a cell fall to whatever is below it.
+    pub(crate) fn drop_snow(&mut self, p: IVec3) {
+        let (mut above, mut layers) = (p + IVec3::Y, 0);
+        while let Some((n, _)) = self.snow_at(above).filter(|_| self.at(above) != Some(Block::PackedSnow)) {
+            layers += i32::from(n);
+            if self.at(above).is_some_and(Block::is_snow) {
+                self.set(above, Block::Air);
+            } else {
+                self.bury(above, 0);
+            }
+            above.y += 1;
+        }
+        self.pile_below(p, layers);
+    }
+
+    /// Add layers to whatever is below a cell. They spread, rather than make a tower.
+    pub(crate) fn pile_below(&mut self, p: IVec3, layers: i32) {
+        // In layers.
+        let height = |world: &Self, floor: IVec3| floor.y * 8 + world.snow_at(floor).map_or(8, |s| i32::from(s.0));
+        for _ in 0..layers {
+            let mut floor = self.floor_below(p);
+            for _ in 0..12 {
+                let over = floor + IVec3::Y;
+                let open =
+                    |side: &IVec3| [over, floor].map(|q| q + side).iter().any(|&q| self.at(q) == Some(Block::Air));
+                let around = FLAT_SIDES.into_iter().filter(open).map(|side| self.floor_below(over + side + IVec3::Y));
+                let Some(next) = around.min_by_key(|&next| height(self, next)) else { break };
+                if height(self, next) > height(self, floor) - STEEPEST {
+                    break;
+                }
+                floor = next;
+            }
+            if self.at(floor).is_none() {
+                break;
+            }
+            self.pile(floor, 1);
+            self.log_change(floor + IVec3::Y, true);
+        }
+    }
 }
 
 #[cfg(test)]

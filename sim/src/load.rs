@@ -1,7 +1,7 @@
 //! What carrying things does to the player. Everything weighs as much as it does in what's built. However much it is, it
 //! can be carried, but it's harder the more it is.
 
-use crate::structure::LAYER;
+use crate::stress::LAYER;
 use crate::{Block, Cure, Inventory, Item, RECIPES, Sim};
 
 /// What's carried without noticing. The weight of planks is 1.
