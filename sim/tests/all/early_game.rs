@@ -74,9 +74,12 @@ fn recipe(item: Item) -> &'static taiga_sim::item::Recipe {
 
 #[test]
 fn stone_and_gravel_break_into_rocks_for_good() {
-    for (block, rocks) in [(Block::Stone, 4), (Block::Gravel, 1)] {
+    for (block, rocks) in [(Block::Stone, 4), (Block::Slate, 4), (Block::Gravel, 1)] {
         let block = Item::Block(block);
-        let recipe = RECIPES.iter().find(|r| r.makes.0 == Item::Rock && r.needs == [(Need::One(block), 1)]).unwrap();
+        let recipe = RECIPES
+            .iter()
+            .find(|r| r.makes.0 == Item::Rock && matches!(r.needs, [(need, 1)] if need.items().contains(&block)))
+            .unwrap();
         let mut inventory = Inventory::default();
         inventory.add(block, 1);
         assert!(inventory.craft(recipe));

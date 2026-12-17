@@ -2,7 +2,7 @@
 //! follows from the rules by which that happens, so there's nothing to keep up to date here.
 
 use crate::hands::FLOUR_PER_DOUGH;
-use crate::item::{Kinds, LOGS};
+use crate::item::{BURNT, Kinds};
 use crate::{Block, Cure, Group, Item, Metal, Need};
 use std::sync::LazyLock;
 
@@ -111,7 +111,7 @@ fn any(items: Vec<Item>) -> Need {
         return Need::One(item);
     }
     let is_same = |kinds: &&&Kinds| kinds.items.len() == items.len() && items.iter().all(|i| kinds.items.contains(i));
-    if let Some(kinds) = LOGS.iter().find(is_same) {
+    if let Some(kinds) = BURNT.iter().find(is_same) {
         return Need::Any(kinds);
     }
     // They're only made once.

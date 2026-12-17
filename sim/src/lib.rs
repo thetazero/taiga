@@ -87,6 +87,7 @@ pub mod rails;
 mod raptors;
 mod reeds;
 pub mod rivers;
+mod rock;
 pub mod rules;
 mod salmon;
 pub mod saplings;

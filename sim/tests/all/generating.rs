@@ -277,7 +277,7 @@ fn a_big_boulder_lies_not_far_away() {
     let mut sim = Sim::new(seed, 3);
     sim.world.prepare(x, z);
     let y = ground(seed, x, z);
-    assert_eq!((sim.world.block(x, y, z), generate::top(seed, x, z)), (Some(Block::Stone), (y, Block::Stone)));
+    assert_eq!((sim.world.block(x, y, z), generate::top(seed, x, z)), (Some(Block::Granite), (y, Block::Stone)));
     sim.world.add_snow(16.0);
     let failing = sim.world.failing(ChunkPos::of_block(x, z));
     assert!(failing.next.is_none() && failing.floating.is_empty(), "{x} {z}: {failing:?}");
@@ -697,7 +697,7 @@ fn copper(seed: u32, from: ChunkPos, width: i32) -> (f32, u32) {
         let chunk = generate::generate(seed, ChunkPos::new(from.x + x, from.z + z));
         for (x, z) in all_columns() {
             for block in chunk.column(x, z) {
-                rock += u32::from(matches!(block, Block::Stone | Block::CopperOre));
+                rock += u32::from(block.is_stone() || *block == Block::CopperOre);
                 ore += u32::from(*block == Block::CopperOre);
                 nuggets += u32::from(*block == Block::CopperNugget);
             }

@@ -66,7 +66,8 @@ impl Block {
     fn own_bearing(self) -> (f32, f32) {
         use Block::*;
         match self {
-            Stone | SmallSpring | Spring | LargeSpring | HotSpring => (2.6, 100.0),
+            _ if self.is_stone() => (2.6, 100.0),
+            SmallSpring | Spring | LargeSpring | HotSpring => (2.6, 100.0),
             _ if self.is_ore() => (2.6, 100.0),
             StoneBricks => (2.6, 100.0),
             ClayBricks => (1.8, 40.0),
@@ -119,8 +120,8 @@ impl Block {
         use Block::*;
         match self {
             _ if self.earth().is_some() => self.earth(),
-            Stone | Gravel | Mud | Clay | Peat | BogMoss | RockSalt | CoalSeam => Some(self),
-            _ if self.is_spring() || self.is_ore() => Some(self),
+            Gravel | Mud | Clay | Peat | BogMoss | RockSalt | CoalSeam => Some(self),
+            _ if self.is_stone() || self.is_spring() || self.is_ore() => Some(self),
             _ => None,
         }
     }

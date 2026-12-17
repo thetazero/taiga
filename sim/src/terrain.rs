@@ -6,7 +6,7 @@ use crate::depths::{self, SpiderNest};
 use crate::generate::{self, Tree};
 use crate::lairs::{self, Lair};
 use crate::rivers::{self, Run, Spring, Stretch};
-use crate::{Block, lakes};
+use crate::{Block, lakes, rock};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -56,7 +56,8 @@ impl Terrain for Generated {
     }
 
     fn top(&self, x: i32, z: i32) -> (i32, Block) {
-        generate::top(self.0, x, z)
+        let (y, block) = generate::top(self.0, x, z);
+        (y, rock::instead(self.0, (x, y, z), block))
     }
 
     fn ground(&self, x: i32, z: i32) -> i32 {

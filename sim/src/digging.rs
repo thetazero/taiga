@@ -51,7 +51,8 @@ pub(crate) enum Dug {
 impl Block {
     pub(crate) fn tier(self) -> Tier {
         use Block::*;
-        let is_stone = matches!(self.whole(), Stone | StoneBricks | StoneWall | Mill)
+        let is_stone = self.is_stone()
+            || matches!(self.whole(), StoneBricks | StoneWall | Mill)
             || self.is_ore()
             || self.is_spring()
             || self.in_engine();
