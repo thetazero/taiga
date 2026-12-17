@@ -622,9 +622,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         }
         let axis = block.axis();
         let layer = match block {
-            _ if dark => textures::DARK_WATER.into(),
+            _ if dark => textures::DARK_WATER,
             _ => textures::running(block, (origin + p).dot(right), -(origin + p).dot(up))
-                .unwrap_or_else(|| textures::layer(block, out.dot(axis)).into()),
+                .unwrap_or_else(|| textures::layer(block, out.dot(axis))),
         };
         // The bark of a log on its side runs across the face.
         let across = right.abs() == axis;
@@ -938,7 +938,7 @@ fn add_rug(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3) {
             }
             let [(left, width), (top, height)] = in_cell([min, max], face);
             let layer = textures::running(Block::Rug, (origin + p).dot(right), -(origin + p).dot(up))
-                .unwrap_or_else(|| textures::layer(Block::Rug, 0).into());
+                .unwrap_or_else(|| textures::layer(Block::Rug, 0));
             push_face(&mut mesh.solid, |r, u| {
                 let at = side + half * (right * r + up * u).as_vec3();
                 let uv = [if r > 0 { width } else { left }, if u < 0 { height } else { top }];
@@ -1179,7 +1179,7 @@ fn add_cut(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Blo
             let layer = Some(block)
                 .filter(|b| b.is_slab() || b.is_roofing())
                 .and_then(|b| textures::running(b.whole(), (origin + p).dot(right), -(origin + p).dot(up)))
-                .unwrap_or_else(|| textures::layer(block, 0).into());
+                .unwrap_or_else(|| textures::layer(block, 0));
             let [(left, width), (top, height)] = in_cell([center - 0.25, center + 0.25], face);
             push_face(&mut mesh.solid, |r, u| {
                 let pos = base + center + (out + right * r + up * u).as_vec3() * 0.25;

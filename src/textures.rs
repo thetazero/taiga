@@ -513,7 +513,7 @@ pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
     let nth = RUNNING.iter().position(|&running| runs && running as u16 == first)? as i32;
     let rest = LAYERS.len() as i32 + (RUN * RUN - 1) * nth;
     Some(match down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN) {
-        0 => first as u16,
+        0 => first,
         i => (rest + i - 1) as u16,
     })
 }
@@ -677,7 +677,7 @@ pub fn icon(item: Item) -> u16 {
         Item::Block(Block::Beehive) => BeehiveIcon,
         Item::Block(Block::Torch) => TorchIcon,
         Item::Block(Block::LitTorch) => LitTorchIcon,
-        Item::Block(block) => return layer(block, 0).into(),
+        Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
         Item::Mushroom => Mushroom,
