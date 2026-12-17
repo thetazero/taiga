@@ -27,6 +27,8 @@ pub(crate) const MELTING: f32 = 80.0 * WATER_MASS;
 /// How much faster heat from over it gets at ice that's melting in the open, be it from the air or the sun: puddles soak it up.
 /// Besides, a year only has 24 days, so it'd still be there in autumn otherwise.
 const THAW: f32 = 10.0;
+/// How many blocks above or below a spring water may be that doesn't freeze because of that.
+const BY_SPRING: i32 = 4;
 /// The temperature at which water is the heaviest.
 pub(crate) const HEAVIEST: f32 = 4.0;
 /// The heat that passes between the top of water and what's below per degree of difference, if what's on top is lighter:
@@ -140,6 +142,11 @@ impl Past {
 }
 
 impl PastAir {
+    /// It was always this warm there, with no weather.
+    fn steady(temperature: f32, past: &Past) -> Self {
+        Self { steps: vec![(temperature, 0.0, 0.0); past.weather.len()], seconds: past.step, keep: 1.0 }
+    }
+
     /// All the heat that went into something, by how much the air and the sun's heat there pass to it per second.
     pub(crate) fn heat(&self, into: impl Fn(f32, f32) -> f32) -> f32 {
         self.steps.iter().map(|&(air, sun, _)| into(air, sun) * self.seconds).sum()
@@ -156,6 +163,11 @@ impl PastAir {
 }
 
 impl World {
+    /// Whether a place is in a cave, or the like: there's land over it.
+    fn is_underground(&self, p: IVec3) -> bool {
+        self.ground(p.x, p.z).is_some_and(|ground| ground > p.y)
+    }
+
     /// The column of water at a place. Where it isn't known, it's as water is at first.
     pub(crate) fn water_in(&self, p: IVec3) -> Water {
         let waters = self.waters.get(&ChunkPos::of_block(p.x, p.z));
@@ -217,13 +229,23 @@ impl World {
     /// The water in a chunk gets as frozen as it should be: since some time, or in all of the past if it isn't known.
     pub(super) fn catch_up_ice(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>) {
         let over = self.over_water(pos);
+        // In a cave, it's as warm as deep in the ground, whatever the weather does.
+        let height = self.ground_height(pos);
+        let deep = || PastAir::steady(past.ground(height, false).deep(), past);
+        let in_caves = std::cell::LazyCell::new(deep);
         if let Some(from) = from.filter(|_| self.waters.contains_key(&pos)) {
             let air = Past::since(self.seed(), from, self.time).over_water(over);
-            self.change_water(pos, |world, p, depth, water, snow| air.over(water, depth, snow, world.open_to_sun(p)).0);
+            self.change_water(pos, |world, p, depth, water, snow| {
+                if world.is_underground(p) {
+                    return in_caves.over(water, depth, 0.0, 0.0).0;
+                }
+                air.over(water, depth, snow, world.open_to_sun(p)).0
+            });
         } else {
             let air = past.over_water(over);
             let by_depth: Vec<_> = (1..=DEEPEST).map(|depth| air.over(Water::default(), depth, 0.0, 1.0).0).collect();
-            self.change_water(pos, |_, _, depth, Water { warm, .. }, _| match warm {
+            self.change_water(pos, |world, p, depth, Water { warm, .. }, _| match warm {
+                _ if world.is_underground(p) => in_caves.over(Water { warm, ..Water::default() }, depth, 0.0, 0.0).0,
                 0.0 => by_depth[depth as usize - 1],
                 _ => air.over(Water { warm, ..Water::default() }, depth, 0.0, 1.0).0,
             });
@@ -232,7 +254,8 @@ impl World {
 
     /// How many layers of snow fell on each block of ice in a chunk since it was there.
     pub(crate) fn snow_on_ice(&self, pos: ChunkPos, past: &Past) -> Places<IVec3, f32> {
-        let ice: Vec<_> = self.surface(pos).filter(|&p| self.at(p).is_some_and(Block::is_ice)).collect();
+        let is_open_ice = |p: &IVec3| self.at(*p).is_some_and(Block::is_ice) && !self.is_underground(*p);
+        let ice: Vec<_> = self.surface(pos).filter(is_open_ice).collect();
         if ice.is_empty() {
             return Places::default();
         }
@@ -274,7 +297,9 @@ impl World {
             let from_spring = |(s, block): &(IVec3, Block)| {
                 let away = off(*s, p).with_y(0).as_vec3().length();
                 let tier = Tier::of_block(*block);
-                tier.is_some_and(|t| away < t.pool() + 2.0) && self.at(*s) == Some(*block)
+                tier.is_some_and(|t| away < t.pool() + 2.0)
+                    && (s.y - p.y).abs() < BY_SPRING
+                    && self.at(*s) == Some(*block)
             };
             if springs.iter().any(from_spring) {
                 *water = Water { top: water.top.max(UNFROZEN), ice: 0.0, ..*water };

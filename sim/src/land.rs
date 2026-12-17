@@ -140,7 +140,7 @@ struct Survey {
     trees: Vec<(Tree, bool)>,
     /// Those that have grown since.
     grown: Vec<Tree>,
-    /// Where springs were.
+    /// Where springs were, and cracks that water leaves by.
     springs: Vec<(IVec3, Block)>,
 }
 
@@ -206,14 +206,15 @@ impl Survey {
     /// Of a chunk as it was generated.
     fn new(pos: ChunkPos, chunk: &Chunk) -> Self {
         let columns = Self::columns(chunk, |_, _| true);
-        let (mut trees, mut springs) = (Vec::new(), Vec::new());
+        let mut trees = Vec::new();
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
+        // Those in caves too.
+        let is_source = |b: Block| b.is_spring() || b == Block::Crack;
+        let springs =
+            chunk.filled().filter(|f| is_source(f.1)).map(|(i, block)| (Chunk::cell(pos, i), block)).collect();
         for (i, column) in (0..).zip(&columns) {
             let (x, z) = (i / SIZE, i % SIZE);
             let p = corner + IVec3::new(x, column.y.into(), z);
-            if column.top.is_spring() {
-                springs.push((p, column.top));
-            }
             let above = &chunk.column(x, z)[column.y as usize + 1..];
             let Some(species) = above.first().and_then(|&log| species(log, column.top)) else { continue };
             let height = above.iter().take_while(|&&b| b == species.log()).count() as i32 + species.tip();
@@ -669,7 +670,7 @@ impl Land {
         self.survey(pos).map_or_else(Vec::new, |s| s.trees.iter().map(|t| t.0.moved(laps)).collect())
     }
 
-    /// Where springs were generated in a chunk, if it's been made.
+    /// Where springs were generated in a chunk, and cracks that water leaves by, if it's been made.
     pub(crate) fn springs(&self, pos: ChunkPos) -> Vec<(IVec3, Block)> {
         let laps = laps(pos.x * SIZE, pos.z * SIZE);
         let moved = |&(p, block): &(IVec3, Block)| (p + IVec3::new(laps.x, 0, laps.y), block);

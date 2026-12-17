@@ -5,8 +5,9 @@ use crate::chunk::{Chunk, ChunkPos};
 use crate::depths::{self, SpiderNest};
 use crate::generate::{self, Tree};
 use crate::lairs::{self, Lair};
-use crate::rivers::{self, Run, Spring, Stretch};
+use crate::rivers::{self, Run, Spring, Stretch, Tier};
 use crate::{Block, lakes, rock};
+use glam::IVec3;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -125,6 +126,20 @@ impl Terrain for Generated {
     }
 
     fn warm_in(&self, corner: (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
-        rivers::warm_in(self.0, corner, width)
+        let (mut warm, mut springs) = rivers::warm_in(self.0, corner, width);
+        for system in depths::near(self.0, corner.0, corner.1, width) {
+            let Some(water) = system.water.as_ref().filter(|w| w.springs.iter().any(|s| s.1 == Tier::Hot)) else {
+                continue;
+            };
+            let hot = water.springs.iter().filter(|s| s.1 == Tier::Hot);
+            springs.extend(hot.map(|&(IVec3 { x, y, z }, tier)| Spring { x, y, z, tier }));
+            for i in 0..width * width {
+                if let Some(wet) = water.wet.get(&(corner.0 + i / width, corner.1 + i % width)) {
+                    warm.resize((width * width) as usize, 0.0);
+                    warm[i as usize] = wet.warm;
+                }
+            }
+        }
+        (warm, springs)
     }
 }

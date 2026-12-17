@@ -155,6 +155,7 @@ layers! {
     LargeSpring,
     HotSpring,
     WetStone,
+    Crack,
     SpruceSapling,
     PineSapling,
     BirchSapling,
@@ -404,6 +405,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Spring => pick(Spring, WetStone, Stone),
         Block::LargeSpring => pick(LargeSpring, WetStone, Stone),
         Block::HotSpring => pick(HotSpring, WetStone, Stone),
+        Block::Crack => Crack,
         Block::Snow => Snow,
         Block::SpruceLog => pick(SpruceEnd, SpruceBark, SpruceEnd),
         Block::SpruceLeaves => SpruceLeaves,
@@ -2117,6 +2119,17 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
             // Water runs down it.
             let runs = hash01(seed + 3, x, (y + x * 5) / 6) < 0.3;
             if runs { rough([96, 132, 150], 0.08) } else { shade([r, g, b], 0.55) }
+        }
+        Crack => {
+            // Dark, and wet around it.
+            let middle = 7.5 + 2.5 * (y as f32 * 0.9).sin() + 1.5 * (y as f32 * 0.4 + 1.0).cos();
+            let wide = 1.0 + 1.4 * hash01(seed + 3, 0, y / 3);
+            let [r, g, b, _] = pixel(Stone, x, y);
+            match (x as f32 - middle).abs() - wide {
+                d if d < 0.0 => [14, 16, 18],
+                d if d < 2.0 => shade([r, g, b], 0.5),
+                _ => shade([r, g, b], 0.75),
+            }
         }
         SmallSpring | Spring | LargeSpring | HotSpring => {
             // A pool in wet stone, as big as how much comes out, whose water the shader makes bubble.

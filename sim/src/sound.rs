@@ -144,7 +144,7 @@ impl Material {
             Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Mill | Block::Cast => {
                 Material::Stone
             }
-            Block::Pot | Block::Stalagmite | Block::Stalactite => Material::Stone,
+            Block::Pot | Block::Stalagmite | Block::Stalactite | Block::Crack => Material::Stone,
             // It rings, if not quite like that.
             _ if block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
@@ -228,10 +228,10 @@ impl World {
 
     fn runs_in(&self, x: i32, z: i32) -> Option<(IVec3, f32)> {
         let start = IVec3::new(x, 0, z) * SQUARE;
-        let top = |p: IVec3| p.with_y(self.level(p.x, p.z));
+        let top = |p: IVec3| p.with_y(self.water_top(p.x, p.z));
         let columns = (0..SQUARE * SQUARE).map(|i| top(start + IVec3::new(i / SQUARE, 0, i % SQUARE)));
-        // Lakes lie still.
-        let is_wet = |p: &IVec3| p.y > WATER_LEVEL && self.at(*p).is_some_and(|b| b.is_water() || b.is_spring());
+        // Big lakes lie still. What's lower is in caves.
+        let is_wet = |p: &IVec3| p.y != WATER_LEVEL && self.at(*p).is_some_and(|b| b.is_water() || b.is_spring());
         let wet: Vec<_> = columns.filter(is_wet).collect();
         let is_lower = |p: IVec3, way: IVec3| {
             let there = top(p + way);

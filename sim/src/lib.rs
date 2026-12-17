@@ -21,6 +21,7 @@ pub mod burrows;
 mod by_chunk;
 mod carcasses;
 mod cave_life;
+pub mod cave_water;
 pub mod caves;
 mod chairs;
 pub mod charcoal;

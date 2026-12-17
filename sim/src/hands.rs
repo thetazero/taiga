@@ -260,7 +260,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         // Brittle, and not as thick as a block.
         _ if block.is_dripstone() => (4.0, Some((Tool::Pick, 0.8))),
-        _ if block.is_spring() => (f32::INFINITY, None),
+        _ if block.is_spring() || block == Block::Crack => (f32::INFINITY, None),
         _ if block.is_log() => (f32::INFINITY, Some((Tool::Axe, 0.7))),
         _ if block.is_thatch() => (0.5, None),
         _ if block.bed().is_some() || block.is_chair() || block.is_cut() => (1.0, Some((Tool::Axe, 0.35))),

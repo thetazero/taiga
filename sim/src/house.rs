@@ -37,7 +37,12 @@ type Xz = (i32, i32);
 impl Block {
     pub(crate) fn is_ground(self) -> bool {
         use Block::*;
-        matches!(self, Gravel | Clay) || self.is_tilled() || self.is_rock() || self.is_spring() || self.is_soft_ground()
+        matches!(self, Gravel | Clay)
+            || self.is_tilled()
+            || self.is_rock()
+            || self.is_spring()
+            || self == Crack
+            || self.is_soft_ground()
     }
 
     /// What animals and time turn into each other.

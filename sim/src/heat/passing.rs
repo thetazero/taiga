@@ -70,7 +70,7 @@ fn find_material(block: Block) -> Option<Material> {
         Block::Mud => (0.67, 120.0),
         Block::Snow | Block::PackedSnow => (0.2, 30.0),
         _ if block.is_leaves() => (1.1, 20.0),
-        _ if block.is_spring() => (0.8, 250.0),
+        _ if block.is_spring() || block == Block::Crack => (0.8, 250.0),
         _ if block.is_rock() => (0.8, 250.0),
         _ => (EARTH_CONDUCTIVITY, EARTH_MASS),
     };

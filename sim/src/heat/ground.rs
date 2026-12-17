@@ -115,6 +115,11 @@ pub(crate) struct PastGround {
 }
 
 impl PastGround {
+    /// How warm it is far down, where it's dry.
+    pub(super) fn deep(&self) -> f32 {
+        self.dry[LAYERS - 1]
+    }
+
     /// How warm it was over a stretch of time, which began and ended so many seconds ago: degrees above freezing, times
     /// seconds, by how deep it is.
     pub fn thaw(&self, began: f64, ended: f64) -> impl Fn(f32) -> f32 + use<> {

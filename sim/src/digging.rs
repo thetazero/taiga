@@ -56,6 +56,7 @@ impl Block {
             || self.is_ore()
             || self.is_dripstone()
             || self.is_spring()
+            || self == Crack
             || self.in_engine();
         let is_earth =
             self.earth().is_some() || self.is_dug_out() || matches!(self, BogMoss | Peat | Mud | Clay | Gravel);

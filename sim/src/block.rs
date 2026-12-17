@@ -693,6 +693,8 @@ blocks! {
     /// In caves: see `dripstone`.
     Stalagmite = "stalagmite",
     Stalactite = "stalactite",
+    /// Where water leaves through the rock, down to what's under the world. It can't be broken.
+    Crack = "crack",
 }
 
 /// What's built in several shapes of the same thing.

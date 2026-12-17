@@ -59,6 +59,9 @@ fn draw(file: &str, seed: u32, system: &System) {
     if let Some((hall, _)) = system.dripping {
         println!("stalactites {hall}");
     }
+    if let Some(water) = &system.water {
+        println!("lake {}, from a spring at {}", water.lake, water.springs[0].0);
+    }
     for nest in &system.nests {
         println!("{} cave spiders at {}", nest.spiders, nest.at);
     }

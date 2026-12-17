@@ -63,6 +63,9 @@ const STILL_SEEN: f32 = 0.03;
 pub(crate) const FLOODS: f32 = 0.75;
 /// What isn't deep enough to be seen, and stands still, soaks in this fast, in blocks per second.
 const SOAKS: f32 = 0.004;
+/// How fast water leaves through a crack that it stands a block high in, in blocks of it per second. That's faster than
+/// springs give, so lakes don't rise.
+const DRAINS: f32 = 3.0;
 /// How full the topmost block is of water that nothing has happened to.
 pub const FULL: f32 = 0.875;
 /// And about how full that of a river is, once it flows.
@@ -172,6 +175,11 @@ struct Link {
     flow: f32,
 }
 
+/// How many blocks of water leave a second through a crack that it stands this high in.
+fn drains(height: f32) -> f32 {
+    DRAINS * height.clamp(0.0, DEEP).powf(1.5)
+}
+
 /// How warm some water is together with some more, by how much there is of each.
 fn mixed((a, warm_a): (f32, f32), (b, warm_b): (f32, f32)) -> f32 {
     if a + b > 0.0 { (a * warm_a + b * warm_b) / (a + b) } else { 0.0 }
@@ -193,6 +201,8 @@ enum Source {
     Spring(IVec3, Tier),
     /// From rivers that come in, and how much warmer that is than other water.
     River(IVec3, f32, f32),
+    /// Not where it comes from, but where it leaves through the rock.
+    Crack(IVec3),
 }
 
 #[derive(Default)]
@@ -745,6 +755,8 @@ impl World {
         for (p, block) in flow.near.iter().flat_map(|&pos| self.land.springs(pos)) {
             if let Some(tier) = Tier::of_block(block) {
                 flow.sources.push(Source::Spring(p, tier));
+            } else if block == Block::Crack {
+                flow.sources.push(Source::Crack(p));
             }
         }
         let mut runs = Vec::new();
@@ -781,7 +793,7 @@ impl World {
         }
         // In the same order each time.
         flow.sources.sort_by_key(|s| match s {
-            Source::Spring(p, _) | Source::River(p, ..) => (p.x, p.z),
+            Source::Spring(p, _) | Source::River(p, ..) | Source::Crack(p) => (p.x, p.z, p.y),
         });
     }
 
@@ -811,6 +823,10 @@ impl World {
                 }
                 Source::Spring(..) => (Vec::new(), 0.0, 0.0),
                 Source::River(p, gives, warm) => (self.pool_for(flow, p).into_iter().collect(), gives, warm),
+                Source::Crack(p) => {
+                    self.drain(flow, p);
+                    (Vec::new(), 0.0, 0.0)
+                }
             };
             for &i in &to {
                 let pool = &mut flow.pools[i as usize];
@@ -819,6 +835,20 @@ impl World {
                 }
             }
             flow.sources.push(source);
+        }
+    }
+
+    /// Water that stands over the bottom of a crack leaves through it.
+    fn drain(&self, flow: &mut Flow, p: IVec3) {
+        if self.at(p) != Some(Block::Crack) {
+            return;
+        }
+        let sides = SIDES.map(|s| p + IVec3::new(s.x, 0, s.y)).into_iter().chain([p + IVec3::Y]);
+        for i in sides.filter_map(|side| flow.pool_at(side)).collect::<Vec<_>>() {
+            let pool = &mut flow.pools[i as usize];
+            if pool.kind == Kind::Free {
+                pool.water -= (drains(pool.level() - p.y as f32) * STEP).min(pool.water);
+            }
         }
     }
 
@@ -1091,6 +1121,13 @@ mod tests {
         // A block deep, it's under the air for a second where a block of it goes by each second.
         assert!((kept(100.0, 1.0) - cooled(1.0, false, 100.0)).abs() < 1e-4);
         assert!(kept(100.0, 4.0) > kept(100.0, 1.0));
+    }
+
+    #[test]
+    fn the_higher_water_stands_the_more_leaves_through_a_crack() {
+        assert_eq!(drains(-1.0), 0.0);
+        assert!(drains(0.2) < drains(0.5));
+        assert!(drains(1.0) > 4.0 * PART, "as much as comes out of a spring");
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 use crate::animals::Random;
 use crate::areas::{self, Area};
+use crate::cave_water::{self, CaveWater, Wet};
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::dripstone;
@@ -73,6 +74,8 @@ const NESTS_APART: f32 = 45.0;
 const LONERS: f32 = 0.08;
 /// How many systems have a hall full of stalactites and stalagmites.
 const DRIPPING: f32 = 0.3;
+/// How many systems have a stream and a lake, if there's room for them.
+const WET: f32 = 0.4;
 /// How far around a column it's looked at how high the floor is for the ice on it, in blocks.
 const AROUND_IT: i32 = 2;
 /// How far from the middle of a nest webs are.
@@ -129,6 +132,7 @@ pub struct System {
     ways: HashSet<(i32, i32)>,
     /// The middle of the hall that's full of stalactites and stalagmites, if there's one, and how far that reaches.
     pub dripping: Option<(IVec3, f32)>,
+    pub water: Option<CaveWater>,
 }
 
 /// What's in a hollow column besides what lies on its floor.
@@ -154,6 +158,7 @@ impl System {
             nests: self.nests.iter().map(|n| SpiderNest { at: n.at + by3, ..*n }).collect(),
             ways: self.ways.iter().map(|&(x, z)| (x + by.x, z + by.y)).collect(),
             dripping: self.dripping.map(|(at, far)| (at + by3, far)),
+            water: self.water.as_ref().map(|w| w.moved(by)),
         }
     }
 
@@ -169,6 +174,9 @@ impl System {
                 {
                     chunk.set(cx, floor - 1, cz, ground);
                 }
+                if let Some(Wet { bed, top, .. }) = self.wet((x, z), floor) {
+                    (bed..=top).for_each(|y| chunk.set(cx, y, cz, Block::Water));
+                }
                 let filled = self.filled(seed, (x, z), [floor, ceiling]);
                 let Filled { on, up, layers, down } = filled;
                 let low = floor + up;
@@ -179,7 +187,7 @@ impl System {
                 }
                 if on == Some(Block::Stalagmite) {
                     chunk.set(cx, floor - 1, cz, Block::Stone);
-                } else if let Some(lying) = lying.filter(|_| filled.is_bare()) {
+                } else if let Some(lying) = lying.filter(|_| filled.is_bare() && self.wet((x, z), floor).is_none()) {
                     chunk.set(cx, floor, cz, lying);
                 }
                 for (y, block) in self.webs(seed, (x, z), floor, [low, ceiling - down]).into_iter().flatten() {
@@ -190,6 +198,16 @@ impl System {
                 }
             }
         }
+        for (p, block) in self.water.iter().flat_map(CaveWater::ways_through_rock) {
+            if ChunkPos::of_block(p.x, p.z) == pos {
+                chunk.set(p.x - pos.x * SIZE, p.y, p.z - pos.z * SIZE, block);
+            }
+        }
+    }
+
+    /// The water on a floor.
+    fn wet(&self, at: (i32, i32), floor: i32) -> Option<Wet> {
+        self.water.as_ref()?.over(at, floor)
     }
 
     /// Whether what's loose stays on a floor: nothing beside it is lower.
@@ -205,7 +223,7 @@ impl System {
         let columns = (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
         let spans = columns.filter_map(|at| Some((at, self.hollows.get(&at)?)));
         let all = spans.flat_map(|(at, spans)| spans.iter().map(move |&span| (at, span)));
-        all.filter(|&(at, span)| self.filled(seed, at, span).is_bare())
+        all.filter(|&(at, span)| self.filled(seed, at, span).is_bare() && self.wet(at, span[0]).is_none())
             .map(|((x, z), [y, _])| {
                 let fungi = self.floor_on(seed, (x, z), y).1 == Some(Block::CaveFungus);
                 caves::Floor { at: IVec3::new(x, y, z), fungi }
@@ -238,11 +256,21 @@ impl System {
     /// What the part of it is like that a column is in.
     fn area(&self, seed: u32, (x, z): (i32, i32)) -> Area {
         let drips = |(at, far): (IVec3, f32)| ((at.x - x) as f32).hypot((at.z - z) as f32) < far;
-        if self.dripping.is_some_and(drips) { Area::Dripstone } else { areas::at(seed, x, z) }
+        if self.dripping.is_some_and(drips) {
+            return Area::Dripstone;
+        }
+        match areas::at(seed, x, z) {
+            // It's too warm for that by the water.
+            Area::Ice if self.water.as_ref().is_some_and(|w| w.banks.contains(&(x, z))) => Area::Plain,
+            area => area,
+        }
     }
 
     /// What stands on the floor of a column, or hangs from its ceiling. Only ice is where one walks through.
     fn filled(&self, seed: u32, at: (i32, i32), [floor, ceiling]: Span) -> Filled {
+        if self.wet(at, floor).is_some() {
+            return Filled::default();
+        }
         let in_hall = self.halls.get(&at) == Some(&floor);
         let walks = self.ways.contains(&at);
         let room = ceiling + 1 - floor;
@@ -487,23 +515,59 @@ impl<'a> Digger<'a> {
         if !self.leave_pillars() || self.walked((cave.back.x, cave.back.z), cave.back.y) < WALKED {
             return None;
         }
+        let water = self.run_water(way_down, (cave.back.x, cave.back.z), cave.back.y);
         let halls = self.places.iter().filter(|p| p.radius >= HALL);
         let hall_middles =
             halls.map(|p| self.middle(p).unwrap_or(p.at.extend(p.floor as f32).xzy().as_ivec3())).collect();
-        let nests = self.settle_spiders(way_down);
+        let nests = self.settle_spiders(way_down, water.as_ref());
         let dripping = self.drip(way_down, &nests);
         let Self { mouth, hollows, halls, ways, .. } = self;
-        Some(System { mouth, hollows, halls, hall_middles, nests, ways, dripping })
+        Some(System { mouth, hollows, halls, hall_middles, nests, ways, dripping, water })
+    }
+
+    /// Let a stream run down to a lake in one of the halls from a place on, if there's to be one, and room for that.
+    fn run_water(&mut self, from: usize, back: (i32, i32), floor: i32) -> Option<CaveWater> {
+        if self.random.next() >= WET {
+            return None;
+        }
+        // As few ways as there can be lead through it, and it's far down.
+        let mut halls: Vec<_> = (from..self.places.len()).filter(|&i| self.places[i].radius >= HALL).collect();
+        halls.sort_by_key(|i| self.places[*i].floor + 3 * self.linked.iter().filter(|l| l.contains(i)).count() as i32);
+        let is_cold = cave_water::freezes(self.back.y);
+        halls.into_iter().find_map(|i| {
+            let place = self.places[i];
+            let near = |at: &(i32, i32)| place.at.distance(Vec2::new(at.0 as f32, at.1 as f32)) < 1.9 * place.radius;
+            // Pillars stand in some of it.
+            let is_open = |(at, floor): &((i32, i32), i32)| {
+                self.hollows.get(at).is_some_and(|spans| spans.iter().any(|s| s[0] == *floor))
+            };
+            let floors = self.halls.iter().map(|(&at, &floor)| (at, floor));
+            let mut hall: Vec<_> = floors.filter(|f| near(&f.0) && is_open(f)).collect();
+            // In the same order on every computer.
+            hall.sort_unstable();
+            let water = CaveWater::find(self.seed, &self.taken, &hall, |at| self.ways.contains(&at), is_cold)?;
+            let before = (self.taken.clone(), self.hollows.clone());
+            [&mut self.taken, &mut self.hollows].map(|hollows| water.dig(hollows));
+            if self.walked(back, floor) < WALKED {
+                (self.taken, self.hollows) = before;
+                return None;
+            }
+            water.wet.keys().for_each(|at| _ = self.halls.remove(at));
+            Some(water)
+        })
     }
 
     /// Nests in some of the halls from a place on, and spiders that live alone in other places.
-    fn settle_spiders(&mut self, from: usize) -> Vec<SpiderNest> {
+    fn settle_spiders(&mut self, from: usize, water: Option<&CaveWater>) -> Vec<SpiderNest> {
         let mut nests: Vec<SpiderNest> = Vec::new();
         let places: Vec<_> = self.places[from..].to_vec();
         let (halls, others): (Vec<_>, Vec<_>) = places.into_iter().partition(|p| p.radius >= HALL);
         for (place, is_hall) in halls.into_iter().map(|p| (p, true)).chain(others.into_iter().map(|p| (p, false))) {
             let luck = self.random.next();
             let Some(at) = self.middle(&place) else { continue };
+            if water.is_some_and(|w| w.banks.contains(&(at.x, at.z))) {
+                continue;
+            }
             if self.top(at.x, at.z) - at.y < UNFELT {
                 continue;
             }
@@ -1108,6 +1172,7 @@ mod tests {
             nests: Vec::new(),
             ways: HashSet::default(),
             dripping: None,
+            water: None,
         }
     }
 
