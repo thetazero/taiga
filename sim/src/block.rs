@@ -690,9 +690,6 @@ blocks! {
     ThatchTopSlab = "upper thatch slab",
     /// It grows on the floors of caves.
     CaveFungus = "cave fungus",
-    /// In caves: see `dripstone`.
-    Stalagmite = "stalagmite",
-    Stalactite = "stalactite",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1506,7 +1503,6 @@ impl Block {
             || self.is_open_trapdoor()
             || self.is_dug_out()
             || self == Block::Stump
-            || self.is_dripstone()
             || self.is_low_ice()
             || matches!(self.in_spruce(), Block::Campfire | Block::Rack | Block::Mill | Block::Cast | Block::Pot)
             || self.torch().is_some()
@@ -1518,7 +1514,7 @@ impl Block {
             || (self.is_plant() && !grass && self != Block::Sticks)
     }
 
-    /// Whether it keeps light out. Fences, thin logs, axles and dripstone are too thin to, as are the leaves of birches and
+    /// Whether it keeps light out. Fences, thin logs and axles are too thin to, as are the leaves of birches and
     /// larches. Beds, chairs, mounds, stumps and mills are too low. What holds things, beehives and engines aren't whole
     /// blocks, and ice and glass are clear. How much gets through a window is up to `light.rs`.
     pub fn blocks_light(self) -> bool {
@@ -1526,7 +1522,6 @@ impl Block {
         let thin = low || self.is_fence() || self.is_thin_log() || self.turner().is_some() || self.is_shed();
         self.is_solid()
             && !thin
-            && !self.is_dripstone()
             && self.bed().is_none()
             && !self.is_chair()
             && !self.holds_things()

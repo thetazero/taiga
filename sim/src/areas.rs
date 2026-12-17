@@ -33,8 +33,6 @@ pub enum Area {
     Clefts,
     Fungi,
     Ice,
-    /// Only ever one hall: see `depths`.
-    Dripstone,
 }
 
 /// How likely one is full of ice at a z.
