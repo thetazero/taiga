@@ -14,6 +14,8 @@ use std::borrow::Cow;
 const MOST_LAYERS: i32 = 8;
 /// How much more a block carries on top of it than sideways.
 const UPRIGHT: f32 = 60.0;
+/// How much stress makes no difference to ground.
+const EASY: f32 = 0.05;
 /// How far a change makes a difference, in blocks. Nothing that reaches farther than this holds.
 pub const REACH: i32 = 11;
 /// How often to have loads settle, at most. Only what's about to fall anyway takes that long.
@@ -49,6 +51,11 @@ impl Run {
     fn cell(&self, y: i32) -> IVec3 {
         IVec3::new(self.x, y, self.z)
     }
+}
+
+/// The stress of a block that goes down to the ground, by what's on it.
+fn upright(load: f32, strength: f32) -> f32 {
+    load / (strength * UPRIGHT)
 }
 
 /// How many blocks of a column there are from the bottom up until a run ends.
@@ -130,34 +137,7 @@ impl<'a> Frame<'a> {
             column.resize(column.len().max(p.y as usize + 1), Block::Air);
             column[p.y as usize] = *block;
         }
-        // Most of what's above is air.
-        let top = column.iter().rposition(|&b| b != Block::Air).map_or(0, |y| y as i32 + 1);
-        // And most of what's below is one run of ground.
-        let deep = deep(&column[..top as usize]);
-        let mut start = (deep > 0).then_some(0);
-        for y in deep..=top {
-            let block = column.get(y as usize).copied().unwrap_or(Block::Air);
-            // Plants deep in snow have more of it on top.
-            let buried = || block.is_plant() && self.world.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
-            match (start, block.bearing()) {
-                (None, Some(_)) => start = Some(y),
-                // It's gnawed to a point, so nothing rests on it.
-                (Some(bottom), bears) if column[y as usize - 1] == Block::Stump => {
-                    add(bottom, y - 1, bottom == 0);
-                    start = bears.map(|_| y);
-                }
-                (Some(bottom), None) if !buried() => {
-                    // Ice floats.
-                    let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
-                        let below = column[bottom as usize - 1];
-                        below.is_wet()
-                    };
-                    add(bottom, y - 1, bottom == 0 || floats);
-                    start = None;
-                }
-                _ => {}
-            }
-        }
+        self.world.each_run(&column, x, z, add);
     }
 
     fn column(&self, x: i32, z: i32) -> std::ops::Range<usize> {
@@ -347,7 +327,7 @@ impl<'a> Frame<'a> {
                 let Some((weight, strength)) = self.at(run.cell(y)).bearing() else { continue };
                 load += weight + self.put_on(run.cell(y));
                 if parts_left.len() < parts.len() {
-                    let here = load / (strength * UPRIGHT);
+                    let here = upright(load, strength);
                     self.upright.push((run.cell(y), here));
                     stress = stress.max(here);
                 }
@@ -365,9 +345,9 @@ impl<'a> Frame<'a> {
         self.cells(run).map(|(p, b)| weight(b) + self.put_on(p)).sum::<f32>() + snow
     }
 
-    /// The weight of what's in a crate or a chest, or on a rack, and of who and what stands on a block.
+    /// The weight of what's in or on a block.
     fn put_on(&self, p: IVec3) -> f32 {
-        [&self.world.stored, &self.world.resting].into_iter().filter_map(|weights| weights.get(&p)).sum()
+        self.world.loads.get(&p).copied().unwrap_or(0.0)
     }
 
     /// Of a run, the block that doesn't hold up any others: of a thick ceiling, that's the lowest.
@@ -460,6 +440,53 @@ impl<'a> Frame<'a> {
 }
 
 impl World {
+    /// The lowest and highest y of each run in a column, and whether the ground bears it.
+    fn each_run(&self, column: &[Block], x: i32, z: i32, mut add: impl FnMut(i32, i32, bool)) {
+        // Most of what's above is air.
+        let top = column.iter().rposition(|&b| b != Block::Air).map_or(0, |y| y as i32 + 1);
+        // And most of what's below is one run of ground.
+        let deep = deep(&column[..top as usize]);
+        let mut start = (deep > 0).then_some(0);
+        for y in deep..=top {
+            let block = column.get(y as usize).copied().unwrap_or(Block::Air);
+            // Plants deep in snow have more of it on top.
+            let buried = || block.is_plant() && self.snow_at(IVec3::new(x, y, z)).is_some_and(|s| s.0 == 8);
+            match (start, block.bearing()) {
+                (None, Some(_)) => start = Some(y),
+                // It's gnawed to a point, so nothing rests on it.
+                (Some(bottom), bears) if column[y as usize - 1] == Block::Stump => {
+                    add(bottom, y - 1, bottom == 0);
+                    start = bears.map(|_| y);
+                }
+                (Some(bottom), None) if !buried() => {
+                    // Ice floats.
+                    let floats = bottom > 0 && column[bottom as usize].is_any_ice() && {
+                        let below = column[bottom as usize - 1];
+                        below.is_wet()
+                    };
+                    add(bottom, y - 1, bottom == 0 || floats);
+                    start = None;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether this much on a block could make anything fall. Ground that goes all the way down doesn't feel what's light.
+    pub(super) fn is_strained_by(&self, p: IVec3, weight: f32) -> bool {
+        let Some(chunk) = self.chunk(ChunkPos::of_block(p.x, p.z)) else { return false };
+        let column = chunk.under_sky(p.x, p.z);
+        let mut on = None;
+        self.each_run(column, p.x, p.z, |bottom, top, grounded| {
+            if grounded && (bottom..=top).contains(&p.y) {
+                on = Some(bottom);
+            }
+        });
+        let Some(bottom) = on else { return true };
+        let strengths = column[bottom as usize..=p.y as usize].iter().filter_map(|b| b.bearing()).map(|b| b.1);
+        upright(weight, strengths.fold(f32::INFINITY, f32::min)) > EASY
+    }
+
     /// What's about to come down in and around a chunk.
     pub fn failing(&self, pos: ChunkPos) -> Failing {
         Frame::new(self, pos).failing()
@@ -542,6 +569,20 @@ mod tests {
         assert!(!caves_in(Block::Dirt, 9, 9, true));
         assert!(!caves_in(Block::Stone, 9, 9, false));
         assert!(caves_in(Block::Stone, 23, 23, false));
+    }
+
+    #[test]
+    fn ground_bears_what_is_light_easily() {
+        let mut world = made::world(1, 2);
+        let ground = world.prepare(8, 8).floor().as_ivec3() - IVec3::Y;
+        world.set(ground, Block::Dirt);
+        assert!(!world.is_strained_by(ground, 10.0) && world.is_strained_by(ground, 100.0));
+        let bridge = ground + IVec3::Y * 4;
+        world.set(bridge, Block::Planks);
+        assert!(world.is_strained_by(bridge, 1.0));
+        world.set(ground, Block::Water);
+        world.set(ground + IVec3::Y, Block::ThickIce);
+        assert!(!world.is_strained_by(ground + IVec3::Y, 10.0), "it floats");
     }
 
     #[test]

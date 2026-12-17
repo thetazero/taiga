@@ -15,11 +15,11 @@ use crate::heading::{self, angle};
 use crate::item::Item;
 use crate::load;
 use crate::paths::center;
-use crate::places::Places;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
 use crate::rails::{Rolled, holds, pulls_down};
 use crate::shape::Part;
+use crate::stress::Loads;
 use crate::trains::{Link, Motor};
 use crate::wood::Wood;
 use crate::{Block, Player, Point, Sim, Sound, TICK, Target, World, eases};
@@ -578,7 +578,7 @@ impl Sled {
     }
 
     /// Where its front and its back wheels are on the rails.
-    fn wheels(&self, world: &World) -> [Point; 2] {
+    pub(crate) fn wheels(&self, world: &World) -> [Point; 2] {
         [1.0, -1.0].map(|side| self.along(world, self.pos, side * self.axle()).map_or(self.pos, |rolled| rolled.pos))
     }
 
@@ -756,18 +756,8 @@ impl Sim {
     }
 
     /// Rails break under more than they hold.
-    fn break_rails(&mut self) {
-        let mut loads = Places::<IVec3, f32>::default();
-        for i in self.rolling_carts() {
-            // Long ones are on two of them.
-            let sled = &self.sleds[i];
-            let on = if sled.kind.couples() { sled.wheels(&self.world).to_vec() } else { vec![sled.pos] };
-            for &wheels in &on {
-                let Some(spot) = self.world.on_rails(wheels) else { continue };
-                *loads.entry(spot.cell).or_default() += sled.weight() / on.len() as f32;
-            }
-        }
-        for (cell, load) in loads {
+    pub(crate) fn strain_rails(&mut self, loads: &Loads) {
+        for (&cell, &load) in &loads.rails {
             let Some(rails) = self.world.at(cell).filter(|rails| load > holds(rails.rail_metal())) else { continue };
             self.block_noise(Sound::Break, rails, cell);
             self.break_block(cell, rails);
@@ -828,7 +818,6 @@ impl Sim {
             self.sleds[i].settle(&self.world);
         }
         self.clear_rails();
-        self.break_rails();
         self.tick_motors();
         let turned = |s: &Sled| Some((s.rider?, angle(s.yaw - s.previous_yaw)));
         for (id, turned) in self.sleds.iter().filter_map(turned).collect::<Vec<_>>() {

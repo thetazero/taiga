@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn who_sits_weighs_on_the_chair() {
         let (sim, p) = sitting();
-        let on = sim.resting().into_iter().flat_map(|resting| resting.on).collect::<Vec<_>>();
+        let on: Vec<_> = sim.loads().blocks.into_iter().collect();
         assert_eq!(on, [(p, sim.inventory.weight_with_body())]);
     }
 

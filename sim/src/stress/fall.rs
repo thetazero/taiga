@@ -4,6 +4,7 @@ use crate::animals::Animal;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT};
 use crate::food::Batch;
+use crate::hash::HashSet;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
 use crate::players::{PlayerId, chunks_from};
@@ -14,7 +15,7 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 /// Ticks between looking at places where something changed.
 const CHECK_TICKS: u32 = 6;
-/// And between weighing who and what moves around. Each time, it takes a look at where they are, so it's less often.
+/// And between weighing what presses on blocks.
 const WEIGH_TICKS: u32 = 5 * CHECK_TICKS;
 /// Seconds that something creaks before it falls: the first block, and those after it.
 const WARNING: f32 = 3.0;
@@ -29,6 +30,16 @@ const HURTS: f32 = 1.0;
 const MAX_SPEED: f32 = 40.0;
 
 impl World {
+    /// The nearest chunk to check. What was built and what moved take turns, so that neither waits for all of the other.
+    fn next_to_check(&mut self, centers: &[ChunkPos], turn: u32) -> Option<ChunkPos> {
+        let nearest = |of: &HashSet<ChunkPos>| of.iter().min_by_key(|p| (chunks_from(centers, **p), p.x, p.z)).copied();
+        let [built, moved] = [&self.disturbed, &self.shifted].map(nearest);
+        let next = if turn.is_multiple_of(2) { built.or(moved) } else { moved.or(built) }?;
+        self.disturbed.remove(&next);
+        self.shifted.remove(&next);
+        Some(next)
+    }
+
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
         let is_stump = |b: Block| b == Block::Stump;
@@ -93,17 +104,14 @@ impl Sim {
             return;
         }
         if self.ticks.is_multiple_of(CHECK_TICKS) {
-            self.weigh_stored();
             if self.ticks.is_multiple_of(WEIGH_TICKS) {
-                self.weigh_resting();
+                self.weigh(self.loads());
             }
             let centers = self.centers();
-            let nearest = |p: &&ChunkPos| (chunks_from(&centers, **p), p.x, p.z);
-            if let Some(pos) = self.world.disturbed.iter().min_by_key(nearest).copied() {
-                self.world.disturbed.remove(&pos);
-                if self.world.chunk(pos).is_some() {
-                    self.check(pos);
-                }
+            if let Some(pos) = self.world.next_to_check(&centers, self.ticks / CHECK_TICKS)
+                && self.world.chunk(pos).is_some()
+            {
+                self.check(pos);
             }
         }
         let mut heard = Vec::new();
@@ -243,5 +251,21 @@ impl Sim {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    #[test]
+    fn what_is_built_and_what_moves_take_turns() {
+        let mut world = made::world(1, 2);
+        let [near, far, other] = [0, 1, 2].map(|x| ChunkPos::new(x, 0));
+        world.disturbed = HashSet::from_iter([near, far]);
+        world.shifted = HashSet::from_iter([near, other]);
+        let order: Vec<_> = (0..4).map(|turn| world.next_to_check(&[near], turn)).collect();
+        assert_eq!(order, [Some(near), Some(other), Some(far), None]);
     }
 }

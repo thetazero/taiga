@@ -90,16 +90,16 @@ pub struct World {
     pub(crate) flow: Flow,
     /// And what rivers do farther off, where land was changed.
     pub(crate) courses: Courses,
-    /// Where something may not be held up anymore.
+    /// Where something may not be held up anymore, as blocks or snow changed.
     pub(crate) disturbed: HashSet<ChunkPos>,
+    /// And where only what presses on blocks did.
+    pub(crate) shifted: HashSet<ChunkPos>,
     /// Ladders whose wall may be gone.
     pub(crate) unhung: PlaceSet<IVec3>,
     /// What broke because something took its place, or the floor under it is gone, and where. See `small`.
     pub(crate) broken: Vec<(IVec3, Block)>,
-    /// The weight of what's in crates and chests and on racks, as of `Sim::weigh_stored`.
-    pub(crate) stored: Places<IVec3, f32>,
-    /// And of who and what rests on blocks, as of `Sim::weigh_resting`.
-    pub(crate) resting: Places<IVec3, f32>,
+    /// How much presses on blocks, besides other blocks, as of `Sim::weigh`.
+    pub(crate) loads: Places<IVec3, f32>,
     /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
     pub(crate) beavers_work: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// But for these, which are from an old save.
@@ -170,10 +170,10 @@ const _: fn(World) = |world| {
         flow: _,
         courses: _,
         disturbed: _,
+        shifted: _,
         unhung: _,
         broken: _,
-        stored: _,
-        resting: _,
+        loads: _,
         beavers_work: _,
         growing: _,
         grown_blocks: _,
@@ -315,8 +315,8 @@ impl World {
             flow: Flow::default(),
             courses: Courses::default(),
             disturbed: HashSet::default(),
-            stored: Places::default(),
-            resting: Places::default(),
+            shifted: HashSet::default(),
+            loads: Places::default(),
             beavers_work: HashMap::default(),
             unworked: HashSet::default(),
             growing: ByChunk::default(),

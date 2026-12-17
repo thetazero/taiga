@@ -10,7 +10,7 @@ use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water};
 use crate::noise::noise_over;
 use crate::places::same;
 use crate::snow::Past;
-use crate::stress::add_up;
+use crate::stress::Loads;
 use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
@@ -293,10 +293,9 @@ impl Sim {
     }
 
     /// Ice that isn't thick creaks and then breaks under who and what rests on it. Call it after they moved.
-    pub(crate) fn strain_ice(&mut self) {
-        let resting = self.resting();
+    pub(crate) fn strain_ice(&mut self, loads: &Loads) {
         let mut creaks = Vec::new();
-        for (&p, &weight) in add_up(&resting).iter() {
+        for (&p, &weight) in &loads.blocks {
             // It may be on snow that's a whole block.
             let mut ice = p;
             while self.world.at(ice).is_some_and(Block::is_snow) {
@@ -313,8 +312,8 @@ impl Sim {
                 creaks.push((p, ice));
             }
         }
-        for resting in resting.iter().filter(|r| r.moved) {
-            if let Some((_, ice)) = creaks.iter().find(|(p, _)| resting.on.iter().any(|(on, _)| same(*on, *p))) {
+        for under in &loads.stepped_on {
+            if let Some((_, ice)) = creaks.iter().find(|(p, _)| under.iter().any(|on| same(*on, *p))) {
                 self.block_noise(Sound::Creak, Block::Ice, *ice);
             }
         }
