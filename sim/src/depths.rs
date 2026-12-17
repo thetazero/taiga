@@ -38,6 +38,8 @@ const SHAFTS: usize = 6;
 const RAGGED: f32 = 3.2;
 /// The same for nearly all of them. There's enough rock around what's hollow for the rest.
 const USUAL: f32 = 1.2;
+/// How many of the passages between galleries are so tight that one only just gets through.
+const SQUEEZES: f32 = 0.2;
 /// How steep passages are at most: how far down for each block along.
 const STEEP: f32 = 0.45;
 /// How much rock there is over it, at least: next to the cave that it starts in, and everywhere else.
@@ -54,7 +56,7 @@ const LOADED: f32 = 0.45;
 const ROUNDS: usize = 30;
 /// How much of it must be in reach of whoever walks in, and how often to try to make one like that.
 const WALKED: f32 = 0.8;
-const ATTEMPTS: u32 = 4;
+const ATTEMPTS: u32 = 8;
 /// How much higher or lower the floor of one may be than that of another, where they meet.
 const STEPS: i32 = 2;
 /// Halls are at least this wide from the middle.
@@ -798,7 +800,12 @@ impl<'a> Digger<'a> {
         let random = |i: u32| place_hash01(salt ^ i << 12, middle.x, middle.y);
         // Some are low and wide, and others are clefts.
         let narrow = random(1);
-        let (wide, high) = (mix([3.8, 2.2], narrow), mix([4.4, 8.0], narrow * narrow));
+        let (wide, high) = match random(4) {
+            // It's narrow all the way down, until there's a hall.
+            _ if a.floor.max(b.floor) > GALLERIES => (mix([2.6, 1.6], narrow), mix([3.4, 6.5], narrow * narrow)),
+            r if r < SQUEEZES => (1.5, 2.8),
+            _ => (mix([3.8, 2.2], narrow), mix([4.4, 8.0], narrow * narrow)),
+        };
         let sways = [random(2) - 0.5, random(3) - 0.5].map(|r| r * (0.5 * sloping).min(9.0));
         columns(a.at.min(b.at), a.at.max(b.at), 9.0, |p| {
             let from = p - a.at;
