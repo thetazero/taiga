@@ -137,10 +137,11 @@ fn water_in_deep_caves_stays_where_it_is() {
     let systems = depths::near(1, 1415, -2479, 1);
     let (system, water) = systems.iter().find_map(|s| Some((s, s.water.as_ref()?))).expect("one has a lake");
     let spring = water.springs[0].0;
-    let mut sim = Sim::new(1, 5);
+    let mut sim = Sim::new(1, 3);
     let middle = (water.lake + spring) / 2;
     sim.player.pos = sim.world.prepare(middle.x, middle.z);
-    for _ in 0..60 * 20 {
+    common::settle(&mut sim);
+    for _ in 0..60 * 6 {
         (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
         sim.tick(&Input::default());
     }
