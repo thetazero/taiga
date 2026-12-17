@@ -493,7 +493,9 @@ impl<'a> Digger<'a> {
             let here = self.places[i];
             let (radius, height) = match self.random.next() {
                 // The first is one, so that it's plain what this is.
-                r if r < 0.14 || count == 1 => (self.random.between(HALL, 14.0), self.random.between(9.0, 17.0)),
+                // A few are huge.
+                r if r < 0.03 || count == 1 => (self.random.between(17.0, 22.0), self.random.between(18.0, 26.0)),
+                r if r < 0.15 => (self.random.between(HALL, 14.0), self.random.between(10.0, 17.0)),
                 r if r < 0.4 => (self.random.between(4.0, 6.9), self.random.between(5.0, 9.0)),
                 _ => (0.0, 4.0),
             };
