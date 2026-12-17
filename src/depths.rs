@@ -2,10 +2,10 @@
 
 use crate::screenshot::write;
 use glam::{IVec2, IVec3, Vec3Swizzles};
-use taiga_sim::caves;
 use taiga_sim::depths::{self, System};
 use taiga_sim::generate::ground;
 use taiga_sim::torus::off;
+use taiga_sim::{areas, caves};
 
 pub const USAGE: &str = "taiga depths FILE.png SEED X Z
        (draws the deep cave system that's nearest to a place, if there's one around: from above, with the deepest in blue, and from the side. Prints where its mouth, its halls and its spiders are)";
@@ -54,7 +54,10 @@ fn color(height: f32) -> Color {
 fn draw(file: &str, seed: u32, system: &System) {
     println!("mouth {}", system.mouth);
     for hall in &system.hall_middles {
-        println!("hall {hall}");
+        println!("hall {hall} {:?}", areas::at(seed, hall.x, hall.z));
+    }
+    if let Some((hall, _)) = system.dripping {
+        println!("stalactites {hall}");
     }
     for nest in &system.nests {
         println!("{} cave spiders at {}", nest.spiders, nest.at);

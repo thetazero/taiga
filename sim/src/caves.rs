@@ -28,6 +28,8 @@ const ROOMY: i32 = 1;
 
 /// How likely fungi grow on a block of the floor, in the patches where they do and elsewhere.
 const FUNGI: [f32; 2] = [0.16, 0.012];
+/// The same for where they're everywhere, on mud and on rock.
+const GROTTO: [f32; 2] = [0.4, 0.06];
 /// How much of it those patches leave out, from -1 to 1.
 const BARE: f32 = 0.2;
 
@@ -333,8 +335,13 @@ fn has_way_out(seed: u32, mouth: IVec3, hollows: &HashMap<(i32, i32), Hollow>) -
     false
 }
 
-/// What the floor of a cave is made of, and what lies on it.
-pub(crate) fn floor(seed: u32, x: i32, z: i32) -> (Block, Option<Block>) {
+/// What the floor of a cave is made of, and what lies on it. In some, `grotto`, there's more that fungi grow on.
+pub(crate) fn floor(seed: u32, x: i32, z: i32, grotto: bool) -> (Block, Option<Block>) {
+    if grotto {
+        let mud = noise_over(seed ^ 0xCAF, x as f32, z as f32, 9.0) > -0.2;
+        let fungi = place_hash01(seed ^ 0xF07, x, z) < GROTTO[usize::from(!mud)];
+        return (if mud { Block::Mud } else { Block::Stone }, fungi.then_some(Block::CaveFungus));
+    }
     let gravel = noise_over(seed ^ 0xCAF, x as f32, z as f32, 5.0) > 0.15;
     let chance = if gravel { 0.1 } else { 0.03 };
     let pebbles = place_hash01(seed ^ 0xCAB, x, z) < chance;

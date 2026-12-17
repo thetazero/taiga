@@ -711,7 +711,7 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 *top = (*top).min(hollow.floor - 1);
                 continue;
             }
-            let (floor, lying) = caves::floor(seed, x, z);
+            let (floor, lying) = caves::floor(seed, x, z, false);
             // Where that's rock, so it was before.
             if floor != Block::Stone || !chunk.get(cx, hollow.floor - 1, cz).is_rock() {
                 chunk.set(cx, hollow.floor - 1, cz, floor);
