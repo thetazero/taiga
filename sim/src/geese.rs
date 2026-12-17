@@ -54,6 +54,8 @@ const CALLS: (f32, f32) = (15.0, 60.0);
 
 /// How far one that's scared flies, in blocks.
 const FLEES: (f32, f32) = (16.0, 45.0);
+/// Seconds until it looks for a way to fly again, when there was none.
+const TRIES_AGAIN: f32 = 3.0;
 /// How many places it considers.
 const PLACES: u32 = 50;
 /// How near others are for it to go to them, how near is near enough, and how near it comes once it goes.
@@ -232,21 +234,16 @@ impl Sim {
             goose.until_flight -= TICK;
             let from = goose.warned_of.unwrap_or(goose.flees_from);
             if goose.until_flight <= 0.0 && !goose.is_chick() {
-                goose.until_flight = 3.0;
                 let water = self.world.water_to_land_on(goose.pos, from, || random.next());
                 let to = water.or_else(|| self.world.landing(goose.kind, goose.pos, Some(from), false, random));
-                goose.climb_out(&self.world);
-                goose.flight = to.and_then(|to| goose.plan_flight(&self.world, to));
-                if goose.flight.is_some() {
-                    (goose.fear, goose.warned_of) = (0.0, None);
-                    goose.velocity.y = 3.0;
-                    self.make_noise(Sound::Wings, goose.pos);
+                if to.is_some_and(|to| self.fly_to(goose, to, TRIES_AGAIN, true)) {
                     self.make_noise(Sound::Honk, goose.pos);
                     return;
                 }
+                goose.until_flight = TRIES_AGAIN;
             }
             let away = goose.pos - from;
-            let wanted = goose.flee_to_water(&self.world, away, SWIMS_OFF, random);
+            let wanted = goose.flee_to_water(&self.world, away, SWIMS_OFF, &mut self.animals.random);
             return goose.step(&self.world, wanted, goose.hops);
         }
         if self.tick_nesting(goose, tired) {
@@ -428,8 +425,39 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DAY;
     use crate::climate::{AUTUMN, SPRING, WINTER};
+    use crate::{Block, DAY, Material};
+
+    /// A scared goose that's inside of something, so many blocks high.
+    fn scared_in(block: Block, high: i32) -> (Sim, Animal) {
+        let mut sim = crate::made::sim(1, 1);
+        sim.collapses = false;
+        let p = sim.player.pos.floor().as_ivec3();
+        for off in (-1..=1).flat_map(|x| (-1..=1).flat_map(move |z| (0..high).map(move |y| IVec3::new(x, y, z)))) {
+            sim.world.set(p + off, block);
+        }
+        let mut goose = Animal::at(Kind::Goose, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        (goose.fear, goose.until_flight, goose.flees_from) = (2.0, 0.0, goose.pos + Vec3::X * 5.0);
+        (sim, goose)
+    }
+
+    #[test]
+    fn they_burst_out_of_snow() {
+        let (mut sim, mut goose) = scared_in(Block::Snow, 2);
+        sim.tick_goose(&mut goose, &[], &[]);
+        assert!(goose.flight.is_some());
+        let heard: Vec<_> = sim.noises.iter().map(|n| n.sound).collect();
+        assert_eq!(heard, [Sound::Break(Material::Snow), Sound::Wings, Sound::Honk]);
+    }
+
+    #[test]
+    fn they_stay_where_they_are_if_they_can_not_fly() {
+        let (mut sim, mut goose) = scared_in(Block::Stone, 5);
+        let start = goose.pos;
+        sim.tick_goose(&mut goose, &[], &[]);
+        assert!(goose.flight.is_none() && sim.noises.is_empty());
+        assert_eq!((goose.pos, goose.until_flight), (start, TRIES_AGAIN));
+    }
 
     #[test]
     fn they_fly_by_only_when_the_seasons_change() {

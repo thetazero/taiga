@@ -1,7 +1,7 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
 use crate::by_chunk::ByChunk;
-use crate::chunk::{Chunk, ChunkPos, SIZE};
+use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::ecology::{AreaPos, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
@@ -198,7 +198,7 @@ impl World {
         let seed = self.seed();
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let mut plants = Vec::new();
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             // Under any tree.
             let column = generated.whole_column(x, z);
             let top = column
@@ -217,7 +217,7 @@ impl World {
             plants.push(Growth { p, block, rank: rank(seed, p) });
         }
         // What's under all that.
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             let column = generated.whole_column(x, z);
             for (y, &block) in column.iter().enumerate().filter(|(_, b)| **b == Block::CaveFungus) {
                 let p = corner + IVec3::new(x, y as i32, z);

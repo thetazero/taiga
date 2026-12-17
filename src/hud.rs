@@ -28,11 +28,11 @@ pub struct Vertex {
     pub color: [u8; 4],
 }
 
-/// The shader knows these too.
-const OUTLINE: u8 = 2;
-const MAP: u8 = 3;
+/// Marks what's an outline, behind something, and what shows the land on the map.
+pub const OUTLINE: u8 = 2;
+pub const MAP: u8 = 3;
 /// Marks what's only the shape of its texture, in one color.
-const SHAPE: u8 = 4;
+pub const SHAPE: u8 = 4;
 
 /// What the player has open.
 pub enum Screen {

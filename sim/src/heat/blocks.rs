@@ -3,7 +3,7 @@
 use super::ABSOLUTE_ZERO;
 use super::passing::{AIR_RESISTANCE, material, passes, under_snow};
 use super::rooms::Room;
-use crate::chunk::{HEIGHT, SIZE};
+use crate::chunk::{HEIGHT, SIZE, all_columns};
 use crate::hash::{HashMap, HashSet};
 use crate::places::Places;
 use crate::torus::{off, settle_chunk};
@@ -167,7 +167,7 @@ impl Blocks {
         // A column at a time, so that the compiler does several cells at once.
         const N: usize = SIZE as usize;
         let mut swept = Vec::with_capacity(CELLS);
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             let first = padded(IVec3::new(x, 0, z));
             let column =
                 |of: &[f32], from: usize| -> [f32; N] { of[from..from + N].try_into().expect("it's that long") };
@@ -202,7 +202,7 @@ impl Blocks {
             };
             let bottom = origin + IVec3::new(x, 0, z);
             let chunk = world.chunk(ChunkPos::of_block(bottom.x, bottom.z));
-            let blocks = chunk.map(|c| c.column(bottom.x.rem_euclid(SIZE), bottom.z.rem_euclid(SIZE)));
+            let blocks = chunk.map(|c| c.column(bottom.x, bottom.z));
             let section = self.sections.get(&section_of(bottom));
             let ground = world.column(bottom.x, bottom.z);
             let first = index(bottom);

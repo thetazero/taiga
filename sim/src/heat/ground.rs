@@ -9,7 +9,7 @@ use super::passing::{EARTH, EARTH_MASS, ICE_CONDUCTIVITY, TOUCHING, lets_air_by,
 use super::rooms::is_indoors;
 use super::water::Water;
 use crate::FLAT_SIDES;
-use crate::chunk::{ChunkPos, SIZE};
+use crate::chunk::{ChunkPos, SIZE, nth_column};
 use crate::climate::altitude_chill;
 use crate::hash::HashMap;
 use crate::places::PlaceSet;
@@ -102,10 +102,6 @@ pub(crate) struct Ground {
     until: f64,
 }
 
-pub(crate) fn index(x: i32, z: i32) -> usize {
-    (x.rem_euclid(SIZE) * SIZE + z.rem_euclid(SIZE)) as usize
-}
-
 /// How warm ground is at each depth, where it's dry, and where it's under water. And the layers of snow on it.
 pub(crate) struct PastGround {
     dry: [f32; LAYERS],
@@ -179,7 +175,7 @@ impl World {
     /// The ground in a column, if it's known.
     pub(super) fn column(&self, x: i32, z: i32) -> Option<&Column> {
         match self.grounds.get(&ChunkPos::of_block(x, z)) {
-            Some(ground) => ground.columns.get(index(x, z)),
+            Some(ground) => ground.columns.get(nth_column(x, z)),
             None => self.far_grounds.get(&IVec2::new(x, z)).map(|far| &far.column),
         }
     }

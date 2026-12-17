@@ -107,7 +107,8 @@ impl Cave {
 
 impl Cave {
     /// How high a stalagmite stands in a column, and how far down a stalactite hangs, where there are any. Stalagmites are out
-    /// of the way of what sleeps there and has to get in, and of fungi, and there's always a way around each.
+    /// of the way of what sleeps there and has to get in, and there's always a way around each: it's narrower here than in the
+    /// halls of the `depths`, which have whole clusters.
     pub(crate) fn dripstone(&self, seed: u32) -> Vec<((i32, i32), Hollow, [i32; 2])> {
         let way: HashSet<_> = self.den().unwrap_or_default().iter().map(|p| (p.x, p.z)).collect();
         let around = |(x, z): (i32, i32)| {
@@ -123,12 +124,12 @@ impl Cave {
             let drips = dripstone::drips(seed, at);
             let on_way = way.contains(&at) || around(at).any(|at| way.contains(&at));
             let stands = !on_way
-                && !fungi(seed, at.0, at.1)
                 && around(at).all(|next| {
                     let level = |h: &Hollow| !h.open && (h.floor - hollow.floor).abs() <= 1;
                     self.hollows.get(&next).is_some_and(level) && dripstone::drips(seed, next) < drips
                 });
-            (at, *hollow, dripstone::grown(seed, at, hollow.ceiling + 1 - hollow.floor, stands, 3))
+            let room = hollow.ceiling + 1 - hollow.floor;
+            (at, *hollow, dripstone::grown(seed, at, room, (stands, floor(seed, at.0, at.1).1), 3))
         });
         found.filter(|f| f.2 != [0; 2]).collect()
     }
@@ -393,25 +394,45 @@ mod tests {
         assert!(beside as f32 / grow.len() as f32 > 5.0 * share, "{beside} of {}", grow.len());
     }
 
-    #[test]
-    fn dripstone_is_in_nobodys_way() {
-        let mut found = [0; 2];
-        for cave in near(1, -600, -600, 1200) {
-            let all = cave.dripstone(1);
-            let ups: HashSet<_> = all.iter().filter(|d| d.2[0] > 0).map(|d| d.0).collect();
-            let way: HashSet<_> = cave.den().unwrap_or_default().iter().map(|p| (p.x, p.z)).collect();
-            for &((x, z), hollow, [up, down]) in &all {
-                found = [found[0] + i32::from(up > 0), found[1] + i32::from(down > 0)];
-                let room = hollow.ceiling + 1 - hollow.floor;
-                assert!(up + down < room && (up > 0 || room - down >= 3), "{x} {z}");
-                assert!(Vec2::new((x - cave.hall.x) as f32, (z - cave.hall.z) as f32).length() > FREE);
-                let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
-                let is_free = |at: (i32, i32)| cave.hollows.contains_key(&at) && !way.contains(&at);
-                assert!(up == 0 || !fungi(1, x, z), "{x} {z}");
-                assert!(up == 0 || around.clone().all(is_free), "{x} {z}");
-                assert!(up == 0 || around.filter(|at| ups.contains(at)).count() == 1, "{x} {z}");
+    /// The columns that one can walk to from the mouth.
+    fn walked(cave: &Cave, hollows: &HashMap<(i32, i32), Hollow>) -> HashSet<(i32, i32)> {
+        let start = (cave.mouth.x, cave.mouth.z);
+        let mut seen = HashSet::from_iter([start]);
+        let mut queue = VecDeque::from([start]);
+        while let Some(p) = queue.pop_front() {
+            let here = hollows[&p];
+            for next in AROUND.map(|(dx, dz)| (p.0 + dx, p.1 + dz)) {
+                let fits = |h: &Hollow| {
+                    (h.floor - here.floor).abs() <= 1 && h.floor.max(here.floor) < h.ceiling.min(here.ceiling)
+                };
+                if hollows.get(&next).is_some_and(fits) && seen.insert(next) {
+                    queue.push_back(next);
+                }
             }
         }
-        assert!(found[0] > 5 && found[1] > 50, "{found:?}");
+        seen
+    }
+
+    #[test]
+    fn one_can_walk_around_dripstone_to_everywhere_in_a_cave() {
+        let mut found = 0;
+        for cave in near(1, -600, -600, 1200) {
+            let mut left = cave.hollows.clone();
+            let mut taken = HashSet::default();
+            for (at, hollow, [up, down]) in cave.dripstone(1) {
+                if up > 0 {
+                    left.remove(&at);
+                    taken.insert(at);
+                } else {
+                    left.insert(at, Hollow { ceiling: hollow.ceiling - down, ..hollow });
+                }
+            }
+            found += taken.len();
+            let before = walked(&cave, &cave.hollows);
+            let after = walked(&cave, &left);
+            let cut_off: Vec<_> = before.iter().filter(|at| !taken.contains(at) && !after.contains(at)).collect();
+            assert!(cut_off.is_empty(), "{}: {cut_off:?}", cave.mouth);
+        }
+        assert!(found > 5, "{found}");
     }
 }

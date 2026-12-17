@@ -7,8 +7,9 @@ use crate::clicks::Button;
 use crate::hud;
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
-use crate::render::{Camera, Renderer};
+use crate::render::Renderer;
 use crate::settings::{self, Identity, Settings};
+use crate::sight::Sight;
 use glam::Vec2;
 use std::collections::HashSet;
 use std::path::Path;
@@ -148,12 +149,10 @@ impl Screen {
 
     fn draw(&mut self, client: &mut Client, mode: &mut hud::Screen, audio: &mut Audio) {
         use wgpu::CurrentSurfaceTexture as Frame;
-        self.renderer.update(client);
-        for answer in client.answers() {
+        for answer in self.renderer.follow(client) {
             if let (Answer::Bed(bed), hud::Screen::Map(map)) = (&answer, &mut *mode) {
                 map.bed = *bed;
             }
-            self.renderer.learn(&answer);
             audio.learn(&answer, client);
         }
         if client.is_answered() {
@@ -179,17 +178,8 @@ impl Screen {
             self.renderer.queue().present(frame);
             return;
         }
-        let camera = Camera::of_player(
-            sim,
-            self.renderer.lights(),
-            &self.renderer.flow,
-            self.renderer.here(),
-            self.renderer.settings.field_of_view(),
-            client.between(),
-            mode.is_in_world(),
-        );
-        let told = self.renderer.told(sim);
-        self.renderer.draw(&view, &camera, |size, view| hud::paint(sim, mode, size, view, told));
+        let camera = self.renderer.camera(sim, client.between(), mode.is_in_world());
+        self.renderer.show(&view, &camera, sim, Some(mode));
         self.window.pre_present_notify();
         self.renderer.queue().present(frame);
     }
@@ -404,7 +394,7 @@ impl App {
     fn stop_playing(&mut self, error: Option<String>) {
         self.is_playing = false;
         if let Some(screen) = &mut self.screen {
-            screen.renderer.see_plainly();
+            screen.renderer.sight = Sight::Plain;
         }
         self.show(Page::Main, error);
     }
@@ -486,12 +476,10 @@ impl App {
         cursor
     }
 
-    /// Turn one of the ways to see things on or off. The others are off then.
-    fn toggle_view(&mut self, is_on: fn(&mut Renderer) -> &mut bool) {
+    /// Turn one of the ways to see things on or off.
+    fn toggle_sight(&mut self, to: Sight) {
         if let Some(Screen { renderer, .. }) = &mut self.screen {
-            let on = !*is_on(renderer);
-            renderer.see_plainly();
-            *is_on(renderer) = on;
+            renderer.sight = renderer.sight.toggled(to);
         }
     }
 
@@ -875,9 +863,9 @@ impl App {
             _ if self.client.out_for > 0 => {}
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.death.is_some() => self.client.act(Action::Respawn),
             KeyCode::Enter | KeyCode::NumpadEnter if self.client.won => self.client.act(Action::CarryOn),
-            KeyCode::KeyT => self.toggle_view(|renderer| &mut renderer.thermal.on),
-            KeyCode::KeyG => self.toggle_view(|renderer| &mut renderer.stress.on),
-            KeyCode::KeyR => self.toggle_view(|renderer| &mut renderer.flow.on),
+            KeyCode::KeyT => self.toggle_sight(Sight::Thermal),
+            KeyCode::KeyG => self.toggle_sight(Sight::Stress),
+            KeyCode::KeyR => self.toggle_sight(Sight::Flow),
             KeyCode::KeyV if !open && can_open => self.client.act(Action::Spectate),
             // The body is elsewhere.
             KeyCode::KeyE | KeyCode::KeyF | KeyCode::KeyQ if spectates => {}

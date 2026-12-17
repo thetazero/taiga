@@ -116,8 +116,7 @@ fn layers_changed(was: &Layers, now: &Layers) -> Vec<(usize, i16)> {
     let layers = |all: &Layers, p: &IVec3| all.as_ref().and_then(|all| all.get(p)).map_or(0, |n| n.wrapping_add(1));
     let more = |p: &IVec3| i16::from(layers(now, p)) - i16::from(layers(was, p));
     let all = [was, now].into_iter().flatten().flat_map(|all| all.keys());
-    let index = |p: &IVec3| Chunk::index(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE));
-    let mut changed: Vec<_> = all.map(|p| (index(p), more(p))).collect();
+    let mut changed: Vec<_> = all.map(|p| (Chunk::index(*p), more(p))).collect();
     changed.retain(|c| c.1 != 0);
     changed.sort_unstable();
     changed.dedup();

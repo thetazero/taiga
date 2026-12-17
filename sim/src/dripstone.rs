@@ -81,12 +81,18 @@ pub(crate) fn drips(seed: u32, (x, z): (i32, i32)) -> f32 {
     }
 }
 
-/// How high a stalagmite stands on the floor of a column with this much room, if one may, and how far down a stalactite
-/// hangs. They never meet: so thin a pillar would be crushed. And over where one can walk, there's still this much room.
-pub(crate) fn grown(seed: u32, (x, z): (i32, i32), room: i32, stands: bool, clear: i32) -> [i32; 2] {
+/// How high a stalagmite stands on the floor of a column with this much room, if there's space for one, and how far down a
+/// stalactite hangs. `lying` is what would be on the floor: none stands where fungi grow, as beetles live on those. They never meet: so thin a pillar would be crushed. And over where one can walk, there's still this much room.
+pub(crate) fn grown(
+    seed: u32,
+    (x, z): (i32, i32),
+    room: i32,
+    (stands, lying): (bool, Option<Block>),
+    clear: i32,
+) -> [i32; 2] {
     let drips = drips(seed, (x, z));
     let long = |(share, most): (f32, f32)| (drips * (share * room as f32).min(most)).round() as i32;
-    let has_both = stands && place_hash01(seed ^ 0xD24, x, z) < UNDER;
+    let has_both = stands && lying != Some(Block::CaveFungus) && place_hash01(seed ^ 0xD24, x, z) < UNDER;
     let up = if has_both { long(STANDS) } else { 0 };
     let most = if up > 0 { room - up - 1 } else { room - clear };
     let down = if drips > 0.0 { long(HANGS).max(1) } else { 0 };
@@ -128,11 +134,12 @@ mod tests {
         let columns = || (0..80).flat_map(|x| (0..80).map(move |z| (x, z)));
         let mut found = [0; 2];
         for (at, room) in columns().map(|at| (at, 2 + (at.0 + at.1) % 12)) {
-            let [up, down] = grown(1, at, room, true, 3);
+            let [up, down] = grown(1, at, room, (true, Some(Block::Pebbles)), 3);
             assert!(up + down < room);
             assert!(up > 0 || down == 0 || room - down >= 3);
             found = [found[0] + i32::from(up > 1), found[1] + i32::from(down > 1)];
-            assert_eq!(grown(1, at, room, false, 3)[0], 0);
+            assert_eq!(grown(1, at, room, (false, None), 3)[0], 0);
+            assert_eq!(grown(1, at, room, (true, Some(Block::CaveFungus)), 3)[0], 0);
         }
         assert!(found.iter().all(|&n| n > 50), "{found:?}");
     }

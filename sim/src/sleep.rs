@@ -1,6 +1,5 @@
 //! Sleeping in a bed. The game only goes by faster meanwhile: everything in it still happens.
 
-use crate::chunk::SIZE;
 use crate::places::same;
 use crate::torus::off;
 use crate::{Block, ChunkPos, Input, Player, Point, Sim, TICK, climate};
@@ -122,8 +121,7 @@ impl Sim {
         // It may be too far away to be loaded.
         let is_head = |p: &IVec3| {
             let chunk = self.world.known_chunk(ChunkPos::of_block(p.x, p.z));
-            let block = chunk.map(|c| c.get(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE)));
-            block.and_then(Block::bed).is_some_and(|b| b.is_head)
+            chunk.and_then(|c| c.at(*p).bed()).is_some_and(|b| b.is_head)
         };
         let here = self.player.pos.floor().as_ivec3();
         let others = self.world.saved_blocks().filter(|(_, b)| b.bed().is_some()).map(|(p, _)| p).filter(is_head);

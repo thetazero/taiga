@@ -1017,12 +1017,12 @@ impl Ice {
 
 /// It freezes over in stages, as in the far view.
 fn water_color(water: [u8; 4], ice: Ice) -> Vec3 {
-    let stage = |from, to| taiga_sim::noise::smoothstep(from, to, ice.thickness);
-    let carries = stage(0.2, 0.3);
+    let stage = |[from, to]: [f32; 2]| taiga_sim::noise::smoothstep(from, to, ice.thickness);
+    let carries = stage(far::ICE_CARRIES);
     rgb(water)
-        .lerp(Vec3::new(97.0, 125.0, 138.0), stage(0.015, 0.03))
+        .lerp(Vec3::new(97.0, 125.0, 138.0), stage(far::ICE_THIN))
         .lerp(Vec3::new(111.0, 145.0, 164.0), carries)
-        .lerp(Vec3::new(164.0, 190.0, 204.0), stage(0.55, 0.85))
+        .lerp(Vec3::new(164.0, 190.0, 204.0), stage(far::ICE_THICK))
         .lerp(SNOW, carries * ice.snow.min(1.0) * ON_ICE)
 }
 

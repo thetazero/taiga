@@ -3,12 +3,11 @@
 
 use crate::animals::{Animal, Kind, Random};
 use crate::body::{GAP, cells_between};
-use crate::chunk::SIZE;
 use crate::hands::march;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
 use crate::torus::off;
-use crate::{Block, ChunkPos, Flat, Material, Point, Sim, Sound, TICK, World, eases};
+use crate::{Block, Flat, Material, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
@@ -161,7 +160,7 @@ impl World {
     /// Where to sit on the tree in a column, if there's one.
     pub(crate) fn treetop(&self, at: Flat) -> Option<Point> {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
-        let top = self.chunk(ChunkPos::of_block(x, z))?.top(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+        let top = self.top(x, z)?;
         // Under snow.
         let on = (0..=top).rev().find(|&y| self.block(x, y, z).is_some_and(|b| !b.is_snow()))?;
         let is_tree = self.block(x, on, z).is_some_and(|b| b.is_leaves() || b.is_log());
@@ -213,9 +212,11 @@ impl World {
 
     /// Whether an animal sleeps under the snow, out of sight.
     pub fn is_under_snow(&self, animal: &Animal) -> bool {
-        if animal.kind != Kind::Grouse || !animal.asleep || animal.is_dead() {
-            return false;
-        }
+        animal.kind == Kind::Grouse && animal.asleep && !animal.is_dead() && self.is_buried(animal)
+    }
+
+    /// Whether there's snow over all of an animal.
+    fn is_buried(&self, animal: &Animal) -> bool {
         let feet = animal.pos.floor().as_ivec3();
         let mut top = feet.y as f32;
         for y in feet.y..=feet.y + 1 {
@@ -404,7 +405,7 @@ impl Sim {
 
     /// Set off to a point, and stay there for some seconds, or a songbird for less. Returns whether it gets there.
     pub(crate) fn fly_to(&mut self, bird: &mut Animal, to: Point, stays: f32, hurries: bool) -> bool {
-        let (start, under_snow) = (bird.pos, self.world.is_under_snow(bird));
+        let (start, under_snow) = (bird.pos, self.world.is_buried(bird));
         // Of snow that fell on it.
         bird.climb_out(&self.world);
         bird.flight = bird.plan_flight(&self.world, to);

@@ -4,9 +4,9 @@
 
 use crate::FLAT_SIDES;
 use crate::body::{Body, columns_between};
-use crate::chunk::{ChunkPos, SIZE};
+use crate::chunk::{ChunkPos, SIZE, in_chunk, nth_column};
 use crate::hash::HashMap;
-use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water, index};
+use crate::heat::{DEEPEST, MELTING, SIDES, UNFROZEN, Water};
 use crate::noise::noise_over;
 use crate::places::same;
 use crate::snow::Past;
@@ -79,7 +79,7 @@ impl World {
     /// How thick the ice is on the water that this is the top of.
     fn ice_thickness(&self, p: IVec3) -> Option<f32> {
         let waters = self.waters.get(&ChunkPos::of_block(p.x, p.z))?;
-        waters.get(index(p.x, p.z)).map(|&water| self.ice_at(p, water))
+        waters.get(nth_column(p.x, p.z)).map(|&water| self.ice_at(p, water))
     }
 
     /// Put the ice there is on this water, by its topmost block.
@@ -124,7 +124,8 @@ impl World {
         let before = self.at(p);
         let set = |world: &mut Self, p: IVec3, block: Block| {
             if let Some(chunk) = world.chunks.get_mut(&pos) {
-                Arc::make_mut(chunk).set(p.x.rem_euclid(SIZE), p.y, p.z.rem_euclid(SIZE), block);
+                let (x, z) = in_chunk(p.x, p.z);
+                Arc::make_mut(chunk).set(x, p.y, z, block);
                 // It may be at the edge of the chunk, where it hides what's in the next one.
                 world.log_change(p, false);
             }
@@ -182,7 +183,7 @@ impl World {
     /// The same, as if there had been no ice before: a chunk isn't saved because of it.
     pub(crate) fn open_ice(&mut self, p: IVec3) {
         if let Some(waters) = self.waters.get_mut(&ChunkPos::of_block(p.x, p.z)).filter(|w| !w.is_empty()) {
-            let water = &mut waters[index(p.x, p.z)];
+            let water = &mut waters[nth_column(p.x, p.z)];
             *water = Water { top: 0.0, ice: 0.0, ..*water };
         }
         self.freeze(p, Block::Water);

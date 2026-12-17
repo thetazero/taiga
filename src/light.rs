@@ -2,7 +2,7 @@
 
 use glam::{IVec3, Vec3};
 use std::sync::{Arc, LazyLock};
-use taiga_sim::chunk::{HEIGHT, SIZE};
+use taiga_sim::chunk::{HEIGHT, SIZE, all_columns, nth_column};
 use taiga_sim::hash::HashMap;
 use taiga_sim::places::Places;
 use taiga_sim::{Block, Chunk, ChunkPos, shape};
@@ -296,7 +296,7 @@ impl Light {
 
     /// What to keep of it: the middle chunk.
     pub fn middle(&self) -> ChunkLight {
-        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
+        let columns = all_columns();
         let cells = columns.flat_map(|(x, z)| (0..self.height).map(move |y| IVec3::new(x, y, z)));
         let pack = |level: Level| (level.sky * 15.0).round() as u8 | ((level.fire * 15.0).round() as u8) << 4;
         ChunkLight { height: self.height, levels: cells.map(|p| pack(self.get(p))).collect() }
@@ -368,8 +368,7 @@ impl Lights {
         let p = p.floor().as_ivec3();
         match self.0.get(&ChunkPos::of_block(p.x, p.z)) {
             Some(chunk) if (0..chunk.height).contains(&p.y) => {
-                let column = p.x.rem_euclid(SIZE) * SIZE + p.z.rem_euclid(SIZE);
-                let packed = chunk.levels[(column * chunk.height + p.y) as usize];
+                let packed = chunk.levels[nth_column(p.x, p.z) * chunk.height as usize + p.y as usize];
                 Level { sky: f32::from(packed & 15) / 15.0, fire: f32::from(packed >> 4) / 15.0 }
             }
             _ => Level::OUTDOORS,
@@ -387,7 +386,7 @@ mod tests {
     /// The light around a middle chunk that `build` changed, on level ground.
     fn light(build: impl FnOnce(&mut Chunk)) -> Light {
         let mut flat = Chunk::default();
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             (0..=GROUND).for_each(|y| flat.set(x, y, z, Block::Dirt));
         }
         let mut middle = flat.clone();
@@ -560,7 +559,7 @@ mod tests {
     #[test]
     fn wide_pits_are_bright() {
         let light = light(|c| {
-            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            for (x, z) in all_columns() {
                 (GROUND - 4..=GROUND).for_each(|y| c.set(x, y, z, Block::Air));
             }
         });

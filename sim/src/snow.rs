@@ -3,7 +3,7 @@
 
 use crate::FLAT_SIDES;
 use crate::block::Table;
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
 use crate::climate::{CLOUDS, Local, YEAR, under_clouds};
 use crate::hash::HashSet;
 use crate::heat::Heat;
@@ -54,6 +54,14 @@ pub(crate) fn rate(here: &Local) -> f32 {
 /// Layers of snow on open ground after some seconds of this weather.
 pub(crate) fn settled(cover: f32, here: &Local, seconds: f32) -> f32 {
     (cover * (1.0 - SETTLE_RATE * seconds) + rate(here) * seconds).clamp(0.0, MAX_COVER)
+}
+
+/// How many more layers lie where a share of those that fall blows in, or fewer, if it's negative. `keep` is how much of those
+/// `lying` there doesn't settle, and `patch` is as in `World::patch_inside`.
+fn more_inside(falls: f32, share: f32, keep: f32, lying: i32, patch: f32) -> i32 {
+    let room = ((MAX_COVER * share).ceil() as i32 - lying).max(0);
+    let more = falls * share - (1.0 - keep) * lying as f32 + patch;
+    (more.floor() as i32).min(room)
 }
 
 /// The weather up to some time, for as long as it still matters to snow.
@@ -338,7 +346,7 @@ impl World {
     fn settle_chunk(&mut self, pos: ChunkPos) {
         let Some(chunk) = self.chunks.get(&pos).cloned() else { return };
         let mut lying: Vec<IVec3> = self.buried_in(pos).into_keys().collect();
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+        for (x, z) in all_columns() {
             let column = chunk.column(x, z).iter().enumerate().filter(|(_, b)| b.lying_snow().is_some());
             lying.extend(column.map(|(y, _)| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z)));
         }
@@ -437,7 +445,7 @@ impl World {
             block != Block::Air
                 && (!lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
         };
-        let mut down = chunk.under_sky(x.rem_euclid(SIZE), z.rem_euclid(SIZE)).iter().enumerate().rev();
+        let mut down = chunk.under_sky(x, z).iter().enumerate().rev();
         down.find(|&at| stops(at)).map_or(0, |(y, _)| y as i32)
     }
 
@@ -639,7 +647,7 @@ impl World {
         }
         if self.changed.contains_key(&pos) {
             self.settle_chunk(pos);
-            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+            for (x, z) in all_columns() {
                 self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
             }
         }
@@ -721,12 +729,12 @@ impl World {
     pub(crate) fn log_changes_since(&mut self, pos: ChunkPos, blocks: &Chunk, buried: &Places<IVec3, u8>) {
         let origin = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let Some(chunk) = self.chunks.get(&pos) else { return };
-        let columns = (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z)));
+        let columns = all_columns();
         let mut changed: HashSet<_> = columns.filter(|&(x, z)| !chunk.has_same_column(blocks, x, z)).collect();
         let buried_now = self.buried_in(pos);
         for p in buried.keys().chain(buried_now.keys()) {
             if buried.get(p) != buried_now.get(p) {
-                changed.insert((p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE)));
+                changed.insert(in_chunk(p.x, p.z));
             }
         }
         let part = |v: i32| if v == 0 || v == SIZE - 1 { v } else { SIZE / 2 };
@@ -827,16 +835,16 @@ impl World {
         found.then_some((p, door))
     }
 
-    /// Snow that blows in under roofs, as in `snow_on_chunk`.
+    /// Snow that blows in under roofs, and settles there, as in `snow_on_chunk`.
     fn snow_inside(&mut self, insides: &[Inside], falls: impl Fn(IVec3) -> f32, keep: f32, turn: u32) {
-        for &Inside { floor, share, .. } in insides.iter().filter(|i| !i.shut) {
+        for &Inside { floor, share, shut } in insides {
+            // What blew in before the door was closed still settles.
+            let falls = if shut { 0.0 } else { falls(floor) };
             let lying = self.snow_on(floor);
             // Not by how much there is, as not all of the cells under the top have to be full.
             let cells = (1..8).take_while(|&dy| self.covering(floor + IVec3::Y * dy).is_some()).count();
             let top = floor + IVec3::Y * cells as i32;
-            let patch = self.patch_inside(floor, turn);
-            let layers = (falls(floor) * share - (1.0 - keep) * lying as f32 + patch).floor() as i32;
-            self.pile(top, layers.min((MAX_COVER * share).ceil() as i32 - lying).max(0));
+            self.pile(top, more_inside(falls, share, keep, lying, self.patch_inside(floor, turn)));
         }
     }
 
@@ -848,9 +856,9 @@ impl World {
     /// Melt the snow in a chunk that's under something, from the top of each pile of it. Returns whether there was any.
     fn melt_covered(&mut self, pos: ChunkPos, melt: Melt, turn: u32) -> bool {
         let mut tops = Vec::new();
-        for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (pos.x * SIZE + x, pos.z * SIZE + z))) {
+        for (x, z) in pos.columns() {
             let under = self.under_snow(IVec3::new(x, self.highest(x, z), z));
-            let column = self.chunks[&pos].column(x.rem_euclid(SIZE), z.rem_euclid(SIZE));
+            let column = self.chunks[&pos].column(x, z);
             let below = column.iter().enumerate().take(under.y.max(0) as usize);
             // Most of it is ground.
             let may_hold = below.filter(|(_, b)| b.lying_snow().is_some() || b.stands_in_snow());
@@ -992,6 +1000,38 @@ mod tests {
                 assert!((all - by_spells).abs() < 0.1, "{seed} {day} {first}: {all} {by_spells}");
             }
         }
+    }
+
+    /// Layers under a roof after some turns, in which as many fall in the open.
+    fn inside_after(turns: u32, falls: f32, share: f32, keep: f32, lying: i32) -> i32 {
+        let patch = |turn: u32| (turn as f32 * 0.618_034).rem_euclid(1.0);
+        (0..turns).fold(lying, |lying, turn| lying + more_inside(falls, share, keep, lying, patch(turn)))
+    }
+
+    #[test]
+    fn snow_under_roofs_settles_when_none_falls() {
+        // As much as in the open, which keeps 0.99^100 = 37% of it.
+        let left = inside_after(100, 0.0, UNDER_ROOFS[0], 0.99, 12);
+        assert!((3..=6).contains(&left), "{left}");
+        assert_eq!(inside_after(100, 0.0, UNDER_ROOFS[0], 0.99, 0), 0);
+    }
+
+    #[test]
+    fn snow_under_roofs_gets_as_deep_as_what_blows_in_makes_up_for() {
+        // 0.1 layers fall in the open, and 1% settles, so 10 layers lie there.
+        for share in UNDER_ROOFS {
+            for first in [0, 10] {
+                let layers = inside_after(1000, 0.1, share, 0.99, first);
+                assert!((layers as f32 - 10.0 * share).abs() <= 1.5, "{share} {first}: {layers}");
+            }
+        }
+    }
+
+    #[test]
+    fn snow_under_roofs_only_gets_so_deep_but_what_is_deeper_stays() {
+        let most = (MAX_COVER * UNDER_ROOFS[2]).ceil() as i32;
+        assert_eq!(more_inside(50.0, UNDER_ROOFS[2], 1.0, 0, 0.5), most);
+        assert_eq!(more_inside(50.0, UNDER_ROOFS[2], 1.0, most + 3, 0.5), 0);
     }
 
     #[test]
