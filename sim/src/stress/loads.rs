@@ -2,6 +2,8 @@
 //! and to what's built, and no more while they jump or land.
 
 use crate::body::Body;
+use crate::chunk::ChunkPos;
+use crate::hash::HashSet;
 use crate::places::Places;
 use crate::sleds::Sled;
 use crate::{Inventory, Player, Point, Sim, World};
@@ -83,6 +85,29 @@ impl Sim {
         });
         players.chain(sleds).chain(boats).collect()
     }
+
+    /// What's put in crates and chests, and on racks, tables and shelves, weighs on what holds them.
+    pub(super) fn weigh_stored(&mut self) {
+        let stored = self.crates.iter().map(|(&p, s)| (p, s.weight()));
+        let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));
+        let tables = self.tables.iter().map(|(&p, laid)| (p, laid.weight()));
+        let stored: Places<_, _> = stored.chain(chests).chain(tables).collect();
+        self.world.disturbed.extend(changed(&self.world.stored, &stored));
+        self.world.stored = stored;
+    }
+
+    /// So do players, sleds, carts and boats on what they're on.
+    pub(super) fn weigh_resting(&mut self) {
+        let resting = add_up(self.resting().iter().filter(|r| !r.is_car));
+        self.world.disturbed.extend(changed(&self.world.resting, &resting));
+        self.world.resting = resting;
+    }
+}
+
+/// The chunks where weights aren't what they were.
+fn changed(before: &Places<IVec3, f32>, after: &Places<IVec3, f32>) -> HashSet<ChunkPos> {
+    let changed = before.keys().chain(after.keys()).filter(|p| before.get(p) != after.get(p));
+    changed.map(|p| ChunkPos::of_block(p.x, p.z)).collect()
 }
 
 /// How much is on each block.

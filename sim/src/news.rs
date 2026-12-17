@@ -16,7 +16,7 @@ use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
 use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId, chunks_from};
-use crate::structure::{Creak, FallingBlock};
+use crate::stress::{Creak, FallingBlock};
 use crate::torus::wrap;
 use crate::turning::Shaft;
 use crate::water::{Flowing, Surface};

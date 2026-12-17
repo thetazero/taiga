@@ -7,7 +7,7 @@ use taiga_sim::chunk::{ChunkPos, HEIGHT, SIZE, in_chunk};
 use taiga_sim::hash::HashSet;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::places::Places;
-use taiga_sim::structure::REACH;
+use taiga_sim::stress::REACH;
 use taiga_sim::{Block, Sim};
 
 /// How many chunks around the player it sees, along x and z. Past them, nothing shows any.
