@@ -51,6 +51,10 @@ blocks! {
     IceLayer7 = "7 ice layers",
     IceBlock = "block of ice",
     Stone = "stone",
+    /// Other rocks that the ground is made of: see `rock`.
+    Granite = "granite",
+    Slate = "slate",
+    Limestone = "limestone",
     Gravel = "gravel",
     Dirt = "dirt",
     Grass = "grass",

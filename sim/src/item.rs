@@ -1378,7 +1378,18 @@ static PLANKS: Kinds = Kinds {
     ],
 };
 
-pub(crate) static LOGS: [&Kinds; 2] = [&THICK_LOGS, &THIN_LOGS];
+static STONES: Kinds = Kinds {
+    name: "any stone",
+    items: &[
+        Item::Block(Block::Stone),
+        Item::Block(Block::Granite),
+        Item::Block(Block::Slate),
+        Item::Block(Block::Limestone),
+    ],
+};
+
+/// Those that fires take too.
+pub(crate) static BURNT: [&Kinds; 3] = [&THICK_LOGS, &THIN_LOGS, &STONES];
 
 #[derive(Clone, Copy)]
 pub struct Recipe {
@@ -1554,7 +1565,7 @@ pub const RECIPES: &[Recipe] = &{
 const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Stick, 2), needs: &[(Any(&PLANKS), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Fiber, 1), needs: &[(One(Item::Reeds), 1)] },
-    Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(One(Item::Block(Block::Stone)), 1)] },
+    Recipe { group: Group::Tools, makes: (Item::Rock, 4), needs: &[(Any(&STONES), 1)] },
     Recipe { group: Group::Tools, makes: (Item::Rock, 1), needs: &[(One(Item::Block(Block::Gravel)), 1)] },
     Recipe {
         group: Group::Tools,
@@ -1685,7 +1696,7 @@ const SIMPLE: &[Recipe] = &[
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Mill), 1),
-        needs: &[(One(Item::Block(Block::Stone)), 2), (One(Item::Stick), 1)],
+        needs: &[(Any(&STONES), 2), (One(Item::Stick), 1)],
     },
     Recipe {
         group: Group::Home,

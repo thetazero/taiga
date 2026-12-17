@@ -61,7 +61,7 @@ fn upright(load: f32, strength: f32) -> f32 {
 /// How many blocks of a column there are from the bottom up until a run ends.
 fn deep(column: &[Block]) -> i32 {
     // In big steps, as most of it is stone.
-    let is_stone = |part: &&[Block]| part.iter().fold(true, |stone, &b| stone & (b == Block::Stone));
+    let is_stone = |part: &&[Block]| part.iter().fold(true, |stone, &b| stone & b.is_stone());
     let stone = column.chunks_exact(16).take_while(is_stone).count() * 16;
     (stone + column[stone..].iter().take_while(|b| b.goes_on()).count()) as i32
 }

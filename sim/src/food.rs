@@ -109,7 +109,7 @@ impl Item {
             Item::Milk(_) => Some(Item::Cheese),
             Item::UnfiredPot => Some(Vessel::Pot.empty()),
             Item::Block(Block::Clay) => Some(Item::Block(Block::ClayBricks)),
-            Item::Block(Block::Stone) => Some(Item::Block(Block::StoneBricks)),
+            Item::Block(stone) if stone.is_stone() => Some(Item::Block(Block::StoneBricks)),
             Item::Block(Block::Gravel) => Some(Item::Block(Block::Glass)),
             Item::Meat(_, Cure::Roast) => None,
             Item::Meat(meat, _) => Some(Item::Meat(meat, Cure::Roast)),

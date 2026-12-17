@@ -26,6 +26,9 @@ layers! {
     Water,
     Stone,
     Gravel,
+    Granite,
+    Slate,
+    Limestone,
     Dirt,
     GrassTop,
     GrassSide,
@@ -358,6 +361,9 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::ThickIce => ThickIce,
         block if block.ice_layers().is_some() => ThickIce,
         Block::Stone | Block::Mill => Stone,
+        Block::Granite => Granite,
+        Block::Slate => Slate,
+        Block::Limestone => Limestone,
         Block::Gravel => Gravel,
         Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
         Block::Grass => pick(GrassTop, GrassSide, Dirt),
@@ -1939,6 +1945,26 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Stone => {
             let streak = hash01(seed + 3, x / 5, y / 2);
             shade(rough([126, 128, 130], 0.08), 0.9 + 0.2 * streak)
+        }
+        Granite => {
+            // Grains of three minerals.
+            let color = match hash01(seed + 3, x, y) {
+                grain if grain < 0.14 => [116, 113, 113],
+                grain if grain < 0.5 => [134, 128, 126],
+                _ => [141, 137, 135],
+            };
+            shade(rough(color, 0.05), 0.95 + 0.1 * coarse)
+        }
+        Slate => {
+            // In thin sheets, which end here and there.
+            let sheet = hash01(seed + 3, (x + 5 * y) / 7, y);
+            shade(rough([112, 115, 119], 0.05), 0.9 + 0.16 * sheet)
+        }
+        Limestone => {
+            // Smooth, with pits where shells were.
+            let patch = hash01(seed + 3, x / 4, (y + x / 4 % 2) / 3);
+            let pit = hash01(seed + 4, x / 2, y) > 0.975;
+            shade(rough([151, 150, 145], 0.05), if pit { 0.89 } else { 0.95 + 0.09 * patch })
         }
         Gravel => {
             let pebble = hash01(seed + 3, (x + y / 3) / 3, y / 3);

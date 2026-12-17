@@ -16,6 +16,7 @@ use crate::mountains::{self, Mountain};
 use crate::noise::{fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
 use crate::reeds;
 use crate::rivers::{self, Tier};
+use crate::rock;
 use crate::soil::{self, BARELY, Soil};
 use crate::torus::{self, AROUND, wrap};
 use crate::{Berry, Block};
@@ -618,7 +619,7 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
             stands.iter().map(|s| s.1).sum::<f32>()
         }
     };
-    Glimpse { height, top, wooded }
+    Glimpse { height, top: rock::instead(seed, (x, height as i32, z), top), wooded }
 }
 
 /// How likely there's a tree in a tree cell in a clearing, and how much likelier in the woods, if the soil feeds that many.
@@ -689,7 +690,8 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
                 chunk.set(x, y, z, Block::Water);
             }
             if let Some([low, high]) = boulder {
-                (low..=high).for_each(|y| chunk.set(x, y, z, Block::Stone));
+                // Ice brought them from where there's more of it.
+                (low..=high).for_each(|y| chunk.set(x, y, z, Block::Granite));
             }
         }
     }
@@ -777,6 +779,8 @@ pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
     for (x, z, high) in lairs::ice(seed, (ox, oz), SIZE, top) {
         (top(x, z) + 1..=top(x, z) + high).for_each(|y| chunk.set(x - ox, y, z - oz, Block::IceBlock));
     }
+    // Last, so that all else only has to know of stone.
+    rock::lay(seed, &mut chunk, pos);
     chunk
 }
 
@@ -795,8 +799,8 @@ pub(crate) fn berries(seed: u32, x: i32, z: i32, ground: Block) -> f32 {
 
 /// Whether nuggets can lie there: anywhere but in bogs.
 fn is_dry(ground: Block) -> bool {
-    use Block::{CoalSeam, CopperOre, Gravel, IronOre, Mud, Stone};
-    ground.earth().is_some() || matches!(ground, Gravel | Mud | Stone | CopperOre | IronOre | CoalSeam)
+    use Block::{CoalSeam, CopperOre, Gravel, IronOre, Mud};
+    ground.earth().is_some() || ground.is_stone() || matches!(ground, Gravel | Mud | CopperOre | IronOre | CoalSeam)
 }
 
 /// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
@@ -843,7 +847,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
         _ if is_dry(ground) && place_hash01(seed ^ 0xFE5, x, z) < iron::nuggets(seed, x, z) => Some(Block::IronNugget),
         _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
-        _ if (ground.earth().is_some() || matches!(ground, Block::Mud | Block::Stone)) && chance > 0.99 => {
+        _ if (ground.earth().is_some() || ground.is_stone() || ground == Block::Mud) && chance > 0.99 => {
             Some(Block::Pebbles)
         }
         _ if on_shore && slopes && chance > 0.94 => Some(Block::Pebbles),

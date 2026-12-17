@@ -42,6 +42,7 @@ Reeds stand in dense patches on soft ground at the waterline: banks, shores and 
 
 ## What's in the ground
 
+- **Rock** is in layers of stone, slate and limestone, folded and tilted, so they show as bands on cliffs and in caves. Granite came up through them here and there, and boulders are made of it. All are as hard, as strong and as good to make things of. See `sim/src/rock.rs`.
 - **Copper** is in veins in the rock, with nuggets on top of the ground. Some regions have more than others.
 - **Iron** is in thicker veins, also with nuggets, but only in the far north and in craters.
 - **Coal** is in flat seams in the rock, everywhere, but more toward the south. Most of it is under bogs, above all warm ones, where lumps of it come up through the peat.

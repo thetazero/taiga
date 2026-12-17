@@ -249,7 +249,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
     let block = block.in_spruce();
     match block {
         // Meant to be hopeless by hand.
-        _ if block == Block::Stone || block.is_ore() => (30.0, Some((Tool::Pick, 5.0))),
+        _ if block.is_stone() || block.is_ore() => (30.0, Some((Tool::Pick, 5.0))),
         // Softer than stone.
         Block::CoalSeam => (15.0, Some((Tool::Pick, 2.5))),
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
