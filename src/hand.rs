@@ -217,7 +217,7 @@ struct Moves {
 }
 
 /// The right arm, in a sleeve this wide and of this, and what's in its hand.
-fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: Lit, moves: Moves) {
+fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u16), lit: Lit, moves: Moves) {
     let Moves { swing, aim, eats: (at_mouth, bite), climbs, sways } = moves;
     let (hand, turn) = swung(swing);
     // Slowly at first and at last.
@@ -236,7 +236,7 @@ fn paint_arm(out: &mut Vec<Vertex>, held: Option<Item>, sleeve: (f32, u8), lit: 
     let hand = climbs.map_or(hand, |(at, firm)| hand.lerp(at, firm * (1.0 - busy)));
     let start = out.len();
     let arm = Mat3::from_quat(Quat::from_rotation_arc(Vec3::NEG_Z, (hand - ELBOW).normalize()));
-    let mut add = |wide: f32, from: f32, to: f32, layer: u8| {
+    let mut add = |wide: f32, from: f32, to: f32, layer: u16| {
         let (min, max) = (Vec3::new(-wide, -wide, from), Vec3::new(wide, wide, to));
         add_box(out, min, max, layer, lit, |p| hand + arm * p);
     };

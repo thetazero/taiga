@@ -43,27 +43,27 @@ struct Builder<'a, P> {
 }
 
 impl<P: Fn(Vec3) -> Vec3> Builder<'_, P> {
-    fn add(&mut self, min: [f32; 3], max: [f32; 3], layer: u8, shade: f32) {
+    fn add(&mut self, min: [f32; 3], max: [f32; 3], layer: u16, shade: f32) {
         add_box(self.out, min.into(), max.into(), layer, self.lit.times(shade), &self.place);
     }
 
     /// On one side: -1 or 1. `x` is how far out it starts and ends.
-    fn beside(&mut self, side: f32, x: [f32; 2], y: [f32; 2], z: [f32; 2], layer: u8, shade: f32) {
+    fn beside(&mut self, side: f32, x: [f32; 2], y: [f32; 2], z: [f32; 2], layer: u16, shade: f32) {
         let [a, c] = x.map(|x| x * side);
         self.add([a.min(c), y[0], z[0]], [a.max(c), y[1], z[1]], layer, shade);
     }
 
     /// The same on both sides.
-    fn both(&mut self, x: [f32; 2], y: [f32; 2], z: [f32; 2], layer: u8, shade: f32) {
+    fn both(&mut self, x: [f32; 2], y: [f32; 2], z: [f32; 2], layer: u16, shade: f32) {
         [-1.0, 1.0].into_iter().for_each(|side| self.beside(side, x, y, z, layer, shade));
     }
 
     /// Something square that stands upright, around a point seen from above.
-    fn upright(&mut self, [x, z]: [f32; 2], half: f32, y: [f32; 2], layer: u8, shade: f32) {
+    fn upright(&mut self, [x, z]: [f32; 2], half: f32, y: [f32; 2], layer: u16, shade: f32) {
         self.add([x - half, y[0], z - half], [x + half, y[1], z + half], layer, shade);
     }
 
-    fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, layer: u8, shade: f32) {
+    fn beam(&mut self, from: Vec3, to: Vec3, thick: f32, layer: u16, shade: f32) {
         add_beam(self.out, from, to, thick, layer, self.lit.times(shade), &self.place);
     }
 
@@ -211,7 +211,7 @@ fn cylinders<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>, angle: f32) {
 /// With its firebox at the cab, and its chimney in front. `fuel` is how much of what it holds is in it, 0 to 1.
 fn boiler<P: Fn(Vec3) -> Vec3>(b: &mut Builder<P>, fuel: f32) {
     let (steel, copper) = (textures::STEEL, textures::metal(Metal::Copper));
-    let mut along = |wide: f32, z: [f32; 2], layer: u8, shade: f32| {
+    let mut along = |wide: f32, z: [f32; 2], layer: u16, shade: f32| {
         // What's wider is higher as well.
         let over = wide - BOILER_WIDE;
         b.add([-wide, FLOOR.1 - 0.02 - over, z[0]], [wide, BOILER + over, z[1]], layer, shade);

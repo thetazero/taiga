@@ -20,7 +20,7 @@ const BOBS: f32 = 0.02;
 /// Its tip points up, and it's held at zero.
 pub fn paint_rod(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let [wood, wrap] = [textures::layer(Block::Planks, 0), textures::STRAW];
-    let mut add = |from: f32, to: f32, thick: f32, layer: u8| {
+    let mut add = |from: f32, to: f32, thick: f32, layer: u16| {
         add_box(out, Vec3::new(-thick, from, -thick), Vec3::new(thick, to, thick), layer, lit, &place);
     };
     add(-0.3, 0.45, 0.02, wood);
@@ -34,7 +34,7 @@ pub fn paint_rod(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) 
 /// The float stands up in the water, around zero.
 fn paint_float(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let [bark, dark] = [Block::BirchLog, Block::SpruceLog].map(|block| textures::layer(block, 0));
-    let mut add = |from: f32, to: f32, wide: f32, layer: u8| {
+    let mut add = |from: f32, to: f32, wide: f32, layer: u16| {
         add_box(out, Vec3::new(-wide, from, -wide), Vec3::new(wide, to, wide), layer, lit, &place);
     };
     add(-0.18, -0.06, 0.045, dark);

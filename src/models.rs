@@ -72,8 +72,9 @@ impl Model {
     /// Put it where `place` says.
     pub fn paint(&self, out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
         out.extend(self.faces.iter().map(|vertex| {
-            let [u, v, layer, light] = vertex.tex;
-            lit.times(f32::from(light) / 255.0).vertex(place(vertex.pos.into()), [u, v, layer])
+            let [u, v, low, light] = vertex.tex;
+            let (uv, layer) = textures::from_corner([u, v, low]);
+            lit.times(f32::from(light) / 255.0).vertex(place(vertex.pos.into()), uv, layer)
         }));
     }
 }

@@ -13,11 +13,11 @@ use taiga_sim::kills::Grip;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Animal, Block, Sim, TICK};
 
-const SCALES: u8 = DRAGON[0];
-const BELLY: u8 = DRAGON[1];
-const WING: u8 = DRAGON[2];
-const HORN: u8 = DRAGON[3];
-const EYE: u8 = DRAGON[4];
+const SCALES: u16 = DRAGON[0];
+const BELLY: u16 = DRAGON[1];
+const WING: u16 = DRAGON[2];
+const HORN: u16 = DRAGON[3];
+const EYE: u16 = DRAGON[4];
 
 /// All of these are in sixteenths of a block, for one that has just hatched. How high its hips are, and how much lower it is
 /// when it lies.
@@ -175,14 +175,14 @@ struct Parts<'a> {
 }
 
 impl Parts<'_> {
-    fn add(&mut self, at: Affine3A, min: [f32; 3], max: [f32; 3], layer: u8) {
+    fn add(&mut self, at: Affine3A, min: [f32; 3], max: [f32; 3], layer: u16) {
         add_box(self.out, Vec3::from(min) / 16.0, Vec3::from(max) / 16.0, layer, self.lit, |p| {
             at.transform_point3(p * 16.0)
         });
     }
 
     /// The same on both sides.
-    fn add_both(&mut self, at: Affine3A, min: [f32; 3], max: [f32; 3], layer: u8) {
+    fn add_both(&mut self, at: Affine3A, min: [f32; 3], max: [f32; 3], layer: u16) {
         self.add(at, min, max, layer);
         self.add(at, [-max[0], min[1], min[2]], [-min[0], max[1], max[2]], layer);
     }
