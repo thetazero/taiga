@@ -45,7 +45,7 @@ pub fn paint(out: &mut Vec<Vertex>, lit: Lit, drawn: f32, place: impl Fn(Vec3) -
 /// Its tip is at zero and points up, and `place` puts it in the world.
 pub fn paint_arrow(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     let [wood, stone] = [Block::Planks, Block::Stone].map(|block| textures::layer(block, 0));
-    let mut add = |from: f32, to: f32, wide: f32, thick: f32, layer: u8| {
+    let mut add = |from: f32, to: f32, wide: f32, thick: f32, layer: u16| {
         add_box(out, Vec3::new(-wide, from, -thick), Vec3::new(wide, to, thick), layer, lit, &place);
     };
     add(-LENGTH, -0.08, 0.01, 0.01, wood);
@@ -58,7 +58,7 @@ pub fn paint_arrow(out: &mut Vec<Vertex>, lit: Lit, place: impl Fn(Vec3) -> Vec3
 }
 
 /// A straight piece from one point to another. `thick` is half of how thick it is.
-fn add_rod(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3, thick: f32, layer: u8, place: impl Fn(Vec3) -> Vec3) {
+fn add_rod(out: &mut Vec<Vertex>, lit: Lit, a: Vec3, b: Vec3, thick: f32, layer: u16, place: impl Fn(Vec3) -> Vec3) {
     let turn = Quat::from_rotation_arc(Vec3::Y, (b - a).normalize_or(Vec3::Y));
     let half = Vec3::new(thick, a.distance(b) / 2.0, thick);
     add_box(out, -half, half, layer, lit, |p| place((a + b) / 2.0 + turn * p));

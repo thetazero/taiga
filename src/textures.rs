@@ -226,7 +226,7 @@ layers! {
     BirchShingles,
     DeadShingles,
     Thatch,
-    // From here on, only pictures of items: see `ITEMS_FROM`.
+    // From here on, only pictures of items.
     DoorIcon,
     Stick,
     Hatchet,
@@ -288,20 +288,17 @@ layers! {
 
 use Layer::*;
 
-/// The first of those that are only pictures of items. What blocks and animals are made of comes before it, as that has
-/// to fit in a byte. New pictures of items go in `ICONS`.
-const ITEMS_FROM: Layer = DoorIcon;
-const _: () = assert!(ITEMS_FROM as u32 <= u8::MAX as u32 + 1);
-
 /// After `LAYERS` come the rest of the pictures of each of `RUNNING`, then all `Item::meats`, then all `Item::metals`, then `ICONS`.
 const MEATS_FROM: u32 = LAYERS.len() as u32 + (RUN * RUN - 1) as u32 * RUNNING.len() as u32;
 const METALS_FROM: u32 = MEATS_FROM + (Meat::ALL.len() * Cure::ALL.len()) as u32;
 /// Of each metal, an ingot, its tools, armor and, but for steel, a nugget.
 const ICONS_FROM: u32 = METALS_FROM + (Metal::ALL.len() * (Tool::ALL.len() + 3) - 1) as u32;
 pub const LAYER_COUNT: u32 = ICONS_FROM + ICONS.len() as u32;
+/// `corner` has 11 bits for them, and any GPU for desktops has room for as many.
+const _: () = assert!(LAYER_COUNT <= 1 << 11);
 
-/// A corner of a picture as vertices have it. As u and v are at most 16, the layer goes on in the upper bits of u: those
-/// before `ITEMS_FROM` fit in a byte, but the rest don't.
+/// A corner of a picture as vertices have it. As u and v are at most 16, the layer goes on in the upper bits of u, as it
+/// doesn't fit in a byte.
 pub fn corner([u, v]: [u8; 2], layer: u16) -> [u8; 3] {
     let [low, high] = layer.to_le_bytes();
     [u | high << 5, v, low]
@@ -336,19 +333,19 @@ const RUNNING: [Layer; 16] = [
 ];
 
 /// The side of a log whose bark animals ate.
-pub fn stripped(log: Block) -> u8 {
+pub fn stripped(log: Block) -> u16 {
     let layer = match log.upright() {
         Block::BirchLog | Block::ThinBirchLog => StrippedBirch,
         Block::PineLog | Block::ThinPineLog => StrippedPine,
         Block::LarchLog | Block::ThinLarchLog => StrippedLarch,
         _ => StrippedSpruce,
     };
-    layer as u8
+    layer as u16
 }
 
 /// The texture of a block's face; `up` is 1 for the top, -1 for the bottom, and 0 for a side. Along the block's
 /// axis, that is: the top of a log on its side is one of its ends.
-pub fn layer(block: Block, up: i32) -> u8 {
+pub fn layer(block: Block, up: i32) -> u16 {
     let pick = |top, side, bottom| match up {
         1 => top,
         0 => side,
@@ -482,7 +479,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
             _ => Snow,
         },
     };
-    layer as u8
+    layer as u16
 }
 
 fn wooden(block: Block, wood: Wood) -> Layer {
@@ -502,8 +499,8 @@ fn trim_layer(wood: Wood) -> Layer {
 }
 
 /// The posts of crates and the straps of chests that are made of it.
-pub fn trim(wood: Wood) -> u8 {
-    trim_layer(wood) as u8
+pub fn trim(wood: Wood) -> u16 {
+    trim_layer(wood) as u16
 }
 
 /// The texture of a block that is so many blocks across and down a wall or floor, if it's not the same everywhere.
@@ -513,25 +510,25 @@ pub fn running(block: Block, across: i32, down: i32) -> Option<u16> {
         || block.is_shingles()
         || block == Block::Thatch;
     let first = layer(block, 0);
-    let nth = RUNNING.iter().position(|&running| runs && running as u8 == first)? as i32;
+    let nth = RUNNING.iter().position(|&running| runs && running as u16 == first)? as i32;
     let rest = LAYERS.len() as i32 + (RUN * RUN - 1) * nth;
     Some(match down.rem_euclid(RUN) * RUN + across.rem_euclid(RUN) {
-        0 => first as u16,
+        0 => first,
         i => (rest + i - 1) as u16,
     })
 }
 
 /// The top of low bushes.
-pub const SHRUB_TOP: u8 = ShrubTop as u8;
+pub const SHRUB_TOP: u16 = ShrubTop as u16;
 
 /// Water over peat.
-pub const DARK_WATER: u8 = DarkWater as u8;
+pub const DARK_WATER: u16 = DarkWater as u16;
 
 /// The first of the four springs.
-pub const SPRING: u8 = SmallSpring as u8;
+pub const SPRING: u16 = SmallSpring as u16;
 
 /// Ice that's too thin to carry anything, which doesn't ripple like water.
-pub const THIN_ICE: u8 = ThinIce as u8;
+pub const THIN_ICE: u16 = ThinIce as u16;
 
 /// The overall color of water over peat.
 pub fn dark_water() -> [u8; 3] {
@@ -540,29 +537,29 @@ pub fn dark_water() -> [u8; 3] {
 }
 
 /// The texture of snowy grass under a block, which may be the top of it.
-pub fn snowy_grass(above: Block) -> u8 {
+pub fn snowy_grass(above: Block) -> u16 {
     let layer = match above {
         Block::TallGrassTop4 => SnowyGrass4,
         Block::TallGrassTop5 => SnowyGrass5,
         _ => SnowyGrass3,
     };
-    layer as u8
+    layer as u16
 }
 
 /// The textures that glow, one after the other.
-pub const EMBERS: u8 = Embers as u8;
-pub const COALS: u8 = Coals as u8;
+pub const EMBERS: u16 = Embers as u16;
+pub const COALS: u16 = Coals as u16;
 /// Metal, which glows too.
-pub const MOLTEN: u8 = Molten as u8;
+pub const MOLTEN: u16 = Molten as u16;
 /// Burnt wood.
-pub const CHAR: u8 = Char as u8;
+pub const CHAR: u16 = Char as u16;
 
 /// Not a picture: the alpha of each pixel is how far along breaking a block is when it cracks.
 /// It's 1 where it never does.
-pub const CRACKS: u8 = Cracks as u8;
+pub const CRACKS: u16 = Cracks as u16;
 
 /// The texture of something under a block that falls apart pixel by pixel as it's broken, instead of cracking.
-pub fn crumbling(block: Block, above: Block) -> Option<u8> {
+pub fn crumbling(block: Block, above: Block) -> Option<u16> {
     if block.snowy_grass().is_some() {
         return Some(snowy_grass(above));
     }
@@ -572,69 +569,69 @@ pub fn crumbling(block: Block, above: Block) -> Option<u8> {
 }
 
 /// The textures that turn yellow in autumn. They then give way to the one after the second.
-pub const TURNING: u8 = BirchLeaves as u8;
-pub const FALLING: u8 = LarchLeaves as u8;
+pub const TURNING: u16 = BirchLeaves as u16;
+pub const FALLING: u16 = LarchLeaves as u16;
 /// The first of the two saplings that do so too.
-pub const SHEDDING: u8 = BirchSapling as u8;
+pub const SHEDDING: u16 = BirchSapling as u16;
 
 /// What engines are made of.
-pub const STEEL: u8 = Steel as u8;
+pub const STEEL: u16 = Steel as u16;
 
 /// Of the eggs in a nest.
-pub const EGGSHELL: u8 = Eggshell as u8;
-pub const DRAGON_EGGSHELL: u8 = DragonEggshell as u8;
+pub const EGGSHELL: u16 = Eggshell as u16;
+pub const DRAGON_EGGSHELL: u16 = DragonEggshell as u16;
 
 /// Of the honey in a bees' nest.
-pub const COMB: u8 = Comb as u8;
+pub const COMB: u16 = Comb as u16;
 /// Of bees: both kinds of stripes, and their wings.
-pub const BEE: [u8; 3] = [DarkFur as u8, Yellow as u8, PaleFur as u8];
+pub const BEE: [u16; 3] = [DarkFur as u16, Yellow as u16, PaleFur as u16];
 
 /// What beds are made of.
-pub const STRAW: u8 = Straw as u8;
-pub const BLANKET: u8 = Blanket as u8;
-pub const LINEN: u8 = Linen as u8;
+pub const STRAW: u16 = Straw as u16;
+pub const BLANKET: u16 = Blanket as u16;
+pub const LINEN: u16 = Linen as u16;
 
 /// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; and of giant beetles and salamanders.
-pub const FUR: [u8; 23] = [
-    HareFur as u8,
-    DeerFur as u8,
-    WolfFur as u8,
-    PaleFur as u8,
-    DarkFur as u8,
-    RatFur as u8,
-    RatSkin as u8,
-    Plumage as u8,
-    Rust as u8,
-    BearFur as u8,
-    Scales as u8,
-    Fin as u8,
-    BeaverFur as u8,
-    BeaverTail as u8,
-    OwlFeathers as u8,
-    EagleFeathers as u8,
-    Beak as u8,
-    Yellow as u8,
-    Olive as u8,
-    PikeScales as u8,
-    SalmonScales as u8,
-    BeetleShell as u8,
-    SalamanderSkin as u8,
+pub const FUR: [u16; 23] = [
+    HareFur as u16,
+    DeerFur as u16,
+    WolfFur as u16,
+    PaleFur as u16,
+    DarkFur as u16,
+    RatFur as u16,
+    RatSkin as u16,
+    Plumage as u16,
+    Rust as u16,
+    BearFur as u16,
+    Scales as u16,
+    Fin as u16,
+    BeaverFur as u16,
+    BeaverTail as u16,
+    OwlFeathers as u16,
+    EagleFeathers as u16,
+    Beak as u16,
+    Yellow as u16,
+    Olive as u16,
+    PikeScales as u16,
+    SalmonScales as u16,
+    BeetleShell as u16,
+    SalamanderSkin as u16,
 ];
 
 /// Of ice dragons: their backs, their bellies, their wings, their horns and claws, and their eyes.
-pub const DRAGON: [u8; 5] = [DragonScales as u8, DragonBelly as u8, DragonWing as u8, Horn as u8, Beak as u8];
+pub const DRAGON: [u16; 5] = [DragonScales as u16, DragonBelly as u16, DragonWing as u16, Horn as u16, Beak as u16];
 
 /// Of cave spiders: their shells, their legs and their fangs.
-pub const SPIDER: [u8; 3] = [SpiderShell as u8, SpiderLeg as u8, Horn as u8];
+pub const SPIDER: [u16; 3] = [SpiderShell as u16, SpiderLeg as u16, Horn as u16];
 
 /// Of frost walkers.
-pub const SNOW: u8 = Snow as u8;
+pub const SNOW: u16 = Snow as u16;
 
 /// What the player wears, of leather, of fur and underneath, and their skin.
-pub const TANNED: u8 = Tanned as u8;
-pub const WARM_FUR: u8 = BearFur as u8;
-pub const CLOTH: u8 = Cloth as u8;
-pub const FACE: u8 = Face as u8;
+pub const TANNED: u16 = Tanned as u16;
+pub const WARM_FUR: u16 = BearFur as u16;
+pub const CLOTH: u16 = Cloth as u16;
+pub const FACE: u16 = Face as u16;
 
 fn metal_layer(metal: Metal) -> Layer {
     match metal {
@@ -646,15 +643,15 @@ fn metal_layer(metal: Metal) -> Layer {
     }
 }
 
-pub fn metal(metal: Metal) -> u8 {
-    metal_layer(metal) as u8
+pub fn metal(metal: Metal) -> u16 {
+    metal_layer(metal) as u16
 }
 
 /// What the head of a spear is of.
-pub fn spear_head(spear: Item) -> u8 {
+pub fn spear_head(spear: Item) -> u16 {
     match spear {
-        Item::Tool(_, metal) => metal_layer(metal) as u8,
-        _ => Stone as u8,
+        Item::Tool(_, metal) => metal_layer(metal) as u16,
+        _ => Stone as u16,
     }
 }
 
@@ -680,7 +677,7 @@ pub fn icon(item: Item) -> u16 {
         Item::Block(Block::Beehive) => BeehiveIcon,
         Item::Block(Block::Torch) => TorchIcon,
         Item::Block(Block::LitTorch) => LitTorchIcon,
-        Item::Block(block) => return layer(block, 0).into(),
+        Item::Block(block) => return layer(block, 0),
         Item::Stick => Stick,
         Item::Rock => Pebbles,
         Item::Mushroom => Mushroom,
@@ -2277,7 +2274,7 @@ mod tests {
 
     #[test]
     fn corners_keep_layers_that_do_not_fit_in_a_byte() {
-        for layer in [0, 255, 256, LAYER_COUNT as u16 - 1] {
+        for layer in [0, 255, 256, LAYER_COUNT as u16 - 1, (1 << 11) - 1] {
             assert_eq!(from_corner(corner([16, 3], layer)), ([16, 3], layer));
         }
     }

@@ -38,7 +38,7 @@ pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl
 }
 
 /// What the piece that's worn there is made of, if there's one: hat, coat, trousers or boots.
-pub fn worn(inventory: &Inventory, i: usize) -> Option<u8> {
+pub fn worn(inventory: &Inventory, i: usize) -> Option<u16> {
     match () {
         _ if inventory.wears(FUR_CLOTHES[i]) => Some(WARM_FUR),
         _ if inventory.wears(CLOTHES[i]) => Some(TANNED),
@@ -50,7 +50,7 @@ pub fn worn(inventory: &Inventory, i: usize) -> Option<u8> {
 /// All but the head.
 pub fn paint_body(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Limb, Vec3) -> Vec3) {
     let (mitten, cuff, dark) = (FUR[0], FUR[3], FUR[4]);
-    let mut add = |limb: Limb, min: [f32; 3], max: [f32; 3], layer: u8| {
+    let mut add = |limb: Limb, min: [f32; 3], max: [f32; 3], layer: u16| {
         // So that pieces of the same leather, fur or linen can be told apart.
         let shade = if [TANNED, WARM_FUR, LINEN].contains(&layer) && max[1] < 0.8 { 0.75 } else { 1.0 };
         add_box(out, min.into(), max.into(), layer, lit.times(shade), |p| place(limb, p));

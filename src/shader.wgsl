@@ -23,7 +23,7 @@ struct Globals {
     ripples_and_leaves: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
-    // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 255; in z,
+    // The texture of cracks in x; in y, the texture that crumbles instead of cracking, or none if it's 65535; in z,
     // the first of the four springs; in w, the first of the two saplings that shed their leaves.
     breaking_layers: vec4u,
     // How far frost has grown, how strongly the edges of the screen glow, and the screen's size in pixels.
@@ -1026,7 +1026,7 @@ fn break_apart(in: BlockVertex, normal: vec3f) -> f32 {
         return 1.0;
     }
     let pixel = clamp(vec2i(floor(in.uv * 16.0)), vec2i(0), vec2i(15));
-    if globals.breaking_layers.y != 255u {
+    if globals.breaking_layers.y != 0xffffu {
         // Not the snow around it.
         let gone = in.layer == globals.breaking_layers.y && hash(vec2f(pixel) + 0.5) < globals.breaking.w * 0.9;
         return select(1.0, 0.0, gone);

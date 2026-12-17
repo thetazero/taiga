@@ -402,7 +402,7 @@ struct Breaking {
     pos: IVec3,
     block: Block,
     /// The texture that crumbles, if it doesn't crack.
-    crumbling: Option<u8>,
+    crumbling: Option<u16>,
     /// 0 to 1.
     progress: f32,
 }
@@ -779,7 +779,7 @@ impl Renderer {
         let aspect = self.size.0 as f32 / self.size.1 as f32;
         let View { view_proj, from_eye, unproject } = camera.view(self.settings.field_of_view(), aspect);
         let breaking = self.breaking.as_ref();
-        let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u8::MAX);
+        let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u16::MAX);
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
         let eye_block = camera.eye.floor().as_ivec3();
         // They may have crossed the seam of the world since it was asked for.

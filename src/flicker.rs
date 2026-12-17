@@ -77,7 +77,7 @@ fn clip(mut polygon: Vec<Vec3>, by: &Face, normal: Vec3) -> Vec<Vec3> {
 
 /// Pairs of faces that flicker where they can be seen: a point where they do, which way they face, and their textures.
 /// `solids` are what else hides them, besides the boxes among them.
-pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u8; 2])> {
+pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u16; 2])> {
     let faces: Vec<Face> = vertices.chunks_exact(4).map(|f| [0, 1, 2, 3].map(|i| f[i].pos.into())).collect();
     let normals: Vec<_> = faces.iter().map(normal).collect();
     let mut i = 0;
@@ -120,7 +120,7 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u8
                 }
             }
             if let Some(point) = seen.filter(|_| area > AREA) {
-                found.push((point, n, [vertices[i * 4].tex[2], vertices[j * 4].tex[2]]));
+                found.push((point, n, [vertices[i * 4].layer(), vertices[j * 4].layer()]));
             }
         }
     }
@@ -128,6 +128,6 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u8
 }
 
 /// The same, for what's never seen from below.
-pub fn find_from_above(vertices: &[Vertex]) -> Vec<(Vec3, Vec3, [u8; 2])> {
+pub fn find_from_above(vertices: &[Vertex]) -> Vec<(Vec3, Vec3, [u16; 2])> {
     find(vertices, vec![]).into_iter().filter(|found| found.1.y > -0.9).collect()
 }

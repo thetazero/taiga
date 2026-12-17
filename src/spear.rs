@@ -14,7 +14,7 @@ pub const THICK: f32 = 0.02;
 pub fn paint(out: &mut Vec<Vertex>, lit: Lit, spear: Item, place: impl Fn(Vec3) -> Vec3) {
     let head = textures::spear_head(spear);
     let [wood, wrap] = [Block::Planks, Block::SpruceLog].map(|block| textures::layer(block, 0));
-    let mut add = |from: f32, to: f32, wide: f32, thick: f32, layer: u8| {
+    let mut add = |from: f32, to: f32, wide: f32, thick: f32, layer: u16| {
         add_box(out, Vec3::new(-wide, from, -thick), Vec3::new(wide, to, thick), layer, lit, &place);
     };
     // Two halves, so that the texture isn't stretched as much.

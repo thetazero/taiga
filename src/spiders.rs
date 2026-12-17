@@ -10,9 +10,9 @@ use std::f32::consts::TAU;
 use taiga_sim::dragons::Bolt;
 use taiga_sim::{Animal, Block, Sim, TICK};
 
-const SHELL: u8 = SPIDER[0];
-const LEG: u8 = SPIDER[1];
-const FANG: u8 = SPIDER[2];
+const SHELL: u16 = SPIDER[0];
+const LEG: u16 = SPIDER[1];
+const FANG: u16 = SPIDER[2];
 
 /// All of these are in sixteenths of a block. How high its middle is over what it holds on to, and how long the parts of its
 /// legs are.
@@ -34,7 +34,7 @@ struct Parts<'a> {
 }
 
 impl Parts<'_> {
-    fn add(&mut self, at: Affine3A, min: [f32; 3], max: [f32; 3], layer: u8) {
+    fn add(&mut self, at: Affine3A, min: [f32; 3], max: [f32; 3], layer: u16) {
         add_box(self.out, Vec3::from(min) / 16.0, Vec3::from(max) / 16.0, layer, self.lit, |p| {
             at.transform_point3(p * 16.0)
         });

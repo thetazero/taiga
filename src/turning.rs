@@ -66,7 +66,7 @@ pub fn build(out: &mut Vec<Vertex>, turner: Turner, lit: Lit, place: impl Fn(Vec
     let half = Vec3::new(AXLE / 2.0, AXLE / 2.0, 0.5);
     add_box(out, -half, half, wood, lit, place);
     // From the axis out along y, and turned by that many radians.
-    let mut add = |turn: f32, min: Vec3, max: Vec3, layer: u8| {
+    let mut add = |turn: f32, min: Vec3, max: Vec3, layer: u16| {
         let turn = Mat3::from_rotation_z(turn);
         add_box(out, min, max, layer, lit, |p| place(turn * p));
     };
@@ -98,7 +98,7 @@ pub fn build(out: &mut Vec<Vertex>, turner: Turner, lit: Lit, place: impl Fn(Vec
             add(0.0, -hub, hub, boards);
             for i in 0..4 {
                 let arm = Mat3::from_rotation_z(i as f32 * FRAC_PI_2) * Mat3::from_rotation_y(PITCH);
-                let mut add = |min: [f32; 3], max: [f32; 3], layer: u8| {
+                let mut add = |min: [f32; 3], max: [f32; 3], layer: u16| {
                     add_box(out, min.into(), max.into(), layer, lit, |p| place(arm * p));
                 };
                 add([-0.06, 0.15, -0.06], [0.06, SAILS, 0.06], wood);
