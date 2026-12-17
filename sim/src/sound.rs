@@ -144,7 +144,7 @@ impl Material {
             Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Mill | Block::Cast => {
                 Material::Stone
             }
-            Block::Pot => Material::Stone,
+            Block::Pot | Block::Stalagmite | Block::Stalactite => Material::Stone,
             // It rings, if not quite like that.
             _ if block.in_engine() => Material::Stone,
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,

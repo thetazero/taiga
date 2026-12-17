@@ -226,6 +226,7 @@ layers! {
     BirchShingles,
     DeadShingles,
     Thatch,
+    Dripstone,
     // From here on, only pictures of items: see `ITEMS_FROM`.
     DoorIcon,
     Stick,
@@ -383,6 +384,7 @@ pub fn layer(block: Block, up: i32) -> u8 {
         Block::Lodge => Lodge,
         Block::Branches => Branches,
         Block::Stump => Gnawed,
+        Block::Stalagmite | Block::Stalactite => Dripstone,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
         Block::CaveFungus => CaveFungus,
@@ -1942,6 +1944,11 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         Stone => {
             let streak = hash01(seed + 3, x / 5, y / 2);
             shade(rough([126, 128, 130], 0.08), 0.9 + 0.2 * streak)
+        }
+        Dripstone => {
+            // Water runs down it, and leaves ribs.
+            let rib = hash01(seed + 3, x / 2, (y + x * 3) / 11);
+            shade(rough([142, 135, 124], 0.06), 0.84 + 0.28 * rib)
         }
         Gravel => {
             let pebble = hash01(seed + 3, (x + y / 3) / 3, y / 3);

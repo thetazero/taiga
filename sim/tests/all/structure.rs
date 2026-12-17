@@ -470,3 +470,19 @@ fn bridges_bear_what_is_on_them() {
         assert!(holds(1, cart) && !holds(40, cart), "cart: {cart}");
     }
 }
+
+/// It hangs from the ceiling, and comes down as rocks once that's gone.
+#[test]
+fn stalactites_fall_without_their_ceiling() {
+    let (mut sim, middle) = flat(Block::Stone);
+    house(&mut sim, middle, (3, 3), Block::Stone);
+    // There's one more block of room over a stalactite of two blocks, or it'd be on the ground.
+    let roof = middle + IVec3::Y * 3;
+    (1..=2).for_each(|y| sim.world.set(middle + IVec3::Y * y, Block::Stalactite));
+    run(&mut sim, 2);
+    assert_eq!(sim.world.at(middle + IVec3::Y), Some(Block::Stalactite));
+    sim.world.set(roof, Block::Air);
+    run(&mut sim, 4);
+    assert_eq!(count(&sim, middle, Block::Stalactite, 0..6), 0);
+    assert!(sim.drops.iter().any(|d| d.item == Item::Rock), "it broke into rocks");
+}
