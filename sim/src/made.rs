@@ -436,12 +436,12 @@ impl Terrain for Made {
     }
 
     fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
-        let _columns = || (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
+        let columns = || (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
         let is_warm = |(x, z)| from_lake(x, z) >= 0.0 && hot_stream(x, z).is_some();
-        if !all_columns().any(is_warm) {
+        if !columns().any(is_warm) {
             return Default::default();
         }
-        let warm = all_columns().map(|c| if is_warm(c) { Tier::Hot.warm() } else { 0.0 }).collect();
+        let warm = columns().map(|c| if is_warm(c) { Tier::Hot.warm() } else { 0.0 }).collect();
         (warm, springs().into_iter().filter(|s| s.tier == Tier::Hot).collect())
     }
 }
