@@ -1509,20 +1509,20 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
 
 /// What's at a pixel of a flower, from the roots up: its stems and blossoms, among short grass.
 fn flower(layer: Layer, x: i32, up: i32) -> Option<Option<[u8; 3]>> {
-    // Where each stem is, and how high.
+    // Where each stem is, and how high. The colors are muted, as brighter ones stand out from all the land around them.
     let (stems, petals, middle): (&[(i32, i32)], [u8; 3], [u8; 3]) = match layer {
-        Fireweed => (&[(4, 15), (8, 13), (12, 14)], [196, 66, 148], [224, 112, 180]),
-        Buttercup => (&[(2, 10), (6, 14), (10, 11), (13, 14)], [246, 206, 48], [214, 150, 24]),
-        Harebell => (&[(2, 12), (6, 9), (9, 14), (13, 11)], [112, 122, 214], [160, 168, 240]),
-        Flax3 => (&[(2, 12), (5, 15), (8, 13), (11, 15), (14, 12)], [92, 156, 232], [236, 232, 190]),
+        Fireweed => (&[(4, 15), (8, 13), (12, 14)], [146, 84, 122], [168, 108, 142]),
+        Buttercup => (&[(2, 10), (6, 14), (10, 11), (13, 14)], [198, 174, 82], [164, 130, 56]),
+        Harebell => (&[(2, 12), (6, 9), (9, 14), (13, 11)], [108, 112, 164], [136, 140, 184]),
+        Flax3 => (&[(2, 12), (5, 15), (8, 13), (11, 15), (14, 12)], [114, 146, 178], [188, 188, 152]),
         _ => return None,
     };
     let blossom = stems.iter().find_map(|&(stem, high)| {
         let (dx, down) = (x - stem, high - up);
         match layer {
-            // A spike of them, narrower at the top.
-            Fireweed if (0..8).contains(&down) && dx.abs() <= (down + 1) / 3 => {
-                Some(if (dx + down) % 2 == 0 { petals } else { middle })
+            // A loose spike of them, narrower at the top, with gaps between it and the next.
+            Fireweed if (0..8).contains(&down) && (dx == 0 || (dx.abs() == 1 && down > 1 && (down + dx) % 3 != 0)) => {
+                Some(if hash01(0xF1E, x, up) < 0.6 { petals } else { middle })
             }
             Fireweed => None,
             _ if dx == 0 && down == 1 => Some(middle),
