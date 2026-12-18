@@ -26,6 +26,8 @@ Your worlds, a file each in `saves`, your settings and who you are are in one fo
 
 Up to 0.5.0, they were next to the game. They're copied from there when you start a later version, if it's unpacked in the same place as the earlier one, or that one is in your `Downloads`. The earlier ones stay as they are.
 
+If a world was last played on another release, the game asks before opening it, and first keeps a copy of it as it was in `saves/before`. To go back to that one, move it, and the `.json` file next to it, up into `saves`, and play it on the release it's from.
+
 A new world can be hardcore, where whoever dies is out for 10 minutes, and have cheats on, which let you leave your body behind and fly around with V. Both are off unless you turn them on. To change them later, edit the small file next to the world in that folder, like `saves/World 1.json`, and load the world again:
 
 ```json

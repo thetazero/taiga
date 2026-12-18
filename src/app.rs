@@ -12,7 +12,7 @@ use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
 use glam::Vec2;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
@@ -358,9 +358,23 @@ impl App {
                     self.show(Page::Paused, Some(error));
                 }
             }
-            menu::Action::Load(file) => {
-                if let Err(error) = self.start(Start::Load(file.clone())) {
-                    self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display())));
+            menu::Action::Load(file) => self.load(file),
+            menu::Action::Ask(file) => {
+                let hud::Screen::Menu(menu) = &mut self.mode else { return };
+                let asked = menu.take_world(&file);
+                self.show(Page::Release, None);
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    menu.asked = asked;
+                }
+            }
+            menu::Action::LoadAnyway => {
+                let hud::Screen::Menu(menu) = &mut self.mode else { return };
+                let Some(world) = menu.asked.take() else { return };
+                match worlds::keep(&world) {
+                    Ok(()) => self.load(world.path),
+                    Err(error) => {
+                        self.show(Page::Load, Some(format!("Couldn't keep a copy of {}: {error}", world.name)));
+                    }
                 }
             }
             menu::Action::Join => {
@@ -388,6 +402,13 @@ impl App {
             menu::Action::Resume => self.play(),
             menu::Action::Leave => self.leave(),
             menu::Action::Quit => event_loop.exit(),
+        }
+    }
+
+    /// Play in a saved world.
+    fn load(&mut self, file: PathBuf) {
+        if let Err(error) = self.start(Start::Load(file.clone())) {
+            self.show(Page::Load, Some(format!("Couldn't load {}: {error}", file.display())));
         }
     }
 

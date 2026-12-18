@@ -14,6 +14,10 @@ pub const EXTENSION: &str = "taiga";
 /// Of worlds from when they were saved as text, and of the land of those.
 const OLD: &str = "txt";
 const OLD_LAND: &str = "land";
+/// In that folder: worlds as they were before another release of the game opened them.
+const BEFORE: &str = "before";
+/// Which release this is, like 0.5.0. Builds that aren't one have the last one before them, and a plus: 0.5.0+.
+pub const RELEASE: &str = env!("TAIGA_PLAYED_ON");
 
 pub struct Saved {
     pub path: PathBuf,
@@ -21,6 +25,25 @@ pub struct Saved {
     /// The day it has got to, as `Sim::day`, unless the file doesn't say.
     pub day: Option<u32>,
     pub changed: Option<SystemTime>,
+    /// What it was last played on, as `RELEASE`, unless the file doesn't say.
+    pub release: Option<String>,
+}
+
+impl Saved {
+    /// Whether it was last played on this release.
+    pub fn is_of_this_release(&self) -> bool {
+        self.release.as_deref() == Some(RELEASE)
+    }
+}
+
+/// What to call what a world was last played on.
+pub fn release_name(release: Option<&str>) -> String {
+    match release.map(|release| (release, release.strip_suffix('+'))) {
+        None => "an older version".into(),
+        Some((_, Some(""))) => "a build that isn't a release".into(),
+        Some((_, Some(last))) => format!("a build after {last}"),
+        Some((release, None)) => format!("version {release}"),
+    }
 }
 
 fn is(path: &Path, extension: &str) -> bool {
@@ -44,12 +67,14 @@ pub fn list(folder: &Path) -> Vec<Saved> {
             let changed = path.metadata().and_then(|m| m.modified()).ok();
             if is(&path, OLD) {
                 let day = std::fs::read_to_string(&path).ok().and_then(|save| old_day(&save));
-                return Saved { path, name, day, changed };
+                return Saved { path, name, day, changed, release: None };
             }
             // It says when it was saved, as looking at it may count as changing the file.
             let summary = Store::summary(&path).ok();
             let saved = summary.as_ref().map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s.saved_at));
-            Saved { path, name, day: summary.map(|s| s.day), changed: saved.or(changed) }
+            let day = summary.as_ref().map(|s| s.day);
+            let release = summary.map(|s| s.release).filter(|release| !release.is_empty());
+            Saved { path, name, day, changed: saved.or(changed), release }
         })
         .collect();
     worlds.sort_by(|a, b| b.changed.cmp(&a.changed).then_with(|| a.name.cmp(&b.name)));
@@ -59,7 +84,6 @@ pub fn list(folder: &Path) -> Vec<Saved> {
 /// Copy a world of an earlier version into this folder, unless it's there already and was played since. Another world of
 /// the same name doesn't get lost for that: this one gets a number.
 pub(crate) fn bring(world: &Saved, folder: &Path) -> Result<(), String> {
-    let text = |error: std::io::Error| error.to_string();
     let Saved { path, name, changed, .. } = world;
     let seed = seed(path)?;
     let numbered = format!("{name} (");
@@ -71,7 +95,30 @@ pub(crate) fn bring(world: &Saved, folder: &Path) -> Result<(), String> {
     if list(folder).iter().any(is_same) {
         return Ok(());
     }
-    let mut names = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name} ({n})")));
+    copy(world, folder, name)
+}
+
+/// Keep a copy of a world as it is, before another release than it was last played on opens it. It isn't listed with the
+/// others.
+pub fn keep(world: &Saved) -> Result<(), String> {
+    let folder = world.path.parent().expect("it's in a folder").join(BEFORE);
+    let seed = seed(&world.path)?;
+    let name = format!("{} ({})", world.name, release_name(world.release.as_deref()));
+    // If it couldn't be opened after that, it's there already.
+    let is_same = |kept: &Saved| {
+        kept.name.starts_with(&name) && kept.changed == world.changed && self::seed(&kept.path) == Ok(seed)
+    };
+    if list(&folder).iter().any(is_same) {
+        return Ok(());
+    }
+    copy(world, &folder, &name)
+}
+
+/// Copy a world, and what's with it, into this folder. If there's one of that name, it gets a number.
+fn copy(world: &Saved, folder: &Path, name: &str) -> Result<(), String> {
+    let text = |error: std::io::Error| error.to_string();
+    let Saved { path, changed, .. } = world;
+    let mut names = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} ({n})")));
     let to = names.find_map(|name| Some(file(folder, &name)).filter(|to| !is_taken(to)));
     let to = to.expect("there's always another number");
 
@@ -414,6 +461,38 @@ mod tests {
     }
 
     #[test]
+    fn a_world_is_kept_as_it_was() {
+        let folder = folder("kept-before");
+        let path = folder.join("Home.taiga");
+        drop(create(&path, 7));
+        let saved = || list(&folder).remove(0);
+        assert!(saved().is_of_this_release());
+        let world = Saved { release: Some("0.5.0".into()), ..saved() };
+        assert!(!world.is_of_this_release());
+        let before = std::fs::read(&path).unwrap();
+        // Trying again doesn't need another.
+        (0..2).for_each(|_| keep(&world).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        // It's not among the worlds to play.
+        assert_eq!(list(&folder).len(), 1);
+        let kept = list(&folder.join(BEFORE));
+        assert!(kept.len() == 1 && kept[0].name == "Home (version 0.5.0)");
+        assert_eq!(std::fs::read(&kept[0].path).unwrap(), before);
+        // One that was played since does.
+        keep(&Saved { changed: Some(SystemTime::UNIX_EPOCH), ..world }).unwrap();
+        assert_eq!(list(&folder.join(BEFORE)).len(), 2);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn worlds_of_other_releases_are_told_apart() {
+        let names = [None, Some("0.5.0"), Some("0.5.0+"), Some("+")].map(release_name);
+        let told = ["an older version", "version 0.5.0", "a build after 0.5.0", "a build that isn't a release"];
+        assert_eq!(names, told);
+        assert!(!RELEASE.is_empty());
+    }
+
+    #[test]
     fn rules_are_changed_next_to_the_world() {
         let folder = folder("changed-rules");
         let path = folder.join("world.taiga");
@@ -462,6 +541,11 @@ mod tests {
         let text = "taiga 1\nseed 5\ntime 1000\nplayer 8 90 8 0 0\nslot 0 3 stick\nblock 3 100 3 planks\nend\n";
         std::fs::write(&path, text).unwrap();
         assert_eq!(list(&folder)[0].day, Some(2));
+        // Those are of an older version.
+        assert!(!list(&folder)[0].is_of_this_release());
+        keep(&list(&folder)[0]).unwrap();
+        let kept = folder.join(BEFORE).join("World 1 (an older version).txt");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), text);
         drop(open(&path, 2).unwrap());
         let worlds = list(&folder);
         assert!(worlds.len() == 1 && is(&worlds[0].path, EXTENSION) && worlds[0].day == Some(2));

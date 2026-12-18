@@ -15,6 +15,8 @@ pub enum Page {
     /// Where a world is named, and its seed picked, by looking at it.
     New,
     Load,
+    /// Asks whether to open a world that was last played on another release.
+    Release,
     /// Where a world elsewhere is picked, or its address typed.
     Join,
     /// Where the password of that world is typed, if it has one.
@@ -51,6 +53,10 @@ pub enum Action {
     /// Start a world of this name and seed, with these rules.
     Create(String, u32, Rules),
     Load(PathBuf),
+    /// Ask first, as it was last played on another release.
+    Ask(PathBuf),
+    /// Load the one that was asked about, and keep a copy of it.
+    LoadAnyway,
     /// Nothing at once: it's where the address is typed.
     Address,
     /// Nothing at once: it's where the password is typed.
@@ -72,6 +78,8 @@ pub enum Action {
 pub struct Menu {
     page: Page,
     worlds: Vec<Saved>,
+    /// The world that's asked about.
+    pub asked: Option<Saved>,
     /// Those that are open on this network.
     nearby: Vec<Nearby>,
     /// The world that would be created.
@@ -152,6 +160,8 @@ const MAIN: usize = 6;
 /// Which button creates a new world, and which joins one elsewhere, after those that are listed.
 const CREATE: usize = 5;
 const JOIN: usize = 1;
+/// Which button goes back from a world of another release.
+const GO_BACK: usize = 1;
 /// How many letters the name of a world can have. That many are listed.
 const NAME: usize = 22;
 /// How long an address can be, and how much of its end is shown.
@@ -159,6 +169,19 @@ const ADDRESS: usize = 100;
 const ADDRESS_SHOWN: usize = 22;
 /// How much of the end of a password is shown, as stars.
 const PASSWORD_SHOWN: usize = 20;
+
+const WARNING_ROW: f32 = 18.0;
+
+/// What's said about a world before another release than its own opens it.
+fn warning(world: &Saved) -> Vec<String> {
+    let name: String = world.name.chars().take(NAME).collect();
+    vec![
+        format!("{name} was last played on {}.", worlds::release_name(world.release.as_deref())),
+        format!("This is {}.", worlds::release_name(Some(worlds::RELEASE))),
+        "Playing it here may change or break things in it.".into(),
+        "If you open it, a copy of it as it is now is kept.".into(),
+    ]
+}
 
 impl Menu {
     pub fn new(page: Page, settings: Settings) -> Self {
@@ -172,11 +195,13 @@ impl Menu {
         let selected = match page {
             Page::New => CREATE,
             Page::Join | Page::Password => JOIN,
+            Page::Release => GO_BACK,
             _ => 0,
         };
         Self {
             page,
             worlds,
+            asked: None,
             nearby: Vec::new(),
             globe,
             name: String::new(),
@@ -195,6 +220,12 @@ impl Menu {
             opened: None,
             error: None,
         }
+    }
+
+    /// Take a world out of the list, by its file.
+    pub fn take_world(&mut self, file: &Path) -> Option<Saved> {
+        let at = self.worlds.iter().position(|w| w.path == file)?;
+        Some(self.worlds.swap_remove(at))
     }
 
     pub fn page(&self) -> Page {
@@ -242,10 +273,17 @@ impl Menu {
                 let world = |w: &Saved| Button {
                     label: w.name.chars().take(NAME).collect(),
                     note: w.day.map_or_else(String::new, date),
-                    action: Action::Load(w.path.clone()),
+                    action: if w.is_of_this_release() {
+                        Action::Load(w.path.clone())
+                    } else {
+                        Action::Ask(w.path.clone())
+                    },
                 };
                 let back = button("Back", Action::Show(Page::Main));
                 self.worlds.iter().map(world).chain([back]).collect()
+            }
+            Page::Release => {
+                vec![button("Open anyway", Action::LoadAnyway), button("Go back", Action::Show(Page::Load))]
             }
             Page::Join => {
                 let world = |w: &Nearby| Button {
@@ -316,6 +354,7 @@ impl Menu {
         match self.page {
             Page::Main => None,
             Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
+            Page::Release => Some(Action::Show(Page::Load)),
             Page::Password => Some(Action::Show(Page::Join)),
             Page::Settings { paused } | Page::Controls { paused } => Some(Action::Show(Self::before_settings(paused))),
             Page::Paused => Some(Action::Resume),
@@ -521,6 +560,8 @@ impl Menu {
             // As high as the main menu. Or its last button would be about where the one that goes there is, and clicking
             // that twice would quit.
             Page::Paused => (size.y - MAIN as f32 * ROW) / 2.0 + 20.0,
+            // Below where any world is listed, so that a second click on one doesn't open it anyway.
+            Page::Release => (size.y - (MAX_WORLDS + 1) as f32 * ROW) / 2.0 + 20.0 + MAX_WORLDS as f32 * ROW,
             _ => left / 2.0 + 20.0,
         };
         let corner = Vec2::new((size.x - WIDTH) / 2.0, top).round();
@@ -545,10 +586,15 @@ impl Menu {
                 ui.text(x + CONTROLS_INDENT, y, does, WHITE);
             }
         }
+        let warning = self.asked.as_ref().map_or_else(Vec::new, warning);
+        if !warning.is_empty() {
+            top -= warning.len() as f32 * WARNING_ROW + 10.0;
+        }
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),
             Page::New => ("New world", 2.0),
             Page::Load => ("Load world", 2.0),
+            Page::Release => ("Another version", 2.0),
             Page::Join | Page::Password => ("Join a world", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
@@ -559,6 +605,9 @@ impl Menu {
         let y = if self.page == Page::New { 10.0 } else { top - 24.0 - LETTER * letter };
         ui.big_text(x + letter / 2.0, y + letter / 2.0, letter, title, [0, 0, 0, 200]);
         ui.big_text(x, y, letter, title, WHITE);
+        for (row, line) in warning.iter().enumerate() {
+            ui.centered(top + row as f32 * WARNING_ROW, line, if row == 0 { hud::YELLOW } else { WHITE });
+        }
         if self.page == Page::Load && self.worlds.is_empty() {
             ui.centered(top - 18.0, "No saved worlds yet", GRAY);
         }
@@ -634,7 +683,8 @@ mod tests {
     fn with_worlds(count: usize) -> Menu {
         let world = |i| {
             let name = format!("World {i}");
-            Saved { path: name.clone().into(), name, day: None, changed: None }
+            let release = Some(worlds::RELEASE.into());
+            Saved { path: name.clone().into(), name, day: None, changed: None, release }
         };
         Menu {
             worlds: (0..count).map(world).collect(),
@@ -654,6 +704,42 @@ mod tests {
         menu.step(1);
         assert_eq!(menu.selected(), Action::Load("World 0".into()));
         assert_eq!(menu.scrolled, 0);
+    }
+
+    #[test]
+    fn worlds_of_other_releases_are_asked_about() {
+        for (release, asks) in [(Some(worlds::RELEASE), false), (Some("0.0.1"), true), (None, true)] {
+            let mut menu = with_worlds(1);
+            menu.worlds[0].release = release.map(str::to_string);
+            let file = PathBuf::from("World 0");
+            assert_eq!(menu.selected(), if asks { Action::Ask(file) } else { Action::Load(file) });
+        }
+        // Neither Enter nor Escape opens it.
+        let menu = Menu::new(Page::Release, Settings::default());
+        assert_eq!((menu.selected(), menu.back()), (Action::Show(Page::Load), Some(Action::Show(Page::Load))));
+    }
+
+    #[test]
+    fn the_warning_fits() {
+        let mut world = with_worlds(1).worlds.remove(0);
+        (world.name, world.release) = ("W".repeat(NAME * 2), Some("10.10.10+".into()));
+        assert!(warning(&world).iter().all(|line| (line.len() + 2) as f32 * LETTER <= 560.0));
+        let places = Menu::new(Page::Release, Settings::default()).places(Vec2::new(560.0, 400.0));
+        assert!(places[GO_BACK].1.y + BUTTON_HEIGHT <= 400.0);
+    }
+
+    #[test]
+    fn a_double_click_on_a_world_does_not_open_it_anyway() {
+        for (window, count) in
+            [(1280, 720), (1920, 1080), (560, 400)].into_iter().flat_map(|w| [(w, 1), (w, 8), (w, 20)])
+        {
+            let (mut load, mut asks) = (with_worlds(count), Menu::new(Page::Release, Settings::default()));
+            for y in 0..window.1 {
+                let at = Vec2::new(window.0 as f32 / 2.0, y as f32);
+                let (on_world, on_button) = (load.point(at, window) && load.selected < count, asks.point(at, window));
+                assert!(!on_world || !on_button, "at {at} of {window:?}");
+            }
+        }
     }
 
     #[test]
