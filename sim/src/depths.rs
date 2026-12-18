@@ -11,10 +11,11 @@ use crate::generate::{ground, under_bridge};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
 use crate::rock;
+use crate::stress;
 use crate::torus;
 use crate::{Block, Flat, Point};
 use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::{PI, TAU};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -50,7 +51,8 @@ const BY_CAVE: f32 = 24.0;
 const APART: i32 = 4;
 /// The same for those over each other. Nothing is over rooms, or under them.
 const OVER: i32 = 11;
-/// How much of what roofs could carry they do at most, as in `structure`. Where it would be more, pillars are left standing.
+/// How much of what roofs could carry they do at most. Where it would be more, pillars are left standing: only for how it
+/// looks, as blocks don't weigh on each other. What holds them up is in `stress`.
 const LOADED: f32 = 0.45;
 /// How many times to look for where those are needed, at most.
 const ROUNDS: usize = 30;
@@ -148,15 +150,14 @@ impl System {
                 {
                     chunk.set(cx, floor - 1, cz, ground);
                 }
-                let [up, down] = self.dripstone(seed, (x, z), [floor, ceiling]);
+                let up = self.dripstone(seed, (x, z), [floor, ceiling]);
                 (floor..floor + up).for_each(|y| chunk.set(cx, y, cz, Block::Stone));
-                (ceiling + 1 - down..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Stone));
                 if up > 0 {
                     chunk.set(cx, floor - 1, cz, Block::Stone);
                 } else if let Some(lying) = lying {
                     chunk.set(cx, floor, cz, lying);
                 }
-                let [low, high] = [floor + up, ceiling - down];
+                let [low, high] = [floor + up, ceiling];
                 for (y, block) in self.webs(seed, (x, z), floor, [low, high]).into_iter().flatten() {
                     chunk.set(cx, y, cz, block);
                 }
@@ -177,7 +178,7 @@ impl System {
         let columns = (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
         let spans = columns.filter_map(|at| Some((at, self.hollows.get(&at)?)));
         let all = spans.flat_map(|(at, spans)| spans.iter().map(move |&span| (at, span)));
-        all.filter(|&(at, span)| self.dripstone(seed, at, span)[0] == 0)
+        all.filter(|&(at, span)| self.dripstone(seed, at, span) == 0)
             .map(|((x, z), [y, _])| {
                 let fungi = floor_on(seed, (x, z), y).1 == Some(Block::CaveFungus);
                 caves::Floor { at: IVec3::new(x, y, z), fungi }
@@ -207,11 +208,11 @@ impl System {
         [on_floor.map(|b| (low, b)), hangs.then_some((high, Block::Web)), farther.then_some((high - 1, Block::Web))]
     }
 
-    /// How high the rock is that stands on the floor of a column, and how far down it hangs from the ceiling. Both are only
-    /// in halls, and not in the middle, where one walks.
-    fn dripstone(&self, seed: u32, (x, z): (i32, i32), [floor, ceiling]: Span) -> [i32; 2] {
+    /// How high the rock is that stands on the floor of a column. It's only in halls, and not in the middle, where one walks.
+    /// None hangs from the ceiling, as nothing would hold it up.
+    fn dripstone(&self, seed: u32, (x, z): (i32, i32), [floor, ceiling]: Span) -> i32 {
         if self.halls.get(&(x, z)) != Some(&floor) {
-            return [0; 2];
+            return 0;
         }
         let room = ceiling + 1 - floor;
         // Each is in the middle of a cell, more or less, and the columns around that have some of it.
@@ -220,14 +221,11 @@ impl System {
         let middle = [random(1), random(2)].map(|r| 1 + (r * (DRIPS - 2) as f32) as i32);
         let off = (x - cell_x * DRIPS - middle[0]).abs() + (z - cell_z * DRIPS - middle[1]).abs();
         let share = [1.0, 0.35, 0.0][off.min(2) as usize] * room as f32;
-        let long = |chance: f32, most: f32, salt: u32| {
-            if random(salt) < chance { (mix([0.3, 1.0], random(salt + 1)) * most * share).round() as i32 } else { 0 }
-        };
-        // What drips from the ceiling is what grows on the floor.
-        let (down, up) = (long(0.5, 0.5, 3), if random(3) < 0.5 { long(0.6, 0.35, 5) } else { 0 });
-        // They don't meet: so thin a pillar would be crushed.
-        let up = up.min(room - 1);
-        [up, down.min(room - 1 - up)]
+        if random(3) > 0.3 {
+            return 0;
+        }
+        // It never gets up to the ceiling.
+        ((mix([0.3, 1.0], random(4)) * 0.4 * share).round() as i32).min(room - 1)
     }
 }
 
@@ -318,7 +316,7 @@ struct Digger<'a> {
     tops: &'a mut HashMap<(i32, i32), i32>,
 }
 
-/// What each block of rock weighs, and how much it carries, as in `structure`.
+/// What each block of rock weighs, and how much it carries, for where pillars are.
 const WEIGHT: f32 = 2.6;
 const STRENGTH: f32 = 100.0;
 /// How much more what stands carries on top of it.
@@ -421,6 +419,7 @@ impl<'a> Digger<'a> {
         if !self.leave_pillars() || self.walked((cave.back.x, cave.back.z), cave.back.y) < WALKED {
             return None;
         }
+        self.drop_loose();
         let halls = self.places.iter().filter(|p| p.radius >= HALL);
         let hall_middles =
             halls.map(|p| self.middle(p).unwrap_or(p.at.extend(p.floor as f32).xzy().as_ivec3())).collect();
@@ -586,6 +585,32 @@ impl<'a> Digger<'a> {
             }
         }
         false
+    }
+
+    /// Hollow out what would fall from ceilings: rock that's too far from what has something under it.
+    fn drop_loose(&mut self) {
+        let mut by_height: BTreeMap<i32, HashSet<(i32, i32)>> = BTreeMap::new();
+        for (&at, spans) in &self.taken {
+            for y in spans.iter().flat_map(|s| s[0]..=s[1]) {
+                by_height.entry(y).or_default().insert(at);
+            }
+        }
+        let (Some((&low, _)), Some((&high, _))) = (by_height.first_key_value(), by_height.last_key_value()) else {
+            return;
+        };
+        for y in low + 1..=high + 1 {
+            let under = by_height.get(&(y - 1)).cloned().unwrap_or_default();
+            let here = by_height.entry(y).or_default();
+            for at in too_far(&under, here) {
+                // What's over other caves was dug before this.
+                if self.hollows.contains_key(&at) {
+                    here.insert(at);
+                    for hollows in [&mut self.hollows, &mut self.taken] {
+                        hollows.entry(at).or_default().iter_mut().filter(|s| s[1] == y - 1).for_each(|s| s[1] = y);
+                    }
+                }
+            }
+        }
     }
 
     /// Leave a pillar standing around a column.
@@ -933,6 +958,21 @@ fn way_through(passage: &Columns, [a, b]: [Vec2; 2]) -> Option<Vec<(i32, i32)>> 
     Some(way)
 }
 
+/// The columns where rock in a layer would fall, by where that and the layer under it are hollow.
+fn too_far(under: &HashSet<(i32, i32)>, here: &HashSet<(i32, i32)>) -> Vec<(i32, i32)> {
+    let mut hanging: Vec<_> = under.difference(here).copied().collect();
+    let mut held: HashSet<_> = HashSet::default();
+    for step in 0..stress::REACH {
+        let is_held = |at: &(i32, i32)| {
+            let mut beside = AROUND.iter().map(|(dx, dz)| (at.0 + dx, at.1 + dz));
+            beside.any(|at| if step == 0 { !under.contains(&at) && !here.contains(&at) } else { held.contains(&at) })
+        };
+        let (next, rest): (Vec<_>, Vec<_>) = hanging.into_iter().partition(is_held);
+        (hanging, held) = (rest, next.into_iter().collect());
+    }
+    hanging
+}
+
 /// The columns that carry the most, at least so far apart. Once something is done there, those around them may be fine.
 fn worst(mut loads: Vec<(f32, (i32, i32))>, apart: f32) -> Vec<(i32, i32)> {
     loads.sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -1036,15 +1076,15 @@ mod tests {
     }
 
     #[test]
-    fn dripstone_never_makes_a_thin_pillar() {
+    fn dripstone_never_gets_up_to_the_ceiling() {
         let columns = || (0..60).flat_map(|x| (0..60).map(move |z| (x, z)));
         let halls = columns().map(|at| (at, 20)).collect();
         let (hollows, hall_middles) = (HashMap::default(), Vec::new());
         let system = System { mouth: IVec3::ZERO, hollows, halls, hall_middles, nests: Vec::new() };
         let of = |(x, z)| system.dripstone(1, (x, z), [20, 20 + (x + z) % 12]);
-        assert!(columns().all(|at| of(at)[0] + of(at)[1] <= (at.0 + at.1) % 12));
-        assert!(columns().any(|at| of(at)[0] > 1) && columns().any(|at| of(at)[1] > 1));
-        assert_eq!(system.dripstone(1, (5000, 0), [20, 30]), [0; 2], "it's not in a hall");
+        assert!(columns().all(|at| of(at) <= (at.0 + at.1) % 12));
+        assert!(columns().any(|at| of(at) > 1));
+        assert_eq!(system.dripstone(1, (5000, 0), [20, 30]), 0, "it's not in a hall");
     }
 
     #[test]
@@ -1094,6 +1134,18 @@ mod tests {
         assert_eq!(way_through(&passage([7, 8, 8, 9]), ends).map(|way| way.len()), Some(4));
         assert_eq!(way_through(&passage([7, 8, 10, 10]), ends), None);
         assert_eq!(way_through(&passage([18, 19, 20, 20]), ends), None, "it's too low");
+    }
+
+    #[test]
+    fn what_would_fall_is_only_what_is_far_from_walls_or_hangs() {
+        let square = |wide: i32| (0..wide).flat_map(|x| (0..wide).map(move |z| (x, z))).collect::<HashSet<_>>();
+        let none = HashSet::default();
+        let reach = stress::REACH;
+        assert!(too_far(&square(2 * reach), &none).is_empty());
+        assert_eq!(too_far(&square(2 * reach + 1), &none), [(reach, reach)]);
+        // A bump in the ceiling.
+        let around: HashSet<_> = square(3).into_iter().filter(|&at| at != (1, 1)).collect();
+        assert_eq!(too_far(&square(3), &around), [(1, 1)]);
     }
 
     #[test]

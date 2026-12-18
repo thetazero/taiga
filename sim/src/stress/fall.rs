@@ -1,10 +1,9 @@
-//! When to look at what may be overloaded, and how it creaks and comes down.
+//! When to look at what may hang too far out, and how it creaks and comes down.
 
 use crate::animals::Animal;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT};
 use crate::food::Batch;
-use crate::hash::HashSet;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
 use crate::players::{PlayerId, chunks_from};
@@ -15,11 +14,8 @@ use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 /// Ticks between looking at places where something changed.
 const CHECK_TICKS: u32 = 6;
-/// And between weighing what presses on blocks.
-const WEIGH_TICKS: u32 = 5 * CHECK_TICKS;
-/// Seconds that something creaks before it falls: the first block, and those after it.
-const WARNING: f32 = 3.0;
-const NEXT: f32 = 1.0;
+/// Seconds that something creaks before it all falls.
+const WARNING: f32 = 1.5;
 /// Seconds between creaks.
 const CREAK: f32 = 0.6;
 /// Those this close together are about the same thing, in blocks.
@@ -29,30 +25,34 @@ const HURTS: f32 = 1.0;
 /// Slow enough to fall less than a block each tick.
 const MAX_SPEED: f32 = 40.0;
 
+impl Block {
+    /// Whether it stops what falls. Only snow doesn't, unless it's been made into a block to build with.
+    fn stops_falling(self) -> bool {
+        self.is_solid() && self != Block::Snow
+    }
+}
+
 impl World {
-    /// The nearest chunk to check. What was built and what moved take turns, so that neither waits for all of the other.
-    fn next_to_check(&mut self, centers: &[ChunkPos], turn: u32) -> Option<ChunkPos> {
-        let nearest = |of: &HashSet<ChunkPos>| of.iter().min_by_key(|p| (chunks_from(centers, **p), p.x, p.z)).copied();
-        let [built, moved] = [&self.disturbed, &self.shifted].map(nearest);
-        let next = if turn.is_multiple_of(2) { built.or(moved) } else { moved.or(built) }?;
+    /// The nearest chunk to check.
+    fn next_to_check(&mut self, centers: &[ChunkPos]) -> Option<ChunkPos> {
+        let next = self.disturbed.iter().min_by_key(|p| (chunks_from(centers, **p), p.x, p.z)).copied()?;
         self.disturbed.remove(&next);
-        self.shifted.remove(&next);
         Some(next)
     }
 
     /// Something changed, so others may fall.
     pub(crate) fn disturb(&mut self, p: IVec3, before: Option<Block>, after: Block) {
         let is_stump = |b: Block| b == Block::Stump;
-        if before.and_then(Block::bearing) != after.bearing() || before.is_some_and(is_stump) != is_stump(after) {
+        if before.and_then(Block::reach) != after.reach() || before.is_some_and(is_stump) != is_stump(after) {
             self.disturbed.insert(ChunkPos::of_block(p.x, p.z));
         }
     }
 }
 
-/// Something creaks, as it's overloaded.
+/// Something creaks, as it's too far from what holds it.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Creak {
-    /// What will break off.
+    /// The first of what will fall.
     pub at: IVec3,
     /// Seconds until it does.
     left: f32,
@@ -68,7 +68,7 @@ pub struct FallingBlock {
     /// Where it was a tick ago, for drawing in between.
     pub previous_pos: Point,
     speed: f32,
-    /// What it gives if it doesn't stay a block.
+    /// What it breaks into.
     pub(crate) gives: Vec<(Item, Batch)>,
     /// Each only once.
     has_hurt: Vec<PlayerId>,
@@ -104,11 +104,8 @@ impl Sim {
             return;
         }
         if self.ticks.is_multiple_of(CHECK_TICKS) {
-            if self.ticks.is_multiple_of(WEIGH_TICKS) {
-                self.weigh(self.loads());
-            }
             let centers = self.centers();
-            if let Some(pos) = self.world.next_to_check(&centers, self.ticks / CHECK_TICKS)
+            if let Some(pos) = self.world.next_to_check(&centers)
                 && self.world.chunk(pos).is_some()
             {
                 self.check(pos);
@@ -130,10 +127,7 @@ impl Sim {
         for creak in self.creaks.extract_if(.., |c| c.left <= 0.0).collect::<Vec<_>>() {
             // It may have been propped up.
             let failing = self.world.failing(ChunkPos::of_block(creak.at.x, creak.at.z));
-            if let Some(next) = failing.next {
-                self.last_fall = Some((next, self.time));
-            }
-            for p in failing.floating.into_iter().chain(failing.next) {
+            for p in failing.floating.into_iter().chain(failing.too_far) {
                 self.let_fall(p);
             }
             self.world.disturbed.insert(ChunkPos::of_block(creak.at.x, creak.at.z));
@@ -141,18 +135,16 @@ impl Sim {
         self.tick_falling_blocks();
     }
 
-    /// Have what nothing holds up fall in and around a chunk, and creak what's overloaded.
+    /// Have what nothing holds up fall in and around a chunk, and creak what's too far from what does.
     fn check(&mut self, pos: ChunkPos) {
         let failing = self.world.failing(pos);
         for p in failing.floating {
             self.let_fall(p);
         }
-        let Some(next) = failing.next else { return };
-        let near = |p: IVec3| off(p, next).as_vec3().length() < TOGETHER;
+        let Some(&at) = failing.too_far.first() else { return };
+        let near = |p: IVec3| off(p, at).as_vec3().length() < TOGETHER;
         if !self.creaks.iter().any(|c| near(c.at)) {
-            let going_on = self.last_fall.is_some_and(|(p, time)| near(p) && self.time - time < f64::from(2.0 * NEXT));
-            let left = if going_on { NEXT } else { WARNING };
-            self.creaks.push(Creak { at: next, left, until_heard: 0.0 });
+            self.creaks.push(Creak { at, left: WARNING, until_heard: 0.0 });
         }
     }
 
@@ -164,7 +156,7 @@ impl Sim {
     }
 
     fn let_fall(&mut self, p: IVec3) {
-        let Some(block) = self.world.at(p).filter(|b| b.bearing().is_some()) else { return };
+        let Some(block) = self.world.at(p).filter(|b| b.holds()) else { return };
         self.crash(block, p);
         if let Some((layers, _)) = block.snow() {
             self.world.set(p, Block::Air);
@@ -188,7 +180,6 @@ impl Sim {
     }
 
     fn tick_falling_blocks(&mut self) {
-        let mut landed = Vec::new();
         let mut hit = Vec::new();
         let mut hit_players = Vec::new();
         let players: Vec<_> = self.those_up().map(|p| (p.id, p.player.clone())).collect();
@@ -211,9 +202,7 @@ impl Sim {
             let cell = f.pos.floor().as_ivec3();
             cell.y < 0 || world.at(cell).is_none_or(Block::stops_falling)
         };
-        // The lowest first, so that they pile up.
-        landed.extend(self.falling_blocks.extract_if(.., holds));
-        landed.sort_by(|a: &FallingBlock, b| a.pos.y.total_cmp(&b.pos.y));
+        let landed: Vec<_> = self.falling_blocks.extract_if(.., holds).collect();
         for (i, hurts, at) in hit {
             // Others may have killed it.
             if !self.animals.all[i].is_dead() {
@@ -229,43 +218,15 @@ impl Sim {
         }
     }
 
+    /// Whatever it is, it breaks.
     fn land_block(&mut self, falling: FallingBlock) {
         let mut p = falling.pos.floor().as_ivec3();
-        // Out of others that just landed.
-        let bears = |b: Block| b.bearing().is_some() && b != Block::Snow;
-        while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(bears)) {
+        while p.y < HEIGHT - 1 && (p.y < 0 || self.world.at(p).is_some_and(Block::stops_falling)) {
             p.y += 1;
         }
-        let gives_way = |b: Block| b.can_be_crushed() || b.is_water() || b == Block::Snow;
-        let room = self.world.at(p).is_some_and(gives_way);
         self.crash(falling.block, p);
-        match falling.block.rubble().filter(|&b| room && !self.is_occupied(p, b)) {
-            Some(rubble) => {
-                self.world.set(p, rubble);
-                self.chill(p);
-            }
-            None => {
-                let at = p.as_vec3() + 0.5;
-                for (item, batch) in falling.gives {
-                    self.drop_item(item, batch, at);
-                }
-            }
+        for (item, batch) in falling.gives {
+            self.drop_item(item, batch, p.as_vec3() + 0.5);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::made;
-
-    #[test]
-    fn what_is_built_and_what_moves_take_turns() {
-        let mut world = made::world(1, 2);
-        let [near, far, other] = [0, 1, 2].map(|x| ChunkPos::new(x, 0));
-        world.disturbed = HashSet::from_iter([near, far]);
-        world.shifted = HashSet::from_iter([near, other]);
-        let order: Vec<_> = (0..4).map(|turn| world.next_to_check(&[near], turn)).collect();
-        assert_eq!(order, [Some(near), Some(other), Some(far), None]);
     }
 }

@@ -136,7 +136,7 @@ fn bridges_hold() {
                 sim.world.prepare(x, z);
                 sim.world.add_snow(snow);
                 let failing = sim.world.failing(ChunkPos::of_block(x, z));
-                let stands = failing.next.is_none() && failing.floating.is_empty();
+                let stands = failing.too_far.is_empty() && failing.floating.is_empty();
                 assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
             }
         }
@@ -223,7 +223,7 @@ fn new_worlds_stand() {
                 let center = ChunkPos::of_block(x, z);
                 for (dx, dz) in [(0, 0), (-1, 1), (1, -1), (1, 1), (-1, -1)] {
                     let failing = sim.world.failing(ChunkPos::new(center.x + dx, center.z + dz));
-                    let stands = failing.next.is_none() && failing.floating.is_empty();
+                    let stands = failing.too_far.is_empty() && failing.floating.is_empty();
                     assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
                 }
             }
@@ -280,7 +280,7 @@ fn a_big_boulder_lies_not_far_away() {
     assert_eq!((sim.world.block(x, y, z), generate::top(seed, x, z)), (Some(Block::Granite), (y, Block::Stone)));
     sim.world.add_snow(16.0);
     let failing = sim.world.failing(ChunkPos::of_block(x, z));
-    assert!(failing.next.is_none() && failing.floating.is_empty(), "{x} {z}: {failing:?}");
+    assert!(failing.too_far.is_empty() && failing.floating.is_empty(), "{x} {z}: {failing:?}");
 }
 
 /// There are some within a few minutes' walk, in any world, but not everywhere.
@@ -372,7 +372,7 @@ fn rare_caves_go_deep() {
     for hall in &system.hall_middles {
         sim.world.prepare(hall.x, hall.z);
         let failing = sim.world.failing(ChunkPos::of_block(hall.x, hall.z));
-        assert!(failing.next.is_none() && failing.floating.is_empty(), "{hall}: {failing:?}");
+        assert!(failing.too_far.is_empty() && failing.floating.is_empty(), "{hall}: {failing:?}");
     }
 }
 

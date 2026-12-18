@@ -1529,7 +1529,7 @@ impl Sim {
             ICE => self.placed_ice(target).filter(|b| !in_water(b.0)).into_iter().collect(),
             _ => self.placed(block, target),
         };
-        blocks.retain(|b| b.1.bearing().is_some());
+        blocks.retain(|b| b.1.holds());
         blocks
     }
 

@@ -588,16 +588,6 @@ impl House {
         for (x, z) in chunks {
             sim.world.prepare(x * SIZE + SIZE / 2, z * SIZE + SIZE / 2);
         }
-        // But not so much that it's too heavy for a roof that the player kept clear.
-        let built: BTreeSet<Xz> = house.iter().filter(|(_, b)| !b.is_wild()).map(|(p, _)| (p[0], p[2])).collect();
-        let chunks: BTreeSet<Xz> = built.iter().map(|(x, z)| (x.div_euclid(SIZE), z.div_euclid(SIZE))).collect();
-        if chunks.into_iter().any(|(x, z)| sim.world.failing(ChunkPos::new(x, z)).next.is_some()) {
-            for p in built.into_iter().flat_map(|(x, z)| (0..HEIGHT).map(move |y| IVec3::new(x, y, z))) {
-                if !house.contains_key(&p.to_array()) && sim.world.snow_at(p).is_some() {
-                    sim.world.set(p, Block::Air);
-                }
-            }
-        }
 
         // Nor is there snow indoors, even where some would get in.
         let grounds: HashMap<Xz, i32> =

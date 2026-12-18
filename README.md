@@ -76,7 +76,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | M | Map. Click to place a waypoint, or on one to edit it: type a name, choose an icon, or remove it. Enter or a click elsewhere when done. Click on a skull to remove it. Drag to look around, and scroll to zoom |
 | T | Thermal vision, on or off |
 | R | Flow view of water, on or off |
-| G | Stress view, on or off: gray blocks carry nothing, then they're green, yellow, and red when about to fall |
+| G | Stress view, on or off: blocks with something under them are gray, and those that reach out sideways go from green to yellow to orange, and are red if they fall |
 | V | With cheats on, leave your body behind and fly through anything, or go back to it. Scroll to change how fast |
 | Esc | Pause, or close or leave what's open |
 | F11 | Full screen |
