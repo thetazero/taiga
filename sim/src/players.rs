@@ -366,7 +366,7 @@ impl Sim {
 
     /// For a world that was just loaded or made: only this one is here, and if it was them who was here last, they go on
     /// with what they were doing.
-    pub(crate) fn start_as(&mut self, id: PlayerId) {
+    pub fn start_as(&mut self, id: PlayerId) {
         if id != self.id {
             self.part(self.id);
             self.join(id);

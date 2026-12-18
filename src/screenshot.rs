@@ -532,7 +532,7 @@ impl Options {
     }
 }
 
-fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
+pub fn put(sim: &mut Sim, boxes: &[(taiga_sim::Block, glam::IVec3, glam::IVec3)]) {
     for &(block, from, to) in boxes {
         for x in from.x..=to.x {
             for z in from.z..=to.z {
@@ -605,7 +605,7 @@ fn summon(sim: &mut Sim, [x, z, yaw, formed]: [f32; 4]) {
 }
 
 /// Let time pass, which doesn't harm the player.
-fn pass(sim: &mut Sim, seconds: f32) {
+pub fn pass(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds / TICK) as u32 {
         (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
         sim.tick(&Input::default());

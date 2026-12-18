@@ -33,7 +33,7 @@ impl Rules {
     }
 
     /// Have those of the world in this file be these.
-    pub(crate) fn write(&self, world: &Path) -> Result<(), String> {
+    pub fn write(&self, world: &Path) -> Result<(), String> {
         let file = Self::file(world);
         let text = serde_json::to_string_pretty(self).expect("it's only switches") + "\n";
         let folder = file.parent().expect("it's in a folder");
