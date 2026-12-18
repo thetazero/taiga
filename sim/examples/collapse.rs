@@ -29,8 +29,8 @@ enum Then {
 struct Scene {
     name: &'static str,
     build: fn(&mut Site),
-    /// What someone does to it once it stands.
-    change: fn(&mut Site),
+    /// What someone does to it once it stands, if anything.
+    change: Option<fn(&mut Site)>,
     then: Then,
 }
 
@@ -90,8 +90,13 @@ impl Site {
 
     /// 10 deep, 19 wide along x, and with stone on both sides.
     fn ravine(&mut self) {
+        self.ravine_of(9);
+    }
+
+    /// This wide to both sides of its middle.
+    fn ravine_of(&mut self, half: i32) {
         self.fill(-12..=12, -11..=-1, -8..=8, StoneBricks);
-        self.fill(-9..=9, -10..=-1, -8..=8, Air);
+        self.fill(-half..=half, -10..=-1, -8..=8, Air);
         self.stand([0, 0, 22]);
     }
 
@@ -177,11 +182,15 @@ impl Site {
     }
 }
 
-fn nothing(_: &mut Site) {}
-
 fn bridge(s: &mut Site) {
     s.ravine();
     s.fill(-9..=9, -1..=-1, -1..=1, Planks);
+}
+
+/// As long as people make them without anything under it.
+fn short_bridge(s: &mut Site) {
+    s.ravine_of(6);
+    s.fill(-6..=6, -1..=-1, -1..=1, Planks);
 }
 
 fn trestle_bridge(s: &mut Site) {
@@ -244,148 +253,149 @@ fn heavy(s: &mut Site, at: [i32; 3]) {
 }
 
 const SCENES: &[Scene] = &[
-    Scene { name: "house: log cabin", build: Site::cabin, change: nothing, then: Then::Holds },
+    Scene { name: "house: log cabin", build: Site::cabin, change: None, then: Then::Holds },
     Scene {
         name: "house: log cabin, its front wall taken out",
         build: Site::cabin,
-        change: |s| s.fill(-4..=4, 0..=3, 4..=4, Air),
+        change: Some(|s| s.fill(-4..=4, 0..=3, 4..=4, Air)),
         then: Then::Holds,
     },
     Scene {
         name: "house: log cabin, all walls gone but one corner",
         build: Site::cabin,
-        change: |s| {
+        change: Some(|s| {
             s.fill(-5..=5, 0..=3, -3..=4, Air);
             s.fill(-3..=5, 0..=3, -4..=-4, Air);
-        },
+        }),
         then: Then::Falls(20.0),
     },
     Scene {
         name: "house: great hall, its six pillars taken out",
         build: Site::hall,
-        change: |s| s.pillars(Air),
+        change: Some(|s| s.pillars(Air)),
         then: Then::Falls(30.0),
     },
-    Scene { name: "house: great hall, wrecked", build: Site::hall, change: wreck_hall, then: Then::Falls(30.0) },
+    Scene { name: "house: great hall, wrecked", build: Site::hall, change: Some(wreck_hall), then: Then::Falls(30.0) },
     Scene {
         name: "house: open roof, 13 wide, its middle pillar taken out",
         build: open_roof,
-        change: |s| s.fill(0..=0, 0..=4, 0..=0, Air),
+        change: Some(|s| s.fill(0..=0, 0..=4, 0..=0, Air)),
         then: Then::Falls(20.0),
     },
     Scene {
         name: "skyscraper: stone, 45 high",
         build: |s| s.tower(45, StoneBricks, Planks),
-        change: nothing,
+        change: None,
         then: Then::Holds,
     },
     Scene {
         name: "skyscraper: stone, 45 high, a door knocked in each side",
         build: |s| s.tower(45, StoneBricks, Planks),
-        change: |s| {
+        change: Some(|s| {
             s.fill(-1..=1, 0..=2, -4..=4, Air);
             s.fill(-4..=4, 0..=2, -1..=1, Air);
-        },
+        }),
         then: Then::Holds,
     },
     Scene {
         name: "skyscraper: stone, 45 high, one side of the ground floor gone",
         build: |s| s.tower(45, StoneBricks, Planks),
-        change: |s| s.fill(-4..=2, 0..=3, -4..=4, Air),
+        change: Some(|s| s.fill(-4..=2, 0..=3, -4..=4, Air)),
         then: Then::Falls(15.0),
     },
     Scene {
         name: "skyscraper: stone, 45 high, on one corner",
         build: |s| s.tower(45, StoneBricks, Planks),
-        change: |s| {
+        change: Some(|s| {
             s.fill(-4..=3, 0..=3, -4..=4, Air);
             s.fill(4..=4, 0..=3, -4..=3, Air);
-        },
+        }),
         then: Then::Falls(10.0),
     },
     Scene {
         name: "skyscraper: wood, 45 high",
         build: |s| s.tower(45, Planks, Planks),
-        change: nothing,
+        change: None,
         then: Then::Holds,
     },
     Scene {
         name: "skyscraper: dirt pillar, 1 wide and 30 high",
         build: |s| s.fill(0..=0, 0..=29, 0..=0, Dirt),
-        change: nothing,
+        change: None,
         then: Then::Falls(15.0),
     },
     Scene {
         name: "skyscraper: stone pillar, 1 wide and 30 high, its lowest block dug",
         build: |s| s.fill(0..=0, 0..=29, 0..=0, Stone),
-        change: |s| s.put([0, 0, 0], Air),
+        change: Some(|s| s.put([0, 0, 0], Air)),
         then: Then::Falls(5.0),
     },
-    Scene { name: "bridge: planks, 19 long, nobody on it", build: bridge, change: nothing, then: Then::Holds },
+    Scene { name: "bridge: planks, 13 long, nobody on it", build: short_bridge, change: None, then: Then::Holds },
     Scene {
-        name: "bridge: planks, 19 long, someone without anything in the middle",
-        build: bridge,
-        change: |s| s.stand([0, 0, 0]),
+        name: "bridge: planks, 13 long, someone without anything in the middle",
+        build: short_bridge,
+        change: Some(|s| s.stand([0, 0, 0])),
         then: Then::Holds,
     },
     Scene {
-        name: "bridge: planks, 19 long, someone with a full pack in the middle",
-        build: bridge,
-        change: |s| heavy(s, [0, 0, 0]),
+        name: "bridge: planks, 13 long, someone with a full pack in the middle",
+        build: short_bridge,
+        change: Some(|s| heavy(s, [0, 0, 0])),
         then: Then::Falls(15.0),
     },
+    Scene { name: "bridge: planks, 19 long, nobody on it", build: bridge, change: None, then: Then::Falls(15.0) },
     Scene {
         name: "bridge: planks on trestles, someone with a full pack in the middle",
         build: trestle_bridge,
-        change: |s| heavy(s, [2, 0, 0]),
+        change: Some(|s| heavy(s, [2, 0, 0])),
         then: Then::Holds,
     },
     Scene {
         name: "bridge: planks on trestles, all of them taken out",
         build: trestle_bridge,
-        change: |s| s.fill(-5..=5, -10..=-2, -1..=1, Air),
-        then: Then::Holds,
+        change: Some(|s| s.fill(-5..=5, -10..=-2, -1..=1, Air)),
+        then: Then::Falls(15.0),
     },
     Scene {
         name: "bridge: logs on trestles, one of them taken out",
         build: log_bridge,
-        change: |s| s.fill(3..=3, -10..=-2, -1..=1, Air),
+        change: Some(|s| s.fill(3..=3, -10..=-2, -1..=1, Air)),
         then: Then::Holds,
     },
     Scene {
         name: "bridge: stone arch, someone with a full pack on it",
         build: arch,
-        change: |s| heavy(s, [0, 0, 0]),
+        change: Some(|s| heavy(s, [0, 0, 0])),
         then: Then::Holds,
     },
     Scene {
         name: "bridge: stone arch, cut through at one end",
         build: arch,
-        change: |s| s.fill(-9..=-8, -10..=-1, -2..=2, Air),
+        change: Some(|s| s.fill(-9..=-8, -10..=-1, -2..=2, Air)),
         then: Then::Falls(20.0),
     },
     Scene {
         name: "rail: an engine alone on planks and trestles",
         build: rails_on_trestles,
-        change: |s| s.train(0, 0, 0),
+        change: Some(|s| s.train(0, 0, 0)),
         then: Then::Holds,
     },
     Scene {
         name: "rail: an engine and 3 cars of logs on planks and trestles",
         build: rails_on_trestles,
-        change: |s| s.train(0, 3, 4),
+        change: Some(|s| s.train(0, 3, 4)),
         then: Then::Falls(20.0),
     },
     Scene {
         name: "rail: an engine and 3 cars of logs on planks, no trestles",
-        build: bridge,
-        change: |s| s.train(0, 3, 4),
+        build: short_bridge,
+        change: Some(|s| s.train(0, 3, 4)),
         then: Then::Falls(15.0),
     },
     Scene {
         name: "rail: an engine and 3 cars of logs on a stone viaduct",
         build: stone_viaduct,
-        change: |s| s.train(0, 3, 4),
+        change: Some(|s| s.train(0, 3, 4)),
         then: Then::Holds,
     },
     Scene {
@@ -394,7 +404,7 @@ const SCENES: &[Scene] = &[
             stone_viaduct(s);
             s.train(0, 3, 4);
         },
-        change: |s| s.fill(0..=0, -10..=-2, -1..=1, Air),
+        change: Some(|s| s.fill(0..=0, -10..=-2, -1..=1, Air)),
         then: Then::Falls(20.0),
     },
     Scene {
@@ -403,44 +413,44 @@ const SCENES: &[Scene] = &[
             s.fill(-20..=20, -12..=-3, -8..=8, Stone);
             s.fill(-1..=1, -5..=-3, -20..=20, Air);
         },
-        change: |s| s.train(0, 3, 4),
+        change: Some(|s| s.train(0, 3, 4)),
         then: Then::Holds,
     },
     Scene {
         name: "underground: tunnel in stone, 3 wide",
         build: |s| s.fill(-16..=16, -16..=-3, -16..=16, Stone),
-        change: |s| s.fill(-14..=14, -12..=-10, -1..=1, Air),
+        change: Some(|s| s.fill(-14..=14, -12..=-10, -1..=1, Air)),
         then: Then::Holds,
     },
     Scene {
         name: "underground: tunnel in dirt, 3 wide",
         build: |s| s.fill(-16..=16, -16..=-2, -16..=16, Dirt),
-        change: |s| s.fill(-14..=14, -8..=-6, -1..=1, Air),
+        change: Some(|s| s.fill(-14..=14, -8..=-6, -1..=1, Air)),
         then: Then::Holds,
     },
     Scene {
         name: "underground: dirt cellar, 7 wide and 2 under",
         build: |s| s.fill(-16..=16, -16..=-2, -16..=16, Dirt),
-        change: |s| s.fill(-3..=3, -5..=-3, -3..=3, Air),
+        change: Some(|s| s.fill(-3..=3, -5..=-3, -3..=3, Air)),
         then: Then::Falls(20.0),
     },
     Scene {
         name: "underground: stone room, 9 wide and 8 under",
         build: |s| s.room(4, 4, 8),
-        change: nothing,
+        change: None,
         then: Then::Holds,
     },
-    Scene { name: "underground: mine, 17 wide with 4 pillars", build: mine, change: nothing, then: Then::Holds },
+    Scene { name: "underground: mine, 17 wide with 4 pillars", build: mine, change: None, then: Then::Holds },
     Scene {
         name: "underground: mine, 17 wide, its pillars taken out",
         build: mine,
-        change: |s| s.fill(-8..=8, -12..=-9, -8..=8, Air),
+        change: Some(|s| s.fill(-8..=8, -12..=-9, -8..=8, Air)),
         then: Then::Holds,
     },
     Scene {
         name: "underground: stone hall, 25 wide and 4 under",
         build: |s| s.fill(-16..=16, -14..=-3, -16..=16, Stone),
-        change: |s| s.fill(-12..=12, -9..=-5, -12..=12, Air),
+        change: Some(|s| s.fill(-12..=12, -9..=-5, -12..=12, Air)),
         then: Then::Falls(30.0),
     },
     Scene {
@@ -449,7 +459,7 @@ const SCENES: &[Scene] = &[
             mine(s);
             s.tower(45, StoneBricks, Planks);
         },
-        change: |s| s.fill(-8..=8, -12..=-9, -8..=8, Air),
+        change: Some(|s| s.fill(-8..=8, -12..=-9, -8..=8, Air)),
         then: Then::Falls(20.0),
     },
 ];
@@ -543,12 +553,16 @@ fn main() {
         (scene.build)(&mut site);
         let built = play(&mut site.sim);
         let early = built.lost;
-        (scene.change)(&mut site);
-        // What comes down by itself did so before that.
-        let seen = if early > 0 && scene.then != Then::Holds { built } else { play(&mut site.sim) };
+        let seen = match scene.change {
+            Some(change) => {
+                change(&mut site);
+                play(&mut site.sim)
+            }
+            None => built,
+        };
         let mut wrong = Vec::new();
         // What's built as it can't stand may fall before anyone touches it.
-        if early > 0 && scene.then == Then::Holds {
+        if early > 0 && scene.change.is_some() {
             wrong.push(format!("lost {early} before anything was done"));
         }
         match scene.then {
