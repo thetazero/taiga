@@ -14,7 +14,7 @@ use crate::hud;
 use crate::light::{self, Lights};
 use crate::map::{self, Cartographer};
 use crate::menu::Menu;
-use crate::mesh::{Mesh, Neighborhood, Vertex};
+use crate::mesh::{FACES, Mesh, Neighborhood, Vertex};
 use crate::precipitation::{self, Precipitation};
 use crate::settings::Settings;
 use crate::shader;
@@ -397,6 +397,12 @@ struct Faces {
     count: u32,
 }
 
+/// A tile of the far view, and how many of its faces face each way.
+struct FarTile {
+    faces: Faces,
+    counts: [u32; FACES.len()],
+}
+
 /// A block that's being broken.
 struct Breaking {
     pos: IVec3,
@@ -453,7 +459,7 @@ pub struct Renderer {
     chunks: HashMap<ChunkPos, ChunkBuffers>,
     lights: Lights,
     pub settings: Settings,
-    far: Far<Option<Faces>>,
+    far: Far<Option<FarTile>>,
     cover: Cover,
     /// Where chunks give way to the far view, in blocks from the eye.
     near_distance: f32,
@@ -613,7 +619,10 @@ impl Renderer {
         }
         let Self { device, indices, index_faces, .. } = self;
         let distance = self.settings.view_distance();
-        self.far.update(here, distance, low, |vertices| upload(device, indices, index_faces, vertices));
+        self.far.update(here, distance, low, |mesh| {
+            let faces = upload(device, indices, index_faces, &mesh.vertices())?;
+            Some(FarTile { faces, counts: mesh.counts() })
+        });
 
         let nearby = here.within(radius);
         // Chunks are shown up to the first one missing. The outermost never get
@@ -922,10 +931,25 @@ impl Renderer {
                 pass.set_pipeline(self.pipelines.of(Kind::Snow));
                 camera.precipitation.vertices(precipitation::SNOW).for_each(|flakes| pass.draw(flakes, 0..1));
             }
-            pass.set_pipeline(self.pipelines.of(Kind::Far));
             let is_shown = |bounds| is_visible(bounds, &view_proj) && !camera.is_hidden(bounds);
-            for (_, tile) in self.far.shown().filter(|(pos, _)| is_shown(pos.bounds())) {
-                draw(&mut pass, tile);
+            for (pos, tile) in self.far.shown().filter(|(pos, _)| is_shown(pos.bounds())) {
+                let Some(FarTile { faces, counts }) = tile else { continue };
+                let (min, max) = pos.bounds();
+                let nearest = (camera.eye.clamp(min, max) - camera.eye).with_y(0.0).length();
+                let farthest = (camera.eye - min).abs().max((camera.eye - max).abs()).with_y(0.0).length();
+                if farthest < self.near_distance - far::OVERLAP {
+                    continue;
+                }
+                let kind = if nearest > self.near_distance { Kind::Farther } else { Kind::Far };
+                pass.set_pipeline(self.pipelines.of(kind));
+                pass.set_vertex_buffer(0, faces.vertices.slice(..));
+                let mut start = 0;
+                for (count, faces_eye) in counts.iter().zip(far::facing((min, max), camera.eye)) {
+                    if faces_eye && *count > 0 {
+                        pass.draw_indexed(start * 6..(start + count) * 6, 0, 0..1);
+                    }
+                    start += count;
+                }
             }
             pass.set_pipeline(self.pipelines.of(Kind::Sky));
             pass.draw(0..3, 0..1);
@@ -1384,6 +1408,8 @@ enum Kind {
     Ghost,
     Sky,
     Far,
+    /// The far view where there are no chunks for it to give way to, which is faster.
+    Farther,
     Cold,
     Hud,
     /// A whole world.
@@ -1392,7 +1418,7 @@ enum Kind {
 
 impl Kind {
     /// As they're listed above.
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 15] = [
         Self::Solid,
         Self::Held,
         Self::Water,
@@ -1404,6 +1430,7 @@ impl Kind {
         Self::Ghost,
         Self::Sky,
         Self::Far,
+        Self::Farther,
         Self::Cold,
         Self::Hud,
         Self::Globe,
@@ -1474,13 +1501,16 @@ impl<'a> PipelineMaker<'a> {
             Kind::Smoke => ("block_vertex", "smoke_fragment"),
             Kind::Ghost => ("block_vertex", "ghost_fragment"),
             Kind::Far => ("far_vertex", "far_fragment"),
+            Kind::Farther => ("far_vertex", "farther_fragment"),
             Kind::Sky => ("sky_vertex", "sky_fragment"),
             Kind::Cold => ("cold_vertex", "cold_fragment"),
             Kind::Hud => ("hud_vertex", "hud_fragment"),
             Kind::Globe => ("globe_vertex", "globe_fragment"),
         };
         let (array_stride, attributes): (_, &[wgpu::VertexAttribute]) = match kind {
-            Kind::Far => (size_of::<far::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4]),
+            Kind::Far | Kind::Farther => {
+                (size_of::<far::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4])
+            }
             Kind::Hud => {
                 (size_of::<hud::Vertex>(), &wgpu::vertex_attr_array![0 => Float32x3, 1 => Uint8x4, 2 => Unorm8x4])
             }
@@ -1493,7 +1523,7 @@ impl<'a> PipelineMaker<'a> {
         });
         // Straight onto the finished picture.
         let on_top = matches!(kind, Kind::Cold | Kind::Hud);
-        let opaque = matches!(kind, Kind::Solid | Kind::Held | Kind::Snow | Kind::Far | Kind::Globe);
+        let opaque = matches!(kind, Kind::Solid | Kind::Held | Kind::Snow | Kind::Far | Kind::Farther | Kind::Globe);
         self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(if matches!(kind, Kind::Water | Kind::Flame | Kind::Hud) {
