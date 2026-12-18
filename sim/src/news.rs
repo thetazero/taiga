@@ -204,7 +204,6 @@ const _: fn(Sim) = |sim| {
         doing: _,
         falling: _,
         left_at: _,
-        last_fall: _,
         collapses: _,
         flows: _,
         forced_weather: _,

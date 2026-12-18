@@ -51,7 +51,8 @@ const BY_CAVE: f32 = 24.0;
 const APART: i32 = 4;
 /// The same for those over each other. Nothing is over rooms, or under them.
 const OVER: i32 = 11;
-/// How much of what roofs could carry they do at most, as in `structure`. Where it would be more, pillars are left standing.
+/// How much of what roofs could carry they do at most. Where it would be more, pillars are left standing: only for how it
+/// looks, as blocks don't weigh on each other. What holds them up is in `stress`.
 const LOADED: f32 = 0.45;
 /// How many times to look for where those are needed, at most.
 const ROUNDS: usize = 30;
@@ -361,7 +362,7 @@ struct Digger<'a> {
     tops: &'a mut HashMap<(i32, i32), i32>,
 }
 
-/// What each block of rock weighs, and how much it carries, as in `structure`.
+/// What each block of rock weighs, and how much it carries, for where pillars are.
 const WEIGHT: f32 = 2.6;
 const STRENGTH: f32 = 100.0;
 /// How much more what stands carries on top of it.
@@ -464,6 +465,7 @@ impl<'a> Digger<'a> {
         if !self.leave_pillars() || self.walked((cave.back.x, cave.back.z), cave.back.y) < WALKED {
             return None;
         }
+        self.drop_loose();
         let halls = self.places.iter().filter(|p| p.radius >= HALL);
         let hall_middles =
             halls.map(|p| self.middle(p).unwrap_or(p.at.extend(p.floor as f32).xzy().as_ivec3())).collect();
@@ -630,6 +632,19 @@ impl<'a> Digger<'a> {
             }
         }
         false
+    }
+
+    /// Hollow out what would fall from ceilings.
+    fn drop_loose(&mut self) {
+        let spans = self.taken.iter().flat_map(|(&at, spans)| spans.iter().map(move |&span| (at, span)));
+        for (at, y) in caves::loose(spans) {
+            // What's over other caves was dug before this.
+            if self.hollows.contains_key(&at) {
+                for hollows in [&mut self.hollows, &mut self.taken] {
+                    hollows.entry(at).or_default().iter_mut().filter(|s| s[1] == y - 1).for_each(|s| s[1] = y);
+                }
+            }
+        }
     }
 
     /// Leave a pillar standing around a column.

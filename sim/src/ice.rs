@@ -134,7 +134,7 @@ impl World {
             set(self, p, block);
             self.flow.frozen.push(p);
             // Lakes freeze and thaw all the time with nothing on them.
-            if self.at(p + IVec3::Y).is_some_and(|b| b.bearing().is_some()) {
+            if self.at(p + IVec3::Y).is_some_and(|b| b.holds()) {
                 self.disturb(p, before, block);
             }
             // What's left of the water over it doesn't show.

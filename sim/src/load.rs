@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn it_weighs_the_same_put_down() {
         let parts = |block: Block| if block.is_door() || block.bed().is_some() { 2.0 } else { 1.0 };
-        for &block in Block::ALL.iter().filter(|b| b.bearing().is_some() && b.snow().is_none()) {
+        for &block in Block::ALL.iter().filter(|b| b.holds() && b.snow().is_none()) {
             let item = Item::Block(block.as_carried());
             assert!((block.weight() * parts(block) - item.weight()).abs() < 0.001, "{block:?}");
         }

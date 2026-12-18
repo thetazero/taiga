@@ -248,7 +248,7 @@ fn trees_hold_themselves_up() {
     sim.world.add_snow(16.0);
     for pos in ChunkPos::containing(sim.player.pos).within(2) {
         let failing = sim.world.failing(pos);
-        assert!(failing.floating.is_empty() && failing.next.is_none(), "{failing:?}");
+        assert!(failing.floating.is_empty() && failing.too_far.is_empty(), "{failing:?}");
     }
 }
 

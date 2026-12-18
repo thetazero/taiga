@@ -4,10 +4,10 @@ use crate::Block;
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, noise_in, noise_over, place_hash, place_hash01, smoothstep};
-use crate::{rock, torus};
+use crate::{rock, stress, torus};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 
@@ -373,6 +373,17 @@ fn hollows(seed: u32, parts: &[Part], mouth: Vec2) -> Option<HashMap<(i32, i32),
             return None;
         }
     }
+    // There's nothing to hold on to out in the open.
+    let high = hollows.values().map(|h| h.ceiling).max()? + 1;
+    let columns =
+        hollows.keys().flat_map(|&(x, z)| AROUND.map(|(dx, dz)| (x + dx, z + dz)).into_iter().chain([(x, z)]));
+    let outside = columns.collect::<HashSet<_>>().into_iter().map(|at| (at, [ground(seed, at.0, at.1) + 1, high]));
+    let spans: Vec<_> = hollows.iter().map(|(&at, h)| (at, [h.floor, h.ceiling])).chain(outside).collect();
+    for (at, y) in loose(spans.into_iter()) {
+        if let Some(h) = hollows.get_mut(&at).filter(|h| h.ceiling == y - 1) {
+            (h.ceiling, h.open) = (y, h.open || ground(seed, at.0, at.1) <= y);
+        }
+    }
     // A hole in the ground isn't a mouth.
     let roofed_rock = hollows.iter().any(|(&(x, z), h)| {
         let near = mouth.distance(Vec2::new(x as f32, z as f32)) < MOUTH;
@@ -394,6 +405,43 @@ fn keep_reached(hollows: &mut HashMap<(i32, i32), Hollow>, from: (i32, i32)) {
         }
     }
     hollows.retain(|at, _| seen.contains(at));
+}
+
+/// The rock that would fall from over what's hollow, by the lowest and highest y of that: what's too far from rock that has
+/// something under it. The lowest is first.
+pub(crate) fn loose(hollow: impl Iterator<Item = ((i32, i32), [i32; 2])>) -> Vec<((i32, i32), i32)> {
+    let mut layers: BTreeMap<i32, HashSet<(i32, i32)>> = BTreeMap::new();
+    for (at, [low, high]) in hollow {
+        (low..=high).for_each(|y| _ = layers.entry(y).or_default().insert(at));
+    }
+    let (Some((&low, _)), Some((&high, _))) = (layers.first_key_value(), layers.last_key_value()) else {
+        return Vec::new();
+    };
+    let mut loose = Vec::new();
+    let mut under = HashSet::default();
+    for y in low..=high + 1 {
+        let mut here = layers.remove(&y).unwrap_or_default();
+        let falls = too_far(&under, &here);
+        here.extend(&falls);
+        loose.extend(falls.into_iter().map(|at| (at, y)));
+        under = here;
+    }
+    loose
+}
+
+/// The columns where rock in a layer would fall, by where that and the layer under it are hollow.
+fn too_far(under: &HashSet<(i32, i32)>, here: &HashSet<(i32, i32)>) -> Vec<(i32, i32)> {
+    let mut hanging: Vec<_> = under.difference(here).copied().collect();
+    let mut held: HashSet<_> = HashSet::default();
+    for step in 0..stress::REACH {
+        let is_held = |at: &(i32, i32)| {
+            let mut beside = AROUND.iter().map(|(dx, dz)| (at.0 + dx, at.1 + dz));
+            beside.any(|at| if step == 0 { !under.contains(&at) && !here.contains(&at) } else { held.contains(&at) })
+        };
+        let (next, rest): (Vec<_>, Vec<_>) = hanging.into_iter().partition(is_held);
+        (hanging, held) = (rest, next.into_iter().collect());
+    }
+    hanging
 }
 
 /// Whether trees would be in the mouth, or their branches.
@@ -453,6 +501,26 @@ fn fungi(seed: u32, x: i32, z: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_would_fall_is_only_what_is_far_from_walls_or_hangs() {
+        let square = |wide: i32| (0..wide).flat_map(|x| (0..wide).map(move |z| (x, z))).collect::<HashSet<_>>();
+        let none = HashSet::default();
+        let reach = stress::REACH;
+        assert!(too_far(&square(2 * reach), &none).is_empty());
+        assert_eq!(too_far(&square(2 * reach + 1), &none), [(reach, reach)]);
+        // A bump in the ceiling.
+        let around: HashSet<_> = square(3).into_iter().filter(|&at| at != (1, 1)).collect();
+        assert_eq!(too_far(&square(3), &around), [(1, 1)]);
+    }
+
+    #[test]
+    fn a_bump_in_a_ceiling_is_loose_with_all_of_it_that_hangs() {
+        // Two high, over the middle of a room, with a layer that's as low beside it only further up.
+        let room = (0..3).flat_map(|x| (0..3).map(move |z| (x, z)));
+        let spans = room.map(|at| (at, [0, if at == (1, 1) { 2 } else { 4 }]));
+        assert_eq!(loose(spans), [((1, 1), 3), ((1, 1), 4)]);
+    }
 
     #[test]
     fn rooms_are_level_in_the_middle_and_uneven_by_the_walls() {

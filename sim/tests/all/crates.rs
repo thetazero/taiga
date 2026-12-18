@@ -110,32 +110,3 @@ fn torches_go_out_in_crates() {
     press(&mut sim, 2);
     assert_eq!((sim.crates[&p].item, sim.crates[&p].pile.count()), (TORCH, 2));
 }
-
-#[test]
-fn what_is_in_crates_weighs_on_what_holds_them() {
-    for (logs, holds) in [(1, true), (10, false)] {
-        let (mut sim, p) = by_crate();
-        // Out on the end of some planks.
-        for y in 0..4 {
-            sim.world.set(p + IVec3::new(-2, y, 0), Block::SpruceLog);
-        }
-        sim.world.set(p, Block::Air);
-        for x in -1..=0 {
-            sim.world.set(p + IVec3::new(x, 1, 0), Block::Planks);
-        }
-        let up = p + IVec3::Y * 2;
-        sim.world.set(up, Block::Crate);
-        sim.inventory.add(LOG, logs);
-        let to: Vec3 = (up.as_vec3() + 0.5 - sim.player.eye(1.0)).normalize();
-        sim.player.pitch = to.y.asin();
-        press(&mut sim, 2);
-        assert_eq!(sim.crates[&up].pile.count(), logs);
-        sim.collapses = true;
-        for _ in 0..600 {
-            sim.tick(&Input::default());
-        }
-        assert_eq!(sim.world.at(up) == Some(Block::Crate), holds);
-        let lying: u32 = sim.drops.iter().filter(|d| d.item == LOG).map(|d| d.batch.count).sum();
-        assert!(holds || lying + sim.inventory.count(LOG) >= logs);
-    }
-}

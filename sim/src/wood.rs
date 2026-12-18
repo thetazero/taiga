@@ -160,7 +160,7 @@ mod tests {
     fn kinds_of_wood_differ_in_looks_only() {
         let about = |block: Block| {
             let item = Item::Block(block);
-            let burns = (item.fuel(), item.engine_fuel(), item.weight(), block.bearing());
+            let burns = (item.fuel(), item.engine_fuel(), item.weight(), block.weight(), block.reach());
             let light = (block.is_opaque(), block.blocks_light(), block.is_wall());
             let holds = (block.is_solid(), block.standing_height(), block.stands_in_snow(), block.holds_things());
             let parts = (block.stairs(), block.is_low_slab(), block.is_top_slab(), block.in_fence(), block.is_fence());

@@ -263,10 +263,8 @@ pub struct Sim {
     pub drops: Vec<Drop>,
     /// Blocks that nothing held up anymore, until they land.
     pub falling_blocks: Vec<FallingBlock>,
-    /// What's overloaded.
+    /// What's too far from what holds it up.
     pub creaks: Vec<Creak>,
-    /// Where and when something that was overloaded last broke off.
-    last_fall: Option<(IVec3, f64)>,
     /// Whether things fall if they aren't held up well enough.
     pub collapses: bool,
     /// Whether water flows.
@@ -412,7 +410,6 @@ impl Sim {
             drops: Vec::new(),
             falling_blocks: Vec::new(),
             creaks: Vec::new(),
-            last_fall: None,
             collapses: true,
             flows: true,
             forced_weather: None,

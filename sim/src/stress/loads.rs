@@ -1,11 +1,10 @@
-//! What presses on blocks: whatever moves around, and what's stored. It's the same weight to ice, rails and what's built, and
-//! no more while something jumps or lands.
+//! What presses on ice and rails: whatever moves around. It's no more while something jumps or lands. Nothing else feels
+//! weight.
 
 use crate::animals::{Animal, Kind};
 use crate::boats::Boat;
 use crate::body::Body;
-use crate::chunk::ChunkPos;
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::item::Item;
 use crate::kills::Grip;
 use crate::places::Places;
@@ -30,7 +29,7 @@ pub(crate) enum Footing {
     Nothing,
 }
 
-/// Something that moves around. To have it weigh on ice, rails and what's built, implement this and add it to
+/// Something that moves around. To have it weigh on ice and rails, implement this and add it to
 /// `Sim::each_heavy`.
 pub(crate) trait Heavy {
     /// With all that it carries.
@@ -210,7 +209,7 @@ impl World {
     fn bears(&self, mut p: IVec3) -> Option<IVec3> {
         loop {
             match self.at(p)? {
-                block if block.bearing().is_some() => return Some(p),
+                block if block.holds() => return Some(p),
                 block if block.is_solid() || block.is_snow() || block.is_plant() => p.y -= 1,
                 block if block.rails().is_some() || block == crate::Block::Rug => p.y -= 1,
                 _ => return None,
@@ -248,28 +247,6 @@ impl Sim {
         self.each_heavy(|thing, footing| loads.add(&self.world, thing, footing));
         loads
     }
-
-    /// Have what's built bear that, and what's in crates and chests, and on racks, tables and shelves.
-    pub(super) fn weigh(&mut self, loads: Loads) {
-        let mut weights = loads.blocks;
-        let crates = self.crates.iter().map(|(&p, s)| (p, s.weight()));
-        let chests = self.chests.iter().map(|(&p, c)| (p, c.items.weight()));
-        let tables = self.tables.iter().map(|(&p, laid)| (p, laid.weight()));
-        for (p, weight) in crates.chain(chests).chain(tables) {
-            *weights.entry(p).or_default() += weight;
-        }
-        self.world.shifted.extend(changed(&self.world, &self.world.loads, &weights));
-        self.world.loads = weights;
-    }
-}
-
-/// The chunks where weights aren't what they were, and that makes a difference.
-fn changed(world: &World, before: &Places<IVec3, f32>, after: &Places<IVec3, f32>) -> HashSet<ChunkPos> {
-    let matters = |p: &&IVec3| {
-        let [before, after] = [before, after].map(|weights| weights.get(p).copied().unwrap_or(0.0));
-        before != after && world.is_strained_by(**p, before.max(after))
-    };
-    before.keys().chain(after.keys()).filter(matters).map(|p| ChunkPos::of_block(p.x, p.z)).collect()
 }
 
 #[cfg(test)]

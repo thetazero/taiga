@@ -1,16 +1,13 @@
-//! What holds blocks up. Each has a weight, which passes to what holds it, down to the ground, and a strength. Reaching
-//! sideways multiplies the load, like a lever. It's the same for what was built, dug and generated.
-//!
-//! Blocks on top of each other are a run, which holds together. One that goes all the way down is grounded, and
-//! others hang on to the runs beside them. They share what they carry between all of those, like a net that sags: the
-//! stress is how far it does, so it's the most in the middle of a roof and at the tip of a beam.
+//! What holds blocks up, and what presses on ice and rails. A block with anything under it is fine, and one with nothing
+//! under it only reaches so far sideways: see `reach`. It's the same for what was built, dug and generated, and weight has
+//! nothing to do with it.
 
 mod fall;
-mod frame;
 mod loads;
-mod strength;
+mod reach;
+mod weight;
 
 pub use fall::{Creak, FallingBlock};
-pub use frame::{Failing, REACH};
 pub(crate) use loads::Loads;
-pub(crate) use strength::LAYER;
+pub use reach::{Failing, REACH};
+pub(crate) use weight::LAYER;

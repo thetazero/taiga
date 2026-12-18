@@ -341,13 +341,8 @@ impl World {
         for (under, layers) in added {
             self.pile_on(under, layers);
         }
-        // It's heavy.
+        // What slid may have held something up.
         self.disturbed.extend(changed.into_iter().filter(|pos| self.changed.contains_key(pos)));
-    }
-
-    /// Whether what's on the steep ground of a chunk slid. Until then, there's more on roofs and branches than ever lies there.
-    pub(crate) fn has_slid(&self, pos: ChunkPos) -> bool {
-        self.is_snowed(pos) && !self.unslid.contains(&pos)
     }
 
     /// Have snow slide that fell while chunks weren't loaded, where those around them have theirs by now.
@@ -363,10 +358,6 @@ impl World {
             let mut slopes = Slopes::default();
             slopes.shed(self, pos);
             self.put_slid(slopes);
-            // Only now is it known what's overloaded.
-            if self.changed.contains_key(&pos) {
-                self.disturbed.insert(pos);
-            }
         }
     }
 }
@@ -404,7 +395,7 @@ mod tests {
             let (mut deep, mut towers) = (0, Vec::new());
             for p in (x - 48..x + 48).flat_map(|x| (z - 48..z + 48).map(move |z| IVec3::new(x, 0, z))) {
                 let here = slopes.top(world, p);
-                if here.snow <= STEEP || !world.has_slid(ChunkPos::of_block(p.x, p.z)) {
+                if here.snow <= STEEP || world.unslid.contains(&ChunkPos::of_block(p.x, p.z)) {
                     continue;
                 }
                 deep += 1;

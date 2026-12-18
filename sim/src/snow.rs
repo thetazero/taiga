@@ -715,7 +715,7 @@ impl World {
             melts |= self.melt_covered(pos, melt, turn);
         }
         if self.changed.contains_key(&pos) {
-            // It's heavy.
+            // What melted may have held something up.
             self.disturbed.insert(pos);
         }
         if melts {
