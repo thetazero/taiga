@@ -121,24 +121,31 @@ fn mountains_have_tops_and_cliffs() {
 /// Some mountains have bridges of rock, which hold, also with as much snow as there ever is.
 #[test]
 fn bridges_hold() {
-    for seed in 0..2 {
-        let all = (-200..200).flat_map(|x| (-200..200).map(move |z| (x * 5, z * 5)));
-        let mut bridges: Vec<(i32, i32)> = vec![];
-        for (x, z) in all.filter(|&(x, z)| generate::under_bridge(seed, x, z).is_some()) {
-            if bridges.iter().all(|b| (b.0 - x).abs().max((b.1 - z).abs()) > 40) {
-                bridges.push((x, z));
-            }
+    all_bridges_hold(0);
+}
+
+#[test]
+fn bridges_hold_in_another() {
+    all_bridges_hold(1);
+}
+
+fn all_bridges_hold(seed: u32) {
+    let all = (-200..200).flat_map(|x| (-200..200).map(move |z| (x * 5, z * 5)));
+    let mut bridges: Vec<(i32, i32)> = vec![];
+    for (x, z) in all.filter(|&(x, z)| generate::under_bridge(seed, x, z).is_some()) {
+        if bridges.iter().all(|b| (b.0 - x).abs().max((b.1 - z).abs()) > 40) {
+            bridges.push((x, z));
         }
-        assert!(bridges.len() > 2, "seed {seed}: {bridges:?}");
-        let mut sim = Sim::new(seed, 3);
-        for (x, z) in bridges.into_iter().step_by(5) {
-            for snow in [0.0, 16.0] {
-                sim.world.prepare(x, z);
-                sim.world.add_snow(snow);
-                let failing = sim.world.failing(ChunkPos::of_block(x, z));
-                let stands = failing.too_far.is_empty() && failing.floating.is_empty();
-                assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
-            }
+    }
+    assert!(bridges.len() > 2, "seed {seed}: {bridges:?}");
+    let mut sim = Sim::new(seed, 3);
+    for (x, z) in bridges.into_iter().step_by(5) {
+        for snow in [0.0, 16.0] {
+            sim.world.prepare(x, z);
+            sim.world.add_snow(snow);
+            let failing = sim.world.failing(ChunkPos::of_block(x, z));
+            let stands = failing.too_far.is_empty() && failing.floating.is_empty();
+            assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
         }
     }
 }
@@ -210,22 +217,29 @@ fn bogs_keep_to_themselves() {
 /// All of it, with as much snow as there ever is.
 #[test]
 fn new_worlds_stand() {
-    for seed in 1..3 {
-        let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
-        places.sort_unstable();
-        places.truncate(4);
-        places.extend([(0, 0), (300, 200), (-400, 500)]);
-        let mut sim = Sim::new(seed, 3);
-        for (x, z) in places {
-            for snow in [0.0, 16.0] {
-                sim.world.prepare(x, z);
-                sim.world.add_snow(snow);
-                let center = ChunkPos::of_block(x, z);
-                for (dx, dz) in [(0, 0), (-1, 1), (1, -1), (1, 1), (-1, -1)] {
-                    let failing = sim.world.failing(ChunkPos::new(center.x + dx, center.z + dz));
-                    let stands = failing.too_far.is_empty() && failing.floating.is_empty();
-                    assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
-                }
+    new_world_stands(1);
+}
+
+#[test]
+fn new_worlds_stand_in_another() {
+    new_world_stands(2);
+}
+
+fn new_world_stands(seed: u32) {
+    let mut places: Vec<_> = caves::near(seed, -700, -700, 1400).iter().map(|c| (c.mouth.x, c.mouth.z)).collect();
+    places.sort_unstable();
+    places.truncate(4);
+    places.extend([(0, 0), (300, 200), (-400, 500)]);
+    let mut sim = Sim::new(seed, 3);
+    for (x, z) in places {
+        for snow in [0.0, 16.0] {
+            sim.world.prepare(x, z);
+            sim.world.add_snow(snow);
+            let center = ChunkPos::of_block(x, z);
+            for (dx, dz) in [(0, 0), (-1, 1), (1, -1), (1, 1), (-1, -1)] {
+                let failing = sim.world.failing(ChunkPos::new(center.x + dx, center.z + dz));
+                let stands = failing.too_far.is_empty() && failing.floating.is_empty();
+                assert!(stands, "seed {seed}, {x} {z}, snow {snow}: {failing:?}");
             }
         }
     }
@@ -515,11 +529,15 @@ fn dig_through_bank(deeper: i32) -> (usize, usize) {
 }
 
 #[test]
-fn digging_through_a_bank_floods_only_what_is_lower() {
+fn digging_through_a_bank_above_the_water_floods_nothing() {
     // Not even the trench, above the water.
     let (filled, others) = dig_through_bank(-1);
     assert!(filled == 0 && others < 10, "{filled} {others}");
-    // Lower than that, it's let in, and gets no farther.
+}
+
+#[test]
+fn digging_through_a_bank_below_the_water_floods_only_that() {
+    // It's let in, and gets no farther.
     let (filled, others) = dig_through_bank(1);
     assert!(filled == 8 && others < 10, "{filled} {others}");
 }
