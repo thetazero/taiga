@@ -726,7 +726,8 @@ impl Solver {
             // It'll all be different without those.
             bad.clear();
         }
-        // Of what hangs from there, what sags the most comes off first, as that may save the rest.
+        // Of what hangs from there, what sags the most comes off first, as that may save the rest. Not what's farther up:
+        // it sags as well, but by what's under it.
         let sag = |i: usize| {
             let cube = &cubes[solid.binary_search(&i).expect("it's held")];
             -[0, 1, 4, 5].iter().map(|&c| moved[3 * cube.corners[c] as usize + 1]).sum::<f32>() / 4.0
@@ -744,7 +745,7 @@ impl Solver {
                 if is_in(below) && cells[index(below)].weight == 0.0 && best.is_none_or(|b| here > b.0) {
                     best = Some((here, p));
                 }
-                for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::Y, IVec3::NEG_Y] {
+                for side in [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG_Z, IVec3::NEG_Y] {
                     let to = p + side;
                     if is_in(to) && held[index(to)] && sag(index(to)) >= here && seen.insert(index(to)) {
                         next.push(to);
