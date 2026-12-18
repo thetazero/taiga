@@ -41,6 +41,8 @@ saved! {
         day: u32,
         /// When it was saved, in seconds since 1970.
         saved_at: u64,
+        /// What it was saved by, as `worlds::RELEASE`. Empty if that was before this was saved.
+        release: String,
     }
 
     /// Some land as it was generated.

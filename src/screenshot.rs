@@ -512,6 +512,17 @@ impl Options {
                             (menu.opened, menu.is_paused) = (Some("192.168.1.24".into()), false);
                             Screen::Menu(menu)
                         }
+                        "release" => {
+                            let mut menu = Menu::new(Page::Release, Settings::default());
+                            menu.asked = Some(taiga_sim::worlds::Saved {
+                                path: "World 1.taiga".into(),
+                                name: "World 1".into(),
+                                day: None,
+                                changed: None,
+                                release: Some("0.4.0".into()),
+                            });
+                            Screen::Menu(menu)
+                        }
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
                         "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),

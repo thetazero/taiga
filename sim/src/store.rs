@@ -2,6 +2,7 @@
 //! written, what's in the file is all from that save, or all from the one before.
 
 use crate::save::{Chunk, SavedLand, State, Summary, from_bytes, to_bytes};
+use crate::worlds::RELEASE;
 use crate::{ChunkPos, Land, Save, Snapshot, day};
 use redb::{Database, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition};
 use std::path::Path;
@@ -44,7 +45,7 @@ impl Store {
     /// Returns once it's on the disk, and would be there even after a power cut.
     pub fn write(&self, snapshot: &Snapshot) -> Result<(), String> {
         let saved_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_secs());
-        let summary = Summary { day: day(snapshot.state.time), saved_at };
+        let summary = Summary { day: day(snapshot.state.time), saved_at, release: RELEASE.into() };
         let write = self.0.begin_write().map_err(text)?;
         {
             let mut world = write.open_table(WORLD).map_err(text)?;

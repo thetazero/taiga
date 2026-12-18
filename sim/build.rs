@@ -1,6 +1,7 @@
 //! Works out what version of the game this is, for `net`: players can only play together with the same one.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 fn sources(folder: &Path, all: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(folder).expect("there are sources").flatten() {
@@ -11,6 +12,22 @@ fn sources(folder: &Path, all: &mut Vec<PathBuf>) {
             all.push(path);
         }
     }
+}
+
+fn git(arguments: &[&str]) -> Option<String> {
+    let output = Command::new("git").args(arguments).output().ok().filter(|output| output.status.success())?;
+    Some(String::from_utf8(output.stdout).ok()?.trim().to_string())
+}
+
+/// The last release that this build has all of, like 0.5.0, if that's known.
+fn last_release() -> Option<String> {
+    let tags = Path::new(&git(&["rev-parse", "--git-common-dir"])?).join("refs/tags");
+    // If it isn't there, that would build it anew every time.
+    if tags.exists() {
+        println!("cargo:rerun-if-changed={}", tags.display());
+    }
+    let tag = git(&["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"])?;
+    tag.strip_prefix('v').map(str::to_string)
 }
 
 fn main() {
@@ -29,6 +46,9 @@ fn main() {
     // What to call it. Only a release has a number.
     println!("cargo:rerun-if-env-changed=TAIGA_RELEASE");
     let release = std::env::var("TAIGA_RELEASE").ok().filter(|release| !release.is_empty());
+    // What `worlds` knows it by. All builds between two releases are the same to it.
+    let played_on = release.clone().unwrap_or_else(|| format!("{}+", last_release().unwrap_or_default()));
+    println!("cargo:rustc-env=TAIGA_PLAYED_ON={played_on}");
     let name = release.unwrap_or_else(|| format!("dev-{:08x}", hash >> 32));
     println!("cargo:rustc-env=TAIGA_VERSION_NAME={name}");
 }
