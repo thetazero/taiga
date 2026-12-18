@@ -12,10 +12,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-/// Any bigger, and it's not a room.
-const MAX_ROOM: usize = 512;
+/// With more blocks of air than this, it's not a room. A large house of two floors with a cellar has about 600.
+const MAX_ROOM: usize = 2048;
 /// Nor is it with more of what's around it open than this.
 const MAX_OPEN: f32 = 0.25;
+/// It's remembered that there's no room if what decided that is in at most this many chunks. That's enough for most tunnels
+/// and caves with more air than a room can have.
+const MOST_LOOKED_AT: usize = 64;
 /// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
 const WALL_REACH: i32 = 8;
 const WALLS: usize = 4;
@@ -56,9 +59,14 @@ impl Room {
         self.makes_smoke += makes;
     }
 
+    /// The cells outdoors that its holes lead to.
+    fn outside(&self) -> PlaceSet<IVec3> {
+        self.holes.iter().map(|&(p, side)| p + side).collect()
+    }
+
     /// How smoke from a fire in it spreads, until it gets out.
     fn spread(&self, fire: IVec3) -> Spread {
-        let outside: PlaceSet<_> = self.holes.iter().map(|&(p, side)| p + side).collect();
+        let outside = self.outside();
         spread(fire, |p| self.cells.contains(&p) || outside.contains(&p), |p| outside.contains(&p), usize::MAX)
     }
 
@@ -97,18 +105,25 @@ impl Room {
     /// Fires fill it with smoke, which stays where it can't get out. `before` is where there was some.
     pub(super) fn fill(&mut self, before: impl Iterator<Item = IVec3>, dt: f32) {
         let before: Vec<_> = before.filter(|p| self.cells.contains(p)).collect();
-        let (mut trapped, mut been) = (PlaceSet::default(), PlaceSet::default());
+        let outside = self.outside();
+        let is_free = |p| self.cells.contains(&p) || outside.contains(&p);
+        // Where smoke has been, and how high up it got out from there.
+        let (mut trapped, mut been) = (PlaceSet::default(), Places::<IVec3, Option<i32>>::default());
         // How low it gets, or the holes that it goes to first.
         let mut lowest = before.iter().map(|p| p.y).min().unwrap_or(i32::MAX);
         for &p in self.fires.iter().chain(&before) {
-            // From there it goes the same way.
-            if been.contains(&p) {
+            if been.contains_key(&p) {
                 continue;
             }
-            let spread = self.spread(p);
-            lowest = lowest.min(spread.out_at().unwrap_or(i32::MAX));
-            trapped.extend(spread.trapped());
-            been.extend(spread.cells);
+            // Where some has been, it goes the same way, so it's only followed to there. Else, large rooms take too long.
+            let spread = spread(p, is_free, |p| outside.contains(&p) || been.contains_key(&p), usize::MAX);
+            let joined = spread.out.filter(|out| !outside.contains(out));
+            let out_at = joined.map_or_else(|| spread.out_at(), |p| been[&p]);
+            lowest = lowest.min(out_at.unwrap_or(i32::MAX));
+            trapped.extend(
+                spread.cells.iter().copied().filter(|&p| !outside.contains(&p) && out_at.is_none_or(|y| p.y > y)),
+            );
+            been.extend(spread.cells.into_iter().map(|p| (p, out_at)));
         }
         let ways = self.holes.iter().filter(|&&(p, side)| p.y.min(p.y + side.y) >= lowest).count();
         let most = trapped.len() as f32;
@@ -253,7 +268,8 @@ pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3
 /// The chunks that decided what `survey` found, if they were these cells, and their stamps. None if they're many.
 fn looked_at(world: &World, cells: &PlaceSet<IVec3>) -> Option<Stamps> {
     let all: Vec<_> = chunks_around(cells)?.collect();
-    (all.len() <= 16).then(|| all.into_iter().map(|pos| (pos, world.chunk(pos).map(|c| c.stamp()))).collect())
+    let stamp = |pos| (pos, world.chunk(pos).map(|c| c.stamp()));
+    (all.len() <= MOST_LOOKED_AT).then(|| all.into_iter().map(stamp).collect())
 }
 
 /// The chunks that `survey` looks at to find these cells.
@@ -478,6 +494,29 @@ mod tests {
         world.set(middle + 1, Block::Planks);
         let room = survey(&world, middle).unwrap_or_else(|_| panic!("it's still a room"));
         assert_eq!((room.cells.len(), old.smoke_for(&world, &room)), (26, 13.0));
+    }
+
+    #[test]
+    fn a_hall_is_a_room_up_to_a_size() {
+        let hall = |length: i32| {
+            let mut world = made::world(1, 2);
+            let first = world.prepare(0, 0).floor().as_ivec3() + IVec3::new(0, 20, -16);
+            let size = IVec3::new(8, 8, length);
+            for c in cells(-1, length + 1).filter(|c| c.cmple(size).all()) {
+                let is_air = c.cmpge(IVec3::ZERO).all() && c.cmplt(size).all();
+                world.set(first + c, if is_air { Block::Air } else { Block::Planks });
+            }
+            survey(&world, first).ok().map(|room| room.cells.len())
+        };
+        assert_eq!([hall(32), hall(33)], [Some(2048), None]);
+    }
+
+    #[test]
+    fn its_remembered_that_a_long_tunnel_is_no_room() {
+        let world = made::world(1, 0);
+        let tunnel = |air: usize| (0..air as i32).map(|i| IVec3::new(i / 6, 40 + i % 3, i / 3 % 2)).collect();
+        assert!(looked_at(&world, &tunnel(MAX_ROOM + 1)).is_some());
+        assert!(looked_at(&world, &tunnel(MAX_ROOM * 4)).is_none());
     }
 
     #[test]
