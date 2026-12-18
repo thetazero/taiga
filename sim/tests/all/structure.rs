@@ -50,10 +50,21 @@ fn dropped(sim: &Sim, block: Block) -> u32 {
     sim.drops.iter().filter(|d| d.item == Item::Block(block)).map(|d| d.batch.count).sum()
 }
 
-/// A roof as wide as it reaches from both sides stays, with any snow. One that's wider loses only the middle, all at once.
+/// A roof as wide as it reaches from both sides stays, with any snow.
+#[test]
+fn roofs_as_wide_as_they_reach_stay() {
+    roofs_lose(&[(12, 0)]);
+}
+
+/// One that's wider loses only the middle, all at once.
 #[test]
 fn roofs_that_are_too_wide_lose_their_middle() {
-    for (wide, lost) in [(12, 0), (13, 1), (15, 9)] {
+    roofs_lose(&[(13, 1), (15, 9)]);
+}
+
+/// How wide each roof is, and how much of it falls.
+fn roofs_lose(roofs: &[(i32, usize)]) {
+    for &(wide, lost) in roofs {
         let (mut sim, middle) = flat(Block::Dirt);
         house(&mut sim, middle, (wide, wide), Block::Planks);
         sim.world.add_snow(16.0);

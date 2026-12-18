@@ -1034,19 +1034,36 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    #[test]
-    fn the_main_menu_is_there_after_a_world_elsewhere() {
-        let mut app = new_app(31);
-        // The player leaves it, comes back to it, and then loses it.
+    /// A world elsewhere, and its address.
+    fn elsewhere() -> (Host, String) {
         let host = Host::start(Start::Unsaved(1), 1, 0, None).unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
+        (host, address)
+    }
+
+    #[test]
+    fn the_main_menu_is_there_after_leaving_a_world_elsewhere() {
+        let mut app = new_app(31);
+        let (host, address) = elsewhere();
         let join = || Client::join(&address, PlayerId(31), None).unwrap();
         app.enter(join());
         pass_until(&mut app, is_played);
         app.pause();
         app.leave();
         pass_until(&mut app, |app| page(app) == Some((Page::Main, false)));
+        // They can come back to it.
         app.enter(join());
+        pass_until(&mut app, is_played);
+        drop(app);
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
+    fn the_main_menu_is_there_after_losing_a_world_elsewhere() {
+        let mut app = new_app(34);
+        let (host, address) = elsewhere();
+        app.enter(Client::join(&address, PlayerId(34), None).unwrap());
         pass_until(&mut app, is_played);
         host.stopper()();
         host.wait().unwrap();

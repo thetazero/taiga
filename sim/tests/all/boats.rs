@@ -685,44 +685,56 @@ fn crate_of_grain() -> Option<Fitting> {
 
 #[test]
 fn rats_swim_to_food_in_a_moored_boat_and_leave_the_shore_whole() {
+    rats_swim(0.0, 0);
+}
+
+#[test]
+fn rats_swim_to_food_farther_out() {
+    rats_swim(5.0, 0);
+}
+
+#[test]
+fn rats_swim_to_food_from_a_bank() {
+    rats_swim(5.0, 1);
+}
+
+/// How far out the boat is, and how high the bank.
+fn rats_swim(out: f32, bank: i32) {
     let grain = crate_of_grain();
-    // By the shore and farther out, also below a bank.
-    for (out, bank) in [(0.0, 0), (5.0, 0), (5.0, 1)] {
-        let (mut sim, middle) = shore();
-        sim.time = 23.0 / 24.0 * DAY;
-        let cells = |z: std::ops::RangeInclusive<i32>, y: std::ops::Range<i32>| -> Vec<_> {
-            let columns = (-14..=14).flat_map(|x| z.clone().map(move |z| (x, z)));
-            columns.flat_map(|(x, z)| y.clone().map(move |y| middle + IVec3::new(x, y, z))).collect()
-        };
-        // It's shallow, so that rats could also dig their way under the water.
-        let ground = [cells(1..=16, -5..bank), cells(-9..=0, -5..-1)].concat();
-        ground.iter().for_each(|p| sim.world.set(*p, Block::Dirt));
-        sim.player = Player::at(middle.as_vec3() + Vec3::new(-11.0, bank as f32, 15.0));
-        let mut boat = built(&[1; 5], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.3, -2.0 - out));
-        boat.sections[2].room[0].clone_from(&grain);
-        sim.boats.push(boat);
-        wait(&mut sim, 2.0);
-        let mut rat = Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(3.5, bank as f32, 5.5));
-        rat.food = 1.0;
-        sim.animals.all.push(rat);
-        // Once it stands there, it gets hungry.
-        wait(&mut sim, 0.5);
-        sim.animals.all[0].food = 0.3;
-        let left = |sim: &Sim| match &sim.boats[0].sections[2].room[0] {
-            Some(Fitting::Crate(loaded)) => loaded.stored.as_ref().map_or(0, |s| s.pile.count()),
-            _ => unreachable!("nobody took it out"),
-        };
-        for _ in 0..90 {
-            let before = left(&sim);
-            wait(&mut sim, 1.0);
-            let (rat, boat) = (&sim.animals.all[0], &sim.boats[0]);
-            let far = (rat.pos - boat.pos).with_y(0.0).length();
-            assert!(left(&sim) == before || far < 2.0, "it ate from {far} blocks away");
-        }
-        let dug = ground.iter().filter(|p| sim.world.at(**p) != Some(Block::Dirt)).count();
-        assert_eq!(dug, 0, "{out} {bank}");
-        assert!(left(&sim) < 5, "{out} {bank}: {:?}", sim.animals.all[0].pos - middle.as_vec3().into());
+    let (mut sim, middle) = shore();
+    sim.time = 23.0 / 24.0 * DAY;
+    let cells = |z: std::ops::RangeInclusive<i32>, y: std::ops::Range<i32>| -> Vec<_> {
+        let columns = (-14..=14).flat_map(|x| z.clone().map(move |z| (x, z)));
+        columns.flat_map(|(x, z)| y.clone().map(move |y| middle + IVec3::new(x, y, z))).collect()
+    };
+    // It's shallow, so that rats could also dig their way under the water.
+    let ground = [cells(1..=16, -5..bank), cells(-9..=0, -5..-1)].concat();
+    ground.iter().for_each(|p| sim.world.set(*p, Block::Dirt));
+    sim.player = Player::at(middle.as_vec3() + Vec3::new(-11.0, bank as f32, 15.0));
+    let mut boat = built(&[1; 5], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.3, -2.0 - out));
+    boat.sections[2].room[0].clone_from(&grain);
+    sim.boats.push(boat);
+    wait(&mut sim, 2.0);
+    let mut rat = Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(3.5, bank as f32, 5.5));
+    rat.food = 1.0;
+    sim.animals.all.push(rat);
+    // Once it stands there, it gets hungry.
+    wait(&mut sim, 0.5);
+    sim.animals.all[0].food = 0.3;
+    let left = |sim: &Sim| match &sim.boats[0].sections[2].room[0] {
+        Some(Fitting::Crate(loaded)) => loaded.stored.as_ref().map_or(0, |s| s.pile.count()),
+        _ => unreachable!("nobody took it out"),
+    };
+    for _ in 0..90 {
+        let before = left(&sim);
+        wait(&mut sim, 1.0);
+        let (rat, boat) = (&sim.animals.all[0], &sim.boats[0]);
+        let far = (rat.pos - boat.pos).with_y(0.0).length();
+        assert!(left(&sim) == before || far < 2.0, "it ate from {far} blocks away");
     }
+    let dug = ground.iter().filter(|p| sim.world.at(**p) != Some(Block::Dirt)).count();
+    assert_eq!(dug, 0, "{out} {bank}");
+    assert!(left(&sim) < 5, "{out} {bank}: {:?}", sim.animals.all[0].pos - middle.as_vec3().into());
 }
 
 #[test]

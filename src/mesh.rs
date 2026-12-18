@@ -1534,9 +1534,19 @@ mod tests {
     /// and outlined cell by cell.
     #[test]
     fn blocks_look_as_big_as_they_are() {
+        look_as_big_as_they_are(0);
+    }
+
+    #[test]
+    fn other_blocks_look_as_big_as_they_are() {
+        look_as_big_as_they_are(1);
+    }
+
+    /// Every other block, as all of them take long.
+    fn look_as_big_as_they_are(part: usize) {
         let (x, z, y) = ([IVec3::X, IVec3::NEG_X], [IVec3::Z, IVec3::NEG_Z], [IVec3::Y, IVec3::NEG_Y]);
         let places = [&x[..], &z, &y, &x[..1], &z[..1], &y[..1], &y[1..], &[IVec3::X, IVec3::Z]];
-        for block in shapes() {
+        for block in shapes().skip(part).step_by(2) {
             // What turns is never the same for long.
             if block == Block::Air
                 || block.is_water()
@@ -1742,17 +1752,33 @@ mod tests {
         assert!(!logs.is_empty() && logs.iter().all(|v| loose(v).is_none()));
     }
 
+    /// All blocks take long, so each of these tests has every fourth.
     #[test]
-    fn blocks_do_not_flicker() {
-        // It takes long, so it's done in parts.
-        let failed: Vec<_> = std::thread::scope(|scope| {
-            let parts: Vec<_> = (0..FLICKER_PARTS).map(|part| scope.spawn(move || flickering(part))).collect();
-            parts.into_iter().flat_map(|part| part.join().unwrap()).collect()
-        });
-        assert!(failed.is_empty(), "{} {}", failed.len(), failed.join("\n"));
+    fn blocks_do_not_flicker_1() {
+        do_not_flicker(0);
+    }
+
+    #[test]
+    fn blocks_do_not_flicker_2() {
+        do_not_flicker(1);
+    }
+
+    #[test]
+    fn blocks_do_not_flicker_3() {
+        do_not_flicker(2);
+    }
+
+    #[test]
+    fn blocks_do_not_flicker_4() {
+        do_not_flicker(3);
     }
 
     const FLICKER_PARTS: usize = 4;
+
+    fn do_not_flicker(part: usize) {
+        let failed = flickering(part);
+        assert!(failed.is_empty(), "{} {}", failed.len(), failed.join("\n"));
+    }
 
     /// What flickers, of one part of all blocks.
     fn flickering(part: usize) -> Vec<String> {
