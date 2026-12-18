@@ -690,7 +690,7 @@ impl Renderer {
         if self.sight == Sight::Stress {
             questions.extend(self.stress.ask(&self.queue, sim));
         } else {
-            self.stress.forget(&self.queue, sim);
+            self.stress.forget(&self.queue);
         }
         questions
     }

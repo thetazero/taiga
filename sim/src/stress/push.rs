@@ -41,11 +41,14 @@ const IN_GOES: usize = 3;
 const CLEARLY: f32 = 1.5;
 const STEADY: f32 = 0.1;
 const CALM: f32 = 3.0;
-/// After so many goes, it no longer waits for that if something changed.
-const PATIENT: usize = 30;
+/// After so many goes, it no longer waits for that if something changed. A collapse takes about 50, and changes all the
+/// time, so with fewer nothing would be told until it's over.
+const PATIENT: usize = 100;
 const SURE: f32 = 1.1;
 /// What breaks this close together is one place, in blocks.
 pub(super) const PLACE: f32 = 4.0;
+/// The least stress that the view hears of.
+const SHOWN: f32 = 0.05;
 /// How stiff earth is, where stone is 1: so soft that it leaves it to the stone under it to hold.
 const SOFT: f32 = 0.05;
 /// How much a block gives when it's squeezed, sideways of that.
@@ -187,7 +190,9 @@ impl Push {
             });
             return all.get(&chunk).cloned().unwrap_or_default();
         }
-        self.stresses.get(&chunk).cloned().unwrap_or_default()
+        // The view shows nothing of what's under less.
+        let stresses = self.stresses.get(&chunk).into_iter().flat_map(|s| s.iter());
+        stresses.filter(|s| *s.1 >= SHOWN).map(|(p, s)| (*p, *s)).collect()
     }
 
     /// What came of it, if it's done.

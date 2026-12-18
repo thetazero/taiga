@@ -4,19 +4,18 @@ use crate::mesh::{self, Vertex};
 use crate::sight::Nearby;
 use glam::{IVec3, Vec3};
 use taiga_sim::chunk::{ChunkPos, HEIGHT, SIZE, in_chunk};
-use taiga_sim::hash::HashSet;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::places::Places;
-use taiga_sim::stress::REACH;
 use taiga_sim::{Block, Sim};
 
 /// How many chunks around the player it sees, along x and z. Past them, nothing shows any.
 pub const CHUNKS: i32 = 8;
-/// What's about to be placed gets its turn every other time. This is how many turns until it's looked at again, though
-/// nothing seems to have changed.
+/// How many times until what's about to be placed is looked at again, though nothing seems to have changed.
 const GHOST_TIMES: u32 = 5;
-/// How many times it asks until it does so about a chunk that didn't change.
-const TURN_TIMES: usize = 1;
+/// How many times it asks until it does so about all of it again, about 10 times a second.
+const EVERY: usize = 6;
+/// How many chunks away from the player stress is known.
+const KNOWN: i32 = 2;
 
 pub struct Stress {
     /// The chunk that the player is in, with a y of 0.
@@ -27,19 +26,8 @@ pub struct Stress {
     ghost_of: (Vec<(IVec3, Block)>, usize),
     ghost_age: u32,
     pub nearby: Nearby<ChunkPos>,
-    /// Something changed in or near these.
-    stale: HashSet<ChunkPos>,
-    log_seen: usize,
     /// How many times it has asked.
     times: usize,
-}
-
-/// The chunks where stress may be different once a block is.
-fn in_reach(at: IVec3) -> impl Iterator<Item = ChunkPos> {
-    // Its own may be between those.
-    const _: () = assert!(REACH <= SIZE);
-    let by = [-REACH, 0, REACH];
-    by.into_iter().flat_map(move |x| by.map(|z| ChunkPos::of_block(at.x + x, at.z + z)))
 }
 
 impl Stress {
@@ -51,52 +39,37 @@ impl Stress {
             ghost_of: Default::default(),
             ghost_age: 0,
             nearby: Nearby::new(device, parts, cells, wgpu::TextureFormat::R8Unorm),
-            stale: HashSet::default(),
-            log_seen: 0,
             times: 0,
         }
     }
 
     /// While it's off. It's all out of date when it's next turned on.
-    pub fn forget(&mut self, queue: &wgpu::Queue, sim: &Sim) {
+    pub fn forget(&mut self, queue: &wgpu::Queue) {
         self.nearby.keep(queue, |_| false);
-        self.stale.clear();
         self.ghost.clear();
         self.ghost_of = Default::default();
-        self.log_seen = sim.world.log().len();
     }
 
     /// Returns what to ask to catch up with the simulation.
-    pub fn ask(&mut self, queue: &wgpu::Queue, sim: &Sim) -> Option<Question> {
-        let log = sim.world.log();
-        for change in &log[self.log_seen.min(log.len())..] {
-            self.stale.extend(in_reach(change.at));
-        }
-        self.log_seen = log.len();
-
+    pub fn ask(&mut self, queue: &wgpu::Queue, sim: &Sim) -> Vec<Question> {
         let here = ChunkPos::containing(sim.player.pos);
         self.center = IVec3::new(here.x, 0, here.z);
-        let around = -CHUNKS / 2..CHUNKS / 2;
+        // What's solved is around where the player was a little ago.
+        let around = -KNOWN - 1..=KNOWN + 1;
         let near = around.clone().flat_map(|x| around.clone().map(move |z| ChunkPos::new(here.x + x, here.z + z)));
-        let mut near: Vec<_> = near.filter(|&pos| sim.world.chunk(pos).is_some()).collect();
-        near.sort_by_key(|pos| (pos.distance_squared(here), pos.x, pos.z));
+        let near: Vec<_> = near.filter(|&pos| sim.world.chunk(pos).is_some()).collect();
         self.nearby.keep(queue, |pos| near.contains(pos));
-        self.stale.retain(|pos| near.contains(pos));
 
-        // It's slow, so only one thing at a time.
+        // All of it together, so that what's seen is of one time.
         self.times += 1;
-        if self.times.is_multiple_of(2) && self.is_ghost_outdated(sim) {
-            return Some(Question::StressOfPlacing);
+        let mut questions = Vec::new();
+        if self.times % EVERY == 1 {
+            questions.extend(near.into_iter().map(Question::Stress));
         }
-        // Any that changed, or else any that's missing, or else the next in turn, as snow isn't in the log.
-        let changed = near.iter().find(|pos| self.stale.contains(pos));
-        let missing = || near.iter().find(|&&pos| !self.nearby.has(pos));
-        // Nothing is known of those farther off.
-        let turn = || near.get(self.times / TURN_TIMES % near.len().clamp(1, 25));
-        let is_turn = self.times.is_multiple_of(TURN_TIMES);
-        let pos = *changed.or_else(missing).or_else(|| turn().filter(|_| is_turn))?;
-        self.stale.remove(&pos);
-        Some(Question::Stress(pos))
+        if self.is_ghost_outdated(sim) {
+            questions.push(Question::StressOfPlacing);
+        }
+        questions
     }
 
     pub fn learn(&mut self, queue: &wgpu::Queue, answer: &Answer) {
@@ -123,7 +96,7 @@ impl Stress {
     }
 
     /// How many times to update it until all of it is there.
-    pub const UPDATES: i32 = 2 * CHUNKS * CHUNKS;
+    pub const UPDATES: i32 = 2 * EVERY as i32;
 }
 
 /// What's about to be placed, all of it with this stress.
@@ -153,19 +126,4 @@ fn cells(stresses: &Places<IVec3, f32>) -> Vec<u8> {
         cells[((z * HEIGHT + p.y) * SIZE + x) as usize] = byte(stress);
     }
     cells
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_change_is_noticed_in_every_chunk_that_it_reaches() {
-        for at in (0..SIZE).map(|v| IVec3::new(v, 60, SIZE - 1 - v)) {
-            let found: HashSet<_> = in_reach(at).collect();
-            let reached = (-REACH..=REACH).flat_map(|x| (-REACH..=REACH).map(move |z| (x, z)));
-            let reached: HashSet<_> = reached.map(|(x, z)| ChunkPos::of_block(at.x + x, at.z + z)).collect();
-            assert!(found == reached, "{at}");
-        }
-    }
 }

@@ -18,7 +18,9 @@ const CHECK_TICKS: u32 = 6;
 const WEIGH_TICKS: u32 = 5 * CHECK_TICKS;
 /// Seconds that something creaks before it falls: the first block, and those after it.
 const WARNING: f32 = 3.0;
-const NEXT: f32 = 1.0;
+const NEXT: f32 = 0.2;
+/// Those this many seconds after another are still about the same collapse.
+const AFTER: f64 = 8.0;
 /// Seconds between creaks.
 const CREAK: f32 = 0.6;
 /// Those this close together are about the same thing, in blocks.
@@ -119,7 +121,13 @@ impl Sim {
         }
         for creak in self.creaks.extract_if(.., |c| c.left <= 0.0).collect::<Vec<_>>() {
             self.last_fall = Some((creak.at, self.time));
-            self.let_fall(creak.at);
+            // With something right under it, it would only land where it was, and still be overloaded.
+            let below = self.world.at(creak.at - IVec3::Y);
+            if below.is_some_and(|b| b.is_solid()) {
+                self.shatter(creak.at)
+            } else {
+                self.let_fall(creak.at)
+            }
             // The rest may hold without it. It's looked at again first.
             self.creaks.retain(|c| off(c.at, creak.at).as_vec3().length() >= TOGETHER);
         }
@@ -141,14 +149,16 @@ impl Sim {
         // What's propped up by now, or has less on it, is safe.
         let is_there = |at: IVec3| verdict.acts.contains(&ChunkPos::of_block(at.x, at.z));
         self.creaks.retain(|c| !is_there(c.at) || verdict.breaking.iter().any(|(p, _)| near(*p, c.at)));
-        for (p, _) in verdict.breaking {
+        // Some may have come off since that was worked out.
+        let is_left = |p: IVec3| self.world.at(p).is_some_and(|b| b.bearing().is_some());
+        let breaking: Vec<_> = verdict.breaking.into_iter().filter(|(p, _)| is_left(*p)).collect();
+        for (p, _) in breaking {
             if let Some(creak) = self.creaks.iter_mut().find(|c| near(c.at, p)) {
                 // Something else may be the worst by now.
                 creak.at = p;
                 continue;
             }
-            let going_on =
-                self.last_fall.is_some_and(|(at, time)| near(p, at) && self.time - time < f64::from(8.0 * NEXT));
+            let going_on = self.last_fall.is_some_and(|(at, time)| near(p, at) && self.time - time < AFTER);
             self.creaks.push(Creak { at: p, left: if going_on { NEXT } else { WARNING }, until_heard: 0.0 });
         }
     }
