@@ -4,7 +4,7 @@
 
 use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::noise::{hash01, noise_over};
+use crate::noise::{hash01, mix, noise_over, smoothstep};
 
 /// How high layers are folded, and about how wide the folds are, in blocks: from whole regions down to a hillside.
 const FOLDS: [(f32, f32); 3] = [(110.0, 600.0), (22.0, 110.0), (2.5, 24.0)];
@@ -58,6 +58,15 @@ impl Column {
     }
 }
 
+/// How hard the layer at a y is, from -1 to 1. Caves are wider where it's soft, and hard ones stick out of their walls.
+pub(crate) fn hardness(column: &Column, y: i32) -> f32 {
+    let at = (y as f32 - column.fold) / THIN;
+    let of = |i: i32| 2.0 * hash01(column.seed ^ 0x60E0, i, 0) - 1.0;
+    let (i, along) = (at.floor() as i32, at - at.floor());
+    // It changes quickly between them.
+    mix([of(i), of(i + 1)], smoothstep(0.7, 1.0, along))
+}
+
 /// What a block of the ground is made of, if that's stone.
 pub(crate) fn instead(seed: u32, (x, y, z): (i32, i32, i32), block: Block) -> Block {
     if block == Block::Stone { Column::new(seed, x, z).at(y) } else { block }
@@ -97,5 +106,12 @@ mod tests {
         let like = |dx: i32, dy: i32| places().filter(|&(x, y)| at(x, y) == at(x + dx, y + dy)).count();
         assert!(like(1, 0) > like(0, 1), "they're flat rather than upright");
         assert!(like(1, 0) < places().count() - 100, "they aren't quite flat");
+    }
+
+    #[test]
+    fn some_layers_are_harder_than_others() {
+        let all: Vec<_> = (0..200).map(|y| hardness(&Column::new(1, 40, 40), y)).collect();
+        assert!(all.iter().all(|h| (-1.0..=1.0).contains(h)));
+        assert!(all.iter().any(|&h| h < -0.5) && all.iter().any(|&h| h > 0.5));
     }
 }

@@ -17,6 +17,7 @@ mod donut;
 mod dragons;
 mod drops;
 mod ecology;
+mod edit;
 mod engines;
 mod falling;
 mod far;
@@ -66,6 +67,8 @@ const SEED: u32 = 1;
 
 const USAGE: &str = "\
 usage: taiga
+       taiga play FILE.taiga
+       (opens that world right away)
        taiga --screenshot FILE.png [--at X,Z] [--look YAW,PITCH] [--save FILE] [--land FILE] [--eye X,Y,Z] [--hour HOUR] [--snow LAYERS] [--grass HOURS] [--dig PROGRESS] [--walk SECONDS] [--warmth WARMTH] [--asleep SECONDS] [--out-for SECONDS] [--carry ITEM,...] [--wear ITEM,...] [--view-distance BLOCKS] [--field-of-view DEGREES] [--low-graphics true] [--time FRAMES] [--frames COUNT,SPEED] [--hud play|inventory|map|pause|menu|new|hardcore|cheats|named|taken|load|join|version|password|wrong|open|settings|controls] [--group GROUP] [--search TEXT] [--only-makeable true] [--cursor X,Y] [--zoom-out STEPS] [--waypoints X,Z,SIGN,NAME;...] [--edit-waypoint INDEX] [--size WIDTH,HEIGHT] [--animals KIND,X[@Y],Z,YAW[,HEALTH,SECONDS_SINCE_HIT];...] [--friends X[@Y],Z,YAW,PITCH,stand|walk|crouch|creep|dig|use[,ITEM...];...] [--friends-cast SECONDS] [--boats X,Z,YAW,wood|hide,LAYOUT;...] [--last-put BLOCK,X,Y,Z,X,Y,Z;...|@FILE] [--last-wait SECONDS] [--walker-last true] [--moment HOUR] [--weather clear|cloudy|overcast|drizzle|rain|light snow|snow|storm|blizzard] [--ground X,Z,X,Z] [--write FILE] [--globe-far DISTANCE]
        (draws one frame without a window; look is in degrees, and progress from 0 to 1)
        taiga --sounds FOLDER
@@ -93,7 +96,13 @@ fn number<T: std::str::FromStr>(args: &[String], i: usize, or: T) -> T {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        app::run();
+        app::run(None);
+        return;
+    }
+    if let [command, file] = &args[..]
+        && command == "play"
+    {
+        app::run(Some(file.as_ref()));
         return;
     }
     if let [option, folder] = &args[..]
@@ -161,6 +170,15 @@ fn main() {
         }
         return;
     }
+    if args[0] == "edit"
+        && let Some(result) = edit::run(&args[1..])
+    {
+        if let Err(error) = result {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if args[0] == "donut"
         && let Some(options) = donut::Options::parse(&args[1..])
     {
@@ -173,7 +191,7 @@ fn main() {
     match screenshot::Options::parse(&args) {
         Some(mut options) => screenshot::take(&mut options),
         None => {
-            let more = [donut::USAGE, scout::USAGE, house::USAGE, depths::USAGE].join("\n       ");
+            let more = [donut::USAGE, scout::USAGE, house::USAGE, edit::USAGE, depths::USAGE].join("\n       ");
             eprintln!("{USAGE}\n       {more}");
             std::process::exit(2);
         }

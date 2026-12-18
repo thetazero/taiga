@@ -42,14 +42,20 @@ const SCROLL_STEP: f32 = 40.0;
 /// How fast the view behind the main menu turns, in radians per second.
 const MENU_TURN: f32 = 0.02;
 
-pub fn run() {
+/// Play, from the main menu, or in this world right away.
+pub fn run(world: Option<&Path>) {
+    // Before it goes to another folder.
+    let world = world.map(|file| std::path::absolute(file).expect("it's the name of a file"));
     let earlier = kept::go_there();
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE), &earlier);
     let mut app = App::new(settings, Identity::load(&earlier), Audio::new());
-    if let Some(world) = std::env::var_os("TAIGA_OPEN") {
-        app.start(Start::Load(world.into())).expect("couldn't open that world");
+    if let Some(file) = world
+        && let Err(error) = app.start(Start::Load(file.clone()))
+    {
+        eprintln!("couldn't open {}: {error}", file.display());
+        std::process::exit(1);
     }
     event_loop.run_app(&mut app).expect("the window failed");
 }
