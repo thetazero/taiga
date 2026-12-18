@@ -350,7 +350,12 @@ fn rare_caves_go_deep() {
     // Only through the cave, so that it's not by some other way.
     let caves = caves::near(1, mouth.x, mouth.z, 1);
     let cave = caves.iter().find(|c| c.mouth == mouth).expect("it starts in one");
-    let mut stands = |p: IVec3| at(p - IVec3::Y).is_solid() && !at(p).is_solid() && !at(p + IVec3::Y).is_solid();
+    let mut stands = |p: IVec3| {
+        let [under, here, over] = [-1, 0, 1].map(|y| at(p + IVec3::Y * y));
+        // In the lower part of a block of ice that's less than a whole one.
+        let on_floor = under.is_solid() && !under.is_low_ice() && !here.is_solid();
+        (on_floor || here.is_low_ice()) && !over.is_solid()
+    };
     let mut seen = HashSet::from([mouth]);
     let mut next = vec![mouth];
     while let Some(from) = next.pop() {
@@ -362,7 +367,11 @@ fn rare_caves_go_deep() {
             }
         }
     }
-    let floors = cells().filter(|&p| stands(p)).collect::<Vec<_>>();
+    // On top of rocks and ice, where there are any.
+    let spans = system.hollows.iter().flat_map(|(&at, spans)| spans.iter().map(move |&s| (at, s)));
+    let floors =
+        spans.filter_map(|((x, z), [floor, _])| (floor..floor + 2).map(|y| IVec3::new(x, y, z)).find(|&p| stands(p)));
+    let floors: Vec<_> = floors.collect();
     let walked = floors.iter().filter(|p| seen.contains(p)).count();
     assert!(walked * 5 > floors.len() * 4, "{walked} of {}", floors.len());
     assert!(seen.iter().any(|p| p.y < 25), "it goes deep");

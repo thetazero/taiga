@@ -5,6 +5,7 @@
 //! All of it is under so much rock that nothing gets in from above, and everything but a few shafts can be walked.
 
 use crate::animals::Random;
+use crate::areas::{self, Area};
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::generate::{ground, under_bridge};
@@ -69,8 +70,8 @@ const SPIDERS: [u32; 2] = [3, 5];
 const NESTS_APART: f32 = 45.0;
 /// How likely one lives by itself in any other place.
 const LONERS: f32 = 0.08;
-/// Dripstone is kept apart by having at most one per square cell this wide.
-const DRIPS: i32 = 5;
+/// How far around a column it's looked at how high the floor is for the ice on it, in blocks.
+const AROUND_IT: i32 = 2;
 /// How far from the middle of a nest webs are.
 const WEBS: f32 = 12.0;
 
@@ -121,6 +122,17 @@ pub struct System {
     /// The middles of the halls, on their floors.
     pub hall_middles: Vec<IVec3>,
     pub nests: Vec<SpiderNest>,
+    /// The columns that one can walk by from place to place.
+    ways: HashSet<(i32, i32)>,
+}
+
+/// What's in a hollow column besides what lies on its floor.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+struct Filled {
+    /// What stands on the floor, and how many blocks of it. Then how many layers of ice there are on top.
+    on: Option<Block>,
+    up: i32,
+    layers: u8,
 }
 
 impl System {
@@ -133,6 +145,7 @@ impl System {
             halls: self.halls.iter().map(|(&(x, z), &floor)| ((x + by.x, z + by.y), floor)).collect(),
             hall_middles: self.hall_middles.iter().map(|&p| p + by3).collect(),
             nests: self.nests.iter().map(|n| SpiderNest { at: n.at + by3, ..*n }).collect(),
+            ways: self.ways.iter().map(|&(x, z)| (x + by.x, z + by.y)).collect(),
         }
     }
 
@@ -143,22 +156,26 @@ impl System {
             let Some(spans) = self.hollows.get(&(x, z)) else { continue };
             for &[floor, ceiling] in spans {
                 (floor..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Air));
-                let (ground, lying) = floor_on(seed, (x, z), floor);
+                let (ground, lying) = self.floor_on(seed, (x, z), floor);
                 if ground != Block::Stone && self.gathers((x, z), floor) && chunk.get(cx, floor - 1, cz) == Block::Stone
                 {
                     chunk.set(cx, floor - 1, cz, ground);
                 }
-                let [up, down] = self.dripstone(seed, (x, z), [floor, ceiling]);
-                (floor..floor + up).for_each(|y| chunk.set(cx, y, cz, Block::Stone));
-                (ceiling + 1 - down..=ceiling).for_each(|y| chunk.set(cx, y, cz, Block::Stone));
-                if up > 0 {
-                    chunk.set(cx, floor - 1, cz, Block::Stone);
-                } else if let Some(lying) = lying {
+                let filled = self.filled(seed, (x, z), [floor, ceiling]);
+                let Filled { on, up, layers } = filled;
+                let low = floor + up;
+                (floor..low).for_each(|y| chunk.set(cx, y, cz, on.unwrap_or_default()));
+                if layers > 0 {
+                    chunk.set(cx, low, cz, Block::of_ice(layers));
+                }
+                if let Some(lying) = lying.filter(|_| filled.is_bare()) {
                     chunk.set(cx, floor, cz, lying);
                 }
-                let [low, high] = [floor + up, ceiling - down];
-                for (y, block) in self.webs(seed, (x, z), floor, [low, high]).into_iter().flatten() {
-                    chunk.set(cx, y, cz, block);
+                for (y, block) in self.webs(seed, (x, z), floor, [low, ceiling]).into_iter().flatten() {
+                    // Not in low ice.
+                    if y > low || layers == 0 {
+                        chunk.set(cx, y, cz, block);
+                    }
                 }
             }
         }
@@ -177,9 +194,9 @@ impl System {
         let columns = (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
         let spans = columns.filter_map(|at| Some((at, self.hollows.get(&at)?)));
         let all = spans.flat_map(|(at, spans)| spans.iter().map(move |&span| (at, span)));
-        all.filter(|&(at, span)| self.dripstone(seed, at, span)[0] == 0)
+        all.filter(|&(at, span)| self.filled(seed, at, span).is_bare())
             .map(|((x, z), [y, _])| {
-                let fungi = floor_on(seed, (x, z), y).1 == Some(Block::CaveFungus);
+                let fungi = self.floor_on(seed, (x, z), y).1 == Some(Block::CaveFungus);
                 caves::Floor { at: IVec3::new(x, y, z), fungi }
             })
             .collect()
@@ -207,33 +224,59 @@ impl System {
         [on_floor.map(|b| (low, b)), hangs.then_some((high, Block::Web)), farther.then_some((high - 1, Block::Web))]
     }
 
-    /// How high the rock is that stands on the floor of a column, and how far down it hangs from the ceiling. Both are only
-    /// in halls, and not in the middle, where one walks.
-    fn dripstone(&self, seed: u32, (x, z): (i32, i32), [floor, ceiling]: Span) -> [i32; 2] {
-        if self.halls.get(&(x, z)) != Some(&floor) {
-            return [0; 2];
-        }
+    /// What stands on the floor of a column. Only ice is where one walks through.
+    fn filled(&self, seed: u32, at: (i32, i32), [floor, ceiling]: Span) -> Filled {
+        let walks = self.ways.contains(&at);
         let room = ceiling + 1 - floor;
-        // Each is in the middle of a cell, more or less, and the columns around that have some of it.
-        let (cell_x, cell_z) = (x.div_euclid(DRIPS), z.div_euclid(DRIPS));
-        let random = |salt: u32| place_hash01(seed ^ 0xD21 ^ (salt << 12), cell_x * DRIPS, cell_z * DRIPS);
-        let middle = [random(1), random(2)].map(|r| 1 + (r * (DRIPS - 2) as f32) as i32);
-        let off = (x - cell_x * DRIPS - middle[0]).abs() + (z - cell_z * DRIPS - middle[1]).abs();
-        let share = [1.0, 0.35, 0.0][off.min(2) as usize] * room as f32;
-        let long = |chance: f32, most: f32, salt: u32| {
-            if random(salt) < chance { (mix([0.3, 1.0], random(salt + 1)) * most * share).round() as i32 } else { 0 }
-        };
-        // What drips from the ceiling is what grows on the floor.
-        let (down, up) = (long(0.5, 0.5, 3), if random(3) < 0.5 { long(0.6, 0.35, 5) } else { 0 });
-        // They don't meet: so thin a pillar would be crushed.
-        let up = up.min(room - 1);
-        [up, down.min(room - 1 - up)]
+        match areas::at(seed, at.0, at.1) {
+            Area::Fallen if !walks => {
+                let up = areas::rocks(seed, at, room);
+                // They're of what's right over them.
+                let on = (up > 0).then(|| rock::Column::new(seed, at.0, at.1).at(ceiling + 2));
+                Filled { on, up, layers: 0 }
+            }
+            Area::Ice => {
+                let layers = areas::ice(seed, at, room, walks, self.around(at, floor));
+                let up = layers / 8;
+                Filled { on: (up > 0).then_some(Block::IceBlock), up, layers: (layers % 8) as u8 }
+            }
+            _ => Filled::default(),
+        }
+    }
+
+    /// How far a floor is under those around it, on average, and how much of what's around is rock.
+    fn around(&self, (x, z): (i32, i32), floor: i32) -> (f32, f32) {
+        let around = (-AROUND_IT..=AROUND_IT).flat_map(|dx| (-AROUND_IT..=AROUND_IT).map(move |dz| (x + dx, z + dz)));
+        let (mut higher, mut open, mut all) = (0, 0, 0);
+        for at in around {
+            all += 1;
+            let mut spans = self.hollows.get(&at).into_iter().flatten();
+            if let Some(beside) = spans.find(|s| s[0] <= floor + 2 && s[1] > floor) {
+                open += 1;
+                higher += (beside[0] - floor).clamp(-3, 3);
+            }
+        }
+        (higher as f32 / open.max(1) as f32, 1.0 - open as f32 / all as f32)
+    }
+
+    /// What a floor that's this high is made of, and what's on it: not the same on every level.
+    fn floor_on(&self, seed: u32, (x, z): (i32, i32), floor: i32) -> (Block, Option<Block>) {
+        let area = areas::at(seed, x, z);
+        let (ground, lying) = caves::floor(seed ^ (floor as u32 / 8) << 8, x, z, area == Area::Fungi);
+        match area {
+            // It's too cold for fungi.
+            Area::Ice => (ground, lying.filter(|&b| b != Block::CaveFungus)),
+            Area::Fallen => (Block::Gravel, lying),
+            _ => (ground, lying),
+        }
     }
 }
 
-/// What a floor that's this high is made of, and what's on it: not the same on every level.
-fn floor_on(seed: u32, (x, z): (i32, i32), floor: i32) -> (Block, Option<Block>) {
-    caves::floor(seed ^ (floor as u32 / 8) << 8, x, z)
+impl Filled {
+    /// Whether nothing stands on the floor.
+    fn is_bare(&self) -> bool {
+        self.up == 0 && self.layers == 0
+    }
 }
 
 /// The systems that may reach into a square, given its lowest corner and its width.
@@ -425,7 +468,8 @@ impl<'a> Digger<'a> {
         let hall_middles =
             halls.map(|p| self.middle(p).unwrap_or(p.at.extend(p.floor as f32).xzy().as_ivec3())).collect();
         let nests = self.settle_spiders(way_down);
-        Some(System { mouth: self.mouth, hollows: self.hollows, halls: self.halls, hall_middles, nests })
+        let Self { mouth, hollows, halls, ways, .. } = self;
+        Some(System { mouth, hollows, halls, hall_middles, nests, ways })
     }
 
     /// Nests in some of the halls from a place on, and spiders that live alone in other places.
@@ -805,6 +849,9 @@ impl<'a> Digger<'a> {
             // It's narrow all the way down, until there's a hall.
             _ if a.floor.max(b.floor) > GALLERIES => (mix([2.6, 1.6], narrow), mix([3.4, 6.5], narrow * narrow)),
             r if r < SQUEEZES => (1.5, 2.8),
+            _ if areas::at(self.seed, middle.x, middle.y) == Area::Clefts => {
+                (mix([2.3, 1.8], narrow), mix([8.0, 15.0], narrow))
+            }
             _ => (mix([3.8, 2.2], narrow), mix([4.4, 8.0], narrow * narrow)),
         };
         let sways = [random(2) - 0.5, random(3) - 0.5].map(|r| r * (0.5 * sloping).min(9.0));
@@ -867,16 +914,21 @@ impl<'a> Digger<'a> {
             (place.at + off * place.radius, place.radius * (0.55 + 0.25 * random(i + 6)))
         };
         let lobes = [(place.at, place.radius * 0.85), lobe(0), lobe(1)];
+        let area = areas::at(self.seed, at.x, at.y);
+        // Where it came down, more of it lies there, and is missing from the ceiling.
+        let (heaped, uneven) = if area == Area::Fallen { (2.0, 0.6) } else { (1.0, 0.35) };
         columns(place.at, place.at, place.radius * 1.9, |p| {
-            let out = lobes.iter().map(|(at, radius)| p.distance(*at) / radius).fold(f32::MAX, f32::min);
+            let q = if area == Area::Clefts { areas::squeezed(self.seed, place.at, p) } else { p };
+            let out = lobes.iter().map(|(at, radius)| q.distance(*at) / radius).fold(f32::MAX, f32::min);
             if out > 1.5 {
                 return Vec::new();
             }
             let level = place.floor as f32 + self.relief(p);
             // Rock that came down lies in heaps, most of it by the walls.
-            let heaps =
-                noise_over(salt ^ 4, p.x, p.y, 9.0).max(0.0) * (0.5 + noise_over(salt ^ 5, p.x, p.y, 5.0)).max(0.0);
-            let high = place.height * (1.0 + 0.35 * noise_over(salt ^ 6, p.x, p.y, 14.0));
+            let heaps = heaped
+                * noise_over(salt ^ 4, p.x, p.y, 9.0).max(0.0)
+                * (0.5 + noise_over(salt ^ 5, p.x, p.y, 5.0)).max(0.0);
+            let high = place.height * (1.0 + uneven * noise_over(salt ^ 6, p.x, p.y, 14.0));
             self.worn(p, detail, |ragged| {
                 let out = out / (1.0 + ragged / place.radius);
                 let floor = level + 0.28 * place.radius * out.powi(3) * (0.5 + heaps) + 1.5 * heaps;
@@ -1010,6 +1062,17 @@ fn add(spans: &mut Vec<Span>, span: Span) {
 mod tests {
     use super::*;
 
+    fn empty() -> System {
+        System {
+            mouth: IVec3::ZERO,
+            hollows: HashMap::default(),
+            halls: HashMap::default(),
+            hall_middles: Vec::new(),
+            nests: Vec::new(),
+            ways: HashSet::default(),
+        }
+    }
+
     #[test]
     fn what_is_too_low_to_be_in_is_not_hollow() {
         assert_eq!(runs(0, 12, |y| [0, 1, 2, 5, 8, 9].contains(&y)), [[0, 2], [8, 9]]);
@@ -1020,8 +1083,8 @@ mod tests {
     #[test]
     fn gravel_gathers_only_where_it_is_lowest() {
         let hollows = HashMap::from_iter([((0, 0), vec![[20, 25]]), ((1, 0), vec![[21, 26]]), ((2, 0), vec![[5, 9]])]);
-        let (halls, hall_middles) = (HashMap::default(), Vec::new());
-        let system = System { mouth: IVec3::ZERO, hollows, halls, hall_middles, nests: Vec::new() };
+        let halls = HashMap::default();
+        let system = System { hollows, halls, ..empty() };
         assert!(system.gathers((0, 0), 20));
         assert!(!system.gathers((1, 0), 21), "it would fall down to the side");
     }
@@ -1036,26 +1099,13 @@ mod tests {
     }
 
     #[test]
-    fn dripstone_never_makes_a_thin_pillar() {
-        let columns = || (0..60).flat_map(|x| (0..60).map(move |z| (x, z)));
-        let halls = columns().map(|at| (at, 20)).collect();
-        let (hollows, hall_middles) = (HashMap::default(), Vec::new());
-        let system = System { mouth: IVec3::ZERO, hollows, halls, hall_middles, nests: Vec::new() };
-        let of = |(x, z)| system.dripstone(1, (x, z), [20, 20 + (x + z) % 12]);
-        assert!(columns().all(|at| of(at)[0] + of(at)[1] <= (at.0 + at.1) % 12));
-        assert!(columns().any(|at| of(at)[0] > 1) && columns().any(|at| of(at)[1] > 1));
-        assert_eq!(system.dripstone(1, (5000, 0), [20, 30]), [0; 2], "it's not in a hall");
-    }
-
-    #[test]
     fn webs_are_only_in_nests_and_denser_in_the_middle() {
         let halls = (0..40).flat_map(|x| (0..40).map(move |z| ((x, z), 20))).collect();
         let nests = vec![
             SpiderNest { at: IVec3::new(20, 20, 20), spiders: 4 },
             SpiderNest { at: IVec3::new(3, 20, 3), spiders: 1 },
         ];
-        let (mouth, hollows) = (IVec3::ZERO, HashMap::default());
-        let system = System { mouth, hollows, halls, hall_middles: Vec::new(), nests };
+        let system = System { halls, nests, ..empty() };
         let count = |range: std::ops::Range<f32>| {
             let cells = (0..40).flat_map(|x| (0..40).map(move |z| (x, z)));
             let cells = cells.filter(|&(x, z)| range.contains(&((x - 20) as f32).hypot((z - 20) as f32)));

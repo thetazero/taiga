@@ -4,6 +4,7 @@
 pub mod action;
 mod air;
 pub mod animals;
+pub mod areas;
 pub mod background;
 #[cfg(test)]
 mod bandwidth;
