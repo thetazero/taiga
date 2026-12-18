@@ -25,7 +25,7 @@ impl Block {
 }
 
 /// The layers in a column.
-pub(crate) struct Column {
+pub struct Column {
     seed: u32,
     /// How much higher they are here.
     fold: f32,
@@ -34,7 +34,7 @@ pub(crate) struct Column {
 }
 
 impl Column {
-    pub fn new(seed: u32, x: i32, z: i32) -> Self {
+    pub(crate) fn new(seed: u32, x: i32, z: i32) -> Self {
         let (fx, fz) = (x as f32, z as f32);
         let noise = |salt: u32, across: f32| noise_over(seed ^ 0x60C0 ^ salt, fx, fz, across);
         let fold = (0..).zip(FOLDS).map(|(i, (high, across))| high * noise(i, across)).sum();

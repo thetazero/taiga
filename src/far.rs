@@ -15,16 +15,22 @@ use taiga_sim::{Block, ChunkPos, Land};
 
 /// How far you can see at most, in blocks.
 pub const MAX_DISTANCE: f32 = 4096.0;
-/// Cells along the side of a tile.
-const CELLS: i32 = 64;
+/// Cells along the side of a tile: few enough that little of what's drawn is out of sight.
+const CELLS: i32 = 32;
 /// Width of the cells of the finest tiles, in blocks: as wide as a tree's, so each can show its tree.
 const FINEST: i32 = TREE_CELL;
 /// Each level's cells are twice as wide as the one before's.
 const COARSEST_LEVEL: u32 = 3;
+/// Where land is steep, cells are split into this many along each side, or cliffs would look like slabs.
+const PARTS: i32 = 4;
+/// How much higher land must be than next to it for that, in widths of a cell.
+const STEEP: f32 = 1.0;
 /// A tile nearer than this many times its width is split into four finer ones.
-const SPLIT: f32 = 1.5;
+const SPLIT: f32 = 3.0;
 /// The same with low graphics.
-const LOW_SPLIT: f32 = 0.5;
+const LOW_SPLIT: f32 = 1.0;
+/// Within this many blocks of where it starts, some of the far view shows between chunks: see `near_samples` in the shader.
+pub const OVERLAP: f32 = 40.0;
 /// Deep water freezes later: these are told apart, in blocks.
 pub const DEPTHS: [i32; 3] = [1, 4, 8];
 /// Ice looks different in stages: from how thick to how thick, in blocks, it starts to show, then carries, then turns white.
@@ -34,13 +40,16 @@ pub const ICE_THICK: [f32; 2] = [0.55, 0.85];
 /// `color[3]` of trees that turn in autumn, and how much lower it is on the sides of any tree.
 pub const TURNS: u8 = 200;
 pub const TREE_SIDE: u8 = 64;
+/// `color[3]` of rock on cliffs, where no snow stays, and what that is on their sides.
+const ROCK: u8 = 254;
+pub const ROCK_SIDE: u8 = 215;
 /// Added to water's `color[3]` where it steps down.
 pub const WATER_SIDE: u8 = 4;
 const THREADS: usize = 4;
 /// Few enough that the nearest tiles still come first when the player moves.
-const MAX_PENDING: usize = 8;
+const MAX_PENDING: usize = 16;
 /// Uploading a lot at once would be felt.
-const UPLOADS_PER_FRAME: usize = 2;
+const UPLOADS_PER_FRAME: usize = 4;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -49,6 +58,31 @@ pub struct Vertex {
     /// sRGB, and for water, which of `DEPTHS` it's like, with `WATER_SIDE` added where it steps down, or for land, from 128 up to 255 for the more snow stays on it.
     /// Some of the values for trees also say that they turn in autumn: see the shader.
     pub color: [u8; 4],
+}
+
+/// What's drawn of a tile, by which of `FACES` it is, so that what faces away from the eye can be left out.
+#[derive(Default)]
+pub struct Mesh([Vec<Vertex>; FACES.len()]);
+
+impl Mesh {
+    pub fn vertices(&self) -> Vec<Vertex> {
+        self.0.concat()
+    }
+
+    /// How many faces there are of each of `FACES`, one after another.
+    pub fn counts(&self) -> [u32; FACES.len()] {
+        std::array::from_fn(|i| self.0[i].len() as u32 / 4)
+    }
+}
+
+/// Which of `FACES` can be seen on anything inside of a box.
+pub fn facing((min, max): (Vec3, Vec3), eye: Vec3) -> [bool; FACES.len()] {
+    FACES.map(|(dir, ..)| {
+        let dir = dir.as_vec3();
+        // Of the planes that face this way, the eye is most in front of the one farthest back.
+        let back = if dir.element_sum() > 0.0 { min } else { max };
+        (eye - back).dot(dir) > 0.0
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -125,7 +159,7 @@ pub struct Far<T> {
     /// How many of the land's edits are known, and the tiles that don't show them yet.
     edits: usize,
     stale: HashSet<TilePos>,
-    meshes: Workers<TilePos, Vec<Vertex>>,
+    meshes: Workers<TilePos, Mesh>,
     center: Option<ChunkPos>,
     /// How far there are any, in blocks.
     distance: f32,
@@ -157,7 +191,7 @@ impl<T> Far<T> {
     }
 
     /// Catch up with where the player is, and how far they see. Doesn't block.
-    pub fn update(&mut self, center: ChunkPos, distance: f32, low: bool, mut upload: impl FnMut(&[Vertex]) -> T) {
+    pub fn update(&mut self, center: ChunkPos, distance: f32, low: bool, mut upload: impl FnMut(&Mesh) -> T) {
         let from = Vec2::new(center.x as f32 + 0.5, center.z as f32 + 0.5) * taiga_sim::chunk::SIZE as f32;
         let split = if low { LOW_SPLIT } else { SPLIT };
         let mut changed = self.center != Some(center) || self.distance != distance || self.split != split;
@@ -172,9 +206,9 @@ impl<T> Far<T> {
             self.wanted.sort_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
         }
         for _ in 0..UPLOADS_PER_FRAME {
-            let Some((pos, vertices)) = self.meshes.made() else { break };
+            let Some((pos, mesh)) = self.meshes.made() else { break };
             self.pending.remove(&pos);
-            self.tiles.insert(pos, upload(&vertices));
+            self.tiles.insert(pos, upload(&mesh));
             changed = true;
         }
         let edits = self.land.edits_unless_busy(self.edits);
@@ -200,6 +234,8 @@ impl<T> Far<T> {
             }
             // Those are big: much of one can be out of sight.
             shown.retain(|tile| tile.distance(from) < distance);
+            // Nearest first, so that the GPU can skip what they hide.
+            shown.sort_by(|a, b| a.distance(from).total_cmp(&b.distance(from)));
             self.shown = shown;
             let keep: HashSet<_> = self.wanted.iter().chain(&self.shown).copied().collect();
             self.tiles.retain(|pos, _| keep.contains(pos));
@@ -246,6 +282,105 @@ impl<T> Far<T> {
 struct Cell {
     top: f32,
     color: [u8; 4],
+    /// How high the land is, without the tree on it.
+    ground: f32,
+}
+
+impl Cell {
+    /// What's in the middle of a square, given its lowest corner. Trees fill it, unless they're drawn by themselves.
+    fn new(land: &Land, x: i32, z: i32, width: i32, trees: bool) -> Self {
+        let (x, z) = (x + width / 2, z + width / 2);
+        if trees
+            && let Some(tree) = land.tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))
+            && tree.height >= FULL_GROWN
+            && let Some(color) = leaves(tree.species)
+        {
+            let ground = (tree.y + 1) as f32;
+            // Not its full height, because it fills the cell.
+            return Self { top: ground + tree.height as f32 * 0.75, color, ground };
+        }
+        let (y, block) = land.top(x, z);
+        let level = land.level(x, z);
+        let (top, color) =
+            if y < level { (level as f32 + 0.875, water(level - y, block)) } else { ((y + 1) as f32, color(block)) };
+        Self { top, color, ground: top }
+    }
+
+    /// With land only as high as whole blocks that are this wide, so that there are fewer steps, and none are thin.
+    fn snapped(self, width: i32) -> Self {
+        let width = width as f32;
+        if self.is_land() { Self { top: (self.top / width).round() * width, ..self } } else { self }
+    }
+
+    /// Whether what's under it shows where it's steep.
+    fn is_land(&self) -> bool {
+        self.color[3] == 255
+    }
+}
+
+/// Whether land with this next to it, as wide, is drawn in smaller parts.
+fn is_steep(ground: f32, beside: f32, width: i32) -> bool {
+    (ground - beside).abs() >= STEEP * width as f32
+}
+
+/// A tile's cells, with one more on each side, to know how far down the edges go.
+struct Cells {
+    whole: Vec<Cell>,
+    /// Those that are steep, in parts.
+    split: Vec<Option<[Cell; (PARTS * PARTS) as usize]>>,
+}
+
+impl Cells {
+    fn new(land: &Land, origin: IVec3, width: i32) -> Self {
+        let trees = width != TREE_CELL;
+        let all = || (-1..=CELLS).flat_map(|x| (-1..=CELLS).map(move |z| (x, z)));
+        let corner = |x: i32, z: i32| (origin.x + x * width, origin.z + z * width);
+        let sample = |(x, z)| {
+            let (x, z) = corner(x, z);
+            Cell::new(land, x, z, width, trees)
+        };
+        let mut cells = Self { whole: all().map(sample).collect(), split: Vec::new() };
+        let part = width / PARTS;
+        let split = |(x, z)| {
+            let ground = cells.whole(x, z).ground;
+            let mut beside = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().map(|(dx, dz)| (x + dx, z + dz));
+            let is_split = beside.any(|(x, z)| is_inside(x, z, 1) && is_steep(ground, cells.whole(x, z).ground, width));
+            let (x, z) = corner(x, z);
+            is_split.then(|| {
+                std::array::from_fn(|i| {
+                    let i = i as i32;
+                    Cell::new(land, x + i / PARTS * part, z + i % PARTS * part, part, trees).snapped(part)
+                })
+            })
+        };
+        cells.split = all().map(split).collect();
+        cells
+    }
+
+    fn index(x: i32, z: i32) -> usize {
+        ((x + 1) * (CELLS + 2) + z + 1) as usize
+    }
+
+    fn whole(&self, x: i32, z: i32) -> Cell {
+        self.whole[Self::index(x, z)]
+    }
+
+    fn is_split(&self, x: i32, z: i32) -> bool {
+        self.split[Self::index(x, z)].is_some()
+    }
+
+    /// What's at a part, counted from the tile's corner.
+    fn part(&self, x: i32, z: i32) -> Cell {
+        let index = Self::index(x.div_euclid(PARTS), z.div_euclid(PARTS));
+        let part = x.rem_euclid(PARTS) * PARTS + z.rem_euclid(PARTS);
+        self.split[index].as_ref().map_or(self.whole[index], |parts| parts[part as usize])
+    }
+}
+
+/// Whether a cell is in the tile, or this close to it.
+fn is_inside(x: i32, z: i32, margin: i32) -> bool {
+    let range = -margin..CELLS + margin;
+    range.contains(&x) && range.contains(&z)
 }
 
 /// The color of a block from far away.
@@ -279,61 +414,36 @@ fn shaded([r, g, b, a]: [u8; 4], light: f32) -> [u8; 4] {
     [r, g, b, a]
 }
 
-fn mesh(land: &Land, tile: TilePos) -> Vec<Vertex> {
+fn mesh(land: &Land, tile: TilePos) -> Mesh {
     let width = tile.cell();
     let origin = IVec3::new(tile.x, 0, tile.z) * tile.width();
     let fine = width == TREE_CELL;
 
-    // One more cell on each side, to know how far down the edges go.
-    let cells: Vec<Cell> = (-1..=CELLS)
-        .flat_map(|x| (-1..=CELLS).map(move |z| (x, z)))
-        .map(|(x, z)| {
-            let (x, z) = (origin.x + x * width + width / 2, origin.z + z * width + width / 2);
-            if !fine
-                && let Some(tree) = land.tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))
-                && tree.height >= FULL_GROWN
-                && let Some(color) = leaves(tree.species)
-            {
-                // Not its full height, because it fills the cell.
-                return Cell { top: (tree.y + 1) as f32 + tree.height as f32 * 0.75, color };
-            }
-            let (y, block) = land.top(x, z);
-            let level = land.level(x, z);
-            if y < level {
-                Cell { top: level as f32 + 0.875, color: water(level - y, block) }
-            } else {
-                Cell { top: (y + 1) as f32, color: color(block) }
-            }
-        })
-        .collect();
-    let cell = |x: i32, z: i32| cells[((x + 1) * (CELLS + 2) + z + 1) as usize];
-    let corner = |x: i32, z: i32, y: f32| Vec3::new((origin.x + x * width) as f32, y, (origin.z + z * width) as f32);
+    let cells = Cells::new(land, origin, width);
+    let part = width / PARTS;
+    // Of a part, or of a whole cell, where that's `PARTS` times as much.
+    let corner = |x: i32, z: i32, y: f32| Vec3::new((origin.x + x * part) as f32, y, (origin.z + z * part) as f32);
 
-    let mut out = Vec::new();
+    let mut out = Mesh::default();
     for x in 0..CELLS {
         // Tops: cells in a row that look the same are one face.
-        let mut z = 0;
-        while z < CELLS {
-            let this = cell(x, z);
-            let start = z;
-            while z < CELLS && cell(x, z) == this {
-                z += 1;
-            }
-            add_face(&mut out, 0, corner(x, start, this.top), corner(x + 1, z, this.top), this.color);
+        for (start, end) in runs(CELLS, |z| (!cells.is_split(x, z)).then(|| cells.whole(x, z))) {
+            let this = cells.whole(x, start);
+            let (min, max) =
+                (corner(x * PARTS, start * PARTS, this.top), corner((x + 1) * PARTS, end * PARTS, this.top));
+            add_face(&mut out, 0, min, max, this.color);
         }
-        for z in 0..CELLS {
-            let this = cell(x, z);
-            for (face, (dir, ..)) in FACES.iter().enumerate().skip(2) {
-                let (nx, nz) = (x + dir.x, z + dir.z);
-                let mut bottom = cell(nx, nz).top;
-                if !(0..CELLS).contains(&nx) || !(0..CELLS).contains(&nz) {
-                    // The next tile may be coarser or finer, so reach down further than it could be.
-                    bottom = bottom.min(this.top) - 3.0 * width as f32;
-                }
-                if bottom < this.top {
-                    add_face(&mut out, face, corner(x, z, bottom), corner(x + 1, z + 1, this.top), this.color);
-                }
-            }
+    }
+    for x in 0..CELLS * PARTS {
+        let split = |z: i32| cells.is_split(x.div_euclid(PARTS), z.div_euclid(PARTS)).then(|| cells.part(x, z));
+        for (start, end) in runs(CELLS * PARTS, split) {
+            let this = cells.part(x, start);
+            add_face(&mut out, 0, corner(x, start, this.top), corner(x + 1, end, this.top), this.color);
+        }
+    }
+    for face in 2..FACES.len() {
+        for row in 0..CELLS * PARTS {
+            add_sides(&mut out, land, &cells, (face, row), width, corner);
         }
     }
 
@@ -396,6 +506,98 @@ fn mesh(land: &Land, tile: TilePos) -> Vec<Vertex> {
     out
 }
 
+/// Where things in a row are the same: from which to before which. What's `None` is left out.
+fn runs<T: PartialEq>(length: i32, of: impl Fn(i32) -> Option<T>) -> impl Iterator<Item = (i32, i32)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at < length {
+            let (start, this) = (at, of(at));
+            at += 1;
+            if this.is_some() {
+                while at < length && of(at) == this {
+                    at += 1;
+                }
+                return Some((start, at));
+            }
+        }
+        None
+    })
+}
+
+/// The sides of all parts in a row across a tile that face one way, down to what's next to them.
+fn add_sides(
+    out: &mut Mesh,
+    land: &Land,
+    cells: &Cells,
+    (face, row): (usize, i32),
+    width: i32,
+    corner: impl Fn(i32, i32, f32) -> Vec3,
+) {
+    let dir = FACES[face].0;
+    let ahead = dir.x + dir.z;
+    // Only the outermost parts of whole cells have sides, and those at the edge of the tile are next to another tile.
+    let is_outermost = row.rem_euclid(PARTS) == if ahead > 0 { PARTS - 1 } else { 0 };
+    let is_edge = row == if ahead > 0 { CELLS * PARTS - 1 } else { 0 };
+    // That may be coarser or finer, so reach down further than it could be.
+    let deeper = if is_edge { 3.0 * width as f32 } else { 0.0 };
+    let at = |along: i32| if dir.x == 0 { (along, row) } else { (row, along) };
+    let side = |along: i32| {
+        let (x, z) = at(along);
+        let is_split = cells.is_split(x.div_euclid(PARTS), z.div_euclid(PARTS));
+        if !is_split && !is_outermost {
+            return None;
+        }
+        let (this, beside) = (cells.part(x, z), cells.part(x + dir.x, z + dir.z).top);
+        if beside.min(this.top) - deeper >= this.top {
+            return None;
+        }
+        let thick = if is_split { width / PARTS } else { width } as f32;
+        // A slope looks like what's on it, and what's steeper like what's in it, which changes along it.
+        let cliff = (this.is_land() && this.top - beside > thick).then_some(along.div_euclid(PARTS));
+        Some((this.top, this.color, beside, thick, cliff))
+    };
+    for (start, end) in runs(CELLS * PARTS, side) {
+        let Some((top, color, beside, thick, cliff)) = side(start) else { continue };
+        let ((x0, z0), (x1, z1)) = (at(start), at(end - 1));
+        let bottom = beside.min(top) - deeper;
+        let mut add = |from: f32, to: f32, color: [u8; 4]| {
+            add_face(out, face, corner(x0, z0, from), corner(x1 + 1, z1 + 1, to), color);
+        };
+        let (ground, rock) = match cliff {
+            Some(_) => {
+                let middle = corner(x0, z0, 0.0).as_ivec3() + (thick / 2.0) as i32;
+                land.rock(middle.x, middle.z)
+            }
+            None => {
+                add(bottom, top, color);
+                continue;
+            }
+        };
+        let layers = layers(top.min((ground + 1) as f32) - thick, beside, thick, |y| rock.at(y));
+        add(layers.first().map_or(bottom, |layer| layer.1), top, color);
+        for (from, to, block) in layers {
+            let [r, g, b, _] = color_of_side(block);
+            add(if from <= beside { bottom } else { from }, to, [r, g, b, ROCK]);
+        }
+    }
+}
+
+/// The layers of rock that show on a cliff, from the top down, in steps this thick: from where to where, and of what.
+fn layers(top: f32, bottom: f32, thick: f32, rock: impl Fn(i32) -> Block) -> Vec<(f32, f32, Block)> {
+    let mut layers = Vec::new();
+    let mut to = top;
+    while to > bottom {
+        let block = rock(to as i32 - 1);
+        let mut from = to - thick;
+        while from > bottom && rock(from as i32 - 1) == block {
+            from -= thick;
+        }
+        layers.push((from.max(bottom), to, block));
+        to = from;
+    }
+    layers
+}
+
 /// Trees that are shorter than this don't show from very far away.
 pub const FULL_GROWN: i32 = 8;
 
@@ -408,7 +610,7 @@ pub fn leaves(species: Species) -> Option<[u8; 4]> {
 }
 
 /// Add one of the `FACES` of a box.
-fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8; 4]) {
+fn add_face(out: &mut Mesh, face: usize, min: Vec3, max: Vec3, color: [u8; 4]) {
     let (dir, right, up, light) = FACES[face];
     let (center, half) = ((min + max) / 2.0, (max - min) / 2.0);
     let mut color = shaded(color, light);
@@ -418,10 +620,11 @@ fn add_face(out: &mut Vec<Vertex>, face: usize, min: Vec3, max: Vec3, color: [u8
         // Snow hardly stays on the sides of trees; those of the ground are only steps in a slope.
         color[3] = match color[3] {
             255 => 220,
+            ROCK => ROCK_SIDE,
             tree => tree - TREE_SIDE,
         };
     }
-    out.extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+    out.0[face].extend([(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
         let pos = center + half * (dir + right * r + up * u).as_vec3();
         Vertex { pos: pos.to_array(), color }
     }));
@@ -473,10 +676,41 @@ mod tests {
     }
 
     #[test]
+    fn cliffs_are_split_and_slopes_are_not() {
+        assert!(is_steep(100.0, 80.0, 4) && is_steep(80.0, 100.0, 4));
+        assert!(!is_steep(100.0, 98.0, 4) && !is_steep(100.0, 90.0, 16));
+    }
+
+    #[test]
+    fn cliffs_show_their_layers() {
+        let rock = |y: i32| if y < 90 { Block::Slate } else { Block::Limestone };
+        let shown = layers(99.0, 81.0, 1.0, rock);
+        assert_eq!(shown, [(90.0, 99.0, Block::Limestone), (81.0, 90.0, Block::Slate)]);
+        // Thick steps don't go on past the bottom.
+        assert_eq!(layers(99.0, 92.0, 4.0, rock), [(92.0, 99.0, Block::Limestone)]);
+        assert_eq!(layers(80.0, 81.0, 1.0, rock), []);
+    }
+
+    #[test]
+    fn only_what_is_the_same_and_next_to_each_other_is_one_run() {
+        let row = [None, Some(1), Some(1), Some(2), None, None, Some(2)];
+        let found: Vec<_> = runs(row.len() as i32, |i| row[i as usize]).collect();
+        assert_eq!(found, [(1, 3), (3, 4), (6, 7)]);
+    }
+
+    #[test]
+    fn only_faces_that_could_face_the_eye_are_drawn() {
+        let bounds = (Vec3::ZERO, Vec3::splat(100.0));
+        // Above it, and off to its east.
+        assert_eq!(facing(bounds, Vec3::new(200.0, 150.0, 50.0)), [true, false, true, false, true, true]);
+        assert_eq!(facing(bounds, Vec3::splat(50.0)), [true; 6]);
+    }
+
+    #[test]
     fn stays_in_bounds() {
         let tile = TilePos { level: 1, x: -1, z: 2 };
         let (min, max) = tile.bounds();
-        let vertices = mesh(&taiga_sim::made::land(1), tile);
+        let vertices = mesh(&taiga_sim::made::land(1), tile).vertices();
         assert!(!vertices.is_empty() && vertices.len().is_multiple_of(4));
         for v in vertices {
             assert!((min.x..=max.x).contains(&v.pos[0]) && (min.z..=max.z).contains(&v.pos[2]));

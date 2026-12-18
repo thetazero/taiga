@@ -11,6 +11,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
 use crate::places::PlaceSet;
 use crate::rivers::Spring;
+use crate::rock;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
@@ -626,6 +627,11 @@ impl Land {
     /// The same, but not of what's been built or raised.
     pub(crate) fn lowest_ground(&self, x: i32, z: i32) -> i32 {
         self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.lowest.into())
+    }
+
+    /// The rock that's in a column, and the y of the ground there, without what's been built or raised.
+    pub fn rock(&self, x: i32, z: i32) -> (i32, rock::Column) {
+        (self.lowest_ground(x, z), rock::Column::new(self.seed, x, z))
     }
 
     /// The y of the highest block of the water in a column, or close by. Where the ground is as high, it's dry.

@@ -1484,6 +1484,17 @@ fn far_fragment(in: FarVertex) -> Sampled {
     if samples == 0u {
         discard;
     }
+    return Sampled(far_look(in), samples);
+}
+
+// Where it's too far for chunks. Without a mask or `discard`, the GPU can skip what's hidden.
+@fragment
+fn farther_fragment(in: FarVertex) -> @location(0) vec4f {
+    return far_look(in);
+}
+
+fn far_look(in: FarVertex) -> vec4f {
+    let is_tree = in.color.a > 0.5 && in.color.a < 0.83;
     // Trees that turn in autumn, then shed their leaves.
     let kind = u32(round(in.color.a * 255.0));
     var rgb = in.color.rgb;
@@ -1498,6 +1509,9 @@ fn far_fragment(in: FarVertex) -> Sampled {
     }
     if kind == TURNS || kind == TURNS - TREE_SIDE {
         snowy *= 1.0 - 0.8 * globals.ripples_and_leaves.y;
+    }
+    if kind == ROCK_SIDE {
+        snowy = 0.0;
     }
     // The sides of things are darker, snowy or not.
     let white = vec3f(0.82, 0.86, 0.92) * mix(0.72, 1.0, in.color.a);
@@ -1525,13 +1539,13 @@ fn far_fragment(in: FarVertex) -> Sampled {
         }
         // Like blocks, whose sides are darker too.
         let detail = mix(0.6, 1.0, brightness(mix(rgb, white, snowy)));
-        return Sampled(vec4f(thermal_look(temperature, detail, in.from_eye, in.veil), 1.0), samples);
+        return vec4f(thermal_look(temperature, detail, in.from_eye, in.veil), 1.0);
     }
     if is_stress() {
         let detail = mix(0.45, 1.0, brightness(mix(rgb, white, snowy)));
-        return Sampled(vec4f(stress_look(0.0, detail, in.from_eye, in.veil), 1.0), samples);
+        return vec4f(stress_look(0.0, detail, in.from_eye, in.veil), 1.0);
     }
-    return Sampled(vec4f(add_fog(color, in.from_eye, 1.0, in.veil), 1.0), samples);
+    return vec4f(add_fog(color, in.from_eye, 1.0, in.veil), 1.0);
 }
 
 struct SkyVertex {

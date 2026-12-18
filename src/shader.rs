@@ -77,6 +77,7 @@ fn constants(samples: u32) -> String {
         ("ICE_THICK", &far::ICE_THICK),
         ("WATER_SIDE", &far::WATER_SIDE),
         ("TURNS", &far::TURNS),
+        ("ROCK_SIDE", &far::ROCK_SIDE),
         ("TREE_SIDE", &far::TREE_SIDE),
         ("THERMAL", &(Sight::Thermal as i32)),
         ("STRESS", &(Sight::Stress as i32)),
