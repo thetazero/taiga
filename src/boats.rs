@@ -13,8 +13,6 @@ use taiga_sim::{Block, Point, Sim};
 const SEEN: f32 = 96.0;
 /// How wide the bottom is, compared to the top.
 const BOTTOM: f32 = 0.84;
-/// How much higher the tips are.
-const SHEER: f32 = 0.22;
 /// Where the player holds the rope, above their feet.
 const HELD: f32 = 0.9;
 
@@ -43,20 +41,7 @@ impl Cut {
 
 /// The front, middle and back of a section.
 fn cuts(boat: &Boat, i: usize) -> [Cut; 3] {
-    let half = |i: usize| {
-        let is_end = i == 0 || i + 1 == boat.len();
-        let width = boat.sections[i].width as f32 / 2.0;
-        if is_end { width.min(0.36) } else { width }
-    };
-    let z = boat.along(i);
-    let edge = |other: Option<usize>, z: f32| match other.filter(|&o| o < boat.len()) {
-        Some(o) if boat.sections[o].width > 0 => Cut { z, half: (half(i) + half(o)) / 2.0, top: DEPTH },
-        Some(_) => Cut { z, half: half(i), top: DEPTH },
-        None => Cut { z, half: 0.03, top: DEPTH + SHEER },
-    };
-    let is_end = i == 0 || i + 1 == boat.len();
-    let middle = Cut { z, half: half(i), top: if is_end { DEPTH + 0.3 * SHEER } else { DEPTH } };
-    [edge(i.checked_sub(1), z - 0.5), middle, edge(Some(i + 1), z + 0.5)]
+    boat.rim(i).map(|rim| Cut { z: rim.z, half: rim.x, top: rim.y })
 }
 
 /// Seen from both sides.
@@ -144,10 +129,11 @@ fn section(out: &mut Vec<Vertex>, boat: &Boat, i: usize, lit: Lit, place: impl F
     let z = boat.along(i);
     add_box(out, Vec3::new(-0.07, -0.02, z - 0.5), Vec3::new(0.07, 0.08, z + 0.5), wood, lit, &place);
     // The keel comes up at the tips.
-    for (is_tip, end) in [(i == 0, -0.5), (i + 1 == boat.len(), 0.5)] {
+    let rim = boat.rim(i);
+    for (is_tip, end, tip) in [(i == 0, -0.5, rim[0].y), (i + 1 == boat.len(), 0.5, rim[2].y)] {
         if is_tip && boat.len() > 1 {
             let foot = Vec3::new(0.0, 0.03, z + end * 0.94);
-            add_beam(out, foot, foot.with_y(DEPTH + SHEER), 0.055, wood, lit, &place);
+            add_beam(out, foot, foot.with_y(tip), 0.055, wood, lit, &place);
         }
     }
     if s.width == 0 {
