@@ -103,9 +103,10 @@ impl Animal {
         self.kind.fights() && (!self.is_young() || self.kind == Kind::IceDragon)
     }
 
-    /// Whether others keep away from it. Beetles only fight those that hurt them.
+    /// Whether others keep away from it. Beetles only fight those that hurt them, and frost walkers are the death of what's
+    /// near them without a fight.
     pub(crate) fn is_feared(&self) -> bool {
-        self.fights() && self.kind != Kind::Beetle
+        self.fights() && self.kind != Kind::Beetle || self.kind == Kind::FrostWalker
     }
 
     /// Width and height.
