@@ -170,7 +170,7 @@ fn way(seed: u32, kind: Kind, tune: u8, at: Point, time: f64) -> [i8; WAYS] {
     let (before, part) = (along.floor(), along.fract() as f32);
     std::array::from_fn(|i| {
         let then = |age: f64| {
-            let salt = (kind as u32) << 16 | u32::from(tune) << 8 | i as u32;
+            let salt = kind.seed() << 16 | u32::from(tune) << 8 | i as u32;
             let seed = seed ^ 0x50_4615 ^ salt.wrapping_mul(0x9E37_79B1).wrapping_add(age as u32);
             // Noise is 0 at its corners, which would be in the same places for all of them.
             let aside = [1, 2].map(|n| hash01(seed, n, 0) * DIALECT);
@@ -248,7 +248,7 @@ impl Sim {
         let (kind, seed, singer) = (bird.kind, self.world.seed(), &mut bird.singer);
         if singer.who == 0 {
             let place = (bird.pos.raw() / PLACE).floor() * PLACE;
-            singer.who = place_hash(seed ^ 0x0516E ^ (kind as u32) << 20, place.x as i32, place.z as i32).max(1);
+            singer.who = place_hash(seed ^ 0x0516E ^ kind.seed() << 20, place.x as i32, place.z as i32).max(1);
         }
         if singer.again == 0 {
             let voices = &mut self.animals.voices;

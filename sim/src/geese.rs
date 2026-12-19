@@ -95,7 +95,7 @@ pub(crate) fn have_left(seed: u32, kind: Kind, p: Flat, time: f64) -> bool {
     let (x, z) = square(p);
     let year = time.div_euclid(YEAR) as u32;
     let when =
-        f64::from(place_hash01(seed ^ 0x6005E ^ year ^ (kind as u32) << 16, x * TOGETHER as i32, z * TOGETHER as i32));
+        f64::from(place_hash01(seed ^ 0x6005E ^ year ^ kind.seed() << 16, x * TOGETHER as i32, z * TOGETHER as i32));
     let when = LEAVE.0 + when * (LEAVE.1 - LEAVE.0);
     let (from, to) = if kind.is_songbird() { SETS_OFF_LATE } else { SETS_OFF };
     let when = when.floor() + from + when.fract() * (to - from);
