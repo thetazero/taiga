@@ -39,8 +39,6 @@ const EATS: f32 = 4.0;
 const STARVES: f32 = 0.3;
 /// How many places it looks at for what grows.
 const LOOKS: usize = 5;
-/// How many of the hunts work that would if the prey was much weaker.
-const WORKS: f32 = 0.05;
 /// How close groups are that meet, in chunks.
 const MEETS: f32 = 3.0;
 /// How strong others have to be, next to a group, for it to have no chance against them.
@@ -506,15 +504,12 @@ fn covers(life: &Life) -> f32 {
     life.speed.max(life.finds)
 }
 
-/// How many of a group of prey hunters catch in a step, on average, if they're hungry enough. They search a strip as long as they
-/// get and as wide as they see, and find as much of the prey around them as that is of the ground. The heavier and healthier it
-/// is, the more often it gets away.
+/// How many of a group of prey hunters catch in a step, on average, if they're hungry enough: as many as there are per chunk
+/// around them, times what each of them catches for that.
 fn catches(hunters: &Group, prey: &Group) -> f32 {
     let life = hunters.life();
-    let searched = life.speed * life.finds * 2.0 / (covers(life).powi(2) * TAU / 2.0);
-    let resists = prey.life().lean * (0.5 + prey.fat);
-    let chance = hunters.weight() / (hunters.weight() + resists);
-    prey.count as f32 * searched * chance * WORKS
+    let density = prey.count as f32 / (covers(life).powi(2) * TAU / 2.0);
+    density * life.catches * STEP * hunters.count as f32
 }
 
 /// What hunters do about others of their kind. The clearly weaker leave. If they're about as strong, it's only worth a fight to
@@ -566,11 +561,10 @@ mod tests {
     }
 
     #[test]
-    fn hunters_catch_more_where_there_is_more_and_thin_prey() {
-        let owl = Group { fat: 0.0, ..group("owl", (0.0, 0.0), 1) };
-        let catches = |n, fat| catches(&owl, &Group { fat, ..group("grouse", (0.0, 0.0), n) });
-        assert!((catches(12, 0.5) / catches(6, 0.5) - 2.0).abs() < 0.01);
-        assert!(catches(6, 0.0) > catches(6, 1.0));
+    fn hunters_catch_twice_as_much_where_there_is_twice_as_much() {
+        let owl = group("owl", (0.0, 0.0), 1);
+        let catches = |n| catches(&owl, &group("grouse", (0.0, 0.0), n));
+        assert!(catches(6) > 0.0 && (catches(12) / catches(6) - 2.0).abs() < 0.01);
     }
 
     #[test]

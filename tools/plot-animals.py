@@ -27,7 +27,7 @@ COLORS = {
     "scraps and roots": "#b0793c", "water plants": "#26a69a", "small water life": "#4dd0e1",
     "small sea life": "#0277bd", "bear": "#5d2e0c", "wolf": "#546e7a", "ice dragon": "#29b6f6", "owl": "#7e57c2",
     "eagle": "#ef6c00", "deer": "#c77b30", "hare": "#b39d7a", "rat": "#78716c", "chipmunk": "#e59866",
-    "beaver": "#8b4a2b", "grouse": "#9c6b9e", "jay": "#3f7fd9", "great tit": "#c0ca33", "warbler": "#9ccc65",
+    "beaver": "#212121", "grouse": "#9c6b9e", "jay": "#3f7fd9", "great tit": "#c0ca33", "warbler": "#9ccc65",
     "chaffinch": "#ec8f8f", "robin": "#e53935", "goose": "#8fa3ad", "perch": "#2e9e73", "pike": "#33691e",
     "salmon": "#fa8072",
 }
@@ -102,7 +102,8 @@ def eaten(folder, out):
         for _, kcal, color in bars:
             ax.bar(x, sign * kcal / (most or total.max()), 0.8, bottom=base, color=color, edgecolor="white", lw=0.4)
             base = base + sign * kcal / (most or total.max())
-        labels = [(n, c) for n, _, c in bars] + ([("not eaten", "#9aa0a6")] if most else [])
+        # In the order that they're stacked in.
+        labels = [(n, c) for n, _, c in bars][::-sign] + ([("not eaten", "#9aa0a6")] if most else [])
         step = 0.2 if both else 0.11
         for i, (name, color) in enumerate(labels):
             y = 1 - i * step if sign > 0 else -1 + (len(labels) - 1 - i) * step

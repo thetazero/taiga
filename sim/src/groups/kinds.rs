@@ -80,6 +80,8 @@ pub struct Life {
     pub finds: f32,
     pub eats: &'static [Food],
     pub hunts: &'static [&'static str],
+    /// How much one hunts: how many it catches in a day for each that there is per chunk.
+    pub catches: f32,
     /// What it burns when it freezes, of what it does else. Those with little of it sleep then.
     pub winter: f32,
     /// Whether it gets hurt above 0°C.
@@ -145,6 +147,7 @@ const PLAIN: Life = Life {
     finds: 12.0,
     eats: &[],
     hunts: &[],
+    catches: 0.0,
     winter: 1.0,
     melts: false,
     lair: false,
@@ -172,9 +175,9 @@ const SONGBIRD: Life = Life {
 pub static KINDS: &[Life] = &[
     Life { name: "deer", lean: 80.0, fat: 0.2, speed: 14.0, finds: 40.0, eats: &[Food::Grass, Food::Twigs, Food::Berries],
         group: (15, 100), young: 0.8, lives: 10.0, many: 15_000, ..PLAIN },
-    Life { name: "wolf", lean: 38.0, fat: 0.15, speed: 40.0, finds: 25.0, hunts: &["deer", "hare", "beaver"],
+    Life { name: "wolf", lean: 38.0, fat: 0.15, speed: 40.0, finds: 25.0, hunts: &["deer", "hare", "beaver"], catches: 50.0,
         group: (3, 8), young: 4.0, one_mother: true, lives: 7.0, many: 350, ..PLAIN },
-    Life { name: "bear", lean: 200.0, fat: 0.5, speed: 16.0, finds: 40.0, eats: &[Food::Honey, Food::Berries], hunts: &["salmon", "deer", "beaver"],
+    Life { name: "bear", lean: 200.0, fat: 0.5, speed: 16.0, finds: 40.0, eats: &[Food::Honey, Food::Berries], hunts: &["salmon", "deer", "beaver"], catches: 30.0,
         winter: 0.25, group: (1, 2), young: 0.8, lives: 20.0, many: 300, ..PLAIN },
     Life { name: "hare", lean: 3.0, fat: 0.08, speed: 4.0, eats: &[Food::Twigs, Food::Grass],
         group: (1, 6), young: 5.0, lives: 3.0, many: 20_000, ..PLAIN },
@@ -187,9 +190,9 @@ pub static KINDS: &[Life] = &[
     Life { name: "grouse", lean: 0.6, goes: Goes::Flies, speed: 5.0, eats: &[Food::Buds, Food::Berries],
         group: (3, 12), young: 3.0, lives: 3.0, many: 10_000, ..PLAIN },
     Life { name: "jay", eats: &[Food::Acorns, Food::Insects], lean: 0.08, speed: 12.0, group: (2, 6), young: 3.0, lives: 5.0, many: 5_000, ..SONGBIRD },
-    Life { name: "owl", lean: 1.0, fat: 0.2, goes: Goes::Flies, speed: 30.0, finds: 8.0, hunts: &["rat", "chipmunk", "hare", "grouse", "jay", "great tit", "warbler", "chaffinch", "robin"],
+    Life { name: "owl", lean: 1.0, fat: 0.2, goes: Goes::Flies, speed: 30.0, finds: 8.0, hunts: &["rat", "chipmunk", "hare", "grouse", "jay", "great tit", "warbler", "chaffinch", "robin"], catches: 300.0,
         group: (1, 2), young: 2.0, lives: 10.0, many: 600, ..PLAIN },
-    Life { name: "eagle", lean: 5.0, fat: 0.15, goes: Goes::Flies, speed: 60.0, finds: 25.0, hunts: &["hare", "rat", "chipmunk", "goose", "grouse", "perch", "salmon"],
+    Life { name: "eagle", lean: 5.0, fat: 0.15, goes: Goes::Flies, speed: 60.0, finds: 25.0, hunts: &["hare", "rat", "chipmunk", "goose", "grouse", "perch", "salmon"], catches: 200.0,
         group: (1, 2), young: 1.0, lives: 20.0, many: 200, ..PLAIN },
     Life { name: "great tit", eats: &[Food::Caterpillars, Food::Insects], ..SONGBIRD },
     Life { name: "warbler", eats: &[Food::Flies, Food::Insects], lean: 0.009, fat: 0.3, speed: 60.0, ..SONGBIRD },
@@ -199,11 +202,11 @@ pub static KINDS: &[Life] = &[
         group: (12, 80), young: 1.0, lives: 12.0, many: 8_000, ..PLAIN },
     Life { name: "perch", lean: 0.3, goes: Goes::Swims, speed: 5.0, eats: &[Food::WaterLife],
         winter: 0.3, group: (8, 50), young: 4.0, lives: 6.0, many: 50_000, ..PLAIN },
-    Life { name: "pike", lean: 4.0, goes: Goes::Swims, speed: 6.0, finds: 6.0, hunts: &["perch"],
+    Life { name: "pike", lean: 4.0, goes: Goes::Swims, speed: 6.0, finds: 6.0, hunts: &["perch"], catches: 10.0,
         winter: 0.3, group: (1, 2), young: 2.0, lives: 10.0, many: 2_500, ..PLAIN },
     Life { name: "salmon", lean: 6.0, fat: 0.2, goes: Goes::Swims, speed: 12.0, finds: 24.0, eats: &[Food::SeaLife, Food::WaterLife],
         winter: 0.3, group: (8, 40), young: 2.0, lives: 6.0, many: 10_000, ..PLAIN },
-    Life { name: "ice dragon", lean: 3000.0, fat: 0.5, goes: Goes::Flies, speed: 120.0, finds: 40.0, hunts: &["deer", "bear", "wolf"],
+    Life { name: "ice dragon", lean: 3000.0, fat: 0.5, goes: Goes::Flies, speed: 120.0, finds: 40.0, hunts: &["deer", "bear", "wolf"], catches: 1500.0,
         melts: true, lair: true, group: (1, 1), young: 0.1, lives: 200.0, many: 18, ..PLAIN },
 ];
 
