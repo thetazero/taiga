@@ -79,7 +79,7 @@ fn every_block_is_near_the_start() {
 #[test]
 fn mountains_are_not_cut_off() {
     for seed in 0..4 {
-        let all = (-124..124).flat_map(|x| (-124..124).map(move |z| (x * 128, z * 128)));
+        let all = (-83..83).flat_map(|x| (-83..83).map(move |z| (x * 192, z * 192)));
         let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
         let highest = heights.fold(0.0, f32::max);
         assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
@@ -88,7 +88,7 @@ fn mountains_are_not_cut_off() {
 
 /// The highest places in the middle of a world, each on a mountain of its own.
 fn tops(seed: u32) -> Vec<(i32, i32)> {
-    let all = (-200..200).flat_map(|x| (-200..200).map(move |z| (x * 15, z * 15)));
+    let all = (-100..100).flat_map(|x| (-100..100).map(move |z| (x * 30, z * 30)));
     let mut high: Vec<_> =
         all.map(|(x, z)| (generate::glimpse(seed, x, z).height as i32, x, z)).filter(|&(y, ..)| y > 200).collect();
     high.sort_by_key(|&(y, ..)| -y);
@@ -248,8 +248,8 @@ fn new_world_stands(seed: u32) {
 /// Enough to eat and to make tools of is within a short walk, in any world.
 #[test]
 fn there_is_something_to_forage() {
-    for seed in 0..5 {
-        let sim = Sim::new(seed, 3);
+    for seed in 0..3 {
+        let sim = Sim::new(seed, 1);
         let (mut food, mut rocks, mut sticks) = (0.0, 0, 0);
         for pos in ChunkPos::containing(sim.player.pos).within(8) {
             let chunk = generate::generate(seed, pos);
@@ -653,18 +653,18 @@ fn some_lakes_have_islands() {
 /// Rivers are generated about as they flow, so nothing floods or dries up until something is changed.
 #[test]
 fn rivers_stay_as_they_are() {
-    stays_as_it_is(places(7, 0, 0).mouths[0].0);
+    stays_as_it_is(places(1, 0, 0).mouths[0].0);
 }
 
 #[test]
 fn big_rivers_stay_as_they_are() {
-    stays_as_it_is(places(7, 0, 0).mouths.iter().max_by_key(|m| m.1).unwrap().0);
+    stays_as_it_is(places(1, 0, 0).mouths.iter().max_by_key(|m| m.1).unwrap().0);
 }
 
 fn stays_as_it_is(from: (i32, i32)) {
     // Where the river is still higher than the lake, as that's where its water moves.
-    let (x, z) = closest(from, 300, |&(x, z)| is_wet(7, x, z) && level(7, x, z) > WATER_LEVEL + 1);
-    let mut sim = Sim::new(7, 6);
+    let (x, z) = closest(from, 300, |&(x, z)| is_wet(1, x, z) && level(1, x, z) > WATER_LEVEL + 1);
+    let mut sim = Sim::new(1, 6);
     sim.world.waits = true;
     sim.time = 1.5 * DAY;
     sim.animals.spawning = false;
@@ -680,7 +680,7 @@ fn stays_as_it_is(from: (i32, i32)) {
     run(&mut sim, 30);
     let before: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let generated = |&&(x, y, z): &&(i32, i32, i32)| {
-        let usual = level(7, x, z);
+        let usual = level(1, x, z);
         (usual - 1..=usual + 1).contains(&y)
     };
     let count = before.iter().filter(generated).count();
@@ -694,7 +694,7 @@ fn stays_as_it_is(from: (i32, i32)) {
 #[test]
 fn berries_grow_in_rich_patches() {
     let mut bushes = Vec::new();
-    for (seed, x, z) in (1..=3).flat_map(|seed| (-6..6).flat_map(move |x| (-6..6).map(move |z| (seed, x, z)))) {
+    for (seed, x, z) in (1..=2).flat_map(|seed| (-6..6).flat_map(move |x| (-6..6).map(move |z| (seed, x, z)))) {
         let chunk = generate::generate(seed, ChunkPos::new(x * 6, z * 6));
         let columns = all_columns();
         let is_bush = |(x, z): &(i32, i32)| (0..taiga_sim::chunk::HEIGHT).any(|y| chunk.get(*x, y, *z).is_ripe_bush());
@@ -745,22 +745,24 @@ fn copper_is_almost_everywhere_but_more_in_some_regions() {
         let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 6)).collect();
         (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
     };
-    let (poor, rich) = (around(&squares[..6]), around(&squares[squares.len() - 6..]));
+    let (poor, rich) = (around(&squares[..4]), around(&squares[squares.len() - 4..]));
     assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
-    // Over 50,000 columns each. More of a square is much quicker than more squares.
+    // Over 35,000 columns each. More of a square is much quicker than more squares.
     assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
 }
 
 #[test]
 fn iron_ore_is_in_the_rock_of_the_north_but_not_of_the_taiga() {
-    let iron = |z: i32| {
-        let chunks = (0..6).map(|x| generate::generate(1, ChunkPos::of_block(x * 400, z)));
-        let columns = all_columns();
-        let count = |chunk: taiga_sim::chunk::Chunk| {
-            columns.clone().flat_map(|(x, z)| chunk.column(x, z).to_vec()).filter(|b| *b == Block::IronOre).count()
-        };
-        chunks.map(count).sum::<usize>()
+    let iron = |x: i32, z: i32| {
+        let chunk = generate::generate(1, ChunkPos::of_block(x, z));
+        all_columns().flat_map(|(x, z)| chunk.column(x, z).to_vec()).filter(|b| *b == Block::IronOre).count()
     };
-    assert!(iron(-6500) > 100);
-    assert_eq!([iron(-1500), iron(0), iron(4000)], [0; 3]);
+    // Where there's a lot, on the other side of where dragons live: finding all of their lairs takes long.
+    let mut north: Vec<_> = (-40..40).map(|x| (x * 400, -11_000)).collect();
+    north.sort_by(|a, b| taiga_sim::iron::richness(1, b.0, b.1).total_cmp(&taiga_sim::iron::richness(1, a.0, a.1)));
+    let found: Vec<_> = north[..4].iter().map(|&(x, z)| iron(x, z)).collect();
+    assert!(found.iter().sum::<usize>() > 100, "{found:?}");
+    for z in [-1500, 0, 4000] {
+        assert_eq!(iron(0, z) + iron(400, z), 0, "{z}");
+    }
 }

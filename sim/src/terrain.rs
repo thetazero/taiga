@@ -1,11 +1,12 @@
 //! What land is like before anything happens to it: as it's generated from a seed, or as it was made up for tests.
 
 use crate::caves::{self, Cave, Floor};
-use crate::chunk::{Chunk, ChunkPos};
+use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::depths::{self, SpiderNest};
 use crate::fish::DEPTH;
 use crate::generate::{self, Tree, WATER_LEVEL};
 use crate::lairs::{self, Lair};
+use crate::land::Made;
 use crate::rivers::{self, Deep, Run, Spring, Stretch};
 use crate::{Block, lakes, rock};
 use std::rc::Rc;
@@ -13,6 +14,12 @@ use std::sync::Arc;
 
 pub(crate) trait Terrain: Send + Sync {
     fn chunk(&self, pos: ChunkPos) -> Chunk;
+    /// A chunk in the middle of the world, and all that's kept of it.
+    fn make(&self, pos: ChunkPos) -> Made {
+        let caves = self.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
+        let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
+        Made::new(pos, self.chunk(pos), here.filter_map(|c| c.den()).collect())
+    }
     /// The y and the block of the top of the ground in a column.
     fn top(&self, x: i32, z: i32) -> (i32, Block);
     fn ground(&self, x: i32, z: i32) -> i32;

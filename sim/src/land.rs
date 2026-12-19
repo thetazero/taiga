@@ -51,6 +51,23 @@ struct Kept {
     edits: Vec<ChunkPos>,
 }
 
+/// A chunk that was just generated, with all that's kept of it.
+#[derive(Clone)]
+pub(crate) struct Made {
+    pub chunk: Chunk,
+    packed: Arc<[u8]>,
+    survey: Arc<Survey>,
+    dens: Vec<Vec<IVec3>>,
+}
+
+impl Made {
+    pub fn new(pos: ChunkPos, chunk: Chunk, dens: Vec<Vec<IVec3>>) -> Self {
+        let packed = pack(&chunk, &dens).into();
+        let survey = Arc::new(Survey::new(wrap_chunk(pos), &chunk));
+        Self { chunk, packed, survey, dens }
+    }
+}
+
 /// How much of its land a client was told of.
 #[derive(Default)]
 pub(crate) struct LandTold {
@@ -429,7 +446,8 @@ impl Land {
                     }
                 }
             }
-            land.store(ChunkPos::new(x.parse().ok()?, z.parse().ok()?), &chunk, Vec::new());
+            let pos = ChunkPos::new(x.parse().ok()?, z.parse().ok()?);
+            land.store(pos, Made::new(pos, chunk, Vec::new()));
         }
         Some(land)
     }
@@ -470,15 +488,14 @@ impl Land {
         all.into_iter().map(|pos| (pos, kept.chunks[&pos].clone())).collect()
     }
 
-    fn store(&self, pos: ChunkPos, chunk: &Chunk, dens: Vec<Vec<IVec3>>) {
+    fn store(&self, pos: ChunkPos, made: Made) {
         let pos = wrap_chunk(pos);
-        let packed = pack(chunk, &dens);
-        let survey = Arc::new(Survey::new(pos, chunk));
+        let Made { packed, survey, dens, .. } = made;
         let kept = &mut *self.kept.write().unwrap();
         if kept.chunks.contains_key(&pos) {
             return;
         }
-        kept.chunks.insert(pos, packed.into());
+        kept.chunks.insert(pos, packed);
         kept.made.push(pos);
         kept.unsaved.push(pos);
         kept.dens.extend(dens);
@@ -519,10 +536,9 @@ impl Land {
             }
             return chunk;
         }
-        let chunk = self.terrain.chunk(pos);
-        let caves = self.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
-        let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
-        self.store(pos, &chunk, here.filter_map(|c| c.den()).collect());
+        let made = self.terrain.make(pos);
+        let chunk = made.chunk.copy();
+        self.store(pos, made);
         chunk
     }
 

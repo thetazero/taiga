@@ -245,6 +245,11 @@ impl Chunk {
         glam::IVec3::new(pos.x * SIZE + i / HEIGHT / SIZE, i % HEIGHT, pos.z * SIZE + i / HEIGHT % SIZE)
     }
 
+    /// The same blocks in another chunk, which has a stamp of its own.
+    pub(crate) fn copy(&self) -> Self {
+        Self { stamp: new_stamp(), ..self.clone() }
+    }
+
     /// As long as a chunk of the world has the same one, none of its blocks have changed.
     pub(crate) fn stamp(&self) -> u64 {
         self.stamp
