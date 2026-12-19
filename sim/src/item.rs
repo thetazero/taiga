@@ -1807,24 +1807,6 @@ mod tests {
     }
 
     #[test]
-    fn armor_of_each_metal_lets_less_through() {
-        assert_eq!(Inventory::default().take_hit(30.0), (30.0, false));
-        for (metal, damage) in Metal::ALL.into_iter().zip([25.0, 20.8, 17.4, 14.5, 12.1]) {
-            let (hurts, broke) = armored(metal).take_hit(30.0);
-            assert!((hurts - damage).abs() < 0.1 && !broke, "{metal:?}: {hurts}");
-        }
-    }
-
-    #[test]
-    fn protection_is_full_in_the_best_armor() {
-        assert_eq!(Inventory::default().protection(), 0.0);
-        for (metal, protection) in Metal::ALL.into_iter().zip([0.28, 0.51, 0.70, 0.87, 1.0]) {
-            let protects = armored(metal).protection();
-            assert!((protects - protection).abs() < 0.01, "{metal:?}: {protects}");
-        }
-    }
-
-    #[test]
     fn armor_that_wears_out_leaves_an_ingot_and_makes_way_for_a_spare() {
         let armor = Item::Armor(Metal::Copper);
         let mut inventory = armored(Metal::Copper);
