@@ -19,8 +19,6 @@ const UNDER_SNOW: f32 = 0.35;
 /// It's the average of a day: afternoons are warmer.
 const FROZEN: f32 = -9.0;
 const WARMER: f32 = 10.0;
-/// How much of what grows animals ever get to: the one number that says how many the land feeds.
-const REACHED: f32 = 0.1;
 /// How many days of summer a year has, about, and how many square meters a square.
 const SUMMER: f32 = 13.0;
 const METERS: f32 = ((SQUARE * crate::chunk::SIZE) * (SQUARE * crate::chunk::SIZE)) as f32;
@@ -74,7 +72,18 @@ fn seas(ways: &Ways) -> Vec<bool> {
 
 /// How much of a food there is where it grows best, when none was eaten, in kcal.
 fn full(food: Food) -> f32 {
-    Food::ALL[food as usize].2 * METERS * REACHED * GROWS_BACK / SUMMER
+    Food::ALL[food as usize].2 * METERS * GROWS_BACK / SUMMER
+}
+
+/// The squares within so many chunks, nearest first, as how many chunks away they are.
+pub fn around(far: f32) -> &'static [Spot] {
+    static AROUND: std::sync::LazyLock<Vec<Spot>> = std::sync::LazyLock::new(|| {
+        let mut all: Vec<Spot> = (-30..=30).flat_map(|x| (-30..=30).map(move |z| (x * SQUARE, z * SQUARE))).collect();
+        all.sort_by_key(|(x, z)| x * x + z * z);
+        all
+    });
+    let far = far.max(0.0);
+    &AROUND[..AROUND.partition_point(|(x, z)| ((x * x + z * z) as f32) <= far * far)]
 }
 
 pub struct Country {

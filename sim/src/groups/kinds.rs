@@ -111,8 +111,9 @@ impl Life {
         BURNS * self.lean.powf(0.75) * DAYS * if self.is_cold_blooded() { 0.1 } else { 1.0 }
     }
 
+    /// Fish are, and those that melt.
     fn is_cold_blooded(&self) -> bool {
-        self.goes == Goes::Swims
+        self.goes == Goes::Swims || self.melts
     }
 
     /// What there is in the fat of one that has all it can, in kcal.
@@ -186,7 +187,7 @@ pub static KINDS: &[Life] = &[
     Life { name: "grouse", lean: 0.6, goes: Goes::Flies, speed: 5.0, eats: &[Food::Buds, Food::Berries],
         group: (3, 12), young: 3.0, lives: 3.0, many: 10_000, ..PLAIN },
     Life { name: "jay", eats: &[Food::Acorns, Food::Berries, Food::Insects], lean: 0.08, speed: 12.0, group: (2, 6), young: 3.0, lives: 5.0, many: 5_000, ..SONGBIRD },
-    Life { name: "owl", lean: 1.0, fat: 0.2, goes: Goes::Flies, speed: 30.0, finds: 8.0, hunts: &["rat", "chipmunk", "hare", "grouse"],
+    Life { name: "owl", lean: 1.0, fat: 0.2, goes: Goes::Flies, speed: 30.0, finds: 8.0, hunts: &["rat", "chipmunk", "hare", "grouse", "jay", "great tit", "warbler", "chaffinch", "robin"],
         group: (1, 2), young: 2.0, lives: 10.0, many: 600, ..PLAIN },
     Life { name: "eagle", lean: 5.0, fat: 0.15, goes: Goes::Flies, speed: 60.0, finds: 25.0, hunts: &["hare", "goose", "grouse", "perch", "salmon"],
         group: (1, 2), young: 1.0, lives: 20.0, many: 200, ..PLAIN },

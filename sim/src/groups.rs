@@ -5,7 +5,7 @@
 //!
 //! - It looks at what's near. It remembers nothing.
 //! - It goes to the best food that it sees, or wanders on, to the south when it freezes.
-//! - It eats. The denser the food, the faster. Prey is food that runs away.
+//! - It eats, from as much ground as it still gets to in the step. The denser the food, the faster. Prey is food that runs away.
 //! - It lives: it gets fatter or thinner, and starves without fat. The well fed have young, and the old die. Big groups split,
 //!   and small ones join.
 //!
@@ -217,10 +217,12 @@ impl Groups {
                 continue;
             }
             if !self.all[i].is_asleep(country, self.day) {
+                let from = self.all[i].at;
                 if !self.meet(i, country) {
                     self.go(i, country);
                 }
-                self.eat(i, country);
+                let left = self.all[i].life().speed - off(self.all[i].at, from).length();
+                self.eat(i, left, country);
             }
             self.burn(i, country);
             self.grow_old(i);
@@ -315,7 +317,7 @@ impl Groups {
                 let far = if look == 0 { 0.0 } else { self.random.next().sqrt() * life.finds };
                 let at = group.at + Vec2::from_angle(self.random.between(0.0, TAU)) * far;
                 if country.lives(spot(at), life.goes) {
-                    let gets = grazes(&group, at, country, self.day) / group.pace();
+                    let gets = country.food(spot(at), group.kind, self.day).1;
                     let worth = gets / (1.0 + far / life.speed);
                     if gets >= 1.0 / EATS && (worth > best.0 || best.1.is_none()) {
                         best = (worth, Some(at));
@@ -370,18 +372,35 @@ impl Groups {
         (group.at, group.heading) = (within(at), heading);
     }
 
-    fn eat(&mut self, i: usize, country: &mut Country) {
-        let caught = self.hunt(i, country);
+    /// Eat what's here, and then what's around it, as far as they still get in this step.
+    fn eat(&mut self, i: usize, far: f32, country: &mut Country) {
+        let mut got = self.hunt(i, country);
         let group = &self.all[i];
-        let (kind, spot) = (group.kind, group.spot());
-        let gets = grazes(group, group.at, country, self.day).min((group.hunger() - caught).max(0.0));
-        let eaten = &mut self.eaten;
-        let got = country.eat(spot, kind, self.day, gets, |food, kcal| {
-            eaten.entry((kind, Food::ALL[food as usize].1)).or_default().0 += f64::from(kcal);
-        });
+        let (kind, spot, pace) = (group.kind, group.spot(), group.pace());
+        let squares = if group.life().eats.is_empty() { &[] } else { country::around(far) };
+        // How much of the step is left. The denser the food, the less of it eating takes.
+        let mut left = 1.0;
+        for (x, z) in squares {
+            let at = (spot.0 + x, spot.1 + z);
+            let wants = group.hunger() - got;
+            if left <= 0.0 || wants <= 0.0 {
+                break;
+            }
+            let (there, density) = country.food(at, kind, self.day);
+            // They pass by what isn't worth it.
+            if there <= 0.0 || (density < 1.0 / EATS && (*x, *z) != (0, 0)) {
+                continue;
+            }
+            let gets = (pace * density * left).min(there).min(wants);
+            left -= gets / (pace * density);
+            let eaten = &mut self.eaten;
+            got += country.eat(at, kind, self.day, gets, |food, kcal| {
+                eaten.entry((kind, Food::ALL[food as usize].1)).or_default().0 += f64::from(kcal);
+            });
+        }
         let group = &mut self.all[i];
         // What they just ate can be more than they hold, as they burn some of it in this step.
-        group.fat += (caught + got) / (group.life().holds() * group.count as f32);
+        group.fat += got / (group.life().holds() * group.count as f32);
     }
 
     /// Catch prey that's here, if there is any. Returns how much food that was. The rest of them run.
@@ -476,12 +495,6 @@ fn part(at: Vec2, x: i32, z: i32) -> usize {
     (part(at.y, z) * PARTS + part(at.x, x)) as usize
 }
 
-/// How much a group gets to eat in a step from what grows in a place, in kcal: the denser it is there, the more.
-fn grazes(group: &Group, at: Vec2, country: &mut Country, day: f32) -> f32 {
-    let (there, density) = country.food(spot(at), group.kind, day);
-    (group.pace() * density).min(there)
-}
-
 /// How many of a group of prey hunters that are there catch in a step, on average, if they want this much food: the more there
 /// are for the space, the more, and the heavier and healthier they are, the fewer.
 fn catches(hunters: &Group, prey: &Group, wants: f32) -> f32 {
@@ -552,9 +565,23 @@ mod tests {
         let gets = |grows| {
             let mut country = flat(1.0);
             country.fits[0] = [grows; FOODS];
-            grazes(&group("hare", (0.0, 0.0), 1), Vec2::ZERO, &mut country, 0.0)
+            let mut groups = Groups::of(1, vec![Group { fat: 0.0, ..group("hare", (0.0, 0.0), 1) }]);
+            groups.look_up();
+            groups.eat(0, 0.0, &mut country);
+            groups.all[0].fat
         };
         assert!((gets(1.0) / gets(0.5) - 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn herds_eat_from_the_ground_around_them() {
+        let ate = |far| {
+            let mut groups = Groups::of(1, vec![Group { fat: 0.2, ..group("deer", (0.0, 0.0), 1000) }]);
+            groups.look_up();
+            groups.eat(0, far, &mut flat(1.0));
+            groups.all[0].fat - 0.2
+        };
+        assert!(ate(0.0) > 0.0 && ate(14.0) > ate(0.0) * 2.0);
     }
 
     #[test]
