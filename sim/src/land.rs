@@ -649,6 +649,11 @@ impl Land {
         self.column(x, z).map_or_else(|| self.terrain.is_wet(x, z), |c| c.y < c.level)
     }
 
+    /// Whether there's deep water in a column as it's generated, as far as can be told quickly.
+    pub(crate) fn seems_deep(&self, x: i32, z: i32) -> bool {
+        self.terrain.seems_deep(x, z)
+    }
+
     fn tree_if(&self, cell_x: i32, cell_z: i32, stands: bool) -> Option<Tree> {
         let laps = laps(cell_x * TREE_CELL, cell_z * TREE_CELL);
         let (cell_x, cell_z) = (wrap_cell(cell_x, TREE_CELL), wrap_cell(cell_z, TREE_CELL));

@@ -81,6 +81,7 @@ pub mod nests;
 pub(crate) mod net;
 pub mod news;
 pub mod noise;
+pub mod overview;
 mod paths;
 pub mod places;
 pub mod player;
@@ -127,6 +128,7 @@ pub mod vitals;
 pub mod walker;
 pub mod water;
 mod waypoints;
+pub mod ways;
 pub mod wind;
 mod wire;
 pub mod wood;
@@ -179,6 +181,7 @@ pub use world::World;
 
 use crate::hash::HashSet;
 use crate::places::{Places, same};
+use crate::ways::WaysNow;
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::sync::Arc;
@@ -232,6 +235,8 @@ pub struct Sim {
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
+    /// Where animals can go, in all of the world.
+    pub ways: WaysNow,
     /// Frost walkers.
     pub walkers: Vec<Walker>,
     /// Ice that dragons threw, while it flies.
@@ -345,6 +350,7 @@ impl Sim {
 
     fn empty(world: World, player: Player) -> Self {
         let animals = Animals::new(world.land.clone());
+        let ways = WaysNow::new(world.land.clone());
         // What's a player's own is as for anyone who's new.
         let Person {
             id,
@@ -394,6 +400,7 @@ impl Sim {
             heat: Heat::default(),
             hands,
             animals,
+            ways,
             walkers: Vec::new(),
             bolts: Vec::new(),
             fires: Places::default(),

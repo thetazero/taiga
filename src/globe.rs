@@ -7,18 +7,17 @@ use crate::cover;
 use crate::map::{self, WorldSnow};
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::MORNING;
 use taiga_sim::background;
 use taiga_sim::generate::{self, WATER_LEVEL};
-use taiga_sim::torus::AROUND;
+use taiga_sim::overview::overview;
 
 /// How many squares it's made of, around the world and around its tube.
 pub const GRID: (u32, u32) = (512, 320);
 /// It's drawn ever finer: every so many pixels.
 const STEPS: [usize; 3] = [16, 4, 1];
-const MOST_THREADS: usize = 8;
 const FIELD_OF_VIEW: f32 = 40.0;
 /// How many times as wide as high what's seen of that has to be, or all of it doesn't fit.
 const NARROWEST: f32 = 1.1;
@@ -216,49 +215,19 @@ fn survey(seed: u32, cancelled: &AtomicBool, made: &Sender<Pixels>) {
     // As it is when the player starts.
     let snow = WorldSnow::new(seed, MORNING);
     for step in STEPS {
-        let pixels = draw(seed, &snow, step, cancelled);
-        if cancelled.load(Ordering::Relaxed) || made.send(pixels).is_err() {
+        let Some(pixels) = draw(seed, &snow, step, cancelled) else { return };
+        if made.send(pixels).is_err() {
             return;
         }
     }
 }
 
 /// The land, in rows from the north. Only every so many pixels are worked out, and the rest are like those.
-fn draw(seed: u32, snow: &WorldSnow, step: usize, cancelled: &AtomicBool) -> Pixels {
-    // Some are left for what's on the screen. More would mostly wait for each other, to look up lakes.
-    let threads = std::thread::available_parallelism().map_or(4, usize::from).saturating_sub(2).clamp(1, MOST_THREADS);
-    let next = AtomicUsize::new(0);
-    let (next, columns) = (&next, map::WIDTH / step);
-    let work = move || {
-        let mut rows = Vec::new();
-        loop {
-            let row = next.fetch_add(1, Ordering::Relaxed);
-            if row >= map::HEIGHT / step || cancelled.load(Ordering::Relaxed) {
-                return rows;
-            }
-            let pixel = |column: usize| {
-                let p = place(column * step + step / 2, row * step + step / 2);
-                pixel(seed, snow.at(p), p)
-            };
-            rows.push((row, (0..columns).map(pixel).collect::<Pixels>()));
-        }
-    };
-    let mut pixels = vec![[0; 4]; map::WIDTH * map::HEIGHT];
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads).map(|_| background::spawn_in(scope, work)).collect();
-        for (row, colors) in workers.into_iter().flat_map(|w| w.join().expect("it can be drawn")) {
-            for line in pixels[row * step * map::WIDTH..].chunks_mut(map::WIDTH).take(step) {
-                line.iter_mut().enumerate().for_each(|(x, pixel)| *pixel = colors[x / step]);
-            }
-        }
-    });
-    pixels
-}
-
-/// The block that a pixel of the picture shows.
-fn place(x: usize, z: usize) -> IVec2 {
-    let at = |v: usize, size: usize| ((v as f32 + 0.5) / size as f32 * AROUND as f32) as i32 - AROUND / 2;
-    IVec2::new(at(x, map::WIDTH), at(z, map::HEIGHT))
+fn draw(seed: u32, snow: &WorldSnow, step: usize, cancelled: &AtomicBool) -> Option<Pixels> {
+    let size = (map::WIDTH / step, map::HEIGHT / step);
+    let colors = overview(size, cancelled, |p| pixel(seed, snow.at(p), p))?;
+    let like = |i: usize| colors[i / map::WIDTH / step * size.0 + i % map::WIDTH / step];
+    Some((0..map::WIDTH * map::HEIGHT).map(like).collect())
 }
 
 fn pixel(seed: u32, snow: &cover::Map, p: IVec2) -> [u8; 4] {
@@ -270,6 +239,11 @@ fn pixel(seed: u32, snow: &cover::Map, p: IVec2) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_sim::overview::middle;
+
+    fn place(x: usize, z: usize) -> IVec2 {
+        IVec2::new(middle(x, map::WIDTH), middle(z, map::HEIGHT))
+    }
 
     #[test]
     fn the_north_is_frozen_and_the_south_is_ocean() {
