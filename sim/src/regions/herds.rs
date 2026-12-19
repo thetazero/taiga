@@ -26,9 +26,9 @@ struct Habits {
 }
 
 const ALL_HABITS: [Habits; 3] = [
-    Habits { kind: DEER, long: 10, a_day: 2, leaves: 5, returns: 19, splits: 300.0, merges: 50.0, room: 8000 },
-    Habits { kind: GOOSE, long: 20, a_day: 5, leaves: 5, returns: 19, splits: 200.0, merges: 30.0, room: 8000 },
-    Habits { kind: SALMON, long: 8, a_day: 4, leaves: 6, returns: 9, splits: 600.0, merges: 50.0, room: 8000 },
+    Habits { kind: DEER, long: 10, a_day: 2, leaves: 5, returns: 19, splits: 300.0, merges: 50.0, room: 5100 },
+    Habits { kind: GOOSE, long: 20, a_day: 5, leaves: 5, returns: 19, splits: 200.0, merges: 30.0, room: 4100 },
+    Habits { kind: SALMON, long: 8, a_day: 4, leaves: 6, returns: 9, splits: 600.0, merges: 50.0, room: 620 },
 ];
 /// How far up a river salmon go, in regions from the sea.
 pub(super) const RIVER: u32 = 2;
@@ -36,6 +36,11 @@ pub(super) const RIVER: u32 = 2;
 const DRIFTS: usize = 2;
 /// How often it goes to one that's no nearer to where it's headed.
 const ASIDE: f32 = 0.25;
+
+/// Whether a kind only lives in herds.
+pub(super) fn is_in_herds(kind: usize) -> bool {
+    ALL_HABITS.iter().any(|h| h.kind == kind)
+}
 
 fn habits(kind: usize) -> &'static Habits {
     ALL_HABITS.iter().find(|h| h.kind == kind).expect("it goes in herds")
@@ -78,6 +83,7 @@ impl Regions {
         let region = &self.all[at];
         let grows = |food: Food| region.full[food as usize] > 0.0;
         region.suits(kind)
+            && self.grows[region.row()].iter().any(|grows| *grows > 0.5)
             && match kind {
                 SALMON => {
                     let near = self.upriver[at].is_some_and(|far| far as usize <= habits(kind).long);

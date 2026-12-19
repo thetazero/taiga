@@ -44,6 +44,8 @@ const SUMMER: f32 = 13.0;
 /// How cold it is when nothing grows, and how much warmer for things to grow as well as they can, in °C.
 const FROZEN: f32 = -9.0;
 const WARMER: f32 = 10.0;
+/// How much of all food is left in a new world, as animals have lived there for long.
+const LEFT_OVER: f32 = 0.7;
 /// In how many threads it's worked out, at most.
 const THREADS: usize = 8;
 
@@ -143,8 +145,10 @@ impl Regions {
         let fits = lie::fits(land, &ways);
         let mut regions = Self::of(ways, fits);
         regions.random = Random(land.seed.wrapping_mul(0x9E37_79B9));
+        let grows: Vec<f32> = regions.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect();
         for region in &mut regions.all {
-            region.settle();
+            region.settle(grows[region.row()]);
+            region.has[..FOOD].iter_mut().for_each(|food| *food *= LEFT_OVER);
         }
         regions.add_herds();
         regions
@@ -267,6 +271,8 @@ impl Regions {
     pub fn change(&mut self, ways: Ways) {
         let (was, was_of) = (std::mem::take(&mut self.all), std::mem::take(&mut self.of_chunk));
         self.split(ways);
+        // Where nothing was before, it has yet to grow.
+        self.all.iter_mut().for_each(|r| r.has = [0.0; ALL]);
         let mut now = vec![(0, None); was.len()];
         for (was_of, now_of) in was_of.iter().zip(&self.of_chunk) {
             let mut shared: HashMap<(u32, u32), u32> = HashMap::default();
@@ -284,9 +290,12 @@ impl Regions {
                 }
                 for &((_, to), chunks) in part {
                     let (to, share) = (&mut self.all[to as usize], chunks as f32 / size);
-                    (FOOD..ALL).for_each(|i| to.has[i] += from.has[i] * share);
+                    (0..ALL).for_each(|i| to.has[i] += from.has[i] * share);
                 }
             }
+        }
+        for region in &mut self.all {
+            (0..FOOD).for_each(|food| region.has[food] = region.has[food].min(region.full[food]));
         }
         let now: Vec<_> = now.into_iter().map(|n| n.1).collect();
         self.keep_herds(&now);
@@ -433,18 +442,29 @@ impl Region {
         self.has[FOOD + kind] = count;
     }
 
-    /// Give it the animals of a new world: the more food there can be for them, the more.
-    fn settle(&mut self) {
-        for (k, kind) in KINDS.iter().enumerate() {
-            if !self.suits(k) {
-                continue;
+    /// Give it the animals of a new world, where things grow this well on average: about as many as live there after some
+    /// years. Less than one is none.
+    fn settle(&mut self, grows: f32) {
+        for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| !herds::is_in_herds(*k)) {
+            if self.suits(k) {
+                let count = kind.starts * self.size as f32 * self.thrives(k, grows);
+                self.has[FOOD + k] = if count < 1.0 { 0.0 } else { count };
             }
-            let of_best = |food: usize| self.full[food] / (most(food) * self.size as f32);
-            let eats = |kind: &Kind| kind.eats.iter().map(|e| of_best(e.0 as usize)).fold(0.0, f32::max);
-            // Hunters are where their prey can be.
-            let prey = kind.hunts.iter().map(|h| eats(&KINDS[h.0])).fold(0.0, f32::max);
-            self.has[FOOD + k] = kind.starts * self.size as f32 * eats(kind).max(prey);
         }
+    }
+
+    /// How well a kind can live here, where things grow this well on average, 0 to about 1.
+    fn thrives(&self, kind: usize, grows: f32) -> f32 {
+        let kind = &KINDS[kind];
+        // Hunters live where their prey does.
+        let prey = kind.hunts.iter().map(|h| self.thrives(h.0, grows)).fold(0.0, f32::max);
+        let there = |food: Food| self.full[food as usize] / self.size as f32;
+        let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food)).sum();
+        // How many times what it needs it finds when nothing is eaten.
+        let times = kind.keeps * finds / (kind.kcal * kind.dies);
+        let best = |food: Food| there(food) / most(food as usize);
+        let share = kind.eats.iter().map(|e| best(e.0)).fold(0.0, f32::max);
+        prey.max(share * grows * (1.0 - 1.0 / times.max(1.0)))
     }
 
     /// How much there is of a food source or a kind of animal, per chunk. Less than one animal is none.
@@ -556,6 +576,21 @@ mod tests {
     }
 
     #[test]
+    fn a_new_world_has_animals_only_where_enough_grows_for_them() {
+        let start = |food: f32, grows: f32| {
+            let mut here = region(false);
+            here.full.iter_mut().for_each(|full| *full *= food);
+            here.settle(grows);
+            [HARE, WOLF].map(|k| here.count(k))
+        };
+        let [hares, wolves] = start(1.0, 1.0);
+        assert!(hares > 10.0 * wolves && wolves >= 1.0, "{hares} {wolves}");
+        assert!(start(1.0, 0.5)[0] < hares);
+        assert_eq!(start(1.0, 0.0), [0.0, 0.0]);
+        assert_eq!(start(0.05, 1.0), [0.0, 0.0]);
+    }
+
+    #[test]
     fn however_much_there_is_to_eat_animals_only_grow_so_fast() {
         let mut here = region(false);
         here.set_count(DEER, 2.0);
@@ -607,6 +642,18 @@ mod tests {
         // Nobody goes back to where it's worse.
         world.flow();
         assert!(world.all[1].count(HARE) > there);
+    }
+
+    #[test]
+    fn a_change_leaves_as_much_food_as_there_was() {
+        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        world.all.iter_mut().for_each(|r| r.has[GRASS] *= 0.25);
+        let grass = |world: &Regions| world.all.iter().map(|r| f64::from(r.has[GRASS])).sum::<f64>();
+        let before = grass(&world);
+        let mut ways = Ways::all_land();
+        (0..CHUNKS).for_each(|x| ways.set(ChunkPos { x, z: 5 }, true, true));
+        world.change(ways);
+        assert!((grass(&world) / before - 1.0).abs() < 0.001);
     }
 
     #[test]
