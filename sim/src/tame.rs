@@ -3,7 +3,7 @@
 //!
 //! - It has a collar, so that everyone sees that it's tame.
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to: as much as a wild one. When it's
-//!   very hungry, it goes back to the nearest crate with some, however far that is.
+//!   very hungry, everyone sees that, and it goes back to the nearest crate with some, however far that is.
 //! - It doesn't know where to shelter from the cold, but for the bed that it has, if someone made one: see `beds`.
 //! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter. Each
 //!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones: see
@@ -36,7 +36,8 @@ const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
-/// How hungry it is when it goes back to a crate farther off than that. It has enough left for days of walking.
+/// How hungry it is when it goes back to a crate farther off than that, and when players see that it's hungry. It has
+/// enough left for days of walking.
 const GOES_BACK: f32 = 0.5;
 /// For how many ticks it eats what grows where it is after it can't get any closer to that.
 const GIVES_UP: u32 = 30 * TICK_RATE as u32;
@@ -69,6 +70,11 @@ fn goes_for_fodder(food: f32, in_harness: bool) -> f32 {
 }
 
 impl Animal {
+    /// Whether it's tame and very hungry. One that eats from a crate near it stops well above that.
+    pub fn wants_food(&self) -> bool {
+        self.life.tame && self.food < GOES_BACK && !self.is_dead()
+    }
+
     /// How likely a tame goose is to lay an egg within this many days, which are few. It has to be as fat as a wild one.
     fn lays(&self, days: f32) -> f32 {
         if self.is_young() || self.food < self.kind.species().young.fat { 0.0 } else { days / EGGS }
