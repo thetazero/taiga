@@ -63,7 +63,7 @@ pub struct Ways {
 }
 
 impl Ways {
-    fn all_land() -> Self {
+    pub(crate) fn all_land() -> Self {
         Self { walk: Bits::all(true), swim: Bits::all(false) }
     }
 
@@ -102,7 +102,7 @@ impl Ways {
         ways
     }
 
-    fn set(&mut self, pos: ChunkPos, walk: bool, swim: bool) {
+    pub(crate) fn set(&mut self, pos: ChunkPos, walk: bool, swim: bool) {
         self.walk.set(index(pos), walk);
         self.swim.set(index(pos), swim);
     }

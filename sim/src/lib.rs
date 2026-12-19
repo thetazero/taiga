@@ -91,6 +91,7 @@ pub mod point;
 pub mod rails;
 mod raptors;
 mod reeds;
+pub mod regions;
 pub mod rivers;
 pub mod rock;
 pub mod rules;
