@@ -835,7 +835,7 @@ pub fn draw_heights(land: &Land, width: usize) -> Vec<[u8; 4]> {
 }
 
 /// Where animals can walk in the whole world: each land that they can't leave without swimming has a color, and water is dark
-/// blue. The largest is green, and those too small to see are white.
+/// blue. Where they can wade, or walk past, but fish can swim, like in rivers, it's light blue. The largest is green, and those too small to see are white.
 pub fn draw_ways(land: &Land, width: usize) -> Vec<[u8; 4]> {
     const COLORS: [[f32; 3]; 8] = [
         [94.0, 140.0, 84.0],
@@ -849,11 +849,15 @@ pub fn draw_ways(land: &Land, width: usize) -> Vec<[u8; 4]> {
     ];
     /// In chunks.
     const SMALL: usize = 64;
-    let lands = Ways::guess(land).lands();
+    let ways = Ways::guess(land);
+    let lands = ways.lands();
     let mut sizes = vec![0; lands.iter().max().map_or(0, |last| *last as usize) + 1];
     lands.iter().for_each(|id| sizes[*id as usize] += 1);
     let chunk = |v: usize| (v * CHUNKS as usize / width + CHUNKS as usize / 2) % CHUNKS as usize;
     each_pixel(width, |x, z| match lands[chunk(z) * CHUNKS as usize + chunk(x)] as usize {
+        id if id > 0 && ways.can_swim(ChunkPos::new(chunk(x) as i32, chunk(z) as i32)) => {
+            Vec3::new(110.0, 170.0, 220.0)
+        }
         0 => Vec3::new(22.0, 34.0, 62.0),
         id if sizes[id] < SMALL => Vec3::splat(255.0),
         1 => COLORS[0].into(),

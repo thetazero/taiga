@@ -228,7 +228,10 @@ struct Shore {
 
 impl Shore {
     fn new(seed: u32, x: f32, z: f32) -> Self {
-        let basin = lakes::basin(seed, x, z);
+        Self::of(lakes::basin(seed, x, z))
+    }
+
+    fn of(basin: Basin) -> Self {
         let land = basin.shore.max(0.0);
         Self { basin, from: basin.shore / 500.0, up: (land / (land + basin.inside).max(1.0)).powf(LOWLAND) }
     }
@@ -248,7 +251,12 @@ const ISLAND_REACH: f32 = 20.0;
 
 /// The height of the land, before rivers.
 pub(crate) fn lie(seed: u32, x: f32, z: f32) -> f32 {
-    lie_by(seed, x, z, &Shore::new(seed, x, z))
+    lie_in(seed, x, z, lakes::basin(seed, x, z))
+}
+
+/// The same, for who knows already what basin that's in.
+pub(crate) fn lie_in(seed: u32, x: f32, z: f32, basin: Basin) -> f32 {
+    lie_by(seed, x, z, &Shore::of(basin))
 }
 
 fn lie_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
