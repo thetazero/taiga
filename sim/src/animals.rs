@@ -106,7 +106,7 @@ const PROWLS: f32 = 6.0;
 const STAMINA: f32 = 6.0;
 /// How fast it runs once it's tired, in blocks per second, and birds that are on foot.
 const TIRED: f32 = 4.6;
-/// A wolf this close to the player growls; farther off, it howls.
+/// A wolf this close to whom it's after growls; farther off, it howls.
 const GROWLS: f32 = 18.0;
 /// Seconds between growls of a wolf, and between howls: the least and the most.
 const GROWL_INTERVAL: (f32, f32) = (2.5, 6.0);
@@ -2019,9 +2019,9 @@ impl Sim {
         pack: &[Point],
     ) -> Option<usize> {
         let Quarry { who, aim, at, seen_at } = quarry;
-        // Prey shouldn't hear it come, and doesn't bite back.
+        // It doesn't bite back.
         let is_prey = aim == Aim::Prey;
-        if who.is_some() && !is_prey {
+        if who.is_some() {
             self.speak(hunter, at.distance(hunter.pos));
         }
         let from = hunter.middle();
@@ -2094,7 +2094,7 @@ impl Sim {
         Some(wanted)
     }
 
-    /// Now and then. Nothing keeps a wolf from sneaking up on the player.
+    /// Now and then, at whom it's after, this far away.
     fn speak(&mut self, wolf: &mut Animal, distance: f32) {
         wolf.until_voice -= TICK;
         if wolf.until_voice > 0.0 {
@@ -2103,14 +2103,15 @@ impl Sim {
         let (sound, (least, most)) = match wolf.kind {
             Kind::Bear => (Sound::BearGrowl, GROWL_INTERVAL),
             Kind::Beetle => (Sound::Hiss, GROWL_INTERVAL),
-            _ if distance < GROWLS => (Sound::Growl, GROWL_INTERVAL),
-            _ => (Sound::Howl, HOWL_INTERVAL),
+            Kind::Wolf if distance < GROWLS => (Sound::Growl, GROWL_INTERVAL),
+            Kind::Wolf => (Sound::Howl, HOWL_INTERVAL),
+            _ => return,
         };
         wolf.until_voice = self.animals.voices.between(least, most);
         self.make_noise(sound, wolf.middle());
     }
 
-    /// Now and then, apart from when it would speak to the player.
+    /// Now and then, apart from when it's after someone.
     pub(crate) fn speak_idly(&mut self, animal: &Animal, sound: Sound, every: f32) {
         if self.animals.voices.next() < TICK / every && !self.is_hushed(animal) {
             self.make_noise(sound, animal.middle());

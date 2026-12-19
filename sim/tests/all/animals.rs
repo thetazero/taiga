@@ -160,10 +160,14 @@ fn get_into_a_pen(ground: Block) -> bool {
     add(&mut sim, Kind::Hare, feet, 0.0, 0.0);
     add_pack(&mut sim, feet);
     sim.animals.all.iter_mut().for_each(|a| a.food = 0.3);
-    (0..60).any(|_| {
-        wait(&mut sim, 1);
+    let mut growled = false;
+    let caught = (0..60 * 60).any(|_| {
+        sim.tick(&Input::default());
+        growled |= sim.noises.iter().any(|n| n.sound == Sound::Growl);
         !sim.animals.all.iter().any(|a| a.kind == Kind::Hare && !a.is_dead())
-    })
+    });
+    assert!(growled);
+    caught
 }
 
 #[test]
