@@ -54,6 +54,7 @@ mod geese;
 pub mod generate;
 pub mod geothermal;
 pub mod grass;
+pub mod groups;
 pub mod hands;
 pub mod hardcore;
 pub mod hash;
