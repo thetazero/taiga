@@ -82,8 +82,8 @@ pub struct Life {
     pub hunts: &'static [&'static str],
     /// What it burns when it freezes, of what it does else. Those with little of it sleep then.
     pub winter: f32,
-    /// How warm it may be, in °C.
-    pub warmest: f32,
+    /// Whether it gets hurt above 0°C.
+    pub melts: bool,
     /// Whether it has a lair, which it only leaves to hunt, and flees from a lost fight hurt instead of dying.
     pub lair: bool,
     /// How many there are in a group.
@@ -145,7 +145,7 @@ const PLAIN: Life = Life {
     eats: &[],
     hunts: &[],
     winter: 1.0,
-    warmest: 45.0,
+    melts: false,
     lair: false,
     group: (1, 1),
     young: 1.0,
@@ -203,7 +203,7 @@ pub static KINDS: &[Life] = &[
     Life { name: "salmon", lean: 6.0, fat: 0.2, goes: Goes::Swims, speed: 12.0, finds: 24.0, eats: &[Food::SeaLife],
         winter: 0.3, group: (8, 40), young: 2.0, lives: 6.0, many: 10_000, ..PLAIN },
     Life { name: "ice dragon", lean: 3000.0, fat: 0.5, goes: Goes::Flies, speed: 120.0, finds: 40.0, hunts: &["deer", "bear", "wolf"],
-        warmest: 0.0, lair: true, group: (1, 1), young: 0.1, lives: 200.0, many: 18, ..PLAIN },
+        melts: true, lair: true, group: (1, 1), young: 0.1, lives: 200.0, many: 18, ..PLAIN },
 ];
 
 /// Which of `KINDS` is called that.

@@ -185,7 +185,7 @@ impl Country {
     /// How well a kind can live somewhere, 0 to 1.
     pub fn suits(&self, kind: usize, spot: Spot) -> f32 {
         let life = &KINDS[kind];
-        if self.warmth(spot, WARMEST) > life.warmest || !self.lives(spot, life.goes) {
+        if (life.melts && self.warmth(spot, WARMEST) > 0.0) || !self.lives(spot, life.goes) {
             return 0.0;
         }
         if life.lair {

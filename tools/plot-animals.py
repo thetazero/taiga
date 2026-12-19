@@ -87,7 +87,8 @@ def eaten(folder, out):
                 return sum(ties) / len(ties) if ties else x[n]
             row.sort(key=middle)
             x |= {n: (i + 0.5) / len(row) for i, n in enumerate(row)}
-    y = {n: i for i, row in enumerate(rows_of) for n in row}
+    # Every other food is lower, so that long names don't run into each other.
+    y = {n: i - (0.13 * (at % 2) if i == 0 else 0) for i, row in enumerate(rows_of) for at, n in enumerate(row)}
     fig, ax = plt.subplots(figsize=(17, 8.5))
     most = max(kcal.values())
     for (eater, food), k in kcal.items():
@@ -105,7 +106,7 @@ def eaten(folder, out):
     for n in x:
         ax.text(x[n], y[n], n, ha="center", va="center", fontsize=10,
                 bbox=dict(boxstyle="round,pad=0.45", fc="#f9f9f9" if n in kinds else "#e9f2ea", ec="#bbbbbb"))
-    ax.set(xlim=(0, 1), ylim=(-0.25, 2.25))
+    ax.set(xlim=(0, 1), ylim=(-0.3, 2.25))
     ax.axis("off")
     ax.set_title("What eats what, on average in a year. Wider: more energy, not to scale. Blue: eats what grows, or cold. "
                  "Orange: hunts, with how many it catches a year.", loc="left", fontsize=12)

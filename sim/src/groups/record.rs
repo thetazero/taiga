@@ -37,6 +37,7 @@ pub fn record(folder: &Path, seed: u32, years: u32) -> Result<()> {
         let is_land = chunks.filter(|&c| country.ways.can_walk(c)).count();
         writeln!(land, "{x},{z},{:.3}", is_land as f32 / (PART * PART) as f32)?;
     }
+    land.flush()?;
     let mut populations = table("populations.csv", "day,animal,count,groups,fat,born,starved,hunted,old,fought")?;
     let mut eaten = table("eaten.csv", "year,eater,food,kcal,animals")?;
     let mut places = table("places.csv", "year,season,animal,x,z,count")?;
@@ -72,6 +73,12 @@ pub fn record(folder: &Path, seed: u32, years: u32) -> Result<()> {
             for ((kind, food), (kcal, animals)) in std::mem::take(&mut groups.eaten) {
                 writeln!(eaten, "{},{},{food},{kcal:.0},{animals}", year - 1, KINDS[kind].name)?;
             }
+        }
+        if day % 24 == 0 {
+            // So that they're whole when it's stopped.
+            populations.flush()?;
+            eaten.flush()?;
+            places.flush()?;
         }
         (0..steps).for_each(|_| groups.step(&mut country));
     }
