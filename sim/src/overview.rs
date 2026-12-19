@@ -11,32 +11,43 @@ const MOST_THREADS: usize = 8;
 /// What `look` tells of the middle of each square, in rows from the north, each from the west. There are this many squares
 /// along x and z. It's `None` if it was cancelled.
 ///
-/// It starts threads that give way to others, so don't call it from one that does: see `background`.
+/// It shares the work, so mind where it's called from: see `share`.
 pub fn overview<T: Send>(
     (width, height): (usize, usize),
     cancelled: &AtomicBool,
     look: impl Fn(IVec2) -> T + Sync,
 ) -> Option<Vec<T>> {
+    let row = |row: usize| {
+        let z = middle(row, height);
+        (0..width).map(|column| look(IVec2::new(middle(column, width), z))).collect::<Vec<_>>()
+    };
+    Some(share(height, cancelled, row)?.into_iter().flatten().collect())
+}
+
+/// Do something for each number up to `count`, in several threads, and return what came of it, in order. It's `None` if it
+/// was cancelled.
+///
+/// Those threads give way to others, so don't call it from one that does: see `background`.
+pub(crate) fn share<T: Send>(count: usize, cancelled: &AtomicBool, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
     // Some are left for what's on the screen. More would mostly wait for each other, to look up lakes.
     let threads = std::thread::available_parallelism().map_or(4, usize::from).saturating_sub(2).clamp(1, MOST_THREADS);
     let next = AtomicUsize::new(0);
-    let work = || {
-        let mut rows = Vec::new();
+    let some = || {
+        let mut done = Vec::new();
         loop {
-            let row = next.fetch_add(1, Ordering::Relaxed);
-            if row >= height || cancelled.load(Ordering::Relaxed) {
-                return rows;
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= count || cancelled.load(Ordering::Relaxed) {
+                return done;
             }
-            let z = middle(row, height);
-            rows.push((row, (0..width).map(|column| look(IVec2::new(middle(column, width), z))).collect::<Vec<_>>()));
+            done.push((i, work(i)));
         }
     };
-    let mut rows: Vec<_> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads).map(|_| background::spawn_in(scope, work)).collect();
+    let mut done: Vec<_> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads).map(|_| background::spawn_in(scope, some)).collect();
         workers.into_iter().flat_map(|w| w.join().expect("looking at land doesn't panic")).collect()
     });
-    rows.sort_unstable_by_key(|row| row.0);
-    (rows.len() == height).then(|| rows.into_iter().flat_map(|row| row.1).collect())
+    done.sort_unstable_by_key(|d| d.0);
+    (done.len() == count).then(|| done.into_iter().map(|d| d.1).collect())
 }
 
 /// The block in the middle of one of the squares, if there are this many around the world.

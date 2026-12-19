@@ -8,6 +8,7 @@
 //! Banks are never raised: water is lower than the land beside it, and ponds are all of a hollow that's lower than them.
 
 use crate::Block;
+use crate::chunk::{ChunkPos, SIZE};
 use crate::craters;
 use crate::generate::{self, WATER_LEVEL};
 use crate::geothermal;
@@ -15,12 +16,14 @@ use crate::hash::{HashMap, HashSet};
 use crate::heat::HEAVIEST;
 use crate::lakes::{self, Basin, basin};
 use crate::noise::{along, hash, hash01, mix, noise_over};
+use crate::overview::share;
 use crate::torus;
 use crate::water::{PART, kept};
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// Width of the cells of the grid, in blocks.
@@ -370,6 +373,24 @@ impl Rivers {
         Self::lay(seed, &springs, &wet, &order, &places, &ponds)
     }
 
+    /// Roughly where it's deep: rivers are in the middle, and ponds if enough of a chunk is in one.
+    fn deep(&self) -> Deep {
+        let mut deep = Deep::default();
+        for s in &self.stretches {
+            let steps = s.from.distance(s.to).ceil().max(1.0) as i32;
+            let along = (0..=steps).map(|i| s.from.lerp(s.to, i as f32 / steps as f32));
+            deep.some.extend(along.map(|p| ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32)));
+        }
+        let mut ponds: HashMap<ChunkPos, usize> = HashMap::default();
+        for (x, z) in self.filled.keys() {
+            *ponds.entry(ChunkPos::of_block(x * FINE, z * FINE)).or_default() += 1;
+        }
+        let whole = (SIZE / FINE).pow(2) as usize;
+        deep.some.extend(ponds.iter().filter(|(_, n)| **n >= whole / 4).map(|(pos, _)| *pos));
+        deep.all.extend(ponds.iter().filter(|(_, n)| **n == whole).map(|(pos, _)| *pos));
+        deep
+    }
+
     /// Find the ways down, from the lake up.
     fn find_ways(seed: u32, id: (i32, i32)) -> HashMap<Cell, Ground> {
         let start = lakes::middle(seed, id);
@@ -393,7 +414,7 @@ impl Rivers {
                 if basin.id != id || basin.inside < INSIDE {
                     continue;
                 }
-                let height = generate::lie(seed, p.x, p.y).max(lake);
+                let height = generate::lie_in(seed, p.x, p.y, basin).max(lake);
                 let fills = fills.max(height);
                 count += 1;
                 let down = (height > lake || fills > lake).then_some(cell);
@@ -1120,8 +1141,8 @@ pub struct Places {
     pub lakes: Vec<(i32, i32)>,
 }
 
-/// All the springs in the world, for pictures. It takes minutes.
-pub fn all_springs(seed: u32) -> Vec<Spring> {
+/// Work out all the rivers in the world, and return what `look` tells of those in each basin. It takes several seconds.
+fn all<T: Send>(seed: u32, look: impl Fn(&Rivers) -> T + Sync) -> Vec<T> {
     // Big lakes are closer to each other than this.
     const STEP: usize = 1000;
     let corners = || (-torus::AROUND / 2..torus::AROUND / 2).step_by(STEP);
@@ -1132,13 +1153,25 @@ pub fn all_springs(seed: u32) -> Vec<Spring> {
         .map(|(id, laps)| (id.0 - laps.x, id.1 - laps.y))
         .collect();
     let ids: Vec<_> = ids.into_iter().collect();
-    let threads = std::thread::available_parallelism().map_or(4, usize::from);
-    std::thread::scope(|scope| {
-        let find = |ids: &[Cell]| ids.iter().flat_map(|&id| Rivers::new(seed, id).springs.into_values()).collect();
-        let each: Vec<_> =
-            ids.chunks(ids.len().div_ceil(threads).max(1)).map(|ids| scope.spawn(move || find(ids))).collect();
-        each.into_iter().flat_map(|t: std::thread::ScopedJoinHandle<Vec<_>>| t.join().expect("it's found")).collect()
-    })
+    let found = share(ids.len(), &AtomicBool::new(false), |i| look(&Rivers::new(seed, ids[i])));
+    found.expect("it isn't cancelled")
+}
+
+/// All the springs in the world, for pictures.
+pub fn all_springs(seed: u32) -> Vec<Spring> {
+    all(seed, |rivers| rivers.springs.values().copied().collect::<Vec<_>>()).concat()
+}
+
+/// The chunks that rivers and ponds make deep: those where some of it is, and those where all of it is.
+#[derive(Default, Debug)]
+pub(crate) struct Deep {
+    pub some: HashSet<ChunkPos>,
+    pub all: HashSet<ChunkPos>,
+}
+
+/// That of the whole world, by basin.
+pub(crate) fn all_deep(seed: u32) -> Vec<Deep> {
+    all(seed, Rivers::deep)
 }
 
 pub fn places(seed: u32, x: i32, z: i32) -> Places {
@@ -1165,6 +1198,21 @@ pub fn places(seed: u32, x: i32, z: i32) -> Places {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rivers_and_ponds_are_deep_where_they_are_said_to_be() {
+        let id = lakes::basins(1, 0, 0)[0];
+        let deep = Rivers::new(1, id).deep();
+        assert!(deep.all.is_subset(&deep.some) && deep.some.len() > 20);
+        let land = crate::Land::new(1);
+        let is_deep = |p: (i32, i32)| crate::fish::is_deep(&land, p.0, p.1);
+        let has_deep = |pos: &&ChunkPos| pos.columns().any(is_deep);
+        let mut some: Vec<_> = deep.some.iter().collect();
+        some.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        let some: Vec<_> = some.into_iter().step_by(deep.some.len() / 10).collect();
+        let right = some.iter().copied().filter(has_deep).count();
+        assert!(right * 10 >= some.len() * 8, "{right} of {}", some.len());
+    }
 
     #[test]
     fn only_small_springs_are_heated() {
