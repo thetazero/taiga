@@ -162,11 +162,6 @@ impl ChunkManager {
         Some(Arc::make_mut(chunk))
     }
 
-    /// One that's loaded, to change it in a way that needn't be saved.
-    pub fn edit_unsaved(&mut self, pos: &ChunkPos) -> Option<&mut Chunk> {
-        self.loaded.get_mut(pos).map(Arc::make_mut)
-    }
-
     /// From now on, one that's loaded is saved.
     pub fn mark_changed(&mut self, pos: ChunkPos) {
         self.changed.insert(pos, ());

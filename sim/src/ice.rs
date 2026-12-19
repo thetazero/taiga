@@ -122,7 +122,7 @@ impl World {
         let pos = ChunkPos::of_block(p.x, p.z);
         let before = self.at(p);
         let set = |world: &mut Self, p: IVec3, block: Block| {
-            if let Some(chunk) = world.chunks.edit_unsaved(&pos) {
+            if let Some(chunk) = world.chunks.edit(&pos) {
                 let (x, z) = in_chunk(p.x, p.z);
                 chunk.set(x, p.y, z, block);
                 // It may be at the edge of the chunk, where it hides what's in the next one.
