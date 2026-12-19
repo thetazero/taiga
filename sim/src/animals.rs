@@ -59,6 +59,8 @@ const BEAR_WARNS: f32 = 12.0;
 const BEAR_CHARGES: f32 = 5.0;
 /// The same for a wolf.
 const WOLF_CHARGES: f32 = 4.0;
+/// How near a frost walker that they notice wolves and bears run from it, in blocks, which they can't fight.
+const FEARS_WALKERS: f32 = 12.0;
 /// How many seconds they're angry for then, and after they were hurt.
 const ANGRY: f32 = 5.0;
 const HURT_ANGRY: f32 = 20.0;
@@ -1333,6 +1335,15 @@ impl Sim {
         self.burning().min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
     }
 
+    /// What a wolf or a bear runs from, however angry or hungry it is: a fire, or a frost walker.
+    fn scared_by(&self, animal: &Animal, fire: Option<Point>, others: &[Creature]) -> Option<Point> {
+        let is_near = |c: &Creature| c.pos.distance(animal.pos) < FEARS_WALKERS;
+        let walker = animal.nearest(others, |c| {
+            c.kind == Some(Kind::FrostWalker) && is_near(c) && self.notices(animal, c.seen_at, c.noise)
+        });
+        walker.map(|c| c.pos).or(fire.filter(|f| f.distance(animal.pos) < FEARS_FIRE))
+    }
+
     pub(crate) fn tick_animals(&mut self) {
         if self.animals.spawning {
             self.tick_populations();
@@ -1837,17 +1848,17 @@ impl Sim {
         let speed = wolf.speed();
         wolf.fear -= TICK;
         let fire = self.nearest_fire(wolf.pos);
-        let scary = fire.filter(|f| f.distance(wolf.pos) < FEARS_FIRE);
+        let scary = self.scared_by(wolf, fire, others);
         // Even by day, or when they're fed, those that were just hurt or cornered fight back.
         let near = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far && self.notices(wolf, c.seen_at, c.noise);
         let danger = wolf.nearest(others, |c| near(c, SHUNS));
-        if let Some(close) = danger.filter(|c| c.pos.distance(wolf.pos) <= WOLF_CHARGES) {
+        if let Some(close) = danger.filter(|c| scary.is_none() && c.pos.distance(wolf.pos) <= WOLF_CHARGES) {
             wolf.anger_at(close.who, close.pos, TICK * 2.0);
         }
         let foe = self.watch_foe(wolf, others);
         wolf.asleep = false;
-        if let Some(fire) = scary {
-            let wanted = wolf.flee(&self.world, fire, speed, &mut self.animals.random);
+        if let Some(from) = scary {
+            let wanted = wolf.flee(&self.world, from, speed, &mut self.animals.random);
             wolf.step(&self.world, wanted, wolf.hops);
             return None;
         }
@@ -1970,7 +1981,11 @@ impl Sim {
         // At night and in storms, it hunts players that it notices.
         let hunting = hunting && bear.kind.eats(Food::Player);
         let desperate = hunting && !gives_up && bear_is_desperate(bear.food, bear.hibernating, self.time);
-        bear.asleep &= !desperate;
+        let fire = self.nearest_fire(bear.pos);
+        let scary = self.scared_by(bear, fire, others);
+        // Fires don't wake it.
+        let flees_walker = self.scared_by(bear, None, others).is_some();
+        bear.asleep &= !desperate && !flees_walker;
         if bear.asleep
             && let Some(heard) = bear.hears_any(others, bear.hears())
         {
@@ -1980,16 +1995,15 @@ impl Sim {
         let sees =
             |c: &Creature| c.pos.distance(bear.pos) < BEAR_WARNS && is_clear(&self.world, bear.middle(), c.seen_at);
         let seen = if bear.asleep || bear.is_in_the_air() { None } else { bear.nearest(others, sees) };
-        if let Some(close) = seen.filter(|c| c.pos.distance(bear.pos) < BEAR_CHARGES) {
+        if let Some(close) = seen.filter(|c| !flees_walker && c.pos.distance(bear.pos) < BEAR_CHARGES) {
             bear.anger_at(close.who, close.pos, ANGRY);
         }
         bear.asleep &= bear.foe.is_none();
         let foe = self.watch_foe(bear, others);
         if !bear.asleep {
-            let fire = self.nearest_fire(bear.pos);
-            let flees_from = match fire.filter(|f| f.distance(bear.pos) < FEARS_FIRE) {
+            let flees_from = match scary {
                 None if gives_up => bear.foe.map(|f| f.at).or(seen.map(|c| c.pos)),
-                fire => fire,
+                scary => scary,
             };
             if let Some(from) = flees_from {
                 let leaving = self.turn_out(bear, speed);
