@@ -478,6 +478,10 @@ const SALAMANDER: Species = Species {
     ..IN_CAVES
 };
 
+/// It lives on nothing, for as long as it's cold: see `walker`.
+const FROST_WALKER: Species =
+    Species { endures: f32::INFINITY, stands: f32::NEG_INFINITY, lives: f32::INFINITY, ..USUAL };
+
 impl Kind {
     pub fn species(self) -> &'static Species {
         match self {
@@ -503,7 +507,13 @@ impl Kind {
             Kind::Bat => &BAT,
             Kind::Beetle => &BEETLE,
             Kind::Salamander => &SALAMANDER,
+            Kind::FrostWalker => &FROST_WALKER,
         }
+    }
+
+    /// Whether it has young, and so lives on as populations far from players too.
+    pub(crate) fn multiplies(self) -> bool {
+        self.species().young.a_day > 0.0
     }
 
     pub(crate) fn eats(self, food: Food) -> bool {
@@ -598,7 +608,7 @@ mod tests {
 
     #[test]
     fn everything_can_eat_and_have_young() {
-        for kind in Kind::ALL {
+        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
             let species = kind.species();
             let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey { .. }));
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");

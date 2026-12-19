@@ -250,7 +250,7 @@ saved! {
     }
     /// What a dragon killed and hasn't eaten yet: which of `State::animals` that is, and how it has it.
     SavedKill { animal: u32, grip: Name, }
-    /// A frost walker.
+    /// A frost walker, in saves from before they were animals.
     SavedWalker { pos: DVec3, yaw: f32, formed: f32, }
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, hibernating: bool, life: Life, carries: Option<Name>, }
     Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }

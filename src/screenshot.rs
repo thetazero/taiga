@@ -30,9 +30,7 @@ use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::trains::{ENGINE, Link, Motor};
 use taiga_sim::young::Life;
-use taiga_sim::{
-    Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Walker, Waypoint,
-};
+use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Waypoint};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
@@ -140,8 +138,6 @@ pub struct Options {
     /// What they are, where, which way they look, in degrees, how healthy they are, 0 to 1, and how many seconds
     /// ago they were hit. Then how high, if it isn't on the ground.
     animals: Vec<(Kind, [f32; 5], Option<f32>)>,
-    /// Where a frost walker is, along x and z, which way it looks, in degrees, and how much of it there is, 0 to 1.
-    walker: Option<[f32; 4]>,
     /// Other players: where, which way they look, in degrees, how high they stand if it isn't on top, what they're doing,
     /// and what they have on and hold.
     friends: Vec<([f32; 4], Option<f32>, Input, Vec<Item>)>,
@@ -196,8 +192,6 @@ pub struct Options {
     /// Blocks to put somewhere once everything and everyone is in place, as in `put`, and how many seconds to wait then.
     last_put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     last_wait: Option<f32>,
-    /// Whether the frost walker only comes then, so that it's there however warm it was before.
-    walker_last: bool,
     /// The hour to draw it at, with the snow and all that there was at `hour`.
     moment: Option<f64>,
     /// The weather to draw it in, whatever it would be then.
@@ -283,7 +277,6 @@ impl Options {
                         options.animals.push((Kind::named(kind)?, numbers, height));
                     }
                 }
-                "--walker" => options.walker = Some(numbers(value)?),
                 // Like `3,5,180,0,walk,fur coat,stone axe;4,5,0,-10,use,bow`.
                 "--friends" => {
                     for friend in value.split(';') {
@@ -310,7 +303,6 @@ impl Options {
                 "--boats" => options.boats = value.split(';').map(Moored::parse).collect::<Option<_>>()?,
                 "--last-put" => options.last_put = boxes(value)?,
                 "--last-wait" => options.last_wait = Some(value.parse().ok()?),
-                "--walker-last" => options.walker_last = value.parse().ok()?,
                 "--moment" => options.moment = Some(value.parse().ok()?),
                 "--weather" => options.weather = Some(taiga_sim::Forced::named(value)?),
                 "--write" => options.write = Some(value.clone()),
@@ -606,15 +598,6 @@ fn put_train(sim: &mut Sim, [x, z, yaw]: [f32; 3], cars: &[String]) {
     }
 }
 
-/// Put a frost walker there: where it is along x and z, which way it looks, in degrees, and how much of it there is.
-fn summon(sim: &mut Sim, [x, z, yaw, formed]: [f32; 4]) {
-    let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
-    let mut walker = Walker::at(glam::Vec3::new(x, y, z));
-    (walker.yaw, walker.formed) = (yaw.to_radians(), formed);
-    (walker.walked, walker.pace) = (0.4, 3.0);
-    sim.walkers = vec![walker];
-}
-
 /// Let time pass, which doesn't harm the player.
 pub fn pass(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds / TICK) as u32 {
@@ -830,9 +813,6 @@ pub fn take(options: &mut Options) {
         stored.pile.add(Batch { rot: 0.0, count });
         sim.crates.insert(at, stored);
     }
-    if !options.walker_last {
-        options.walker.into_iter().for_each(|walker| summon(&mut sim, walker));
-    }
     if let Some(days) = options.dragons_laid {
         lay_dragon_eggs(&mut sim, days);
     }
@@ -1008,9 +988,6 @@ pub fn take(options: &mut Options) {
         // Until they've turned along with the rails.
         pass(&mut sim, 0.1);
     }
-    for walker in &sim.walkers {
-        println!("a frost walker is at {}", walker.pos);
-    }
     for (n, ([x, z, yaw, pitch], height, _, has)) in options.friends.iter().enumerate() {
         let id = PlayerId(n as u64 + 1);
         sim.join(id);
@@ -1050,9 +1027,6 @@ pub fn take(options: &mut Options) {
     }
     if let Some(seconds) = options.last_wait {
         pass(&mut sim, seconds);
-    }
-    if options.walker_last {
-        options.walker.into_iter().for_each(|walker| summon(&mut sim, walker));
     }
     if let Some(hour) = options.moment {
         sim.time = hour / 24.0 * DAY;

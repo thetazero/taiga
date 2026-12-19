@@ -25,7 +25,7 @@ use crate::wire::{In, Out};
 use crate::world::Change;
 use crate::{
     Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest, Player, Point,
-    Rules, Sim, Sled, Sleep, Vitals, Walker, Waypoint, World, food, tables, torches, water,
+    Rules, Sim, Sled, Sleep, Vitals, Waypoint, World, food, tables, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -125,7 +125,6 @@ same! {
     tables: Places<IVec3, tables::Laid>,
     open_chest: Option<OpenChest>,
     sleds: Vec<Sled>,
-    walkers: Vec<Walker>,
     bolts: Vec<Bolt>,
     hives: Vec<Hive>,
     line: Option<Line>,
@@ -172,7 +171,6 @@ const _: fn(Sim) = |sim| {
         tables: _,
         open_chest: _,
         sleds: _,
-        walkers: _,
         bolts: _,
         hives: _,
         line: _,

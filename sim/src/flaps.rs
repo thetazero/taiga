@@ -38,7 +38,7 @@ mod tests {
         for kind in [Kind::Goose, Kind::Wolf, Kind::Beaver, Kind::Hare, Kind::Rat] {
             assert!(fits(kind.size()), "{kind:?}");
         }
-        for kind in [Kind::Deer, Kind::Bear, Kind::IceDragon, Kind::CaveSpider, Kind::Beetle] {
+        for kind in [Kind::Deer, Kind::Bear, Kind::IceDragon, Kind::CaveSpider, Kind::Beetle, Kind::FrostWalker] {
             assert!(!fits(kind.size()), "{kind:?}");
         }
     }

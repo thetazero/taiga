@@ -713,21 +713,6 @@ impl Animal {
     }
 }
 
-/// The way for a walker this wide and tall, that climbs so high, to something or at least closer. It's an error if it's
-/// somewhere that no way starts from.
-pub(crate) fn to_warmth(
-    world: &World,
-    at: (Point, f32),
-    (tall, climbs): (f32, f32),
-    to: Point,
-) -> Result<Option<Route>, ()> {
-    let gait = Gait { tall, leaps: climbs, leaps_out: climbs, wet: Some(30), ..Gait::default() };
-    let goals = PlaceSet::from_iter([world.cell_under(to)]);
-    let reach = Reach::look(world, &gait, at, &goals, MOST).ok_or(())?;
-    let end = reach.found.or_else(|| reach.closest(&goals));
-    Ok(end.map(|end| reach.route(world, &gait, Aim::Warmth, end, u32::MAX)))
-}
-
 impl Sim {
     /// What's in an animal's way to the cell it goes to next.
     pub(crate) fn obstacle(&self, animal: &Animal, next: IVec3) -> Option<IVec3> {
