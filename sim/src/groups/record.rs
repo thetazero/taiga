@@ -37,7 +37,7 @@ pub fn record(folder: &Path, seed: u32, years: u32) -> Result<()> {
         let is_land = chunks.filter(|&c| country.ways.can_walk(c)).count();
         writeln!(land, "{x},{z},{:.3}", is_land as f32 / (PART * PART) as f32)?;
     }
-    let mut populations = table("populations.csv", "day,animal,count,groups,fat,born,starved,hunted,old,formed")?;
+    let mut populations = table("populations.csv", "day,animal,count,groups,fat,born,starved,hunted,old,fought")?;
     let mut eaten = table("eaten.csv", "year,eater,food,kcal,animals")?;
     let mut places = table("places.csv", "year,season,animal,x,z,count")?;
     let mut groups = Groups::new(seed, &country);
@@ -50,10 +50,10 @@ pub fn record(folder: &Path, seed: u32, years: u32) -> Result<()> {
         }
         for ((life, (count, many, fat)), t) in KINDS.iter().zip(now).zip(&mut groups.tally) {
             let fat = fat / count.max(1) as f32;
-            let Tally { born, starved, hunted, old, formed } = std::mem::take(t);
+            let Tally { born, starved, hunted, old, fought } = std::mem::take(t);
             writeln!(
                 populations,
-                "{day},{},{count},{many},{fat:.3},{born},{starved},{hunted},{old},{formed}",
+                "{day},{},{count},{many},{fat:.3},{born},{starved},{hunted},{old},{fought}",
                 life.name
             )?;
         }

@@ -1,12 +1,16 @@
 //! Animals across the whole world, as groups: a herd of deer, a pack of wolves, a school of perch, or a bear on its own.
 //!
-//! All of them live by the same rules. A group goes where there's food, eats, and gets fatter or thinner. Those without any
-//! fat left starve. Those that eat well have young. One that's too big splits, and small ones join. What differs by kind is
-//! only in `kinds`: what they weigh and eat, where they can go, and how many there are together.
+//! Energy goes from the land into what grows on it, into those that eat that, and into hunters. How many there are follows
+//! from how much of it gets to them. Nothing here sets it. Every group does the same in each step:
 //!
-//! Nothing here steers how many there are. What grows feeds those that eat plants, and they feed the hunters, who only know
-//! of prey that they come across. None come from nowhere: where all were killed, there are none until others come. Only
-//! frost walkers form out of cold.
+//! - It looks at what's near. It remembers nothing.
+//! - It goes to the best food that it sees, or wanders on, toward warmth when it freezes.
+//! - It eats. The denser the food, the faster. Prey is food that runs away.
+//! - It lives: it gets fatter or thinner, and starves without fat. The well fed have young, and the old die. Big groups split,
+//!   and small ones join.
+//!
+//! Hunters that meet others of their kind avoid them or fight. Kinds only differ in facts about them: see `kinds`. None come
+//! from nowhere: where all were killed, there are none until others come.
 
 pub mod country;
 pub mod kinds;
@@ -16,7 +20,7 @@ use crate::animals::Random;
 use crate::ways::CHUNKS;
 use country::{Country, PART, PARTS, Spot};
 use glam::Vec2;
-use kinds::{KINDS, Life};
+use kinds::{Food, KINDS, Life};
 use std::collections::BTreeMap;
 use std::f32::consts::TAU;
 
@@ -24,28 +28,25 @@ use std::f32::consts::TAU;
 pub const STEP: f32 = 0.25;
 /// The day of the year that young are born on.
 const BORN: f32 = 21.0;
-/// How fat one is that has as many young as it can, that starts to look for prey, and that leaves its lair, of the most.
+/// How fat one is that has as many young as it can, that hunts, and that leaves its lair, of the most.
 const WELL_FED: f32 = 0.5;
 const HUNGRY: f32 = 0.85;
 const LEAVES_LAIR: f32 = 0.6;
-/// How many times what it burns an animal can eat.
+/// How many times what it burns an animal can eat, where food is as dense as it gets.
 const EATS: f32 = 4.0;
 /// How many of those without any fat left die in a step.
 const STARVES: f32 = 0.3;
-/// How cold it has to be for what eats cold, in °C, and how much colder for it to get all it can.
-const COLD: f32 = -10.0;
-const COLDER: f32 = 8.0;
-/// How many share the cold around them, within so many chunks, for each to get half of it.
-const SHARE: f32 = 80.0;
-const SHARED: f32 = 10.0;
-/// How many times each hunter tries to catch something in a step, and from how far away, in chunks.
+/// How many places it looks at for what grows.
+const LOOKS: usize = 5;
+/// How many times each hunter tries to catch something in a step where prey is as dense as it gets, and from how far away, in
+/// chunks.
 const TRIES: f32 = 2.0;
 const STRIKES: f32 = 3.0;
-/// How many steps those that leave a group go on for.
-const LEAVING: u32 = 12;
-/// How well things have to grow at home for those that left to go back, and how badly for them to be gone for the winter.
-const THAWED: f32 = 0.3;
-const WINTRY: f32 = 0.1;
+/// How strong others have to be, next to a group, for it to have no chance against them.
+const STRONGER: f32 = 1.4;
+/// How many of a group die in a fight with one that's as strong, and how much fat it costs those that flee hurt.
+const DIE: f32 = 0.2;
+const HURT: f32 = 0.2;
 
 #[derive(Clone, Debug)]
 pub struct Group {
@@ -58,34 +59,13 @@ pub struct Group {
     pub fat: f32,
     /// Which way it's going.
     heading: f32,
-    /// Which way it goes around what's in the way: 1 or -1.
-    side: f32,
-    /// Where its lair is, or it spends the summer.
+    /// Where its lair is, if it has one.
     pub home: Vec2,
-    /// Whether it's been winter there since it was there.
-    away: bool,
-    /// Where hunters last caught something.
-    ate: Option<Vec2>,
-    /// How many more steps it goes on for, away from the group that it left.
-    leaving: u32,
-    bred: bool,
 }
 
 impl Group {
     pub fn new(kind: usize, at: Vec2, count: u32) -> Self {
-        Self {
-            kind,
-            at,
-            count,
-            fat: 0.8,
-            heading: 0.0,
-            side: 1.0,
-            home: at,
-            away: false,
-            ate: None,
-            leaving: 0,
-            bred: false,
-        }
+        Self { kind, at, count, fat: 0.8, heading: 0.0, home: at }
     }
 
     pub fn life(&self) -> &'static Life {
@@ -98,6 +78,31 @@ impl Group {
 
     fn is_asleep(&self, country: &Country, day: f32) -> bool {
         self.life().sleeps() && country.growing(self.spot(), day) == 0.0
+    }
+
+    /// How much they weigh together, in kg.
+    fn weight(&self) -> f32 {
+        self.count as f32 * self.life().lean
+    }
+
+    /// How well they do in a fight.
+    fn strength(&self) -> f32 {
+        self.weight() * (0.5 + self.fat)
+    }
+
+    /// The most that they can eat in a step, in kcal.
+    fn pace(&self) -> f32 {
+        self.life().burns() * STEP * EATS * self.count as f32
+    }
+
+    /// How much more they could eat, in kcal.
+    fn hunger(&self) -> f32 {
+        let life = self.life();
+        (life.holds() * (1.0 - self.fat) + life.burns() * STEP) * self.count as f32
+    }
+
+    fn hunts(&self, other: &Group) -> bool {
+        self.life().hunts.contains(&other.life().name)
     }
 }
 
@@ -124,8 +129,16 @@ pub struct Tally {
     pub starved: u32,
     pub hunted: u32,
     pub old: u32,
-    /// Out of cold.
-    pub formed: u32,
+    /// Died in fights with their own kind.
+    pub fought: u32,
+}
+
+/// What hunters of a kind do about others of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Meets {
+    Leaves,
+    Fights,
+    Stays,
 }
 
 pub struct Groups {
@@ -136,7 +149,7 @@ pub struct Groups {
     /// The groups in each part of the world.
     parts: Vec<Vec<u32>>,
     pub tally: Vec<Tally>,
-    /// What each kind ate: the name of an animal, of what grows, or cold. In kcal, and how many animals that was.
+    /// What each kind ate: the name of a food or an animal. In kcal, and how many animals that was.
     pub eaten: BTreeMap<(usize, &'static str), (f64, u32)>,
 }
 
@@ -163,14 +176,8 @@ impl Groups {
 
     pub fn of(seed: u32, all: Vec<Group>) -> Self {
         let random = Random(seed.wrapping_mul(0x9E37_79B9));
-        Self {
-            all,
-            day: 0.0,
-            random,
-            parts: Vec::new(),
-            tally: vec![Tally::default(); KINDS.len()],
-            eaten: BTreeMap::new(),
-        }
+        let tally = vec![Tally::default(); KINDS.len()];
+        Self { all, day: 0.0, random, parts: Vec::new(), tally, eaten: BTreeMap::new() }
     }
 
     pub fn count(&self, kind: usize) -> u32 {
@@ -190,11 +197,10 @@ impl Groups {
         }
     }
 
-    /// The groups within so many chunks, and how far they are, by where they were when this step began.
+    /// The groups within so many chunks, and how far they are. Those that split off in this step aren't in there yet.
     fn near(&self, at: Vec2, far: f32) -> impl Iterator<Item = (usize, f32)> {
         let reach = (far / PART as f32).ceil() as i32;
         let parts = (-reach..=reach).flat_map(move |x| (-reach..=reach).map(move |z| part(at, x, z)));
-        // Those that split off in this step aren't in there yet.
         let groups = parts.flat_map(|p| &self.parts[p]).map(|&i| i as usize);
         groups
             .map(move |i| (i, off(self.all[i].at, at).length()))
@@ -205,110 +211,131 @@ impl Groups {
     pub fn step(&mut self, country: &mut Country) {
         self.day += STEP;
         self.look_up();
+        let are_born = (BORN..BORN + STEP).contains(&self.day.rem_euclid(24.0));
         for i in 0..self.all.len() {
-            if self.all[i].count > 0 {
-                self.go(i, country);
-                self.eat(i, country);
-                self.grow_old(i);
-                self.breed(i);
-                self.split_or_join(i);
+            if self.all[i].count == 0 {
+                continue;
             }
+            if !self.all[i].is_asleep(country, self.day) {
+                if !self.meet(i, country) {
+                    self.go(i, country);
+                }
+                self.eat(i, country);
+            }
+            self.burn(i, country);
+            self.grow_old(i);
+            if are_born {
+                self.breed(i);
+            }
+            self.split_or_join(i);
         }
         self.all.retain(|g| g.count > 0);
-        self.form(country);
     }
 
-    /// Those that cold makes.
-    fn form(&mut self, country: &Country) {
-        for (kind, life) in KINDS.iter().enumerate().filter(|k| k.1.forms > 0.0) {
-            for _ in 0..self.about(life.forms * STEP) {
-                let at = Vec2::new(self.random.next(), self.random.next()) * CHUNKS as f32;
-                let is_cold = self.random.next() < cold(country.warmth(spot(at), self.day));
-                if is_cold && country.lives(spot(at), life.goes) {
-                    self.all.push(Group { fat: 0.5, ..Group::new(kind, at, 1) });
-                    self.tally[kind].formed += 1;
-                }
+    /// Avoid or fight others of its kind, if it hunts. Returns whether that's what it did in this step.
+    fn meet(&mut self, i: usize, country: &Country) -> bool {
+        let group = self.all[i].clone();
+        if group.life().hunts.is_empty() {
+            return false;
+        }
+        let others = self.near(group.at, group.life().finds).filter(|&(o, _)| o != i && self.all[o].kind == group.kind);
+        let Some((other, far)) = others.min_by(|a, b| a.1.total_cmp(&b.1)) else { return false };
+        match meets(&group, &self.all[other]) {
+            Meets::Leaves => self.flee(i, self.all[other].at, country),
+            Meets::Fights if far <= STRIKES => self.fight(i, other, country),
+            Meets::Fights => self.walk(i, Some(self.all[other].at), group.life().speed, country),
+            Meets::Stays => return false,
+        }
+        true
+    }
+
+    /// Both lose some, and the loser runs.
+    fn fight(&mut self, a: usize, b: usize, country: &Country) {
+        let strengths = [a, b].map(|i| self.all[i].strength());
+        let wins = strengths[0] / (strengths[0] + strengths[1]);
+        for (i, share) in [(a, 1.0 - wins), (b, wins)] {
+            let (kind, count) = (self.all[i].kind, self.all[i].count);
+            if self.all[i].life().lair {
+                self.all[i].fat = (self.all[i].fat - HURT * 2.0 * share).max(0.0);
+            } else {
+                let die = self.about(count as f32 * DIE * 2.0 * share).min(count);
+                self.all[i].count -= die;
+                self.tally[kind].fought += die;
             }
+        }
+        let (loser, winner) = if self.random.next() < wins { (b, a) } else { (a, b) };
+        self.flee(loser, self.all[winner].at, country);
+    }
+
+    /// Run from somewhere, as far as it gets.
+    fn flee(&mut self, i: usize, from: Vec2, country: &Country) {
+        let group = &self.all[i];
+        let away = off(group.at, from).try_normalize().unwrap_or(Vec2::from_angle(group.heading));
+        let far = group.life().speed;
+        self.walk(i, Some(group.at + away * far), far, country);
+    }
+
+    /// Go to the best food that it sees, or on until it sees some.
+    fn go(&mut self, i: usize, country: &mut Country) {
+        let life = self.all[i].life();
+        let is_home = off(self.all[i].home, self.all[i].at).length() < 1.0;
+        if life.lair && self.all[i].fat >= if is_home { LEAVES_LAIR } else { HUNGRY } {
+            return self.walk(i, Some(self.all[i].home), life.speed, country);
+        }
+        if life.eats.is_empty() && self.all[i].fat >= HUNGRY {
+            return;
+        }
+        let mut left = life.speed;
+        loop {
+            if let Some(to) = self.best_food(i, country) {
+                return self.walk(i, Some(to), left, country);
+            }
+            if left <= 0.0 {
+                return;
+            }
+            let group = self.all[i].clone();
+            let turned = group.heading + self.random.between(-0.5, 0.5);
+            let freezes = country.growing(group.spot(), self.day) == 0.0;
+            self.all[i].heading =
+                if freezes && !life.eats.is_empty() { warmer(group.at, country, self.day) } else { turned };
+            let hop = life.finds.min(left);
+            self.walk(i, None, hop, country);
+            left -= hop;
         }
     }
 
-    /// How much of the cold each in a group gets, 0 to 1: those around share it.
-    fn share(&self, group: &Group) -> f32 {
-        let near = self.near(group.at, SHARED).map(|p| &self.all[p.0]);
-        let many: u32 = near.filter(|g| g.kind == group.kind).map(|g| g.count).sum();
-        SHARE / (SHARE + many as f32)
-    }
-
-    /// Go where it's better.
-    fn go(&mut self, i: usize, country: &mut Country) {
+    /// Where a group gets the most to eat for the time that it takes to get there, if it sees any that's worth it.
+    fn best_food(&mut self, i: usize, country: &mut Country) -> Option<Vec2> {
         let group = self.all[i].clone();
         let life = group.life();
-        if group.is_asleep(country, self.day) {
-            return;
-        }
-        if group.leaving > 0 {
-            self.all[i].leaving -= 1;
-            self.walk(i, None, life.speed, country);
-            if group.leaving == 1 && life.lair && country.suits(group.kind, self.all[i].spot()) > 0.0 {
-                self.all[i].home = self.all[i].at;
-            }
-            return;
-        }
-        let from_home = off(group.home, group.at).length();
-        if life.lair && group.fat >= if from_home < 1.0 { LEAVES_LAIR } else { HUNGRY } {
-            return self.walk(i, Some(group.home), life.speed, country);
-        }
-        if life.eats.is_none() && !life.eats_cold {
-            if group.fat < HUNGRY {
-                self.look_for_prey(i, country);
-            }
-            return;
-        }
-        if life.migrates {
-            let grows = country.growing(spot(group.home), self.day);
-            if from_home < life.finds {
-                self.all[i].away = false;
-            } else if grows < WINTRY {
-                self.all[i].away = true;
-            }
-            if group.away && grows > THAWED {
-                return self.walk(i, Some(group.home), life.speed, country);
-            }
-        }
-        // Some places that it can see.
-        let mut best = (self.worth(&group, group.at, country) + 0.1, group.at);
-        for _ in 0..5 {
-            let far = self.random.next().sqrt() * life.finds;
-            let at = group.at + Vec2::from_angle(self.random.between(0.0, TAU)) * far;
-            if country.lives(spot(at), life.goes) {
-                let worth = self.worth(&group, at, country) - 0.2 * far / life.finds;
-                if worth > best.0 {
-                    best = (worth, at);
+        // It has to get at least what it burns from what grows, or it's better off elsewhere.
+        let mut best = (1.0 / EATS, None);
+        if !life.eats.is_empty() {
+            for look in 0..=LOOKS {
+                let far = if look == 0 { 0.0 } else { self.random.next().sqrt() * life.finds };
+                let at = group.at + Vec2::from_angle(self.random.between(0.0, TAU)) * far;
+                if country.lives(spot(at), life.goes) && country.warmth(spot(at), self.day) <= life.warmest {
+                    let gets = grazes(&group, at, country, self.day).map(|s| s.1).sum::<f32>() / group.pace();
+                    let worth = gets / (1.0 + far / life.speed);
+                    if gets >= 1.0 / EATS && (worth > best.0 || best.1.is_none()) {
+                        best = (worth, Some(at));
+                    }
                 }
             }
         }
-        let fed = life.eats_cold || self.around(&group, best.1, country) >= needs(&group);
-        let to = if life.migrates && !fed { warmer(group.at, life.speed, country, self.day) } else { best.1 };
-        self.walk(i, Some(to), life.speed, country);
-    }
-
-    /// How much there is to eat in the squares that a group would go over.
-    fn around(&self, group: &Group, at: Vec2, country: &mut Country) -> f32 {
-        squares(group, at).map(|s| country.food(s, group.kind, self.day)).sum()
-    }
-
-    /// How good a place is for a group, up to 1.
-    fn worth(&self, group: &Group, at: Vec2, country: &mut Country) -> f32 {
-        let life = group.life();
-        let feeds = if life.eats_cold {
-            cold(country.warmth(spot(at), self.day))
-        } else {
-            (self.around(group, at, country) / needs(group)).min(1.0)
-        };
-        let rival =
-            |&(i, _): &(usize, f32)| self.all[i].kind == group.kind && off(self.all[i].at, group.at).length() > 0.01;
-        let is_crowded = life.apart > 0.0 && self.near(at, life.apart).any(|o| rival(&o));
-        feeds - if is_crowded { 0.4 } else { 0.0 }
+        if group.fat < HUNGRY {
+            let prey = self.near(group.at, life.finds).filter(|p| group.hunts(&self.all[p.0]));
+            for (p, far) in prey {
+                let prey = &self.all[p];
+                let gets = catches(&group, prey, group.hunger()) * prey.life().gives(prey.fat) / group.pace();
+                let worth = gets / (1.0 + far / life.speed);
+                let stands = country.warmth(prey.spot(), self.day) <= life.warmest;
+                if stands && gets > 0.0 && (worth > best.0 || best.1.is_none()) {
+                    best = (worth, Some(prey.at));
+                }
+            }
+        }
+        best.1
     }
 
     /// Walk toward a place, or on, up to this far, around what's in the way.
@@ -319,6 +346,8 @@ impl Groups {
         let warm = |at: Vec2| country.warmth(spot(at), self.day);
         let stands = |at: Vec2, from: Vec2| warm(at) <= life.warmest.max(warm(from));
         let (mut left, mut at, mut heading) = (far, group.at, group.heading);
+        // One way around it or the other.
+        let side = if self.random.next() < 0.5 { 1.0 } else { -1.0 };
         while left > 0.0 {
             let step = left.min(1.0);
             left -= 1.0;
@@ -330,7 +359,7 @@ impl Groups {
                 Some(to) => off(to, at).normalize(),
                 None => Vec2::from_angle(heading),
             };
-            let turns = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, -0.5, -1.0, -1.5].map(|turn| turn * group.side);
+            let turns = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, -0.5, -1.0, -1.5].map(|turn| turn * side);
             let mut next = turns.iter().map(|&turn| at + Vec2::from_angle(turn).rotate(way) * step);
             let Some(next) = next.find(|&p| country.goes(spot(p), life.goes) && stands(p, at)) else { break };
             heading = (next - at).to_angle();
@@ -342,86 +371,24 @@ impl Groups {
             at = group.at;
         }
         let group = &mut self.all[i];
-        // It didn't get there this way.
-        if to.is_some_and(|to| off(to, at).length() > 1.0) && off(at, group.at).length() < far * 0.3 {
-            group.side = -group.side;
-        }
         (group.at, group.heading) = (within(at), heading);
     }
 
-    /// Go to prey that it can see, or where it last caught some, or on until it sees some.
-    fn look_for_prey(&mut self, i: usize, country: &Country) {
-        let life = self.all[i].life();
-        self.all[i].heading += self.random.between(-0.5, 0.5);
-        let mut left = life.speed;
-        loop {
-            let group = self.all[i].clone();
-            let prey = self.near(group.at, life.finds).filter(|p| self.is_prey(&group, p.0));
-            let prey = prey.filter(|p| country.warmth(self.all[p.0].spot(), self.day) <= life.warmest);
-            // What's worth the most for the time that it takes to get there.
-            let worth = |(p, far): (usize, f32)| self.catches(&group, p, hunger(&group)).1 / (1.0 + far / life.speed);
-            let best = prey.map(|p| (p.0, worth(p))).max_by(|a, b| a.1.total_cmp(&b.1));
-            if let Some((prey, _)) = best {
-                return self.walk(i, Some(self.all[prey].at), left, country);
-            }
-            if left <= 0.0 {
-                return;
-            }
-            if group.ate.is_some_and(|ate| off(ate, group.at).length() < life.finds) {
-                self.all[i].ate = None;
-            }
-            let hop = life.finds.min(left);
-            self.walk(i, self.all[i].ate, hop, country);
-            left -= hop;
-        }
-    }
-
-    fn is_prey(&self, hunters: &Group, prey: usize) -> bool {
-        hunters.life().hunts.contains(&self.all[prey].life().name)
-    }
-
     fn eat(&mut self, i: usize, country: &mut Country) {
-        let group = self.all[i].clone();
-        let life = group.life();
-        let many = group.count as f32;
-        let warm = country.warmth(group.spot(), self.day);
-        let freezes = country.growing(group.spot(), self.day) == 0.0;
-        // What doesn't stand warmth suffers from it.
-        let burns =
-            life.burns() * STEP * if freezes { life.winter } else { 1.0 } * (1.0 + (warm - life.warmest).max(0.0));
-        let holds = life.holds();
-        let mut has = holds * group.fat;
-        if !group.is_asleep(country, self.day) {
-            let room = (holds - has + burns).min(burns * EATS);
-            let mut eaten = if life.eats_cold { room * cold(warm) * self.share(&group) } else { 0.0 };
-            if !life.hunts.is_empty() && group.fat < HUNGRY {
-                eaten += self.hunt(i, country) / many;
-            }
-            let wants = (room - eaten).max(0.0) * many;
-            let mut got = 0.0;
-            for square in squares(&group, group.at) {
-                got += country.eat(square, group.kind, self.day, wants - got);
-            }
-            has += eaten + got / many;
-            if life.eats_cold {
-                self.ate(group.kind, "cold", eaten * many, 0);
-            }
-            if let Some(on) = life.eats {
-                self.ate(group.kind, on.name(), got, 0);
-            }
+        let caught = if self.all[i].fat < HUNGRY { self.hunt(i, country) } else { 0.0 };
+        let group = &self.all[i];
+        let (kind, most) = (group.kind, (group.hunger() - caught).max(0.0));
+        let mut got = 0.0;
+        let there: Vec<_> = grazes(group, group.at, country, self.day).collect();
+        for (square, gets) in there {
+            let eaten = &mut self.eaten;
+            got += country.eat(square, kind, self.day, gets.min(most - got), |food, kcal| {
+                eaten.entry((kind, Food::ALL[food as usize].1)).or_default().0 += f64::from(kcal);
+            });
         }
-        has -= burns;
-        if has <= 0.0 {
-            let die = self.about(many * STARVES).min(group.count);
-            self.all[i].count -= die;
-            self.tally[group.kind].starved += die;
-        }
-        self.all[i].fat = (has / holds).clamp(0.0, 1.0);
-    }
-
-    fn ate(&mut self, kind: usize, food: &'static str, kcal: f32, animals: u32) {
-        let ate = self.eaten.entry((kind, food)).or_default();
-        *ate = (ate.0 + f64::from(kcal), ate.1 + animals);
+        let group = &mut self.all[i];
+        // What they just ate can be more than they hold, as they burn some of it in this step.
+        group.fat += (caught + got) / (group.life().holds() * group.count as f32);
     }
 
     /// Catch prey that's here, if there is any. Returns how much food that was. The rest of them run.
@@ -429,37 +396,43 @@ impl Groups {
         let hunters = self.all[i].clone();
         let mut got = 0.0;
         let near = self.near(hunters.at, STRIKES).map(|p| p.0);
-        let prey: Vec<_> = near.filter(|&p| self.is_prey(&hunters, p)).collect();
+        let prey: Vec<_> = near.filter(|&p| hunters.hunts(&self.all[p])).collect();
         for p in prey {
-            let wants = hunger(&hunters) - got;
+            let wants = hunters.hunger() - got;
             if wants <= 0.0 {
                 break;
             }
-            let catches = self.catches(&hunters, p, wants).0;
-            let killed = self.about(catches).min(self.all[p].count);
+            let killed = self.about(catches(&hunters, &self.all[p], wants)).min(self.all[p].count);
             if killed > 0 {
-                let gives = killed as f32 * self.all[p].life().gives(self.all[p].fat);
+                let prey = &mut self.all[p];
+                let gives = killed as f32 * prey.life().gives(prey.fat);
+                prey.count -= killed;
+                self.tally[prey.kind].hunted += killed;
+                let ate = self.eaten.entry((hunters.kind, prey.life().name)).or_default();
+                *ate = (ate.0 + f64::from(gives), ate.1 + killed);
                 got += gives;
-                self.ate(hunters.kind, self.all[p].life().name, gives, killed);
-                self.all[p].count -= killed;
-                self.tally[self.all[p].kind].hunted += killed;
-                self.all[i].ate = Some(hunters.at);
             }
-            let away = off(self.all[p].at, hunters.at).try_normalize().unwrap_or(Vec2::from_angle(hunters.heading));
-            let far = self.all[p].life().speed;
-            self.walk(p, Some(self.all[p].at + away * far), far, country);
+            self.flee(p, hunters.at, country);
         }
         got
     }
 
-    /// How many of a group of prey hunters catch in a step, on average, if they want this much food, and how much it is.
-    fn catches(&self, hunters: &Group, prey: usize, wants: f32) -> (f32, f32) {
-        let prey = &self.all[prey];
-        let gives = prey.life().gives(prey.fat);
-        let tries = (hunters.count as f32 * TRIES).min(prey.count as f32);
-        let catches = tries * overpowers(hunters.count as f32 * hunters.life().lean, prey.life().lean);
-        let catches = catches.min(wants / gives);
-        (catches, catches * gives)
+    /// Living takes fat, and those without any starve.
+    fn burn(&mut self, i: usize, country: &Country) {
+        let group = self.all[i].clone();
+        let life = group.life();
+        let warm = country.warmth(group.spot(), self.day);
+        let freezes = country.growing(group.spot(), self.day) == 0.0;
+        // What doesn't stand warmth suffers from it.
+        let burns =
+            life.burns() * STEP * if freezes { life.winter } else { 1.0 } * (1.0 + (warm - life.warmest).max(0.0));
+        let fat = group.fat - burns / life.holds();
+        if fat <= 0.0 {
+            let die = self.about(group.count as f32 * STARVES).min(group.count);
+            self.all[i].count -= die;
+            self.tally[group.kind].starved += die;
+        }
+        self.all[i].fat = fat.clamp(0.0, 1.0);
     }
 
     fn grow_old(&mut self, i: usize) {
@@ -470,24 +443,15 @@ impl Groups {
         self.tally[kind].old += die;
     }
 
-    /// Have young, once a year.
+    /// Have young: the better fed, the more.
     fn breed(&mut self, i: usize) {
         let group = self.all[i].clone();
         let life = group.life();
-        if self.day.rem_euclid(24.0) < BORN {
-            self.all[i].bred = false;
-        } else if !group.bred {
-            self.all[i].bred = true;
-            let rival = |p: usize| p != i && self.all[p].kind == group.kind;
-            if life.keeps_territory() && self.near(group.at, life.apart / 2.0).any(|p| rival(p.0)) {
-                return;
-            }
-            let mothers = group.count as f32 / 2.0;
-            let mothers = if life.one_mother { mothers.min(1.0) } else { mothers };
-            let born = self.about(mothers * life.young * (group.fat / WELL_FED).min(1.0));
-            self.all[i].count += born;
-            self.tally[group.kind].born += born;
-        }
+        let mothers = group.count as f32 / 2.0;
+        let mothers = if life.one_mother { mothers.min(1.0) } else { mothers };
+        let born = self.about(mothers * life.young * (group.fat / WELL_FED).min(1.0));
+        self.all[i].count += born;
+        self.tally[group.kind].born += born;
     }
 
     /// Some leave a group that's too big, and one that's too small joins another.
@@ -496,11 +460,11 @@ impl Groups {
         let life = group.life();
         let (least, most) = life.group;
         if group.count > most {
-            let leave = (group.count / 2).max(1);
+            let leave = group.count / 2;
             self.all[i].count -= leave;
             let heading = self.random.between(0.0, TAU);
-            self.all.push(Group { count: leave, heading, leaving: LEAVING, ate: None, ..group });
-        } else if group.count < least.max(2) && most > 1 {
+            self.all.push(Group { count: leave, heading, ..group });
+        } else if (1..least.max(2)).contains(&group.count) && most > 1 {
             let joins = |&(p, _): &(usize, f32)| {
                 p != i && self.all[p].kind == group.kind && self.all[p].count + group.count <= most
             };
@@ -520,52 +484,60 @@ fn part(at: Vec2, x: i32, z: i32) -> usize {
     (part(at.y, z) * PARTS + part(at.x, x)) as usize
 }
 
-/// The squares that a group goes over in a step when it stays around a place: big herds spread out.
-fn squares(group: &Group, at: Vec2) -> impl Iterator<Item = Spot> + use<> {
+/// The squares that a group goes over when it eats around a place, and how much it gets in each, in kcal: the denser food is
+/// there, the more. Big herds spread out.
+fn grazes(group: &Group, at: Vec2, country: &mut Country, day: f32) -> impl Iterator<Item = (Spot, f32)> {
     let roams = group.life().speed / country::SQUARE as f32 / 2.0;
     let wide = roams.max((group.count as f32 / 12.0).sqrt()).min(3.0) as i32;
     let (x, z) = spot(at);
-    let by = move |n: i32| n * country::SQUARE;
-    (-wide..=wide).flat_map(move |dx| (-wide..=wide).map(move |dz| (x + by(dx), z + by(dz))))
+    let (kind, eats) = (group.kind, !group.life().eats.is_empty());
+    let each = group.pace() / ((2 * wide + 1) * (2 * wide + 1)) as f32;
+    let squares = (-wide..=wide).flat_map(move |dx| (-wide..=wide).map(move |dz| (dx, dz)));
+    squares.filter(move |_| eats).map(move |(dx, dz)| {
+        let square = (x + dx * country::SQUARE, z + dz * country::SQUARE);
+        let (there, density) = country.food(square, kind, day);
+        (square, (each * density).min(there))
+    })
 }
 
-/// How much a group wants there to be where it eats, in kcal: enough for two steps.
-fn needs(group: &Group) -> f32 {
-    group.life().burns() * STEP * group.count as f32 * 2.0
+/// How many of a group of prey hunters catch in a step, on average, if they want this much food: the denser the prey is, the
+/// more, and the heavier and healthier it is, the fewer.
+fn catches(hunters: &Group, prey: &Group, wants: f32) -> f32 {
+    let density = (prey.count as f32 / prey.life().group.1 as f32).min(1.0);
+    let resists = prey.life().lean * (0.5 + prey.fat);
+    let chance = hunters.weight() / (hunters.weight() + resists);
+    (hunters.count as f32 * TRIES * density * chance).min(wants / prey.life().gives(prey.fat))
 }
 
-/// How much more a group could eat, in kcal.
-fn hunger(group: &Group) -> f32 {
-    let life = group.life();
-    (life.holds() * (1.0 - group.fat) + life.burns() * STEP) * group.count as f32
+/// What hunters do about others of their kind. The clearly weaker leave. If they're about as strong, it's only worth a fight to
+/// those that are hungry.
+fn meets(group: &Group, other: &Group) -> Meets {
+    let (mine, theirs) = (group.strength(), other.strength());
+    match () {
+        _ if theirs > mine * STRONGER => Meets::Leaves,
+        _ if mine > theirs * STRONGER => Meets::Stays,
+        _ if group.fat >= WELL_FED => Meets::Leaves,
+        _ if other.fat >= WELL_FED => Meets::Stays,
+        _ => Meets::Fights,
+    }
 }
 
-/// How often hunters of this weight together catch prey of that weight, 0 to 1.
-fn overpowers(hunters: f32, prey: f32) -> f32 {
-    hunters / (hunters + prey)
-}
-
-/// This far toward where it's warmer, to the north or the south.
-fn warmer(at: Vec2, far: f32, country: &Country, day: f32) -> Vec2 {
-    let to = |z: f32| at + Vec2::Y * z * far;
-    if country.warmth(spot(to(1.0)), day) > country.warmth(spot(to(-1.0)), day) { to(1.0) } else { to(-1.0) }
-}
-
-/// How well what eats cold does when it's this warm, 0 to 1.
-fn cold(warm: f32) -> f32 {
-    ((COLD - warm) / COLDER).clamp(0.0, 1.0)
+/// Which way it gets warmer, to the north or the south.
+fn warmer(at: Vec2, country: &Country, day: f32) -> f32 {
+    let warmth = |z: f32| country.warmth(spot(at + Vec2::Y * z), day);
+    if warmth(10.0) > warmth(-10.0) { TAU / 4.0 } else { -TAU / 4.0 }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::kinds::named;
+    use super::kinds::{FOODS, named};
     use super::*;
     use crate::ways::Ways;
     use country::SQUARES;
 
-    /// Meadows all around the world, or nothing at all.
+    /// Land all around the world where everything grows this well.
     fn flat(grows: f32) -> Country {
-        Country::of(Ways::all_land(), vec![[grows, 0.0, 0.0, 0.0, 0.0]; (SQUARES * SQUARES) as usize])
+        Country::of(Ways::all_land(), vec![[grows; FOODS]; (SQUARES * SQUARES) as usize])
     }
 
     fn group(name: &str, at: (f32, f32), count: u32) -> Group {
@@ -579,44 +551,62 @@ mod tests {
     #[test]
     fn hunters_follow_prey_around_the_world() {
         let wolves = Group { fat: 0.3, ..group("wolf", (2.0, 0.0), 6) };
-        let mut groups = Groups::of(1, vec![wolves, group("deer", (1990.0, 1995.0), 60)]);
+        let mut groups = Groups::of(1, vec![wolves, group("deer", (1990.0, 1995.0), 90)]);
         groups.step(&mut flat(1.0));
         assert!(off(groups.all[0].at, Vec2::new(1990.0, 1995.0)).length() < 5.0, "{:?}", groups.all[0]);
         assert!(groups.all[0].fat > 0.5 && groups.tally[named("deer")].hunted > 0);
     }
 
     #[test]
-    fn hunters_dont_know_of_prey_that_they_cant_see() {
-        let mut groups = Groups::of(1, vec![group("pike", (10.0, 10.0), 1), group("perch", (30.0, 10.0), 20)]);
-        groups.look_up();
-        let sees = groups.near(groups.all[0].at, groups.all[0].life().finds);
-        assert!(sees.filter(|p| groups.is_prey(&groups.all[0], p.0)).count() == 0);
+    fn hunters_catch_more_where_prey_is_dense_and_thin() {
+        let owl = Group { fat: 0.0, ..group("owl", (0.0, 0.0), 1) };
+        let catches = |n, fat| catches(&owl, &Group { fat, ..group("grouse", (0.0, 0.0), n) }, f32::MAX);
+        assert!((catches(12, 0.5) / catches(6, 0.5) - 2.0).abs() < 0.01);
+        assert!(catches(6, 0.0) > catches(6, 1.0));
     }
 
-    /// All but those that cold makes.
-    fn born_ones(groups: &Groups) -> usize {
-        groups.all.iter().filter(|g| g.life().forms == 0.0).count()
+    #[test]
+    fn grazers_eat_more_where_food_is_dense() {
+        let gets = |grows| {
+            let mut country = flat(1.0);
+            country.fits[0] = [grows; FOODS];
+            grazes(&group("hare", (0.0, 0.0), 1), Vec2::ZERO, &mut country, 0.0).map(|s| s.1).sum::<f32>()
+        };
+        assert!((gets(1.0) / gets(0.5) - 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn all_that_eat_something_share_it() {
+        let (mut country, deer, hare) = (flat(1.0), named("deer"), named("hare"));
+        let before = country.food((0, 0), hare, 0.0).0;
+        country.eat((0, 0), deer, 0.0, f32::MAX, |_, _| ());
+        assert!(before > 0.0 && country.food((0, 0), hare, 0.0).0 == 0.0);
+    }
+
+    #[test]
+    fn some_food_is_only_for_a_few() {
+        let (mut country, robin, bear) = (flat(1.0), named("robin"), named("bear"));
+        country.eat((0, 0), bear, 0.0, f32::MAX, |_, _| ());
+        assert!(country.food((0, 0), robin, 0.0).0 > 0.0, "there are worms");
     }
 
     #[test]
     fn they_starve_without_food_and_none_come_from_nowhere() {
         let mut groups = Groups::of(1, vec![group("deer", (0.0, 0.0), 50), group("hare", (9.0, 9.0), 5)]);
         let mut country = flat(0.0);
-        pass(&mut groups, &mut country, 20.0);
-        assert!(born_ones(&groups) == 0 && groups.tally[named("deer")].starved > 30);
-        pass(&mut groups, &mut country, 24.0);
-        assert_eq!(born_ones(&groups), 0);
+        pass(&mut groups, &mut country, 44.0);
+        assert!(groups.all.is_empty() && groups.tally[named("deer")].starved > 30);
     }
 
     #[test]
     fn what_was_eaten_bare_grows_back_in_summer_only() {
         let (mut country, hare) = (flat(1.0), named("hare"));
-        let all = country.food((0, 0), hare, 0.0);
-        assert!(all > 0.0 && country.eat((0, 0), hare, 0.0, f32::MAX) == all);
-        assert_eq!(country.food((0, 0), hare, 0.1), 0.0);
-        assert!(country.food((0, 0), hare, 3.0) > all * 0.2);
-        country.eat((0, 0), hare, 11.0, f32::MAX);
-        assert_eq!(country.food((0, 0), hare, 17.0), 0.0, "it's winter");
+        let mut eat = |day| country.eat((0, 0), hare, day, f32::MAX, |_, _| ());
+        let all = eat(0.0);
+        assert!(all > 0.0 && eat(0.1) == 0.0);
+        assert!(eat(3.0) > all * 0.2);
+        eat(11.0);
+        assert_eq!(eat(17.0), 0.0, "it's winter");
     }
 
     #[test]
@@ -630,16 +620,40 @@ mod tests {
     }
 
     #[test]
-    fn herds_leave_the_north_for_winter_and_come_back() {
-        let home = Vec2::new(0.0, 1800.0);
-        let mut groups = Groups::of(1, vec![group("deer", home.into(), 60)]);
-        let mut country = flat(1.0);
-        let far = |g: &Groups| g.all.iter().map(|g| off(g.at, home).length()).fold(0.0, f32::max);
-        pass(&mut groups, &mut country, 17.0);
-        assert!(!groups.all.is_empty() && far(&groups) > 60.0, "{:?}", groups.all);
-        pass(&mut groups, &mut country, 11.0);
-        let near = groups.all.iter().map(|g| off(g.at, home).length()).fold(f32::MAX, f32::min);
-        assert!(near < 60.0, "{near}");
+    fn herds_leave_the_north_when_snow_covers_their_food() {
+        // Thin grass everywhere but in one place far away, and nothing above the snow.
+        let mut fits = vec![[0.0; FOODS]; (SQUARES * SQUARES) as usize];
+        fits.iter_mut().for_each(|f| f[Food::Grass as usize] = 0.5);
+        fits[0][Food::Grass as usize] = 1.0;
+        let mut country = Country::of(Ways::all_land(), fits);
+        let start = Vec2::new(500.0, 1800.0);
+        let mut groups = Groups::of(1, vec![group("deer", start.into(), 60)]);
+        pass(&mut groups, &mut country, 14.0);
+        let warmer = |g: &Group| country.warmth(g.spot(), 0.0) - country.warmth(spot(start), 0.0);
+        assert!(!groups.all.is_empty() && groups.all.iter().all(|g| warmer(g) > 1.0), "{:?}", groups.all);
+    }
+
+    #[test]
+    fn hunters_avoid_the_stronger_and_only_fight_when_hungry() {
+        let pack = |n, fat| Group { fat, ..group("wolf", (0.0, 0.0), n) };
+        assert_eq!(meets(&pack(3, 0.2), &pack(8, 0.2)), Meets::Leaves);
+        assert_eq!(meets(&pack(8, 0.2), &pack(3, 0.2)), Meets::Stays);
+        assert_eq!(meets(&pack(5, 0.6), &pack(5, 0.6)), Meets::Leaves);
+        assert_eq!(meets(&pack(5, 0.2), &pack(5, 0.2)), Meets::Fights);
+    }
+
+    #[test]
+    fn fights_cost_lives_but_dragons_flee_hurt() {
+        let fight = |name, n| {
+            let hungry = Group { fat: 0.45, ..group(name, (0.0, 1500.0), n) };
+            let mut groups = Groups::of(1, vec![hungry.clone(), Group { at: Vec2::new(1.0, 1500.0), ..hungry }]);
+            groups.fight(0, 1, &flat(0.0));
+            groups
+        };
+        let wolves = fight("wolf", 8);
+        assert!(wolves.count(named("wolf")) < 16 && off(wolves.all[0].at, wolves.all[1].at).length() > 20.0);
+        let dragons = fight("ice dragon", 1);
+        assert!(dragons.count(named("ice dragon")) == 2 && dragons.all.iter().all(|d| d.fat < 0.4));
     }
 
     #[test]
@@ -653,24 +667,5 @@ mod tests {
         groups.all[0].fat = 1.0;
         pass(&mut groups, &mut country, 1.0);
         assert!(off(groups.all[0].at, lair).length() < 1.0);
-    }
-
-    #[test]
-    fn frost_walkers_form_only_where_its_cold() {
-        let mut groups = Groups::of(1, Vec::new());
-        pass(&mut groups, &mut flat(0.0), 4.0);
-        assert!(!groups.all.is_empty() && groups.all.iter().all(|g| g.life().forms > 0.0));
-        assert!(groups.all.iter().all(|g| (1100.0..1900.0).contains(&g.at.y)), "it's summer");
-    }
-
-    #[test]
-    fn frost_walkers_live_off_cold() {
-        let fat = |z: f32| {
-            let mut groups = Groups::of(1, vec![Group { fat: 0.5, ..group("frost walker", (0.0, z), 1) }]);
-            groups.look_up();
-            groups.eat(0, &mut flat(0.0));
-            groups.all[0].fat
-        };
-        assert!(fat(1500.0) > 0.5 && fat(0.0) < 0.5);
     }
 }

@@ -1,27 +1,60 @@
 //! What each kind of animal is like. How much it needs and how long it lasts without food follow from its weight: see
 //! `Life::burns`. How many there are in a group and in the world are chosen, so that the world is fun to walk through.
 
-/// Where what a kind eats grows. Each eats something else there: hares eat what deer leave.
+/// What the land grows. All that eat something share it. Some of it is only for a few, so that there's a place for them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Grows {
-    Meadows,
-    Woods,
-    /// On the ground, in woods and out: seeds, berries, worms.
-    Ground,
-    Water,
-    /// Trees next to water.
-    Banks,
+pub enum Food {
+    Grass,
+    Twigs,
+    Bark,
+    Buds,
+    Berries,
+    Honey,
+    Nuts,
+    Acorns,
+    Seeds,
+    SmallSeeds,
+    Worms,
+    Caterpillars,
+    Flies,
+    Insects,
+    Roots,
+    WaterPlants,
+    WaterLife,
+    SeaLife,
 }
 
-impl Grows {
-    pub fn name(self) -> &'static str {
-        match self {
-            Grows::Meadows => "meadows",
-            Grows::Woods => "woods",
-            Grows::Ground => "ground",
-            Grows::Water => "water",
-            Grows::Banks => "banks",
-        }
+/// How many there are.
+pub const FOODS: usize = 18;
+
+impl Food {
+    /// Each with what it's called, and about how much of it that can be eaten grows in a year where it grows best, in kcal per
+    /// square meter.
+    pub const ALL: [(Food, &'static str, f32); FOODS] = [
+        (Food::Grass, "grass", 250.0),
+        (Food::Twigs, "twigs", 100.0),
+        (Food::Bark, "bark by water", 100.0),
+        (Food::Buds, "buds", 10.0),
+        (Food::Berries, "berries", 5.0),
+        (Food::Honey, "honey", 0.3),
+        (Food::Nuts, "nuts", 4.0),
+        (Food::Acorns, "acorns", 4.0),
+        (Food::Seeds, "seeds", 4.0),
+        (Food::SmallSeeds, "small seeds", 3.0),
+        (Food::Worms, "worms", 5.0),
+        (Food::Caterpillars, "caterpillars", 4.0),
+        (Food::Flies, "flying insects", 3.0),
+        (Food::Insects, "insects", 4.0),
+        (Food::Roots, "scraps and roots", 10.0),
+        (Food::WaterPlants, "water plants", 100.0),
+        (Food::WaterLife, "small water life", 20.0),
+        (Food::SeaLife, "small sea life", 20.0),
+    ];
+
+    /// Whether snow covers it.
+    pub fn is_low(self) -> bool {
+        use Food::*;
+        !matches!(self, Twigs | Bark | Buds | Honey | Nuts | Acorns | WaterPlants | WaterLife | SeaLife)
     }
 }
 
@@ -42,22 +75,16 @@ pub struct Life {
     /// How much fat it has at most, of that.
     pub fat: f32,
     pub goes: Goes,
-    /// How far it gets in a step, in chunks, and how far it looks around. Hunters see or smell prey from that far.
+    /// How far it gets in a step, and how far it sees or smells food, in chunks.
     pub speed: f32,
     pub finds: f32,
-    pub eats: Option<Grows>,
+    pub eats: &'static [Food],
     pub hunts: &'static [&'static str],
-    /// Whether it lives off cold instead.
-    pub eats_cold: bool,
-    /// How many form out of cold in a day, if all the world was as cold as they like. All other animals are only born.
-    pub forms: f32,
     /// What it burns when it freezes, of what it does else. Those with little of it sleep then.
     pub winter: f32,
     /// How warm it may be, in °C.
     pub warmest: f32,
-    /// Whether it leaves for warmer places when there's little to eat, and comes back when things grow at home.
-    pub migrates: bool,
-    /// Whether it has a lair, which it only leaves to hunt.
+    /// Whether it has a lair, which it only leaves to hunt, and flees from a lost fight hurt instead of dying.
     pub lair: bool,
     /// How many there are in a group.
     pub group: (u32, u32),
@@ -66,11 +93,8 @@ pub struct Life {
     pub one_mother: bool,
     /// In years.
     pub lives: f32,
-    /// How far it stays from other groups of its kind, in chunks. Small groups need it to have young: see `keeps_territory`.
-    pub apart: f32,
-    /// How many there are in a new world. What grows in a year feeds `feeds` times that.
+    /// How many there are in a new world.
     pub many: u32,
-    pub feeds: f32,
 }
 
 /// For how many days a day counts: they'd starve too soon to be fun if it was as many as a year is short, which is 15.
@@ -106,11 +130,6 @@ impl Life {
         self.holds() / self.burns()
     }
 
-    /// Whether it only has young where there are no others.
-    pub fn keeps_territory(&self) -> bool {
-        self.apart > 0.0 && self.group.1 <= 8
-    }
-
     pub fn sleeps(&self) -> bool {
         self.winter <= 0.25
     }
@@ -123,21 +142,16 @@ const PLAIN: Life = Life {
     goes: Goes::Walks,
     speed: 4.0,
     finds: 12.0,
-    eats: None,
+    eats: &[],
     hunts: &[],
-    eats_cold: false,
-    forms: 0.0,
     winter: 1.0,
     warmest: 45.0,
-    migrates: false,
     lair: false,
     group: (1, 1),
     young: 1.0,
     one_mother: false,
     lives: 3.0,
-    apart: 0.0,
     many: 0,
-    feeds: 2.0,
 };
 
 const SONGBIRD: Life = Life {
@@ -146,7 +160,6 @@ const SONGBIRD: Life = Life {
     goes: Goes::Flies,
     speed: 12.0,
     finds: 24.0,
-    eats: Some(Grows::Ground),
     group: (4, 16),
     young: 4.0,
     lives: 2.0,
@@ -156,43 +169,41 @@ const SONGBIRD: Life = Life {
 
 #[rustfmt::skip]
 pub static KINDS: &[Life] = &[
-    Life { name: "deer", lean: 80.0, fat: 0.2, speed: 14.0, finds: 40.0, eats: Some(Grows::Meadows),
-        migrates: true, group: (15, 100), young: 0.8, lives: 10.0, apart: 20.0, many: 15_000, ..PLAIN },
+    Life { name: "deer", lean: 80.0, fat: 0.2, speed: 14.0, finds: 40.0, eats: &[Food::Grass, Food::Twigs],
+        group: (15, 100), young: 0.8, lives: 10.0, many: 15_000, ..PLAIN },
     Life { name: "wolf", lean: 38.0, fat: 0.15, speed: 40.0, finds: 25.0, hunts: &["deer", "hare", "beaver"],
-        group: (3, 8), young: 4.0, one_mother: true, lives: 7.0, apart: 60.0, many: 350, ..PLAIN },
-    Life { name: "bear", lean: 200.0, fat: 0.5, speed: 16.0, finds: 40.0, eats: Some(Grows::Ground), hunts: &["salmon"],
-        winter: 0.25, group: (1, 2), young: 0.8, lives: 20.0, apart: 45.0, many: 300, ..PLAIN },
-    Life { name: "hare", lean: 3.0, fat: 0.08, speed: 4.0, eats: Some(Grows::Meadows),
+        group: (3, 8), young: 4.0, one_mother: true, lives: 7.0, many: 350, ..PLAIN },
+    Life { name: "bear", lean: 200.0, fat: 0.5, speed: 16.0, finds: 40.0, eats: &[Food::Honey, Food::Berries], hunts: &["salmon", "deer", "beaver"],
+        winter: 0.25, group: (1, 2), young: 0.8, lives: 20.0, many: 300, ..PLAIN },
+    Life { name: "hare", lean: 3.0, fat: 0.08, speed: 4.0, eats: &[Food::Twigs, Food::Grass],
         group: (1, 6), young: 5.0, lives: 3.0, many: 20_000, ..PLAIN },
-    Life { name: "rat", lean: 0.3, speed: 2.0, eats: Some(Grows::Ground),
+    Life { name: "rat", lean: 0.3, speed: 2.0, eats: &[Food::Roots, Food::Seeds, Food::Berries],
         group: (6, 24), young: 8.0, lives: 2.0, many: 60_000, ..PLAIN },
-    Life { name: "chipmunk", lean: 0.1, fat: 0.25, speed: 2.0, eats: Some(Grows::Ground),
+    Life { name: "chipmunk", lean: 0.1, fat: 0.25, speed: 2.0, eats: &[Food::Nuts, Food::Seeds, Food::Berries],
         winter: 0.1, group: (1, 5), young: 4.0, lives: 3.0, many: 15_000, ..PLAIN },
-    Life { name: "beaver", lean: 20.0, fat: 0.3, goes: Goes::Shores, speed: 4.0, finds: 16.0, eats: Some(Grows::Banks),
-        winter: 0.5, group: (2, 6), young: 2.0, one_mother: true, lives: 10.0, apart: 16.0, many: 2_000, feeds: 30.0, ..PLAIN },
-    Life { name: "grouse", lean: 0.6, goes: Goes::Flies, speed: 5.0, eats: Some(Grows::Woods),
+    Life { name: "beaver", lean: 20.0, fat: 0.3, goes: Goes::Shores, speed: 4.0, finds: 16.0, eats: &[Food::Bark, Food::WaterPlants],
+        winter: 0.5, group: (2, 6), young: 2.0, one_mother: true, lives: 10.0, many: 2_000, ..PLAIN },
+    Life { name: "grouse", lean: 0.6, goes: Goes::Flies, speed: 5.0, eats: &[Food::Buds, Food::Berries],
         group: (3, 12), young: 3.0, lives: 3.0, many: 10_000, ..PLAIN },
-    Life { name: "jay", lean: 0.08, speed: 12.0, group: (2, 6), young: 3.0, lives: 5.0, many: 5_000, ..SONGBIRD },
+    Life { name: "jay", eats: &[Food::Acorns, Food::Berries, Food::Insects], lean: 0.08, speed: 12.0, group: (2, 6), young: 3.0, lives: 5.0, many: 5_000, ..SONGBIRD },
     Life { name: "owl", lean: 1.0, fat: 0.2, goes: Goes::Flies, speed: 30.0, finds: 8.0, hunts: &["rat", "chipmunk", "hare", "grouse"],
-        group: (1, 2), young: 2.0, lives: 10.0, apart: 12.0, many: 600, ..PLAIN },
+        group: (1, 2), young: 2.0, lives: 10.0, many: 600, ..PLAIN },
     Life { name: "eagle", lean: 5.0, fat: 0.15, goes: Goes::Flies, speed: 60.0, finds: 25.0, hunts: &["hare", "goose", "grouse", "perch", "salmon"],
-        group: (1, 2), young: 1.0, lives: 20.0, apart: 40.0, many: 200, ..PLAIN },
-    Life { name: "great tit", ..SONGBIRD },
-    Life { name: "warbler", lean: 0.009, fat: 0.3, migrates: true, speed: 60.0, ..SONGBIRD },
-    Life { name: "chaffinch", migrates: true, speed: 60.0, ..SONGBIRD },
-    Life { name: "robin", migrates: true, speed: 60.0, group: (2, 6), ..SONGBIRD },
-    Life { name: "goose", lean: 3.5, fat: 0.25, goes: Goes::Flies, speed: 60.0, finds: 40.0, eats: Some(Grows::Meadows),
-        migrates: true, group: (12, 80), young: 1.0, lives: 12.0, apart: 20.0, many: 8_000, ..PLAIN },
-    Life { name: "perch", lean: 0.3, goes: Goes::Swims, speed: 5.0, eats: Some(Grows::Water),
+        group: (1, 2), young: 1.0, lives: 20.0, many: 200, ..PLAIN },
+    Life { name: "great tit", eats: &[Food::Caterpillars, Food::Seeds, Food::Insects], ..SONGBIRD },
+    Life { name: "warbler", eats: &[Food::Flies, Food::Insects], lean: 0.009, fat: 0.3, speed: 60.0, ..SONGBIRD },
+    Life { name: "chaffinch", eats: &[Food::SmallSeeds, Food::Insects], speed: 60.0, ..SONGBIRD },
+    Life { name: "robin", eats: &[Food::Worms, Food::Berries, Food::Insects], speed: 60.0, group: (2, 6), ..SONGBIRD },
+    Life { name: "goose", lean: 3.5, fat: 0.25, goes: Goes::Flies, speed: 60.0, finds: 40.0, eats: &[Food::WaterPlants, Food::Grass],
+        group: (12, 80), young: 1.0, lives: 12.0, many: 8_000, ..PLAIN },
+    Life { name: "perch", lean: 0.3, goes: Goes::Swims, speed: 5.0, eats: &[Food::WaterLife],
         winter: 0.3, group: (8, 50), young: 4.0, lives: 6.0, many: 50_000, ..PLAIN },
     Life { name: "pike", lean: 4.0, goes: Goes::Swims, speed: 6.0, finds: 6.0, hunts: &["perch"],
-        winter: 0.3, group: (1, 2), young: 2.0, lives: 10.0, apart: 12.0, many: 2_500, ..PLAIN },
-    Life { name: "salmon", lean: 6.0, fat: 0.2, goes: Goes::Swims, speed: 12.0, finds: 24.0, eats: Some(Grows::Water),
+        winter: 0.3, group: (1, 2), young: 2.0, lives: 10.0, many: 2_500, ..PLAIN },
+    Life { name: "salmon", lean: 6.0, fat: 0.2, goes: Goes::Swims, speed: 12.0, finds: 24.0, eats: &[Food::SeaLife],
         winter: 0.3, group: (8, 40), young: 2.0, lives: 6.0, many: 10_000, ..PLAIN },
-    Life { name: "frost walker", lean: 120.0, fat: 0.4, speed: 14.0, finds: 60.0, eats_cold: true, warmest: 0.0,
-        forms: 60.0, group: (5, 20), young: 0.4, lives: 3.0, many: 5_000, ..PLAIN },
     Life { name: "ice dragon", lean: 3000.0, fat: 0.5, goes: Goes::Flies, speed: 120.0, finds: 40.0, hunts: &["deer", "bear", "wolf"],
-        warmest: 0.0, lair: true, group: (1, 1), young: 0.1, lives: 200.0, apart: 60.0, many: 18, ..PLAIN },
+        warmest: 0.0, lair: true, group: (1, 1), young: 0.1, lives: 200.0, many: 18, ..PLAIN },
 ];
 
 /// Which of `KINDS` is called that.
