@@ -39,9 +39,10 @@ const EATS: f32 = 4.0;
 const STARVES: f32 = 0.3;
 /// How many places it looks at for what grows.
 const LOOKS: usize = 5;
-/// How many of its prey each hunter gets at in a step for each that there is per chunk, and how far around it that is, in chunks.
-const GETS_AT: f32 = 4.0;
-const STRIKES: f32 = 3.0;
+/// How many of the hunts work that would if the prey was much weaker.
+const WORKS: f32 = 0.05;
+/// How close groups are that meet, in chunks.
+const MEETS: f32 = 3.0;
 /// How strong others have to be, next to a group, for it to have no chance against them.
 const STRONGER: f32 = 1.4;
 /// How many of a group die in a fight with one that's as strong, and how much fat it costs those that flee hurt.
@@ -248,7 +249,7 @@ impl Groups {
         let Some((other, far)) = others.min_by(|a, b| a.1.total_cmp(&b.1)) else { return false };
         match meets(&group, &self.all[other]) {
             Meets::Leaves => self.flee(i, self.all[other].at, country),
-            Meets::Fights if far <= STRIKES => self.fight(i, other, country),
+            Meets::Fights if far <= MEETS => self.fight(i, other, country),
             Meets::Fights => self.walk(i, Some(self.all[other].at), group.life().speed, country),
             Meets::Stays => return false,
         }
@@ -328,8 +329,8 @@ impl Groups {
         let prey = self.near(group.at, life.finds).filter(|p| group.hunts(&self.all[p.0]));
         for (p, far) in prey {
             // All that are there count, whichever group they're in.
-            let gives = |p: &Group| catches(&group, p, group.hunger()) * p.life().gives(p.fat);
-            let there = self.near(self.all[p].at, STRIKES).map(|p| &self.all[p.0]).filter(|p| group.hunts(p));
+            let gives = |p: &Group| catches(&group, p) * p.life().gives(p.fat);
+            let there = self.near(self.all[p].at, MEETS).map(|p| &self.all[p.0]).filter(|p| group.hunts(p));
             let gets = there.map(gives).sum::<f32>().min(group.hunger()) / group.pace();
             let worth = gets / (1.0 + far / life.speed);
             if gets > 0.0 && (worth > best.0 || best.1.is_none()) {
@@ -374,7 +375,9 @@ impl Groups {
 
     /// Eat what's here, and then what's around it, as far as they still get in this step.
     fn eat(&mut self, i: usize, far: f32, country: &mut Country) {
-        let mut got = self.hunt(i, country);
+        // What it could get by eating what grows, next to by hunting, is how it shares its time between them.
+        let grazes = self.all[i].pace() * country.food(self.all[i].spot(), self.all[i].kind, self.day).1;
+        let mut got = self.hunt(i, grazes, country);
         let group = &self.all[i];
         let (kind, spot, pace) = (group.kind, group.spot(), group.pace());
         let squares = if group.life().eats.is_empty() { &[] } else { country::around(far) };
@@ -403,18 +406,21 @@ impl Groups {
         group.fat += got / (group.life().holds() * group.count as f32);
     }
 
-    /// Catch prey that's here, if there is any. Returns how much food that was. The rest of them run.
-    fn hunt(&mut self, i: usize, country: &Country) -> f32 {
+    /// Catch prey on the ground that they cover in this step: the more there is of it, the more, until they're full. Returns how
+    /// much food that was. Those that lost some run.
+    fn hunt(&mut self, i: usize, grazes: f32, country: &Country) -> f32 {
         let hunters = self.all[i].clone();
-        let mut got = 0.0;
-        let near = self.near(hunters.at, STRIKES).map(|p| p.0);
+        if hunters.life().hunts.is_empty() {
+            return 0.0;
+        }
+        let near = self.near(hunters.at, covers(hunters.life())).map(|p| p.0);
         let prey: Vec<_> = near.filter(|&p| hunters.hunts(&self.all[p])).collect();
+        let could =
+            prey.iter().map(|&p| &self.all[p]).map(|p| catches(&hunters, p) * p.life().gives(p.fat)).sum::<f32>();
+        let share = (hunters.hunger() / (could + grazes).max(f32::MIN_POSITIVE)).min(1.0);
+        let mut got = 0.0;
         for p in prey {
-            let wants = hunters.hunger() - got;
-            if wants <= 0.0 {
-                break;
-            }
-            let killed = self.about(catches(&hunters, &self.all[p], wants)).min(self.all[p].count);
+            let killed = self.about(catches(&hunters, &self.all[p]) * share).min(self.all[p].count);
             if killed > 0 {
                 let prey = &mut self.all[p];
                 let gives = killed as f32 * prey.life().gives(prey.fat);
@@ -423,8 +429,8 @@ impl Groups {
                 let ate = self.eaten.entry((hunters.kind, prey.life().name)).or_default();
                 *ate = (ate.0 + f64::from(gives), ate.1 + killed);
                 got += gives;
+                self.flee(p, hunters.at, country);
             }
-            self.flee(p, hunters.at, country);
         }
         got
     }
@@ -479,7 +485,7 @@ impl Groups {
             let joins = |&(p, _): &(usize, f32)| {
                 p != i && self.all[p].kind == group.kind && self.all[p].count + group.count <= most
             };
-            let near = self.near(group.at, STRIKES).filter(joins);
+            let near = self.near(group.at, MEETS).filter(joins);
             if let Some((other, _)) = near.min_by(|a, b| a.1.total_cmp(&b.1)) {
                 let (a, b) = (self.all[other].count as f32, group.count as f32);
                 self.all[other].fat = (self.all[other].fat * a + group.fat * b) / (a + b);
@@ -495,13 +501,20 @@ fn part(at: Vec2, x: i32, z: i32) -> usize {
     (part(at.y, z) * PARTS + part(at.x, x)) as usize
 }
 
-/// How many of a group of prey hunters that are there catch in a step, on average, if they want this much food: the more there
-/// are for the space, the more, and the heavier and healthier they are, the fewer.
-fn catches(hunters: &Group, prey: &Group, wants: f32) -> f32 {
-    let density = prey.count as f32 / (STRIKES * STRIKES * TAU / 2.0);
+/// How far around them hunters look for prey in a step, in chunks.
+fn covers(life: &Life) -> f32 {
+    life.speed.max(life.finds)
+}
+
+/// How many of a group of prey hunters catch in a step, on average, if they're hungry enough. They search a strip as long as they
+/// get and as wide as they see, and find as much of the prey around them as that is of the ground. The heavier and healthier it
+/// is, the more often it gets away.
+fn catches(hunters: &Group, prey: &Group) -> f32 {
+    let life = hunters.life();
+    let searched = life.speed * life.finds * 2.0 / (covers(life).powi(2) * TAU / 2.0);
     let resists = prey.life().lean * (0.5 + prey.fat);
     let chance = hunters.weight() / (hunters.weight() + resists);
-    (hunters.count as f32 * GETS_AT * density * chance).min(wants / prey.life().gives(prey.fat))
+    prey.count as f32 * searched * chance * WORKS
 }
 
 /// What hunters do about others of their kind. The clearly weaker leave. If they're about as strong, it's only worth a fight to
@@ -553,11 +566,19 @@ mod tests {
     }
 
     #[test]
-    fn hunters_catch_more_where_prey_is_dense_and_thin() {
+    fn hunters_catch_more_where_there_is_more_and_thin_prey() {
         let owl = Group { fat: 0.0, ..group("owl", (0.0, 0.0), 1) };
-        let catches = |n, fat| catches(&owl, &Group { fat, ..group("grouse", (0.0, 0.0), n) }, f32::MAX);
+        let catches = |n, fat| catches(&owl, &Group { fat, ..group("grouse", (0.0, 0.0), n) });
         assert!((catches(12, 0.5) / catches(6, 0.5) - 2.0).abs() < 0.01);
         assert!(catches(6, 0.0) > catches(6, 1.0));
+    }
+
+    #[test]
+    fn hunters_start_where_their_prey_can_live() {
+        let mut country = flat(1.0);
+        country.fits[0] = [0.0; FOODS];
+        assert_eq!(country.suits(named("wolf"), (0, 0)), 0.0);
+        assert!(country.suits(named("wolf"), (100, 0)) > 0.0);
     }
 
     #[test]

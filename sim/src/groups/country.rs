@@ -1,6 +1,6 @@
 //! What the world is like for groups of animals: where they can go, what grows there, and how cold it is.
 
-use super::kinds::{FOODS, Food, Goes, KINDS};
+use super::kinds::{FOODS, Food, Goes, KINDS, named};
 use crate::DAY;
 use crate::chunk::ChunkPos;
 use crate::climate::{Weather, YEAR};
@@ -182,6 +182,13 @@ impl Country {
         self.summers[(spot.1.rem_euclid(CHUNKS) / SQUARE) as usize][self.year.len()]
     }
 
+    /// How much of a food grows in the whole world in a year, in kcal, if it's all eaten as it grows.
+    pub fn grows(&self, food: Food) -> f32 {
+        let rows = self.fits.chunks(SQUARES as usize).zip(&self.summers);
+        let days = rows.map(|(row, days)| row.iter().map(|f| f[food as usize]).sum::<f32>() * days[self.year.len()]);
+        days.sum::<f32>() * full(food) / GROWS_BACK
+    }
+
     /// How many there were from the start of the world until some day.
     fn summer_until(&self, spot: Spot, day: f32) -> f32 {
         let row = &self.summers[(spot.1.rem_euclid(CHUNKS) / SQUARE) as usize];
@@ -200,10 +207,12 @@ impl Country {
         if life.lair {
             return 1.0;
         }
-        // Hunters live where something else can.
+        if life.eats.is_empty() {
+            // Hunters live where what they hunt can.
+            return life.hunts.iter().map(|prey| self.suits(named(prey), spot)).fold(0.0, f32::max);
+        }
         let fits = self.fits[square_of(spot)];
-        let feeds: f32 = life.eats.iter().map(|&f| fits[f as usize] * full(f)).sum();
-        let feeds = if life.eats.is_empty() { 1.0 } else { feeds / self.best[kind] };
+        let feeds = life.eats.iter().map(|&f| fits[f as usize] * full(f)).sum::<f32>() / self.best[kind];
         feeds * self.summer(spot) / self.year.len() as f32
     }
 

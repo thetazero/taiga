@@ -19,6 +19,19 @@ RAMP = LinearSegmentedColormap.from_list("blue", ["#b6d5f8", "#6aabf1", "#257de0
 plt.rcParams.update({"font.family": "DejaVu Sans", "text.color": INK, "axes.labelcolor": DIM, "xtick.color": DIM,
                      "ytick.color": DIM, "axes.edgecolor": GRID, "font.size": 9})
 
+# Each food and animal has the same color everywhere.
+COLORS = {
+    "grass": "#7cb342", "twigs": "#a1887f", "bark by water": "#6d4c41", "buds": "#aed581", "berries": "#c2185b",
+    "honey": "#f9a825", "nuts": "#8d6e63", "acorns": "#bf9b5a", "seeds": "#d4b106", "small seeds": "#e6cf5c",
+    "worms": "#d98c8c", "caterpillars": "#66bb6a", "flying insects": "#90a4ae", "insects": "#5c6bc0",
+    "scraps and roots": "#b0793c", "water plants": "#26a69a", "small water life": "#4dd0e1",
+    "small sea life": "#0277bd", "bear": "#5d2e0c", "wolf": "#546e7a", "ice dragon": "#29b6f6", "owl": "#7e57c2",
+    "eagle": "#ef6c00", "deer": "#c77b30", "hare": "#b39d7a", "rat": "#78716c", "chipmunk": "#e59866",
+    "beaver": "#8b4a2b", "grouse": "#9c6b9e", "jay": "#3f7fd9", "great tit": "#c0ca33", "warbler": "#9ccc65",
+    "chaffinch": "#ec8f8f", "robin": "#e53935", "goose": "#8fa3ad", "perch": "#2e9e73", "pike": "#33691e",
+    "salmon": "#fa8072",
+}
+
 
 def table(folder, name):
     with open(folder / f"{name}.csv") as f:
@@ -64,54 +77,75 @@ def populations(folder, out):
 
 
 def eaten(folder, out):
+    """What each eats over a line, and what eats it under the line, by year. What isn't eaten of what grows is gray."""
+    eats, eaten_by = defaultdict(lambda: defaultdict(float)), defaultdict(lambda: defaultdict(float))
     rows = table(folder, "eaten")
-    years = len({r["year"] for r in rows})
-    kcal, animals = defaultdict(float), defaultdict(float)
+    years = max(int(r["year"]) for r in rows) + 1
     for r in rows:
-        kcal[r["eater"], r["food"]] += float(r["kcal"]) / years
-        animals[r["eater"], r["food"]] += int(r["animals"]) / years
+        year, kcal = int(r["year"]), float(r["kcal"])
+        eats[r["eater"]][r["food"], year] += kcal
+        eaten_by[r["food"]][r["eater"], year] += kcal
+    grows = {r["food"]: float(r["kcal"]) for r in table(folder, "grows")}
+    x = np.arange(1, years + 1)
+
+    def half(ax, parts, sign, both, most=None):
+        """Draw one side of the line. Returns how much it was in the first year and in the last."""
+        by_year = {n: np.array([parts.get((n, y), 0) for y in range(years)]) for n in {n for n, _ in parts}}
+        names = sorted(by_year, key=lambda n: -by_year[n].sum())
+        bars = [(n, by_year[n], COLORS.get(n, DIM)) for n in names[:5]]
+        if names[5:]:
+            bars.append((f"{len(names) - 5} more", sum(by_year[n] for n in names[5:]), "#a8adb3"))
+        total = sum(by_year.values())
+        if most:
+            ax.bar(x, [sign] * years, 0.8, bottom=sign * 0.07, color="#e6e8ea")
+        base = np.full(years, sign * 0.07)
+        for _, kcal, color in bars:
+            ax.bar(x, sign * kcal / (most or total.max()), 0.8, bottom=base, color=color, edgecolor="white", lw=0.4)
+            base = base + sign * kcal / (most or total.max())
+        labels = [(n, c) for n, _, c in bars] + ([("not eaten", "#9aa0a6")] if most else [])
+        step = 0.2 if both else 0.11
+        for i, (name, color) in enumerate(labels):
+            y = 1 - i * step if sign > 0 else -1 + (len(labels) - 1 - i) * step
+            ax.text(years + 0.75, y, name, color=color, fontsize=8, va="center", weight="bold")
+        return total[0], total[-1]
+
     kinds = list(dict.fromkeys(r["animal"] for r in table(folder, "populations")))
-    prey = {f for _, f in kcal if f in kinds}
-    hunters = [k for k in kinds if any(e == k and f in kinds for e, f in kcal)]
-    grows = sorted({f for _, f in kcal} - set(kinds))
-    others = [k for k in kinds if k not in hunters]
-    rows_of = [grows, others, hunters]
-    x = {}
-    for row in rows_of:
-        x |= {n: (i + 0.5) / len(row) for i, n in enumerate(row)}
-    # Put each over or under what it's tied to, so that fewer lines cross.
-    for _ in range(12):
-        for row in rows_of:
-            def middle(n):
-                ties = [x[b] if a == n else x[a] for a, b in kcal if n in (a, b)]
-                return sum(ties) / len(ties) if ties else x[n]
-            row.sort(key=middle)
-            x |= {n: (i + 0.5) / len(row) for i, n in enumerate(row)}
-    # Every other food is lower, so that long names don't run into each other.
-    y = {n: i - (0.13 * (at % 2) if i == 0 else 0) for i, row in enumerate(rows_of) for at, n in enumerate(row)}
-    fig, ax = plt.subplots(figsize=(17, 8.5))
-    most = max(kcal.values())
-    for (eater, food), k in kcal.items():
-        if k <= 0:
-            continue
-        a, b = np.array([x[food], y[food] + 0.07]), np.array([x[eater], y[eater] - 0.07])
-        hunts = food in prey
-        width = max(0.8, 9 * (k / most) ** 0.3)
-        ax.annotate("", b, a, arrowprops=dict(arrowstyle="-|>", lw=width, color=ORANGE if hunts else BLUE, alpha=0.55,
-                                              shrinkA=0, shrinkB=0, mutation_scale=9 + width))
-        if hunts:
-            at = a + (b - a) * 0.72
-            ax.text(*at, short(animals[eater, food]), ha="center", va="center", fontsize=8,
-                    bbox=dict(fc="white", ec="none", pad=0.8, alpha=0.9))
-    for n in x:
-        ax.text(x[n], y[n], n, ha="center", va="center", fontsize=10,
-                bbox=dict(boxstyle="round,pad=0.45", fc="#f9f9f9" if n in kinds else "#e9f2ea", ec="#bbbbbb"))
-    ax.set(xlim=(0, 1), ylim=(-0.3, 2.25))
-    ax.axis("off")
-    ax.set_title("What eats what, on average in a year. Wider: more energy, not to scale. Blue: eats what grows, or cold. "
-                 "Orange: hunts, with how many it catches a year.", loc="left", fontsize=12)
-    fig.tight_layout()
-    fig.savefig(out / "eaten.png", dpi=110)
+    parts = [("Hunters that nothing hunts", [k for k in kinds if k not in eaten_by]),
+             ("Prey", [k for k in kinds if k in eaten_by]), ("What grows", [f for f in grows if f in eaten_by])]
+    columns = 5
+    count = sum(-(-len(names) // columns) for _, names in parts)
+    fig, axes = plt.subplots(count, columns, figsize=(20, 3.1 * count))
+    for ax in axes.flat:
+        ax.axis("off")
+    first = 0
+    for title, names in parts:
+        axes[first, 0].text(0, 1.33, title, transform=axes[first, 0].transAxes, fontsize=13)
+        for i, name in enumerate(names):
+            ax = axes[first + i // columns, i % columns]
+            ax.axis("on")
+            ax.spines[:].set_visible(False)
+            ax.tick_params(length=0, labelsize=7)
+            has, had = name in eats, name in eaten_by
+            ax.set(yticks=[], xticks=x, xlim=(0.4, years * 1.62), ylim=(-1.12 if had else -0.02, 1.12 if has else 0.02))
+            ax.plot([0.4, years + 0.6], [0, 0], color=INK, lw=1)
+            says = []
+            if has:
+                start, end = half(ax, eats[name], 1, had)
+                says.append(f"eats {short(start)} → {short(end)}")
+                ax.text(0.25, 0.55, "EATS", rotation=90, ha="right", va="center", fontsize=7, color=DIM)
+            if had:
+                start, end = half(ax, eaten_by[name], -1, has, grows.get(name))
+                of = f" of {short(grows[name])}" if name in grows else ""
+                says.append(f"loses {short(start)} → {short(end)}{of}")
+                ax.text(0.25, -0.55, "EATEN BY", rotation=90, ha="right", va="center", fontsize=7, color=DIM)
+            ax.set_title(name, loc="left", fontsize=11, weight="bold", pad=15)
+            ax.text(0, 1.02, "   ".join(says) + " kcal a year", transform=ax.transAxes, fontsize=7.5, color=DIM)
+        first += -(-len(names) // columns)
+    fig.suptitle("Over the line: what it eats. Under the line: what eats it. One bar per year. "
+                 "The two sides have different scales.", x=0.01, ha="left", fontsize=14)
+    fig.tight_layout(rect=(0, 0, 1, 0.985), h_pad=2.6)
+    fig.savefig(out / "eaten.svg")
+    plt.close(fig)
 
 
 def places(folder, out):

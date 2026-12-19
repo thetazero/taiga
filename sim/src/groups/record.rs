@@ -4,7 +4,7 @@ use super::country::{Country, SQUARE, SQUARES};
 use super::{Groups, STEP, Tally};
 use crate::chunk::ChunkPos;
 use crate::generate::glimpse;
-use crate::groups::kinds::KINDS;
+use crate::groups::kinds::{Food, KINDS};
 use crate::overview::overview;
 use crate::ways::{CHUNKS, Ways};
 use std::collections::BTreeMap;
@@ -20,6 +20,7 @@ const SEASONS: [(&str, f32); 2] = [("summer", 2.0), ("winter", 14.0)];
 /// Run a new world for some years, and write to a folder:
 /// - `populations.csv`: for each day and kind, how many there are, and what became of them since the day before.
 /// - `eaten.csv`: for each year, what each kind ate, in kcal and in animals.
+/// - `grows.csv`: how much of each food grows in a year, in kcal.
 /// - `places.csv`: how many of each kind are in each part of the world, in summer and winter. x and z are in chunks.
 /// - `land.csv`: how much of each part of the world is land.
 /// - `country`: what the world is like, so that it's quick the next time. Delete it when land is generated in another way.
@@ -38,6 +39,11 @@ pub fn record(folder: &Path, seed: u32, years: u32) -> Result<()> {
         writeln!(land, "{x},{z},{:.3}", is_land as f32 / (PART * PART) as f32)?;
     }
     land.flush()?;
+    let mut grows = table("grows.csv", "food,kcal")?;
+    for (food, name, _) in Food::ALL {
+        writeln!(grows, "{name},{:.0}", country.grows(food))?;
+    }
+    grows.flush()?;
     let mut populations = table("populations.csv", "day,animal,count,groups,fat,born,starved,hunted,old,fought")?;
     let mut eaten = table("eaten.csv", "year,eater,food,kcal,animals")?;
     let mut places = table("places.csv", "year,season,animal,x,z,count")?;
