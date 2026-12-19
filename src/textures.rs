@@ -1,5 +1,7 @@
 //! The block textures, painted in code.
 
+use std::collections::HashMap;
+use std::fmt::Display;
 use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
@@ -12,7 +14,7 @@ pub const SIZE: usize = 16;
 /// Names the layers, and lists them all in order.
 macro_rules! layers {
     ($($(#[$doc:meta])* $layer:ident,)*) => {
-        #[derive(Clone, Copy, PartialEq)]
+        #[derive(Clone, Copy, PartialEq, Debug)]
         #[repr(u16)]
         enum Layer {
             $($(#[$doc])* $layer,)*
@@ -1024,9 +1026,29 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::LinenShoes, ["", "", "", " TT  TT ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
 ];
 
+/// The seeds of pictures that keep the look they've had. One that's new needs none here.
+const SEEDS: &str = include_str!("texture-seeds.txt");
+
+/// What the random pattern of a picture comes from: never where it is in a list, so that adding others doesn't change it.
+/// It leaves room to add to it.
+fn seed_of(name: impl Display) -> u32 {
+    static KNOWN: OnceLock<HashMap<&str, u32>> = OnceLock::new();
+    let known = KNOWN.get_or_init(|| {
+        let seed = |line: &'static str| {
+            let (name, seed) = line.rsplit_once(' ').expect("a name and a seed");
+            (name, seed.parse().expect("a number"))
+        };
+        SEEDS.lines().map(seed).collect()
+    });
+    let name = name.to_string();
+    // FNV-1a.
+    let hash = || name.bytes().fold(0x811C_9DC5, |h: u32, byte| (h ^ u32::from(byte)).wrapping_mul(0x0100_0193)) >> 1;
+    known.get(name.as_str()).copied().unwrap_or_else(hash)
+}
+
 /// A color of the small picture of an item, a bit darker or brighter from pixel to pixel: by this much in all.
 fn speckled(item: Item, color: [u8; 3], by: f32, x: i32, y: i32) -> [u8; 4] {
-    let seed = u32::from(icon(item)) * 7919;
+    let seed = seed_of(format_args!("Item {item:?}"));
     let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
     let [r, g, b] = color.map(|c| (f32::from(c) * (1.0 - by / 2.0 + by * speckle)).min(255.0) as u8);
     [r, g, b, 255]
@@ -1769,7 +1791,7 @@ fn thatch(seed: u32, x: i32, y: i32) -> [u8; 3] {
 }
 
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
-    let seed = layer as u32 * 7919;
+    let seed = seed_of(format_args!("Layer {layer:?}"));
     let fine = hash01(seed, x, y);
     // Blotches two pixels across.
     let coarse = hash01(seed + 1, x / 2, y / 2);
@@ -2309,6 +2331,12 @@ mod tests {
         for layer in [0, 255, 256, LAYER_COUNT as u16 - 1, (1 << 11) - 1] {
             assert_eq!(from_corner(corner([16, 3], layer)), ([16, 3], layer));
         }
+    }
+
+    #[test]
+    fn seeds_are_known_or_from_the_name() {
+        assert_eq!(seed_of("Layer Stone"), 7919);
+        assert_ne!(seed_of("Layer New"), seed_of("Layer Newer"));
     }
 
     #[test]
