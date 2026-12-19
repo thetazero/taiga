@@ -1280,6 +1280,12 @@ pub fn take_heights(file: &str, seed: u32) {
     write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
 }
 
+/// Draw where animals can walk in the whole world.
+pub fn take_ways(file: &str, seed: u32) {
+    let pixels = crate::map::draw_ways(&taiga_sim::Land::new(seed), WORLD as usize);
+    write(file, (WORLD, WORLD), bytemuck::cast_slice(&pixels));
+}
+
 /// Draw how much heat there is in the ground of the whole world, and the hot springs. Tells where those are, too.
 pub fn take_geothermal(file: &str, seed: u32) {
     let springs = taiga_sim::rivers::all_springs(seed);

@@ -3,7 +3,8 @@
 use crate::caves::{self, Cave, Floor};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::depths::{self, SpiderNest};
-use crate::generate::{self, Tree};
+use crate::fish::DEPTH;
+use crate::generate::{self, Tree, WATER_LEVEL};
 use crate::lairs::{self, Lair};
 use crate::rivers::{self, Run, Spring, Stretch};
 use crate::{Block, lakes, rock};
@@ -18,6 +19,10 @@ pub(crate) trait Terrain: Send + Sync {
     /// The y of the highest block of the water in a column, or close by. Where the ground is as high, it's dry.
     fn level(&self, x: i32, z: i32) -> i32;
     fn is_wet(&self, x: i32, z: i32) -> bool;
+    /// Whether there's deep water, as far as can be told quickly: rivers and ponds may be left out.
+    fn seems_deep(&self, x: i32, z: i32) -> bool {
+        self.ground(x, z) <= self.level(x, z) - DEPTH
+    }
     /// The tree in a tree cell, if there is one.
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree>;
     /// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
@@ -70,6 +75,10 @@ impl Terrain for Generated {
 
     fn is_wet(&self, x: i32, z: i32) -> bool {
         generate::is_wet(self.0, x, z)
+    }
+
+    fn seems_deep(&self, x: i32, z: i32) -> bool {
+        generate::glimpse(self.0, x, z).height as i32 <= WATER_LEVEL - DEPTH
     }
 
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {

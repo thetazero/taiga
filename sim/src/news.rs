@@ -190,6 +190,7 @@ const _: fn(Sim) = |sim| {
         waypoints: _,
         deaths: _,
         // Not at all.
+        ways: _,
         crops: _,
         searched: _,
         away: _,
