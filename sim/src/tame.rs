@@ -4,7 +4,7 @@
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to: as much as a wild one.
 //! - It doesn't know where to shelter from the cold: see `cold`.
 //! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter. Each
-//!   takes as much out of it as out of a wild one.
+//!   takes as much out of it as out of a wild one. Those that nobody takes hatch, and the chicks are tame.
 //! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
 //!   and otherwise stands and waits with it.
 //! - A deer that's fed gives milk while it has young: see `milk`.
@@ -227,11 +227,12 @@ impl Sim {
         goose.food = (goose.food - goose.kind.species().young.costs).max(0.0);
     }
 
-    /// Put one that was just born to a tame animal next to its mother. Returns whether there's room.
+    /// Put one that was just born to a tame animal next to its mother, or in the nest that it hatched in. Returns whether
+    /// there's room.
     pub(crate) fn bear_tame(&mut self, r: &Roamer) -> bool {
         let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == r.life.mother && !a.is_dead();
         let mother = self.animals.all.iter().find(is_mother).map(|a| a.pos);
-        let place = mother.or_else(|| self.world.place_to_stand(r.pos.with_y(0.0)));
+        let place = self.in_nest(r).or(mother).or_else(|| self.world.place_to_stand(r.pos.with_y(0.0)));
         let Some(pos) = place else { return false };
         let mut young = Animal::at(r.kind, pos);
         (young.food, young.health, young.life) = (r.food, r.health, r.life);
@@ -245,6 +246,7 @@ mod tests {
     use super::*;
     use crate::food::{Batch, Stored};
     use crate::made;
+    use crate::young::Life;
 
     /// Someone's tame animal, next to where the player starts.
     fn with(kind: Kind, food: f32) -> (Sim, Animal) {
@@ -304,6 +306,23 @@ mod tests {
         goose.food = 0.8;
         sim.lay(&mut goose);
         assert_eq!((eggs(&sim), goose.food), (vec![usize::from(CLUTCH)], 0.8), "it's full");
+    }
+
+    #[test]
+    fn a_chick_of_a_tame_goose_starts_in_the_nest() {
+        let (mut sim, mut goose) = with(Kind::Goose, 0.8);
+        sim.animals.ecology.nests.clear();
+        sim.lay(&mut goose);
+        let p = sim.animals.ecology.nests[0].place.expect("it laid here");
+        sim.world.set(p, Block::Nest);
+        // She has gone off a bit since.
+        goose.pos.x += 5.0;
+        let life = Life { age: 0.0, id: 0, mother: goose.life.id, ..goose.life };
+        let chick = Roamer { life, ..goose.roamer() };
+        sim.animals.all = vec![goose];
+        assert!(sim.bear_tame(&chick));
+        let chick = &sim.animals.all[1];
+        assert!(chick.life.tame && chick.is_chick() && chick.pos.floor().as_ivec3() == p, "{}", chick.pos);
     }
 
     #[test]

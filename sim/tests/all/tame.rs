@@ -4,6 +4,7 @@ use crate::common::{self, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::nests::{HATCHES, Nest};
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
 
@@ -191,6 +192,36 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
     sim.tick(&Input { use_held: true, ..Input::default() });
     assert_eq!(sim.world.at(nest), Some(Block::Nest));
     assert_eq!([Item::Egg, Item::Feather].map(|item| sim.inventory.count(item)), [eggs; 2]);
+}
+
+#[test]
+fn eggs_that_nobody_takes_hatch_into_tame_geese() {
+    // Also when wild ones are away.
+    for time in [NOON, MIDWINTER] {
+        let (mut sim, feet) = with(Kind::Goose, time, 0.0);
+        shelter(&mut sim, feet, Item::Fiber);
+        let mother = &mut sim.animals.all[0];
+        mother.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.01, 0.5));
+        tame(mother);
+        mother.life.id = 900_000;
+        let mut nest = Nest::new(Kind::Goose, 900_000, mother.pos.xz());
+        (nest.place, nest.built, nest.eggs) = (Some(feet - IVec3::X), true, vec![sim.time - HATCHES; 2]);
+        sim.animals.ecology.nests = vec![nest];
+        sim.animals.spawning = true;
+        sim.player.pos += Vec3::Z * 10.0;
+        let hers = |sim: &Sim| sim.animals.all.iter().filter(|a| a.life.mother == 900_000).cloned().collect::<Vec<_>>();
+        for _ in 0..120 {
+            wait(&mut sim, 1.0);
+            if !hers(&sim).is_empty() {
+                break;
+            }
+        }
+        let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();
+        wait(&mut sim, 5.0);
+        let chicks = hers(&sim);
+        assert_eq!(chicks.len(), 2, "{time}");
+        assert!(chicks.iter().all(|c| c.life.tame && c.is_chick() && c.pos.distance(feet.as_vec3()) < 3.0));
+    }
 }
 
 /// A storm doesn't pass, and deer, one of them tame, are out in it for some days, or in a heated shed.
