@@ -601,6 +601,11 @@ impl Land {
         }
     }
 
+    /// All chunks that were ever generated here, oldest first, without the first so many.
+    pub(crate) fn made_since(&self, known: usize) -> Vec<ChunkPos> {
+        self.kept.read().unwrap().made[known..].to_vec()
+    }
+
     /// Chunks that look different from afar now, without the first so many, which were known already.
     pub fn edits(&self, known: usize) -> Vec<ChunkPos> {
         self.kept.read().unwrap().edits[known..].to_vec()

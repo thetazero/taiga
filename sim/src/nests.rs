@@ -439,7 +439,7 @@ mod tests {
     fn a_dragon_lays_one_egg_at_a_time_beside_it_in_the_snow() {
         let home = IVec3::new(0, 100, 0);
         let mut world = World::new(1, 2);
-        world.chunks.extend(ChunkPos::of_block(0, 0).within(2).into_iter().map(|pos| (pos, Arc::default())));
+        ChunkPos::of_block(0, 0).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
         for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
             world.set(home + IVec3::new(x, -1, z), Block::Stone);
             world.set(home + IVec3::new(x, 0, z), Block::Snow);

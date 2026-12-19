@@ -473,7 +473,7 @@ impl World {
 
     /// Whether all the chunks around one are loaded.
     pub(crate) fn is_surrounded(&self, pos: ChunkPos) -> bool {
-        (-1..=1).all(|x| (-1..=1).all(|z| self.chunks.contains_key(&ChunkPos::new(pos.x + x, pos.z + z))))
+        (-1..=1).all(|x| (-1..=1).all(|z| self.chunks.is_loaded(&ChunkPos::new(pos.x + x, pos.z + z))))
     }
 
     /// The time in ticks. It goes on where it was when a world is loaded, or else the same columns would get more each time.
@@ -543,7 +543,7 @@ impl World {
 
     /// Whether it has its own, or won't get it, as not all around it will be loaded.
     fn has_own_if_ever(&self, pos: ChunkPos) -> bool {
-        let loads = |p: ChunkPos| self.is_near(p) || self.chunks.contains_key(&p);
+        let loads = |p: ChunkPos| self.is_near(p) || self.chunks.is_loaded(&p);
         let around = || (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         self.is_snowed(pos) || !around().all(loads)
     }
@@ -564,14 +564,14 @@ impl World {
     /// Loaded chunks that don't have the snow they should, but can get it now.
     pub(crate) fn behind(&self) -> impl Iterator<Item = ChunkPos> {
         let can = |pos: &ChunkPos| !self.is_snowed(*pos) && self.is_grown(*pos) && self.is_surrounded(*pos);
-        self.chunks.keys().copied().filter(can)
+        self.chunks.loaded().copied().filter(can)
     }
 
     /// Snow that fell and melted in a chunk since some time, or in all of the past, is there.
     pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>) {
         // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
         // Roofs shed it layer by layer, but that's slow.
-        let step = if self.changed.contains_key(&pos) { 1.0 } else { 3.0 };
+        let step = if self.chunks.is_changed(&pos) { 1.0 } else { 3.0 };
         let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
         match from {
             None => {
@@ -615,7 +615,7 @@ impl World {
     /// Add this many layers of snow everywhere under the clouds that's loaded, or melt them if it's negative.
     pub fn add_snow(&mut self, layers: f32) {
         let steps = layers.abs().ceil() as u32;
-        let mut chunks: Vec<_> = self.chunks.keys().copied().collect();
+        let mut chunks: Vec<_> = self.chunks.loaded().copied().collect();
         chunks.sort_unstable_by_key(|pos| (pos.x, pos.z));
         let before: Vec<_> = chunks.iter().map(|&pos| (self.chunks[&pos].clone(), self.buried_in(pos))).collect();
         // Everywhere at once, or else it would slide to where it's yet to fall.
@@ -645,7 +645,7 @@ impl World {
         if !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
         }
-        if self.changed.contains_key(&pos) {
+        if self.chunks.is_changed(&pos) {
             self.settle_chunk(pos);
             for (x, z) in all_columns() {
                 self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
@@ -714,7 +714,7 @@ impl World {
         if let Some(melt) = melt {
             melts |= self.melt_covered(pos, melt, turn);
         }
-        if self.changed.contains_key(&pos) {
+        if self.chunks.is_changed(&pos) {
             // What melted may have held something up.
             self.disturbed.insert(pos);
         }

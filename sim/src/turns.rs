@@ -34,7 +34,7 @@ impl World {
         };
         let now: Vec<_> = self
             .chunks
-            .keys()
+            .loaded()
             .copied()
             .filter(|p| turn(p) == tick % TURN)
             .filter(|p| self.caught_up.contains(p))

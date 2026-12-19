@@ -75,7 +75,7 @@ impl Sim {
         if !ended {
             return Err("it's incomplete".into());
         }
-        let changed: Vec<_> = sim.world.changed.keys().copied().collect();
+        let changed: Vec<_> = sim.world.chunks.changed().copied().collect();
         sim.world.unworked.extend(changed);
         sim.loaded();
         Ok((sim, unclear))

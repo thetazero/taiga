@@ -159,7 +159,7 @@ impl World {
             let interval = if near { NEAR_INTERVAL } else { FAR_INTERVAL };
             self.grown.get(pos).is_none_or(|last| self.grass_age_in(*pos) - last >= interval)
         };
-        let mut due: Vec<_> = self.chunks.keys().copied().filter(due).collect();
+        let mut due: Vec<_> = self.chunks.loaded().copied().filter(due).collect();
         due.sort_unstable_by_key(|pos| chunks_from(centers, *pos));
         for pos in due.into_iter().take(CHUNKS_PER_STEP) {
             self.grow(pos);
