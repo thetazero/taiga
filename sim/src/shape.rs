@@ -152,6 +152,10 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
         _ if let Some(back) = block.chair() => chair(back),
         _ if block.is_door() => door(block, next),
+        Block::Flap => {
+            let flap = Flap::new(next);
+            flap.frame().into_iter().chain(flap.strips()).collect()
+        }
         _ if let Some(trapdoor) = block.trapdoor() => vec![trapdoor.part()],
         _ if block.is_thin_log() => vec![Part::new(block.inset(), 1.0 - block.inset())],
         _ if block.is_plant() => {
@@ -1069,6 +1073,56 @@ fn door(block: Block, next: impl Fn(IVec3) -> Block) -> Vec<Part> {
     }
     parts.push(hung.place_on_leaf(Vec3::new(0.0, bottom, -LEAF), Vec3::new(0.84, top, LEAF)));
     parts
+}
+
+/// An animal flap: a hole through a wall, with strips of hide that hang in it.
+pub struct Flap {
+    hung: Hung,
+}
+
+impl Flap {
+    /// How wide the posts at the sides of the hole are, and how high it is, from the sill. Without that, one would see
+    /// that the ground under it isn't drawn.
+    const POST: f32 = 0.14;
+    const SILL: f32 = 0.03;
+    const HIGH: f32 = 0.9;
+    const STRIPS: usize = 4;
+
+    pub fn new(next: impl Fn(IVec3) -> Block) -> Self {
+        Self { hung: Hung::new(Block::Flap, next) }
+    }
+
+    /// The direction through the wall it's in.
+    pub fn out(&self) -> IVec3 {
+        self.hung.out
+    }
+
+    /// The posts, and what's over and under the hole.
+    pub fn frame(&self) -> [Part; 4] {
+        let (left, right) = (Self::POST, 1.0 - Self::POST);
+        [
+            ((0.0, left), (0.0, 1.0)),
+            ((right, 1.0), (0.0, 1.0)),
+            ((left, right), (Self::HIGH, 1.0)),
+            ((left, right), (0.0, Self::SILL)),
+        ]
+        .map(|(x, y)| self.hung.place(Vec3::new(x.0, y.0, 0.0), Vec3::new(x.1, y.1, 1.0)))
+    }
+
+    /// They overlap, every other one in front of those next to it.
+    pub fn strips(&self) -> [Part; Self::STRIPS] {
+        const LAP: f32 = 0.02;
+        const THICK: f32 = 0.03;
+        let wide = (1.0 - 2.0 * Self::POST) / Self::STRIPS as f32;
+        std::array::from_fn(|i| {
+            let from = Self::POST + wide * i as f32;
+            let (a, b) = (if i == 0 { 0.0 } else { LAP }, if i + 1 == Self::STRIPS { 0.0 } else { LAP });
+            let z = 0.5 - THICK * (i % 2) as f32;
+            // Some are a bit shorter.
+            let bottom = Self::SILL + [0.01, 0.05, 0.02, 0.06][i];
+            self.hung.place(Vec3::new(from - a, bottom, z), Vec3::new(from + wide + b, Self::HIGH, z + THICK))
+        })
+    }
 }
 
 /// A stone or a log of a campfire: a box that's turned, and then moved.

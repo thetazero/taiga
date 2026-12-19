@@ -289,6 +289,8 @@ layers! {
     BeehiveIcon,
     /// Of tame animals.
     Collar,
+    /// Hide that hangs in animal flaps.
+    Strip,
 }
 
 use Layer::*;
@@ -631,6 +633,7 @@ pub const DRAGON: [u16; 5] = [DragonScales as u16, DragonBelly as u16, DragonWin
 
 /// What tame animals wear, so that they're easily told from wild ones.
 pub const COLLAR: u16 = Collar as u16;
+pub const STRIP: u16 = Strip as u16;
 
 /// Of cave spiders: their shells, their legs and their fangs.
 pub const SPIDER: [u16; 3] = [SpiderShell as u16, SpiderLeg as u16, Horn as u16];
@@ -2220,6 +2223,8 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         }
         Tanned => rough([138, 88, 50], 0.07),
         Collar => rough([198, 34, 30], 0.05),
+        // Worn, and dirty at the bottom.
+        Strip => shade(rough([204, 168, 116], 0.07), 1.0 - 0.02 * y as f32),
         Cloth => rough([112, 112, 104], 0.08),
         Face => rough([206, 160, 128], 0.04),
         BeaverFur => rough([88, 62, 43], 0.18),

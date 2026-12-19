@@ -5,9 +5,10 @@ use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
 use crate::textures::{COLLAR, FUR};
 use crate::thermal;
 use crate::{dragons, spiders};
-use glam::{Mat3, Vec3};
+use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
+use taiga_sim::shape::Flap;
 use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Sim, TICK};
 
@@ -972,6 +973,20 @@ pub fn redness(animal: &Animal) -> f32 {
     (hurt * BLOODY).max(1.0 - animal.since_hit / FLASH).max(CUT * animal.cut)
 }
 
+/// The light that an animal is in. There's none in the cell of a flap, so it goes from that on one side to that on the
+/// other as one walks through.
+fn level_at(sim: &Sim, lights: &Lights, at: Vec3) -> Level {
+    let cell = at.floor().as_ivec3();
+    let block = |p: IVec3| sim.world.at(p).unwrap_or_default();
+    if !block(cell).is_flap() {
+        return lights.at(at);
+    }
+    let out = Flap::new(|to| block(cell + to)).out().as_vec3();
+    let (from, to) = (lights.at(at - out), lights.at(at + out));
+    let far = (at - at.floor()).dot(out);
+    Level { sky: from.sky + (to.sky - from.sky) * far, fire: from.fire + (to.fire - from.fire) * far }
+}
+
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
     if animal.kind == Kind::IceDragon {
         return dragons::paint_one(out, sim, lights, animal, t);
@@ -1005,7 +1020,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
     // In the cell that its feet are in, even if they've sunk a bit.
-    let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
+    let light = Lit { shade, level: level_at(sim, lights, pos + Vec3::Y * 0.1) };
     let ground = pos.with_y(sim.world.on_snow(pos.into()));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
     let mut level = turn * Mat3::from_rotation_z(roll * side);

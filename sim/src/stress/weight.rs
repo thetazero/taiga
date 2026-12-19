@@ -36,7 +36,19 @@ impl Block {
         let works = self.turner().is_some() || self.engine().is_some() || self.has_slots() || self.is_beehive();
         let other = matches!(
             self.in_spruce(),
-            StoneWall | ClayWall | PackedSnow | Cast | Pot | Mill | Window | Crate | Chest | Bellows | Rack | OpenGate
+            StoneWall
+                | ClayWall
+                | PackedSnow
+                | Cast
+                | Pot
+                | Mill
+                | Window
+                | Crate
+                | Chest
+                | Bellows
+                | Rack
+                | OpenGate
+                | Flap
         );
         is_built || opens || works || other || self.is_chair() || self.bed().is_some()
     }

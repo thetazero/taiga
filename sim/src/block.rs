@@ -456,6 +456,7 @@ blocks! {
     PineShingleUpsideDownStairsWest = "upside-down pine shingle stairs up to the west",
     PineShingleSlab = "pine shingle slab",
     PineShingleTopSlab = "upper pine shingle slab",
+    PineFlap = "pine animal flap",
     LarchStairs = "larch stairs",
     LarchStairsEast = "larch stairs up to the east",
     LarchStairsSouth = "larch stairs up to the south",
@@ -514,6 +515,7 @@ blocks! {
     LarchShingleUpsideDownStairsWest = "upside-down larch shingle stairs up to the west",
     LarchShingleSlab = "larch shingle slab",
     LarchShingleTopSlab = "upper larch shingle slab",
+    LarchFlap = "larch animal flap",
     BirchStairs = "birch stairs",
     BirchStairsEast = "birch stairs up to the east",
     BirchStairsSouth = "birch stairs up to the south",
@@ -572,6 +574,7 @@ blocks! {
     BirchShingleUpsideDownStairsWest = "upside-down birch shingle stairs up to the west",
     BirchShingleSlab = "birch shingle slab",
     BirchShingleTopSlab = "upper birch shingle slab",
+    BirchFlap = "birch animal flap",
     DeadStairs = "weathered stairs",
     DeadStairsEast = "weathered stairs up to the east",
     DeadStairsSouth = "weathered stairs up to the south",
@@ -630,6 +633,7 @@ blocks! {
     DeadShingleUpsideDownStairsWest = "upside-down weathered shingle stairs up to the west",
     DeadShingleSlab = "weathered shingle slab",
     DeadShingleTopSlab = "upper weathered shingle slab",
+    DeadFlap = "weathered animal flap",
     /// Of an ice dragon, by how many eggs are in it: see `nests`.
     DragonNest = "dragon nest",
     DragonNest1 = "dragon nest with an egg",
@@ -676,6 +680,8 @@ blocks! {
     ShingleUpsideDownStairsWest = "upside-down shingle stairs up to the west",
     ShingleSlab = "spruce shingle slab",
     ShingleTopSlab = "upper shingle slab",
+    /// Animals that fit under it go through a wall there: see `flaps`.
+    Flap = "spruce animal flap",
     /// Of reeds, for roofs, and keeps heat in well.
     Thatch = "thatch",
     ThatchStairs = "thatch stairs",

@@ -18,6 +18,8 @@ pub(crate) struct Body {
     pub height: f32,
     /// How many more layers it sinks into loose snow than usual.
     pub sinks: u8,
+    /// Whether it gets through animal flaps: see `flaps`.
+    pub fits_flaps: bool,
 }
 
 fn overlap(min: Vec3, max: Vec3, part: &Part) -> bool {
@@ -25,18 +27,20 @@ fn overlap(min: Vec3, max: Vec3, part: &Part) -> bool {
 }
 
 impl World {
-    /// What stops bodies in a cell, whose corner is at `at` for whoever asks, if they sink this many more layers into loose snow.
-    fn obstacles(&self, p: IVec3, at: Vec3, sinks: u8) -> impl Iterator<Item = Part> {
+    /// What stops bodies in a cell, whose corner is at `at` for whoever asks, if they sink like this one into
+    /// loose snow, and fit through as much.
+    fn obstacles(&self, p: IVec3, at: Vec3, body: &Body) -> impl Iterator<Item = Part> + use<> {
         let block = self.at(p).unwrap_or_default();
         // Feet get through the snow on a step, or it'd be too high, unless it fills the cell.
         let parts = match self.steps(p) {
+            _ if body.fits_flaps && block.is_flap() => [None; 3],
             Some(steps) if self.buried(p) < 8 => steps.parts(),
             _ if block.is_slab() && self.buried(p) < 8 => [Some(shape::slab(block)), None, None],
             _ if let Some(lid) = block.trapdoor().filter(|t| !t.open && self.buried(p) == 0) => {
                 [Some(lid.part()), None, None]
             }
             _ => {
-                let height = self.standing_height_with(p, sinks);
+                let height = self.standing_height_with(p, body.sinks);
                 let inset = self.inset(p).with_y(0.0);
                 let part = Part { min: inset, max: (1.0 - inset).with_y(height), capped: false };
                 [(height > 0.0).then_some(part), None, None]
@@ -159,7 +163,7 @@ impl Body {
             for y in lo.y - 1..=hi.y {
                 for z in lo.z..=hi.z {
                     let cell = IVec3::new(x, y, z);
-                    let parts = world.obstacles(base + cell, cell.as_vec3(), self.sinks);
+                    let parts = world.obstacles(base + cell, cell.as_vec3(), self);
                     for part in parts.filter(|p| overlap(swept_min, swept_max, p)) {
                         // Never push backwards out of a block.
                         if distance < 0.0 {
@@ -182,7 +186,7 @@ impl Body {
         // From one lower, because fences are higher than their block.
         for (x, y) in (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=min.y.floor() as i32).map(move |y| (x, y))) {
             for cell in (lo.z..=hi.z).map(|z| IVec3::new(x, y, z)) {
-                let parts = world.obstacles(base + cell, cell.as_vec3(), self.sinks);
+                let parts = world.obstacles(base + cell, cell.as_vec3(), self);
                 let under = |part: &Part| part.min.y < min.y && part.max.y > min.y - NEAR;
                 let over = |part: Part| (max.min(part.max) - min.max(part.min)).with_y(0.0).max(Vec3::ZERO);
                 let area: f32 = parts.filter(under).map(over).map(|over| over.x * over.z).sum();
@@ -200,7 +204,7 @@ impl Body {
         let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
         let cells = (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=hi.y).map(move |y| (x, y)));
         let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
-        let solid = |p: &IVec3| world.obstacles(base + p, p.as_vec3(), self.sinks).any(|part| overlap(min, max, &part));
+        let solid = |p: &IVec3| world.obstacles(base + p, p.as_vec3(), self).any(|part| overlap(min, max, &part));
         cells.filter(solid).map(|p| base + p).collect()
     }
 
@@ -236,7 +240,8 @@ mod tests {
     #[test]
     fn it_is_in_both_cells_across_the_seam() {
         for x in [0.1, AROUND as f32 / 2.0 + 0.1] {
-            let body = Body { pos: Vec3::new(x, 60.0, 5.5).into(), width: 0.8, height: 1.5, sinks: 0 };
+            let body =
+                Body { pos: Vec3::new(x, 60.0, 5.5).into(), width: 0.8, height: 1.5, sinks: 0, fits_flaps: false };
             let (lo, hi) = body.cells();
             assert_eq!(hi - lo, IVec3::new(1, 1, 0), "at {x}");
             assert!((lo.x..=hi.x).all(|x| body.overlaps(IVec3::new(x, 60, 5))) && !body.overlaps(hi + IVec3::X));
