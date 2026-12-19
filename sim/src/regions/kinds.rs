@@ -182,13 +182,13 @@ pub static KINDS: [Kind; 23] = [
     Kind { name: "salmon", goes: Goes::Swims, kcal: 8000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::SeaLife, 0.55)], hunts: &[],
         flows: 0.0, starts: 150.0 },
     Kind { name: "bat", goes: Goes::Flies, kcal: 12.0, keeps: 0.5, dies: 0.06, grows: 0.15, eats: &[(Food::Gnats, 1.3)], hunts: &[],
-        flows: 6.0, starts: 0.0 },
+        flows: 6.0, starts: 8.0 },
     Kind { name: "beetle", goes: Goes::Walks, kcal: 30.0, keeps: 0.5, dies: 0.06, grows: 0.15, eats: &[(Food::Fungi, 1.1)], hunts: &[],
-        flows: 6.0, starts: 0.0 },
+        flows: 6.0, starts: 15.0 },
     Kind { name: "salamander", goes: Goes::Walks, kcal: 60.0, keeps: 0.4, dies: 0.02, grows: 0.05, eats: &[], hunts: &[(BEETLE, 2.0), (BAT, 0.31)],
-        flows: 6.0, starts: 0.0 },
+        flows: 6.0, starts: 2.0 },
     Kind { name: "cave spider", goes: Goes::Walks, kcal: 100.0, keeps: 0.4, dies: 0.01, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.42), (BAT, 5.2), (SALAMANDER, 0.21)],
-        flows: 6.0, starts: 0.0 },
+        flows: 6.0, starts: 0.5 },
 ];
 
 /// Who hunts each of them, and how well.
