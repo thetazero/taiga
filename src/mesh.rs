@@ -11,7 +11,7 @@ use taiga_sim::driving::driven_from;
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::places::{PlaceSet, Places};
 use taiga_sim::rails::Track;
-use taiga_sim::shape::{self, Beam, CROSS, Hung, Part, Steps};
+use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::FULL;
@@ -543,6 +543,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block.is_door() {
         return add_door(mesh, blocks, origin, p, block);
+    }
+    if block.is_flap() {
+        return add_flap(mesh, blocks, origin, p, block);
     }
     if let Some(trapdoor) = block.trapdoor() {
         return add_trapdoor(mesh, blocks, origin, p, block, trapdoor);
@@ -1311,6 +1314,35 @@ fn add_door(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Bl
         }
     }
     mesh.solid[leaf..].iter_mut().for_each(|vertex| vertex.tex[1] |= SWINGS);
+}
+
+/// Strips of hide that hang in a hole through a wall of planks.
+fn add_flap(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let flap = Flap::new(|to| blocks.get(p + to));
+    let (base, out) = ((origin + p).as_vec3(), flap.out());
+    let wood = textures::trim(block.wood().unwrap_or_default());
+    // No light gets through, so each half of its thickness is lit from that side.
+    let light = |front: bool| plain_light(blocks, if front { p + out } else { p - out });
+    for (part, front) in flap.frame().into_iter().flat_map(|part| [(part, false), (part, true)]) {
+        let half = out.as_vec3() * 0.5;
+        let (min, max) = if front { (part.min + half, part.max) } else { (part.min, part.max - half) };
+        for face in FACES {
+            // The halves meet in the middle.
+            if face.0 == if front { -out } else { out } {
+                continue;
+            }
+            // It's darker in the hole.
+            let lit = light(front).times(if face.0.abs() == out { 1.0 } else { 0.62 });
+            add_side(&mut mesh.solid, [min, max], face, wood, from_corner([min, max], face), lit, |p| base + p);
+        }
+    }
+    for part in flap.strips() {
+        for face in FACES {
+            let lit = light((face.0 * out).element_sum() > 0).times(0.85);
+            let pixels = from_corner([part.min, part.max], face);
+            add_side(&mut mesh.solid, [part.min, part.max], face, textures::STRIP, pixels, lit, |p| base + p);
+        }
+    }
 }
 
 /// Boards in a frame, held together from below, with hinges and a ring to pull it up by.

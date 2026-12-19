@@ -256,6 +256,7 @@ impl Animal {
             width: width * size,
             height: height * size,
             sinks: 0,
+            fits_flaps: false,
         };
         let parts = [part(1.25, 0.9, 0.7, 0.9), part(-1.3, 0.4, 0.7, 0.6)];
         let parts = parts.into_iter().filter(|_| self.kind == Kind::IceDragon);

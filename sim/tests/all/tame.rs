@@ -131,6 +131,31 @@ fn fodder(sim: &Sim) -> u32 {
     sim.crates.values().map(|s| s.pile.count()).sum()
 }
 
+#[test]
+fn a_goose_goes_in_to_its_fodder_and_out_again_through_a_flap() {
+    let (mut sim, feet) = with(Kind::Goose, NOON, 5.0);
+    shelter(&mut sim, feet, Item::Grain);
+    sim.world.set(feet - IVec3::Z * 2, Block::PineFlap);
+    tame(&mut sim.animals.all[0]);
+    sim.animals.all[0].food = 0.4;
+    sim.player.pos += Vec3::Z * 10.0;
+    let is_in = |sim: &Sim| {
+        let to = (sim.animals.all[0].pos.floor().as_ivec3() - feet).abs();
+        to.x < 2 && to.z < 2
+    };
+    let ate = (0..60).any(|_| {
+        wait(&mut sim, 1.0);
+        fodder(&sim) < 60
+    });
+    assert!(ate && is_in(&sim), "{}", sim.animals.all[0].pos);
+    sim.animals.all[0].food = 1.0;
+    let left = (0..240).any(|_| {
+        wait(&mut sim, 1.0);
+        !is_in(&sim)
+    });
+    assert!(left);
+}
+
 /// Where there are eggs in a shed, and how many.
 fn nest(sim: &Sim, feet: IVec3) -> Option<(IVec3, u32)> {
     // They may have made it on the crate.

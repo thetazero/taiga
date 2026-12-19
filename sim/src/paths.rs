@@ -61,6 +61,8 @@ pub(crate) struct Gait {
     wet: Option<u32>,
     /// How fast water can run for it to go in, in blocks per second, if that matters.
     stems: Option<f32>,
+    /// Whether it gets through animal flaps.
+    fits_flaps: bool,
     /// Whether it gets at what it wants also where it couldn't stand, like food in a crate.
     reaches_in: bool,
     /// Whether it lives under water, and whether it's a bird in the air.
@@ -202,6 +204,9 @@ impl<'a> Ground<'a> {
         static TABLE: LazyLock<Table<(f32, bool)>> =
             LazyLock::new(|| Block::table(|b| (b.standing_height(), b.stands_in_snow())));
         let Some(block) = self.block(p).filter(|_| p.y >= 0) else { return 1.0 };
+        if self.gait.fits_flaps && block.is_flap() {
+            return 0.0;
+        }
         let (height, in_snow) = TABLE[block as usize];
         if in_snow { self.world.standing_height(p.x, p.y, p.z) } else { height }
     }
@@ -583,6 +588,10 @@ impl World {
             let up = (0..8).find(|y| !self.at(p + IVec3::Y * (y + 1)).is_some_and(Block::is_water));
             return p + IVec3::Y * up.unwrap_or(0);
         }
+        // Only what fits through it is in one.
+        if self.at(p).is_some_and(Block::is_flap) {
+            return p;
+        }
         // It may hang over an edge.
         Ground::new(self, &Gait::default()).start(pos, STANDS).unwrap_or(p)
     }
@@ -603,6 +612,7 @@ impl Animal {
         let stems = (self.kind == Kind::Rat && self.on_ground).then_some(RAIDS * SWIMS);
         Gait {
             tall: self.size().1,
+            fits_flaps: self.fits_flaps(),
             leaps: self.kind.leaps(),
             leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
             wet,
@@ -635,7 +645,8 @@ impl Animal {
     fn can_get_over(&self, world: &World, way: Vec3) -> bool {
         let gait = self.gait();
         let ahead = (self.pos + way * (self.size().0 / 2.0 + 0.3)).floor().as_ivec3();
-        let top = |y: i32| y as f32 + world.standing_height(ahead.x, y, ahead.z);
+        let ground = Ground::new(world, &gait);
+        let top = |y: i32| y as f32 + ground.filled(ahead.with_y(y));
         let filled = |y: &i32| top(*y) > *y as f32;
         (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= gait.leaps)
     }

@@ -54,7 +54,13 @@ impl Animal {
     /// Where it lies, once it's dead.
     fn lying(&self, world: &World) -> Body {
         let (width, height) = self.size();
-        Body { pos: self.pos.with_y(world.on_snow(self.pos)), width: width.max(height), height: width, sinks: 0 }
+        Body {
+            pos: self.pos.with_y(world.on_snow(self.pos)),
+            width: width.max(height),
+            height: width,
+            sinks: 0,
+            fits_flaps: false,
+        }
     }
 }
 

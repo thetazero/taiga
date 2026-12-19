@@ -46,6 +46,7 @@ pub mod engines;
 mod feeding;
 mod fish;
 pub mod fishing;
+mod flaps;
 pub mod flowers;
 pub mod food;
 pub mod forage;
