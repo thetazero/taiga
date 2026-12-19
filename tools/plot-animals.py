@@ -146,7 +146,7 @@ def eaten(folder, out):
     fig.suptitle("Over the line: what it eats. Under the line: what eats it. One bar per year. "
                  "The two sides have different scales.", x=0.01, ha="left", fontsize=14)
     fig.tight_layout(rect=(0, 0, 1, 0.985), h_pad=2.6)
-    fig.savefig(out / "eaten.svg")
+    fig.savefig(out / "eaten.png", dpi=200)
     plt.close(fig)
 
 
