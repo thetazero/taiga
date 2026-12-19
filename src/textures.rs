@@ -64,8 +64,6 @@ layers! {
     RatSkin,
     BearFur,
     Straw,
-    /// Of tame animals.
-    Collar,
     Blanket,
     Linen,
     TallGrass1,
@@ -289,6 +287,8 @@ layers! {
     Dough,
     Honey,
     BeehiveIcon,
+    /// Of tame animals.
+    Collar,
 }
 
 use Layer::*;
