@@ -239,12 +239,12 @@ mod tests {
         let start = sim.player.pos;
         for by in [IVec3::X, IVec3::NEG_Z, IVec3::new(-2, 0, 1)].map(|by| (by * AROUND).as_vec3()) {
             // Land isn't loaded anew either: it's still there.
-            let loaded = sim.world.chunks.len();
+            let loaded = sim.world.chunks.count();
             (sim.player.pos, sim.player.previous_pos) = (start + by, start + by);
             assert_is_home(&sim, home);
             (0..20).for_each(|_| sim.tick(&Input::default()));
             assert_is_home(&sim, home);
-            assert_eq!(sim.world.chunks.len(), loaded);
+            assert_eq!(sim.world.chunks.count(), loaded);
             assert!(sim.player.pos.distance(start) < 1.0 && sim.player.pos.x == start.x + by.x);
             let loaded = made::load(&sim.save(), 2).expect("it can be loaded");
             assert_is_home(&loaded, home);

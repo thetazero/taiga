@@ -1,0 +1,391 @@
+Layer Water 0
+Layer Stone 7919
+Layer Gravel 15838
+Layer Granite 23757
+Layer Slate 31676
+Layer Limestone 39595
+Layer Dirt 47514
+Layer GrassTop 55433
+Layer GrassSide 63352
+Layer NeedlesTop 71271
+Layer NeedlesSide 79190
+Layer MossTop 87109
+Layer MossSide 95028
+Layer Mud 102947
+Layer Clay 110866
+Layer RockSalt 118785
+Layer Snow 126704
+Layer SpruceBark 134623
+Layer SpruceEnd 142542
+Layer SpruceLeaves 150461
+Layer BirchBark 158380
+Layer BirchEnd 166299
+Layer BirchLeaves 174218
+Layer Planks 182137
+Layer Door 190056
+Layer Campfire 197975
+Layer Embers 205894
+Layer Coals 213813
+Layer Char 221732
+Layer Mushroom 229651
+Layer Pebbles 237570
+Layer PackedSnow 245489
+Layer HareFur 253408
+Layer DeerFur 261327
+Layer WolfFur 269246
+Layer PaleFur 277165
+Layer DarkFur 285084
+Layer RatFur 293003
+Layer RatSkin 300922
+Layer BearFur 308841
+Layer Straw 316760
+Layer Blanket 324679
+Layer Linen 332598
+Layer TallGrass1 340517
+Layer TallGrass2 348436
+Layer TallGrass3 356355
+Layer TallGrass4 364274
+Layer TallGrass5 372193
+Layer TallGrassTop4 380112
+Layer TallGrassTop5 388031
+Layer SnowyGrass3 395950
+Layer SnowyGrass4 403869
+Layer SnowyGrass5 411788
+Layer Soil 419707
+Layer Barley1 427626
+Layer Barley2 435545
+Layer Barley3 443464
+Layer RipeBarley 451383
+Layer FrozenBarley 459302
+Layer BlueberryBush 467221
+Layer RipeBlueberryBush 475140
+Layer LingonberryBush 483059
+Layer RipeLingonberryBush 490978
+Layer RaspberryBush 498897
+Layer RipeRaspberryBush 506816
+Layer Sprout 514735
+Layer Turnip2 522654
+Layer Turnip3 530573
+Layer RipeTurnip 538492
+Layer FrozenTurnip 546411
+Layer Cabbage2 554330
+Layer Cabbage3 562249
+Layer RipeCabbage 570168
+Layer FrozenCabbage 578087
+Layer Flax1 586006
+Layer Flax2 593925
+Layer Flax3 601844
+Layer RipeFlax 609763
+Layer FrozenFlax 617682
+Layer Twig 625601
+Layer LichenTop 633520
+Layer LichenSide 641439
+Layer BogMossTop 649358
+Layer BogMossSide 657277
+Layer Peat 665196
+Layer DarkWater 673115
+Layer PineBark 681034
+Layer PineEnd 688953
+Layer PineLeaves 696872
+Layer LarchBark 704791
+Layer LarchEnd 712710
+Layer LarchLeaves 720629
+Layer LarchTwigs 728548
+Layer DeadBark 736467
+Layer DeadEnd 744386
+Layer Shrub 752305
+Layer Sedge 760224
+Layer ShrubTop 768143
+Layer Cracks 776062
+Layer ThinIce 783981
+Layer Ice 791900
+Layer ThickIce 799819
+Layer StrippedSpruce 807738
+Layer StrippedBirch 815657
+Layer StrippedPine 823576
+Layer StrippedLarch 831495
+Layer Window 839414
+Layer Plumage 847333
+Layer Rust 855252
+Layer Scales 863171
+Layer Fin 871090
+Layer PikeScales 879009
+Layer SalmonScales 886928
+Layer DragonScales 894847
+Layer DragonBelly 902766
+Layer DragonWing 910685
+Layer Horn 918604
+Layer BeaverFur 926523
+Layer BeaverTail 934442
+Layer Yellow 942361
+Layer Olive 950280
+Layer Lodge 958199
+Layer Branches 966118
+Layer Gnawed 974037
+Layer Tanned 981956
+Layer Cloth 989875
+Layer Face 997794
+Layer SmallSpring 1005713
+Layer Spring 1013632
+Layer LargeSpring 1021551
+Layer HotSpring 1029470
+Layer WetStone 1037389
+Layer SpruceSapling 1045308
+Layer PineSapling 1053227
+Layer BirchSapling 1061146
+Layer LarchSapling 1069065
+Layer OwlFeathers 1076984
+Layer EagleFeathers 1084903
+Layer Beak 1092822
+Layer Nest 1100741
+Layer Eggshell 1108660
+Layer DragonEggshell 1116579
+Layer Bellows 1124498
+Layer CopperOre 1132417
+Layer IronOre 1140336
+Layer TitaniumOre 1148255
+Layer MysteryOre 1156174
+Layer CoalSeam 1164093
+Layer Copper 1172012
+Layer Iron 1179931
+Layer Steel 1187850
+Layer Titanium 1195769
+Layer Mystery 1203688
+Layer Fireweed 1211607
+Layer Buttercup 1219526
+Layer Harebell 1227445
+Layer Hive 1235364
+Layer Comb 1243283
+Layer Molten 1251202
+Layer ClayBricks 1259121
+Layer StoneBricks 1267040
+Layer Glass 1274959
+Layer DarkEarth 1282878
+Layer LushGrassTop 1290797
+Layer LushGrassSide 1298716
+Layer DarkSoil 1306635
+Layer Sand 1314554
+Layer SandyLichenTop 1322473
+Layer SandyLichenSide 1330392
+Layer Earthenware 1338311
+Layer Wax 1346230
+Layer Tallow 1354149
+Layer PinePlanks 1362068
+Layer LarchPlanks 1369987
+Layer BirchPlanks 1377906
+Layer DeadPlanks 1385825
+Layer Web 1393744
+Layer CaveFungus 1401663
+Layer BeetleShell 1409582
+Layer SalamanderSkin 1417501
+Layer SpiderEggs 1425420
+Layer SpiderShell 1433339
+Layer SpiderLeg 1441258
+Layer PineDoor 1449177
+Layer LarchDoor 1457096
+Layer BirchDoor 1465015
+Layer DeadDoor 1472934
+Layer PineWindow 1480853
+Layer LarchWindow 1488772
+Layer BirchWindow 1496691
+Layer DeadWindow 1504610
+Layer PineTrim 1512529
+Layer LarchTrim 1520448
+Layer BirchTrim 1528367
+Layer DeadTrim 1536286
+Layer RugFur 1544205
+Layer Reeds 1552124
+Layer ReedsTop 1560043
+Layer Shingles 1567962
+Layer PineShingles 1575881
+Layer LarchShingles 1583800
+Layer BirchShingles 1591719
+Layer DeadShingles 1599638
+Layer Thatch 1607557
+Layer DoorIcon 1615476
+Layer Stick 1623395
+Layer Hatchet 1631314
+Layer Pick 1639233
+Layer Shovel 1647152
+Layer Hoe 1655071
+Layer Spear 1662990
+Layer Salt 1670909
+Layer SaltedMushroom 1678828
+Layer DriedMushroom 1686747
+Layer DriedGrain 1694666
+Layer SmokedMushroom 1702585
+Layer FenceIcon 1710504
+Layer GateIcon 1718423
+Layer BedIcon 1726342
+Layer CrateIcon 1734261
+Layer Rotten 1742180
+Layer Grain 1750099
+Layer Flatbread 1758018
+Layer Fiber 1765937
+Layer ThinBirchIcon 1773856
+Layer ThinSpruceIcon 1781775
+Layer Hide 1789694
+Layer Rawhide 1797613
+Layer Leather 1805532
+Layer Bark 1813451
+Layer TorchIcon 1821370
+Layer LitTorchIcon 1829289
+Layer Sled 1837208
+Layer HatIcon 1845127
+Layer CoatIcon 1853046
+Layer TrousersIcon 1860965
+Layer BootsIcon 1868884
+Layer Fur 1876803
+Layer FurHatIcon 1884722
+Layer FurCoatIcon 1892641
+Layer FurTrousersIcon 1900560
+Layer FurBootsIcon 1908479
+Layer FishingRod 1916398
+Layer ThinPineIcon 1924317
+Layer ThinLarchIcon 1932236
+Layer KeelIcon 1940155
+Layer RibsIcon 1948074
+Layer HidePanelIcon 1955993
+Layer WoodPanelIcon 1963912
+Layer SeatIcon 1971831
+Layer Egg 1979750
+Layer RoastEgg 1987669
+Layer DragonEgg 1995588
+Layer RoastDragonEgg 2003507
+Layer Feather 2011426
+Layer BowIcon 2019345
+Layer ArrowIcon 2027264
+Layer Flour 2035183
+Layer Dough 2043102
+Layer Honey 2051021
+Layer BeehiveIcon 2058940
+Layer Collar 2066859
+Item Meat(Game, Raw) 3975338
+Item Meat(Game, Roast) 3983257
+Item Meat(Game, Smoked) 3991176
+Item Meat(Game, Dried) 3999095
+Item Meat(Game, Salted) 4007014
+Item Meat(Fish, Raw) 4014933
+Item Meat(Fish, Roast) 4022852
+Item Meat(Fish, Smoked) 4030771
+Item Meat(Fish, Dried) 4038690
+Item Meat(Fish, Salted) 4046609
+Item Meat(Rat, Raw) 4054528
+Item Meat(Rat, Roast) 4062447
+Item Meat(Rat, Smoked) 4070366
+Item Meat(Rat, Dried) 4078285
+Item Meat(Rat, Salted) 4086204
+Item Meat(Chipmunk, Raw) 4094123
+Item Meat(Chipmunk, Roast) 4102042
+Item Meat(Chipmunk, Smoked) 4109961
+Item Meat(Chipmunk, Dried) 4117880
+Item Meat(Chipmunk, Salted) 4125799
+Item Meat(Bat, Raw) 4133718
+Item Meat(Bat, Roast) 4141637
+Item Meat(Bat, Smoked) 4149556
+Item Meat(Bat, Dried) 4157475
+Item Meat(Bat, Salted) 4165394
+Item Nugget(Copper) 4173313
+Item Ingot(Copper) 4181232
+Item Tool(Axe, Copper) 4189151
+Item Tool(Pick, Copper) 4197070
+Item Tool(Shovel, Copper) 4204989
+Item Tool(Hoe, Copper) 4212908
+Item Tool(Spear, Copper) 4220827
+Item Tool(Knife, Copper) 4228746
+Item Tool(Sword, Copper) 4236665
+Item Armor(Copper) 4244584
+Item Nugget(Iron) 4252503
+Item Ingot(Iron) 4260422
+Item Tool(Axe, Iron) 4268341
+Item Tool(Pick, Iron) 4276260
+Item Tool(Shovel, Iron) 4284179
+Item Tool(Hoe, Iron) 4292098
+Item Tool(Spear, Iron) 4300017
+Item Tool(Knife, Iron) 4307936
+Item Tool(Sword, Iron) 4315855
+Item Armor(Iron) 4323774
+Item Ingot(Steel) 4331693
+Item Tool(Axe, Steel) 4339612
+Item Tool(Pick, Steel) 4347531
+Item Tool(Shovel, Steel) 4355450
+Item Tool(Hoe, Steel) 4363369
+Item Tool(Spear, Steel) 4371288
+Item Tool(Knife, Steel) 4379207
+Item Tool(Sword, Steel) 4387126
+Item Armor(Steel) 4395045
+Item Nugget(Titanium) 4402964
+Item Ingot(Titanium) 4410883
+Item Tool(Axe, Titanium) 4418802
+Item Tool(Pick, Titanium) 4426721
+Item Tool(Shovel, Titanium) 4434640
+Item Tool(Hoe, Titanium) 4442559
+Item Tool(Spear, Titanium) 4450478
+Item Tool(Knife, Titanium) 4458397
+Item Tool(Sword, Titanium) 4466316
+Item Armor(Titanium) 4474235
+Item Nugget(Mystery) 4482154
+Item Ingot(Mystery) 4490073
+Item Tool(Axe, Mystery) 4497992
+Item Tool(Pick, Mystery) 4505911
+Item Tool(Shovel, Mystery) 4513830
+Item Tool(Hoe, Mystery) 4521749
+Item Tool(Spear, Mystery) 4529668
+Item Tool(Knife, Mystery) 4537587
+Item Tool(Sword, Mystery) 4545506
+Item Armor(Mystery) 4553425
+Item Reeds 4561344
+Item Knife 4569263
+Item Fat 4577182
+Item Bone 4585101
+Item Berries(Blueberry) 4593020
+Item Berries(Lingonberry) 4600939
+Item Berries(Raspberry) 4608858
+Item DriedBerries(Blueberry) 4616777
+Item DriedBerries(Lingonberry) 4624696
+Item DriedBerries(Raspberry) 4632615
+Item Turnip 4640534
+Item RoastTurnip 4648453
+Item Cabbage 4656372
+Item Sauerkraut 4664291
+Item UnfiredPot 4672210
+Item Block(Pot) 4680129
+Item Milk(Pot) 4688048
+Item Block(Rails) 4695967
+Item Block(CopperRails) 4703886
+Item Block(IronRails) 4711805
+Item Block(SteelRails) 4719724
+Item Block(WaterWheel) 4727643
+Item Block(Windmill) 4735562
+Item Block(SmallEngine) 4743481
+Item Block(MediumEngine) 4751400
+Item Block(LargeEngine) 4759319
+Item Block(Ladder) 4767238
+Item Block(PineLadder) 4775157
+Item Block(LarchLadder) 4783076
+Item Block(BirchLadder) 4790995
+Item Block(DeadLadder) 4798914
+Item Block(Table) 4806833
+Item Block(Shelf) 4814752
+Item Cart 4822671
+Item EngineCar 4830590
+Item TrainCar 4838509
+Item Bucket 4846428
+Item Milk(Bucket) 4854347
+Item Charcoal 4862266
+Item Coal 4870185
+Item Wax 4878104
+Item Block(Candle) 4886023
+Item Block(LitCandle) 4893942
+Item Block(TallowCandle) 4901861
+Item Block(LitTallowCandle) 4909780
+Item Cheese 4917699
+Item Flax 4925618
+Item Linen 4933537
+Item TurnipSeeds 4941456
+Item CabbageSeeds 4949375
+Item FlaxSeeds 4957294
+Item LinenHat 4965213
+Item LinenShirt 4973132
+Item LinenTrousers 4981051
+Item LinenShoes 4988970

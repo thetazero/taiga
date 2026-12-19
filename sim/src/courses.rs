@@ -66,9 +66,8 @@ fn passes(block: Block) -> bool {
 /// The land as it is now.
 struct Ground {
     land: Arc<Land>,
-    loaded: HashMap<ChunkPos, Arc<Chunk>>,
-    /// Those that aren't, but are saved.
-    unloaded: HashMap<ChunkPos, Arc<Chunk>>,
+    /// Those that are loaded, and those that are saved.
+    chunks: HashMap<ChunkPos, Arc<Chunk>>,
     known: HashMap<ChunkPos, Known>,
 }
 
@@ -80,9 +79,9 @@ struct Known {
 
 impl Ground {
     fn known(&mut self, pos: ChunkPos) -> &Known {
-        let Self { land, loaded, unloaded, known } = self;
+        let Self { land, chunks, known } = self;
         known.entry(pos).or_insert_with(|| {
-            let chunk = loaded.get(&pos).or_else(|| unloaded.get(&pos)).cloned().unwrap_or_else(|| {
+            let chunk = chunks.get(&pos).cloned().unwrap_or_else(|| {
                 let mut chunk = land.chunk(pos);
                 chunk.find_lakes();
                 Arc::new(chunk)
@@ -924,12 +923,11 @@ impl World {
             self.courses.since = None;
             let (send, receive) = channel();
             self.courses.job = Some(receive);
-            let (land, loaded, altered) = (self.land.clone(), self.chunks.clone(), self.courses.altered.clone());
-            let unloaded = self.unloaded.clone();
+            let (land, chunks, altered) = (self.land.clone(), self.chunks.all_known(), self.courses.altered.clone());
             let mut old = self.courses.model.spaces.clone();
             old.extend(self.courses.left.drain());
             crate::background::spawn("courses", move || {
-                let ground = Ground { land, loaded, unloaded, known: HashMap::default() };
+                let ground = Ground { land, chunks, known: HashMap::default() };
                 // Nobody may be waiting for it anymore.
                 let _ = send.send(Builder::build(ground, &altered, old));
             });

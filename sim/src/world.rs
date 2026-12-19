@@ -2,6 +2,7 @@ use crate::Block;
 use crate::Point;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, in_chunk};
+use crate::chunk_manager::ChunkManager;
 use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
@@ -10,15 +11,13 @@ use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
 use crate::land::{Land, LandNews};
 use crate::places::{PlaceSet, Places};
-use crate::players::chunks_from;
 use crate::saplings::Growing;
 use crate::turning::Turners;
 use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// The loaded chunks around the players. Others are generated in the background.
 pub struct World {
@@ -26,28 +25,11 @@ pub struct World {
     pub land: Arc<Land>,
     /// Chunks that `land` is yet to be told about.
     pub(crate) unsurveyed: HashSet<ChunkPos>,
-    load_radius: i32,
-    pub(crate) chunks: HashMap<ChunkPos, Arc<Chunk>>,
+    pub(crate) chunks: ChunkManager,
     /// How often it changed which chunks are loaded, which of those have their grass and snow, or where the players are.
     pub(crate) turnover: u64,
-    /// Asked of the generator threads, but not back yet.
-    pending: HashSet<ChunkPos>,
-    requests: Sender<ChunkPos>,
-    generated: Receiver<(ChunkPos, Chunk)>,
     /// Wait for what other threads do, so that what happens doesn't depend on how fast they are. For tests.
     pub waits: bool,
-    /// The chunks that the players are in. None of them are there until it's first streamed.
-    pub(crate) centers: Vec<ChunkPos>,
-    /// These stay loaded however far away the players are.
-    pub(crate) kept: HashSet<ChunkPos>,
-    /// Whether those are others since chunks were last asked for.
-    pub(crate) keeps_others: bool,
-    /// Still to be asked for, farthest first.
-    wanted: Vec<ChunkPos>,
-    /// The chunks that are saved, loaded or not: the rest would be generated the same again.
-    pub(crate) changed: ByChunk<()>,
-    /// Those of them that aren't loaded.
-    pub(crate) unloaded: HashMap<ChunkPos, Arc<Chunk>>,
     /// Everywhere a block was changed, oldest first.
     log: Vec<Change>,
     /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changed`.
@@ -129,7 +111,6 @@ const _: fn(World) = |world| {
         // Told.
         land: _,
         chunks: _,
-        centers: _,
         log: _,
         buried: _,
         grown: _,
@@ -139,20 +120,11 @@ const _: fn(World) = |world| {
         forage: _,
         told_current: _,
         // The client's own.
-        load_radius: _,
         land_news: _,
         // Not at all.
         unsurveyed: _,
         turnover: _,
-        pending: _,
-        requests: _,
-        generated: _,
         waits: _,
-        kept: _,
-        keeps_others: _,
-        wanted: _,
-        changed: _,
-        unloaded: _,
         unworked: _,
         grass_age: _,
         warm_age: _,
@@ -218,14 +190,11 @@ impl<'a> Lookup<'a> {
     }
 }
 
-const GENERATOR_THREADS: usize = 3;
 /// How many changed chunks are looked at from afar at a time.
 const SURVEYS: usize = 2;
 /// How much ground there is around some, at least, of a square this far out: else it's a wall, or a spire.
 const WIDE: usize = 15;
 const WIDE_REACH: i32 = 3;
-/// Few enough that the nearest chunks still come first when the player moves.
-const MAX_PENDING: usize = 24;
 
 /// How high the trees are that a clearing is without, in blocks.
 const SMALLEST: i32 = 3;
@@ -250,47 +219,21 @@ impl World {
     }
 
     pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
-        let (world, request_rx, generated_tx) = Self::unmade(land, load_radius);
-        let request_rx = Arc::new(Mutex::new(request_rx));
-        for _ in 0..GENERATOR_THREADS {
-            let (rx, tx, land) = (request_rx.clone(), generated_tx.clone(), world.land.clone());
-            crate::background::spawn("generator", move || {
-                loop {
-                    let Ok(pos) = rx.lock().unwrap().recv() else { break };
-                    if tx.send((pos, land.make(pos))).is_err() {
-                        break;
-                    }
-                }
-            });
-        }
-        world
+        Self::with(ChunkManager::new(land.clone(), load_radius), land)
     }
 
-    /// One that a client is told about. Nothing is ever loaded in it.
+    /// One that a client is told about. Nothing is ever generated in it.
     pub(crate) fn seen(land: Arc<Land>, load_radius: i32) -> Self {
-        Self::unmade(land, load_radius).0
+        Self::with(ChunkManager::told(land.clone(), load_radius), land)
     }
 
-    /// Also returns what it asks of generators, and where those send it.
-    fn unmade(land: Arc<Land>, load_radius: i32) -> (Self, Receiver<ChunkPos>, Sender<(ChunkPos, Chunk)>) {
-        let (requests, request_rx) = channel();
-        let (generated_tx, generated) = channel();
-        let world = Self {
+    fn with(chunks: ChunkManager, land: Arc<Land>) -> Self {
+        Self {
             land,
             unsurveyed: HashSet::default(),
-            load_radius,
-            chunks: HashMap::default(),
+            chunks,
             turnover: 0,
-            pending: HashSet::default(),
-            requests,
-            generated,
             waits: false,
-            centers: Vec::new(),
-            kept: HashSet::default(),
-            keeps_others: false,
-            wanted: Vec::new(),
-            changed: ByChunk::default(),
-            unloaded: HashMap::default(),
             log: Vec::new(),
             buried: ByChunk::default(),
             grass_age: 0.0,
@@ -327,8 +270,7 @@ impl World {
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             land_news: LandNews::default(),
-        };
-        (world, request_rx, generated_tx)
+        }
     }
 
     pub fn seed(&self) -> u32 {
@@ -336,7 +278,7 @@ impl World {
     }
 
     pub fn load_radius(&self) -> i32 {
-        self.load_radius
+        self.chunks.load_radius()
     }
 
     pub fn chunk(&self, pos: ChunkPos) -> Option<&Arc<Chunk>> {
@@ -479,15 +421,12 @@ impl World {
 
     /// A chunk that's loaded, or that's saved.
     pub(crate) fn known_chunk(&self, pos: ChunkPos) -> Option<&Arc<Chunk>> {
-        self.chunks.get(&pos).or_else(|| self.unloaded.get(&pos))
+        self.chunks.known(&pos)
     }
 
     /// The same, to change it.
     pub(crate) fn chunk_mut(&mut self, pos: ChunkPos) -> Option<&mut Chunk> {
-        let chunk = self.chunks.get_mut(&pos).or_else(|| self.unloaded.get_mut(&pos))?;
-        // It's to be saved again.
-        self.changed.get_mut(&pos);
-        Some(Arc::make_mut(chunk))
+        self.chunks.edit(&pos)
     }
 
     /// Change a block and nothing else.
@@ -510,7 +449,7 @@ impl World {
 
     /// A chunk as it is, or else as it would be without what grew in it.
     pub(crate) fn chunk_now(&self, pos: ChunkPos) -> Arc<Chunk> {
-        if let Some(chunk) = self.known_chunk(pos).filter(|_| self.changed.contains_key(&pos)) {
+        if let Some(chunk) = self.known_chunk(pos).filter(|_| self.chunks.is_changed(&pos)) {
             return chunk.clone();
         }
         let mut chunk = self.land.make(pos);
@@ -520,7 +459,7 @@ impl World {
 
     /// From a chunk that was just generated, the one that should be there.
     fn made_of(&mut self, pos: ChunkPos, generated: Chunk) -> Arc<Chunk> {
-        if let Some(mut saved) = self.unloaded.remove(&pos) {
+        if let Some(mut saved) = self.chunks.take_stored(&pos) {
             let chunk = Arc::make_mut(&mut saved);
             self.forage_in(pos, &generated, chunk);
             self.root_saplings(pos, chunk);
@@ -538,46 +477,39 @@ impl World {
         self.withered.remove(&pos);
         self.turnover += 1;
         // They're never generated.
-        if self.changed.contains_key(&pos) {
+        if self.chunks.is_changed(&pos) {
             self.turners.find_in(pos, &chunk);
             self.find_animal_beds(pos, &chunk);
         }
-        self.chunks.insert(pos, chunk);
+        self.chunks.load(pos, chunk);
         if self.beavers_work.contains_key(&pos) {
             self.unsurveyed.insert(pos);
         }
     }
 
-    /// Let go of the other chunks.
-    fn unload(&mut self, keep: impl Fn(&ChunkPos) -> bool) {
-        self.turnover += 1;
-        self.turners.forget(|pos| !keep(&pos));
-        self.animal_beds.retain(|p| keep(&ChunkPos::of_block(p.x, p.z)));
-        let gone = self.chunks.extract_if(|pos, _| !keep(pos));
-        self.unloaded.extend(gone.filter(|(pos, _)| self.changed.contains_key(pos)));
-    }
-
     /// From now on, a chunk is saved.
     pub(crate) fn keep_changes(&mut self, pos: ChunkPos) {
-        if !self.changed.contains_key(&pos) {
-            if !self.chunks.contains_key(&pos) {
-                let chunk = self.land.make(pos);
-                let chunk = self.made_of(pos, chunk);
-                self.unloaded.insert(pos, chunk);
-            }
-            self.changed.insert(pos, ());
+        if self.chunks.is_changed(&pos) {
+            return;
+        }
+        if self.chunks.is_loaded(&pos) {
+            self.chunks.mark_changed(pos);
+        } else {
+            let chunk = self.land.make(pos);
+            let chunk = self.made_of(pos, chunk);
+            self.chunks.store(pos, chunk);
         }
     }
 
     /// All the blocks in chunks that are saved, but air.
     pub fn saved_blocks(&self) -> impl Iterator<Item = (IVec3, Block)> {
-        let chunks = self.changed.keys().filter_map(|&pos| Some((pos, self.known_chunk(pos)?)));
+        let chunks = self.chunks.changed().filter_map(|&pos| Some((pos, self.known_chunk(pos)?)));
         chunks.flat_map(|(pos, c)| c.filled().map(move |(i, b)| (Chunk::cell(pos, i), b)))
     }
 
     /// Everything that isn't as it was generated, in chunks that are saved. It's slow: only to find houses to move.
     pub fn changes(&self) -> impl Iterator<Item = (IVec3, Block)> {
-        self.changed.keys().filter_map(|&pos| Some((pos, self.known_chunk(pos)?))).flat_map(|(pos, chunk)| {
+        self.chunks.changed().filter_map(|&pos| Some((pos, self.known_chunk(pos)?))).flat_map(|(pos, chunk)| {
             let cells = chunk.unlike(&self.land.chunk(pos)).into_iter();
             cells.map(move |(i, _, now)| (Chunk::cell(pos, i), now))
         })
@@ -629,81 +561,52 @@ impl World {
 
     /// Whether some player is so close to a chunk that it's loaded.
     pub(crate) fn is_near(&self, pos: ChunkPos) -> bool {
-        chunks_from(&self.centers, pos) <= self.load_radius.pow(2)
+        self.chunks.is_near(pos)
     }
 
     /// Load and unload chunks around the players, who are in these. Doesn't block, unless it `waits`.
     pub fn stream(&mut self, centers: &[ChunkPos]) {
-        // A margin, so that going back and forth doesn't regenerate chunks.
-        let keep = (self.load_radius + 2).pow(2);
-        let mut generated: Vec<_> = if self.waits {
-            self.generated.iter().take(self.pending.len()).collect()
-        } else {
-            self.generated.try_iter().collect()
-        };
-        generated.sort_by_key(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
-        for (pos, chunk) in generated {
-            self.pending.remove(&pos);
-            let wanted = chunks_from(centers, pos) <= keep || self.kept.contains(&pos);
-            if wanted && !self.chunks.contains_key(&pos) {
-                self.add_chunk(pos, chunk);
-                self.fall_behind(pos);
-                if !self.changed.contains_key(&pos) {
-                    self.snowed.remove(&pos);
-                }
+        for (pos, chunk) in self.chunks.arrived(centers, self.waits) {
+            self.add_chunk(pos, chunk);
+            self.fall_behind(pos);
+            if !self.chunks.is_changed(&pos) {
+                self.snowed.remove(&pos);
             }
         }
         self.survey(SURVEYS);
         self.grow_grass(centers);
         self.catch_up_near(centers);
-        // Tame animals also go somewhere while the players stay where they are.
-        if self.centers != centers || self.keeps_others {
-            self.keeps_others = false;
-            self.centers = centers.to_vec();
-            let kept = std::mem::take(&mut self.kept);
-            self.unload(|pos| chunks_from(centers, *pos) <= keep || kept.contains(pos));
-            self.kept = kept;
-            self.windswept.retain(|pos, _| self.chunks.contains_key(pos));
-            self.unslid.retain(|pos| self.chunks.contains_key(pos));
-            for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.contains_key(pos)).collect::<Vec<_>>() {
+        if self.chunks.move_to(centers) {
+            self.turnover += 1;
+            self.turners.forget(|pos| !self.chunks.is_loaded(&pos));
+            self.animal_beds.retain(|p| self.chunks.is_loaded(&ChunkPos::of_block(p.x, p.z)));
+            self.windswept.retain(|pos, _| self.chunks.is_loaded(pos));
+            self.unslid.retain(|pos| self.chunks.is_loaded(pos));
+            for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.is_loaded(pos)).collect::<Vec<_>>() {
                 self.fall_behind(pos);
             }
-            self.grounds.retain(|pos, _| self.chunks.contains_key(pos));
-            self.grown.retain(|pos, _| self.chunks.contains_key(pos));
-            self.buried.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
-            self.fills.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
-            self.snowed.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
-            self.withered.retain(|pos| self.chunks.contains_key(pos));
-            self.waters.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
-            self.cut_grass.retain(|pos| self.chunks.contains_key(pos) || self.changed.contains_key(pos));
-            let (chunks, changed) = (&self.chunks, &self.changed);
-            self.forage.unload(|pos| chunks.contains_key(pos), |pos| changed.contains_key(pos));
+            self.grounds.retain(|pos, _| self.chunks.is_loaded(pos));
+            self.grown.retain(|pos, _| self.chunks.is_loaded(pos));
+            self.buried.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
+            self.fills.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
+            self.snowed.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
+            self.withered.retain(|pos| self.chunks.is_loaded(pos));
+            self.waters.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
+            self.cut_grass.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
+            let chunks = &self.chunks;
+            self.forage.unload(|pos| chunks.is_loaded(pos), |pos| chunks.is_changed(pos));
             let growing = &self.growing;
-            self.tended.retain(|p| chunks.contains_key(p) || changed.contains_key(p) || growing.contains_key(p));
-            self.wanted = centers.iter().flat_map(|center| center.within(self.load_radius)).collect();
-            if centers.len() > 1 {
-                self.wanted.sort_by_key(|pos| chunks_from(centers, *pos));
-            }
-            self.wanted.extend(&self.kept);
-            self.wanted.reverse();
+            self.tended.retain(|p| chunks.is_loaded(p) || chunks.is_changed(p) || growing.contains_key(p));
         }
-        while self.pending.len() < MAX_PENDING {
-            let Some(pos) = self.wanted.pop() else { break };
-            if !self.chunks.contains_key(&pos) && self.pending.insert(pos) {
-                self.requests.send(pos).expect("the generator threads outlive the world");
-            }
-        }
+        self.chunks.ask();
     }
 
     /// Whether everything within the load radius is loaded, and has its grass and snow.
     pub fn is_settled(&self) -> bool {
-        // Until it's first streamed, nothing is wanted yet.
-        let asked = !self.centers.is_empty() && self.wanted.is_empty();
-        asked
-            && self.pending.is_empty()
+        self.chunks.has_all()
             && self.unsurveyed.is_empty()
             // Those without grass don't get snow yet.
-            && self.chunks.keys().all(|pos| self.is_grown(*pos))
+            && self.chunks.loaded().all(|pos| self.is_grown(*pos))
             && self.behind().next().is_none()
             && self.courses.is_settled(&self.flow)
     }
@@ -712,7 +615,7 @@ impl World {
     pub fn prepare(&mut self, x: i32, z: i32) -> Point {
         let center = ChunkPos::of_block(x, z);
         let mut loaded = center.within(2);
-        loaded.retain(|pos| !self.chunks.contains_key(pos));
+        loaded.retain(|pos| !self.chunks.is_loaded(pos));
         for &pos in &loaded {
             let chunk = self.land.make(pos);
             self.add_chunk(pos, chunk);

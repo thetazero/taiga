@@ -154,7 +154,7 @@ impl Parts {
 impl World {
     /// What's to be saved of a chunk, if it isn't as it was generated.
     fn parts(&self, pos: ChunkPos) -> Option<Parts> {
-        let changed = self.changed.contains_key(&pos);
+        let changed = self.chunks.is_changed(&pos);
         (changed || self.growing.contains_key(&pos)).then(|| Parts {
             blocks: self.known_chunk(pos).filter(|_| changed).cloned(),
             snowed: self.snowed.get(&pos).copied().filter(|_| changed),
@@ -170,7 +170,7 @@ impl World {
 
     /// The chunks that changed since this was last asked.
     fn take_dirty(&mut self) -> HashSet<ChunkPos> {
-        let mut dirty = self.changed.take_dirty();
+        let mut dirty = self.chunks.take_unsaved();
         dirty.extend(self.snowed.take_dirty());
         dirty.extend(self.waters.take_dirty());
         dirty.extend(self.buried.take_dirty());
@@ -184,7 +184,7 @@ impl World {
 
     /// All the chunks that aren't as they were generated.
     fn all_changed(&self) -> HashSet<ChunkPos> {
-        self.changed.keys().chain(self.growing.keys()).copied().collect()
+        self.chunks.changed().chain(self.growing.keys()).copied().collect()
     }
 }
 
@@ -290,7 +290,7 @@ impl Sim {
         }
         let world = &self.world;
         // The rest have when that was in `Chunk::snowed`.
-        let caught_up = world.caught_up.iter().filter(|pos| world.changed.contains_key(pos));
+        let caught_up = world.caught_up.iter().filter(|pos| world.chunks.is_changed(pos));
         let caught_up = caught_up.map(|pos| settle_chunk(*pos)).map(|pos| (pos.x, pos.z)).collect();
         State {
             version: VERSION,
@@ -718,8 +718,7 @@ impl Sim {
             let blocks: Vec<_> = chunk.names.iter().map(|n| known(Block::named(n), n, unclear)).collect();
             let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
             if let Some(whole) = whole(chunk, block) {
-                world.unloaded.insert(pos, Arc::new(whole));
-                world.changed.insert(pos, ());
+                world.chunks.store(pos, Arc::new(whole));
                 world.unsurveyed.insert(pos);
                 world.disturbed.insert(pos);
             } else {

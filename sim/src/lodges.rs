@@ -586,7 +586,7 @@ impl World {
             return;
         }
         // It's saved as it was left.
-        if !now && self.changed.contains_key(&pos) && !self.unworked.contains(&pos) {
+        if !now && self.chunks.is_changed(&pos) && !self.unworked.contains(&pos) {
             return;
         }
         let (x, z) = in_chunk(p.x, p.z);
@@ -594,7 +594,7 @@ impl World {
             return;
         };
         self.break_up(p, here);
-        let loaded = self.chunks.contains_key(&pos);
+        let loaded = self.chunks.is_loaded(&pos);
         let Some(chunk) = self.chunk_mut(pos) else { return };
         chunk.set(x, p.y, z, block);
         chunk.drop_reeds_top(x, p.y, z);

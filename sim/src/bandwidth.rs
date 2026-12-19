@@ -303,8 +303,8 @@ fn joined(when: f64) -> Guest {
 #[ignore = "it only measures"]
 fn bandwidth_of_joining() {
     let mut guest = Guest::join(world(DAY / 2.0));
-    let there = |guest: &Guest| guest.client.world.chunks.len();
-    while there(&guest) < guest.server.sim.world.chunks.len() * 9 / 10 {
+    let there = |guest: &Guest| guest.client.world.chunks.count();
+    while there(&guest) < guest.server.sim.world.chunks.count() * 9 / 10 {
         guest.tick();
     }
     guest.report("Joining a new world");

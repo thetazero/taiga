@@ -14,7 +14,6 @@ use crate::stress::Loads;
 use crate::water::FLOODS;
 use crate::{Block, Player, Sim, Sled, Sound, World};
 use glam::{IVec3, Vec3};
-use std::sync::Arc;
 
 /// Seconds between turns of ice that isn't on water to melt, and after how many it's only known what the weather was.
 const MELT_EVERY: f64 = 1.0;
@@ -123,9 +122,9 @@ impl World {
         let pos = ChunkPos::of_block(p.x, p.z);
         let before = self.at(p);
         let set = |world: &mut Self, p: IVec3, block: Block| {
-            if let Some(chunk) = world.chunks.get_mut(&pos) {
+            if let Some(chunk) = world.chunks.edit(&pos) {
                 let (x, z) = in_chunk(p.x, p.z);
-                Arc::make_mut(chunk).set(x, p.y, z, block);
+                chunk.set(x, p.y, z, block);
                 // It may be at the edge of the chunk, where it hides what's in the next one.
                 world.log_change(p, false);
             }

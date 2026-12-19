@@ -113,7 +113,7 @@ impl<'a> View<'a> {
     /// A block as it is, where that's saved.
     fn change(&self, p: IVec3) -> Option<Block> {
         let pos = ChunkPos::of_block(p.x, p.z);
-        if !(0..HEIGHT).contains(&p.y) || !self.world.changed.contains_key(&pos) {
+        if !(0..HEIGHT).contains(&p.y) || !self.world.chunks.is_changed(&pos) {
             return None;
         }
         Some(self.world.known_chunk(pos)?.at(p))

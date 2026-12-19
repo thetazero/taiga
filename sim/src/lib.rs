@@ -27,6 +27,7 @@ mod chairs;
 pub mod charcoal;
 pub mod chests;
 pub mod chunk;
+pub mod chunk_manager;
 pub mod client;
 pub mod climate;
 mod coal;
@@ -468,7 +469,7 @@ impl Sim {
         self.each(Self::add_up_input);
         if self.is_alone() && !self.is_up() && !self.goes_on && !self.player.is_spectating() {
             self.hold_still();
-            self.world.stream(&self.centers());
+            self.stream();
             return;
         }
         self.each(|sim| match sim.is_up() {
@@ -507,9 +508,9 @@ impl Sim {
         self.strain_ice(&loads);
         self.each_up(Self::land);
         self.each_up(Self::hear_steps);
-        let centers = self.centers();
-        self.world.stream(&centers);
+        self.stream();
         if self.flows {
+            let centers = self.centers();
             self.world.tick_water(&centers, self.ticks);
         }
         self.drop_sticks();
