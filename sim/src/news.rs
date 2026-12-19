@@ -250,12 +250,13 @@ impl World {
 
     pub(crate) fn learn_chunk(&mut self, news: ChunkNews) {
         let pos = news.pos;
-        self.forget_about(pos);
         self.chunks.load(pos, news.blocks);
         // When its grass last grew is nothing to a client.
         self.grown.insert(pos, 0.0);
         if news.snowed {
             self.caught_up.insert(pos);
+        } else {
+            self.caught_up.remove(&pos);
         }
         self.buried.share(pos, news.buried);
         self.fills.share(pos, news.fills);
@@ -264,16 +265,9 @@ impl World {
 
     fn forget_chunk(&mut self, pos: ChunkPos) {
         self.chunks.evict(&pos);
-        self.forget_about(pos);
-    }
-
-    /// Forget what's known of a chunk besides its blocks.
-    fn forget_about(&mut self, pos: ChunkPos) {
-        self.grown.remove(&pos);
-        self.caught_up.remove(&pos);
+        // Even if the player did something there, a client saves nothing.
         self.buried.share(pos, None);
         self.fills.share(pos, None);
-        self.forage.stripped.remove(&pos);
     }
 }
 
@@ -529,6 +523,8 @@ impl News {
         for pos in self.unloaded {
             seen.world.forget_chunk(pos);
         }
+        // Before any of them are back.
+        seen.world.tell_of_chunks();
         for chunk in self.chunks {
             let pos = chunk.pos;
             if !seen.world.chunks.is_loaded(&pos) {
@@ -537,6 +533,7 @@ impl News {
             }
             seen.world.learn_chunk(chunk);
         }
+        seen.world.tell_of_chunks();
         for change in self.changes {
             seen.world.log_change(change.at, change.relit);
         }

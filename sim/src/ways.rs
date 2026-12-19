@@ -178,19 +178,21 @@ impl WaysNow {
 }
 
 impl ChunkListener for WaysNow {
-    fn hear(&mut self, event: &ChunkEvent) {
+    fn hear(&mut self, events: &[ChunkEvent]) {
         // Until somebody asks, there's nothing to keep up to date.
         if self.ways.is_none() && self.job.is_none() {
             return;
         }
-        let (pos, chunk) = match event {
-            ChunkEvent::Generated(pos) => (*pos, Arc::new(self.land.chunk(*pos))),
-            ChunkEvent::Evicted { pos, chunk, changed: true } => (*pos, chunk.clone()),
-            ChunkEvent::Loaded(_) | ChunkEvent::Evicted { .. } => return,
-        };
-        match &mut self.ways {
-            Some(ways) => ways.see(pos, &chunk),
-            None => self.seen.push((pos, chunk)),
+        for event in events {
+            let (pos, chunk) = match event {
+                ChunkEvent::Generated(pos) => (*pos, Arc::new(self.land.chunk(*pos))),
+                ChunkEvent::Evicted { pos, chunk, changed: true } => (*pos, chunk.clone()),
+                ChunkEvent::Loaded(_) | ChunkEvent::Evicted { .. } | ChunkEvent::Noted { .. } => continue,
+            };
+            match &mut self.ways {
+                Some(ways) => ways.see(pos, &chunk),
+                None => self.seen.push((pos, chunk)),
+            }
         }
     }
 }
@@ -254,7 +256,7 @@ mod tests {
             while !world.is_settled() {
                 world.stream(&[to]);
             }
-            world.chunks.take_events().iter().for_each(|event| now.hear(event));
+            now.hear(&world.chunks.take_events());
             now.get(&world.chunks, true).unwrap().can_walk(here)
         };
         assert!(!go(&mut world, here));

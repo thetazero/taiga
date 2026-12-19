@@ -503,6 +503,7 @@ impl Sim {
         self.world.forage.shares = self.animals.ecology.eaten();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
+        self.world.note_saved();
     }
 
     fn load_life(&mut self, saved: &Life) -> young::Life {

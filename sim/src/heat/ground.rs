@@ -95,6 +95,7 @@ impl Column {
 }
 
 /// The ground in a chunk.
+#[derive(Default)]
 pub(crate) struct Ground {
     /// Along z, then x.
     pub(super) columns: Vec<Column>,

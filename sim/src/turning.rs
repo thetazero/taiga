@@ -6,6 +6,7 @@
 
 use crate::block::{EngineSize, Turner};
 use crate::chunk::{Chunk, ChunkPos};
+use crate::chunk_manager::{ChunkEvent, ChunkListener};
 use crate::engines::Engine;
 use crate::heat::is_indoors;
 use crate::places::{PlaceSet, Places};
@@ -93,16 +94,23 @@ impl Turners {
         self.changed = true;
     }
 
+    #[cfg(test)]
+    pub(crate) fn places(&self) -> impl Iterator<Item = &IVec3> {
+        self.all.iter()
+    }
+
     pub(crate) fn find_in(&mut self, pos: ChunkPos, chunk: &Chunk) {
         for (i, _) in chunk.filled().filter(|(_, block)| turns(*block)) {
             self.all.insert(Chunk::cell(pos, i));
             self.changed = true;
         }
     }
+}
 
-    pub(crate) fn forget(&mut self, is_gone: impl Fn(ChunkPos) -> bool) {
+impl ChunkListener for Turners {
+    fn hear(&mut self, events: &[ChunkEvent]) {
         let before = self.all.len();
-        self.all.retain(|p| !is_gone(ChunkPos::of_block(p.x, p.z)));
+        self.all.hear(events);
         self.changed |= self.all.len() != before;
     }
 }

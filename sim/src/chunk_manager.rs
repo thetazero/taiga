@@ -5,13 +5,16 @@
 //! middle of it, but once per tick, when what's loaded is as it should be again. To be told, be a `ChunkListener`, and be
 //! among those in `Sim::tell_of_chunks`.
 //!
-//! What else is known by chunk, like its snow, is in `World`.
+//! What else is known by chunk, like its snow, is in `World`. That's told first, as soon as chunks were loaded or evicted, by
+//! `World::tell_of_chunks`: what's among those there is let go of along with the chunks.
 
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos};
 use crate::hash::{HashMap, HashSet};
+use crate::places::PlaceSet;
 use crate::players::chunks_from;
 use crate::{Land, Sim};
+use glam::IVec3;
 use std::ops::Index;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -34,10 +37,56 @@ pub enum ChunkEvent {
         /// Whether it's saved, as it isn't as it was generated.
         changed: bool,
     },
+    /// It isn't loaded, but something about it was noted, as when it was changed from afar: see `ChunkManager::note`. It's
+    /// told when others may be evicted.
+    Noted {
+        pos: ChunkPos,
+        changed: bool,
+    },
 }
 
 pub trait ChunkListener {
-    fn hear(&mut self, event: &ChunkEvent);
+    /// What happened since the last time, in order.
+    fn hear(&mut self, events: &[ChunkEvent]);
+}
+
+/// The chunks that what's only kept for loaded ones is let go of for, and whether they're saved.
+pub(crate) fn gone(events: &[ChunkEvent]) -> impl Iterator<Item = (ChunkPos, bool)> {
+    events.iter().filter_map(|event| match *event {
+        ChunkEvent::Evicted { pos, changed, .. } | ChunkEvent::Noted { pos, changed } => Some((pos, changed)),
+        ChunkEvent::Generated(_) | ChunkEvent::Loaded(_) => None,
+    })
+}
+
+/// Kept for loaded chunks.
+impl<V> ChunkListener for HashMap<ChunkPos, V> {
+    fn hear(&mut self, events: &[ChunkEvent]) {
+        gone(events).for_each(|(pos, _)| _ = self.remove(&pos));
+    }
+}
+
+/// Kept for loaded chunks.
+impl ChunkListener for HashSet<ChunkPos> {
+    fn hear(&mut self, events: &[ChunkEvent]) {
+        gone(events).for_each(|(pos, _)| _ = self.remove(&pos));
+    }
+}
+
+/// Kept for loaded chunks.
+impl ChunkListener for PlaceSet<IVec3> {
+    fn hear(&mut self, events: &[ChunkEvent]) {
+        let gone: HashSet<_> = gone(events).map(|(pos, _)| pos).collect();
+        if !gone.is_empty() {
+            self.retain(|p| !gone.contains(&ChunkPos::of_block(p.x, p.z)));
+        }
+    }
+}
+
+/// Kept for loaded chunks, and those that are saved.
+impl<V: Clone> ChunkListener for ByChunk<V> {
+    fn hear(&mut self, events: &[ChunkEvent]) {
+        gone(events).filter(|(_, changed)| !changed).for_each(|(pos, _)| self.forget(&pos));
+    }
 }
 
 pub struct ChunkManager {
@@ -62,6 +111,10 @@ pub struct ChunkManager {
     /// What was loaded and evicted since that was last told, and how many that were generated were told of.
     events: Vec<ChunkEvent>,
     made_told: usize,
+    /// How many of those `World` was told of.
+    told_world: usize,
+    /// Chunks that weren't loaded when something about them was noted, since that was last told.
+    noted: HashSet<ChunkPos>,
 }
 
 impl ChunkManager {
@@ -106,6 +159,8 @@ impl ChunkManager {
             requests,
             generated,
             events: Vec::new(),
+            told_world: 0,
+            noted: HashSet::default(),
         };
         (manager, asked, made)
     }
@@ -171,6 +226,15 @@ impl ChunkManager {
     pub fn store(&mut self, pos: ChunkPos, chunk: Arc<Chunk>) {
         self.stored.insert(pos, chunk);
         self.changed.insert(pos, ());
+        self.note(pos);
+    }
+
+    /// Something that's kept by chunk was noted of one that may not be loaded, so it won't be evicted. If it isn't by the
+    /// time that others are, it's told of.
+    pub fn note(&mut self, pos: ChunkPos) {
+        if !self.is_loaded(&pos) {
+            self.noted.insert(pos);
+        }
     }
 
     /// Take one that's saved, but isn't loaded, to `load` it.
@@ -257,6 +321,11 @@ impl ChunkManager {
         self.centers = centers.to_vec();
         let gone: Vec<_> = self.loaded.keys().copied().filter(|pos| !self.stays(centers, pos)).collect();
         gone.iter().for_each(|pos| self.evict(pos));
+        for pos in std::mem::take(&mut self.noted) {
+            if !self.is_loaded(&pos) {
+                self.events.push(ChunkEvent::Noted { pos, changed: self.is_changed(&pos) });
+            }
+        }
         self.wanted = centers.iter().flat_map(|center| center.within(self.load_radius)).collect();
         if centers.len() > 1 {
             self.wanted.sort_by_key(|pos| chunks_from(centers, *pos));
@@ -282,8 +351,16 @@ impl ChunkManager {
         !self.centers.is_empty() && self.wanted.is_empty() && self.pending.is_empty()
     }
 
+    /// What happened since this was last asked, for what `World` keeps. Everyone else is still to be told of it.
+    pub(crate) fn events_for_world(&mut self) -> Vec<ChunkEvent> {
+        let new = self.events[self.told_world..].to_vec();
+        self.told_world = self.events.len();
+        new
+    }
+
     /// What happened since this was last asked. Those that were generated come first.
     pub fn take_events(&mut self) -> Vec<ChunkEvent> {
+        self.told_world = 0;
         let made = self.land.made_since(self.made_told);
         self.made_told += made.len();
         made.into_iter().map(ChunkEvent::Generated).chain(self.events.drain(..)).collect()
@@ -310,7 +387,7 @@ impl Sim {
         let events = self.world.chunks.take_events();
         let listeners: [&mut dyn ChunkListener; 1] = [&mut self.ways];
         for listener in listeners {
-            events.iter().for_each(|event| listener.hear(event));
+            listener.hear(&events);
         }
     }
 }
@@ -318,12 +395,16 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Block, World, made};
+    use crate::generate::Species;
+    use crate::heat::Ground;
+    use crate::saplings::Growing;
+    use crate::{Block, Stage, World, made};
     use glam::IVec3;
 
     const HERE: ChunkPos = ChunkPos { x: 0, z: 0 };
     /// So far off that nothing around the other is loaded.
     const AWAY: ChunkPos = ChunkPos { x: 20, z: 0 };
+    const NOTHING: [Vec<&str>; 2] = [Vec::new(), Vec::new()];
 
     /// Go somewhere, and wait until it's loaded. What happened to `HERE` meanwhile, in short.
     fn go(world: &mut World, to: ChunkPos) -> Vec<&'static str> {
@@ -378,6 +459,118 @@ mod tests {
         let mut world = made::world(1, 1);
         world.land.make(AWAY);
         assert_eq!(happened(&mut world, AWAY), ["generated"]);
+    }
+
+    /// What's known of a chunk, apart from its blocks. First what's only for loaded ones, then what's also for saved ones.
+    fn known_of(world: &World, pos: ChunkPos) -> [Vec<&'static str>; 2] {
+        let is_in = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == pos;
+        let forage = &world.forage;
+        let of_loaded = [
+            ("caught up", world.caught_up.contains(&pos)),
+            ("unslid", world.unslid.contains(&pos)),
+            ("windswept", world.windswept.contains_key(&pos)),
+            ("withered", world.withered.contains(&pos)),
+            ("ground", world.grounds.contains_key(&pos)),
+            ("grown", world.grown.contains_key(&pos)),
+            ("animal beds", world.animal_beds.iter().any(is_in)),
+            ("turners", world.turners.places().any(is_in)),
+            ("bitten", forage.bitten.keys().any(is_in)),
+            ("forage", forage.grows_in(pos)),
+            ("stripped", forage.stripped.contains_key(&pos)),
+        ];
+        let of_saved = [
+            ("buried", world.buried.contains_key(&pos)),
+            ("fills", world.fills.contains_key(&pos)),
+            ("snowed", world.snowed.contains_key(&pos)),
+            ("waters", world.waters.contains_key(&pos)),
+            ("cut grass", world.cut_grass.contains_key(&pos)),
+            ("taken", forage.taken.contains_key(&pos)),
+            ("tended", world.tended.contains_key(&pos)),
+        ];
+        let known = |all: &[(&'static str, bool)]| all.iter().filter(|(_, is)| *is).map(|(name, _)| *name).collect();
+        [known(&of_loaded), known(&of_saved)]
+    }
+
+    /// Have something of everything known of a loaded chunk.
+    fn know_all(world: &mut World, pos: ChunkPos) {
+        let p = IVec3::new(pos.x * 16 + 8, made::GROUND + 30, pos.z * 16 + 8);
+        for (y, block) in [(0, Block::Axle), (2, Block::SmallBed)] {
+            world.put(p + IVec3::Y * y, block);
+        }
+        for set in [&mut world.caught_up, &mut world.unslid, &mut world.withered] {
+            set.insert(pos);
+        }
+        world.windswept.insert(pos, PlaceSet::default());
+        world.grounds.insert(pos, Ground::default());
+        world.forage.bitten.insert(p, (true, 0.0));
+        world.buried.or_default(pos);
+        world.fills.or_default(pos);
+        world.snowed.insert(pos, 0.0);
+        world.waters.or_default(pos);
+        world.cut_grass.or_default(pos);
+        world.tended.insert(pos, 0);
+    }
+
+    #[test]
+    fn what_is_known_of_chunks_is_let_go_of_with_them() {
+        let mut world = made::world(1, 1);
+        // One of them is saved.
+        let saved = ChunkPos::new(1, 0);
+        go(&mut world, HERE);
+        for pos in [HERE, saved] {
+            know_all(&mut world, pos);
+            let [of_loaded, of_saved] = known_of(&world, pos);
+            assert_eq!((of_loaded.len(), of_saved.len()), (11, 7), "{of_loaded:?} {of_saved:?}");
+        }
+        world.keep_changes(saved);
+        let all = known_of(&world, saved)[1].clone();
+        go(&mut world, AWAY);
+        assert_eq!(known_of(&world, HERE), NOTHING);
+        assert_eq!(known_of(&world, saved), [vec![], all]);
+        assert_eq!(world.forage.left_behind.len(), 2);
+        // What's in it is found again.
+        go(&mut world, HERE);
+        let found = known_of(&world, saved)[0].clone();
+        assert!(["turners", "animal beds", "forage"].iter().all(|name| found.contains(name)), "{found:?}");
+        assert!(!known_of(&world, HERE)[0].contains(&"turners"));
+    }
+
+    #[test]
+    fn trees_that_grew_are_tended_wherever_they_are() {
+        let mut world = made::world(1, 1);
+        go(&mut world, HERE);
+        let ground = IVec3::new(8, made::GROUND, 8);
+        world.add_growing(Growing { ground, species: Species::Spruce, stage: Stage::Young, age: 0.0, height: 5 });
+        world.tended.insert(HERE, 0);
+        go(&mut world, AWAY);
+        assert_eq!(known_of(&world, HERE), [vec![], vec!["tended"]]);
+        // Until they're gone.
+        world.forget_tree(8, 8);
+        go(&mut world, ChunkPos::new(21, 0));
+        assert_eq!(known_of(&world, HERE), NOTHING);
+    }
+
+    #[test]
+    fn what_is_known_of_chunks_that_never_loaded_is_let_go_of_too() {
+        let mut world = made::world(1, 1);
+        go(&mut world, HERE);
+        let (saved, other) = (AWAY, ChunkPos::new(-20, 0));
+        world.set(IVec3::new(saved.x * 16, made::GROUND + 30, 0), Block::Planks);
+        world.set_fill(IVec3::new(other.x * 16, made::GROUND, 0), Some(3));
+        assert!(known_of(&world, saved)[0].contains(&"forage") && known_of(&world, other)[1] == ["fills"]);
+        go(&mut world, ChunkPos::new(1, 0));
+        assert_eq!(known_of(&world, saved), [vec![], vec!["taken"]]);
+        assert_eq!(known_of(&world, other), NOTHING);
+    }
+
+    #[test]
+    fn what_a_save_knows_of_chunks_that_are_not_loaded_is_let_go_of() {
+        let mut sim = made::sim(1, 1);
+        sim.world.forage.bitten.insert(IVec3::new(AWAY.x * 16, made::GROUND, 0), (true, 0.0));
+        let mut world = made::load(&sim.save(), 1).unwrap().world;
+        assert_eq!(known_of(&world, AWAY)[0], ["bitten"]);
+        world.stream(&[HERE]);
+        assert_eq!((known_of(&world, AWAY), world.forage.left_behind.len()), (NOTHING, 1));
     }
 
     #[test]
