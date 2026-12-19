@@ -2,7 +2,7 @@
 
 use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
-use crate::textures::FUR;
+use crate::textures::{COLLAR, FUR};
 use crate::thermal;
 use crate::{dragons, spiders};
 use glam::{Mat3, Vec3};
@@ -63,6 +63,12 @@ const SALAMANDER_BENDS: f32 = 4.6;
 const STRAP: (f32, f32) = (-5.6, -4.2);
 const STRAP_THICK: f32 = 0.35;
 const TIED: f32 = 14.0;
+
+/// The collar of a tame animal: from where to where along its neck, 0 to 1, and how far it sticks out, in sixteenths of a
+/// block. A chick has it under its head.
+const COLLAR_ALONG: (f32, f32) = (0.42, 0.62);
+const COLLAR_THICK: f32 = 0.45;
+const CHICK_COLLAR: ([f32; 3], [f32; 3]) = ([-1.75, 2.9, -3.25], [1.75, 3.6, 0.05]);
 
 /// Seconds that all of an animal is red after a hit, fading.
 const FLASH: f32 = 0.3;
@@ -618,6 +624,9 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
     }
 }
 
+/// How wide a chick is, of the trunk of a grown one, for its size.
+const CHICK_WIDE: f32 = 0.7;
+
 /// A chick, all but its legs: a ball of down, with the bottom of its body at y 0.
 fn chick(kind: Kind) -> [Part; 7] {
     let (down, back) = match kind {
@@ -638,7 +647,7 @@ fn chick(kind: Kind) -> [Part; 7] {
         part([-0.45, 3.4, -4.0], [0.45, 4.2, -3.0], BEAK),
     ];
     // Wider for its size, so that it's seen.
-    let by = trunk(kind).0 * 0.7;
+    let by = trunk(kind).0 * CHICK_WIDE;
     parts.map(|p| Part { min: p.min.map(|v| v * by), max: p.max.map(|v| v * by), layer: p.layer })
 }
 
@@ -898,6 +907,25 @@ fn enlarge(main: &Part, (min, max): ([f32; 3], [f32; 3]), by: f32) -> ([f32; 3],
     (bigger(min), bigger(max))
 }
 
+/// Which part is the neck of one that can be tame.
+fn neck(kind: Kind) -> Option<usize> {
+    match kind {
+        Kind::Deer => Some(1),
+        Kind::Goose => Some(3),
+        _ => None,
+    }
+}
+
+/// The collar around a neck, whichever way that is stretched.
+fn collar(min: Vec3, max: Vec3) -> (Vec3, Vec3) {
+    let along = if max.y - min.y > max.z - min.z { Vec3::Y } else { Vec3::Z };
+    // From the shoulders to the head, which is up or ahead.
+    let (from, to) = if along == Vec3::Y { COLLAR_ALONG } else { (1.0 - COLLAR_ALONG.1, 1.0 - COLLAR_ALONG.0) };
+    let out = (Vec3::ONE - along) * COLLAR_THICK;
+    let long = (max - min) * along;
+    (min - out + long * from, max + out - long * (1.0 - to))
+}
+
 fn mix((from, to): (f32, f32), t: f32) -> f32 {
     from + (to - from) * t
 }
@@ -1039,6 +1067,12 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             let (min, max) = boxes.add(part.min, part.max, Joint::Body);
             add_box(out, min / 16.0, max / 16.0, part.layer, light, |p| pos + turn * (p + Vec3::Y * up / 16.0));
         }
+        if animal.life.tame {
+            let by = trunk(animal.kind).0 * CHICK_WIDE;
+            let (min, max) = (CHICK_COLLAR.0.map(|v| v * by), CHICK_COLLAR.1.map(|v| v * by));
+            let (min, max) = boxes.add(min, max, Joint::Body);
+            add_box(out, min / 16.0, max / 16.0, COLLAR, light, |p| pos + turn * (p + Vec3::Y * up / 16.0));
+        }
     }
     let parts = if is_chick { &[] } else { parts };
     for (i, part) in parts.iter().enumerate().filter(|(i, _)| shown(i)) {
@@ -1071,6 +1105,11 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         };
         let (min, max) = boxes.add(min, max, joint);
         add_box(out, min / 16.0, max / 16.0, part.layer, light, |p| pos - lower + turn * (bend + wag * (p - bend)));
+        if animal.life.tame && neck(animal.kind) == Some(i) {
+            let (min, max) = collar(min, max);
+            let (min, max) = boxes.add(min.into(), max.into(), joint);
+            add_box(out, min / 16.0, max / 16.0, COLLAR, light, |p| pos - lower + turn * p);
+        }
     }
     let pulls = |s: &taiga_sim::Sled| s.pulled == Some(Puller::Animal(animal.life.id));
     if !animal.is_dead() && sim.sleds.iter().any(pulls) {
@@ -1197,6 +1236,7 @@ mod tests {
             {
                 let mut animal = Animal::at(kind, Vec3::Y * 100.0);
                 (animal.food, animal.life.age) = (fed, age);
+                animal.life.tame = kind.is_tamable();
                 // In harness.
                 animal.life.id = u32::from(kind == Kind::Deer && !animal.is_young());
                 match pose {

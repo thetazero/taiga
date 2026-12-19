@@ -949,8 +949,8 @@ pub fn take(options: &mut Options) {
             animal.leap = Some(0.5);
             animal.velocity = (taiga_sim::heading::ahead(animal.yaw) * 3.0).with_y(rises);
         }
-        if let Some(milk) = options.animals_milk.filter(|_| !young) {
-            (animal.life.tame, animal.life.milk) = (true, milk);
+        if let Some(milk) = options.animals_milk {
+            (animal.life.tame, animal.life.milk) = (true, if *young { 0.0 } else { milk });
         }
         if *young {
             animal.life.age = options.animals_age.unwrap_or(1.0);

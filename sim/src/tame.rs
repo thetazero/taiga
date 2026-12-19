@@ -1,7 +1,9 @@
 //! Tame deer and geese. One that someone feeds by hand is tame until a player hits it: it isn't afraid of players, and
 //! comes to those that hold out something to eat. Others that see one hit stay tame. It has to be looked after:
 //!
-//! - It eats what grows around it, and fodder that lies there or is in crates it gets to: as much as a wild one.
+//! - It has a collar, so that everyone sees that it's tame.
+//! - It eats what grows around it, and fodder that lies there or is in crates it gets to: as much as a wild one. When it's
+//!   very hungry, it goes back to the nearest crate with some, however far that is.
 //! - It doesn't know where to shelter from the cold: see `cold`.
 //! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter. Each
 //!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones: see
@@ -20,7 +22,7 @@ use crate::nests::{CLUTCH, Egg, Nest};
 use crate::paths::{self, Aim, Through};
 use crate::senses::Creature;
 use crate::sleds::Puller;
-use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK};
+use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks.
@@ -32,6 +34,10 @@ const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
+/// How hungry it is when it goes back to a crate farther off than that. It has enough left for days of walking.
+const GOES_BACK: f32 = 0.5;
+/// For how many ticks it eats what grows where it is after it can't get any closer to that.
+const GIVES_UP: u32 = 30 * TICK_RATE as u32;
 /// About how many days it is from one egg of a goose that's fed to the next.
 const EGGS: f32 = 1.0;
 /// It makes another nest once it's this far from the one it has, in blocks.
@@ -52,6 +58,12 @@ impl Kind {
         let browses = matches!(item, Item::Mushroom | Item::DriedMushroom | Item::BirchBark);
         self.is_tamable() && any || self == Kind::Deer && browses
     }
+}
+
+/// From how far off a tame animal that's this hungry goes to a crate with fodder. In harness, it doesn't go far with its
+/// sled.
+fn goes_for_fodder(food: f32, in_harness: bool) -> f32 {
+    if food < GOES_BACK && !in_harness { f32::INFINITY } else { FINDS_FODDER }
 }
 
 impl Animal {
@@ -170,13 +182,24 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
+        let away = |p: IVec3| pos.distance(middle(p));
+        let near = |at: Point| at.distance(pos) < FINDS_FODDER;
+        let drops = || self.drops.iter().filter(|d| d.is_at_rest() && kind.likes(d.item) && near(d.pos));
+        let is_near = |p: &IVec3| near(middle(*p).into());
+        let goes = goes_for_fodder(animal.food, animal.pull.is_some());
+        let looks = animal.looks_again(Aim::Store, self.ticks);
+        let is_far = goes > FINDS_FODDER && looks && drops().next().is_none() && !stores().any(|p| is_near(&p));
         let goals = || {
-            let near = |at: Point| at.distance(pos) < FINDS_FODDER;
-            let drops = self.drops.iter().filter(|d| d.is_at_rest() && kind.likes(d.item) && near(d.pos));
-            let crates = stores().filter(|p| near(middle(*p).into())).flat_map(paths::beside);
-            drops.map(|d| d.cell()).chain(crates).collect()
+            let crates = stores().filter(is_near).flat_map(paths::beside);
+            let nearest = stores().filter(|_| is_far).min_by(|a, b| away(*a).total_cmp(&away(*b)));
+            drops().map(|d| d.cell()).chain(crates).chain(nearest.into_iter().flat_map(paths::beside)).collect()
         };
-        if self.finds_way(animal, Aim::Store, (Through::Snow, false), goals) != Some(true) {
+        // It can't look all the way there at once, so it gets closer, and looks again.
+        let finds = self.finds_way(animal, Aim::Store, (Through::Snow, is_far), goals);
+        if finds != Some(true) {
+            if is_far && finds == Some(false) {
+                animal.looked[Aim::Store as usize] = self.ticks + GIVES_UP;
+            }
             return None;
         }
         Some(animal.walk(&self.world, 1.5))
@@ -380,5 +403,44 @@ mod tests {
             assert_eq!(sim.crates[&p].pile.count() == 59, eats, "{item:?}, {food}");
             assert_eq!(deer.food > food, eats);
         }
+    }
+
+    #[test]
+    fn only_the_very_hungry_go_far_for_fodder() {
+        assert_eq!(goes_for_fodder(GOES_BACK + 0.1, false), FINDS_FODDER);
+        assert_eq!(goes_for_fodder(GOES_BACK - 0.1, false), f32::INFINITY);
+        assert_eq!(goes_for_fodder(GOES_BACK - 0.1, true), FINDS_FODDER, "it pulls a sled");
+    }
+
+    #[test]
+    fn a_very_hungry_one_sets_off_for_a_crate_that_is_far_away() {
+        for (food, goes) in [(0.3, true), (0.6, false)] {
+            let (mut sim, mut goose) = with(Kind::Goose, food);
+            let p = goose.pos.floor().as_ivec3() + IVec3::X * 200;
+            let mut stored = Stored::new(Item::Fiber);
+            stored.pile.add(Batch { rot: 0.0, count: 60 });
+            sim.crates.insert(p, stored);
+            let moves = sim.eat_fodder(&mut goose);
+            assert_eq!(moves.is_some_and(|v| v.x > 0.0), goes, "{food}: {moves:?}");
+        }
+    }
+
+    #[test]
+    fn land_is_loaded_for_one_that_walks_while_the_players_stand_still() {
+        let (mut sim, mut goose) = with(Kind::Goose, 0.3);
+        let here = crate::ChunkPos::of_block(goose.pos.floor().as_ivec3().x, goose.pos.floor().as_ivec3().z);
+        sim.world.stream(&[here]);
+        goose.pos += Vec3::X * 100.0;
+        assert!(!sim.is_home_loaded(&goose));
+        sim.animals.all = vec![goose.clone()];
+        sim.keep_loaded();
+        for _ in 0..1000 {
+            sim.world.stream(&[here]);
+            if sim.is_home_loaded(&goose) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        panic!("the land around it isn't loaded");
     }
 }
