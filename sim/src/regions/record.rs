@@ -1,6 +1,7 @@
 //! What becomes of all animals over the years without players, as tables, and what happens to a lake that's fished empty.
 
-use super::{KINDS, PERCH, Regions, SIDE, YEAR_DAYS, chunk, index};
+use super::kinds::PERCH;
+use super::{KINDS, Regions, SIDE, YEAR_DAYS, chunk, index};
 use crate::Land;
 use crate::chunk::ChunkPos;
 use crate::ways::CHUNKS;
@@ -36,7 +37,7 @@ pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
     let mut populations = table(folder, "populations.csv", "day,animal,count,regions")?;
     for day in 0..=years * YEAR_DAYS {
         for (k, kind) in KINDS.iter().enumerate() {
-            let regions = world.all.iter().filter(|r| r.count(k) >= 1.0).count();
+            let regions = world.all.iter().filter(|r| r.has_any(k)).count();
             writeln!(populations, "{day},{},{:.0},{regions}", kind.name, world.count(k))?;
         }
         if day < years * YEAR_DAYS {
@@ -47,7 +48,7 @@ pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
     let mut places = table(folder, "places.csv", "animal,x,z,count")?;
     let squares = (CHUNKS / SIDE) as usize;
     for (k, kind) in KINDS.iter().enumerate() {
-        for region in world.all.iter().filter(|r| r.count(k) >= 1.0) {
+        for region in world.all.iter().filter(|r| r.has_any(k)) {
             let (x, z) = (region.square % squares, region.square / squares);
             writeln!(places, "{},{x},{z},{:.0}", kind.name, region.count(k))?;
         }

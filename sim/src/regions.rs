@@ -11,17 +11,24 @@
 //! - food sources change by: growth × (1 − how full they are) − what's eaten
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
 //!
-//! That's the same for all of them, but deer go in herds instead: see `herds`. Only where those go is left to chance.
+//! That's the same for all of them, but deer, geese and salmon go in herds instead: see `herds`. Only where those go is
+//! left to chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the
+//! water that touches it.
 
 pub mod herds;
+mod kinds;
+mod lie;
 pub mod record;
+
+pub use kinds::{FOODS, KINDS, Kind};
 
 use crate::animals::Random;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::{Weather, YEAR, latitude_warmth};
 use crate::hash::HashMap;
 use crate::ways::{CHUNKS, Ways};
-use crate::{DAY, Land, generate};
+use crate::{DAY, Land};
+use kinds::{FOOD, Food, Goes, HUNTERS};
 
 /// How wide the squares are, in chunks.
 pub const SIDE: i32 = 20;
@@ -37,48 +44,9 @@ const SUMMER: f32 = 13.0;
 /// How cold it is when nothing grows, and how much warmer for things to grow as well as they can, in °C.
 const FROZEN: f32 = -9.0;
 const WARMER: f32 = 10.0;
-/// How big water is that's salty, in chunks.
-const SEA: usize = 5000;
+/// In how many threads it's worked out, at most.
+const THREADS: usize = 8;
 
-/// Food sources, and about how much of each grows in a year where it grows best, in kcal per square meter.
-pub const FOODS: [(&str, f32); 3] = [("grass", 375.0), ("twigs", 150.0), ("small water life", 2.7)];
-const FOOD: usize = FOODS.len();
-const GRASS: usize = 0;
-const TWIGS: usize = 1;
-const WATER_LIFE: usize = 2;
-
-pub struct Kind {
-    pub name: &'static str,
-    pub swims: bool,
-    /// How much is in one, in kcal.
-    kcal: f32,
-    /// How many of the calories that it eats become animals, 0 to 1.
-    keeps: f32,
-    /// How many of all die in a day if there's no food.
-    dies: f32,
-    /// What it eats: which of `FOODS`, or after those of `KINDS`, and how well. One eats this much in a day for each that
-    /// there is per chunk.
-    eats: &'static [(usize, f32)],
-    /// How easily they go to a better region beside theirs: how many do in a day, for each chunk of the border, each that
-    /// there is per chunk, and each 1 that it's better.
-    flows: f32,
-    /// How many there are per chunk in a new world, where all that it eats grows as well as it can.
-    starts: f32,
-}
-
-const DEER: usize = 0;
-const HARE: usize = 1;
-const PERCH: usize = 3;
-
-/// These numbers are first guesses.
-#[rustfmt::skip]
-pub static KINDS: [Kind; 5] = [
-    Kind { name: "deer", swims: false, kcal: 140_000.0, keeps: 0.5, dies: 0.04, eats: &[(GRASS, 0.5), (TWIGS, 0.2)], flows: 0.0, starts: 0.0 },
-    Kind { name: "hare", swims: false, kcal: 3_600.0, keeps: 0.5, dies: 0.08, eats: &[(GRASS, 0.01), (TWIGS, 0.04)], flows: 6.0, starts: 0.2 },
-    Kind { name: "wolf", swims: false, kcal: 58_000.0, keeps: 0.25, dies: 0.04, eats: &[(FOOD + DEER, 0.8), (FOOD + HARE, 4.0)], flows: 20.0, starts: 0.005 },
-    Kind { name: "perch", swims: true, kcal: 390.0, keeps: 0.5, dies: 0.04, eats: &[(WATER_LIFE, 0.15)], flows: 6.0, starts: 0.4 },
-    Kind { name: "pike", swims: true, kcal: 5_200.0, keeps: 0.5, dies: 0.03, eats: &[(FOOD + PERCH, 2.7)], flows: 10.0, starts: 0.02 },
-];
 /// How many numbers a region has: first those of `FOODS`, then those of `KINDS`.
 const ALL: usize = FOOD + KINDS.len();
 
@@ -94,8 +62,13 @@ pub struct Region {
     full: [f32; FOOD],
     /// How much there is of each food source, in kcal, and how many of each kind of animal.
     has: [f32; ALL],
+    /// If it's land: how many fish those on it found in the water before they ate.
+    was: [f32; KINDS.len()],
     /// The regions beside it, and how many chunks long the border is.
     beside: Vec<(u32, u32)>,
+    /// If it's land: the same for those that fly, which get over water, and the water that touches it.
+    around: Vec<(u32, u32)>,
+    waters: Vec<u32>,
 }
 
 #[derive(Clone)]
@@ -109,6 +82,8 @@ pub struct Regions {
     /// How well things grow in each row of squares on each day of the year, 0 to 1.
     grows: Vec<[f32; YEAR_DAYS]>,
     pub herds: Vec<herds::Herd>,
+    /// How far it is to the upper end of a river from each region of water that's joined to the sea, in regions.
+    upriver: Vec<Option<u32>>,
     next_tag: u32,
     random: Random,
     pub day: usize,
@@ -165,27 +140,8 @@ impl Regions {
     /// Those of a new world.
     pub fn new(land: &Land) -> Self {
         let ways = Ways::guess(land);
-        let mut salty = vec![false; (CHUNKS * CHUNKS) as usize];
-        let seas = pieces(&ways, true, |_, _| true).into_iter().filter(|p| p.len() >= SEA);
-        seas.flatten().for_each(|i| salty[i] = true);
-        // Looking at some chunks is enough.
-        const EVERY: i32 = 4;
-        let n = (CHUNKS / EVERY) as usize;
-        let look = |p: glam::IVec2| generate::glimpse(land.seed, p.x, p.y);
-        let lies = crate::overview::overview((n, n), &std::sync::atomic::AtomicBool::new(false), look);
-        let lies = lies.expect("nobody cancels it");
-        let fits = (0..salty.len()).map(|i| {
-            let ChunkPos { x, z } = chunk(i);
-            // That starts at the corner of the world, and this at its middle.
-            let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
-            let lie = &lies[part(z) * n + part(x)];
-            // There's hardly anything high up.
-            let low = 1.0 - ((lie.height - generate::WATER_LEVEL as f32 - 60.0) / 60.0).clamp(0.0, 0.95);
-            let (bare, woods) = (if lie.top.is_grassy() { 1.0 } else { 0.25 }, lie.wooded.clamp(0.0, 1.0));
-            let fresh = if salty[i] { 0.0 } else { 1.0 };
-            [low * bare * (1.0 - 0.6 * woods), low * (0.1 + 0.9 * woods), fresh]
-        });
-        let mut regions = Self::of(ways, fits.collect());
+        let fits = lie::fits(land, &ways);
+        let mut regions = Self::of(ways, fits);
         regions.random = Random(land.seed.wrapping_mul(0x9E37_79B9));
         for region in &mut regions.all {
             region.settle();
@@ -203,6 +159,7 @@ impl Regions {
             of_chunk: [Vec::new(), Vec::new()],
             grows: (0..CHUNKS / SIDE).map(|row| growing(warmth(row as usize))).collect(),
             herds: Vec::new(),
+            upriver: Vec::new(),
             next_tag: 0,
             random: Random(1),
             day: 0,
@@ -222,14 +179,14 @@ impl Regions {
                 let mut full = [0.0; FOOD];
                 for &i in &piece {
                     of_chunk[i] = self.all.len() as u32;
-                    for (food, full) in full.iter_mut().enumerate().filter(|(food, _)| (*food == WATER_LIFE) == swims) {
+                    for (food, full) in full.iter_mut().enumerate().filter(|(food, _)| FOODS[*food].2 == swims) {
                         *full += self.fits[i][food] * most(food);
                     }
                 }
                 let (square, size) = (square_of(piece[0]), piece.len() as u32);
                 let mut has = [0.0; ALL];
                 has[..FOOD].copy_from_slice(&full);
-                self.all.push(Region { square, swims, size, full, has, beside: Vec::new() });
+                self.all.push(Region { square, size, full, has, ..Region::none(swims) });
             }
             let mut borders: HashMap<(u32, u32), u32> = HashMap::default();
             for (i, &from) in of_chunk.iter().enumerate().filter(|(_, r)| **r != NONE) {
@@ -242,6 +199,63 @@ impl Regions {
             self.all[first..].iter_mut().for_each(|r| r.beside.sort_unstable());
             self.of_chunk[usize::from(swims)] = of_chunk;
         }
+        self.find_around();
+        self.find_waters();
+        self.find_upriver();
+    }
+
+    /// Those that fly get to all land in the squares beside theirs, and in their own.
+    fn find_around(&mut self) {
+        let squares = CHUNKS / SIDE;
+        let mut land = vec![Vec::new(); (squares * squares) as usize];
+        for (i, region) in self.all.iter().enumerate().filter(|(_, r)| !r.swims) {
+            land[region.square].push((i as u32, (region.size / SIDE as u32).max(1)));
+        }
+        for (i, region) in self.all.iter_mut().enumerate().filter(|(_, r)| !r.swims) {
+            let (x, z) = (region.square as i32 % squares, region.square as i32 / squares);
+            for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let square = (z + dz).rem_euclid(squares) * squares + (x + dx).rem_euclid(squares);
+                region.around.extend(land[square as usize].iter().filter(|to| to.0 as usize != i));
+            }
+        }
+    }
+
+    fn find_waters(&mut self) {
+        for i in 0..(CHUNKS * CHUNKS) as usize {
+            let Some(land) = self.all.get_mut(self.of_chunk[0][i] as usize) else { continue };
+            let near = beside(i).into_iter().filter(|to| square_of(*to) == square_of(i)).chain([i]);
+            for water in near.map(|to| self.of_chunk[1][to]).filter(|water| *water != NONE) {
+                if !land.waters.contains(&water) {
+                    land.waters.push(water);
+                }
+            }
+        }
+    }
+
+    /// How far each region of water is from the nearest of some, going through water.
+    fn far_from(&self, from: impl Fn(usize) -> bool) -> Vec<Option<u32>> {
+        let mut far = vec![None; self.all.len()];
+        let mut next: std::collections::VecDeque<usize> = (0..far.len()).filter(|&i| from(i)).collect();
+        next.iter().for_each(|&i| far[i] = Some(0));
+        while let Some(i) = next.pop_front() {
+            for &(to, _) in &self.all[i].beside {
+                if far[to as usize].is_none() {
+                    far[to as usize] = far[i].map(|f| f + 1);
+                    next.push_back(to as usize);
+                }
+            }
+        }
+        far
+    }
+
+    fn find_upriver(&mut self) {
+        let is_sea = |i: usize| {
+            let region = &self.all[i];
+            region.swims
+                && region.full[Food::SeaLife as usize] > most(Food::SeaLife as usize) * region.size as f32 / 2.0
+        };
+        let from_sea = self.far_from(is_sea);
+        self.upriver = self.far_from(|i| from_sea[i].is_some_and(|far| far >= herds::RIVER));
     }
 
     /// Players changed where animals can go. Those there stay about where they are.
@@ -280,39 +294,73 @@ impl Regions {
 
     /// How many of a kind there are. Less than one is none.
     pub fn count(&self, kind: usize) -> f64 {
-        self.all.iter().map(|r| r.count(kind)).filter(|n| *n >= 1.0).map(f64::from).sum()
+        self.all.iter().filter(|r| r.has_any(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
     /// Let a day pass.
     pub fn pass(&mut self) {
         let day = self.day % YEAR_DAYS;
         for _ in 0..STEPS {
-            for region in &mut self.all {
-                region.pass(self.grows[region.row()][day]);
-            }
+            self.fish_from_land(false);
+            let grows = &self.grows;
+            let threads = self.all.len().div_ceil(THREADS).max(1);
+            std::thread::scope(|scope| {
+                for some in self.all.chunks_mut(threads) {
+                    scope.spawn(move || some.iter_mut().for_each(|r| r.pass(grows[r.row()][day])));
+                }
+            });
+            self.fish_from_land(true);
             self.flow();
         }
         self.day += 1;
         self.move_herds();
     }
 
+    /// Those on land find the fish in the water that touches it, as if they were spread over both. Before they eat, that's
+    /// counted, and `ate` is once they have.
+    fn fish_from_land(&mut self, ate: bool) {
+        for i in 0..self.all.len() {
+            if self.all[i].waters.is_empty() {
+                continue;
+            }
+            let waters = std::mem::take(&mut self.all[i].waters);
+            let size = self.all[i].size as f32;
+            let share = size / (size + waters.iter().map(|&w| self.all[w as usize].size as f32).sum::<f32>());
+            for fish in (0..KINDS.len()).filter(|k| KINDS[*k].goes == Goes::Swims) {
+                let there: f32 = waters.iter().map(|&w| self.all[w as usize].has[FOOD + fish]).sum();
+                if ate {
+                    let left = 1.0 - (self.all[i].was[fish] - self.all[i].has[FOOD + fish]) / there.max(1e-6);
+                    waters.iter().for_each(|&w| self.all[w as usize].has[FOOD + fish] *= left.max(0.0));
+                } else {
+                    self.all[i].has[FOOD + fish] = there * share;
+                    self.all[i].was[fish] = there * share;
+                }
+            }
+            self.all[i].waters = waters;
+        }
+    }
+
     /// Some of each kind go to better regions beside theirs.
     fn flow(&mut self) {
-        let good: Vec<[f32; KINDS.len()]> = self.all.iter().map(|r| std::array::from_fn(|k| r.good(k))).collect();
-        let mut go = Vec::new();
-        for (from, region) in self.all.iter().enumerate() {
-            for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| region.count(*k) > 0.0) {
-                let share = |(to, long): (u32, u32)| {
-                    kind.flows * long as f32 / region.size as f32
-                        * (good[to as usize][k] - good[from][k]).max(0.0)
-                        * STEP
-                };
-                // No more leave than there are.
-                let most = region.beside.iter().map(|b| share(*b)).sum::<f32>().max(1.0);
-                let leave = |b: &(u32, u32)| (from, b.0 as usize, FOOD + k, region.count(k) * share(*b) / most);
-                go.extend(region.beside.iter().map(leave).filter(|x| x.3 > 0.0));
-            }
-        }
+        let all = &self.all;
+        let threads = all.len().div_ceil(THREADS).max(1);
+        let good: Vec<[f32; KINDS.len()]> = std::thread::scope(|scope| {
+            let good = |r: &Region| std::array::from_fn(|k| if r.suits(k) { r.good(k) } else { 0.0 });
+            let some = all.chunks(threads).map(|some| scope.spawn(move || some.iter().map(good).collect::<Vec<_>>()));
+            some.collect::<Vec<_>>().into_iter().flat_map(|t| t.join().expect("it's only sums")).collect()
+        });
+        let go: Vec<_> = std::thread::scope(|scope| {
+            let good = &good;
+            let some = (0..all.len()).step_by(threads).map(|first| {
+                scope.spawn(move || {
+                    let regions = all.iter().enumerate().skip(first).take(threads);
+                    let mut go = Vec::new();
+                    regions.for_each(|(from, region)| region.leave(from, good, &mut go));
+                    go
+                })
+            });
+            some.collect::<Vec<_>>().into_iter().flat_map(|t| t.join().expect("it's only sums")).collect()
+        });
         for (from, to, k, count) in go {
             self.all[from].has[k] -= count;
             self.all[to].has[k] += count;
@@ -321,6 +369,52 @@ impl Regions {
 }
 
 impl Region {
+    /// Without anything in it.
+    fn none(swims: bool) -> Self {
+        Self {
+            square: 0,
+            swims,
+            size: 0,
+            full: [0.0; FOOD],
+            has: [0.0; ALL],
+            was: [0.0; KINDS.len()],
+            beside: Vec::new(),
+            around: Vec::new(),
+            waters: Vec::new(),
+        }
+    }
+
+    /// Whether a kind can live here.
+    fn suits(&self, kind: usize) -> bool {
+        (KINDS[kind].goes == Goes::Swims) == self.swims
+    }
+
+    /// Whether any of a kind live here. Less than one is none.
+    pub fn has_any(&self, kind: usize) -> bool {
+        self.suits(kind) && self.count(kind) >= 1.0
+    }
+
+    /// Where a kind can go from here, and how many chunks long the border is.
+    fn ways(&self, kind: usize) -> &[(u32, u32)] {
+        if KINDS[kind].goes == Goes::Flies { &self.around } else { &self.beside }
+    }
+
+    /// Who leaves for better regions in a step, as where from, where to, what and how many, given how good all are.
+    fn leave(&self, from: usize, good: &[[f32; KINDS.len()]], go: &mut Vec<(usize, usize, usize, f32)>) {
+        for (k, kind) in KINDS.iter().enumerate() {
+            if kind.flows == 0.0 || !self.suits(k) || self.count(k) <= 0.0 {
+                continue;
+            }
+            let share = |(to, long): (u32, u32)| {
+                kind.flows * long as f32 / self.size as f32 * (good[to as usize][k] - good[from][k]).max(0.0) * STEP
+            };
+            // No more leave than there are.
+            let most = self.ways(k).iter().map(|b| share(*b)).sum::<f32>().max(1.0);
+            let leave = |b: &(u32, u32)| (from, b.0 as usize, FOOD + k, self.count(k) * share(*b) / most);
+            go.extend(self.ways(k).iter().map(leave).filter(|x| x.3 > 0.0));
+        }
+    }
+
     /// Which row of squares it's in.
     fn row(&self) -> usize {
         self.square / (CHUNKS / SIDE) as usize
@@ -336,11 +430,14 @@ impl Region {
 
     /// Give it the animals of a new world: the more food there can be for them, the more.
     fn settle(&mut self) {
-        for (k, kind) in KINDS.iter().enumerate().filter(|(_, kind)| kind.swims == self.swims) {
+        for (k, kind) in KINDS.iter().enumerate() {
+            if !self.suits(k) {
+                continue;
+            }
             let of_best = |food: usize| self.full[food] / (most(food) * self.size as f32);
-            let eats = |kind: &Kind| kind.eats.iter().filter(|e| e.0 < FOOD).map(|e| of_best(e.0)).fold(0.0, f32::max);
+            let eats = |kind: &Kind| kind.eats.iter().map(|e| of_best(e.0 as usize)).fold(0.0, f32::max);
             // Hunters are where their prey can be.
-            let prey = kind.eats.iter().filter(|e| e.0 >= FOOD).map(|e| eats(&KINDS[e.0 - FOOD])).fold(0.0, f32::max);
+            let prey = kind.hunts.iter().map(|h| eats(&KINDS[h.0])).fold(0.0, f32::max);
             self.has[FOOD + k] = kind.starts * self.size as f32 * eats(kind).max(prey);
         }
     }
@@ -352,15 +449,13 @@ impl Region {
 
     /// How well one of a kind is fed here: how much more of them there'd be in a day for each there is, if none were eaten.
     fn feeds(&self, kind: usize) -> f32 {
-        let ate: f32 = KINDS[kind].eats.iter().map(|(what, well)| well * self.per_chunk(*what) * kcal(*what)).sum();
+        let ate: f32 = KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what) * kcal(what)).sum();
         KINDS[kind].keeps * ate / KINDS[kind].kcal - KINDS[kind].dies
     }
 
     /// How good it is here for a kind: how much more of them there'd be in a day for each there is, even if there are none.
     fn good(&self, kind: usize) -> f32 {
-        let hunters = KINDS.iter().enumerate().flat_map(|(k, hunter)| hunter.eats.iter().map(move |e| (k, e)));
-        let hunted =
-            hunters.filter(|(_, e)| e.0 == FOOD + kind).map(|(k, e)| e.1 * self.per_chunk(FOOD + k)).sum::<f32>();
+        let hunted: f32 = HUNTERS[kind].iter().map(|(k, well)| well * self.per_chunk(FOOD + k)).sum();
         self.feeds(kind) - hunted
     }
 
@@ -371,11 +466,14 @@ impl Region {
             self.has[food] += full / GROWS_BACK * grows * (1.0 - before[food] / full) * STEP;
         }
         for (k, kind) in KINDS.iter().enumerate() {
+            if !self.suits(k) {
+                continue;
+            }
             let many = before[FOOD + k];
             // Less than one is none, so it doesn't eat.
             let eaters = if many < 1.0 { 0.0 } else { many };
             let mut ate = 0.0;
-            for &(what, well) in kind.eats {
+            for (what, well) in kind.meals() {
                 let there = if what >= FOOD && before[what] < 1.0 { 0.0 } else { before[what] };
                 // There's no more than that.
                 let eaten = (well * there / self.size as f32 * eaters * STEP).min(self.has[what].max(0.0));
@@ -412,16 +510,17 @@ fn growing(warmer: f32) -> [f32; YEAR_DAYS] {
 
 #[cfg(test)]
 mod tests {
+    use super::kinds::{DEER, EAGLE, HARE, PERCH, WOLF};
     use super::*;
 
-    const WOLF: usize = 2;
+    const GRASS: usize = Food::Grass as usize;
 
     /// Good land for all, without any animals.
     fn region(swims: bool) -> Region {
-        let full = std::array::from_fn(|food| if (food == WATER_LIFE) == swims { most(food) * 400.0 } else { 0.0 });
+        let full = std::array::from_fn(|food| if FOODS[food].2 == swims { most(food) * 400.0 } else { 0.0 });
         let mut has = [0.0; ALL];
         has[..FOOD].copy_from_slice(&full);
-        Region { square: 0, swims, size: 400, full, has, beside: Vec::new() }
+        Region { size: 400, full, has, ..Region::none(swims) }
     }
 
     #[test]
@@ -433,7 +532,7 @@ mod tests {
         here.pass(0.0);
         let stay = |kind: usize| before[FOOD + kind] * (1.0 - KINDS[kind].dies * STEP);
         let grew = (here.count(WOLF) - stay(WOLF)) * KINDS[WOLF].kcal;
-        let ate = before[GRASS] + before[TWIGS] - here.has[GRASS] - here.has[TWIGS];
+        let ate: f32 = (0..FOOD).map(|food| before[food] - here.has[food]).sum();
         let lost = stay(DEER) + KINDS[DEER].keeps * ate / KINDS[DEER].kcal - here.count(DEER);
         assert!(grew > 0.0 && (grew / (lost * KINDS[DEER].kcal) - KINDS[WOLF].keeps).abs() < 0.01, "{grew} {lost}");
     }
@@ -478,13 +577,43 @@ mod tests {
     }
 
     #[test]
+    fn those_on_land_eat_fish_from_the_water_that_touches_it() {
+        let mut ways = Ways::all_land();
+        (5..10).for_each(|x| ways.set(ChunkPos { x, z: 5 }, false, true));
+        let mut world = Regions::of(ways, vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let (land, water) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 5, z: 5 });
+        world.at(water, true).unwrap().set_count(PERCH, 100.0);
+        world.at(land, false).unwrap().set_count(EAGLE, 10.0);
+        world.fish_from_land(false);
+        let found = world.at(land, false).unwrap().count(PERCH);
+        assert!((found - 100.0 * 395.0 / 400.0).abs() < 0.1, "{found}");
+        world.at(land, false).unwrap().pass(0.0);
+        let ate = found - world.at(land, false).unwrap().count(PERCH);
+        world.fish_from_land(true);
+        let left = world.at(water, true).unwrap().count(PERCH);
+        assert!(ate > 0.0 && (100.0 - ate - left).abs() < 0.01, "{ate} {left}");
+        assert_eq!(world.count(PERCH), f64::from(left), "each is only counted once");
+    }
+
+    #[test]
+    fn birds_get_over_water_and_others_dont() {
+        let mut ways = Ways::all_land();
+        (0..CHUNKS).for_each(|z| ways.set(ChunkPos { x: SIDE, z }, false, true));
+        let mut world = Regions::of(ways, vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let here = world.at(ChunkPos { x: 0, z: 0 }, false).unwrap().clone();
+        let there = world.of_chunk[0][index(SIDE + 1, 0)];
+        let gets = |kind: usize| here.ways(kind).iter().any(|b| b.0 == there);
+        assert!(gets(EAGLE) && !gets(HARE));
+    }
+
+    #[test]
     fn a_canal_brings_fish_to_an_empty_lake_and_a_dam_keeps_them_out() {
         let pos = |x: i32, z: i32| ChunkPos { x, z };
         let mut ways = Ways::all_land();
         for x in (2..12).chain(50..60) {
             (2..12).for_each(|z| ways.set(pos(x, z), false, true));
         }
-        let mut world = Regions::of(ways.clone(), vec![[0.0, 0.0, 1.0]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::of(ways.clone(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
         let [full, empty] = [pos(5, 5), pos(55, 5)];
         world.at(full, true).unwrap().set_count(PERCH, 40.0);
         let after = |world: &mut Regions, days: usize| {
