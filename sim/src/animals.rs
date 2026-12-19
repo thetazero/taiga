@@ -223,6 +223,37 @@ impl Kind {
         }
     }
 
+    /// What's random by kind comes from this, not from where it is in the list, so that adding others doesn't change it.
+    /// Never change one: a new kind gets the next number.
+    pub fn seed(self) -> u32 {
+        match self {
+            Kind::Hare => 0,
+            Kind::Rat => 1,
+            Kind::Deer => 2,
+            Kind::Wolf => 3,
+            Kind::Chipmunk => 4,
+            Kind::Grouse => 5,
+            Kind::Jay => 6,
+            Kind::Bear => 7,
+            Kind::Perch => 8,
+            Kind::Beaver => 9,
+            Kind::Owl => 10,
+            Kind::Eagle => 11,
+            Kind::GreatTit => 12,
+            Kind::Goose => 13,
+            Kind::Pike => 14,
+            Kind::Salmon => 15,
+            Kind::Warbler => 16,
+            Kind::Chaffinch => 17,
+            Kind::Robin => 18,
+            Kind::IceDragon => 19,
+            Kind::CaveSpider => 20,
+            Kind::Bat => 21,
+            Kind::Beetle => 22,
+            Kind::Salamander => 23,
+        }
+    }
+
     pub fn named(name: &str) -> Option<Self> {
         // When there was only one kind of songbird.
         let name = if name == "songbird" { Kind::GreatTit.name() } else { name };
@@ -2331,6 +2362,12 @@ mod tests {
     use super::*;
 
     use crate::{Input, Metal, made};
+
+    #[test]
+    fn each_kind_has_its_own_seed() {
+        let seeds: HashSet<_> = Kind::ALL.into_iter().map(Kind::seed).collect();
+        assert_eq!(seeds.len(), Kind::ALL.len());
+    }
 
     #[test]
     fn bats_give_a_small_amount_of_meat() {
