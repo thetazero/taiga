@@ -63,8 +63,18 @@ pub struct Ways {
 }
 
 impl Ways {
-    fn all_land() -> Self {
+    pub(crate) fn all_land() -> Self {
         Self { walk: Bits::all(true), swim: Bits::all(false) }
+    }
+
+    /// All of it as numbers, and back, to keep in a file.
+    pub(crate) fn numbers(&self) -> Vec<u64> {
+        [&self.walk.0[..], &self.swim.0].concat()
+    }
+
+    pub(crate) fn of_numbers(all: &[u64]) -> Self {
+        let (walk, swim) = all.split_at(all.len() / 2);
+        Self { walk: Bits(walk.to_vec()), swim: Bits(swim.to_vec()) }
     }
 
     /// As far as it can be told without generating anything.

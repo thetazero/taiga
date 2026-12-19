@@ -82,6 +82,8 @@ usage: taiga
        (draws how high the ground is in the whole world, without water)
        taiga ways FILE.png [SEED]
        (draws where animals can walk in the whole world: each land that's cut off by water has a color)
+       taiga animals FOLDER [SEED] [YEARS]
+       (runs all animals of a new world for some years, and writes tables of them, which tools/plot-animals.py draws)
        taiga geothermal FILE.png [SEED]
        (draws how much heat there is under the whole world)
        taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false]
@@ -146,6 +148,13 @@ fn main() {
     {
         let seed = number(rest, 0, SEED);
         screenshot::take_ways(file, seed);
+        return;
+    }
+    if let [command, folder, rest @ ..] = &args[..]
+        && command == "animals"
+    {
+        let (seed, years) = (number(rest, 0, SEED), number(rest, 1, 12));
+        taiga_sim::groups::record::record(folder.as_ref(), seed, years).expect("the tables can be written");
         return;
     }
     if let [command, file, rest @ ..] = &args[..]
