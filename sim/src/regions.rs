@@ -6,7 +6,7 @@
 //!
 //! What's in a region works like springs. There's one number for each food source, in kcal, and one for each kind of animal:
 //!
-//! - eaten = how well it eats that × how much of that there is per chunk × how many eat it
+//! - eaten = how well it eats that × how much of that there is per chunk × how many eat it, but no more than they can
 //! - animals change by: how much of it they keep × kcal eaten / kcal in one − how fast they die without food − those that are eaten
 //! - food sources change by: growth × (1 − how full they are) − what's eaten
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
@@ -152,8 +152,15 @@ impl Regions {
 
     /// Without any animals, where each food grows this well in each chunk.
     fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
-        let mut regions = Self {
-            ways: ways.clone(),
+        let mut regions = Self::empty(ways.clone(), fits);
+        regions.split(ways);
+        regions
+    }
+
+    /// Before it's split into regions.
+    fn empty(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
+        Self {
+            ways,
             fits,
             all: Vec::new(),
             of_chunk: [Vec::new(), Vec::new()],
@@ -163,9 +170,7 @@ impl Regions {
             next_tag: 0,
             random: Random(1),
             day: 0,
-        };
-        regions.split(ways);
-        regions
+        }
     }
 
     /// Split the world into regions, without animals.
@@ -447,21 +452,33 @@ impl Region {
         if what >= FOOD && self.has[what] < 1.0 { 0.0 } else { self.has[what] / self.size as f32 }
     }
 
+    /// How much one of a kind finds to eat in a day here, in kcal.
+    fn finds(&self, kind: usize) -> f32 {
+        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what) * kcal(what)).sum()
+    }
+
+    /// How much of that it eats, 0 to 1: no more than it can.
+    fn appetite(&self, kind: usize) -> f32 {
+        (KINDS[kind].eats_at_most() / self.finds(kind).max(f32::MIN_POSITIVE)).min(1.0)
+    }
+
     /// How well one of a kind is fed here: how much more of them there'd be in a day for each there is, if none were eaten.
     fn feeds(&self, kind: usize) -> f32 {
-        let ate: f32 = KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what) * kcal(what)).sum();
+        let ate = self.finds(kind).min(KINDS[kind].eats_at_most());
         KINDS[kind].keeps * ate / KINDS[kind].kcal - KINDS[kind].dies
     }
 
     /// How good it is here for a kind: how much more of them there'd be in a day for each there is, even if there are none.
     fn good(&self, kind: usize) -> f32 {
-        let hunted: f32 = HUNTERS[kind].iter().map(|(k, well)| well * self.per_chunk(FOOD + k)).sum();
+        let hunted: f32 =
+            HUNTERS[kind].iter().map(|(k, well)| well * self.per_chunk(FOOD + k) * self.appetite(*k)).sum();
         self.feeds(kind) - hunted
     }
 
     /// What passes in a step here, where things grow this well.
     fn pass(&mut self, grows: f32) {
         let before = self.has;
+        let appetites: [f32; KINDS.len()] = std::array::from_fn(|k| if self.suits(k) { self.appetite(k) } else { 0.0 });
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
             self.has[food] += full / GROWS_BACK * grows * (1.0 - before[food] / full) * STEP;
         }
@@ -476,7 +493,8 @@ impl Region {
             for (what, well) in kind.meals() {
                 let there = if what >= FOOD && before[what] < 1.0 { 0.0 } else { before[what] };
                 // There's no more than that.
-                let eaten = (well * there / self.size as f32 * eaters * STEP).min(self.has[what].max(0.0));
+                let eaten =
+                    (well * there / self.size as f32 * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
                 ate += eaten * kcal(what);
             }
@@ -538,6 +556,21 @@ mod tests {
     }
 
     #[test]
+    fn however_much_there_is_to_eat_animals_only_grow_so_fast() {
+        let mut here = region(false);
+        here.set_count(DEER, 2.0);
+        here.has[GRASS] *= 100.0;
+        let food = here.has[GRASS];
+        assert!((here.good(DEER) - KINDS[DEER].grows).abs() < 0.001);
+        (0..STEPS).for_each(|_| here.pass(0.0));
+        let grew = here.count(DEER) / 2.0 - 1.0;
+        assert!((grew - KINDS[DEER].grows).abs() < 0.001, "{grew}");
+        // The rest is still there.
+        let ate = food - here.has[GRASS];
+        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(), "{ate}");
+    }
+
+    #[test]
     fn those_that_eat_the_same_leave_less_for_each_other() {
         let deer = |hares: f32| {
             let mut here = region(false);
@@ -562,9 +595,9 @@ mod tests {
 
     #[test]
     fn animals_go_where_its_better_for_them_even_if_none_are_there() {
-        let mut world = Regions::of(Ways::all_land(), vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::empty(Ways::all_land(), Vec::new());
         let (mut bare, mut rich) = (region(false), region(false));
-        bare.has[GRASS] *= 0.3;
+        bare.has[Food::Twigs as usize] *= 0.1;
         bare.set_count(HARE, 50.0);
         (bare.beside, rich.beside) = (vec![(1, 20)], vec![(0, 20)]);
         world.all = vec![bare, rich];
@@ -615,20 +648,20 @@ mod tests {
         }
         let mut world = Regions::of(ways.clone(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
         let [full, empty] = [pos(5, 5), pos(55, 5)];
-        world.at(full, true).unwrap().set_count(PERCH, 40.0);
+        world.at(full, true).unwrap().set_count(PERCH, 4000.0);
         let after = |world: &mut Regions, days: usize| {
             (0..days).for_each(|_| world.pass());
             world.at(empty, true).unwrap().count(PERCH)
         };
-        assert_eq!(after(&mut world, 10), 0.0);
+        assert_eq!(after(&mut world, 2), 0.0);
         (12..50).for_each(|x| ways.set(pos(x, 5), true, true));
         world.change(ways.clone());
         let there = world.at(full, true).unwrap().count(PERCH);
         assert!(there > 10.0, "digging doesn't kill them: {there}");
-        assert!(after(&mut world, 10) > 0.0);
+        assert!(after(&mut world, 3) > 0.0);
         ways.set(pos(49, 5), true, false);
         world.change(ways);
         world.at(empty, true).unwrap().set_count(PERCH, 0.0);
-        assert_eq!(after(&mut world, 10), 0.0);
+        assert_eq!(after(&mut world, 2), 0.0);
     }
 }

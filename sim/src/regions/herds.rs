@@ -21,45 +21,14 @@ struct Habits {
     /// Above how many a herd splits, and below how many two that meet become one.
     splits: f32,
     merges: f32,
-    /// In a new world, how many are in a herd, and how many chunks there are for each that it can live in.
-    starts: f32,
+    /// How many chunks that it can live in there are for each herd in a new world.
     room: u32,
 }
 
 const ALL_HABITS: [Habits; 3] = [
-    Habits {
-        kind: DEER,
-        long: 10,
-        a_day: 2,
-        leaves: 5,
-        returns: 19,
-        splits: 300.0,
-        merges: 50.0,
-        starts: 100.0,
-        room: 8000,
-    },
-    Habits {
-        kind: GOOSE,
-        long: 20,
-        a_day: 5,
-        leaves: 5,
-        returns: 19,
-        splits: 200.0,
-        merges: 30.0,
-        starts: 60.0,
-        room: 8000,
-    },
-    Habits {
-        kind: SALMON,
-        long: 8,
-        a_day: 4,
-        leaves: 6,
-        returns: 9,
-        splits: 600.0,
-        merges: 50.0,
-        starts: 150.0,
-        room: 8000,
-    },
+    Habits { kind: DEER, long: 10, a_day: 2, leaves: 5, returns: 19, splits: 300.0, merges: 50.0, room: 8000 },
+    Habits { kind: GOOSE, long: 20, a_day: 5, leaves: 5, returns: 19, splits: 200.0, merges: 30.0, room: 8000 },
+    Habits { kind: SALMON, long: 8, a_day: 4, leaves: 6, returns: 9, splits: 600.0, merges: 50.0, room: 8000 },
 ];
 /// How far up a river salmon go, in regions from the sea.
 pub(super) const RIVER: u32 = 2;
@@ -93,12 +62,12 @@ impl Herd {
 impl Regions {
     /// Give a new world its herds.
     pub fn add_herds(&mut self) {
-        for habits in &ALL_HABITS {
+        for habits in ALL_HABITS.iter().filter(|h| KINDS[h.kind].starts > 0.0) {
             let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(habits.kind, i)).collect();
             let chunks: u32 = places.iter().map(|&i| self.all[i].size).sum();
             for _ in 0..chunks / habits.room {
                 let at = places[(self.random.next() * places.len() as f32) as usize];
-                self.add_herd(habits.kind, at as u32, habits.starts);
+                self.add_herd(habits.kind, at as u32, KINDS[habits.kind].starts);
             }
         }
         self.count_herds();
@@ -282,13 +251,18 @@ mod tests {
     use super::super::kinds::{FOOD, WOLF};
     use super::super::*;
     use super::*;
+    use std::sync::LazyLock;
 
     const GRASS: usize = Food::Grass as usize;
     const TWIGS: usize = Food::Twigs as usize;
 
+    /// A world of only good land, as it takes a while to split into regions.
+    static LAND: LazyLock<Regions> =
+        LazyLock::new(|| Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]));
+
     /// A strip of good land, from the start's latitude south, with a herd at its northern end.
     fn strip(size: f32) -> Regions {
-        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = LAND.clone();
         world.all.truncate(20 * (CHUNKS / SIDE) as usize);
         for (i, region) in world.all.iter_mut().enumerate() {
             region.beside = [i.checked_sub(100), Some(i + 100).filter(|i| *i < 2000)]
@@ -403,7 +377,7 @@ mod tests {
 
     #[test]
     fn a_herd_goes_only_as_far_as_its_way_is_open() {
-        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = LAND.clone();
         world.add_herd(DEER, 0, 100.0);
         world.herds[0].route = world.find_route(DEER, 0);
         world.count_herds();

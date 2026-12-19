@@ -1,6 +1,6 @@
 //! What becomes of all animals over the years without players, as tables, and what happens to a lake that's fished empty.
 
-use super::kinds::PERCH;
+use super::kinds::{DEER, PERCH};
 use super::{KINDS, Regions, SIDE, YEAR_DAYS, chunk, index};
 use crate::Land;
 use crate::chunk::ChunkPos;
@@ -13,7 +13,9 @@ use std::time::Instant;
 /// How big a lake is that's fished empty to try it, in chunks, and how many perch it has at least.
 const LAKE: std::ops::Range<usize> = 40..400;
 const FISH: f32 = 60.0;
-/// How many years are watched after each change to it.
+/// How many are left of a herd that's hunted.
+const LEFT: f32 = 10.0;
+/// How many years are watched after each change to a lake, and to a herd.
 const WATCHED: usize = 8;
 
 type Table = BufWriter<std::fs::File>;
@@ -27,6 +29,8 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 /// Run a new world for some years, and write to a folder:
 /// - `populations.csv`: how many of each kind there are on each day, and in how many regions there are any.
 /// - `places.csv`: how many are in each square, by the end. x and z are in squares.
+/// - `herds.csv`: how big each herd is and where, by the end.
+/// - `hunt.csv`: how big a herd is that all but 10 deer of are killed.
 /// - `lake.csv`: how many perch a lake has that's fished empty, then gets a canal, then a dam in it and is fished again.
 pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
     std::fs::create_dir_all(folder)?;
@@ -53,7 +57,39 @@ pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
             writeln!(places, "{},{x},{z},{:.0}", kind.name, region.count(k))?;
         }
     }
+    let mut herds = table(folder, "herds.csv", "animal,herd,size,x,z")?;
+    for herd in &world.herds {
+        let square = world.all[herd.at()].square;
+        writeln!(
+            herds,
+            "{},{},{:.0},{},{}",
+            KINDS[herd.kind].name,
+            herd.tag,
+            herd.size,
+            square % squares,
+            square / squares
+        )?;
+    }
+    try_hunt(folder, world.clone())?;
     try_lake(folder, world)
+}
+
+/// Kill most of the biggest herd of deer, and watch how many are left of it.
+fn try_hunt(folder: &Path, mut world: Regions) -> Result<()> {
+    let of_deer = world.herds.iter().filter(|h| h.kind == DEER);
+    let Some(tag) = of_deer.max_by(|a, b| a.size.total_cmp(&b.size)).map(|h| h.tag) else { return Ok(()) };
+    let mut table = table(folder, "hunt.csv", "day,deer")?;
+    let size = |world: &Regions| world.herds.iter().find(|h| h.tag == tag).map_or(0.0, |h| h.size);
+    for day in 0..=WATCHED * YEAR_DAYS {
+        if day == YEAR_DAYS {
+            let herd = world.herds.iter_mut().find(|h| h.tag == tag);
+            herd.into_iter().for_each(|h| h.size = h.size.min(LEFT));
+            world.count_herds();
+        }
+        writeln!(table, "{day},{:.1}", size(&world))?;
+        world.pass();
+    }
+    Ok(())
 }
 
 /// Every chunk of water that can be reached from one.
