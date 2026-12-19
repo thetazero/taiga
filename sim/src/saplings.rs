@@ -387,6 +387,8 @@ impl World {
             all.retain(|g| !same(g.column(), (x, z)));
             if all.is_empty() {
                 self.growing.remove(&pos);
+                // Nor does it have to be tended anymore, unless it's loaded or saved.
+                self.chunks.note(pos);
             }
         }
         for p in growing.blocks(&self.land).into_keys() {

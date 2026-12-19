@@ -2,7 +2,7 @@ use crate::Block;
 use crate::Point;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, in_chunk};
-use crate::chunk_manager::ChunkManager;
+use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
@@ -106,6 +106,8 @@ pub struct World {
 
 /// A field of `World` that's new has to be told of in `News` too, unless clients needn't know it. Then it goes to the latter
 /// here, and nothing that clients call may go by it: they'd have to ask a `Question`.
+///
+/// If it's kept by chunk, it also goes in `World::tell_of_chunks`, to be let go of with those.
 const _: fn(World) = |world| {
     let World {
         // Told.
@@ -474,17 +476,65 @@ impl World {
 
     fn add_chunk(&mut self, pos: ChunkPos, generated: Chunk) {
         let chunk = self.made_of(pos, generated);
-        self.withered.remove(&pos);
+        self.chunks.load(pos, chunk);
+    }
+
+    /// Bring what's kept by chunk up to date with which are loaded.
+    pub(crate) fn tell_of_chunks(&mut self) {
+        let events = self.chunks.events_for_world();
+        if events.is_empty() {
+            return;
+        }
+        for event in &events {
+            if let ChunkEvent::Loaded(pos) = event {
+                self.find_in(*pos);
+            }
+        }
+        // First, as that's noted in `snowed`.
+        gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
+        // What's kept for which chunks goes by its type.
+        let kept: [&mut dyn ChunkListener; 13] = [
+            &mut self.turners,
+            &mut self.animal_beds,
+            &mut self.windswept,
+            &mut self.unslid,
+            &mut self.grounds,
+            &mut self.grown,
+            &mut self.withered,
+            &mut self.buried,
+            &mut self.fills,
+            &mut self.snowed,
+            &mut self.waters,
+            &mut self.cut_grass,
+            &mut self.forage,
+        ];
+        kept.into_iter().for_each(|kept| kept.hear(&events));
+        for (pos, _) in gone(&events).filter(|(pos, changed)| !changed && !self.growing.contains_key(pos)) {
+            self.tended.forget(&pos);
+        }
+    }
+
+    /// Look for what's to be known of in a chunk that was just loaded.
+    fn find_in(&mut self, pos: ChunkPos) {
         self.turnover += 1;
         // They're never generated.
-        if self.chunks.is_changed(&pos) {
+        if let Some(chunk) = self.chunks.get(&pos).filter(|_| self.chunks.is_changed(&pos)).cloned() {
             self.turners.find_in(pos, &chunk);
             self.find_animal_beds(pos, &chunk);
         }
-        self.chunks.load(pos, chunk);
         if self.beavers_work.contains_key(&pos) {
             self.unsurveyed.insert(pos);
         }
+    }
+
+    /// A save has more than what's kept: what isn't of loaded chunks goes along with the first that are evicted.
+    pub(crate) fn note_saved(&mut self) {
+        let bitten = self.forage.bitten.keys().map(|p| ChunkPos::of_block(p.x, p.z));
+        let snow = self.snowed.keys().chain(self.buried.keys()).copied();
+        let water = self.waters.keys().chain(self.fills.keys()).copied();
+        let plants = self.cut_grass.keys().chain(self.forage.taken.keys()).chain(self.tended.keys()).copied();
+        let all: HashSet<_> = bitten.chain(snow).chain(water).chain(plants).collect();
+        all.into_iter().for_each(|pos| self.chunks.note(pos));
     }
 
     /// From now on, a chunk is saved.
@@ -568,35 +618,14 @@ impl World {
     pub fn stream(&mut self, centers: &[ChunkPos]) {
         for (pos, chunk) in self.chunks.arrived(centers, self.waits) {
             self.add_chunk(pos, chunk);
-            self.fall_behind(pos);
-            if !self.chunks.is_changed(&pos) {
-                self.snowed.remove(&pos);
-            }
         }
+        self.tell_of_chunks();
         self.survey(SURVEYS);
         self.grow_grass(centers);
         self.catch_up_near(centers);
         if self.chunks.move_to(centers) {
             self.turnover += 1;
-            self.turners.forget(|pos| !self.chunks.is_loaded(&pos));
-            self.animal_beds.retain(|p| self.chunks.is_loaded(&ChunkPos::of_block(p.x, p.z)));
-            self.windswept.retain(|pos, _| self.chunks.is_loaded(pos));
-            self.unslid.retain(|pos| self.chunks.is_loaded(pos));
-            for pos in self.caught_up.iter().copied().filter(|pos| !self.chunks.is_loaded(pos)).collect::<Vec<_>>() {
-                self.fall_behind(pos);
-            }
-            self.grounds.retain(|pos, _| self.chunks.is_loaded(pos));
-            self.grown.retain(|pos, _| self.chunks.is_loaded(pos));
-            self.buried.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
-            self.fills.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
-            self.snowed.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
-            self.withered.retain(|pos| self.chunks.is_loaded(pos));
-            self.waters.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
-            self.cut_grass.retain(|pos| self.chunks.is_loaded(pos) || self.chunks.is_changed(pos));
-            let chunks = &self.chunks;
-            self.forage.unload(|pos| chunks.is_loaded(pos), |pos| chunks.is_changed(pos));
-            let growing = &self.growing;
-            self.tended.retain(|p| chunks.is_loaded(p) || chunks.is_changed(p) || growing.contains_key(p));
+            self.tell_of_chunks();
         }
         self.chunks.ask();
     }
@@ -620,6 +649,7 @@ impl World {
             let chunk = self.land.make(pos);
             self.add_chunk(pos, chunk);
         }
+        self.tell_of_chunks();
         for pos in loaded {
             self.grow(pos);
         }
