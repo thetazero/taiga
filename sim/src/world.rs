@@ -40,6 +40,8 @@ pub struct World {
     pub(crate) centers: Vec<ChunkPos>,
     /// These stay loaded however far away the players are.
     pub(crate) kept: HashSet<ChunkPos>,
+    /// Whether those are others since chunks were last asked for.
+    pub(crate) keeps_others: bool,
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
     /// The chunks that are saved, loaded or not: the rest would be generated the same again.
@@ -145,6 +147,7 @@ const _: fn(World) = |world| {
         generated: _,
         waits: _,
         kept: _,
+        keeps_others: _,
         wanted: _,
         changed: _,
         unloaded: _,
@@ -281,6 +284,7 @@ impl World {
             waits: false,
             centers: Vec::new(),
             kept: HashSet::default(),
+            keeps_others: false,
             wanted: Vec::new(),
             changed: ByChunk::default(),
             unloaded: HashMap::default(),
@@ -640,7 +644,9 @@ impl World {
         self.survey(SURVEYS);
         self.grow_grass(centers);
         self.catch_up_near(centers);
-        if self.centers != centers {
+        // Tame animals also go somewhere while the players stay where they are.
+        if self.centers != centers || self.keeps_others {
+            self.keeps_others = false;
             self.centers = centers.to_vec();
             let kept = std::mem::take(&mut self.kept);
             self.unload(|pos| chunks_from(centers, *pos) <= keep || kept.contains(pos));
