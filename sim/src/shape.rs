@@ -1121,7 +1121,7 @@ impl Flap {
     /// How wide the posts at the sides of the hole are, and how high it is, from the sill. Without that, one would see
     /// that the ground under it isn't drawn.
     const POST: f32 = 0.14;
-    const SILL: f32 = 0.03;
+    const SILL: f32 = 0.04;
     const HIGH: f32 = 0.9;
     const STRIPS: usize = 4;
 
