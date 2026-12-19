@@ -497,6 +497,9 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.is_campfire() {
         return add_campfire(mesh, blocks, origin, p, block);
     }
+    if block.is_animal_bed() {
+        return add_animal_bed(mesh, blocks, origin, p, block);
+    }
     if let Some(eggs) = block.eggs() {
         let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
         let twigs = shape::nest().into_iter().map(|part| (part, textures::layer(block, 0)));
@@ -970,6 +973,19 @@ fn add_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, bed: Bed) 
     let layers = [wood, wood, textures::BLANKET, textures::STRAW, textures::LINEN];
     for (part, layer) in shape::bed(bed).into_iter().zip(layers) {
         add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+    }
+}
+
+/// Straw between low boards.
+fn add_animal_bed(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: Block) {
+    let light = plain_light(blocks, p);
+    let base = (origin + p).as_vec3();
+    let layers = std::iter::once(textures::STRAW).chain(std::iter::repeat(textures::layer(Block::Fence, 0)));
+    for (part, layer) in shape::animal_bed(block.large_bed()).into_iter().zip(layers) {
+        add_box(&mut mesh.solid, part.min, part.max, layer, light, |p| base + p);
+    }
+    for part in shape::eggs_on_straw(block.eggs().unwrap_or(0)) {
+        add_box(&mut mesh.solid, part.min, part.max, textures::EGGSHELL, light, |p| base + p);
     }
 }
 
@@ -1793,7 +1809,7 @@ mod tests {
             }
             let others = [Block::Stone, Block::Fence, Block::Gate, Block::Snow3, block];
             let across = block.stairs().map(|s| block.up_to(s.way.cross(IVec3::Y)));
-            for other in others.into_iter().chain(across).filter(|b| b.bed().is_none()) {
+            for other in others.into_iter().chain(across).filter(|b| b.to_other_half().is_none()) {
                 for places in places {
                     let most = if block.stands_in_snow() { 8 } else { 0 };
                     // Not all that there are, which would take long.
@@ -1821,6 +1837,7 @@ mod tests {
                                     |b: &&Block| b.bed().is_some_and(|b| b.way == bed.way && b.is_head != bed.is_head);
                                 (bed.to_other, *Block::ALL.iter().find(is_rest).unwrap())
                             });
+                            let rest = rest.or(block.large_bed().map(|to| (to, Block::of_large_bed(-to))));
                             let beside =
                                 places.iter().map(|&to| (to, other)).filter(|b| rest.is_none_or(|r| r.0 != b.0));
                             for (q, other) in beside.chain(rest).map(|(to, other)| (p + to, other)) {

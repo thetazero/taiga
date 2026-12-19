@@ -1,0 +1,387 @@
+//! Beds of tame animals, which players make: small ones for geese, and large ones, two blocks long, for deer. A tame
+//! animal claims the nearest free one that it gets to, and has it for as long as both are there. By day it goes where it
+//! likes. When the sun is down, or when it's too cold outside for it, it comes home and lies down in it, unless it's too
+//! hungry to sleep. Until it's late, it still gets up to eat, or for someone who holds out food.
+//!
+//! A goose's bed is also its nest: it lays its eggs there and sits on them, as `nests` and `tame` have it. Without a bed, it
+//! makes a nest on the ground.
+//!
+//! A large bed is known by its first half: the one whose other half is to the east or the south.
+
+use crate::animals::{Animal, Kind, RESTLESS};
+use crate::block::WAYS;
+use crate::chunk::Chunk;
+use crate::heading;
+use crate::paths::{self, Aim, Through};
+use crate::places::{PlaceSet, same};
+use crate::senses::Creature;
+use crate::{Block, ChunkPos, Point, Sim, TICK_RATE, World};
+use glam::{IVec3, Vec3};
+
+/// How far off an animal finds a bed, in blocks.
+const FINDS: f32 = 48.0;
+/// Ticks between looking for one.
+const LOOKS: u32 = TICK_RATE as u32;
+/// How fast it walks home, how close to the middle of its bed it lies down, and how close it stays lying, in blocks.
+const WALKS: f32 = 2.0;
+const LIES: f32 = 0.1;
+const STAYS: f32 = 0.3;
+/// Through how much snow over its bed it still gets to that, in blocks.
+const SNOWED_IN: i32 = 2;
+
+impl Kind {
+    /// Whether it sleeps in such a bed.
+    fn fits_in(self, bed: Block) -> bool {
+        match self {
+            Kind::Goose => bed.is_small_bed(),
+            Kind::Deer => bed.large_bed().is_some(),
+            _ => false,
+        }
+    }
+
+    /// The bed that a tame one needs.
+    pub fn needs_bed(self) -> Option<Block> {
+        [Block::SmallBed, Block::LargeBed].into_iter().find(|bed| self.fits_in(*bed))
+    }
+}
+
+impl Block {
+    /// Where the other half of a large bed for animals is from this one.
+    pub fn large_bed(self) -> Option<IVec3> {
+        self.nth(Block::LargeBed, Block::LargeBedWest).map(|i| WAYS[usize::from(i)])
+    }
+
+    /// Half of one, whose other half is that way.
+    pub fn of_large_bed(to_other: IVec3) -> Self {
+        let i = WAYS.iter().position(|&w| w == to_other).expect("it's one of the four ways");
+        Block::LargeBed.plus(i as u8)
+    }
+
+    /// Whatever is in it.
+    pub fn is_small_bed(self) -> bool {
+        self.nth(Block::SmallBed, Block::SmallBed4).is_some()
+    }
+
+    pub fn is_animal_bed(self) -> bool {
+        self.is_small_bed() || self.large_bed().is_some()
+    }
+
+    /// Where the other half is of what's half a bed, of players or of animals.
+    pub fn to_other_half(self) -> Option<IVec3> {
+        self.bed().map(|bed| bed.to_other).or(self.large_bed())
+    }
+
+    /// Whether a bed for animals is known by where this is.
+    fn is_first_half(self) -> bool {
+        self.is_small_bed() || self.large_bed().is_some_and(|to| to.element_sum() > 0)
+    }
+}
+
+impl Animal {
+    /// Whether it's tame and has no bed.
+    pub fn wants_bed(&self) -> bool {
+        self.life.tame && self.bed.is_none() && !self.is_dead() && self.kind.needs_bed().is_some()
+    }
+}
+
+impl World {
+    pub(crate) fn change_animal_bed(&mut self, p: IVec3, before: Block, after: Block) {
+        if after.is_first_half() {
+            self.animal_beds.insert(p);
+        } else if before.is_first_half() {
+            self.animal_beds.remove(&p);
+        }
+    }
+
+    pub(crate) fn find_animal_beds(&mut self, pos: ChunkPos, chunk: &Chunk) {
+        let beds = chunk.filled().filter(|(_, block)| block.is_first_half());
+        self.animal_beds.extend(beds.map(|(i, _)| Chunk::cell(pos, i)));
+    }
+
+    /// Whether there's a bed for such an animal, as far as anyone knows: it may not be loaded.
+    fn has_bed_for(&self, kind: Kind, p: IVec3) -> bool {
+        let chunk = self.known_chunk(ChunkPos::of_block(p.x, p.z));
+        chunk.is_none_or(|c| c.at(p).is_first_half() && kind.fits_in(c.at(p)))
+    }
+
+    /// The cells of a bed, and the middle of its floor.
+    fn animal_bed(&self, p: IVec3) -> (PlaceSet<IVec3>, Point) {
+        let to_other = self.at(p).and_then(Block::large_bed).unwrap_or(IVec3::ZERO);
+        let cells = paths::columns([p, p + to_other], 0, SNOWED_IN);
+        (cells, paths::center(p) + to_other.as_vec3() / 2.0)
+    }
+}
+
+impl Sim {
+    /// A large bed here, with its other half away from the player, if there's room.
+    pub(crate) fn placed_large_bed(&self, p: IVec3) -> Vec<(IVec3, Block)> {
+        let way = self.player.way();
+        let fits = |p: &IVec3| {
+            self.world.at(*p).is_some_and(Block::has_room) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level)
+        };
+        let halves = [(p, Block::of_large_bed(way)), (p + way, Block::of_large_bed(-way))];
+        if halves.iter().all(|(p, _)| fits(p)) { halves.into() } else { Vec::new() }
+    }
+
+    /// Tame animals without a bed look for one, and forget those that are gone.
+    pub(crate) fn claim_beds(&mut self) {
+        let due = |a: &Animal| self.ticks.wrapping_add(a.tag).is_multiple_of(LOOKS) && (a.life.tame || a.bed.is_some());
+        let due: Vec<_> = (0..self.animals.all.len()).filter(|&i| due(&self.animals.all[i])).collect();
+        for i in due {
+            let animal = &self.animals.all[i];
+            let bed = if animal.life.tame && !animal.is_dead() {
+                let has = |p: &IVec3| self.world.has_bed_for(animal.kind, *p);
+                animal.bed.filter(has).or_else(|| self.free_bed(animal))
+            } else {
+                None
+            };
+            self.animals.all[i].bed = bed;
+        }
+    }
+
+    /// The nearest bed that fits an animal, that no other has, and that it gets to.
+    fn free_bed(&self, animal: &Animal) -> Option<IVec3> {
+        let taken = |p: IVec3| self.animals.living().any(|a| a.life.tame && a.bed.is_some_and(|bed| same(bed, p)));
+        let near = |p: IVec3| paths::center(p).distance(animal.pos) < FINDS;
+        let fits = |p: &IVec3| near(*p) && self.world.has_bed_for(animal.kind, *p) && !taken(*p);
+        let beds = self.world.animal_beds.iter().copied().filter(fits);
+        let beds: Vec<_> = beds.map(|p| (p, self.world.animal_bed(p).0)).collect();
+        if beds.is_empty() {
+            return None;
+        }
+        let cells = beds.iter().flat_map(|(_, cells)| cells.iter().copied()).collect();
+        let reached = self.nearest_reached(animal, &cells)?;
+        beds.into_iter().find(|(_, cells)| cells.contains(&reached)).map(|(p, _)| p)
+    }
+
+    /// Whether a tame animal that has a bed would be in it now.
+    pub(crate) fn is_bedtime(&self, animal: &Animal) -> bool {
+        // In harness, it stays with the sled.
+        let may = animal.life.tame && animal.bed.is_some() && animal.pull.is_none() && animal.food > RESTLESS;
+        may && (self.is_night() || animal.keeps_in || animal.kind.sleeps(self.hour(), animal.habit))
+    }
+
+    /// Get to its bed and lie down, if it's time to, and it has one that it gets closer to: how it moves.
+    pub(crate) fn come_home(&mut self, animal: &mut Animal, others: &[Creature]) -> Option<Vec3> {
+        let bed = animal.bed.filter(|_| self.is_bedtime(animal))?;
+        if !animal.kind.sleeps(self.hour(), animal.habit)
+            && let Some(wanted) = self.follow_feeder(animal, others).or_else(|| self.eat_fodder(animal))
+        {
+            animal.asleep = false;
+            return Some(wanted);
+        }
+        let (cells, middle) = self.world.animal_bed(bed);
+        if cells.contains(&(animal.pos + Vec3::Y * 0.1).floor().as_ivec3()) {
+            let to = (middle - animal.pos).with_y(0.0);
+            animal.asleep = to.length() < if animal.asleep { STAYS } else { LIES };
+            if !animal.asleep {
+                return Some(to.clamp_length_max(0.25) * 4.0);
+            }
+            // That keeps its eggs warm: see `nests`.
+            animal.in_nest = self.world.at(bed).and_then(Block::eggs).is_some_and(|eggs| eggs > 0);
+            // Along it, whichever way around is nearer.
+            if let Some(along) = self.world.at(bed).and_then(Block::large_bed) {
+                let along = along.as_vec3();
+                let ahead = heading::ahead(animal.yaw);
+                animal.turn_to(if ahead.dot(along) < 0.0 { -along } else { along });
+            }
+            return Some(Vec3::ZERO);
+        }
+        match self.finds_way(animal, Aim::Home, (Through::Snow, true), || cells) {
+            Some(true) => {
+                animal.asleep = false;
+                Some(animal.walk(&self.world, WALKS))
+            }
+            // It can't tell yet.
+            None => Some(Vec3::ZERO),
+            Some(false) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DAY;
+    use crate::nests::{Egg, Nest};
+    use crate::{Item, made};
+
+    const NOON: f64 = 1.5 * DAY;
+    const NIGHT: f64 = 1.98 * DAY;
+
+    /// A floor of stone with nothing on it, and the cell in its middle.
+    fn bare(time: f64) -> (Sim, IVec3) {
+        let mut sim = made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        sim.time = time;
+        let middle = IVec3::Y * (made::GROUND + 10);
+        for (x, z) in (-9..=9).flat_map(|x| (-9..=9).map(move |z| (x, z))) {
+            (-2..4).for_each(|y| {
+                sim.world.set(middle + IVec3::new(x, y, z), if y < 0 { Block::Stone } else { Block::Air })
+            });
+        }
+        sim.animals.all.clear();
+        (sim, middle)
+    }
+
+    fn tame(kind: Kind, p: IVec3) -> Animal {
+        let mut animal = Animal::at(kind, paths::center(p));
+        (animal.life.tame, animal.food) = (true, 0.9);
+        animal
+    }
+
+    fn put_large(sim: &mut Sim, p: IVec3) {
+        sim.world.set(p, Block::LargeBedEast);
+        sim.world.set(p + IVec3::X, Block::LargeBedWest);
+    }
+
+    /// Which beds they have, after everyone had time to look.
+    fn claimed(sim: &mut Sim) -> Vec<Option<IVec3>> {
+        for _ in 0..LOOKS {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.claim_beds();
+        }
+        sim.animals.all.iter().map(|a| a.bed).collect()
+    }
+
+    #[test]
+    fn each_claims_the_nearest_free_one_that_fits() {
+        let (mut sim, p) = bare(NOON);
+        let [near, far, large] = [2, 5, -4].map(|x| p + IVec3::X * x);
+        sim.world.set(near, Block::SmallBed);
+        put_large(&mut sim, large);
+        sim.animals.all = vec![tame(Kind::Goose, p), tame(Kind::Goose, p), tame(Kind::Deer, p)];
+        assert_eq!(claimed(&mut sim), [Some(near), None, Some(large)]);
+        assert_eq!([0, 1, 2].map(|i| sim.animals.all[i].wants_bed()), [false, true, false]);
+        sim.world.set(far, Block::SmallBed);
+        assert_eq!(claimed(&mut sim), [Some(near), Some(far), Some(large)]);
+        // Its bed is gone, and then there's another.
+        sim.world.set(near, Block::Air);
+        assert_eq!(claimed(&mut sim)[..2], [None, Some(far)]);
+        sim.world.set(p, Block::SmallBed);
+        assert_eq!(claimed(&mut sim)[..2], [Some(p), Some(far)]);
+        // Nobody who's dead or wild keeps one.
+        sim.animals.all[0].life.tame = false;
+        sim.animals.all[2].health = 0.0;
+        assert_eq!(claimed(&mut sim), [None, Some(far), None]);
+    }
+
+    #[test]
+    fn wild_ones_claim_none() {
+        let (mut sim, p) = bare(NOON);
+        sim.world.set(p + IVec3::X, Block::SmallBed);
+        sim.animals.all = vec![Animal::at(Kind::Goose, paths::center(p))];
+        assert_eq!(claimed(&mut sim), [None]);
+    }
+
+    #[test]
+    fn none_is_claimed_behind_walls() {
+        let (mut sim, p) = bare(NOON);
+        let bed = p + IVec3::X * 4;
+        sim.world.set(bed, Block::SmallBed);
+        for d in (-1..=1).flat_map(|x| (-1..=1).map(move |z| IVec3::new(x, 0, z))).filter(|d| *d != IVec3::ZERO) {
+            (0..3).for_each(|y| sim.world.set(bed + d + IVec3::Y * y, Block::Planks));
+        }
+        sim.animals.all = vec![tame(Kind::Goose, p)];
+        assert_eq!(claimed(&mut sim), [None]);
+        (0..3).for_each(|y| sim.world.set(bed + IVec3::new(-1, y, 0), Block::Air));
+        assert_eq!(claimed(&mut sim), [Some(bed)]);
+    }
+
+    #[test]
+    fn it_is_bedtime_at_night_and_in_the_cold_but_not_for_the_starving() {
+        for (time, cold, food, is_bedtime) in
+            [(NOON, false, 0.9, false), (NOON, true, 0.9, true), (NIGHT, false, 0.9, true), (NIGHT, true, 0.1, false)]
+        {
+            let (sim, p) = bare(time);
+            let mut goose = tame(Kind::Goose, p);
+            (goose.keeps_in, goose.food, goose.bed) = (cold, food, Some(p));
+            assert_eq!(sim.is_bedtime(&goose), is_bedtime, "{time} {cold} {food}");
+            goose.pull = Some(1.0);
+            assert!(!sim.is_bedtime(&goose), "it's in harness");
+        }
+    }
+
+    /// A goose asleep in its bed at night, with two eggs under it.
+    fn with_eggs() -> (Sim, IVec3) {
+        let (mut sim, p) = bare(NIGHT);
+        sim.world.set(p, Block::SmallBed);
+        let mut goose = tame(Kind::Goose, p);
+        (goose.bed, goose.life.id) = (Some(p), 1);
+        let nest = Nest::new(Kind::Goose, 1, paths::center(p).xz());
+        sim.animals.ecology.nests = vec![Nest { place: Some(p), built: true, eggs: vec![Egg::of(true); 2], ..nest }];
+        sim.animals.all = vec![goose];
+        sim.ticks = 0;
+        sim.tick_nests();
+        (sim, p)
+    }
+
+    #[test]
+    fn a_goose_in_its_bed_keeps_the_eggs_there_warm() {
+        let (mut sim, p) = with_eggs();
+        assert_eq!(sim.world.at(p), Some(Block::SmallBed2));
+        assert_eq!(claimed(&mut sim), [Some(p)], "it's still its bed");
+        let mut goose = sim.animals.all[0].clone();
+        sim.tick_tame_goose(&mut goose, &[]);
+        assert!(goose.asleep && goose.in_nest);
+        sim.animals.all = vec![goose];
+        sim.ticks = 0;
+        sim.tick_nests();
+        assert!(sim.animals.ecology.nests[0].is_warm(sim.time));
+        // They're taken, and the bed stays.
+        assert_eq!(sim.take_eggs(p), (2, 2));
+        assert_eq!((sim.world.at(p), claimed(&mut sim)), (Some(Block::SmallBed), vec![Some(p)]));
+    }
+
+    #[test]
+    fn whoever_gets_a_bed_gets_the_eggs_in_it() {
+        let (mut sim, p) = with_eggs();
+        sim.animals.all[0].health = 0.0;
+        sim.animals.all.push(tame(Kind::Goose, p + IVec3::X * 2));
+        assert_eq!(claimed(&mut sim), [None, Some(p)]);
+        sim.ticks = 0;
+        sim.tick_nests();
+        let new = &sim.animals.all[1];
+        assert!(new.life.id > 0 && sim.animals.ecology.nests[0].mother == new.life.id);
+        assert!(new.nest.is_some_and(|n| same(n, p)));
+    }
+
+    #[test]
+    fn eggs_in_a_bed_that_breaks_lie_there_once() {
+        let (mut sim, p) = with_eggs();
+        sim.world.loosen(p);
+        sim.drop_broken();
+        let lying = |item| sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum::<u32>();
+        assert_eq!([Item::Block(Block::SmallBed), Item::Egg].map(lying), [1, 2]);
+        // Not in another that's put there at once.
+        sim.world.set(p, Block::SmallBed);
+        sim.tick_nests();
+        assert_eq!(sim.world.at(p), Some(Block::SmallBed));
+    }
+
+    #[test]
+    fn half_a_large_bed_is_no_bed() {
+        let (mut sim, p) = bare(NOON);
+        for half in [p, p + IVec3::X] {
+            put_large(&mut sim, p);
+            sim.world.set(half, Block::Air);
+            assert_eq!([p, p + IVec3::X].map(|p| sim.world.at(p)), [Some(Block::Air); 2]);
+            assert!(sim.world.animal_beds.is_empty());
+        }
+        // Nor does one half stay when the floor under the other is gone, and it's only one item.
+        put_large(&mut sim, p);
+        sim.world.loosen(p + IVec3::X);
+        assert_eq!(sim.world.at(p), Some(Block::Air));
+        assert_eq!(sim.world.broken.len(), 1);
+    }
+
+    #[test]
+    fn a_large_bed_is_known_by_one_of_its_halves() {
+        for to in WAYS {
+            assert_eq!(Block::of_large_bed(to).large_bed(), Some(to));
+            assert_eq!(Block::of_large_bed(to).as_carried(), Block::LargeBed);
+            assert_ne!(Block::of_large_bed(to).is_first_half(), Block::of_large_bed(-to).is_first_half());
+        }
+    }
+}

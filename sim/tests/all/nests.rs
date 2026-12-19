@@ -185,7 +185,8 @@ fn nests_do_not_float() {
 #[test]
 fn nests_hold_as_many_eggs_as_they_look() {
     let eggs: Vec<_> = Block::ALL.iter().filter_map(|b| Some((b.laid()?, b.eggs()?))).collect();
-    let of_birds = (0..=CLUTCH).map(|count| (Item::Egg, count));
+    let of_birds = || (0..=CLUTCH).map(|count| (Item::Egg, count));
     let of_dragons = (0..=1).map(|count| (Item::DragonEgg, count));
-    assert_eq!(eggs, of_birds.chain(of_dragons).collect::<Vec<_>>());
+    // In a goose's bed, and in a nest.
+    assert_eq!(eggs, of_birds().chain(of_birds()).chain(of_dragons).collect::<Vec<_>>());
 }

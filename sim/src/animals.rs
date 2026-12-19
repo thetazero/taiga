@@ -542,6 +542,8 @@ pub struct Animal {
     pub(crate) habit: f32,
     /// Whether it's too cold outside for it, and it has somewhere to go.
     pub(crate) keeps_in: bool,
+    /// The bed that a tame one sleeps in: see `beds`. A client only knows whether there's one.
+    pub(crate) bed: Option<IVec3>,
     /// The tick that it last dug in.
     pub(crate) dug_at: Option<u32>,
     /// Where a bird is flying.
@@ -647,7 +649,8 @@ impl Animal {
         let home_at = home.unwrap_or_default().to_array();
         let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some(), self.eaten];
         let grips = [Grip::Held, Grip::Eaten].map(|grip| self.has_in_grip(grip));
-        let is = is.iter().chain(&grips).enumerate().map(|(i, is)| i32::from(*is) << i).sum();
+        let is =
+            is.iter().chain(&grips).chain(&[self.bed.is_some()]).enumerate().map(|(i, is)| i32::from(*is) << i).sum();
         // It's alive as long as there's any health left.
         let health = (self.health * STEPS).ceil() as i32;
         let since_hit = if self.since_hit < LOOKS_HIT { time(self.since_hit) } else { i32::MAX };
@@ -709,6 +712,7 @@ impl Animal {
             in_nest: is(2),
             leap: is(4).then(|| time(*leap)),
             home: is(5).then(|| IVec3::from_array(*home)),
+            bed: is(9).then_some(IVec3::ZERO),
             eaten: is(6),
             kill: [(7, Grip::Held), (8, Grip::Eaten)].into_iter().find(|g| is(g.0)).map(|g| Kill::seen(g.1)),
             cut: fine(cut),
@@ -758,6 +762,7 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
+            bed: None,
             habit: pos.xz().luck(0x51EE),
             dug_at: None,
             flight: None,
@@ -1259,6 +1264,7 @@ impl Sim {
         self.tick_burrows();
         self.tick_nests();
         self.animals.looks.set(0);
+        self.claim_beds();
         // Whoever is the closest is who they'd hunt.
         let hunted: Vec<_> = self.those_up().map(|p| (p.player.pos, self.hunted_at(p.player.pos))).collect();
         let is_hunted_by = |a: &Animal| {
@@ -1472,6 +1478,12 @@ impl Sim {
         // It runs from what it notices itself.
         if threat.is_some() || animal.fear <= 0.0 {
             animal.warned_of = None;
+        }
+        if animal.fear <= 0.0
+            && let Some(wanted) = self.come_home(animal, threats)
+        {
+            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
+            return animal.step(&self.world, wanted, animal.hops);
         }
         let tired = animal.is_tired(self.hour());
         if animal.fear <= 0.0 && (tired || animal.hibernating) {

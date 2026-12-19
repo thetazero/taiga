@@ -8,6 +8,7 @@ use crate::climate::Weather;
 use crate::engines::Engine;
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
+use crate::nests::Nest;
 use crate::places::{PlaceSet, Places};
 use crate::torus::near;
 use crate::young::Life;
@@ -59,6 +60,9 @@ impl Block {
     fn spun(self, turns: u8) -> Self {
         if let Some(bed) = self.bed() {
             return Block::of_bed(bed.is_head, spin(bed.way, turns));
+        }
+        if let Some(to_other) = self.large_bed() {
+            return Block::of_large_bed(spin(to_other, turns));
         }
         if let Some(stairs) = self.stairs() {
             return self.up_to(spin(stairs.way, turns));
@@ -665,7 +669,17 @@ impl House {
             (new.food, new.health) = (animal.food, animal.health);
             // What its young know it by may be another's there.
             new.life = Life { id: 0, mother: 0, ..animal.life };
+            new.bed = animal.bed.filter(|p| here(p)).map(|p| to(&p));
             sim.animals.all.push(new);
+        }
+        for nest in &old.animals.ecology.nests {
+            let in_bed = |p: &IVec3| here(p) && old.world.at(*p).is_some_and(Block::is_small_bed);
+            if let Some(p) = nest.place.filter(in_bed).map(|p| to(&p)) {
+                let pos = crate::paths::center(p).xz();
+                // Whoever has the bed there sees to them.
+                let moved = Nest { mother: 0, pos, place: Some(p), shown: false, ..nest.clone() };
+                sim.animals.ecology.nests.push(moved);
+            }
         }
         sim.keep_loaded();
     }

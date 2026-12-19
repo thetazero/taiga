@@ -491,7 +491,7 @@ mod tests {
             assert!(!names(&book).is_empty() && book.listed().iter().all(|e| e.group() == group));
             book.search.clear();
             assert!(book.type_in("BE") && book.type_in("d"));
-            assert_eq!(names(&book), ["bed"]);
+            assert_eq!(names(&book), ["bed", "small animal bed", "large animal bed"]);
             book.erase();
             book.erase();
             book.erase();

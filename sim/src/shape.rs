@@ -148,6 +148,9 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         _ if block.is_campfire() => campfire(at),
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
         Block::Rug => rug(next),
+        _ if block.is_animal_bed() => {
+            animal_bed(block.large_bed()).into_iter().chain(eggs_on_straw(block.eggs().unwrap_or(0))).collect()
+        }
         _ if let Some(turner) = block.turner() => vec![self::turner(turner, block.axis() == IVec3::X)],
         _ if let Some(on) = block.ladder() => ladder(on, next(IVec3::Y).ladder() == Some(on)),
         _ if let Some(back) = block.chair() => chair(back),
@@ -966,6 +969,40 @@ pub fn bed(bed: Bed) -> Vec<Part> {
         ]
     }
 }
+
+/// A bed for an animal: the straw, and the low boards around it. A large one goes on in the next cell, that way.
+pub fn animal_bed(to_other: Option<IVec3>) -> Vec<Part> {
+    let along = to_other.unwrap_or(IVec3::X).as_vec3();
+    let across = along.cross(Vec3::Y);
+    // From the middle: how far it goes toward the other half, if there's one, and how far to all other sides.
+    let (half, high) = if to_other.is_some() { (0.47, 0.24) } else { (0.4, 0.2) };
+    let end = if to_other.is_some() { 0.5 } else { half };
+    let part = |to: (f32, f32), up: f32, aside: (f32, f32)| {
+        let at = |to: f32, up: f32, aside: f32| Vec3::new(0.5, up, 0.5) + along * to + across * aside;
+        Part::between(at(to.0, 0.0, aside.0), at(to.1, up, aside.1))
+    };
+    let inside = half - BOARD;
+    let mut parts = vec![
+        part((-inside, if to_other.is_some() { end } else { inside }), high - 0.07, (-inside, inside)),
+        part((-half, end), high, (-half, -inside)),
+        part((-half, end), high, (inside, half)),
+        // Lower, so that they don't flicker at the corners.
+        part((-half, -inside), high - 0.02, (-inside, inside)),
+    ];
+    if to_other.is_none() {
+        parts.push(part((inside, half), high - 0.02, (-inside, inside)));
+    }
+    parts
+}
+
+/// Those in a small one.
+pub fn eggs_on_straw(count: u8) -> impl Iterator<Item = Part> {
+    let up = Vec3::Y * 0.03;
+    eggs(count).map(move |part| Part::new(part.min + up, part.max + up))
+}
+
+/// How thick the boards of those are.
+const BOARD: f32 = 0.07;
 
 /// How a door hangs.
 pub struct Hung {

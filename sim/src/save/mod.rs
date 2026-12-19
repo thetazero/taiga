@@ -236,6 +236,7 @@ fn animals(all: &[Animal]) -> Vec<SavedAnimal> {
         food: a.food,
         hibernating: a.hibernating,
         asleep: a.asleep,
+        bed: a.bed,
         life: life(a.life),
         carries: a.carries.map(|b| b.name().into()),
         dead_for: a.dead_for,
@@ -618,7 +619,7 @@ impl Sim {
             (animal.food, animal.hibernating, animal.asleep) = (a.food, a.hibernating, a.asleep);
             (animal.pos, animal.previous_pos, animal.yaw, animal.health) =
                 (a.pos.into(), a.pos.into(), a.yaw, a.health);
-            animal.life = self.load_life(&a.life);
+            (animal.life, animal.bed) = (self.load_life(&a.life), a.bed);
             animal.carries = carried(&a.carries, unclear);
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());

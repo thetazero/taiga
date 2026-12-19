@@ -40,6 +40,7 @@ mod menu;
 mod mesh;
 mod mixer;
 mod models;
+mod needs;
 mod precipitation;
 mod render;
 mod scenes;

@@ -147,6 +147,17 @@ blocks! {
     BedHeadEast = "head of a bed to the east",
     BedHeadSouth = "head of a bed to the south",
     BedHeadWest = "head of a bed to the west",
+    /// Straw for a tame goose to sleep on, which is also its nest: see `beds`. In order.
+    SmallBed = "small animal bed",
+    SmallBed1 = "small animal bed with an egg",
+    SmallBed2 = "small animal bed with 2 eggs",
+    SmallBed3 = "small animal bed with 3 eggs",
+    SmallBed4 = "small animal bed with 4 eggs",
+    /// Half of one for a tame deer, by which way the other half is: in the order of `WAYS`. The first is also the item.
+    LargeBed = "large animal bed",
+    LargeBedEast = "large animal bed to the east",
+    LargeBedSouth = "large animal bed to the south",
+    LargeBedWest = "large animal bed to the west",
     /// Holds one kind of anything. What's in it is in `Sim::crates`.
     Crate = "spruce crate",
     /// Rawhide in a frame. Light gets through, but it can't be seen through.
@@ -1011,6 +1022,8 @@ impl Block {
             Some(shapes) if self.is_stairs() => shapes.stairs[0],
             Some(shapes) => shapes.slabs[0],
             None if self.bed().is_some() => Block::Bed,
+            None if self.is_small_bed() => Block::SmallBed,
+            None if self.large_bed().is_some() => Block::LargeBed,
             None if self.is_door() => Block::Door,
             None if self == Block::OpenGate => Block::Gate,
             None if self == Block::LitTable => Block::Table,
@@ -1104,6 +1117,7 @@ impl Block {
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug
+            || self.is_animal_bed()
             || self.is_ladder()
             || self.is_plant()
             || self.is_thin_snow())
@@ -1414,7 +1428,7 @@ impl Block {
 
     /// Whether it only lies on a floor, which has to be level, and comes off when that's gone.
     pub(crate) fn needs_floor(self) -> bool {
-        self.is_campfire() || self.rails().is_some() || self == Block::Rug
+        self.is_campfire() || self.rails().is_some() || self == Block::Rug || self.is_animal_bed()
     }
 
     /// Whether it's made by cave spiders.
@@ -1508,6 +1522,7 @@ impl Block {
             || self.torch().is_some()
             || self.rails().is_some()
             || self == Block::Rug
+            || self.is_animal_bed()
             || self.turner().is_some()
             || self.is_ladder()
             || self.shelf().is_some()
