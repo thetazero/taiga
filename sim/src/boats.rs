@@ -21,6 +21,10 @@ pub const WIDEST: usize = 4;
 /// How deep the hull is, in blocks, and how high its floor is.
 pub const DEPTH: f32 = 0.6;
 pub const FLOOR: f32 = 0.1;
+/// How much higher the tips are.
+const SHEER: f32 = 0.22;
+/// How deep it's pushed at most, of how deep the hull is. It's more than all of it, so that the water gets in.
+const DEEPEST: f32 = 1.1;
 /// How far apart things in it are, inside of its sides, which slant.
 const APART: f32 = 0.72;
 /// How wide and high each block of it is to what it bumps into.
@@ -38,7 +42,9 @@ const ONE_TIPS: f32 = 0.12;
 /// How far that makes one lean that's a block wide, in radians. Wider ones lean less, so that their sides stay out of
 /// the water.
 const LEANS: f32 = 2.4;
-/// Seconds that it takes to fill with water, if it's overloaded, and through each torn hide. And to be dry again,
+/// How far one leans that tips over, in radians: enough for a side to go under, however wide it is.
+const TIPPED: f32 = 1.0;
+/// Seconds that it takes to fill with water, if a side is under it, and through each torn hide. And to be dry again,
 /// afloat and on land.
 const FILLS: f32 = 15.0;
 const LEAKS: f32 = 45.0;
@@ -337,13 +343,56 @@ impl Boat {
         self.sections.iter().map(section).sum::<f32>() + self.loads().map(|l| l.1).sum::<f32>()
     }
 
-    /// The weight at which its sides are level with the water.
+    /// The top of its right side along a section: at the front, middle and back of that. The left one is the same.
+    pub fn rim(&self, section: usize) -> [Vec3; 3] {
+        let half = |i: usize| {
+            let width = self.sections[i].width as f32 / 2.0;
+            if self.is_end(i) { width.min(0.36) } else { width }
+        };
+        let z = self.along(section);
+        let edge = |other: Option<usize>, z: f32| match other.filter(|&o| o < self.len()) {
+            Some(o) if self.sections[o].width > 0 => Vec3::new((half(section) + half(o)) / 2.0, DEPTH, z),
+            Some(_) => Vec3::new(half(section), DEPTH, z),
+            None => Vec3::new(0.03, DEPTH + SHEER, z),
+        };
+        let top = if self.is_end(section) { DEPTH + 0.3 * SHEER } else { DEPTH };
+        let middle = Vec3::new(half(section), top, z);
+        [edge(section.checked_sub(1), z - 0.5), middle, edge(Some(section + 1), z + 0.5)]
+    }
+
+    /// Whether the top of a side is under the water that's there, leaning as it does now, so that water comes in over it.
+    fn is_side_under(&self, world: &World) -> bool {
+        (0..self.len()).any(|i| {
+            let Some(p) = self.water_at(world, i) else { return false };
+            let top = p.y as f32 + world.fill(p);
+            let mut rim = self.rim(i).into_iter().flat_map(|p| [p, p.with_x(-p.x)]);
+            rim.any(|p| self.place(p).y < top)
+        })
+    }
+
+    /// Whether its load is so uneven that it tips over.
+    fn tips(&self) -> bool {
+        self.afloat && self.imbalance().x.abs() > TIPS
+    }
+
+    /// How far it leans in the end, with its load as it is.
+    fn leans_to(&self) -> Vec2 {
+        if !self.afloat {
+            return Vec2::ZERO;
+        }
+        let uneven = self.imbalance();
+        let widest = self.sections.iter().map(|s| s.width).max().unwrap_or(0).max(1) as f32;
+        let right = if self.tips() { TIPPED * uneven.x.signum() } else { uneven.x * LEANS / widest };
+        Vec2::new(right, uneven.y.clamp(-0.3, 0.3) * 0.3)
+    }
+
+    /// The weight at which its sides are level with the water, if it doesn't lean.
     pub fn bears(&self) -> f32 {
         let section = |i: usize| if self.is_end(i) { END_BEARS } else { BEARS * self.sections[i].width as f32 };
         (0..self.len()).map(section).sum()
     }
 
-    /// How loaded it is. At 1, it starts to sink.
+    /// How loaded it is. Over 1, it sinks, and sooner if it leans.
     pub fn burden(&self) -> f32 {
         self.weight() / self.bears().max(1.0)
     }
@@ -473,8 +522,8 @@ impl Boat {
         let wanted = match surface {
             Some((top, _)) if self.pos.y < top => {
                 self.falling = 0.0;
-                let draft = DEPTH * self.burden().clamp(SHALLOWEST / DEPTH, 1.0);
-                let sits = draft + (DEPTH - draft) * 0.8 * self.water;
+                let draft = DEPTH * self.burden().clamp(SHALLOWEST / DEPTH, DEEPEST);
+                let sits = draft + (DEPTH - draft).max(0.0) * 0.8 * self.water;
                 let up = if self.water >= 1.0 { -SINKS } else { (top - sits - self.pos.y) * 3.0 };
                 up.clamp(-RISES, RISES) * TICK
             }
@@ -498,12 +547,11 @@ impl Boat {
             return;
         }
         let torn = self.sections.iter().filter(|s| s.hull == Some(Hull::Torn)).count() as f32;
-        let tipped = self.afloat && self.imbalance().x.abs() > TIPS;
-        if !self.is_whole() || tipped {
+        let is_under = self.is_side_under(world);
+        if !self.is_whole() || (is_under && self.tips()) {
             self.water = 1.0;
         } else if self.water < 1.0 {
-            let overloaded = f32::from(u8::from(self.burden() > 1.0));
-            let gets_in = overloaded / FILLS + torn / LEAKS;
+            let gets_in = f32::from(u8::from(is_under)) / FILLS + torn / LEAKS;
             let by = if gets_in > 0.0 { gets_in } else { -1.0 / DRIES };
             self.water = (self.water + by * TICK).clamp(0.0, 1.0);
         }
@@ -573,10 +621,7 @@ impl Boat {
         self.rise_out(world);
         self.settle(world);
         self.fill(world);
-        let uneven = if self.afloat { self.imbalance() } else { Vec2::ZERO };
-        let widest = self.sections.iter().map(|s| s.width).max().unwrap_or(0).max(1) as f32;
-        let lean = Vec2::new(uneven.x.clamp(-TIPS, TIPS) * LEANS / widest, uneven.y.clamp(-0.3, 0.3) * 0.3);
-        self.lean += (lean - self.lean) * ease * 0.5;
+        self.lean += (self.leans_to() - self.lean) * ease * 0.5;
         if !self.is_whole() {
             self.dragged = None;
             return (false, false);
@@ -1485,6 +1530,78 @@ mod tests {
             assert_eq!((sim.boats.len(), sim.world.at(p)), (usize::from(laid), Some(left)), "{block:?}");
         }
         assert_eq!(sim.boats[0].pos.floor().as_ivec3(), p);
+    }
+
+    /// One that has settled in water this deep, with these weights in it, and the lowest that its sides were over the
+    /// water until it began to sink, if it did.
+    fn settled(widths: &[usize], depth: i32, loads: &[(Vec3, f32)]) -> (Boat, f32) {
+        let mut sim = crate::made::sim(1, 1);
+        let p = IVec3::Y * (crate::made::GROUND + 20);
+        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+            for y in -4..0 {
+                sim.world.set(p + IVec3::new(x, y, z), if y < -depth { Block::Stone } else { Block::Water });
+            }
+        }
+        let top = p.y as f32 - 1.0 + sim.world.fill(p - IVec3::Y);
+        let mut boat = Boat::at(Vec3::new(0.5, top - 0.3, 0.5), 0.0);
+        let section = |&width: &usize| Section { width, hull: Some(Hull::Wood), ..Section::default() };
+        boat.sections = widths.iter().map(section).collect();
+        boat.bears_players = loads.to_vec();
+        let mut lowest = f32::MAX;
+        for _ in 0..30 * TICK_RATE as u32 {
+            boat.tick(&sim.world, &Input::default());
+            if boat.water >= 1.0 {
+                break;
+            }
+            let rim = (0..boat.len()).flat_map(|i| boat.rim(i)).flat_map(|p| [p, p.with_x(-p.x)]);
+            lowest = rim.map(|p| boat.place(p).y - top).fold(lowest, f32::min);
+        }
+        (boat, lowest)
+    }
+
+    #[test]
+    fn they_sink_once_a_side_is_under_water_and_not_before() {
+        const WIDE: [usize; 5] = [1, 2, 2, 2, 1];
+        const LONG: [usize; 10] = [1; 10];
+        let at = |x: f32, z: f32, weight: f32| (Vec3::new(x, FLOOR, z), weight);
+        for (what, widths, loads, sinks) in [
+            ("nothing", &WIDE[..], vec![], false),
+            ("level", &WIDE, vec![at(0.0, 0.0, 150.0)], false),
+            ("level, too much", &WIDE, vec![at(0.0, 0.0, 330.0)], true),
+            ("a bit to the right", &WIDE, vec![at(0.4, 0.0, 60.0)], false),
+            // Less than it bears, but it leans.
+            ("right", &WIDE, vec![at(0.0, 0.0, 130.0), at(0.4, 0.0, 60.0), at(0.4, 1.0, 60.0)], true),
+            ("left", &WIDE, vec![at(0.0, 0.0, 130.0), at(-0.4, 0.0, 60.0), at(-0.4, 1.0, 60.0)], true),
+            ("stern", &LONG, vec![at(0.0, 3.0, 250.0)], true),
+            ("bow", &LONG, vec![at(0.0, -3.0, 250.0)], true),
+            ("as much, level", &LONG, vec![at(0.0, 0.0, 250.0)], false),
+            // It rolls over.
+            ("all on a side", &WIDE, vec![at(0.9, 0.0, 40.0), at(0.9, 1.0, 40.0), at(0.9, -1.0, 40.0)], true),
+        ] {
+            let (boat, lowest) = settled(widths, 4, &loads);
+            let burden = boat.burden();
+            assert_eq!(boat.water >= 1.0, sinks, "{what}: {burden}, {lowest}");
+            assert_eq!(lowest < 0.0, sinks, "{what} looks like it: {burden}, {lowest}");
+            assert_eq!(burden > 1.0, what == "level, too much", "{what}: {burden}");
+        }
+    }
+
+    #[test]
+    fn overloaded_ones_that_lie_on_the_bottom_stay_dry_if_their_sides_stick_out() {
+        // A cell of water isn't quite full, and stones under it hold the boat up.
+        let mut sim = crate::made::sim(1, 1);
+        let p = IVec3::Y * (crate::made::GROUND + 20);
+        for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
+            sim.world.set(p + IVec3::new(x, -1, z), Block::Stone);
+            sim.world.set(p + IVec3::new(x, 0, z), Block::Water);
+            sim.world.set_fill(p + IVec3::new(x, 0, z), Some(5));
+        }
+        let mut boat = Boat::at(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5), 0.0);
+        boat.sections = vec![Section { width: 1, hull: Some(Hull::Wood), ..Section::default() }; 3];
+        boat.bears_players = vec![(Vec3::ZERO, 200.0)];
+        (0..20 * TICK_RATE as u32).for_each(|_| _ = boat.tick(&sim.world, &Input::default()));
+        assert!(boat.burden() > 1.0 && boat.on_ground);
+        assert_eq!(boat.water, 0.0);
     }
 
     #[test]
