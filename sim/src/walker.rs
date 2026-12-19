@@ -114,7 +114,7 @@ impl Walker {
     }
 
     pub(crate) fn body(&self) -> Body {
-        Body { pos: self.pos, width: WIDTH, height: STOOPS, sinks: 0 }
+        Body { pos: self.pos, width: WIDTH, height: STOOPS, sinks: 0, fits_flaps: false }
     }
 
     fn middle(&self) -> Point {

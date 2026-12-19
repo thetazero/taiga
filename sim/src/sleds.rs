@@ -397,7 +397,7 @@ impl Sled {
     pub(crate) fn body(&self) -> Body {
         let height = if self.is_high() { RIDDEN_HEIGHT } else { HEIGHT };
         let width = if self.kind.couples() { CAR_WIDTH } else { WIDTH };
-        Body { pos: self.pos, width, height, sinks: 0 }
+        Body { pos: self.pos, width, height, sinks: 0, fits_flaps: false }
     }
 
     /// The same for what's on rails, as it rolls off their end. What's beside those is up to `trains`.
@@ -427,7 +427,13 @@ impl Sled {
 
     /// Whether there's room for the head of someone in it, if it's there.
     fn has_headroom(&self, world: &World, pos: Point) -> bool {
-        let head = Body { pos: pos + Vec3::Y * (RIDDEN_HEIGHT - HEAD), width: HEAD, height: HEAD, sinks: 0 };
+        let head = Body {
+            pos: pos + Vec3::Y * (RIDDEN_HEIGHT - HEAD),
+            width: HEAD,
+            height: HEAD,
+            sinks: 0,
+            fits_flaps: false,
+        };
         head.touched(world).is_empty()
     }
 

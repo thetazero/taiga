@@ -885,7 +885,7 @@ impl Animal {
 
     pub(crate) fn body(&self) -> Body {
         let (width, height) = self.size();
-        Body { pos: self.pos, width, height, sinks: 0 }
+        Body { pos: self.pos, width, height, sinks: 0, fits_flaps: self.fits_flaps() }
     }
 
     /// How far off it notices things, of what it does while it's awake.
