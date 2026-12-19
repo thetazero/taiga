@@ -2,9 +2,10 @@
 
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
+use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::ecology::{AreaPos, TREE_REGROWS};
 use crate::generate::{Species, TREE_CELL, Tree};
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::noise::place_hash01;
 use crate::paths::center;
 use crate::places::{PlaceSet, Places, same};
@@ -157,19 +158,27 @@ impl Forage {
         self.taken.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|t| t.contains(&p))
     }
 
+    /// Whether it's known what grows in a chunk.
+    #[cfg(test)]
+    pub fn grows_in(&self, pos: ChunkPos) -> bool {
+        self.plants.contains_key(&pos) || self.trees.contains_key(&pos)
+    }
+
     fn is_stripped(&self, p: IVec3) -> bool {
         self.stripped.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|t| t.contains(&p))
     }
+}
 
-    /// Forget what isn't loaded. `changed` is whether a chunk is saved.
-    pub fn unload(&mut self, loaded: impl Fn(&ChunkPos) -> bool, changed: impl Fn(&ChunkPos) -> bool) {
-        self.trees.retain(|pos, _| loaded(pos));
-        self.stripped.retain(|pos, _| loaded(pos));
-        self.taken.retain(|pos| loaded(pos) || changed(pos));
+impl ChunkListener for Forage {
+    fn hear(&mut self, events: &[ChunkEvent]) {
+        let gone: HashSet<_> = gone(events).map(|(pos, _)| pos).collect();
+        if gone.is_empty() {
+            return;
+        }
         let (left_behind, plants) = (&mut self.left_behind, &self.plants);
         self.bitten.retain(|p, (is_tree, _)| {
             let pos = ChunkPos::of_block(p.x, p.z);
-            let stays = loaded(&pos);
+            let stays = !gone.contains(&pos);
             if !stays {
                 let growth = plants.get(&pos).and_then(|all| all.iter().find(|g| same(g.p, *p)));
                 let plant = growth.map_or(Plant::Grass, |g| Plant::of(g.block));
@@ -177,7 +186,10 @@ impl Forage {
             }
             stays
         });
-        self.plants.retain(|pos, _| loaded(pos));
+        // The plants were needed for that.
+        let kept: [&mut dyn ChunkListener; 4] =
+            [&mut self.plants, &mut self.trees, &mut self.stripped, &mut self.taken];
+        kept.into_iter().for_each(|kept| kept.hear(events));
     }
 }
 

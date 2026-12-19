@@ -4,10 +4,11 @@ use crate::light::{Level, Lights};
 use crate::mesh::{Lit, Vertex, add_box, add_log, wave};
 use crate::textures::{COLLAR, FUR};
 use crate::thermal;
-use crate::{dragons, spiders};
-use glam::{Mat3, Vec3};
+use crate::{dragons, spiders, walker};
+use glam::{IVec3, Mat3, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
+use taiga_sim::shape::Flap;
 use taiga_sim::sleds::Puller;
 use taiga_sim::{Animal, Sim, TICK};
 
@@ -619,8 +620,8 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
             (2.0, 1.1, 2.2, 3.6),
             SALAMANDER,
         ),
-        // They're in parts that bend: see `dragons` and `spiders`.
-        Kind::IceDragon | Kind::CaveSpider => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
+        // They're in parts that bend: see `dragons`, `spiders` and `walker`.
+        Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker => (&[], (0.0, 0.0, 0.0, 0.0), PALE),
     }
 }
 
@@ -772,6 +773,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Bat => (1.4, 4.2),
         Kind::Beetle => (4.9, 5.2),
         Kind::Salamander => (2.2, 2.6),
+        Kind::FrostWalker => (3.8, 28.0),
     }
 }
 
@@ -794,7 +796,7 @@ fn lies(kind: Kind) -> f32 {
         Kind::Eagle => 1.8,
         Kind::Beetle => 1.4,
         Kind::Salamander => 0.8,
-        Kind::IceDragon | Kind::CaveSpider | Kind::Bat => 0.0,
+        Kind::IceDragon | Kind::CaveSpider | Kind::Bat | Kind::FrostWalker => 0.0,
     }
 }
 
@@ -895,7 +897,7 @@ fn head(kind: Kind) -> std::ops::RangeInclusive<usize> {
         Kind::Bat => 2..=5,
         Kind::Beetle => 6..=14,
         Kind::Salamander => 2..=5,
-        Kind::IceDragon | Kind::CaveSpider => 0..=0,
+        Kind::IceDragon | Kind::CaveSpider | Kind::FrostWalker => 0..=0,
     }
 }
 
@@ -972,12 +974,29 @@ pub fn redness(animal: &Animal) -> f32 {
     (hurt * BLOODY).max(1.0 - animal.since_hit / FLASH).max(CUT * animal.cut)
 }
 
+/// The light that an animal is in. There's none in the cell of a flap, so it goes from that on one side to that on the
+/// other as one walks through.
+fn level_at(sim: &Sim, lights: &Lights, at: Vec3) -> Level {
+    let cell = at.floor().as_ivec3();
+    let block = |p: IVec3| sim.world.at(p).unwrap_or_default();
+    if !block(cell).is_flap() {
+        return lights.at(at);
+    }
+    let out = Flap::new(|to| block(cell + to)).out().as_vec3();
+    let (from, to) = (lights.at(at - out), lights.at(at + out));
+    let far = (at - at.floor()).dot(out);
+    Level { sky: from.sky + (to.sky - from.sky) * far, fire: from.fire + (to.fire - from.fire) * far }
+}
+
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal, t: f32) {
     if animal.kind == Kind::IceDragon {
         return dragons::paint_one(out, sim, lights, animal, t);
     }
     if animal.kind == Kind::CaveSpider {
         return spiders::paint_one(out, sim, lights, animal, t);
+    }
+    if animal.kind == Kind::FrostWalker {
+        return walker::paint_one(out, lights, animal, t);
     }
     let start = out.len();
     let mut pos = animal.previous_pos.lerp(animal.pos, t).raw();
@@ -1005,7 +1024,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
     let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
     // In the cell that its feet are in, even if they've sunk a bit.
-    let light = Lit { shade, level: lights.at(pos + Vec3::Y * 0.1) };
+    let light = Lit { shade, level: level_at(sim, lights, pos + Vec3::Y * 0.1) };
     let ground = pos.with_y(sim.world.on_snow(pos.into()));
     pos += aside * size + Vec3::Y * ((ground.y - pos.y) * fallen + roll.sin() * half * size / 16.0);
     let mut level = turn * Mat3::from_rotation_z(roll * side);

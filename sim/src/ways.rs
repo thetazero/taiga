@@ -1,7 +1,7 @@
 //! Where in the whole world animals can go: what's land to those that walk, and water to those that swim.
 //!
-//! It's known by chunk. At first that's a guess from the seed, for each square of 4 by 4 chunks, without rivers and ponds:
-//! most of those are too narrow to stop anyone. Chunks that were generated are looked at instead, and those that were changed
+//! It's known by chunk. At first that's a guess from the seed: big lakes and the ocean for each square of 4 by 4 chunks, and
+//! then rivers and the lakes and ponds that they go through. Rivers are too narrow to stop anyone who walks. Chunks that were generated are looked at instead, and those that were changed
 //! are again when they're evicted, so what players build and dig counts. Loaded ones aren't kept up to date: the animals
 //! there are real, and find out for themselves.
 //!
@@ -10,9 +10,10 @@
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::fish::DEPTH;
-use crate::overview::overview;
+use crate::overview::{overview, share};
 use crate::torus::AROUND;
 use crate::{Block, Land};
+use glam::IVec2;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
@@ -70,13 +71,33 @@ impl Ways {
     pub fn guess(land: &Land) -> Self {
         let mut ways = Self::all_land();
         let squares = CHUNKS / SQUARE;
-        let deep =
-            overview((squares as usize, squares as usize), &AtomicBool::new(false), |p| land.seems_deep(p.x, p.y));
-        for (i, _) in deep.expect("it isn't cancelled").into_iter().enumerate().filter(|(_, deep)| *deep) {
-            let corner = |i: i32| i * SQUARE - CHUNKS / 2;
-            let (x, z) = (corner(i as i32 % squares), corner(i as i32 / squares));
-            let square = (0..SQUARE).flat_map(|dx| (0..SQUARE).map(move |dz| ChunkPos::new(x + dx, z + dz)));
-            square.for_each(|pos| ways.set(pos, false, true));
+        let look = |p: IVec2| land.seems_deep(p.x, p.y);
+        let never = AtomicBool::new(false);
+        let deep = overview((squares as usize, squares as usize), &never, look).expect("it isn't cancelled");
+        let is_deep = |x: i32, z: i32| deep[(z.rem_euclid(squares) * squares + x.rem_euclid(squares)) as usize];
+        let corner = |i: i32| i * SQUARE - CHUNKS / 2;
+        let chunks = |x: i32, z: i32| {
+            (0..SQUARE).flat_map(move |dx| (0..SQUARE).map(move |dz| ChunkPos::new(corner(x) + dx, corner(z) + dz)))
+        };
+        let is_shore = |x: i32, z: i32| (-1..=1).any(|dx| (-1..=1).any(|dz| is_deep(x + dx, z + dz) != is_deep(x, z)));
+        let all = || (0..squares).flat_map(|z| (0..squares).map(move |x| (x, z)));
+        all()
+            .filter(|&(x, z)| is_deep(x, z))
+            .for_each(|(x, z)| chunks(x, z).for_each(|pos| ways.set(pos, false, true)));
+        // Along shores, each chunk is looked at.
+        let shores: Vec<_> = all().filter(|&(x, z)| is_shore(x, z)).flat_map(|(x, z)| chunks(x, z)).collect();
+        let wet = share(shores.len(), &never, |i| {
+            // The middles of its quarters.
+            let [near, far] = [SIZE / 4, SIZE * 3 / 4];
+            let spots = [(near, near), (near, far), (far, near), (far, far)];
+            spots.iter().filter(|(x, z)| look(IVec2::new(shores[i].x * SIZE + x, shores[i].z * SIZE + z))).count()
+        });
+        for (pos, wet) in shores.iter().zip(wet.expect("it isn't cancelled")) {
+            ways.set(*pos, wet < 4, wet > 0);
+        }
+        for deep in land.also_deep() {
+            deep.some.iter().for_each(|pos| ways.swim.set(index(*pos), true));
+            deep.all.iter().for_each(|pos| ways.walk.set(index(*pos), false));
         }
         ways
     }
@@ -178,19 +199,21 @@ impl WaysNow {
 }
 
 impl ChunkListener for WaysNow {
-    fn hear(&mut self, event: &ChunkEvent) {
+    fn hear(&mut self, events: &[ChunkEvent]) {
         // Until somebody asks, there's nothing to keep up to date.
         if self.ways.is_none() && self.job.is_none() {
             return;
         }
-        let (pos, chunk) = match event {
-            ChunkEvent::Generated(pos) => (*pos, Arc::new(self.land.chunk(*pos))),
-            ChunkEvent::Evicted { pos, chunk, changed: true } => (*pos, chunk.clone()),
-            ChunkEvent::Loaded(_) | ChunkEvent::Evicted { .. } => return,
-        };
-        match &mut self.ways {
-            Some(ways) => ways.see(pos, &chunk),
-            None => self.seen.push((pos, chunk)),
+        for event in events {
+            let (pos, chunk) = match event {
+                ChunkEvent::Generated(pos) => (*pos, Arc::new(self.land.chunk(*pos))),
+                ChunkEvent::Evicted { pos, chunk, changed: true } => (*pos, chunk.clone()),
+                ChunkEvent::Loaded(_) | ChunkEvent::Evicted { .. } | ChunkEvent::Noted { .. } => continue,
+            };
+            match &mut self.ways {
+                Some(ways) => ways.see(pos, &chunk),
+                None => self.seen.push((pos, chunk)),
+            }
         }
     }
 }
@@ -254,7 +277,7 @@ mod tests {
             while !world.is_settled() {
                 world.stream(&[to]);
             }
-            world.chunks.take_events().iter().for_each(|event| now.hear(event));
+            now.hear(&world.chunks.take_events());
             now.get(&world.chunks, true).unwrap().can_walk(here)
         };
         assert!(!go(&mut world, here));

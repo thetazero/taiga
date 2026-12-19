@@ -7,7 +7,7 @@ use crate::fish::DEPTH;
 use crate::generate::{self, Tree, WATER_LEVEL};
 use crate::lairs::{self, Lair};
 use crate::land::Made;
-use crate::rivers::{self, Run, Spring, Stretch};
+use crate::rivers::{self, Deep, Run, Spring, Stretch};
 use crate::{Block, lakes, rock};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -29,6 +29,10 @@ pub(crate) trait Terrain: Send + Sync {
     /// Whether there's deep water, as far as can be told quickly: rivers and ponds may be left out.
     fn seems_deep(&self, x: i32, z: i32) -> bool {
         self.ground(x, z) <= self.level(x, z) - DEPTH
+    }
+    /// Where that leaves out deep water, in the whole world. It takes several seconds.
+    fn also_deep(&self) -> Vec<Deep> {
+        Vec::new()
     }
     /// The tree in a tree cell, if there is one.
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree>;
@@ -86,6 +90,10 @@ impl Terrain for Generated {
 
     fn seems_deep(&self, x: i32, z: i32) -> bool {
         generate::glimpse(self.0, x, z).height as i32 <= WATER_LEVEL - DEPTH
+    }
+
+    fn also_deep(&self) -> Vec<Deep> {
+        rivers::all_deep(self.0)
     }
 
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {

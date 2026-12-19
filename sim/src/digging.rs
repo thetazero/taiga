@@ -282,6 +282,7 @@ mod tests {
             ClayBricks,
             CoalSeam,
             Door,
+            Flap,
             Window,
             Glass,
             Fence,

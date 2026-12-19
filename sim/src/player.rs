@@ -436,7 +436,7 @@ impl Player {
 
     pub(crate) fn body(&self) -> Body {
         let height = HEIGHT - CROUCHES * self.crouched;
-        Body { pos: self.pos, width: WIDTH, height, sinks: load::sinks(self.load) }
+        Body { pos: self.pos, width: WIDTH, height, sinks: load::sinks(self.load), fits_flaps: false }
     }
 
     /// Whether something is where their head would be if they stood up, so that they can't.

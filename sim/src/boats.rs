@@ -425,7 +425,7 @@ impl Boat {
             for n in 0..s.width.max(1) {
                 let across = n as f32 - (s.width.max(1) as f32 - 1.0) / 2.0;
                 let pos = self.pos + turn * Vec3::new(across, 0.0, self.along(i));
-                bodies.push((i, Body { pos, width: WIDTH, height: HEIGHT, sinks: 0 }));
+                bodies.push((i, Body { pos, width: WIDTH, height: HEIGHT, sinks: 0, fits_flaps: false }));
             }
         }
         bodies
@@ -900,7 +900,7 @@ impl Boat {
     /// Add a piece of keel. Returns whether there's room.
     fn lengthen(&mut self, world: &World, at_bow: bool) -> bool {
         let pos = self.next(at_bow);
-        let body = Body { pos: pos + Vec3::Y * GAP, width: WIDTH, height: 0.4, sinks: 0 };
+        let body = Body { pos: pos + Vec3::Y * GAP, width: WIDTH, height: 0.4, sinks: 0, fits_flaps: false };
         if self.len() >= LONGEST || !body.touched(world).is_empty() {
             return false;
         }

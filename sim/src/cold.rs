@@ -92,7 +92,7 @@ mod tests {
 
     #[test]
     fn what_stays_in_deadly_cold_dies() {
-        for kind in Kind::ALL.into_iter().filter(|k| !k.swims()) {
+        for kind in Kind::ALL.into_iter().filter(|&k| !k.swims() && k != Kind::FrostWalker) {
             let stands = kind.species().stands;
             let out = |colder: f32| after_a_day(kind, stands - colder, 0.0, false, false);
             assert_eq!(out(0.0), 1.0, "{kind:?}");

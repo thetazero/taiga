@@ -549,6 +549,8 @@ impl World {
         let pos = ChunkPos::of_block(p.x, p.z);
         if let Some(fill) = fill {
             self.fills.or_default(pos).insert(p, fill);
+            // Rivers get there from afar.
+            self.chunks.note(pos);
         } else if let Some(fills) = self.fills.get_mut(&pos) {
             fills.remove(&p);
         }

@@ -1,4 +1,5 @@
-//! What tame animals are missing, on a sign over their heads: a picture of the bed that one without any needs.
+//! What tame animals are missing, on a sign over their heads: a picture of hay if one is hungry, and otherwise of the bed
+//! that one without any needs.
 
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
@@ -14,9 +15,10 @@ const OVER: f32 = 0.65;
 const SIGN: Vec3 = Vec3::new(0.21, 0.21, 0.01);
 const PICTURE: f32 = 0.34;
 
-/// What an animal needs, if anything.
+/// What an animal needs most, if anything.
 fn need(animal: &Animal) -> Option<Item> {
-    animal.kind.needs_bed().filter(|_| animal.wants_bed()).map(Item::Block)
+    let bed = || animal.kind.needs_bed().filter(|_| animal.wants_bed()).map(Item::Block);
+    animal.wants_food().then_some(Item::Fiber).or_else(bed)
 }
 
 /// They face the eye.
@@ -47,16 +49,33 @@ mod tests {
     use taiga_sim::Block;
     use taiga_sim::animals::Kind;
 
+    fn of(kind: Kind, tame: bool, food: f32) -> Animal {
+        let mut animal = Animal::at(kind, Vec3::ZERO);
+        (animal.life.tame, animal.food) = (tame, food);
+        animal
+    }
+
     #[test]
     fn only_tame_ones_without_a_bed_need_one() {
-        let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
-        assert_eq!(need(&deer), None);
-        deer.life.tame = true;
+        assert_eq!(need(&of(Kind::Deer, false, 0.8)), None);
+        let mut deer = of(Kind::Deer, true, 0.8);
         assert_eq!(need(&deer), Some(Item::Block(Block::LargeBed)));
         deer.health = 0.0;
         assert_eq!(need(&deer), None);
-        let mut goose = Animal::at(Kind::Goose, Vec3::ZERO);
-        goose.life.tame = true;
-        assert_eq!(need(&goose), Some(Item::Block(Block::SmallBed)));
+        assert_eq!(need(&of(Kind::Goose, true, 0.8)), Some(Item::Block(Block::SmallBed)));
+    }
+
+    #[test]
+    fn only_tame_ones_that_are_hungry_need_food_and_that_comes_first() {
+        for kind in [Kind::Deer, Kind::Goose] {
+            assert!(kind.likes(Item::Fiber));
+            assert_eq!(need(&of(kind, false, 0.1)), None, "it's wild");
+            let mut animal = of(kind, true, 0.1);
+            assert_eq!(need(&animal), Some(Item::Fiber));
+            animal.food = 0.7;
+            assert_eq!(need(&animal), kind.needs_bed().map(Item::Block), "it has eaten");
+            (animal.food, animal.health) = (0.1, 0.0);
+            assert_eq!(need(&animal), None, "it's dead");
+        }
     }
 }

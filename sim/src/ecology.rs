@@ -140,13 +140,13 @@ const KINDS: usize = Kind::ALL.len();
 /// How land usually is on a day of the year: how many of each of `Kind::ALL` there are in the richest area, fish in one
 /// that's all water, or beavers in one with the most shore, songbirds in one that's full of the trees they live among,
 /// those that live in caves in one that's full of those, how many of its trees have their bark, and how well fed they are. Ice dragons come with their lairs,
-/// and cave spiders with their nests.
+/// cave spiders with their nests, and frost walkers with the cold.
 const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
     (
         0.0,
         [
             1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4, 0.0, 0.0,
-            5.0, 8.0, 0.8,
+            5.0, 8.0, 0.8, 0.0,
         ],
         0.7,
         0.9,
@@ -155,7 +155,7 @@ const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
         5.0,
         [
             1.2, 2.0, 0.65, 0.1, 0.8, 1.0, 1.3, 0.1, 8.0, 1.1, 0.22, 0.06, 1.6, 6.0, 0.5, 3.3, 1.6, 1.6, 1.4, 0.0, 0.0,
-            5.0, 8.0, 0.8,
+            5.0, 8.0, 0.8, 0.0,
         ],
         0.8,
         0.95,
@@ -164,7 +164,7 @@ const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
         14.0,
         [
             0.5, 0.8, 0.55, 0.1, 0.6, 0.7, 0.8, 0.1, 5.5, 0.9, 0.2, 0.06, 1.4, 6.0, 0.5, 2.7, 1.6, 1.6, 1.4, 0.0, 0.0,
-            5.0, 8.0, 0.8,
+            5.0, 8.0, 0.8, 0.0,
         ],
         0.5,
         0.5,
@@ -173,7 +173,7 @@ const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
         19.5,
         [
             0.25, 0.4, 0.3, 0.1, 0.5, 0.4, 0.5, 0.1, 4.5, 0.8, 0.18, 0.05, 0.8, 6.0, 0.5, 2.3, 1.6, 1.6, 1.4, 0.0, 0.0,
-            5.0, 8.0, 0.8,
+            5.0, 8.0, 0.8, 0.0,
         ],
         0.4,
         0.4,
@@ -182,7 +182,7 @@ const USUAL: [(f32, [f32; KINDS], f32, f32); 5] = [
         24.0,
         [
             1.1, 1.5, 0.6, 0.1, 0.6, 0.9, 1.1, 0.1, 7.0, 1.0, 0.2, 0.06, 1.5, 6.0, 0.5, 3.0, 1.6, 1.6, 1.4, 0.0, 0.0,
-            5.0, 8.0, 0.8,
+            5.0, 8.0, 0.8, 0.0,
         ],
         0.7,
         0.9,
@@ -211,6 +211,8 @@ impl Kind {
             Kind::Bat => 12.0,
             Kind::Beetle => 4.0,
             Kind::Salamander => 6.0,
+            // It isn't anywhere but near players.
+            Kind::FrostWalker => 0.0,
         }
     }
 
@@ -879,7 +881,7 @@ impl Ecology {
         }
         let past = Past::new(self.land.seed, time);
         let (counts, left, food) = usual(time);
-        let mut owed = Kind::ALL.map(|_| self.random.next());
+        let mut owed = Kind::ALL.map(|kind| if kind.multiplies() { self.random.next() } else { 0.0 });
         self.new.extend(&new);
         if salmon::run_at(time) {
             let is_new: HashSet<_> = new.iter().copied().collect();
@@ -1627,7 +1629,7 @@ impl Ecology {
                     continue;
                 }
                 for (kind, count) in Kind::ALL.into_iter().zip(counts) {
-                    if kind.lives_in_caves() {
+                    if kind.lives_in_caves() || !kind.multiplies() {
                         continue;
                     }
                     // It's asleep.
@@ -1838,7 +1840,7 @@ mod tests {
 
     #[test]
     fn they_grow_up_and_die_of_old_age() {
-        for kind in Kind::ALL {
+        for kind in Kind::ALL.into_iter().filter(|k| k.multiplies()) {
             let life = Life { age: 0.0, ..Life::default() };
             let (pos, health) = (Vec2::ZERO, life.health(kind));
             let mut e = Ecology::on(made::land(1));

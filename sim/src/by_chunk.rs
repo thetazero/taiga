@@ -83,9 +83,9 @@ impl<V: Clone> ByChunk<V> {
         Some(Arc::unwrap_or_clone(v))
     }
 
-    /// Forget the rest, which isn't saved anyway.
-    pub fn retain(&mut self, keep: impl Fn(&ChunkPos) -> bool) {
-        self.all.retain(|pos, _| keep(pos));
+    /// Let go of what isn't saved anyway.
+    pub fn forget(&mut self, pos: &ChunkPos) {
+        self.all.remove(pos);
     }
 
     /// Which chunks this changed for since this was last asked.

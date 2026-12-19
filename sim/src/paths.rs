@@ -43,6 +43,8 @@ const STANDS: f32 = 0.6;
 const AHEAD: f32 = 0.7;
 /// How many cells they go straight, at most.
 const STRAIGHT: usize = 8;
+/// How far someone may get from where a way to them ends for a digger to finish the block it's at.
+const KEEPS_DIGGING: f32 = 5.0;
 /// How close they come to the middle of a cell before they go on.
 const ARRIVES: f32 = 0.3;
 
@@ -61,6 +63,8 @@ pub(crate) struct Gait {
     wet: Option<u32>,
     /// How fast water can run for it to go in, in blocks per second, if that matters.
     stems: Option<f32>,
+    /// Whether it gets through animal flaps.
+    fits_flaps: bool,
     /// Whether it gets at what it wants also where it couldn't stand, like food in a crate.
     reaches_in: bool,
     /// Whether it lives under water, and whether it's a bird in the air.
@@ -140,6 +144,14 @@ impl Route {
         self.points.last().copied()
     }
 
+    /// Finish the block that it digs before it looks again, or it would begin another hole each time that who it's after
+    /// moves. Not if they're somewhere else by now.
+    pub fn keep_digging(&mut self, after: Point, ticks: u32) {
+        if self.end().is_some_and(|end| center(end).distance(after) < KEEPS_DIGGING) {
+            self.until = self.until.max(ticks + 2);
+        }
+    }
+
     /// Go on with it from here: where it goes next, and which way that is.
     pub fn go_on(&mut self, pos: Point) -> Option<(IVec3, Vec3)> {
         while let Some(p) = self.next() {
@@ -202,6 +214,9 @@ impl<'a> Ground<'a> {
         static TABLE: LazyLock<Table<(f32, bool)>> =
             LazyLock::new(|| Block::table(|b| (b.standing_height(), b.stands_in_snow())));
         let Some(block) = self.block(p).filter(|_| p.y >= 0) else { return 1.0 };
+        if self.gait.fits_flaps && block.is_flap() {
+            return 0.0;
+        }
         let (height, in_snow) = TABLE[block as usize];
         if in_snow { self.world.standing_height(p.x, p.y, p.z) } else { height }
     }
@@ -583,6 +598,10 @@ impl World {
             let up = (0..8).find(|y| !self.at(p + IVec3::Y * (y + 1)).is_some_and(Block::is_water));
             return p + IVec3::Y * up.unwrap_or(0);
         }
+        // Only what fits through it is in one.
+        if self.at(p).is_some_and(Block::is_flap) {
+            return p;
+        }
         // It may hang over an edge.
         Ground::new(self, &Gait::default()).start(pos, STANDS).unwrap_or(p)
     }
@@ -603,6 +622,7 @@ impl Animal {
         let stems = (self.kind == Kind::Rat && self.on_ground).then_some(RAIDS * SWIMS);
         Gait {
             tall: self.size().1,
+            fits_flaps: self.fits_flaps(),
             leaps: self.kind.leaps(),
             leaps_out: (jump - SLOWED).powi(2) / (2.0 * GRAVITY),
             wet,
@@ -635,7 +655,8 @@ impl Animal {
     fn can_get_over(&self, world: &World, way: Vec3) -> bool {
         let gait = self.gait();
         let ahead = (self.pos + way * (self.size().0 / 2.0 + 0.3)).floor().as_ivec3();
-        let top = |y: i32| y as f32 + world.standing_height(ahead.x, y, ahead.z);
+        let ground = Ground::new(world, &gait);
+        let top = |y: i32| y as f32 + ground.filled(ahead.with_y(y));
         let filled = |y: &i32| top(*y) > *y as f32;
         (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= gait.leaps)
     }
@@ -690,21 +711,6 @@ impl Animal {
     pub(crate) fn is_under_way(&self, aim: Aim) -> bool {
         self.next_to(aim).is_some()
     }
-}
-
-/// The way for a walker this wide and tall, that climbs so high, to something or at least closer. It's an error if it's
-/// somewhere that no way starts from.
-pub(crate) fn to_warmth(
-    world: &World,
-    at: (Point, f32),
-    (tall, climbs): (f32, f32),
-    to: Point,
-) -> Result<Option<Route>, ()> {
-    let gait = Gait { tall, leaps: climbs, leaps_out: climbs, wet: Some(30), ..Gait::default() };
-    let goals = PlaceSet::from_iter([world.cell_under(to)]);
-    let reach = Reach::look(world, &gait, at, &goals, MOST).ok_or(())?;
-    let end = reach.found.or_else(|| reach.closest(&goals));
-    Ok(end.map(|end| reach.route(world, &gait, Aim::Warmth, end, u32::MAX)))
 }
 
 impl Sim {
@@ -771,7 +777,13 @@ impl Sim {
         let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
         // Those that would work their way to something also get at it without.
         let reaches_in = through != Through::Snow;
-        let gait = Gait { through, fires, reaches_in, digs_up: aim == Aim::Player, ..animal.gait() };
+        let gait = Gait {
+            through,
+            fires,
+            reaches_in,
+            digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
+            ..animal.gait()
+        };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
         let reach = if goals.is_empty() { None } else { Reach::look(&self.world, &gait, at, &goals, MOST) };
         looks.set(looks.get() + reach.as_ref().map_or(0, |r| r.seen.len()));
@@ -794,6 +806,19 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+
+    #[test]
+    fn it_finishes_a_block_unless_who_it_is_after_is_gone() {
+        let end = IVec3::new(3, 20, 3);
+        let until = |after: IVec3| {
+            let mut route =
+                Route { points: vec![end], at: 0, from: center(end), aim: Aim::Prey, until: 10, arrives: true };
+            route.keep_digging(center(after), 50);
+            route.until
+        };
+        assert!(until(end + IVec3::X * 2) > 50);
+        assert_eq!(until(end + IVec3::X * 9), 10);
+    }
 
     #[test]
     fn nobody_steps_up_with_its_head_under_a_branch() {

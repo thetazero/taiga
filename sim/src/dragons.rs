@@ -249,13 +249,14 @@ impl Animal {
 
     /// All that can be hit of it. A dragon's neck and tail stick out far.
     pub(crate) fn bodies(&self) -> impl Iterator<Item = Body> {
-        let main = self.body();
+        let main = self.upright();
         let size = self.life.size(self.kind);
         let part = |ahead: f32, up: f32, width: f32, height: f32| Body {
             pos: self.pos + (self.facing() * ahead + Vec3::Y * up) * size,
             width: width * size,
             height: height * size,
             sinks: 0,
+            fits_flaps: false,
         };
         let parts = [part(1.25, 0.9, 0.7, 0.9), part(-1.3, 0.4, 0.7, 0.6)];
         let parts = parts.into_iter().filter(|_| self.kind == Kind::IceDragon);
@@ -285,8 +286,8 @@ impl Animal {
         Some((from, attack.way, stops.map_or(most, |s| s.enters.max(0.0))))
     }
 
-    /// The cold that it breathes.
-    pub(crate) fn cold(&self, world: &World) -> impl Iterator<Item = Warm> {
+    /// The cold that a dragon breathes.
+    pub(crate) fn breathes_cold(&self, world: &World) -> impl Iterator<Item = Warm> {
         let breath = self.breath(world);
         let heat = COLD * self.life.size(self.kind) / f32::from(COLDS);
         (0..COLDS).filter_map(move |i| {

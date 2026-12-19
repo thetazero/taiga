@@ -387,6 +387,8 @@ impl World {
             all.retain(|g| !same(g.column(), (x, z)));
             if all.is_empty() {
                 self.growing.remove(&pos);
+                // Nor does it have to be tended anymore, unless it's loaded or saved.
+                self.chunks.note(pos);
             }
         }
         for p in growing.blocks(&self.land).into_keys() {
@@ -736,10 +738,9 @@ impl Sim {
             self.everyone().filter(|p| !p.is_dead).map(|p| p.player.stands_at()).collect::<Vec<_>>().into_iter();
         let animals = self.animals.all.iter().map(|a| a.pos);
         self.world.bodies.clear();
-        let walkers = self.walkers.iter().map(|w| w.pos);
         let boats = self.boats.iter().flat_map(|b| b.bodies()).map(|(_, body)| body.pos);
         let sleds = self.sleds.iter().map(|s| s.pos);
-        self.world.bodies.extend(players.chain(animals).chain(walkers).chain(sleds).chain(boats));
+        self.world.bodies.extend(players.chain(animals).chain(sleds).chain(boats));
         self.world.tend_some();
     }
 
