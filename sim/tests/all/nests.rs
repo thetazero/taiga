@@ -2,7 +2,7 @@ use crate::common::{self, load};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::ecology::Ecology;
-use taiga_sim::nests::{CLUTCH, FLEDGES, HATCHES, Nest};
+use taiga_sim::nests::{CLUTCH, Egg, FLEDGES, HATCHES, Nest};
 use taiga_sim::species::Site;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, Crowd, DAY, Flat, Input, Item, Point, Sim};
@@ -18,9 +18,9 @@ fn wait(sim: &mut Sim, seconds: u32) {
     }
 }
 
-fn nest(kind: Kind, pos: impl Into<Flat>, eggs: usize, time: f64) -> Nest {
+fn nest(kind: Kind, pos: impl Into<Flat>, eggs: usize) -> Nest {
     let mut nest = Nest::new(kind, MOTHER.id, pos.into());
-    nest.eggs = vec![time; eggs];
+    nest.eggs = vec![Egg::default(); eggs];
     nest
 }
 
@@ -34,7 +34,7 @@ fn at_nest(kind: Kind, eggs: usize) -> (Sim, IVec3) {
     sim.animals.all.clear();
     common::settle(&mut sim);
     let near = sim.player.pos.xz() + Vec2::new(30.0, 0.0);
-    sim.animals.ecology.nests = vec![nest(kind, near, eggs, sim.time)];
+    sim.animals.ecology.nests = vec![nest(kind, near, eggs)];
     for _ in 0..60 {
         wait(&mut sim, 1);
         if let Some(p) = sim.animals.ecology.nests[0].place.filter(|p| sim.world.at(*p).is_some_and(Block::is_nest)) {
@@ -82,7 +82,8 @@ fn birds_lay_eggs_everywhere() {
         assert!(far > if few { 0 } else { 3 }, "{kind:?} {far}");
     }
     e.advance(&Vec2::ZERO.into(), 34.0 * DAY, &Crowd::default());
-    assert!(e.nests.is_empty(), "they're gone by winter");
+    assert!(e.nests.iter().all(|n| n.eggs.is_empty()), "none are laid that late");
+    assert!(e.nests.iter().all(|n| e.roamers.iter().any(|r| r.life.id == n.mother)), "the rest are gone by winter");
 }
 
 #[test]
@@ -131,7 +132,7 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
     let mut mother = Animal::at(Kind::Jay, p.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     (mother.life, mother.food) = (MOTHER, 0.6);
     sim.animals.all.push(mother);
-    sim.animals.ecology.nests[0].eggs = vec![sim.time - HATCHES; 2];
+    sim.animals.ecology.nests[0].eggs = vec![Egg::warmed(HATCHES); 2];
     let hers =
         |sim: &Sim| sim.animals.all.iter().filter(|a| a.life.mother == MOTHER.id).map(|a| a.pos).collect::<Vec<_>>();
     for _ in 0..120 {
@@ -143,8 +144,7 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
     let in_nest = |p2: &Point| p2.distance(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5)) < 0.5;
     assert_eq!(hers(&sim).iter().filter(|p| in_nest(p)).count(), 2, "{:?}", hers(&sim));
     // She may have laid another since.
-    let time = sim.time;
-    assert!(sim.animals.ecology.nests[0].eggs.iter().all(|laid| time - laid < HATCHES));
+    assert!(sim.animals.ecology.nests[0].eggs.iter().all(|egg| egg.warmed < HATCHES));
     sim.animals.spawning = false;
     sim.animals.all.retain(|a| a.life.id == MOTHER.id || a.life.mother == MOTHER.id);
     wait(&mut sim, 20);

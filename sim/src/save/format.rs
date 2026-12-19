@@ -271,7 +271,17 @@ saved! {
         snow: f32,
     }
     Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>, }
-    Nest { kind: Name, mother: u32, pos: DVec2, y: Option<i32>, built: bool, eggs: Vec<f64>, }
+    Nest {
+        kind: Name,
+        mother: u32,
+        pos: DVec2,
+        y: Option<i32>,
+        built: bool,
+        /// When each was laid, in older saves.
+        eggs: Vec<f64>,
+        clutch: Vec<Egg>,
+    }
+    Egg { warmed: f64, cold: f64, tame: bool, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
     Bitten { at: IVec3, is_tree: bool, age: f64, }
     /// That isn't on water.

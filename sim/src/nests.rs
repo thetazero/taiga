@@ -1,27 +1,38 @@
 //! Birds' nests, and the chicks in them. Nests and eggs are part of the populations in `ecology`: a bird that's fat
-//! enough lays an egg, and if its mother lives and nobody takes it, it hatches.
+//! enough lays an egg, and if it's kept warm and nobody takes it, it hatches. A bird of its kind that sits on it keeps it
+//! warm, whichever that is, and so does a warm room. One that got too cold never hatches, and goes bad.
 //!
-//! Ice dragons do the same in their lairs, but have one egg at a time, which takes a year.
+//! Far from players, birds aren't seen to sit: eggs are warm there if any of their kind live around them.
+//!
+//! Ice dragons have one egg at a time in their lairs, which takes a year, and hatches if its mother lives.
 //!
 //! Where a nest is exactly is only found once that's loaded. Its block isn't saved: it's put there again.
 
 use crate::FLAT_SIDES;
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Animals, Kind, RESTLESS};
 use crate::ecology::Roamer;
+use crate::hash::HashSet;
 use crate::lairs::Lair;
-use crate::places::same;
+use crate::paths::{Aim, Through};
+use crate::places::{PlaceSet, same};
 use crate::raptors;
 use crate::senses::Creature;
 use crate::species::{Eggs, Site};
 use crate::young::Life;
-use crate::{Block, ChunkPos, DAY, Flat, Item, Point, Sim, TICK, World, dragons};
+use crate::{Block, ChunkPos, DAY, Flat, Item, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.
 pub const CLUTCH: u8 = 4;
-/// Seconds that a bird's egg takes to hatch, and after how many more any egg is gone if it didn't.
+/// Seconds that a bird's egg has to be warm to hatch, after how many in the cold it never will, and after how many it has
+/// gone bad.
 pub const HATCHES: f64 = 1.25 * DAY;
+const DIES: f64 = 0.5 * DAY;
 const KEEPS: f64 = 1.75 * DAY;
+/// How many seconds eggs stay warm after a bird sat on them: longer than one is away.
+const STAYS_WARM: f64 = 150.0;
+/// How warm a room has to be to do without, in degrees.
+const WARM: f32 = 20.0;
 /// How many days old chicks are that get to fly, and how long those that leave the nest at once are in it.
 pub const FLEDGES: f32 = 1.5;
 const JUST_HATCHED: f32 = 0.15;
@@ -30,6 +41,8 @@ const RETURNS: (f32, f32) = (40.0, 100.0);
 const SITS: (f32, f32) = (25.0, 60.0);
 /// The same until it's there to sleep.
 const TURNS_IN: f32 = 15.0;
+/// How fast a tame one walks to it, in blocks per second.
+const WALKS: f32 = 1.5;
 /// How far it flies to it, in blocks.
 const FARTHEST: f32 = 70.0;
 /// How far around where it laid the place for a nest is, in blocks, and how far from a bird on water.
@@ -52,26 +65,78 @@ const IN: f32 = 0.7;
 const BESIDE: f32 = 4.0;
 const UNEVEN: i32 = 3;
 
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Egg {
+    /// For how many seconds it has been warm, and for how many it's been cold since it last was.
+    pub warmed: f64,
+    pub cold: f64,
+    /// Whether who laid it was tame, so that what hatches is.
+    pub tame: bool,
+}
+
+impl Egg {
+    pub(crate) fn of(tame: bool) -> Self {
+        Self { tame, ..Self::default() }
+    }
+
+    /// One that has been warm for so many seconds.
+    pub fn warmed(seconds: f64) -> Self {
+        Self { warmed: seconds, ..Self::default() }
+    }
+
+    /// Let some seconds pass. One that's dead stays cold.
+    pub(crate) fn pass(&mut self, warm: bool, seconds: f64) {
+        if warm && self.cold < DIES {
+            (self.warmed, self.cold) = (self.warmed + seconds, 0.0);
+        } else {
+            self.cold += seconds;
+        }
+    }
+
+    pub(crate) fn hatches(&self, kind: Kind) -> bool {
+        self.cold < DIES && self.warmed >= kind.species().young.hatches
+    }
+
+    pub(crate) fn is_bad(&self) -> bool {
+        self.cold >= KEEPS
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Nest {
     /// Of the bird.
     pub kind: Kind,
-    /// What its mother is known by: see `Life`.
+    /// What the bird that lays and sits in it is known by: see `Life`. 0 if it left it for good.
     pub mother: u32,
     /// Its x and z, or about where it'll be, and its cell, once that's known.
     pub pos: Flat,
     pub place: Option<IVec3>,
     /// Whether it's more than a place.
     pub built: bool,
-    /// When each egg in it was laid.
-    pub eggs: Vec<f64>,
+    pub eggs: Vec<Egg>,
+    /// When its eggs were last seen to be kept warm.
+    pub(crate) warm_at: f64,
     /// Whether its block is in the world.
     pub(crate) shown: bool,
 }
 
 impl Nest {
     pub fn new(kind: Kind, mother: u32, pos: Flat) -> Self {
-        Self { kind, mother, pos, place: None, built: false, eggs: Vec::new(), shown: false }
+        Self {
+            kind,
+            mother,
+            pos,
+            place: None,
+            built: false,
+            eggs: Vec::new(),
+            warm_at: f64::NEG_INFINITY,
+            shown: false,
+        }
+    }
+
+    /// Whether a bird sat on it not long ago, or it's in a warm room.
+    pub(crate) fn is_warm(&self, time: f64) -> bool {
+        time - self.warm_at < STAYS_WARM
     }
 
     /// How many eggs are seen in it.
@@ -120,11 +185,6 @@ impl Kind {
     pub(crate) fn nest_with(self, eggs: u8) -> Block {
         let empty = if self.nests() == Some(Site::Lair) { Block::DragonNest } else { Block::Nest };
         empty.plus(eggs.min(self.clutch()))
-    }
-
-    /// After how many seconds an egg is gone that didn't hatch.
-    pub(crate) fn spoils(self) -> f64 {
-        self.species().young.hatches + KEEPS
     }
 
     /// Whether its chicks stay in the nest, and don't walk after their mother.
@@ -294,13 +354,15 @@ impl Sim {
         let mut nests = std::mem::take(&mut self.animals.ecology.nests);
         let places: Vec<_> = nests.iter().filter_map(|n| n.place).collect();
         nests.retain_mut(|nest| self.tick_nest(nest, &places));
+        nests.iter_mut().filter(|n| self.keeps_warm(n)).for_each(|n| n.warm_at = self.time);
+        self.adopt_nests(&mut nests);
         let chicks = self.animals.all.iter().filter(|a| a.is_chick() && !a.is_dead());
         let chicks: Vec<_> = chicks.map(|a| a.life.mother).collect();
         for bird in self.animals.all.iter_mut().filter(|a| a.kind.nests().is_some()) {
             let (id, chick) = (bird.life.id, bird.is_chick());
             let has_chicks = id > 0 && chicks.contains(&id);
             let mother = if chick { bird.life.mother } else { id };
-            let nest = nests.iter().find(|n| n.mother == mother);
+            let nest = nests.iter().find(|n| mother > 0 && n.mother == mother);
             let busy = |n: &&Nest| !n.built || !n.eggs.is_empty() || (has_chicks && bird.kind.chicks_stay());
             bird.nest = nest.filter(|n| chick || busy(n)).and_then(|n| n.place);
             bird.leads_chicks = has_chicks && !bird.kind.chicks_stay();
@@ -312,6 +374,35 @@ impl Sim {
             }
         }
         self.animals.ecology.nests = nests;
+    }
+
+    /// Whether a bird sits on the eggs in a nest, or it's warm enough there without.
+    fn keeps_warm(&self, nest: &Nest) -> bool {
+        let Some(p) = nest.place.filter(|p| !nest.eggs.is_empty() && self.world.at(*p).is_some()) else { return false };
+        let sits = |a: &Animal| a.kind == nest.kind && a.in_nest && !a.is_chick() && a.pos.distance(middle(p)) < IN;
+        self.animals.living().any(sits) || self.temperature(p) >= WARM
+    }
+
+    /// Let tame geese without a nest have those near them with eggs whose goose is gone.
+    fn adopt_nests(&mut self, nests: &mut [Nest]) {
+        let Animals { all, ecology, .. } = &mut self.animals;
+        let living = || all.iter().filter(|a| !a.is_dead()).map(|a| a.life.id);
+        let known: HashSet<u32> =
+            living().chain(ecology.roamers.iter().map(|r| r.life.id)).filter(|&id| id > 0).collect();
+        for i in 0..nests.len() {
+            let nest = &nests[i];
+            let Some(p) = nest.place.filter(|_| !nest.eggs.is_empty() && !known.contains(&nest.mother)) else {
+                continue;
+            };
+            let has_none = |id: u32| id == 0 || nests.iter().all(|n| n.mother != id);
+            let adopts = |a: &&mut Animal| {
+                let near = a.pos.distance(middle(p)) < tame::NEST_LEFT;
+                a.kind == nest.kind && a.life.tame && !a.is_dead() && !a.is_young() && near && has_none(a.life.id)
+            };
+            if let Some(goose) = all.iter_mut().find(adopts) {
+                nests[i].mother = ecology.name(&mut goose.life);
+            }
+        }
     }
 
     /// Show a nest as it is. Returns whether there still is one.
@@ -398,6 +489,46 @@ impl Sim {
         self.fly_to(bird, at, sits, false)
     }
 
+    /// Let a tame goose walk to its nest and sit there now and then, and at night. It leaves to eat, for who holds out
+    /// something, and when it's afraid. Returns whether it's busy with that.
+    pub(crate) fn tend_nest(&mut self, goose: &mut Animal, others: &[Creature]) -> bool {
+        let Some(p) = goose.nest.filter(|_| !goose.is_young()) else { return false };
+        let is_called = others.iter().any(|c| c.offers_to(goose.kind) && c.pos.distance(goose.pos) < tame::COMES_FROM);
+        if goose.fear > 0.0 || goose.food < RESTLESS || is_called {
+            goose.until_flight = 0.0;
+            return false;
+        }
+        let at = middle(p);
+        let tired = goose.is_tired(self.hour());
+        goose.until_nest = (goose.until_nest - TICK).min(if tired { TURNS_IN } else { f32::INFINITY });
+        let is_there = goose.pos.distance(at) < IN;
+        let random = &mut self.animals.random;
+        if is_there && goose.until_nest <= 0.0 {
+            goose.until_flight = random.between(SITS.0, SITS.1);
+            goose.until_nest = goose.until_flight + random.between(RETURNS.0, RETURNS.1);
+        }
+        goose.until_flight = (goose.until_flight - TICK).max(0.0);
+        let sits = is_there && (tired || goose.until_flight > 0.0);
+        if !sits && (is_there || goose.until_nest > 0.0) {
+            return false;
+        }
+        if goose.hears_any(&self.in_sight(goose, others), goose.hears()).is_some() {
+            return false;
+        }
+        if sits {
+            (goose.asleep, goose.in_nest) = (tired, true);
+            goose.step(&self.world, Vec3::ZERO, false);
+            return true;
+        }
+        if self.finds_way(goose, Aim::Nest, (Through::Snow, false), || PlaceSet::from_iter([p])) != Some(true) {
+            return false;
+        }
+        goose.asleep = false;
+        let wanted = goose.walk(&self.world, WALKS);
+        goose.step(&self.world, wanted, goose.hops);
+        true
+    }
+
     /// A chick sits in its nest, or is on the ground.
     pub(crate) fn tick_chick(&mut self, chick: &mut Animal, threats: &[Creature]) {
         let nest = chick.nest.filter(|p| self.world.is(*p, Block::is_nest) && middle(*p).distance(chick.pos) < IN);
@@ -421,7 +552,9 @@ impl Sim {
         if !chick.nestles() {
             return None;
         }
-        let nest = self.animals.ecology.nests.iter().find(|n| n.mother == chick.life.mother)?;
+        // Not only its mother may have sat on it.
+        let is_its = |n: &&Nest| (n.mother > 0 && n.mother == chick.life.mother) || n.pos.distance(chick.pos) < 0.1;
+        let nest = self.animals.ecology.nests.iter().find(is_its)?;
         let p = nest.place.filter(|p| self.world.is(*p, Block::is_nest))?;
         let there = self.animals.all.iter().filter(|a| a.is_chick() && a.pos.distance(middle(p)) < IN).count();
         let aside = Vec2::from_angle(there as f32 * 2.1) * 0.13;
@@ -450,7 +583,7 @@ mod tests {
         let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
         (dragon.life, dragon.lair) = (Life { id: 1, ..Life::aged(lair.age) }, Some(lair));
         sim.animals.all.push(dragon);
-        let mut nest = Nest { eggs: vec![0.0, 0.0], ..Nest::new(Kind::IceDragon, 1, lair.middle().xz()) };
+        let mut nest = Nest { eggs: vec![Egg::default(); 2], ..Nest::new(Kind::IceDragon, 1, lair.middle().xz()) };
         assert!((0..2).all(|_| sim.tick_nest(&mut nest, &[])));
         let p = nest.place.expect("there's room");
         assert_eq!(
@@ -474,6 +607,25 @@ mod tests {
         for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::IceDragon && k.nests().is_some()) {
             assert!(hatches(Kind::IceDragon) > 10.0 * hatches(kind), "{kind:?}");
         }
-        assert!(Kind::IceDragon.spoils() > hatches(Kind::IceDragon));
+    }
+
+    #[test]
+    fn eggs_hatch_once_they_were_warm_for_long_enough_unless_they_got_too_cold() {
+        let kind = Kind::Goose;
+        let after = |spells: &[(bool, f64)]| {
+            let mut egg = Egg::default();
+            spells.iter().for_each(|&(warm, seconds)| egg.pass(warm, seconds));
+            (egg.hatches(kind), egg.is_bad())
+        };
+        assert_eq!(after(&[(true, 0.9 * HATCHES)]), (false, false));
+        assert_eq!(after(&[(true, HATCHES)]), (true, false));
+        assert_eq!(after(&[(true, 0.5 * HATCHES), (false, 0.9 * DIES), (true, 0.5 * HATCHES)]), (true, false));
+        assert_eq!(after(&[(true, 0.5 * HATCHES), (false, DIES), (true, 0.5 * HATCHES)]), (false, false), "it's dead");
+        assert_eq!(after(&[(false, KEEPS)]), (false, true));
+    }
+
+    #[test]
+    fn eggs_stay_warm_while_a_bird_is_away_as_usual() {
+        assert!(STAYS_WARM > f64::from(RETURNS.1 + TURNS_IN));
     }
 }

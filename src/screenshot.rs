@@ -20,7 +20,7 @@ use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::kills::{Grip, Kill};
-use taiga_sim::nests::Nest;
+use taiga_sim::nests::{Egg, Nest};
 use taiga_sim::news::Teller;
 use taiga_sim::player::EYE_HEIGHT;
 use taiga_sim::sleds::{Loaded, Puller, SledKind};
@@ -657,11 +657,10 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
 
 /// Let each dragon that's near have laid an egg so many days ago.
 fn lay_dragon_eggs(sim: &mut Sim, days: f32) {
-    let laid = sim.time - f64::from(days) * DAY;
     for (dragon, id) in sim.animals.all.iter_mut().filter(|a| a.kind == Kind::IceDragon).zip(1 << 30..) {
         dragon.life.id = id;
         let mut nest = Nest::new(dragon.kind, id, dragon.pos.xz());
-        nest.eggs.push(laid);
+        nest.eggs.push(Egg::warmed(f64::from(days) * DAY));
         sim.animals.ecology.nests.push(nest);
     }
 }
