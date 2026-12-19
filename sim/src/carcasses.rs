@@ -1,6 +1,6 @@
 //! What dead animals leave: they lie where they died until they're cut up, best with a knife, or are gone.
 
-use crate::animals::{Animal, is_clear};
+use crate::animals::{Animal, Kind, is_clear};
 use crate::body::Body;
 use crate::food::Batch;
 use crate::item::Item;
@@ -46,9 +46,14 @@ impl World {
 }
 
 impl Animal {
-    /// How many seconds are left until it's gone, if it's dead.
+    /// How many seconds are left until it's gone, if it's dead. Nothing is left of a frost walker, which is only snow.
     pub fn gone_in(&self) -> f32 {
-        (if self.eaten { EATEN } else { LASTS }) - self.dead_for
+        let lasts = match self.kind {
+            Kind::FrostWalker => 0.0,
+            _ if self.eaten => EATEN,
+            _ => LASTS,
+        };
+        lasts - self.dead_for
     }
 
     /// Where it lies, once it's dead.
@@ -103,7 +108,6 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Kind;
     use crate::metal::Metal;
 
     #[test]
@@ -132,7 +136,7 @@ mod tests {
 
     #[test]
     fn every_animal_leaves_something() {
-        for kind in Kind::ALL {
+        for kind in Kind::ALL.into_iter().filter(|&k| k != Kind::FrostWalker) {
             for age in [0.0, 1000.0] {
                 let mut animal = Animal::at(kind, Vec3::ZERO);
                 animal.life.age = age;

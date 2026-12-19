@@ -112,7 +112,7 @@ fn fakes(species: &Species) -> String {
 /// The table, which is Markdown too.
 pub fn table() -> String {
     let mut rows = vec![HEAD.map(String::from)];
-    for kind in Kind::ALL {
+    for kind in Kind::ALL.into_iter().filter(|k| k.multiplies()) {
         let s = kind.species();
         let (lives, stands) = (format!("{} years", s.lives), format!("{} °C", s.stands));
         rows.push([kind.name().into(), eats(s), eaters(kind).join(", "), young(s), lives, stands, fakes(s)]);
@@ -134,7 +134,7 @@ pub fn flowchart() -> String {
     let mut out = String::from(
         "digraph {\nrankdir=LR; ranksep=1.2; nodesep=0.15; bgcolor=white; node [fontname=Helvetica, style=filled];\nedge [color=\"#555555\"];\n\"you\" [shape=octagon, fillcolor=\"#f4d35e\"];\n",
     );
-    for kind in Kind::ALL {
+    for kind in Kind::ALL.into_iter().filter(|k| k.multiplies()) {
         let species = kind.species();
         let color = match species.hunts {
             Some(_) => "#f2a490",

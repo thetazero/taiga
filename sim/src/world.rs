@@ -90,7 +90,7 @@ pub struct World {
     pub(crate) grown_blocks: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// How far along trees were when they were last brought up to date. Kept like `buried`, and with `growing`.
     pub(crate) tended: ByChunk<i64>,
-    /// Where players, animals, frost walkers, sleds and boats are: trees don't grow into them.
+    /// Where players, animals, sleds and boats are: trees don't grow into them.
     pub(crate) bodies: Vec<Point>,
     /// Where there are axles and wheels in loaded chunks.
     pub(crate) turners: Turners,

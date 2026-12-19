@@ -1,17 +1,17 @@
-//! Frost walkers: tall figures of snow that come with the worst cold. They go to whatever is warm, until it's too warm for
-//! them there. They aren't animals: they don't eat, and can't be hurt, only melted.
+//! Frost walkers: animals like any other, but of snow. These tall figures come with the worst cold, and go to whatever is
+//! warm, until it's too warm for them there. They don't eat or have young. What's knocked off them grows back as long as
+//! it's that cold.
 //!
 //! All that they do to what's around them is to take heat, as much as a few campfires give off, and in the same ways: see
 //! `heat.rs`.
 
-use crate::body::{Body, GAP};
+use crate::animals::{Animal, Kind};
+use crate::body::Body;
 use crate::heat::{FIRE_HEAT, Warm};
 use crate::noise::hash01;
-use crate::paths::{self, Route};
-use crate::player::GRAVITY;
-use crate::{Block, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases, heading};
+use crate::paths::Aim;
+use crate::{Block, Material, Point, Sim, Sound, TICK, TICK_RATE, World, eases};
 use glam::{IVec3, Vec3};
-use serde::{Deserialize, Serialize};
 
 /// It appears where it's colder than this outdoors, and melts where it's warmer than the second.
 pub const APPEARS: f32 = -40.0;
@@ -35,13 +35,10 @@ const MELTING: f32 = 6.0;
 
 /// How tall it is, in blocks, and how far it stoops to get through somewhere.
 pub const TALL: f32 = 3.0;
-const STOOPS: f32 = 1.9;
-const WIDTH: f32 = 0.7;
+pub(crate) const STOOPS: f32 = 1.9;
+pub(crate) const WIDTH: f32 = 0.7;
 /// Blocks per second. The player walks at 4.5, but not in deep snow.
-const SPEED: f32 = 3.5;
-/// How fast it gets up what's in its way, and how high that can be, in blocks.
-const CLIMB_SPEED: f32 = 3.5;
-const CLIMBS: f32 = 1.05;
+pub(crate) const SPEED: f32 = 3.5;
 /// How far it gets with a step, in blocks, and every how many of those it creaks like ice.
 const STRIDE: f32 = 1.4;
 const CREAKS: u32 = 5;
@@ -53,133 +50,49 @@ const HEAT: f32 = -5.0 * FIRE_HEAT;
 const DRAWN: f32 = 4.0;
 /// How close it gets to what it's after, in blocks, so that it's beside it and not inside.
 const BESIDE: f32 = 1.2;
-/// Ticks between looking for a way there.
-const PATH_TICKS: u32 = 40;
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub struct Walker {
-    /// The middle of its bottom.
-    pub pos: Point,
-    /// Where it was a tick ago, for drawing in between.
-    pub previous_pos: Point,
-    /// Radians, like the player's.
-    pub yaw: f32,
-    /// How much of it there is, 0 to 1: it rises out of the snow, and sinks into it as it melts.
-    pub formed: f32,
-    /// How tall it stands, in blocks.
-    pub height: f32,
-    /// How far it has walked, for moving its legs.
-    pub walked: f32,
-    /// How fast it walks now, in blocks per second.
-    pub pace: f32,
-    #[serde(skip)]
-    pub(crate) falls: f32,
-    /// The way it's on, if it isn't as close as it gets, and whether it's somewhere that no way starts from. Nobody sees
-    /// those, so clients aren't told.
-    #[serde(skip)]
-    pub(crate) route: Option<Route>,
-    #[serde(skip)]
-    pub(crate) is_stuck: bool,
-    #[serde(skip)]
-    pub(crate) until_path: u32,
+/// The weight of one: that of as much snow.
+pub(crate) fn weight() -> f32 {
+    Block::Snow.weight() * WIDTH * WIDTH * TALL
 }
 
-impl Walker {
-    /// One that has just appeared.
-    pub fn at(pos: impl Into<Point>) -> Self {
-        let pos = pos.into();
-        let pos = pos + Vec3::Y * GAP;
-        Self {
-            pos,
-            previous_pos: pos,
-            yaw: 0.0,
-            formed: 0.0,
-            height: TALL,
-            walked: 0.0,
-            pace: 0.0,
-            falls: 0.0,
-            route: None,
-            is_stuck: false,
-            until_path: 0,
+impl Animal {
+    /// How much of it there is, 0 to 1: a frost walker is as healthy as it's whole. It rises out of the snow, and sinks into
+    /// it as it melts, or as it's hit. Others are always whole.
+    pub fn formed(&self) -> f32 {
+        if self.kind != Kind::FrostWalker {
+            return 1.0;
         }
+        (self.health / self.life.health(self.kind)).clamp(0.0, 1.0)
     }
 
-    pub(crate) fn hold_still(&mut self) {
-        self.previous_pos = self.pos;
-    }
-
-    /// That of as much snow.
-    pub(crate) fn weight(&self) -> f32 {
-        Block::Snow.weight() * WIDTH * WIDTH * TALL * self.formed
-    }
-
-    pub(crate) fn body(&self) -> Body {
-        Body { pos: self.pos, width: WIDTH, height: STOOPS, sinks: 0, fits_flaps: false }
-    }
-
-    fn middle(&self) -> Point {
-        self.pos + Vec3::Y * STOOPS / 2.0
-    }
-
-    /// The heat that it takes, less of it while there's less of the walker.
-    pub(crate) fn cold(&self) -> Warm {
-        let at = self.middle();
-        Warm { pos: at.floor().as_ivec3(), heat: HEAT * self.formed, flame: Some(at), smoke: 0.0, in_burrow: false }
-    }
-
-    /// Which way to go to get to a point.
-    fn way_to(&mut self, world: &World, to: Point) -> Vec3 {
-        if self.until_path == 0 {
-            self.until_path = PATH_TICKS;
-            let found = paths::to_warmth(world, (self.pos, WIDTH), (STOOPS, CLIMBS), to);
-            (self.is_stuck, self.route) = (found.is_err(), found.unwrap_or_default());
+    /// Its body as others see it: a frost walker only stoops to get through somewhere.
+    pub(crate) fn upright(&self) -> Body {
+        let body = self.body();
+        if self.kind != Kind::FrostWalker {
+            return body;
         }
-        self.until_path -= 1;
-        if self.is_stuck {
-            return (to - self.pos).with_y(0.0).normalize_or_zero();
-        }
-        self.route.as_mut().and_then(|r| r.go_on(self.pos)).map_or(Vec3::ZERO, |(_, way)| way)
+        Body { height: self.stands * self.formed(), ..body }
     }
 
-    /// Move for a tick, with the horizontal velocity it wants.
-    fn step(&mut self, world: &World, wanted: Vec3) {
-        // Out of snow that fell on it.
-        for _ in 0..24 {
-            if self.body().touched(world).is_empty() {
-                break;
-            }
-            self.pos.y += 0.125;
-        }
-        let mut climbs = false;
-        for axis in [0, 2] {
-            let move_by = wanted[axis] * TICK;
-            let free = self.body().free_distance(world, axis, move_by);
-            if free != move_by {
-                // No higher than it has to, as there may be something right over it.
-                climbs |= [CLIMBS / 4.0, CLIMBS / 2.0, CLIMBS].into_iter().any(|by| {
-                    let mut above = self.body();
-                    above.pos.y += above.free_distance(world, 1, by);
-                    above.free_distance(world, axis, move_by).abs() > free.abs()
-                });
-            }
-            self.pos.go(axis, free);
-        }
-        self.falls = if climbs { -CLIMB_SPEED } else { (self.falls + GRAVITY * TICK).min(50.0) };
-        let down = -self.falls * TICK;
-        let free = self.body().free_distance(world, 1, down);
-        self.pos.y += free;
-        if free != down {
-            self.falls = 0.0;
-        }
-        let room = STOOPS + Body { height: STOOPS, ..self.body() }.free_distance(world, 1, TALL - STOOPS);
-        self.height += (room - self.height) * eases(6.0);
-        let moved = (self.pos - self.previous_pos).with_y(0.0).length();
-        self.walked += moved;
-        self.pace += (moved / TICK - self.pace) * eases(6.0);
+    /// The heat that a frost walker takes, less of it while there's less of it.
+    pub(crate) fn radiates_cold(&self) -> Option<Warm> {
+        let (at, heat) = (self.middle(), HEAT * self.formed());
+        let cold = Warm { pos: at.floor().as_ivec3(), heat, flame: Some(at), smoke: 0.0, in_burrow: false };
+        (self.kind == Kind::FrostWalker).then_some(cold)
     }
 
-    fn turn_to(&mut self, direction: Vec3) {
-        self.yaw += heading::angle(heading::yaw(direction) - self.yaw) * eases(4.0);
+    /// One that just appeared, of which there's hardly anything yet.
+    fn risen(pos: Point) -> Self {
+        let mut walker = Self::at(Kind::FrostWalker, pos);
+        walker.health *= TICK / RISES;
+        walker
+    }
+
+    /// Stand as tall as there's room for.
+    fn straighten(&mut self, world: &World) {
+        let room = STOOPS + self.body().free_distance(world, 1, TALL - STOOPS);
+        self.stands += (room - self.stands) * eases(6.0);
     }
 }
 
@@ -189,11 +102,14 @@ fn appear(outdoors: f32, nearby: usize) -> f32 {
 }
 
 /// Something that gives off heat: where it is, and how much.
-type Source = (Point, f32);
+pub(crate) type Source = (Point, f32);
 
 impl Sim {
-    /// What draws walkers, also through walls.
-    fn sources(&self) -> Vec<Source> {
+    /// What draws frost walkers, also through walls, if there are any.
+    pub(crate) fn draws_walkers(&self) -> Vec<Source> {
+        if !self.animals.living().any(|a| a.kind == Kind::FrostWalker) {
+            return Vec::new();
+        }
         let middle = |p: IVec3| Point::from(p.as_vec3() + 0.5);
         let fires = self.fires.keys().map(|&p| (middle(p), self.fire_heat(p)));
         // What's in a burrow is hidden from it.
@@ -207,57 +123,61 @@ impl Sim {
         self.temperature(p.floor().as_ivec3()) + radiation
     }
 
-    pub(crate) fn tick_walkers(&mut self) {
-        if self.animals.spawning && self.ticks.is_multiple_of(TICK_RATE as u32) {
-            self.each_up(Self::raise_walker);
-        }
-        if self.walkers.is_empty() {
-            return;
-        }
-        let sources = self.sources();
-        let mut walkers = std::mem::take(&mut self.walkers);
-        for walker in &mut walkers {
-            let warmth = self.warmth_for_walker(walker.middle());
-            let change = if warmth > MELTS { -TICK / MELTING } else { TICK / RISES };
-            walker.formed = (walker.formed + change).min(1.0);
-            walker.previous_pos = walker.pos;
-            // Where nobody is, it stands still.
-            if self.world.at(walker.pos.floor().as_ivec3()).is_some() {
-                self.walk_to_warmth(walker, warmth, &sources);
-            }
-        }
-        walkers.retain(|w| w.formed > 0.0);
-        self.walkers = walkers;
-    }
-
-    fn walk_to_warmth(&mut self, walker: &mut Walker, warmth: f32, sources: &[Source]) {
+    /// It grows or melts, and goes to what's warm.
+    pub(crate) fn tick_walker(&mut self, walker: &mut Animal, sources: &[Source]) {
+        let (warmth, whole) = (self.warmth_for_walker(walker.middle()), walker.life.health(walker.kind));
+        let change = if warmth > MELTS { -TICK / MELTING } else { TICK / RISES };
+        walker.health = (walker.health + change * whole).min(whole);
         let draws = |s: &Source| s.1 / s.0.distance_squared(walker.middle()).max(DRAWN * DRAWN);
         let goal = sources.iter().max_by(|a, b| draws(a).total_cmp(&draws(b))).map(|s| s.0);
-        let mut wanted = Vec3::ZERO;
-        if let Some(goal) = goal.filter(|_| walker.formed >= 1.0 || warmth > MELTS) {
-            let way = walker.way_to(&self.world, goal);
-            if warmth > MELTS - UNEASY {
-                wanted = (walker.pos - goal).with_y(0.0).normalize_or_zero() * SPEED;
-            } else if (goal - walker.pos).with_y(0.0).length() > BESIDE
-                && self.warmth_for_walker(walker.middle() + way) < MELTS - WARY
-            {
-                wanted = way * SPEED;
-            }
-            // It faces what it's after, even as it backs off.
-            let faces = if wanted == way * SPEED { way } else { (goal - walker.pos).with_y(0.0) };
-            if faces.length() > 0.1 {
-                walker.turn_to(faces);
-            }
+        // Hitting it doesn't stop it.
+        let is_up = walker.formed() >= 1.0 || warmth > MELTS || walker.since_hit < RISES;
+        // Where nobody is, it stands still.
+        let is_loaded = self.world.at(walker.pos.floor().as_ivec3()).is_some();
+        let walked = walker.walked;
+        if let Some(goal) = goal.filter(|_| is_up && is_loaded) {
+            self.walk_to_warmth(walker, warmth, goal);
+        } else {
+            walker.step(&self.world, Vec3::ZERO, false);
         }
-        let steps = (walker.walked / STRIDE) as u32;
-        walker.step(&self.world, wanted);
-        if (walker.walked / STRIDE) as u32 > steps {
+        walker.straighten(&self.world);
+        let [before, steps] = [walked, walker.walked].map(|walked| (walked / STRIDE) as u32);
+        if steps > before {
             if let Some(material) = Material::underfoot(&self.world, walker.pos) {
                 self.make_noise(Sound::Paw(material), walker.pos);
             }
-            if steps.is_multiple_of(CREAKS) {
+            if before.is_multiple_of(CREAKS) {
                 self.make_noise(Sound::Creak(Material::Stone), walker.middle());
             }
+        }
+    }
+
+    fn walk_to_warmth(&mut self, walker: &mut Animal, warmth: f32, goal: Point) {
+        self.gets_to(walker, Aim::Warmth, goal);
+        let on = walker.walk(&self.world, SPEED);
+        let to = (goal - walker.pos).with_y(0.0);
+        if warmth > MELTS - UNEASY {
+            // It faces what it's after, even as it backs off.
+            let yaw = walker.yaw;
+            walker.step(&self.world, -to.normalize_or_zero() * SPEED, true);
+            walker.yaw = yaw;
+        } else if on != Vec3::ZERO
+            && to.length() > BESIDE
+            && self.warmth_for_walker(walker.middle() + on / SPEED) < MELTS - WARY
+        {
+            return walker.step(&self.world, on, walker.hops);
+        } else {
+            walker.step(&self.world, Vec3::ZERO, false);
+        }
+        if to.length() > 0.1 {
+            walker.turn_to(to);
+        }
+    }
+
+    /// Maybe some appear, somewhere around the players.
+    pub(crate) fn raise_walkers(&mut self) {
+        if self.ticks.is_multiple_of(TICK_RATE as u32) {
+            self.each_up(Self::raise_walker);
         }
     }
 
@@ -265,7 +185,8 @@ impl Sim {
     fn raise_walker(&mut self) {
         let weather = self.weather();
         let random = |i: i32| hash01(self.world.seed() ^ 0xF057 ^ self.id.0 as u32, self.time as i32, i);
-        let nearby = self.walkers.iter().filter(|w| w.pos.distance(self.player.pos) < NEARBY).count();
+        let walkers = self.animals.living().filter(|a| a.kind == Kind::FrostWalker);
+        let nearby = walkers.filter(|w| w.pos.distance(self.player.pos) < NEARBY).count();
         if random(0) >= appear(weather.outdoors(self.player.pos), nearby) {
             return;
         }
@@ -274,9 +195,9 @@ impl Sim {
             let at = self.player.pos.xz() + way * (AWAY[0] + (AWAY[1] - AWAY[0]) * random(2 + 2 * i));
             let place = self.open_snow(at.x.floor() as i32, at.z.floor() as i32)?;
             let is_cold = weather.outdoors(place) < APPEARS;
-            (is_cold && self.warmth_for_walker(Walker::at(place).middle()) < MELTS - WARY).then_some(place)
+            (is_cold && self.warmth_for_walker(Animal::risen(place).middle()) < MELTS - WARY).then_some(place)
         });
-        self.walkers.extend(place.map(Walker::at));
+        self.animals.all.extend(place.map(Animal::risen));
     }
 
     /// The top of the ground in a column, if it's loaded, with nothing but snow on it.
@@ -331,15 +252,15 @@ mod tests {
             sim.time = time;
             sim.raise_walker();
         }
-        assert!(sim.walkers.is_empty(), "it isn't cold enough");
+        assert!(sim.animals.all.is_empty(), "it isn't cold enough");
         for time in times(&sim, -60.0..-41.0).take(3000) {
             sim.time = time;
             sim.raise_walker();
-            if !sim.walkers.is_empty() {
+            if !sim.animals.all.is_empty() {
                 break;
             }
         }
-        let seen = |sim: &Sim| sim.walkers.iter().map(|w| (w.pos, w.yaw, w.formed)).collect::<Vec<_>>();
+        let seen = |sim: &Sim| sim.animals.all.iter().map(|w| (w.kind, w.pos, w.yaw, w.formed())).collect::<Vec<_>>();
         assert_eq!(seen(&sim).len(), 1);
         assert_eq!(seen(&made::load(&sim.save(), 1).expect("it was just saved")), seen(&sim));
     }

@@ -354,11 +354,8 @@ impl Sim {
                 .collect(),
             boats: self.boats.iter().map(|b| boat(b, self.id)).collect(),
             drops,
-            walkers: self
-                .walkers
-                .iter()
-                .map(|w| SavedWalker { pos: w.pos.into(), yaw: w.yaw, formed: w.formed })
-                .collect(),
+            // They're among the animals.
+            walkers: Vec::new(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
             smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
             animals: animals(&self.animals.all),
@@ -588,15 +585,6 @@ impl Sim {
                 self.drops.push(drop);
             }
         }
-        for &SavedWalker { pos, yaw, formed } in &state.walkers {
-            self.walkers.push(crate::Walker {
-                pos: pos.into(),
-                previous_pos: pos.into(),
-                yaw,
-                formed,
-                ..crate::Walker::at(pos)
-            });
-        }
         for h in &state.heat {
             self.heat.restore(h.section, h.temperatures.clone());
         }
@@ -624,6 +612,12 @@ impl Sim {
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
+        }
+        for &SavedWalker { pos, yaw, formed } in &state.walkers {
+            let mut walker = Animal::at(Kind::FrostWalker, pos);
+            (walker.pos, walker.previous_pos, walker.yaw) = (pos.into(), pos.into(), yaw);
+            walker.health *= formed;
+            self.animals.all.push(walker);
         }
         for (a, &place) in state.animals.iter().zip(&places) {
             let (Some(place), Some(saved)) = (place, &a.kill) else { continue };
@@ -1109,6 +1103,25 @@ mod tests {
             ..Chunk::default()
         };
         (state, chunk)
+    }
+
+    #[test]
+    fn frost_walkers_from_before_they_were_animals_are_still_there() {
+        let sim = Sim::empty(World::on_land(made::land(1), 1), Player::at(Vec3::new(8.0, 200.0, 8.0)));
+        let mut save = sim.save();
+        let old = SavedWalker { pos: DVec3::new(20.0, 200.0, 8.0), yaw: 1.0, formed: 0.5 };
+        save.state.walkers = vec![old.clone()];
+        let seen = |sim: &Sim| {
+            let all = sim.animals.all.iter().map(|a| (a.kind, DVec3::from(a.pos), a.yaw, a.formed()));
+            all.collect::<Vec<_>>()
+        };
+        let mut save = save.reread().unwrap();
+        // Then they're saved like any other.
+        for _ in 0..2 {
+            let sim = Sim::load_on(&save, 1, Some(made::land(1))).unwrap();
+            assert_eq!(seen(&sim), [(Kind::FrostWalker, old.pos, old.yaw, old.formed)]);
+            save = sim.save().reread().unwrap();
+        }
     }
 
     #[test]

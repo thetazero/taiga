@@ -28,7 +28,6 @@ use crate::stress::Stress;
 use crate::textures;
 use crate::thermal::Thermal;
 use crate::turning;
-use crate::walker;
 use crate::workers::Workers;
 use crate::{animals, crates, drops, falling, fishing, hand};
 use glam::{DVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
@@ -212,7 +211,6 @@ impl Camera {
             animals: [
                 animals::paint(sim, lights, t),
                 friends::paint(sim, lights, seen_from, t),
-                walker::paint(sim, lights, t),
                 dragons::bolts(sim, lights, t),
             ]
             .concat(),

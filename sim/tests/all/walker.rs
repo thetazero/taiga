@@ -3,7 +3,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Block, ChunkPos, DAY, Input, Sim, Walker, Weather};
+use taiga_sim::{Animal, Block, ChunkPos, DAY, Input, Sim, Weather};
 
 /// When it's the closest to this cold where the player starts, and for a while after.
 fn when(sim: &Sim, temperature: f32) -> f64 {
@@ -33,7 +33,8 @@ fn flat(temperature: f32) -> (Sim, IVec3) {
         }
     }
     let feet = sim.player.pos.floor().as_ivec3();
-    common::level(&mut sim, feet, 24, -1..24, Block::Dirt);
+    // No tree grows on that.
+    common::level(&mut sim, feet, 24, -1..24, Block::Stone);
     (sim, feet)
 }
 
@@ -49,14 +50,12 @@ fn middle(p: IVec3) -> Vec3 {
 }
 
 fn add(sim: &mut Sim, at: IVec3) {
-    let mut walker = Walker::at(middle(at));
-    walker.formed = 1.0;
-    sim.walkers.push(walker);
+    sim.animals.all.push(Animal::at(Kind::FrostWalker, middle(at)));
 }
 
 /// How far it is from a cell.
 fn away(sim: &Sim, p: IVec3) -> f32 {
-    sim.walkers[0].pos.distance(middle(p))
+    sim.animals.all[0].pos.distance(middle(p))
 }
 
 #[test]
@@ -64,9 +63,9 @@ fn it_melts_when_it_gets_warmer() {
     let (mut sim, feet) = flat(-20.0);
     add(&mut sim, feet + IVec3::X * 15);
     run(&mut sim, 3.0);
-    assert!(sim.walkers[0].formed < 0.8);
+    assert!(sim.animals.all[0].formed() < 0.8);
     run(&mut sim, 6.0);
-    assert!(sim.walkers.is_empty());
+    assert!(sim.animals.all.is_empty());
 }
 
 #[test]
@@ -100,7 +99,7 @@ fn walls_and_closed_doors_stop_it() {
         let mut got_in = false;
         for _ in 0..40 {
             run(&mut sim, 0.5);
-            let Some(walker) = sim.walkers.first() else { break };
+            let Some(walker) = sim.animals.all.first() else { break };
             let d = (walker.pos - middle(feet).into()).abs();
             got_in |= d.x < 2.5 && d.z < 2.5;
         }
@@ -161,7 +160,7 @@ fn a_fire_indoors_draws_it_up_to_the_wall() {
     sim.player.pos -= Vec3::X * 1.5;
     add(&mut sim, feet + IVec3::X * 15);
     run(&mut sim, 15.0);
-    assert_eq!(sim.walkers[0].formed, 1.0);
+    assert_eq!(sim.animals.all[0].formed(), 1.0);
     assert!((3.0..5.0).contains(&away(&sim, feet)), "{}", away(&sim, feet));
 }
 
@@ -179,7 +178,7 @@ fn a_fire_draws_it_and_a_bigger_one_keeps_it_farther_away() {
         sim.player.pos -= Vec3::X * 6.0;
         add(&mut sim, feet + IVec3::X * 20);
         run(&mut sim, 15.0);
-        assert_eq!(sim.walkers[0].formed, 1.0);
+        assert_eq!(sim.animals.all[0].formed(), 1.0);
         near.push(away(&sim, feet));
     }
     assert!((0.9..4.0).contains(&near[0]), "{near:?}");
@@ -193,7 +192,7 @@ fn it_takes_heat_from_rooms_it_is_in_and_through_walls() {
         house(&mut sim, feet);
         for _ in 0..60 {
             // So that it stays there.
-            sim.walkers.clear();
+            sim.animals.all.clear();
             walker.iter().for_each(|&at| add(&mut sim, feet + at));
             run(&mut sim, 1.0);
         }
@@ -219,7 +218,6 @@ fn its_cold_hurts_animals_like_any_other() {
             let mut deer = Animal::at(Kind::Deer, middle(feet + IVec3::X));
             deer.health = health.unwrap_or(deer.health);
             sim.animals.all = vec![deer];
-            sim.walkers.clear();
             if with_walker {
                 add(&mut sim, feet + IVec3::X + IVec3::Z);
             }
@@ -230,4 +228,23 @@ fn its_cold_hurts_animals_like_any_other() {
     let (alone, beside_it) = (after(false), after(true));
     let healthy = Kind::Deer.health();
     assert!(healthy - beside_it > 1.5 * (healthy - alone), "{beside_it} {alone} {healthy}");
+}
+
+#[test]
+fn hits_knock_snow_off_it_that_grows_back_and_do_not_stop_it() {
+    let (mut sim, feet) = flat(-50.0);
+    add(&mut sim, feet + IVec3::X * 15);
+    run(&mut sim, 0.5);
+    sim.animals.all[0].health /= 2.0;
+    sim.animals.all[0].since_hit = 0.0;
+    let before = away(&sim, feet);
+    run(&mut sim, 1.0);
+    let formed = sim.animals.all[0].formed();
+    assert!((0.7..0.8).contains(&formed) && away(&sim, feet) < before - 2.0, "{formed}");
+    run(&mut sim, 1.5);
+    assert_eq!(sim.animals.all[0].formed(), 1.0);
+    // Nothing is left of one that's killed.
+    sim.animals.all[0].health = 0.0;
+    run(&mut sim, 0.1);
+    assert!(sim.animals.all.is_empty());
 }

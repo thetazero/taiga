@@ -10,7 +10,7 @@ use crate::kills::Grip;
 use crate::places::Places;
 use crate::players::Someone;
 use crate::sleds::Sled;
-use crate::walker::Walker;
+use crate::walker;
 use crate::{Inventory, Point, Sim, World};
 use glam::IVec3;
 
@@ -111,20 +111,6 @@ impl Heavy for Animal {
     }
 }
 
-impl Heavy for Walker {
-    fn heaviness(&self) -> f32 {
-        self.weight()
-    }
-
-    fn footing(&self, _: &World) -> Footing {
-        Footing::Under(vec![self.body()])
-    }
-
-    fn went(&self) -> [Point; 2] {
-        [self.previous_pos, self.pos]
-    }
-}
-
 /// What all that moves around presses on, in this tick.
 #[derive(Default)]
 pub(crate) struct Loads {
@@ -192,6 +178,7 @@ impl Kind {
             Kind::CaveSpider => 6.0,
             Kind::Deer => 10.0,
             Kind::Bear => 25.0,
+            Kind::FrostWalker => walker::weight(),
         }
     }
 }
@@ -200,7 +187,7 @@ impl Animal {
     /// Its weight, by how big it is, with the log in its mouth.
     fn weight(&self) -> f32 {
         let log = self.carries.map_or(0.0, |log| Item::Block(log).weight());
-        self.kind.weight() * self.life.size(self.kind).powi(3) + log
+        self.kind.weight() * self.life.size(self.kind).powi(3) * self.formed() + log
     }
 }
 
@@ -230,7 +217,6 @@ impl Sim {
         self.those_up().for_each(|p| add(&p, &p));
         self.sleds.iter().for_each(|s| add(s, s));
         self.boats.iter().for_each(|b| add(b, b));
-        self.walkers.iter().for_each(|w| add(w, w));
         // What a dragon has in its claws weighs on what that stands on.
         let animals = &self.animals.all;
         let held = |a: &Animal| a.kill.filter(|k| k.grip == Grip::Held).map(|k| k.tag);
