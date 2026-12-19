@@ -288,7 +288,7 @@ impl Sim {
     /// Find the nests in chunks that weren't searched yet.
     fn find_hives(&mut self) {
         let (world, centers) = (&self.world, self.centers());
-        let new = world.chunks.keys().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
+        let new = world.chunks.loaded().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
         let mut new: Vec<_> = new.copied().collect();
         // The same whichever were loaded first.
         new.sort_unstable_by_key(|pos| (chunks_from(&centers, *pos), pos.x, pos.z));

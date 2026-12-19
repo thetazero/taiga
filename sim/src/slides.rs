@@ -342,7 +342,7 @@ impl World {
             self.pile_on(under, layers);
         }
         // What slid may have held something up.
-        self.disturbed.extend(changed.into_iter().filter(|pos| self.changed.contains_key(pos)));
+        self.disturbed.extend(changed.into_iter().filter(|pos| self.chunks.is_changed(pos)));
     }
 
     /// Have snow slide that fell while chunks weren't loaded, where those around them have theirs by now.

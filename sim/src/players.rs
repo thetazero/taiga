@@ -453,7 +453,7 @@ impl Sim {
     pub(crate) fn pause(&mut self) {
         self.held = Input::default();
         self.hold_still();
-        self.world.stream(&self.centers());
+        self.stream();
     }
 
     /// Where the player ended up after what they did since the last tick, and what they do in this one.

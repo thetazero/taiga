@@ -462,7 +462,7 @@ impl World {
     /// Have the leaves in a chunk that standing trees lost grow back, from the trunk out.
     fn mend(&mut self, pos: ChunkPos, steps: RangeInclusive<i64>) {
         // Elsewhere, trees are whole.
-        if steps.is_empty() || !self.changed.contains_key(&pos) {
+        if steps.is_empty() || !self.chunks.is_changed(&pos) {
             return;
         }
         // There may still be snow in their place from before, when this catches up.
