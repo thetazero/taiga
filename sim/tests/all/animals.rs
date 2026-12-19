@@ -144,6 +144,34 @@ fn wolves_get_into_a_hut_of_earth_but_not_of_wood_or_stone() {
     }
 }
 
+/// Whether hungry wolves get at a hare in a pen with walls of fences, two of them high, on this ground.
+fn get_into_a_pen(ground: Block) -> bool {
+    let (mut sim, feet) = flat(NIGHT, ground);
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        (-4..0).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), ground));
+    }
+    for (x, z) in (-2i32..=2).flat_map(|x| (-2i32..=2).map(move |z| (x, z))) {
+        if x.abs().max(z.abs()) == 2 {
+            (0..2).for_each(|y| sim.world.set(feet + IVec3::new(x, y, z), Block::Fence));
+        }
+    }
+    // They don't notice the player there.
+    sim.player.pos = sim.world.prepare(feet.x + 40, feet.z);
+    add(&mut sim, Kind::Hare, feet, 0.0, 0.0);
+    add_pack(&mut sim, feet);
+    sim.animals.all.iter_mut().for_each(|a| a.food = 0.3);
+    (0..60).any(|_| {
+        wait(&mut sim, 1);
+        !sim.animals.all.iter().any(|a| a.kind == Kind::Hare && !a.is_dead())
+    })
+}
+
+#[test]
+fn wolves_dig_under_a_fence_for_prey_too_but_not_through_stone() {
+    assert!(get_into_a_pen(Block::Dirt));
+    assert!(!get_into_a_pen(Block::Stone));
+}
+
 /// In a hole as deep as this, in this ground, with `lid` over it.
 fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, (ground, lid): (Block, Block)) {
     for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {

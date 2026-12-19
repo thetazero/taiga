@@ -48,6 +48,8 @@ pub const KILLED_BY_BEAR: &str = "A bear killed you.";
 pub(crate) const BACK_OFF: f32 = 1.3;
 /// How far it bites prey, from middle to middle.
 pub(crate) const PREY_REACH: f32 = 1.5;
+/// How close it comes to whom it attacks.
+const BESIDE: f32 = 0.8;
 /// Below this much health, a wolf gives up, and a bear.
 const WOLF_GIVES_UP: f32 = 18.0;
 const BEAR_GIVES_UP: f32 = 25.0;
@@ -1253,11 +1255,38 @@ fn second_hurts(knife: Item) -> f32 {
     3.0 * knife.sharpness()
 }
 
-/// Whom a predator is after.
-enum Quarry {
+/// Who can be bitten.
+#[derive(Clone, Copy)]
+enum Target {
     /// Which of all animals it is.
     Animal(usize),
     Player(PlayerId),
+}
+
+impl Target {
+    fn of(creature: Creature) -> Self {
+        match creature.who {
+            Who::Player(id) => Target::Player(id),
+            Who::Animal(_) => Target::Animal(creature.index.expect("it's an animal")),
+        }
+    }
+}
+
+/// Whom one attacks.
+pub(crate) struct Quarry {
+    /// Nobody, if it only knows where they were.
+    who: Option<Target>,
+    aim: Aim,
+    at: Point,
+    /// What it sees of them.
+    seen_at: Point,
+}
+
+impl Quarry {
+    /// Prey, whose middle is here.
+    pub fn prey(i: usize, middle: Point) -> Self {
+        Self { who: Some(Target::Animal(i)), aim: Aim::Prey, at: middle, seen_at: middle }
+    }
 }
 
 impl Sim {
@@ -1814,13 +1843,8 @@ impl Sim {
         if !gives_up && would_hunt(wolf.kind, wolf.food, self.time) {
             let eats_player = hunting && wolf.food < HUNGRY && wolf.kind.eats(Food::Player);
             let players = if eats_player { others } else { &[] };
-            match self.quarry_of(wolf, prey, players) {
-                Some((Quarry::Animal(i), at)) => return self.chase(wolf, at).then_some(i),
-                Some((Quarry::Player(id), _)) => {
-                    self.as_player(id, |sim| sim.be_attacked(wolf, fire, pack));
-                    return None;
-                }
-                None => {}
+            if let Some(quarry) = self.quarry_of(wolf, prey, players) {
+                return self.go_for(wolf, quarry, fire, pack);
             }
         }
         let random = &mut self.animals.random;
@@ -1842,26 +1866,13 @@ impl Sim {
         fire: Option<Point>,
         pack: &[Point],
     ) -> Option<usize> {
-        if let Some(id) = foe.and_then(|foe| foe.as_player()) {
-            self.as_player(id, |sim| sim.be_attacked(animal, fire, pack));
-            return None;
-        }
         let at = foe.map(|f| f.pos).or(animal.foe.map(|f| f.at))?;
         // It isn't here any more, or out of reach.
         if foe.is_none() && (at - animal.pos).with_y(0.0).length() < LOOKED {
             animal.foe = None;
         }
-        let gets_there = self.gets_to(animal, Aim::Foe, at);
-        if let Some(foe) = foe {
-            self.speak(animal, foe.seen_at.distance(animal.pos));
-            let in_reach = foe.seen_at.distance(animal.middle()) < PREY_REACH;
-            if in_reach || gets_there {
-                return if self.chase(animal, foe.seen_at) { foe.index } else { None };
-            }
-        }
-        let wanted = if gets_there { animal.walk(&self.world, animal.speed()) } else { self.prowl(animal, at) };
-        animal.step(&self.world, wanted, animal.hops);
-        None
+        let quarry = Quarry { who: foe.map(Target::of), aim: Aim::Foe, at, seen_at: foe.map_or(at, |f| f.seen_at) };
+        self.go_for(animal, quarry, fire, pack)
     }
 
     /// Wait around someone it can't get to: how it moves.
@@ -1876,7 +1887,8 @@ impl Sim {
         animal.walk(&self.world, 2.5)
     }
 
-    /// The prey that a predator is after, of what it notices and gets to, and that's nearer than `within`.
+    /// The prey that a predator is after, of what it notices and gets to, or at least closer to, and that's nearer than
+    /// `within`.
     pub(crate) fn prey_in_reach(
         &self,
         hunter: &mut Animal,
@@ -1897,10 +1909,10 @@ impl Sim {
             true => near.iter().filter(|p| self.notices(hunter, p.1, 0.0)).map(|p| cell(p.1)).collect(),
             false => Vec::new(),
         };
-        // It can't tell yet whether it gets to those far off.
-        let far = near.iter().all(|p| p.1.distance(from) > SEES_PREY);
         let goals = || noticed.into_iter().collect();
-        if self.finds_way(hunter, Aim::Prey, (Through::Snow, far), goals) != Some(true) {
+        // On land, it may only see from up close where to dig.
+        let way = if swims { (Through::Snow, false) } else { (Through::Soft, true) };
+        if self.finds_way(hunter, Aim::Prey, way, goals) != Some(true) {
             return None;
         }
         // It has moved on a bit since.
@@ -1909,13 +1921,18 @@ impl Sim {
     }
 
     /// Whom a predator is after, of some prey and `others`, of whom it's after players: the closest that it notices.
-    fn quarry_of(&self, hunter: &mut Animal, prey: &[(usize, Point)], others: &[Creature]) -> Option<(Quarry, Point)> {
-        let players = others.iter().filter_map(|c| Some((c.as_player()?, c)));
-        let noticed = players.filter(|(_, c)| self.notices(hunter, c.seen_at, c.noise));
-        let noticed = noticed.map(|(id, c)| (Quarry::Player(id), c.seen_at, c.seen_at.distance(hunter.middle())));
-        let player = noticed.min_by(|a, b| a.2.total_cmp(&b.2));
-        let nearest = self.prey_in_reach(hunter, prey, player.as_ref().map_or(f32::INFINITY, |p| p.2));
-        nearest.map(|(i, at)| (Quarry::Animal(i), at)).or(player.map(|p| (p.0, p.1)))
+    fn quarry_of(&self, hunter: &mut Animal, prey: &[(usize, Point)], others: &[Creature]) -> Option<Quarry> {
+        let players = others.iter().filter(|c| c.as_player().is_some());
+        let noticed = players.filter(|c| self.notices(hunter, c.seen_at, c.noise));
+        let far = |c: &Creature| c.seen_at.distance(hunter.middle());
+        let player = noticed.map(|c| (c, far(c))).min_by(|a, b| a.1.total_cmp(&b.1));
+        let nearest = self.prey_in_reach(hunter, prey, player.map_or(f32::INFINITY, |p| p.1));
+        nearest.map(|(i, at)| Quarry::prey(i, at)).or(player.map(|(c, _)| Quarry {
+            who: Some(Target::of(*c)),
+            aim: Aim::Player,
+            at: c.pos,
+            seen_at: c.seen_at,
+        }))
     }
 
     /// Returns which animal it bit, if it did.
@@ -1966,19 +1983,15 @@ impl Sim {
             let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
             let game = if hungry && (desperate || !tired && seen.is_none()) { game } else { &[] };
             let players = if desperate { others } else { &[] };
-            if let Some((quarry, at)) = self.quarry_of(bear, game, players) {
+            if let Some(quarry) = self.quarry_of(bear, game, players) {
                 // It may have woken up in its den.
-                if at.distance(bear.pos) > BEAR_WARNS
+                if quarry.seen_at.distance(bear.pos) > BEAR_WARNS
                     && let Some(wanted) = self.turn_out(bear, speed)
                 {
                     bear.step(&self.world, wanted, bear.hops);
                     return None;
                 }
-                match quarry {
-                    Quarry::Animal(i) => return self.chase(bear, at).then_some(i),
-                    Quarry::Player(id) => self.as_player(id, |sim| sim.be_attacked(bear, fire, &[])),
-                };
-                return None;
+                return self.go_for(bear, quarry, fire, &[]);
             }
             // When it's starving, it has no time to.
             if let Some(seen) = seen.filter(|_| !bear.hibernating && bear.food > RESTLESS) {
@@ -1997,73 +2010,88 @@ impl Sim {
         None
     }
 
-    /// It goes for the player, around the nearest fire.
-    fn be_attacked(&mut self, wolf: &mut Animal, fire: Option<Point>, pack: &[Point]) {
-        let player = self.player.pos;
-        let to = (player - wolf.pos).with_y(0.0);
-        let distance = to.length();
-        let speed = wolf.speed();
-        self.speak(wolf, player.distance(wolf.pos));
-        if wolf.fear <= 0.0 && self.bite(wolf) {
-            wolf.fear = BACK_OFF;
+    /// Go for someone, whoever it is, around the nearest fire, and bite them. Returns which animal it bit, if it did.
+    pub(crate) fn go_for(
+        &mut self,
+        hunter: &mut Animal,
+        quarry: Quarry,
+        fire: Option<Point>,
+        pack: &[Point],
+    ) -> Option<usize> {
+        let Quarry { who, aim, at, seen_at } = quarry;
+        // Prey shouldn't hear it come, and doesn't bite back.
+        let is_prey = aim == Aim::Prey;
+        if who.is_some() && !is_prey {
+            self.speak(hunter, at.distance(hunter.pos));
         }
+        let from = hunter.middle();
+        let is_close = from.distance(seen_at) < PREY_REACH && is_clear(&self.world, from, seen_at);
+        let bitten = who.filter(|_| hunter.fear <= 0.0).filter(|who| match who {
+            Target::Animal(_) => is_close,
+            Target::Player(id) => self.as_player(*id, |sim| sim.bite(hunter)) == Some(true),
+        });
+        if bitten.is_some() {
+            hunter.fear = BACK_OFF;
+        }
+        // The way to prey is what it was picked by.
+        let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);
+        let gets_there = is_prey || self.finds_way(hunter, aim, (Through::Soft, true), goal) == Some(true);
+
+        let speed = hunter.speed();
+        let to = (at - hunter.pos).with_y(0.0);
         let direction = to.normalize_or_zero();
-        let around = Vec3::new(-direction.z, 0.0, direction.x);
-        let around = if wolf.heading.sin() > 0.0 { around } else { -around };
-        let goal = || PlaceSet::from_iter([self.world.cell_under(player)]);
-        let gets_there = self.finds_way(wolf, Aim::Player, (Through::Soft, true), goal);
-        let mut wanted = match wolf.next_to(Aim::Player) {
-            _ if wolf.fear > 0.0 => (around - direction * 0.8) * speed * 0.6,
-            Some(next) => {
-                let obstacle = self.obstacle(wolf, next);
-                if let Some(p) = obstacle.filter(|p| wolf.middle().distance(p.as_vec3() + 0.5) < 1.9) {
-                    self.dig_through(wolf, p);
-                }
-                let wanted = wolf.walk(&self.world, speed);
-                let to = (paths::center(next) - wolf.pos).with_y(0.0);
-                wolf.hops &= obstacle.is_none() || next.y as f32 > wolf.pos.y + 0.9;
-                // Right up.
-                wolf.blocked |= to.length() < 0.5 && next.y as f32 > wolf.pos.y + 0.9;
-                wanted
-            }
-            // All the way to the player, not the middle of where they stand.
-            None if gets_there == Some(true) => direction * speed,
+        let is_level = (at.y - hunter.pos.y).abs() < 1.0;
+        let mut wanted = if hunter.fear > 0.0 && !is_prey {
+            let around = Vec3::new(-direction.z, 0.0, direction.x);
+            let around = if hunter.heading.sin() > 0.0 { around } else { -around };
+            (around - direction * 0.8) * speed * 0.6
+        } else if who.is_some() && is_level && to.length() < BESIDE {
+            hunter.turn_to(to);
+            Vec3::ZERO
+        } else if who.is_some() && is_level && is_close {
+            direction * speed
+        } else if let Some(wanted) = self.work_along(hunter, aim, at, speed) {
+            wanted
+        } else if gets_there {
+            // All the way to them, not the middle of where they stand.
+            direction * speed
+        } else {
             // It can't get there, so it prowls around, waiting.
-            None => self.prowl(wolf, player),
+            self.prowl(hunter, at)
         };
-        if distance < 0.8 && (player.y - wolf.pos.y).abs() < 1.0 && wolf.fear <= 0.0 {
-            wanted = Vec3::ZERO;
-            wolf.turn_to(to);
-        }
         for other in pack {
-            let apart = (wolf.pos - *other).with_y(0.0);
+            let apart = (hunter.pos - *other).with_y(0.0);
             if apart.length() < 0.9 {
                 wanted += apart.normalize_or_zero() * 2.0;
             }
         }
         // Along the edge of where a fire scares it, but not in.
-        if let Some(fire) = fire.filter(|f| f.distance(wolf.pos) < FEARS_FIRE + 0.5) {
-            let inward = (fire - wolf.pos).with_y(0.0).normalize_or_zero();
+        if let Some(fire) = fire.filter(|f| f.distance(hunter.pos) < FEARS_FIRE + 0.5) {
+            let inward = (fire - hunter.pos).with_y(0.0).normalize_or_zero();
             wanted -= inward * wanted.dot(inward).max(0.0);
         }
-        wolf.step(&self.world, wanted, wolf.hops);
+        hunter.step(&self.world, wanted, hunter.hops);
+        if let Some(Target::Animal(i)) = bitten { Some(i) } else { None }
     }
 
-    /// Run after prey whose middle is here. Returns whether it got to bite it.
-    pub(crate) fn chase(&mut self, wolf: &mut Animal, prey: Point) -> bool {
-        let to = prey - wolf.middle();
-        let sees = is_clear(&self.world, wolf.middle(), prey);
-        let speed = wolf.speed();
-        let wanted = match sees && to.length() < PREY_REACH {
-            true => to.with_y(0.0).normalize_or_zero() * speed,
-            false => wolf.walk(&self.world, speed),
-        };
-        wolf.step(&self.world, wanted, wolf.hops);
-        let bites = wolf.fear <= 0.0 && to.length() < PREY_REACH && sees;
-        if bites {
-            wolf.fear = BACK_OFF;
+    /// Go on with the way it's on to someone, who's at `after`, and dig through what's in it: how it moves. Nothing if it's
+    /// at the end.
+    fn work_along(&mut self, animal: &mut Animal, aim: Aim, after: Point, speed: f32) -> Option<Vec3> {
+        let next = animal.next_to(aim)?;
+        let obstacle = self.obstacle(animal, next);
+        if let Some(p) = obstacle.filter(|p| animal.middle().distance(p.as_vec3() + 0.5) < 1.9) {
+            self.dig_through(animal, p);
+            if let Some(route) = &mut animal.route {
+                route.keep_digging(after, self.ticks);
+            }
         }
-        bites
+        let wanted = animal.walk(&self.world, speed);
+        let to = (paths::center(next) - animal.pos).with_y(0.0);
+        let is_up = next.y as f32 > animal.pos.y + 0.9;
+        animal.hops &= obstacle.is_none() || is_up;
+        // Right up.
+        animal.blocked |= to.length() < 0.5 && is_up;
+        Some(wanted)
     }
 
     /// Now and then. Nothing keeps a wolf from sneaking up on the player.
