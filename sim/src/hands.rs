@@ -282,7 +282,9 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Web => (1.2, Some((Tool::Knife, 0.35))),
         Block::SpiderEggs => (0.6, Some((Tool::Knife, 0.3))),
         _ if block.is_hive() => (1.0, Some((Tool::Axe, 0.5))),
-        _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug => (0.4, None),
+        _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug || block.is_animal_bed() => {
+            (0.4, None)
+        }
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -350,6 +352,9 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block.is_leaves() => {
             let stick = u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
             vec![(Item::Block(block), 1), (Item::Stick, stick)]
+        }
+        _ if block.is_small_bed() => {
+            vec![(Item::Block(Block::SmallBed), 1), (Item::Egg, block.eggs().unwrap_or(0).into())]
         }
         _ if block.is_nest() => {
             let twigs = (block.laid() == Some(Item::Egg)).then_some((Item::Stick, 1));
@@ -932,6 +937,9 @@ impl Sim {
         if block.combs().is_some() {
             self.break_hive(pos);
         }
+        if block.is_small_bed() {
+            self.lose_eggs(pos);
+        }
         self.world.pick(pos);
         self.picked_planted(pos);
         self.world.set(pos, left);
@@ -946,6 +954,9 @@ impl Sim {
                 let dropped = if breaks(on_it) { all_drops(on_it, above) } else { vec![] };
                 for (item, count) in dropped {
                     self.drop_item(item, Batch { rot: 0.0, count }, above.as_vec3() + 0.5);
+                }
+                if on_it.is_small_bed() {
+                    self.lose_eggs(above);
                 }
                 self.world.set(above, Block::Air);
                 self.fires.remove(&above);
@@ -1352,6 +1363,9 @@ impl Sim {
         }
         if block == Block::Bed {
             return self.placed_bed(pos);
+        }
+        if block == Block::LargeBed {
+            return self.placed_large_bed(pos);
         }
         if block.in_spruce() == Block::Door {
             return self.placed_door(block, pos);

@@ -502,9 +502,9 @@ fn whistled(random: &mut Random, notes: &[Note]) -> Vec<f32> {
 /// how tunes go where it lives is in `way`, its voice is its own, and no two times are quite the same.
 pub(super) fn song(song: &Song, random: &mut Random) -> Vec<f32> {
     // Always the same for one bird, and for one of its tunes.
-    let mut own = Random::new(song.who.wrapping_mul(31) ^ song.kind as u32);
+    let mut own = Random::new(song.who.wrapping_mul(31) ^ song.kind.seed());
     let voice = own.between(0.96, 1.04);
-    let mut tune = Random::new(song.who.wrapping_mul(31) ^ song.kind as u32 ^ (u32::from(song.tune) + 1) << 24);
+    let mut tune = Random::new(song.who.wrapping_mul(31) ^ song.kind.seed() ^ (u32::from(song.tune) + 1) << 24);
     // What its kind sings there, and how it learned that: not quite right.
     let way = song.way.map(|w| (f32::from(w) / 100.0 + tune.between(-0.12, 0.12)).clamp(-1.0, 1.0));
     let heat = f32::from(song.heat) / 100.0;

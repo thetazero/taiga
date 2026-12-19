@@ -41,21 +41,31 @@ impl Model {
         })
     }
 
+    /// The picture of an item, also if that's a block.
+    pub fn picture(item: Item) -> &'static Self {
+        static MADE: LazyLock<Mutex<HashMap<Item, &'static Model>>> = LazyLock::new(Default::default);
+        let new = || Self::with_faces(thick_picture(textures::icon(item)), true);
+        MADE.lock().unwrap().entry(item).or_insert_with(|| Box::leak(Box::new(new())))
+    }
+
     fn new(item: Item) -> Self {
         let block = match item {
             // They're far bigger than a block, or have parts too fine to be this small.
             Item::Block(Block::WaterWheel | Block::WaterWheelX | Block::Windmill | Block::WindmillX) => None,
             Item::Block(block) if block.in_engine() => None,
-            Item::Block(block) if block.is_solid() || block.is_snow() || block.is_campfire() || block == Block::Rug => {
-                Some(block)
-            }
+            Item::Block(block) if block.is_solid() || block.is_snow() || block.is_campfire() => Some(block),
+            Item::Block(block) if block == Block::Rug || block.is_animal_bed() => Some(block),
             _ => None,
         };
-        let mut faces = block.map_or_else(|| thick_picture(textures::icon(item)), block_faces);
+        let faces = block.map_or_else(|| thick_picture(textures::icon(item)), block_faces);
+        Self::with_faces(faces, block.is_none())
+    }
+
+    fn with_faces(mut faces: Vec<Vertex>, is_flat: bool) -> Self {
         let corners = || faces.iter().map(|v| Vec3::from(v.pos));
         let (min, max) = (corners().fold(Vec3::MAX, Vec3::min), corners().fold(Vec3::MIN, Vec3::max));
         let mut size = max - min;
-        if block.is_none() {
+        if is_flat {
             // Whatever is in it, so that pictures are all as big.
             size = Vec3::new(1.0, 1.0, size.z);
         } else {
@@ -66,7 +76,7 @@ impl Model {
         // The front and back of a picture are whole squares, also where there's nothing in it.
         let is_side = |face: &&[Vertex]| face.iter().any(|v| v.pos[2] != face[0].pos[2]);
         let lowest = faces.chunks(4).filter(is_side).flatten().map(|v| v.pos[1]).fold(0.0, f32::min);
-        Self { faces, size, longest: size.max_element(), is_flat: block.is_none(), lowest }
+        Self { faces, size, longest: size.max_element(), is_flat, lowest }
     }
 
     /// Put it where `place` says.
@@ -84,6 +94,7 @@ fn block_faces(block: Block) -> Vec<Vertex> {
         // One post would hardly look like a fence.
         Block::Fence => mesh::alone(&[(IVec3::ZERO, block), (IVec3::X, block)]),
         Block::Bed => mesh::alone(&[(IVec3::ZERO, block), (IVec3::NEG_Z, Block::BedHead)]),
+        Block::LargeBed => mesh::alone(&[(IVec3::ZERO, block), (IVec3::NEG_Z, Block::LargeBedSouth)]),
         // Without its frame, which is as thick as a wall.
         Block::Door => {
             let faces = mesh::alone(&[(IVec3::ZERO, block), (IVec3::Y, block.in_its_wood(|_| Block::DoorTop))]);
@@ -172,7 +183,8 @@ mod tests {
     #[test]
     fn items_do_not_flicker() {
         let made = RECIPES.iter().flat_map(Recipe::items);
-        let blocks = Block::ALL.iter().filter(|b| **b != Block::Air && b.bed().is_none()).map(|&b| Item::Block(b));
+        let blocks =
+            Block::ALL.iter().filter(|b| **b != Block::Air && b.to_other_half().is_none()).map(|&b| Item::Block(b));
         for item in made.chain(blocks).chain(Item::meats()) {
             let found = crate::flicker::find_from_above(&Model::of(item).faces);
             assert!(found.is_empty(), "{item:?}: {found:?}");

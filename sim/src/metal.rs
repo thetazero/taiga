@@ -121,6 +121,17 @@ metals! {
 }
 
 impl Metal {
+    /// How many steps better than stone it is.
+    fn tier(self) -> u32 {
+        match self {
+            Metal::Copper => 1,
+            Metal::Iron => 2,
+            Metal::Steel => 3,
+            Metal::Titanium => 4,
+            Metal::Mystery => 5,
+        }
+    }
+
     /// At how many degrees, if it can be melted yet.
     pub(crate) fn melts_at(self) -> Option<f32> {
         match self {
@@ -185,7 +196,7 @@ impl Item {
 
     /// How many steps better than stone it is.
     fn tier(self) -> u32 {
-        if let Item::Tool(_, metal) | Item::Armor(metal) = self { metal as u32 + 1 } else { 0 }
+        if let Item::Tool(_, metal) | Item::Armor(metal) = self { metal.tier() } else { 0 }
     }
 
     /// How fast a tool is, compared to one of stone.

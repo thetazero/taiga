@@ -669,7 +669,7 @@ impl World {
     /// Catch up with which chunks are near.
     fn come_near(&mut self, flow: &mut Flow, centers: &[ChunkPos]) {
         let around = |pos: ChunkPos| SIDES.map(|s| ChunkPos::new(pos.x + s.x, pos.z + s.y));
-        let is_loaded = |pos: &ChunkPos| self.chunks.contains_key(pos);
+        let is_loaded = |pos: &ChunkPos| self.chunks.is_loaded(pos);
         let mut near: HashSet<_> = centers.iter().flat_map(|center| center.within(NEAR)).collect();
         near.retain(|pos| is_loaded(pos) && around(*pos).iter().all(is_loaded));
         flow.centers = centers.to_vec();

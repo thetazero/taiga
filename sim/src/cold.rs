@@ -42,9 +42,10 @@ impl Animal {
         self.health -= self.life.health(self.kind) * self.kind.loses_to_cold(feels, days);
     }
 
-    /// Whether it would rest now: if it's that late, or too cold outside, unless it's hungry.
+    /// Whether it would rest now: if it's that late, or too cold outside, unless it's hungry. When it's cold, one with a
+    /// bed only does so in that: see `beds`.
     pub(crate) fn is_tired(&self, hour: f32) -> bool {
-        self.food > RESTLESS && (self.keeps_in || self.kind.sleeps(hour, self.habit))
+        self.food > RESTLESS && (self.keeps_in && self.bed.is_none() || self.kind.sleeps(hour, self.habit))
     }
 }
 
@@ -56,14 +57,20 @@ impl Sim {
         if !is_due || animal.is_dead() || !self.is_home_loaded(animal) {
             return;
         }
-        animal.keeps_in = self.is_too_cold_out(animal.kind, animal.pos);
+        let has_bed = animal.life.tame && animal.bed.is_some();
+        animal.keeps_in = (has_bed || animal.kind.shelters()) && self.is_colder_out(animal.kind, animal.pos);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
         animal.chill(self.feels(animal.middle()), days);
     }
 
     /// Whether an animal stays in its shelter because of the weather.
     pub(crate) fn is_too_cold_out(&self, kind: Kind, pos: Point) -> bool {
-        kind.shelters() && self.weather().outdoors(pos) < kind.species().stands
+        kind.shelters() && self.is_colder_out(kind, pos)
+    }
+
+    /// Whether it's colder outside than such an animal endures.
+    fn is_colder_out(&self, kind: Kind, pos: Point) -> bool {
+        self.weather().outdoors(pos) < kind.species().stands
     }
 }
 

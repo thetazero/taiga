@@ -9,6 +9,7 @@ pub mod background;
 #[cfg(test)]
 mod bandwidth;
 mod beavers;
+pub mod beds;
 pub mod bees;
 pub mod bellows;
 mod birds;
@@ -26,6 +27,7 @@ mod chairs;
 pub mod charcoal;
 pub mod chests;
 pub mod chunk;
+pub mod chunk_manager;
 pub mod client;
 pub mod climate;
 mod coal;
@@ -80,6 +82,7 @@ pub mod nests;
 pub(crate) mod net;
 pub mod news;
 pub mod noise;
+pub mod overview;
 mod paths;
 pub mod places;
 pub mod player;
@@ -126,6 +129,7 @@ pub mod vitals;
 pub mod walker;
 pub mod water;
 mod waypoints;
+pub mod ways;
 pub mod wind;
 mod wire;
 pub mod wood;
@@ -178,6 +182,7 @@ pub use world::World;
 
 use crate::hash::HashSet;
 use crate::places::{Places, same};
+use crate::ways::WaysNow;
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::sync::Arc;
@@ -231,6 +236,8 @@ pub struct Sim {
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
+    /// Where animals can go, in all of the world.
+    pub ways: WaysNow,
     /// Frost walkers.
     pub walkers: Vec<Walker>,
     /// Ice that dragons threw, while it flies.
@@ -344,6 +351,7 @@ impl Sim {
 
     fn empty(world: World, player: Player) -> Self {
         let animals = Animals::new(world.land.clone());
+        let ways = WaysNow::new(world.land.clone());
         // What's a player's own is as for anyone who's new.
         let Person {
             id,
@@ -393,6 +401,7 @@ impl Sim {
             heat: Heat::default(),
             hands,
             animals,
+            ways,
             walkers: Vec::new(),
             bolts: Vec::new(),
             fires: Places::default(),
@@ -468,7 +477,7 @@ impl Sim {
         self.each(Self::add_up_input);
         if self.is_alone() && !self.is_up() && !self.goes_on && !self.player.is_spectating() {
             self.hold_still();
-            self.world.stream(&self.centers());
+            self.stream();
             return;
         }
         self.each(|sim| match sim.is_up() {
@@ -507,9 +516,9 @@ impl Sim {
         self.strain_ice(&loads);
         self.each_up(Self::land);
         self.each_up(Self::hear_steps);
-        let centers = self.centers();
-        self.world.stream(&centers);
+        self.stream();
         if self.flows {
+            let centers = self.centers();
             self.world.tick_water(&centers, self.ticks);
         }
         self.drop_sticks();

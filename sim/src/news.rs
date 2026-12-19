@@ -190,6 +190,7 @@ const _: fn(Sim) = |sim| {
         waypoints: _,
         deaths: _,
         // Not at all.
+        ways: _,
         crops: _,
         searched: _,
         away: _,
@@ -249,8 +250,8 @@ impl World {
 
     pub(crate) fn learn_chunk(&mut self, news: ChunkNews) {
         let pos = news.pos;
-        self.forget_chunk(pos);
-        self.chunks.insert(pos, news.blocks);
+        self.forget_about(pos);
+        self.chunks.load(pos, news.blocks);
         // When its grass last grew is nothing to a client.
         self.grown.insert(pos, 0.0);
         if news.snowed {
@@ -262,7 +263,12 @@ impl World {
     }
 
     fn forget_chunk(&mut self, pos: ChunkPos) {
-        self.chunks.remove(&pos);
+        self.chunks.evict(&pos);
+        self.forget_about(pos);
+    }
+
+    /// Forget what's known of a chunk besides its blocks.
+    fn forget_about(&mut self, pos: ChunkPos) {
         self.grown.remove(&pos);
         self.caught_up.remove(&pos);
         self.buried.share(pos, None);
@@ -393,7 +399,7 @@ impl Teller {
             OpenChest::On(..) => None,
         });
         // None are loaded before the world has run.
-        let is_first = sim.world.centers.is_empty();
+        let is_first = sim.world.chunks.centers().is_empty();
         let centers = if is_first { Vec::new() } else { vec![ChunkPos::containing(sim.player.pos)] };
         let near = (sim.world.load_radius() + 2).pow(2);
         let is_near = |pos: ChunkPos| is_first || chunks_from(&centers, pos) <= near;
@@ -440,7 +446,7 @@ impl Teller {
     ) -> (Vec<ChunkNews>, Vec<ChunkPos>, Vec<Change>) {
         let looked = Some((world.turnover, centers.to_vec()));
         let is_same = self.looked == looked;
-        let gone = self.chunks.keys().copied().filter(|pos| !world.chunks.contains_key(pos) || !is_near(*pos));
+        let gone = self.chunks.keys().copied().filter(|pos| !world.chunks.is_loaded(pos) || !is_near(*pos));
         let unloaded: Vec<_> = if is_same { Vec::new() } else { gone.collect() };
         for pos in &unloaded {
             self.chunks.remove(pos);
@@ -455,7 +461,7 @@ impl Teller {
         }
         self.looked = looked;
         let (mut chunks, mut new) = (Vec::new(), Vec::new());
-        for &pos in world.chunks.keys().filter(|pos| is_near(**pos)) {
+        for &pos in world.chunks.loaded().filter(|pos| is_near(**pos)) {
             let is_news = match self.chunks.get(&pos) {
                 Some(&snowed) => changed.contains(&pos) || snowed != world.is_snowed(pos),
                 // It would soon be told anew once it gets its grass and snow.
@@ -525,7 +531,7 @@ impl News {
         }
         for chunk in self.chunks {
             let pos = chunk.pos;
-            if !seen.world.chunks.contains_key(&pos) {
+            if !seen.world.chunks.is_loaded(&pos) {
                 // What's around it may have been drawn when it was here before, and it was different then.
                 seen.world.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), true);
             }
@@ -534,7 +540,8 @@ impl News {
         for change in self.changes {
             seen.world.log_change(change.at, change.relit);
         }
-        seen.world.centers = self.centers;
+        seen.world.chunks.tell_centers(self.centers);
+        seen.tell_of_chunks();
         seen.others = self.others.into_iter().map(Look::person).collect();
         let before = seen.time;
         self.same.learn(seen);

@@ -730,6 +730,19 @@ impl Sim {
         in_the_way.into_iter().find(|p| ground.work(*p).is_some())
     }
 
+    /// The nearest by foot of some cells that an animal gets to. If it's too far to tell, it's the nearest one.
+    pub(crate) fn nearest_reached(&self, animal: &Animal, goals: &PlaceSet<IVec3>) -> Option<IVec3> {
+        let looks = &self.animals.looks;
+        if looks.get() >= MOST || animal.is_in_the_air() {
+            return None;
+        }
+        let reach = Reach::look(&self.world, &animal.gait(), (animal.pos, animal.size().0), goals, MOST)?;
+        looks.set(looks.get() + reach.seen.len());
+        let far = |p: &IVec3| center(*p).distance(animal.pos);
+        let nearest = || goals.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)));
+        reach.found.or_else(|| nearest().filter(|_| reach.seen.len() >= MOST))
+    }
+
     /// Set an animal on its way to a point, or at least closer. Returns whether it can.
     pub(crate) fn gets_to(&self, animal: &mut Animal, aim: Aim, at: Point) -> bool {
         let goal = || PlaceSet::from_iter([self.world.cell_under(at)]);

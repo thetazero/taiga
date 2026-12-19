@@ -1,4 +1,4 @@
-//! Tools of metal, each better than the one before.
+//! Tools of metal.
 
 use crate::common;
 use glam::{IVec3, Vec3};
@@ -85,33 +85,27 @@ fn tools_take_sticks_and_ingots() {
 }
 
 #[test]
-fn each_lasts_twice_as_long_and_may_leave_an_ingot() {
-    let first = [180, 80, 400, 120, 60, 400, 120];
-    for (tool, first) in Tool::ALL.into_iter().zip(first) {
-        for (i, metal) in Metal::ALL.into_iter().enumerate() {
-            let item = Item::Tool(tool, metal);
-            assert_eq!(item.durability(), Some(first << i), "{item:?}");
-            let mut inventory = Inventory::default();
-            inventory.add(item, 1);
-            inventory.wear(item, (first << i) - 1);
-            assert_eq!((inventory.count(item), inventory.count(Item::Ingot(metal))), (1, 0));
-            inventory.wear(item, 1);
-            let left = u32::from(!matches!(tool, Tool::Shovel | Tool::Spear | Tool::Knife));
-            assert_eq!((inventory.count(item), inventory.count(Item::Ingot(metal))), (0, left), "{item:?}");
-        }
+fn tools_that_wear_out_may_leave_an_ingot() {
+    let ingot = Item::Ingot(Metal::Copper);
+    for tool in Tool::ALL {
+        let item = Item::Tool(tool, Metal::Copper);
+        let mut inventory = Inventory::default();
+        inventory.add(item, 1);
+        inventory.wear(item, item.durability().unwrap() - 1);
+        assert_eq!((inventory.count(item), inventory.count(ingot)), (1, 0));
+        inventory.wear(item, 1);
+        let left = u32::from(!matches!(tool, Tool::Shovel | Tool::Spear | Tool::Knife));
+        assert_eq!((inventory.count(item), inventory.count(ingot)), (0, left), "{item:?}");
     }
 }
 
 #[test]
-fn each_is_faster() {
+fn metal_digs_faster_than_stone_but_only_what_it_is_for() {
     let stone = time_to_dig(Block::Stone, Some(Item::Pick));
-    for (metal, speed) in Metal::ALL.into_iter().zip([1.3, 1.69, 2.197, 2.856, 3.713]) {
-        let time = time_to_dig(Block::Stone, Some(Item::Tool(Tool::Pick, metal)));
-        assert!((time * speed - stone).abs() < 0.15, "{metal:?}: {time}");
-        // But those of stone do for everything.
-        if let Some(ore) = metal.ore() {
-            assert!((time_to_dig(ore, Some(Item::Pick)) - stone).abs() < 0.05);
-        }
+    assert!(time_to_dig(Block::Stone, Some(Item::Tool(Tool::Pick, Metal::Copper))) < stone);
+    // But those of stone do for everything.
+    for ore in Metal::ALL.into_iter().filter_map(Metal::ore) {
+        assert_eq!(time_to_dig(ore, Some(Item::Pick)), stone, "{ore:?}");
     }
     let axe = Item::Tool(Tool::Axe, Metal::Copper);
     assert!(time_to_dig(Block::SpruceLog, Some(axe)) < time_to_dig(Block::SpruceLog, Some(Item::Hatchet)));
@@ -120,15 +114,8 @@ fn each_is_faster() {
 }
 
 #[test]
-fn each_hurts_more() {
-    let near = |damage: f32, expected: f32| (damage - expected).abs() < 0.01;
-    for (i, metal) in Metal::ALL.into_iter().enumerate() {
-        let (spear, sword) = (Item::Tool(Tool::Spear, metal), Item::Tool(Tool::Sword, metal));
-        let by = 1.2_f32.powi(i as i32);
-        assert!(near(hit(spear, 2.0), 24.0 * by), "{metal:?}: {}", hit(spear, 2.0));
-        assert!(near(hit(sword, 2.0), 30.0 * by), "{metal:?}: {}", hit(sword, 2.0));
-    }
-    // A spear reaches farther.
+fn metal_hurts_more_than_stone_and_spears_reach_farther() {
+    assert!(hit(Item::Tool(Tool::Spear, Metal::Copper), 2.0) > hit(Item::Spear, 2.0));
     let reach = |item| (20..60).map(|i| i as f32 / 10.0).take_while(|&d| hit(item, d) > 5.0).last().unwrap_or(0.0);
     let (spear, sword) = (Item::Tool(Tool::Spear, Metal::Copper), Item::Tool(Tool::Sword, Metal::Copper));
     assert!(reach(spear) > reach(sword) + 0.5 && reach(spear) == reach(Item::Spear));

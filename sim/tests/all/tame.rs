@@ -286,3 +286,31 @@ fn storms_weaken_wild_and_tame_ones_outdoors_but_not_in_a_heated_shed() {
     let warm = health(&storm(true, 0.2));
     assert!(warm.len() == 2 && warm.iter().all(|&h| h > 0.99 * Kind::Deer.health()), "{warm:?}");
 }
+
+#[test]
+fn they_come_home_to_their_beds_at_night() {
+    let (mut sim, feet) = with(Kind::Goose, NOON, 0.0);
+    let (small, large) = (feet + IVec3::new(5, 0, 2), feet + IVec3::new(-6, 0, 2));
+    sim.world.set(small, Block::SmallBed);
+    sim.world.set(large, Block::LargeBedEast);
+    sim.world.set(large + IVec3::X, Block::LargeBedWest);
+    sim.animals.all.push(Animal::at(Kind::Deer, sim.player.pos));
+    sim.animals.all.iter_mut().for_each(tame);
+    wait(&mut sim, 3.0);
+    assert!(sim.animals.all.iter().all(|a| !a.wants_bed() && !a.asleep));
+    // They're still theirs after loading.
+    let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();
+    sim.animals.spawning = false;
+    assert!(sim.animals.all.iter().all(|a| !a.wants_bed()));
+    // It's dark, but not yet so late that they'd sleep wherever they are.
+    sim.time = MIDWINTER + 0.3 * DAY;
+    let middles = [small.as_vec3() + Vec3::new(0.5, 0.0, 0.5), large.as_vec3() + Vec3::new(1.0, 0.0, 0.5)];
+    let is_home = |sim: &Sim| sim.animals.all.iter().zip(middles).all(|(a, bed)| a.asleep && a.pos.distance(bed) < 0.4);
+    for _ in 0..30 {
+        if is_home(&sim) {
+            break;
+        }
+        wait(&mut sim, 1.0);
+    }
+    assert!(is_home(&sim), "{:?}", sim.animals.all.iter().map(|a| (a.pos, a.asleep)).collect::<Vec<_>>());
+}

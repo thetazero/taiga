@@ -264,7 +264,7 @@ mod tests {
             }
         };
         let mut world = World::new(1, 2);
-        world.chunks.extend(ChunkPos::of_block(0, 0).within(4).into_iter().map(|pos| (pos, Arc::default())));
+        ChunkPos::of_block(0, 0).within(4).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
         // A mountain with a hall in it, and a way there, like `caves` makes them, with snow in it.
         fill(&mut world, [-6, -1, -8], [20, -1, 8], Block::Stone);
         fill(&mut world, [-6, 0, -8], [10, 12, 8], Block::Stone);

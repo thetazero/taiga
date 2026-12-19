@@ -40,6 +40,7 @@ mod menu;
 mod mesh;
 mod mixer;
 mod models;
+mod needs;
 mod precipitation;
 mod render;
 mod scenes;
@@ -79,6 +80,8 @@ usage: taiga
        (draws the weather of the whole world: clouds, rain in blue, snow in white, storms in red, and arrows that go with the wind)
        taiga heights FILE.png [SEED]
        (draws how high the ground is in the whole world, without water)
+       taiga ways FILE.png [SEED]
+       (draws where animals can walk in the whole world: each land that's cut off by water has a color)
        taiga geothermal FILE.png [SEED]
        (draws how much heat there is under the whole world)
        taiga bench [--low-graphics true] [--view-distance BLOCKS] [--size WIDTH,HEIGHT] [--seconds SECONDS] [--warm-up SECONDS] [--seed SEED] [--save FILE] [--hour HOUR] [--storm true] [--walk false]
@@ -136,6 +139,13 @@ fn main() {
     {
         let seed = number(rest, 0, SEED);
         screenshot::take_heights(file, seed);
+        return;
+    }
+    if let [command, file, rest @ ..] = &args[..]
+        && command == "ways"
+    {
+        let seed = number(rest, 0, SEED);
+        screenshot::take_ways(file, seed);
         return;
     }
     if let [command, file, rest @ ..] = &args[..]

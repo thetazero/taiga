@@ -601,6 +601,11 @@ impl Land {
         }
     }
 
+    /// All chunks that were ever generated here, oldest first, without the first so many.
+    pub(crate) fn made_since(&self, known: usize) -> Vec<ChunkPos> {
+        self.kept.read().unwrap().made[known..].to_vec()
+    }
+
     /// Chunks that look different from afar now, without the first so many, which were known already.
     pub fn edits(&self, known: usize) -> Vec<ChunkPos> {
         self.kept.read().unwrap().edits[known..].to_vec()
@@ -642,6 +647,11 @@ impl Land {
     /// Whether there's water in a column.
     pub fn is_wet(&self, x: i32, z: i32) -> bool {
         self.column(x, z).map_or_else(|| self.terrain.is_wet(x, z), |c| c.y < c.level)
+    }
+
+    /// Whether there's deep water in a column as it's generated, as far as can be told quickly.
+    pub(crate) fn seems_deep(&self, x: i32, z: i32) -> bool {
+        self.terrain.seems_deep(x, z)
     }
 
     fn tree_if(&self, cell_x: i32, cell_z: i32, stands: bool) -> Option<Tree> {

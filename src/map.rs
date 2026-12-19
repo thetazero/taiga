@@ -12,6 +12,7 @@ use taiga_sim::background;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
+use taiga_sim::ways::{CHUNKS, Ways};
 use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Sign, Sim, Waypoint, chunk, climate};
 
 /// Of the picture of the land, in pixels.
@@ -830,6 +831,33 @@ pub fn draw_heights(land: &Land, width: usize) -> Vec<[u8; 4]> {
     each_pixel(width, |x, z| {
         let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
         Vec3::splat((land.ground(p.x, p.y) as f32 / PEAKS).clamp(0.0, 1.0) * 255.0)
+    })
+}
+
+/// Where animals can walk in the whole world: each land that they can't leave without swimming has a color, and water is dark
+/// blue. The largest is green, and those too small to see are white.
+pub fn draw_ways(land: &Land, width: usize) -> Vec<[u8; 4]> {
+    const COLORS: [[f32; 3]; 8] = [
+        [94.0, 140.0, 84.0],
+        [214.0, 142.0, 60.0],
+        [186.0, 92.0, 150.0],
+        [220.0, 200.0, 90.0],
+        [200.0, 80.0, 70.0],
+        [90.0, 180.0, 180.0],
+        [150.0, 120.0, 210.0],
+        [160.0, 110.0, 80.0],
+    ];
+    /// In chunks.
+    const SMALL: usize = 64;
+    let lands = Ways::guess(land).lands();
+    let mut sizes = vec![0; lands.iter().max().map_or(0, |last| *last as usize) + 1];
+    lands.iter().for_each(|id| sizes[*id as usize] += 1);
+    let chunk = |v: usize| (v * CHUNKS as usize / width + CHUNKS as usize / 2) % CHUNKS as usize;
+    each_pixel(width, |x, z| match lands[chunk(z) * CHUNKS as usize + chunk(x)] as usize {
+        0 => Vec3::new(22.0, 34.0, 62.0),
+        id if sizes[id] < SMALL => Vec3::splat(255.0),
+        1 => COLORS[0].into(),
+        id => COLORS[1 + (id - 2) % (COLORS.len() - 1)].into(),
     })
 }
 

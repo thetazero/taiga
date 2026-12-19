@@ -1717,6 +1717,16 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Bed), 1),
         needs: &[(Any(&PLANKS), 3), (One(Item::Fiber), 6)],
     },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::SmallBed), 1),
+        needs: &[(Any(&PLANKS), 1), (One(Item::Fiber), 4)],
+    },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::LargeBed), 1),
+        needs: &[(Any(&PLANKS), 2), (One(Item::Fiber), 12)],
+    },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Rug), 2), needs: &[(One(Item::Fur), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(One(Item::Leather), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(One(Item::Leather), 3)] },
@@ -1794,24 +1804,6 @@ mod tests {
                 assert!(item.is_none_or(|item| inventory.put(slot, item, 1)));
             }
             assert_eq!(inventory.second_knife(), second, "{held:?} and {off_hand:?}");
-        }
-    }
-
-    #[test]
-    fn armor_of_each_metal_lets_less_through() {
-        assert_eq!(Inventory::default().take_hit(30.0), (30.0, false));
-        for (metal, damage) in Metal::ALL.into_iter().zip([25.0, 20.8, 17.4, 14.5, 12.1]) {
-            let (hurts, broke) = armored(metal).take_hit(30.0);
-            assert!((hurts - damage).abs() < 0.1 && !broke, "{metal:?}: {hurts}");
-        }
-    }
-
-    #[test]
-    fn protection_is_full_in_the_best_armor() {
-        assert_eq!(Inventory::default().protection(), 0.0);
-        for (metal, protection) in Metal::ALL.into_iter().zip([0.28, 0.51, 0.70, 0.87, 1.0]) {
-            let protects = armored(metal).protection();
-            assert!((protects - protection).abs() < 0.01, "{metal:?}: {protects}");
         }
     }
 

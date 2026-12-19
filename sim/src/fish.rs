@@ -14,7 +14,7 @@ use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec2, Vec3};
 
 /// The least blocks of water over the ground where they live.
-const DEPTH: i32 = 2;
+pub(crate) const DEPTH: i32 = 2;
 /// How far lakes go on to the sides, in blocks.
 const WIDE: i32 = 12;
 /// How near another is for them to keep together, in blocks, and how near is near enough.

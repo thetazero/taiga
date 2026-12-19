@@ -524,8 +524,8 @@ mod tests {
         fn check(&self) {
             let sim = &self.server.sim;
             for seen in [&self.seen, &self.far] {
-                let chunks = || sim.world.chunks.keys().filter(|pos| seen.world.chunk(**pos).is_some());
-                assert!(chunks().count() > 9 && chunks().count() == seen.world.chunks.len());
+                let chunks = || sim.world.chunks.loaded().filter(|pos| seen.world.chunk(**pos).is_some());
+                assert!(chunks().count() > 9 && chunks().count() == seen.world.chunks.count());
                 for &pos in chunks() {
                     assert!(seen.world.chunk(pos).unwrap().runs() == sim.world.chunk(pos).unwrap().runs());
                     assert!(seen.world.chunk(pos).unwrap().levels() == sim.world.chunk(pos).unwrap().levels());
@@ -1142,7 +1142,7 @@ mod tests {
         }
         let mut test = Test::new(sim);
         test.tick(Input::default());
-        let known = |test: &Test| test.seen.world.chunks.keys().copied().collect::<crate::hash::HashSet<_>>();
+        let known = |test: &Test| test.seen.world.chunks.loaded().copied().collect::<crate::hash::HashSet<_>>();
         let mut go = |by: f32| {
             test.server.sim.player.pos.x += by;
             test.tick(Input::default());
@@ -1680,11 +1680,12 @@ mod tests {
             let apart = (friend.player.pos - home - by).with_y(0.0).length();
             assert!(apart < 20.0, "{id} is {apart} blocks from there");
             assert!(
-                friend.world.chunks.len() > 12 && friend.world.chunk(ChunkPos::containing(friend.player.pos)).is_some()
+                friend.world.chunks.count() > 12
+                    && friend.world.chunk(ChunkPos::containing(friend.player.pos)).is_some()
             );
             // They only hear of what's around them.
             let far = |pos: &ChunkPos| pos.distance_squared(ChunkPos::containing(friend.player.pos)) > 25;
-            assert!(!friend.world.chunks.keys().any(far));
+            assert!(!friend.world.chunks.loaded().any(far));
             // What they do shows there, and they walk there.
             let p = party.pos(id).floor().as_ivec3() + IVec3::new(2, -1, 0);
             party.server.sim.world.set(p, Block::Planks);

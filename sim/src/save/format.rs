@@ -240,6 +240,7 @@ saved! {
         food: f32,
         hibernating: bool,
         asleep: bool,
+        bed: Option<IVec3>,
         life: Life,
         carries: Option<Name>,
         /// If it's a carcass.

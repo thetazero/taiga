@@ -205,13 +205,13 @@ impl Animal {
 }
 
 impl World {
-    /// The block that has to bear what's on a cell: snow, rails and rugs only lie on it.
+    /// The block that has to bear what's on a cell: snow, rails, rugs and beds of animals only lie on it.
     fn bears(&self, mut p: IVec3) -> Option<IVec3> {
         loop {
             match self.at(p)? {
                 block if block.holds() => return Some(p),
                 block if block.is_solid() || block.is_snow() || block.is_plant() => p.y -= 1,
-                block if block.rails().is_some() || block == crate::Block::Rug => p.y -= 1,
+                block if block.rails().is_some() || block == crate::Block::Rug || block.is_animal_bed() => p.y -= 1,
                 _ => return None,
             }
         }

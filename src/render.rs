@@ -15,6 +15,7 @@ use crate::light::{self, Lights};
 use crate::map::{self, Cartographer};
 use crate::menu::Menu;
 use crate::mesh::{FACES, Mesh, Neighborhood, Vertex};
+use crate::needs;
 use crate::precipitation::{self, Precipitation};
 use crate::settings::Settings;
 use crate::shader;
@@ -226,6 +227,7 @@ impl Camera {
                 flames::sparks(sim, seen_from, t),
                 falling::paint(sim, lights, seen_from, t),
                 bees::paint(sim, lights, seen_from, t),
+                if playing { needs::paint(sim, lights, seen_from, t) } else { Vec::new() },
             ]
             .concat(),
             lids: boats::lids(sim, seen_from, t),

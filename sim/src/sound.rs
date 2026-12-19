@@ -173,6 +173,7 @@ impl Material {
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::BogMoss => Material::Grass,
             // As soft.
             Block::LushGrass | Block::SandyLichen | Block::Rug => Material::Grass,
+            _ if block.is_animal_bed() => Material::Grass,
             _ => Material::Earth,
         })
     }
@@ -196,8 +197,8 @@ impl Material {
         if world.snow_at(feet).is_some() {
             return Some(Material::Snow);
         }
-        if world.at(feet) == Some(Block::Rug) {
-            return Self::of(Block::Rug);
+        if let Some(lies) = world.at(feet).filter(|b| *b == Block::Rug || b.is_animal_bed()) {
+            return Self::of(lies);
         }
         // Fences are higher than their cell.
         let ground = [on, on - IVec3::Y]

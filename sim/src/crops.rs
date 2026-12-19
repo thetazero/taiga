@@ -264,7 +264,7 @@ impl World {
     /// Winter takes berries and mushrooms, in a few chunks at a time.
     pub(crate) fn wither(&mut self) {
         let new: Vec<_> =
-            self.chunks.keys().copied().filter(|p| !self.withered.contains(p)).take(CHUNKS_PER_TICK).collect();
+            self.chunks.loaded().copied().filter(|p| !self.withered.contains(p)).take(CHUNKS_PER_TICK).collect();
         for pos in new {
             self.withered.insert(pos);
             if withers((pos.z * SIZE) as f32) {
@@ -302,9 +302,7 @@ impl Sim {
         let tame = self.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
         let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         let kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
-        if self.world.kept != kept {
-            (self.world.kept, self.world.keeps_others) = (kept, true);
-        }
+        self.world.chunks.keep(kept);
     }
 
     /// Till the ground that's looked at, along with the grass that grows on it. Returns where that was, if
@@ -429,7 +427,7 @@ mod tests {
         let mut kept = |crop: Crop| {
             sim.crops.insert(p, crop);
             sim.keep_loaded();
-            kept_around(p).filter(|pos| sim.world.kept.contains(pos)).count()
+            kept_around(p).filter(|pos| sim.world.chunks.is_kept(pos)).count()
         };
         let alive = Crop { indoors: true, ..crop(Sown::Barley, true) };
         assert_eq!(kept(alive), kept_around(p).count());
