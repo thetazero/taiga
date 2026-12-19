@@ -11,8 +11,8 @@
 //! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
 //!   and otherwise stands and waits with it.
 //! - A deer that's fed gives milk while it has young: see `milk`.
-//! - Nothing but walls and fences keeps it from walking off, and predators out. A goose gets in and out through an animal
-//!   flap, but so does a wolf: see `flaps`.
+//! - Nothing but walls and fences keeps it from walking off, and predators out, who jump over what's low, and dig under it
+//!   where the ground is soft. A goose gets in and out through an animal flap, but so does a wolf: see `flaps`.
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 

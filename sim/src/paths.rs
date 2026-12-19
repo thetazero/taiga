@@ -43,6 +43,8 @@ const STANDS: f32 = 0.6;
 const AHEAD: f32 = 0.7;
 /// How many cells they go straight, at most.
 const STRAIGHT: usize = 8;
+/// How far someone may get from where a way to them ends for a digger to finish the block it's at.
+const KEEPS_DIGGING: f32 = 5.0;
 /// How close they come to the middle of a cell before they go on.
 const ARRIVES: f32 = 0.3;
 
@@ -140,6 +142,14 @@ impl Route {
 
     pub fn end(&self) -> Option<IVec3> {
         self.points.last().copied()
+    }
+
+    /// Finish the block that it digs before it looks again, or it would begin another hole each time that who it's after
+    /// moves. Not if they're somewhere else by now.
+    pub fn keep_digging(&mut self, after: Point, ticks: u32) {
+        if self.end().is_some_and(|end| center(end).distance(after) < KEEPS_DIGGING) {
+            self.until = self.until.max(ticks + 2);
+        }
     }
 
     /// Go on with it from here: where it goes next, and which way that is.
@@ -782,7 +792,13 @@ impl Sim {
         let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
         // Those that would work their way to something also get at it without.
         let reaches_in = through != Through::Snow;
-        let gait = Gait { through, fires, reaches_in, digs_up: aim == Aim::Player, ..animal.gait() };
+        let gait = Gait {
+            through,
+            fires,
+            reaches_in,
+            digs_up: matches!(aim, Aim::Player | Aim::Prey | Aim::Foe),
+            ..animal.gait()
+        };
         let at = (if gait.flies { animal.middle() } else { animal.pos }, animal.size().0);
         let reach = if goals.is_empty() { None } else { Reach::look(&self.world, &gait, at, &goals, MOST) };
         looks.set(looks.get() + reach.as_ref().map_or(0, |r| r.seen.len()));
@@ -805,6 +821,19 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+
+    #[test]
+    fn it_finishes_a_block_unless_who_it_is_after_is_gone() {
+        let end = IVec3::new(3, 20, 3);
+        let until = |after: IVec3| {
+            let mut route =
+                Route { points: vec![end], at: 0, from: center(end), aim: Aim::Prey, until: 10, arrives: true };
+            route.keep_digging(center(after), 50);
+            route.until
+        };
+        assert!(until(end + IVec3::X * 2) > 50);
+        assert_eq!(until(end + IVec3::X * 9), 10);
+    }
 
     #[test]
     fn nobody_steps_up_with_its_head_under_a_branch() {

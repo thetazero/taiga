@@ -1,7 +1,7 @@
 //! What lives in caves, besides spiders. Fungi grow on the floors all year, from nothing. Giant beetles eat them, and bats
 //! eat the gnats that live on them; and salamanders eat both. Spiders eat all of these: see `spiders`. How many there are is up to `ecology`, as for others.
 
-use crate::animals::{Animal, BACK_OFF, Kind, Random, SEES_PREY};
+use crate::animals::{Animal, BACK_OFF, Kind, Quarry, Random, SEES_PREY};
 use crate::body::GAP;
 use crate::ecology::{Roamer, would_hunt};
 use crate::hands::march;
@@ -176,11 +176,11 @@ impl Sim {
                     salamander.step(&self.world, Vec3::ZERO, false);
                     return None;
                 }
-                let bites = self.chase(salamander, at);
-                if bites {
+                let bitten = self.go_for(salamander, Quarry::prey(i, at), None, &[]);
+                if bitten.is_some() {
                     (salamander.fear, salamander.until_attack) = (0.0, BACK_OFF);
                 }
-                return bites.then_some(i);
+                return bitten;
             }
         }
         self.tick_prey(salamander, threats);
