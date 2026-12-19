@@ -301,7 +301,10 @@ impl Sim {
         let alive = self.crops.iter().filter(|(_, c)| c.indoors && c.chill < FREEZES).map(|(p, _)| *p);
         let tame = self.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
         let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
-        self.world.kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
+        let kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
+        if self.world.kept != kept {
+            (self.world.kept, self.world.keeps_others) = (kept, true);
+        }
     }
 
     /// Till the ground that's looked at, along with the grass that grows on it. Returns where that was, if
