@@ -146,24 +146,34 @@ impl Nest {
 }
 
 impl Block {
-    /// How many eggs are in it, if it's a nest.
+    /// How many eggs are in it, if it's a nest, or the bed of a goose.
     pub fn eggs(self) -> Option<u8> {
-        self.nth(Block::Nest, Block::Nest4).or(self.nth(Block::DragonNest, Block::DragonNest1))
+        let nest = self.nth(Block::Nest, Block::Nest4).or(self.nth(Block::DragonNest, Block::DragonNest1));
+        nest.or(self.nth(Block::SmallBed, Block::SmallBed4))
     }
 
-    /// What's in it, if it's a nest.
+    /// What's in it, if there can be eggs in it.
     pub fn laid(self) -> Option<Item> {
         let is_dragons = matches!(self, Block::DragonNest | Block::DragonNest1);
-        self.is_nest().then_some(if is_dragons { Item::DragonEgg } else { Item::Egg })
+        self.eggs().map(|_| if is_dragons { Item::DragonEgg } else { Item::Egg })
     }
 
+    /// Whether it's one that a bird made.
     pub fn is_nest(self) -> bool {
+        self.eggs().is_some() && !self.is_small_bed()
+    }
+
+    fn holds_eggs(self) -> bool {
         self.eggs().is_some()
     }
 
     /// The same nest without eggs.
     fn emptied(self) -> Self {
-        if self.laid() == Some(Item::DragonEgg) { Block::DragonNest } else { Block::Nest }
+        match self.laid() {
+            Some(Item::DragonEgg) => Block::DragonNest,
+            _ if self.is_small_bed() => Block::SmallBed,
+            _ => Block::Nest,
+        }
     }
 }
 
@@ -300,7 +310,9 @@ impl World {
 
     /// Put a nest somewhere, or take it away, loaded or not.
     fn show_nest(&mut self, p: IVec3, nest: Option<Block>) {
-        let block = nest.unwrap_or_else(|| self.left_without(p));
+        // A bed is someone's, and stays.
+        let is_bed = self.at(p).is_some_and(Block::is_small_bed);
+        let block = nest.unwrap_or_else(|| if is_bed { Block::SmallBed } else { self.left_without(p) });
         self.set_snow(p, block);
         self.log_change(p, false);
     }
@@ -347,7 +359,7 @@ impl Sim {
             return;
         }
         for p in std::mem::take(&mut self.animals.ecology.old_nests) {
-            if self.world.at(p).is_none_or(Block::is_nest) {
+            if self.world.at(p).is_none_or(Block::holds_eggs) {
                 self.world.show_nest(p, None);
             }
         }
@@ -355,6 +367,7 @@ impl Sim {
         let places: Vec<_> = nests.iter().filter_map(|n| n.place).collect();
         nests.retain_mut(|nest| self.tick_nest(nest, &places));
         nests.iter_mut().filter(|n| self.keeps_warm(n)).for_each(|n| n.warm_at = self.time);
+        self.settle_in_beds(&mut nests);
         self.adopt_nests(&mut nests);
         let chicks = self.animals.all.iter().filter(|a| a.is_chick() && !a.is_dead());
         let chicks: Vec<_> = chicks.map(|a| a.life.mother).collect();
@@ -381,6 +394,25 @@ impl Sim {
         let Some(p) = nest.place.filter(|p| !nest.eggs.is_empty() && self.world.at(*p).is_some()) else { return false };
         let sits = |a: &Animal| a.kind == nest.kind && a.in_nest && !a.is_chick() && a.pos.distance(middle(p)) < IN;
         self.animals.living().any(sits) || self.temperature(p) >= WARM
+    }
+
+    /// Eggs in a bed are for the goose that has it now, unless it has others.
+    fn settle_in_beds(&mut self, nests: &mut [Nest]) {
+        let Animals { all, ecology, .. } = &mut self.animals;
+        for goose in all.iter_mut().filter(|a| a.life.tame && !a.is_dead() && !a.is_young()) {
+            let Some(i) = goose.bed.and_then(|bed| nests.iter().position(|n| n.place.is_some_and(|p| same(p, bed))))
+            else {
+                continue;
+            };
+            let has_others = |n: &Nest| goose.life.id > 0 && n.mother == goose.life.id && !n.eggs.is_empty();
+            if nests[i].eggs.is_empty() || nests.iter().any(has_others) {
+                continue;
+            }
+            let id = ecology.name(&mut goose.life);
+            // It's done with the one it had.
+            nests.iter_mut().filter(|n| n.mother == id).for_each(|n| n.mother = 0);
+            nests[i].mother = id;
+        }
     }
 
     /// Let tame geese without a nest have those near them with eggs whose goose is gone.
@@ -419,9 +451,9 @@ impl Sim {
             return true;
         };
         let is_lair = nest.kind.nests() == Some(Site::Lair);
-        let is_free = block.is_nest() || block.has_room() || is_lair && block.is_snow();
-        if !under.is_solid() || !is_free || (nest.shown && !block.is_nest()) {
-            if block.is_nest() {
+        let is_free = block.holds_eggs() || block.has_room() || is_lair && block.is_snow();
+        if !under.is_solid() || !is_free || (nest.shown && !block.holds_eggs()) {
+            if block.holds_eggs() {
                 self.world.show_nest(p, None);
             }
             // What was only going to be there is built elsewhere.
@@ -440,7 +472,8 @@ impl Sim {
             if is_lair {
                 self.world.shovel_out(p);
             }
-            self.world.show_nest(p, Some(nest.kind.nest_with(eggs)));
+            let in_bed = block.is_small_bed();
+            self.world.show_nest(p, Some(if in_bed { Block::SmallBed.plus(eggs) } else { nest.kind.nest_with(eggs) }));
             nest.shown = true;
         }
         true
@@ -459,6 +492,12 @@ impl Sim {
         }
         self.world.show_nest(p, Some(block.emptied()));
         (eggs.into(), feathers)
+    }
+
+    /// What was in a nest or a bed that broke isn't there any more.
+    pub(crate) fn lose_eggs(&mut self, p: IVec3) {
+        let is_there = |n: &&mut Nest| n.place.is_some_and(|place| same(place, p));
+        self.animals.ecology.nests.iter_mut().filter(is_there).for_each(|n| n.eggs.clear());
     }
 
     /// See to a bird's nest. Returns whether it's busy with that.
@@ -498,8 +537,13 @@ impl Sim {
             goose.until_flight = 0.0;
             return false;
         }
+        let is_bedtime = self.is_bedtime(goose);
+        if is_bedtime && goose.bed.is_some_and(|bed| same(bed, p)) {
+            // It sits on them all the same: see `come_home`.
+            return false;
+        }
         let at = middle(p);
-        let tired = goose.is_tired(self.hour());
+        let tired = is_bedtime || goose.is_tired(self.hour());
         goose.until_nest = (goose.until_nest - TICK).min(if tired { TURNS_IN } else { f32::INFINITY });
         let is_there = goose.pos.distance(at) < IN;
         let random = &mut self.animals.random;
@@ -531,7 +575,7 @@ impl Sim {
 
     /// A chick sits in its nest, or is on the ground.
     pub(crate) fn tick_chick(&mut self, chick: &mut Animal, threats: &[Creature]) {
-        let nest = chick.nest.filter(|p| self.world.is(*p, Block::is_nest) && middle(*p).distance(chick.pos) < IN);
+        let nest = chick.nest.filter(|p| self.world.is(*p, Block::holds_eggs) && middle(*p).distance(chick.pos) < IN);
         if chick.kind.chicks_stay() && nest.is_some() {
             chick.nestle();
             chick.asleep = chick.kind.sleeps(self.hour(), chick.habit);
@@ -555,7 +599,7 @@ impl Sim {
         // Not only its mother may have sat on it.
         let is_its = |n: &&Nest| (n.mother > 0 && n.mother == chick.life.mother) || n.pos.distance(chick.pos) < 0.1;
         let nest = self.animals.ecology.nests.iter().find(is_its)?;
-        let p = nest.place.filter(|p| self.world.is(*p, Block::is_nest))?;
+        let p = nest.place.filter(|p| self.world.is(*p, Block::holds_eggs))?;
         let there = self.animals.all.iter().filter(|a| a.is_chick() && a.pos.distance(middle(p)) < IN).count();
         let aside = Vec2::from_angle(there as f32 * 2.1) * 0.13;
         Some(middle(p) + Vec3::new(aside.x, 0.0, aside.y))

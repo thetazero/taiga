@@ -4,8 +4,8 @@
 //! - It has a collar, so that everyone sees that it's tame.
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to: as much as a wild one. When it's
 //!   very hungry, it goes back to the nearest crate with some, however far that is.
-//! - It doesn't know where to shelter from the cold: see `cold`.
-//! - A goose that's fed lays eggs in a nest wherever it's kept, also in winter. Each
+//! - It doesn't know where to shelter from the cold, but for the bed that it has, if someone made one: see `beds`.
+//! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter. Each
 //!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones: see
 //!   `nests`.
 //! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
@@ -20,6 +20,7 @@ use crate::ecology::{HUNGRY, Roamer};
 use crate::food::Holder;
 use crate::nests::{CLUTCH, Egg, Nest};
 use crate::paths::{self, Aim, Through};
+use crate::places::same;
 use crate::senses::Creature;
 use crate::sleds::Puller;
 use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK, TICK_RATE};
@@ -218,7 +219,7 @@ impl Sim {
         if chance > 0.0 && self.animals.random.next() < chance && self.is_home_loaded(goose) {
             self.lay(goose);
         }
-        if !goose.is_tired(self.hour()) {
+        if !goose.asleep && !goose.is_tired(self.hour()) {
             self.speak_idly(goose, Sound::Honk, HONKS);
         }
         if self.tend_nest(goose, threats) {
@@ -228,8 +229,49 @@ impl Sim {
         self.tick_prey(goose, threats);
     }
 
-    /// Lay an egg in its nest, which it makes where it is if it has none near, unless that's full. That takes food.
+    /// Lay an egg in its bed, or without one in its nest, which it makes where it is if it has none near, unless that's
+    /// full. That takes food.
     fn lay(&mut self, goose: &mut Animal) {
+        let bed = goose.bed.filter(|p| self.world.at(*p).is_some_and(Block::is_small_bed));
+        let laid = match bed {
+            Some(bed) => self.lay_in_bed(goose, bed),
+            None => self.lay_in_nest(goose),
+        };
+        if laid {
+            goose.food = (goose.food - goose.kind.species().young.costs).max(0.0);
+        }
+    }
+
+    /// Returns whether it did. It has to be near, and first sees to the eggs that it has elsewhere.
+    fn lay_in_bed(&mut self, goose: &mut Animal, bed: IVec3) -> bool {
+        if goose.pos.distance(bed.as_vec3() + 0.5) >= NEST_LEFT {
+            return false;
+        }
+        let ecology = &mut self.animals.ecology;
+        let id = ecology.name(&mut goose.life);
+        let is_there = |n: &Nest| n.place.is_some_and(|p| same(p, bed));
+        if ecology.nests.iter().any(|n| n.mother == id && !is_there(n) && !n.eggs.is_empty()) {
+            return false;
+        }
+        let left = ecology.nests.extract_if(.., |n| n.mother == id && !is_there(n));
+        ecology.old_nests.extend(left.filter_map(|n| n.place));
+        let nest = match ecology.nests.iter().position(is_there) {
+            Some(i) => &mut ecology.nests[i],
+            None => {
+                let nest = Nest::new(goose.kind, id, paths::center(bed).xz());
+                ecology.nests.push_mut(Nest { place: Some(bed), built: true, ..nest })
+            }
+        };
+        nest.mother = id;
+        let has_room = nest.eggs.len() < CLUTCH.into();
+        if has_room {
+            nest.eggs.push(Egg::of(true));
+        }
+        has_room
+    }
+
+    /// Returns whether it did.
+    fn lay_in_nest(&mut self, goose: &mut Animal) -> bool {
         let p = (goose.pos + Vec3::Y * 0.1).floor().as_ivec3();
         let fits = self.world.at(p) == Some(Block::Air) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level);
         let ecology = &mut self.animals.ecology;
@@ -239,7 +281,7 @@ impl Sim {
         if let Some(i) = old.filter(|&i| is_near(&ecology.nests[i])) {
             let eggs = &mut ecology.nests[i].eggs;
             if eggs.len() >= CLUTCH.into() {
-                return;
+                return false;
             }
             eggs.push(Egg::of(true));
         } else if fits {
@@ -254,9 +296,9 @@ impl Sim {
             let nest = Nest::new(goose.kind, goose.life.id, Flat::from(goose.pos.floor().xz() + 0.5));
             ecology.nests.push(Nest { place: Some(p), built: true, eggs: vec![Egg::of(true)], ..nest });
         } else {
-            return;
+            return false;
         }
-        goose.food = (goose.food - goose.kind.species().young.costs).max(0.0);
+        true
     }
 
     /// Put one that was just born to a tame animal next to its mother, or in the nest that it hatched in. Returns whether
@@ -338,6 +380,29 @@ mod tests {
         goose.food = 0.8;
         sim.lay(&mut goose);
         assert_eq!((eggs(&sim), goose.food), (vec![usize::from(CLUTCH)], 0.8), "it's full");
+    }
+
+    #[test]
+    fn a_goose_with_a_bed_lays_there_once_nothing_is_in_its_nest() {
+        let (mut sim, mut goose) = with(Kind::Goose, 0.8);
+        sim.animals.ecology.nests.clear();
+        let bed = goose.pos.floor().as_ivec3() + IVec3::X * 3;
+        sim.world.set(bed, Block::SmallBed);
+        let nests = |sim: &Sim| sim.animals.ecology.nests.iter().map(|n| (n.place, n.eggs.len())).collect::<Vec<_>>();
+        sim.lay(&mut goose);
+        let first = sim.animals.ecology.nests[0].place;
+        goose.bed = Some(bed);
+        sim.lay(&mut goose);
+        assert_eq!(nests(&sim), [(first, 1)], "it sees to that first");
+        sim.animals.ecology.nests[0].eggs.clear();
+        (0..=CLUTCH).for_each(|_| sim.lay(&mut goose));
+        assert_eq!(nests(&sim), [(Some(bed), usize::from(CLUTCH))]);
+        assert_eq!(sim.animals.ecology.old_nests, [first.unwrap()]);
+        // Not from far off.
+        sim.animals.ecology.nests[0].eggs.clear();
+        goose.pos.x += NEST_LEFT + 4.0;
+        sim.lay(&mut goose);
+        assert_eq!(nests(&sim), [(Some(bed), 0)]);
     }
 
     #[test]

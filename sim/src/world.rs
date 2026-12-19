@@ -112,6 +112,8 @@ pub struct World {
     pub(crate) bodies: Vec<Point>,
     /// Where there are axles and wheels in loaded chunks.
     pub(crate) turners: Turners,
+    /// Where there are beds for animals in loaded chunks: see `beds`.
+    pub(crate) animal_beds: PlaceSet<IVec3>,
     /// What animals ate.
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
@@ -177,6 +179,7 @@ const _: fn(World) = |world| {
         tended: _,
         bodies: _,
         turners: _,
+        animal_beds: _,
     } = world;
 };
 
@@ -320,6 +323,7 @@ impl World {
             tended: ByChunk::default(),
             bodies: Vec::new(),
             turners: Turners::default(),
+            animal_beds: PlaceSet::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             land_news: LandNews::default(),
@@ -405,7 +409,7 @@ impl World {
             }
         }
         self.disturb(p, self.at(p), block);
-        let bed = self.bed_at(p).filter(|_| self.at(p) != Some(block));
+        let bed = self.other_half(p).filter(|_| self.at(p) != Some(block));
         // One that's opened or closed is still there.
         let door = self.door_at(p).filter(|_| !block.is_door());
         // Snow that was there lies around what's put in it.
@@ -429,7 +433,7 @@ impl World {
         self.drop_grass_top(p);
         self.lower_sticks(p);
         // Half a bed is no bed.
-        if let Some(other) = bed.filter(|&other| self.at(other).is_some_and(|b| b.bed().is_some())) {
+        if let Some(other) = bed.filter(|&other| self.at(other).is_some_and(|b| b.to_other_half().is_some())) {
             self.set(other, self.left_without(other));
         }
         // Nor is half a door.
@@ -438,11 +442,16 @@ impl World {
         }
     }
 
-    /// The other half of the bed that has one here.
+    /// The other half of the player's bed that has one here.
     pub(crate) fn bed_at(&self, p: IVec3) -> Option<IVec3> {
-        let bed = self.at(p)?.bed()?;
-        let other = p + bed.to_other;
-        (self.at(other)?.bed()?.to_other == -bed.to_other).then_some(other)
+        self.at(p)?.bed()?;
+        self.other_half(p)
+    }
+
+    /// The other half of the bed, of players or of animals, that has one here.
+    pub(crate) fn other_half(&self, p: IVec3) -> Option<IVec3> {
+        let to_other = self.at(p)?.to_other_half()?;
+        (self.at(p + to_other)?.to_other_half()? == -to_other).then_some(p + to_other)
     }
 
     /// The other half of the door that has one here.
@@ -485,6 +494,7 @@ impl World {
     pub(crate) fn put(&mut self, p: IVec3, block: Block) {
         if let Some(before) = self.at(p) {
             self.turners.change(p, before, block);
+            self.change_animal_bed(p, before, block);
             self.unhang(p, before, block);
             self.crush(p, before, block);
         }
@@ -530,6 +540,7 @@ impl World {
         // They're never generated.
         if self.changed.contains_key(&pos) {
             self.turners.find_in(pos, &chunk);
+            self.find_animal_beds(pos, &chunk);
         }
         self.chunks.insert(pos, chunk);
         if self.beavers_work.contains_key(&pos) {
@@ -541,6 +552,7 @@ impl World {
     fn unload(&mut self, keep: impl Fn(&ChunkPos) -> bool) {
         self.turnover += 1;
         self.turners.forget(|pos| !keep(&pos));
+        self.animal_beds.retain(|p| keep(&ChunkPos::of_block(p.x, p.z)));
         let gone = self.chunks.extract_if(|pos, _| !keep(pos));
         self.unloaded.extend(gone.filter(|(pos, _)| self.changed.contains_key(pos)));
     }

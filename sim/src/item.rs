@@ -1716,6 +1716,16 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Bed), 1),
         needs: &[(Any(&PLANKS), 3), (One(Item::Fiber), 6)],
     },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::SmallBed), 1),
+        needs: &[(Any(&PLANKS), 1), (One(Item::Fiber), 4)],
+    },
+    Recipe {
+        group: Group::Home,
+        makes: (Item::Block(Block::LargeBed), 1),
+        needs: &[(Any(&PLANKS), 2), (One(Item::Fiber), 12)],
+    },
     Recipe { group: Group::Home, makes: (Item::Block(Block::Rug), 2), needs: &[(One(Item::Fur), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherHat, 1), needs: &[(One(Item::Leather), 1)] },
     Recipe { group: Group::Clothes, makes: (Item::LeatherCoat, 1), needs: &[(One(Item::Leather), 3)] },
