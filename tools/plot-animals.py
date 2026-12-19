@@ -127,7 +127,8 @@ def eaten(folder, out):
             ax.spines[:].set_visible(False)
             ax.tick_params(length=0, labelsize=7)
             has, had = name in eats, name in eaten_by
-            ax.set(yticks=[], xticks=x, xlim=(0.4, years * 1.62), ylim=(-1.12 if had else -0.02, 1.12 if has else 0.02))
+            ax.set_xticks(x if years <= 10 else x[4::5])
+            ax.set(yticks=[], xlim=(0.4, years * 1.62), ylim=(-1.12 if had else -0.02, 1.12 if has else 0.02))
             ax.plot([0.4, years + 0.6], [0, 0], color=INK, lw=1)
             says = []
             if has:
