@@ -1,5 +1,6 @@
 //! The block textures, painted in code.
 
+use std::fmt::{self, Debug, Write};
 use std::ops::Range;
 use std::sync::OnceLock;
 use taiga_sim::noise::{hash01, smoothstep};
@@ -12,7 +13,7 @@ pub const SIZE: usize = 16;
 /// Names the layers, and lists them all in order.
 macro_rules! layers {
     ($($(#[$doc:meta])* $layer:ident,)*) => {
-        #[derive(Clone, Copy, PartialEq)]
+        #[derive(Clone, Copy, PartialEq, Debug)]
         #[repr(u16)]
         enum Layer {
             $($(#[$doc])* $layer,)*
@@ -1019,9 +1020,25 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::LinenShoes, ["", "", "", " TT  TT ", " cc  cc ", " ccc ccc", " TTT TTT", ""]),
 ];
 
+/// What the random pattern of a picture comes from: only its name, so that it stays the same wherever it is in a list. It
+/// leaves room to add to it.
+fn seed_of(name: impl Debug) -> u32 {
+    /// FNV-1a.
+    struct Hasher(u32);
+    impl Write for Hasher {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0 = text.bytes().fold(self.0, |h, byte| (h ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+            Ok(())
+        }
+    }
+    let mut hasher = Hasher(0x811C_9DC5);
+    write!(hasher, "{name:?}").expect("hashing doesn't fail");
+    hasher.0 >> 1
+}
+
 /// A color of the small picture of an item, a bit darker or brighter from pixel to pixel: by this much in all.
 fn speckled(item: Item, color: [u8; 3], by: f32, x: i32, y: i32) -> [u8; 4] {
-    let seed = u32::from(icon(item)) * 7919;
+    let seed = seed_of(item);
     let speckle = (hash01(seed, x, y) + hash01(seed + 1, x / 2, y / 2)) / 2.0;
     let [r, g, b] = color.map(|c| (f32::from(c) * (1.0 - by / 2.0 + by * speckle)).min(255.0) as u8);
     [r, g, b, 255]
@@ -1764,7 +1781,7 @@ fn thatch(seed: u32, x: i32, y: i32) -> [u8; 3] {
 }
 
 fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
-    let seed = layer as u32 * 7919;
+    let seed = seed_of(layer);
     let fine = hash01(seed, x, y);
     // Blotches two pixels across.
     let coarse = hash01(seed + 1, x / 2, y / 2);
@@ -2303,6 +2320,13 @@ mod tests {
         for layer in [0, 255, 256, LAYER_COUNT as u16 - 1, (1 << 11) - 1] {
             assert_eq!(from_corner(corner([16, 3], layer)), ([16, 3], layer));
         }
+    }
+
+    #[test]
+    fn patterns_come_from_names_alone() {
+        assert_eq!(seed_of(Stone), seed_of(format_args!("Stone")));
+        assert_ne!(seed_of(Stone), seed_of(Gravel));
+        assert_ne!(seed_of(Item::Meat(Meat::Game, Cure::Raw)), seed_of(Item::Meat(Meat::Game, Cure::Roast)));
     }
 
     #[test]
