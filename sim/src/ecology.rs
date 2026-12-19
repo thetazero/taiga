@@ -11,7 +11,7 @@ use crate::generate::TREE_CELL;
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
 use crate::lodges::{Lodges, Search};
-use crate::nests::{HATCHES, Nest};
+use crate::nests::{Egg, HATCHES, Nest};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
 use crate::snow::{Past, settled};
@@ -92,6 +92,8 @@ pub(crate) const KNOWS_CAVE: f32 = 100.0;
 /// on land that's new.
 const TURNS_IN: f64 = 1.0;
 const USUALLY_FAT: f32 = 0.9;
+/// How near a grown bird is that a chick without a mother follows, in blocks.
+const TAKES_TO: f32 = 16.0;
 /// How many birds on land that's new have eggs, while they lay any, and how many those have at most.
 const USUALLY_NESTS: f32 = 0.5;
 const USUALLY_LAID: f32 = 3.0;
@@ -291,6 +293,11 @@ pub struct Roamer {
 }
 
 impl Roamer {
+    /// Whether it stays wherever it is: near a player, or tame, also if it was only just born.
+    fn is_kept(&self) -> bool {
+        self.near.is_some() || self.life.tame
+    }
+
     /// Whether it's a bear that's after the player.
     fn is_desperate(&self, time: f64) -> bool {
         self.kind == Kind::Bear
@@ -939,7 +946,7 @@ impl Ecology {
         r.life.id = self.last_id;
         let mut nest = Nest::new(r.kind, r.life.id, r.pos);
         let count = 1 + (self.random.next() * USUALLY_LAID) as usize;
-        nest.eggs = (0..count).map(|_| time - HATCHES * f64::from(self.random.next())).collect();
+        nest.eggs = (0..count).map(|_| Egg::warmed(HATCHES * f64::from(self.random.next()))).collect();
         self.nests.push(nest);
     }
 
@@ -1062,7 +1069,7 @@ impl Ecology {
         self.migrate(players, time);
         // Where their water is gone.
         let dry = |p: Flat| !self.land.is_wet(p.x.floor() as i32, p.z.floor() as i32);
-        self.roamers.retain(|r| r.near.is_some() || !(r.kind.swims() || r.kind.floats()) || !dry(r.pos));
+        self.roamers.retain(|r| r.is_kept() || !(r.kind.swims() || r.kind.floats()) || !dry(r.pos));
         self.count_residents();
         let random = &mut self.random;
         self.lodges.stock(&self.land, time, |p| players.distance(p) > UNSEEN, || random.next());
@@ -1137,7 +1144,7 @@ impl Ecology {
         let seed = self.land.seed;
         // Those that a player could see fly off aren't gone yet.
         let seen = |r: &Roamer| r.kind == Kind::Goose && players.distance(r.pos) < geese::SEEN;
-        let stays = |r: &Roamer| r.near.is_some() || !geese::all_left(time) && seen(r);
+        let stays = |r: &Roamer| r.is_kept() || !geese::all_left(time) && seen(r);
         let leaves = |r: &Roamer| r.kind.species().migrates && geese::have_left(seed, r.kind, r.pos.raw().into(), time);
         self.roamers.retain(|r| stays(r) || !leaves(r));
         if !geese::return_at(time) {
@@ -1328,13 +1335,13 @@ impl Ecology {
                 }
                 if r.kind.nests().is_some() {
                     match nest {
-                        Some(nest) => nest.eggs.push(time),
+                        Some(nest) => nest.eggs.push(Egg::of(r.life.tame)),
                         None => {
                             // Dragons may be out to hunt.
                             let is_in_lair = r.kind.nests() == Some(Site::Lair);
                             let lair = if is_in_lair { home_of_dragon(&self.land, r.pos) } else { r.pos };
                             let nest = Nest::new(r.kind, r.life.id, lair);
-                            self.nests.push(Nest { eggs: vec![time], ..nest });
+                            self.nests.push(Nest { eggs: vec![Egg::of(r.life.tame)], ..nest });
                         }
                     }
                     continue;
@@ -1353,37 +1360,63 @@ impl Ecology {
         self.roamers.extend(born);
     }
 
-    /// Eggs hatch if their mother is alive. Nests of birds fall apart in winter.
+    /// Eggs hatch once they were kept warm for long enough: see `nests`. What's left of empty nests is gone after winter,
+    /// if their birds are.
     fn hatch(&mut self, time: f64) {
         let mothers = self.mothers();
-        // Those of tame ones are for whoever keeps them, but go bad like any others.
-        let tame: HashSet<u32> = self.roamers.iter().filter(|r| r.life.tame).map(|r| r.life.id).collect();
-        for nest in &mut self.nests {
-            let Some(&pos) = mothers.get(&nest.mother).filter(|_| !tame.contains(&nest.mother)) else {
-                nest.eggs.retain(|laid| time - laid < nest.kind.spoils());
-                continue;
+        // Where birds are that aren't seen to sit on their eggs, and where any are.
+        let grown = || self.roamers.iter().filter(|r| r.kind.nests().is_some() && !r.life.is_young());
+        let far: HashSet<_> = grown().filter(|r| r.near.is_none()).map(|r| (r.kind, area_of(r.pos))).collect();
+        let any: HashSet<_> = grown().map(|r| (r.kind, area_of(r.pos))).collect();
+        let mut born = Vec::new();
+        for nest in self.nests.iter_mut().filter(|n| !n.eggs.is_empty()) {
+            let (kind, pos) = (nest.kind, nest.pos);
+            let around = |birds: &HashSet<(Kind, AreaPos)>| around(area_of(pos), 1).any(|a| birds.contains(&(kind, a)));
+            let warm = match kind.nests() {
+                Some(Site::Lair) => mothers.contains_key(&nest.mother),
+                _ => nest.is_warm(time) || around(if nest.place.is_some() { &far } else { &any }),
             };
-            let pos = if nest.kind.nests() == Some(Site::Lair) { nest.pos } else { pos };
-            let (kind, life) = (nest.kind, Life { age: 0.0, id: 0, mother: nest.mother, tame: false, milk: 0.0 });
-            for _ in nest.eggs.extract_if(.., |laid| time - *laid >= kind.species().young.hatches) {
-                let health = life.health(kind);
-                self.roamers.push(Roamer {
-                    kind,
-                    pos,
-                    food: 0.6,
-                    health,
-                    hibernating: false,
-                    life,
-                    near: None,
-                    carries: None,
-                });
-            }
+            nest.eggs.iter_mut().for_each(|egg| egg.pass(warm, STEP));
+            nest.eggs.retain(|egg| !egg.is_bad());
+            born.extend(
+                nest.eggs.extract_if(.., |egg| egg.hatches(kind)).map(|egg| (kind, pos, nest.mother, egg.tame)),
+            );
+        }
+        for (kind, pos, mother, tame) in born {
+            let life = Life { age: 0.0, id: 0, mother: self.takes_to(kind, pos, mother), tame, milk: 0.0 };
+            let health = life.health(kind);
+            self.roamers.push(Roamer {
+                kind,
+                pos,
+                food: 0.6,
+                health,
+                hibernating: false,
+                life,
+                near: None,
+                carries: None,
+            });
         }
         if season(time) == Season::Winter {
-            let lasts = |n: &Nest| tame.contains(&n.mother) || n.kind.nests() == Some(Site::Lair);
+            let lasts = |n: &Nest| !n.eggs.is_empty() || mothers.contains_key(&n.mother);
             let left = self.nests.extract_if(.., |n| !lasts(n));
             self.old_nests.extend(left.filter_map(|n| n.place));
         }
+    }
+
+    /// Whom one that just hatched follows: the one whose nest it is, or else the nearest that's grown, if one is near.
+    fn takes_to(&mut self, kind: Kind, pos: Flat, mother: u32) -> u32 {
+        if self.roamers.iter().any(|r| r.life.id == mother && mother > 0) {
+            return mother;
+        }
+        let near = |r: &&mut Roamer| r.kind == kind && !r.life.is_young() && r.pos.distance(pos) < TAKES_TO;
+        let nearest =
+            self.roamers.iter_mut().filter(near).min_by(|a, b| a.pos.distance(pos).total_cmp(&b.pos.distance(pos)));
+        let Some(bird) = nearest else { return 0 };
+        if bird.life.id == 0 {
+            self.last_id += 1;
+            bird.life.id = self.last_id;
+        }
+        bird.life.id
     }
 
     fn wander(&mut self, time: f64, hunted: &Crowd) {
@@ -1417,6 +1450,10 @@ impl Ecology {
         let mut left = vec![false; self.roamers.len()];
         for (i, gone) in left.iter_mut().enumerate() {
             let Roamer { kind, pos, food, hibernating, near, life, .. } = self.roamers[i];
+            // Those that were just born: see `tame`.
+            if life.tame && near.is_none() {
+                continue;
+            }
             // The young are with their mother. Those of dragons stay in the lair: see `fly_out`.
             if near.is_none()
                 && life.is_young()
@@ -1664,9 +1701,10 @@ mod tests {
                 assert!(kind.nests().is_none() || e.roamers.len() == 1);
                 assert_eq!(!e.nests.is_empty(), has && kind.nests().is_some());
                 let hatches = kind.species().young.hatches;
-                e.hatch(time + 0.9 * hatches);
+                e.nests.iter_mut().flat_map(|n| &mut n.eggs).for_each(|egg| egg.warmed = hatches - 1.5 * STEP);
+                e.hatch(time);
                 assert!(kind.nests().is_none() || e.roamers.len() == 1);
-                e.hatch(time + hatches);
+                e.hatch(time + STEP);
                 let young = &e.roamers[1..];
                 assert_eq!(!young.is_empty(), has, "{kind:?} {time} {food}");
                 let id = e.roamers[0].life.id;
@@ -1712,16 +1750,35 @@ mod tests {
     }
 
     #[test]
-    fn eggs_of_tame_ones_do_not_hatch_but_go_bad() {
-        let mut e = Ecology::on(made::land(1));
-        let (kind, life) = (Kind::Goose, Life { id: 1, tame: true, ..Life::default() });
-        let (pos, health) = (Vec2::ZERO.into(), kind.health());
-        e.roamers = vec![Roamer { kind, pos, food: 0.9, health, hibernating: false, life, near: None, carries: None }];
-        e.nests.push(Nest { eggs: vec![WINTER, WINTER + DAY], ..Nest::new(kind, 1, pos) });
-        e.hatch(WINTER + HATCHES);
-        assert_eq!((e.roamers.len(), e.nests[0].eggs.len()), (1, 2));
-        e.hatch(WINTER + kind.spoils());
-        assert_eq!((e.roamers.len(), &e.nests[0].eggs[..]), (1, &[WINTER + DAY][..]));
+    fn eggs_hatch_by_how_warm_they_are_and_not_by_what_became_of_their_mother() {
+        let (kind, pos) = (Kind::Goose, Flat::from(Vec2::ZERO));
+        let goose = |id, tame, near| {
+            let life = Life { id, tame, ..Life::default() };
+            Roamer { kind, pos, food: 0.9, health: 1.0, hibernating: false, life, near, carries: None }
+        };
+        // Whom what hatches follows, and whether it's tame, from the egg of a tame one.
+        let hatches = |birds: Vec<Roamer>, warm: bool| {
+            let mut e = Ecology::on(made::land(1));
+            (e.roamers, e.last_id) = (birds, 5);
+            let egg = Egg { warmed: HATCHES - STEP, ..Egg::of(true) };
+            let warm_at = if warm { WINTER } else { f64::NEG_INFINITY };
+            e.nests.push(Nest {
+                eggs: vec![egg, Egg::of(false)],
+                place: Some(IVec3::ZERO),
+                warm_at,
+                ..Nest::new(kind, 1, pos)
+            });
+            e.hatch(WINTER);
+            assert_eq!(e.nests.len(), 1, "it stays through winter");
+            let chick = e.roamers.iter().find(|r| r.life.is_young());
+            chick.map(|r| (r.life.mother, r.life.tame))
+        };
+        assert_eq!(hatches(vec![goose(1, true, Some(0))], true), Some((1, true)));
+        assert_eq!(hatches(vec![goose(1, false, Some(0))], true), Some((1, true)), "someone hit her since");
+        assert_eq!(hatches(vec![goose(0, true, Some(0))], true), Some((6, true)), "another took over");
+        assert_eq!(hatches(vec![], true), Some((0, true)), "it's in a warm room");
+        assert_eq!(hatches(vec![goose(1, true, Some(0))], false), None, "she doesn't sit");
+        assert_eq!(hatches(vec![goose(2, false, None)], false), Some((2, true)), "nobody is there to see");
     }
 
     #[test]

@@ -405,7 +405,8 @@ impl Sim {
                     pos: n.pos.into(),
                     y: n.place.map(|p| p.y),
                     built: n.built,
-                    eggs: n.eggs.clone(),
+                    eggs: Vec::new(),
+                    clutch: n.eggs.iter().map(|e| Egg { warmed: e.warmed, cold: e.cold, tame: e.tame }).collect(),
                 })
                 .collect(),
             hives: self
@@ -652,6 +653,7 @@ impl Sim {
             burrow.dug.extend(b.dug.iter().filter_map(|d| Some((d.at, known(Block::named(&d.was), &d.was, unclear)?))));
             self.animals.burrows.push(burrow);
         }
+        let tame: HashSet<u32> = self.animals.all.iter().filter(|a| a.life.tame).map(|a| a.life.id).collect();
         let ecology = &mut self.animals.ecology;
         for a in &state.areas {
             let Area { greens, berries, moss, shrubs, mushrooms, fungi, trees, water, tidbits, .. } = *a;
@@ -672,7 +674,11 @@ impl Sim {
             };
             let mut nest = crate::nests::Nest::new(kind, n.mother, n.pos.into());
             nest.place = n.y.map(|y| IVec3::new(n.pos.x.floor() as i32, y, n.pos.y.floor() as i32));
-            (nest.built, nest.eggs) = (n.built, n.eggs.clone());
+            nest.built = n.built;
+            // Those in older saves were warm since they were laid.
+            let old = n.eggs.iter().map(|laid| (state.time - laid, 0.0, tame.contains(&n.mother)));
+            let eggs = old.chain(n.clutch.iter().map(|e| (e.warmed, e.cold, e.tame)));
+            nest.eggs = eggs.map(|(warmed, cold, tame)| crate::nests::Egg { warmed, cold, tame }).collect();
             ecology.last_id = ecology.last_id.max(n.mother);
             ecology.nests.push(nest);
         }

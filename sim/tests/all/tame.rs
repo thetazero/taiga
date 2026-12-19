@@ -1,9 +1,10 @@
 //! Tame deer and geese, and how they get through a winter.
 
 use crate::common::{self, load};
-use glam::{IVec3, Vec3};
+use glam::{IVec3, Vec3, Vec3Swizzles};
 use taiga_sim::animals::Kind;
 use taiga_sim::food::{Batch, Stored};
+use taiga_sim::nests::{Egg, HATCHES, Nest};
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, DAY, Input, Item, Player, Point, Sim};
 
@@ -191,6 +192,38 @@ fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
     sim.tick(&Input { use_held: true, ..Input::default() });
     assert_eq!(sim.world.at(nest), Some(Block::Nest));
     assert_eq!([Item::Egg, Item::Feather].map(|item| sim.inventory.count(item)), [eggs; 2]);
+}
+
+#[test]
+fn a_tame_goose_sits_on_eggs_that_nobody_takes_until_they_hatch() {
+    // When wild ones are away, and also if another laid them.
+    let (mut sim, feet) = with(Kind::Goose, MIDWINTER, 0.0);
+    shelter(&mut sim, feet, Item::Fiber);
+    let goose = &mut sim.animals.all[0];
+    goose.pos = Point::from(feet.as_vec3() + Vec3::new(1.5, 0.01, -0.5));
+    tame(goose);
+    goose.life.id = 900_000;
+    let place = feet - IVec3::X;
+    let mut nest = Nest::new(Kind::Goose, 0, (place.as_vec3().xz() + 0.5).into());
+    // It takes longer than it's warm for without her.
+    let egg = Egg { tame: true, ..Egg::warmed(HATCHES - 180.0) };
+    (nest.place, nest.built, nest.eggs) = (Some(place), true, vec![egg; 2]);
+    sim.animals.ecology.nests = vec![nest];
+    sim.animals.spawning = true;
+    sim.player.pos += Vec3::Z * 10.0;
+    let chicks =
+        |sim: &Sim| sim.animals.all.iter().filter(|a| a.is_chick() && a.life.tame).cloned().collect::<Vec<_>>();
+    let hatched = (0..400).any(|_| {
+        wait(&mut sim, 1.0);
+        !chicks(&sim).is_empty()
+    });
+    assert!(hatched, "{:?}", sim.animals.ecology.nests);
+    let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();
+    wait(&mut sim, 5.0);
+    let chicks = chicks(&sim);
+    assert_eq!(chicks.len(), 2);
+    let is_home = |c: &Animal| c.pos.distance(feet.as_vec3()) < 3.0;
+    assert!(chicks.iter().all(|c| c.life.mother == 900_000 && is_home(c)));
 }
 
 /// A storm doesn't pass, and deer, one of them tame, are out in it for some days, or in a heated shed.

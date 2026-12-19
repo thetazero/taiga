@@ -15,7 +15,7 @@ use crate::heat::Water;
 use crate::ice::Melting;
 use crate::item::Item;
 use crate::lodges::Lodge;
-use crate::nests::Nest;
+use crate::nests::{Egg, Nest};
 use crate::saplings::{Growing, Stage};
 use crate::sleds::{Loaded, Puller};
 use crate::torches::{Placed, TorchKind};
@@ -206,7 +206,8 @@ impl Sim {
                 }
                 nest.built = built == "1";
                 let laid = eggs.iter().map(|t| t.parse().ok().filter(|t: &f64| t.is_finite()));
-                nest.eggs = laid.collect::<Option<_>>()?;
+                let laid = laid.collect::<Option<Vec<_>>>()?;
+                nest.eggs = laid.into_iter().map(|laid| Egg::warmed(self.time - laid)).collect();
                 let ecology = &mut self.animals.ecology;
                 ecology.last_id = ecology.last_id.max(mother);
                 ecology.nests.push(nest);

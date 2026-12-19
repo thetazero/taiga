@@ -110,9 +110,10 @@ pub(crate) enum Aim {
     Foe,
     Warmth,
     Perch,
+    Nest,
 }
 
-pub(crate) const AIMS: usize = Aim::Perch as usize + 1;
+pub(crate) const AIMS: usize = Aim::Nest as usize + 1;
 
 /// The way an animal goes.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
