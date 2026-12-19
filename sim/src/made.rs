@@ -11,7 +11,7 @@ use crate::depths::SpiderNest;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
-use crate::land::Land;
+use crate::land::{self, Land};
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Stretch, Tier};
 use crate::terrain::Terrain;
@@ -19,7 +19,7 @@ use crate::torus::{laps, wrap, wrap_chunk};
 use crate::{Berry, Block, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock, RwLock};
 
 /// The lowland's ground.
 pub const GROUND: i32 = WATER_LEVEL + 8;
@@ -449,9 +449,26 @@ impl Terrain for Made {
 /// The same from all the way around the world, as what's generated is.
 struct Around;
 
+/// How many chunks are remembered, which is about all that the tests see.
+const REMEMBERED: usize = 6000;
+
 impl Terrain for Around {
     fn chunk(&self, pos: ChunkPos) -> Chunk {
         Made.chunk(wrap_chunk(pos))
+    }
+
+    /// It's the same in every world, so tests that run together make each only once.
+    fn make(&self, pos: ChunkPos) -> land::Made {
+        static MADE: LazyLock<RwLock<HashMap<ChunkPos, land::Made>>> = LazyLock::new(RwLock::default);
+        if let Some(made) = MADE.read().unwrap().get(&pos) {
+            return made.clone();
+        }
+        let made = Made.make(pos);
+        let all = &mut *MADE.write().unwrap();
+        if all.len() < REMEMBERED {
+            all.insert(pos, made.clone());
+        }
+        made
     }
 
     fn top(&self, x: i32, z: i32) -> (i32, Block) {

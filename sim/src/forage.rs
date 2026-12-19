@@ -198,9 +198,10 @@ impl World {
         let seed = self.seed();
         let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
         let mut plants = Vec::new();
+        let over = |column: &[Block], y: usize| column.get(y + 1).copied().unwrap_or(Block::Air);
         for (x, z) in all_columns() {
             // Under any tree.
-            let column = generated.whole_column(x, z);
+            let column = generated.under_sky(x, z);
             let top = column
                 .iter()
                 .rposition(|b| !matches!(b, Block::Air | Block::ReedsTop) && !b.is_leaves() && !b.is_log());
@@ -208,7 +209,7 @@ impl World {
             let (block, mut p) = (column[y], corner + IVec3::new(x, y as i32, z));
             let block = match block {
                 _ if block.is_browsed() || block.is_grazed() => block,
-                block if block.is_grassy() && column[y + 1] == Block::Air && grass::grows(seed, p.x, p.z) => {
+                block if block.is_grassy() && over(column, y) == Block::Air && grass::grows(seed, p.x, p.z) => {
                     p.y += 1;
                     Block::TallGrass3
                 }
@@ -218,7 +219,11 @@ impl World {
         }
         // What's under all that.
         for (x, z) in all_columns() {
-            let column = generated.whole_column(x, z);
+            let column = generated.under_sky(x, z);
+            // Hardly any have some, and this is a lot quicker than to look for where.
+            if !column.iter().fold(false, |any, b| any | (*b == Block::CaveFungus)) {
+                continue;
+            }
             for (y, &block) in column.iter().enumerate().filter(|(_, b)| **b == Block::CaveFungus) {
                 let p = corner + IVec3::new(x, y as i32, z);
                 plants.push(Growth { p, block, rank: rank(seed, p) });
