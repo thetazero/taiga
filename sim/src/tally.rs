@@ -98,6 +98,13 @@ impl Tally {
         }
     }
 
+    /// Note one that just died. If it wasn't dead already before it got colder, that's why.
+    pub(crate) fn note_death(&mut self, animal: &Animal, was_dead: bool) {
+        if animal.is_dead() && animal.dead_for == 0.0 && !animal.life.tame {
+            self.note(animal.kind, if was_dead { Why::died(animal) } else { Why::Froze });
+        }
+    }
+
     pub fn count(&self, kind: Kind, why: Why) -> u32 {
         self.0.get(&(kind, why)).copied().unwrap_or(0)
     }

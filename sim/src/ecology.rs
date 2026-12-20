@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 /// Seconds between steps.
-const STEP: f64 = DAY / 32.0;
+pub(crate) const STEP: f64 = DAY / 32.0;
 /// How many days that is.
 pub(crate) const DAYS: f32 = (STEP / DAY) as f32;
 /// What's on land that nobody was near yet is found in square areas this wide, in blocks.
@@ -221,6 +221,8 @@ pub(crate) struct Around<'a> {
     pub left: &'a dyn Fn(Flat, Kind) -> f32,
     /// How many more of a kind there'd be in a day somewhere for each there is, if that's known.
     pub grows: &'a dyn Fn(Flat, Kind) -> Option<f32>,
+    /// Whether they get all that they eat here, as nothing walks to it: see `alone`.
+    pub alone: bool,
 }
 
 pub struct Ecology {
@@ -457,7 +459,7 @@ impl Ecology {
     /// Let one use up food, and eat what isn't really there. It goes and eats the rest by itself.
     fn feed(&mut self, animal: &mut Animal, around: &Around, time: f64) {
         let (autumn, winter) = (season(time) == Season::Autumn, season(time) == Season::Winter);
-        if animal.misses_meals(climate::hour(time)) {
+        if !around.alone && animal.misses_meals(climate::hour(time)) {
             return heal(animal);
         }
         let (kind, at) = (animal.kind, animal.pos.xz());
@@ -480,7 +482,7 @@ impl Ecology {
             let wanted = needs * (room + uses).clamp(0.0, FEAST);
             if species.eats.contains(&Food::Plenty) {
                 eaten = wanted;
-            } else if species.eats.iter().any(|f| f.is_fake()) {
+            } else if around.alone || species.eats.iter().any(|f| f.is_fake()) {
                 eaten = wanted * finds((around.left)(at, kind));
                 self.ate.push((kind, at, eaten));
             }
@@ -667,8 +669,14 @@ mod tests {
     /// Let steps pass on loaded land, where this much is left of all food. Returns who was born.
     fn pass(e: &mut Ecology, all: &mut [Animal], time: f64, left: f32) -> Vec<Newborn> {
         let nobody = Crowd::default();
-        let around =
-            Around { players: &nobody, hunted: &nobody, is_loaded: &|_| true, left: &|_, _| left, grows: &|_, _| None };
+        let around = Around {
+            players: &nobody,
+            hunted: &nobody,
+            is_loaded: &|_| true,
+            left: &|_, _| left,
+            grows: &|_, _| None,
+            alone: false,
+        };
         e.step(all, &around, time)
     }
 
@@ -731,6 +739,7 @@ mod tests {
                 is_loaded: &|_| is_loaded,
                 left: &|_, _| 1.0,
                 grows: &|_, _| None,
+                alone: false,
             };
             let born = e.hatch(&mut all.iter_mut().collect::<Vec<_>>(), &around, WINTER);
             born.first().map(|new| (new.life.mother, new.life.tame))

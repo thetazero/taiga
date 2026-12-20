@@ -681,7 +681,8 @@ mod tests {
     }
 
     /// What became of all animals over some days near a player, as `Tally` has it, which takes a while:
-    /// `DAYS=2 SEED=1 cargo test --release report_tally -- --ignored --nocapture`.
+    /// `DAYS=2 SEED=1 cargo test --release report_tally -- --ignored --nocapture`. With `ALONE=1` only the animals live on,
+    /// which is far quicker: see `alone`.
     #[test]
     #[ignore = "it's a report"]
     fn report_tally() {
@@ -691,10 +692,16 @@ mod tests {
         sim.populations.set(Regions::new(&sim.world.land), &sim.world.chunks);
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
-        for _ in 0..(number_of("DAYS", 2.0) * DAY * f64::from(crate::TICK_RATE)) as u32 {
-            sim.vitals = Default::default();
-            sim.tick(&Input::default());
+        let (days, start) = (number_of("DAYS", 2.0), std::time::Instant::now());
+        if number_of("ALONE", 0.0) > 0.0 {
+            sim.live_alone(days);
+        } else {
+            for _ in 0..(days * DAY * f64::from(crate::TICK_RATE)) as u32 {
+                sim.vitals = Default::default();
+                sim.tick(&Input::default());
+            }
         }
+        println!("{:.1} s for {days} days", start.elapsed().as_secs_f32());
         let tally = &sim.animals.ecology.tally;
         let happened = |why: &Why| Kind::ALL.into_iter().any(|kind| tally.count(kind, *why) > 0);
         let whys: Vec<_> = Why::ALL.into_iter().filter(happened).collect();
