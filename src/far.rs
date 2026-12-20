@@ -31,8 +31,6 @@ const SPLIT: f32 = 3.0;
 const LOW_SPLIT: f32 = 1.0;
 /// Within this many blocks of where it starts, some of the far view shows between chunks: see `near_samples` in the shader.
 pub const OVERLAP: f32 = 40.0;
-/// Deep water freezes later: these are told apart, in blocks.
-pub const DEPTHS: [i32; 3] = [1, 4, 8];
 /// Ice looks different in stages: from how thick to how thick, in blocks, it starts to show, then carries, then turns white.
 pub const ICE_THIN: [f32; 2] = [0.015, 0.03];
 pub const ICE_CARRIES: [f32; 2] = [0.2, 0.3];
@@ -55,7 +53,7 @@ const UPLOADS_PER_FRAME: usize = 4;
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     pub pos: [f32; 3],
-    /// sRGB, and for water, which of `DEPTHS` it's like, with `WATER_SIDE` added where it steps down, or for land, from 128 up to 255 for the more snow stays on it.
+    /// sRGB, and for water, which of `cover::DEPTHS` it's like, with `WATER_SIDE` added where it steps down, or for land, from 128 up to 255 for the more snow stays on it.
     /// Some of the values for trees also say that they turn in autumn: see the shader.
     pub color: [u8; 4],
 }
@@ -389,7 +387,7 @@ pub fn color(block: Block) -> [u8; 4] {
     [r, g, b, if block == Block::Water { 0 } else { 255 }]
 }
 
-/// The color of water this deep over a bottom, and which of `DEPTHS` it's like.
+/// The color of water this deep over a bottom, and which of `cover::DEPTHS` it's like.
 pub fn water(deep: i32, block: Block) -> [u8; 4] {
     let [r, g, b, _] = match (block, textures::dark_water()) {
         (block, [r, g, b]) if block.darkens_water() => [r, g, b, 0],

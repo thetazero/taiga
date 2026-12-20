@@ -340,8 +340,7 @@ impl Sim {
                 let into = || self.heat_into_ice(p, None) + self.heat.caught(p);
                 if cold { 0.0 } else { into().max(0.0) * seconds as f32 }
             } else {
-                let seed = self.world.seed();
-                let past = pasts.entry(until.to_bits()).or_insert_with(|| Past::since(seed, until, self.time));
+                let past = pasts.entry(until.to_bits()).or_insert_with(|| self.world.past_since(until));
                 let air = past.over_water(p.as_vec3());
                 let open = self.world.open_to_sun(p);
                 let into = |air, sun| self.heat_into_ice(p, Some((air, sun * open))).max(0.0);

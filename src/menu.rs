@@ -23,6 +23,8 @@ pub enum Page {
     Join,
     /// Where the password of that world is typed, if it has one.
     Password,
+    /// While that world is told of, until the player can be in it.
+    Loading,
     /// Opened from the pause menu, or else from the main one.
     Settings {
         paused: bool,
@@ -117,6 +119,8 @@ pub struct Menu {
     pub password: String,
     /// Whether that's being done.
     pub is_joining: bool,
+    /// How much of it is there, of 100.
+    pub loaded: u8,
     /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
     /// Whether time stands still there.
@@ -140,7 +144,7 @@ const LETTERS: usize = ((WIDTH - 20.0) / LETTER) as usize;
 const ROW: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 22.0;
 /// What does what.
-const CONTROLS: [(&str, &str); 18] = [
+const CONTROLS: [(&str, &str); 19] = [
     ("Mouse", "Look around"),
     ("W A S D", "Walk"),
     ("Left Shift", "Run"),
@@ -157,6 +161,7 @@ const CONTROLS: [(&str, &str); 18] = [
     ("R", "See currents"),
     ("G", "See what carries weight"),
     ("V", "Fly, with cheats on"),
+    ("/", "Set weather, with cheats"),
     ("Esc", "Pause"),
     ("F11", "Full screen"),
 ];
@@ -238,6 +243,7 @@ impl Menu {
             address: String::new(),
             password: String::new(),
             is_joining: false,
+            loaded: 0,
             is_guest: false,
             is_paused: true,
             opened: None,
@@ -323,6 +329,7 @@ impl Menu {
                 ];
                 self.nearby.iter().map(world).chain(others).collect()
             }
+            Page::Loading => vec![button("Cancel", Action::Show(Page::Join))],
             Page::Password => {
                 let stars = "*".repeat(self.password.chars().count().min(PASSWORD_SHOWN));
                 vec![
@@ -390,7 +397,7 @@ impl Menu {
             Page::Main => None,
             Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
             Page::Release => Some(Action::Show(Page::Load)),
-            Page::Password => Some(Action::Show(Page::Join)),
+            Page::Password | Page::Loading => Some(Action::Show(Page::Join)),
             Page::Settings { paused } | Page::Controls { paused } | Page::Character { paused } => {
                 Some(Action::Show(Self::before_settings(paused)))
             }
@@ -655,6 +662,7 @@ impl Menu {
             Page::Load => ("Load world", 2.0),
             Page::Release => ("Another version", 2.0),
             Page::Join | Page::Password => ("Join a world", 2.0),
+            Page::Loading => ("Loading...", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
             Page::Character { .. } => ("Character", 2.0),
@@ -682,6 +690,11 @@ impl Menu {
         }
         if self.page == Page::Join && self.nearby.is_empty() {
             ui.centered(top - 18.0, "No worlds open on your network yet", GRAY);
+        }
+        if self.page == Page::Loading {
+            let x = ((size.x - WIDTH) / 2.0).round();
+            ui.rect(x, top - 14.0, WIDTH, 5.0, SHADE);
+            ui.rect(x, top - 14.0, (WIDTH * f32::from(self.loaded) / 100.0).round(), 5.0, [150, 175, 120, 255]);
         }
         if self.page == Page::Password {
             ui.centered(top - 18.0, &format!("{} has a password", self.shown_address()), GRAY);
@@ -993,6 +1006,13 @@ mod tests {
         menu.is_joining = true;
         assert!(menu.type_in("3") && menu.erase());
         assert_eq!(menu.address, "wasd.example:2454");
+    }
+
+    #[test]
+    fn loading_can_be_given_up() {
+        let menu = Menu::new(Page::Loading, Settings::default());
+        assert_eq!((menu.selected(), menu.back()), (Action::Show(Page::Join), Some(Action::Show(Page::Join))));
+        assert_eq!(menu.buttons().len(), 1);
     }
 
     #[test]

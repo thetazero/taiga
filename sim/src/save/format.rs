@@ -51,6 +51,20 @@ saved! {
         packed: Vec<u8>,
     }
 
+    /// The air at the start of a step, as `air::Frame` packs it.
+    SavedAir { step: i64, packed: Vec<u8>, }
+
+    /// What goes on in the weather. There's none if the world never ran since that's saved.
+    SavedWeather {
+        /// What the last two steps carry along, as `air::State` packs it.
+        states: Vec<Vec<u8>>,
+        conjured: Vec<Conjured>,
+    }
+    Conjured { name: Name, at: Vec3, since: f64, eased: u32, }
+
+    /// The snow and ice all over the world, as `cover` has it.
+    SavedCover { until: Vec<i64>, numbers: Vec<f32>, }
+
     /// A chunk that isn't as it was generated. Places in it are by `within`. Numbers are saved
     /// the same however big their type is, so that one can be made bigger.
     Chunk {
@@ -347,7 +361,13 @@ impl Save {
     /// As it'd be after writing and reading it.
     pub fn reread(&self) -> Result<Self, String> {
         let chunks = self.chunks.iter().map(|(pos, chunk)| Ok((*pos, from_bytes(&to_bytes(chunk)?)?)));
-        Ok(Self { state: from_bytes(&to_bytes(&self.state)?)?, chunks: chunks.collect::<Result<_, String>>()? })
+        Ok(Self {
+            state: from_bytes(&to_bytes(&self.state)?)?,
+            chunks: chunks.collect::<Result<_, String>>()?,
+            air: self.air.iter().map(|air| from_bytes(&to_bytes(air)?)).collect::<Result<_, String>>()?,
+            weather: from_bytes(&to_bytes(&self.weather)?)?,
+            cover: from_bytes(&to_bytes(&self.cover)?)?,
+        })
     }
 
     /// All of it as text, in no order, to compare it.
