@@ -901,10 +901,9 @@ mod tests {
                 let all = || sim.animals.living().filter(|a| a.kind == kind);
                 let young = all().filter(|a| a.is_young()).count();
                 let eggs = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind).map(Nest::birds).sum::<usize>();
-                let flocks = sim.animals.flocks.iter().filter(|f| f.lives_here).flat_map(|f| &f.geese);
-                let flying = flocks.filter(|a| a.kind == kind).count();
-                let (numbers, real) = count(sim, kind);
-                let more = numbers + (real + flying) as f64 - nobody.count_all(number(kind).unwrap());
+                let there = |regions: &Regions| regions.count_all(number(kind).unwrap());
+                let numbers = there(sim.populations.regions().unwrap());
+                let more = numbers + (all_real(sim, kind).0 + eggs as i64) as f64 - there(nobody);
                 let (day, grown) = (sim.time / DAY, all().count() - young);
                 println!(
                     "birds {seed} {day:.2} {what} {} {grown} {young} {eggs} {more:.2}",
