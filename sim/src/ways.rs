@@ -16,7 +16,7 @@ use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::fish::DEPTH;
 use crate::hash::{HashMap, HashSet};
 use crate::overview::{overview, share};
-use crate::rivers::Deep;
+use crate::rivers::{Deep, Meanwhile};
 use crate::torus::AROUND;
 use crate::{Block, Land};
 use glam::IVec2;
@@ -203,6 +203,11 @@ impl Ways {
 
     /// As far as it can be told without generating anything.
     pub fn guess(land: &Land) -> Self {
+        Self::guess_and(land, &|_| ())
+    }
+
+    /// The same. `meanwhile` is as for `Terrain::also_deep`.
+    pub(crate) fn guess_and(land: &Land, meanwhile: &Meanwhile) -> Self {
         let mut ways = Self::all_land();
         let squares = CHUNKS / SQUARE;
         let look = |p: IVec2| land.seems_deep(p.x, p.y);
@@ -229,7 +234,7 @@ impl Ways {
         for (pos, wet) in shores.iter().zip(wet.expect("it isn't cancelled")) {
             ways.set(*pos, wet < 4, wet > 0);
         }
-        land.also_deep().iter().for_each(|deep| ways.add(deep));
+        land.also_deep(meanwhile).iter().for_each(|deep| ways.add(deep));
         ways
     }
 

@@ -262,6 +262,9 @@ pub(crate) fn in_pond(seed: u32, id: (i32, i32), x: i32, z: i32) -> bool {
     rivers.filled.contains_key(&fine_of(p)) || pools.any(|r| r.at(p).0 < 1.0)
 }
 
+/// What's to be done for each basin, by the id of it, when all are looked at.
+pub(crate) type Meanwhile<'a> = dyn Fn((i32, i32)) + Sync + 'a;
+
 /// All that's in a basin, by the id of it. It's known by where that is in the middle of the world: the rest is how far
 /// from there the basin is.
 fn rivers(seed: u32, id: (i32, i32)) -> (Arc<Rivers>, IVec2) {
@@ -271,8 +274,9 @@ fn rivers(seed: u32, id: (i32, i32)) -> (Arc<Rivers>, IVec2) {
 
 fn rivers_here(seed: u32, id: (i32, i32)) -> Arc<Rivers> {
     const MOST_KEPT: usize = 400;
-    type Known = HashMap<(u32, i32, i32), Arc<OnceLock<Arc<Rivers>>>>;
-    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    /// And when each was last asked for.
+    type Known = HashMap<(u32, i32, i32), (Arc<OnceLock<Arc<Rivers>>>, u64)>;
+    static KNOWN: Mutex<(Option<Known>, u64)> = Mutex::new((None, 0));
     thread_local! {
         static LAST: RefCell<Vec<((u32, i32, i32), Arc<Rivers>)>> = RefCell::default();
     }
@@ -283,11 +287,18 @@ fn rivers_here(seed: u32, id: (i32, i32)) -> Arc<Rivers> {
         }
         let slot = {
             let mut known = KNOWN.lock().unwrap();
+            let (known, now) = &mut *known;
             let known = known.get_or_insert_default();
+            *now += 1;
             if known.len() > MOST_KEPT {
-                known.clear();
+                let mut asked: Vec<_> = known.values().map(|k| k.1).collect();
+                let (_, middle, _) = asked.select_nth_unstable(MOST_KEPT / 2);
+                let middle = *middle;
+                known.retain(|_, k| k.1 > middle);
             }
-            known.entry(key).or_default().clone()
+            let slot = known.entry(key).or_default();
+            slot.1 = *now;
+            slot.0.clone()
         };
         // Other threads can get at other basins meanwhile.
         let found = slot.get_or_init(|| Arc::new(Rivers::new(seed, id))).clone();
@@ -1161,8 +1172,9 @@ pub struct Places {
     pub lakes: Vec<(i32, i32)>,
 }
 
-/// Work out all the rivers in the world, and return what `look` tells of those in each basin. It takes several seconds.
-fn all<T: Send>(seed: u32, look: impl Fn(&Rivers) -> T + Sync) -> Vec<T> {
+/// Work out all the rivers in the world, and return what `look` tells of those in each basin, by its id. It takes several
+/// seconds.
+fn all<T: Send>(seed: u32, look: impl Fn(Cell, &Rivers) -> T + Sync) -> Vec<T> {
     // Big lakes are closer to each other than this.
     const STEP: usize = 1000;
     let corners = || (-torus::AROUND / 2..torus::AROUND / 2).step_by(STEP);
@@ -1172,14 +1184,16 @@ fn all<T: Send>(seed: u32, look: impl Fn(&Rivers) -> T + Sync) -> Vec<T> {
         .map(|id| (id, torus::laps(id.0, id.1)))
         .map(|(id, laps)| (id.0 - laps.x, id.1 - laps.y))
         .collect();
-    let ids: Vec<_> = ids.into_iter().collect();
-    let found = share(ids.len(), &AtomicBool::new(false), |i| look(&Rivers::new(seed, ids[i])));
+    // One after another from the north, so that those around are still known while one is looked at.
+    let mut ids: Vec<_> = ids.into_iter().collect();
+    ids.sort_unstable_by_key(|id| (id.1, id.0));
+    let found = share(ids.len(), &AtomicBool::new(false), |i| look(ids[i], &rivers_here(seed, ids[i])));
     found.expect("it isn't cancelled")
 }
 
 /// All the springs in the world, for pictures.
 pub fn all_springs(seed: u32) -> Vec<Spring> {
-    all(seed, |rivers| rivers.springs.values().copied().collect::<Vec<_>>()).concat()
+    all(seed, |_, rivers| rivers.springs.values().copied().collect::<Vec<_>>()).concat()
 }
 
 /// The chunks that rivers and ponds make deep: those where some of it is, and those where all of it is. Rivers can be shallow,
@@ -1215,9 +1229,13 @@ impl Deep {
     }
 }
 
-/// That of the whole world, by basin.
-pub(crate) fn all_deep(seed: u32) -> Vec<Deep> {
-    all(seed, Rivers::deep)
+/// That of the whole world, by basin. `meanwhile` is called with the id of each basin, from several threads, while the
+/// rivers there are known, so that asking for the ground there is quick.
+pub(crate) fn all_deep(seed: u32, meanwhile: &Meanwhile) -> Vec<Deep> {
+    all(seed, |id, rivers| {
+        meanwhile(id);
+        rivers.deep()
+    })
 }
 
 pub fn places(seed: u32, x: i32, z: i32) -> Places {

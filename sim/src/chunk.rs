@@ -1,6 +1,6 @@
-use crate::Block;
 use crate::generate::WATER_LEVEL;
 use crate::torus::{AROUND, wrap_cell};
+use crate::{Block, heat};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
@@ -139,6 +139,8 @@ pub struct Chunk {
     lakes: [u16; SIZE as usize],
     /// See `stamp`.
     stamp: u64,
+    /// See `walls`.
+    walls: u64,
 }
 
 /// Another stamp than any chunk has, with room to count up from it.
@@ -155,6 +157,7 @@ impl Default for Chunk {
             levels: vec![WATER_LEVEL as u16; (SIZE * SIZE) as usize].into(),
             lakes: [0; SIZE as usize],
             stamp: new_stamp(),
+            walls: new_stamp(),
         }
     }
 }
@@ -166,7 +169,14 @@ impl Chunk {
         let top = columns().filter_map(|column| without_sky(column).iter().rposition(|&b| b != Block::Air)).max();
         let stored = stored_for(top.map_or(0, |y| y as i32));
         let blocks = columns().map(|column| &column[..stored as usize]).collect::<Vec<_>>().concat();
-        Self { blocks: blocks.into(), stored, levels, lakes: [0; SIZE as usize], stamp: new_stamp() }
+        Self {
+            blocks: blocks.into(),
+            stored,
+            levels,
+            lakes: [0; SIZE as usize],
+            stamp: new_stamp(),
+            walls: new_stamp(),
+        }
     }
 
     /// The columns by x and z, each without some of the air on top. They're all as long.
@@ -247,12 +257,17 @@ impl Chunk {
 
     /// The same blocks in another chunk, which has a stamp of its own.
     pub(crate) fn copy(&self) -> Self {
-        Self { stamp: new_stamp(), ..self.clone() }
+        Self { stamp: new_stamp(), walls: new_stamp(), ..self.clone() }
     }
 
     /// As long as a chunk of the world has the same one, none of its blocks have changed.
     pub(crate) fn stamp(&self) -> u64 {
         self.stamp
+    }
+
+    /// The same, but it only changes with what decides where rooms are. Plants that grow and are eaten don't.
+    pub(crate) fn walls(&self) -> u64 {
+        self.walls
     }
 
     pub(crate) fn lakes(&self) -> &[u16] {
@@ -287,7 +302,9 @@ impl Chunk {
             self.store_up_to(stored_for(y));
         }
         self.stamp += 1;
-        std::mem::replace(&mut self.blocks[((x * SIZE + z) * self.stored + y) as usize], block)
+        let before = std::mem::replace(&mut self.blocks[((x * SIZE + z) * self.stored + y) as usize], block);
+        self.walls += u64::from(before != block && !heat::is_same_wall(before, block));
+        before
     }
 
     fn store_up_to(&mut self, stored: i32) {

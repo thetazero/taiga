@@ -82,6 +82,11 @@ const COOLS: f32 = 240.0;
 const FALLS: f32 = 0.5;
 const SHRINKS: f32 = 0.4;
 
+/// How far from where it is an animal is drawn, in blocks: this, and for its size, this again, or that for a dragon.
+const REACHES: f32 = 1.0;
+const STRETCHES: f32 = 3.5;
+const DRAGON_STRETCHES: f32 = 8.0;
+
 /// Which side of the body each leg is on, and which end.
 const LEGS: [(f32, f32); 4] = [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)];
 
@@ -705,11 +710,19 @@ fn wing(kind: Kind) -> Option<Wing> {
     }
 }
 
-/// Where the animals are, `t` (0 to 1) of the way from the last tick to this one.
-pub fn paint(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
+/// How far from where an animal is any of it is drawn, at most, in blocks. That includes how far it goes in a tick, and
+/// how far snow lifts it.
+pub fn reach(animal: &Animal) -> f32 {
+    let stretches = if animal.kind == Kind::IceDragon { DRAGON_STRETCHES } else { STRETCHES };
+    REACHES + stretches * animal.life.size(animal.kind)
+}
+
+/// Where the animals are that may be seen, `t` (0 to 1) of the way from the last tick to this one.
+pub fn paint(sim: &Sim, lights: &Lights, t: f32, is_seen: impl Fn(&Animal) -> bool) -> Vec<Vertex> {
     let mut out = Vec::new();
     let flying = sim.animals.flocks.iter().flat_map(|f| &f.geese);
-    for animal in sim.animals.all.iter().filter(|a| !sim.world.is_under_snow(a)).chain(flying) {
+    let all = sim.animals.all.iter().chain(flying);
+    for animal in all.filter(|a| is_seen(a) && !sim.world.is_under_snow(a)) {
         paint_one(&mut out, sim, lights, animal, t);
     }
     out
@@ -1220,13 +1233,14 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     // The dead cool down.
     let warmth = (1.0 - dead_for / COOLS).max(0.0);
     let left = (if animal.is_dead() { animal.gone_in() / SHRINKS } else { 1.0 }).clamp(0.0, 1.0);
+    let red = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
     for vertex in &mut out[start..] {
         vertex.pos = pos.lerp(vertex.pos.into(), size).to_array();
         // Fish are as cold as the water.
         if !animal.kind.swims() {
             vertex.level[3] = (f32::from(thermal::BODY) * warmth) as u8;
         }
-        vertex.level[2] = (redness(animal).clamp(0.0, 1.0) * 255.0) as u8;
+        vertex.level[2] = red;
         if left < 1.0 {
             vertex.pos = ground.lerp(vertex.pos.into(), left).to_array();
         }
@@ -1238,6 +1252,27 @@ mod tests {
     use super::*;
     use crate::flicker;
     use taiga_sim::Block;
+
+    #[test]
+    fn all_of_an_animal_is_within_its_reach() {
+        let sim = Sim::new(1, 1);
+        for kind in Kind::ALL {
+            for (airborne, age, dead) in
+                [(0.0, 0.0, false), (0.0, 1000.0, false), (1.0, 1000.0, false), (0.0, 1000.0, true)]
+            {
+                let mut animal = Animal::at(kind, Vec3::Y * 100.0);
+                (animal.airborne, animal.life.age) = (airborne, age);
+                if dead {
+                    (animal.health, animal.dead_for) = (0.0, 1.0);
+                }
+                let mut out = Vec::new();
+                paint_one(&mut out, &sim, &Lights::default(), &animal, 1.0);
+                let far = |v: &Vertex| (Vec3::from(v.pos) - animal.pos.raw()).abs().max_element();
+                let far = out.iter().map(far).fold(0.0, f32::max);
+                assert!(far < reach(&animal) - REACHES, "{kind:?}, {age} days old, reaches {far}");
+            }
+        }
+    }
 
     #[test]
     fn animals_do_not_flicker() {

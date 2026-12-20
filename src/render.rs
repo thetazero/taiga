@@ -40,7 +40,7 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
 use taiga_sim::torus::{closest, near};
 use taiga_sim::wind::{self, Leaf};
-use taiga_sim::{Block, ChunkPos, Client, Flat, Land, Point, Sim, TICK, climate};
+use taiga_sim::{Animal, Block, ChunkPos, Client, Flat, Land, Point, Sim, TICK, climate};
 use wgpu::util::DeviceExt;
 
 /// How the player's hands are seen, in degrees, whatever the field of view is.
@@ -146,7 +146,8 @@ pub struct Camera {
     pub firelight: f32,
     /// Where torches in hands are, from the eye, and how bright, 0 to 1. The player's own is at the eye.
     pub torches: [Vec4; friends::TORCHES],
-    pub animals: Vec<Vertex>,
+    /// Other players, animals, and what those throw.
+    pub creatures: Vec<Vertex>,
     /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
     pub items: Vec<Vertex>,
     /// What keeps water from being seen inside of boats.
@@ -208,12 +209,7 @@ impl Camera {
             in_smoke: sim.heat.smoke_at(p),
             firelight: lights.at(eye).fire,
             torches: friends::torches(sim, seen_from, playing, t),
-            animals: [
-                animals::paint(sim, lights, t),
-                friends::paint(sim, lights, seen_from, t),
-                dragons::bolts(sim, lights, t),
-            ]
-            .concat(),
+            creatures: [friends::paint(sim, lights, seen_from, t), dragons::bolts(sim, lights, t)].concat(),
             items: [
                 crates::paint(sim, lights, seen_from),
                 drops::paint(sim, lights, seen_from, t),
@@ -759,6 +755,10 @@ impl Renderer {
         upload(&self.device, &mut self.indices, &mut self.index_faces, vertices)
     }
 
+    fn aspect(&self) -> f32 {
+        self.size.0 as f32 / self.size.1 as f32
+    }
+
     /// Whether what's drawn is done with once it's resolved, or there's nothing to resolve it to.
     fn store(&self) -> wgpu::StoreOp {
         if self.color.is_some() { wgpu::StoreOp::Discard } else { wgpu::StoreOp::Store }
@@ -766,7 +766,18 @@ impl Renderer {
 
     /// What the player sees, `t` (0 to 1) of the way from the last tick to this one. `playing` as in `Camera::of_player`.
     pub fn camera(&self, sim: &Sim, t: f32, playing: bool) -> Camera {
-        Camera::of_player(sim, &self.lights, &self.flow, self.here, self.settings.field_of_view(), t, playing)
+        let field_of_view = self.settings.field_of_view();
+        let mut camera = Camera::of_player(sim, &self.lights, &self.flow, self.here, field_of_view, t, playing);
+        let View { from_eye, .. } = camera.view(field_of_view, self.aspect());
+        let eye = Point::from(camera.raw_eye);
+        let is_seen = |animal: &Animal| {
+            let (at, reach) = (animal.pos - eye, Vec3::splat(animals::reach(animal)));
+            let (min, max) = (at - reach, at + reach);
+            is_visible((min, max), &from_eye) && !camera.is_hidden((camera.eye + min, camera.eye + max))
+        };
+        let animals = animals::paint(sim, &self.lights, t, is_seen);
+        camera.creatures.extend(animals);
+        camera
     }
 
     /// Draw that, with what's on the screen on top, if anything is.
@@ -785,8 +796,7 @@ impl Renderer {
         hud: impl FnOnce((u32, u32), &Mat4) -> Vec<hud::Vertex>,
     ) {
         self.update_quality();
-        let aspect = self.size.0 as f32 / self.size.1 as f32;
-        let View { view_proj, from_eye, unproject } = camera.view(self.settings.field_of_view(), aspect);
+        let View { view_proj, from_eye, unproject } = camera.view(self.settings.field_of_view(), self.aspect());
         let breaking = self.breaking.as_ref();
         let crumbling = breaking.and_then(|b| b.crumbling).unwrap_or(u16::MAX);
         let snows = f32::from(u8::from(camera.weather.places.iter().flatten().any(|w| w.y > 0.0)));
@@ -868,7 +878,7 @@ impl Renderer {
 
         let flames = self.upload(&camera.flames);
         let smoke = self.upload(&camera.smoke);
-        let animals = self.upload(&camera.animals);
+        let creatures = self.upload(&camera.creatures);
 
         let items = self.upload(&camera.items);
         let lids = self.upload(&camera.lids);
@@ -925,7 +935,7 @@ impl Renderer {
             for (_, chunk) in &visible {
                 draw(&mut pass, &chunk.solid);
             }
-            draw(&mut pass, &animals);
+            draw(&mut pass, &creatures);
             draw(&mut pass, &items);
             if plain {
                 pass.set_pipeline(self.pipelines.of(Kind::Snow));

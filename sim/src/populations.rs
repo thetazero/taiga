@@ -14,6 +14,7 @@ use crate::save::{SavedHead, SavedNumbers};
 use crate::ways::Seen;
 use crate::{DAY, Flat, Land, Point, Sim, geese};
 use glam::{Vec2, Vec3Swizzles};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -46,6 +47,8 @@ const FLOCK: usize = 15;
 pub struct Populations {
     land: Arc<Land>,
     regions: Option<Regions>,
+    /// Where what's found out about the land for them is kept.
+    file: PathBuf,
     /// Setting them up takes a while.
     job: Option<JoinHandle<Regions>>,
     /// The chunks that loaded, or unloaded, since that was last seen to.
@@ -67,6 +70,7 @@ pub struct Populations {
 impl Populations {
     pub fn new(land: Arc<Land>) -> Self {
         Self {
+            file: Regions::unsaved(land.seed),
             land,
             regions: None,
             job: None,
@@ -78,6 +82,11 @@ impl Populations {
             new: false,
             loading: false,
         }
+    }
+
+    /// The world is saved in this file, so keep what's found out about its land beside that.
+    pub(crate) fn keep_beside(&mut self, world: &Path) {
+        self.file = Regions::beside(world);
     }
 
     pub fn regions(&self) -> Option<&Regions> {
@@ -147,9 +156,9 @@ impl Populations {
         if let Some(job) = self.job.take_if(|job| job.is_finished()) {
             self.set(job.join().expect("setting up regions doesn't panic"), chunks);
         } else if self.job.is_none() {
-            let (land, seen) = (self.land.clone(), Seen::of(chunks));
+            let (land, file, seen) = (self.land.clone(), self.file.clone(), Seen::of(chunks));
             // It starts threads of its own.
-            let set_up = move || Regions::on(&land, |ways| seen.change(ways, &land));
+            let set_up = move || Regions::on(&land, &file, |ways| seen.change(ways, &land));
             self.job = Some(crate::background::lead("regions", set_up));
         }
     }

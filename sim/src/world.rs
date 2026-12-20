@@ -1,7 +1,7 @@
 use crate::Block;
 use crate::Point;
 use crate::by_chunk::ByChunk;
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, in_chunk};
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::courses::Courses;
 use crate::forage::Forage;
@@ -581,7 +581,11 @@ impl World {
 
     /// Whether there's nothing above a cell.
     pub fn sees_sky(&self, p: IVec3) -> bool {
-        (p.y + 1..HEIGHT).all(|y| !self.block(p.x, y, p.z).is_some_and(|b| b.is_solid() || b.is_open_door()))
+        let Some(chunk) = self.chunks.get(&ChunkPos::of_block(p.x, p.z)) else { return true };
+        // It's asked for each animal in every frame, so only what's stored is looked at.
+        let column = chunk.under_sky(p.x.rem_euclid(SIZE), p.z.rem_euclid(SIZE));
+        let above = column.get((p.y + 1).max(0) as usize..).unwrap_or_default();
+        !above.iter().any(|b| b.is_solid() || b.is_open_door())
     }
 
     /// How much of a cell stops the player, from the bottom. What isn't loaded, and
