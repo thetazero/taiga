@@ -1,11 +1,10 @@
 //! Where the game and `Regions` meet: animals become real as land loads, and numbers again as it unloads.
 
-use crate::animals::{Animal, Kind, TURNS_UP};
+use crate::animals::{Animal, Animals, Kind, TURNS_UP};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::ecology::newcomer;
 use crate::hash::HashSet;
-use crate::players::Crowd;
 use crate::regions::Regions;
 use crate::regions::real::{Head, number};
 use crate::ways::WaysNow;
@@ -172,6 +171,7 @@ impl Sim {
             return;
         }
         waiting.extract_if(.., |h| !chunks.is_loaded(&chunk_of(h.at))).for_each(|h| regions.leave(h));
+        let mut flocks: Vec<Vec<Head>> = Vec::new();
         if geese::all_left(time) {
             // Those that were there have left it now.
             left.extend(chunks.loaded());
@@ -180,10 +180,15 @@ impl Sim {
             // Always in the same order.
             back.sort_unstable_by_key(|pos| (pos.x, pos.z));
             for pos in back {
-                waiting.extend(regions.join(pos, |k| k.species().migrates));
+                let (geese, others) =
+                    regions.join(pos, |k| k.species().migrates).into_iter().partition(|h| h.kind == Kind::Goose);
+                flocks.push(geese);
+                waiting.extend::<Vec<_>>(others);
             }
         }
-        for head in std::mem::take(waiting) {
+        let waiting = std::mem::take(waiting);
+        flocks.into_iter().for_each(|geese| self.welcome_geese(geese));
+        for head in waiting {
             match self.turn_up(&head) {
                 Some(animal) => self.animals.all.push(animal),
                 None => self.populations.waiting.push(head),
@@ -197,7 +202,7 @@ impl Sim {
         let corner = Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32);
         let players = self.whereabouts();
         if head.kind.lives_in_caves() {
-            return self.turn_up_in_cave(head, corner, &players);
+            return self.turn_up_in_cave(head, corner);
         }
         for i in 0..SPOTS {
             let random = &mut self.animals.random;
@@ -207,15 +212,17 @@ impl Sim {
                 continue;
             }
             let new = newcomer(head.kind, at, self.time, random);
-            if let Some(mut animal) = self.give_place(&new, at, None) {
+            if let Some(mut animal) = self.give_place(&new, at) {
                 animal.herd = head.herd;
+                let Animals { all, ecology, .. } = &mut self.animals;
+                ecology.give_nest(&mut animal, all, self.time);
                 return Some(animal);
             }
         }
         None
     }
 
-    fn turn_up_in_cave(&mut self, head: &Head, corner: Vec2, players: &Crowd) -> Option<Animal> {
+    fn turn_up_in_cave(&mut self, head: &Head, corner: Vec2) -> Option<Animal> {
         let (x, z) = (corner.x as i32 - CAVE, corner.y as i32 - CAVE);
         let floors = self.world.land.terrain.cave_floors(x, z, SIZE + 2 * CAVE);
         let floors: Vec<_> = floors.iter().map(|f| Flat::from(f.at.as_vec3().xz() + 0.5)).collect();
@@ -224,8 +231,8 @@ impl Sim {
             let at = *floors.get((random.next() * floors.len() as f32) as usize)?;
             let new = newcomer(head.kind, at, self.time, random);
             let animal = match head.kind {
-                Kind::CaveSpider => self.spider_comes(&new, f32::MAX, players),
-                _ => self.cave_comes(&new, f32::MAX, players),
+                Kind::CaveSpider => self.spider_comes(&new),
+                _ => self.cave_comes(&new),
             };
             if let Some(mut animal) = animal.filter(|a| self.world.chunks.is_loaded(&a.chunk())) {
                 (animal.food, animal.health, animal.life) = (new.food, new.health, new.life);

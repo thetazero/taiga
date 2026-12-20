@@ -11,7 +11,6 @@ use crate::chunk::{Chunk, SIZE, in_chunk};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::digging::Dug;
 use crate::drops::Drop;
-use crate::ecology::Ecology;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
@@ -699,11 +698,11 @@ impl Sim {
         }
     }
 
-    /// Beavers that aren't near a player break the ice on their way in and out too, where that's loaded.
+    /// Beavers keep their ways in and out open.
     fn keep_open(&mut self) {
-        let Ecology { lodges, roamers, .. } = &self.animals.ecology;
-        let beavers = roamers.iter().filter(|r| r.kind.has_lodge());
-        let lived_in: HashSet<_> = beavers.filter_map(|r| lodges.home(r.pos)).collect();
+        let lodges = &self.animals.ecology.lodges;
+        let beavers = self.animals.living().filter(|a| a.kind.has_lodge());
+        let lived_in: HashSet<_> = beavers.filter_map(|a| lodges.home(a.pos.xz())).collect();
         let holes: Vec<_> = lived_in.into_iter().flat_map(|i| lodges.all[i].holes()).collect();
         for p in holes {
             if self.world.at(p).is_some_and(Block::is_frozen) {
@@ -1103,11 +1102,11 @@ mod tests {
         assert_eq!(frozen(&sim), [true; 2], "nobody lives there");
         // One that isn't near enough to a player to be seen.
         let middle = sim.animals.ecology.lodges.all[0].middle;
-        let beaver = Animal::at(Kind::Beaver, Point::from(middle.as_vec3())).roamer();
-        sim.animals.ecology.roamers.push(beaver);
+        let beaver = Animal::at(Kind::Beaver, Point::from(middle.as_vec3()));
+        sim.animals.all.push(beaver);
         sim.tick_lodges();
         assert_eq!(holes.map(|p| sim.world.at(p)), [Some(Block::Water); 2]);
-        sim.animals.ecology.roamers.clear();
+        sim.animals.all.clear();
         // At night, as the sun could keep it open.
         sim.time = 14.0 * DAY;
         let weather = sim.weather();

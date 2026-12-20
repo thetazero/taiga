@@ -8,13 +8,13 @@ use crate::burrows::{Burrow, toward};
 use crate::cave_life::{self, KILLED_BY_BEETLE};
 use crate::climate::{Season, season};
 use crate::dragons::{self, Attack, Strike};
-use crate::ecology::{Ecology, HUNGRY, PECKISH, Roamer, appetite, bear_is_desperate, feast, would_hunt};
+use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, bear_is_desperate, feast, would_hunt};
 use crate::feeding::TREE;
 use crate::food::Holder;
 use crate::forage::Plant;
 use crate::geese::Flock;
 use crate::hands::march;
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::item::{Cure, Item, Meat};
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
@@ -25,7 +25,6 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, c
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
-use crate::populations::is_number;
 use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
@@ -36,8 +35,8 @@ use crate::walker;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
 use crate::{
-    Block, Boat, DAY, Drop, Flat, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish, heading, load,
-    salmon,
+    Block, Boat, ChunkPos, Drop, Flat, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish, heading,
+    load, salmon,
 };
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -76,9 +75,6 @@ const LOOKED: f32 = 2.0;
 const PREY_BITE: f32 = 16.0;
 const BEAR_PREY_BITE: f32 = 25.0;
 const SHARES: f32 = 16.0;
-/// Animals farther than this from the player aren't simulated closely, and closer than that they are.
-const GONE: f32 = 90.0;
-const COMES: f32 = 80.0;
 /// But they don't turn up closer than this.
 pub(crate) const TURNS_UP: f32 = 24.0;
 /// Ticks between looking for those that came close.
@@ -890,14 +886,6 @@ impl Animal {
         [(meat, meats), (Item::Fat, fat), (Item::Bone, bones), (skin, skins / 4), (feather, feathers / 3)]
     }
 
-    /// What it's like from afar.
-    pub(crate) fn roamer(&self) -> Roamer {
-        let Self { kind, food, health, hibernating, life, carries, .. } = *self;
-        // A spider goes back to where it lives.
-        let pos = self.nest().unwrap_or(self.pos).xz();
-        Roamer { kind, pos, food, health, hibernating, life, carries, near: None }
-    }
-
     /// Whether predators hunt it. Those in burrows are safe.
     fn is_prey(&self) -> bool {
         self.kind.is_hunted() && !(self.asleep && self.home.is_some()) && self.den.is_none()
@@ -1146,7 +1134,6 @@ pub struct Animals {
     pub all: Vec<Animal>,
     /// Whether there are others than these, and they live as populations.
     pub spawning: bool,
-    /// Those far from the player.
     pub ecology: Ecology,
     pub burrows: Vec<Burrow>,
     /// Geese that fly high up.
@@ -1161,7 +1148,6 @@ pub struct Animals {
     /// What songbirds sing right now, and what they just warned of.
     pub(crate) sung: Vec<Sung>,
     pub(crate) warnings: Vec<Warning>,
-    until_comes: u32,
     /// How many cells were looked at for ways in this tick.
     pub(crate) looks: Cell<usize>,
     /// What animals are digging through, and how far they are, 0 to 1.
@@ -1182,7 +1168,6 @@ impl Animals {
             alarms: Vec::new(),
             sung: Vec::new(),
             warnings: Vec::new(),
-            until_comes: 0,
             looks: Cell::default(),
             dug: Places::default(),
         }
@@ -1507,23 +1492,13 @@ impl Sim {
         }
         let (crowd, sees_dragons) = (self.whereabouts(), self.sees_dragons());
         self.tend_kills(&mut all, |a| crowd.distance(a.pos.xz()) >= sees_dragons);
-        let far = &mut self.animals.ecology.roamers;
-        let spawning = self.animals.spawning;
-        all.retain(|a| {
-            // However far it is, so that it isn't lost.
-            if a.is_dead() {
-                return a.gone_in() > 0.0;
-            }
-            // The land around tame ones stays loaded. Others that don't live as populations only live here.
-            let gone = if a.kind == Kind::IceDragon { sees_dragons } else { GONE };
-            let stays = a.life.tame || !a.kind.multiplies() || is_number(a.kind) || crowd.distance(a.pos.xz()) < gone;
-            if !stays && spawning {
-                // What flies gets to where it's going: a goose isn't left on land.
-                let r = a.roamer();
-                far.push(Roamer { pos: a.flight.as_ref().map_or(r.pos, |f| f.to.xz()), ..r });
-            }
-            stays
-        });
+        all.retain(|a| !a.is_dead() || a.gone_in() > 0.0);
+        if self.animals.spawning {
+            let left = |a: &mut Animal| {
+                a.kind == Kind::IceDragon && !a.is_dead() && crowd.distance(a.pos.xz()) >= sees_dragons
+            };
+            all.extract_if(.., left).for_each(|dragon| self.send_home(dragon));
+        }
         self.animals.all = all;
     }
 
@@ -2247,113 +2222,57 @@ impl Sim {
         }
     }
 
-    /// Let animals everywhere live on, and bring those that came close.
+    /// Let animals live on, and those dragons come that a player could see.
     fn tick_populations(&mut self) {
         let crowd = self.whereabouts();
-        // Not who's deep underground.
-        let smelled = |p: &Someone| self.hunted_at(p.player.pos) && self.world.scent(p.player.eye(1.0)) > 0.0;
-        let hunted = Crowd(self.those_up().filter(smelled).map(|p| p.player.pos.xz()).collect());
-        let Animals { all, ecology, .. } = &mut self.animals;
-        if ecology.is_due(self.time) {
-            // Those nearby eat and breed like any others.
-            let living: Vec<usize> =
-                (0..all.len()).filter(|&i| !all[i].is_dead() && all[i].kind.multiplies()).collect();
-            let near = living.iter().map(|&i| Roamer { near: Some(i), ..all[i].roamer() });
-            ecology.roamers.extend(near);
-            for (p, plant) in self.world.forage.left_behind.drain(..) {
-                ecology.count_eaten(p, plant);
-            }
+        if self.animals.ecology.is_due(self.time) {
+            // Not who's deep underground.
+            let smelled = |p: &Someone| self.hunted_at(p.player.pos) && self.world.scent(p.player.eye(1.0)) > 0.0;
+            let hunted = Crowd(self.those_up().filter(smelled).map(|p| p.player.pos.xz()).collect());
+            let chunks = &self.world.chunks;
+            let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
+            let left = |_: Flat, _: Food| 1.0;
+            let around = Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left };
             let Animals { all, ecology, .. } = &mut self.animals;
-            let before = ecology.time.unwrap_or(self.time);
-            ecology.advance(&crowd, self.time, &hunted);
-            self.world.forage.shares = ecology.eaten();
-            ecology.roamers.retain(|r| {
-                let Some(i) = r.near else { return true };
-                let used = r.kind.species().needs * (self.time - before).max(0.0) as f32 / DAY as f32;
-                all[i].grazed = (all[i].grazed - used).max(0.0);
-                all[i].food = r.food;
-                all[i].hibernating = r.hibernating;
-                all[i].life = r.life;
-                all[i].health = if r.is_done() { 0.0 } else { r.health };
-                false
-            });
+            let born = ecology.advance(all, &around, self.time);
+            born.iter().for_each(|new| self.bear(new));
         }
         self.animals.ecology.prepare(&crowd, self.time);
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
+            self.bring_dragons(&crowd);
         }
         if self.ticks.is_multiple_of(FORAGE_TICKS) {
             self.world.tick_forage();
         }
-        self.animals.until_comes = self.animals.until_comes.saturating_sub(1);
-        if self.animals.until_comes > 0 {
-            return;
-        }
-        self.animals.until_comes = COMES_TICKS;
-        let mut far = std::mem::take(&mut self.animals.ecology.roamers);
-        // The young come after their mothers.
-        let mothers: HashSet<u32> = far.iter().map(|r| r.life.id).filter(|&id| id > 0).collect();
-        // But for dragons, which are in their lair while she hunts.
-        let waits = |r: &Roamer| r.kind != Kind::IceDragon && r.life.is_young() && mothers.contains(&r.life.mother);
-        far.retain(|r| waits(r) || !self.comes(r, &crowd));
-        self.animals.ecology.roamers = far;
     }
 
-    /// Put an animal where it is, if it's close to a player, and there's room. Returns whether it was.
-    fn comes(&mut self, r: &Roamer, players: &Crowd) -> bool {
-        // The young of tame ones are by them, and not just anywhere near.
-        if r.life.tame {
-            return self.bear_tame(r);
-        }
-        // However close that is.
-        if let Some(at) = self.in_nest(r).filter(|at| players.distance(at.xz()) < COMES) {
-            let Roamer { kind, food, health, life, .. } = *r;
-            let yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
+    /// Put one that was just born into its nest, or by its mother.
+    pub(crate) fn bear(&mut self, new: &Newborn) {
+        let Newborn { kind, pos, life } = *new;
+        let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == life.mother && !a.is_dead();
+        let mother = self.animals.all.iter().find(is_mother);
+        let mut young = if let Some(at) = self.in_nest(new) {
+            let mut young = Animal::at(kind, at);
             // It knows its nest at once, or it would walk out of it.
-            let nest = Some(at.floor().as_ivec3());
-            self.animals.all.push(Animal { yaw, food, health, life, nest, ..Animal::at(kind, at) });
-            return true;
-        }
-        if r.kind == Kind::IceDragon {
-            let Some(new) = self.dragon_comes(&r.life, r.pos, players) else { return false };
-            let Roamer { food, health, life, .. } = *r;
-            self.animals.all.push(Animal { food, health, life, ..new });
-            return true;
-        }
-        if r.kind == Kind::CaveSpider {
-            let Some(new) = self.spider_comes(r, COMES, players) else { return false };
-            let Roamer { food, health, life, .. } = *r;
-            self.animals.all.push(Animal { food, health, life, ..new });
-            return true;
-        }
-        if r.kind.lives_in_caves() {
-            let Some(new) = self.cave_comes(r, COMES, players) else { return false };
-            let Roamer { food, health, life, .. } = *r;
-            self.animals.all.push(Animal { food, health, life, ..new });
-            return true;
-        }
-        let mother = self.animals.living().find(|a| r.life.is_young() && a.life.id > 0 && a.life.id == r.life.mother);
-        let mother = mother.map(|m| (m.pos.xz(), m.home));
-        let from = mother.map_or(r.pos, |m| m.0);
-        // It was just born.
-        let anywhere = is_number(r.kind);
-        if players.distance(from) > COMES && !anywhere {
-            return false;
-        }
-        let random = &mut self.animals.random;
-        let offset = Vec2::new(random.between(-5.0, 5.0), random.between(-5.0, 5.0));
-        let at = from + offset;
-        let distance = players.distance(at);
-        if !(TURNS_UP..GONE).contains(&distance) && !anywhere {
-            return false;
-        }
-        let Some(animal) = self.give_place(r, at, mother.and_then(|m| m.1)) else { return false };
-        self.animals.all.push(animal);
-        true
+            young.nest = Some(at.floor().as_ivec3());
+            young
+        } else if let Some(mother) = mother {
+            let mut young = Animal::at(kind, mother.pos);
+            (young.den, young.crawl, young.heading) = (mother.den, mother.crawl.clone(), mother.heading);
+            young.home = mother.home.filter(|_| young.shares_den());
+            young
+        } else {
+            let Some(at) = self.world.place_to_stand(pos.with_y(0.0)) else { return };
+            Animal::at(kind, at)
+        };
+        young.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
+        (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
+        self.animals.all.push(young);
     }
 
-    /// An animal as it is about this place, if there's room. `home` is where its mother lives.
-    pub(crate) fn give_place(&mut self, r: &Roamer, at: Flat, home: Option<IVec3>) -> Option<Animal> {
+    /// An animal as it is about this place, if there's room.
+    pub(crate) fn give_place(&mut self, r: &Animal, at: Flat) -> Option<Animal> {
         let heading = self.animals.random.between(0.0, std::f32::consts::TAU);
         let place = match r.kind.swims() {
             true => self.world.place_to_swim(at, &mut self.animals.random),
@@ -2380,9 +2299,9 @@ impl Sim {
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);
         // Bears warn right away.
         let until_voice = if r.kind == Kind::Bear { 0.0 } else { until_voice };
-        let Roamer { kind, food, health, hibernating, life, carries, .. } = *r;
+        let Animal { kind, food, health, hibernating, life, .. } = *r;
         let new = Animal::at(kind, pos);
-        let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, carries, ..new };
+        let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..new };
         // Big ones don't fit everywhere.
         if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
             return None;
@@ -2392,10 +2311,7 @@ impl Sim {
         let tired = animal.is_tired(self.hour());
         if kind.sleeps_in_burrow(hibernating)
             && (hibernating || tired)
-            && let Some((home, bed)) = match home.filter(|_| animal.shares_den()) {
-                Some(home) => self.place_in(home),
-                None => self.settle(kind, pos),
-            }
+            && let Some((home, bed)) = self.settle(kind, pos)
         {
             let bed = bed + Vec3::Y * GAP;
             (animal.home, animal.pos, animal.previous_pos, animal.asleep) = (Some(home), bed, bed, true);
@@ -2442,7 +2358,8 @@ fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
 mod tests {
     use super::*;
 
-    use crate::{Input, Metal, made};
+    use crate::hash::HashSet;
+    use crate::{DAY, Input, Metal, made};
 
     #[test]
     fn each_kind_has_its_own_seed() {
@@ -2562,19 +2479,5 @@ mod tests {
         sim.world.set(p, Block::Air);
         sim.tick(&Input::default());
         assert!(!sim.animals.dug.contains_key(&p));
-    }
-
-    #[test]
-    fn what_flies_off_is_where_it_was_going() {
-        let mut sim = made::sim(1, 2);
-        sim.animals.spawning = true;
-        let from = sim.player.pos + Vec3::new(GONE + 20.0, 20.0, 0.0);
-        let to = from + Vec3::X * 28.0;
-        let mut goose = Animal::at(Kind::Goose, from);
-        goose.flight = Some(crate::birds::Flight::along(to, from, vec![to], false));
-        sim.animals.all.push(goose);
-        sim.tick_animals();
-        let geese: Vec<_> = sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::Goose).collect();
-        assert!(geese.iter().any(|r| r.pos.distance(to.xz()) < 0.1));
     }
 }

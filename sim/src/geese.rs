@@ -3,9 +3,9 @@
 
 use crate::animals::{Animal, Kind};
 use crate::climate::{YEAR, day_of_year, latitude};
-use crate::ecology::Roamer;
 use crate::noise::place_hash01;
 use crate::paths::Aim;
+use crate::regions::real::Head;
 use crate::senses::Creature;
 use crate::{Flat, Point, Sim, Sound, TICK, TICK_RATE, World, heading};
 use glam::{IVec3, Vec2, Vec3};
@@ -32,8 +32,6 @@ const PASSES: f32 = 130.0;
 const PASSING: (f32, f32) = (7.0, 15.0);
 /// How far to a side of the player they do, in blocks.
 const ASIDE: f32 = 70.0;
-/// How many live together.
-pub(crate) const FLOCK: usize = 6;
 
 /// How far from the player flocks fly, in blocks; how high over the ground; and how fast, and how fast they climb.
 pub(crate) const SEEN: f32 = 260.0;
@@ -129,7 +127,7 @@ pub struct Flock {
     #[serde(skip)]
     pub(crate) lives_here: bool,
     /// The water where it lands, if it does.
-    goal: Option<Point>,
+    pub(crate) goal: Option<Point>,
     until_call: f32,
 }
 
@@ -163,11 +161,6 @@ impl Flock {
         let side = if i.is_multiple_of(2) { row } else { -row };
         let offset = self.heading.perp() * side * BESIDE - self.heading * row * BEHIND;
         self.lead + Vec3::new(offset.x, 0.0, offset.y)
-    }
-
-    /// Where it lands, along x and z.
-    pub(crate) fn lands(&self) -> Option<Flat> {
-        self.goal.map(|g| g.xz())
     }
 
     fn tick(&mut self) {
@@ -285,7 +278,6 @@ impl Sim {
 
     pub(crate) fn tick_flocks(&mut self) {
         if self.animals.spawning && self.ticks.is_multiple_of(TICK_RATE as u32) {
-            self.welcome_geese();
             self.send_off();
             self.pass_geese();
         }
@@ -337,7 +329,7 @@ impl Sim {
                 }
                 None => {
                     goose.pos = goal;
-                    self.animals.ecology.roamers.push(goose.roamer());
+                    self.animals.all.push(goose);
                 }
             }
         }
@@ -366,17 +358,18 @@ impl Sim {
         self.world.land.ground(x, z).max(self.world.land.level(x, z)) as f32 + HIGH
     }
 
-    /// Let those fly in that come back to water near a player.
-    fn welcome_geese(&mut self) {
-        for at in std::mem::take(&mut self.animals.ecology.arriving) {
-            let player = self.whereabouts().nearest(at).unwrap_or(at);
-            let aside = self.animals.random.between(-60.0, 60.0);
-            // From out of sight.
-            let from = at + Vec2::new(aside, (player.z - at.z).max(0.0) + SEEN * 0.8);
-            let level = self.world.land.level(at.x.floor() as i32, at.z.floor() as i32);
-            let goal = at.with_y(level as f32 + 1.0);
-            self.add_flock(from.with_y(self.flock_height(from)), FLOCK, false, Some(goal.into()));
-        }
+    /// Let some fly in that come back to where they live, if a player could see that.
+    pub(crate) fn welcome_geese(&mut self, back: Vec<Head>) {
+        let Some(at) = back.first().map(|head| head.at) else { return };
+        let player = self.whereabouts().nearest(at).unwrap_or(at);
+        let aside = self.animals.random.between(-60.0, 60.0);
+        // From out of sight.
+        let from = at + Vec2::new(aside, (player.z - at.z).max(0.0) + SEEN * 0.8);
+        let level = self.world.land.level(at.x.floor() as i32, at.z.floor() as i32);
+        let goal = at.with_y(level as f32 + 1.0);
+        self.add_flock(from.with_y(self.flock_height(from)), back.len(), false, Some(goal.into()));
+        let geese = self.animals.flocks.last_mut().into_iter().flat_map(|flock| &mut flock.geese);
+        geese.zip(back).for_each(|(goose, head)| goose.herd = head.herd);
     }
 
     /// Let those near players leave, when it's time.
@@ -390,17 +383,6 @@ impl Sim {
         let mut flocks: BTreeMap<_, Vec<Animal>> = BTreeMap::new();
         let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz().raw(), a.life.tame));
         near.for_each(|goose| flocks.entry((goose.kind as u32, square(goose.pos.xz()))).or_default().push(goose));
-        let players = self.whereabouts();
-        // Songbirds that are farther off aren't seen.
-        let far = |r: &mut Roamer| {
-            r.kind == Kind::Goose && leaves(r.kind, r.pos.raw(), r.life.tame) && players.distance(r.pos) < SEEN
-        };
-        for r in self.animals.ecology.roamers.extract_if(.., far) {
-            let level = self.world.land.level(r.pos.x.floor() as i32, r.pos.z.floor() as i32);
-            let mut goose = Animal::at(Kind::Goose, r.pos.with_y(level as f32 + 1.0));
-            (goose.food, goose.health, goose.life) = (r.food, r.health, r.life);
-            flocks.entry((r.kind as u32, square(r.pos))).or_default().push(goose);
-        }
         for geese in flocks.into_values() {
             let Some(middle) = Point::middle_of(geese.iter().map(|g| g.pos)) else { continue };
             if geese[0].kind == Kind::Goose {

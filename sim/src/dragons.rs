@@ -778,6 +778,25 @@ impl Sim {
         NEAR.min((self.world.load_radius() * crate::chunk::SIZE) as f32 - 24.0).max(60.0)
     }
 
+    /// Those that a player could see now are there. They're in `Ecology::dragons` otherwise.
+    pub(crate) fn bring_dragons(&mut self, players: &Crowd) {
+        for dragon in std::mem::take(&mut self.animals.ecology.dragons) {
+            match self.dragon_comes(&dragon.life, dragon.pos.xz(), players) {
+                Some(mut new) => {
+                    (new.food, new.health, new.life) = (dragon.food, dragon.health, dragon.life);
+                    self.animals.all.push(new);
+                }
+                None => self.animals.ecology.dragons.push(dragon),
+            }
+        }
+    }
+
+    /// One that no player sees any more is in its lair.
+    pub(crate) fn send_home(&mut self, mut dragon: Animal) {
+        dragon.pos = dragon.lair.map_or(dragon.pos, |lair| lair.middle());
+        self.animals.ecology.dragons.push(dragon);
+    }
+
     /// Where one is that comes near the players, if there's room: in its lair, unless a player would see it turn up there.
     /// Then it comes flying.
     pub(crate) fn dragon_comes(&mut self, life: &Life, at: Flat, players: &Crowd) -> Option<Animal> {
@@ -821,6 +840,25 @@ pub(crate) fn throw(to: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_is_there_only_while_a_player_could_see_it() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.animals.spawning = true;
+        let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::X * 20.0);
+        (dragon.food, dragon.life) = (0.7, Life::aged(LIVES / 2.0));
+        sim.animals.ecology.dragons = vec![dragon];
+        let wait = |sim: &mut Sim| {
+            (0..240).for_each(|_| sim.tick(&crate::Input::default()));
+            let here = sim.animals.all.iter().filter(|a| a.kind == Kind::IceDragon).count();
+            (here, sim.animals.ecology.dragons.len())
+        };
+        assert_eq!(wait(&mut sim), (1, 0));
+        let dragon = sim.animals.all.iter_mut().find(|a| a.kind == Kind::IceDragon).unwrap();
+        dragon.pos.x += 2000.0;
+        sim.tick(&crate::Input::default());
+        assert_eq!(sim.animals.ecology.dragons.len(), 1);
+    }
 
     #[test]
     fn they_grow_ever_slower_from_a_bear_to_a_house() {

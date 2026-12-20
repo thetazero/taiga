@@ -402,22 +402,4 @@ fn logs_that_beavers_carry_are_not_lost() {
     loaded.animals.spawning = false;
     assert!(until(&mut loaded, 120, |sim| !carries(sim)));
     assert!(loaded.animals.ecology.lodges.all[i].pile > 0.7 && lying(&loaded) == 0);
-
-    // It's too far from the player to be there.
-    let log = |sim: &Sim| sim.save().state.roamers.iter().filter(|r| r.carries.is_some()).count();
-    sim.animals.spawning = true;
-    sim.animals.ecology.roamers.clear();
-    let middle = sim.animals.ecology.lodges.all[i].middle;
-    sim.player.pos = sim.world.prepare(middle.x + 300, middle.z);
-    tick(&mut sim);
-    assert!(!carries(&sim) && log(&sim) == 1);
-    let mut loaded = common::load(&sim.save(), 5).unwrap();
-    assert_eq!(log(&loaded), 1);
-    // Nobody sees it get there.
-    for _ in 0..100 {
-        loaded.time += DAY / 100.0;
-        tick(&mut loaded);
-    }
-    assert_eq!(log(&loaded), 0);
-    assert!(loaded.animals.ecology.lodges.all[i].pile > 0.7);
 }

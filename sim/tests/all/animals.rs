@@ -270,14 +270,12 @@ fn hungry_packs_come_at_night() {
         let mut sim = common::new(4);
         sim.time = hour / 24.0 * DAY;
         wait(&mut sim, 1);
-        // Only one pack.
-        sim.animals.all.clear();
-        let ecology = &mut sim.animals.ecology;
-        ecology.roamers.retain(|r| r.kind == Kind::Wolf);
-        ecology.roamers.truncate(2);
-        assert_eq!(ecology.roamers.len(), 2);
-        for r in &mut ecology.roamers {
-            (r.pos, r.food) = (sim.player.pos.xz() + Vec2::new(0.0, 50.0), food);
+        for x in [-2.0, 2.0] {
+            let at = sim.player.pos + Vec3::new(x, 0.0, 30.0);
+            let at = sim.world.prepare(at.x.floor() as i32, at.z.floor() as i32);
+            let mut wolf = Animal::at(Kind::Wolf, at);
+            wolf.food = food;
+            sim.animals.all.push(wolf);
         }
         let mut health: f32 = 100.0;
         for _ in 0..60 {
@@ -317,21 +315,6 @@ fn fed_wolves_do_not_hunt() {
     sim.animals.all.iter_mut().for_each(|a| a.food = 1.0);
     wait(&mut sim, 30);
     assert_eq!(sim.vitals.health, 100.0);
-}
-
-#[test]
-fn animals_are_only_ever_moved_between_near_and_far() {
-    let mut sim = common::new(6);
-    wait(&mut sim, 5);
-    let count = |sim: &Sim| sim.animals.all.len() + sim.animals.ecology.roamers.len();
-    let before = count(&sim);
-    assert!(!sim.animals.all.is_empty());
-    let loaded = common::load(&sim.save(), 6).unwrap();
-    assert_eq!((count(&loaded), loaded.animals.all.len()), (before, sim.animals.all.len()));
-    // They're left behind.
-    sim.animals.all.iter_mut().for_each(|a| a.pos.x += 100.0);
-    sim.tick(&Input::default());
-    assert_eq!(count(&sim), before);
 }
 
 #[test]
@@ -378,25 +361,6 @@ fn hunting_gives_meat_to_roast() {
     assert_eq!(sim.inventory.held(), Some(RAW_MEAT));
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(ROAST_MEAT)), (3, 1));
-}
-
-#[test]
-fn rats_turn_up_also_in_winter() {
-    for hours in [12.0, 12.0 + 24.0 * 8.0] {
-        let mut sim = common::new(4);
-        sim.time = hours / 24.0 * DAY;
-        sim.tick(&Input::default());
-        // Some that live farther off come near.
-        let near = sim.player.pos.xz();
-        for rat in sim.animals.ecology.roamers.iter_mut().filter(|r| r.kind == Kind::Rat).take(3) {
-            rat.pos = near + Vec2::X * 40.0;
-        }
-        wait(&mut sim, 90);
-        let rats = sim.animals.all.iter().filter(|a| a.kind == Kind::Rat).count();
-        assert!((1..=12).contains(&rats), "{rats} in {:?}", sim.season());
-        let loaded = common::load(&sim.save(), 4).unwrap();
-        assert_eq!(loaded.animals.all.iter().filter(|a| a.kind == Kind::Rat).count(), rats);
-    }
 }
 
 #[test]
@@ -767,18 +731,6 @@ fn songbirds_sing_by_day_and_less_in_winter() {
     };
     let (summer, night, winter) = (songs(DAYTIME), songs(NIGHT), songs(14.0 * DAY + DAYTIME));
     assert!(summer >= 10 && night == 0 && winter * 4 < summer, "{summer} {night} {winter}");
-}
-
-#[test]
-fn songbirds_live_in_the_woods() {
-    let mut sim = common::new(4);
-    let songbirds = |sim: &Sim| {
-        let near = sim.animals.all.iter().filter(|a| a.kind == Kind::GreatTit).count();
-        near + sim.animals.ecology.roamers.iter().filter(|r| r.kind == Kind::GreatTit).count()
-    };
-    wait(&mut sim, 1);
-    let usual = songbirds(&sim);
-    assert!(usual > 50, "{usual}");
 }
 
 #[test]

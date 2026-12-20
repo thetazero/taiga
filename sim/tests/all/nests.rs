@@ -1,11 +1,10 @@
 use crate::common::{self, load};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::ecology::Ecology;
 use taiga_sim::nests::{CLUTCH, Egg, FLEDGES, HATCHES, Nest};
 use taiga_sim::species::Site;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, Crowd, DAY, Flat, Input, Item, Point, Sim};
+use taiga_sim::{Animal, Block, DAY, Flat, Input, Item, Point, Sim};
 
 /// Noon, once the snow is gone.
 const THAWED: f64 = 21.5 * DAY;
@@ -66,43 +65,6 @@ fn nests_far_away_are_there_when_the_player_comes() {
 }
 
 #[test]
-fn birds_lay_eggs_everywhere() {
-    let mut e = Ecology::on(common::land());
-    e.advance(&Vec2::ZERO.into(), 20.0 * DAY, &Crowd::default());
-    e.advance(&Vec2::ZERO.into(), THAWED, &Crowd::default());
-    let is_common = |k: &Kind| !k.is_raptor() && !matches!(k, Kind::Goose | Kind::IceDragon);
-    for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some() && is_common(k)) {
-        let far = e
-            .nests
-            .iter()
-            .filter(|n| n.kind == kind && !n.eggs.is_empty() && n.pos.distance(Vec2::ZERO) > 150.0)
-            .count();
-        // These have only just come back, to the few trees that they like.
-        let few = matches!(kind, Kind::Warbler | Kind::Chaffinch | Kind::Robin);
-        assert!(far > if few { 0 } else { 3 }, "{kind:?} {far}");
-    }
-    e.advance(&Vec2::ZERO.into(), 34.0 * DAY, &Crowd::default());
-    assert!(e.nests.iter().all(|n| n.eggs.is_empty()), "none are laid that late");
-    assert!(e.nests.iter().all(|n| e.roamers.iter().any(|r| r.life.id == n.mother)), "the rest are gone by winter");
-}
-
-#[test]
-fn without_eggs_there_are_no_chicks() {
-    let chicks = |taken: bool| {
-        let mut e = Ecology::on(common::land());
-        for i in 0..80 {
-            e.advance(&Vec2::ZERO.into(), 20.0 * DAY + f64::from(i) * DAY / 32.0, &Crowd::default());
-            if taken {
-                e.nests.iter_mut().for_each(|n| n.eggs.clear());
-            }
-        }
-        e.roamers.iter().filter(|r| r.kind.nests().is_some() && r.life.is_young()).count()
-    };
-    assert_eq!(chicks(true), 0);
-    assert!(chicks(false) > 20);
-}
-
-#[test]
 fn eggs_are_taken_and_eaten() {
     let (mut sim, p) = at_nest(Kind::Grouse, 3);
     look_at(&mut sim, p);
@@ -127,7 +89,6 @@ fn chicks_hatch_in_the_nest_and_stay_until_they_fly() {
     wait(&mut sim, 1);
     // The land has its animals now. They'd get in the way.
     sim.animals.all.clear();
-    sim.animals.ecology.roamers.clear();
     sim.animals.ecology.nests.retain(|n| n.mother == MOTHER.id);
     let mut mother = Animal::at(Kind::Jay, p.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     (mother.life, mother.food) = (MOTHER, 0.6);

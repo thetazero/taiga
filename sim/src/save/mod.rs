@@ -18,9 +18,8 @@ use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::{HEIGHT, SIZE, in_chunk};
 use crate::climate::YEAR;
-use crate::ecology::{AreaPos, Roamer};
+use crate::ecology::AreaPos;
 use crate::food::{self, Hung};
-use crate::forage::Plant;
 use crate::generate::Species;
 use crate::hash::{HashMap, HashSet};
 use crate::heat;
@@ -276,17 +275,17 @@ impl Sim {
         drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p.into())));
 
         let ecology = &self.animals.ecology;
-        let mut roamers: Vec<_> =
-            ecology.roamers.iter().map(|r| roamer(r.kind, r.pos.into(), r.food, r.health, r.life)).collect();
-        roamers.iter_mut().zip(&ecology.roamers).for_each(|(saved, r)| {
-            (saved.hibernating, saved.carries) = (r.hibernating, r.carries.map(|b| b.name().into()));
-        });
+        let roamers =
+            ecology.dragons.iter().map(|d| roamer(d.kind, d.pos.xz().into(), d.food, d.health, d.life)).collect();
         // Those on their way are there.
+        let mut all = self.animals.all.clone();
         for flock in &self.animals.flocks {
-            let at = flock.lands().into_iter();
-            roamers.extend(
-                at.flat_map(|at| flock.geese.iter().map(move |g| roamer(g.kind, at.into(), g.food, g.health, g.life))),
-            );
+            if let Some(pos) = flock.goal {
+                all.extend(flock.geese.iter().cloned().map(|mut goose| {
+                    goose.pos = pos;
+                    goose
+                }));
+            }
         }
         let world = &self.world;
         // The rest have when that was in `Chunk::snowed`.
@@ -358,7 +357,7 @@ impl Sim {
             walkers: Vec::new(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
             smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
-            animals: animals(&self.animals.all),
+            animals: animals(&all),
             roamers,
             burrows: self
                 .animals
@@ -370,24 +369,7 @@ impl Sim {
                     dug: b.dug.iter().map(|(at, was)| Dug { at: *at, was: was.name().into() }).collect(),
                 })
                 .collect(),
-            areas: ecology
-                .areas
-                .iter()
-                .map(|(at, a)| Area {
-                    at: at.saved(),
-                    greens: a.plants[Plant::Grass as usize].eaten,
-                    berries: a.plants[Plant::Berries as usize].eaten,
-                    moss: a.plants[Plant::Moss as usize].eaten,
-                    shrubs: a.plants[Plant::Shrubs as usize].eaten,
-                    mushrooms: a.plants[Plant::Mushrooms as usize].eaten,
-                    fungi: a.plants[Plant::Fungi as usize].eaten,
-                    gnats: a.gnats.eaten,
-                    trees: a.trees.eaten,
-                    water: a.water.eaten,
-                    tidbits: a.tidbits.eaten,
-                    snow: a.snow,
-                })
-                .collect(),
+            areas: ecology.known.iter().map(|pos| Area { at: pos.saved(), ..Area::default() }).collect(),
             lodges: ecology
                 .lodges
                 .all
@@ -497,7 +479,6 @@ impl Sim {
         self.world.unworked.clear();
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
-        self.world.forage.shares = self.animals.ecology.eaten();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
         self.world.note_saved();
@@ -598,6 +579,13 @@ impl Sim {
         }
     }
 
+    /// One that no player was near. In older saves, that's other kinds too, which are only numbers now.
+    fn load_roamer(&mut self, animal: Animal) {
+        if animal.kind == Kind::IceDragon {
+            self.animals.ecology.dragons.push(animal);
+        }
+    }
+
     fn load_animals(&mut self, state: &State, unclear: &mut Vec<String>) {
         // Where each of them is now, if it still is.
         let mut places = Vec::new();
@@ -629,19 +617,9 @@ impl Sim {
         }
         for r in &state.roamers {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
-            let life = self.load_life(&r.life);
-            let SavedRoamer { pos, food, health, hibernating, .. } = *r;
-            let carries = carried(&r.carries, unclear);
-            self.animals.ecology.roamers.push(Roamer {
-                kind,
-                pos: pos.into(),
-                food,
-                health,
-                hibernating,
-                life,
-                carries,
-                near: None,
-            });
+            let mut animal = Animal::at(kind, DVec3::new(r.pos.x, 0.0, r.pos.y));
+            (animal.food, animal.health, animal.life) = (r.food, r.health, self.load_life(&r.life));
+            self.load_roamer(animal);
         }
         for b in &state.burrows {
             let Some(kind) = known(Kind::named(&b.kind), &b.kind, unclear) else { continue };
@@ -652,11 +630,7 @@ impl Sim {
         let tame: HashSet<u32> = self.animals.all.iter().filter(|a| a.life.tame).map(|a| a.life.id).collect();
         let ecology = &mut self.animals.ecology;
         for a in &state.areas {
-            let Area { greens, berries, moss, shrubs, mushrooms, fungi, trees, water, tidbits, .. } = *a;
-            let plants = [greens, berries, moss, shrubs, mushrooms, fungi];
-            let at = AreaPos::new(a.at.0, a.at.1);
-            ecology.add_area(at, a.snow, crate::ecology::Eaten { plants, trees, water, tidbits });
-            ecology.add_eaten_gnats(at, a.gnats);
+            ecology.known.insert(AreaPos::new(a.at.0, a.at.1));
         }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
@@ -1235,7 +1209,8 @@ mod tests {
         assert_eq!((now.sleds.len(), now.boats.len(), now.drops.len()), (1, 1, 1));
         assert_eq!((&now.fires, &now.torches, &now.crops), (&before.fires, &before.torches, &before.crops));
         assert_eq!((&now.waypoints, &now.deaths, &now.heat), (&before.waypoints, &before.deaths, &before.heat));
-        assert_eq!((&now.animals[0].life, &now.roamers), (&before.animals[0].life, &before.roamers));
+        assert_eq!(now.animals[0].life, before.animals[0].life);
+        assert!(now.roamers.is_empty(), "those that no player was near are only numbers now");
         assert_eq!((&now.burrows, &now.lodges, &now.nests), (&before.burrows, &before.lodges, &before.nests));
         assert_eq!((&now.hives, &now.melting), (&before.hives, &before.melting));
         let now = &sim.save().chunks[&(0, 0)];

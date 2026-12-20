@@ -66,17 +66,6 @@ impl Plant {
     }
 }
 
-/// What animals eat that grows in a column, trees aside.
-pub(crate) fn grows(land: &Land, x: i32, z: i32) -> Option<Plant> {
-    if land.is_wet(x, z) {
-        return None;
-    }
-    let (y, ground) = land.top(x, z);
-    let plant = land.terrain.plant(x, z, (ground, y), false).filter(|b| b.is_browsed());
-    let grass = || (ground.is_grassy() && grass::grows(land.seed, x, z)).then_some(Plant::Grass);
-    plant.or(ground.is_grazed().then_some(ground)).map(Plant::of).or_else(grass)
-}
-
 /// The tree in a tree cell, if animals eat its bark.
 pub(crate) fn tree(land: &Land, cell_x: i32, cell_z: i32) -> Option<Tree> {
     land.tree(cell_x, cell_z).filter(has_bark)
