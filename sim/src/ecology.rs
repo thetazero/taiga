@@ -13,6 +13,7 @@ use crate::nests::{Egg, HATCHES, Nest};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
 use crate::species::{Food, Site};
+use crate::tally::{Tally, Why};
 use crate::torus::wrap_cell;
 use crate::young::Life;
 use crate::{DAY, Flat, Land, climate, heading};
@@ -247,6 +248,7 @@ pub struct Ecology {
     scout: Option<JoinHandle<Vec<(AreaPos, Scouted)>>>,
     /// Which kinds ate how much where that isn't really there, since this was last taken.
     pub(crate) ate: Vec<(Kind, Flat, f32)>,
+    pub tally: Tally,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
     random: Random,
@@ -279,6 +281,7 @@ impl Ecology {
             scouted_from: Vec::new(),
             scout: None,
             ate: Vec::new(),
+            tally: Tally::default(),
             last_id: 0,
             random,
         }
@@ -519,6 +522,9 @@ impl Ecology {
             mother.food -= young.costs;
             let (id, tame) = (self.name(&mut mother.life), mother.life.tame);
             let pos = mother.pos.xz();
+            if !tame && kind.nests().is_some() {
+                self.tally.note(kind, Why::Laid);
+            }
             match (kind.nests(), nest) {
                 (None, _) => {
                     born.push(Newborn { kind, pos, life: Life { age: 0.0, id: 0, mother: id, tame, milk: 0.0 } });
@@ -550,7 +556,8 @@ impl Ecology {
                 _ => nest.is_warm(time) || nest.place.is_none() && all.iter().any(is_near),
             };
             nest.eggs.iter_mut().for_each(|egg| egg.pass(warm, STEP));
-            nest.eggs.retain(|egg| !egg.is_bad());
+            let bad = nest.eggs.extract_if(.., |egg| egg.is_bad()).filter(|egg| !egg.tame).count();
+            self.tally.note_some(kind, Why::Spoiled, bad);
             for egg in nest.eggs.extract_if(.., |egg| egg.hatches(kind)) {
                 born.push((kind, pos, nest.mother, egg.tame));
             }
@@ -589,6 +596,7 @@ impl Ecology {
             let mut nest = Nest::new(kind, self.name(&mut bird.life), at);
             let count = 1 + (self.random.next() * USUALLY_LAID) as usize;
             nest.eggs = (0..count).map(|_| Egg::warmed(HATCHES * f64::from(self.random.next()))).collect();
+            self.tally.note_some(kind, Why::Found, count);
             self.nests.push(nest);
         }
     }
