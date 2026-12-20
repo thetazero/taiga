@@ -39,7 +39,7 @@ Trees grow where the soil suits them, and as high as it lets them:
 - **Larch:** wet, poor soil, like bogs.
 - **Birch:** rich soil, and where there's light.
 
-Reeds stand in dense patches on soft ground at the waterline: banks, shores and the pools of bogs, but not in tundra.
+Reeds stand in dense patches on soft ground at the waterline: banks, shores and the pools of bogs, but not in tundra. Animals leave them alone.
 
 ## What's in the ground
 

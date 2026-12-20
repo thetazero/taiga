@@ -1,5 +1,5 @@
-//! Reeds: two blocks high, in stands along banks and shores, and by the pools of bogs. They're generated, eaten and grow
-//! back by their lower block, and the upper one follows it.
+//! Reeds: two blocks high, in stands along banks and shores, and by the pools of bogs. They're generated, picked and grow
+//! back by their lower block, and the upper one follows it. Animals don't eat them.
 
 use crate::chunk::{Chunk, HEIGHT};
 use crate::noise::smoothstep;

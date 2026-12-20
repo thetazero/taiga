@@ -20,17 +20,22 @@ impl Block {
         matches!(self, Block::Moss | Block::Lichen | Block::SandyLichen | Block::BogMoss)
     }
 
-    /// What grows on the ground that animals eat, besides tall grass.
+    /// What grows on the ground that animals eat or players pick, besides tall grass. It grows back.
     fn is_browsed(self) -> bool {
         self.is_ripe_bush()
             || matches!(self, Block::Mushroom | Block::CaveFungus | Block::Shrub | Block::Sedge | Block::Reeds)
+    }
+
+    /// Whether animals leave it alone. They like shores, and would eat stands of reeds bare.
+    fn is_too_tough(self) -> bool {
+        self == Block::Reeds
     }
 }
 
 /// The kinds of plants that animals eat.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Plant {
-    /// And reeds.
+    /// And reeds, which only players take.
     Grass,
     Berries,
     /// And lichen.
@@ -154,7 +159,7 @@ impl Forage {
     fn is_eaten(&self, growth: &Growth, is_tree: bool) -> bool {
         let (plants, trees) = self.share(growth.p);
         let share = if is_tree { trees } else { plants[Plant::of(growth.block) as usize] };
-        growth.rank < share || self.bitten.contains_key(&growth.p)
+        (growth.rank < share && !growth.block.is_too_tough()) || self.bitten.contains_key(&growth.p)
     }
 
     pub fn is_taken(&self, p: IVec3) -> bool {
@@ -164,7 +169,8 @@ impl Forage {
     /// What there is on loaded land of each of `Plant::ALL`, and then of the trees.
     pub(crate) fn standing(&self) -> [Standing; PLANTS + 1] {
         let mut all = [Standing::default(); PLANTS + 1];
-        let plants = self.plants.values().flatten().map(|g| (Plant::of(g.block) as usize, g, g.block.worth()));
+        let plants = self.plants.values().flatten().filter(|g| !g.block.is_too_tough());
+        let plants = plants.map(|g| (Plant::of(g.block) as usize, g, g.block.worth()));
         for (what, growth, feeds) in plants.chain(self.trees.values().flatten().map(|g| (PLANTS, g, TREE))) {
             let of = &mut all[what];
             of.feeds += feeds;
@@ -442,7 +448,7 @@ impl World {
 
     fn is_edible(&self, &Growth { p, block, .. }: &Growth, deepest: f32) -> bool {
         let Some(here) = self.at(p) else { return false };
-        if self.forage.is_taken(p) || f32::from(self.snow_hiding(p)) > deepest {
+        if block.is_too_tough() || self.forage.is_taken(p) || f32::from(self.snow_hiding(p)) > deepest {
             return false;
         }
         match block {
@@ -642,6 +648,29 @@ mod tests {
         sim.world.grass_age += f64::from(GROWS_BACK) * DAY + 1.0;
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(here(&sim), [Block::Reeds, Block::ReedsTop]);
+    }
+
+    #[test]
+    fn animals_leave_reeds_alone() {
+        let mut sim = settled();
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        let pos = ChunkPos::of_block(p.x, p.z);
+        let growth = |p, block| Growth { p, block, rank: 0.0 };
+        let (reeds, sedge) = (growth(p, Block::Reeds), growth(p + IVec3::X, Block::Sedge));
+        for g in [reeds, sedge] {
+            sim.world.set(g.p - IVec3::Y, Block::Mud);
+            sim.world.set(g.p, g.block);
+        }
+        sim.world.forage.plants = [(pos, vec![reeds, sedge])].into_iter().collect();
+        assert_eq!(sim.world.plants_near(center(p), 0.0, |_| true), [sedge.p]);
+        // Nor does what's eaten far away count for them, so what went missing in older worlds comes back.
+        sim.world.take(&reeds);
+        assert_eq!(sim.world.at(p), Some(Block::Air));
+        eat_everywhere(&mut sim.world, 1.0, 1.0);
+        (0..1000).for_each(|_| sim.world.tick_forage());
+        assert_eq!([reeds.p, sedge.p].map(|p| sim.world.at(p).unwrap()), [Block::Reeds, Block::Air]);
+        assert!(!sim.world.forage.is_taken(p));
+        assert_eq!(sim.world.forage.standing()[Plant::Grass as usize].feeds, 0.0);
     }
 
     #[test]

@@ -11,7 +11,7 @@ use crate::{Berry, Block, Item};
 
 /// How much hay feeds, and grain, which is like the straw it grew on.
 const HAY: f32 = 1.5;
-/// Grass, reeds, moss, lichen, and the leaves of crops that aren't ripe. Two pieces of hay are cut from grown grass.
+/// Grass, moss, lichen, and the leaves of crops that aren't ripe. Two pieces of hay are cut from grown grass.
 const LEAVES: f32 = 2.0 * HAY;
 const BIRCH_BARK: f32 = 4.5;
 /// The bark and twigs of a tree.
