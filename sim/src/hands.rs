@@ -212,7 +212,24 @@ impl Block {
     /// Whether it takes a press of the button for each: what was just pulled up, or made in a fire, shouldn't be placed
     /// right away.
     fn is_put_singly(self) -> bool {
-        self.has_to_root() || self == Block::Pot
+        self.has_to_root() || self == Block::Pot || self.lone().is_some()
+    }
+
+    /// What's taken from the inventory to place it.
+    fn placed_from(self) -> Item {
+        self.lone().unwrap_or(Item::Block(self))
+    }
+}
+
+impl Item {
+    /// What it's placed as, if it can be.
+    fn places(self) -> Option<Block> {
+        match self {
+            Item::Block(block) => Some(block),
+            Item::Rock => Some(Block::LoneRock),
+            Item::Stick => Some(Block::LoneStick),
+            _ => None,
+        }
     }
 }
 
@@ -371,6 +388,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         Block::CopperNugget => vec![(Item::Nugget(Metal::Copper), 1)],
         Block::IronNugget => vec![(Item::Nugget(Metal::Iron), 1)],
         Block::Sticks => vec![(Item::Stick, 2)],
+        _ if let Some(item) = block.lone() => vec![(item, 1)],
         _ => vec![(Item::Block(block.as_carried().upright()), 1)],
     }
 }
@@ -482,10 +500,10 @@ impl Sim {
             if water && block.is_water() {
                 return Some(Target { pos, front });
             }
-            // Sticks on snow that's less than a block.
+            // Rocks or sticks on snow that's less than a block.
             let above = pos + IVec3::Y;
             if block.is_thin_snow()
-                && self.world.at(above) == Some(Block::Sticks)
+                && self.world.at(above).is_some_and(Block::lies_on_snow)
                 && Litter::at(&self.world, above).is_some_and(|l| l.is_hit(eye, dir, reach))
             {
                 return Some(Target { pos: above, front: above });
@@ -772,8 +790,15 @@ impl Sim {
 
     /// Whether there are rocks or sticks here that snow doesn't cover.
     fn sticks_out(&self, pos: IVec3) -> bool {
-        // Rocks are higher than a layer of snow, but not than two.
-        self.world.at(pos).is_some_and(Block::is_litter) && self.world.buried(pos) <= 1
+        // Rocks are higher than a layer of snow, but not than two. Sticks are lower.
+        let most = |b: Block| u8::from(b != Block::LoneStick);
+        self.world.at(pos).is_some_and(|b| b.is_litter() && self.world.buried(pos) <= most(b))
+    }
+
+    /// Whether there's a single rock or stick here, and another in hand to put there, rather than picking it up.
+    fn adds_to(&self, pos: IVec3) -> bool {
+        let lone = self.world.at(pos).and_then(Block::lone);
+        lone.is_some() && self.inventory.held() == lone && self.sticks_out(pos)
     }
 
     /// Take rocks or sticks off the ground, unless there's no room for them.
@@ -944,9 +969,9 @@ impl Sim {
         self.picked_planted(pos);
         self.world.set(pos, left);
         self.fires.remove(&pos);
-        // Sticks have come down by themselves, and nests of bees hang on trunks.
+        // Rocks and sticks have come down by themselves, and nests of bees hang on trunks.
         let breaks =
-            |b: Block| (b.is_plant() && b != Block::Sticks && !b.is_hive() && b != Block::Web) || b.needs_floor();
+            |b: Block| (b.is_plant() && !b.lies_on_snow() && !b.is_hive() && b != Block::Web) || b.needs_floor();
         if !left.is_solid() {
             if let Some(on_it) = self.world.at(above)
                 && (breaks(on_it) || on_it.is_thin_snow() || on_it.is_dug_out())
@@ -1038,7 +1063,7 @@ impl Sim {
                 }
             }
             let in_sight = self.world.buried(pos) < 8;
-            let picks = (pressed || self.hands.picking) && in_sight;
+            let picks = (pressed || self.hands.picking) && in_sight && !self.adds_to(pos);
             if block.is_litter() && picks {
                 self.hands.picking = true;
                 return self.pick_up(pos);
@@ -1212,7 +1237,7 @@ impl Sim {
             if pressed {
                 self.lay_keel(target);
             }
-        } else if let (Item::Block(block), Some(target)) = (item, target) {
+        } else if let (Some(block), Some(target)) = (item.places(), target) {
             // Or else it would be planted again right after it's pulled up.
             let places = pressed || !(block.is_put_singly() || self.hands.picking);
             if places && !self.told_uses {
@@ -1261,7 +1286,7 @@ impl Sim {
 
     /// Place a block that's in hand, if there's room.
     fn place(&mut self, item: Item, target: Target) {
-        let Item::Block(block) = item else { return };
+        let Some(block) = item.places() else { return };
         let way = self.engine_way(self.place_at(target));
         let Some((pos, placed)) = self.put(block, target) else { return };
         if block.engine().is_some() {
@@ -1292,7 +1317,7 @@ impl Sim {
         }
         let blocks = self.placed(block, target);
         let first = *blocks.first()?;
-        if !self.inventory.take(Item::Block(block), 1) {
+        if !self.inventory.take(block.placed_from(), 1) {
             return None;
         }
         for (p, block) in blocks {
@@ -1341,12 +1366,18 @@ impl Sim {
 
     /// The blocks there would be if one is placed, if it can be.
     fn placed(&self, block: Block, target: Target) -> Vec<(IVec3, Block)> {
+        if let Some(pair) = block.with_another().filter(|_| self.world.at(target.pos) == Some(block)) {
+            return if self.sticks_out(target.pos) { vec![(target.pos, pair)] } else { Vec::new() };
+        }
         let target = self.place_at(target);
         if self.is_in_the_way(target.pos) {
             return Vec::new();
         }
         let replaces = self.world.at(target.pos).is_some_and(Block::is_junk);
         let pos = if replaces { target.pos } else { target.front };
+        if block.lone().is_some() {
+            return self.placed_lone(block, pos).into_iter().collect();
+        }
         let room = |b: Block| b.is_water() || b.has_room();
         let top = block.is_cut() && !replaces && self.is_high(target);
         if block.is_slab()
@@ -1418,6 +1449,14 @@ impl Sim {
         vec![(pos, block)]
     }
 
+    /// Where a rock or stick would lie: on the ground, or on the snow there. Sticks that fell aren't lost to it.
+    fn placed_lone(&self, block: Block, mut pos: IVec3) -> Option<(IVec3, Block)> {
+        pos.y += i32::from(self.world.at(pos)?.is_thin_snow());
+        let has_room = self.world.at(pos).is_some_and(|b| b.has_room() && !b.is_litter());
+        let lies = self.world.at(pos - IVec3::Y).is_some_and(Block::holds_lone);
+        ((0..HEIGHT).contains(&pos.y) && has_room && lies).then_some((pos, block))
+    }
+
     /// Whether something worth having is here, so that nothing is built there, nor against it. Under a whole block of snow
     /// it's only snow to build on. Nor is anything built over webs, or it would be easy to get out of them, but they can be
     /// built against.
@@ -1472,7 +1511,7 @@ impl Sim {
     /// Whether the button uses the block that's looked at, rather than what's in hand. See `use_held`.
     fn is_used(&self, Target { pos, .. }: Target, pressed: bool) -> bool {
         let Some(at) = self.world.at(pos) else { return false };
-        let picks = (pressed || self.hands.picking) && (at.is_litter() || at.is_picked());
+        let picks = (pressed || self.hands.picking) && (at.is_litter() || at.is_picked()) && !self.adds_to(pos);
         let gives_eggs = at.eggs().is_some_and(|eggs| eggs > 0 || !pressed);
         let is_for_hands = at.toggled().is_some()
             || self.holds_things_at(pos)
@@ -1519,14 +1558,14 @@ impl Sim {
                 || SledKind::of(*item).is_some()
                 || matches!(item, Item::Keel | Item::FishingRod)
                 || item.sows().is_some()
-                || matches!(item, Item::Block(_))
+                || item.places().is_some()
         };
         let peels = || self.hands.peeled || (pressed && self.world.bark_at(target.pos).is_some());
         let item = match held.filter(used) {
             Some(item) => item,
             None => self.inventory.off_hand().filter(|_| !peels())?,
         };
-        let Item::Block(block) = item else { return None };
+        let block = item.places()?;
         let goes_on = !(block.is_put_singly() || self.hands.picking || item.torch().is_some());
         (pressed || goes_on).then_some((block, target))
     }

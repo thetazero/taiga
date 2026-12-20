@@ -19,6 +19,15 @@ const STONES: &[Piece] = &[
     (IVec3::new(4, 0, 12), IVec3::new(6, 1, 14)),
 ];
 
+/// Their tops are as high as those of the others.
+const STONE: &[Piece] = &[(IVec3::new(5, 0, 6), IVec3::new(10, 3, 10))];
+
+const STICK: &[Piece] = &[
+    (IVec3::new(1, 0, 7), IVec3::new(8, 1, 9)),
+    (IVec3::new(8, 0, 8), IVec3::new(15, 1, 10)),
+    (IVec3::new(5, 0, 5), IVec3::new(6, 1, 7)),
+];
+
 /// One lump.
 const NUGGET: &[Piece] = &[
     (IVec3::new(6, 0, 6), IVec3::new(10, 3, 9)),
@@ -54,6 +63,8 @@ impl Litter {
             Block::Pebbles => STONES,
             Block::CopperNugget | Block::IronNugget => NUGGET,
             Block::Sticks => STICKS,
+            Block::LoneRock => STONE,
+            Block::LoneStick => STICK,
             _ => return None,
         };
         let sunk = if below.is_thin_snow() { 1.0 - below.height() } else { 0.0 };

@@ -52,9 +52,9 @@ impl World {
         }
     }
 
-    /// What was under a cell is gone. What needs a floor breaks then.
+    /// What was under a cell is gone. What needs a floor breaks then, as do rocks, and what was put on it.
     pub(crate) fn loosen(&mut self, p: IVec3) {
-        if let Some(block) = self.at(p).filter(|b| b.needs_floor()) {
+        if let Some(block) = self.at(p).filter(|b| b.needs_floor() || (b.lies_on_snow() && b.is_worth_having())) {
             self.set(p, Block::Air);
             self.broken.push((p, block));
         }
@@ -95,6 +95,8 @@ mod tests {
             CopperNugget,
             IronNugget,
             Pebbles,
+            LoneRock,
+            LoneStick,
             Mushroom,
             CaveFungus,
             BlueberryBush,
