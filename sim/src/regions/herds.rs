@@ -1,0 +1,397 @@
+//! Deer, geese and salmon live in herds. A herd is a size and a yearly route: it goes out along it in autumn, and back
+//! later. Deer and geese go south until spring, geese farther and over water. Salmon go up a river, and soon back to the
+//! sea. Where a herd is on a day, it counts as that region's deer, so it eats and is hunted there. Its size stays with it.
+//! Where it stays, it moves on once there's too little left to live on, or too many hunters.
+//!
+//! Routes drift at random. Herds that get too big split, and small ones that meet become one.
+
+use super::kinds::{DEER, Food, GOOSE, SALMON};
+use super::{CHUNKS, KINDS, Regions, SIDE, YEAR_DAYS, warmth};
+use crate::hash::HashMap;
+
+/// How a kind goes in herds.
+struct Habits {
+    kind: usize,
+    /// How many regions from its summer place a herd goes, how many it goes in a day, and on which days of the year it
+    /// leaves.
+    long: usize,
+    a_day: usize,
+    leaves: usize,
+    returns: usize,
+    /// Above how many a herd splits, and below how many two that meet become one.
+    splits: f32,
+    merges: f32,
+    /// How many chunks that it can live in there are for each herd in a new world.
+    room: u32,
+}
+
+const ALL_HABITS: [Habits; 3] = [
+    Habits { kind: DEER, long: 10, a_day: 2, leaves: 5, returns: 19, splits: 300.0, merges: 50.0, room: 5100 },
+    Habits { kind: GOOSE, long: 20, a_day: 5, leaves: 5, returns: 19, splits: 200.0, merges: 30.0, room: 4100 },
+    Habits { kind: SALMON, long: 8, a_day: 4, leaves: 6, returns: 9, splits: 600.0, merges: 50.0, room: 620 },
+];
+/// How far up a river salmon go, in regions from the sea.
+pub(super) const RIVER: u32 = 2;
+/// By how many regions its summer place moves in a year, at most.
+const DRIFTS: usize = 2;
+/// How often it goes to one that's no nearer to where it's headed.
+const ASIDE: f32 = 0.25;
+
+/// Whether a kind only lives in herds.
+pub(super) fn is_in_herds(kind: usize) -> bool {
+    ALL_HABITS.iter().any(|h| h.kind == kind)
+}
+
+fn habits(kind: usize) -> &'static Habits {
+    ALL_HABITS.iter().find(|h| h.kind == kind).expect("it goes in herds")
+}
+
+#[derive(Clone)]
+pub struct Herd {
+    pub kind: usize,
+    /// It keeps this for as long as there is any of it.
+    pub tag: u32,
+    pub size: f32,
+    /// The regions it goes through, from its summer place to where it is in winter.
+    pub route: Vec<u32>,
+    /// Where it is on that.
+    along: usize,
+}
+
+impl Herd {
+    pub fn at(&self) -> usize {
+        self.route[self.along] as usize
+    }
+}
+
+impl Regions {
+    /// Give a new world its herds.
+    pub fn add_herds(&mut self) {
+        for habits in ALL_HABITS.iter().filter(|h| KINDS[h.kind].starts > 0.0) {
+            let places: Vec<_> = (0..self.all.len()).filter(|&i| self.is_home(habits.kind, i)).collect();
+            let chunks: u32 = places.iter().map(|&i| self.all[i].size).sum();
+            for _ in 0..chunks / habits.room {
+                let at = places[(self.random.next() * places.len() as f32) as usize];
+                self.add_herd(habits.kind, at as u32, KINDS[habits.kind].starts);
+            }
+        }
+        self.count_herds();
+    }
+
+    /// Whether herds of a kind start out from here in a new world.
+    fn is_home(&self, kind: usize, at: usize) -> bool {
+        let region = &self.all[at];
+        let grows = |food: Food| region.full[food as usize] > 0.0;
+        region.suits(kind)
+            && self.grows[region.row()].iter().any(|grows| *grows > 0.5)
+            && match kind {
+                SALMON => {
+                    let near = self.upriver[at].is_some_and(|far| far as usize <= habits(kind).long);
+                    near && grows(Food::SeaLife)
+                }
+                GOOSE => grows(Food::ShorePlants),
+                _ => region.size * 2 >= (SIDE * SIDE) as u32,
+            }
+    }
+
+    fn add_herd(&mut self, kind: usize, at: u32, size: f32) {
+        self.herds.push(Herd { kind, tag: self.next_tag, size, route: vec![at], along: 0 });
+        self.next_tag += 1;
+    }
+
+    /// One of them, at random.
+    fn pick(&mut self, from: &[u32]) -> Option<u32> {
+        from.get((self.random.next() * from.len() as f32) as usize).copied()
+    }
+
+    /// How much nearer to where a kind is headed one region is than another: south is where it's usually warmer, and salmon
+    /// go to the upper ends of rivers.
+    fn nearer(&self, kind: usize, to: u32, from: u32) -> f32 {
+        let far = |r: u32| self.upriver[r as usize].map_or(0.0, |far| far as f32);
+        let warm = |r: u32| warmth(self.all[r as usize].row());
+        if kind == SALMON { far(from) - far(to) } else { warm(to) - warm(from) }
+    }
+
+    /// A way to where a kind goes in autumn from a region, at random.
+    fn find_route(&mut self, kind: usize, from: u32) -> Vec<u32> {
+        let mut route = vec![from];
+        while route.len() <= habits(kind).long {
+            let here = route[route.len() - 1];
+            if kind == SALMON && self.upriver[here as usize].unwrap_or(0) == 0 {
+                break;
+            }
+            let new = self.all[here as usize].ways(kind).iter().map(|b| b.0).filter(|to| !route.contains(to));
+            let (on, others): (Vec<_>, Vec<_>) = new.partition(|&to| self.nearer(kind, to, here) > 0.0);
+            let aside: Vec<_> = others.into_iter().filter(|&to| self.nearer(kind, to, here) == 0.0).collect();
+            let goes_aside = !aside.is_empty() && (on.is_empty() || self.random.next() < ASIDE);
+            let Some(to) = self.pick(if goes_aside { &aside } else { &on }) else { break };
+            route.push(to);
+        }
+        route
+    }
+
+    /// Once a day has passed: herds get as big as what's left of their kind where they are, and move on.
+    pub(super) fn move_herds(&mut self) {
+        let mut were: HashMap<(usize, usize), f32> = HashMap::default();
+        self.herds.iter().for_each(|h| *were.entry((h.kind, h.at())).or_default() += h.size);
+        for herd in &mut self.herds {
+            herd.size *= self.all[herd.at()].count(herd.kind) / were[&(herd.kind, herd.at())];
+        }
+        let day = self.day % YEAR_DAYS;
+        for i in 0..self.herds.len() {
+            let kind = self.herds[i].kind;
+            let habits = habits(kind);
+            if day == habits.leaves {
+                let from = self.drift(kind, self.herds[i].at() as u32);
+                (self.herds[i].route, self.herds[i].along) = (self.find_route(kind, from), 0);
+            }
+            (0..habits.a_day).for_each(|_| self.step(i, (habits.leaves..habits.returns).contains(&day)));
+        }
+        self.split_herds();
+        self.merge_herds();
+        self.count_herds();
+    }
+
+    /// Where a herd that was here leaves from this year.
+    fn drift(&mut self, kind: usize, mut at: u32) -> u32 {
+        for _ in 0..DRIFTS {
+            let mut to = vec![at];
+            to.extend(self.all[at as usize].ways(kind).iter().map(|b| b.0));
+            at = self.pick(&to).unwrap_or(at);
+        }
+        at
+    }
+
+    /// A herd goes on to the next region: out along its route or back if it isn't there yet, or else to where it's better,
+    /// if it would get smaller here.
+    fn step(&mut self, i: usize, out: bool) {
+        let herd = &self.herds[i];
+        let last = herd.route.len() - 1;
+        if out && herd.along < last {
+            self.herds[i].along += 1;
+        } else if !out && herd.along > 0 {
+            self.herds[i].along -= 1;
+        } else if let Some(to) = self.better(herd.kind, herd.at()) {
+            let herd = &mut self.herds[i];
+            // In summer that's where it leaves from. In winter it has to find its way back, but not in circles.
+            herd.route.truncate(if out { herd.route.iter().position(|r| *r == to).unwrap_or(last + 1) } else { 0 });
+            herd.route.push(to);
+            herd.along = herd.route.len() - 1;
+        }
+    }
+
+    /// Which region beside this one is the best for a kind, if there'd be fewer of them each day here and it's better there.
+    fn better(&self, kind: usize, here: usize) -> Option<u32> {
+        let good = |r: u32| self.all[r as usize].good(kind);
+        let best = self.all[here].ways(kind).iter().map(|b| b.0).max_by(|a, b| good(*a).total_cmp(&good(*b)))?;
+        let here = self.all[here].good(kind);
+        (here < 0.0 && good(best) > here).then_some(best)
+    }
+
+    fn split_herds(&mut self) {
+        for i in 0..self.herds.len() {
+            if self.herds[i].size > habits(self.herds[i].kind).splits {
+                self.herds[i].size /= 2.0;
+                // It goes the same way for now.
+                self.herds.push(Herd { tag: self.next_tag, ..self.herds[i].clone() });
+                self.next_tag += 1;
+            }
+        }
+    }
+
+    fn merge_herds(&mut self) {
+        for i in 0..self.herds.len() {
+            for j in 0..i {
+                let (a, b) = (&self.herds[i], &self.herds[j]);
+                let few = 1.0..habits(a.kind).merges;
+                if (a.kind, a.at()) == (b.kind, b.at()) && few.contains(&a.size) && few.contains(&b.size) {
+                    // The bigger one leads.
+                    let (from, to) = if a.size > b.size { (j, i) } else { (i, j) };
+                    self.herds[to].size += std::mem::take(&mut self.herds[from].size);
+                }
+            }
+        }
+    }
+
+    /// Those that are left are the deer, geese or salmon where they are. Less than one is none.
+    pub(super) fn count_herds(&mut self) {
+        self.herds.retain(|h| h.size >= 1.0);
+        self.all.iter_mut().for_each(|r| ALL_HABITS.iter().for_each(|h| r.set_count(h.kind, 0.0)));
+        for herd in &self.herds {
+            let here = &mut self.all[herd.at()];
+            here.set_count(herd.kind, here.count(herd.kind) + herd.size);
+        }
+    }
+
+    /// The regions aren't the same anymore: `now` is what each became, if there's anything left of it.
+    pub(super) fn keep_herds(&mut self, now: &[Option<u32>]) {
+        for i in 0..self.herds.len() {
+            let herd = &self.herds[i];
+            let stays = |r: &u32| now[*r as usize];
+            // Where it is, or else the nearest place on its route that's still there.
+            let near = (0..herd.route.len()).filter(|&at| stays(&herd.route[at]).is_some());
+            let Some(at) = near.min_by_key(|at| at.abs_diff(herd.along)) else {
+                self.herds[i].size = 0.0;
+                continue;
+            };
+            let still = |a: u32, b: u32| self.all[a as usize].ways(herd.kind).iter().any(|x| x.0 == b);
+            let route: Vec<_> = herd.route.iter().map(stays).collect();
+            // It can only go as far as the way is still open.
+            let open = |a: usize, b: usize| route[a].zip(route[b]).is_some_and(|(a, b)| a == b || still(a, b));
+            let first = (0..at).rev().take_while(|&n| open(n, n + 1)).last().unwrap_or(at);
+            let last = (at + 1..route.len()).take_while(|&n| open(n - 1, n)).last().unwrap_or(at);
+            let mut route: Vec<_> = route[first..=last].iter().flatten().copied().collect();
+            let here = route[at - first];
+            route.dedup();
+            self.herds[i].along = route.iter().position(|r| *r == here).unwrap_or(0);
+            self.herds[i].route = route;
+        }
+        self.count_herds();
+    }
+}
+
+const _: () = assert!(CHUNKS / SIDE > 40 && KINDS.len() > SALMON);
+
+#[cfg(test)]
+mod tests {
+    use super::super::kinds::{FOOD, WOLF};
+    use super::super::*;
+    use super::*;
+    use std::sync::LazyLock;
+
+    const GRASS: usize = Food::Grass as usize;
+    const TWIGS: usize = Food::Twigs as usize;
+
+    /// A world of only good land, as it takes a while to split into regions.
+    static LAND: LazyLock<Regions> =
+        LazyLock::new(|| Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]));
+
+    /// A strip of good land, from the start's latitude south, with a herd at its northern end.
+    fn strip(size: f32) -> Regions {
+        let mut world = LAND.clone();
+        world.all.truncate(20 * (CHUNKS / SIDE) as usize);
+        for (i, region) in world.all.iter_mut().enumerate() {
+            region.beside = [i.checked_sub(100), Some(i + 100).filter(|i| *i < 2000)]
+                .into_iter()
+                .flatten()
+                .map(|to| (to as u32, 20))
+                .collect();
+        }
+        world.all.iter_mut().for_each(|r| r.around.clear());
+        world.add_herd(DEER, 0, size);
+        world.count_herds();
+        world
+    }
+
+    #[test]
+    fn a_herd_goes_south_in_autumn_and_back_in_spring() {
+        let mut world = strip(10.0);
+        let mut on = |day: usize| {
+            while world.day < day {
+                world.pass();
+            }
+            world.herds[0].at() / 100
+        };
+        assert_eq!(on(habits(DEER).leaves - 1), 0);
+        let winter = on(habits(DEER).returns - 1);
+        assert!(winter >= habits(DEER).long - DRIFTS, "{winter}");
+        assert!(on(habits(DEER).returns + 1) < winter);
+        assert!(on(YEAR_DAYS + habits(DEER).leaves - 1) <= DRIFTS);
+    }
+
+    #[test]
+    fn a_herd_moves_on_from_where_theres_too_little_to_eat_or_too_many_wolves() {
+        let mut world = strip(10.0);
+        assert_eq!(world.better(DEER, 500), None);
+        world.all[500].has[GRASS] = 0.0;
+        world.all[500].has[TWIGS] = 0.0;
+        world.all[400].has[GRASS] *= 0.8;
+        assert_eq!(world.better(DEER, 500), Some(600));
+        (world.herds[0].route, world.herds[0].along) = (vec![300, 400, 500], 2);
+        world.step(0, true);
+        assert_eq!(world.herds[0].route, [300, 400, 500, 600]);
+        world.all[300].set_count(WOLF, 1000.0);
+        assert!(world.better(DEER, 300).is_some());
+        world.all[300].set_count(WOLF, 0.0);
+        assert!(world.better(DEER, 300).is_none());
+        // It doesn't go in circles.
+        for food in [GRASS, TWIGS] {
+            world.all[600].has[food] = 0.0;
+            world.all[700].has[food] = 0.0;
+            world.all[500].has[food] = world.all[500].full[food];
+        }
+        world.step(0, true);
+        assert_eq!(world.herds[0].route, [300, 400, 500]);
+    }
+
+    #[test]
+    fn the_deer_where_a_herd_is_are_that_herd() {
+        let mut world = strip(10.0);
+        for _ in 0..9 {
+            world.pass();
+            assert_eq!(world.herds.len(), 1);
+            let herd = &world.herds[0];
+            assert_eq!(world.all[herd.at()].count(DEER), herd.size);
+            assert!((world.count(DEER) - f64::from(herd.size)).abs() < 0.01);
+        }
+        assert!(world.herds[0].at() > 500, "it went south");
+        // Those that are killed are gone from the herd, wherever it is next.
+        let at = world.herds[0].at();
+        world.all[at].set_count(DEER, 5.0);
+        world.pass();
+        assert!((3.0..7.0).contains(&world.herds[0].size), "{}", world.herds[0].size);
+    }
+
+    #[test]
+    fn big_herds_split_and_small_ones_that_meet_become_one() {
+        let mut world = strip(habits(DEER).splits + 100.0);
+        world.split_herds();
+        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [200.0, 200.0]);
+        world.merge_herds();
+        world.count_herds();
+        assert_eq!(world.herds.len(), 2);
+        world.herds.iter_mut().for_each(|h| h.size = 20.0);
+        world.merge_herds();
+        world.count_herds();
+        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [40.0]);
+    }
+
+    #[test]
+    fn salmon_go_up_a_river_and_back_to_the_sea() {
+        // A sea, and a river that goes east from it for 5 squares.
+        let mut ways = Ways::all_land();
+        (0..SIDE).for_each(|x| (0..SIDE).for_each(|z| ways.set(ChunkPos { x, z }, false, true)));
+        (SIDE..6 * SIDE).for_each(|x| ways.set(ChunkPos { x, z: 5 }, true, true));
+        let mut fits = vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize];
+        (0..SIDE).for_each(|x| (0..SIDE).for_each(|z| fits[index(x, z)][Food::SeaLife as usize] = 1.0));
+        let mut world = Regions::of(ways, fits);
+        let sea = world.of_chunk[1][0];
+        world.add_herd(SALMON, sea, 50.0);
+        world.count_herds();
+        let mut on = |day: usize| {
+            while world.day < day {
+                world.pass();
+            }
+            world.herds[0].at() as u32
+        };
+        assert_eq!(on(habits(SALMON).leaves - 1), sea);
+        let up = on(habits(SALMON).returns - 1);
+        assert_ne!(up, sea);
+        assert_eq!(on(habits(SALMON).returns + 2), sea);
+        assert!(world.upriver[up as usize] == Some(0));
+    }
+
+    #[test]
+    fn a_herd_goes_only_as_far_as_its_way_is_open() {
+        let mut world = LAND.clone();
+        world.add_herd(DEER, 0, 100.0);
+        world.herds[0].route = world.find_route(DEER, 0);
+        world.count_herds();
+        let mut ways = Ways::all_land();
+        // A river all the way across, after 3 squares.
+        (0..CHUNKS).for_each(|x| ways.set(ChunkPos { x, z: 3 * SIDE }, false, true));
+        world.change(ways);
+        let herd = &world.herds[0];
+        assert!(herd.size == 100.0 && herd.route.iter().all(|r| world.all[*r as usize].row() < 3), "{:?}", herd.route);
+    }
+}

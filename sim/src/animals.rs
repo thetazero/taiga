@@ -1122,6 +1122,7 @@ impl Biter {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Random(pub u32);
 
 impl Random {
