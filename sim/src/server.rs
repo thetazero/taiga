@@ -14,8 +14,8 @@ use std::time::{Duration, Instant};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(60);
 /// How much faster time goes by while everyone sleeps, and how long that may take each tick, at most.
-const SLEEP_SPEED: usize = 40;
-const SLEEP_TICK: Duration = Duration::from_millis(12);
+pub(crate) const SLEEP_SPEED: usize = 40;
+pub(crate) const SLEEP_TICK: Duration = Duration::from_millis(12);
 /// How many ticks the client of someone alone can be behind before the world waits for it. So if either of them stalls, it
 /// goes on from where it was instead of catching up.
 pub(crate) const MAX_BEHIND: u64 = 6;

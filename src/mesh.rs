@@ -556,7 +556,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if let Some(bed) = block.bed() {
         return add_bed(mesh, blocks, origin, p, bed);
     }
-    if matches!(block.in_spruce(), Block::Crate | Block::Chest) {
+    if block.in_spruce() == Block::Crate || block.is_chest() {
         let base = (origin + p).as_vec3();
         return crate_or_chest(&mut mesh.solid, block, plain_light(blocks, p), |p| base + p);
     }
@@ -1062,11 +1062,14 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit
     }
 }
 
-/// A crate or a chest, of its wood, from the corner of its cell.
+/// A crate or a chest, of its wood or of stone, from the corner of its cell.
 pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
     let wood = block.wood().unwrap_or_default();
-    if block.in_spruce() == Block::Chest {
-        chest_boxes(out, wood, light, place);
+    if block == Block::StoneChest {
+        // Dark enough to tell it from plain stone, also as small as it is in a slot.
+        chest_boxes(out, textures::layer(block, 0), (textures::layer(Block::Slate, 0), 0.6), light, place);
+    } else if block.is_chest() {
+        chest_boxes(out, textures::layer(wood.planks(), 0), (textures::trim(wood), 1.0), light, place);
     } else {
         crate_boxes(out, wood, light, place);
     }
@@ -1092,21 +1095,21 @@ fn crate_boxes(out: &mut Vec<Vertex>, wood: Wood, light: Lit, place: impl Fn(Vec
     }
 }
 
-/// A closed box with a lid, two straps around it, and a knob on either side.
-fn chest_boxes(out: &mut Vec<Vertex>, wood: Wood, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, shade: f32| {
-        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
+/// A closed box with a lid, two straps around it, and a knob on either side: what the box is of, and then
+/// the rest, with how light that is.
+fn chest_boxes(out: &mut Vec<Vertex>, sides: u16, (dark, shade): (u16, f32), light: Lit, place: impl Fn(Vec3) -> Vec3) {
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
     };
-    let (boards, dark) = (textures::layer(wood.planks(), 0), textures::trim(wood));
-    add([0.05, 0.0, 0.05], [0.95, 0.62, 0.95], boards, 0.9);
+    add([0.05, 0.0, 0.05], [0.95, 0.62, 0.95], sides, 0.9);
     // The gap under the lid.
-    add([0.08, 0.62, 0.08], [0.92, 0.66, 0.92], dark, 0.4);
-    add([0.03, 0.66, 0.03], [0.97, 0.97, 0.97], boards, 1.0);
+    add([0.08, 0.62, 0.08], [0.92, 0.66, 0.92], dark, 0.4 * shade);
+    add([0.03, 0.66, 0.03], [0.97, 0.97, 0.97], sides, 1.0);
     for x in [0.18, 0.72] {
-        add([x, 0.0, 0.035], [x + 0.1, 0.62, 0.965], dark, 1.0);
-        add([x, 0.655, 0.02], [x + 0.1, 0.985, 0.98], dark, 1.0);
+        add([x, 0.0, 0.035], [x + 0.1, 0.62, 0.965], dark, shade);
+        add([x, 0.655, 0.02], [x + 0.1, 0.985, 0.98], dark, shade);
     }
-    add([0.43, 0.52, 0.01], [0.57, 0.76, 0.99], dark, 1.2);
+    add([0.43, 0.52, 0.01], [0.57, 0.76, 0.99], dark, 1.2 * shade);
 }
 
 /// Something straight from one point to another, this far to each side of the line between them.

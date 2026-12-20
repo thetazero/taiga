@@ -45,6 +45,7 @@ impl Block {
                 | Window
                 | Crate
                 | Chest
+                | StoneChest
                 | Bellows
                 | Rack
                 | OpenGate

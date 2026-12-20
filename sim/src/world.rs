@@ -34,6 +34,8 @@ pub struct World {
     log: Vec<Change>,
     /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changed`.
     pub(crate) buried: ByChunk<Places<IVec3, u8>>,
+    /// How often that changed, by chunk. See `rest`.
+    pub(crate) stirred: HashMap<ChunkPos, u64>,
     /// For how long plants have been growing everywhere, in seconds. See `grass_age_at`.
     pub grass_age: f64,
     /// For how much longer they have where it's warm enough, by `grass::climate`.
@@ -126,6 +128,7 @@ const _: fn(World) = |world| {
         // Not at all.
         unsurveyed: _,
         turnover: _,
+        stirred: _,
         waits: _,
         unworked: _,
         grass_age: _,
@@ -238,6 +241,7 @@ impl World {
             waits: false,
             log: Vec::new(),
             buried: ByChunk::default(),
+            stirred: HashMap::default(),
             grass_age: 0.0,
             warm_age: [0.0; crate::grass::CLIMATES],
             grown: HashMap::default(),
@@ -327,6 +331,13 @@ impl World {
     pub(crate) fn ground(&self, x: i32, z: i32) -> Option<i32> {
         let column = self.chunks.get(&ChunkPos::of_block(x, z))?.under_sky(x, z);
         (0..column.len() as i32).rev().find(|&y| column[y as usize].is_ground() && self.is_ground(IVec3::new(x, y, z)))
+    }
+
+    /// Whether that's in a cell or anywhere above it.
+    pub(crate) fn has_ground_from(&self, p: IVec3) -> bool {
+        let Some(chunk) = self.chunks.get(&ChunkPos::of_block(p.x, p.z)) else { return false };
+        let column = chunk.under_sky(p.x, p.z);
+        (p.y.max(0)..column.len() as i32).any(|y| column[y as usize].is_ground() && self.is_ground(p.with_y(y)))
     }
 
     pub fn at(&self, p: IVec3) -> Option<Block> {
@@ -493,7 +504,7 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 13] = [
+        let kept: [&mut dyn ChunkListener; 14] = [
             &mut self.turners,
             &mut self.animal_beds,
             &mut self.windswept,
@@ -502,6 +513,7 @@ impl World {
             &mut self.grown,
             &mut self.withered,
             &mut self.buried,
+            &mut self.stirred,
             &mut self.fills,
             &mut self.snowed,
             &mut self.waters,

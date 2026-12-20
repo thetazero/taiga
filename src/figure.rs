@@ -2,9 +2,10 @@
 
 use crate::light::Level;
 use crate::mesh::{Lit, Vertex, add_box};
-use crate::textures::{self, CLOTH, FACE, FUR, LINEN, TANNED, WARM_FUR};
+use crate::textures::{self, FUR, LINEN, TANNED, WARM_FUR};
 use glam::Vec3;
-use taiga_sim::{ARMOR, CLOTHES, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES};
+use taiga_sim::character::{Beard, Hair};
+use taiga_sim::{ARMOR, CLOTHES, Character, FUR_CLOTHES, Inventory, Item, LINEN_CLOTHES};
 
 /// How high the middle is, in blocks.
 const MIDDLE: f32 = 0.92;
@@ -25,16 +26,22 @@ const LEGS: [Limb; 2] = [Limb::LeftLeg, Limb::RightLeg];
 const ARMS: [Limb; 2] = [Limb::LeftArm, Limb::RightArm];
 
 /// Four vertices per face, around the middle, facing z. Boxes don't overlap, so that they can be sorted by depth.
-pub fn faces(inventory: &Inventory) -> Vec<Vertex> {
+pub fn faces(character: &Character, inventory: &Inventory) -> Vec<Vertex> {
     let mut out = Vec::new();
-    paint(&mut out, inventory, OUTDOORS, |_, p| p - Vec3::Y * MIDDLE);
+    paint(&mut out, character, inventory, OUTDOORS, |_, p| p - Vec3::Y * MIDDLE);
     out
 }
 
 /// The same from the feet up, with its limbs where `place` says.
-pub fn paint(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Limb, Vec3) -> Vec3) {
-    paint_body(out, inventory, lit, &place);
-    paint_head(out, inventory, lit, |p| place(Limb::Head, p));
+pub fn paint(
+    out: &mut Vec<Vertex>,
+    character: &Character,
+    inventory: &Inventory,
+    lit: Lit,
+    place: impl Fn(Limb, Vec3) -> Vec3,
+) {
+    paint_body(out, character, inventory, lit, &place);
+    paint_head(out, character, inventory, lit, |p| place(Limb::Head, p));
 }
 
 /// What the piece that's worn there is made of, if there's one: hat, coat, trousers or boots.
@@ -48,7 +55,14 @@ pub fn worn(inventory: &Inventory, i: usize) -> Option<u16> {
 }
 
 /// All but the head.
-pub fn paint_body(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Limb, Vec3) -> Vec3) {
+pub fn paint_body(
+    out: &mut Vec<Vertex>,
+    character: &Character,
+    inventory: &Inventory,
+    lit: Lit,
+    place: impl Fn(Limb, Vec3) -> Vec3,
+) {
+    let shirt = textures::cloth(character.shirt);
     let (mitten, cuff, dark) = (FUR[0], FUR[3], FUR[4]);
     let mut add = |limb: Limb, min: [f32; 3], max: [f32; 3], layer: u16| {
         // So that pieces of the same leather, fur or linen can be told apart.
@@ -68,11 +82,11 @@ pub fn paint_body(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place:
     } else {
         pair(LEGS, [0.02, 0.24], [0.0, 0.1], [-0.12, 0.2], dark);
     }
-    let trousers = worn(inventory, 2).unwrap_or(CLOTH);
+    let trousers = worn(inventory, 2).unwrap_or(textures::cloth(character.trousers));
     pair(LEGS, [0.015, 0.245], [if boots.is_some() { 0.34 } else { 0.1 }, 0.76], [-0.12, 0.12], trousers);
 
     let coat = worn(inventory, 1);
-    let (sleeve, wide) = coat.map_or((CLOTH, 0.0), |coat| (coat, 0.03));
+    let (sleeve, wide) = coat.map_or((shirt, 0.0), |coat| (coat, 0.03));
     pair(ARMS, [0.3 + wide, 0.46 + wide], [0.7, 0.8], [-0.08, 0.08], mitten);
     pair(ARMS, [0.29 + wide, 0.47 + wide], [0.8, 0.85], [-0.1, 0.1], cuff);
     pair(ARMS, [0.29 + wide, 0.46 + wide * 2.0], [0.85, 1.35], [-0.09 - wide, 0.09 + wide], sleeve);
@@ -86,7 +100,7 @@ pub fn paint_body(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place:
         add(Limb::Body, [-0.31, 0.82, -0.18], [0.31, 0.89, 0.18], dark);
         add(Limb::Body, [-0.31, 0.89, -0.18], [0.31, 1.37, 0.18], coat);
     } else {
-        add(Limb::Body, [-0.28, 0.76, -0.14], [0.28, 1.35, 0.14], CLOTH);
+        add(Limb::Body, [-0.28, 0.76, -0.14], [0.28, 1.35, 0.14], shirt);
     }
 
     if let Some((Item::Armor(metal), _)) = inventory.slots()[ARMOR] {
@@ -102,22 +116,58 @@ pub fn paint_body(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place:
     }
 }
 
-fn paint_head(out: &mut Vec<Vertex>, inventory: &Inventory, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let (cuff, dark) = (FUR[3], FUR[4]);
+fn paint_head(
+    out: &mut Vec<Vertex>,
+    character: &Character,
+    inventory: &Inventory,
+    lit: Lit,
+    place: impl Fn(Vec3) -> Vec3,
+) {
+    let (cuff, hair) = (FUR[3], textures::hair(character.hair_color));
     let mut add = |min: [f32; 3], max: [f32; 3], layer| add_box(out, min.into(), max.into(), layer, lit, &place);
-    // Hair, down the back.
-    add([-0.2, 1.42, -0.23], [0.2, 1.65, -0.2], dark);
     let hat = worn(inventory, 0);
-    add([-0.2, 1.38, -0.2], [0.2, if hat.is_some() { 1.66 } else { 1.7 }, 0.2], FACE);
+    add([-0.2, 1.38, -0.2], [0.2, if hat.is_some() { 1.66 } else { 1.7 }, 0.2], textures::skin(character.skin));
     if let Some(hat) = hat {
         add([-0.24, 1.66, -0.24], [0.24, 1.72, 0.24], cuff);
         add([-0.24, 1.72, -0.24], [0.24, 1.88, 0.24], hat);
         // Over the ears.
         add([0.2, 1.44, -0.12], [0.24, 1.66, 0.1], hat);
         add([-0.24, 1.44, -0.12], [-0.2, 1.66, 0.1], hat);
-    } else {
-        add([-0.21, 1.65, -0.24], [0.21, 1.7, -0.2], dark);
-        add([-0.21, 1.7, -0.24], [0.21, 1.79, 0.21], dark);
+    }
+    match character.hair {
+        Hair::Bald => {}
+        Hair::Cropped if hat.is_some() => {}
+        Hair::Cropped => add([-0.205, 1.7, -0.205], [0.205, 1.73, 0.205], hair),
+        Hair::Short | Hair::Tied | Hair::Long => {
+            // Down the back.
+            add([-0.2, 1.42, -0.23], [0.2, 1.65, -0.2], hair);
+            if hat.is_none() {
+                add([-0.21, 1.65, -0.24], [0.21, 1.7, -0.2], hair);
+                add([-0.21, 1.7, -0.24], [0.21, 1.79, 0.21], hair);
+            }
+        }
+    }
+    // Clear of armor at the back.
+    match character.hair {
+        Hair::Tied => add([-0.06, 1.16, -0.3], [0.06, 1.58, -0.235], hair),
+        Hair::Long => {
+            add([-0.2, 1.12, -0.28], [0.2, 1.645, -0.235], hair);
+            if hat.is_none() {
+                for side in [-0.24, 0.2] {
+                    add([side, 1.385, -0.2], [side + 0.04, 1.7, 0.06], hair);
+                }
+            }
+        }
+        _ => {}
+    }
+    match character.beard {
+        Beard::Shaven => {}
+        Beard::Mustache => add([-0.1, 1.47, 0.2], [0.1, 1.51, 0.22], hair),
+        Beard::Short => add([-0.2, 1.38, 0.2], [0.2, 1.48, 0.225], hair),
+        Beard::Long => {
+            add([-0.2, 1.385, 0.2], [0.2, 1.49, 0.235], hair);
+            add([-0.13, 1.18, 0.235], [0.13, 1.45, 0.275], hair);
+        }
     }
 }
 
@@ -153,8 +203,13 @@ mod tests {
                 inventory.send_across(0);
                 assert!(inventory.wears(item));
             }
-            let found = flicker::find(&faces(&inventory), vec![]);
-            assert!(found.is_empty(), "{worn:b} of {set:?}: {found:?}");
+            // Hair and beards are at opposite sides of the head.
+            let hair = Hair::ALL.iter().map(|&hair| Character { hair, ..Character::default() });
+            let beards = Beard::ALL.iter().map(|&beard| Character { beard, ..Character::default() });
+            for character in hair.chain(beards) {
+                let found = flicker::find(&faces(&character, &inventory), vec![]);
+                assert!(found.is_empty(), "{character:?} in {worn:b} of {set:?}: {found:?}");
+            }
         }
     }
 }

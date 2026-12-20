@@ -24,6 +24,7 @@ mod carcasses;
 mod cave_life;
 pub mod caves;
 mod chairs;
+pub mod character;
 pub mod charcoal;
 pub mod chests;
 pub mod chunk;
@@ -38,6 +39,7 @@ pub mod craters;
 pub mod crops;
 pub mod depths;
 mod digging;
+mod doze;
 pub mod dragons;
 pub mod driving;
 mod drops;
@@ -94,6 +96,7 @@ pub mod rails;
 mod raptors;
 mod reeds;
 pub mod regions;
+mod rest;
 pub mod rivers;
 pub mod rock;
 pub mod rules;
@@ -143,6 +146,7 @@ pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use boats::Boat;
+pub use character::Character;
 pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
@@ -217,6 +221,7 @@ pub struct Sim {
     pub world: World,
     /// Whose turn it is. What's their own is here: see `players`.
     pub id: PlayerId,
+    pub character: Character,
     /// Whether nobody's here, so that it's only the turn of who left last. No time may go by then.
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
@@ -358,6 +363,7 @@ impl Sim {
         // What's a player's own is as for anyone who's new.
         let Person {
             id,
+            character,
             vitals,
             since_hurt,
             hurt_by,
@@ -390,6 +396,7 @@ impl Sim {
         Self {
             world,
             id,
+            character,
             is_empty: false,
             goes_on: false,
             rules: Rules::default(),
@@ -488,6 +495,7 @@ impl Sim {
             false if sim.player.is_spectating() => {}
             false => sim.lie_still(),
         });
+        self.let_doze();
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
@@ -563,6 +571,7 @@ impl Sim {
             sim.wake();
         });
         self.each(Self::notice_move);
+        self.bring_back();
     }
 
     fn tick_heat(&mut self, dt: f32) {
