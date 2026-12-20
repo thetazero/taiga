@@ -4,7 +4,7 @@
 
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, eighths_up, step_up};
-use crate::burrows::{Burrow, toward};
+use crate::burrows::{Burrows, toward};
 use crate::cave_life::{self, KILLED_BY_BEETLE};
 use crate::climate::{Season, season};
 use crate::dragons::{self, Attack, Rival, Strike};
@@ -1150,7 +1150,7 @@ pub struct Animals {
     /// Whether there are others than these, and they live as populations.
     pub spawning: bool,
     pub ecology: Ecology,
-    pub burrows: Vec<Burrow>,
+    pub burrows: Burrows,
     /// Geese that fly high up.
     pub flocks: Vec<Flock>,
     /// The last `tag` that was given.
@@ -1177,7 +1177,7 @@ impl Animals {
             all: Vec::new(),
             spawning: true,
             ecology: Ecology::on(land),
-            burrows: Vec::new(),
+            burrows: Burrows::default(),
             flocks: Vec::new(),
             tags: 0,
             random: Random(0),
