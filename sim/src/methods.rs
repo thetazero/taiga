@@ -89,7 +89,7 @@ pub static METHODS: LazyLock<Vec<Method>> = LazyLock::new(|| Way::ALL.into_iter(
 fn methods(way: Way) -> Vec<Method> {
     // Things of which the same is made are alternatives.
     let mut all: Vec<(Vec<Item>, Made)> = Vec::new();
-    for item in Item::all() {
+    for item in Item::all().filter(|&i| is_carried(i)) {
         let Some(made) = way.makes(item) else { continue };
         match all.iter_mut().find(|(_, other)| *other == made) {
             Some((items, _)) => items.push(item),
@@ -103,6 +103,11 @@ fn methods(way: Way) -> Vec<Method> {
         gives: made.gives,
     };
     all.into_iter().map(method).collect()
+}
+
+/// Whether it's ever carried as it is, unlike a candle on a wall.
+fn is_carried(item: Item) -> bool {
+    !matches!(item, Item::Block(block) if block.as_carried() != block)
 }
 
 /// Any of these.
@@ -134,6 +139,7 @@ fn group(item: Item) -> Group {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::torches::TorchKind;
 
     fn of(item: Item) -> Vec<&'static Method> {
         METHODS.iter().filter(|m| m.makes().0 == item).collect()
@@ -171,6 +177,21 @@ mod tests {
         let gives: Vec<_> = of(Item::Cheese).iter().map(|m| m.gives.clone()).collect();
         let pot = Item::Block(Block::Pot);
         assert_eq!(gives, [vec![(Item::Cheese, 1), (pot, 1)], vec![(Item::Cheese, 2), (Item::Bucket, 1)]]);
+    }
+
+    #[test]
+    fn torches_and_candles_are_lit_from_the_one_that_is_carried() {
+        for kind in TorchKind::ALL {
+            let [lit] = of(kind.item(true))[..] else { panic!("one way") };
+            assert_eq!((lit.way, &lit.needs[..]), (Way::Fire, &[(Need::One(kind.item(false)), 1)][..]));
+        }
+    }
+
+    #[test]
+    fn nothing_takes_what_is_never_carried() {
+        for method in METHODS.iter() {
+            assert!(method.needs.iter().flat_map(|n| n.0.items()).all(|&i| is_carried(i)), "{method:?}");
+        }
     }
 
     #[test]
