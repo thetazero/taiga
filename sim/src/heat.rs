@@ -68,7 +68,7 @@ pub(crate) struct Warm {
     pub flame: Option<Point>,
     /// How much smoke it makes, next to a campfire.
     pub smoke: f32,
-    /// Burrows aren't simulated just because something lives there: there are too many.
+    /// Frost walkers don't notice what's in one.
     pub in_burrow: bool,
 }
 
@@ -280,8 +280,7 @@ impl Heat {
             let air = old.smoky.iter().filter(|&&p| world.at(p).is_some_and(|b| material(b).is_none()));
             air.copied().take_while(|&p| found.add(surveys, world, p).is_some()).for_each(drop);
         }
-        let (in_burrows, elsewhere): (Vec<&Warm>, Vec<_>) = warm.iter().partition(|w| w.in_burrow);
-        for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
+        for w in warm.iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if let Some(room) = found.add(surveys, world, w.pos) {
                 room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
                 if w.smoke > 0.0 {
@@ -290,11 +289,6 @@ impl Heat {
             } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT {
                 // Torches hardly matter to what's around them.
                 open_fires.push(w.pos);
-            }
-        }
-        for w in in_burrows {
-            if let Some(i) = found.at(w.pos) {
-                found.rooms[i].heat += w.heat;
             }
         }
         self.unswept += dt;
@@ -524,5 +518,61 @@ impl Sim {
         } else if self.world.at(p).is_some_and(|b| !lets_air_by(b)) {
             self.heat.chill(p, self.weather().outdoors(p.as_vec3()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    /// A closed room high up in the air, 3 blocks in each direction, and its middle.
+    fn closed() -> (Sim, IVec3) {
+        let mut sim = made::sim(1, 2);
+        let middle = sim.world.prepare(8, 8).floor().as_ivec3() + IVec3::Y * 40;
+        for c in cells(-2, 3) {
+            let block = if c.abs().max_element() == 2 { Block::Planks } else { Block::Air };
+            sim.world.set(middle + c, block);
+        }
+        (sim, middle)
+    }
+
+    /// Let heat pass for so many seconds, with these heads and what's warm there.
+    fn pass(heat: &mut Heat, sim: &Sim, seconds: usize, heads: &[IVec3], warm: &[Warm]) {
+        for _ in 0..seconds {
+            heat.tick(&sim.world, heads, std::iter::empty(), std::iter::empty(), warm, &sim.weather(), 1.0);
+        }
+    }
+
+    #[test]
+    fn what_an_animal_is_in_is_a_room_like_any_other() {
+        let (sim, pos) = closed();
+        for in_burrow in [false, true] {
+            let mut heat = Heat::default();
+            pass(&mut heat, &sim, 5, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
+            assert_eq!(heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), [5.0]);
+            let wall = pos + IVec3::X * 2;
+            let warmer =
+                |p: IVec3| heat.temperature(&sim.world, &sim.weather(), p) - sim.weather().outdoors(p.as_vec3());
+            assert!(warmer(pos) > warmer(wall) && warmer(wall) > 0.0, "{} and {}", warmer(pos), warmer(wall));
+        }
+    }
+
+    #[test]
+    fn what_was_heated_is_simulated_until_it_has_cooled_down() {
+        let (sim, pos) = closed();
+        let mut heat = Heat::default();
+        pass(&mut heat, &sim, 1, &[pos], &[]);
+        assert!(heat.blocks.sections.len() > 1);
+        // Nobody is there anymore, but a wall is still hot.
+        (heat.rooms, heat.main_rooms) = (Rooms::default(), 0);
+        let wall = pos + IVec3::X * 2;
+        let outdoors = sim.weather().outdoors(wall.as_vec3());
+        heat.set(wall, outdoors + 40.0);
+        pass(&mut heat, &sim, 65, &[], &[]);
+        assert_eq!(heat.blocks.sections.keys().collect::<Vec<_>>(), [&section_of(wall)]);
+        cells(-2, 3).for_each(|c| heat.set(pos + c, outdoors));
+        pass(&mut heat, &sim, 65, &[], &[]);
+        assert!(heat.blocks.sections.is_empty());
     }
 }
