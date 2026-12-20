@@ -170,6 +170,11 @@ impl Part {
         lobes.fold(self.radius, f32::max) + RAGGED
     }
 
+    /// How far from its middle it's always hollow, so that there's room to walk, and to lie.
+    fn kept(&self) -> f32 {
+        if self.lobes.is_empty() { self.radius - WORN[0] } else { LEVEL }
+    }
+
     /// What's hollow in a column, if the part gets there.
     fn hollow(&self, seed: u32, x: i32, z: i32) -> Option<(i32, i32)> {
         let p = Vec2::new(x as f32, z as f32);
@@ -177,8 +182,7 @@ impl Part {
         let from_middle = p.distance(self.ends[0].lerp(self.ends[1], along));
         let level = (self.floors[0] as f32 + (self.floors[1] - self.floors[0]) as f32 * along).round();
         let is_room = !self.lobes.is_empty();
-        // There's always room to walk, and to lie.
-        let kept = if is_room { LEVEL } else { self.radius - WORN[0] };
+        let kept = self.kept();
         if from_middle > self.reach() {
             return None;
         }
@@ -338,6 +342,10 @@ fn hollows(seed: u32, parts: &[Part], mouth: Vec2) -> Option<HashMap<(i32, i32),
     if !parts.iter().all(is_covered) {
         return None;
     }
+    // Carving takes much longer than seeing that it'd be in soil.
+    if !is_in_rock(seed, &parts[0], mouth) {
+        return None;
+    }
     let mut hollows: HashMap<(i32, i32), Hollow> = HashMap::default();
     for part in parts {
         let reach = Vec2::splat(part.reach());
@@ -390,6 +398,23 @@ fn hollows(seed: u32, parts: &[Part], mouth: Vec2) -> Option<HashMap<(i32, i32),
         near && !h.open && generate::top(seed, x, z).1 == Block::Stone
     });
     roofed_rock.then_some(hollows)
+}
+
+/// Whether there's rock wherever the middle of the way in, which is always hollow, comes out of the ground.
+fn is_in_rock(seed: u32, way_in: &Part, mouth: Vec2) -> bool {
+    let (near, middle) = (MOUTH.ceil() as i32, mouth.as_ivec2());
+    let columns = (-near..=near).flat_map(|dx| (-near..=near).map(move |dz| middle + IVec2::new(dx, dz)));
+    let is_hollow = |p: &IVec2| {
+        let p = p.as_vec2();
+        let off = p.distance(way_in.ends[0].lerp(way_in.ends[1], along(way_in.ends, p)));
+        off <= way_in.kept() && mouth.distance(p) < MOUTH
+    };
+    let mut hollow = columns.filter(is_hollow);
+    let floor = way_in.floors[0];
+    hollow.all(|p| {
+        let is_open = (floor..floor + way_in.height as i32).contains(&ground(seed, p.x, p.y));
+        !is_open || generate::top(seed, p.x, p.y).1 == Block::Stone
+    })
 }
 
 /// Leave rock in all the columns that one can't walk to from here.

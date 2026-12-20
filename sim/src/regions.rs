@@ -31,6 +31,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
+use std::path::{Path, PathBuf};
 
 /// How wide the squares are, in chunks.
 pub const SIDE: i32 = 20;
@@ -214,12 +215,22 @@ fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Ve
 impl Regions {
     /// Those of a new world.
     pub fn new(land: &Land) -> Self {
-        Self::on(land, |_| ())
+        Self::on(land, &Self::unsaved(land.seed), |_| ())
     }
 
-    /// Those of a new world, once `see` has changed where animals can go.
-    pub fn on(land: &Land, see: impl FnOnce(&mut Ways)) -> Self {
-        let mut survey = lie::Survey::kept(land, |_| ());
+    /// Where what's found out about the land of a world that isn't saved is kept.
+    pub(crate) fn unsaved(seed: u32) -> PathBuf {
+        std::env::temp_dir().join(format!("taiga-{seed}.survey"))
+    }
+
+    /// Where it's kept for the world in this file.
+    pub(crate) fn beside(world: &Path) -> PathBuf {
+        world.with_extension("survey")
+    }
+
+    /// Those of a new world, once `see` has changed where animals can go. What takes long to find out is kept in a file.
+    pub fn on(land: &Land, file: &Path, see: impl FnOnce(&mut Ways)) -> Self {
+        let mut survey = lie::Survey::kept(land, file, |_| ());
         see(&mut survey.ways);
         Self::settled(land.seed, survey)
     }

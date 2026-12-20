@@ -276,6 +276,7 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
             sim.rules = rules;
             // There may be some of another world that was there.
             rules.write(&file)?;
+            sim.populations.keep_beside(&file);
             (sim, Some(Saver::new(file, None)))
         }
         Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
