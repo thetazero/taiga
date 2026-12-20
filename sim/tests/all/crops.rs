@@ -132,7 +132,7 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
 #[test]
 fn frost_takes_berries_but_not_the_bush() {
     let (mut sim, feet) = field(Block::Dirt);
-    sim.time = 12.0 * DAY;
+    sim.time = 15.0 * DAY;
     let p = feet + IVec3::X * 3;
     let sown = Sown::Bush(Berry::Raspberry);
     sim.world.set(p, sown.stage(3));
