@@ -56,7 +56,6 @@ impl Soils {
     }
 
     /// Until when it's known.
-    #[cfg(test)]
     pub fn until(&self) -> Option<f64> {
         self.spans.back().map(|last| last.ended)
     }
@@ -108,8 +107,10 @@ impl World {
     /// Bring how warm the soil in some loaded chunks was up to date, or find it out where it isn't known yet. The ground itself is only known
     /// later, as snow falls on what grows there.
     pub(crate) fn know_soils(&mut self, chunks: &[ChunkPos]) {
-        for pos in chunks.iter().filter(|pos| self.soils.contains_key(pos)).copied().collect::<Vec<_>>() {
-            self.note_soil(pos);
+        for pos in chunks {
+            if self.soils.contains_key(pos) {
+                self.note_soil(*pos);
+            }
         }
         let mut past = None;
         for &pos in chunks.iter().filter(|pos| !self.soils.contains_key(pos)).collect::<Vec<_>>() {
@@ -144,6 +145,12 @@ impl World {
 
     /// Note how warm the soil in a chunk is by now, on average, or as warm as it was if that isn't known yet.
     pub(crate) fn note_soil(&mut self, pos: ChunkPos) {
+        let until = self.soils.get(&pos).and_then(|soils| soils.until());
+        if until.is_some_and(|until| !(0.0..DAY).contains(&(self.time - until))) {
+            // The time was changed, so it follows from the weather again: see `know_soils`.
+            self.soils.remove(&pos);
+            return;
+        }
         let soil = self.grounds.get(&pos).and_then(|ground| ground.soil());
         let time = self.time;
         let soils = self.soils.entry(pos).or_default();
