@@ -246,12 +246,17 @@ mod tests {
     }
 
     #[test]
-    fn none_turns_up_in_a_pit() {
+    fn none_turns_up_in_a_pit_or_under_the_sky() {
         let (mut sim, middle) = hall(9);
         let pit = middle - IVec3::Y * 3;
         cells_between(pit, middle - IVec3::Y).for_each(|p| sim.world.set(p, Block::Air));
         let gets_about = |p: IVec3| Animal::at(Kind::Beetle, center(p)).gets_about(&sim.world);
         assert!(gets_about(middle + IVec3::X * 3) && !gets_about(pit));
+        // Nothing is left of the hall but a niche.
+        let sky = cells_between(middle - IVec3::new(9, 0, 9), middle + IVec3::new(9, 150, 8));
+        sky.for_each(|p| sim.world.set(p, Block::Air));
+        let gets_about = |kind: Kind| Animal::at(kind, center(middle + IVec3::Z * 9)).gets_about(&sim.world);
+        assert!(gets_about(Kind::Hare) && !gets_about(Kind::Beetle));
     }
 
     #[test]

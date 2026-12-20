@@ -736,10 +736,13 @@ impl Animal {
         reach.is_some_and(|r| r.found.is_some() || r.seen.len() >= MOST)
     }
 
-    /// Whether it gets away from here, or it's in a pit or on a ledge where it'd starve.
+    /// Whether there's enough room around here for it to live, or it's in a pit or on a ledge where it'd starve. What lives
+    /// in caves doesn't go out: see `Animal::stroll`.
     pub(crate) fn gets_about(&self, world: &World) -> bool {
-        let reach = Reach::look(world, &self.gait(), (self.pos, self.size().0), &PlaceSet::default(), ROAMS);
-        reach.is_some_and(|r| r.seen.len() >= ROAMS)
+        let at = (self.pos, self.size().0);
+        let reach = Reach::look(world, &self.gait(), at, &PlaceSet::default(), AROUND_IT);
+        let is_out = |p: IVec3| self.kind.lives_in_caves() && world.sees_sky(p);
+        reach.is_some_and(|r| r.seen.into_iter().filter(|p| !is_out(*p)).nth(ROAMS - 1).is_some())
     }
 
     /// Whether it would look for a way now, rather than go on with the one it's on or wait.

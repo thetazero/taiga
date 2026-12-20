@@ -175,12 +175,13 @@ fn report_what_animals_do() {
                     traced.push(a.tag());
                 }
                 w.put.push(format!(
-                    "{}day {:.2} at {:.1} {:.1} {:.1}: meal {:?} food {:.2} fear {:.1} {:?} on {:?} in {:?} route {:?}",
+                    "{}day {:.2} at {:.1} {:.1} {:.1}{}: meal {:?} food {:.2} fear {:.1} {:?} on {:?} in {:?} route {:?}",
                     if std::env::var("CELLS").is_ok() { format!("\n{}\n    ", around(&sim, a)) } else { String::new() },
                     sim.time / DAY,
                     p.x,
                     p.y,
                     p.z,
+                    if a.gets_about(&sim.world) { "" } else { ", which it can't leave" },
                     a.meal.map(|(q, bark)| (
                         q,
                         bark,
