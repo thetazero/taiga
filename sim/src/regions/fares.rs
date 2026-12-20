@@ -115,3 +115,59 @@ impl Regions {
         land.map(|&i| self.fits[i][food as usize] * most(food as usize)).sum()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::CHUNKS;
+    use super::super::kinds::HARE;
+    use super::*;
+    use crate::ways::Ways;
+
+    fn here() -> Flat {
+        Flat::new(100.0, 100.0)
+    }
+
+    /// Good land, with so much of all food left where hares are, and all of it beside that.
+    fn world(left: f32) -> Regions {
+        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let here = world.region_here(HARE, here()).unwrap();
+        world.all[here].has[..FOOD].iter_mut().for_each(|food| *food *= left);
+        world
+    }
+
+    fn hares(count: usize) -> impl Iterator<Item = (Kind, Flat, f32)> {
+        std::iter::repeat_n((Kind::Hare, here(), 1.0), count)
+    }
+
+    #[test]
+    fn real_ones_starve_where_the_food_is_gone_and_multiply_no_faster_than_numbers() {
+        let grows = |left: f32| {
+            let world = world(left);
+            world.grows(&world.fares(hares(5)), Kind::Hare, here()).unwrap()
+        };
+        assert!((grows(1.0) - KINDS[HARE].grows).abs() < 1e-6 && (grows(0.0) + KINDS[HARE].dies).abs() < 1e-6);
+    }
+
+    #[test]
+    fn real_ones_set_out_for_better_land_only() {
+        let go = |left: f32| {
+            let mut world = world(left);
+            let fares = world.fares(hares(5));
+            let to: Vec<_> = (0..20_000).filter_map(|_| world.sets_out(&fares, Kind::Hare, here())).collect();
+            assert!(to.iter().all(|to| world.goes_on(&fares, Kind::Hare, here(), *to)));
+            to.len()
+        };
+        assert_eq!(go(1.0), 0);
+        assert!(go(0.0) > 20);
+    }
+
+    #[test]
+    fn hunters_find_real_prey() {
+        let world = world(1.0);
+        let grows = |hares: usize| {
+            let real = self::hares(hares).chain([(Kind::Wolf, here(), 1.0)]);
+            world.grows(&world.fares(real), Kind::Wolf, here()).unwrap()
+        };
+        assert!(grows(0) < 0.0 && grows(1000) > 0.0);
+    }
+}

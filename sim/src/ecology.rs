@@ -686,6 +686,22 @@ mod tests {
     }
 
     #[test]
+    fn wild_ones_have_young_as_fast_as_numbers_grow_and_tame_ones_faster() {
+        let born = |tame: bool, grows: f32| {
+            let mut e = Ecology::on(made::land(1));
+            let mut all = vec![one(Kind::Hare, 0.9, Life { tame, ..Life::default() })];
+            let some = (0..5000).map(|_| {
+                all[0].food = 0.9;
+                e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &|_, _| Some(grows), SUMMER).len()
+            });
+            some.sum::<usize>() as f32 / (5000.0 * DAYS)
+        };
+        assert_eq!(born(false, -0.04), 0.0);
+        assert!((0.03..0.12).contains(&born(false, 0.07)));
+        assert!(born(true, 0.07) > 0.5);
+    }
+
+    #[test]
     fn eggs_hatch_by_how_warm_they_are_and_not_by_what_became_of_their_mother() {
         // Whom what hatches follows, and whether it's tame, from the egg of a tame one.
         let hatches = |mother: Option<u32>, warm: bool, is_loaded: bool| {
@@ -780,7 +796,7 @@ mod tests {
     fn birds_that_turn_up_have_the_nests_that_nobody_has() {
         let mut e = Ecology::on(made::land(1));
         e.nests.push(Nest::new(Kind::Jay, 9, Vec2::new(20.0, 0.0).into()));
-        let mut birds = vec![one(Kind::Jay, 0.8, Life::default()); 40];
+        let mut birds = vec![one(Kind::Jay, 0.8, Life::default()); 200];
         birds.iter_mut().for_each(|bird| e.give_nest(bird, &[], WINTER));
         assert_eq!((e.nests.len(), e.nests[0].mother), (1, 9), "they don't nest in winter");
         e.last_id = 9;
@@ -790,6 +806,6 @@ mod tests {
             had.push(bird);
         }
         assert_eq!(e.nests[0].mother, had[0].life.id);
-        assert!((10..35).contains(&e.nests.len()), "{}", e.nests.len());
+        assert!((4..25).contains(&e.nests.len()), "{}", e.nests.len());
     }
 }

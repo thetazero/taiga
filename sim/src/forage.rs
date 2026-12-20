@@ -530,6 +530,14 @@ mod tests {
         sim
     }
 
+    #[test]
+    fn what_was_eaten_here_isnt_missing_twice() {
+        let missing = |eaten: f32, share: f32| Standing { feeds: 10.0, eaten }.still_missing(share);
+        assert_eq!([missing(0.0, 0.5), missing(5.0, 0.5), missing(8.0, 0.5)], [0.5, 0.0, 0.0]);
+        assert!((missing(5.0, 0.75) - 0.5).abs() < 1e-6, "half of the other half");
+        assert_eq!(Standing::default().still_missing(0.5), 0.5);
+    }
+
     /// How many plants there really are, of those that should be.
     fn standing(world: &World) -> usize {
         let is_there = |g: &&Growth| world.at(g.p) == Some(g.block) && !g.block.is_tall_grass();

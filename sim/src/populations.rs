@@ -317,7 +317,7 @@ impl Sim {
             }
             animal.bound = match animal.bound {
                 Some(to) => Some(to).filter(|to| regions.goes_on(&fares, animal.kind, at, *to)),
-                None => regions.sets_out(&fares, animal.kind, at),
+                None => regions.sets_out(&fares, animal.kind, at).or_else(|| regions.wanders_off(animal.kind, at)),
             };
         }
         self.populations.fares = fares;
@@ -507,6 +507,19 @@ mod tests {
         save.state.numbers = None;
         let (numbers, real) = set(&mut Sim::load(&save, 2).unwrap());
         assert!((numbers + real as f64 - 400.0).abs() < 0.01, "{numbers} {real}");
+    }
+
+    #[test]
+    fn small_animals_use_up_fewer_plants_than_big_ones() {
+        let mut regions = Regions::of(Ways::all_land(), vec![[0.3; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut populations = Populations::new(crate::made::land(1));
+        assert_eq!(populations.uses(Kind::Jay, Food::Berries), 1.0, "nothing is counted yet");
+        regions.load(ChunkPos::new(0, 0), |_| false);
+        populations.regions = Some(regions);
+        let berries = &mut populations.standing[Plant::Berries as usize];
+        berries.feeds = 5.0;
+        let uses = [Kind::Jay, Kind::Rat, Kind::Bear].map(|kind| populations.uses(kind, Food::Berries));
+        assert!(0.0 < uses[0] && uses.is_sorted() && uses[1] < 0.2 && uses[2] > 0.5, "{uses:?}");
     }
 
     /// In a real world, with real regions, which takes a while:

@@ -55,6 +55,8 @@ const NEAR: i32 = 12;
 const COMES_AT: usize = 4;
 /// How far animals wander in a step of `Regions`, in blocks, so how many cross the edge of loaded land.
 const WANDERS: f32 = 40.0;
+/// How many of those in a chunk that is that cross one side of it in a step.
+const CROSSES: f32 = WANDERS / PI / SIZE as f32;
 
 /// Which of `KINDS` a kind is. Ice dragons and frost walkers aren't among them.
 pub fn number(kind: Kind) -> Option<usize> {
@@ -449,7 +451,7 @@ impl Regions {
                 for (kind, (region, to)) in all {
                     let share = self.likes(kind, from) / self.all[region].room[kind].max(PASSING);
                     // How many there are in that chunk, and how many of those cross one side of it.
-                    let about = self.all[region].count(kind) * share.min(1.0) * WANDERS / PI / SIZE as f32;
+                    let about = self.all[region].count(kind) * share.min(1.0) * CROSSES;
                     let count = whole(about, self.random.next());
                     self.take(kind, region, (i, to), count, &mut heads);
                 }
@@ -466,6 +468,21 @@ impl Regions {
             }
         }
         heads
+    }
+
+    /// Where one goes that wanders off loaded land in a step, if it does: as many do as in `arrivals`, or loaded land would
+    /// fill up.
+    pub(crate) fn wanders_off(&mut self, kind: Kind, at: Flat) -> Option<Flat> {
+        let kind = number(kind).filter(|k| !herds::is_in_herds(*k) && *k < BAT)?;
+        let region = self.region_here(kind, at)?;
+        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
+        let i = index(pos.x, pos.z);
+        let sides = if self.real.contains(&i) { super::beside(i).to_vec() } else { Vec::new() };
+        sides.into_iter().find_map(|to| {
+            let crosses =
+                !self.real.contains(&to) && self.crossings(swims(kind), i, to).iter().any(|(from, _)| *from == region);
+            (crosses && self.random.next() < CROSSES).then(|| herds::middle(to))
+        })
     }
 
     /// Real animals ate so much of what grows in a chunk, in kcal.
@@ -547,6 +564,30 @@ mod tests {
         assert!(half().all(|p| world.load(p, |_| true).is_empty()), "they're real already");
         real.into_iter().for_each(|(p, heads)| world.unload(p, heads));
         assert!((world.count(HARE) - 60.7).abs() < 0.01);
+    }
+
+    #[test]
+    fn as_many_wander_off_loaded_land_as_onto_it() {
+        let mut world = world(HARE, 400.0);
+        // The west half, so that they cross where it ends.
+        let half: Vec<_> = square().filter(|p| p.x < SIDE / 2).collect();
+        let mut real: Vec<_> = half.iter().flat_map(|p| world.load(*p, |_| true)).collect();
+        // The land around has none that could come.
+        let edge = |at: Flat| (at.x.raw() / SIZE as f32) as i32 == SIDE / 2 - 1;
+        real.retain(|h| edge(h.at));
+        let mut count = [0; 2];
+        for _ in 0..50 {
+            count[0] += real
+                .iter()
+                .filter(|h| world.wanders_off(Kind::Hare, h.at).is_some_and(|to| to.x.raw() > h.at.x.raw()))
+                .count();
+            let come = world.arrivals(|_, _| true);
+            count[1] += come.iter().filter(|h| edge(h.at)).count();
+            come.into_iter()
+                .for_each(|head| world.leave(Head { at: Flat::new((SIDE - 1) as f32 * SIZE as f32, 8.0), ..head }));
+        }
+        let [off, onto] = count.map(|c| c as f32 / 50.0);
+        assert!(off > 5.0 && (off / onto - 1.0).abs() < 0.5, "{off} {onto}");
     }
 
     #[test]
