@@ -1,7 +1,8 @@
-//! The map: the land, with the season's snow and ice, and the player's marks on it. North is up.
+//! The map: the land, with the season's snow and ice, the player's marks on it, and where everyone is. North is up.
 
 use crate::cover;
 use crate::far;
+use crate::friends;
 use crate::hud::{self, Color, GRAY, LETTER, Layout, ORANGE, Painter, RED, SHADE, SLOT, WHITE, YELLOW};
 use crate::workers::Workers;
 use glam::{IVec2, IVec3, Vec2, Vec3};
@@ -13,7 +14,9 @@ use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
 use taiga_sim::ways::{CHUNKS, Ways};
-use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Sign, Sim, Waypoint, chunk, climate};
+use taiga_sim::{
+    Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Player, Sign, Sim, Someone, Waypoint, chunk, climate,
+};
 
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
@@ -334,13 +337,7 @@ impl Editor {
 
         let at = self.name();
         ui.boxed(at, Vec2::new(INSIDE, ROW), None, hud::CELL);
-        let text = at + Vec2::new(4.0, 5.0);
-        if waypoint.name.is_empty() {
-            ui.text(text.x + 4.0, text.y, "Name", GRAY);
-        }
-        ui.text(text.x, text.y, &waypoint.name, WHITE);
-        let end = text.x + waypoint.name.chars().count() as f32 * LETTER;
-        ui.rect(end, text.y - 1.0, 1.0, LETTER + 2.0, WHITE);
+        hud::text_field(ui, at + Vec2::new(4.0, 5.0), &waypoint.name);
 
         for sign in Sign::ALL {
             let at = self.sign(sign);
@@ -528,9 +525,41 @@ fn paint_icon(ui: &mut Painter, middle: Vec2, icon: &Icon, color: Color) {
     }
 }
 
-/// An arrow that points where the player looks.
-fn arrow(ui: &mut Painter, middle: Vec2, ahead: Vec2) {
-    for (size, color) in [(1.0, DARK), (0.68, [255, 110, 30, 255])] {
+/// The arrows of the player and of others.
+const ME: Color = [255, 110, 30, 255];
+const OTHERS: Color = [70, 190, 255, 255];
+/// How far from the edge of the screen those are at least who are somewhere past it, in units.
+const MARGIN: f32 = 14.0;
+/// How far from the right the time and the date can reach, and some more.
+const CLOCK: f32 = 260.0;
+
+/// Which way someone looks, on the map.
+fn ahead(player: &Player) -> Vec2 {
+    Vec2::new(player.yaw.sin(), -player.yaw.cos())
+}
+
+/// Where on a screen of this size to show what's past its edge: on the way there from the middle, but clear of the time and
+/// the vitals. None if it isn't past it.
+fn at_edge(size: Vec2, p: Vec2) -> Option<Vec2> {
+    let (middle, away) = (size / 2.0, p - size / 2.0);
+    let past = (away.abs() / (middle - MARGIN)).max_element();
+    (past > 1.0).then(|| {
+        let at = middle + away / past;
+        let (top, bottom) = (hud::TIME + MARGIN, size.y - hud::VITALS.y - MARGIN);
+        let y = if at.x > size.x - CLOCK {
+            at.y.max(top)
+        } else if at.x < hud::VITALS.x + MARGIN {
+            at.y.min(bottom)
+        } else {
+            at.y
+        };
+        at.with_y(y)
+    })
+}
+
+/// An arrow that points where someone looks.
+fn arrow(ui: &mut Painter, middle: Vec2, ahead: Vec2, color: Color) {
+    for (size, color) in [(1.0, DARK), (0.68, color)] {
         let point = |forward: f32, right: f32| middle + (ahead * forward + ahead.perp() * right) * size;
         ui.quad([point(10.0, 0.0), point(-7.5, 7.5), point(-4.0, 0.0), point(-7.5, -7.5)], None, color);
     }
@@ -559,19 +588,54 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
     for waypoint in &sim.waypoints {
         let icon = icon(waypoint.sign);
         mark(ui, icon, waypoint.at);
-        let name = waypoint.name.trim();
-        if !name.is_empty() {
-            let width = name.chars().count() as f32 * LETTER;
-            let at = (map.middle(layout, icon, waypoint.at) + Vec2::new(-width / 2.0, 11.0)).round();
-            ui.boxed(at - 2.0, Vec2::new(width + 4.0, LETTER + 4.0), None, SHADE);
-            ui.text(at.x, at.y, name, WHITE);
-        }
+        let under = map.middle(layout, icon, waypoint.at) + Vec2::Y * UNDER;
+        paint_name(ui, under, &waypoint.name);
     }
-    let player = &sim.player;
-    let ahead = Vec2::new(player.yaw.sin(), -player.yaw.cos());
-    arrow(ui, map.mark_on_screen(layout, player.pos.xz().raw()), ahead);
+    for other in friends::seen(sim) {
+        paint_other(ui, layout, map, &other);
+    }
+    arrow(ui, map.mark_on_screen(layout, sim.player.pos.xz().raw()), ahead(&sim.player), ME);
     if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
         editor.paint(ui, &sim.waypoints[i], map.cursor / layout.scale);
+    }
+}
+
+/// How far below the middle of a mark the top of its name is.
+const UNDER: f32 = 11.0;
+
+/// A name, with the middle of its top here, if there is one.
+fn paint_name(ui: &mut Painter, top: Vec2, name: &str) {
+    let name = name.trim();
+    if !name.is_empty() {
+        let width = name.chars().count() as f32 * LETTER;
+        let at = (top - Vec2::X * width / 2.0).round();
+        ui.boxed(at - 2.0, Vec2::new(width + 4.0, LETTER + 4.0), None, SHADE);
+        ui.text(at.x, at.y, name, WHITE);
+    }
+}
+
+/// Where the name of someone past the edge goes, who's shown here at it: all of it is on the screen, and it's over them in the
+/// lower half, so that it's clear of the vitals.
+fn name_at_edge(size: Vec2, edge: Vec2, name: &str) -> Vec2 {
+    let room = name.trim().chars().count() as f32 * LETTER / 2.0 + 4.0;
+    let down = if edge.y > size.y / 2.0 { -UNDER - LETTER } else { UNDER };
+    Vec2::new(edge.x.min(size.x - room).max(room), edge.y + down)
+}
+
+/// Where someone else is, or at the edge, which way that is, and their name.
+fn paint_other(ui: &mut Painter, layout: &Layout, map: &Map, who: &Someone) {
+    let (player, name) = (who.player, &who.character.name);
+    let at = map.mark_on_screen(layout, player.pos.xz().raw());
+    let Some(edge) = at_edge(layout.size, at) else {
+        paint_name(ui, at + Vec2::Y * UNDER, name);
+        return arrow(ui, at, ahead(player), OTHERS);
+    };
+    paint_name(ui, name_at_edge(layout.size, edge, name), name);
+    let way = (at - edge).normalize_or(Vec2::Y);
+    for (size, color) in [(1.0, DARK), (0.6, OTHERS)] {
+        let point = |forward: f32, right: f32| edge + (way * forward + way.perp() * right) * size;
+        // Flat at the back, unlike those who are right there.
+        ui.quad([point(12.0, 0.0), point(-6.0, 6.5), point(-6.0, 0.0), point(-6.0, -6.5)], None, color);
     }
 }
 
@@ -1275,6 +1339,38 @@ mod tests {
         assert!(under.distance(map.at(&layout, map.cursor)) < 0.01);
         map.zoom(&layout, 1);
         assert!(under.distance(map.at(&layout, map.cursor)) < 0.01);
+    }
+
+    #[test]
+    fn who_is_past_the_edge_is_shown_at_it_on_the_way_there() {
+        let size = Vec2::new(1000.0, 600.0);
+        for p in [size / 2.0, Vec2::new(20.0, 580.0), Vec2::new(980.0, 20.0)] {
+            assert_eq!(at_edge(size, p), None);
+        }
+        assert_eq!(at_edge(size, Vec2::new(9000.0, 300.0)), Some(Vec2::new(1000.0 - MARGIN, 300.0)));
+        assert_eq!(at_edge(size, Vec2::new(500.0, -900.0)), Some(Vec2::new(500.0, MARGIN)));
+        let slanted = at_edge(size, Vec2::new(500.0 + 2000.0, 300.0 + 1000.0)).unwrap();
+        assert!((slanted - Vec2::new(1000.0 - MARGIN, 300.0 + 243.0)).length() < 0.01, "it's {slanted}");
+
+        // Not under the time or the vitals.
+        assert!(at_edge(size, Vec2::new(9000.0, -4500.0)).unwrap().y > hud::TIME);
+        assert!(at_edge(size, Vec2::new(-8000.0, 5100.0)).unwrap().y < 600.0 - hud::VITALS.y);
+    }
+
+    #[test]
+    fn names_at_the_edge_are_on_the_screen_and_clear_of_the_vitals() {
+        let size = Layout::new((560, 400)).size;
+        let name = "W".repeat(taiga_sim::character::LONGEST_NAME);
+        let half = name.len() as f32 * LETTER / 2.0;
+        for i in 0..64 {
+            let way = Vec2::from_angle(i as f32 / 64.0 * std::f32::consts::TAU);
+            let edge = at_edge(size, size / 2.0 + way * 5000.0).unwrap();
+            let top = name_at_edge(size, edge, &name);
+            assert!(top.x - half >= 2.0 && top.x + half <= size.x - 2.0, "{edge} {top}");
+            assert!(top.y >= 2.0 && top.y + LETTER <= size.y - 2.0, "{edge} {top}");
+            let is_over_vitals = edge.x < hud::VITALS.x && top.y + LETTER > size.y - hud::VITALS.y;
+            assert!(!is_over_vitals, "{edge} {top}");
+        }
     }
 
     #[test]

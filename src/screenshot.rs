@@ -3,7 +3,7 @@
 use crate::SEED;
 use crate::book::Book;
 use crate::cold::Cold;
-use crate::hud::{self, Open, Screen};
+use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
 use crate::render::{Renderer, open_gpu};
@@ -16,6 +16,7 @@ use crate::thermal::Thermal;
 use std::time::{Duration, Instant};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
+use taiga_sim::character::Feature;
 use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
@@ -30,7 +31,9 @@ use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::trains::{ENGINE, Link, Motor};
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Waypoint};
+use taiga_sim::{
+    Action, Animal, Block, Character, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Waypoint,
+};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
@@ -141,6 +144,8 @@ pub struct Options {
     /// Other players: where, which way they look, in degrees, how high they stand if it isn't on top, what they're doing,
     /// and what they have on and hold.
     friends: Vec<([f32; 4], Option<f32>, Input, Vec<Item>)>,
+    /// Who those are, in the same order, and after them, the player.
+    characters: Vec<Character>,
     friends_do: Option<f32>,
     /// Where a sled is, which way its front is, in degrees, and how many crates of logs are on it. The first of `animals`
     /// pulls it, if there are any.
@@ -169,6 +174,8 @@ pub struct Options {
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
     animals_milk: Option<f32>,
+    /// What those are called, in order. Then they're tame.
+    animals_named: Vec<String>,
     /// The log that those have in their mouths.
     animals_carry: Option<Block>,
     /// Whether those are asleep.
@@ -298,6 +305,16 @@ impl Options {
                         options.friends.push((numbers.try_into().ok()?, height, input, has));
                     }
                 }
+                // Like `Ada,Light,Long,Red,None,Green,Brown;Olaf`: names, and what's chosen of `Feature::ALL`.
+                "--characters" => {
+                    for character in value.split(';') {
+                        let mut parts = character.split(',');
+                        let mut made = Character::default();
+                        made.type_in(parts.next()?);
+                        Feature::ALL.into_iter().zip(parts).for_each(|(feature, name)| made.pick(feature, name));
+                        options.characters.push(made);
+                    }
+                }
                 "--friends-do" => options.friends_do = Some(value.parse().ok()?),
                 "--friends-cast" => options.friends_cast = Some(value.parse().ok()?),
                 "--boats" => options.boats = value.split(';').map(Moored::parse).collect::<Option<_>>()?,
@@ -350,6 +367,7 @@ impl Options {
                     options.dragons_attack = Some(Attack { strike: Strike::named(strike)?, time, way });
                 }
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
+                "--animals-named" => options.animals_named = value.split(',').map(Into::into).collect(),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-carry" => options.animals_carry = Some(Block::named(value)?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
@@ -450,6 +468,8 @@ impl Options {
                         "play" => Screen::Playing,
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
+                        // Of what's looked at.
+                        "naming" => Screen::Naming(Naming::default()),
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
@@ -515,6 +535,7 @@ impl Options {
                             });
                             Screen::Menu(menu)
                         }
+                        "character" => Screen::Menu(Menu::new(Page::Character { paused: false }, Settings::default())),
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
                         "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
@@ -530,6 +551,9 @@ impl Options {
         }
         if let Some(Screen::Menu(menu)) = &mut options.hud {
             menu.settings = options.settings;
+            if let Some(character) = options.characters.first() {
+                menu.character = character.clone();
+            }
         }
         (!options.file.is_empty()).then_some(options)
     }
@@ -683,6 +707,21 @@ impl Viewer {
         for question in self.renderer.ask(&self.seen) {
             self.renderer.learn(&sim.answer(&question));
         }
+        self.renderer.finish_uploads();
+    }
+
+    /// Let time pass until everything is loaded, and then wait until it's drawn. Something always changes somewhere, so
+    /// if time went on, it could take minutes for all of it to be drawn at once.
+    fn load(&mut self, sim: &mut Sim) {
+        loop {
+            sim.tick(&Input::default());
+            self.update(sim);
+            if sim.world.is_settled() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.settle(sim);
     }
 
     /// Wait until everything is drawn as it is now.
@@ -767,14 +806,7 @@ pub fn take(options: &mut Options) {
     let mut renderer = Renderer::new(device.clone(), queue.clone(), &seen.world.land, FORMAT, width, height);
     renderer.settings = options.settings;
     let mut viewer = Viewer { renderer, teller: Teller::default(), seen };
-    loop {
-        sim.tick(&Input::default());
-        viewer.update(&sim);
-        if sim.world.is_settled() && viewer.renderer.is_settled() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    viewer.load(&mut sim);
     if let Some((kind, (x, z))) = options.burrow {
         let near = glam::Vec3::new(x, sim.player.pos.y, z);
         let (start, bed) = sim.settle(kind, near.into()).expect("there's no place for a burrow");
@@ -787,14 +819,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some(layers) = options.snow {
         sim.world.add_snow(layers);
-        loop {
-            sim.tick(&Input::default());
-            viewer.update(&sim);
-            if viewer.renderer.is_settled() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        viewer.load(&mut sim);
     }
     put(&mut sim, &options.put);
     for &(item, count, at) in &options.store {
@@ -961,6 +986,10 @@ pub fn take(options: &mut Options) {
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
     }
+    for (i, name) in options.animals_named.iter().enumerate() {
+        sim.animals.all[i].life.tame = true;
+        sim.give_name(i, name);
+    }
     if let Some([x, z, yaw, crates]) = options.sled {
         let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
         let mut sled = Sled::at(glam::Vec3::new(x, y, z), yaw.to_radians());
@@ -989,6 +1018,9 @@ pub fn take(options: &mut Options) {
         // Until they've turned along with the rails.
         pass(&mut sim, 0.1);
     }
+    if let Some(character) = options.characters.get(options.friends.len()) {
+        sim.act(&Action::Become(character.clone()));
+    }
     for (n, ([x, z, yaw, pitch], height, _, has)) in options.friends.iter().enumerate() {
         let id = PlayerId(n as u64 + 1);
         sim.join(id);
@@ -996,6 +1028,9 @@ pub fn take(options: &mut Options) {
             let ground = sim.world.prepare(x.floor() as i32, z.floor() as i32);
             sim.player = Player::at(glam::Vec3::new(*x, height.unwrap_or(ground.y), *z));
             sim.player.look(yaw.to_radians(), pitch.to_radians());
+            if let Some(character) = options.characters.get(n) {
+                sim.act(&Action::Become(character.clone()));
+            }
             // So that they can eat.
             sim.vitals.food = 50.0;
             for &item in has {
@@ -1105,8 +1140,7 @@ pub fn take(options: &mut Options) {
 
     let texture = picture(&device, (width, height));
     if let Some(items) = &options.chest {
-        let chest =
-            sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p).map(Block::in_spruce) == Some(Block::Chest));
+        let chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p).is_some_and(Block::is_chest));
         sim.open_chest = chest.map(taiga_sim::OpenChest::At);
         assert!(sim.open_chest.is_some(), "there's no chest");
         for &(item, count) in items {
@@ -1129,8 +1163,12 @@ pub fn take(options: &mut Options) {
         }
         map.bed = sim.bed();
         while !viewer.renderer.update_map(map, &viewer.seen) {
+            viewer.renderer.finish_uploads();
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    if let Some(Screen::Naming(naming)) = &mut options.hud {
+        *naming = Naming::of(&sim).expect("no animal is looked at that can be named");
     }
     viewer.update(&sim);
     if let Some((count, speed)) = options.frames {

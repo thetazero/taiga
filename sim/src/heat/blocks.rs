@@ -16,9 +16,9 @@ pub(super) const SWEEP: f32 = 1.0;
 pub(super) const MARGIN: i32 = 5;
 const KEPT: u32 = 1000;
 /// How many sweeps there are between looking whether one that's near no room is as warm by now as if it had never been, give
-/// or take so many degrees. Then it isn't kept. Trees and the ground are up to 2 degrees behind the weather by themselves.
+/// or take so many degrees. Then it isn't kept. Trees are up to about 5 degrees behind the weather by themselves.
 const LOOKS: u32 = 60;
-const SETTLED: f32 = 3.0;
+const SETTLED: f32 = 5.0;
 
 /// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees. What's colder is less than 0, as an `i32`.
 pub(super) fn pack(temperature: f32) -> u32 {

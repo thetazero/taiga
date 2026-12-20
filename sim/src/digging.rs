@@ -52,7 +52,7 @@ impl Block {
     pub(crate) fn tier(self) -> Tier {
         use Block::*;
         let is_stone = self.is_stone()
-            || matches!(self.whole(), StoneBricks | StoneWall | Mill)
+            || matches!(self.whole(), StoneBricks | StoneWall | StoneChest | StoneCrate | Mill)
             || self.is_ore()
             || self.is_spring()
             || self.in_engine();
@@ -299,7 +299,19 @@ mod tests {
         ] {
             assert!(Kind::ALL.iter().all(|&kind| digs(kind, block) == (kind == Kind::CaveSpider)), "{block:?}");
         }
-        for block in [Stone, StoneBricks, StoneSlab, StoneWall, IronOre, Spring, SmallEngine, EnginePart, Mill] {
+        for block in [
+            Stone,
+            StoneBricks,
+            StoneSlab,
+            StoneWall,
+            IronOre,
+            Spring,
+            SmallEngine,
+            EnginePart,
+            StoneChest,
+            StoneCrate,
+            Mill,
+        ] {
             assert!(Kind::ALL.iter().all(|&kind| !digs(kind, block)), "{block:?}");
         }
         let gnawers = [Kind::Beaver, Kind::CaveSpider];

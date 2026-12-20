@@ -24,6 +24,7 @@ mod carcasses;
 mod cave_life;
 pub mod caves;
 mod chairs;
+pub mod character;
 pub mod charcoal;
 pub mod chests;
 pub mod chunk;
@@ -38,6 +39,7 @@ pub mod craters;
 pub mod crops;
 pub mod depths;
 mod digging;
+mod doze;
 pub mod dragons;
 pub mod driving;
 mod drops;
@@ -78,6 +80,7 @@ mod metal;
 pub mod methods;
 mod milk;
 mod mountains;
+mod names;
 mod nearby;
 pub mod nests;
 pub(crate) mod net;
@@ -94,6 +97,7 @@ pub mod rails;
 mod raptors;
 mod reeds;
 pub mod regions;
+mod rest;
 pub mod rivers;
 pub mod rock;
 pub mod rules;
@@ -117,6 +121,7 @@ mod store;
 pub mod stress;
 pub mod sun;
 pub mod tables;
+pub mod tally;
 mod tame;
 mod terrain;
 pub mod torches;
@@ -143,6 +148,7 @@ pub use action::{Action, Move};
 pub use animals::{Animal, Animals};
 pub use block::Block;
 pub use boats::Boat;
+pub use character::Character;
 pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
@@ -187,6 +193,7 @@ use crate::populations::Populations;
 use crate::ways::WaysNow;
 use glam::{IVec2, IVec3};
 use heat::Warm;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Simulation steps per second.
@@ -217,6 +224,7 @@ pub struct Sim {
     pub world: World,
     /// Whose turn it is. What's their own is here: see `players`.
     pub id: PlayerId,
+    pub character: Character,
     /// Whether nobody's here, so that it's only the turn of who left last. No time may go by then.
     is_empty: bool,
     /// Whether time goes by even if the only one here is dead, as on a separate server.
@@ -238,6 +246,8 @@ pub struct Sim {
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
+    /// What players call tame ones, by their `Life::id`.
+    pub(crate) names: BTreeMap<u32, String>,
     /// Where animals can go, in all of the world.
     pub ways: WaysNow,
     /// How many of them there are in all of it.
@@ -358,6 +368,7 @@ impl Sim {
         // What's a player's own is as for anyone who's new.
         let Person {
             id,
+            character,
             vitals,
             since_hurt,
             hurt_by,
@@ -390,6 +401,7 @@ impl Sim {
         Self {
             world,
             id,
+            character,
             is_empty: false,
             goes_on: false,
             rules: Rules::default(),
@@ -404,6 +416,7 @@ impl Sim {
             heat: Heat::default(),
             hands,
             animals,
+            names: BTreeMap::new(),
             ways,
             populations,
             bolts: Vec::new(),
@@ -488,6 +501,7 @@ impl Sim {
             false if sim.player.is_spectating() => {}
             false => sim.lie_still(),
         });
+        self.let_doze();
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
@@ -563,6 +577,7 @@ impl Sim {
             sim.wake();
         });
         self.each(Self::notice_move);
+        self.bring_back();
     }
 
     fn tick_heat(&mut self, dt: f32) {
@@ -765,8 +780,7 @@ impl Sim {
     fn warm(&self) -> impl Iterator<Item = Warm> {
         let players = self.those_up().flat_map(|p| {
             let head = p.player.head();
-            let body =
-                Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false, wild: false };
+            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false };
             // Held up next to the head.
             let at = p.player.pos + glam::Vec3::Y * 1.5;
             let (heat, smoke) = (p.inventory.torch_heat(), p.inventory.torch_smoke());
@@ -775,37 +789,23 @@ impl Sim {
         });
         let torches = self.torches.iter().map(|(&p, t)| {
             let flame = Some(p.as_vec3() + 0.5);
-            Warm {
-                pos: p,
-                heat: t.heat(),
-                flame: flame.map(Point::from),
-                smoke: t.smoke(),
-                in_burrow: false,
-                wild: false,
-            }
+            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), smoke: t.smoke(), in_burrow: false }
         });
         let on_tables = self.candles_on_tables().map(|(pos, at, candle)| {
             let flame = Some(Point::from(at));
-            Warm { pos, heat: candle.heat(), flame, smoke: candle.smoke(), in_burrow: false, wild: false }
+            Warm { pos, heat: candle.heat(), flame, smoke: candle.smoke(), in_burrow: false }
         });
         let torches = torches.chain(on_tables);
         let burrows: PlaceSet<IVec3> = self.animals.burrows.iter().flat_map(|b| b.way.iter().copied()).collect();
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);
-            Warm {
-                pos,
-                heat: a.kind.heat() * a.life.size(a.kind),
-                flame: None,
-                smoke: 0.0,
-                in_burrow,
-                wild: !a.life.tame,
-            }
+            Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
         let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
         let engines = self.engine_heat().map(|(pos, heat, burns)| {
             let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            Warm { pos, heat, flame, smoke: burns, in_burrow: false, wild: false }
+            Warm { pos, heat, flame, smoke: burns, in_burrow: false }
         });
         players.chain(torches).chain(animals).chain(colds).chain(engines).filter(|w| w.heat != 0.0)
     }

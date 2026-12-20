@@ -155,6 +155,8 @@ pub struct Camera {
     pub torches: [Vec4; friends::TORCHES],
     /// Other players, animals, and what those throw.
     pub creatures: Vec<Vertex>,
+    /// What other players are called, over their heads.
+    pub names: Vec<(Vec3, String)>,
     /// What's in crates, and lying around, sleds, boats, lines, what turns, sparks, trees that are falling, and bees.
     pub items: Vec<Vertex>,
     /// What keeps water from being seen inside of boats.
@@ -217,6 +219,11 @@ impl Camera {
             firelight: lights.at(eye).fire,
             torches: friends::torches(sim, seen_from, playing, t),
             creatures: [friends::paint(sim, lights, seen_from, t), dragons::bolts(sim, lights, t)].concat(),
+            names: friends::names(sim, seen_from, t)
+                .into_iter()
+                .chain(if playing { needs::names(sim, seen_from, t) } else { Vec::new() })
+                .map(|(from_eye, name)| (eye + from_eye, name))
+                .collect(),
             items: [
                 crates::paint(sim, lights, seen_from),
                 drops::paint(sim, lights, seen_from, t),
@@ -760,6 +767,13 @@ impl Renderer {
         self.cartographer.is_settled()
     }
 
+    /// Let go of the memory that went into updates, when nothing is drawn after them. Otherwise wgpu keeps all that was
+    /// written to the GPU, and all buffers that were replaced since, until the next frame.
+    pub fn finish_uploads(&self) {
+        self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Poll).expect("the GPU failed");
+    }
+
     /// Whether every chunk that can be drawn, will be.
     pub fn is_settled(&self) -> bool {
         let near = self.meshing.is_empty() && self.stale.is_empty() && self.near_settled;
@@ -792,6 +806,10 @@ impl Renderer {
         };
         let animals = animals::paint(sim, &self.lights, t, is_seen);
         camera.creatures.extend(animals);
+        // Nor can names be read where snow hides who has them.
+        let mut names = std::mem::take(&mut camera.names);
+        names.retain(|&(at, _)| !camera.is_hidden((at, at)));
+        camera.names = names;
         camera
     }
 
@@ -799,7 +817,7 @@ impl Renderer {
     pub fn show(&mut self, target: &wgpu::TextureView, camera: &Camera, sim: &Sim, screen: Option<&hud::Screen>) {
         let told = self.told(sim);
         self.draw(target, camera, |size, view| {
-            screen.map_or_else(Vec::new, |screen| hud::paint(sim, screen, size, view, told))
+            screen.map_or_else(Vec::new, |screen| hud::paint(sim, screen, size, view, &camera.names, told))
         });
     }
 

@@ -1,4 +1,6 @@
 use crate::chairs::SEAT;
+use crate::chests::CHEST_HOLDS;
+use crate::food::{CRATE_HOLDS, STONE_HOLDS};
 use crate::torches::TorchKind;
 use crate::{COALS, FADES, Item};
 use glam::{IVec3, Vec3};
@@ -711,6 +713,10 @@ blocks! {
     ThatchTopSlab = "upper thatch slab",
     /// It grows on the floors of caves.
     CaveFungus = "cave fungus",
+    /// Like a wooden one, but rats can't get into it.
+    StoneChest = "stone chest",
+    /// The same, for a crate.
+    StoneCrate = "stone crate",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1362,7 +1368,28 @@ impl Block {
     /// Whether things can be put in or on it: in a mill, only while an axle drives it.
     pub fn holds_things(self) -> bool {
         use Block::*;
-        matches!(self.in_spruce(), Crate | Rack | Chest | Cast | Pot | Mill)
+        matches!(self.in_spruce(), Rack | Cast | Pot | Mill) || self.is_crate() || self.is_chest()
+    }
+
+    /// Whether it holds a lot of one kind of thing, which is in `Sim::crates`.
+    pub fn is_crate(self) -> bool {
+        matches!(self.in_spruce(), Block::Crate | Block::StoneCrate)
+    }
+
+    /// Whether it holds many kinds of things, which are in `Sim::chests`.
+    pub fn is_chest(self) -> bool {
+        matches!(self.in_spruce(), Block::Chest | Block::StoneChest)
+    }
+
+    /// Whether it's a crate or a chest of stone. Rats can't get into those, and they're too heavy for sleds and boats.
+    pub fn is_stone_store(self) -> bool {
+        matches!(self, Block::StoneCrate | Block::StoneChest)
+    }
+
+    /// The weight of what fits in a crate or a chest. That of planks is 1.
+    pub fn capacity(self) -> f32 {
+        let of_wood = if self.is_chest() { CHEST_HOLDS } else { CRATE_HOLDS };
+        if self.is_stone_store() { of_wood * STONE_HOLDS } else { of_wood }
     }
 
     pub fn is_table(self) -> bool {

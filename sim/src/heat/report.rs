@@ -97,7 +97,7 @@ impl Site {
     }
 
     fn pass(&mut self, seconds: u32, heat: f32) {
-        let warm = [Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false, wild: false }];
+        let warm = [Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false }];
         for _ in 0..seconds {
             let fires = self.fires.iter().map(|&p| (p, self.burns));
             self.heat.tick(&self.world, &[self.inside()], std::iter::empty(), fires, &warm, &self.weather, 1.0);

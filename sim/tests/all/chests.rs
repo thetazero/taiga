@@ -53,6 +53,19 @@ fn nothing_goes_into_a_chest_that_someone_just_broke() {
 }
 
 #[test]
+fn a_stone_chest_holds_a_fifth_more_than_a_wooden_one() {
+    let held = [Block::Chest, Block::StoneChest].map(|block| {
+        let (mut sim, p) = opened();
+        sim.world.set(p, block);
+        sim.inventory.add(PLANKS, 50);
+        send(&mut sim, 0);
+        assert_eq!(sim.inventory_and_chest().chest_filled(), 1.0);
+        in_chest(&sim, p, 0)
+    });
+    assert_eq!(held, [Some((PLANKS, 10)), Some((PLANKS, 12))]);
+}
+
+#[test]
 fn a_chest_holds_many_kinds_up_to_a_weight() {
     let (mut sim, p) = opened();
     for (item, count) in [(Item::Stick, 20), (Item::Rock, 5), (Item::Hatchet, 2), (PLANKS, 50)] {

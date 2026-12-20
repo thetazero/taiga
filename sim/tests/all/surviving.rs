@@ -1072,10 +1072,7 @@ fn cabin_with(inside: bool, fill: impl Fn(&mut Sim, IVec3)) -> f32 {
 fn animals(kind: Kind, count: usize) -> impl Fn(&mut Sim, IVec3) {
     move |sim, feet| {
         for _ in 0..count {
-            // Wild ones only warm rooms that matter to someone.
-            let mut animal = Animal::at(kind, feet.as_vec3() + Vec3::new(1.5, 0.0, 1.5));
-            animal.life.tame = true;
-            sim.animals.all.push(animal);
+            sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::new(1.5, 0.0, 1.5)));
         }
     }
 }

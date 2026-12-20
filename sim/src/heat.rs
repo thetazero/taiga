@@ -44,7 +44,7 @@ use blocks::{Blocks, CELLS, SWEEP, Section, cells, pack, section_of, settled, un
 use flames::{Flame, Hits, RADIATED};
 use glam::IVec3;
 use passing::material;
-use rooms::{NoRooms, behind_walls, survey};
+use rooms::{Found, Surveys, behind_walls};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -68,17 +68,8 @@ pub(crate) struct Warm {
     pub flame: Option<Point>,
     /// How much smoke it makes, next to a campfire.
     pub smoke: f32,
+    /// Frost walkers don't notice what's in one.
     pub in_burrow: bool,
-    /// Whether it's a wild animal.
-    pub wild: bool,
-}
-
-impl Warm {
-    /// Whether what's around it is simulated just because it's there. There are too many burrows and wild animals for that:
-    /// those only warm rooms that matter to someone.
-    fn matters(&self) -> bool {
-        !self.in_burrow && !self.wild
-    }
 }
 
 /// How warm it is where a player is, and why.
@@ -143,7 +134,7 @@ pub struct Heat {
     sheltered: Vec<IVec3>,
     /// Seconds since the last sweep.
     unswept: f32,
-    no_rooms: NoRooms,
+    surveys: Surveys,
     /// Rooms with smoke whose land isn't there now. It's back in them once that is.
     away: Vec<Room>,
 }
@@ -163,7 +154,7 @@ impl Default for Heat {
             sunlit: HashMap::default(),
             sheltered: Vec::new(),
             unswept: 0.0,
-            no_rooms: NoRooms::default(),
+            surveys: Surveys::default(),
             away: Vec::new(),
         }
     }
@@ -257,18 +248,11 @@ impl Heat {
             })
             .collect();
         let smoky = self.smoky_rooms(world);
-        let no_rooms = &mut self.no_rooms;
-        no_rooms.pass();
-        let mut find = |start: IVec3, rooms: &mut Vec<Room>| {
-            if let Some(i) = rooms.iter().position(|r| r.cells.contains(&start)) {
-                return Some(i);
-            }
-            rooms.push(no_rooms.survey(world, start)?);
-            Some(rooms.len() - 1)
-        };
-        let mut rooms = Vec::new();
+        let surveys = &mut self.surveys;
+        surveys.pass();
+        let mut found = Found::default();
         for &head in heads {
-            find(head, &mut rooms);
+            found.add(surveys, world, head);
         }
         self.flames.clear();
         let mut open_fires = Vec::new();
@@ -276,11 +260,11 @@ impl Heat {
             let Some(block) = world.at(fire).filter(|b| b.fire() > 0.0) else { continue };
             let heat = FIRE_HEAT * block.fire();
             self.flames.push(Flame { at: Point::from(fire.as_vec3() + 0.5), radiates: RADIATED * heat * burns });
-            if let Some(i) = find(fire, &mut rooms) {
+            if let Some(room) = found.add(surveys, world, fire) {
                 // What it gives off otherwise is already counted.
-                rooms[i].heat += (1.0 - RADIATED) * heat * (burns - 1.0);
+                room.heat += (1.0 - RADIATED) * heat * (burns - 1.0);
                 if block.has_flames() {
-                    rooms[i].add_smoke(fire, burns - 1.0);
+                    room.add_smoke(fire, burns - 1.0);
                 }
             } else {
                 open_fires.push(fire);
@@ -289,72 +273,43 @@ impl Heat {
         let flames = warm.iter().filter_map(|w| Some(Flame { at: w.flame?, radiates: RADIATED * w.heat }));
         self.flames.extend(flames.filter(|f| world.at(f.at.floor().as_ivec3()).is_some()));
         for start in left {
-            find(start, &mut rooms);
+            found.add(surveys, world, start);
         }
         for old in &smoky {
             // There may be a wall through it by now. If it's open to the sky, there's no need to ask for each cell.
             let air = old.smoky.iter().filter(|&&p| world.at(p).is_some_and(|b| material(b).is_none()));
-            air.copied().take_while(|&p| find(p, &mut rooms).is_some()).for_each(drop);
+            air.copied().take_while(|&p| found.add(surveys, world, p).is_some()).for_each(drop);
         }
-        let (matter, others): (Vec<&Warm>, Vec<_>) = warm.iter().partition(|w| w.matters());
-        for w in matter.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
-            if let Some(i) = find(w.pos, &mut rooms) {
-                rooms[i].heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
+        for w in warm.iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
+            if let Some(room) = found.add(surveys, world, w.pos) {
+                room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
                 if w.smoke > 0.0 {
-                    rooms[i].add_smoke(w.pos, w.smoke);
+                    room.add_smoke(w.pos, w.smoke);
                 }
             } else if w.flame.is_some() && w.heat.abs() > TORCH_HEAT {
                 // Torches hardly matter to what's around them.
                 open_fires.push(w.pos);
             }
         }
-        for w in others {
-            if let Some(room) = rooms.iter_mut().find(|r| r.cells.contains(&w.pos)) {
-                room.heat += w.heat;
-            }
-        }
         self.unswept += dt;
         if self.unswept >= SWEEP {
-            self.sheltered = grows.filter(|&p| world.at(p).is_some() && is_indoors(world, p)).collect();
+            self.sheltered = grows.filter(|&p| world.at(p).is_some()).collect();
         }
-        let mut open = PlaceSet::default();
-        self.sheltered.retain(|&p| {
-            if rooms.iter().any(|r| r.cells.contains(&p)) {
-                return true;
-            }
-            if open.contains(&p) {
-                return false;
-            }
-            match survey(world, p) {
-                Ok(room) => rooms.push(room),
-                Err(cells) => {
-                    open.extend(cells);
-                    return false;
-                }
-            }
-            true
-        });
-        self.main_rooms = rooms.len();
+        self.sheltered.retain(|&p| found.add(surveys, world, p).is_some());
+        self.main_rooms = found.rooms.len();
         if self.unswept >= SWEEP {
             self.behind.clear();
-            let mut not_rooms = PlaceSet::default();
-            for start in behind_walls(world, &rooms) {
-                if not_rooms.contains(&start) || rooms.iter().any(|r| r.cells.contains(&start)) {
-                    continue;
-                }
-                match survey(world, start) {
-                    Ok(room) => {
-                        rooms.push(room);
-                        self.behind.push(start);
-                    }
-                    Err(cells) => not_rooms.extend(cells),
+            for start in behind_walls(world, &found.rooms) {
+                if found.at(start).is_none() && found.add(surveys, world, start).is_some() {
+                    self.behind.push(start);
                 }
             }
         } else {
             for &start in self.behind.iter().filter(|&&p| world.at(p).is_some_and(lets_air_by)) {
-                find(start, &mut rooms);
+                found.add(surveys, world, start);
             }
         }
+        let mut rooms = found.rooms;
         self.blocks.cover(world, &rooms, &open_fires, weather);
         for room in &mut rooms {
             // The air that was already in a room keeps its temperature; the rest came from outside.
@@ -590,17 +545,17 @@ mod tests {
     }
 
     #[test]
-    fn a_wild_animal_only_warms_a_room_that_matters_to_someone() {
+    fn what_an_animal_is_in_is_a_room_like_any_other() {
         let (sim, pos) = closed();
-        let animal = |wild| [Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow: false, wild }];
-        let rooms = |heads: &[IVec3], warm: &[Warm]| {
+        for in_burrow in [false, true] {
             let mut heat = Heat::default();
-            pass(&mut heat, &sim, 1, heads, warm);
-            (heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), heat.blocks.sections.is_empty())
-        };
-        assert_eq!(rooms(&[], &animal(true)), (vec![], true));
-        assert_eq!(rooms(&[], &animal(false)), (vec![5.0], false));
-        assert_eq!(rooms(&[pos], &animal(true)), (vec![5.0], false), "with a player in there");
+            pass(&mut heat, &sim, 5, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
+            assert_eq!(heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), [5.0]);
+            let wall = pos + IVec3::X * 2;
+            let warmer =
+                |p: IVec3| heat.temperature(&sim.world, &sim.weather(), p) - sim.weather().outdoors(p.as_vec3());
+            assert!(warmer(pos) > warmer(wall) && warmer(wall) > 0.0, "{} and {}", warmer(pos), warmer(wall));
+        }
     }
 
     #[test]

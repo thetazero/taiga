@@ -540,6 +540,8 @@ pub struct Inventory {
     food: HashMap<Item, Pile>,
     /// How many of the slots things get to by themselves.
     size: usize,
+    /// The weight of what fits in it, if it's the open chest.
+    pub(crate) holds: f32,
     /// The open chest, while things are moved: see `Sim::with_chest`.
     pub(crate) chest: Option<Box<Inventory>>,
 }
@@ -554,6 +556,7 @@ impl Default for Inventory {
             spilled: Vec::new(),
             food: HashMap::default(),
             size: SLOTS,
+            holds: CHEST_HOLDS,
             chest: None,
         }
     }
@@ -568,6 +571,11 @@ impl Inventory {
     /// What's in the open chest.
     pub fn chest(&self) -> Option<&Inventory> {
         self.chest.as_deref()
+    }
+
+    /// How full the open chest is by weight, 0 to 1.
+    pub fn chest_filled(&self) -> f32 {
+        self.chest().map_or(0.0, |chest| (chest.weight() / chest.holds).min(1.0))
     }
 
     /// What's in a slot, which can be the open chest's.
@@ -904,7 +912,7 @@ impl Inventory {
                 + self.bait_weight(slot)
         };
         let heavier = weight(own) - weight(theirs);
-        if heavier > 0.0 && chest.weight() + heavier > CHEST_HOLDS + 0.001 {
+        if heavier > 0.0 && chest.weight() + heavier > chest.holds + 0.001 {
             return;
         }
         let on_rods = [self.take_bait(own), self.take_bait(theirs)];
@@ -969,7 +977,7 @@ impl Inventory {
     /// How many more of an item the open chest can hold.
     fn room_in_chest(&self, item: Item) -> u32 {
         // Not one less for rounding.
-        let room = |chest: &Inventory| (CHEST_HOLDS - chest.weight()) / Item::put_out(item).weight() + 0.01;
+        let room = |chest: &Inventory| (chest.holds - chest.weight()) / Item::put_out(item).weight() + 0.01;
         self.chest().map_or(0, |chest| room(chest).max(0.0) as u32)
     }
 
@@ -1699,6 +1707,8 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Mill), 1),
         needs: &[(Any(&STONES), 2), (One(Item::Stick), 1)],
     },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::StoneChest), 1), needs: &[(Any(&STONES), 4)] },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::StoneCrate), 1), needs: &[(Any(&STONES), 4)] },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Bellows), 1),

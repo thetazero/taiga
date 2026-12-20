@@ -5,7 +5,7 @@ use crate::hand;
 use crate::held::{self, Held};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex};
-use crate::{climbing, fishing, thermal};
+use crate::{climbing, fishing, textures, thermal};
 use glam::{IVec3, Mat3, Quat, Vec3, Vec4};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use taiga_sim::heading::{self, angle};
@@ -15,6 +15,9 @@ use taiga_sim::{Item, Point, Sim, Sled, Someone, TICK};
 
 /// How far away they're drawn, in blocks.
 const SEEN: f32 = 200.0;
+/// The same of their names, and how far those are above the feet.
+const NAMED: f32 = 48.0;
+const NAME: f32 = 2.05;
 /// How many torches in hands give light at once.
 pub const TORCHES: usize = 4;
 
@@ -278,7 +281,8 @@ fn mix(from: f32, to: f32, part: f32) -> f32 {
     from + (to - from) * part
 }
 
-fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
+/// Those who are there to be seen, however far away.
+pub fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
     sim.others().filter(|p| !p.is_dead && !p.player.is_spectating())
 }
 
@@ -294,6 +298,17 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     out
 }
 
+/// The names of those the eye can see, and where they go: over their heads, from the eye.
+pub fn names(sim: &Sim, eye: Point, t: f32) -> Vec<(Vec3, String)> {
+    let named = seen(sim).filter(|who| !who.character.name.is_empty() && who.player.pos.distance(eye) < NAMED);
+    let placed = named.filter_map(|who| {
+        let pose = Pose::of(sim, &who, t);
+        let [face, over] = [FACE, NAME].map(|up| Point::from(pose.place(Limb::Head, Vec3::Y * up)));
+        sim.is_clear(eye, face).then(|| (over - eye, who.character.name.clone()))
+    });
+    placed.collect()
+}
+
 /// `is_me` is whether it's the player, who's looking out of their own head.
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, is_me: bool, t: f32) {
     let pose = Pose::of(sim, who, t);
@@ -301,17 +316,18 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, i
     let lit = Lit::at(sim, lights, middle.floor().as_ivec3(), middle);
     let start = out.len();
     if is_me {
-        figure::paint_body(out, who.inventory, lit, |limb, p| pose.place(limb, p));
+        figure::paint_body(out, who.character, who.inventory, lit, |limb, p| pose.place(limb, p));
     } else {
-        figure::paint(out, who.inventory, lit, |limb, p| pose.place(limb, p));
+        figure::paint(out, who.character, who.inventory, lit, |limb, p| pose.place(limb, p));
     }
     // They're closed in sleep.
     if who.sleep.is_none() {
         // Just in front of the face, or they'd flicker.
         figure::paint_eyes(out, lit, |p| pose.place(Limb::Head, p + Vec3::Z * 0.005));
     }
+    let skin = textures::skin(who.character.skin);
     for vertex in &mut out[start..] {
-        let is_bare = vertex.layer() == crate::textures::FACE;
+        let is_bare = vertex.layer() == skin;
         vertex.level[3] = if is_bare { thermal::BODY } else { thermal::MITTEN };
     }
     if who.sleep.is_none() {
@@ -395,7 +411,7 @@ mod tests {
     use super::*;
     use crate::light::Level;
     use taiga_sim::FLAT_SIDES;
-    use taiga_sim::{CLOTHES, FUR_CLOTHES, Inventory, Item, Metal, sleep_eye};
+    use taiga_sim::{CLOTHES, Character, FUR_CLOTHES, Inventory, Item, Metal, sleep_eye};
 
     #[test]
     fn a_head_turns_the_short_way_and_only_so_far() {
@@ -415,7 +431,7 @@ mod tests {
                     inventory.send_across(0);
                 }
                 let (pose, mut out) = (Pose::in_bed(head, way), Vec::new());
-                figure::paint_body(&mut out, &inventory, lit, |limb, p| pose.place(limb, p));
+                figure::paint_body(&mut out, &Character::default(), &inventory, lit, |limb, p| pose.place(limb, p));
                 assert!(!out.is_empty());
                 for vertex in out {
                     let from_eye = Vec3::from(vertex.pos) - sleep_eye(head);

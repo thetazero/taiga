@@ -13,9 +13,10 @@ use crate::nests::{Egg, HATCHES, Nest};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
 use crate::species::{Food, Site};
+use crate::tally::{Tally, Why};
 use crate::torus::wrap_cell;
 use crate::young::Life;
-use crate::{DAY, Flat, Land, heading};
+use crate::{DAY, Flat, Land, climate, heading};
 use glam::{IVec3, Vec2, Vec3Swizzles};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -247,6 +248,7 @@ pub struct Ecology {
     scout: Option<JoinHandle<Vec<(AreaPos, Scouted)>>>,
     /// Which kinds ate how much where that isn't really there, since this was last taken.
     pub(crate) ate: Vec<(Kind, Flat, f32)>,
+    pub tally: Tally,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
     random: Random,
@@ -279,6 +281,7 @@ impl Ecology {
             scouted_from: Vec::new(),
             scout: None,
             ate: Vec::new(),
+            tally: Tally::default(),
             last_id: 0,
             random,
         }
@@ -454,6 +457,9 @@ impl Ecology {
     /// Let one use up food, and eat what isn't really there. It goes and eats the rest by itself.
     fn feed(&mut self, animal: &mut Animal, around: &Around, time: f64) {
         let (autumn, winter) = (season(time) == Season::Autumn, season(time) == Season::Winter);
+        if animal.misses_meals(climate::hour(time)) {
+            return heal(animal);
+        }
         let (kind, at) = (animal.kind, animal.pos.xz());
         let species = kind.species();
         let uses = match &species.hibernates {
@@ -516,6 +522,9 @@ impl Ecology {
             mother.food -= young.costs;
             let (id, tame) = (self.name(&mut mother.life), mother.life.tame);
             let pos = mother.pos.xz();
+            if !tame && kind.nests().is_some() {
+                self.tally.note(kind, Why::Laid);
+            }
             match (kind.nests(), nest) {
                 (None, _) => {
                     born.push(Newborn { kind, pos, life: Life { age: 0.0, id: 0, mother: id, tame, milk: 0.0 } });
@@ -547,7 +556,8 @@ impl Ecology {
                 _ => nest.is_warm(time) || nest.place.is_none() && all.iter().any(is_near),
             };
             nest.eggs.iter_mut().for_each(|egg| egg.pass(warm, STEP));
-            nest.eggs.retain(|egg| !egg.is_bad());
+            let bad = nest.eggs.extract_if(.., |egg| egg.is_bad()).filter(|egg| !egg.tame).count();
+            self.tally.note_some(kind, Why::Spoiled, bad);
             for egg in nest.eggs.extract_if(.., |egg| egg.hatches(kind)) {
                 born.push((kind, pos, nest.mother, egg.tame));
             }
@@ -586,6 +596,7 @@ impl Ecology {
             let mut nest = Nest::new(kind, self.name(&mut bird.life), at);
             let count = 1 + (self.random.next() * USUALLY_LAID) as usize;
             nest.eggs = (0..count).map(|_| Egg::warmed(HATCHES * f64::from(self.random.next()))).collect();
+            self.tally.note_some(kind, Why::Found, count);
             self.nests.push(nest);
         }
     }
@@ -615,7 +626,7 @@ fn heal(animal: &mut Animal) {
 }
 
 /// Whether one goes for players that it smells from afar: hungry wolves, and bears that weren't fat enough to hibernate.
-fn wants_player(animal: &Animal, time: f64) -> bool {
+pub(crate) fn wants_player(animal: &Animal, time: f64) -> bool {
     let hungry = match animal.kind {
         Kind::Wolf => animal.food < HUNGRY,
         Kind::Bear => bear_is_desperate(animal.food, animal.hibernating, time),

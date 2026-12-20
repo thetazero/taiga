@@ -5,7 +5,8 @@ use std::cmp::Reverse;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
-use taiga_sim::{PlayerId, UNNAMED, kept};
+use taiga_sim::character::Feature;
+use taiga_sim::{Character, PlayerId, UNNAMED, kept};
 
 pub const FILE: &str = "settings.txt";
 const IDENTITY_FILE: &str = "player.txt";
@@ -178,12 +179,14 @@ fn last<T>(folders: &[PathBuf], name: &str, read: impl Fn(&Path) -> Option<T>) -
     files.iter().find_map(|file| read(file))
 }
 
-/// Who the player is, and which world elsewhere they were in last.
+/// Who the player is, what they look like, and which world elsewhere they were in last.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Identity {
     /// Their things are found by this, so nobody else may have the same.
     pub player: PlayerId,
     pub address: String,
+    /// None until they've made one.
+    pub character: Option<Character>,
 }
 
 impl Identity {
@@ -195,7 +198,7 @@ impl Identity {
 
     fn load_from(file: &Path, earlier: &[PathBuf]) -> Self {
         let new = || PlayerId(RandomState::new().hash_one(0).max(1));
-        let someone_new = || Self { player: new(), address: String::new() };
+        let someone_new = || Self { player: new(), address: String::new(), character: None };
         Self::read(file).or_else(|| last(earlier, IDENTITY_FILE, Self::read)).unwrap_or_else(someone_new)
     }
 
@@ -204,7 +207,16 @@ impl Identity {
         let text = std::fs::read_to_string(file).ok()?;
         let find = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix(": "));
         let player = u64::from_str_radix(find("Player")?.trim(), 16).ok().map(PlayerId)?;
-        (player != UNNAMED).then(|| Self { player, address: find("Address").unwrap_or_default().trim().into() })
+        let character = find("Name").map(|name| {
+            let mut character = Character::default();
+            character.type_in(name.trim());
+            for feature in Feature::ALL {
+                character.pick(feature, find(feature.name()).unwrap_or_default().trim());
+            }
+            character
+        });
+        let address = find("Address").unwrap_or_default().trim().into();
+        (player != UNNAMED).then_some(Self { player, address, character })
     }
 
     pub fn save(&self) -> io::Result<()> {
@@ -216,9 +228,22 @@ impl Identity {
             std::fs::create_dir_all(folder)?;
         }
         // All at once, as there's no other copy: with half a file, they'd be someone new.
+        let mut text = format!("Player: {:016x}\nAddress: {}\n", self.player.0, self.address);
+        if let Some(character) = &self.character {
+            text += &format!("Name: {}\n", character.name);
+            Feature::ALL.iter().for_each(|&f| text += &format!("{}: {}\n", f.name(), character.shown(f)));
+        }
         let unfinished = file.with_extension("new");
-        std::fs::write(&unfinished, format!("Player: {:016x}\nAddress: {}\n", self.player.0, self.address))?;
+        std::fs::write(&unfinished, text)?;
         std::fs::rename(unfinished, file)
+    }
+}
+
+/// Someone who looks like nobody in particular, for the player to go on from.
+pub fn new_look(character: &mut Character) {
+    for feature in Feature::ALL {
+        let random = RandomState::new().hash_one(0);
+        character.step(feature, (random % 1000) as i32);
     }
 }
 
@@ -241,7 +266,7 @@ mod tests {
         assert!(new.player != UNNAMED && new.player != Identity::load_from(&file, &earlier).player);
 
         // From an earlier version, they go on as who they were, and then don't need that file anymore.
-        let old = Identity { player: PlayerId(7), address: "192.168.1.5".into() };
+        let old = Identity { player: PlayerId(7), address: "192.168.1.5".into(), character: None };
         old.save_to(&earlier[0].join(IDENTITY_FILE)).unwrap();
         let identity = Identity::load_from(&file, &earlier);
         assert_eq!(identity, old);
@@ -251,6 +276,22 @@ mod tests {
         // A file that's left somewhere doesn't make them someone else.
         new.save_to(&earlier[0].join(IDENTITY_FILE)).unwrap();
         assert_eq!(Identity::load_from(&file, &earlier), old);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_character_is_kept() {
+        let folder = std::env::temp_dir().join(format!("taiga-character-{}", std::process::id()));
+        let file = folder.join("player.txt");
+        let mut character = Character::default();
+        character.type_in("Zoë: 2");
+        Feature::ALL.into_iter().for_each(|feature| character.step(feature, 2));
+        // Also without a name, or they'd be asked again.
+        for character in [character, Character::default()] {
+            let identity = Identity { player: PlayerId(7), address: String::new(), character: Some(character) };
+            identity.save_to(&file).unwrap();
+            assert_eq!(Identity::load_from(&file, &[]), identity);
+        }
         std::fs::remove_dir_all(folder).unwrap();
     }
 

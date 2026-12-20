@@ -2,7 +2,6 @@
 
 use crate::animals::{Animal, Kind, is_clear};
 use crate::body::GAP;
-use crate::chests::CHEST_HOLDS;
 use crate::food::Batch;
 use crate::heading;
 use crate::item::{CHEST_FROM, Inventory, Item, ON_CURSOR};
@@ -208,7 +207,7 @@ impl Inventory {
     /// The weight that still fits in the open chest.
     pub(crate) fn weight_left_in_chest(&self) -> f32 {
         // Not too little for rounding.
-        self.chest().map_or(0.0, |chest| CHEST_HOLDS - chest.weight() + 0.001)
+        self.chest().map_or(0.0, |chest| chest.holds - chest.weight() + 0.001)
     }
 
     /// One of the bait on the rod in a slot.

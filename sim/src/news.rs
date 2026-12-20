@@ -24,11 +24,12 @@ use crate::wind::Door;
 use crate::wire::{In, Out};
 use crate::world::Change;
 use crate::{
-    Animal, Block, Boat, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest, Player, Point,
-    Rules, Sim, Sled, Sleep, Vitals, Waypoint, World, food, tables, torches, water,
+    Animal, Block, Boat, Character, Chest, ChunkPos, Drop, FADES, Hands, Inventory, Land, Line, Noise, OpenChest,
+    Player, Point, Rules, Sim, Sled, Sleep, Vitals, Waypoint, World, food, tables, torches, water,
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// What something is now, if that's news. It's wrapped, as in bytes, a `None` that's news would be the same as no news.
@@ -112,6 +113,7 @@ macro_rules! same {
 same! {
     time: f64,
     id: PlayerId,
+    character: Character,
     moves: u64,
     player: Player,
     vitals: Vitals,
@@ -134,6 +136,7 @@ same! {
     creaks: Vec<Creak>,
     shafts: Vec<Shaft>,
     engines: Places<IVec3, Engine>,
+    names: BTreeMap<u32, String>,
     winters: u32,
     won: bool,
     out_for: u32,
@@ -158,6 +161,7 @@ const _: fn(Sim) = |sim| {
         // As they are.
         time: _,
         id: _,
+        character: _,
         moves: _,
         player: _,
         vitals: _,
@@ -180,6 +184,7 @@ const _: fn(Sim) = |sim| {
         creaks: _,
         shafts: _,
         engines: _,
+        names: _,
         winters: _,
         won: _,
         out_for: _,

@@ -16,11 +16,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
+use taiga_sim::character::type_name;
 use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
-    Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim, UNNAMED,
+    Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
+    UNNAMED,
 };
 use taiga_sim::{kept, worlds};
 use winit::application::ApplicationHandler;
@@ -56,6 +58,9 @@ pub fn run(world: Option<&Path>) {
     {
         eprintln!("couldn't open {}: {error}", file.display());
         std::process::exit(1);
+    }
+    if !app.is_playing && app.identity.character.is_none() {
+        app.show(Page::Character { paused: false }, None);
     }
     event_loop.run_app(&mut app).expect("the window failed");
 }
@@ -176,7 +181,8 @@ impl Screen {
         let frame = match self.surface.get_current_texture() {
             Frame::Success(frame) | Frame::Suboptimal(frame) => frame,
             Frame::Outdated | Frame::Lost => return self.resize(self.config.width, self.config.height),
-            _ => return,
+            // Such as while the window is hidden.
+            _ => return self.renderer.finish_uploads(),
         };
         let view = frame.texture.create_view(&Default::default());
         if let hud::Screen::Menu(menu) = mode
@@ -237,7 +243,8 @@ impl App {
     }
 
     fn set_mode(&mut self, mode: hud::Screen) {
-        self.capture_mouse(matches!(mode, hud::Screen::Playing));
+        // A name is only typed.
+        self.capture_mouse(matches!(mode, hud::Screen::Playing | hud::Screen::Naming(_)));
         if let hud::Screen::Inventory(open) = std::mem::replace(&mut self.mode, mode) {
             self.book = open.book;
             self.book.close();
@@ -263,6 +270,13 @@ impl App {
         let mut menu = Menu::new(page, self.settings);
         menu.error = error;
         menu.address = self.identity.address.clone();
+        if let Page::Character { .. } = page {
+            menu.character = self.identity.character.clone().unwrap_or_else(|| {
+                let mut new = Character::default();
+                settings::new_look(&mut new);
+                new
+            });
+        }
         self.joining = None;
         self.lookout = self.lookout.take().filter(|_| page == Page::Join);
         if page == Page::Join && self.lookout.is_none() {
@@ -310,10 +324,30 @@ impl App {
         Some(error)
     }
 
+    /// Be who was made in the menu, if that's open. Returns what went wrong, if something did.
+    fn save_character(&mut self) -> Option<String> {
+        let hud::Screen::Menu(menu) = &self.mode else { return None };
+        if !matches!(menu.page(), Page::Character { .. }) || self.identity.character.as_ref() == Some(&menu.character) {
+            return None;
+        }
+        self.identity.character = Some(menu.character.clone());
+        self.show_character();
+        let error = format!("Couldn't save your character: {}", self.identity.save().err()?);
+        eprintln!("{error}");
+        Some(error)
+    }
+
+    /// Have others in the world see it.
+    fn show_character(&mut self) {
+        if let Some(character) = self.identity.character.clone().filter(|_| self.is_playing) {
+            self.client.act(Action::Become(character));
+        }
+    }
+
     fn act(&mut self, action: menu::Action, event_loop: &ActiveEventLoop) {
         match action {
             menu::Action::Show(page) => {
-                let error = self.save_settings();
+                let error = self.save_character().or(self.save_settings());
                 self.show(page, error);
             }
             menu::Action::Switch(setting) => {
@@ -326,11 +360,18 @@ impl App {
             | menu::Action::Name
             | menu::Action::Seed
             | menu::Action::Address
+            | menu::Action::Called
+            | menu::Action::Choose(_)
             | menu::Action::Password
             | menu::Action::Opened => {}
             menu::Action::Reseed => {
                 if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
                     globe.reseed(worlds::new_seed());
+                }
+            }
+            menu::Action::NewLook => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    settings::new_look(&mut menu.character);
                 }
             }
             menu::Action::SwitchHardcore => {
@@ -486,6 +527,7 @@ impl App {
         if let Some(screen) = &mut self.screen {
             screen.renderer.change_world(&self.client.world.land);
         }
+        self.show_character();
         self.play();
     }
 
@@ -523,6 +565,22 @@ impl App {
     fn open_map(&mut self) {
         let cursor = self.let_go();
         self.set_mode(hud::Screen::Map(Map::new(self.client.player.pos.raw(), cursor)));
+    }
+
+    /// Name the tame animal that's looked at, if the right button is for that now. Returns whether it is.
+    fn open_naming(&mut self) -> bool {
+        let Some(naming) = hud::Naming::of(&self.client) else { return false };
+        self.let_go();
+        self.set_mode(hud::Screen::Naming(naming));
+        true
+    }
+
+    /// Have the animal be called what was typed.
+    fn finish_naming(&mut self) {
+        let hud::Screen::Naming(naming) = &mut self.mode else { return };
+        let action = Action::NameAnimal(naming.animal, std::mem::take(&mut naming.name));
+        self.client.act(action);
+        self.play();
     }
 
     fn layout(&self) -> Option<hud::Layout> {
@@ -577,11 +635,24 @@ impl App {
                 self.flies = (self.flies * FASTER.powi(-by)).clamp(SLOWEST_FLIGHT, FASTEST_FLIGHT);
             }
             hud::Screen::Playing => self.client.act(Action::Move(Move::Scroll(by))),
+            hud::Screen::Naming(_) => {}
         }
     }
 
-    /// Returns whether the key was for the recipe book's search bar, the name of a waypoint, or what's typed in the menu.
+    /// Returns whether the key was for the recipe book's search bar, a name, or what's typed in the menu.
     fn type_key(&mut self, event: &KeyEvent) -> bool {
+        if let hud::Screen::Naming(naming) = &mut self.mode {
+            if !event.state.is_pressed() {
+                return false;
+            }
+            match &event.logical_key {
+                Key::Named(NamedKey::Backspace) => drop(naming.name.pop()),
+                Key::Named(NamedKey::Enter) => self.finish_naming(),
+                Key::Named(NamedKey::Escape) => self.play(),
+                _ => event.text.iter().for_each(|text| type_name(&mut naming.name, text)),
+            }
+            return true;
+        }
         if let hud::Screen::Menu(menu) = &mut self.mode {
             return event.state.is_pressed()
                 && match &event.logical_key {
@@ -737,11 +808,16 @@ impl App {
             }
             self.apply_settings();
         }
+        let uses = pressed && button == MouseButton::Right && matches!(self.mode, hud::Screen::Playing);
+        if uses && self.open_naming() {
+            return;
+        }
         match &self.mode {
             hud::Screen::Menu(menu) if on_button => self.act(menu.selected(), event_loop),
             hud::Screen::Inventory(_) if button == MouseButton::Left => self.click_inventory(Button::Left, pressed),
             hud::Screen::Inventory(_) if button == MouseButton::Right => self.click_inventory(Button::Right, pressed),
             hud::Screen::Map(_) if button == MouseButton::Left => self.click_map(pressed),
+            hud::Screen::Naming(_) if pressed => self.finish_naming(),
             hud::Screen::Playing if pressed && button == MouseButton::Middle => self.client.act(Action::PickBlock),
             hud::Screen::Playing if pressed => {
                 self.buttons.insert(button);
@@ -772,8 +848,9 @@ impl App {
 
     fn frame(&mut self) {
         let in_menu = matches!(self.mode, hud::Screen::Menu(_));
-        let is_open = matches!(self.mode, hud::Screen::Inventory(_) | hud::Screen::Map(_));
-        if (self.client.death.is_some() || self.client.won) && is_open {
+        let is_open = matches!(self.mode, hud::Screen::Inventory(_) | hud::Screen::Map(_) | hud::Screen::Naming(_));
+        let is_gone = matches!(&self.mode, hud::Screen::Naming(naming) if !self.client.is_nameable(naming.animal));
+        if ((self.client.death.is_some() || self.client.won) && is_open) || is_gone {
             self.play();
         }
         let now = Instant::now();
@@ -966,6 +1043,10 @@ impl ApplicationHandler for App {
         // It has printed what went wrong, if anything did.
         let _ = self.finish_saving();
         self.save_settings();
+        // One that they haven't gone on with yet isn't theirs.
+        if self.identity.character.is_some() {
+            self.save_character();
+        }
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
@@ -1010,7 +1091,11 @@ mod tests {
     }
 
     fn new_app(player: u64) -> App {
-        App::new(Settings::default(), Identity { player: PlayerId(player), address: String::new() }, Audio::silent())
+        App::new(
+            Settings::default(),
+            Identity { player: PlayerId(player), address: String::new(), character: None },
+            Audio::silent(),
+        )
     }
 
     fn is_played(app: &App) -> bool {
