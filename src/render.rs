@@ -218,7 +218,8 @@ impl Camera {
                     - CLOUDS_DARKEN * clouds
                     - (STORM_DARKENS * here.storm + SEVERITY_DARKENS * here.severity) * under),
             sky,
-            outdoors: lights.at(eye).sky,
+            // In loose snow, it's what comes in from over it.
+            outdoors: lights.at(eye + (sim.world.over_loose_snow(p) - p).as_vec3()).sky,
             veil: veil(&here) * under,
             clouds,
             shelter: Shelter::around(sim, p),

@@ -625,7 +625,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             None
         };
         let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
-        let hidden = front.is_opaque();
+        // Those who are down in loose snow see what's in it.
+        let hidden = front.is_opaque() && (front != Block::Snow || block == Block::Snow);
         let in_pane = block == Block::Glass && front == Block::Glass;
         if hidden || in_pane || (is_water && front.is_water() && !steps) {
             continue;
