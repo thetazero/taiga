@@ -15,6 +15,7 @@ use crate::hash::HashMap;
 use crate::places::PlaceSet;
 use crate::rivers::HOT;
 use crate::snow::{MAX_COVER, Past, rate, settled};
+use crate::soils::Soils;
 use crate::{Block, DAY, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
 
@@ -101,6 +102,14 @@ pub(crate) struct Ground {
     pub(super) columns: Vec<Column>,
     /// Until when its past is known.
     until: f64,
+}
+
+impl Ground {
+    /// How warm the topmost of it is, on average.
+    pub fn soil(&self) -> Option<f32> {
+        let count = self.columns.len();
+        (count > 0).then(|| self.columns.iter().map(|c| c.layers[0]).sum::<f32>() / count as f32)
+    }
 }
 
 /// How warm ground is at each depth, where it's dry, and where it's under water. And the layers of snow on it.
@@ -263,6 +272,8 @@ impl World {
             (Column { top: p.y, layers: found.dry.map(|t| t - colder) }, through(under_snow(found.snow)))
         });
         self.grounds.insert(pos, Ground { columns, until: self.time });
+        let soil = found.history.iter().map(|layers| layers[0]);
+        self.soils.insert(pos, Soils::from_past(soil, found.step, self.time));
     }
 
     /// The middle of a chunk, as high as the ground is there.
@@ -304,6 +315,7 @@ impl World {
         });
         ground.until = self.time;
         self.grounds.insert(pos, ground);
+        self.note_soil(pos);
     }
 
     /// Keep track of how warm the ground is in some columns, where it isn't loaded.

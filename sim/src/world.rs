@@ -12,6 +12,7 @@ use crate::ice::Melting;
 use crate::land::{Land, LandNews};
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
+use crate::soils::Soils;
 use crate::turning::Turners;
 use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
@@ -66,6 +67,8 @@ pub struct World {
     /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
     pub(crate) grounds: HashMap<ChunkPos, Ground>,
     pub(crate) far_grounds: Places<IVec2, Far>,
+    /// How warm the soil in loaded chunks was.
+    pub(crate) soils: HashMap<ChunkPos, Soils>,
     /// All ice that isn't on water.
     pub(crate) melting: Places<IVec3, Melting>,
     /// How warm the air is in rooms, in the cells where there may be water below.
@@ -143,6 +146,7 @@ const _: fn(World) = |world| {
         waters: _,
         grounds: _,
         far_grounds: _,
+        soils: _,
         melting: _,
         air_over_water: _,
         flow: _,
@@ -259,6 +263,7 @@ impl World {
             waters: ByChunk::default(),
             grounds: HashMap::default(),
             far_grounds: Places::default(),
+            soils: HashMap::default(),
             melting: Places::default(),
             air_over_water: Places::default(),
             fills: ByChunk::default(),
@@ -504,12 +509,13 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 14] = [
+        let kept: [&mut dyn ChunkListener; 15] = [
             &mut self.turners,
             &mut self.animal_beds,
             &mut self.windswept,
             &mut self.unslid,
             &mut self.grounds,
+            &mut self.soils,
             &mut self.grown,
             &mut self.withered,
             &mut self.buried,

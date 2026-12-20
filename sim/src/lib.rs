@@ -113,6 +113,7 @@ mod slides;
 mod small;
 pub mod snow;
 mod soil;
+mod soils;
 pub mod songs;
 pub mod sound;
 mod spear;

@@ -471,6 +471,7 @@ mod tests {
             ("windswept", world.windswept.contains_key(&pos)),
             ("withered", world.withered.contains(&pos)),
             ("ground", world.grounds.contains_key(&pos)),
+            ("soils", world.soils.contains_key(&pos)),
             ("grown", world.grown.contains_key(&pos)),
             ("animal beds", world.animal_beds.iter().any(is_in)),
             ("turners", world.turners.places().any(is_in)),
@@ -502,6 +503,7 @@ mod tests {
         }
         world.windswept.insert(pos, PlaceSet::default());
         world.grounds.insert(pos, Ground::default());
+        world.soils.insert(pos, Default::default());
         world.forage.bitten.insert(p, (true, 0.0));
         world.buried.or_default(pos);
         world.fills.or_default(pos);
@@ -520,7 +522,7 @@ mod tests {
         for pos in [HERE, saved] {
             know_all(&mut world, pos);
             let [of_loaded, of_saved] = known_of(&world, pos);
-            assert_eq!((of_loaded.len(), of_saved.len()), (11, 7), "{of_loaded:?} {of_saved:?}");
+            assert_eq!((of_loaded.len(), of_saved.len()), (12, 7), "{of_loaded:?} {of_saved:?}");
         }
         world.keep_changes(saved);
         let all = known_of(&world, saved)[1].clone();
