@@ -745,7 +745,7 @@ pub fn take(options: &mut Options) {
         return take_globe(&options.file, menu, (width, height), seed, options.look, options.globe_far);
     }
     let mut sim = match &options.save {
-        Some(file) => crate::house::open(file, options.land.as_deref()).expect("couldn't load the save"),
+        Some(file) => crate::house::open(file, options.land.as_deref()).expect("couldn't load the save").0,
         None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
     };
     if let Some([x, z, reach]) = options.clear {
@@ -759,7 +759,7 @@ pub fn take(options: &mut Options) {
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
         // With the snow there is by then.
-        let reloaded = Sim::load_on(&sim.save(), LOAD_RADIUS, Some(sim.world.land.clone()));
+        let reloaded = Sim::load(&sim.save(), LOAD_RADIUS);
         sim = reloaded.expect("couldn't load what was just saved");
         let p = sim.player.pos.floor();
         if options.save.is_none() {

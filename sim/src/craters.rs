@@ -281,7 +281,7 @@ mod tests {
     fn the_middle_is_mostly_iron_ore() {
         let c = all(1)[0].clone();
         let (x, z) = (c.middle.x as i32, c.middle.y as i32);
-        let chunk = generate::generate(1, ChunkPos::of_block(x, z));
+        let chunk = crate::chunk_manager::generated_for_a_test(1, ChunkPos::of_block(x, z));
         let top = generate::ground(1, x, z);
         let ore = (top - 6..top).filter(|&y| chunk.at(glam::IVec3::new(x, y, z)) == Block::IronOre).count();
         assert!(ore >= 2, "{ore}");

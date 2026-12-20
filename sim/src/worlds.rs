@@ -1,9 +1,8 @@
 //! The saved worlds: a file each, named after the world.
 
 use crate::save::old_day;
-use crate::{Land, Rules, Sim, Snapshot, Store};
+use crate::{Originals, Rules, Sim, Snapshot, Store};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
@@ -200,7 +199,7 @@ fn is_taken(path: &Path) -> bool {
 
 /// Load a world, to play it and save it. One that was saved as text is saved anew.
 pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
-    let mut sim = read(path, None, load_radius)?;
+    let mut sim = read(path, load_radius)?;
     let mut saver = if is(path, OLD) {
         let path = path.with_extension(EXTENSION);
         if path.exists() {
@@ -221,37 +220,47 @@ pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
     Ok((sim, saver))
 }
 
-/// Load a world without changing it, on other land than its own if there's any.
-pub fn read(path: &Path, land: Option<Arc<Land>>, load_radius: i32) -> Result<Sim, String> {
-    let rules = Rules::read(path)?;
-    let mut sim = read_save(path, land, load_radius)?;
-    sim.rules = rules.unwrap_or(sim.rules);
-    Ok(sim)
+/// Load a world without changing it.
+pub fn read(path: &Path, load_radius: i32) -> Result<Sim, String> {
+    read_on(path, None, load_radius).map(|(sim, _)| sim)
 }
 
-fn read_save(path: &Path, land: Option<Arc<Land>>, load_radius: i32) -> Result<Sim, String> {
+/// The same, for `house`: with how its land was generated, as far as that's known. An older save may have that. If there's
+/// `land`, it's that instead.
+pub fn read_on(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<(Sim, Originals), String> {
+    let rules = Rules::read(path)?;
+    let (mut sim, originals) = read_save(path, land, load_radius)?;
+    sim.rules = rules.unwrap_or(sim.rules);
+    Ok((sim, originals))
+}
+
+fn read_save(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<(Sim, Originals), String> {
     if !is(path, OLD) {
         let (save, own) = Store::load(path)?;
-        return Sim::load_on(&save, load_radius, Some(land.unwrap_or_else(|| Arc::new(own))));
+        let originals = land.unwrap_or(own);
+        let (sim, unclear) = Sim::load_noting(&save, load_radius, None, Some(&originals))?;
+        unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
+        return Ok((sim, originals));
     }
     let save = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let is_its = |land: &Arc<Land>| save.lines().any(|l| l == format!("seed {}", land.seed));
+    let is_its = |land: &Originals| save.lines().any(|l| l == format!("seed {}", land.seed));
     let land = match land {
         Some(land) => Some(land),
         None => old_land(path)?.filter(is_its),
     };
-    let (sim, unclear) = Sim::load_old(&save, load_radius, land)?;
+    let (sim, unclear) = Sim::load_old(&save, load_radius, land.as_ref())?;
     if !unclear.is_empty() {
         eprintln!("left out {} lines of the save that don't make sense any more:", unclear.len());
         unclear.iter().take(20).for_each(|line| eprintln!("  {line}"));
     }
-    Ok(sim)
+    let originals = land.unwrap_or_else(|| Originals::new(sim.world.seed()));
+    Ok((sim, originals))
 }
 
-/// The land of a world that was saved as text, if it has any.
-fn old_land(path: &Path) -> Result<Option<Arc<Land>>, String> {
+/// How the land was generated of a world that was saved as text, if that's there.
+fn old_land(path: &Path) -> Result<Option<Originals>, String> {
     match std::fs::read(path.with_extension(OLD_LAND)) {
-        Ok(file) => Ok(Some(Arc::new(Land::load_old(&file).map_err(|error| format!("the land: {error}"))?))),
+        Ok(file) => Ok(Some(Originals::load_old(&file).map_err(|error| format!("the land: {error}"))?)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.to_string()),
     }
@@ -398,7 +407,7 @@ mod tests {
         assert_ne!(unused(&folder), path);
 
         let worlds = list(&folder);
-        let seed = |w: &Saved| read(&w.path, None, 2).unwrap().world.seed();
+        let seed = |w: &Saved| read(&w.path, 2).unwrap().world.seed();
         let mut seeds: Vec<_> = worlds.iter().map(|w| (seed(w), w.day)).collect();
         seeds.sort();
         assert_eq!(seeds, [(1, Some(1)), (7, Some(1))]);
@@ -419,8 +428,8 @@ mod tests {
         // Nobody else can save it meanwhile.
         assert!(open(&path, 2).is_err());
         drop(saver);
-        let sim = read(&path, None, 2).unwrap();
-        assert!(sim.world.land.has(far) && sim.world.changes().any(|(_, b)| b == Block::Planks));
+        let sim = read(&path, 2).unwrap();
+        assert!(sim.world.land.has(far) && !sim.world.find(|b| b == Block::Planks).is_empty());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -530,7 +539,7 @@ mod tests {
         std::fs::remove_dir(&path).unwrap();
         saver.finish(&mut sim).unwrap();
         drop(saver);
-        assert!(read(&path, None, 2).unwrap().world.changes().any(|(_, b)| b == Block::Planks));
+        assert!(read(&path, 2).unwrap().world.find(|b| b == Block::Planks).len() == 1);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -550,8 +559,8 @@ mod tests {
         drop(open(&path, 2).unwrap());
         let worlds = list(&folder);
         assert!(worlds.len() == 1 && is(&worlds[0].path, EXTENSION) && worlds[0].day == Some(2));
-        let sim = read(&worlds[0].path, None, 2).unwrap();
-        assert!(sim.world.changes().any(|(_, b)| b == Block::Planks));
+        let sim = read(&worlds[0].path, 2).unwrap();
+        assert!(!sim.world.find(|b| b == Block::Planks).is_empty());
         assert_eq!(sim.inventory.count(crate::Item::Stick), 3);
         // It's still there, and doesn't replace what's been played since.
         assert!(path.exists() && open(&path, 2).is_err());

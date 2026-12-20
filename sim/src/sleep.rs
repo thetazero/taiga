@@ -125,7 +125,7 @@ impl Sim {
             chunk.and_then(|c| c.at(*p).bed()).is_some_and(|b| b.is_head)
         };
         let here = self.player.pos.floor().as_ivec3();
-        let others = self.world.saved_blocks().filter(|(_, b)| b.bed().is_some()).map(|(p, _)| p).filter(is_head);
+        let others = self.world.chunks.find(|b| b.bed().is_some_and(|b| b.is_head)).into_iter().map(|(p, _)| p);
         let nearest = || others.min_by_key(|p| off(*p, here).length_squared());
         self.bed.filter(is_head).or_else(nearest)
     }

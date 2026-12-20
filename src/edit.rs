@@ -380,7 +380,7 @@ fn edit(options: &Options) -> Result<(), String> {
     let commands = std::fs::read_to_string(&options.script).map_err(|error| format!("{script}: {error}"))?;
     let commands = parse(&commands).map_err(|error| format!("{script}:\n{error}"))?;
     let mut sim = match (&options.save, options.seed) {
-        (Some(save), _) => house::open(&save.to_string_lossy(), None)?,
+        (Some(save), _) => house::open(&save.to_string_lossy(), None)?.0,
         (None, seed) => Sim::new(seed.expect("it was checked"), LOAD_RADIUS),
     };
     let player = match options.player {

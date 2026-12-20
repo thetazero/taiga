@@ -1,17 +1,17 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees.
 
 use crate::by_chunk::ByChunk;
-use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
+use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns, in_chunk};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::ecology::TREE_REGROWS;
 use crate::feeding::TREE;
-use crate::generate::{Species, TREE_CELL, Tree};
+use crate::generate::{Species, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::place_hash01;
 use crate::paths::center;
 use crate::places::{PlaceSet, Places, same};
 use crate::torus::near;
-use crate::{Block, DAY, Land, Point, World, grass};
+use crate::{Block, DAY, Point, World, grass};
 use glam::IVec3;
 
 impl Block {
@@ -67,11 +67,7 @@ impl Plant {
     }
 }
 
-/// The tree in a tree cell, if animals eat its bark.
-pub(crate) fn tree(land: &Land, cell_x: i32, cell_z: i32) -> Option<Tree> {
-    land.tree(cell_x, cell_z).filter(has_bark)
-}
-
+/// Whether animals eat the bark of a tree.
 pub(crate) fn has_bark(tree: &Tree) -> bool {
     !matches!(tree.species, Species::Spruce | Species::Dead)
 }
@@ -135,8 +131,8 @@ pub(crate) struct Forage {
     /// What grows in the chunks that are loaded.
     plants: HashMap<ChunkPos, Vec<Growth>>,
     trees: HashMap<ChunkPos, Vec<Growth>>,
-    /// Plants that are missing because they were eaten. Kept like `World::buried`.
-    pub taken: ByChunk<PlaceSet<IVec3>>,
+    /// What grows back where plants were eaten or picked. Kept like `World::buried`.
+    pub taken: ByChunk<Places<IVec3, Block>>,
     /// Trees without bark.
     pub(crate) stripped: HashMap<ChunkPos, PlaceSet<IVec3>>,
     /// What was seen being eaten: whether it's a tree, and `World::plant_age_at` there then.
@@ -158,7 +154,7 @@ impl Forage {
     }
 
     pub fn is_taken(&self, p: IVec3) -> bool {
-        self.taken.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|t| t.contains(&p))
+        self.taken.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|t| t.contains_key(&p))
     }
 
     /// What there is on loaded land of each of `Plant::ALL`, and then of the trees.
@@ -215,68 +211,90 @@ fn leftover(block: Block) -> Block {
     }
 }
 
+/// Whether something lies or grows on the ground without being what animals find there.
+fn is_over_plants(block: Block) -> bool {
+    let is_tree = block.is_leaves() || block.is_log();
+    matches!(block, Block::Air | Block::ReedsTop) || is_tree || block.is_snow() || block.is_tall_grass()
+}
+
+/// The plants in a chunk that animals eat, with those that are to grow back.
+fn plants_in(seed: u32, pos: ChunkPos, chunk: &Chunk, taken: &Places<IVec3, Block>) -> Vec<Growth> {
+    let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
+    let growth = |p, block| Growth { p, block, rank: rank(seed, p) };
+    let mut plants = Vec::new();
+    for (x, z) in all_columns() {
+        // Under any tree.
+        let column = chunk.under_sky(x, z);
+        if let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) {
+            let p = corner + IVec3::new(x, y as i32, z);
+            let over = column.get(y + 1).copied().unwrap_or(Block::Air);
+            let is_free = over == Block::Air || over.is_snow() || over.is_tall_grass();
+            match column[y] {
+                block if block.is_browsed() || block.is_grazed() => plants.push(growth(p, block)),
+                block if block.is_grassy() && is_free && grass::grows(seed, p.x, p.z) => {
+                    plants.push(growth(p + IVec3::Y, Block::TallGrass3));
+                }
+                _ => {}
+            }
+        }
+        // What's under all that. Hardly any have some, and this is a lot quicker than to look for where.
+        if column.iter().fold(false, |any, b| any | (*b == Block::CaveFungus)) {
+            let fungi = column.iter().enumerate().filter(|(_, b)| **b == Block::CaveFungus);
+            plants.extend(fungi.map(|(y, &block)| growth(corner + IVec3::new(x, y as i32, z), block)));
+        }
+    }
+    plants.retain(|g| !taken.contains_key(&g.p));
+    plants.extend(taken.iter().map(|(&p, &block)| growth(p, block)));
+    // In whatever order those were.
+    plants.sort_by_key(|g| (g.p.x, g.p.z, g.p.y));
+    plants
+}
+
+/// What grows back where something was eaten, by what there was before.
+pub(crate) fn grew_at(chunk: &Chunk, p: IVec3) -> Option<Block> {
+    let block = chunk.at(p);
+    if block.is_browsed() || block.is_grazed() {
+        Some(block)
+    } else {
+        chunk.at(p - IVec3::Y).is_grassy().then_some(Block::TallGrass3)
+    }
+}
+
+/// The plants that there were, but that somebody picked.
+pub(crate) fn picked(seed: u32, pos: ChunkPos, before: &Chunk, now: &Chunk) -> Vec<(IVec3, Block)> {
+    let plants = plants_in(seed, pos, before, &Places::default()).into_iter().map(|g| (g.p, g.block));
+    plants.filter(|&(p, block)| block.is_browsed() && now.at(p) == leftover(block)).collect()
+}
+
 impl World {
-    /// Eat what should be from a chunk. What grows there goes by how it was generated.
-    pub(crate) fn forage_in(&mut self, pos: ChunkPos, generated: &Chunk, chunk: &mut Chunk) {
+    /// Know what grows in a chunk that's about to be loaded, and eat what should be from it. Returns whether that
+    /// changed it.
+    pub(crate) fn forage_in(&mut self, pos: ChunkPos, chunk: &mut Chunk) -> bool {
         let seed = self.seed();
-        let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
-        let mut plants = Vec::new();
-        let over = |column: &[Block], y: usize| column.get(y + 1).copied().unwrap_or(Block::Air);
-        for (x, z) in all_columns() {
-            // Under any tree.
-            let column = generated.under_sky(x, z);
-            let top = column
-                .iter()
-                .rposition(|b| !matches!(b, Block::Air | Block::ReedsTop) && !b.is_leaves() && !b.is_log());
-            let Some(y) = top else { continue };
-            let (block, mut p) = (column[y], corner + IVec3::new(x, y as i32, z));
-            let block = match block {
-                _ if block.is_browsed() || block.is_grazed() => block,
-                block if block.is_grassy() && over(column, y) == Block::Air && grass::grows(seed, p.x, p.z) => {
-                    p.y += 1;
-                    Block::TallGrass3
-                }
-                _ => continue,
-            };
-            plants.push(Growth { p, block, rank: rank(seed, p) });
-        }
-        // What's under all that.
-        for (x, z) in all_columns() {
-            let column = generated.under_sky(x, z);
-            // Hardly any have some, and this is a lot quicker than to look for where.
-            if !column.iter().fold(false, |any, b| any | (*b == Block::CaveFungus)) {
-                continue;
-            }
-            for (y, &block) in column.iter().enumerate().filter(|(_, b)| **b == Block::CaveFungus) {
-                let p = corner + IVec3::new(x, y as i32, z);
-                plants.push(Growth { p, block, rank: rank(seed, p) });
-            }
-        }
-        // To be looked up while the rest is changed.
-        let before = self.forage.taken.remove(&pos).unwrap_or_default();
-        let mut taken = PlaceSet::default();
-        for growth in &plants {
+        let before = self.forage.taken.get(&pos).cloned().unwrap_or_default();
+        let plants = plants_in(seed, pos, chunk, &before);
+        let mut taken = before.clone();
+        let mut changed = false;
+        for growth in plants.iter().filter(|g| self.forage.is_eaten(g, false)) {
             let Growth { p, block, .. } = *growth;
-            // As in worlds from when what was picked didn't grow back.
-            let here = chunk.get(p.x - corner.x, p.y, p.z - corner.z);
-            let picked = block.is_browsed() && here == leftover(block);
-            if self.forage.is_eaten(growth, false) || before.contains(&p) || picked {
-                taken.insert(p);
-                if !block.is_tall_grass() && here == block {
-                    chunk.set(p.x - corner.x, p.y, p.z - corner.z, leftover(block));
-                    chunk.drop_reeds_top(p.x - corner.x, p.y, p.z - corner.z);
-                }
+            taken.insert(p, block);
+            let (x, z) = in_chunk(p.x, p.z);
+            if !block.is_tall_grass() && chunk.get(x, p.y, z) == block {
+                chunk.set(x, p.y, z, leftover(block));
+                chunk.drop_reeds_top(x, p.y, z);
+                changed = true;
             }
         }
-        let cells = |o: i32| o.div_euclid(TREE_CELL)..(o + SIZE).div_euclid(TREE_CELL);
-        let trees = cells(corner.x).flat_map(|x| cells(corner.z).map(move |z| (x, z)));
-        let trees: Vec<_> =
-            trees.filter_map(|(x, z)| tree(&self.land, x, z)).map(|t| Growth::of_tree(seed, &t)).collect();
+        let trees: Vec<_> = self.trees_in_chunk(pos).into_iter().filter(has_bark).collect();
+        let trees: Vec<_> = trees.iter().map(|t| Growth::of_tree(seed, t)).collect();
         let stripped = trees.iter().filter(|t| self.forage.is_eaten(t, true)).map(|t| t.p).collect();
-        self.forage.taken.insert(pos, taken);
+        if taken != before {
+            self.forage.taken.insert(pos, taken);
+        }
         self.forage.stripped.insert(pos, stripped);
         self.forage.plants.insert(pos, plants);
         self.forage.trees.insert(pos, trees);
+        changed
     }
 
     /// A tree grew here, which animals may eat the bark of.
@@ -360,7 +378,7 @@ impl World {
             _ if block.is_ripe_bush() => self.put(p, leftover(block)),
             _ => self.set_snow(p, self.left_without(p)),
         }
-        self.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
+        self.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p, block);
         self.log_change(p, false);
     }
 
@@ -485,7 +503,7 @@ impl World {
         if self.forage.plants.get(&pos).is_some_and(|all| all.iter().any(is_here)) {
             let block = self.at(p).unwrap_or_default();
             self.forage.bitten.insert(p, (false, self.plant_age_at(p, block)));
-            self.forage.taken.or_default(pos).insert(p);
+            self.forage.taken.or_default(pos).insert(p, block);
         }
     }
 
@@ -578,7 +596,9 @@ mod tests {
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(standing(&sim.world), all);
         assert!(sim.world.forage.stripped.values().all(PlaceSet::is_empty));
-        assert!(sim.world.changes().next().is_none(), "there's nothing to save");
+        for pos in sim.world.chunks.loaded() {
+            assert_eq!(sim.world.forage.taken.get(pos).map_or(0, Places::len), 0, "there's nothing to save");
+        }
     }
 
     #[test]

@@ -309,9 +309,9 @@ fn bandwidth_of_joining() {
     }
     guest.report("Joining a new world");
 
-    let sim = world(DAY / 2.0);
+    let mut sim = world(DAY / 2.0);
     for pos in crate::ChunkPos::new(0, 0).within(40) {
-        sim.world.land.make(pos);
+        sim.world.make_chunk(pos);
     }
     let mut guest = Guest::join(sim);
     guest.play(60.0);

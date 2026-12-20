@@ -1347,8 +1347,7 @@ mod tests {
         let mut deep = Deep::default();
         course.iter().for_each(|s| deep.go_along(s.from, s.to));
         let mut ways = Ways::all_land();
-        let land = crate::Land::new(1);
-        deep.some.iter().for_each(|&pos| ways.see(pos, &land.chunk(pos)));
+        deep.some.iter().for_each(|&pos| ways.see(pos, &crate::chunk_manager::generated_for_a_test(1, pos)));
         assert!(reached(&ways, of(course[course.len() - 1].to)).contains(&of(thin.from)));
         assert!(deep.some.iter().all(|&pos| ways.can_walk(pos)), "those on land can cross it");
     }

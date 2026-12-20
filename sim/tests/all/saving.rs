@@ -44,14 +44,13 @@ fn saving_what_changed_saves_everything() {
     (0..5).for_each(|_| sim.tick(&Input::default()));
     store.write(&sim.snapshot(false)).unwrap();
     drop(store);
-    let (saved, land) = Store::load(&path).unwrap();
+    let (saved, _) = Store::load(&path).unwrap();
     assert!(saved.chunks.len() > 10 && !saved.state.areas.is_empty());
     let (saved, now) = (saved.lines(), sim.save().lines());
     for (a, b) in saved.iter().zip(&now) {
         assert_eq!(a, b);
     }
     assert_eq!(saved.len(), now.len());
-    assert!(land.has(taiga_sim::ChunkPos::containing(sim.player.pos)));
     std::fs::remove_file(path).unwrap();
 }
 
@@ -72,18 +71,20 @@ fn a_copy_of_a_world_that_is_open_can_be_loaded() {
 }
 
 #[test]
-fn nothing_is_saved_of_chunks_that_did_not_change() {
+fn chunks_are_only_saved_again_once_they_change() {
     let mut sim = common::new(3);
     (sim.animals.spawning, sim.flows) = (false, false);
     let p = sim.player.pos.floor().as_ivec3();
     for x in -3..=3 {
         sim.world.set(p + IVec3::new(x * 16, 100, 0), Block::Planks);
     }
-    assert_eq!(sim.snapshot(false).chunks_to_write(), 7);
+    // All of them once, as they're new.
+    let all = sim.snapshot(false).chunks_to_write();
+    assert!(all >= 7);
     assert_eq!(sim.snapshot(false).chunks_to_write(), 0);
     sim.world.set(p + IVec3::new(16, 101, 0), Block::Planks);
     assert_eq!(sim.snapshot(false).chunks_to_write(), 1);
-    assert_eq!(sim.snapshot(true).chunks_to_write(), 7);
+    assert_eq!(sim.snapshot(true).chunks_to_write(), all);
 }
 
 const STICKS: u32 = 10;
@@ -168,8 +169,8 @@ fn time_to_save() {
     let ms = |t: Duration| t.as_secs_f64() * 1000.0;
     let worlds: Vec<(String, Sim)> = match std::env::var("WORLD") {
         Ok(world) => {
-            let (save, land) = Store::load(Path::new(&world)).unwrap();
-            vec![(world, Sim::load_on(&save, 16, Some(land.into())).unwrap())]
+            let sim = taiga_sim::worlds::read(Path::new(&world), 16).unwrap();
+            vec![(world, sim)]
         }
         Err(_) => [0, 1000, 10_000, 40_000].map(|n| (format!("{n} chunks"), trodden(n))).into(),
     };
