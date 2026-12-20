@@ -46,6 +46,9 @@ const FROZEN: f32 = -9.0;
 const WARMER: f32 = 10.0;
 /// How much of all food is left in a new world, as animals have lived there for long.
 const LEFT_OVER: f32 = 0.7;
+/// How many rows of squares are in each band that what was eaten is counted by, and how many bands there are.
+const BAND: usize = 10;
+const BANDS: usize = (CHUNKS / SIDE) as usize / BAND;
 /// In how many threads it's worked out, at most.
 const THREADS: usize = 8;
 
@@ -89,6 +92,8 @@ pub struct Regions {
     next_tag: u32,
     random: Random,
     pub day: usize,
+    /// What each kind ate of each food source and kind so far, in kcal, for each band of `BAND` rows of squares: see `ate`.
+    ate: Vec<f64>,
 }
 
 const NONE: u32 = u32::MAX;
@@ -174,6 +179,7 @@ impl Regions {
             next_tag: 0,
             random: Random(1),
             day: 0,
+            ate: vec![0.0; BANDS * KINDS.len() * ALL],
         }
     }
 
@@ -311,6 +317,14 @@ impl Regions {
         self.all.iter().filter(|r| r.has_any(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
+    /// What was eaten since this was last asked, as in which band of rows, which kind ate it, what, and how much in kcal.
+    fn take_ate(&mut self) -> Vec<(usize, usize, usize, f64)> {
+        let ate = std::mem::take(&mut self.ate);
+        self.ate = vec![0.0; ate.len()];
+        let all = ate.into_iter().enumerate().filter(|a| a.1 > 0.0);
+        all.map(|(i, kcal)| (i / ALL / KINDS.len(), i / ALL % KINDS.len(), i % ALL, kcal)).collect()
+    }
+
     /// Let a day pass.
     pub fn pass(&mut self) {
         let day = self.day % YEAR_DAYS;
@@ -318,11 +332,22 @@ impl Regions {
             self.fish_from_land(false);
             let grows = &self.grows;
             let threads = self.all.len().div_ceil(THREADS).max(1);
-            std::thread::scope(|scope| {
-                for some in self.all.chunks_mut(threads) {
-                    scope.spawn(move || some.iter_mut().for_each(|r| r.pass(grows[r.row()][day])));
-                }
+            let ate: Vec<_> = std::thread::scope(|scope| {
+                let some = self.all.chunks_mut(threads).map(|some| {
+                    scope.spawn(move || {
+                        let mut ate = vec![0.0; BANDS * KINDS.len() * ALL];
+                        for region in some {
+                            let first = region.row() / BAND * KINDS.len() * ALL;
+                            region.pass(grows[region.row()][day], |k, what, kcal| {
+                                ate[first + k * ALL + what] += f64::from(kcal);
+                            });
+                        }
+                        ate
+                    })
+                });
+                some.collect::<Vec<_>>().into_iter().map(|t| t.join().expect("it's only sums")).collect()
             });
+            ate.iter().for_each(|ate| self.ate.iter_mut().zip(ate).for_each(|(all, some)| *all += some));
             self.fish_from_land(true);
             self.flow();
         }
@@ -495,8 +520,8 @@ impl Region {
         self.feeds(kind) - hunted
     }
 
-    /// What passes in a step here, where things grow this well.
-    fn pass(&mut self, grows: f32) {
+    /// What passes in a step here, where things grow this well. `ate` is told which kind ate how much of what, in kcal.
+    fn pass(&mut self, grows: f32, mut ate_what: impl FnMut(usize, usize, f32)) {
         let before = self.has;
         let appetites: [f32; KINDS.len()] = std::array::from_fn(|k| if self.suits(k) { self.appetite(k) } else { 0.0 });
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
@@ -517,6 +542,7 @@ impl Region {
                     (well * there / self.size as f32 * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
                 ate += eaten * kcal(what);
+                ate_what(k, what, eaten * kcal(what));
             }
             self.has[FOOD + k] += kind.keeps * ate / kind.kcal - many * kind.dies * STEP;
         }
@@ -567,12 +593,26 @@ mod tests {
         here.set_count(DEER, 50.0);
         here.set_count(WOLF, 5.0);
         let before = here.has;
-        here.pass(0.0);
+        here.pass(0.0, |_, _, _| ());
         let stay = |kind: usize| before[FOOD + kind] * (1.0 - KINDS[kind].dies * STEP);
         let grew = (here.count(WOLF) - stay(WOLF)) * KINDS[WOLF].kcal;
         let ate: f32 = (0..FOOD).map(|food| before[food] - here.has[food]).sum();
         let lost = stay(DEER) + KINDS[DEER].keeps * ate / KINDS[DEER].kcal - here.count(DEER);
         assert!(grew > 0.0 && (grew / (lost * KINDS[DEER].kcal) - KINDS[WOLF].keeps).abs() < 0.01, "{grew} {lost}");
+    }
+
+    #[test]
+    fn what_was_eaten_is_told_by_who_ate_it() {
+        let mut here = region(false);
+        here.set_count(HARE, 200.0);
+        here.set_count(WOLF, 5.0);
+        let twigs = here.has[Food::Twigs as usize];
+        let mut ate = Vec::new();
+        here.pass(0.0, |k, what, kcal| ate.push((k, what, kcal)));
+        let of = |k: usize, what: usize| ate.iter().filter(|a| (a.0, a.1) == (k, what)).map(|a| a.2).sum::<f32>();
+        let gone = twigs - here.has[Food::Twigs as usize];
+        assert!(gone > 0.0 && (of(HARE, Food::Twigs as usize) / gone - 1.0).abs() < 0.05);
+        assert!(of(WOLF, FOOD + HARE) > 0.0 && of(WOLF, FOOD + DEER) == 0.0);
     }
 
     #[test]
@@ -597,7 +637,7 @@ mod tests {
         here.has[GRASS] *= 100.0;
         let food = here.has[GRASS];
         assert!((here.good(DEER) - KINDS[DEER].grows).abs() < 0.001);
-        (0..STEPS).for_each(|_| here.pass(0.0));
+        (0..STEPS).for_each(|_| here.pass(0.0, |_, _, _| ()));
         let grew = here.count(DEER) / 2.0 - 1.0;
         assert!((grew - KINDS[DEER].grows).abs() < 0.001, "{grew}");
         // The rest is still there.
@@ -611,7 +651,7 @@ mod tests {
             let mut here = region(false);
             here.set_count(DEER, 20.0);
             here.set_count(HARE, hares);
-            (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(0.5));
+            (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(0.5, |_, _, _| ()));
             here.count(DEER)
         };
         assert!(deer(3000.0) < 0.9 * deer(0.0));
@@ -621,10 +661,10 @@ mod tests {
     fn less_than_one_animal_never_becomes_more() {
         let mut here = region(true);
         here.set_count(PERCH, 0.9);
-        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0));
+        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, |_, _, _| ()));
         assert!(here.count(PERCH) < 0.9);
         here.set_count(PERCH, 2.0);
-        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0));
+        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, |_, _, _| ()));
         assert!(here.count(PERCH) > 2.0);
     }
 
@@ -667,7 +707,7 @@ mod tests {
         world.fish_from_land(false);
         let found = world.at(land, false).unwrap().count(PERCH);
         assert!((found - 100.0 * 395.0 / 400.0).abs() < 0.1, "{found}");
-        world.at(land, false).unwrap().pass(0.0);
+        world.at(land, false).unwrap().pass(0.0, |_, _, _| ());
         let ate = found - world.at(land, false).unwrap().count(PERCH);
         world.fish_from_land(true);
         let left = world.at(water, true).unwrap().count(PERCH);

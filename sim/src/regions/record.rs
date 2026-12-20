@@ -1,7 +1,7 @@
 //! What becomes of all animals over the years without players, as tables, and what happens to a lake that's fished empty.
 
 use super::kinds::{DEER, PERCH};
-use super::{KINDS, Regions, SIDE, YEAR_DAYS, chunk, index};
+use super::{BAND, BANDS, FOOD, FOODS, GROWS_BACK, KINDS, Regions, SIDE, YEAR_DAYS, chunk, index};
 use crate::Land;
 use crate::chunk::ChunkPos;
 use crate::ways::CHUNKS;
@@ -28,6 +28,10 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 
 /// Run a new world for some years, and write to a folder:
 /// - `populations.csv`: how many of each kind there are on each day, and in how many regions there are any.
+/// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band of 10 rows of squares. `row` is the
+///   first of those.
+/// - `grows.csv`: how much of each food source grows in a year in those, in kcal, if it's all eaten as it grows.
+/// - `land.csv`: how much of each square is land.
 /// - `places.csv`: how many are in each square, by the end. x and z are in squares.
 /// - `herds.csv`: how big each herd is and where, by the end.
 /// - `hunt.csv`: how big a herd is that all but 10 deer of are killed.
@@ -39,6 +43,8 @@ pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
     println!("{} regions, after {:.1} s", world.all.len(), start.elapsed().as_secs_f32());
     let start = Instant::now();
     let mut populations = table(folder, "populations.csv", "day,animal,count,regions")?;
+    let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
+    write_land(folder, &world)?;
     for day in 0..=years * YEAR_DAYS {
         for (k, kind) in KINDS.iter().enumerate() {
             let regions = world.all.iter().filter(|r| r.has_any(k)).count();
@@ -46,6 +52,12 @@ pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
         }
         if day < years * YEAR_DAYS {
             world.pass();
+        }
+        if day % YEAR_DAYS == YEAR_DAYS - 1 {
+            for (band, eater, what, kcal) in world.take_ate() {
+                let food = if what < FOOD { FOODS[what].0 } else { KINDS[what - FOOD].name };
+                writeln!(eaten, "{},{},{},{food},{kcal:.0}", day / YEAR_DAYS, band * BAND, KINDS[eater].name)?;
+            }
         }
     }
     println!("{years} years in {:.1} s", start.elapsed().as_secs_f32());
@@ -72,6 +84,33 @@ pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
     }
     try_hunt(folder, world.clone())?;
     try_lake(folder, world)
+}
+
+/// `grows.csv` and `land.csv`.
+fn write_land(folder: &Path, world: &Regions) -> Result<()> {
+    let mut grown = vec![[0.0f64; FOOD]; BANDS];
+    let mut land = vec![0; (CHUNKS / SIDE * CHUNKS / SIDE) as usize];
+    for region in &world.all {
+        let summer = world.grows[region.row()].iter().sum::<f32>();
+        for (all, full) in grown[region.row() / BAND].iter_mut().zip(region.full) {
+            *all += f64::from(full / GROWS_BACK * summer);
+        }
+        if !region.swims {
+            land[region.square] += region.size;
+        }
+    }
+    let mut grows = table(folder, "grows.csv", "row,food,kcal")?;
+    for (band, foods) in grown.iter().enumerate() {
+        for ((name, ..), kcal) in FOODS.iter().zip(foods) {
+            writeln!(grows, "{},{name},{kcal:.0}", band * BAND)?;
+        }
+    }
+    let mut table = table(folder, "land.csv", "x,z,land")?;
+    let squares = (CHUNKS / SIDE) as usize;
+    for (i, chunks) in land.into_iter().enumerate() {
+        writeln!(table, "{},{},{:.3}", i % squares, i / squares, chunks as f32 / (SIDE * SIDE) as f32)?;
+    }
+    Ok(())
 }
 
 /// Kill most of the biggest herd of deer, and watch how many are left of it.
