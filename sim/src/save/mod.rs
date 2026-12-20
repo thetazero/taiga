@@ -1295,6 +1295,8 @@ mod tests {
         // Berries have kinds since the first version.
         state.inventory.slots.truncate(1);
         state.inventory.old.clear();
+        // It isn't in that world.
+        state.bed = None;
         state.guests = vec![Guest { id: state.player + 1, ..state.me() }];
         let save = Save { state, ..Save::default() };
         let (sim, _) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
