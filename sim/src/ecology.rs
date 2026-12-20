@@ -6,8 +6,8 @@ use crate::animals::{Animal, Kind, Random};
 use crate::beavers;
 use crate::chunk::SIZE;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
+use crate::dragons::is_lair;
 use crate::hash::{HashMap, HashSet};
-use crate::lairs::Lair;
 use crate::lodges::{Lodges, Search};
 use crate::nests::{Egg, HATCHES, Nest};
 use crate::noise::smoothstep;
@@ -24,7 +24,7 @@ use std::thread::JoinHandle;
 /// Seconds between steps.
 const STEP: f64 = DAY / 32.0;
 /// How many days that is.
-const DAYS: f32 = (STEP / DAY) as f32;
+pub(crate) const DAYS: f32 = (STEP / DAY) as f32;
 /// What's on land that nobody was near yet is found in square areas this wide, in blocks.
 pub(crate) const AREA: f32 = 64.0;
 /// How far around players that is, in areas.
@@ -160,8 +160,6 @@ fn area_of(p: Flat) -> AreaPos {
 struct Scouted {
     /// How many lodges there are, about.
     lodges: f32,
-    /// Where a dragon lives there.
-    lair: Option<Lair>,
 }
 
 impl Scouted {
@@ -169,17 +167,8 @@ impl Scouted {
         let middle = pos.middle();
         let warm = 1.0 - smoothstep(0.3, 0.7, -latitude(middle.z.raw()));
         let shore = beavers::shore(land, pos.x * AREA as i32, pos.z * AREA as i32, AREA as i32);
-        let lair = land.lair_near(middle, AREA).filter(|l| area_of(l.middle().xz()) == pos);
-        Self { lodges: LODGES * shore * warm, lair }
+        Self { lodges: LODGES * shore * warm }
     }
-}
-
-/// The dragon that lives in a lair, on land that's new.
-fn dragon_of(lair: &Lair, food: f32, time: f64) -> Animal {
-    let life = Life::aged(lair.age + (time / YEAR) as f32);
-    let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
-    (dragon.food, dragon.health, dragon.life) = (food, life.health(Kind::IceDragon), life);
-    dragon
 }
 
 /// A grown one that turns up somewhere, as fed as they usually are at that time of year.
@@ -236,10 +225,13 @@ pub struct Ecology {
     edits: usize,
     /// When the last step was.
     pub(crate) time: Option<f64>,
-    /// The land that a player was near, whose lodges and dragons are known.
+    /// The land that a player was near, whose lodges are known.
     pub(crate) known: BTreeSet<AreaPos>,
-    /// Ice dragons that no player is near enough to see. They're in their lairs, and nothing becomes of them there.
+    /// Ice dragons that no player is near enough to see: see `dragons::away`. Whether they were all put into the world, and
+    /// until when they've flown about.
     pub(crate) dragons: Vec<Animal>,
+    pub(crate) has_dragons: bool,
+    pub(crate) flew: Option<f64>,
     pub lodges: Lodges,
     /// Those of birds.
     pub nests: Vec<Nest>,
@@ -275,6 +267,8 @@ impl Ecology {
             time: None,
             known: BTreeSet::new(),
             dragons: Vec::new(),
+            has_dragons: false,
+            flew: None,
             lodges: Lodges::default(),
             nests: Vec::new(),
             old_nests: Vec::new(),
@@ -323,6 +317,11 @@ impl Ecology {
         }
     }
 
+    /// Whether a player was near a place, so that who lived there in an older world is known.
+    pub(crate) fn knows(&self, at: Flat) -> bool {
+        self.known.contains(&area_of(at))
+    }
+
     /// Whether `advance` has something to do.
     pub(crate) fn is_due(&self, time: f64) -> bool {
         self.time.is_none_or(|last| time < last || time >= last + STEP)
@@ -359,7 +358,7 @@ impl Ecology {
         }
     }
 
-    /// Find the lodges and the dragons on land around the players, if it's new.
+    /// Find the lodges on land around the players, if it's new.
     fn discover(&mut self, players: &Crowd, time: f64) {
         let mut scouted = std::mem::take(&mut self.scouted);
         self.scouted_from.clear();
@@ -377,9 +376,8 @@ impl Ecology {
         let mut owed = self.random.next();
         let mut searches = Vec::new();
         for pos in new {
-            let Scouted { lodges, lair } = scouted.remove(&pos).unwrap_or_else(|| Scouted::new(&self.land, pos));
+            let Scouted { lodges } = scouted.remove(&pos).unwrap_or_else(|| Scouted::new(&self.land, pos));
             self.known.insert(pos);
-            self.dragons.extend(lair.map(|lair| dragon_of(&lair, self.random.between(0.6, 1.0), time)));
             owed += lodges;
             while owed >= 1.0 {
                 owed -= 1.0;
@@ -426,7 +424,9 @@ impl Ecology {
     }
 
     fn step(&mut self, all: &mut [Animal], around: &Around, time: f64) -> Vec<Newborn> {
-        let mut living: Vec<_> = all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies()).collect();
+        let mut away = std::mem::take(&mut self.dragons);
+        let living = all.iter_mut().filter(|a| !a.is_dead() && a.kind.multiplies());
+        let mut living: Vec<_> = living.chain(&mut away).collect();
         for animal in &mut living {
             hibernate(animal, time);
             self.feed(animal, around, time);
@@ -435,11 +435,12 @@ impl Ecology {
                 animal.health = 0.0;
             }
         }
-        self.dragons.iter_mut().for_each(grow);
         come_for(&mut living, around.hunted, time);
         crate::milk::make(&mut living, DAYS);
         let mut born = self.breed(&mut living, time);
         born.extend(self.hatch(&mut living, around, time));
+        away.retain(|a| !a.is_dead());
+        self.dragons = away;
         self.count_residents(all, around);
         let random = &mut self.random;
         self.lodges.stock(&self.land, time, |p| around.players.distance(p) > UNSEEN, || random.next());
@@ -484,12 +485,16 @@ impl Ecology {
     fn breed(&mut self, all: &mut [&mut Animal], time: f64) -> Vec<Newborn> {
         let mut born = Vec::new();
         // A dragon has no more of them as long as one lives with it.
-        let dragons = all.iter().map(|a| &**a).chain(&self.dragons).filter(|a| a.kind == Kind::IceDragon);
+        let dragons = all.iter().filter(|a| a.kind == Kind::IceDragon);
         let busy: HashSet<u32> = dragons.map(|a| a.life.mother).filter(|&id| id > 0).collect();
         for mother in all.iter_mut() {
             let kind = mother.kind;
             let young = &kind.species().young;
             if mother.food < young.fat || mother.is_dead() || !mother.life.may_breed(kind) || !breeds(kind, time) {
+                continue;
+            }
+            // Only where one lives, not where it just stays.
+            if kind.nests() == Some(Site::Lair) && !mother.lair.is_some_and(|l| is_lair(&self.land, &l)) {
                 continue;
             }
             // Tame ones lay where they are: see `tame`.
@@ -524,10 +529,11 @@ impl Ecology {
     /// Eggs hatch once they were kept warm for long enough: see `nests`. On land that isn't loaded, nothing becomes of
     /// them. What's left of empty nests is gone after winter, if their birds are.
     fn hatch(&mut self, all: &mut [&mut Animal], around: &Around, time: f64) -> Vec<Newborn> {
-        let mothers: HashSet<u32> =
-            all.iter().map(|a| &**a).chain(&self.dragons).map(|a| a.life.id).filter(|&id| id > 0).collect();
+        let mothers: HashSet<u32> = all.iter().map(|a| a.life.id).filter(|&id| id > 0).collect();
         let mut born = Vec::new();
-        for nest in self.nests.iter_mut().filter(|n| !n.eggs.is_empty() && (around.is_loaded)(n.pos)) {
+        // Dragons live on everywhere.
+        let lives = |n: &Nest| (around.is_loaded)(n.pos) || n.kind == Kind::IceDragon;
+        for nest in self.nests.iter_mut().filter(|n| !n.eggs.is_empty() && lives(n)) {
             let (kind, pos) = (nest.kind, nest.pos);
             let is_near = |a: &&mut Animal| a.kind == kind && !a.is_young() && a.pos.xz().distance(pos) < AREA;
             let warm = match kind.nests() {
@@ -542,7 +548,7 @@ impl Ecology {
             }
         }
         if season(time) == Season::Winter {
-            let lasts = |n: &Nest| (!n.eggs.is_empty() && (around.is_loaded)(n.pos)) || mothers.contains(&n.mother);
+            let lasts = |n: &Nest| (!n.eggs.is_empty() && lives(n)) || mothers.contains(&n.mother);
             let left = self.nests.extract_if(.., |n| !lasts(n));
             self.old_nests.extend(left.filter_map(|n| n.place));
         }

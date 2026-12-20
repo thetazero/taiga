@@ -7,7 +7,7 @@ use crate::body::{Body, GAP, eighths_up, step_up};
 use crate::burrows::{Burrow, toward};
 use crate::cave_life::{self, KILLED_BY_BEETLE};
 use crate::climate::{Season, season};
-use crate::dragons::{self, Attack, Strike};
+use crate::dragons::{self, Attack, Rival, Strike};
 use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, bear_is_desperate, feast, would_hunt};
 use crate::feeding::TREE;
 use crate::food::Holder;
@@ -662,6 +662,12 @@ pub struct Animal {
     alarmed: bool,
     /// Where a dragon lives.
     pub(crate) lair: Option<Lair>,
+    /// Where a dragon is off to hunt.
+    pub(crate) hunts_at: Option<Flat>,
+    /// What it has in its claws where no player sees it. Otherwise, that's `kill`.
+    pub(crate) carcass: Option<Box<Animal>>,
+    /// Whether it's melting.
+    pub too_warm: bool,
     /// What a dragon killed and hasn't eaten yet.
     pub kill: Option<Kill>,
     /// What it attacks with now, and seconds until it does again.
@@ -696,8 +702,13 @@ impl Animal {
         let home_at = home.unwrap_or_default().to_array();
         let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some(), self.eaten];
         let grips = [Grip::Held, Grip::Eaten].map(|grip| self.has_in_grip(grip));
-        let is =
-            is.iter().chain(&grips).chain(&[self.bed.is_some()]).enumerate().map(|(i, is)| i32::from(*is) << i).sum();
+        let is = is
+            .iter()
+            .chain(&grips)
+            .chain(&[self.bed.is_some(), self.too_warm])
+            .enumerate()
+            .map(|(i, is)| i32::from(*is) << i)
+            .sum();
         // It's alive as long as there's any health left.
         let health = (self.health * STEPS).ceil() as i32;
         let since_hit = if self.since_hit < LOOKS_HIT { time(self.since_hit) } else { i32::MAX };
@@ -760,6 +771,7 @@ impl Animal {
             leap: is(4).then(|| time(*leap)),
             home: is(5).then(|| IVec3::from_array(*home)),
             bed: is(9).then_some(IVec3::ZERO),
+            too_warm: is(10),
             eaten: is(6),
             kill: [(7, Grip::Held), (8, Grip::Eaten)].into_iter().find(|g| is(g.0)).map(|g| Kill::seen(g.1)),
             cut: fine(cut),
@@ -852,6 +864,9 @@ impl Animal {
             singer: Singer::default(),
             alarmed: false,
             lair: None,
+            hunts_at: None,
+            carcass: None,
+            too_warm: false,
             kill: None,
             attack: None,
             until_attack: 0.0,
@@ -1405,6 +1420,7 @@ impl Sim {
         let spiders: PlaceSet<_> = spiders.map(|a| a.middle().floor().as_ivec3()).collect();
         let felling: Vec<_> = self.animals.living().filter_map(|a| a.felling).collect();
         let warm = self.draws_walkers();
+        let dragons: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::IceDragon).map(Rival::of).collect();
         let mut bitten = Vec::new();
         self.forget_dug();
         let mut all = std::mem::take(&mut self.animals.all);
@@ -1438,7 +1454,7 @@ impl Sim {
             } else if animal.fights() {
                 let walked = animal.walked;
                 if animal.kind == Kind::IceDragon {
-                    let hits = self.tick_dragon(animal, &feared, &for_dragons);
+                    let hits = self.tick_dragon(animal, &feared, &for_dragons, &dragons);
                     bitten.extend(hits.into_iter().map(|(i, hurts)| (i, Biter::of(animal, hurts))));
                 } else if animal.kind == Kind::Bear {
                     let bites = self.tick_bear(animal, is_hunted_by(animal), &feared, &for_bears);
@@ -1489,13 +1505,14 @@ impl Sim {
             self.be_bitten(&mut all, i, biter);
         }
         let (crowd, sees_dragons) = (self.whereabouts(), self.sees_dragons());
-        self.tend_kills(&mut all, |a| crowd.distance(a.pos.xz()) >= sees_dragons);
+        self.tend_kills(&mut all);
         all.retain(|a| !a.is_dead() || a.gone_in() > 0.0);
         if self.animals.spawning {
             let left = |a: &mut Animal| {
                 a.kind == Kind::IceDragon && !a.is_dead() && crowd.distance(a.pos.xz()) >= sees_dragons
             };
-            all.extract_if(.., left).for_each(|dragon| self.send_home(dragon));
+            let left: Vec<_> = all.extract_if(.., left).collect();
+            left.into_iter().for_each(|dragon| self.dragon_leaves(&mut all, dragon));
         }
         self.animals.all = all;
     }
@@ -2251,12 +2268,14 @@ impl Sim {
                 self.populations.eaten(kind, at.with_y(0.0), eats_most(kind), feeds);
             }
             born.iter().for_each(|new| self.bear(new));
+            self.contend_for_lairs(crate::ecology::DAYS);
             self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
         }
         self.animals.ecology.prepare(&crowd, self.time);
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
-            self.bring_dragons(&crowd);
+            self.tick_dragons(&crowd);
+            self.plan_hunts(COMES_TICKS as f32 * TICK);
         }
         if self.ticks.is_multiple_of(FORAGE_TICKS) {
             self.world.tick_forage();
@@ -2273,6 +2292,13 @@ impl Sim {
             // It knows its nest at once, or it would walk out of it.
             young.nest = Some(at.floor().as_ivec3());
             young
+        } else if let Some(mother) = self.animals.ecology.dragons.iter().find(is_mother) {
+            // It hatched where no player is.
+            let mut young = Animal::at(kind, mother.lair.map_or(mother.pos, |l| l.middle()));
+            (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
+            young.lair = mother.lair;
+            self.animals.ecology.dragons.push(young);
+            return;
         } else if let Some(mother) = mother {
             let mut young = Animal::at(kind, mother.pos);
             (young.den, young.crawl, young.heading) = (mother.den, mother.crawl.clone(), mother.heading);

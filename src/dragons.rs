@@ -39,6 +39,12 @@ const ARM: f32 = 15.0;
 const HAND: f32 = 19.0;
 const WIDE: f32 = 15.0;
 
+/// Puffs of steam at a time from one that melts, for how many seconds each is there, and how fast it rises, in blocks per
+/// second.
+const STEAMS: i32 = 26;
+const STEAM_LASTS: f64 = 1.6;
+const STEAM_RISES: f32 = 0.9;
+
 /// Seconds that it takes to fold its wings, and that a dying one takes to sink down, and to shrink away in the end.
 const FOLDS: f32 = 0.5;
 const SINKS: f32 = 1.0;
@@ -371,6 +377,28 @@ pub fn bolts(sim: &Sim, lights: &Lights, t: f32) -> Vec<Vertex> {
         }
     }
     out
+}
+
+/// The steam off those that are too warm, as where, how big and how thick.
+pub fn melting(sim: &Sim, t: f32, time: f64) -> Vec<(Vec3, f32, f32)> {
+    let melt = sim.animals.all.iter().filter(|a| a.too_warm && !a.is_dead());
+    let puffs = melt.flat_map(|dragon| {
+        let size = dragon.life.size(dragon.kind);
+        let middle = dragon.pos.raw() - dragon.velocity * TICK * (1.0 - t);
+        let ahead = Vec3::new(dragon.yaw.sin(), 0.0, -dragon.yaw.cos());
+        let aside = Vec3::new(-ahead.z, 0.0, ahead.x);
+        (0..STEAMS).map(move |i| {
+            // Not all at once, and each time somewhere else.
+            let age = time / STEAM_LASTS + f64::from(i) / f64::from(STEAMS);
+            let random = |n: u32| hash01(n, i, age.floor().rem_euclid(1e6) as i32);
+            let age = age.fract() as f32;
+            let on_it =
+                ahead * (random(0) - 0.5) * 2.4 + aside * (random(1) - 0.5) * 0.8 + Vec3::Y * (0.6 + 0.5 * random(2));
+            let pos = middle + on_it * size + Vec3::Y * age * STEAM_LASTS as f32 * STEAM_RISES;
+            (pos, (0.15 + 0.35 * age) * size.sqrt(), 0.55 * (age * 6.0).min(1.0) * (1.0 - age))
+        })
+    });
+    puffs.collect()
 }
 
 /// Where the puffs of breath are: for each, its middle, its size and how thick it is.

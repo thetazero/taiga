@@ -84,6 +84,10 @@ impl Populations {
         self.regions.as_ref()
     }
 
+    pub(crate) fn regions_mut(&mut self) -> Option<&mut Regions> {
+        self.regions.as_mut()
+    }
+
     /// Have these from now on.
     pub fn set(&mut self, mut regions: Regions, chunks: &ChunkManager) {
         self.changed = chunks.loaded().map(|pos| (*pos, true)).collect();

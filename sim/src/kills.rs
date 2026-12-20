@@ -144,9 +144,8 @@ impl Sim {
         dragon.kill = Some(kill);
     }
 
-    /// Have what dragons killed be where they have it, after all animals moved, and let them eat. `leaves` is whether one
-    /// goes where nobody sees it. It takes along what it has.
-    pub(crate) fn tend_kills(&mut self, all: &mut [Animal], leaves: impl Fn(&Animal) -> bool) {
+    /// Have what dragons killed be where they have it, after all animals moved, and let them eat.
+    pub(crate) fn tend_kills(&mut self, all: &mut [Animal]) {
         for i in 0..all.len() {
             let Some(mut kill) = all[i].kill else { continue };
             let carcass = all.iter().position(|a| a.tag == kill.tag && a.is_dead() && !a.eaten);
@@ -157,7 +156,7 @@ impl Sim {
             };
             let Ok([dragon, carcass]) = all.get_disjoint_mut([i, j]) else { continue };
             let size = dragon.life.size(dragon.kind);
-            let mut is_done = kill.grip != Grip::Lies && leaves(dragon);
+            let mut is_done = false;
             match kill.grip {
                 Grip::Lies => {}
                 Grip::Held => {
@@ -174,7 +173,7 @@ impl Sim {
                         self.make_noise_as_loud(Sound::Cut, carcass.pos, size.sqrt());
                     }
                     carcass.cut += TICK / eat_time(carcass.life.health(carcass.kind), size);
-                    is_done |= carcass.cut >= 1.0;
+                    is_done = carcass.cut >= 1.0;
                 }
             }
             kill.at = carcass.middle();
@@ -234,7 +233,7 @@ mod tests {
         (deer.health, deer.cut, deer.tag) = (0.0, 0.9999, 3);
         mother.kill = Some(Kill { grip: Grip::Eaten, ..Kill::of(&deer) });
         let mut all = [mother, young, deer];
-        sim.tend_kills(&mut all, |_| false);
+        sim.tend_kills(&mut all);
         assert!(all[2].eaten && all[0].kill.is_none());
         assert!(all[1].food > 0.35 && all[0].food == 0.9, "{}", all[1].food);
     }

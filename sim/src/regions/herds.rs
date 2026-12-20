@@ -157,6 +157,14 @@ impl Regions {
         self.herds.iter_mut().for_each(|h| h.here = real.get(&h.tag).copied().unwrap_or(0));
     }
 
+    /// One of those in a region is gone from its herd, the biggest there, which is returned.
+    pub(super) fn lose_from_herd(&mut self, kind: usize, at: usize) -> Option<u32> {
+        let here = |h: &&mut Herd| (h.kind, h.at()) == (kind, at) && h.size >= 1.0;
+        let herd = self.herds.iter_mut().filter(here).max_by(|a, b| a.size.total_cmp(&b.size))?;
+        herd.size -= 1.0;
+        Some(herd.tag)
+    }
+
     /// One is back with its herd, wherever that is, which is returned. If there's none like that, it's with one that's here,
     /// or starts it again.
     pub(super) fn give_to_herd(&mut self, kind: usize, at: usize, tag: Option<u32>, grown: f32) -> usize {

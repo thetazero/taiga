@@ -127,6 +127,8 @@ saved! {
         animals: Vec<SavedAnimal>,
         walkers: Vec<SavedWalker>,
         roamers: Vec<SavedRoamer>,
+        /// Whether `roamers` has all ice dragons of the world, and not only those where players were.
+        all_dragons: bool,
         burrows: Vec<Burrow>,
         areas: Vec<Area>,
         lodges: Vec<Lodge>,
@@ -249,6 +251,8 @@ saved! {
         dead_for: f32,
         cut: f32,
         kill: Option<SavedKill>,
+        /// Where a dragon lives.
+        lair: Option<DVec3>,
         herd: Option<u32>,
     }
     /// `Regions`, and when they last changed. `foods` and `kinds` are what's counted, in the order that it is in regions.
@@ -274,7 +278,9 @@ saved! {
     SavedKill { animal: u32, grip: Name, }
     /// A frost walker, in saves from before they were animals.
     SavedWalker { pos: DVec3, yaw: f32, formed: f32, }
-    SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, hibernating: bool, life: Life, carries: Option<Name>, }
+    SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, hibernating: bool, life: Life, carries: Option<Name>,
+        /// Where a dragon lives, and the kind of animal that it has in its claws.
+        lair: Option<DVec3>, prey: Option<Name>, }
     Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }
     Burrow { kind: Name, way: Vec<IVec3>, dug: Vec<Dug>, }
     Dug { at: IVec3, was: Name, }

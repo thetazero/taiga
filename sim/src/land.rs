@@ -764,6 +764,11 @@ impl Land {
         leaves
     }
 
+    /// All places where dragons live. Finding out takes a while the first time.
+    pub(crate) fn lairs(&self) -> Arc<Vec<Lair>> {
+        self.terrain.lairs(0, crate::torus::AROUND)
+    }
+
     /// The closest place to a point where a dragon lives, if there's one within so many blocks.
     pub(crate) fn lair_near(&self, at: Flat, far: f32) -> Option<Lair> {
         let lairs = self.terrain.lairs(at.z.floor() as i32, far.ceil() as i32);
