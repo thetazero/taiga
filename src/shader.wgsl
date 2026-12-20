@@ -236,7 +236,8 @@ fn sunward(direction: vec3f) -> f32 {
 // The sky with no clouds, in a haze that's as gray as it is cloudy here.
 fn haze(direction: vec3f) -> vec3f {
     if globals.medium == IN_SNOW {
-        return snow_color() * mix(0.25, 1.0, globals.outdoors);
+        // Light gets through some of it.
+        return vec3f(0.6, 0.64, 0.69) * globals.daylight.rgb * mix(0.8, 1.0, globals.outdoors);
     }
     if globals.medium == IN_WATER {
         // Under ice with deep snow on it, or in a flooded cave, there's nothing to light the water up. Squared like in `shade`.
