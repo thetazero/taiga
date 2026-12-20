@@ -1,6 +1,7 @@
 use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::climate::WINTER;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::kills::Grip;
 use taiga_sim::young::Life;
@@ -72,6 +73,8 @@ fn its_breath_takes_warmth() {
 #[test]
 fn a_hungry_one_carries_a_deer_home_and_eats_it() {
     let (mut sim, feet) = field(100.0, 0.5, 45.0);
+    // It only hunts where it's below freezing.
+    sim.time = WINTER + 4.5 * DAY;
     // The player is where it can't see them.
     for p in (-2..=2).flat_map(|x| (-2..=2).flat_map(move |z| (0..4).map(move |y| IVec3::new(x, y, z)))) {
         if p.x.abs() == 2 || p.z.abs() == 2 || p.y == 3 {

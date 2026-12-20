@@ -671,7 +671,7 @@ pub struct Animal {
     /// What it has in its claws where no player sees it. Otherwise, that's `kill`.
     pub(crate) carcass: Option<Box<Animal>>,
     /// Whether it's melting.
-    pub(crate) too_warm: bool,
+    pub too_warm: bool,
     /// What a dragon killed and hasn't eaten yet.
     pub kill: Option<Kill>,
     /// What it attacks with now, and seconds until it does again.
@@ -706,8 +706,13 @@ impl Animal {
         let home_at = home.unwrap_or_default().to_array();
         let is = [asleep, hibernating, in_nest, life.tame, leap.is_some(), home.is_some(), self.eaten];
         let grips = [Grip::Held, Grip::Eaten].map(|grip| self.has_in_grip(grip));
-        let is =
-            is.iter().chain(&grips).chain(&[self.bed.is_some()]).enumerate().map(|(i, is)| i32::from(*is) << i).sum();
+        let is = is
+            .iter()
+            .chain(&grips)
+            .chain(&[self.bed.is_some(), self.too_warm])
+            .enumerate()
+            .map(|(i, is)| i32::from(*is) << i)
+            .sum();
         // It's alive as long as there's any health left.
         let health = (self.health * STEPS).ceil() as i32;
         let since_hit = if self.since_hit < LOOKS_HIT { time(self.since_hit) } else { i32::MAX };
@@ -770,6 +775,7 @@ impl Animal {
             leap: is(4).then(|| time(*leap)),
             home: is(5).then(|| IVec3::from_array(*home)),
             bed: is(9).then_some(IVec3::ZERO),
+            too_warm: is(10),
             eaten: is(6),
             kill: [(7, Grip::Held), (8, Grip::Eaten)].into_iter().find(|g| is(g.0)).map(|g| Kill::seen(g.1)),
             cut: fine(cut),

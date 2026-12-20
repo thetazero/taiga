@@ -26,7 +26,7 @@ Everything follows from the seed and the place. Land is made when someone first 
 - **Nests of cave spiders** are in some halls of those, under so much rock that nothing done on the ground disturbs them. A few more spiders live alone elsewhere down there.
 - **Boulders** lie alone on dry, rather flat ground, where ice left them. Most are small, and a few are as big as a house. Some regions have more than others.
 - **Craters**, where meteorites hit: 5 to 10 in the whole world, of any size and shape, with a lot of iron ore in the middle. Nothing decides which are flooded: water is in those that are lower than the lakes, or that a river runs into.
-- **Lairs of ice dragons** are in the far north: 20 to 30 in the whole world. Young ones live in caves, and those too big for that on peaks, in a ring of ice.
+- **Lairs of ice dragons** are in the far north: 20 to 30 in the whole world. Young ones live in caves, and those too big for that on peaks, in a ring of ice. Whoever finds one free moves in.
 
 ## Soil, and what grows
 

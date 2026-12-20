@@ -423,11 +423,10 @@ const ICE_DRAGON: Species = Species {
     needs: 17.0,
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    // About every other year, at most, as long as none of its young live with it.
-    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.06) },
+    // Every few years, as long as none of its young live with it.
+    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.02) },
     lives: dragons::LIVES,
     stands: -120.0,
-    fakes: &["finds game in land that you were never near, too"],
     claws: digs_at(1.0),
     ..USUAL
 };

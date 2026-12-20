@@ -274,6 +274,8 @@ mod tests {
 
         let lair = Lair { at: home, mouth: Some(home + IVec3::X * 12), age: dragons::YOUNGEST };
         let mut sim = Sim::empty(world, Player::at(middle_of(home)));
+        // It stays in while it's warm.
+        sim.time = crate::climate::WINTER + 4.0 * crate::DAY;
         let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
         dragon.lair = Some(lair);
         let mut reach = |sim: &mut Sim, food: f32, there: fn(f32) -> bool| {

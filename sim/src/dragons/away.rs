@@ -109,6 +109,8 @@ pub(super) struct Wilds<'a> {
     pub forecast: &'a Forecast,
     pub time: f64,
     pub random: &'a mut Random,
+    /// Whether one may still think about where to hunt. It's slow, so they don't all do so at once.
+    pub may_choose: bool,
 }
 
 fn is_game(animal: &Animal) -> bool {
@@ -164,7 +166,7 @@ pub(super) fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Opti
         }
         if dragon.carcass.is_some() || dragon.is_young() || !would_hunt(dragon.kind, dragon.food, wilds.time) {
             dragon.hunts_at = None;
-        } else if dragon.hunts_at.is_none() && dragon.until_meal <= 0.0 {
+        } else if dragon.hunts_at.is_none() && dragon.until_meal <= 0.0 && std::mem::take(&mut wilds.may_choose) {
             dragon.hunts_at = wilds.choose(here);
             dragon.until_meal = WAITS;
         }
@@ -235,6 +237,13 @@ pub(super) fn place_to_stay(land: &Land, lairs: &[Lair], from: Flat, random: &mu
     Lair { at: IVec3::new(at.x, land.ground(at.x, at.y) + 1, at.y), mouth: None, age: 0.0 }
 }
 
+/// One lives there from now on, and so do its young.
+fn settle(all: &mut [Animal], i: usize, lair: Lair) {
+    let id = all[i].life.id;
+    all[i].lair = Some(lair);
+    all.iter_mut().filter(|a| id > 0 && a.life.mother == id).for_each(|young| young.lair = Some(lair));
+}
+
 /// The young leave, those without a lair look for one, and some fight over them, in some days. `real` are those that
 /// players could see, who only fight for real, among all other animals.
 pub(super) fn contend(
@@ -248,13 +257,15 @@ pub(super) fn contend(
     let mothers: Vec<u32> =
         away.iter().chain(real.iter()).filter(|a| !a.is_dead()).map(|a| a.life.id).filter(|id| *id > 0).collect();
     for young in away.iter_mut().chain(real.iter_mut().filter(is_dragon)) {
-        let Some(lair) = young.lair.filter(|_| young.life.mother > 0 && young.life.years() >= DRIVEN_OUT) else {
-            continue;
-        };
-        if mothers.contains(&young.life.mother) {
+        let Some(lair) = young.lair.filter(|_| young.life.mother > 0) else { continue };
+        // If its mother died, the lair is its own now.
+        let has_mother = mothers.contains(&young.life.mother);
+        if has_mother && young.life.years() >= DRIVEN_OUT {
             young.lair = Some(place_to_stay(land, lairs, lair.middle().xz(), random));
         }
-        young.life.mother = 0;
+        if !has_mother || young.life.years() >= DRIVEN_OUT {
+            young.life.mother = 0;
+        }
     }
     let mut held = vec![false; lairs.len()];
     let holds = |a: &Animal| a.lair.and_then(|l| which(lairs, &l)).filter(|_| a.life.mother == 0);
@@ -292,12 +303,13 @@ pub(super) fn contend(
             away[i].health -= hurts.0 * away[i].life.health(Kind::IceDragon);
             away[owner].health -= hurts.1 * away[owner].life.health(Kind::IceDragon);
             if wins {
-                away[owner].lair = Some(place_to_stay(land, lairs, from, random));
+                let stays = place_to_stay(land, lairs, from, random);
+                settle(away, owner, stays);
                 moves_to = Some(lair);
             }
         }
         if let Some(lair) = moves_to {
-            away[i].lair = Some(lairs[lair]);
+            settle(away, i, lairs[lair]);
             (held[lair], owners[lair]) = (true, Some(i));
             if let Some(old) = old {
                 (held[old], owners[old]) = (false, None);
@@ -381,6 +393,7 @@ mod tests {
                 forecast: &forecast,
                 time: WINTER + 4.0 * DAY,
                 random: &mut random,
+                may_choose: true,
             };
             let brought = live(&mut one, 10.0, &mut wilds);
             far = far.max(one.pos.distance(lair(0).middle()));
@@ -427,7 +440,32 @@ mod tests {
         assert_eq!(all[1].life.mother, 7, "it's too young");
     }
 
-    /// What becomes of all dragons, and of what they hunt, in 40 years:
+    #[test]
+    fn no_two_have_the_same_lair() {
+        let land = made::land(1);
+        let lairs = [lair(0), lair(1300)];
+        let mut random = Random(1);
+        // A big one without a lair, and two that have one, with young.
+        let mut all = vec![dragon(300.0, 1.0, lair(5000)), dragon(60.0, 1.0, lair(0)), dragon(50.0, 1.0, lair(1300))];
+        let ids = [1, 2, 3];
+        all.iter_mut().zip(ids).for_each(|(a, id)| a.life.id = id);
+        for mother in [2, 3] {
+            let mut young = dragon(2.0, 1.0, all[mother as usize - 1].lair.unwrap());
+            young.life.mother = mother;
+            all.push(young);
+        }
+        for _ in 0..200 {
+            contend(&mut all, &mut [], (&land, &lairs), &mut random, 1.0);
+            all.retain(|a| !a.is_dead());
+            for l in &lairs {
+                let has = |a: &&Animal| a.life.mother == 0 && a.lair.unwrap().at == l.at;
+                assert!(all.iter().filter(has).count() <= 1);
+            }
+        }
+        assert!(all.iter().any(|a| a.life.id == 1 && which(&lairs, &a.lair.unwrap()).is_some()), "it never took one");
+    }
+
+    /// What becomes of all dragons, and of what they hunt, in 33 years:
     /// `cargo test --release report_dragons -- --ignored --nocapture`.
     #[test]
     #[ignore = "it's a report"]
@@ -442,9 +480,11 @@ mod tests {
         let mut eggs: Vec<(f64, u32)> = Vec::new();
         let (mut time, mut last_id) = (0.0, all.len() as u32);
         let mut south = 0.0f32;
+        // How far from its lair each was caught, in blocks.
+        let mut trips: Vec<(f32, i32)> = Vec::new();
         let (mut meals, mut born, mut lost) = (0, 0, [0; 3]);
         let turns = (YEAR / TURN) as u32;
-        for turn in 0..40 * turns {
+        for turn in 0..33 * turns {
             time += TURN;
             if turn % 4 == 0 {
                 regions.pass_step(time);
@@ -459,9 +499,14 @@ mod tests {
                     forecast: &forecast,
                     time,
                     random: &mut random,
+                    may_choose: true,
                 };
-                let was = all[i].health;
+                let (was, had) = (all[i].health, all[i].carcass.is_some());
                 let brought = live(&mut all[i], TURN, &mut wilds);
+                if !had && all[i].carcass.is_some() {
+                    let far = all[i].pos.xz().distance(all[i].lair.unwrap().middle().xz());
+                    trips.push((far, crate::climate::day_of_year(time) as i32));
+                }
                 if was > 0.0 && all[i].health <= 0.0 {
                     lost[0] += 1;
                 }
@@ -510,7 +555,7 @@ mod tests {
             }
             contend(&mut all, &mut [], (&land, &lairs), &mut random, days);
             lost[2] += all.extract_if(.., |d| d.is_dead()).count();
-            if turn % (5 * turns) == 0 {
+            if turn % (4 * turns) == 0 {
                 let homes = all.iter().filter(|d| which(&lairs, &d.lair.unwrap()).is_some() && d.life.mother == 0);
                 let counts: Vec<_> =
                     [Kind::Deer, Kind::Wolf, Kind::Bear].map(|k| regions.count(number(k).unwrap()) as u32).to_vec();
@@ -522,6 +567,16 @@ mod tests {
                     homes.count(),
                     lairs.len()
                 );
+                trips.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let at = |share: f32| trips.get((trips.len() as f32 * share) as usize).map_or(0, |t| t.0 as i32);
+                let far: Vec<_> = (0..24)
+                    .map(|day| {
+                        let that = trips.iter().filter(|t| t.1 == day);
+                        that.clone().filter(|t| t.0 > 3000.0).count() * 100 / that.count().max(1)
+                    })
+                    .collect();
+                println!("  from {} to {} and {} blocks off; % over 3000 by day: {far:?}", at(0.5), at(0.9), at(0.99));
+                trips.clear();
                 (meals, born, lost, south) = (0, 0, [0; 3], -1.0f32);
             }
         }

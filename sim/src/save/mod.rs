@@ -1082,7 +1082,7 @@ mod tests {
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             altered: vec![],
             walkers: vec![],
-            all_dragons: true,
+            all_dragons: false,
             caught_up: vec![(0, 0)],
             caught_up_at: 12_345.5,
             guests: vec![],
@@ -1155,6 +1155,21 @@ mod tests {
             let [dragon, deer] = &all[..] else { panic!("{} animals", all.len()) };
             assert!(dragon.has_in_grip(grip) && dragon.kill.unwrap().tag == deer.tag, "{grip:?}");
         }
+    }
+
+    #[test]
+    fn dragons_that_nobody_sees_keep_their_lair_and_their_kill() {
+        let mut sim = made::sim(1, 1);
+        let mut dragon = Animal::at(Kind::IceDragon, Vec3::new(3000.0, 0.0, 500.0));
+        let stays = Lair { at: IVec3::new(4000, 70, -7000), mouth: None, age: 0.0 };
+        (dragon.life, dragon.lair) = (young::Life::aged(100.0), Some(stays));
+        dragon.carcass = Some(Box::new(Animal::at(Kind::Bear, dragon.pos)));
+        sim.animals.ecology.dragons = vec![dragon.clone()];
+        sim.animals.ecology.has_dragons = true;
+        let again = Sim::load_on(&sim.save(), 1, Some(made::land(1))).unwrap().animals.ecology;
+        let [d] = &again.dragons[..] else { panic!("{} dragons", again.dragons.len()) };
+        assert!(again.has_dragons && d.lair == Some(stays) && d.pos.xz() == dragon.pos.xz());
+        assert!(d.carcass.as_ref().is_some_and(|c| c.kind == Kind::Bear && c.is_dead()));
     }
 
     #[test]

@@ -918,7 +918,15 @@ impl Sim {
         let forecast = Forecast::new(self.world.seed(), self.time);
         let Animals { all, random, .. } = &mut self.animals;
         let regions = self.populations.regions_mut();
-        let mut wilds = Wilds { regions, real: all, players: &players, forecast: &forecast, time: self.time, random };
+        let mut wilds = Wilds {
+            regions,
+            real: all,
+            players: &players,
+            forecast: &forecast,
+            time: self.time,
+            random,
+            may_choose: true,
+        };
         for i in 0..away.len() {
             if away[i].lair.is_none() {
                 // As from an older world.
@@ -960,7 +968,15 @@ impl Sim {
         let forecast = Forecast::new(self.world.seed(), self.time);
         let Animals { all, random, .. } = &mut self.animals;
         let regions = self.populations.regions_mut();
-        let wilds = Wilds { regions, real: all, players: &players, forecast: &forecast, time: self.time, random };
+        let wilds = Wilds {
+            regions,
+            real: all,
+            players: &players,
+            forecast: &forecast,
+            time: self.time,
+            random,
+            may_choose: true,
+        };
         for i in hunt {
             let at = wilds.choose(wilds.real[i].pos.xz());
             (wilds.real[i].hunts_at, wilds.real[i].until_meal) = (at, SEARCHES);
