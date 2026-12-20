@@ -641,11 +641,13 @@ mod tests {
         }
     }
 
-    /// How many wild animals and eggs are real, with those that wait for room or fly.
+    /// How many wild animals and eggs are real, with those that wait for room or fly. Those that died in the last tick
+    /// are only noted in the next.
     fn all_real(sim: &Sim, kind: Kind) -> (i64, i64) {
+        let is_there = |a: &Animal| is_wild(a) || a.is_dead() && a.dead_for == 0.0 && !a.life.tame;
         let flocks = sim.animals.flocks.iter().filter(|f| f.lives_here || f.goal.is_some()).flat_map(|f| &f.geese);
         let waiting = sim.populations.waiting.iter().filter(|h| h.kind == kind).count();
-        let real = sim.animals.all.iter().chain(flocks).filter(|a| a.kind == kind && is_wild(a)).count();
+        let real = sim.animals.all.iter().chain(flocks).filter(|a| a.kind == kind && is_there(a)).count();
         let nests = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind);
         let eggs = nests.flat_map(|n| &n.eggs).filter(|egg| !egg.tame).count();
         ((real + waiting) as i64, eggs as i64)
