@@ -1630,6 +1630,11 @@ impl Block {
         !(self.is_opaque() || self.is_cut() || self.is_shut_trapdoor()) || self.is_snow()
     }
 
+    /// The same for plants. Windows of rawhide and ice let light through as well.
+    pub(crate) fn lets_plants_grow_under(self) -> bool {
+        self.lets_daylight_by() || self.is_any_ice() || self.in_spruce() == Block::Window
+    }
+
     /// Whether it's made of bricks, in any shape.
     pub fn is_bricks(self) -> bool {
         matches!(self.whole(), Block::ClayBricks | Block::StoneBricks)

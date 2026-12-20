@@ -42,7 +42,7 @@ fn run(sim: &mut Sim, seconds: f32) {
 fn sow(sim: &mut Sim, p: IVec3, growth: f32) {
     sim.world.set(p - IVec3::Y, Block::Soil);
     sim.world.set(p, Block::Barley1);
-    sim.crops.insert(p, Crop { growth, ..Default::default() });
+    sim.crops.insert(p, Crop { growth: Sown::Barley.grown(growth, 0.0), ..Default::default() });
 }
 
 /// A house with a roof of some block, pitched unless it's leaves. Returns where a fire burns in it.
@@ -128,7 +128,7 @@ fn barley_is_sown_ripens_and_becomes_bread() {
 
     let mut seen = vec![Block::Barley1];
     for _ in 0..4 {
-        sim.crops.get_mut(&p).unwrap().growth += Sown::Barley.ripens() / 4.0;
+        sim.crops.get_mut(&p).unwrap().growth.grown += 0.25;
         run(&mut sim, 0.6);
         let block = sim.world.at(p).unwrap();
         if seen.last() != Some(&block) {
@@ -207,8 +207,9 @@ fn barley_in_the_dark_does_not_grow_while_the_player_is_away() {
     sim.animals.spawning = false;
     run(&mut sim, 30.0);
     assert_eq!((sim.world.at(dark), sim.world.at(lit)), (None, None), "they're far away");
-    assert_eq!(sim.crops[&dark].growth, 100.0);
-    let grown = sim.crops[&lit].growth;
+    let seconds = |p: IVec3| sim.crops[&p].growth.grown * Sown::Barley.ripens();
+    assert!((seconds(dark) - 100.0).abs() < 0.1);
+    let grown = seconds(lit);
     assert!((155.0..165.0).contains(&grown), "{grown}");
 }
 

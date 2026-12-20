@@ -1,23 +1,18 @@
-//! Crops: sown on tilled soil, they ripen in a few days, unless they freeze or are eaten. The ground freezes
-//! at the end of autumn; from then on they only grow in a room that keeps that warm, under a roof that lets daylight in.
-//!
-//! Berry bushes that the player planted grow berries by the same rules, again and again. When it freezes, they only
-//! lose those. Wild ones are up to `forage`.
+//! Crops, which are sown on tilled soil, and berry bushes that the player planted. How they grow, and what frost does to
+//! them, is up to `plants`. In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::climate::{Season, Weather, withers};
-use crate::forage::GROWS_BACK;
 use crate::hash::HashSet;
 use crate::paths::center;
+use crate::plants::{self, Growth, Needs};
 use crate::torus::near;
-use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, World};
+use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, TICK_RATE, World};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
-/// How long it takes to freeze, in seconds.
-pub const FREEZES: f32 = 2.0 / 24.0 * DAY as f32;
-/// Below this, crops freeze.
-const FREEZING: f32 = 0.0;
+/// How often it's looked up how much daylight gets to a crop, in ticks.
+const LOOKS_UP: u32 = 5 * TICK_RATE as u32;
 /// How far around crops in a room chunks stay loaded, in chunks: enough for the whole room.
 const KEPT: i32 = 3;
 /// How many chunks a tick lose their berries and mushrooms to winter.
@@ -83,15 +78,23 @@ impl Sown {
         all.into_iter().find(|s| s.name() == name)
     }
 
-    /// How long it takes to ripen, in seconds.
+    pub(crate) fn needs(self) -> &'static Needs {
+        match self {
+            Sown::Turnip => &plants::TURNIP,
+            Sown::Barley | Sown::Flax => &plants::BARLEY,
+            Sown::Cabbage => &plants::CABBAGE,
+            Sown::Bush(_) => &plants::BERRIES,
+        }
+    }
+
+    /// How long it takes to ripen if it has all it needs, in seconds.
     pub fn ripens(self) -> f32 {
-        let days = match self {
-            Sown::Turnip => 1.5,
-            Sown::Barley | Sown::Flax => 2.0,
-            Sown::Cabbage => 2.5,
-            Sown::Bush(_) => GROWS_BACK,
-        };
-        days * DAY as f32
+        self.needs().days * DAY as f32
+    }
+
+    /// How far along it is once it has grown for so many seconds of those, and been in a hard frost for so many.
+    pub fn grown(self, seconds: f32, chill: f32) -> Growth {
+        Growth { grown: (seconds / self.ripens()).clamp(0.0, 1.0), chill }
     }
 
     /// What it looks like, from 0 for just sown to 3 for ripe.
@@ -150,13 +153,11 @@ impl Item {
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub struct Crop {
     pub sown: Sown,
-    /// For how long it has grown, and for how long it has been freezing, in seconds.
-    pub growth: f32,
-    pub chill: f32,
+    pub growth: Growth,
     /// Whether it was in a room when it was last seen.
     pub indoors: bool,
-    /// Whether daylight got to it then.
-    pub lit: bool,
+    /// How much of the sky was open around it then, or `None` under a roof.
+    pub sky: Option<f32>,
 }
 
 /// The chunks that stay loaded for a crop in a room, or for a tame animal.
@@ -213,11 +214,16 @@ impl Block {
 }
 
 impl Crop {
+    /// Whether it froze for good.
+    pub(crate) fn is_dead(&self) -> bool {
+        self.growth.is_dead(self.sown.needs())
+    }
+
     pub(crate) fn block(&self) -> Block {
-        if self.chill >= FREEZES {
+        if self.is_dead() {
             return self.sown.state(STATES - 1);
         }
-        self.sown.stage(match self.growth / self.sown.ripens() {
+        self.sown.stage(match self.growth.grown {
             g if g >= 1.0 => 3,
             g if g >= 0.6 => 2,
             g if g >= 0.25 => 1,
@@ -225,9 +231,9 @@ impl Crop {
         })
     }
 
-    fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, dt: f32) {
-        if world.at(p).is_some() {
-            self.lit = world.is_lit(p);
+    fn tick(&mut self, world: &World, heat: &Heat, weather: &Weather, p: IVec3, looks: bool, dt: f32) {
+        if (looks || self.sky.is_none()) && world.at(p).is_some() {
+            self.sky = world.open_sky(p);
         }
         let room = heat.room_temperature(p);
         if room.is_none() && self.indoors && !kept_around(p).all(|pos| world.chunk(pos).is_some()) {
@@ -235,32 +241,12 @@ impl Crop {
             return;
         }
         self.indoors = room.is_some();
-        self.grow(heat.temperature(world, weather, p - IVec3::Y), dt);
-    }
-
-    /// Grow or freeze for a while. It's as warm as the soil.
-    fn grow(&mut self, soil: f32, dt: f32) {
-        if soil < FREEZING {
-            self.chill += dt;
-            if self.chill >= FREEZES && matches!(self.sown, Sown::Bush(_)) {
-                // It starts over.
-                (self.growth, self.chill) = (0.0, 0.0);
-            }
-        } else if self.chill < FREEZES {
-            self.chill = (self.chill - dt).max(0.0);
-            if self.lit {
-                self.growth += dt;
-            }
-        }
+        let soil = heat.temperature(world, weather, p - IVec3::Y);
+        self.growth.pass(self.sown.needs(), soil, self.sky, 1.0, dt);
     }
 }
 
 impl World {
-    /// Whether enough daylight gets to a cell for crops.
-    fn is_lit(&self, p: IVec3) -> bool {
-        (p.y + 1..HEIGHT).all(|y| self.block(p.x, y, p.z).is_none_or(Block::lets_daylight_by))
-    }
-
     /// Winter takes berries and mushrooms, in a few chunks at a time.
     pub(crate) fn wither(&mut self) {
         let new: Vec<_> =
@@ -278,13 +264,16 @@ impl Sim {
     pub(crate) fn tick_crops(&mut self, dt: f32) {
         let weather = self.weather();
         let (world, heat) = (&mut self.world, &self.heat);
+        let ticks = self.ticks;
         self.crops.retain(|&p, crop| {
             // Dug up, eaten, built over or washed away.
             if world.at(p).is_some_and(|b| !crop.sown.is(b)) {
                 return false;
             }
             let before = world.at(p).unwrap_or(crop.block());
-            crop.tick(world, heat, &weather, p, dt);
+            // Not all at once.
+            let looks = ticks.wrapping_add((p.x + p.z) as u32).is_multiple_of(LOOKS_UP);
+            crop.tick(world, heat, &weather, p, looks, dt);
             if crop.block() != before {
                 world.set(p, crop.block());
             }
@@ -298,7 +287,7 @@ impl Sim {
 
     /// Keep rooms with crops, and tame animals, simulated while the player is away.
     pub(crate) fn keep_loaded(&mut self) {
-        let alive = self.crops.iter().filter(|(_, c)| c.indoors && c.chill < FREEZES).map(|(p, _)| *p);
+        let alive = self.crops.iter().filter(|(_, c)| c.indoors && !c.is_dead()).map(|(p, _)| *p);
         let tame = self.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
         let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         let kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
@@ -344,7 +333,7 @@ impl Sim {
     /// The berries of a bush were taken, if the player planted it: more grow.
     pub(crate) fn picked_planted(&mut self, p: IVec3) {
         if let Some(crop) = self.crops.get_mut(&p) {
-            crop.growth = 0.0;
+            crop.growth.grown = 0.0;
         }
     }
 
@@ -373,51 +362,27 @@ mod tests {
     use super::*;
     use crate::made;
 
-    fn crop(sown: Sown, lit: bool) -> Crop {
-        Crop { sown, lit, ..Crop::default() }
+    fn crop(sown: Sown) -> Crop {
+        Crop { sown, sky: Some(1.0), ..Crop::default() }
+    }
+
+    fn frozen(sown: Sown) -> Crop {
+        Crop { growth: sown.grown(0.0, plants::FREEZES), ..crop(sown) }
     }
 
     #[test]
-    fn crops_ripen_in_daylight() {
+    fn crops_look_like_how_far_along_they_are() {
         for sown in Sown::FIELD {
-            let mut crop = crop(sown, true);
-            let mut seen = vec![crop.block()];
-            for _ in 0..10 {
-                crop.grow(5.0, sown.ripens() / 10.0 + 0.1);
-                seen.push(crop.block());
-            }
-            seen.dedup();
-            assert_eq!(seen, [0, 1, 2, 3].map(|stage| sown.stage(stage)));
+            let at = |grown: f32| Crop { growth: sown.grown(grown * sown.ripens(), 0.0), ..crop(sown) }.block();
+            assert_eq!([0.0, 0.3, 0.7, 1.0].map(at), [0, 1, 2, 3].map(|stage| sown.stage(stage)));
+            assert!(frozen(sown).block().is_frozen_crop());
         }
-        let mut dark = crop(Sown::Barley, false);
-        dark.grow(5.0, Sown::Barley.ripens());
-        assert_eq!((dark.growth, dark.block()), (0.0, Block::Barley1));
     }
 
     #[test]
-    fn crops_freeze_for_good_once_it_is_cold_for_long() {
-        let mut crop = crop(Sown::Barley, true);
-        crop.grow(-1.0, FREEZES * 0.9);
-        assert_eq!((crop.block(), crop.growth), (Block::Barley1, 0.0));
-        // It thaws.
-        crop.grow(1.0, FREEZES);
-        assert_eq!((crop.chill, crop.growth), (0.0, FREEZES));
-        crop.grow(-1.0, FREEZES);
-        assert_eq!(crop.block(), Block::FrozenBarley);
-        crop.grow(1.0, FREEZES * 9.0);
-        assert_eq!((crop.block(), crop.growth), (Block::FrozenBarley, FREEZES));
-    }
-
-    #[test]
-    fn bushes_only_lose_their_berries_to_frost() {
-        let sown = Sown::Bush(Berry::Raspberry);
-        let mut bush = crop(sown, true);
-        bush.grow(5.0, sown.ripens());
-        assert!(bush.block().is_ripe_bush());
-        bush.grow(-1.0, FREEZES);
-        assert_eq!((bush.block(), bush.growth), (Berry::Raspberry.bush(false), 0.0));
-        bush.grow(5.0, sown.ripens());
-        assert!(bush.block().is_ripe_bush());
+    fn a_frozen_bush_is_only_bare() {
+        let bush = Sown::Bush(Berry::Raspberry);
+        assert_eq!(frozen(bush).block(), Berry::Raspberry.bush(false));
     }
 
     #[test]
@@ -429,19 +394,19 @@ mod tests {
             sim.keep_loaded();
             kept_around(p).filter(|pos| sim.world.chunks.is_kept(pos)).count()
         };
-        let alive = Crop { indoors: true, ..crop(Sown::Barley, true) };
+        let alive = Crop { indoors: true, ..crop(Sown::Barley) };
         assert_eq!(kept(alive), kept_around(p).count());
         assert_eq!(kept(Crop { indoors: false, ..alive }), 0);
-        assert_eq!(kept(Crop { chill: FREEZES, ..alive }), 0, "there's nothing left to wait for");
+        assert_eq!(kept(Crop { indoors: true, ..frozen(Sown::Barley) }), 0, "there's nothing left to wait for");
     }
 
     #[test]
     fn what_grows_in_a_room_waits_until_that_is_loaded() {
         let sim = made::sim(1, 1);
         let p = IVec3::new(900, 60, 900);
-        let before = Crop { indoors: true, growth: 50.0, ..crop(Sown::Barley, true) };
+        let before = Crop { indoors: true, growth: Sown::Barley.grown(50.0, 0.0), ..crop(Sown::Barley) };
         let mut after = before;
-        after.tick(&sim.world, &sim.heat, &sim.weather(), p, 10.0);
-        assert!(after.indoors && (after.growth, after.chill) == (before.growth, before.chill));
+        after.tick(&sim.world, &sim.heat, &sim.weather(), p, true, 10.0);
+        assert!(after == before);
     }
 }

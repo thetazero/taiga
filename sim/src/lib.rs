@@ -89,6 +89,7 @@ pub mod noise;
 pub mod overview;
 mod paths;
 pub mod places;
+pub mod plants;
 pub mod player;
 pub mod players;
 pub mod point;

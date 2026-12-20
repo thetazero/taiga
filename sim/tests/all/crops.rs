@@ -3,7 +3,7 @@
 use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::crops::FREEZES;
+use taiga_sim::plants::FREEZES;
 use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
@@ -48,7 +48,7 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
         assert_eq!((sim.world.at(p), sim.crops[&p].sown), (Some(sown.stage(0)), sown));
         assert_eq!(sim.inventory.count(seed), 0);
         for stage in 1..=3 {
-            sim.crops.get_mut(&p).unwrap().growth = sown.ripens() * [0.0, 0.3, 0.7, 1.0][stage];
+            sim.crops.get_mut(&p).unwrap().growth.grown = [0.0, 0.3, 0.7, 1.0][stage];
             run(&mut sim, 0.6);
             assert_eq!(sim.world.at(p), Some(sown.stage(stage)));
         }
@@ -117,7 +117,7 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
         for year in 1..=2 {
             run(&mut sim, 1.0);
             assert_eq!(sim.world.at(p), Some(bare), "it takes a while");
-            sim.crops.get_mut(&p).unwrap().growth += Sown::Bush(berry).ripens();
+            sim.crops.get_mut(&p).unwrap().growth.grown = 1.0;
             run(&mut sim, 0.6);
             assert_eq!(sim.world.at(p), Some(ripe));
             sim = common::load(&sim.save(), 2).unwrap();
@@ -136,9 +136,9 @@ fn frost_takes_berries_but_not_the_bush() {
     let p = feet + IVec3::X * 3;
     let sown = Sown::Bush(Berry::Raspberry);
     sim.world.set(p, sown.stage(3));
-    sim.crops.insert(p, Crop { sown, growth: sown.ripens(), chill: FREEZES - 1.0, ..Crop::default() });
+    sim.crops.insert(p, Crop { sown, growth: sown.grown(sown.ripens(), FREEZES - 1.0), ..Crop::default() });
     run(&mut sim, 35.0);
-    assert!(sim.crops[&p].growth < 1.0, "{:?}", sim.crops[&p]);
+    assert!(sim.crops[&p].growth.grown < 0.1, "{:?}", sim.crops[&p]);
     assert!(sim.world.at(p) == Some(sown.stage(0)), "{:?}", sim.world.at(p));
 }
 
@@ -156,7 +156,7 @@ fn animals_eat_what_is_planted() {
         // Or the bear would mind them.
         sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
         sim.world.set(p, sown.stage(3));
-        sim.crops.insert(p, Crop { sown, growth: sown.ripens(), ..Crop::default() });
+        sim.crops.insert(p, Crop { sown, growth: sown.grown(sown.ripens(), 0.0), ..Crop::default() });
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
         sim.animals.all.push(animal);

@@ -420,7 +420,15 @@ impl Sim {
             "crop" => {
                 let (p, state) = place(rest)?;
                 let [growth, chill, indoors] = numbers(&state)?[..] else { return None };
-                self.crops.insert(p, Crop { growth, chill, indoors: indoors > 0.0, lit: true, ..Crop::default() });
+                self.crops.insert(
+                    p,
+                    Crop {
+                        growth: crate::Sown::Barley.grown(growth, chill),
+                        indoors: indoors > 0.0,
+                        sky: Some(1.0),
+                        ..Crop::default()
+                    },
+                );
             }
             "winters" => self.winters = rest.parse().ok()?,
             "won" => self.won = true,

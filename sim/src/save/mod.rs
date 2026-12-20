@@ -317,10 +317,12 @@ impl Sim {
                 .map(|(&at, c)| Crop {
                     at,
                     sown: c.sown.name().into(),
-                    growth: c.growth,
-                    chill: c.chill,
+                    growth: 0.0,
+                    grown: c.growth.grown,
+                    chill: c.growth.chill,
                     indoors: c.indoors,
-                    dark: !c.lit,
+                    dark: c.sky.is_none(),
+                    shade: c.sky.map_or(0.0, |sky| 1.0 - sky),
                 })
                 .collect(),
             crates: self.crates.iter().map(|(&at, s)| Crate { at, stored: stored(s) }).collect(),
@@ -517,7 +519,10 @@ impl Sim {
         for c in &state.crops {
             let sown = if c.sown.is_empty() { Some(Sown::Barley) } else { Sown::named(&c.sown) };
             let Some(sown) = known(sown, &c.sown, unclear) else { continue };
-            let crop = crate::Crop { sown, growth: c.growth, chill: c.chill, indoors: c.indoors, lit: !c.dark };
+            let sky = (!c.dark).then_some(1.0 - c.shade);
+            let mut growth = sown.grown(c.growth, c.chill);
+            growth.grown = growth.grown.max(c.grown);
+            let crop = crate::Crop { sown, growth, indoors: c.indoors, sky };
             self.crops.insert(c.at, crop);
         }
         for c in &state.crates {
@@ -1251,6 +1256,8 @@ mod tests {
         let names = names.chain(crates.iter_mut().map(|c| &mut c.stored.item));
         names.filter(|n| *n == "berries").for_each(|n| *n = "blueberries".into());
         crops.iter_mut().for_each(|c| c.sown = "barley".into());
+        // How far along they are was in seconds.
+        crops.iter_mut().for_each(|c| (c.grown, c.growth) = (c.growth / Sown::Barley.ripens(), 0.0));
         torches.iter_mut().for_each(|t| t.kind = "torch".into());
         assert_eq!(unclear, Vec::<String>::new());
         let (before, now) = (&save.state, sim.save().state);
