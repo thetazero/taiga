@@ -880,7 +880,7 @@ mod tests {
     }
 
     /// How many birds and eggs there are over some days of the breeding season, with a player who stays, or with `AWAY=1` is
-    /// 2 km off for half of each day. All numbers in it are to be compared: `more` is how many more there are in the whole
+    /// 2 km off for half of each day. With `ALONE=1` it's far quicker: see `alone`. All numbers in it are to be compared: `more` is how many more there are in the whole
     /// world than if nobody was in it, and all were only numbers. It takes a while:
     /// `DAYS=3 cargo test --release report_birds -- --ignored --nocapture`.
     #[test]
@@ -890,13 +890,13 @@ mod tests {
         let (seed, days, away) = (number_of("SEED", 1.0) as u32, number_of("DAYS", 3.0), number_of("AWAY", 0.0) > 0.0);
         let mut sim = Sim::new(seed, number_of("RADIUS", 10.0) as i32);
         sim.time = number_of("FROM", 20.0) * DAY;
-        let mut alone = Regions::new(&sim.world.land);
-        sim.populations.set(alone.clone(), &sim.world.chunks);
+        let mut nobody = Regions::new(&sim.world.land);
+        sim.populations.set(nobody.clone(), &sim.world.chunks);
         let home = sim.player.pos.x.raw();
         go(&mut sim, home);
         let kinds = Kind::ALL.into_iter().filter(|k| is_number(*k) && k.nests().is_some());
         let kinds: Vec<_> = kinds.collect();
-        let show = |sim: &Sim, alone: &Regions, what: &str| {
+        let show = |sim: &Sim, nobody: &Regions, what: &str| {
             for &kind in &kinds {
                 let all = || sim.animals.living().filter(|a| a.kind == kind);
                 let young = all().filter(|a| a.is_young()).count();
@@ -904,7 +904,7 @@ mod tests {
                 let flocks = sim.animals.flocks.iter().filter(|f| f.lives_here).flat_map(|f| &f.geese);
                 let flying = flocks.filter(|a| a.kind == kind).count();
                 let (numbers, real) = count(sim, kind);
-                let more = numbers + (real + flying) as f64 - alone.count_all(number(kind).unwrap());
+                let more = numbers + (real + flying) as f64 - nobody.count_all(number(kind).unwrap());
                 let (day, grown) = (sim.time / DAY, all().count() - young);
                 println!(
                     "birds {seed} {day:.2} {what} {} {grown} {young} {eggs} {more:.2}",
@@ -913,24 +913,32 @@ mod tests {
             }
         };
         println!("birds seed day what kind grown young eggs more");
-        show(&sim, &alone, "loads");
-        let half = (DAY as f32 * crate::TICK_RATE as f32 / 2.0) as u32;
-        for tick in 1..=(days * 2.0) as u32 * half {
+        show(&sim, &nobody, "loads");
+        let is_alone = number_of("ALONE", 0.0) > 0.0;
+        let half = if is_alone { 16 } else { (DAY as f32 * crate::TICK_RATE as f32 / 2.0) as u32 };
+        for step in 1..=(days * 2.0) as u32 * half {
             sim.vitals = Default::default();
             let was = sim.populations.time;
-            sim.tick(&Input::default());
-            if was.is_some() && sim.populations.time != was {
-                alone.pass_step(&alone.next_step(sim.time).work_out());
+            if is_alone {
+                sim.live_alone(1.0 / 32.0);
+            } else {
+                sim.tick(&Input::default());
             }
-            if tick % half == 0 {
-                show(&sim, &alone, "later");
+            if was.is_some() && sim.populations.time != was {
+                nobody.pass_step(&nobody.next_step(sim.time).work_out());
+            }
+            if step % half == 0 {
+                show(&sim, &nobody, "later");
                 if away {
-                    let x = if (tick / half) % 2 == 1 { home + 2000.0 } else { home };
+                    let x = if (step / half) % 2 == 1 { home + 2000.0 } else { home };
                     go(&mut sim, x);
-                    show(&sim, &alone, "loads");
+                    show(&sim, &nobody, "loads");
                 }
             }
         }
+        let whys =
+            |kind| Why::ALL.map(|why| format!("{why:?}={}", sim.animals.ecology.tally.count(kind, why))).join(" ");
+        kinds.iter().for_each(|kind| println!("tally {seed} {} {}", kind.name().replace(' ', "_"), whys(*kind)));
     }
 
     /// What a herd in a real world does over some days with a player by it, which takes a while:
