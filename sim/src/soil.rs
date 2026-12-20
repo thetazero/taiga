@@ -117,7 +117,7 @@ impl World {
     }
 
     /// How far the nearest water is under some ground, if there's any beside it.
-    fn height_over_water(&self, ground: IVec3) -> f32 {
+    pub(crate) fn height_over_water(&self, ground: IVec3) -> f32 {
         let beside = || (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z) * 2));
         let is_water = |p: IVec3| self.at(p).is_some_and(Block::is_wet);
         let down = (0..OVER_WATER as i32).find(|&down| beside().any(|by| is_water(ground + by - IVec3::Y * down)));

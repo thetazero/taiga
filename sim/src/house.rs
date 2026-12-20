@@ -621,7 +621,7 @@ impl House {
         for (p, crop) in old.crops.iter().filter(|(p, _)| here(p)) {
             sim.crops.insert(to(p), *crop);
             // Unlike other crops, they look like wild ones, which stay behind.
-            if crop.block().is_bush() {
+            if !crop.block().is_crop() {
                 sim.world.set(to(p), crop.block());
             }
         }

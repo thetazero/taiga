@@ -685,6 +685,11 @@ blocks! {
     /// Two blocks high, by water: see `reeds`.
     Reeds = "reeds",
     ReedsTop = "top of reeds",
+    /// What's left of each of `Stubble::ALL`, in order, once it's cut or eaten. It grows back from that. Also the items, to
+    /// plant.
+    ReedStubble = "reed stubble",
+    ShrubStubble = "shrub stubble",
+    SedgeStubble = "sedge stubble",
     /// Split from logs, for roofs, and what's made of them, like that of planks. Those of other wood are above.
     Shingles = "spruce shingles",
     ShingleStairs = "spruce shingle stairs",
@@ -1476,6 +1481,7 @@ impl Block {
     /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
         matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop)
+            || self.stubble().is_some()
             || self.is_bush()
             || matches!(
                 self,

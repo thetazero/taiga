@@ -488,6 +488,7 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
         Block::Mushroom => (6.0, 10.0),
         Block::CaveFungus => (8.0, 12.0),
         Block::Shrub => (8.0, 6.0),
+        _ if block.stubble().is_some() => (8.0, 6.0),
         Block::Sedge => (7.0, 12.0),
         Block::TallGrass1 => (6.0, 5.0),
         Block::TallGrass2 => (8.0, 10.0),

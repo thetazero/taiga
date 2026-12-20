@@ -219,7 +219,7 @@ fn leftover(block: Block) -> Block {
         Block::SandyLichen => Block::Sand,
         Block::BogMoss => Block::Peat,
         _ if let Some((berry, true)) = block.bush() => berry.bush(false),
-        _ => Block::Air,
+        _ => block.cut().unwrap_or_default(),
     }
 }
 
@@ -393,7 +393,7 @@ impl World {
                 }
                 self.put(p, leftover(block));
             }
-            _ if block.is_ripe_bush() => self.put(p, leftover(block)),
+            _ if block.is_ripe_bush() || block.cut().is_some() => self.put(p, leftover(block)),
             _ => self.set_snow(p, self.left_without(p)),
         }
         self.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
@@ -415,7 +415,9 @@ impl World {
             }
         } else if self.snow_at(p).is_some() {
             return;
-        } else if here == leftover(block) && self.at(p - IVec3::Y).is_some_and(|b| b.is_ground() && !b.is_tilled()) {
+        } else if (here == leftover(block) || here == Block::Air)
+            && self.at(p - IVec3::Y).is_some_and(|b| b.is_ground() && !b.is_tilled())
+        {
             self.set_snow(p, block);
         } else if here != block {
             return;
@@ -516,6 +518,14 @@ impl World {
         if self.forage.plants.get(&pos).is_some_and(|all| all.iter().any(is_here)) {
             self.forage.bitten.insert(p, (false, self.time));
             self.forage.taken.or_default(pos).insert(p);
+        }
+    }
+
+    /// Stubble was dug up, so nothing grows back from it.
+    pub(crate) fn uproot(&mut self, p: IVec3) {
+        self.forage.bitten.remove(&p);
+        if let Some(taken) = self.forage.taken.get_mut(&ChunkPos::of_block(p.x, p.z)) {
+            taken.remove(&p);
         }
     }
 
@@ -656,10 +666,27 @@ mod tests {
         let here = |sim: &Sim| [p, p + IVec3::Y].map(|p| sim.world.at(p).unwrap());
         sim.gather(p + IVec3::Y, Block::ReedsTop);
         (0..1000).for_each(|_| sim.world.tick_forage());
-        assert_eq!(here(&sim), [Block::Air; 2]);
+        assert_eq!(here(&sim), [Block::ReedStubble, Block::Air]);
         sim.world.let_grow(GROW_BACK);
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(here(&sim), [Block::Reeds, Block::ReedsTop]);
+    }
+
+    #[test]
+    fn wild_stubble_grows_back_unless_it_is_dug_up() {
+        let mut sim = settled();
+        let mut shrubs = sim.world.forage.plants.values().flatten().filter(|g| g.block == Block::Shrub);
+        let p = shrubs.find(|g| sim.world.at(g.p) == Some(g.block) && !sim.world.is_in_the_dark(g.p)).unwrap().p;
+        for (dug, left) in [(false, Block::Shrub), (true, Block::Air)] {
+            sim.gather(p, Block::Shrub);
+            assert_eq!(sim.world.at(p), Some(Block::ShrubStubble));
+            if dug {
+                sim.gather(p, Block::ShrubStubble);
+            }
+            sim.world.let_grow(GROW_BACK);
+            (0..1000).for_each(|_| sim.world.tick_forage());
+            assert_eq!(sim.world.at(p), Some(left));
+        }
     }
 
     #[test]

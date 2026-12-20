@@ -6,6 +6,7 @@ use crate::climate::Weather;
 use crate::hash::HashSet;
 use crate::paths::center;
 use crate::plants::{self, Growth, Needs};
+use crate::reeds::Stubble;
 use crate::torus::near;
 use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, TICK_RATE, World};
 use glam::IVec3;
@@ -54,6 +55,8 @@ pub enum Sown {
     Cabbage,
     Flax,
     Bush(Berry),
+    /// Planted as stubble.
+    Stubble(Stubble),
 }
 
 impl Sown {
@@ -68,11 +71,12 @@ impl Sown {
             Sown::Cabbage => "cabbage",
             Sown::Flax => "flax",
             Sown::Bush(berry) => berry.bush(false).name(),
+            Sown::Stubble(stubble) => stubble.block(false).name(),
         }
     }
 
     pub(crate) fn named(name: &str) -> Option<Self> {
-        let all = Self::FIELD.into_iter().chain(Berry::ALL.map(Sown::Bush));
+        let all = Self::FIELD.into_iter().chain(Berry::ALL.map(Sown::Bush)).chain(Stubble::ALL.map(Sown::Stubble));
         all.into_iter().find(|s| s.name() == name)
     }
 
@@ -82,6 +86,7 @@ impl Sown {
             Sown::Barley | Sown::Flax => &plants::BARLEY,
             Sown::Cabbage => &plants::CABBAGE,
             Sown::Bush(_) => &plants::BERRIES,
+            Sown::Stubble(_) => &plants::REEDS,
         }
     }
 
@@ -99,6 +104,7 @@ impl Sown {
     pub fn stage(self, stage: usize) -> Block {
         match self {
             Sown::Bush(berry) => berry.bush(stage >= 3),
+            Sown::Stubble(stubble) => stubble.block(stage >= 3),
             _ => self.state(stage.min(3)),
         }
     }
@@ -111,6 +117,9 @@ impl Sown {
 
     /// Whether a block is this, in any state.
     fn is(self, block: Block) -> bool {
+        if let Sown::Stubble(stubble) = self {
+            return [true, false].iter().any(|grown| stubble.block(*grown) == block);
+        }
         block.crop() == Some(self) || block.bush().is_some_and(|(berry, _)| self == Sown::Bush(berry))
     }
 
@@ -122,6 +131,7 @@ impl Sown {
             Sown::Cabbage => Item::CabbageSeeds,
             Sown::Flax => Item::FlaxSeeds,
             Sown::Bush(berry) => Item::Block(berry.bush(false)),
+            Sown::Stubble(stubble) => Item::Block(stubble.block(false)),
         }
     }
 
@@ -134,6 +144,8 @@ impl Sown {
             Sown::Cabbage => vec![(Item::Cabbage, 1), (Item::CabbageSeeds, 2)],
             Sown::Flax => vec![(Item::Flax, 2), (Item::FlaxSeeds, 2)],
             Sown::Bush(berry) => vec![(Item::Berries(berry), 3)],
+            // That's up to `drops`, as for wild ones.
+            Sown::Stubble(_) => vec![],
         }
     }
 }
@@ -266,7 +278,7 @@ impl Sim {
         if self.ticks.is_multiple_of(LOOKS_UP) {
             self.take_in_bushes();
         }
-        let is_bush = |crop: &Crop| matches!(crop.sown, Sown::Bush(_));
+        let is_bush = |crop: &Crop| matches!(crop.sown, Sown::Bush(_) | Sown::Stubble(_));
         self.world.forage.sown = self.crops.iter().filter(|(_, crop)| is_bush(crop)).map(|(p, _)| *p).collect();
         self.keep_loaded();
     }
@@ -337,7 +349,10 @@ impl Sim {
     pub(crate) fn eat_crop(&mut self, p: IVec3) {
         let left = match self.world.at(p).and_then(Block::bush) {
             Some((berry, _)) => berry.bush(false),
-            None => self.world.left_without(p),
+            None => {
+                let cut = self.world.at(p).and_then(Block::cut);
+                cut.unwrap_or_else(|| self.world.left_without(p))
+            }
         };
         self.world.set(p, left);
         self.picked_planted(p);
@@ -346,8 +361,11 @@ impl Sim {
     /// The crops and planted berries around here that an animal would eat.
     pub(crate) fn crops_near(&self, pos: Point, within: f32) -> impl Iterator<Item = IVec3> {
         let distance = move |p: &IVec3| pos.distance(center(*p));
-        let edible =
-            |p: &IVec3| self.world.at(*p).is_some_and(|b| (b.is_crop() && !b.is_frozen_crop()) || b.is_ripe_bush());
+        let edible = |p: &IVec3| {
+            self.world
+                .at(*p)
+                .is_some_and(|b| (b.is_crop() && !b.is_frozen_crop()) || b.is_ripe_bush() || b.cut().is_some())
+        };
         let here = pos.floor().as_ivec3();
         self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p)).map(move |p| near(p, here))
     }

@@ -308,7 +308,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         // A layer at a time.
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
-        _ if block.bush().is_some_and(|b| !b.1) => (0.6, None),
+        _ if block.bush().is_some_and(|b| !b.1) || block.stubble().is_some() => (0.6, None),
         _ if block.is_campfire() => (0.6, None),
         Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
         Block::Branches => (0.8, Some((Tool::Axe, 0.4))),
@@ -423,7 +423,8 @@ impl Block {
         let only_dug = (self.is_tall_grass() && !self.is_wild_crop())
             || self.snowy_grass().is_some()
             || (self.is_crop() && !self.is_ripe_crop())
-            || (self.is_bush() && !self.is_ripe_bush());
+            || (self.is_bush() && !self.is_ripe_bush())
+            || self.stubble().is_some();
         self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
     }
 }
@@ -972,6 +973,7 @@ impl Sim {
             (Some((layers, packed)), _) => Block::of_snow(layers - 1, packed),
             (_, Some(layers)) => Block::of_snow(layers, false),
             _ if let Some((berry, true)) = block.bush() => berry.bush(false),
+            _ if let Some(stubble) = block.cut() => stubble,
             _ => self.world.left_without(pos),
         };
         if block.is_ice() {
@@ -985,6 +987,9 @@ impl Sim {
             self.lose_eggs(pos);
         }
         self.world.pick(pos);
+        if block.stubble().is_some() {
+            self.world.uproot(pos);
+        }
         self.picked_planted(pos);
         self.world.set(pos, left);
         self.fires.remove(&pos);
@@ -1317,6 +1322,9 @@ impl Sim {
         if let Some((berry, _)) = block.bush() {
             self.grow_crop(pos, Sown::Bush(berry));
         }
+        if let Some(stubble) = block.stubble() {
+            self.grow_crop(pos, Sown::Stubble(stubble));
+        }
         if block == Block::Beehive {
             self.put_beehive(pos);
         }
@@ -1437,7 +1445,11 @@ impl Sim {
                 return Vec::new();
             }
         }
-        if block.has_to_root() && (self.world.at(pos).is_some_and(Block::is_water) || !self.world.can_root(pos)) {
+        let can_root = || match block.stubble() {
+            Some(stubble) => self.world.can_root_stubble(stubble, pos),
+            None => self.world.can_root(pos),
+        };
+        if block.has_to_root() && (self.world.at(pos).is_some_and(Block::is_water) || !can_root()) {
             return Vec::new();
         }
         // Logs point away from what they're placed against, and stand on what they replace.

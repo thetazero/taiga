@@ -18,6 +18,40 @@ pub(crate) fn density(stand: f32) -> f32 {
     0.8 * smoothstep(0.05, 0.25, stand)
 }
 
+/// Plants that leave stubble when they're cut or eaten, and grow back from it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Stubble {
+    Reeds,
+    Shrub,
+    Sedge,
+}
+
+impl Stubble {
+    pub const ALL: [Self; 3] = [Stubble::Reeds, Stubble::Shrub, Stubble::Sedge];
+
+    /// What it is while it's cut, and full-grown.
+    pub fn block(self, grown: bool) -> Block {
+        match (self, grown) {
+            (_, false) => Block::ReedStubble.plus(self as u8),
+            (Stubble::Reeds, _) => Block::Reeds,
+            (Stubble::Shrub, _) => Block::Shrub,
+            (Stubble::Sedge, _) => Block::Sedge,
+        }
+    }
+}
+
+impl Block {
+    /// Which one this is the stubble of.
+    pub fn stubble(self) -> Option<Stubble> {
+        Stubble::ALL.into_iter().find(|s| s.block(false) == self)
+    }
+
+    /// The stubble that's left when it's cut or eaten.
+    pub(crate) fn cut(self) -> Option<Block> {
+        Stubble::ALL.into_iter().find(|s| s.block(true) == self).map(|s| s.block(false))
+    }
+}
+
 impl Chunk {
     /// The upper block goes when what's under it isn't reeds anymore.
     pub(crate) fn drop_reeds_top(&mut self, x: i32, y: i32, z: i32) {
@@ -29,6 +63,16 @@ impl Chunk {
 }
 
 impl World {
+    /// Whether stubble that's planted here would grow.
+    pub(crate) fn can_root_stubble(&self, stubble: Stubble, foot: IVec3) -> bool {
+        let ground = foot - IVec3::Y;
+        match (stubble, self.at(ground)) {
+            (_, None) => false,
+            (Stubble::Reeds, Some(on)) => root_in(on, 0) && self.height_over_water(ground) <= 1.0,
+            (_, Some(on)) => self.can_root(foot) || on == Block::Mud,
+        }
+    }
+
     /// A block changed: the upper one of reeds comes and goes with the lower one.
     pub(crate) fn match_reeds_top(&mut self, p: IVec3, before: Block, after: Block) {
         let above = p + IVec3::Y;
@@ -68,7 +112,7 @@ mod tests {
             assert_eq!(here(&sim), [Block::Reeds, Block::ReedsTop]);
             let given = sim.gather(cut, sim.world.at(cut).unwrap());
             assert!(given.iter().any(|(item, batch)| *item == Item::Reeds && batch.count > 0));
-            assert_eq!(here(&sim), [Block::Air; 2]);
+            assert_eq!(here(&sim), [Block::ReedStubble, Block::Air]);
         }
         // Over deep snow, what lies around the top comes down by itself.
         sim.world.set(p, Block::Reeds);

@@ -4,7 +4,7 @@ use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::plants::FREEZES;
-use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown};
+use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown, Stubble};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
 fn field(ground: Block) -> (Sim, IVec3) {
@@ -140,6 +140,60 @@ fn frost_takes_berries_but_not_the_bush() {
     run(&mut sim, 35.0);
     assert!(sim.crops[&p].growth.grown < 0.1, "{:?}", sim.crops[&p]);
     assert!(sim.world.at(p) == Some(sown.stage(0)), "{:?}", sim.world.at(p));
+}
+
+#[test]
+fn stubble_grows_back_until_it_is_dug_up_and_can_be_planted() {
+    for (stubble, given) in
+        [(Stubble::Reeds, Item::Reeds), (Stubble::Shrub, Item::Fiber), (Stubble::Sedge, Item::Fiber)]
+    {
+        let (cut, grown) = (stubble.block(false), stubble.block(true));
+        let (mut sim, feet) = field(Block::Dirt);
+        let p = feet + IVec3::X * 2;
+        sim.world.set(p - IVec3::Y, Block::Mud);
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
+        hold_new(&mut sim, Item::Block(cut));
+        click(&mut sim);
+        // Reeds only grow by water.
+        assert_eq!(sim.world.at(p) == Some(cut), stubble != Stubble::Reeds, "{stubble:?}");
+        if stubble == Stubble::Reeds {
+            sim.world.set(p + IVec3::new(2, -1, 0), Block::Water);
+            click(&mut sim);
+            assert_eq!(sim.world.at(p), Some(cut));
+        }
+        for time in 1..=2 {
+            sim.crops.get_mut(&p).expect("it's planted").growth.grown = 1.0;
+            run(&mut sim, 0.6);
+            assert_eq!(sim.world.at(p), Some(grown));
+            dig(&mut sim, p, 0.1);
+            assert_eq!(sim.world.at(p), Some(cut));
+            let lying: u32 = sim.drops.iter().filter(|d| d.item == given).map(|d| d.batch.count).sum();
+            assert!(sim.inventory.count(given) + lying >= time, "{stubble:?}");
+            sim = common::load(&sim.save(), 2).unwrap();
+            (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
+        }
+        dig(&mut sim, p, 1.5);
+        assert_eq!(sim.world.at(p), Some(Block::Air));
+        let lies = sim.drops.iter().any(|d| d.item == Item::Block(cut));
+        assert!(lies || sim.inventory.count(Item::Block(cut)) == 1, "{stubble:?}");
+        run(&mut sim, 0.6);
+        assert!(sim.crops.is_empty());
+    }
+}
+
+/// Dig at the foot of something for so many seconds.
+fn dig(sim: &mut Sim, p: IVec3, seconds: f32) {
+    sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.15, 0.5));
+    for _ in 0..(seconds * 60.0) as u32 {
+        sim.tick(&Input { dig: sim.world.at(p) != Some(Block::Air), ..Default::default() });
+    }
+    // What was cut is picked up.
+    run(sim, 0.5);
+}
+
+fn hold_new(sim: &mut Sim, item: Item) {
+    sim.inventory.add(item, 1);
+    hold(sim, item);
 }
 
 #[test]
