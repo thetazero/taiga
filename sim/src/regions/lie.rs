@@ -52,12 +52,27 @@ impl Survey {
         Self { ways, spots, caves, sample: sample(land) }
     }
 
+    /// The same, kept in a file among those that aren't needed for long, as it takes a while to find out.
+    pub fn kept(land: &Land, done: impl FnMut(&str)) -> Self {
+        let file = std::env::temp_dir().join(format!("taiga-survey-2-{}", land.seed));
+        if let Some(survey) = std::fs::read(&file).ok().and_then(|bytes| Self::from_bytes(&bytes, land)) {
+            return survey;
+        }
+        let survey = Self::of(land, done);
+        // Otherwise it takes as long the next time. Another game may be reading it.
+        let new = file.with_extension(std::process::id().to_string());
+        if std::fs::write(&new, survey.to_bytes()).is_ok() {
+            let _ = std::fs::rename(new, file);
+        }
+        survey
+    }
+
     /// One that was kept, if it's still right.
-    pub fn from_bytes(bytes: &[u8], land: &Land) -> Option<Self> {
+    fn from_bytes(bytes: &[u8], land: &Land) -> Option<Self> {
         postcard::from_bytes(bytes).ok().filter(|survey: &Self| survey.sample == sample(land))
     }
 
-    pub fn to_bytes(&self) -> Vec<u8> {
+    fn to_bytes(&self) -> Vec<u8> {
         postcard::to_stdvec(self).expect("it has nothing that can't be written")
     }
 }

@@ -4,7 +4,6 @@
 use crate::animals::{Animal, Kind, PREY_REACH, Random, SEES_PREY, is_clear};
 use crate::body::cells_between;
 use crate::ecology::would_hunt;
-use crate::generate::WATER_LEVEL;
 use crate::heading::{self, ahead};
 use crate::paths::Aim;
 use crate::player::GRAVITY;
@@ -15,8 +14,6 @@ use glam::{IVec3, Vec2, Vec3};
 
 /// The least blocks of water over the ground where they live.
 pub(crate) const DEPTH: i32 = 2;
-/// How far lakes go on to the sides, in blocks.
-const WIDE: i32 = 12;
 /// How near another is for them to keep together, in blocks, and how near is near enough.
 const SCHOOL: f32 = 14.0;
 const CLOSE: f32 = 2.0;
@@ -72,19 +69,6 @@ impl Kind {
 /// Whether fish can live in a column.
 pub(crate) fn is_deep(land: &Land, x: i32, z: i32) -> bool {
     land.ground(x, z) <= land.level(x, z) - DEPTH
-}
-
-/// Whether pike can: in a lake, and not a river or a pool in a bog. There's deep water on most sides, at the same level.
-pub(crate) fn is_in_lake(land: &Land, x: i32, z: i32) -> bool {
-    let level = land.level(x, z);
-    let sides = [(WIDE, 0), (-WIDE, 0), (0, WIDE), (0, -WIDE)].map(|(dx, dz)| (x + dx, z + dz));
-    let goes_on = |&(x, z): &(i32, i32)| land.level(x, z) == level && is_deep(land, x, z);
-    is_deep(land, x, z) && sides.iter().filter(|side| goes_on(side)).count() >= 3
-}
-
-/// Whether salmon can. The big lakes are all at one level, the lowest.
-pub(crate) fn is_in_big_lake(land: &Land, x: i32, z: i32) -> bool {
-    land.level(x, z) == WATER_LEVEL && is_in_lake(land, x, z)
 }
 
 impl World {

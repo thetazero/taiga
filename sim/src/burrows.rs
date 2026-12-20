@@ -450,13 +450,6 @@ impl Sim {
         Some((start, bed.into()))
     }
 
-    /// Where a cub sleeps in its mother's den: which that is, and the middle of it.
-    pub(crate) fn place_in(&self, home: IVec3) -> Option<(IVec3, Point)> {
-        let way = &self.animals.burrows[self.burrow_at(home)?].way;
-        let bed = way[..cub_sleeps(way.len())].last()?;
-        Some((home, center(*bed)))
-    }
-
     /// What an animal does that wants to sleep: how it moves.
     pub(crate) fn turn_in(&mut self, animal: &mut Animal) -> Vec3 {
         animal.until_home -= TICK;

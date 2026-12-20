@@ -1,13 +1,11 @@
 use crate::common;
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
-use std::collections::HashSet;
+use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::caves::{self, Cave};
 use taiga_sim::climate::{SPRING, WINTER, YEAR};
-use taiga_sim::ecology::{Ecology, Roamer};
 use taiga_sim::places::same;
 use taiga_sim::torus::near;
-use taiga_sim::{Animal, Block, Crowd, DAY, Input, Point, Sim, made};
+use taiga_sim::{Animal, Block, DAY, Input, Point, Sim, made};
 
 fn at(sim: &Sim, p: IVec3) -> Block {
     sim.world.at(p).expect("it's loaded")
@@ -109,24 +107,4 @@ fn bears_hibernate_in_caves() {
             assert!(cave.hollows.get(&(p.x, p.z)).is_none_or(|h| h.open) || p.distance_squared(cave.mouth) < 100);
         }
     }
-}
-
-#[test]
-fn bears_far_away_hibernate_in_caves_one_in_each() {
-    let mut e = Ecology::on(common::land());
-    e.advance(&Vec2::ZERO.into(), WINTER - 100.0, &Crowd::default());
-    let cave = made::cave();
-    let mouth = cave.mouth.as_vec3().xz();
-    let mut bears: Vec<_> = e.roamers.iter_mut().filter(|r| r.kind == Kind::Bear).collect();
-    for (i, bear) in bears.iter_mut().enumerate() {
-        (bear.food, bear.pos) = (0.95, (mouth + Vec2::X * 4.0 * i as f32).into());
-    }
-    e.advance(&Vec2::ZERO.into(), WINTER + 100.0, &Crowd::default());
-    let in_cave = |r: &&Roamer| {
-        let p = near(r.pos.with_y(0.0).floor().as_ivec3(), cave.mouth);
-        r.hibernating && cave.hollows.get(&(p.x, p.z)).is_some_and(|h| !h.open) && r.pos.raw().fract().x.abs() == 0.5
-    };
-    let beds: Vec<_> = e.roamers.iter().filter(in_cave).map(|r| r.pos.floor().as_ivec2()).collect();
-    assert!(!beds.is_empty());
-    assert_eq!(HashSet::<_>::from_iter(&beds).len(), beds.len());
 }

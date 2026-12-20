@@ -101,7 +101,7 @@ impl Wet {
 /// The ways to the chunks beside one, as x and z. The one across from each is two on.
 pub(crate) const SIDES: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 /// How many waters are told apart in a chunk, at most.
-const MOST: usize = 8;
+pub(crate) const MOST: usize = 8;
 
 /// The waters in a chunk that was looked at, which fish can't get between without leaving it.
 #[derive(Clone, Serialize, Deserialize)]
@@ -109,6 +109,8 @@ struct Waters {
     count: u8,
     /// Which one is in each column at each of `SIDES`, and what it's like there.
     edges: [Vec<Option<(u8, Wet)>>; 4],
+    /// If there are several, which one is in each column.
+    columns: Vec<Option<u8>>,
 }
 
 impl Waters {
@@ -154,7 +156,14 @@ impl Waters {
                 }
             }
         }
-        (!found.is_empty()).then_some(Self { count: found.len() as u8, edges })
+        let mut columns = Vec::new();
+        if found.len() > 1 {
+            columns = vec![None; wet.len()];
+            for (i, water) in found.iter().enumerate() {
+                water.iter().for_each(|&(x, z)| columns[at(x, z)] = Some(i as u8));
+            }
+        }
+        (!found.is_empty()).then_some(Self { count: found.len() as u8, edges, columns })
     }
 
     /// Whether one of them gets to a side.
@@ -263,6 +272,14 @@ impl Ways {
         self.waters.get(&(index(pos) as u32)).map_or(u8::from(self.can_swim(pos)), |w| w.count)
     }
 
+    /// Which of them is in a column of the chunk. If there's only one, it's that anywhere.
+    pub(crate) fn water_at(&self, pos: ChunkPos, (x, z): (i32, i32)) -> Option<u8> {
+        match self.waters.get(&(index(pos) as u32)) {
+            Some(waters) if waters.count > 1 => waters.columns[(x * SIZE + z) as usize],
+            _ => self.can_swim(pos).then_some(0),
+        }
+    }
+
     /// Which waters of the chunk on one of `SIDES` fish get to from one of a chunk's, as bits.
     pub(crate) fn swims_to(&self, pos: ChunkPos, water: u8, side: usize) -> u8 {
         let (there, across) = (next(pos, side), (side + 2) % 4);
@@ -327,6 +344,30 @@ impl Ways {
     }
 }
 
+/// What's changed in a world.
+pub(crate) struct Seen(Vec<(ChunkPos, Arc<Chunk>)>);
+
+impl Seen {
+    pub fn of(chunks: &ChunkManager) -> Self {
+        Self(chunks.changed().filter_map(|pos| Some((*pos, chunks.known(pos)?.clone()))).collect())
+    }
+
+    /// Have the ways be as they are with that, and with the land that was generated already.
+    pub fn change(&self, ways: &mut Ways, land: &Land) {
+        land.made_since(0).into_iter().for_each(|pos| ways.see(pos, &land.chunk(pos)));
+        self.0.iter().for_each(|(pos, chunk)| ways.see(*pos, chunk));
+        // What was only guessed beside a dam could lead around it.
+        let mut known: HashSet<_> = land.made_since(0).into_iter().map(index).collect();
+        known.extend(self.0.iter().map(|(pos, _)| index(*pos)));
+        for (pos, _) in &self.0 {
+            if ways.waters(*pos) > 1 {
+                let beside = (0..4).map(|side| next(*pos, side)).filter(|pos| known.insert(index(*pos)));
+                beside.for_each(|pos| ways.see(pos, &land.chunk(pos)));
+            }
+        }
+    }
+}
+
 /// The `Ways` of a world that's being played.
 pub struct WaysNow {
     land: Arc<Land>,
@@ -357,22 +398,11 @@ impl WaysNow {
     }
 
     fn start(&self, chunks: &ChunkManager) -> JoinHandle<Ways> {
-        let land = self.land.clone();
-        let changed: Vec<_> = chunks.changed().filter_map(|pos| Some((*pos, chunks.known(pos)?.clone()))).collect();
+        let (land, seen) = (self.land.clone(), Seen::of(chunks));
         // Guessing starts threads of its own.
         crate::background::lead("ways", move || {
             let mut ways = Ways::guess(&land);
-            land.made_since(0).into_iter().for_each(|pos| ways.see(pos, &land.chunk(pos)));
-            changed.iter().for_each(|(pos, chunk)| ways.see(*pos, chunk));
-            // What was only guessed beside a dam could lead around it.
-            let mut known: HashSet<_> = land.made_since(0).into_iter().map(index).collect();
-            known.extend(changed.iter().map(|(pos, _)| index(*pos)));
-            for (pos, _) in &changed {
-                if ways.waters(*pos) > 1 {
-                    let beside = (0..4).map(|side| next(*pos, side)).filter(|pos| known.insert(index(*pos)));
-                    beside.for_each(|pos| ways.see(pos, &land.chunk(pos)));
-                }
-            }
+            seen.change(&mut ways, &land);
             ways
         })
     }

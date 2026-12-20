@@ -1,12 +1,10 @@
 //! The salmon run: every autumn, just before winter, salmon swim from the big lakes up the rivers, and leap up falls on
 //! the way. As winter comes, they swim back down.
 
-use crate::animals::{Animal, Kind, Random};
+use crate::animals::{Animal, Kind};
 use crate::climate::day_of_year;
 use crate::generate::WATER_LEVEL;
-use crate::hash::HashSet;
 use crate::noise::{hash01, place_hash01};
-use crate::places::Place;
 use crate::player::GRAVITY;
 use crate::rivers::{self, Stretch};
 use crate::{Block, Flat, Land, Point, Sim, World, heading, lakes};
@@ -14,8 +12,6 @@ use glam::{IVec3, Vec2, Vec3};
 
 /// From which day of the year to which they run. Rivers begin to freeze at the end of that.
 const RUN: (f64, f64) = (6.3, 8.7);
-/// Until when more set off.
-const SET_OFF: f64 = 7.8;
 /// Half of how wide a river is at least that they swim up, in blocks.
 const WIDE: f32 = 1.7;
 /// How far from the middle of one, besides that, they're still in it, and how near a point of it they've got there.
@@ -23,17 +19,12 @@ const BESIDE: f32 = 3.0;
 const THERE: f32 = 2.5;
 /// How far from the mouth of a river they come, in blocks.
 const COMES_FROM: f32 = 350.0;
-/// How far one that's far from the player gets in a step of `Ecology`, and how likely it goes on rather than rests.
-const FAR: f32 = 40.0;
-const GOES_ON: f32 = 0.25;
 /// For how many seconds one near the player does either, and how much of that it swims.
 const SPELL: f64 = 20.0;
 const SWIMS: f32 = 0.5;
 /// How much of a river is spawning grounds, and how likely one that's there goes on, instead.
 const GROUNDS: f32 = 0.3;
 const GOES_ON_FROM_GROUNDS: f32 = 0.06;
-/// About how many blocks of a river there are for each.
-const APART: f32 = 4.0;
 /// How many blocks up and down they leap at falls, how far ahead, and how fast forward, in blocks per second.
 pub(crate) const LEAPS_UP: i32 = 4;
 const LEAPS_DOWN: i32 = 8;
@@ -45,11 +36,6 @@ const OVER: f32 = 0.8;
 /// Whether they run.
 pub(crate) fn run_at(time: f64) -> bool {
     (RUN.0..RUN.1).contains(&(day_of_year(time)))
-}
-
-/// Whether more set off.
-pub(crate) fn set_off_at(time: f64) -> bool {
-    (RUN.0..SET_OFF).contains(&(day_of_year(time)))
 }
 
 /// Whether one is up a river, if it's in water: higher than the big lakes.
@@ -117,75 +103,6 @@ pub(crate) fn in_river(land: &Land, p: Vec2) -> bool {
     is_up(land, p) && way(land, p, false, 0.0).is_some()
 }
 
-/// Where one that's far from the player gets in a step.
-pub(crate) fn swim_far(land: &Land, from: Vec2, time: f64, random: &mut Random) -> Vec2 {
-    let up = run_at(time);
-    let goes_on = || if at_grounds(land, from) { GOES_ON_FROM_GROUNDS } else { GOES_ON };
-    if up && random.next() >= goes_on() {
-        return from;
-    }
-    let (mut at, mut left) = (from, FAR);
-    while left > 0.0
-        && let Some(to) = way(land, at, up, random.next())
-    {
-        let next = at + (to - at).clamp_length_max(4.0);
-        // Something may be in the way.
-        if !land.is_wet(next.x.floor() as i32, next.y.floor() as i32) || next.distance(at) < 0.01 {
-            break;
-        }
-        left -= next.distance(at);
-        at = next;
-    }
-    at
-}
-
-/// Rivers that some swim up: both ends of each part, the lower one last.
-fn parts(land: &Land, places: impl Iterator<Item = Vec2>) -> Vec<(Vec2, Vec2)> {
-    let seed = land.seed;
-    let ids: HashSet<_> = places.map(|p| lakes::basin(seed, p.x, p.y).id.wrapped()).collect();
-    let mut ids: Vec<_> = ids.into_iter().collect();
-    ids.sort_unstable();
-    let wide = |all: &[Stretch]| -> Vec<_> { all.iter().filter(|s| s.half >= WIDE).map(|s| (s.from, s.to)).collect() };
-    ids.into_iter().flat_map(|id| rivers::with_stretches(seed, id, wide)).collect()
-}
-
-/// Where in the rivers there are some already, on land that's new. `places` are some points of it.
-pub(crate) fn already_in(
-    land: &Land,
-    places: impl Iterator<Item = Vec2>,
-    is_new: impl Fn(Flat) -> bool,
-    random: &mut Random,
-) -> Vec<Flat> {
-    let mut found = Vec::new();
-    for (from, to) in parts(land, places) {
-        for _ in 0..(from.distance(to) / APART + random.next()) as usize {
-            let at = Flat::from(from.lerp(to, random.next()));
-            found.extend(Some(at).filter(|&at| is_new(at)));
-        }
-    }
-    found
-}
-
-/// Where some come up rivers from land that isn't known, in a step.
-pub(crate) fn coming_up(
-    land: &Land,
-    places: impl Iterator<Item = Vec2>,
-    is_known: impl Fn(Flat) -> bool,
-    random: &mut Random,
-) -> Vec<Flat> {
-    let mut found = Vec::new();
-    for (from, _) in parts(land, places)
-        .into_iter()
-        .map(|(from, to)| (Flat::from(from), Flat::from(to)))
-        .filter(|&(from, to)| is_known(from) && !is_known(to))
-    {
-        // As many as swim on by there.
-        let count = FAR * GOES_ON / APART + random.next();
-        found.extend((0..count as usize).map(|_| from));
-    }
-    found
-}
-
 impl World {
     /// How fast one has to leap forward and up, to get up a fall ahead, or down it.
     fn leap_at_fall(&self, from: Point, to: Flat) -> Option<Vec2> {
@@ -246,40 +163,11 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::DAY;
-    use crate::climate::{AUTUMN, WINTER};
-    use crate::ecology::Ecology;
-    use crate::players::Crowd;
-    use crate::{Input, generate};
+    use crate::Input;
 
     /// The mouth of a river that's wide enough.
     fn mouth(seed: u32) -> (i32, i32) {
         rivers::places(seed, 0, 0).mouths.into_iter().find(|m| m.1 >= 16).expect("there's a river").0
-    }
-
-    #[test]
-    fn they_run_up_rivers_just_before_winter_and_come_back() {
-        // There's a big river in this one. In small ones, how many there are depends on luck.
-        let seed = 1;
-        let (x, z) = mouth(seed);
-        let mut e = Ecology::new(seed);
-        let mut in_rivers = |time: f64| {
-            e.advance(&Vec2::new(x as f32, z as f32).into(), time, &Crowd::default());
-            let is_up = |p: Vec2| generate::level(seed, p.x.floor() as i32, p.y.floor() as i32) > WATER_LEVEL;
-            let salmon = e.roamers.iter().filter(|r| r.kind == Kind::Salmon);
-            let up: Vec<_> = salmon.map(|r| r.pos).filter(|&p| is_up(p.raw())).collect();
-            // Those where there are the most.
-            let near = |p: &Flat| up.iter().filter(|o| o.distance(*p) < 60.0).count();
-            (up.len(), up.iter().map(near).max().unwrap_or(0))
-        };
-        assert_eq!(in_rivers(AUTUMN).0, 0);
-        let mut ran = 0;
-        for day in [7.2, 8.0, 8.6] {
-            let (all, most) = in_rivers(day * DAY);
-            assert!(all >= 20 && most >= 6, "day {day}: {all} {most}");
-            ran = ran.max(all);
-        }
-        let (left, _) = in_rivers(WINTER + DAY);
-        assert!(left * 10 < ran, "{left} of {ran}");
     }
 
     /// Where the river from that mouth, or one by it, gets higher than the lake.

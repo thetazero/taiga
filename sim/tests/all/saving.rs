@@ -45,7 +45,7 @@ fn saving_what_changed_saves_everything() {
     store.write(&sim.snapshot(false)).unwrap();
     drop(store);
     let (saved, land) = Store::load(&path).unwrap();
-    assert!(saved.chunks.len() > 10 && !saved.state.roamers.is_empty());
+    assert!(saved.chunks.len() > 10 && !saved.state.areas.is_empty());
     let (saved, now) = (saved.lines(), sim.save().lines());
     for (a, b) in saved.iter().zip(&now) {
         assert_eq!(a, b);

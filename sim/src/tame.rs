@@ -17,7 +17,7 @@
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
 use crate::animals::{Animal, Animals, EATS_PLANT, Kind, SEES_PREY, is_clear};
-use crate::ecology::{HUNGRY, Roamer};
+use crate::ecology::HUNGRY;
 use crate::food::Holder;
 use crate::nests::{CLUTCH, Egg, Nest};
 use crate::paths::{self, Aim, Through};
@@ -307,24 +307,12 @@ impl Sim {
         }
         true
     }
-
-    /// Put one that was just born to a tame animal next to its mother, or in the nest that it hatched in. Returns whether
-    /// there's room.
-    pub(crate) fn bear_tame(&mut self, r: &Roamer) -> bool {
-        let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == r.life.mother && !a.is_dead();
-        let mother = self.animals.all.iter().find(is_mother).map(|a| a.pos);
-        let place = self.in_nest(r).or(mother).or_else(|| self.world.place_to_stand(r.pos.with_y(0.0)));
-        let Some(pos) = place else { return false };
-        let mut young = Animal::at(r.kind, pos);
-        (young.food, young.health, young.life) = (r.food, r.health, r.life);
-        self.animals.all.push(young);
-        true
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ecology::Newborn;
     use crate::food::{Batch, Stored};
     use crate::made;
     use crate::young::Life;
@@ -422,9 +410,9 @@ mod tests {
         // She has gone off a bit since.
         goose.pos.x += 5.0;
         let life = Life { age: 0.0, id: 0, mother: goose.life.id, ..goose.life };
-        let chick = Roamer { life, ..goose.roamer() };
+        let chick = Newborn { kind: goose.kind, pos: goose.pos.xz(), life };
         sim.animals.all = vec![goose];
-        assert!(sim.bear_tame(&chick));
+        sim.bear(&chick);
         let chick = &sim.animals.all[1];
         assert!(chick.life.tame && chick.is_chick() && chick.pos.floor().as_ivec3() == p, "{}", chick.pos);
     }

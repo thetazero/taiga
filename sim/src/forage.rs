@@ -3,7 +3,7 @@
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
-use crate::ecology::{AreaPos, TREE_REGROWS};
+use crate::ecology::TREE_REGROWS;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::place_hash01;
@@ -66,17 +66,6 @@ impl Plant {
     }
 }
 
-/// What animals eat that grows in a column, trees aside.
-pub(crate) fn grows(land: &Land, x: i32, z: i32) -> Option<Plant> {
-    if land.is_wet(x, z) {
-        return None;
-    }
-    let (y, ground) = land.top(x, z);
-    let plant = land.terrain.plant(x, z, (ground, y), false).filter(|b| b.is_browsed());
-    let grass = || (ground.is_grassy() && grass::grows(land.seed, x, z)).then_some(Plant::Grass);
-    plant.or(ground.is_grazed().then_some(ground)).map(Plant::of).or_else(grass)
-}
-
 /// The tree in a tree cell, if animals eat its bark.
 pub(crate) fn tree(land: &Land, cell_x: i32, cell_z: i32) -> Option<Tree> {
     land.tree(cell_x, cell_z).filter(has_bark)
@@ -125,8 +114,8 @@ fn rank(seed: u32, p: IVec3) -> f32 {
 /// their ranks once they're loaded.
 #[derive(Default)]
 pub(crate) struct Forage {
-    /// How much of each of `Plant::ALL`, and of the trees, has been eaten, 0 to 1, by area.
-    pub shares: HashMap<AreaPos, ([f32; PLANTS], f32)>,
+    /// How much of each of `Plant::ALL`, and of the trees, has been eaten, 0 to 1, by chunk.
+    pub shares: HashMap<ChunkPos, ([f32; PLANTS], f32)>,
     /// What grows in the chunks that are loaded.
     plants: HashMap<ChunkPos, Vec<Growth>>,
     trees: HashMap<ChunkPos, Vec<Growth>>,
@@ -136,15 +125,13 @@ pub(crate) struct Forage {
     pub(crate) stripped: HashMap<ChunkPos, PlaceSet<IVec3>>,
     /// What was seen being eaten: whether it's a tree, and `World::plant_age_at` there then.
     pub bitten: Places<IVec3, (bool, f64)>,
-    /// What of that isn't loaded anymore, which is a tree if it isn't a plant. It's to be counted among the rest.
-    pub left_behind: Vec<(IVec3, Option<Plant>)>,
     /// Chunks that are yet to be brought up to date.
     turn: Vec<ChunkPos>,
 }
 
 impl Forage {
     fn share(&self, p: IVec3) -> ([f32; PLANTS], f32) {
-        self.shares.get(&AreaPos::of_block(p.x, p.z)).copied().unwrap_or_default()
+        self.shares.get(&ChunkPos::of_block(p.x, p.z)).copied().unwrap_or_default()
     }
 
     /// Whether something should be eaten.
@@ -175,18 +162,7 @@ impl ChunkListener for Forage {
         if gone.is_empty() {
             return;
         }
-        let (left_behind, plants) = (&mut self.left_behind, &self.plants);
-        self.bitten.retain(|p, (is_tree, _)| {
-            let pos = ChunkPos::of_block(p.x, p.z);
-            let stays = !gone.contains(&pos);
-            if !stays {
-                let growth = plants.get(&pos).and_then(|all| all.iter().find(|g| same(g.p, *p)));
-                let plant = growth.map_or(Plant::Grass, |g| Plant::of(g.block));
-                left_behind.push((*p, (!*is_tree).then_some(plant)));
-            }
-            stays
-        });
-        // The plants were needed for that.
+        self.bitten.retain(|p, _| !gone.contains(&ChunkPos::of_block(p.x, p.z)));
         let kept: [&mut dyn ChunkListener; 4] =
             [&mut self.plants, &mut self.trees, &mut self.stripped, &mut self.taken];
         kept.into_iter().for_each(|kept| kept.hear(events));
@@ -526,8 +502,8 @@ mod tests {
     }
 
     fn eat_everywhere(world: &mut World, plants: f32, trees: f32) {
-        let areas = (-9..=9).flat_map(|x| (-9..=9).map(move |z| AreaPos::new(x, z)));
-        world.forage.shares = areas.map(|area| (area, ([plants; PLANTS], trees))).collect();
+        let chunks = (-36..36).flat_map(|x| (-36..36).map(move |z| ChunkPos::new(x, z)));
+        world.forage.shares = chunks.map(|pos| (pos, ([plants; PLANTS], trees))).collect();
     }
 
     #[test]

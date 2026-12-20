@@ -86,8 +86,6 @@ pub enum Hours {
 
 /// How it hunts.
 pub struct Hunt {
-    /// How likely it catches each animal around it in a step, far from the player.
-    pub(crate) catches: f32,
     pub hours: Hours,
     /// Whether the whole pack eats what one caught, and not just it and its young.
     pub pack: bool,
@@ -172,11 +170,6 @@ impl Species {
     pub(crate) fn finds_under(&self, snow: f32) -> f32 {
         (1.0 - snow / self.digs).max(0.0)
     }
-
-    /// Whether it lives on animals alone.
-    pub(crate) fn only_hunts(&self) -> bool {
-        !self.eats.iter().any(|f| f.is_foraged() || f.is_fake())
-    }
 }
 
 const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, eggs: Eggs::None, hatches: HATCHES };
@@ -259,7 +252,7 @@ const WOLF: Species = Species {
     eats: &[prey(Kind::Deer), prey(Kind::Hare), quick(Kind::Beaver, 0.5), Food::Player],
     needs: 5.6,
     endures: 5.0,
-    hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: true }),
+    hunts: Some(Hunt { hours: Hours::All, pack: true }),
     young: Young { a_day: 0.15, spring_only: true, ..BORN },
     lives: 12.0,
     stands: -40.0,
@@ -304,7 +297,7 @@ const BEAR: Species = Species {
     claws: digs_at(0.1),
     fasts: true,
     lean: true,
-    hunts: Some(Hunt { catches: 0.002, hours: Hours::All, pack: false }),
+    hunts: Some(Hunt { hours: Hours::All, pack: false }),
     young: Young { a_day: 0.04, fat: 0.6, costs: 0.1, ..BORN },
     lives: 25.0,
     // It comes out thin.
@@ -356,7 +349,7 @@ const OWL: Species = Species {
     ],
     needs: 4.5,
     endures: 5.0,
-    hunts: Some(Hunt { catches: 0.02, hours: Hours::Night, pack: false }),
+    hunts: Some(Hunt { hours: Hours::Night, pack: false }),
     young: hatched(Site::Treetop, 0.2),
     lives: 12.0,
     stands: -35.0,
@@ -377,7 +370,7 @@ const EAGLE: Species = Species {
     ],
     needs: 4.0,
     endures: 6.0,
-    hunts: Some(Hunt { catches: 0.005, hours: Hours::Day, pack: false }),
+    hunts: Some(Hunt { hours: Hours::Day, pack: false }),
     young: hatched(Site::Treetop, 0.15),
     lives: 20.0,
     stands: -35.0,
@@ -409,7 +402,7 @@ const PIKE: Species = Species {
     // It mostly lurks.
     needs: 1.6,
     endures: 8.0,
-    hunts: Some(Hunt { catches: 0.005, hours: Hours::All, pack: false }),
+    hunts: Some(Hunt { hours: Hours::All, pack: false }),
     young: Young { a_day: 0.15, ..SPAWNED },
     lives: 12.0,
     ..USUAL
@@ -429,7 +422,7 @@ const ICE_DRAGON: Species = Species {
     eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
     needs: 17.0,
     endures: 20.0,
-    hunts: Some(Hunt { catches: 0.03, hours: Hours::All, pack: false }),
+    hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // About every other year, at most, as long as none of its young live with it.
     young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.06) },
     lives: dragons::LIVES,
@@ -445,7 +438,7 @@ const CAVE_SPIDER: Species = Species {
     // It mostly sits and waits.
     needs: 0.25,
     endures: 80.0,
-    hunts: Some(Hunt { catches: 0.001, hours: Hours::All, pack: false }),
+    hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // They're born in the nest: see `depths`.
     young: Young { a_day: 0.004, ..BORN },
     lives: 150.0,
@@ -472,7 +465,7 @@ const SALAMANDER: Species = Species {
     // It hardly moves.
     needs: 0.95,
     endures: 14.0,
-    hunts: Some(Hunt { catches: 0.0006, hours: Hours::All, pack: false }),
+    hunts: Some(Hunt { hours: Hours::All, pack: false }),
     young: Young { a_day: 0.04, ..BORN },
     lives: 20.0,
     ..IN_CAVES
@@ -613,7 +606,7 @@ mod tests {
             let hunts = species.eats.iter().any(|f| matches!(f, Food::Prey { .. }));
             assert_eq!(hunts, species.hunts.is_some(), "{kind:?}");
             assert!(species.needs > 0.0, "{kind:?}");
-            let others = !species.only_hunts();
+            let others = species.eats.iter().any(|f| f.is_foraged() || f.is_fake());
             assert!((hunts || others) && species.young.a_day > 0.0, "{kind:?}");
         }
     }

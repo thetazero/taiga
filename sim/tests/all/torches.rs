@@ -206,7 +206,6 @@ fn made_of_bark_peeled_off_birches() {
     common::settle(&mut sim);
     // See which bark animals ate.
     sim.animals.spawning = true;
-    sim.animals.ecology.roamers.clear();
     wait(&mut sim, 20.0);
     sim.animals.spawning = false;
     sim.animals.all.clear();
@@ -242,7 +241,6 @@ fn made_of_bark_peeled_off_birches() {
 
     // It grows back after days.
     sim.animals.spawning = true;
-    sim.animals.ecology.roamers.clear();
     let mut is_grown = |days: f64| {
         sim.world.grass_age = days * DAY;
         wait(&mut sim, 20.0);
