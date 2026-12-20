@@ -191,11 +191,18 @@ fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Ve
             let (mut piece, mut next) = (vec![(start, water)], 0);
             while let Some(&spot) = piece.get(next) {
                 next += 1;
-                for to in spots_beside(ways, swims, spot) {
+                let mut reach = |to: Spot| {
                     if seen[to.0] >> to.1 & 1 == 0 && joined(spot.0, to.0) {
                         seen[to.0] |= 1 << to.1;
                         piece.push(to);
                     }
+                };
+                if swims {
+                    spots_beside(ways, swims, spot).for_each(reach);
+                } else {
+                    // The same, but quicker.
+                    let there = beside(spot.0).into_iter().filter(|&to| ways.can_walk(chunk(to)));
+                    there.for_each(|to| reach((to, 0)));
                 }
             }
             pieces.push(piece);
@@ -292,8 +299,10 @@ impl Regions {
                 }
                 // A chunk that has several of its waters is only one.
                 let mut chunks: Vec<usize> = piece.iter().map(|spot| spot.0).collect();
-                chunks.sort_unstable();
-                chunks.dedup();
+                if piece.iter().any(|spot| spot.1 > 0) {
+                    chunks.sort_unstable();
+                    chunks.dedup();
+                }
                 let (square, size) = (square_of(piece[0].0), chunks.len() as u32);
                 let mut has = [0.0; ALL];
                 has[..FOOD].copy_from_slice(&full);

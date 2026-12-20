@@ -104,6 +104,10 @@ impl Regions {
         prey.map(|h| self.likes(h.0, i)).fold(eats, f32::max).max(PASSING)
     }
 
+    fn all_likes(&self, i: usize) -> [f32; KINDS.len()] {
+        std::array::from_fn(|kind| self.likes(kind, i))
+    }
+
     /// The regions that a kind can be in in a chunk. There are several if waters in it are apart.
     fn regions_in(&self, kind: usize, i: usize) -> Vec<usize> {
         let region = |water: u8| self.region_of(swims(kind), (i, water));
@@ -145,7 +149,7 @@ impl Regions {
     }
 
     /// Note that a chunk is part of the numbers, or isn't.
-    fn count_chunk(&mut self, i: usize, real: bool) {
+    fn count_chunk(&mut self, i: usize, real: bool, likes: &[f32; KINDS.len()]) {
         for n in 0..=MOST as u8 {
             // The land, and then each water.
             let (swims, water) = (n > 0, n.saturating_sub(1));
@@ -156,8 +160,7 @@ impl Regions {
             }
             for kind in 0..KINDS.len() {
                 if self.all[region].suits(kind) {
-                    let likes = self.likes(kind, i);
-                    self.all[region].room[kind] += if real { -likes } else { likes };
+                    self.all[region].room[kind] += if real { -likes[kind] } else { likes[kind] };
                 }
             }
             let chunks = &mut self.all[region].real;
@@ -171,6 +174,7 @@ impl Regions {
             (region.room, region.real) = ([0.0; KINDS.len()], 0);
         }
         let mut firsts = vec![super::NONE; self.all.len()];
+        let mut likes = if self.fits.is_empty() { [0.0; KINDS.len()] } else { self.all_likes(0) };
         for i in 0..self.fits.len() {
             let land = self.region_of(false, (i, 0)).map(|region| (region, 0));
             let waters = (0..MOST as u8).map_while(|water| Some((self.region_of(true, (i, water))?, water)));
@@ -178,10 +182,16 @@ impl Regions {
                 let first = &mut firsts[region];
                 *first = (*first).min(i as u32 + u32::from(water) * (CHUNKS * CHUNKS) as u32);
             }
-            self.count_chunk(i, false);
+            // Often the same grows there as in the one before.
+            if i > 0 && self.fits[i] != self.fits[i - 1] {
+                likes = self.all_likes(i);
+            }
+            self.count_chunk(i, false, &likes);
         }
         self.firsts = firsts;
-        self.real.clone().into_iter().for_each(|i| self.count_chunk(i, true));
+        for i in self.real.clone() {
+            self.count_chunk(i, true, &self.all_likes(i));
+        }
     }
 
     /// A chunk loaded: these are real from now on. If what's in it is real already, that's none. `is_it` tells which
@@ -206,7 +216,7 @@ impl Regions {
             }
         }
         self.real.insert(i);
-        self.count_chunk(i, true);
+        self.count_chunk(i, true, &self.all_likes(i));
         heads
     }
 
@@ -265,7 +275,7 @@ impl Regions {
     pub fn unload(&mut self, pos: ChunkPos, heads: impl IntoIterator<Item = Head>) {
         let i = index(pos.x, pos.z);
         if self.real.remove(&i) {
-            self.count_chunk(i, false);
+            self.count_chunk(i, false, &self.all_likes(i));
         }
         heads.into_iter().for_each(|head| self.leave(head));
     }
