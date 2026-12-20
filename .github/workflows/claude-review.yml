@@ -1,11 +1,11 @@
 name: Claude review
 
-# vibrant adds the label once a tab's PR is ready, and tells the tab how the review ended, from the last line of the
-# comment here. What it looks for is in tools/claude-review.md.
+# As in vmux and crab: vibrant adds the label once a tab's PR is ready, and tells the tab how the review ended, from the
+# last line of the comment here. What it looks for is in .claude/agents/reviewer.md.
 #
-# `pull_request_target` runs main's version of this and of tools/, so a PR can't change what reviews it. Nothing of the
-# PR may ever run here: it's only read. The token is in an environment that only main can use, as a PR could otherwise
-# add a workflow of its own that reads it.
+# `pull_request_target` runs main's version of this and of the reviewer, so a PR can't change what reviews it. The PR is
+# checked out under pr/ to be read, and nothing in it runs. The token is in an environment that only main can use, as a
+# PR could otherwise add a workflow of its own that reads it.
 on:
   pull_request_target:
     types: [labeled]
@@ -15,17 +15,15 @@ permissions:
   issues: read
   pull-requests: write
 
-concurrency:
-  group: claude-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
-
 jobs:
   review:
-    if: github.event.label.name == 'needs claude review'
+    if: github.event.label.name == 'needs claude review' && github.event.pull_request.user.login == github.repository_owner
     runs-on: ubuntu-24.04
     environment:
       name: claude-review
       deployment: false
-    timeout-minutes: 40
+    # The review's 25, and room to say how it ended.
+    timeout-minutes: 35
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -36,26 +34,47 @@ jobs:
         run: gh pr edit "$PR" --remove-label "needs claude review" --remove-label "review passing"
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.HEAD_SHA }}
+          path: pr
+          persist-credentials: false
+      - name: Only main's rules count
+        run: rm -rf pr/CLAUDE.md pr/.claude
       - name: Install Claude Code
         run: npm install -g @anthropic-ai/claude-code
-        timeout-minutes: 3
+      # Without this, Claude doesn't start in a folder that it doesn't know.
+      - name: Trust the checkout
+        run: |
+          jq -n --arg dir "$GITHUB_WORKSPACE" '.projects[$dir].hasTrustDialogAccepted = true' > "$HOME/.claude.json"
       - name: Review
+        id: review
+        timeout-minutes: 25
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-        run: tools/claude-review.py "$PR" "$HEAD_SHA" > comment.md
-        timeout-minutes: 30
+        run: |
+          claude -p "Review PR #$PR. Its tree at the head commit is checked out under pr/, without its CLAUDE.md and .claude; the repository root is main." \
+            --agent reviewer \
+            --allowedTools 'Read,Grep,Glob,Skill,Bash(gh:*)' \
+            --output-format json \
+            --json-schema '{"type":"object","properties":{"report":{"type":"string"},"clean":{"type":"boolean","description":"true when the review found nothing real to fix"}},"required":["report","clean"]}' \
+            > result.json || { cat result.json; exit 1; }
+          jq -r '.structured_output.report // .result' result.json
       - name: Say how it ended
         if: always()
         env:
+          OUTCOME: ${{ steps.review.outcome }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [ ! -s comment.md ]; then
-            printf '%s\n\n%s\n' "Claude's review [didn't finish]($RUN)." "<!-- vibrant:claude-review failed $HEAD_SHA -->" > comment.md
+          outcome=failed text="Claude's review [didn't finish]($RUN)."
+          if [ "$OUTCOME" = success ]; then
+            case $(jq -r '.structured_output.clean' result.json) in
+              true)
+                outcome=passed text="Claude's review found nothing to fix."
+                gh pr edit "$PR" --add-label "review passing" ;;
+              false) outcome=problems text="Claude's review found problems: they're in its comments." ;;
+            esac
           fi
+          printf '%s\n\n<!-- vibrant:claude-review %s %s -->\n' "$text" "$outcome" "$HEAD_SHA" > comment.md
           gh pr comment "$PR" --body-file comment.md
-          if tail -n 1 comment.md | grep -q '^<!-- vibrant:claude-review passed '; then
-            gh pr edit "$PR" --add-label "review passing"
-          fi
