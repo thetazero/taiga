@@ -147,7 +147,7 @@ const CONTROLS: [(&str, &str); 18] = [
     ("Ctrl", "Crouch, to stay on edges"),
     ("Space", "Jump, or swim up"),
     ("Left button", "Dig, hit, or pick up"),
-    ("Right button", "Use, place, or eat"),
+    ("Right button", "Use, place, eat, or name"),
     ("Scroll, 1 to 0", "Choose what's in hand"),
     ("E", "Inventory and crafting"),
     ("F", "Swap hands"),

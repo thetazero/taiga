@@ -221,6 +221,7 @@ impl Camera {
             creatures: [friends::paint(sim, lights, seen_from, t), dragons::bolts(sim, lights, t)].concat(),
             names: friends::names(sim, seen_from, t)
                 .into_iter()
+                .chain(if playing { needs::names(sim, seen_from, t) } else { Vec::new() })
                 .map(|(from_eye, name)| (eye + from_eye, name))
                 .collect(),
             items: [

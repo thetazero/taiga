@@ -147,6 +147,11 @@ impl Hands {
         if (0.0..CHEWS).contains(&chews) { (chews * PI).sin().abs() } else { 0.0 }
     }
 
+    /// Whether they're about to throw or shoot.
+    pub(crate) fn takes_aim(&self) -> bool {
+        self.aim.is_some()
+    }
+
     /// Don't throw or shoot after all.
     pub fn lower(&mut self) {
         self.aim = None;
@@ -230,6 +235,19 @@ impl Item {
             Item::Stick => Some(Block::LoneStick),
             _ => None,
         }
+    }
+
+    /// Whether the button does something with it by itself, so that it doesn't use what's in the other hand. See
+    /// `Sim::use_item`.
+    pub(crate) fn is_used(self) -> bool {
+        let eaten = self.food().is_some() || matches!(self, Item::Rotten | Item::Salt);
+        eaten
+            || self.tool() == Some(Tool::Hoe)
+            || self.worn_in().is_some()
+            || SledKind::of(self).is_some()
+            || matches!(self, Item::Keel | Item::FishingRod)
+            || self.sows().is_some()
+            || self.places().is_some()
     }
 }
 
@@ -1553,18 +1571,8 @@ impl Sim {
         {
             return None;
         }
-        let used = |item: &Item| {
-            let eaten = item.food().is_some() || matches!(item, Item::Rotten | Item::Salt);
-            eaten
-                || item.tool() == Some(Tool::Hoe)
-                || item.worn_in().is_some()
-                || SledKind::of(*item).is_some()
-                || matches!(item, Item::Keel | Item::FishingRod)
-                || item.sows().is_some()
-                || item.places().is_some()
-        };
         let peels = || self.hands.peeled || (pressed && self.world.bark_at(target.pos).is_some());
-        let item = match held.filter(used) {
+        let item = match held.filter(|item| item.is_used()) {
             Some(item) => item,
             None => self.inventory.off_hand().filter(|_| !peels())?,
         };

@@ -80,6 +80,7 @@ mod metal;
 pub mod methods;
 mod milk;
 mod mountains;
+mod names;
 mod nearby;
 pub mod nests;
 pub(crate) mod net;
@@ -191,6 +192,7 @@ use crate::populations::Populations;
 use crate::ways::WaysNow;
 use glam::{IVec2, IVec3};
 use heat::Warm;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Simulation steps per second.
@@ -243,6 +245,8 @@ pub struct Sim {
     pub heat: Heat,
     pub hands: Hands,
     pub animals: Animals,
+    /// What players call tame ones, by their `Life::id`.
+    pub(crate) names: BTreeMap<u32, String>,
     /// Where animals can go, in all of the world.
     pub ways: WaysNow,
     /// How many of them there are in all of it.
@@ -411,6 +415,7 @@ impl Sim {
             heat: Heat::default(),
             hands,
             animals,
+            names: BTreeMap::new(),
             ways,
             populations,
             bolts: Vec::new(),

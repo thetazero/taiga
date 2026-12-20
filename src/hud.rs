@@ -9,6 +9,7 @@ use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
+use taiga_sim::character::LONGEST_NAME;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
@@ -41,6 +42,44 @@ pub enum Screen {
     Menu(Menu),
     Inventory(Open),
     Map(Map),
+    Naming(Naming),
+}
+
+/// What a tame animal is about to be called.
+#[derive(Default)]
+pub struct Naming {
+    /// The `tag` of that.
+    pub animal: u32,
+    pub name: String,
+}
+
+impl Naming {
+    /// Of the animal that's looked at, if the button would name it. It starts with what that's called now.
+    pub fn of(sim: &Sim) -> Option<Self> {
+        let tag = sim.to_name()?;
+        let animal = sim.animals.all.iter().find(|a| a.tag() == tag)?;
+        Some(Self { animal: tag, name: sim.name_of(animal).unwrap_or_default().into() })
+    }
+
+    fn paint(&self, ui: &mut Painter) {
+        let size = Vec2::new(LONGEST_NAME as f32 * LETTER + 9.0, 18.0);
+        // Under the crosshair, so that the animal can still be seen.
+        let at = Vec2::new((ui.size.x - size.x) / 2.0, ui.size.y / 2.0 + 24.0).round();
+        ui.boxed(at - 1.0, size + 2.0, None, GRAY);
+        let [r, g, b, _] = PANEL;
+        ui.boxed(at, size, None, [r, g, b, 255]);
+        text_field(ui, at + Vec2::new(4.0, 5.0), &self.name);
+    }
+}
+
+/// A name that's being typed, and where the next letter goes.
+pub fn text_field(ui: &mut Painter, at: Vec2, name: &str) {
+    if name.is_empty() {
+        ui.text(at.x + 4.0, at.y, "Name", GRAY);
+    }
+    ui.text(at.x, at.y, name, WHITE);
+    let end = at.x + name.chars().count() as f32 * LETTER;
+    ui.rect(end, at.y - 1.0, 1.0, LETTER + 2.0, WHITE);
 }
 
 impl Screen {
@@ -288,6 +327,7 @@ pub fn paint(
     }
     match screen {
         Screen::Playing | Screen::Map(_) => {}
+        Screen::Naming(naming) => naming.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
     }

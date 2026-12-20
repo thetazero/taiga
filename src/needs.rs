@@ -1,5 +1,5 @@
 //! What tame animals are missing, on a sign over their heads: a picture of hay if one is hungry, and otherwise of the bed
-//! that one without any needs.
+//! that one without any needs. And what they're called.
 
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
@@ -19,6 +19,20 @@ const PICTURE: f32 = 0.34;
 fn need(animal: &Animal) -> Option<Item> {
     let bed = || animal.kind.needs_bed().filter(|_| animal.wants_bed()).map(Item::Block);
     animal.wants_food().then_some(Item::Fiber).or_else(bed)
+}
+
+/// How far over its back the name of one goes: over the sign, also when there's none, so that it doesn't jump.
+const NAME: f32 = OVER + SIGN.y + 0.08;
+
+/// What tame animals that the eye can see are called, and where that goes, from the eye.
+pub fn names(sim: &Sim, eye: Point, t: f32) -> Vec<(Vec3, String)> {
+    let named = sim.animals.all.iter().filter_map(|animal| Some((animal, sim.name_of(animal)?)));
+    let placed = named.filter_map(|(animal, name)| {
+        let (pos, height) = (animal.previous_pos.lerp(animal.pos, t), animal.size().1);
+        let is_seen = pos.distance(eye) < SEEN && sim.is_clear(eye, pos + Vec3::Y * height * 0.8);
+        is_seen.then(|| (pos + Vec3::Y * (height + NAME) - eye, name.into()))
+    });
+    placed.collect()
 }
 
 /// They face the eye.
