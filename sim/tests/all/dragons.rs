@@ -81,7 +81,7 @@ fn a_hungry_one_carries_a_deer_home_and_eats_it() {
             sim.world.set(feet + IVec3::new(45, 0, 0) + p, Block::Stone);
         }
     }
-    sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::new(20.0, 0.0, 10.0)));
+    sim.animals.all.push(Animal::at(Kind::Deer, feet.as_vec3() + Vec3::new(16.0, 0.0, 14.0)));
     let home = sim.animals.all[0].pos;
     let mut high = 0.0f32;
     until(&mut sim, 90.0, |sim| {

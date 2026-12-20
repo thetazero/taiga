@@ -152,6 +152,13 @@ impl Regions {
         herd.tag
     }
 
+    /// The herd with this tag goes to another spot in its region.
+    pub(crate) fn move_on(&mut self, tag: u32) {
+        let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return };
+        let spot = self.find_spot(self.herds[i].kind, self.herds[i].at());
+        self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
+    }
+
     /// How many of each herd are real, by its tag.
     pub fn count_here(&mut self, real: &HashMap<u32, u32>) {
         self.herds.iter_mut().for_each(|h| h.here = real.get(&h.tag).copied().unwrap_or(0));

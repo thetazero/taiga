@@ -89,6 +89,13 @@ impl Populations {
         self.file = Regions::beside(world);
     }
 
+    /// A herd goes to another spot.
+    pub(crate) fn move_on(&mut self, tag: u32) {
+        if let Some(regions) = &mut self.regions {
+            regions.move_on(tag);
+        }
+    }
+
     pub fn regions(&self) -> Option<&Regions> {
         self.regions.as_ref()
     }
