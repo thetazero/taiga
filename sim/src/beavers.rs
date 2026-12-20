@@ -4,7 +4,7 @@ use crate::animals::{Animal, Kind, Random};
 use crate::fish;
 use crate::heading::ahead;
 use crate::paths::{self, Aim};
-use crate::{Block, Flat, Land, Point, Sim, TICK, World};
+use crate::{Block, Flat, Land, Point, TICK, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
 
@@ -139,27 +139,13 @@ impl Animal {
     }
 }
 
-impl Sim {
-    /// A beaver packs the loose snow that it walks over.
-    pub(crate) fn tread_snow(&mut self, beaver: &mut Animal) {
-        let on = if beaver.on_ground { self.world.snow_underfoot(beaver.pos).map(|s| s.0) } else { None };
-        if let Some(p) = beaver.treading
-            && beaver.treading != on
-        {
-            self.world.pack_snow(p, 0);
-        }
-        beaver.treading = on;
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::made;
+    use crate::{Sim, made};
 
-    /// How many ticks it takes a beaver to get out of a pool, with this many layers of snow on its banks, and how many
-    /// columns of packed snow it leaves. Only the beaver moves, so nothing depends on what else happens in a world.
-    fn gets_out(sim: &mut Sim, layers: i32, packed: bool, way: Vec3) -> Option<(u32, usize)> {
+    /// How many ticks it takes a beaver to get out of a pool, with this many layers of snow on its banks. Only the beaver moves, so nothing depends on what else happens in a world.
+    fn gets_out(sim: &mut Sim, layers: i32, packed: bool, way: Vec3) -> Option<u32> {
         // In the clearing.
         let surface = IVec3::Y * made::GROUND;
         let columns = || (-6..=6).flat_map(|x| (-6..=6).map(move |z| IVec3::new(x, 0, z)));
@@ -170,20 +156,17 @@ mod tests {
                 _ if is_pool && y <= 0 => Block::Water,
                 _ if is_pool => Block::Air,
                 _ if y <= 0 => Block::Stone,
-                _ => Block::of_snow((layers - (y - 1) * 8).clamp(0, 8) as u8, packed),
+                _ if packed && layers >= y * 8 => Block::PackedSnow,
+                _ => Block::of_snow((layers - (y - 1) * 8).clamp(0, 8) as u8),
             };
             sim.world.set(surface + column + IVec3::Y * y, block);
         }
         let mut beaver = Animal::at(Kind::Beaver, surface.as_vec3() + Vec3::new(0.5, FLOATS, 0.5));
-        let ticks = (1..60 * 60).find(|_| {
+        (1..60 * 60).find(|_| {
             sim.ticks += 1;
             beaver.step(&sim.world, way * 1.5, true);
-            sim.tread_snow(&mut beaver);
             (beaver.pos - surface.as_vec3().into() - 0.5).dot(way) > 4.0
-        })?;
-        let is_packed = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.1);
-        let trail = columns().filter(|c| (1..=6).any(|y| is_packed(surface + *c + IVec3::Y * y))).count();
-        Some((ticks, trail))
+        })
     }
 
     #[test]
@@ -191,12 +174,11 @@ mod tests {
         let mut sim = made::sim(1, 2);
         sim.world.prepare(0, 0);
         for way in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
-            let (bare, _) = gets_out(&mut sim, 0, false, way).expect("nothing is in the way");
+            let bare = gets_out(&mut sim, 0, false, way).expect("nothing is in the way");
             for layers in 1..=32 {
                 let out = gets_out(&mut sim, layers, false, way);
-                let (ticks, trail) = out.unwrap_or_else(|| panic!("{layers} layers stop it, {way}"));
+                let ticks = out.unwrap_or_else(|| panic!("{layers} layers stop it, {way}"));
                 assert!(layers < 8 || ticks > bare, "{layers} layers: {ticks} ticks, and {bare} without");
-                assert!(trail >= 2, "{layers} layers: {trail}");
             }
             assert!(gets_out(&mut sim, 24, true, way).is_none(), "it's not loose");
         }

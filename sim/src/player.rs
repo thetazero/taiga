@@ -279,7 +279,7 @@ impl Player {
             _ if self.runs(input) => RUN_SPEED,
             _ => WALK_SPEED,
         };
-        // Loose snow is slow going, until it's packed.
+        // Loose snow is slow going.
         self.dives = crouches && !hangs && !self.aboard;
         let under = if self.aboard { 0.0 } else { self.body().under_snow(world) };
         let on_snow = self.on_ground || under > 0.0;
@@ -584,7 +584,7 @@ mod tests {
                     _ if is_pool(x, z) && y <= 0 => Block::Water,
                     _ if is_pool(x, z) => Block::Air,
                     _ if y <= up => Block::Stone,
-                    _ if y == up + 1 && snow > 0 => Block::of_snow(snow, false),
+                    _ if y == up + 1 && snow > 0 => Block::of_snow(snow),
                     _ => Block::Air,
                 };
                 world.set(surface + IVec3::new(x, y, z), block);

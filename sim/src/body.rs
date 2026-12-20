@@ -97,7 +97,7 @@ impl World {
         }
         // Only into the topmost.
         let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
-        Some(Block::of_snow(layers, false).standing_height_with(sinks))
+        Some(Block::of_snow(layers).standing_height_with(sinks))
     }
 
     /// What of a cell stops those who wade through loose snow.

@@ -495,7 +495,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_cut(mesh, blocks, origin, p, block, buried);
     }
     if buried > 0 {
-        add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
+        add_layers(mesh, blocks, origin, p, Block::of_snow(buried));
     }
     if let Some(torch) = block.torch() {
         return add_torch(mesh, blocks, origin, p, torch);
@@ -539,7 +539,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
-            add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
+            add_layers(mesh, blocks, origin, p, Block::of_snow(layers));
         }
         if let Some(litter) = Litter::of(block, blocks.get(p - IVec3::Y), origin + p) {
             let layer = textures::layer(

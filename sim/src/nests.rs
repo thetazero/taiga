@@ -631,7 +631,7 @@ mod tests {
         for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
             world.set(home + IVec3::new(x, -1, z), Block::Stone);
             world.set(home + IVec3::new(x, 0, z), Block::Snow);
-            world.set(home + IVec3::new(x, 1, z), Block::of_snow(3, false));
+            world.set(home + IVec3::new(x, 1, z), Block::of_snow(3));
         }
         let lair = Lair { at: home, mouth: None, age: 100.0 };
         let mut sim = Sim::empty(world, Player::at(middle(home + IVec3::X * 60)));

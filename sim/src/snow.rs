@@ -399,15 +399,6 @@ impl World {
         })
     }
 
-    /// Pack loose snow that was walked on by someone who sinks this many layers deeper than usual.
-    pub(crate) fn pack_snow(&mut self, p: IVec3, sinks: u8) {
-        if let Some((layers, false)) = self.at(p).and_then(Block::snow)
-            && !self.at(p + IVec3::Y).is_some_and(Block::is_snow)
-        {
-            self.set(p, Block::of_snow(crate::block::trodden(layers, sinks), true));
-        }
-    }
-
     /// Press loose snow down by a layer.
     pub(crate) fn press_snow(&mut self, p: IVec3) {
         let buried = self.buried(p);
@@ -416,7 +407,7 @@ impl World {
             self.bury(p, buried - 1);
             self.log_change(p, false);
         } else if let Some((layers, false)) = self.at(p).and_then(Block::lying_snow) {
-            self.set(p, Block::of_snow(layers - 1, false));
+            self.set(p, Block::of_snow(layers - 1));
         }
     }
 
@@ -425,17 +416,17 @@ impl World {
         self.snow_at(p).filter(|_| !self.has_step(p))
     }
 
-    fn set_layers(&mut self, p: IVec3, layers: u8, packed: bool) {
+    fn set_layers(&mut self, p: IVec3, layers: u8) {
         if self.at(p).is_some_and(Block::stands_in_snow) {
             self.bury(p, layers);
         } else {
-            self.set_snow(p, Block::of_snow(layers, packed));
+            self.set_snow(p, Block::of_snow(layers));
         }
     }
 
     /// What's left in a cell when what stands in it is taken away.
     pub(crate) fn left_without(&self, p: IVec3) -> Block {
-        Block::of_snow(self.layers_at(p).filter(|_| self.buried(p) > 0).map_or(0, |s| s.0), false)
+        Block::of_snow(self.layers_at(p).filter(|_| self.buried(p) > 0).map_or(0, |s| s.0))
     }
 
     /// Loose snow on top of something that can't carry it, like a door that was opened, falls past it.
@@ -451,7 +442,7 @@ impl World {
         }
         let layers = self.snow_above(under);
         for p in lying {
-            self.set_layers(p, 0, false);
+            self.set_layers(p, 0);
         }
         self.pile(IVec3::new(x, self.highest(x, z), z), layers);
     }
@@ -956,15 +947,14 @@ impl World {
             }
             match self.snow_at(top) {
                 // What's been built of snow stays.
-                Some((8, true)) if layers < 0 => return,
-                Some((n, packed)) if layers < 0 => {
-                    self.set_layers(top, n - 1, packed);
+                Some((_, true)) if layers < 0 => return,
+                Some((n, _)) if layers < 0 => {
+                    self.set_layers(top, n - 1);
                     top.y -= i32::from(n == 1);
                 }
                 _ if layers < 0 => return,
-                // Fresh snow hides a trail.
                 Some((n, _)) if n < 8 => {
-                    self.set_layers(top, n + 1, false);
+                    self.set_layers(top, n + 1);
                     let above = top + IVec3::Y;
                     if let Some(lying) = self.at(above).filter(|b| b.lies_on_snow()) {
                         self.set_snow(above, Block::Air);

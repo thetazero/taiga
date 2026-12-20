@@ -23,7 +23,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Weather:** storms are the main threat, and you can see them coming.
 - **Heat:** really simulated, block by block. Shelter, fires, clothes and forges all follow from it.
 - **Water:** really flows, from springs to rivers to lakes, and freezes by temperature.
-- **Snow:** piles up, drifts and insulates. Loose snow works like thick water, for players and animals alike: they float near its surface, get through it any way, and are slower the more of them is in it. Players go down by crouching. Packed snow is solid.
+- **Snow:** piles up, drifts and insulates. Loose snow works like thick water, for players and animals alike: they float near its surface, get through it any way, and are slower the more of them is in it. Players go down by crouching. Only crafting packs it, into a solid block to build with.
 - **Structure:** a block with anything under it is fine. One with nothing under it only reaches so many steps sideways from one that is, or it falls and breaks. Weight doesn't matter. Same rule for buildings, mines and land.
 - **Hauling:** everything has weight, so moving a lot takes sleds, boats, and carts and trains on rails.
 - **Power:** water, wind and steam turn axles, which do work like grinding grain and blowing on fires.

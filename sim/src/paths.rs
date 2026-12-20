@@ -873,7 +873,7 @@ mod tests {
         let up = PlaceSet::from_iter([here + IVec3::Y]);
         let beaver = Animal::at(Kind::Beaver, center(here));
         assert!(beaver.could_reach(&world, &up));
-        world.set(here + IVec3::Y, Block::Packed2);
+        world.set(here + IVec3::Y, Block::PackedSnow);
         assert!(!beaver.could_reach(&world, &up));
     }
 

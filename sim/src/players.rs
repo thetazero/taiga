@@ -130,7 +130,6 @@ own! {
     bed: Option<IVec3> = None,
     waypoints: Vec<Waypoint> = Vec::new(),
     deaths: Vec<IVec2> = Vec::new(),
-    treading: Option<IVec3> = None,
     steps: Vec<Step> = Vec::new(),
     /// What of those was placed, and from where.
     uses: Vec<(Use, Motion)> = Vec::new(),

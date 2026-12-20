@@ -627,8 +627,6 @@ pub struct Animal {
     /// How far it's cut up, 0 to 1, if it's dead.
     pub cut: f32,
     pub(crate) on_ground: bool,
-    /// The loose snow that a beaver is on.
-    pub(crate) treading: Option<IVec3>,
     /// Whether something was in its way last tick.
     pub(crate) blocked: bool,
     /// Where it's going, if it isn't after or away from something.
@@ -863,7 +861,6 @@ impl Animal {
             eaten: false,
             cut: 0.0,
             on_ground: false,
-            treading: None,
             blocked: false,
             heading: 0.0,
             bound: None,
@@ -1621,7 +1618,6 @@ impl Sim {
                 self.tick_bird(animal, &feared);
             } else if animal.kind.has_lodge() {
                 self.tick_beaver(animal, &feared, &felling);
-                self.tread_snow(animal);
             } else if animal.kind.swims() {
                 let bites = self.tick_fish(animal, &players, &fish, &for_pike);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, PREY_BITE))));
