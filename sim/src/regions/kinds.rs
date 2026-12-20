@@ -2,7 +2,8 @@
 //! live on what the land grows.
 //!
 //! Only how heavy animals are and who eats what is from what they're like. The rest was chosen, so that they all live
-//! together. One kind breaks even where how well it eats × how much there is per chunk is `dies` × `kcal` / `keeps`.
+//! together: `tools/region-numbers.py` works the numbers out and writes them here, so change them there. One kind breaks
+//! even where how well it eats × how much there is per chunk is `dies` × `kcal` / `keeps`.
 
 use std::sync::LazyLock;
 
