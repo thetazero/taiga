@@ -561,6 +561,8 @@ impl Sim {
         self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
+        } else {
+            self.go_on_with_heat();
         }
         // After all that changes blocks.
         self.drop_broken();

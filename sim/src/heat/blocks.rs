@@ -1,4 +1,6 @@
-//! The heat of blocks around rooms and fires, each with its own temperature.
+//! The heat of blocks around rooms and fires, each with its own temperature. Once a second, a sweep passes heat between all of
+//! them. That's too much for one tick, so each does a share of it, going by how warm everything was when the sweep began. What
+//! comes of it only counts once all of that is done, so it's the same as if it were done at once.
 
 use super::ABSOLUTE_ZERO;
 use super::passing::{AIR_RESISTANCE, material, passes, under_snow};
@@ -15,6 +17,12 @@ pub(super) const SWEEP: f32 = 1.0;
 /// How far around rooms blocks are simulated, at least, and for how many sweeps after there's no room.
 pub(super) const MARGIN: i32 = 5;
 const KEPT: u32 = 1000;
+/// Over how many ticks a sweep is spread. It has to be done before the next.
+const SPREAD: usize = 50;
+/// How many sweeps there are between looking whether one that's near no room is as warm by now as if it had never been, give
+/// or take so many degrees. Then it isn't kept. Trees are up to about 5 degrees behind the weather by themselves.
+const LOOKS: u32 = 60;
+const SETTLED: f32 = 5.0;
 
 /// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees. What's colder is less than 0, as an `i32`.
 pub(super) fn pack(temperature: f32) -> u32 {
@@ -32,6 +40,17 @@ pub(super) struct Section {
     pub(super) temperatures: Vec<u32>,
     /// Sweeps since it was last near a room.
     pub(super) unused: u32,
+}
+
+impl Section {
+    /// Whether nothing in it is warmer or colder than if nothing had ever heated it.
+    fn is_settled(&self, world: &World, weather: &Weather, s: IVec3) -> bool {
+        let is_usual = |p: IVec3| (unpack(self.temperatures[index(p)]) - world.unheated(weather, p)).abs() < SETTLED;
+        // What isn't loaded can't be told.
+        let is_there = world.chunk(ChunkPos::new(s.x, s.z)).is_some();
+        let holds = |p: IVec3| world.at(p).is_some_and(|b| material(b).is_some());
+        is_there && cells(0, SIZE).map(|c| s * SIZE + c).filter(|p| holds(*p)).all(is_usual)
+    }
 }
 
 pub(super) const CELLS: usize = (SIZE * SIZE * SIZE) as usize;
@@ -61,6 +80,21 @@ pub(super) fn cells(from: i32, to: i32) -> impl Iterator<Item = IVec3> {
 pub(super) struct Blocks {
     /// By where they are in the middle of the world, counted in sections.
     pub(super) sections: HashMap<IVec3, Section>,
+    sweep: Sweep,
+}
+
+/// A sweep that's under way. Everything in it is by section.
+#[derive(Default)]
+struct Sweep {
+    /// Those whose turn is still to come, and how many have it in each tick.
+    left: Vec<IVec3>,
+    share: usize,
+    /// What the temperatures in the others become.
+    done: HashMap<IVec3, Vec<u32>>,
+    /// The heat that blocks get from flames and from the sun, per second.
+    gains: HashMap<IVec3, Vec<(usize, f32)>>,
+    /// The cells of rooms in it and right beside it, and how warm they are.
+    airs: HashMap<IVec3, Vec<(IVec3, f32)>>,
 }
 
 /// A section, and the cells around it.
@@ -98,6 +132,16 @@ impl Blocks {
         self.sections.get(&section_of(p)).map(|s| unpack(s.temperatures[index(p)]))
     }
 
+    /// Change how warm a cell is, also in the sweep that's under way.
+    pub(super) fn change(&mut self, p: IVec3, to: impl Fn(f32) -> f32) {
+        let s = section_of(p);
+        let now = self.sections.get_mut(&s).map(|section| &mut section.temperatures);
+        for temperatures in now.into_iter().chain(self.sweep.done.get_mut(&s)) {
+            let temperature = &mut temperatures[index(p)];
+            *temperature = pack(to(unpack(*temperature)));
+        }
+    }
+
     /// Start simulating what's around rooms, and around fires and the like that aren't in one.
     pub(super) fn cover(&mut self, world: &World, rooms: &[Room], open_fires: &[IVec3], weather: &Weather) {
         let mut near = HashSet::default();
@@ -115,8 +159,8 @@ impl Blocks {
         }
     }
 
-    /// Pass heat between rooms and the blocks around them, and from block to block. `caught` is what blocks get from flames and
-    /// from the sun, per second.
+    /// Start to pass heat between rooms and the blocks around them, and from block to block. The last sweep has to be finished.
+    /// `caught` is what blocks get from flames and from the sun, per second.
     pub(super) fn sweep(
         &mut self,
         world: &World,
@@ -127,41 +171,60 @@ impl Blocks {
         for room in rooms.iter_mut() {
             room.sweep(world, self, weather);
         }
-        self.sections.retain(|_, section| {
+        self.sections.retain(|&s, section| {
             section.unused += 1;
-            section.unused < KEPT
+            // Not all in the same sweep.
+            let looks = section.unused > 1
+                && section.unused.wrapping_add(s.dot(IVec3::new(1, 7, 31)) as u32).is_multiple_of(LOOKS);
+            section.unused < KEPT && !(looks && section.is_settled(world, weather, s))
         });
-        let swept: Vec<_> = self
-            .sections
-            .keys()
-            .filter(|s| world.chunk(ChunkPos::new(s.x, s.z)).is_some())
-            .map(|&s| (s, self.swept(world, rooms, caught, weather, s)))
-            .collect();
-        for (s, temperatures) in swept {
-            self.sections.get_mut(&s).expect("it was swept").temperatures = temperatures;
+        let left: Vec<_> = self.sections.keys().copied().collect();
+        self.sweep = Sweep { share: left.len().div_ceil(SPREAD), left, ..Sweep::default() };
+        for (&p, &heat) in caught.iter().flat_map(|c| c.iter()) {
+            self.sweep.gains.entry(section_of(p)).or_default().push((index(p), heat));
+        }
+        for (p, temperature) in rooms.iter().flat_map(|r| r.cells.iter().map(|&p| (p, r.temperature))) {
+            // That's known already, and until it's done, rooms go by it.
+            self.change(p, |_| temperature);
+            let near: HashSet<_> = cells(0, 2).map(|c| section_of(p + c * 2 - 1)).collect();
+            near.into_iter().for_each(|s| self.sweep.airs.entry(s).or_default().push((p, temperature)));
+        }
+    }
+
+    /// Do a tick's share of the sweep that's under way.
+    pub(super) fn go_on(&mut self, world: &World, weather: &Weather) {
+        self.do_some(self.sweep.share, world, weather);
+    }
+
+    /// Do all that's left of it. From now on, what it comes to is how warm everything is.
+    pub(super) fn finish(&mut self, world: &World, weather: &Weather) {
+        self.do_some(self.sweep.left.len(), world, weather);
+        for (s, temperatures) in std::mem::take(&mut self.sweep).done {
+            self.sections.get_mut(&s).expect("they're only let go of when a sweep starts").temperatures = temperatures;
+        }
+    }
+
+    fn do_some(&mut self, count: usize, world: &World, weather: &Weather) {
+        for s in self.sweep.left.split_off(self.sweep.left.len().saturating_sub(count)) {
+            if world.chunk(ChunkPos::new(s.x, s.z)).is_some() {
+                let swept = self.swept(world, weather, s);
+                self.sweep.done.insert(s, swept);
+            }
         }
     }
 
     /// What the temperatures in a section become.
-    fn swept(
-        &self,
-        world: &World,
-        rooms: &[Room],
-        caught: &[&Places<IVec3, f32>],
-        weather: &Weather,
-        s: IVec3,
-    ) -> Vec<u32> {
+    fn swept(&self, world: &World, weather: &Weather, s: IVec3) -> Vec<u32> {
         let origin = s * SIZE;
         let mut gains = vec![0.0; CELLS];
-        for (&p, heat) in caught.iter().flat_map(|c| c.iter()).filter(|(p, _)| section_of(**p) == s) {
-            gains[index(p)] += *heat;
+        for &(i, heat) in self.sweep.gains.get(&s).into_iter().flatten() {
+            gains[i] += heat;
         }
         let mut grid = self.grid(world, weather, s);
-        for room in rooms {
-            for c in room.cells.iter().map(|&p| off(p, origin)) {
-                if c.cmpge(IVec3::NEG_ONE).all() && c.cmple(IVec3::splat(SIZE)).all() {
-                    grid.set(c, f32::INFINITY, AIR_RESISTANCE, room.temperature);
-                }
+        for &(p, temperature) in self.sweep.airs.get(&s).into_iter().flatten() {
+            let c = off(p, origin);
+            if c.cmpge(IVec3::NEG_ONE).all() && c.cmple(IVec3::splat(SIZE)).all() {
+                grid.set(c, f32::INFINITY, AIR_RESISTANCE, temperature);
             }
         }
         // A column at a time, so that the compiler does several cells at once.
