@@ -38,6 +38,7 @@ pub mod craters;
 pub mod crops;
 pub mod depths;
 mod digging;
+mod doze;
 pub mod dragons;
 pub mod driving;
 mod drops;
@@ -488,6 +489,7 @@ impl Sim {
             false if sim.player.is_spectating() => {}
             false => sim.lie_still(),
         });
+        self.let_doze();
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
@@ -563,6 +565,7 @@ impl Sim {
             sim.wake();
         });
         self.each(Self::notice_move);
+        self.bring_back();
     }
 
     fn tick_heat(&mut self, dt: f32) {
