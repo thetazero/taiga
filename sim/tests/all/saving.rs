@@ -215,7 +215,7 @@ fn trodden(chunks: i32) -> Sim {
     for i in 0..chunks {
         let (x, z) = (i % 200 * 16 - 1600, i / 200 * 16 - 1600);
         for (dx, dz) in (0..16).flat_map(|dx| (0..16).map(move |dz| (dx, dz))) {
-            sim.world.set(IVec3::new(x + dx, 100, z + dz), Block::of_snow(1 + (dx * dz % 7) as u8, false));
+            sim.world.set(IVec3::new(x + dx, 100, z + dz), Block::of_snow(1 + (dx * dz % 7) as u8));
         }
     }
     sim

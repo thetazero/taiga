@@ -365,7 +365,7 @@ impl World {
                     return;
                 }
                 if let Some(layers) = here.snowy_grass() {
-                    self.set_snow(p, Block::of_snow(layers, false));
+                    self.set_snow(p, Block::of_snow(layers));
                 } else if here.is_tall_grass() {
                     self.set_snow(p, Block::Air);
                 }

@@ -306,6 +306,8 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.is_beehive() => (1.0, Some((Tool::Axe, 0.35))),
         _ if block.in_fence() || block.toggled().is_some() => (1.0, Some((Tool::Axe, 0.35))),
         // A layer at a time.
+        // As long as all of its layers would take.
+        Block::PackedSnow => (2.0, Some((Tool::Shovel, 0.56))),
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
         _ if block.bush().is_some_and(|b| !b.1) => (0.6, None),
@@ -372,7 +374,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         }
         Block::Branches => vec![(Item::Stick, 2)],
         Block::Stump => vec![(Item::Stick, 1)],
-        _ if block.is_snow() => vec![(Item::Block(Block::Snow1), 1)],
+        _ if block.is_snow() && block != Block::PackedSnow => vec![(Item::Block(Block::Snow1), 1)],
         _ if let Some(earth) = block.earth() => vec![(Item::Block(earth), 1)],
         Block::RockSalt => vec![(Item::Salt, 2)],
         Block::CoalSeam => vec![(Item::Coal, 2)],
@@ -968,8 +970,8 @@ impl Sim {
         // Over all of a door.
         let above = self.world.door_at(pos).map_or(pos, |other| pos.max(other)) + IVec3::Y;
         let left = match (block.snow(), block.snowy_grass()) {
-            (Some((layers, packed)), _) => Block::of_snow(layers - 1, packed),
-            (_, Some(layers)) => Block::of_snow(layers, false),
+            (Some((layers, false)), _) => Block::of_snow(layers - 1),
+            (_, Some(layers)) => Block::of_snow(layers),
             _ if let Some((berry, true)) = block.bush() => berry.bush(false),
             _ => self.world.left_without(pos),
         };
@@ -1638,8 +1640,8 @@ impl Sim {
                 Block::Snow1
             }
             Some(b) if b.is_thin_snow() => {
-                let (layers, packed) = b.snow().expect("it's snow");
-                Block::of_snow(layers + 1, packed)
+                let (layers, _) = b.snow().expect("it's snow");
+                Block::of_snow(layers + 1)
             }
             _ => return None,
         };
@@ -1732,10 +1734,8 @@ mod tests {
 
     #[test]
     fn only_snow_spares_the_shovel() {
-        for layers in 1..=8 {
-            for packed in [false, true] {
-                assert!(!wears_tools(Block::of_snow(layers, packed)), "{layers} layers, packed: {packed}");
-            }
+        for snow in (1..=8).map(Block::of_snow).chain([Block::PackedSnow]) {
+            assert!(!wears_tools(snow), "{snow:?}");
         }
         for block in [Block::Dirt, Block::Gravel, Block::Mound, Block::LooseDirt, Block::Ice] {
             assert!(wears_tools(block), "{block:?}");

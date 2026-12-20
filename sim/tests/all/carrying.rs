@@ -74,9 +74,7 @@ fn hauling_makes_hungry_but_standing_does_not() {
 
 #[test]
 fn sinks_deeper_into_loose_snow() {
-    for (snow, sinks) in
-        [(Block::Snow6, true), (Block::Snow, true), (Block::Packed6, false), (Block::PackedSnow, false)]
-    {
+    for (snow, sinks) in [(Block::Snow6, true), (Block::Snow, true), (Block::PackedSnow, false)] {
         let [light, heavy] = [0, LOTS].map(|logs| flat(logs, Some(snow)).player.pos.y);
         assert_eq!(heavy < light - 0.1, sinks, "{snow:?}: {heavy}, {light}");
     }

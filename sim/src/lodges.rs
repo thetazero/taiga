@@ -932,7 +932,7 @@ impl Sim {
             _ => 2.0,
         };
         let goals = || paths::columns([surface], 2, 2);
-        if self.finds_way(animal, Aim::Home, (Through::Snow, true), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, speed))
@@ -960,7 +960,7 @@ impl Sim {
             animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
             let logs = self.world.logs_to_gnaw(middle, taken);
             let goals = || logs.iter().flat_map(|p| paths::beside(*p)).collect();
-            if self.finds_way(animal, Aim::Tree, (Through::Snow, false), goals) != Some(true) {
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
                 return None;
             }
             let end = animal.route.as_ref()?.end()?;
@@ -969,7 +969,7 @@ impl Sim {
         let tree = animal.felling?;
         let to = toward(animal, tree);
         if to.length() > GNAWS_FROM {
-            if self.finds_way(animal, Aim::Tree, (Through::Snow, true), || paths::beside(tree)) != Some(true) {
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, true), || paths::beside(tree)) != Some(true) {
                 animal.felling = None;
                 return None;
             }
@@ -1021,7 +1021,7 @@ impl Sim {
             return None;
         }
         let goals = || self.drops.iter().filter(|d| wanted(d)).map(Drop::cell).collect();
-        if self.finds_way(animal, Aim::Store, (Through::Snow, false), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, 1.5))

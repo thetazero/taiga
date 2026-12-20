@@ -208,7 +208,7 @@ impl Sim {
             drops().map(|d| d.cell()).chain(crates).chain(nearest.into_iter().flat_map(paths::beside)).collect()
         };
         // It can't look all the way there at once, so it gets closer, and looks again.
-        let finds = self.finds_way(animal, Aim::Store, (Through::Snow, is_far), goals);
+        let finds = self.finds_way(animal, Aim::Store, (Through::Nothing, is_far), goals);
         if finds != Some(true) {
             if is_far && finds == Some(false) {
                 animal.looked[Aim::Store as usize] = self.ticks + GIVES_UP;

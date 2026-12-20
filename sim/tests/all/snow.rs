@@ -228,29 +228,20 @@ fn insulates() {
 }
 
 #[test]
-fn walking_packs_a_trail() {
+fn walking_leaves_snow_loose_and_crouching_goes_down_into_it() {
     let (mut sim, middle) = flat();
     hold_weather(&mut sim);
-    snow(&mut sim, 5.0);
-    let mut walk = || {
-        sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 1.2, 0.5));
-        sim.player.velocity = Vec3::ZERO;
-        run(&mut sim, 60);
-        let start = sim.player.pos;
-        for _ in 0..100 {
-            sim.tick(&Input { walk: Vec2::Y, ..Default::default() });
-            assert!(!sim.player.is_stuck(&sim.world));
-        }
-        start.z - sim.player.pos.z
-    };
-    let (first, second) = (walk(), walk());
-    assert!(first > 3.0 && second > first * 1.2, "{first} {second}");
-    let (trail, _) = sim.world.at(middle - IVec3::Z * 2).unwrap().snow().unwrap();
-    assert_eq!(sim.world.at(middle - IVec3::Z * 2), Some(Block::of_snow(trail, true)));
-    assert!(u32::from(trail) < depth(&sim, middle + IVec3::new(3, 0, -2)));
-    // New snow hides it.
-    snow(&mut sim, 2.0);
-    assert!(matches!(sim.world.at(middle - IVec3::Z * 2).unwrap().snow(), Some((_, false))));
+    for (x, z) in (-6..=6).flat_map(|x| (-9..=6).map(move |z| (x, z))) {
+        [0, 1].into_iter().for_each(|y| sim.world.set(middle + IVec3::new(x, y, z), Block::Snow));
+    }
+    sim.player.pos = Point::from(middle.as_vec3() + Vec3::new(0.5, 2.0, 0.5));
+    (0..90).for_each(|_| sim.tick(&Input { walk: Vec2::Y, ..Default::default() }));
+    let went = sim.player.pos - Point::from(middle.as_vec3());
+    assert!(went.z < -1.5 && (went.y - 2.0).abs() < 0.02, "{went}");
+    assert!((-1..=0).all(|z| sim.world.at(middle + IVec3::new(0, 1, z)) == Some(Block::Snow)));
+    (0..60).for_each(|_| sim.tick(&Input { crouch: true, ..Default::default() }));
+    let down = sim.player.pos - Point::from(middle.as_vec3());
+    assert!(down.y < 1.0, "{down}");
 }
 
 #[test]
@@ -467,7 +458,7 @@ fn what_a_fire_melted_is_saved() {
     hold_weather(&mut sim);
     house(&mut sim, middle, Block::SpruceLog);
     let floor = || (-2..=2).flat_map(|x| (-2..=2).map(move |z| middle + IVec3::new(x, 0, z)));
-    floor().filter(|p| p.x != middle.x).for_each(|p| sim.world.set(p, Block::of_snow(6, false)));
+    floor().filter(|p| p.x != middle.x).for_each(|p| sim.world.set(p, Block::of_snow(6)));
     light(&mut sim, middle + IVec3::Z);
     // Out of the smoke.
     sim.player.pos.x += 9.0;
@@ -483,7 +474,7 @@ fn what_a_fire_melted_is_saved() {
 fn cellar(sim: &mut Sim, middle: IVec3, deep: i32) -> IVec3 {
     let floor = middle - IVec3::Y * deep;
     for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
-        sim.world.set(floor + IVec3::new(x, 0, z), Block::of_snow(5, false));
+        sim.world.set(floor + IVec3::new(x, 0, z), Block::of_snow(5));
         sim.world.set(floor + IVec3::new(x, 1, z), Block::Air);
     }
     floor
@@ -510,7 +501,7 @@ fn snow_melts_by_how_warm_it_is_where_it_lies() {
         // Under a floor, and deeper in than snow blows.
         let over = middle + IVec3::new(-6, 0, 0);
         for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
-            sim.world.set(over + IVec3::new(x, 0, z), Block::of_snow(5, false));
+            sim.world.set(over + IVec3::new(x, 0, z), Block::of_snow(5));
             sim.world.set(over + IVec3::new(x, 1, z), Block::Planks);
         }
         if away {
@@ -817,8 +808,8 @@ fn snow_falls_when_what_is_under_it_goes() {
     hold_weather(&mut sim);
     let p = middle + IVec3::new(5, 0, 5);
     // A layer is shoveled from under others.
-    sim.world.set(p, Block::of_snow(7, false));
-    sim.world.set(p + IVec3::Y, Block::of_snow(3, false));
+    sim.world.set(p, Block::of_snow(7));
+    sim.world.set(p + IVec3::Y, Block::of_snow(3));
     run(&mut sim, 2);
     let at = |sim: &Sim, p: IVec3| sim.world.snow_at(p).map_or(0, |s| s.0);
     assert_eq!((at(&sim, p), at(&sim, p + IVec3::Y)), (8, 2));
@@ -827,7 +818,7 @@ fn snow_falls_when_what_is_under_it_goes() {
     let before = floating(&sim, middle);
     assert!(before.is_empty(), "{before:?}");
     sim.world.set(p, Block::Planks);
-    sim.world.set(p + IVec3::Y, Block::of_snow(2, true));
+    sim.world.set(p + IVec3::Y, Block::of_snow(2));
     run(&mut sim, 2);
     assert_eq!(at(&sim, p + IVec3::Y), 2);
     sim.world.set(p, Block::Air);
@@ -845,8 +836,8 @@ fn snow_under_eaves_melts_from_the_top() {
     for z in -3..=3 {
         sim.world.set(middle + IVec3::new(4, 3, z), Block::Planks);
         let p = middle + IVec3::new(4, 0, z);
-        sim.world.set(p, Block::of_snow(1 + (z + 3) as u8, false));
-        sim.world.set(p + IVec3::Y, Block::of_snow(3, false));
+        sim.world.set(p, Block::of_snow(1 + (z + 3) as u8));
+        sim.world.set(p + IVec3::Y, Block::of_snow(3));
     }
     for _ in 0..12 {
         sim.world.add_snow(-1.0);
@@ -867,7 +858,7 @@ fn floating_snow_in_a_save_falls() {
     save.chunks.get_mut(&(pos.x, pos.z)).unwrap().set_block(p, "3 snow layers");
     sim = common::load(&save, 4).unwrap();
     settle(&mut sim);
-    assert_eq!(sim.world.at(p), Some(Block::of_snow(3, false)));
+    assert_eq!(sim.world.at(p), Some(Block::of_snow(3)));
     run(&mut sim, 1900);
     assert_eq!(floating(&sim, middle), []);
 }

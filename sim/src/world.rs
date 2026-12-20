@@ -592,7 +592,7 @@ impl World {
             Some(block) if p.y >= 0 => {
                 // Only into the topmost.
                 let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
-                let snow = Block::of_snow(self.buried(p), false);
+                let snow = Block::of_snow(self.buried(p));
                 block.standing_height_with(sinks).max(snow.standing_height_with(sinks))
             }
             _ => 1.0,

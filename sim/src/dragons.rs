@@ -15,7 +15,7 @@ use away::{Forecast, Wilds};
 pub(crate) use away::{Ground, is_lair};
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
-use crate::body::Body;
+use crate::body::{Body, InSnow};
 use crate::ecology::would_hunt;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
@@ -310,7 +310,7 @@ impl Animal {
             pos: self.pos + (self.facing() * ahead + Vec3::Y * up) * size,
             width: width * size,
             height: height * size,
-            sinks: 0,
+            in_snow: InSnow::Wades(0),
             fits_flaps: false,
         };
         let parts = [part(1.25, 0.9, 0.7, 0.9), part(-1.3, 0.4, 0.7, 0.6)];

@@ -41,7 +41,7 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
 use taiga_sim::torus::{closest, near};
 use taiga_sim::wind::{self, Leaf};
-use taiga_sim::{Animal, Block, ChunkPos, Client, Flat, Land, Point, Sim, TICK, climate};
+use taiga_sim::{Animal, Block, ChunkPos, Client, Flat, Land, Point, Sim, TICK, World, climate};
 use wgpu::util::DeviceExt;
 
 /// How the player's hands are seen, in degrees, whatever the field of view is.
@@ -114,12 +114,31 @@ pub fn open_gpu(
     (adapter, device, queue)
 }
 
+/// What the eye is in, as the shader knows it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Medium {
+    Air,
+    Water,
+    /// Loose snow, which hides nearly all.
+    Snow,
+}
+
+impl Medium {
+    fn at(world: &World, eye: Vec3) -> Self {
+        match () {
+            _ if world.is_in_water(eye) => Self::Water,
+            _ if world.is_in_loose_snow(eye.into()) => Self::Snow,
+            _ => Self::Air,
+        }
+    }
+}
+
 pub struct Camera {
     /// It goes on past the seam of the world, or patterns that go by where they are, like clouds, would change there.
     pub eye: Vec3,
     raw_eye: Vec3,
     pub direction: Vec3,
-    pub underwater: bool,
+    pub medium: Medium,
     pub sky: Sky,
     /// The color of daylight, or at night, of what there is instead.
     pub daylight: Vec3,
@@ -181,7 +200,7 @@ impl Camera {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let seen_from = sim.eye(t);
         let eye = going_on(from, seen_from);
-        let underwater = sim.world.is_in_water(eye);
+        let medium = Medium::at(&sim.world, eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
         let here = weather.at(climate::under_clouds(sim.player.pos.raw()));
@@ -193,7 +212,7 @@ impl Camera {
             eye,
             raw_eye: seen_from.raw(),
             direction: sim.look_direction(t),
-            underwater,
+            medium,
             daylight: sky.light
                 * (1.0
                     - CLOUDS_DARKEN * clouds
@@ -212,7 +231,7 @@ impl Camera {
             wind: here.way * here.wind,
             gusts: wind::waves(sim.time + f64::from(t * TICK), here.way),
             doors: sim.swung_doors(t),
-            precipitation: Precipitation::around(sim, lights, eye, t, underwater),
+            precipitation: Precipitation::around(sim, lights, eye, t, medium != Medium::Air),
             flames: flames::paint(sim, seen_from, wider, t),
             smoke: smoke::paint(sim, lights, &flow.warm, seen_from, wider, t),
             in_smoke: sim.heat.smoke_at(p),
@@ -246,7 +265,7 @@ impl Camera {
     /// Whether snow or rain hides all of what's in a box.
     fn is_hidden(&self, (min, max): (Vec3, Vec3)) -> bool {
         // Not from the dark, where things show however much it snows outside: see `add_fog` in the shader.
-        if self.outdoors < 0.5 || self.underwater || self.eye.y > climate::CLOUDS.start {
+        if self.outdoors < 0.5 || self.medium != Medium::Air || self.eye.y > climate::CLOUDS.start {
             return false;
         }
         // There's none on the way through what's indoors.
@@ -338,7 +357,7 @@ struct Globals {
     unproject: Mat4,
     eye: Vec3,
     near_distance: f32,
-    underwater: u32,
+    medium: u32,
     far_distance: f32,
     /// Embers, and molten metal in the upper half.
     glowing_layers: u32,
@@ -841,7 +860,7 @@ impl Renderer {
             unproject,
             eye: camera.eye,
             near_distance: self.near_distance,
-            underwater: camera.underwater.into(),
+            medium: camera.medium as u32,
             far_distance: self.settings.view_distance(),
             glowing_layers: u32::from(textures::EMBERS) | u32::from(textures::MOLTEN) << 16,
             outdoors: camera.outdoors,
