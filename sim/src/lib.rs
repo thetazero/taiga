@@ -121,6 +121,7 @@ mod store;
 pub mod stress;
 pub mod sun;
 pub mod tables;
+pub mod tally;
 mod tame;
 mod terrain;
 pub mod torches;

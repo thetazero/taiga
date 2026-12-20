@@ -24,6 +24,7 @@ use crate::paths::{self, Aim, Through};
 use crate::places::same;
 use crate::senses::Creature;
 use crate::sleds::Puller;
+use crate::tally::Why;
 use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -128,8 +129,12 @@ impl Sim {
         if self.hands.feeding && !is_full && self.inventory.take(item, 1) {
             let animal = &mut self.animals.all[i];
             animal.food = (animal.food + fills).min(1.0);
-            (animal.life.tame, animal.fear, animal.asleep) = (true, 0.0, false);
-            let at = animal.middle();
+            let was_tame = std::mem::replace(&mut animal.life.tame, true);
+            (animal.fear, animal.asleep) = (0.0, false);
+            let (kind, at) = (animal.kind, animal.middle());
+            if !was_tame {
+                self.animals.ecology.tally.note(kind, Why::Tamed);
+            }
             self.hands.swing = Some(0.0);
             self.make_noise(Sound::Eat, at);
             self.keep_loaded();

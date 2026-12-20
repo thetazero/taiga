@@ -33,6 +33,7 @@ use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::spiders::{self, Crawl};
 use crate::tables::Laid;
+use crate::tally::Why;
 use crate::torus::near;
 use crate::walker;
 use crate::wire::{Expect, Rows};
@@ -1519,7 +1520,13 @@ impl Sim {
         self.forget_dug();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
+            let was_dead = animal.is_dead();
             self.chill_animal(animal);
+            // They all get here once they're dead, before they're gone.
+            if animal.is_dead() && animal.dead_for == 0.0 && !animal.life.tame {
+                let why = if was_dead { Why::died(animal) } else { Why::Froze };
+                self.animals.ecology.tally.note(animal.kind, why);
+            }
             let mother = mothers.get(&animal.life.mother);
             animal.in_nest = false;
             animal.mother_at = mother.map(|m| m.0);
@@ -2332,7 +2339,11 @@ impl Sim {
         let away = direction.with_y(0.0).normalize_or_zero();
         let animal = &mut self.animals.all[i];
         animal.health -= damage;
+        let was_tame = animal.life.tame;
         animal.blame(who, at);
+        if was_tame && !animal.life.tame {
+            self.animals.ecology.tally.note(animal.kind, Why::Strayed);
+        }
         let push = match animal.kind {
             Kind::Bear => 0.4,
             Kind::IceDragon => 0.4 / animal.life.size(animal.kind),
@@ -2416,6 +2427,10 @@ impl Sim {
         };
         young.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
         (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
+        if !life.tame {
+            let why = if kind.nests().is_some() { Why::Hatched } else { Why::Born };
+            self.animals.ecology.tally.note(kind, why);
+        }
         self.animals.all.push(young);
     }
 
