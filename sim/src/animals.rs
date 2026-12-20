@@ -95,6 +95,8 @@ const EATS_BARK: f32 = 8.0;
 const DIGS_GLADLY: f32 = 0.5;
 /// Ticks after it ate until it looks for more.
 const SWALLOWS: u32 = 90;
+/// How long until it looks again where there was nothing to eat, at least, in ticks.
+const FINDS_NOTHING: f32 = 30.0 * crate::TICK_RATE;
 /// Seconds between looking for a better way to flee.
 const FLEEING_TURNS: f32 = 0.3;
 /// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
@@ -1745,6 +1747,8 @@ impl Sim {
             }
         }
         animal.finds_nothing = true;
+        // Not all at once.
+        animal.looked[Aim::Meal as usize] = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
         None
     }
 

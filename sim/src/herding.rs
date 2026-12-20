@@ -95,7 +95,9 @@ impl Sim {
         for tag in on {
             self.populations.move_on(tag);
             // They look again where they get to.
-            self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| a.finds_nothing = false);
+            self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
+                (a.finds_nothing, a.looked[Aim::Meal as usize]) = (false, 0);
+            });
         }
     }
 
@@ -196,8 +198,7 @@ mod tests {
         sim.player.pos.x -= 25.0;
         for _ in 0..90 * crate::TICK_RATE as u32 {
             sim.tick(&Input::default());
-            let (all, spot) = (of(&sim, tag), sim.populations.regions().unwrap().herd_spot(tag).unwrap());
-            if all.iter().all(|at| at.xz().distance(spot) < 25.0) {
+            if sim.animals.herds.get(&tag).is_none_or(|herd| herd.arrived) {
                 break;
             }
         }
