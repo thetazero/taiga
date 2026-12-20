@@ -52,11 +52,9 @@ pub(crate) fn bloom(time: f64, z: f32) -> bool {
 }
 
 impl World {
-    /// What full-grown grass in a column looks like now, if it blooms.
+    /// What full-grown grass in a column looks like, if it blooms.
     pub(crate) fn blooming(&self, x: i32, z: i32) -> Option<Block> {
-        let blooms = bloom(self.time, z as f32);
-        let stands = blooms || season(self.time) == Season::Autumn;
-        flower(self.seed(), x, z).filter(|f| blooms || (stands && f.is_wild_crop()))
+        flower(self.seed(), x, z)
     }
 }
 

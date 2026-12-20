@@ -214,6 +214,11 @@ impl Heat {
         self.room_at(p).map(|r| r.temperature)
     }
 
+    /// Every cell of the rooms that are simulated.
+    pub(crate) fn indoors(&self) -> impl Iterator<Item = IVec3> {
+        self.rooms.iter().flat_map(|room| room.cells.iter().copied())
+    }
+
     /// The temperature of the air around the player.
     pub fn air(&self) -> f32 {
         self.room().map_or(self.here.unheated, |room| room.temperature)

@@ -4,18 +4,12 @@
 //! The ground itself is different: what grows on it spreads onto bare earth, and that's a change like any other.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE, all_columns};
-use crate::climate::warmth;
 use crate::flowers::flower;
 use crate::noise::{noise_over, place_hash01};
 use crate::plants::{Canopy, GRASS, Growth, Needs};
 use crate::players::chunks_from;
-use crate::{Block, DAY, TICK, Weather, World};
+use crate::{Block, DAY, World};
 use glam::IVec3;
-
-/// How many climates plants grow in, each a degree warmer than the one before, and which is that of the lowlands where
-/// the player starts.
-pub(crate) const CLIMATES: usize = 64;
-const USUAL_CLIMATE: f32 = 32.0;
 
 /// How many stages of growth there are.
 pub const STAGES: u8 = 5;
@@ -110,26 +104,7 @@ fn grown(seed: u32, x: i32, z: i32) -> u8 {
     ONE_BLOCK + (place_hash01(seed ^ 0x6C, x, z) * f32::from(STAGES - ONE_BLOCK + 1)) as u8
 }
 
-/// The climate of a place.
-fn climate(p: IVec3) -> usize {
-    ((warmth(p.as_vec3().into()) + USUAL_CLIMATE).round() as usize).min(CLIMATES - 1)
-}
-
 impl World {
-    /// For how long plants have been growing at a place, in seconds.
-    pub(crate) fn grass_age_at(&self, p: IVec3) -> f64 {
-        self.grass_age + self.warm_age[climate(p)]
-    }
-
-    /// Let plants grow for a tick, but not in the cold.
-    pub(crate) fn age_grass(&mut self, weather: &Weather) {
-        for (i, age) in self.warm_age.iter_mut().enumerate() {
-            if weather.typical_of(i as f32 - USUAL_CLIMATE).temperature > 0.0 {
-                *age += f64::from(TICK);
-            }
-        }
-    }
-
     /// What's in `cut_grass` about a cell.
     fn cut_at(&self, p: IVec3) -> Option<Cut> {
         self.cut_grass.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).copied()

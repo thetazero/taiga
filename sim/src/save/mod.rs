@@ -302,8 +302,8 @@ impl Sim {
             cheats: self.rules.cheats,
             time: self.time,
             chair: self.player.chair,
-            grass_age: world.grass_age,
-            warm_age: world.warm_age.to_vec(),
+            grass_age: 0.0,
+            warm_age: Vec::new(),
             ecology_time: ecology.time,
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
             engines: self.engines.iter().map(|(&at, e)| Engine { at, way: e.way, fuel: e.fuel }).collect(),
@@ -409,7 +409,12 @@ impl Sim {
                     flowers: h.flowers,
                 })
                 .collect(),
-            bitten: world.forage.bitten.iter().map(|(&at, &(is_tree, age))| Bitten { at, is_tree, age }).collect(),
+            bitten: world
+                .forage
+                .bitten
+                .iter()
+                .map(|(&at, &(is_tree, time))| Bitten { at, is_tree, age: 0.0, time: Some(time) })
+                .collect(),
             melting: world.melting.iter().map(|(&at, m)| Ice { at, heat: m.heat, until: m.until }).collect(),
             altered: world.courses.altered.iter().copied().collect(),
             caught_up,
@@ -505,10 +510,6 @@ impl Sim {
         self.time = state.time;
         self.trade(&mut unguest(&state.me(), unclear));
         (self.player.chair, self.player.seated) = (state.chair, state.chair.is_some());
-        self.world.grass_age = state.grass_age;
-        for (age, saved) in self.world.warm_age.iter_mut().zip(&state.warm_age) {
-            *age = *saved;
-        }
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.engines.extend(state.engines.iter().map(|e| (e.at, crate::engines::Engine::new(e.way, e.fuel))));
@@ -585,8 +586,9 @@ impl Sim {
             self.heat.restore_smoke(&s.room, &s.smoky, s.amount);
         }
         self.load_animals(state, unclear);
-        for b in &state.bitten {
-            self.world.forage.bitten.insert(b.at, (b.is_tree, b.age));
+        // In older saves, it isn't known when, and it has grown back by now.
+        for (b, time) in state.bitten.iter().filter_map(|b| Some((b, b.time?))) {
+            self.world.forage.bitten.insert(b.at, (b.is_tree, time));
         }
     }
 
@@ -709,12 +711,6 @@ impl Sim {
         for (pos, chunk) in chunks().filter(|(_, chunk)| chunk.changed) {
             if !chunk.taken.is_empty() {
                 world.forage.taken.insert(pos, chunk.taken.iter().map(|&at| out_of(pos, at)).collect());
-            }
-            for &(at, age) in &chunk.cut {
-                // About when that was.
-                let p = out_of(pos, at);
-                let at = save.state.time - (world.grass_age_at(p) - age).max(0.0);
-                world.note_cut(p, Cut { at, sprouted: false });
             }
             for &(at, (time, sprouted)) in &chunk.cuts {
                 world.note_cut(out_of(pos, at), Cut { at: time, sprouted });
@@ -1094,7 +1090,7 @@ mod tests {
             lodges: vec![Lodge { middle: at + IVec3::X * 500, out, pile: 2.0, felled: vec![at.truncate()] }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
-            bitten: vec![Bitten { at, is_tree: false, age: 3.0 }],
+            bitten: vec![Bitten { at, is_tree: false, age: 3.0, time: None }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             altered: vec![],
             walkers: vec![],

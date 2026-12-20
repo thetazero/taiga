@@ -512,10 +512,6 @@ impl Sim {
         let weather = self.weather();
         self.world.pass_weather(&weather, &self.heat);
         self.world.settle_snow();
-        self.world.age_grass(&weather);
-        if season == Season::Winter {
-            self.world.wither();
-        }
         self.each_up(|sim| {
             sim.falling = if sim.player.on_ground { 0.0 } else { -sim.player.velocity.y };
             sim.take_steps();

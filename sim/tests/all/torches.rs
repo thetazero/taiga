@@ -241,13 +241,13 @@ fn made_of_bark_peeled_off_birches() {
 
     // It grows back after days.
     sim.animals.spawning = true;
-    let mut is_grown = |days: f64| {
-        sim.world.grass_age = days * DAY;
+    let mut is_grown = |days: f32| {
+        sim.world.let_grow(days);
         wait(&mut sim, 20.0);
         !sim.world.stripped_in(chunk).contains(&bottom)
     };
     assert!(!is_grown(2.0));
-    assert!(is_grown(5.0));
+    assert!(is_grown(3.0));
 }
 
 #[test]

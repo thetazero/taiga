@@ -1,8 +1,8 @@
 //! Crops, which are sown on tilled soil, and berry bushes that the player planted. How they grow, and what frost does to
 //! them, is up to `plants`. In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
 
-use crate::chunk::{HEIGHT, SIZE};
-use crate::climate::{Season, Weather, withers};
+use crate::chunk::HEIGHT;
+use crate::climate::Weather;
 use crate::hash::HashSet;
 use crate::paths::center;
 use crate::plants::{self, Growth, Needs};
@@ -15,8 +15,6 @@ use serde::{Deserialize, Serialize};
 const LOOKS_UP: u32 = 5 * TICK_RATE as u32;
 /// How far around crops in a room chunks stay loaded, in chunks: enough for the whole room.
 const KEPT: i32 = 3;
-/// How many chunks a tick lose their berries and mushrooms to winter.
-const CHUNKS_PER_TICK: usize = 8;
 
 /// How many blocks there are of each crop that's sown: its stages, and frozen.
 const STATES: usize = 5;
@@ -246,20 +244,6 @@ impl Crop {
     }
 }
 
-impl World {
-    /// Winter takes berries and mushrooms, in a few chunks at a time.
-    pub(crate) fn wither(&mut self) {
-        let new: Vec<_> =
-            self.chunks.loaded().copied().filter(|p| !self.withered.contains(p)).take(CHUNKS_PER_TICK).collect();
-        for pos in new {
-            self.withered.insert(pos);
-            if withers((pos.z * SIZE) as f32) {
-                self.freeze_plants(pos);
-            }
-        }
-    }
-}
-
 impl Sim {
     pub(crate) fn tick_crops(&mut self, dt: f32) {
         let weather = self.weather();
@@ -279,9 +263,21 @@ impl Sim {
             }
             true
         });
+        if self.ticks.is_multiple_of(LOOKS_UP) {
+            self.take_in_bushes();
+        }
+        let is_bush = |crop: &Crop| matches!(crop.sown, Sown::Bush(_));
+        self.world.forage.sown = self.crops.iter().filter(|(_, crop)| is_bush(crop)).map(|(p, _)| *p).collect();
         self.keep_loaded();
-        if self.season() != Season::Winter {
-            self.world.withered.clear();
+    }
+
+    /// From now on, wild bushes that a room was built around grow by how warm it is in there, like planted ones.
+    fn take_in_bushes(&mut self) {
+        let cells = self.heat.indoors().filter(|p| !self.crops.contains_key(p));
+        let bushes: Vec<_> = cells.filter_map(|p| Some((p, self.world.at(p)?.bush()?))).collect();
+        for (p, (berry, ripe)) in bushes {
+            let growth = Growth { grown: f32::from(u8::from(ripe)), chill: 0.0 };
+            self.crops.insert(p, Crop { sown: Sown::Bush(berry), growth, indoors: true, ..Crop::default() });
         }
     }
 

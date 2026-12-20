@@ -469,7 +469,6 @@ mod tests {
             ("caught up", world.caught_up.contains(&pos)),
             ("unslid", world.unslid.contains(&pos)),
             ("windswept", world.windswept.contains_key(&pos)),
-            ("withered", world.withered.contains(&pos)),
             ("ground", world.grounds.contains_key(&pos)),
             ("soils", world.soils.contains_key(&pos)),
             ("grown", world.grown.contains_key(&pos)),
@@ -498,7 +497,7 @@ mod tests {
         for (y, block) in [(0, Block::Axle), (2, Block::SmallBed)] {
             world.put(p + IVec3::Y * y, block);
         }
-        for set in [&mut world.caught_up, &mut world.unslid, &mut world.withered] {
+        for set in [&mut world.caught_up, &mut world.unslid] {
             set.insert(pos);
         }
         world.windswept.insert(pos, PlaceSet::default());
@@ -522,7 +521,7 @@ mod tests {
         for pos in [HERE, saved] {
             know_all(&mut world, pos);
             let [of_loaded, of_saved] = known_of(&world, pos);
-            assert_eq!((of_loaded.len(), of_saved.len()), (12, 7), "{of_loaded:?} {of_saved:?}");
+            assert_eq!((of_loaded.len(), of_saved.len()), (11, 7), "{of_loaded:?} {of_saved:?}");
         }
         world.keep_changes(saved);
         let all = known_of(&world, saved)[1].clone();

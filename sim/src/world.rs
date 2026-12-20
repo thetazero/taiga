@@ -38,10 +38,6 @@ pub struct World {
     pub(crate) buried: ByChunk<Places<IVec3, u8>>,
     /// How often that changed, by chunk. See `rest`.
     pub(crate) stirred: HashMap<ChunkPos, u64>,
-    /// For how long plants have been growing everywhere, in seconds. See `grass_age_at`.
-    pub grass_age: f64,
-    /// For how much longer they have where it's warm enough, by `grass::climate`.
-    pub(crate) warm_age: [f64; crate::grass::CLIMATES],
     /// When the grass in loaded chunks was last brought up to date.
     pub(crate) grown: HashMap<ChunkPos, f64>,
     /// When grass was last cut somewhere, or dirt there was bared or overgrown, or snow killed it. Kept like `buried`.
@@ -60,8 +56,6 @@ pub struct World {
     pub(crate) unslid: HashSet<ChunkPos>,
     /// The ground in front of openings in and around loaded chunks, as of when it last snowed. See `World::openings`.
     pub(crate) windswept: HashMap<ChunkPos, PlaceSet<IVec3>>,
-    /// Loaded chunks whose berries and mushrooms are gone for the winter.
-    pub(crate) withered: HashSet<ChunkPos>,
     /// The columns of water in chunks, if there are any. Kept like `buried`.
     pub(crate) waters: ByChunk<Vec<Water>>,
     /// The ground in loaded chunks, and in columns that aren't loaded but have something on or in them.
@@ -134,15 +128,12 @@ const _: fn(World) = |world| {
         stirred: _,
         waits: _,
         unworked: _,
-        grass_age: _,
-        warm_age: _,
         cut_grass: _,
         snowed: _,
         unslid: _,
         windswept: _,
         unsettled: _,
         before_snow: _,
-        withered: _,
         waters: _,
         grounds: _,
         far_grounds: _,
@@ -246,8 +237,6 @@ impl World {
             log: Vec::new(),
             buried: ByChunk::default(),
             stirred: HashMap::default(),
-            grass_age: 0.0,
-            warm_age: [0.0; crate::grass::CLIMATES],
             grown: HashMap::default(),
             cut_grass: ByChunk::default(),
             time: 0.0,
@@ -259,7 +248,6 @@ impl World {
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
-            withered: HashSet::default(),
             waters: ByChunk::default(),
             grounds: HashMap::default(),
             far_grounds: Places::default(),
@@ -509,7 +497,7 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 15] = [
+        let kept: [&mut dyn ChunkListener; 14] = [
             &mut self.turners,
             &mut self.animal_beds,
             &mut self.windswept,
@@ -517,7 +505,6 @@ impl World {
             &mut self.grounds,
             &mut self.soils,
             &mut self.grown,
-            &mut self.withered,
             &mut self.buried,
             &mut self.stirred,
             &mut self.fills,

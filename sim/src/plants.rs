@@ -4,7 +4,7 @@
 //! Nothing here knows the season, or whether someone planted it.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
-use crate::{Block, DAY, World};
+use crate::{DAY, World};
 use glam::IVec3;
 
 /// How many degrees over where it stops growing a plant grows as fast as it can.
@@ -181,6 +181,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
 
     const OPEN: Option<f32> = Some(1.0);
 

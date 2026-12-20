@@ -109,8 +109,8 @@ saved! {
         chair: Option<IVec3>,
         inventory: Slots,
         selected: u32,
+        /// From before all plants grew alike: how long they had been growing, and how much longer in each climate.
         grass_age: f64,
-        /// How much longer plants have grown in each climate.
         warm_age: Vec<f64>,
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
@@ -318,7 +318,8 @@ saved! {
     }
     Egg { warmed: f64, cold: f64, tame: bool, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
-    Bitten { at: IVec3, is_tree: bool, age: f64, }
+    /// `age` is from before all plants grew alike.
+    Bitten { at: IVec3, is_tree: bool, age: f64, time: Option<f64>, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }
 }

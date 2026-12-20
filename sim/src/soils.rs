@@ -56,6 +56,7 @@ impl Soils {
     }
 
     /// Until when it's known.
+    #[cfg(test)]
     pub fn until(&self) -> Option<f64> {
         self.spans.back().map(|last| last.ended)
     }
@@ -102,6 +103,13 @@ impl World {
         }
     }
 
+    /// Have there be a hard frost just now for what grows on loaded land, and nothing else.
+    #[cfg(test)]
+    pub(crate) fn let_freeze(&mut self) {
+        let span = Span { ended: self.time, seconds: 2.0 * crate::plants::FREEZES, soil: -30.0 };
+        self.soils.values_mut().for_each(|soils| soils.spans.push_back(span));
+    }
+
     /// Have so many warm days pass for what grows on loaded land, and nothing else. For tests and screenshots.
     pub fn let_grow(&mut self, days: f32) {
         let seconds = f64::from(days) * DAY;
@@ -114,6 +122,7 @@ impl World {
         for pos in chunks {
             self.cut_grass.or_default(pos).values_mut().for_each(|cut| cut.at -= seconds);
         }
+        self.forage.bitten.values_mut().for_each(|b| b.1 -= seconds);
         self.grown.values_mut().for_each(|last| *last = f64::NEG_INFINITY);
     }
 

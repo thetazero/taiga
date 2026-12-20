@@ -125,7 +125,10 @@ fn flowers_bloom_in_the_warm_seasons() {
         sim.time = time;
         let mut sim = load(&sim.save(), 3).unwrap();
         sim.animals.spawning = false;
-        sim.world.grass_age = 4.0 * DAY;
+        wait(&mut sim, 1.0);
+        if time == SUMMER {
+            sim.world.let_grow(4.0);
+        }
         wait(&mut sim, 5.0);
         let p = sim.player.pos.floor().as_ivec3();
         let near = || -24..24;

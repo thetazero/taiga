@@ -3,15 +3,15 @@
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
-use crate::ecology::TREE_REGROWS;
 use crate::feeding::TREE;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::place_hash01;
 use crate::paths::center;
 use crate::places::{PlaceSet, Places, same};
+use crate::plants::{self, Canopy, Growth as Grown, Needs};
 use crate::torus::near;
-use crate::{Block, DAY, Land, Point, World, grass};
+use crate::{Block, Land, Point, World, grass};
 use glam::IVec3;
 
 impl Block {
@@ -60,11 +60,6 @@ impl Plant {
             _ => Plant::Grass,
         }
     }
-
-    /// Whether it grows back while it's cold outside, too: it's never that cold in a cave.
-    pub(crate) fn grows_in_winter(self) -> bool {
-        self == Plant::Fungi
-    }
 }
 
 /// The tree in a tree cell, if animals eat its bark.
@@ -82,9 +77,6 @@ const FINDS_UP: f32 = 2.5;
 /// The same for berries and those that like them best.
 const FINDS_BERRIES: f32 = 22.0;
 const FINDS_BERRIES_UP: f32 = 5.0;
-/// How many warm days it takes for a plant to grow back, whether it was picked, eaten or frozen, near or far away.
-/// That's soon enough for what winter took to be back in spring.
-pub(crate) const GROWS_BACK: f32 = 3.0;
 /// How many chunks are brought up to date at a time.
 const CHUNKS_AT_A_TIME: usize = 2;
 
@@ -100,6 +92,20 @@ struct Growth {
 }
 
 impl Growth {
+    /// What it needs to grow.
+    fn needs(&self, is_tree: bool) -> &'static Needs {
+        match Plant::of(self.block) {
+            _ if is_tree => &plants::BARK,
+            Plant::Berries => &plants::BERRIES,
+            Plant::Moss => &plants::MOSS,
+            Plant::Shrubs => &plants::REEDS,
+            Plant::Mushrooms => &plants::MUSHROOMS,
+            Plant::Fungi => &plants::FUNGI,
+            Plant::Grass if self.block == Block::Reeds => &plants::REEDS,
+            Plant::Grass => &plants::GRASS,
+        }
+    }
+
     fn of_tree(seed: u32, tree: &Tree) -> Self {
         let p = tree.foot();
         Self { p, block: tree.species.log(), rank: rank(seed, p) }
@@ -139,8 +145,10 @@ pub(crate) struct Forage {
     pub taken: ByChunk<PlaceSet<IVec3>>,
     /// Trees without bark.
     pub(crate) stripped: HashMap<ChunkPos, PlaceSet<IVec3>>,
-    /// What was seen being eaten: whether it's a tree, and `World::plant_age_at` there then.
+    /// What was seen being eaten or picked: whether it's a tree, and when.
     pub bitten: Places<IVec3, (bool, f64)>,
+    /// Bushes that are up to `crops`: those that were planted, and those in rooms.
+    pub sown: PlaceSet<IVec3>,
     /// Chunks that are yet to be brought up to date.
     turn: Vec<ChunkPos>,
 }
@@ -260,6 +268,9 @@ impl World {
             // As in worlds from when what was picked didn't grow back.
             let here = chunk.get(p.x - corner.x, p.y, p.z - corner.z);
             let picked = block.is_browsed() && here == leftover(block);
+            if self.forage.sown.contains(&p) {
+                continue;
+            }
             if self.forage.is_eaten(growth, false) || before.contains(&p) || picked {
                 taken.insert(p);
                 if !block.is_tall_grass() && here == block {
@@ -303,13 +314,17 @@ impl World {
             // Both are put back below.
             let Some(plants) = self.forage.plants.remove(&pos) else { continue };
             let trees = self.forage.trees.remove(&pos).unwrap_or_default();
+            self.know_soils(&[pos]);
+            let mut canopy = None;
             for (growth, is_tree) in plants.iter().map(|g| (g, false)).chain(trees.iter().map(|g| (g, true))) {
-                let grows_back = if is_tree { TREE_REGROWS } else { GROWS_BACK };
-                let age = |then: f64| (self.plant_age_at(growth.p, growth.block) - then) / DAY;
-                if self.forage.bitten.get(&growth.p).is_some_and(|b| age(b.1) > f64::from(grows_back)) {
+                if self.forage.sown.contains(&growth.p) {
+                    continue;
+                }
+                let grown = self.is_grown_back(growth, is_tree, &mut canopy);
+                if grown {
                     self.forage.bitten.remove(&growth.p);
                 }
-                let eaten = self.forage.is_eaten(growth, is_tree);
+                let eaten = !grown || self.forage.is_eaten(growth, is_tree);
                 let was = if is_tree { self.forage.is_stripped(growth.p) } else { self.forage.is_taken(growth.p) };
                 match (is_tree, eaten) {
                     _ if eaten == was => {}
@@ -321,6 +336,27 @@ impl World {
             self.forage.plants.insert(pos, plants);
             self.forage.trees.insert(pos, trees);
         }
+    }
+
+    /// Whether something is full-grown: it was never eaten, or had the time since, and no frost took it. `canopy` is that
+    /// over the chunk, once it's known.
+    fn is_grown_back(&self, growth: &Growth, is_tree: bool, canopy: &mut Option<Canopy>) -> bool {
+        let needs = growth.needs(is_tree);
+        let bitten = self.forage.bitten.get(&growth.p).map(|b| b.1);
+        if bitten.is_none() && needs.frost == plants::Frost::Rests {
+            return true;
+        }
+        let pos = ChunkPos::of_block(growth.p.x, growth.p.z);
+        let Some(soils) = self.soils.get(&pos) else { return bitten.is_none() };
+        let sky = match needs.light {
+            plants::Light::Dark => None,
+            // How bark grows is up to the whole tree.
+            _ if is_tree => Some(1.0),
+            _ if self.is_in_the_dark(growth.p) => None,
+            _ => Some(canopy.get_or_insert_with(|| Canopy::over_chunk(self, pos)).open(growth.p)),
+        };
+        let (from, before) = bitten.map_or((soils.began, 1.0), |at| (at, 0.0));
+        soils.grow(Grown { grown: before, chill: 0.0 }, from, needs, sky, 1.0).grown >= 1.0
     }
 
     fn set_stripped(&mut self, p: IVec3, stripped: bool) {
@@ -473,37 +509,19 @@ impl World {
         true
     }
 
-    /// For how long something has been growing, in seconds.
-    fn plant_age_at(&self, p: IVec3, block: Block) -> f64 {
-        if Plant::of(block).grows_in_winter() { self.time } else { self.grass_age_at(p) }
-    }
-
     /// A plant is about to be picked. It grows back like one that was eaten.
     pub(crate) fn pick(&mut self, p: IVec3) {
         let pos = ChunkPos::of_block(p.x, p.z);
         let is_here = |g: &Growth| same(g.p, p) && g.block.is_browsed() && self.at(p) == Some(g.block);
         if self.forage.plants.get(&pos).is_some_and(|all| all.iter().any(is_here)) {
-            let block = self.at(p).unwrap_or_default();
-            self.forage.bitten.insert(p, (false, self.plant_age_at(p, block)));
+            self.forage.bitten.insert(p, (false, self.time));
             self.forage.taken.or_default(pos).insert(p);
-        }
-    }
-
-    /// Winter takes berries and mushrooms in a chunk. They grow back like those that were eaten.
-    pub(crate) fn freeze_plants(&mut self, pos: ChunkPos) {
-        let plants = self.forage.plants.get(&pos).into_iter().flatten();
-        let plants = plants.filter(|g| g.block.is_ripe_bush() || g.block == Block::Mushroom);
-        // Also what's gone already, so that it doesn't grow back in winter.
-        let frozen = plants.filter(|g| self.at(g.p) == Some(g.block) || self.forage.is_taken(g.p));
-        for p in frozen.map(|g| g.p).collect::<Vec<_>>() {
-            self.eat(p, false);
         }
     }
 
     /// Eat what was found near an animal.
     pub(crate) fn eat(&mut self, p: IVec3, is_tree: bool) {
-        let block = self.at(p).unwrap_or_default();
-        self.forage.bitten.insert(p, (is_tree, self.plant_age_at(p, block)));
+        self.forage.bitten.insert(p, (is_tree, self.time));
         if is_tree {
             return self.set_stripped(p, true);
         }
@@ -520,6 +538,9 @@ mod tests {
     use crate::animals::Kind;
     use crate::{Animal, Input, Sim, made};
     use glam::Vec3;
+
+    /// Enough warm days for anything, also in the shade of some trees.
+    const GROW_BACK: f32 = 40.0;
 
     fn settled() -> Sim {
         let mut sim = made::sim(1, 4);
@@ -601,10 +622,7 @@ mod tests {
             // Each year.
             for _ in 0..2 {
                 match cause {
-                    Cause::Frozen => {
-                        sim.world.withered.clear();
-                        (0..1000).for_each(|_| sim.world.wither());
-                    }
+                    Cause::Frozen => sim.world.let_freeze(),
                     _ => {
                         for g in &growths {
                             if cause == Cause::Eaten {
@@ -619,8 +637,8 @@ mod tests {
                 assert_eq!(there(&sim.world), 0);
                 // It's the same after loading.
                 let loaded = made::load(&sim.save(), 4).unwrap().world;
-                assert_eq!((&loaded.forage.bitten, loaded.warm_age), (&sim.world.forage.bitten, sim.world.warm_age));
-                sim.world.grass_age += f64::from(GROWS_BACK) * DAY + 1.0;
+                assert_eq!(loaded.forage.bitten, sim.world.forage.bitten);
+                sim.world.let_grow(GROW_BACK);
                 tick(&mut sim);
                 assert_eq!((there(&sim.world), standing(&sim.world)), (growths.len(), all));
             }
@@ -639,24 +657,9 @@ mod tests {
         sim.gather(p + IVec3::Y, Block::ReedsTop);
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(here(&sim), [Block::Air; 2]);
-        sim.world.grass_age += f64::from(GROWS_BACK) * DAY + 1.0;
+        sim.world.let_grow(GROW_BACK);
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(here(&sim), [Block::Reeds, Block::ReedsTop]);
-    }
-
-    #[test]
-    fn plants_grow_back_by_the_temperature_where_they_are() {
-        let mut world = made::world(1, 1);
-        let (home, hill) = (IVec3::new(0, 60, 0), IVec3::new(0, 220, 0));
-        let quarter = crate::torus::AROUND / 4;
-        let (north, south) = (home - IVec3::Z * quarter, home + IVec3::Z * quarter);
-        for hour in 0..24 * 24 {
-            let weather = crate::Weather::new(1, f64::from(hour) / 24.0 * DAY);
-            (0..10).for_each(|_| world.age_grass(&weather));
-        }
-        let ages = [north, hill, home, south].map(|p| world.grass_age_at(p));
-        assert!(ages.is_sorted_by(|a, b| a < b), "{ages:?}");
-        assert_eq!(world.grass_age_at(home), world.grass_age_at(home + IVec3::Z * crate::torus::AROUND));
     }
 
     #[test]
@@ -666,7 +669,7 @@ mod tests {
         let g = *growths.find(|g| g.block == Block::Mushroom && sim.world.at(g.p) == Some(g.block)).unwrap();
         sim.gather(g.p, g.block);
         sim.world.set(g.p - IVec3::Y, Block::Planks);
-        sim.world.grass_age += 9.0 * DAY;
+        sim.world.let_grow(9.0);
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(sim.world.at(g.p), Some(Block::Air));
         // Once it's gone, it grows.

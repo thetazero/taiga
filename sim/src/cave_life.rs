@@ -336,7 +336,7 @@ mod tests {
         assert!(until(&mut sim, 60.0, |sim| sim.world.at(at) == Some(Block::Air)));
         assert!(sim.animals.all[0].food > 0.3);
         sim.animals.all.clear();
-        sim.world.time += 4.0 * DAY;
+        sim.world.let_grow(4.0);
         (0..1000).for_each(|_| sim.world.tick_forage());
         assert_eq!(sim.world.at(at), Some(Block::CaveFungus));
     }

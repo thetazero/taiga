@@ -218,12 +218,6 @@ impl Sim {
                 self.hives.push(Hive { bees, gone, flowers, ..Hive::new(p, side, honey) });
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
-            "bitten" => {
-                let (p, rest) = place(rest)?;
-                let (is_tree, age) = rest.split_once(' ')?;
-                let age = age.parse().ok().filter(|a: &f64| a.is_finite())?;
-                self.world.forage.bitten.insert(p, (is_tree == "1", age));
-            }
             "eaten" => {
                 let (p, _) = place(rest)?;
                 self.world.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
@@ -434,13 +428,8 @@ impl Sim {
             "won" => self.won = true,
             // Saved by an older version.
             "geese" => {}
-            "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
-            "cut" => {
-                let (p, age) = place(rest)?;
-                let age: f64 = age.parse().ok()?;
-                let at = self.time - (self.world.grass_age_at(p) - age).max(0.0);
-                self.world.note_cut(p, crate::grass::Cut { at, sprouted: false });
-            }
+            // How long plants had been growing. By now, all that was cut or eaten has grown back.
+            "grass" | "cut" | "bitten" => {}
             "block" => {
                 let (p, name) = place(rest)?;
                 self.world.set(p, Block::named(&name)?);
