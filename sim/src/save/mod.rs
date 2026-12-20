@@ -1,12 +1,14 @@
-//! Saving: what a saved world is made of. `store` has the file it's in, and `old` reads what worlds were saved as before.
+//! Saving: what a saved world is made of. `store` has the file it's in, `old` reads what worlds were saved as
+//! before, and `convert` puts chunks together that weren't saved whole.
 //!
-//! A world is its `State`, and a `Chunk` for each chunk that isn't as it was generated. Each is MessagePack with the names
+//! A world is its `State`, and a `Chunk` for each chunk there is, whole. Each is MessagePack with the names
 //! of its fields, compressed, so saves go on working when the game changes:
 //!
 //! - A field that's new has its default when an older save is loaded, and one that's gone is ignored. So add and remove
 //!   them as needed, but never change what one means, or its type: add another instead.
 //! - Blocks, items and the like are saved by their names. What's no longer in the game is left out when it's loaded.
 
+mod convert;
 mod format;
 mod old;
 
@@ -20,6 +22,7 @@ use crate::chunk::{HEIGHT, SIZE, in_chunk};
 use crate::climate::YEAR;
 use crate::ecology::AreaPos;
 use crate::food::{self, Hung};
+use crate::forage::{self, Taken};
 use crate::generate::Species;
 use crate::grass::Cut;
 use crate::hash::{HashMap, HashSet};
@@ -27,7 +30,7 @@ use crate::heat;
 use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
-use crate::places::{PlaceSet, Places};
+use crate::places::Places;
 use crate::saplings::{self, Stage};
 use crate::sleds::{Puller, SledKind};
 use crate::torches::{Placed, TorchKind};
@@ -36,16 +39,19 @@ use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::wood::Wood;
 use crate::{
-    Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,
+    Block, ChunkPos, Inventory, Item, Land, Line, Originals, Person, Player, PlayerId, Rules, Sim, Sown, World, tables,
+    young,
 };
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
+/// The first where chunks are whole. Before that, see `convert`.
+const WHOLE: u32 = 4;
 
-/// All of a saved world, but for its land.
+/// All of a saved world.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Save {
     pub state: State,
@@ -59,17 +65,15 @@ pub struct Snapshot {
     pub(crate) everything: bool,
     pub(crate) state: State,
     chunks: Vec<(ChunkPos, Option<Parts>)>,
-    /// Land that was generated, packed.
-    pub(crate) land: Vec<(ChunkPos, Arc<[u8]>)>,
 }
 
 impl Snapshot {
-    /// The chunks that changed. Those that are `None` are as they were generated after all.
+    /// The chunks that changed. Those that are `None` aren't there.
     pub(crate) fn chunks(&self) -> impl Iterator<Item = ((i32, i32), Option<Chunk>)> {
         self.chunks.iter().map(|(pos, parts)| ((pos.x, pos.z), parts.as_ref().map(Parts::chunk)))
     }
 
-    /// How many of those aren't as they were generated.
+    /// How many of those there are.
     pub fn chunks_to_write(&self) -> usize {
         self.chunks.iter().filter(|(_, parts)| parts.is_some()).count()
     }
@@ -77,15 +81,18 @@ impl Snapshot {
 
 /// What a `Chunk` is made from, shared with the world.
 struct Parts {
-    blocks: Option<Arc<crate::chunk::Chunk>>,
+    blocks: crate::chunk_manager::Stored,
     snowed: Option<f64>,
     waters: Option<Arc<Vec<heat::Water>>>,
     buried: Option<Arc<Places<IVec3, u8>>>,
     fills: Option<Arc<Places<IVec3, u8>>>,
     cut: Option<Arc<Places<IVec3, Cut>>>,
-    taken: Option<Arc<PlaceSet<IVec3>>>,
+    taken: Option<Arc<Places<IVec3, Taken>>>,
+    bark: Option<Arc<Places<IVec3, f64>>>,
     growing: Option<Arc<Vec<saplings::Growing>>>,
     tended: Option<i64>,
+    dens: Vec<Vec<IVec3>>,
+    lowest: Vec<(u8, u16)>,
 }
 
 /// Where a block is in its chunk, as one number. Those up to a height of 256 are as they were when the world was that high.
@@ -112,7 +119,7 @@ impl Parts {
             all.sort_unstable_by_key(|v| v.0);
             all
         }
-        let mut chunk = Chunk { changed: self.blocks.is_some(), snowed: self.snowed, ..Chunk::default() };
+        let mut chunk = Chunk { snowed: self.snowed, ..Chunk::default() };
         let mut numbers: HashMap<Block, u16> = HashMap::default();
         let mut number = |block: Block, names: &mut Vec<Name>| {
             *numbers.entry(block).or_insert_with(|| {
@@ -120,15 +127,14 @@ impl Parts {
                 names.len() as u16 - 1
             })
         };
-        if let Some(blocks) = &self.blocks {
-            for (block, count) in blocks.runs() {
-                let number = number(block, &mut chunk.names);
-                let most = usize::from(u16::MAX);
-                chunk.runs.extend((1..=count).rev().step_by(most).map(|left| (number, left.min(most) as u16)));
-            }
-            chunk.levels = blocks.levels().to_vec();
-            chunk.lakes = blocks.lakes().to_vec();
+        let blocks = self.blocks.chunk();
+        for (block, count) in blocks.runs() {
+            let number = number(block, &mut chunk.names);
+            let most = usize::from(u16::MAX);
+            chunk.runs.extend((1..=count).rev().step_by(most).map(|left| (number, left.min(most) as u16)));
         }
+        chunk.levels = blocks.levels().to_vec();
+        chunk.lakes = blocks.lakes().to_vec();
         for run in self.waters.iter().flat_map(|w| w.chunk_by(|a, b| a == b)) {
             let heat::Water { top, bottom, ice, warm } = run[0];
             chunk.waters.push(Water { columns: run.len() as u16, top, bottom, ice, warm });
@@ -136,36 +142,46 @@ impl Parts {
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
         chunk.cuts = sorted(&self.cut).into_iter().map(|(at, cut)| (at, (cut.at, cut.sprouted))).collect();
-        chunk.taken = self.taken.iter().flat_map(|t| t.iter()).map(|p| within(*p)).collect();
-        chunk.taken.sort_unstable();
+        chunk.bark = sorted(&self.bark);
+        for (place, Taken { block, at, grown, indoors }) in sorted(&self.taken) {
+            chunk.taken_grown.push((grown.grown, grown.chill, indoors));
+            chunk.taken.push(place);
+            chunk.taken_at.push(at);
+            chunk.grows_back.push(number(block, &mut chunk.names));
+        }
         let growing = self.growing.iter().flat_map(|g| g.iter()).map(|g| Growing {
             ground: within(g.ground),
             species: g.species.grown_name().into(),
             stage: g.stage as u8,
             age: g.age,
             height: g.height,
+            most: g.most,
         });
         chunk.growing = growing.collect();
         chunk.growing.sort_by_key(|g| g.ground);
         chunk.trees_at = self.tended;
+        chunk.dens = self.dens.clone();
+        chunk.lowest = self.lowest.clone();
         chunk
     }
 }
 
 impl World {
-    /// What's to be saved of a chunk, if it isn't as it was generated.
+    /// What's to be saved of a chunk, if there is one.
     fn parts(&self, pos: ChunkPos) -> Option<Parts> {
-        let changed = self.chunks.is_changed(&pos);
-        (changed || self.growing.contains_key(&pos)).then(|| Parts {
-            blocks: self.known_chunk(pos).filter(|_| changed).cloned(),
-            snowed: self.snowed.get(&pos).copied().filter(|_| changed),
-            waters: self.waters.shared(&pos).filter(|_| changed),
-            buried: self.buried.shared(&pos).filter(|_| changed),
-            fills: self.fills.shared(&pos).filter(|_| changed),
-            cut: self.cut_grass.shared(&pos).filter(|_| changed),
-            taken: self.forage.taken.shared(&pos).filter(|_| changed),
+        Some(Parts {
+            blocks: self.chunks.share(&pos)?,
+            snowed: self.snowed.get(&pos).copied(),
+            waters: self.waters.shared(&pos),
+            buried: self.buried.shared(&pos),
+            fills: self.fills.shared(&pos),
+            cut: self.cut_grass.shared(&pos),
+            taken: self.forage.taken.shared(&pos),
+            bark: self.forage.bark.shared(&pos),
             growing: self.growing.shared(&pos),
             tended: self.tended.get(&pos).copied(),
+            dens: self.land.dens_in(pos),
+            lowest: self.land.lowest_in(pos),
         })
     }
 
@@ -178,14 +194,10 @@ impl World {
         dirty.extend(self.fills.take_dirty());
         dirty.extend(self.cut_grass.take_dirty());
         dirty.extend(self.forage.taken.take_dirty());
+        dirty.extend(self.forage.bark.take_dirty());
         dirty.extend(self.growing.take_dirty());
         dirty.extend(self.tended.take_dirty());
         dirty
-    }
-
-    /// All the chunks that aren't as they were generated.
-    fn all_changed(&self) -> HashSet<ChunkPos> {
-        self.chunks.changed().chain(self.growing.keys()).copied().collect()
     }
 }
 
@@ -293,7 +305,7 @@ impl Sim {
         }
         let world = &self.world;
         // The rest have when that was in `Chunk::snowed`.
-        let caught_up = world.caught_up.iter().filter(|pos| world.chunks.is_changed(pos));
+        let caught_up = world.caught_up.iter().filter(|pos| world.chunks.exists(pos));
         let caught_up = caught_up.map(|pos| settle_chunk(*pos)).map(|pos| (pos.x, pos.z)).collect();
         State {
             version: VERSION,
@@ -304,6 +316,7 @@ impl Sim {
             chair: self.player.chair,
             grass_age: 0.0,
             warm_age: Vec::new(),
+            start: world.start,
             ecology_time: ecology.time,
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
             engines: self.engines.iter().map(|(&at, e)| Engine { at, way: e.way, fuel: e.fuel }).collect(),
@@ -409,12 +422,7 @@ impl Sim {
                     flowers: h.flowers,
                 })
                 .collect(),
-            bitten: world
-                .forage
-                .bitten
-                .iter()
-                .map(|(&at, &(is_tree, time))| Bitten { at, is_tree, age: 0.0, time: Some(time) })
-                .collect(),
+            bitten: Vec::new(),
             melting: world.melting.iter().map(|(&at, m)| Ice { at, heat: m.heat, until: m.until }).collect(),
             altered: world.courses.altered.iter().copied().collect(),
             caught_up,
@@ -426,7 +434,7 @@ impl Sim {
 
     /// All of it.
     pub fn save(&self) -> Save {
-        let chunks = self.world.all_changed().into_iter().filter_map(|pos| {
+        let chunks = self.world.chunks.all().filter_map(|&pos| {
             let parts = self.world.parts(pos)?;
             let pos = settle_chunk(pos);
             Some(((pos.x, pos.z), parts.chunk()))
@@ -438,62 +446,77 @@ impl Sim {
     pub fn snapshot(&mut self, everything: bool) -> Snapshot {
         let mut dirty = self.world.take_dirty();
         if everything {
-            dirty.extend(self.world.all_changed());
+            dirty.extend(self.world.chunks.all());
         }
         let world = &self.world;
-        // Most of those that are `None` never were in the file, but that's quick to find out.
         let chunks = dirty.into_iter().map(|pos| (settle_chunk(pos), world.parts(pos))).collect();
-        Snapshot { everything, chunks, land: world.land.take_unsaved(everything), state: self.state() }
+        Snapshot { everything, chunks, state: self.state() }
     }
 
     pub fn load(save: &Save, load_radius: i32) -> Result<Self, String> {
         Self::load_on(save, load_radius, None)
     }
 
-    /// The same, with the world's land. Without it, the land is generated anew.
-    pub fn load_on(save: &Save, load_radius: i32, land: Option<Arc<Land>>) -> Result<Self, String> {
-        let (sim, unclear) = Self::load_noting(save, load_radius, land)?;
+    /// The same, where what isn't there yet is like that.
+    pub(crate) fn load_on(save: &Save, load_radius: i32, land: Option<Arc<Land>>) -> Result<Self, String> {
+        let (sim, unclear) = Self::load_noting(save, load_radius, land, None)?;
         unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
         Ok(sim)
     }
 
-    /// Also returns what's in it that's no longer in the game, and is left out.
-    pub fn load_noting(save: &Save, load_radius: i32, land: Option<Arc<Land>>) -> Result<(Self, Vec<String>), String> {
+    /// Also returns what's in it that's no longer in the game, and is left out. Older saves need how their land was
+    /// generated. What isn't in `originals` is generated anew.
+    pub fn load_noting(
+        save: &Save,
+        load_radius: i32,
+        land: Option<Arc<Land>>,
+        originals: Option<&Originals>,
+    ) -> Result<(Self, Vec<String>), String> {
         let state = &save.state;
         if state.version > VERSION {
             return Err("it's of a newer version of the game".into());
         }
-        if land.as_ref().is_some_and(|l| l.seed != state.seed) {
+        let is_other = land.as_ref().is_some_and(|l| l.seed != state.seed);
+        if is_other || originals.is_some_and(|l| l.seed != state.seed) {
             return Err("the land has another seed".into());
         }
         let land = land.unwrap_or_else(|| Arc::new(Land::new(state.seed)));
         let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(state.pos));
         let mut unclear = Vec::new();
         sim.load_state(state, &mut unclear);
-        sim.load_chunks(save, &mut unclear);
-        sim.loaded();
-        // It's as it was saved.
-        sim.world.take_dirty();
+        let none = Originals::new(state.seed);
+        let unworked = if state.version < WHOLE {
+            sim.convert_chunks(save, originals.unwrap_or(&none), &mut unclear)
+        } else {
+            sim.load_whole(save, &mut unclear);
+            HashSet::default()
+        };
+        sim.load_chunks(save);
+        sim.loaded(&unworked);
+        if state.version >= WHOLE {
+            // It's as it was saved. Of an older one, all is still to be saved as it is now.
+            sim.world.take_dirty();
+        }
         Ok((sim, unclear))
     }
 
-    /// Once everything has been loaded.
-    fn loaded(&mut self) {
+    /// Once everything has been loaded. `unworked` are chunks that what beavers did isn't in yet.
+    fn loaded(&mut self, unworked: &HashSet<ChunkPos>) {
         self.world.time = self.time;
         self.clear_cursor();
         self.keep_loaded();
-        // First what's been generated. The rest takes longer.
         let land = self.world.land.clone();
-        let later = self.world.unsurveyed.extract_if(|pos| !land.has(*pos)).collect::<Vec<_>>();
         self.world.survey(usize::MAX);
-        self.world.unsurveyed.extend(later);
         self.animals.ecology.lodges.all.iter_mut().for_each(|l| l.look_around(&land));
-        self.show_lodges(false);
-        self.world.unworked.clear();
+        self.show_lodges_loaded(unworked);
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
+        if self.world.start.is_none() {
+            self.world.prepare_spawn();
+        }
+        self.world.chunks.pack(usize::MAX);
         self.world.note_saved();
     }
 
@@ -510,6 +533,7 @@ impl Sim {
         self.time = state.time;
         self.trade(&mut unguest(&state.me(), unclear));
         (self.player.chair, self.player.seated) = (state.chair, state.chair.is_some());
+        self.world.start = state.start;
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.engines.extend(state.engines.iter().map(|e| (e.at, crate::engines::Engine::new(e.way, e.fuel))));
@@ -518,7 +542,7 @@ impl Sim {
             let Some(kind) = known(kind, &t.kind, unclear) else { continue };
             self.torches.insert(t.at, Placed { kind, left: t.left, lit: t.lit });
         }
-        for c in &state.crops {
+        for c in state.crops.iter().filter(|c| planted(c).is_none()) {
             let sown = if c.sown.is_empty() { Some(Sown::Barley) } else { Sown::named(&c.sown) };
             let Some(sown) = known(sown, &c.sown, unclear) else { continue };
             let sky = (!c.dark).then_some(1.0 - c.shade);
@@ -586,10 +610,6 @@ impl Sim {
             self.heat.restore_smoke(&s.room, &s.smoky, s.amount);
         }
         self.load_animals(state, unclear);
-        // In older saves, it isn't known when, and it has grown back by now.
-        for (b, time) in state.bitten.iter().filter_map(|b| Some((b, b.time?))) {
-            self.world.forage.bitten.insert(b.at, (b.is_tree, time));
-        }
     }
 
     /// One that no player was near. In older saves, that's other kinds too, which are only numbers now.
@@ -692,53 +712,121 @@ impl Sim {
         }
     }
 
-    /// The order matters.
-    fn load_chunks(&mut self, save: &Save, unclear: &mut Vec<String>) {
+    /// The chunks of a save that has them whole.
+    fn load_whole(&mut self, save: &Save, unclear: &mut Vec<String>) {
         let world = &mut self.world;
-        let chunks = || save.chunks.iter().map(|(&(x, z), chunk)| (ChunkPos::new(x, z), chunk));
-        for (pos, chunk) in chunks() {
-            for g in &chunk.growing {
-                let Some(species) = known(Species::grown_named(&g.species), &g.species, unclear) else { continue };
-                let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(usize::from(g.stage)).copied();
-                let (ground, stage) = (out_of(pos, g.ground), stage.unwrap_or(Stage::Full));
-                world.add_growing(saplings::Growing { ground, species, stage, age: g.age, height: g.height });
+        for (pos, chunk) in chunks(save) {
+            let blocks = named(chunk, unclear);
+            let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
+            let Some(whole) = whole(chunk, block) else {
+                unclear.push(format!("the chunk at {}, {}", pos.x, pos.z));
+                continue;
+            };
+            let trees: Vec<_> = growing(pos, chunk, unclear).collect();
+            if !trees.is_empty() {
+                world.growing.insert(pos, trees);
             }
+            // If it isn't known when, it only starts to grow back now.
+            let times = chunk.taken_at.iter().copied().chain(std::iter::repeat(Some(self.time)));
+            let grown = chunk.taken_grown.iter().copied().chain(std::iter::repeat((0.0, 0.0, false)));
+            let taken = chunk.taken.iter().zip(&chunk.grows_back).zip(times.zip(grown));
+            let taken = taken.filter_map(|((&p, &b), (at, (grown, chill, indoors)))| {
+                let grown = crate::plants::Growth { grown, chill };
+                Some((out_of(pos, p), Taken { block: block(b)?, at, grown, indoors }))
+            });
+            let taken: Places<_, _> = taken.collect();
+            let housed = taken.iter().filter(|(_, t)| t.indoors);
+            world.forage.housed.extend(housed.map(|(p, _)| (*p, None)));
+            if !taken.is_empty() {
+                world.forage.taken.insert(pos, taken);
+            }
+            world.restore(pos, whole, chunk.dens.clone(), &chunk.lowest);
+        }
+    }
+
+    /// Those of an older one. Returns the ones that what beavers did wasn't saved with.
+    fn convert_chunks(&mut self, save: &Save, originals: &Originals, unclear: &mut Vec<String>) -> HashSet<ChunkPos> {
+        let world = &mut self.world;
+        originals.places().for_each(|pos| world.add_original(originals, pos));
+        chunks(save).for_each(|(pos, _)| world.add_original(originals, pos));
+        for (pos, chunk) in chunks(save) {
+            world.add_taken(pos, chunk.taken.iter().map(|&at| out_of(pos, at)));
+            for tree in growing(pos, chunk, unclear).collect::<Vec<_>>() {
+                world.regrow(tree);
+            }
+        }
+        let mut unworked: HashSet<_> = world.chunks.all().copied().collect();
+        for (pos, chunk) in chunks(save).filter(|(_, chunk)| chunk.changed) {
+            let blocks = named(chunk, unclear);
+            let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
+            if let Some(whole) = whole(chunk, block) {
+                world.find_picked(pos, &whole);
+                if let Some(now) = world.chunks.edit(&pos) {
+                    *now = whole;
+                }
+                unworked.remove(&pos);
+            }
+            for (&at, &number) in chunk.places.iter().zip(&chunk.blocks) {
+                if let Some(block) = block(number) {
+                    world.set(out_of(pos, at), block);
+                }
+            }
+            world.forget_felled(pos);
+            world.unsurveyed.insert(pos);
+            world.chunks.pack(usize::MAX);
+        }
+        unworked
+    }
+
+    /// What's kept about chunks, once those are there. The order matters.
+    fn load_chunks(&mut self, save: &Save) {
+        let world = &mut self.world;
+        let caught_up: HashSet<_> = save.state.caught_up.iter().copied().collect();
+        for (pos, chunk) in chunks(save) {
             if let Some(step) = chunk.trees_at.or(chunk.tended.map(|_| saplings::steps(self.time))) {
                 world.tended.insert(pos, step);
             }
-        }
-        let caught_up: HashSet<_> = save.state.caught_up.iter().copied().collect();
-        for (pos, chunk) in chunks().filter(|(_, chunk)| chunk.changed) {
-            if !chunk.taken.is_empty() {
-                world.forage.taken.insert(pos, chunk.taken.iter().map(|&at| out_of(pos, at)).collect());
+            for &(at, time) in &chunk.bark {
+                world.forage.bark.or_default(pos).insert(out_of(pos, at), time);
             }
             for &(at, (time, sprouted)) in &chunk.cuts {
                 world.note_cut(out_of(pos, at), Cut { at: time, sprouted });
             }
-            let blocks: Vec<_> = chunk.names.iter().map(|n| known(Block::named(n), n, unclear)).collect();
-            let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
-            if let Some(whole) = whole(chunk, block) {
-                world.chunks.store(pos, Arc::new(whole));
-                world.unsurveyed.insert(pos);
-                world.disturbed.insert(pos);
-            } else {
-                world.keep_changes(pos);
-                world.unworked.insert(pos);
-            }
-            for (&at, &block) in chunk.places.iter().zip(&chunk.blocks) {
-                if let Some(block) = blocks.get(usize::from(block)).copied().flatten() {
-                    world.set(out_of(pos, at), block);
-                }
-            }
             // Where it never was, a year makes up for it.
             let is_caught_up = caught_up.contains(&(pos.x, pos.z));
-            let snowed = if is_caught_up { save.state.caught_up_at } else { chunk.snowed.unwrap_or(self.time - YEAR) };
-            world.snowed.insert(pos, snowed);
+            let snowed = if is_caught_up { Some(save.state.caught_up_at) } else { chunk.snowed };
+            if let Some(snowed) = snowed.or(chunk.changed.then_some(self.time - YEAR)) {
+                world.snowed.insert(pos, snowed);
+            }
             let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
             let runs = chunk.waters.iter().map(|w| (w.columns, water(w)));
             let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
             if waters.len() == (SIZE * SIZE) as usize {
                 world.waters.insert(pos, waters);
+            }
+        }
+        // Bushes that someone planted were crops once.
+        for (c, block) in save.state.crops.iter().filter_map(|c| Some((c, planted(c)?))) {
+            let p = wrapped(c.at);
+            let grown = crate::plants::Growth {
+                grown: c.grown.max(c.growth / (crate::plants::BERRIES.days * crate::DAY as f32)).min(1.0),
+                chill: c.chill,
+            };
+            let taken = Taken { block, at: Some(self.time), grown, indoors: c.indoors };
+            if c.indoors {
+                world.forage.housed.insert(p, None);
+            }
+            if c.indoors || grown.grown < 1.0 {
+                world.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p, taken);
+            }
+        }
+        // From before it was known when. It only starts to grow back now.
+        for (p, is_tree) in save.state.bitten.iter().map(|b| (wrapped(b.at), b.is_tree)) {
+            let pos = ChunkPos::of_block(p.x, p.z);
+            if is_tree {
+                world.forage.bark.or_default(pos).insert(p, self.time);
+            } else if let Some(taken) = world.forage.taken.get_mut(&pos).and_then(|all| all.get_mut(&p)) {
+                taken.at = Some(self.time);
             }
         }
         for m in &save.state.melting {
@@ -750,7 +838,7 @@ impl Sim {
             }
         }
         // After the blocks that it's around.
-        for (pos, chunk) in chunks() {
+        for (pos, chunk) in chunks(save) {
             chunk.buried.iter().for_each(|&(at, layers)| world.bury(out_of(pos, at), layers.min(8)));
             chunk.fills.iter().for_each(|&(at, fill)| world.set_fill(out_of(pos, at), Some(fill.min(16))));
         }
@@ -760,6 +848,29 @@ impl Sim {
     }
 }
 
+fn chunks(save: &Save) -> impl Iterator<Item = (ChunkPos, &Chunk)> {
+    save.chunks.iter().map(|(&(x, z), chunk)| (ChunkPos::new(x, z), chunk))
+}
+
+/// What a bush that's saved as a crop is when it's full-grown.
+fn planted(crop: &Crop) -> Option<Block> {
+    forage::whole(Block::named(&crop.sown)?)
+}
+
+/// The blocks that are in a chunk, by their number.
+fn named(chunk: &Chunk, unclear: &mut Vec<String>) -> Vec<Option<Block>> {
+    chunk.names.iter().map(|n| known(Block::named(n), n, unclear)).collect()
+}
+
+fn growing(pos: ChunkPos, chunk: &Chunk, unclear: &mut Vec<String>) -> impl Iterator<Item = saplings::Growing> {
+    chunk.growing.iter().filter_map(move |g| {
+        let species = known(Species::grown_named(&g.species), &g.species, unclear)?;
+        let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(usize::from(g.stage)).copied();
+        let (ground, stage) = (out_of(pos, g.ground), stage.unwrap_or(Stage::Full));
+        Some(saplings::Growing { ground, species, stage, age: g.age, height: g.height, most: g.most })
+    })
+}
+
 /// The blocks of a chunk, if they were saved. Those that aren't in the game any more are gone.
 fn whole(chunk: &Chunk, block: impl Fn(u16) -> Option<Block>) -> Option<crate::chunk::Chunk> {
     let runs = chunk.runs.iter().map(|&(number, count)| (block(number).unwrap_or_default(), count));
@@ -767,6 +878,13 @@ fn whole(chunk: &Chunk, block: impl Fn(u16) -> Option<Block>) -> Option<crate::c
     let fits = blocks.len() == (SIZE * SIZE * HEIGHT) as usize && chunk.levels.len() == (SIZE * SIZE) as usize;
     let mut whole = fits.then(|| crate::chunk::Chunk::new(&blocks, chunk.levels.clone().into()))?;
     whole.set_lakes(chunk.lakes.clone().try_into().unwrap_or_default());
+    // Those that are said by themselves come instead.
+    for (&at, &number) in chunk.places.iter().zip(&chunk.blocks) {
+        let p = out_of(ChunkPos::new(0, 0), at);
+        if let Some(block) = block(number) {
+            whole.set(p.x, p.y, p.z, block);
+        }
+    }
     Some(whole)
 }
 
@@ -1061,6 +1179,7 @@ mod tests {
             selected: 2,
             grass_age: 900.0,
             warm_age: Vec::new(),
+            start: None,
             ecology_time: Some(12_300.0),
             waypoints: vec![Waypoint { at: at.truncate(), sign: n("house"), name: "home sweet home".into() }],
             deaths: vec![at.truncate()],
@@ -1090,7 +1209,7 @@ mod tests {
             lodges: vec![Lodge { middle: at + IVec3::X * 500, out, pile: 2.0, felled: vec![at.truncate()] }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
-            bitten: vec![Bitten { at, is_tree: false, age: 3.0, time: None }],
+            bitten: vec![Bitten { at, is_tree: false, age: 3.0 }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             altered: vec![],
             walkers: vec![],
@@ -1117,12 +1236,28 @@ mod tests {
                 stage: 0,
                 age: 9.0,
                 height: 0,
+                most: 0,
             }],
             tended: Some(1),
             // The rest wasn't in the first version.
             ..Chunk::default()
         };
         (state, chunk)
+    }
+
+    #[test]
+    fn bushes_that_were_crops_grow_like_any_other() {
+        let mut sim = made::sim(1, 1);
+        let p = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::X;
+        let (bare, ripe) = (crate::Berry::Raspberry.bush(false), crate::Berry::Raspberry.bush(true));
+        sim.world.set(p, bare);
+        let mut save = sim.save();
+        let old = Crop { at: p, sown: bare.name().into(), grown: 0.5, indoors: true, ..Crop::default() };
+        save.state.crops = vec![old];
+        let sim = made::load(&save, 1).unwrap();
+        let taken = sim.world.forage.taken_at(p).unwrap();
+        assert_eq!((taken.block, taken.grown.grown, taken.indoors), (ripe, 0.5, true));
+        assert!(sim.crops.is_empty() && sim.world.forage.housed.contains_key(&p));
     }
 
     #[test]
@@ -1161,7 +1296,7 @@ mod tests {
             // What's no longer in the game doesn't mix them up.
             save.state.animals.insert(0, SavedAnimal { kind: "no such animal".into(), ..SavedAnimal::default() });
             save.state.animals[1].kill.as_mut().unwrap().animal += 1;
-            let mut again = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap().0;
+            let mut again = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap().0;
             let mut all = std::mem::take(&mut again.animals.all);
             again.tend_kills(&mut all);
             let [dragon, deer] = &all[..] else { panic!("{} animals", all.len()) };
@@ -1238,7 +1373,7 @@ mod tests {
         state.inventory.old.clear();
         state.guests = vec![Guest { id: state.player + 1, ..state.me() }];
         let save = Save { state, ..Save::default() };
-        let (sim, _) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
+        let (sim, _) = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap();
         let now = sim.save().state;
         assert_eq!((now.guests.len(), &now.guests[0]), (1, &save.state.guests[0]));
         assert_eq!(Guest { id: now.player + 1, ..now.me() }, now.guests[0]);
@@ -1250,7 +1385,7 @@ mod tests {
         let (state, chunk): (State, Chunk) = from_bytes(include_bytes!("first-version.bin")).unwrap();
         assert!(state == everything().0 && chunk == everything().1);
         let mut save = Save { state, chunks: [((0, 0), chunk)].into() };
-        let (sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
+        let (sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap();
         // Berries have kinds since then, and there's more than barley, and than torches.
         let State { inventory, crates, chests, crops, torches, .. } = &mut save.state;
         let items = [inventory].into_iter().chain(chests.iter_mut().map(|c| &mut c.items));
@@ -1316,7 +1451,7 @@ mod tests {
         state.inventory.slots[1].item = "no such item".into();
         state.animals[0].kind = "no such animal".into();
         let save = Save { state, chunks: [((0, 0), chunk)].into() };
-        let (mut sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
+        let (mut sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap();
         assert_eq!(unclear, ["no such item", "no such animal", "no such block"]);
         assert_eq!(sim.inventory.count(Item::Hatchet), 1);
         sim.world.prepare(at.x, at.z);

@@ -15,7 +15,7 @@ use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
-use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
+use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, TICK, forage};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -936,8 +936,7 @@ impl Sim {
         let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
         self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
         self.world.bury(pos, buried - 1);
-        // So that it's drawn anew, and saved.
-        self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
+        // So that it's drawn anew.
         self.world.log_change(pos, false);
         if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
             self.world.set(pos + IVec3::Y, Block::Air);
@@ -987,10 +986,9 @@ impl Sim {
             self.lose_eggs(pos);
         }
         self.world.pick(pos);
-        if block.stubble().is_some() {
+        if block.stubble().is_some() || block.bush().is_some_and(|b| !b.1) {
             self.world.uproot(pos);
         }
-        self.picked_planted(pos);
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Rocks and sticks have come down by themselves, and nests of bees hang on trunks.
@@ -1319,11 +1317,8 @@ impl Sim {
         if block.is_sapling() {
             self.world.plant(pos, block);
         }
-        if let Some((berry, _)) = block.bush() {
-            self.grow_crop(pos, Sown::Bush(berry));
-        }
-        if let Some(stubble) = block.stubble() {
-            self.grow_crop(pos, Sown::Stubble(stubble));
+        if let Some(grown) = forage::whole(block) {
+            self.world.root(pos, grown);
         }
         if block == Block::Beehive {
             self.put_beehive(pos);
@@ -1638,7 +1633,6 @@ impl Sim {
                 return None;
             }
             self.world.bury(p, self.world.buried(p) + 1);
-            self.world.keep_changes(ChunkPos::of_block(p.x, p.z));
             self.world.log_change(p, false);
             return Some((p, Block::Snow1));
         }

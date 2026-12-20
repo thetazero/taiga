@@ -3,18 +3,22 @@
 
 use crate::bees::Hive;
 use crate::block::Torch;
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::climate::Weather;
 use crate::engines::Engine;
+use crate::forage::{Taken, whole};
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::nests::Nest;
 use crate::places::{PlaceSet, Places};
-use crate::torus::near;
+use crate::saplings::blocks_of;
+use crate::snow::is_work;
+use crate::torus::{near, wrap_chunk};
 use crate::young::Life;
-use crate::{Animal, Block, Boat, Drop, Person, Player, Point, Sim, Sled, World};
+use crate::{Animal, Block, Boat, Drop, Originals, Person, Player, Point, Sim, Sled, World};
 use glam::{IVec3, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 /// How far around a house land is compared, in blocks.
 const AROUND: i32 = 16;
@@ -48,7 +52,7 @@ impl Block {
     }
 
     /// Whether it comes and goes without the player.
-    fn is_wild(self) -> bool {
+    pub(crate) fn is_wild(self) -> bool {
         (self == Block::Air || self.is_water() || self.is_frozen())
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
             || (self.is_plant() && !self.is_crop() && self.lone().is_none())
@@ -92,40 +96,48 @@ fn spin(d: IVec3, turns: u8) -> IVec3 {
     (0..turns % 4).fold(d, |d, _| IVec3::new(-d.z, d.y, d.x))
 }
 
-/// Looks at a world without loading any of it.
+/// Looks at a world as it is and as it was before anything was built, without loading any of it.
 struct View<'a> {
     world: &'a World,
-    chunks: HashMap<ChunkPos, Chunk>,
+    originals: &'a Originals,
+    chunks: HashMap<ChunkPos, Seen>,
+}
+
+struct Seen {
+    now: Option<Arc<Chunk>>,
+    before: Chunk,
+    /// The blocks of trees that stand.
+    trees: Places<IVec3, Block>,
 }
 
 impl<'a> View<'a> {
-    fn new(world: &'a World) -> Self {
-        Self { world, chunks: HashMap::default() }
+    fn new(world: &'a World, originals: &'a Originals) -> Self {
+        Self { world, originals, chunks: HashMap::default() }
+    }
+
+    fn seen(&mut self, pos: ChunkPos) -> &Seen {
+        let Self { world, originals, chunks } = self;
+        chunks.entry(pos).or_insert_with(|| Seen {
+            now: world.known_chunk(pos),
+            before: originals.before_building(&world.land, pos),
+            trees: world.trees_blocks_in(pos),
+        })
     }
 
     /// A block as it was generated.
     fn land(&mut self, p: IVec3) -> Block {
-        let (pos, world) = (ChunkPos::of_block(p.x, p.z), self.world);
-        let chunk = self.chunks.entry(pos).or_insert_with(|| world.land.chunk(pos));
-        chunk.at(p)
+        self.seen(ChunkPos::of_block(p.x, p.z)).before.at(p)
     }
 
-    /// A block as it is, where that's saved.
-    fn change(&self, p: IVec3) -> Option<Block> {
-        let pos = ChunkPos::of_block(p.x, p.z);
-        if !(0..HEIGHT).contains(&p.y) || !self.world.chunks.is_changed(&pos) {
-            return None;
-        }
-        Some(self.world.known_chunk(pos)?.at(p))
-    }
-
+    /// A block as it is.
     fn at(&mut self, p: IVec3) -> Block {
-        self.change(p).unwrap_or_else(|| self.land(p))
+        let seen = self.seen(ChunkPos::of_block(p.x, p.z));
+        seen.now.as_ref().map_or_else(|| seen.before.at(p), |now| now.at(p))
     }
 
     /// The y of the highest ground in a column, as it was generated.
     fn ground(&mut self, (x, z): Xz) -> i32 {
-        (0..HEIGHT).rev().find(|&y| self.land(IVec3::new(x, y, z)).is_ground()).unwrap_or(0)
+        ground_in(&self.seen(ChunkPos::of_block(x, z)).before, (x, z))
     }
 
     /// Whether there's water on ground this high, as it was generated.
@@ -133,11 +145,50 @@ impl<'a> View<'a> {
         self.land(IVec3::new(x, ground + 1, z)).is_water()
     }
 
+    /// Everything in some chunks that isn't as it was generated, as it is now.
+    fn changes(&mut self, chunks: impl IntoIterator<Item = ChunkPos>) -> Vec<(IVec3, Block)> {
+        let mut changes = Vec::new();
+        for pos in chunks {
+            let Seen { now: Some(now), before, .. } = self.seen(pos) else { continue };
+            changes.extend(now.unlike(before).into_iter().map(|(i, _, block)| (Chunk::cell(pos, i), block)));
+        }
+        changes
+    }
+
     /// Whether the player put this here, rather than an animal, the weather or time.
     fn is_made(&mut self, p: IVec3, block: Block) -> bool {
         let was = self.land(p);
-        let grew = self.world.has_grown(p, block);
+        let grew = self.seen(ChunkPos::of_block(p.x, p.z)).trees.get(&p) == Some(&block);
         block != was && !grew && !block.is_wild() && !(block.is_soft_ground() && was.is_ground())
+    }
+}
+
+/// The y of the highest ground in a column of a chunk.
+fn ground_in(chunk: &Chunk, (x, z): Xz) -> i32 {
+    let (x, z) = in_chunk(x, z);
+    chunk.column(x, z).iter().rposition(|b| b.is_ground()).map_or(0, |y| y as i32)
+}
+
+impl World {
+    /// The blocks in a chunk of trees that stand.
+    fn trees_blocks_in(&self, pos: ChunkPos) -> Places<IVec3, Block> {
+        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+        let trees = around.flat_map(|pos| self.trees_in_chunk(pos));
+        let blocks = trees.flat_map(|t| blocks_of(self.seed(), &t));
+        blocks.filter(|(p, _)| ChunkPos::of_block(p.x, p.z) == pos).collect()
+    }
+
+    /// A block as it is, where a house is to go: there's a chunk from now on.
+    fn block_there(&mut self, p: IVec3) -> Block {
+        self.make_chunk(ChunkPos::of_block(p.x, p.z));
+        self.known_block(p).unwrap_or_default()
+    }
+
+    /// The y of the highest ground in a column there.
+    fn ground_there(&mut self, (x, z): Xz) -> i32 {
+        let pos = ChunkPos::of_block(x, z);
+        self.make_chunk(pos);
+        self.known_chunk(pos).map_or(0, |chunk| ground_in(&chunk, (x, z)))
     }
 }
 
@@ -163,9 +214,10 @@ impl Built {
 
 impl Sim {
     /// Everywhere that the player built something, the most first.
-    pub fn built(&self) -> Vec<Built> {
-        let mut view = View::new(&self.world);
-        let made: Vec<_> = self.world.changes().filter(|&(p, block)| view.is_made(p, block)).collect();
+    pub fn built(&self, originals: &Originals) -> Vec<Built> {
+        let mut view = View::new(&self.world, originals);
+        let mut made = view.changes(self.world.chunks.all().copied());
+        made.retain(|&(p, block)| view.is_made(p, block));
         let mut columns: Places<Xz, Vec<(IVec3, Block)>> = Places::default();
         for (p, block) in made {
             columns.entry((p.x, p.z)).or_default().push((p, block));
@@ -193,10 +245,11 @@ impl Sim {
 
     /// How much of what should lie on something does, out of 1, if there's enough to tell. Less if the land isn't what
     /// the world was played on.
-    pub fn fits_land(&self) -> Option<f32> {
-        let mut view = View::new(&self.world);
+    pub fn fits_land(&self, originals: &Originals) -> Option<f32> {
+        let mut view = View::new(&self.world, originals);
         let lies = |b: Block| b.lying_snow().is_some() || b.is_crop() || b.is_campfire() || b.bed().is_some();
-        let lying: Vec<_> = self.world.changes().filter(|&(_, b)| lies(b) && !b.is_grass_top()).collect();
+        let mut lying = view.changes(self.world.chunks.all().copied());
+        lying.retain(|&(_, b)| lies(b) && !b.is_grass_top());
         let held = lying.iter().filter(|(p, _)| {
             let under = view.at(p - IVec3::Y);
             // Snow also lies around what stands in it, and above grass.
@@ -231,15 +284,17 @@ pub struct House {
     wet: HashSet<Xz>,
     /// How many trees there are around it, in as much land as could have one.
     wooded: f32,
+    /// Bushes and stubble where none grew wild, and what's known of those that aren't full-grown.
+    planted: Vec<(IVec3, Block, Option<Taken>)>,
 }
 
 impl House {
     /// What was built between two columns, at any height.
-    pub fn new(sim: &Sim, a: Xz, b: Xz) -> Self {
+    pub fn new(sim: &Sim, originals: &Originals, a: Xz, b: Xz) -> Self {
         let a = IVec3::new(a.0, 0, a.1);
         let b = near(IVec3::new(b.0, 0, b.1), a);
         let (min, max) = ((a.x.min(b.x), a.z.min(b.z)), (a.x.max(b.x), a.z.max(b.z)));
-        let mut view = View::new(&sim.world);
+        let mut view = View::new(&sim.world, originals);
         let burrowed = burrowed(sim);
         let ground: BTreeMap<_, _> = square(min, max, AROUND).map(|c| (c, view.ground(c))).collect();
         let wet = ground.iter().filter(|&(&c, &y)| view.is_wet(c, y)).map(|(&c, _)| c).collect();
@@ -251,11 +306,16 @@ impl House {
 
         // Those that the player put somewhere, and those they dug away.
         let mut made: HashMap<Xz, Vec<i32>> = HashMap::default();
-        let mut dug = Vec::new();
-        for (p, block) in sim.world.changes() {
+        let (mut dug, mut planted) = (Vec::new(), Vec::new());
+        let chunks: BTreeSet<Xz> = square(min, max, 0).map(|(x, z)| (x.div_euclid(SIZE), z.div_euclid(SIZE))).collect();
+        let changes = view.changes(chunks.into_iter().map(|(x, z)| wrap_chunk(ChunkPos::new(x, z))));
+        for (p, block) in changes {
             let p = near(p, a);
             if !(min.0..=max.0).contains(&p.x) || !(min.1..=max.1).contains(&p.z) {
                 continue;
+            }
+            if whole(block).is_some() && whole(view.land(p)) != whole(block) {
+                planted.push((p, block, sim.world.forage.taken_at(p).copied()));
             }
             if view.is_made(p, block) {
                 made.entry((p.x, p.z)).or_default().push(p.y);
@@ -307,7 +367,7 @@ impl House {
         for c in square(min, max, 0).filter(|c| !outside.contains(c)) {
             columns.entry(c).or_insert(Column { ground: ground[&c], cells: BTreeMap::new() });
         }
-        Self { min, max, columns, ground, wet, wooded }
+        Self { min, max, columns, ground, wet, wooded, planted }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -349,11 +409,10 @@ impl House {
     }
 
     /// A spot for it, with how far up it has to go to be level with most of the ground there.
-    pub fn spot(&self, world: &World, at: Xz, turns: u8) -> Spot {
-        let mut view = View::new(world);
+    pub fn spot(&self, world: &mut World, at: Xz, turns: u8) -> Spot {
         let mut spot = Spot { at, turns, ..Spot::default() };
         let mut ups: Vec<_> =
-            self.columns.iter().map(|(&c, col)| view.ground(self.to(&spot, c)) - col.ground).collect();
+            self.columns.iter().map(|(&c, col)| world.ground_there(self.to(&spot, c)) - col.ground).collect();
         ups.sort_unstable();
         spot.up = ups[ups.len() / 2];
         spot
@@ -378,9 +437,7 @@ impl House {
         let trees: HashSet<Xz> = square(cell(corner), cell((near.0 + reach, near.1 + reach)), 0)
             .filter(|&(x, z)| land.tree(x, z).is_some_and(|t| t.height > 1))
             .collect();
-        let mut view = View::new(world);
-        let taken: PlaceSet<Xz> =
-            world.changes().filter(|&(p, b)| view.is_made(p, b)).map(|(p, _)| (p.x, p.z)).collect();
+        let taken: PlaceSet<Xz> = world.chunks.find(is_work).into_iter().map(|(p, _)| (p.x, p.z)).collect();
         let springs = land.terrain.springs(near.0, near.1);
 
         let every = |n: usize| n.div_ceil(SAMPLES).max(1);
@@ -472,8 +529,7 @@ impl House {
     }
 
     /// What to change about land before the house is put on it: make the ground fit, and remove trees in the way.
-    fn prepare_land(&self, world: &World, spot: &Spot) -> Places<IVec3, Block> {
-        let mut view = View::new(world);
+    fn prepare_land(&self, world: &mut World, spot: &Spot) -> Places<IVec3, Block> {
         let house: HashMap<Xz, i32> =
             self.columns.iter().map(|(&c, column)| (self.to(spot, c), column.ground + spot.up)).collect();
         let wet_before: HashSet<Xz> = self.wet.iter().map(|&c| self.to(spot, c)).collect();
@@ -490,10 +546,11 @@ impl House {
         let mut edits = Places::default();
         let mut regraded = PlaceSet::default();
         for (&(x, z), &(low, high)) in &bounds {
-            let is = view.ground((x, z));
-            let wet = view.is_wet((x, z), is);
+            let is = world.ground_there((x, z));
+            let over = world.block_there(IVec3::new(x, is + 1, z));
+            let wet = over.is_water() || over.is_frozen();
             // Springs stay.
-            if view.land(IVec3::new(x, is, z)).is_spring() {
+            if world.block_there(IVec3::new(x, is, z)).is_spring() {
                 continue;
             }
             let becomes = match house.get(&(x, z)) {
@@ -506,7 +563,7 @@ impl House {
             let at = |y| IVec3::new(x, y, z);
             if becomes != is {
                 regraded.insert((x, z));
-                let (top, under) = (view.land(at(is)), view.land(at(is - 1)));
+                let (top, under) = (world.block_there(at(is)), world.block_there(at(is - 1)));
                 let under = if under.is_ground() { under } else { Block::Dirt };
                 // What's on the bottom of a lake isn't what's on land.
                 let top = if wet && becomes >= world.land.level(x, z) { Block::Dirt } else { top };
@@ -520,14 +577,14 @@ impl House {
             }
             // Snow that's in a world the player was in.
             for y in becomes..if house.contains_key(&(x, z)) { HEIGHT } else { becomes } {
-                if view.change(at(y)).is_some_and(|b| b.lying_snow().is_some()) {
+                if world.block_there(at(y)).lying_snow().is_some() {
                     edits.entry(at(y)).or_insert(Block::Air);
                 }
             }
             if becomes != is || house.contains_key(&(x, z)) {
                 // What grows or lies there. It may be a fallen log.
                 let above = at(is.max(becomes) + 1);
-                let block = view.land(above);
+                let block = world.block_there(above);
                 if block.is_plant() || block.axis() != IVec3::Y {
                     edits.insert(above, Block::Air);
                 }
@@ -542,9 +599,8 @@ impl House {
             .map(|(x, z)| (x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)))
             .collect();
         for (x, z) in cells {
-            let Some(tree) = world.land.grown_tree(x, z) else { continue };
-            let mut parts: Vec<_> = world.land.leaves(&tree, |_| false).into_iter().collect();
-            parts.extend(tree.column());
+            let Some(tree) = world.land.tree(x, z) else { continue };
+            let parts: Vec<_> = blocks_of(world.seed(), &tree).into_keys().collect();
             if regraded.contains(&(tree.x, tree.z)) || parts.iter().any(|p| close.contains(&(p.x, p.z))) {
                 felled.extend(parts);
             } else {
@@ -552,7 +608,7 @@ impl House {
             }
         }
         for p in felled {
-            let block = view.land(p);
+            let block = world.block_there(p);
             if (block.is_log() || block.is_leaves()) && !left.contains(&p) {
                 edits.entry(p).or_insert(Block::Air);
             }
@@ -560,7 +616,7 @@ impl House {
         // Snow doesn't stay where something was taken from under it.
         let lost: Vec<_> = edits.iter().filter(|(_, b)| **b == Block::Air).map(|(p, _)| p + IVec3::Y).collect();
         for mut p in lost {
-            while view.change(p).is_some_and(|b| b.is_snow()) && !edits.contains_key(&p) {
+            while world.block_there(p).is_snow() && !edits.contains_key(&p) {
                 edits.insert(p, Block::Air);
                 p.y += 1;
             }
@@ -570,7 +626,7 @@ impl House {
 
     /// Put the house from `old` into a world, with everything in it.
     fn put(&self, old: &Sim, sim: &mut Sim, spot: &Spot) {
-        for (p, block) in self.prepare_land(&sim.world, spot) {
+        for (p, block) in self.prepare_land(&mut sim.world, spot) {
             sim.world.set(p, block);
         }
         let place = |&(x, z): &Xz, y| self.to_cell(spot, IVec3::new(x, y, z));
@@ -620,10 +676,11 @@ impl House {
         sim.torches.extend(old.torches.iter().filter(|(p, _)| here(p)).map(|(p, torch)| (to(p), *torch)));
         for (p, crop) in old.crops.iter().filter(|(p, _)| here(p)) {
             sim.crops.insert(to(p), *crop);
-            // Unlike other crops, they look like wild ones, which stay behind.
-            if !crop.block().is_crop() {
-                sim.world.set(to(p), crop.block());
-            }
+        }
+        // Unlike crops, they look like wild ones, which stay behind.
+        for (p, block, taken) in self.planted.iter().filter(|(p, ..)| here(p)) {
+            sim.world.set(to(p), *block);
+            sim.world.forage.bring(to(p), *taken);
         }
         sim.crates.extend(old.crates.iter().filter(|(p, _)| here(p)).map(|(p, food)| (to(p), food.clone())));
         sim.chests.extend(old.chests.iter().filter(|(p, _)| here(p)).map(|(p, chest)| (to(p), chest.clone())));
@@ -773,8 +830,7 @@ mod tests {
     use crate::food::{Batch, Hung, Stored};
     use crate::places::same;
     use crate::torches::{Placed, TorchKind};
-    use crate::{Crop, DAY, Item, Land, PlayerId, Season, made};
-    use std::sync::Arc;
+    use crate::{Crop, DAY, Item, PlayerId, Season, made};
 
     /// A world with a furnished hut on its land, and the corner of that.
     fn furnished(time: f64) -> (Sim, IVec3) {
@@ -806,6 +862,9 @@ mod tests {
         put(3, 2, 1, Block::LitTorchNorth);
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
+        put(3, 0, 1, Block::Dirt);
+        put(3, 1, 1, crate::Berry::Raspberry.bush(false));
+        sim.world.root(floor + IVec3::new(3, 1, 1), crate::Berry::Raspberry.bush(true));
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { kind: TorchKind::Torch, left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
         sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
@@ -839,7 +898,7 @@ mod tests {
     }
 
     fn house_of(sim: &Sim, floor: IVec3) -> House {
-        House::new(sim, (floor.x - 1, floor.z - 1), (floor.x + 6, floor.z + 5))
+        House::new(sim, &Originals::new(sim.world.seed()), (floor.x - 1, floor.z - 1), (floor.x + 6, floor.z + 5))
     }
 
     #[test]
@@ -848,7 +907,7 @@ mod tests {
             let (mut old, floor) = furnished(2.5 * DAY);
             let house = house_of(&old, floor);
             let spot = house.find_spots(&made::world(7, 2), (0, 0), 60).remove(0);
-            let spot = house.spot(&made::world(7, 2), spot.at, turns);
+            let spot = house.spot(&mut made::world(7, 2), spot.at, turns);
             let new = house.move_to_new(&mut old, made::world(7, 2), &spot);
             let new = made::load(&new.save(), 2).unwrap();
             let to = |x, y, z| house.to_cell(&spot, floor + IVec3::new(x, y, z));
@@ -880,6 +939,8 @@ mod tests {
                 (at(4, 1, 1), new.crops[&to(4, 1, 1)].growth),
                 (Block::Barley2, crate::Sown::Barley.grown(700.0, 0.0))
             );
+            let bush = |sim: &Sim, p| (sim.world.at(p), sim.world.forage.taken_at(p).copied());
+            assert_eq!(bush(&new, to(3, 1, 1)), bush(&old, floor + IVec3::new(3, 1, 1)));
             assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
         }
     }
@@ -894,10 +955,11 @@ mod tests {
         }
         // As after loading: each chunk has the coordinates that are in the middle of the world.
         let sim = made::load(&sim.save(), 2).unwrap();
-        let built = sim.built();
+        let built = sim.built(&Originals::new(sim.world.seed()));
         let [place] = &built[..] else { panic!("{} places", built.len()) };
         assert_eq!((place.max.x - place.min.x, place.blocks.values().sum::<u32>()), (9, 10));
-        let house = House::new(&sim, (seam - 5, 0), (crate::torus::wrap(seam + 4), 0));
+        let house =
+            House::new(&sim, &Originals::new(sim.world.seed()), (seam - 5, 0), (crate::torus::wrap(seam + 4), 0));
         assert_eq!((house.max.0 - house.min.0, house.columns.len()), (9, 10));
         for x in [seam - 5, seam + 4, -seam - 5, 4 - seam] {
             assert!(house.contains(IVec3::new(x, 120, 0)) && place.contains(IVec3::new(x, 120, 0)), "{x}");
@@ -921,7 +983,7 @@ mod tests {
             guest.bed = old.bed;
             old.away.push(guest);
         }
-        let spot = house.spot(&made::world(7, 2), (0, 0), 1);
+        let spot = house.spot(&mut made::world(7, 2), (0, 0), 1);
         let new = house.move_to_new(&mut old, made::world(7, 2), &spot);
         let new = made::load(&new.save(), 2).unwrap();
 
@@ -944,7 +1006,7 @@ mod tests {
         let steep = |&(x, z): &Xz| (land.ground(x + 4, z) - land.ground(x - 4, z)).abs();
         let dry = |&(x, z): &Xz| land.ground(x, z) > WATER_LEVEL + 4;
         let at = square((-20, -20), (20, 20), 0).map(|(x, z)| (x * 5, z * 5)).filter(dry).max_by_key(steep).unwrap();
-        let spot = house.spot(&made::world(7, 2), at, 0);
+        let spot = house.spot(&mut made::world(7, 2), at, 0);
         let new = house.move_to_new(&mut old, made::world(7, 2), &spot);
         for x in -1..7 {
             for z in -1..6 {
@@ -963,7 +1025,7 @@ mod tests {
         assert_eq!(old.season(), Season::Winter);
         let spot = house.find_spots(&made::world(7, 2), (0, 0), 60).remove(0);
         let new = house.move_to_new(&mut old, made::world(7, 2), &spot);
-        assert!(new.world.changes().any(|(_, b)| b.is_snow()));
+        assert!(!new.world.find(Block::is_snow).is_empty());
         for (x, z) in square((0, 0), (5, 4), 0) {
             let roof = house.to_cell(&spot, floor + IVec3::new(x, 4, z));
             assert_eq!(new.world.at(roof), Some(Block::Planks));
@@ -991,16 +1053,16 @@ mod tests {
     fn old_worlds_are_on_their_own_land() {
         let column = "60*stone,1*no such block\n";
         let land = format!("land 1\nchunk 0 0\n{}", column.repeat((SIZE * SIZE) as usize));
-        let land = Arc::new(Land::parse(&land).unwrap());
+        let land = Originals::parse(&land).unwrap();
         assert_eq!(land.unknown.len(), 1);
         let save = "taiga 1\nseed 1\nplayer 0 70 0 0 0\nblock 3 61 3 planks\nblock 4 61 3 plonks\nend\n";
-        let (mut sim, unclear) = Sim::load_old(save, 2, Some(land.clone())).unwrap();
+        let (mut sim, unclear) = Sim::load_old(save, 2, Some(&land)).unwrap();
         assert_eq!(unclear, ["block 4 61 3 plonks"]);
         sim.world.prepare(0, 0);
         assert_eq!(sim.world.block(3, 60, 3), Some(Block::Dirt));
-        let built = sim.built();
+        let built = sim.built(&land);
         assert_eq!((built.len(), built[0].min), (1, IVec3::new(3, 61, 3)));
-        assert!(Sim::load_old("taiga 1\nseed 2\nend\n", 2, Some(land.clone())).is_err());
-        assert!(Sim::load_old("taiga 1\nseed 1\n", 2, Some(land)).is_err(), "it's incomplete");
+        assert!(Sim::load_old("taiga 1\nseed 2\nend\n", 2, Some(&land)).is_err());
+        assert!(Sim::load_old("taiga 1\nseed 1\n", 2, Some(&land)).is_err(), "it's incomplete");
     }
 }

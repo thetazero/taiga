@@ -493,7 +493,7 @@ impl Sim {
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
         let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
-        let grows = self.crops.keys().copied();
+        let grows = self.crops.keys().chain(self.world.forage.housed.keys()).copied().collect::<Vec<_>>().into_iter();
         self.heat.tick(&self.world, &heads, grows, fires.into_iter(), &warm, &weather, dt);
         self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
         self.warm_water();

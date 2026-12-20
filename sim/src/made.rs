@@ -7,11 +7,12 @@
 
 use crate::caves::{Cave, Floor, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
+use crate::chunk_manager::Trees;
 use crate::depths::SpiderNest;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
-use crate::land::{self, Land};
+use crate::land::Land;
 use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Stretch, Tier};
 use crate::terrain::Terrain;
@@ -201,6 +202,16 @@ fn height_at(x: i32, z: i32) -> i32 {
     (GROUND + hills).min(WATER_LEVEL + (shore / 5.0) as i32)
 }
 
+/// The tree cells that trees in or around a chunk are in.
+fn cells_of(pos: ChunkPos) -> impl Iterator<Item = (i32, i32)> {
+    let cells =
+        |v: i32| (v * SIZE - TREE_CELL).div_euclid(TREE_CELL)..=(v * SIZE + SIZE + TREE_CELL).div_euclid(TREE_CELL);
+    cells(pos.x).flat_map(move |x| cells(pos.z).map(move |z| (x, z)))
+}
+
+/// Trees are shaped as in a world with this seed, so that in that their leaves grow back where they were.
+pub const SEED: u32 = SALT;
+
 struct Made;
 
 impl Made {
@@ -237,7 +248,7 @@ impl Made {
 }
 
 impl Terrain for Made {
-    fn chunk(&self, pos: ChunkPos) -> Chunk {
+    fn made_up(&self, pos: ChunkPos, trees: &Trees) -> Option<Chunk> {
         let mut chunk = Chunk::default();
         let (ox, oz) = (pos.x * SIZE, pos.z * SIZE);
         for (x, z) in all_columns() {
@@ -268,9 +279,8 @@ impl Terrain for Made {
             }
         }
         // Those outside of it can reach into it.
-        let cells = |o: i32| (o - TREE_CELL).div_euclid(TREE_CELL)..=(o + SIZE + TREE_CELL).div_euclid(TREE_CELL);
-        for tree in cells(ox).flat_map(|x| cells(oz).map(move |z| (x, z))).filter_map(|(x, z)| self.tree(x, z)) {
-            tree.put(SALT, &mut |x, y, z, block| {
+        for tree in cells_of(pos).flat_map(|(x, z)| trees(x, z)) {
+            tree.put(SEED, &mut |x, y, z, block| {
                 let (x, z) = (x - ox, z - oz);
                 if inside(x, z) && (0..HEIGHT).contains(&y) {
                     let old = chunk.get(x, y, z);
@@ -292,7 +302,7 @@ impl Terrain for Made {
                 chunk.set(x, y + 1, z, plant);
             }
         }
-        chunk
+        Some(chunk)
     }
 
     fn top(&self, x: i32, z: i32) -> (i32, Block) {
@@ -453,22 +463,22 @@ struct Around;
 const REMEMBERED: usize = 6000;
 
 impl Terrain for Around {
-    fn chunk(&self, pos: ChunkPos) -> Chunk {
-        Made.chunk(wrap_chunk(pos))
-    }
-
-    /// It's the same in every world, so tests that run together make each only once.
-    fn make(&self, pos: ChunkPos) -> land::Made {
-        static MADE: LazyLock<RwLock<HashMap<ChunkPos, land::Made>>> = LazyLock::new(RwLock::default);
-        if let Some(made) = MADE.read().unwrap().get(&pos) {
-            return made.clone();
+    /// It's the same in every world, so tests that run together make each only once, unless there are other trees by it.
+    fn made_up(&self, pos: ChunkPos, trees: &Trees) -> Option<Chunk> {
+        static MADE: LazyLock<RwLock<HashMap<ChunkPos, Chunk>>> = LazyLock::new(RwLock::default);
+        let pos = wrap_chunk(pos);
+        if !cells_of(pos).all(|(x, z)| trees(x, z) == Vec::from_iter(self.tree(x, z))) {
+            return Made.made_up(pos, trees);
         }
-        let made = Made.make(pos);
+        if let Some(made) = MADE.read().unwrap().get(&pos) {
+            return Some(made.copy());
+        }
+        let made = Made.made_up(pos, trees)?;
         let all = &mut *MADE.write().unwrap();
         if all.len() < REMEMBERED {
-            all.insert(pos, made.clone());
+            all.insert(pos, made.copy());
         }
-        made
+        Some(made)
     }
 
     fn top(&self, x: i32, z: i32) -> (i32, Block) {

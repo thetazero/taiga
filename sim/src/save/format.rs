@@ -45,16 +45,17 @@ saved! {
         release: String,
     }
 
-    /// Some land as it was generated.
+    /// Some land as it was generated, in older saves.
     SavedLand {
         /// As `land` packs it.
         packed: Vec<u8>,
     }
 
-    /// A chunk that isn't as it was generated. Places in it are by `within`. Numbers are saved
-    /// the same however big their type is, so that one can be made bigger.
+    /// A chunk. Places in it are by `within`. Numbers are saved the same however big their type is, so that one can be made
+    /// bigger.
     Chunk {
-        /// If not, there's only what grows in it.
+        /// In older saves, which had what was generated separately: whether this isn't like that, rather than only having
+        /// trees that grew in it.
         changed: bool,
         names: Vec<Name>,
         /// All of its blocks, by their number in `names`: that, and how many in a row, column by column.
@@ -75,6 +76,15 @@ saved! {
         /// From before all plants grew alike: by how long grass had been growing.
         cut: Vec<(u32, f64)>,
         taken: Vec<u32>,
+        /// What grows back in each of `taken`, by its number in `names`.
+        grows_back: Vec<u16>,
+        /// When each of `taken` was eaten or picked, if anyone was there.
+        taken_at: Vec<Option<f64>>,
+        /// How far along each of `taken` was then, for how long there was frost, and whether it's in a room.
+        taken_grown: Vec<(f32, f32, bool)>,
+        /// When trees lost their bark.
+        bark: Vec<(u32, f64)>,
+        /// All trees, and saplings. Older saves only have those that grew.
         growing: Vec<Growing>,
         tended: Option<i64>,
         /// When grass was cut, and whether it was a sprout then.
@@ -82,11 +92,15 @@ saved! {
         /// When its trees were last brought up to date, in steps of half a day. `tended` is from when those were only of
         /// spring and summer.
         trees_at: Option<i64>,
+        /// The ways into caves with their mouth in it.
+        dens: Vec<Vec<IVec3>>,
+        /// The columns where the ground was lower once, and how low.
+        lowest: Vec<(u8, u16)>,
     }
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }
-    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, }
+    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, most: i32, }
 
     /// All but the chunks.
     State {
@@ -115,6 +129,8 @@ saved! {
         /// From before all plants grew alike: how long they had been growing, and how much longer in each climate.
         grass_age: f64,
         warm_age: Vec<f64>,
+        /// Where new players start.
+        start: Option<IVec2>,
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
@@ -321,8 +337,8 @@ saved! {
     }
     Egg { warmed: f64, cold: f64, tame: bool, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
-    /// `age` is from before all plants grew alike.
-    Bitten { at: IVec3, is_tree: bool, age: f64, time: Option<f64>, }
+    /// From before that was kept with chunks: see `Chunk::taken_at`.
+    Bitten { at: IVec3, is_tree: bool, age: f64, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }
 }

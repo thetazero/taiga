@@ -10,6 +10,7 @@ use crate::drops::Drop;
 use crate::ecology::AreaPos;
 use crate::food::{Batch, Hung, Stored};
 use crate::generate::Species;
+use crate::hash::HashSet;
 use crate::heat::Water;
 use crate::ice::Melting;
 use crate::item::Item;
@@ -20,9 +21,8 @@ use crate::sleds::{Loaded, Puller};
 use crate::torches::{Placed, TorchKind};
 use crate::vitals::{BURNED, CHOKED, CRUSHED, FELL, FROZE, STARVED};
 use crate::waypoints::Waypoint;
-use crate::{Block, ChunkPos, Crop, Land, Player, Sim, Sled, UNNAMED, World};
+use crate::{Block, ChunkPos, Crop, Originals, Player, Sim, Sled, UNNAMED, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
-use std::sync::Arc;
 
 const VERSION: &str = "taiga 1";
 
@@ -53,20 +53,24 @@ fn store_worn(stored: &mut Stored, worn: &str) -> Option<()> {
 
 impl Sim {
     /// Also returns what's in it that doesn't make sense to this version of the game, and is left out.
-    pub fn load_old(save: &str, load_radius: i32, land: Option<Arc<Land>>) -> Result<(Self, Vec<String>), String> {
+    pub fn load_old(save: &str, load_radius: i32, land: Option<&Originals>) -> Result<(Self, Vec<String>), String> {
         let mut lines = save.lines();
         if lines.next() != Some(VERSION) {
             return Err("not a save of this version".into());
         }
         let seed = lines.next().and_then(|l| l.strip_prefix("seed ")?.parse().ok()).ok_or("no seed")?;
-        if land.as_ref().is_some_and(|l| l.seed != seed) {
+        if land.is_some_and(|l| l.seed != seed) {
             return Err("the land has another seed".into());
         }
-        let land = land.unwrap_or_else(|| Arc::new(Land::new(seed)));
-        let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(Vec3::ZERO));
+        let none = Originals::new(seed);
+        let originals = land.unwrap_or(&none);
+        let mut sim = Self::empty(World::new(seed, load_radius), Player::at(Vec3::ZERO));
+        originals.places().for_each(|pos| sim.world.add_original(originals, pos));
         let mut ended = false;
         let mut unclear = Vec::new();
-        for line in lines {
+        // What goes by how land was generated comes before what changed there.
+        let is_first = |line: &&str| line.starts_with("tree ") || line.starts_with("eaten ");
+        for line in lines.clone().filter(is_first).chain(lines.filter(|line| !is_first(line))) {
             if sim.load_line(line, &mut ended).is_none() {
                 unclear.push(line.to_string());
             }
@@ -74,9 +78,10 @@ impl Sim {
         if !ended {
             return Err("it's incomplete".into());
         }
-        let changed: Vec<_> = sim.world.chunks.changed().copied().collect();
-        sim.world.unworked.extend(changed);
-        sim.loaded();
+        let all: HashSet<_> = sim.world.chunks.all().copied().collect();
+        all.iter().for_each(|pos| sim.world.forget_felled(*pos));
+        sim.world.unsurveyed.extend(&all);
+        sim.loaded(&all);
         Ok((sim, unclear))
     }
 
@@ -220,7 +225,9 @@ impl Sim {
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
             "eaten" => {
                 let (p, _) = place(rest)?;
-                self.world.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
+                let pos = ChunkPos::of_block(p.x, p.z);
+                self.world.make_chunk(pos);
+                self.world.add_taken(pos, [p]);
             }
             "tree" => {
                 let (ground, rest) = place(rest)?;
@@ -228,7 +235,8 @@ impl Sim {
                 let stage = [Stage::Sapling, Stage::Young, Stage::Full].get(stage.parse::<usize>().ok()?).copied()?;
                 let age = age.parse().ok().filter(|a: &f64| a.is_finite())?;
                 let species = Species::grown_named(name)?;
-                self.world.add_growing(Growing { ground, species, stage, age, height: 0 });
+                self.world.make_chunk(ChunkPos::of_block(ground.x, ground.z));
+                self.world.regrow(Growing { ground, species, stage, age, height: 0, most: 0 });
             }
             "tended" => {
                 // By steps of only spring and summer.

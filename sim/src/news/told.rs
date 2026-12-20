@@ -87,12 +87,12 @@ impl NewsKnown {
         }
     }
 
-    /// What a chunk is told as a change of: as it was told last, or made.
+    /// What a chunk is told as a change of: as it was told last, if it was.
     fn before(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
         match self.chunks.get(&pos).map(|known| &known.blocks) {
             Some(Blocks::Packed(packed)) => unpack(packed).map(Arc::new),
             Some(Blocks::Shared(chunk)) => Some(chunk.clone()),
-            None => self.land.chunk(pos).map(Arc::new),
+            None => None,
         }
     }
 }
@@ -146,7 +146,7 @@ impl ChunkNews {
     fn write(&self, out: &mut Out, known: &mut NewsKnown) {
         let Self { pos, blocks, snowed, buried, fills, stripped } = self;
         let before = known.before(*pos);
-        let packed = pack(blocks, &[]);
+        let packed = pack(blocks);
         let last = known.chunks.remove(pos);
         let (was_buried, was_fills, was_rest) =
             last.map_or_else(Default::default, |known| (known.buried, known.fills, known.rest));

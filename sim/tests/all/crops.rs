@@ -3,7 +3,6 @@
 use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::plants::FREEZES;
 use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown, Stubble};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
@@ -29,6 +28,15 @@ fn run(sim: &mut Sim, seconds: f32) {
         sim.vitals = Default::default();
         sim.tick(&Input::default());
     }
+}
+
+/// It takes a while until all chunks were looked at, in seconds.
+const LOOKED_AT: f32 = 5.0;
+
+/// Have enough warm days pass for what grows back.
+fn grow_back(sim: &mut Sim) {
+    sim.world.let_grow(9.0);
+    run(sim, LOOKED_AT);
 }
 
 #[test]
@@ -117,12 +125,10 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
         for year in 1..=2 {
             run(&mut sim, 1.0);
             assert_eq!(sim.world.at(p), Some(bare), "it takes a while");
-            sim.crops.get_mut(&p).unwrap().growth.grown = 1.0;
-            run(&mut sim, 0.6);
+            grow_back(&mut sim);
             assert_eq!(sim.world.at(p), Some(ripe));
             sim = common::load(&sim.save(), 2).unwrap();
             sim.animals.spawning = false;
-            assert_eq!(sim.crops[&p].sown, Sown::Bush(berry));
             click(&mut sim);
             assert_eq!((sim.world.at(p), sim.inventory.count(berries)), (Some(bare), 3 * year));
         }
@@ -134,15 +140,11 @@ fn frost_takes_berries_but_not_the_bush() {
     let (mut sim, feet) = field(Block::Dirt);
     sim.time = 15.0 * DAY;
     let p = feet + IVec3::X * 3;
-    let sown = Sown::Bush(Berry::Raspberry);
-    sim.world.set(p, sown.stage(3));
-    // The ground is as cold as it is then, too.
+    sim.world.set(p, Berry::Raspberry.bush(true));
     let mut sim = common::load(&sim.save(), 2).unwrap();
     sim.animals.spawning = false;
-    sim.crops.insert(p, Crop { sown, growth: sown.grown(sown.ripens(), FREEZES - 1.0), ..Crop::default() });
-    run(&mut sim, 35.0);
-    assert!(sim.crops[&p].growth.grown < 0.1, "{:?}", sim.crops[&p]);
-    assert!(sim.world.at(p) == Some(sown.stage(0)), "{:?}", sim.world.at(p));
+    run(&mut sim, LOOKED_AT);
+    assert_eq!(sim.world.at(p), Some(Berry::Raspberry.bush(false)));
 }
 
 #[test]
@@ -165,8 +167,7 @@ fn stubble_grows_back_until_it_is_dug_up_and_can_be_planted() {
             assert_eq!(sim.world.at(p), Some(cut));
         }
         for time in 1..=2 {
-            sim.crops.get_mut(&p).expect("it's planted").growth.grown = 1.0;
-            run(&mut sim, 0.6);
+            grow_back(&mut sim);
             assert_eq!(sim.world.at(p), Some(grown));
             dig(&mut sim, p, 0.1);
             assert_eq!(sim.world.at(p), Some(cut));
@@ -179,8 +180,8 @@ fn stubble_grows_back_until_it_is_dug_up_and_can_be_planted() {
         assert_eq!(sim.world.at(p), Some(Block::Air));
         let lies = sim.drops.iter().any(|d| d.item == Item::Block(cut));
         assert!(lies || sim.inventory.count(Item::Block(cut)) == 1, "{stubble:?}");
-        run(&mut sim, 0.6);
-        assert!(sim.crops.is_empty());
+        grow_back(&mut sim);
+        assert_eq!(sim.world.at(p), Some(Block::Air), "nothing is left of it");
     }
 }
 
@@ -205,8 +206,6 @@ fn animals_eat_what_is_planted() {
         (Kind::Deer, Sown::Turnip, Block::Air),
         (Kind::Hare, Sown::Cabbage, Block::Air),
         (Kind::Deer, Sown::Flax, Block::Air),
-        (Kind::Chipmunk, Sown::Bush(Berry::Lingonberry), Block::LingonberryBush),
-        (Kind::Bear, Sown::Bush(Berry::Blueberry), Block::BlueberryBush),
     ] {
         let (mut sim, feet) = field(Block::Dirt);
         let p = feet + IVec3::X * 10;
@@ -224,6 +223,29 @@ fn animals_eat_what_is_planted() {
             run(&mut sim, 1.0);
         }
         assert_eq!(sim.world.at(p), Some(left), "{kind:?} {sown:?}");
+    }
+}
+
+#[test]
+fn animals_eat_berries_off_bushes_by_the_house() {
+    for (kind, berry) in [(Kind::Chipmunk, Berry::Lingonberry), (Kind::Bear, Berry::Blueberry)] {
+        let (mut sim, feet) = field(Block::Dirt);
+        let p = feet + IVec3::X * 10;
+        // Or the bear would mind them.
+        sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
+        sim.world.set(p, berry.bush(true));
+        let mut sim = common::load(&sim.save(), 2).unwrap();
+        (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
+        let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
+        animal.food = 0.3;
+        sim.animals.all.push(animal);
+        for _ in 0..60 {
+            if sim.world.at(p) == Some(berry.bush(false)) {
+                break;
+            }
+            run(&mut sim, 1.0);
+        }
+        assert_eq!(sim.world.at(p), Some(berry.bush(false)), "{kind:?}");
     }
 }
 

@@ -1475,6 +1475,7 @@ impl Sim {
             self.tick_populations();
             self.raise_walkers();
         }
+        self.tick_plants();
         self.tick_flocks();
         self.tick_burrows();
         self.tick_nests();
@@ -2395,6 +2396,10 @@ impl Sim {
             self.tick_dragons(&crowd);
             self.plan_hunts(COMES_TICKS as f32 * TICK);
         }
+    }
+
+    /// Plants grow whether there are animals or not.
+    pub(crate) fn tick_plants(&mut self) {
         if self.ticks.is_multiple_of(FORAGE_TICKS) {
             self.world.tick_forage();
         }

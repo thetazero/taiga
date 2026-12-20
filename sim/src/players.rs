@@ -371,7 +371,7 @@ impl Sim {
                 Some(i) => self.away.swap_remove(i),
                 None => {
                     is_new = true;
-                    Person::new(id, self.world.prepare_spawn(IVec2::ZERO))
+                    Person::new(id, self.world.prepare_spawn())
                 }
             };
             if self.is_empty {

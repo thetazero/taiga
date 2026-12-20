@@ -139,7 +139,7 @@ impl World {
         for pos in chunks {
             self.cut_grass.or_default(pos).values_mut().for_each(|cut| cut.at -= seconds);
         }
-        self.forage.bitten.values_mut().for_each(|b| b.1 -= seconds);
+        self.forage.let_grow(seconds);
         self.grown.values_mut().for_each(|last| *last = f64::NEG_INFINITY);
     }
 

@@ -3,8 +3,8 @@
 
 use crate::save::{Chunk, SavedLand, State, Summary, from_bytes, to_bytes};
 use crate::worlds::RELEASE;
-use crate::{ChunkPos, Land, Save, Snapshot, day};
-use redb::{Database, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition};
+use crate::{ChunkPos, Originals, Save, Snapshot, day};
+use redb::{Database, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition, TableError};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -12,6 +12,7 @@ type Table<K> = TableDefinition<'static, K, &'static [u8]>;
 
 const WORLD: Table<&str> = TableDefinition::new("world");
 const CHUNKS: Table<(i32, i32)> = TableDefinition::new("chunks");
+/// How land was generated, in older saves.
 const LAND: Table<(i32, i32)> = TableDefinition::new("land");
 /// In `WORLD`.
 const STATE: &str = "state";
@@ -61,11 +62,8 @@ impl Store {
                     None => chunks.remove(pos).map_err(text)?,
                 };
             }
-            let mut land = write.open_table(LAND).map_err(text)?;
-            for (pos, packed) in &snapshot.land {
-                let saved = SavedLand { packed: packed.to_vec() };
-                land.insert((pos.x, pos.z), &to_bytes(&saved)?[..]).map_err(text)?;
-            }
+            // Once a world that had it is saved, it's all in the chunks.
+            write.delete_table(LAND).map_err(text)?;
         }
         write.commit().map_err(text)
     }
@@ -96,12 +94,16 @@ impl Store {
         Self::read(from, |_| std::fs::copy(from, to).map(drop).map_err(text))
     }
 
-    pub fn load(path: &Path) -> Result<(Save, Land), String> {
+    /// Older saves also have how land was generated.
+    pub fn load(path: &Path) -> Result<(Save, Originals), String> {
         fn all<T: serde::de::DeserializeOwned>(
             file: &ReadTransaction,
             table: Table<(i32, i32)>,
         ) -> Result<Vec<((i32, i32), T)>, String> {
-            let table = file.open_table(table).map_err(text)?;
+            let table = match file.open_table(table) {
+                Err(TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
+                table => table.map_err(text)?,
+            };
             let each = table.iter().map_err(text)?.map(|entry| {
                 let (pos, bytes) = entry.map_err(text)?;
                 Ok((pos.value(), from_bytes(bytes.value())?))
@@ -111,7 +113,7 @@ impl Store {
         Self::read(path, |file| {
             let state: State = Self::get(file, STATE)?;
             let land = all::<SavedLand>(file, LAND)?.into_iter().map(|((x, z), l)| (ChunkPos::new(x, z), l.packed));
-            let land = Land::saved(state.seed, land)?;
+            let land = Originals::saved(state.seed, land);
             Ok((Save { state, chunks: all::<Chunk>(file, CHUNKS)?.into_iter().collect() }, land))
         })
     }

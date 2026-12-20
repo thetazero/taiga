@@ -100,7 +100,6 @@ fn a_burrow_is_dug_slept_in_left_and_dug_out_again() {
         assert_eq!(sim.world.at(p).unwrap().is_solid(), was.is_solid());
         if was.is_solid() {
             assert_eq!(sim.world.at(p), Some(was));
-            assert!(sim.world.changes().all(|c| c.0 != p), "as if it had never been dug");
         }
     }
 }

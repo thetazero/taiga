@@ -1,19 +1,19 @@
-//! Crops, which are sown on tilled soil, and berry bushes that the player planted. How they grow, and what frost does to
-//! them, is up to `plants`. In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
+//! Crops, which are sown on tilled soil. How they grow, and what frost does to them, is up to `plants`. All other plants are
+//! up to `forage`, also those that someone planted.
+//! In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
 
 use crate::chunk::HEIGHT;
 use crate::climate::Weather;
 use crate::hash::HashSet;
 use crate::paths::center;
 use crate::plants::{self, Growth, Needs};
-use crate::reeds::Stubble;
 use crate::torus::near;
 use crate::{Block, ChunkPos, DAY, Heat, Item, Point, Sim, TICK_RATE, World};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
 /// How often it's looked up how much daylight gets to a crop, in ticks.
-const LOOKS_UP: u32 = 5 * TICK_RATE as u32;
+pub(crate) const LOOKS_UP: u32 = 5 * TICK_RATE as u32;
 /// How far around crops in a room chunks stay loaded, in chunks: enough for the whole room.
 const KEPT: i32 = 3;
 
@@ -46,7 +46,7 @@ impl Berry {
     }
 }
 
-/// What the player sows or plants.
+/// What the player sows on tilled soil.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum Sown {
     #[default]
@@ -54,13 +54,9 @@ pub enum Sown {
     Turnip,
     Cabbage,
     Flax,
-    Bush(Berry),
-    /// Planted as stubble.
-    Stubble(Stubble),
 }
 
 impl Sown {
-    /// Those that are sown on tilled soil.
     pub const FIELD: [Self; 4] = [Sown::Barley, Sown::Turnip, Sown::Cabbage, Sown::Flax];
 
     /// What it's called in saves.
@@ -70,14 +66,11 @@ impl Sown {
             Sown::Turnip => "turnip",
             Sown::Cabbage => "cabbage",
             Sown::Flax => "flax",
-            Sown::Bush(berry) => berry.bush(false).name(),
-            Sown::Stubble(stubble) => stubble.block(false).name(),
         }
     }
 
     pub(crate) fn named(name: &str) -> Option<Self> {
-        let all = Self::FIELD.into_iter().chain(Berry::ALL.map(Sown::Bush)).chain(Stubble::ALL.map(Sown::Stubble));
-        all.into_iter().find(|s| s.name() == name)
+        Self::FIELD.into_iter().find(|s| s.name() == name)
     }
 
     pub(crate) fn needs(self) -> &'static Needs {
@@ -85,8 +78,6 @@ impl Sown {
             Sown::Turnip => &plants::TURNIP,
             Sown::Barley | Sown::Flax => &plants::BARLEY,
             Sown::Cabbage => &plants::CABBAGE,
-            Sown::Bush(_) => &plants::BERRIES,
-            Sown::Stubble(_) => &plants::REEDS,
         }
     }
 
@@ -102,14 +93,10 @@ impl Sown {
 
     /// What it looks like, from 0 for just sown to 3 for ripe.
     pub fn stage(self, stage: usize) -> Block {
-        match self {
-            Sown::Bush(berry) => berry.bush(stage >= 3),
-            Sown::Stubble(stubble) => stubble.block(stage >= 3),
-            _ => self.state(stage.min(3)),
-        }
+        self.state(stage.min(3))
     }
 
-    /// One of those that's sown on soil, at a stage, or frozen.
+    /// At a stage, or frozen.
     fn state(self, state: usize) -> Block {
         let i = Self::FIELD.iter().position(|&s| s == self).unwrap_or(0);
         Block::ALL[Block::Barley1 as usize + STATES * i + state]
@@ -117,21 +104,16 @@ impl Sown {
 
     /// Whether a block is this, in any state.
     fn is(self, block: Block) -> bool {
-        if let Sown::Stubble(stubble) = self {
-            return [true, false].iter().any(|grown| stubble.block(*grown) == block);
-        }
-        block.crop() == Some(self) || block.bush().is_some_and(|(berry, _)| self == Sown::Bush(berry))
+        block.crop() == Some(self)
     }
 
-    /// What's sown to get it. Bushes are planted whole.
+    /// What's sown to get it.
     fn seed(self) -> Item {
         match self {
             Sown::Barley => Item::Grain,
             Sown::Turnip => Item::TurnipSeeds,
             Sown::Cabbage => Item::CabbageSeeds,
             Sown::Flax => Item::FlaxSeeds,
-            Sown::Bush(berry) => Item::Block(berry.bush(false)),
-            Sown::Stubble(stubble) => Item::Block(stubble.block(false)),
         }
     }
 
@@ -143,9 +125,6 @@ impl Sown {
             Sown::Turnip => vec![(Item::Turnip, 1), (Item::TurnipSeeds, 2)],
             Sown::Cabbage => vec![(Item::Cabbage, 1), (Item::CabbageSeeds, 2)],
             Sown::Flax => vec![(Item::Flax, 2), (Item::FlaxSeeds, 2)],
-            Sown::Bush(berry) => vec![(Item::Berries(berry), 3)],
-            // That's up to `drops`, as for wild ones.
-            Sown::Stubble(_) => vec![],
         }
     }
 }
@@ -215,11 +194,11 @@ impl Block {
 
     /// What it gives when it's harvested, or dug up before that, if it's a crop or a bush.
     pub(crate) fn harvest(self) -> Option<Vec<(Item, u32)>> {
-        let (sown, ripe) = match self.bush() {
-            Some((berry, ripe)) => (Sown::Bush(berry), ripe),
-            None => (self.crop()?, self.is_ripe_crop()),
-        };
-        Some(if ripe { sown.harvest() } else { vec![(sown.seed(), 1)] })
+        if let Some((berry, ripe)) = self.bush() {
+            return Some(vec![if ripe { (Item::Berries(berry), 3) } else { (Item::Block(self), 1) }]);
+        }
+        let sown = self.crop()?;
+        Some(if self.is_ripe_crop() { sown.harvest() } else { vec![(sown.seed(), 1)] })
     }
 }
 
@@ -275,29 +254,16 @@ impl Sim {
             }
             true
         });
-        if self.ticks.is_multiple_of(LOOKS_UP) {
-            self.take_in_bushes();
-        }
-        let is_bush = |crop: &Crop| matches!(crop.sown, Sown::Bush(_) | Sown::Stubble(_));
-        self.world.forage.sown = self.crops.iter().filter(|(_, crop)| is_bush(crop)).map(|(p, _)| *p).collect();
+        self.grow_indoors(dt);
         self.keep_loaded();
     }
 
-    /// From now on, wild bushes that a room was built around grow by how warm it is in there, like planted ones.
-    fn take_in_bushes(&mut self) {
-        let cells = self.heat.indoors().filter(|p| !self.crops.contains_key(p));
-        let bushes: Vec<_> = cells.filter_map(|p| Some((p, self.world.at(p)?.bush()?))).collect();
-        for (p, (berry, ripe)) in bushes {
-            let growth = Growth { grown: f32::from(u8::from(ripe)), chill: 0.0 };
-            self.crops.insert(p, Crop { sown: Sown::Bush(berry), growth, indoors: true, ..Crop::default() });
-        }
-    }
-
-    /// Keep rooms with crops, and tame animals, simulated while the player is away.
+    /// Keep rooms with crops and other plants, and tame animals, simulated while the player is away.
     pub(crate) fn keep_loaded(&mut self) {
         let alive = self.crops.iter().filter(|(_, c)| c.indoors && !c.is_dead()).map(|(p, _)| *p);
         let tame = self.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
-        let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
+        let housed = self.world.forage.housed.keys().copied();
+        let chunks: HashSet<_> = alive.chain(housed).chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         let kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
         self.world.chunks.keep(kept);
     }
@@ -332,40 +298,22 @@ impl Sim {
         true
     }
 
-    /// A crop or a bush begins to grow here.
-    pub(crate) fn grow_crop(&mut self, p: IVec3, sown: Sown) {
+    /// A crop begins to grow here.
+    fn grow_crop(&mut self, p: IVec3, sown: Sown) {
         self.world.set(p, sown.stage(0));
         self.crops.insert(p, Crop { sown, ..Crop::default() });
     }
 
-    /// The berries of a bush were taken, if the player planted it: more grow.
-    pub(crate) fn picked_planted(&mut self, p: IVec3) {
-        if let Some(crop) = self.crops.get_mut(&p) {
-            crop.growth.grown = 0.0;
-        }
-    }
-
-    /// An animal eats a crop, or the berries off a bush.
+    /// An animal eats a crop.
     pub(crate) fn eat_crop(&mut self, p: IVec3) {
-        let left = match self.world.at(p).and_then(Block::bush) {
-            Some((berry, _)) => berry.bush(false),
-            None => {
-                let cut = self.world.at(p).and_then(Block::cut);
-                cut.unwrap_or_else(|| self.world.left_without(p))
-            }
-        };
+        let left = self.world.left_without(p);
         self.world.set(p, left);
-        self.picked_planted(p);
     }
 
-    /// The crops and planted berries around here that an animal would eat.
+    /// The crops around here that an animal would eat.
     pub(crate) fn crops_near(&self, pos: Point, within: f32) -> impl Iterator<Item = IVec3> {
         let distance = move |p: &IVec3| pos.distance(center(*p));
-        let edible = |p: &IVec3| {
-            self.world
-                .at(*p)
-                .is_some_and(|b| (b.is_crop() && !b.is_frozen_crop()) || b.is_ripe_bush() || b.cut().is_some())
-        };
+        let edible = |p: &IVec3| self.world.at(*p).is_some_and(|b| b.is_crop() && !b.is_frozen_crop());
         let here = pos.floor().as_ivec3();
         self.crops.keys().copied().filter(move |p| distance(p) < within && edible(p)).map(move |p| near(p, here))
     }
@@ -391,12 +339,6 @@ mod tests {
             assert_eq!([0.0, 0.3, 0.7, 1.0].map(at), [0, 1, 2, 3].map(|stage| sown.stage(stage)));
             assert!(frozen(sown).block().is_frozen_crop());
         }
-    }
-
-    #[test]
-    fn a_frozen_bush_is_only_bare() {
-        let bush = Sown::Bush(Berry::Raspberry);
-        assert_eq!(frozen(bush).block(), Berry::Raspberry.bush(false));
     }
 
     #[test]
