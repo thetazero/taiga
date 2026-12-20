@@ -33,6 +33,7 @@ use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::spiders::{self, Crawl};
 use crate::tables::Laid;
+use crate::tally::Why;
 use crate::torus::near;
 use crate::walker;
 use crate::wire::{Expect, Rows};
@@ -1223,6 +1224,8 @@ pub struct Animals {
     pub all: Vec<Animal>,
     /// Those that aren't in there for most of the ticks while everyone sleeps: see `doze`.
     pub(crate) aside: Vec<Animal>,
+    /// Whether nothing but them goes on, so that they can't walk to what they eat: see `alone`.
+    pub(crate) alone: bool,
     /// Whether there are others than these, and they live as populations.
     pub spawning: bool,
     pub ecology: Ecology,
@@ -1252,6 +1255,7 @@ impl Animals {
         Self {
             all: Vec::new(),
             aside: Vec::new(),
+            alone: false,
             spawning: true,
             ecology: Ecology::on(land),
             burrows: Burrows::default(),
@@ -1519,7 +1523,10 @@ impl Sim {
         self.forget_dug();
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
+            let was_dead = animal.is_dead();
             self.chill_animal(animal);
+            // They all get here once they're dead, before they're gone.
+            self.animals.ecology.tally.note_death(animal, was_dead);
             let mother = mothers.get(&animal.life.mother);
             animal.in_nest = false;
             animal.mother_at = mother.map(|m| m.0);
@@ -2332,7 +2339,11 @@ impl Sim {
         let away = direction.with_y(0.0).normalize_or_zero();
         let animal = &mut self.animals.all[i];
         animal.health -= damage;
+        let was_tame = animal.life.tame;
         animal.blame(who, at);
+        if was_tame && !animal.life.tame {
+            self.animals.ecology.tally.note(animal.kind, Why::Strayed);
+        }
         let push = match animal.kind {
             Kind::Bear => 0.4,
             Kind::IceDragon => 0.4 / animal.life.size(animal.kind),
@@ -2355,7 +2366,7 @@ impl Sim {
     }
 
     /// Let animals live on, and those dragons come that a player could see.
-    fn tick_populations(&mut self) {
+    pub(crate) fn tick_populations(&mut self) {
         let crowd = self.whereabouts();
         if self.animals.ecology.is_due(self.time) && !self.animals.are_aside() {
             // Not who's deep underground.
@@ -2365,7 +2376,9 @@ impl Sim {
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let left = |p: Flat, kind: Kind| self.populations.left(p, kind);
             let grows = |p: Flat, kind: Kind| self.populations.grows(p, kind);
-            let around = Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, grows: &grows };
+            let alone = self.animals.alone;
+            let around =
+                Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, grows: &grows, alone };
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
@@ -2415,6 +2428,8 @@ impl Sim {
                 if !life.tame {
                     // It's still one of them, as its egg was.
                     self.populations.leave(&Animal { life, ..Animal::at(kind, pos.with_y(0.0)) });
+                    let tally = &mut self.animals.ecology.tally;
+                    [Why::Hatched, Why::Left].into_iter().for_each(|why| tally.note(kind, why));
                 }
                 return;
             };
@@ -2422,6 +2437,10 @@ impl Sim {
         };
         young.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
         (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
+        if !life.tame {
+            let why = if kind.nests().is_some() { Why::Hatched } else { Why::Born };
+            self.animals.ecology.tally.note(kind, why);
+        }
         self.animals.all.push(young);
     }
 

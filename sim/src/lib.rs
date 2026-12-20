@@ -3,6 +3,7 @@
 
 pub mod action;
 mod air;
+pub mod alone;
 pub mod animals;
 pub mod areas;
 pub mod background;
@@ -121,6 +122,7 @@ mod store;
 pub mod stress;
 pub mod sun;
 pub mod tables;
+pub mod tally;
 mod tame;
 mod terrain;
 pub mod torches;

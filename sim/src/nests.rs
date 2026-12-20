@@ -13,7 +13,7 @@
 
 use crate::FLAT_SIDES;
 use crate::animals::{Animal, Animals, Kind, RESTLESS};
-use crate::ecology::Newborn;
+use crate::ecology::{Ecology, Newborn};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
 use crate::paths::{Aim, Through};
@@ -22,6 +22,7 @@ use crate::populations::is_number;
 use crate::raptors;
 use crate::senses::Creature;
 use crate::species::{Eggs, Site};
+use crate::tally::Why;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Flat, Item, Point, Sim, TICK, World, dragons, tame};
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
@@ -157,6 +158,11 @@ impl Nest {
     /// How many birds its eggs count as.
     pub(crate) fn birds(&self) -> usize {
         if self.is_wild() { self.eggs.iter().filter(|egg| !egg.tame && egg.is_alive()).count() } else { 0 }
+    }
+
+    /// Empty it. Returns how many wild eggs were in it.
+    fn take_all(&mut self) -> usize {
+        self.eggs.drain(..).filter(|egg| !egg.tame).count()
     }
 
     /// How many eggs are seen in it.
@@ -483,6 +489,9 @@ impl Sim {
             }
             // What was only going to be there is built elsewhere.
             nest.place = None;
+            if nest.built {
+                self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
+            }
             return !nest.built;
         }
         // If its mother is seen, she does it.
@@ -513,7 +522,7 @@ impl Sim {
         if let Some(nest) = self.animals.ecology.nests.iter_mut().find(|n| n.place.is_some_and(|place| same(place, p)))
         {
             feathers = if nest.kind == Kind::Goose { eggs.into() } else { 0 };
-            nest.eggs.clear();
+            self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
         }
         self.world.show_nest(p, Some(block.emptied()));
         (eggs.into(), feathers)
@@ -522,7 +531,8 @@ impl Sim {
     /// What was in a nest or a bed that broke isn't there any more.
     pub(crate) fn lose_eggs(&mut self, p: IVec3) {
         let is_there = |n: &&mut Nest| n.place.is_some_and(|place| same(place, p));
-        self.animals.ecology.nests.iter_mut().filter(is_there).for_each(|n| n.eggs.clear());
+        let Ecology { nests, tally, .. } = &mut self.animals.ecology;
+        nests.iter_mut().filter(is_there).for_each(|n| tally.note_some(n.kind, Why::Taken, n.take_all()));
     }
 
     /// See to a bird's nest. Returns whether it's busy with that.

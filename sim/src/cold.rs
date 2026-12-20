@@ -21,7 +21,7 @@ impl Kind {
 
 impl Animal {
     /// Get weaker from the cold for some days, where it feels this warm.
-    fn chill(&mut self, feels: f32, days: f32) {
+    pub(crate) fn chill(&mut self, feels: f32, days: f32) {
         self.health -= self.life.health(self.kind) * self.kind.loses_to_cold(feels, days);
     }
 
