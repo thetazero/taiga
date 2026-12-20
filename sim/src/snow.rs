@@ -274,8 +274,11 @@ impl World {
         let pos = ChunkPos::of_block(p.x, p.z);
         if layers > 0 {
             self.buried.or_default(pos).insert(p, layers);
-        } else if let Some(chunk) = self.buried.get_mut(&pos) {
-            chunk.remove(&p);
+            *self.stirred.entry(pos).or_default() += 1;
+        } else if let Some(chunk) = self.buried.get_mut(&pos)
+            && chunk.remove(&p).is_some()
+        {
+            *self.stirred.entry(pos).or_default() += 1;
         }
         self.unsettle(p);
     }

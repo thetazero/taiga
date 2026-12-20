@@ -15,7 +15,7 @@ use crate::players::Crowd;
 use crate::species::{Food, Site};
 use crate::torus::wrap_cell;
 use crate::young::Life;
-use crate::{DAY, Flat, Land, heading};
+use crate::{DAY, Flat, Land, climate, heading};
 use glam::{IVec3, Vec2, Vec3Swizzles};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -457,6 +457,9 @@ impl Ecology {
     /// Let one use up food, and eat what isn't really there. It goes and eats the rest by itself.
     fn feed(&mut self, animal: &mut Animal, around: &Around, time: f64) {
         let (autumn, winter) = (season(time) == Season::Autumn, season(time) == Season::Winter);
+        if animal.misses_meals(climate::hour(time)) {
+            return heal(animal);
+        }
         let (kind, at) = (animal.kind, animal.pos.xz());
         let species = kind.species();
         let uses = match &species.hibernates {
@@ -637,7 +640,7 @@ fn heal(animal: &mut Animal) {
 }
 
 /// Whether one goes for players that it smells from afar: hungry wolves, and bears that weren't fat enough to hibernate.
-fn wants_player(animal: &Animal, time: f64) -> bool {
+pub(crate) fn wants_player(animal: &Animal, time: f64) -> bool {
     let hungry = match animal.kind {
         Kind::Wolf => animal.food < HUNGRY,
         Kind::Bear => bear_is_desperate(animal.food, animal.hibernating, time),

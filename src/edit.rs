@@ -63,7 +63,7 @@ enum Command {
     Bed(IVec3, usize),
     Door(IVec3),
     Fire(IVec3, f32),
-    Chest(IVec3, Vec<(u32, Item)>),
+    Chest(Block, IVec3, Vec<(u32, Item)>),
     /// Where they stand, and which way they look, in degrees.
     Player(Vec3, Option<(f32, f32)>),
     Give(u32, Item),
@@ -157,10 +157,11 @@ impl Command {
                 let hours = if hours.is_empty() { Ok(FIRE_HOURS) } else { hours.parse() };
                 Self::Fire(place(at)?, hours.map_err(|_| "fire takes X,Y,Z and for how many hours it burns")?)
             }
-            "chest" => {
+            "chest" | "stone-chest" => {
+                let kind = if name == "chest" { Block::Chest } else { Block::StoneChest };
                 let (at, items) = word(rest);
                 let items = items.split(',').filter(|s| !s.trim().is_empty()).map(some).collect::<Result<_, _>>()?;
-                Self::Chest(place(at)?, items)
+                Self::Chest(kind, place(at)?, items)
             }
             "player" => {
                 let (at, look) = word(rest);
@@ -297,14 +298,14 @@ fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String
             put(sim, o + p, Block::LitCampfire);
             sim.fires.insert(o + p, hours * (DAY / 24.0) as f32);
         }
-        Command::Chest(p, items) => {
+        Command::Chest(kind, p, items) => {
             let mut chest = Chest::default();
             items.into_iter().try_for_each(|(count, item)| add(&mut chest.items, item, count))?;
             let weight = chest.items.weight();
             if weight > CHEST_HOLDS {
                 return Err(format!("that weighs {weight:.1}, and a chest holds {CHEST_HOLDS}"));
             }
-            put(sim, o + p, Block::Chest);
+            put(sim, o + p, kind);
             sim.chests.insert(o + p, chest);
         }
         Command::Player(at, look) => {
@@ -423,7 +424,9 @@ mod tests {
         assert_eq!(line("give bow"), Command::Give(1, Item::Bow));
         assert_eq!(line("origin 5,-6"), Command::Origin(5, None, -6));
         assert_eq!(line("bed 1,2,3 west"), Command::Bed(IVec3::new(1, 2, 3), 3));
-        assert_eq!(line("chest 0,0,0 2 coal, bow"), Command::Chest(IVec3::ZERO, vec![(2, Item::Coal), (1, Item::Bow)]));
+        let items = vec![(2, Item::Coal), (1, Item::Bow)];
+        assert_eq!(line("chest 0,0,0 2 coal, bow"), Command::Chest(Block::Chest, IVec3::ZERO, items));
+        assert_eq!(line("stone-chest 0,0,0"), Command::Chest(Block::StoneChest, IVec3::ZERO, vec![]));
         assert_eq!(Command::parse("  # nothing"), Ok(None));
     }
 

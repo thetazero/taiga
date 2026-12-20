@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::fmt::Display;
 use std::ops::Range;
 use std::sync::OnceLock;
+use taiga_sim::character::{Dye, HairColor, Skin};
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
@@ -151,7 +152,23 @@ layers! {
     Gnawed,
     Tanned,
     Cloth,
+    WhiteCloth,
+    OchreCloth,
+    RedCloth,
+    GreenCloth,
+    BlueCloth,
+    BrownCloth,
+    PaleFace,
     Face,
+    TanFace,
+    BrownFace,
+    DarkFace,
+    DeepFace,
+    BrownHair,
+    RedHair,
+    BlondHair,
+    GrayHair,
+    WhiteHair,
     SmallSpring,
     Spring,
     LargeSpring,
@@ -368,7 +385,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Ice => Ice,
         Block::ThickIce => ThickIce,
         block if block.ice_layers().is_some() => ThickIce,
-        Block::Stone | Block::Mill => Stone,
+        Block::Stone | Block::Mill | Block::StoneChest => Stone,
         Block::Granite => Granite,
         Block::Slate => Slate,
         Block::Limestone => Limestone,
@@ -647,11 +664,47 @@ pub const SPIDER: [u16; 3] = [SpiderShell as u16, SpiderLeg as u16, Horn as u16]
 /// Of frost walkers.
 pub const SNOW: u16 = Snow as u16;
 
-/// What the player wears, of leather, of fur and underneath, and their skin.
+/// What the player wears, of leather and of fur.
 pub const TANNED: u16 = Tanned as u16;
 pub const WARM_FUR: u16 = BearFur as u16;
-pub const CLOTH: u16 = Cloth as u16;
-pub const FACE: u16 = Face as u16;
+
+/// What they wear underneath.
+pub fn cloth(dye: Dye) -> u16 {
+    let layer = match dye {
+        Dye::Gray => Cloth,
+        Dye::White => WhiteCloth,
+        Dye::Ochre => OchreCloth,
+        Dye::Red => RedCloth,
+        Dye::Green => GreenCloth,
+        Dye::Blue => BlueCloth,
+        Dye::Brown => BrownCloth,
+    };
+    layer as u16
+}
+
+pub fn skin(skin: Skin) -> u16 {
+    let layer = match skin {
+        Skin::Pale => PaleFace,
+        Skin::Light => Face,
+        Skin::Tan => TanFace,
+        Skin::Brown => BrownFace,
+        Skin::Dark => DarkFace,
+        Skin::Deep => DeepFace,
+    };
+    layer as u16
+}
+
+pub fn hair(color: HairColor) -> u16 {
+    let layer = match color {
+        HairColor::Black => DarkFur,
+        HairColor::Brown => BrownHair,
+        HairColor::Red => RedHair,
+        HairColor::Blond => BlondHair,
+        HairColor::Gray => GrayHair,
+        HairColor::White => WhiteHair,
+    };
+    layer as u16
+}
 
 fn metal_layer(metal: Metal) -> Layer {
     match metal {
@@ -2256,7 +2309,23 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         // Worn, and dirty at the bottom.
         Strip => shade(rough([204, 168, 116], 0.07), 1.0 - 0.02 * y as f32),
         Cloth => rough([112, 112, 104], 0.08),
+        WhiteCloth => rough([204, 200, 188], 0.05),
+        OchreCloth => rough([176, 130, 58], 0.08),
+        RedCloth => rough([136, 52, 44], 0.08),
+        GreenCloth => rough([74, 98, 62], 0.08),
+        BlueCloth => rough([62, 84, 122], 0.08),
+        BrownCloth => rough([96, 70, 50], 0.08),
+        PaleFace => rough([232, 194, 170], 0.04),
         Face => rough([206, 160, 128], 0.04),
+        TanFace => rough([186, 134, 96], 0.04),
+        BrownFace => rough([148, 98, 66], 0.04),
+        DarkFace => rough([108, 70, 48], 0.05),
+        DeepFace => rough([74, 48, 36], 0.05),
+        BrownHair => rough([94, 62, 40], 0.12),
+        RedHair => rough([158, 78, 38], 0.12),
+        BlondHair => rough([206, 168, 96], 0.1),
+        GrayHair => rough([134, 132, 130], 0.12),
+        WhiteHair => rough([222, 220, 214], 0.06),
         BeaverFur => rough([88, 62, 43], 0.18),
         // Scaly.
         BeaverTail => {

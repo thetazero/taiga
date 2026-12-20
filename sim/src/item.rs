@@ -1699,6 +1699,7 @@ const SIMPLE: &[Recipe] = &[
         makes: (Item::Block(Block::Mill), 1),
         needs: &[(Any(&STONES), 2), (One(Item::Stick), 1)],
     },
+    Recipe { group: Group::Home, makes: (Item::Block(Block::StoneChest), 1), needs: &[(Any(&STONES), 4)] },
     Recipe {
         group: Group::Home,
         makes: (Item::Block(Block::Bellows), 1),

@@ -9,7 +9,9 @@ use crate::players::Motion;
 use crate::server::{self, Link, Request, Start};
 use crate::torches::Placed;
 use crate::world::Change;
-use crate::{Action, Chest, Forced, Input, Inventory, OpenChest, Player, PlayerId, Point, Sim, TICK, Waypoint};
+use crate::{
+    Action, Character, Chest, Forced, Input, Inventory, OpenChest, Player, PlayerId, Point, Sim, TICK, Waypoint,
+};
 use glam::{IVec2, IVec3};
 use std::collections::VecDeque;
 use std::ops::Deref;
@@ -49,6 +51,7 @@ pub struct Seen {
 
 /// What `Sim::foresee` and `Sim::place_ahead` can change.
 struct Own {
+    character: Character,
     player: Player,
     inventory: Inventory,
     open_chest: Option<OpenChest>,
@@ -65,6 +68,7 @@ struct Own {
 impl Own {
     fn of(sim: &Sim) -> Self {
         Self {
+            character: sim.character.clone(),
             player: sim.player.clone(),
             inventory: sim.inventory.clone(),
             open_chest: sim.open_chest,
@@ -81,8 +85,9 @@ impl Own {
     }
 
     fn put_back(self, sim: &mut Sim) {
-        let Self { player, inventory, open_chest, chests, on_sled, waypoints, deaths, torches, chunks } = self;
-        (sim.player, sim.inventory) = (player, inventory);
+        let Self { character, player, inventory, open_chest, chests, on_sled, waypoints, deaths, torches, chunks } =
+            self;
+        (sim.character, sim.player, sim.inventory) = (character, player, inventory);
         if let (Some(open), Some(chest)) = (open_chest, on_sled)
             && let Some(place) = sim.chest_on(open)
         {

@@ -404,7 +404,9 @@ impl Sim {
             let way = a.bound.map(|to| (to - a.pos.xz()).clamp_length_max(EDGE));
             way.is_some_and(|way| !chunks.is_loaded(&chunk_of(a.pos.xz() + way)))
         };
-        let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || takes_off(a) || goes_on(a));
+        // Nobody sees it when those that doze do that, so they're there at once. Others still come meanwhile.
+        let is_off = |a: &Animal| a.dozes && a.bound.is_some_and(|to| !chunks.is_loaded(&chunk_of(to)));
+        let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || takes_off(a) || goes_on(a) || is_off(a));
         let hatched = clear_nests(&self.animals.all, &mut self.animals.ecology, is_here);
         let gone: Vec<_> = self.animals.all.extract_if(.., is_gone).collect();
         hatched.into_iter().for_each(|head| regions.leave(head));
@@ -603,6 +605,27 @@ mod tests {
         sim.animals.ecology.nests.iter_mut().for_each(|n| n.eggs.clear());
         go(&mut sim, x + 2000.0);
         assert!((all(&sim) + taken as f64 - 3000.0).abs() < 0.01, "{}", all(&sim));
+    }
+
+    #[test]
+    fn those_that_doze_get_to_land_elsewhere_at_once() {
+        let mut regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        regions.count_real();
+        let mut sim = Sim::new(1, 2);
+        sim.player.pos.x = 8.0.into();
+        sim.populations.set(regions, &sim.world.chunks);
+        go(&mut sim, 8.0);
+        let here = sim.player.pos;
+        for (dozes, away) in [(true, 1000.0), (true, 5.0), (false, 1000.0)] {
+            let mut hare = Animal::at(Kind::Hare, here);
+            (hare.dozes, hare.bound) = (dozes, Some((here + glam::Vec3::X * away).xz()));
+            sim.animals.all.push(hare);
+        }
+        let before = count(&sim, Kind::Hare);
+        sim.tick_numbers();
+        assert_eq!(sim.animals.all.iter().filter(|a| a.bound.is_some()).count(), 2);
+        let after = count(&sim, Kind::Hare);
+        assert!(after.1 == before.1 - 1 && (after.0 - before.0 - 1.0).abs() < 0.01, "{before:?} {after:?}");
     }
 
     #[test]

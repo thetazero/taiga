@@ -1,4 +1,5 @@
-//! Sleeping in a bed. The game only goes by faster meanwhile: everything in it still happens.
+//! Sleeping in a bed. The game goes by faster meanwhile. Everything in it still happens, but most animals sleep too: see
+//! `doze`.
 
 use crate::places::same;
 use crate::torus::off;
@@ -157,5 +158,97 @@ impl Sim {
         let player = Player::at(pos);
         let fits = height < 1.0 && held_up && player.body().touched(&self.world).is_empty();
         (fits && !player.in_water(&self.world) && !player.in_fire(&self.world)).then_some(pos)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::regions::Regions;
+    use crate::{DAY, LOAD_RADIUS};
+    use std::time::{Duration, Instant};
+
+    /// How long the player has to wait for a night in a real world to go by, in `WORLD`, a copy of a save,
+    /// or only for the first `HOURS` of it: `WORLD=copy.taiga cargo test --release report_night -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_night() {
+        let path = std::env::var("WORLD").expect("which world");
+        let radius = std::env::var("RADIUS").ok().and_then(|r| r.parse().ok()).unwrap_or(LOAD_RADIUS);
+        let (mut sim, _saver) = crate::worlds::open(path.as_ref(), radius).unwrap();
+        let regions = Regions::on(&sim.world.land, &Regions::beside(path.as_ref()), |_| ());
+        sim.populations.set(regions, &sim.world.chunks);
+        while !sim.world.is_settled() {
+            sim.pass();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        while sim.is_night() {
+            sim.time += DAY / 240.0;
+        }
+        while !sim.is_night() {
+            sim.time += DAY / 2400.0;
+        }
+        let foot = sim.player.pos.floor().as_ivec3();
+        sim.world.set(foot, Block::Bed);
+        sim.world.set(foot - IVec3::Z, Block::BedHead);
+        // What was skipped is caught up with.
+        for _ in 0..600 {
+            sim.vitals = Default::default();
+            sim.pass();
+        }
+        let hours = std::env::var("HOURS").ok().and_then(|h| h.parse().ok()).unwrap_or(24.0);
+        println!("the night begins, on day {:.1}", sim.time / DAY);
+        let count = |sim: &Sim| {
+            // How many of each kind there are, and how many of those are on their way to a region elsewhere.
+            let mut kinds = std::collections::BTreeMap::<_, (usize, usize)>::new();
+            for animal in sim.animals.living() {
+                let (all, bound) = kinds.entry(animal.kind.name()).or_default();
+                (*all, *bound) = (*all + 1, *bound + usize::from(animal.bound.is_some()));
+            }
+            kinds
+        };
+        let (from, before) = (sim.time, count(&sim));
+        let mut took = Vec::new();
+        while sim.is_night() && sim.time - from < hours * DAY / 24.0 {
+            sim.vitals = Default::default();
+            if sim.sleep.is_none() {
+                sim.go_to_sleep(foot);
+            }
+            assert!(sim.all_sleep());
+            let start = Instant::now();
+            sim.pass();
+            took.push(start.elapsed());
+        }
+        let mut awake = std::collections::BTreeMap::<_, usize>::new();
+        sim.animals.all.iter().filter(|a| !a.dozes).for_each(|a| *awake.entry(a.kind.name()).or_default() += 1);
+        println!("awake: {awake:?}");
+        // As the server does it.
+        let (tick, mut waited, mut i) = (Duration::from_secs_f32(TICK), Duration::ZERO, 0);
+        while i < took.len() {
+            let mut spent = Duration::ZERO;
+            for t in took[i..].iter().take(crate::server::SLEEP_SPEED) {
+                (spent, i) = (spent + *t, i + 1);
+                if spent > crate::server::SLEEP_TICK {
+                    break;
+                }
+            }
+            waited += spent.max(tick);
+        }
+        let all: Duration = took.iter().sum();
+        let mean = all.as_secs_f32() * 1000.0 / took.len() as f32;
+        took.sort();
+        let part = |of: f32| took[(took.len() as f32 * of) as usize].as_secs_f32() * 1000.0;
+        let sum = |all: &std::collections::BTreeMap<_, (usize, usize)>| all.values().map(|c| c.0).sum::<usize>();
+        let after = count(&sim);
+        println!(
+            "{} animals, then {}, and of each kind, with those on their way elsewhere:",
+            sum(&before),
+            sum(&after)
+        );
+        for (kind, is) in after {
+            println!("{kind:15} {:?} {is:?}", before.get(kind).copied().unwrap_or_default());
+        }
+        println!("{:.0} s of night in {:.1} s", sim.time - from, waited.as_secs_f32());
+        println!("a tick: mean {mean:.2} ms, median {:.2}, 99% {:.2}, 99.9% {:.2}", part(0.5), part(0.99), part(0.999));
     }
 }
