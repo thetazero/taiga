@@ -7,9 +7,9 @@ use crate::ecology::newcomer;
 use crate::forage::{PLANTS, Plant};
 use crate::hash::{HashMap, HashSet};
 use crate::players::Crowd;
-use crate::regions::Regions;
 use crate::regions::kinds::Food;
 use crate::regions::real::{Head, eats_most, grows_as, kcal, number};
+use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers};
 use crate::ways::Seen;
 use crate::{DAY, Flat, Land, Point, Sim, geese};
@@ -51,6 +51,8 @@ pub struct Populations {
     file: PathBuf,
     /// Setting them up takes a while.
     job: Option<JoinHandle<Regions>>,
+    /// Working out what happens in their next step takes longer than there's time for in a tick.
+    step: Option<JoinHandle<Passed>>,
     /// The chunks that loaded, or unloaded, since that was last seen to.
     changed: Vec<(ChunkPos, bool)>,
     /// The loaded chunks that some are still away from: see `is_away`.
@@ -74,6 +76,7 @@ impl Populations {
             land,
             regions: None,
             job: None,
+            step: None,
             changed: Vec::new(),
             left: HashSet::default(),
             waiting: Vec::new(),
@@ -118,7 +121,7 @@ impl Populations {
                 regions.leave(Head { kind, at: head.pos.into(), herd: head.herd, grown: head.grown });
             }
         }
-        self.regions = Some(regions);
+        (self.regions, self.step) = (Some(regions), None);
     }
 
     /// Have those of a save, once they're set up.
@@ -170,8 +173,8 @@ impl Populations {
         }
     }
 
-    /// Let time pass on land that isn't loaded.
-    fn pass(&mut self, time: f64, all: &[Animal]) -> Vec<Head> {
+    /// Let time pass on land that isn't loaded. A step only passes once it's worked out, some ticks later, unless it `waits`.
+    fn pass(&mut self, time: f64, all: &[Animal], waits: bool) -> Vec<Head> {
         let Some(regions) = &mut self.regions else { return Vec::new() };
         let last = self.time.get_or_insert(time);
         // As after loading an older save.
@@ -182,12 +185,22 @@ impl Populations {
         if time < *last + step {
             return Vec::new();
         }
+        let job = self.step.take().unwrap_or_else(|| {
+            let next = regions.next_step(time);
+            // It starts threads of its own.
+            crate::background::lead("animals", move || next.work_out())
+        });
+        if !waits && !job.is_finished() {
+            self.step = Some(job);
+            return Vec::new();
+        }
+        // Until now, it's saved as if that hadn't been begun.
         *last += step;
         let mut here = HashMap::default();
         let real = all.iter().filter(|a| is_wild(a)).map(|a| a.herd).chain(self.waiting.iter().map(|h| h.herd));
         real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
         regions.count_here(&here);
-        regions.pass_step(time);
+        regions.pass_step(&job.join().expect("it's only sums"));
         regions.arrivals(|kind, pos| is_number(kind) && !is_away(kind, pos, time))
     }
 }
@@ -256,7 +269,7 @@ impl Sim {
         if !self.world.waits {
             self.populations.prepare(&self.world.chunks);
         }
-        let arrived = self.populations.pass(self.time, &self.animals.all);
+        let arrived = self.populations.pass(self.time, &self.animals.all, self.world.waits);
         self.populations.waiting.extend(arrived);
         let Populations { regions, changed, left, waiting, new, loading, .. } = &mut self.populations;
         let changed = std::mem::take(changed);

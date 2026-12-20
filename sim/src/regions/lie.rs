@@ -21,6 +21,8 @@ const FORMAT: u32 = 3;
 const SEA: usize = 5000;
 /// Only one in so many chunks is looked at, each way.
 const EVERY: i32 = 4;
+/// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
+const CAVES: usize = if cfg!(test) { 10 } else { 100 };
 
 /// What the ground is like somewhere.
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -118,7 +120,7 @@ fn columns_of(land: &Land) -> String {
 
 fn caves_of(land: &Land) -> String {
     let cave = |i: usize| caves::find(land.seed, i as i32 % 10 * 9 - 45, i as i32 / 10 * 9 - 45).map(|c| c.mouth);
-    format!("{:?}", share(100, &AtomicBool::new(false), cave).expect("nobody cancels it"))
+    format!("{:?}", share(CAVES, &AtomicBool::new(false), cave).expect("nobody cancels it"))
 }
 
 /// How well each of `FOODS` grows in each chunk, 0 to 1.
