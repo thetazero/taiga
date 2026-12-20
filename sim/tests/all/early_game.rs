@@ -280,6 +280,79 @@ fn sticks_lie_on_snow() {
     assert_eq!(sim.world.at(sticks), Some(Block::Air));
 }
 
+/// Everywhere that a rock or stick was put.
+fn put_down(sim: &Sim) -> Vec<(IVec3, Block)> {
+    [Block::LoneRock, Block::LoneStick]
+        .into_iter()
+        .flat_map(|b| find(sim, |c| c == b).into_iter().map(move |p| (p, b)))
+        .collect()
+}
+
+#[test]
+fn rocks_and_sticks_are_put_back_on_the_ground() {
+    let kinds = [(Item::Rock, Block::LoneRock, Block::Pebbles), (Item::Stick, Block::LoneStick, Block::Sticks)];
+    for (item, block, pair) in kinds {
+        let mut sim = start();
+        flat(&mut sim);
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
+        sim.inventory.add(item, 3);
+        sim.player.look_at((p - IVec3::Y).as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+
+        // One for each press, however long it is.
+        run(&mut sim, 60, &USE);
+        run(&mut sim, 1, &IDLE);
+        assert_eq!((put_down(&sim), sim.inventory.count(item)), (vec![(p, block)], 2));
+        let mut sim = common::load(&sim.save(), RADIUS).unwrap();
+        (sim.animals.spawning, sim.collapses) = (false, false);
+        run(&mut sim, 1, &IDLE);
+        while !sim.world.is_settled() {
+            run(&mut sim, 1, &IDLE);
+        }
+        assert_eq!((put_down(&sim), sim.inventory.count(item)), (vec![(p, block)], 2));
+        // Another makes it like those found in the wild, and both are picked up at once.
+        look_into(&mut sim, p);
+        run(&mut sim, 1, &USE);
+        run(&mut sim, 1, &IDLE);
+        assert_eq!((sim.world.at(p), sim.inventory.count(item)), (Some(pair), 1));
+        look_into(&mut sim, p);
+        run(&mut sim, 1, &USE);
+        run(&mut sim, 1, &IDLE);
+        assert_eq!((sim.world.at(p), sim.inventory.count(item)), (Some(Block::Air), 3));
+        // So is a single one, by digging.
+        sim.world.set(p, block);
+        look_into(&mut sim, p);
+        run(&mut sim, 1, &DIG);
+        run(&mut sim, 1, &IDLE);
+        assert_eq!((sim.world.at(p), sim.inventory.count(item)), (Some(Block::Air), 4));
+        sim.inventory.take(item, 1);
+
+        // On snow, it lies on top.
+        sim.world.add_snow(3.0);
+        run(&mut sim, 60, &IDLE);
+        assert!(sim.world.at(p).unwrap().is_thin_snow());
+        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
+        run(&mut sim, 1, &USE);
+        run(&mut sim, 1, &IDLE);
+        assert_eq!((put_down(&sim), sim.inventory.count(item)), (vec![(p + IVec3::Y, block)], 2));
+        // More of it buries it, until it melts.
+        sim.world.add_snow(2.0);
+        run(&mut sim, 60, &IDLE);
+        assert_eq!(put_down(&sim), [(p, block)]);
+        assert!(sim.world.buried(p) > 3, "{}", sim.world.buried(p));
+        sim.world.add_snow(-40.0);
+        run(&mut sim, 60, &IDLE);
+        assert_eq!((put_down(&sim), sim.world.buried(p)), (vec![(p, block)], 0));
+
+        // It comes down with the ground, and floats up from water as an item.
+        sim.world.set(p - IVec3::Y, Block::Air);
+        assert_eq!(put_down(&sim), [(p - IVec3::Y, block)]);
+        sim.world.set(p - IVec3::Y * 2, Block::Water);
+        run(&mut sim, 1, &IDLE);
+        let dropped: u32 = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum();
+        assert_eq!((put_down(&sim), dropped), (vec![], 1));
+    }
+}
+
 #[test]
 fn dead_grass_gives_a_little_fiber() {
     let mut sim = start();

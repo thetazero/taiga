@@ -536,7 +536,10 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
         }
         if let Some(litter) = Litter::of(block, blocks.get(p - IVec3::Y), origin + p) {
-            let layer = textures::layer(if block == Block::Pebbles { Block::Stone } else { block }, 0);
+            let layer = textures::layer(
+                if matches!(block, Block::Pebbles | Block::LoneRock) { Block::Stone } else { block },
+                0,
+            );
             return add_litter(mesh, litter, layer, plain_light(blocks, p));
         }
         return add_cross(mesh, blocks, origin, p, block);
