@@ -2,7 +2,10 @@
 //! enough lays an egg, and if it's kept warm and nobody takes it, it hatches. A bird of its kind that sits on it keeps it
 //! warm, whichever that is, and so does a warm room. One that got too cold never hatches, and goes bad.
 //!
-//! Far from players, birds aren't seen to sit: eggs are warm there if any of their kind live around them.
+//! Until a nest has its place, nobody is seen to sit in it: its eggs are warm if any of their kind live around them.
+//!
+//! A wild egg counts as a bird from when it's laid. On land that isn't loaded there are no eggs, only numbers of birds: see
+//! `populations`. Those of tame geese, and in players' houses, aren't part of that, and wait there until it's loaded.
 //!
 //! Ice dragons have one egg at a time in their lairs, which takes a year, and hatches if its mother lives.
 //!
@@ -15,6 +18,7 @@ use crate::hash::HashSet;
 use crate::lairs::Lair;
 use crate::paths::{Aim, Through};
 use crate::places::{PlaceSet, same};
+use crate::populations::is_number;
 use crate::raptors;
 use crate::senses::Creature;
 use crate::species::{Eggs, Site};
@@ -85,15 +89,19 @@ impl Egg {
 
     /// Let some seconds pass. One that's dead stays cold.
     pub(crate) fn pass(&mut self, warm: bool, seconds: f64) {
-        if warm && self.cold < DIES {
+        if warm && self.is_alive() {
             (self.warmed, self.cold) = (self.warmed + seconds, 0.0);
         } else {
             self.cold += seconds;
         }
     }
 
+    pub(crate) fn is_alive(&self) -> bool {
+        self.cold < DIES
+    }
+
     pub(crate) fn hatches(&self, kind: Kind) -> bool {
-        self.cold < DIES && self.warmed >= kind.species().young.hatches
+        self.is_alive() && self.warmed >= kind.species().young.hatches
     }
 
     pub(crate) fn is_bad(&self) -> bool {
@@ -117,6 +125,8 @@ pub struct Nest {
     pub(crate) warm_at: f64,
     /// Whether its block is in the world.
     pub(crate) shown: bool,
+    /// Whether it's in a player's house, or was.
+    pub(crate) housed: bool,
 }
 
 impl Nest {
@@ -130,12 +140,23 @@ impl Nest {
             eggs: Vec::new(),
             warm_at: f64::NEG_INFINITY,
             shown: false,
+            housed: false,
         }
     }
 
     /// Whether a bird sat on it not long ago, or it's in a warm room.
     pub(crate) fn is_warm(&self, time: f64) -> bool {
         time - self.warm_at < STAYS_WARM
+    }
+
+    /// Whether there are eggs in it that become numbers once its land isn't loaded, or that died.
+    pub(crate) fn is_wild(&self) -> bool {
+        is_number(self.kind) && !self.housed && self.eggs.iter().any(|egg| !egg.tame)
+    }
+
+    /// How many birds its eggs count as.
+    pub(crate) fn birds(&self) -> usize {
+        if self.is_wild() { self.eggs.iter().filter(|egg| !egg.tame && egg.is_alive()).count() } else { 0 }
     }
 
     /// How many eggs are seen in it.
@@ -440,6 +461,7 @@ impl Sim {
             nest.shown = false;
             return true;
         };
+        nest.housed |= block.is_small_bed() || self.heat.room_at(p).is_some();
         let is_lair = nest.kind.nests() == Some(Site::Lair);
         let is_free = block.holds_eggs() || block.has_room() || is_lair && block.is_snow();
         if !under.is_solid() || !is_free || (nest.shown && !block.holds_eggs()) {

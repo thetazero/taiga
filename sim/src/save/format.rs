@@ -309,6 +309,8 @@ saved! {
         /// When each was laid, in older saves.
         eggs: Vec<f64>,
         clutch: Vec<Egg>,
+        /// Whether it's in a player's house.
+        housed: bool,
     }
     Egg { warmed: f64, cold: f64, tame: bool, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }

@@ -2340,7 +2340,13 @@ impl Sim {
             young.home = mother.home.filter(|_| young.shares_den());
             young
         } else {
-            let Some(at) = self.world.place_to_stand(pos.with_y(0.0)) else { return };
+            let Some(at) = self.world.place_to_stand(pos.with_y(0.0)) else {
+                if !life.tame {
+                    // It's still one of them, as its egg was.
+                    self.populations.leave(&Animal { life, ..Animal::at(kind, pos.with_y(0.0)) });
+                }
+                return;
+            };
             Animal::at(kind, at)
         };
         young.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
