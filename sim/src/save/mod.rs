@@ -25,6 +25,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::heat;
 use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
+use crate::lairs::Lair;
 use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
 use crate::sleds::{Puller, SledKind};
@@ -36,7 +37,7 @@ use crate::wood::Wood;
 use crate::{
     Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,
 };
-use glam::{DVec2, DVec3, IVec3, Vec3};
+use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -241,6 +242,7 @@ fn animals(all: &[Animal]) -> Vec<SavedAnimal> {
         dead_for: a.dead_for,
         cut: a.cut,
         kill: a.kill.and_then(kill),
+        lair: a.lair.map(|l| l.middle().into()),
     });
     saved.collect()
 }
@@ -275,8 +277,7 @@ impl Sim {
         drops.extend(falling.filter(|(_, (_, b))| b.count > 0).map(|(p, &(item, b))| dropped(item, b, p.into())));
 
         let ecology = &self.animals.ecology;
-        let roamers =
-            ecology.dragons.iter().map(|d| roamer(d.kind, d.pos.xz().into(), d.food, d.health, d.life)).collect();
+        let roamers = ecology.dragons.iter().map(roamer).collect();
         // Those on their way are there.
         let mut all = self.animals.all.clone();
         for flock in &self.animals.flocks {
@@ -359,6 +360,7 @@ impl Sim {
             smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
             animals: animals(&all),
             roamers,
+            all_dragons: ecology.has_dragons,
             burrows: self
                 .animals
                 .burrows
@@ -586,6 +588,13 @@ impl Sim {
         }
     }
 
+    /// Where a dragon lives, if that's one of the world's lairs, or else just stays.
+    fn saved_lair(&self, at: DVec3) -> Lair {
+        let at = crate::Point::from(at);
+        let stays = Lair { at: at.floor().as_ivec3(), mouth: None, age: 0.0 };
+        self.world.land.lair_near(at.xz(), 16.0).unwrap_or(stays)
+    }
+
     fn load_animals(&mut self, state: &State, unclear: &mut Vec<String>) {
         // Where each of them is now, if it still is.
         let mut places = Vec::new();
@@ -598,6 +607,7 @@ impl Sim {
                 (a.pos.into(), a.pos.into(), a.yaw, a.health);
             (animal.life, animal.bed) = (self.load_life(&a.life), a.bed);
             animal.carries = carried(&a.carries, unclear);
+            animal.lair = a.lair.map(|at| self.saved_lair(at));
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
@@ -619,6 +629,12 @@ impl Sim {
             let Some(kind) = known(Kind::named(&r.kind), &r.kind, unclear) else { continue };
             let mut animal = Animal::at(kind, DVec3::new(r.pos.x, 0.0, r.pos.y));
             (animal.food, animal.health, animal.life) = (r.food, r.health, self.load_life(&r.life));
+            animal.lair = r.lair.map(|at| self.saved_lair(at));
+            if let Some(prey) = r.prey.as_ref().and_then(|name| known(Kind::named(name), name, unclear)) {
+                let mut prey = Animal::at(prey, animal.pos);
+                prey.health = 0.0;
+                animal.carcass = Some(Box::new(prey));
+            }
             self.load_roamer(animal);
         }
         for b in &state.burrows {
@@ -652,7 +668,7 @@ impl Sim {
             ecology.last_id = ecology.last_id.max(n.mother);
             ecology.nests.push(nest);
         }
-        ecology.time = state.ecology_time;
+        (ecology.time, ecology.has_dragons) = (state.ecology_time, state.all_dragons);
         // Those that were built aren't on anything.
         for h in state.hives.iter().filter(|h| h.side.length_squared() <= 1) {
             let Hive { bees, gone, flowers, .. } = *h;
@@ -752,8 +768,18 @@ fn carried(name: &Option<Name>, unclear: &mut Vec<String>) -> Option<Block> {
     name.as_ref().and_then(|name| known(Block::named(name), name, unclear))
 }
 
-fn roamer(kind: Kind, pos: DVec2, food: f32, health: f32, of: young::Life) -> SavedRoamer {
-    SavedRoamer { kind: kind.name().into(), pos, food, health, hibernating: false, life: life(of), carries: None }
+fn roamer(of: &Animal) -> SavedRoamer {
+    SavedRoamer {
+        kind: of.kind.name().into(),
+        pos: of.pos.xz().into(),
+        food: of.food,
+        health: of.health,
+        hibernating: false,
+        life: life(of.life),
+        carries: None,
+        lair: of.lair.map(|l| l.middle().into()),
+        prey: of.carcass.as_ref().map(|c| c.kind.name().into()),
+    }
 }
 
 fn sled_kind(s: &Sled, unclear: &mut Vec<String>) -> SledKind {
@@ -1050,6 +1076,7 @@ mod tests {
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
             altered: vec![],
             walkers: vec![],
+            all_dragons: true,
             caught_up: vec![(0, 0)],
             caught_up_at: 12_345.5,
             guests: vec![],
@@ -1118,7 +1145,7 @@ mod tests {
             save.state.animals[1].kill.as_mut().unwrap().animal += 1;
             let mut again = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap().0;
             let mut all = std::mem::take(&mut again.animals.all);
-            again.tend_kills(&mut all, |_| false);
+            again.tend_kills(&mut all);
             let [dragon, deer] = &all[..] else { panic!("{} animals", all.len()) };
             assert!(dragon.has_in_grip(grip) && dragon.kill.unwrap().tag == deer.tag, "{grip:?}");
         }

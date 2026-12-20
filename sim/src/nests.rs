@@ -230,7 +230,7 @@ impl Animal {
 }
 
 /// One that hatched in a lair lies where its nest was, beside its mother. In a cave there's only room in the middle.
-fn lair_of_young(nests: &[Nest], life: &Life, lair: Lair) -> Lair {
+pub(crate) fn lair_of_young(nests: &[Nest], life: &Life, lair: Lair) -> Lair {
     let is_its = |n: &&Nest| life.mother > 0 && n.mother == life.mother && lair.mouth.is_none();
     let nest = nests.iter().find(is_its).and_then(|n| n.place);
     Lair { at: nest.unwrap_or(lair.at), ..lair }
