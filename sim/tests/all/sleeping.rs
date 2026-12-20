@@ -57,6 +57,16 @@ fn lie_down(sim: &mut Sim) {
     sim.tick(&Input::default());
 }
 
+/// Go to bed, and get up again.
+fn sleep_a_little(sim: &mut Sim) {
+    lie_down(sim);
+    assert!(sim.sleep.is_some());
+    sim.tick(&Input::default());
+    sim.tick(&USE);
+    sim.tick(&Input::default());
+    assert!(sim.sleep.is_none());
+}
+
 fn beds(sim: &Sim) -> usize {
     sim.world.changes().filter(|(_, b)| b.bed().is_some()).count()
 }
@@ -241,8 +251,10 @@ fn go_far_away(sim: &mut Sim, corner: IVec3) {
 
 #[test]
 fn you_respawn_by_your_bed() {
-    let (mut sim, corner) = cabin(12.0);
+    let (mut sim, corner) = cabin(23.0);
     make_bed(&mut sim);
+    assert_eq!(sim.bed(), None, "nobody has slept in it");
+    sleep_a_little(&mut sim);
     go_far_away(&mut sim, corner);
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
@@ -259,40 +271,36 @@ fn you_respawn_by_your_bed() {
 }
 
 #[test]
-fn saves_from_before_beds_were_remembered_still_have_one() {
-    let (mut sim, corner) = cabin(12.0);
+fn the_last_bed_slept_in_is_yours() {
+    let (mut sim, corner) = cabin(23.0);
     make_bed(&mut sim);
-    go_far_away(&mut sim, corner);
-    let mut save = sim.save();
-    save.state.bed = None;
-    let mut sim = common::load(&save, 3).unwrap();
-    die(&mut sim);
-    assert!(is_inside(&sim, corner), "{} isn't by {corner}", sim.player.pos);
-}
-
-#[test]
-fn the_last_bed_used_is_yours() {
-    let (mut sim, corner) = cabin(12.0);
-    make_bed(&mut sim);
+    sleep_a_little(&mut sim);
     let other = corner + IVec3::new(3, 0, 1);
     sim.world.set(other, Block::BedSouth);
     sim.world.set(other + IVec3::Z, Block::BedHeadSouth);
     sim.player.pos = Point::from(corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5));
+    // By day they can't sleep in it, so it isn't theirs.
+    let night = sim.time;
+    sim.time = clear_year(&sim) + 0.5 * DAY;
     lie_down(&mut sim);
+    assert_ne!(sim.bed(), Some(other + IVec3::Z));
+    sim.time = night;
+    sleep_a_little(&mut sim);
+    assert_eq!(sim.bed(), Some(other + IVec3::Z));
     die(&mut sim);
     let x = sim.player.pos.x - corner.x;
     assert!(x >= 2.0, "{x}");
-    // It's gone, so the other one.
+    // It's gone, and the other one isn't theirs any more.
     sim.world.set(other, Block::Air);
-    die(&mut sim);
-    let x = sim.player.pos.x - corner.x;
-    assert!(x < 2.0, "{x}");
+    sim.tick(&Input::default());
+    assert_eq!((sim.bed(), beds(&sim)), (None, 2));
 }
 
 #[test]
 fn without_a_bed_you_respawn_near_where_you_started() {
-    let (mut sim, corner) = cabin(12.0);
+    let (mut sim, corner) = cabin(23.0);
     make_bed(&mut sim);
+    sleep_a_little(&mut sim);
     sim.world.set(corner + IVec3::Z, Block::Air);
     assert_eq!(beds(&sim), 0);
     go_far_away(&mut sim, corner);

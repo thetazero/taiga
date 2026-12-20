@@ -14,6 +14,7 @@ use crate::land::{Land, LandNews};
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
 use crate::skies::Skies;
+use crate::sleep::is_bed_head;
 use crate::turning::Turners;
 use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
@@ -84,6 +85,8 @@ pub struct World {
     pub(crate) unhung: PlaceSet<IVec3>,
     /// What broke because something took its place, or the floor under it is gone, and where. See `small`.
     pub(crate) broken: Vec<(IVec3, Block)>,
+    /// Where the heads of players' beds were that are gone since the last tick.
+    pub(crate) beds_gone: Vec<IVec3>,
     /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
     pub(crate) beavers_work: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// But for these, which are from an old save.
@@ -160,6 +163,7 @@ const _: fn(World) = |world| {
         disturbed: _,
         unhung: _,
         broken: _,
+        beds_gone: _,
         beavers_work: _,
         growing: _,
         grown_blocks: _,
@@ -266,6 +270,7 @@ impl World {
             unsettled: PlaceSet::default(),
             unhung: PlaceSet::default(),
             broken: Vec::new(),
+            beds_gone: Vec::new(),
             before_snow: HashMap::default(),
             unslid: HashSet::default(),
             windswept: HashMap::default(),
@@ -461,6 +466,9 @@ impl World {
         if let Some(before) = self.at(p) {
             self.turners.change(p, before, block);
             self.change_animal_bed(p, before, block);
+            if is_bed_head(before) && !is_bed_head(block) {
+                self.beds_gone.push(p);
+            }
             self.unhang(p, before, block);
             self.crush(p, before, block);
         }
