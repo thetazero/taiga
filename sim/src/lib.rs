@@ -3,6 +3,7 @@
 
 pub mod action;
 mod air;
+pub mod alone;
 pub mod animals;
 pub mod areas;
 pub mod background;
