@@ -44,6 +44,8 @@ pub enum Action {
     /// Leave the body behind to look around the world, or go back to it.
     Spectate,
     CarryOn,
+    /// Change the weather around, to one of `Forced::NAMES`. That's a cheat.
+    Conjure(String),
     /// Look like this from now on, and be called that.
     Become(Character),
     /// Call the tame animal with this `tag` that, or nothing if it's empty.
@@ -149,6 +151,7 @@ impl Sim {
                 }
             }
             Action::CarryOn => self.carry_on(),
+            Action::Conjure(ref name) if self.rules.cheats => self.conjure(name),
             Action::Spectate => {
                 let body = self.player.body;
                 self.foresee(action);

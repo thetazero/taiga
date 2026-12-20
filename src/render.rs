@@ -3,7 +3,7 @@
 use crate::bees;
 use crate::boats;
 use crate::cold::Cold;
-use crate::cover::{self, Cover};
+use crate::cover;
 use crate::dragons;
 use crate::far::{self, Far};
 use crate::flames;
@@ -467,7 +467,6 @@ pub struct Renderer {
     weather: wgpu::Texture,
     ground: wgpu::Texture,
     cover_texture: wgpu::Texture,
-    cover_corner: Vec2,
     /// Where the player is, counted on from where they were, also past the seam of the world.
     here: Vec3,
     pub sight: Sight,
@@ -490,7 +489,7 @@ pub struct Renderer {
     lights: Lights,
     pub settings: Settings,
     far: Far<Option<FarTile>>,
-    cover: Cover,
+    cover: cover::Around,
     /// Where chunks give way to the far view, in blocks from the eye.
     near_distance: f32,
     near_settled: bool,
@@ -544,7 +543,6 @@ impl Renderer {
             weather,
             ground,
             cover_texture,
-            cover_corner: Vec2::ZERO,
             here: Vec3::ZERO,
             sight: Sight::default(),
             thermal,
@@ -563,7 +561,7 @@ impl Renderer {
             lights: Lights::default(),
             settings: Settings::default(),
             far: Far::new(land.clone()),
-            cover: Cover::new(land.seed),
+            cover: cover::Around::default(),
             near_distance: 0.0,
             near_settled: false,
             meshing: HashSet::new(),
@@ -582,7 +580,7 @@ impl Renderer {
         self.chunks.clear();
         self.lights.0.clear();
         self.far = Far::new(land.clone());
-        self.cover = Cover::new(land.seed);
+        self.cover = cover::Around::default();
         self.cartographer = Cartographer::new(land.clone());
         self.near_distance = 0.0;
         self.near_settled = false;
@@ -647,9 +645,8 @@ impl Renderer {
                 self.lights.0.insert(pos, mesh.light.clone());
             }
         }
-        if let Some(map) = self.cover.update(sim.time, self.here) {
-            write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
-            self.cover_corner = map.corner();
+        if let Some(spots) = self.cover.update(&sim.world.cover, self.here) {
+            write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&spots));
         }
         let Self { device, indices, index_faces, .. } = self;
         let distance = self.settings.view_distance();
@@ -797,7 +794,7 @@ impl Renderer {
     /// Whether every chunk that can be drawn, will be.
     pub fn is_settled(&self) -> bool {
         let near = self.meshing.is_empty() && self.stale.is_empty() && self.near_settled;
-        near && self.far.is_settled() && self.cover.is_settled()
+        near && self.far.is_settled() && self.cover.is_known()
     }
 
     fn upload<V: bytemuck::NoUninit>(&mut self, vertices: &[V]) -> Option<Faces> {
@@ -883,7 +880,7 @@ impl Renderer {
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), snows, camera.clouds),
             weather_corner: camera.weather.corner.xz().extend(camera.weather.drift.x).extend(camera.weather.drift.y),
-            cover_corner: self.cover_corner.extend(textures::THIN_ICE.into()).extend(0.0),
+            cover_corner: self.cover.corner().extend(textures::THIN_ICE.into()).extend(0.0),
             sight: match self.sight {
                 Sight::Plain | Sight::Flow => IVec3::ZERO,
                 Sight::Thermal => section(self.thermal.center),
