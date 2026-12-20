@@ -702,6 +702,21 @@ impl Viewer {
         for question in self.renderer.ask(&self.seen) {
             self.renderer.learn(&sim.answer(&question));
         }
+        self.renderer.finish_uploads();
+    }
+
+    /// Let time pass until everything is loaded, and then wait until it's drawn. Something always changes somewhere, so
+    /// if time went on, it could take minutes for all of it to be drawn at once.
+    fn load(&mut self, sim: &mut Sim) {
+        loop {
+            sim.tick(&Input::default());
+            self.update(sim);
+            if sim.world.is_settled() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.settle(sim);
     }
 
     /// Wait until everything is drawn as it is now.
@@ -786,14 +801,7 @@ pub fn take(options: &mut Options) {
     let mut renderer = Renderer::new(device.clone(), queue.clone(), &seen.world.land, FORMAT, width, height);
     renderer.settings = options.settings;
     let mut viewer = Viewer { renderer, teller: Teller::default(), seen };
-    loop {
-        sim.tick(&Input::default());
-        viewer.update(&sim);
-        if sim.world.is_settled() && viewer.renderer.is_settled() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(2));
-    }
+    viewer.load(&mut sim);
     if let Some((kind, (x, z))) = options.burrow {
         let near = glam::Vec3::new(x, sim.player.pos.y, z);
         let (start, bed) = sim.settle(kind, near.into()).expect("there's no place for a burrow");
@@ -806,14 +814,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some(layers) = options.snow {
         sim.world.add_snow(layers);
-        loop {
-            sim.tick(&Input::default());
-            viewer.update(&sim);
-            if viewer.renderer.is_settled() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        viewer.load(&mut sim);
     }
     put(&mut sim, &options.put);
     for &(item, count, at) in &options.store {
@@ -1153,6 +1154,7 @@ pub fn take(options: &mut Options) {
         }
         map.bed = sim.bed();
         while !viewer.renderer.update_map(map, &viewer.seen) {
+            viewer.renderer.finish_uploads();
             std::thread::sleep(Duration::from_millis(2));
         }
     }

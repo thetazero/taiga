@@ -180,7 +180,8 @@ impl Screen {
         let frame = match self.surface.get_current_texture() {
             Frame::Success(frame) | Frame::Suboptimal(frame) => frame,
             Frame::Outdated | Frame::Lost => return self.resize(self.config.width, self.config.height),
-            _ => return,
+            // Such as while the window is hidden.
+            _ => return self.renderer.finish_uploads(),
         };
         let view = frame.texture.create_view(&Default::default());
         if let hud::Screen::Menu(menu) = mode
