@@ -24,6 +24,8 @@ const AROUND_IT: usize = 250;
 /// Ticks between looking for a way, also for whoever is after someone that moves.
 const LOOKS: u32 = 60;
 pub(crate) const LOOKS_QUICKLY: u32 = 20;
+/// And until the young that can't get to their mother look again: many can't for long, and finding that out takes the most.
+const LOOKS_FOR_MOTHER: u32 = 5 * LOOKS;
 /// How far down they go at once, in blocks.
 const DOWN: i32 = 4;
 /// How many cells of a column matter to one who's in it or next to it, from right under how far down it goes.
@@ -607,6 +609,11 @@ impl World {
     }
 }
 
+/// How many ticks it takes until one that found no way looks for one again.
+fn gives_up_for(aim: Aim) -> u32 {
+    if aim == Aim::Mother { LOOKS_FOR_MOTHER } else { LOOKS }
+}
+
 impl Animal {
     pub(crate) fn gait(&self) -> Gait {
         let jump = self.kind.jump_speed();
@@ -772,7 +779,7 @@ impl Sim {
         if looks.get() >= MOST {
             return is_on_it.then_some(true);
         }
-        animal.looked[aim as usize] = self.ticks + apart + LOOKS;
+        animal.looked[aim as usize] = self.ticks + apart + gives_up_for(aim);
         let goals = goals();
         let fires = if animal.fights() { self.burning().collect() } else { Vec::new() };
         // Those that would work their way to something also get at it without.
@@ -818,6 +825,26 @@ mod tests {
         };
         assert!(until(end + IVec3::X * 2) > 50);
         assert_eq!(until(end + IVec3::X * 9), 10);
+    }
+
+    #[test]
+    fn young_that_cannot_get_to_their_mother_wait_before_they_look_again() {
+        let mut sim = made::sim(1, 1);
+        let mut hare = Animal::at(crate::animals::Kind::Hare, sim.world.prepare(8, 8));
+        // Nothing to get to.
+        let mut looks = |sim: &Sim| {
+            let mut looked = false;
+            sim.finds_way(&mut hare, Aim::Mother, (Through::Snow, true), || {
+                looked = true;
+                PlaceSet::default()
+            });
+            looked
+        };
+        assert!(looks(&sim) && !looks(&sim));
+        sim.ticks += LOOKS_FOR_MOTHER - 1;
+        assert!(!looks(&sim));
+        sim.ticks += 1 + LOOKS_QUICKLY;
+        assert!(looks(&sim));
     }
 
     #[test]
