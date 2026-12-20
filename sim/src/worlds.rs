@@ -467,7 +467,7 @@ mod tests {
             assert_eq!(seed(&worlds[0].path), Ok(7));
         }
         assert!(path.exists());
-        [earlier, kept].map(|folder| std::fs::remove_dir_all(folder).unwrap());
+        [earlier, kept].iter().for_each(|folder| std::fs::remove_dir_all(folder).unwrap());
     }
 
     #[test]

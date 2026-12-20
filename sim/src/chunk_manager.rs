@@ -460,6 +460,8 @@ impl ChunkManager {
                         && matches!(stored, Stored::Packed(now) if Arc::ptr_eq(now, &packed))
                     {
                         *stored = Stored::Whole(Arc::new(chunk));
+                        // It may not be wanted any more.
+                        self.unpacked.push(pos);
                     }
                 }
             }
@@ -654,6 +656,20 @@ mod tests {
         go(&mut world, HERE);
         assert_eq!(world.at(p), Some(Block::Planks));
         assert!(world.chunks.make(HERE).is_none(), "there's only ever one");
+    }
+
+    #[test]
+    fn chunks_that_were_unpacked_but_are_not_wanted_any_more_are_packed_again() {
+        let mut world = made::world(1, 1);
+        go(&mut world, HERE);
+        go(&mut world, AWAY);
+        world.chunks.pack(usize::MAX);
+        // They turn back before it's there.
+        world.stream(&[HERE]);
+        go(&mut world, AWAY);
+        world.chunks.pack(usize::MAX);
+        let whole = world.chunks.stored.values().filter(|stored| matches!(stored, Stored::Whole(_)));
+        assert_eq!(whole.count(), 0);
     }
 
     #[test]

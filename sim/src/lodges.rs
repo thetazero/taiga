@@ -572,11 +572,11 @@ fn rework_in(chunk: &mut Chunk, p: IVec3, work: Block) {
 }
 
 impl World {
-    /// Put what beavers did into a chunk that was just generated.
-    pub(crate) fn add_unmade(&mut self, pos: ChunkPos, chunk: &mut Chunk) {
-        for (p, block) in self.unmade.remove(&pos).into_iter().flatten() {
-            rework_in(chunk, p, block);
-        }
+    /// Put what beavers did into a chunk that was just generated. Returns whether there was any.
+    pub(crate) fn add_unmade(&mut self, pos: ChunkPos, chunk: &mut Chunk) -> bool {
+        let Some(work) = self.unmade.remove(&pos) else { return false };
+        work.into_iter().for_each(|(p, block)| rework_in(chunk, p, block));
+        true
     }
 
     /// Beavers change a block, whether it's loaded or not. Where there's no chunk yet, that's done once there is.
@@ -1073,6 +1073,23 @@ mod tests {
         assert!(lodges.home(pos).is_some());
         lodges.all.clear();
         assert!(builds(&mut lodges));
+    }
+
+    #[test]
+    fn trees_felled_before_there_was_a_chunk_are_known_to_be_gone_from_afar() {
+        let mut world = made::world(1, 1);
+        let land = world.land.clone();
+        let mut trees = (100..200).flat_map(|x| (100..110).map(move |z| (x, z)));
+        let tree = trees.find_map(|(x, z)| land.tree(x, z)).unwrap();
+        let pos = ChunkPos::of_block(tree.x, tree.z);
+        assert!(!world.chunks.exists(&pos));
+        for (p, block) in without_tree(land.tree_seed(), &tree, &PlaceSet::default()) {
+            world.rework(p, block);
+        }
+        world.make_chunk(pos);
+        world.survey(usize::MAX);
+        assert!(land.edits(0).contains(&pos) && land.tree_in(tree.x, tree.z).is_none());
+        assert_eq!(world.known_block(tree.foot()), Some(Block::Stump));
     }
 
     /// A lodge at a lake in deep winter, with the player by it, and its way in and out.

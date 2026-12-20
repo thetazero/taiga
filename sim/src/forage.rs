@@ -213,10 +213,15 @@ fn leftover(block: Block) -> Block {
     }
 }
 
+/// Whether it's tall grass, snow, or both in the same cell.
+fn is_grass_or_snow(block: Block) -> bool {
+    block.is_tall_grass() || block.lying_snow().is_some()
+}
+
 /// Whether something lies or grows on the ground without being what animals find there.
 fn is_over_plants(block: Block) -> bool {
     let is_tree = block.is_leaves() || block.is_log();
-    matches!(block, Block::Air | Block::ReedsTop) || is_tree || block.is_snow() || block.is_tall_grass()
+    matches!(block, Block::Air | Block::ReedsTop) || is_tree || is_grass_or_snow(block)
 }
 
 /// The plants in a chunk that animals eat, with those that are to grow back.
@@ -230,7 +235,7 @@ fn plants_in(seed: u32, pos: ChunkPos, chunk: &Chunk, taken: &Places<IVec3, Bloc
         if let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) {
             let p = corner + IVec3::new(x, y as i32, z);
             let over = column.get(y + 1).copied().unwrap_or(Block::Air);
-            let is_free = over == Block::Air || over.is_snow() || over.is_tall_grass();
+            let is_free = over == Block::Air || is_grass_or_snow(over);
             match column[y] {
                 block if block.is_browsed() || block.is_grazed() => plants.push(growth(p, block)),
                 block if block.is_grassy() && is_free && grass::grows(seed, p.x, p.z) => {
@@ -567,6 +572,22 @@ mod tests {
             sim.tick(&Input::default());
         }
         sim
+    }
+
+    #[test]
+    fn grass_under_snow_is_found_however_deep_it_is() {
+        let mut sim = made::sim(1, 1);
+        let grass = |sim: &Sim| {
+            let chunk = sim.world.known_chunk(ChunkPos::new(0, 0)).unwrap();
+            let plants = plants_in(1, ChunkPos::new(0, 0), &chunk, &Places::default());
+            plants.into_iter().filter(|g| g.block.is_tall_grass()).map(|g| g.p).collect::<Vec<_>>()
+        };
+        let before = grass(&sim);
+        assert!(!before.is_empty());
+        for snow in [Block::Snow2, Block::SnowyGrass1, Block::SnowyGrass7, Block::Snow] {
+            before.iter().for_each(|&p| sim.world.put(p, snow));
+            assert_eq!(grass(&sim), before, "{snow:?}");
+        }
     }
 
     #[test]

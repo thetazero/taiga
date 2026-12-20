@@ -475,8 +475,11 @@ impl World {
 
     /// A chunk was just generated, so there's one now.
     fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
-        self.add_unmade(pos, &mut made.chunk);
         self.land.add_made(pos, &mut made);
+        // Whoever guessed what's here from the seed, like the far view, is told of what beavers did as of an edit.
+        if self.add_unmade(pos, &mut made.chunk) {
+            self.unsurveyed.insert(pos);
+        }
         self.add_trees(pos, &made);
         self.chunks.add(pos, made.chunk);
     }

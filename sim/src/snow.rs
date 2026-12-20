@@ -1175,9 +1175,9 @@ mod tests {
     #[test]
     fn work_is_what_does_not_come_about_by_itself() {
         use Block::*;
-        for block in [Air, Stone, Dirt, Grass, Water, SpruceLog, SpruceLeaves, TallGrass1, Block::of_snow(3, true)] {
+        for block in [Air, Stone, Dirt, Grass, Water, SpruceLog, SpruceLeaves, TallGrass1, Block::of_snow(3)] {
             assert!(!is_work(block), "{block:?}");
         }
-        assert!([Planks, Torch, LarchTable].into_iter().all(is_work));
+        assert!([Planks, Torch, LarchTable, PackedSnow].into_iter().all(is_work));
     }
 }
