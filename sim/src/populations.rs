@@ -110,6 +110,12 @@ impl Populations {
         }
     }
 
+    /// How many of a kind there would be on loaded land if there was a place for them.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self, kind: Kind) -> usize {
+        self.waiting.iter().filter(|h| h.kind == kind).count()
+    }
+
     pub fn regions(&self) -> Option<&Regions> {
         self.regions.as_ref()
     }

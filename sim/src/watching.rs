@@ -208,6 +208,12 @@ fn report_what_animals_do() {
         }
     }
     println!("from day {}, {:.1} C", env("FROM", 0.3), sim.weather().outdoors(sim.player.pos));
+    for kind in Kind::ALL {
+        let waits = sim.populations.waiting(kind);
+        if waits > 0 {
+            println!("{waits} of {} should be here, but there's no place for them", kind.name());
+        }
+    }
     for (kind, w) in Kind::ALL.into_iter().zip(&kinds).filter(|(_, w)| w.all > 0.0) {
         let percent = |v: f64| 100.0 * v / w.all;
         print!("\n{} x{:.1}: food {:.2}, ", kind.name(), w.all / f64::from(seconds), w.food / w.all);
