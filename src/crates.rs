@@ -242,7 +242,7 @@ impl Lying {
             Item::Block(block) if !Model::of(item).is_flat => {
                 // Cubes are small, and other things big enough to tell what they are.
                 let is_cube = Model::of(item).size.min_element() > 0.99;
-                let (row, each) = if is_cube && block.in_spruce() != Block::Crate { (3, 0.24) } else { (2, 0.36) };
+                let (row, each) = if is_cube && !block.is_crate() { (3, 0.24) } else { (2, 0.36) };
                 let model = Model::of(item);
                 Lying::Stacked { row, high: 2, deep: row, size: model.size * each / model.longest }
             }

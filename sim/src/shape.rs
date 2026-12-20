@@ -141,7 +141,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             body.into_iter().chain(combs).collect()
         }
         // Its corners. The boards between them are a bit further in.
-        Block::Crate | Block::Chest | Block::StoneChest => {
+        Block::Crate | Block::Chest | Block::StoneChest | Block::StoneCrate => {
             vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))]
         }
         Block::SpiderEggs => spider_eggs(at),

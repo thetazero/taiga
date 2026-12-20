@@ -15,7 +15,6 @@ use taiga_sim::shape::{self, Beam, CROSS, Flap, Hung, Part, Steps};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::trapdoors::{LID, Trapdoor};
 use taiga_sim::water::FULL;
-use taiga_sim::wood::Wood;
 use taiga_sim::{Block, Chunk, ChunkPos, Item, World};
 
 #[repr(C)]
@@ -556,7 +555,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if let Some(bed) = block.bed() {
         return add_bed(mesh, blocks, origin, p, bed);
     }
-    if block.in_spruce() == Block::Crate || block.is_chest() {
+    if block.is_crate() || block.is_chest() {
         let base = (origin + p).as_vec3();
         return crate_or_chest(&mut mesh.solid, block, plain_light(blocks, p), |p| base + p);
     }
@@ -1065,32 +1064,41 @@ pub fn torch_boxes(out: &mut Vec<Vertex>, kind: TorchKind, lit: bool, light: Lit
 /// A crate or a chest, of its wood or of stone, from the corner of its cell.
 pub fn crate_or_chest(out: &mut Vec<Vertex>, block: Block, light: Lit, place: impl Fn(Vec3) -> Vec3) {
     let wood = block.wood().unwrap_or_default();
-    if block == Block::StoneChest {
+    let (sides, trim) = if block.is_stone_store() {
         // Dark enough to tell it from plain stone, also as small as it is in a slot.
-        chest_boxes(out, textures::layer(block, 0), (textures::layer(Block::Slate, 0), 0.6), light, place);
-    } else if block.is_chest() {
-        chest_boxes(out, textures::layer(wood.planks(), 0), (textures::trim(wood), 1.0), light, place);
+        (textures::layer(block, 0), (textures::layer(Block::Slate, 0), 0.6))
     } else {
-        crate_boxes(out, wood, light, place);
+        (textures::layer(wood.planks(), 0), (textures::trim(wood), 1.0))
+    };
+    if block.is_chest() {
+        chest_boxes(out, sides, trim, light, place);
+    } else {
+        crate_boxes(out, sides, trim, light, place);
     }
 }
 
-/// A box of boards, with a rim around the top. What's in it is drawn by `crates.rs`.
-fn crate_boxes(out: &mut Vec<Vertex>, wood: Wood, light: Lit, place: impl Fn(Vec3) -> Vec3) {
-    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, shade: f32| {
-        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(shade), &place);
+/// A box with a rim around the top: what its sides are of, and then its posts, with how light those are. What's in it
+/// is drawn by `crates.rs`.
+fn crate_boxes(
+    out: &mut Vec<Vertex>,
+    sides: u16,
+    (posts, shade): (u16, f32),
+    light: Lit,
+    place: impl Fn(Vec3) -> Vec3,
+) {
+    let mut add = |min: [f32; 3], max: [f32; 3], layer: u16, by: f32| {
+        add_box(out, Vec3::from(min), Vec3::from(max), layer, light.times(by), &place);
     };
-    let (boards, posts) = (textures::layer(wood.planks(), 0), textures::trim(wood));
     // Not quite at the edge, where the sides of snow are.
     let (a, b, thick) = (0.03, 0.97, 0.08);
-    add([a + 0.01, 0.5, a + 0.01], [b - 0.01, crates::BOTTOM, b - 0.01], boards, 0.75);
+    add([a + 0.01, 0.5, a + 0.01], [b - 0.01, crates::BOTTOM, b - 0.01], sides, 0.75);
     for (from, to) in [(a, a + thick), (b - thick, b)] {
         // Not quite as low as the posts.
-        add([from, 0.002, a], [to, 0.97, b], boards, 1.0);
-        add([a + thick, 0.002, from], [b - thick, 0.97, to], boards, 1.0);
+        add([from, 0.002, a], [to, 0.97, b], sides, 1.0);
+        add([a + thick, 0.002, from], [b - thick, 0.97, to], sides, 1.0);
         for (from_z, to_z) in [(a, a + thick), (b - thick, b)] {
             let grow = 0.02;
-            add([from - grow, 0.0, from_z - grow], [to + grow, 0.99, to_z + grow], posts, 1.1);
+            add([from - grow, 0.0, from_z - grow], [to + grow, 0.99, to_z + grow], posts, 1.1 * shade);
         }
     }
 }

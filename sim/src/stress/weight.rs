@@ -46,6 +46,7 @@ impl Block {
                 | Crate
                 | Chest
                 | StoneChest
+                | StoneCrate
                 | Bellows
                 | Rack
                 | OpenGate

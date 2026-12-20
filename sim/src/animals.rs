@@ -1842,7 +1842,7 @@ impl Sim {
 
     /// The food around a rat.
     fn stores_near(&self, rat: Point) -> PlaceSet<IVec3> {
-        let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
+        let stores = self.crates.keys().copied().filter(|p| self.stored_feeds_rats(*p).is_some());
         let chests = self.chests.keys().copied().filter(|p| self.chest_feeds_rats(*p).is_some());
         let tables = self.tables.iter().filter(|(_, laid)| laid.food().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
@@ -1899,7 +1899,7 @@ impl Sim {
         }
         let next = next?;
         let to = toward(rat, next);
-        if let Some(item) = self.crates.get(&next).map(|s| s.item).filter(|item| item.keeps().is_some()) {
+        if let Some(item) = self.stored_feeds_rats(next) {
             rat.turn_to(to);
             if self.finishes_piece(rat, item) {
                 self.lose_stored(Holder::Block(next));
@@ -2534,17 +2534,28 @@ mod tests {
     }
 
     #[test]
-    fn a_rat_eats_out_of_a_wooden_chest_beside_it_but_not_out_of_a_stone_one() {
-        for (block, eats) in [(Block::Chest, true), (Block::BirchChest, true), (Block::StoneChest, false)] {
+    fn a_rat_eats_out_of_wooden_chests_and_crates_beside_it_but_not_out_of_stone_ones() {
+        let of_wood = [Block::Chest, Block::BirchChest, Block::Crate].map(|block| (block, true));
+        let of_stone = [Block::StoneChest, Block::StoneCrate].map(|block| (block, false));
+        for (block, eats) in of_wood.into_iter().chain(of_stone) {
             let mut sim = made::sim(1, 1);
             let mut rat = Animal::at(Kind::Rat, sim.player.pos);
             rat.food = 0.1;
             let p = rat.pos.floor().as_ivec3() + IVec3::X;
             sim.world.set(p, block);
-            let mut chest = crate::Chest::default();
-            chest.items.add(Item::Turnip, 5);
-            sim.chests.insert(p, chest);
-            let left = |sim: &Sim| sim.chests[&p].items.count(Item::Turnip);
+            if block.is_chest() {
+                let mut chest = crate::Chest::default();
+                chest.items.add(Item::Turnip, 5);
+                sim.chests.insert(p, chest);
+            } else {
+                let mut stored = crate::food::Stored::new(Item::Turnip);
+                stored.pile.add(crate::food::Batch { rot: 0.0, count: 5 });
+                sim.crates.insert(p, stored);
+            }
+            let left = |sim: &Sim| match sim.chests.get(&p) {
+                Some(chest) => chest.items.count(Item::Turnip),
+                None => sim.crates[&p].pile.count(),
+            };
             // It takes a while to eat a piece.
             for _ in 0..10_000 {
                 if left(&sim) < 5 {

@@ -14,8 +14,8 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
-    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
-    Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
+    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory, Item, Metal,
+    OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -848,13 +848,15 @@ fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Ope
 
 /// What's in the open chest, and how heavy that is.
 fn chest(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
-    let Some(chest) = seen.chest() else { return };
+    if seen.chest().is_none() {
+        return;
+    }
     let first = layout.slot(CHEST_FROM);
     let (corner, size) = layout.slots_panel(CHEST_FROM, CHEST_SLOTS);
     ui.boxed(corner, size, None, PANEL);
     ui.text(first.x, first.y - 13.0, "Chest", WHITE);
     let right = first.x + HOTBAR as f32 * SLOT - 2.0;
-    let filled = (chest.weight() / CHEST_HOLDS).min(1.0);
+    let filled = seen.chest_filled();
     let color = if filled > 0.99 { RED } else { GRAY };
     ui.text(right - AGE_BAR.x - 6.0 - 6.0 * LETTER, first.y - 13.0, "Weight", WHITE);
     bar(ui, Vec2::new(right - AGE_BAR.x, first.y - 12.0), filled, color);

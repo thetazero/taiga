@@ -6,9 +6,7 @@ use crate::settings::Identity;
 use glam::{IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use taiga_sim::{
-    Block, CHEST_HOLDS, Chest, DAY, Inventory, Item, LOAD_RADIUS, Player, PlayerId, Rules, Sim, Vitals, kept,
-};
+use taiga_sim::{Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Player, PlayerId, Rules, Sim, Vitals, kept};
 
 pub const USAGE: &str = "\
        taiga edit (--save FILE | --seed SEED) [--out FILE] [--player ID] --script FILE
@@ -302,8 +300,8 @@ fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String
             let mut chest = Chest::default();
             items.into_iter().try_for_each(|(count, item)| add(&mut chest.items, item, count))?;
             let weight = chest.items.weight();
-            if weight > CHEST_HOLDS {
-                return Err(format!("that weighs {weight:.1}, and a chest holds {CHEST_HOLDS}"));
+            if weight > kind.capacity() {
+                return Err(format!("that weighs {weight:.1}, and a {} holds {}", kind.name(), kind.capacity()));
             }
             put(sim, o + p, kind);
             sim.chests.insert(o + p, chest);
