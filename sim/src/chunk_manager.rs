@@ -385,7 +385,7 @@ impl Sim {
     /// Tell all who listen what happened to chunks.
     pub(crate) fn tell_of_chunks(&mut self) {
         let events = self.world.chunks.take_events();
-        let listeners: [&mut dyn ChunkListener; 1] = [&mut self.ways];
+        let listeners: [&mut dyn ChunkListener; 2] = [&mut self.ways, &mut self.populations];
         for listener in listeners {
             listener.hear(&events);
         }

@@ -37,7 +37,7 @@ const _: () = assert!(CHUNKS % SIDE == 0);
 
 pub const YEAR_DAYS: usize = (YEAR / DAY) as usize;
 /// How many steps a day is worked out in.
-const STEPS: usize = 8;
+pub(crate) const STEPS: usize = 8;
 const STEP: f32 = 1.0 / STEPS as f32;
 /// How many days of summer it takes for a food source to grow as much as there can be of it, and how many a year has, about.
 const GROWS_BACK: f32 = 8.0;
@@ -97,6 +97,8 @@ pub struct Regions {
     next_tag: u32,
     random: Random,
     pub day: usize,
+    /// How many steps passed while it was played.
+    steps: usize,
     /// The chunks that are loaded: see `real`.
     real: HashSet<usize>,
     /// What each kind ate of each food source and kind so far, in kcal, for each band of `BAND` rows of squares: see `ate`.
@@ -153,7 +155,11 @@ fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Ve
 impl Regions {
     /// Those of a new world.
     pub fn new(land: &Land) -> Self {
-        let ways = Ways::guess(land);
+        Self::on(land, Ways::guess(land))
+    }
+
+    /// Those of a new world where animals can go here.
+    pub fn on(land: &Land, ways: Ways) -> Self {
         let fits = lie::fits(land, &ways);
         let mut regions = Self::of(ways, fits);
         regions.random = Random(land.seed.wrapping_mul(0x9E37_79B9));
@@ -186,6 +192,7 @@ impl Regions {
             next_tag: 0,
             random: Random(1),
             day: 0,
+            steps: 0,
             real: HashSet::default(),
             ate: vec![0.0; BANDS * KINDS.len() * ALL],
         }
@@ -326,6 +333,11 @@ impl Regions {
         self.all.iter().filter(|r| r.has_any(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
+    /// The same with the rest of those of which there's less than one, which is only good for telling whether any got lost.
+    pub fn count_all(&self, kind: usize) -> f64 {
+        self.all.iter().filter(|r| r.suits(kind)).map(|r| f64::from(r.count(kind))).sum()
+    }
+
     /// What was eaten since this was last asked, as in which band of rows, which kind ate it, what, and how much in kcal.
     fn take_ate(&mut self) -> Vec<(usize, usize, usize, f64)> {
         let ate = std::mem::take(&mut self.ate);
@@ -337,31 +349,48 @@ impl Regions {
     /// Let a day pass.
     pub fn pass(&mut self) {
         let day = self.day % YEAR_DAYS;
-        for _ in 0..STEPS {
-            self.fish_from_land(false);
-            let grows = &self.grows;
-            let threads = self.all.len().div_ceil(THREADS).max(1);
-            let ate: Vec<_> = std::thread::scope(|scope| {
-                let some = self.all.chunks_mut(threads).map(|some| {
-                    scope.spawn(move || {
-                        let mut ate = vec![0.0; BANDS * KINDS.len() * ALL];
-                        for region in some {
-                            let first = region.row() / BAND * KINDS.len() * ALL;
-                            region.pass(grows[region.row()][day], |k, what, kcal| {
-                                ate[first + k * ALL + what] += f64::from(kcal);
-                            });
-                        }
-                        ate
-                    })
-                });
-                some.collect::<Vec<_>>().into_iter().map(|t| t.join().expect("it's only sums")).collect()
-            });
-            ate.iter().for_each(|ate| self.ate.iter_mut().zip(ate).for_each(|(all, some)| *all += some));
-            self.fish_from_land(true);
-            self.flow();
+        (0..STEPS).for_each(|_| self.live(day));
+        self.end_day();
+    }
+
+    /// Let one of the `STEPS` of a day pass, up to this time.
+    pub fn pass_step(&mut self, time: f64) {
+        self.live((time.rem_euclid(YEAR) / DAY) as usize % YEAR_DAYS);
+        self.steps += 1;
+        if self.steps.is_multiple_of(STEPS) {
+            self.day = (time / DAY) as usize;
+            self.move_herds();
         }
+    }
+
+    fn end_day(&mut self) {
         self.day += 1;
         self.move_herds();
+    }
+
+    /// What happens in a step, on a day of the year.
+    fn live(&mut self, day: usize) {
+        self.fish_from_land(false);
+        let grows = &self.grows;
+        let threads = self.all.len().div_ceil(THREADS).max(1);
+        let ate: Vec<_> = std::thread::scope(|scope| {
+            let some = self.all.chunks_mut(threads).map(|some| {
+                scope.spawn(move || {
+                    let mut ate = vec![0.0; BANDS * KINDS.len() * ALL];
+                    for region in some {
+                        let first = region.row() / BAND * KINDS.len() * ALL;
+                        region.pass(grows[region.row()][day], |k, what, kcal| {
+                            ate[first + k * ALL + what] += f64::from(kcal);
+                        });
+                    }
+                    ate
+                })
+            });
+            some.collect::<Vec<_>>().into_iter().map(|t| t.join().expect("it's only sums")).collect()
+        });
+        ate.iter().for_each(|ate| self.ate.iter_mut().zip(ate).for_each(|(all, some)| *all += some));
+        self.fish_from_land(true);
+        self.flow();
     }
 
     /// Those on land find the fish in the water that touches it, as if they were spread over both. Before they eat, that's

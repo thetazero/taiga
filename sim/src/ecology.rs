@@ -14,6 +14,7 @@ use crate::lodges::{Lodges, Search};
 use crate::nests::{Egg, HATCHES, Nest};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
+use crate::populations::is_number;
 use crate::snow::{Past, settled};
 use crate::species::{Food, Site};
 use crate::torus::wrap_cell;
@@ -905,7 +906,7 @@ impl Ecology {
                     self.arrive(Kind::CaveSpider, nest.middle(), food, false);
                 }
             }
-            for (kind, count) in Kind::ALL.into_iter().zip(counts) {
+            for (kind, count) in Kind::ALL.into_iter().zip(counts).filter(|k| !is_number(k.0)) {
                 let group = kind.group();
                 // Spread evenly, so that no land has none by chance.
                 let owed = &mut owed[kind as usize];
@@ -1629,7 +1630,7 @@ impl Ecology {
                     continue;
                 }
                 for (kind, count) in Kind::ALL.into_iter().zip(counts) {
-                    if kind.lives_in_caves() || !kind.multiplies() {
+                    if kind.lives_in_caves() || !kind.multiplies() || is_number(kind) {
                         continue;
                     }
                     // It's asleep.

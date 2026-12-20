@@ -25,6 +25,7 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, c
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
+use crate::populations::is_number;
 use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
@@ -78,7 +79,7 @@ const SHARES: f32 = 16.0;
 const GONE: f32 = 90.0;
 const COMES: f32 = 80.0;
 /// But they don't turn up closer than this.
-const TURNS_UP: f32 = 24.0;
+pub(crate) const TURNS_UP: f32 = 24.0;
 /// Ticks between looking for those that came close.
 const COMES_TICKS: u32 = 30;
 /// Ticks between bringing what they ate elsewhere up to date, in a few chunks.
@@ -1347,6 +1348,7 @@ impl Sim {
 
     pub(crate) fn tick_animals(&mut self) {
         if self.animals.spawning {
+            self.tick_numbers();
             self.tick_populations();
             self.raise_walkers();
         }
@@ -1510,7 +1512,7 @@ impl Sim {
             }
             // The land around tame ones stays loaded. Others that don't live as populations only live here.
             let gone = if a.kind == Kind::IceDragon { sees_dragons } else { GONE };
-            let stays = a.life.tame || !a.kind.multiplies() || crowd.distance(a.pos.xz()) < gone;
+            let stays = a.life.tame || !a.kind.multiplies() || is_number(a.kind) || crowd.distance(a.pos.xz()) < gone;
             if !stays && spawning {
                 // What flies gets to where it's going: a goose isn't left on land.
                 let r = a.roamer();
@@ -2329,7 +2331,9 @@ impl Sim {
         let mother = self.animals.living().find(|a| r.life.is_young() && a.life.id > 0 && a.life.id == r.life.mother);
         let mother = mother.map(|m| (m.pos.xz(), m.home));
         let from = mother.map_or(r.pos, |m| m.0);
-        if players.distance(from) > COMES {
+        // It was just born.
+        let anywhere = is_number(r.kind);
+        if players.distance(from) > COMES && !anywhere {
             return false;
         }
         let random = &mut self.animals.random;
@@ -2337,7 +2341,7 @@ impl Sim {
         let heading = random.between(0.0, std::f32::consts::TAU);
         let at = from + offset;
         let distance = players.distance(at);
-        if !(TURNS_UP..GONE).contains(&distance) {
+        if !(TURNS_UP..GONE).contains(&distance) && !anywhere {
             return false;
         }
         let place = match r.kind.swims() {
