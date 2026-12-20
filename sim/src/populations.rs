@@ -3,11 +3,11 @@
 use crate::animals::{Animal, Kind, TURNS_UP};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
+use crate::ecology::newcomer;
 use crate::regions::Regions;
 use crate::regions::real::Head;
 use crate::ways::WaysNow;
-use crate::young::Life;
-use crate::{DAY, Land, Point, Sim};
+use crate::{DAY, Land, Sim};
 use glam::Vec2;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -17,7 +17,22 @@ const SPOTS: usize = 8;
 
 /// Whether those of a kind that aren't on loaded land are numbers. The rest still live in `ecology`.
 pub(crate) fn is_number(kind: Kind) -> bool {
-    matches!(kind, Kind::Hare)
+    matches!(
+        kind,
+        Kind::Hare
+            | Kind::Deer
+            | Kind::Wolf
+            | Kind::Bear
+            | Kind::Rat
+            | Kind::Chipmunk
+            | Kind::Grouse
+            | Kind::Jay
+            | Kind::GreatTit
+            | Kind::Owl
+            | Kind::Eagle
+            | Kind::Perch
+            | Kind::Pike
+    )
 }
 
 /// The animals of a whole world that's being played.
@@ -98,7 +113,7 @@ impl ChunkListener for Populations {
 
 impl Animal {
     fn head(&self) -> Head {
-        Head { kind: self.kind, at: self.pos.xz(), herd: None, grown: self.life.grown_up() }
+        Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown: self.life.grown_up() }
     }
 
     fn chunk(&self) -> ChunkPos {
@@ -143,16 +158,13 @@ impl Sim {
             let random = &mut self.animals.random;
             let other = corner + Vec2::new(random.next(), random.next()) * SIZE as f32;
             let at = if i == 0 { head.at } else { other.into() };
-            let yaw = random.between(0.0, std::f32::consts::TAU);
             if players.distance(at) < TURNS_UP {
                 continue;
             }
-            let Some(pos) = self.world.place_to_stand(Point::from(at.with_y(0.0))) else { continue };
-            let life = Life::grown(head.kind, at);
-            let mut new = Animal::at(head.kind, pos);
-            (new.yaw, new.heading, new.life) = (yaw, yaw, life);
-            if new.body().touched(&self.world).is_empty() {
-                return Some(new);
+            let new = newcomer(head.kind, at, self.time, random);
+            if let Some(mut animal) = self.give_place(&new, at, None) {
+                animal.herd = head.herd;
+                return Some(animal);
             }
         }
         None
@@ -184,43 +196,43 @@ mod tests {
         sim.tick_numbers();
     }
 
-    /// In a real world, with real regions, which takes a while: `cargo test --release report_hares -- --ignored --nocapture`.
+    /// In a real world, with real regions, which takes a while:
+    /// `cargo test --release report_accounts -- --ignored --nocapture`.
     #[test]
     #[ignore = "it's a report"]
-    fn report_hares() {
+    fn report_accounts() {
         let mut sim = Sim::new(1, crate::LOAD_RADIUS);
-        let start = std::time::Instant::now();
         sim.populations.set(Regions::new(&sim.world.land), &sim.world.chunks);
-        println!("regions after {:.1} s", start.elapsed().as_secs_f32());
         go(&mut sim, 0.0);
-        println!("at the start: {:?}", count(&sim, Kind::Hare));
+        let kinds: Vec<_> = Kind::ALL.into_iter().filter(|k| is_number(*k)).collect();
+        let all = |sim: &Sim| kinds.iter().map(|k| count(sim, *k)).collect::<Vec<_>>();
         let start = std::time::Instant::now();
-        const TICKS: u32 = 1800;
+        const TICKS: u32 = 1200;
         for _ in 0..TICKS {
             sim.vitals = Default::default();
             sim.tick(&Input::default());
         }
-        println!(
-            "{:.2} ms a tick, now {:?}",
-            start.elapsed().as_secs_f32() * 1000.0 / TICKS as f32,
-            count(&sim, Kind::Hare)
-        );
+        println!("{:.2} ms a tick", start.elapsed().as_secs_f32() * 1000.0 / TICKS as f32);
         go(&mut sim, 0.0);
-        let before = count(&sim, Kind::Hare);
-        let mut killed = 0;
+        let before = all(&sim);
+        let mut killed = vec![0.0; kinds.len()];
         sim.animals.all.retain(|a| {
-            let kill = a.kind == Kind::Hare && killed < 10;
-            killed += usize::from(kill);
-            !kill
+            let Some(k) = kinds.iter().position(|k| *k == a.kind).filter(|k| killed[*k] < 10.0) else { return true };
+            killed[k] += f64::from(a.life.grown_up());
+            false
         });
-        println!("killed {killed} of {before:?}: {:?}", count(&sim, Kind::Hare));
+        let real = |sim: &Sim| all(sim).into_iter().map(|c| c.1).collect::<Vec<_>>();
+        let here = real(&sim);
         go(&mut sim, 2000.0);
-        println!("2 km away: {:?}", count(&sim, Kind::Hare));
+        let there = real(&sim);
         go(&mut sim, 0.0);
-        let after = count(&sim, Kind::Hare);
-        println!("back: {after:?}");
-        let all = |c: (f64, usize)| c.0 + c.1 as f64;
-        // The young count for less.
-        println!("missing: {:.2}", all(before) - all(after));
+        let after = all(&sim);
+        println!("{:12} {:>9} {:>6} {:>6} {:>6} {:>8}", "", "numbers", "real", "2 km", "killed", "missing");
+        for (k, kind) in kinds.iter().enumerate() {
+            let sum = |c: (f64, usize)| c.0 + c.1 as f64;
+            let missing = sum(before[k]) - sum(after[k]);
+            let (numbers, real) = (before[k].0, here[k] + killed[k] as usize);
+            println!("{:12} {numbers:>9.0} {real:>6} {:>6} {:>6} {missing:>8.2}", kind.name(), there[k], killed[k]);
+        }
     }
 }

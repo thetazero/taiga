@@ -36,7 +36,8 @@ use crate::walker;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
 use crate::{
-    Block, Boat, DAY, Drop, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish, heading, load, salmon,
+    Block, Boat, DAY, Drop, Flat, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish, heading, load,
+    salmon,
 };
 use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -551,6 +552,8 @@ impl Kind {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Animal {
     pub kind: Kind,
+    /// The `Herd::tag` of its herd, if it's in one.
+    pub(crate) herd: Option<u32>,
     /// What others know it by, once it isn't 0.
     pub(crate) tag: u32,
     /// The middle of its bottom.
@@ -793,6 +796,7 @@ impl Animal {
         let pos = pos + Vec3::Y * GAP;
         Self {
             kind,
+            herd: None,
             tag: 0,
             pos,
             previous_pos: pos,
@@ -2338,12 +2342,19 @@ impl Sim {
         }
         let random = &mut self.animals.random;
         let offset = Vec2::new(random.between(-5.0, 5.0), random.between(-5.0, 5.0));
-        let heading = random.between(0.0, std::f32::consts::TAU);
         let at = from + offset;
         let distance = players.distance(at);
         if !(TURNS_UP..GONE).contains(&distance) && !anywhere {
             return false;
         }
+        let Some(animal) = self.give_place(r, at, mother.and_then(|m| m.1)) else { return false };
+        self.animals.all.push(animal);
+        true
+    }
+
+    /// An animal as it is about this place, if there's room. `home` is where its mother lives.
+    pub(crate) fn give_place(&mut self, r: &Roamer, at: Flat, home: Option<IVec3>) -> Option<Animal> {
+        let heading = self.animals.random.between(0.0, std::f32::consts::TAU);
         let place = match r.kind.swims() {
             true => self.world.place_to_swim(at, &mut self.animals.random),
             false => self.world.place_to_stand(at.with_y(0.0)).or_else(|| match r.kind {
@@ -2351,13 +2362,13 @@ impl Sim {
                 _ => None,
             }),
         };
-        let Some(pos) = place else { return false };
+        let Some(pos) = place else { return None };
         let random = &mut self.animals.random;
         let pos = match r.kind {
             // Only where there are old trees.
             Kind::Owl => match self.world.roost(Kind::Owl, pos, random) {
                 Some(roost) => roost,
-                None => return false,
+                None => return None,
             },
             Kind::Goose => pos,
             // Chicks can't have got up there.
@@ -2374,14 +2385,14 @@ impl Sim {
         let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, carries, ..new };
         // Big ones don't fit everywhere.
         if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
-            return false;
+            return None;
         }
         // It's been in its burrow for a while.
         animal.keeps_in = self.is_too_cold_out(kind, pos);
         let tired = animal.is_tired(self.hour());
         if kind.sleeps_in_burrow(hibernating)
             && (hibernating || tired)
-            && let Some((home, bed)) = match mother.and_then(|m| m.1).filter(|_| animal.shares_den()) {
+            && let Some((home, bed)) = match home.filter(|_| animal.shares_den()) {
                 Some(home) => self.place_in(home),
                 None => self.settle(kind, pos),
             }
@@ -2403,8 +2414,7 @@ impl Sim {
         {
             (animal.den, animal.pos, animal.previous_pos) = (Some(den), bed, bed);
         }
-        self.animals.all.push(animal);
-        true
+        Some(animal)
     }
 }
 

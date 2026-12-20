@@ -656,6 +656,20 @@ fn usual(time: f64) -> ([f32; KINDS], f32, f32) {
     (counts, mix(a.2, b.2), mix(a.3, b.3))
 }
 
+/// A grown one that turns up somewhere, as fed as they usually are at that time of year.
+pub(crate) fn newcomer(kind: Kind, pos: Flat, time: f64, random: &mut Random) -> Roamer {
+    let winter = kind.hibernates() && season(time) == Season::Winter;
+    let hibernating = winter && random.next() < USUALLY_FAT;
+    let food = match kind {
+        Kind::Bear if hibernating || !winter => usual_fat(time),
+        _ if hibernating => kind.species().hibernates.as_ref().map_or(1.0, |h| h.fat),
+        _ => usual(time).2,
+    };
+    let food = (food + random.between(-0.2, 0.2)).clamp(0.1, 1.0);
+    let life = Life::grown(kind, pos);
+    Roamer { kind, pos, food, health: kind.health(), hibernating, life, near: None, carries: None }
+}
+
 /// Whether animals have young: in spring and summer, or only in spring.
 fn breeds(kind: Kind, time: f64) -> bool {
     let day = day_of_year(time);
