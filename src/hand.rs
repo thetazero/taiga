@@ -66,7 +66,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
         return out;
     }
     let eye = sim.eye(t);
-    let lit = Lit::at(sim, lights, eye.floor().as_ivec3(), eye.raw());
+    let lit = Lit::someone(sim, lights, eye.raw());
     // How wide the sleeve is, and what it's of.
     let sleeve = match figure::worn(&sim.inventory, 1) {
         Some(WARM_FUR) => (0.096, WARM_FUR),

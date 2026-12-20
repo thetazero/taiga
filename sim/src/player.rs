@@ -514,6 +514,11 @@ mod tests {
     use super::*;
     use crate::made;
 
+    /// How far north of the middle someone got.
+    fn north(player: &Player) -> f32 {
+        -(player.pos - Point::from(Vec3::ZERO)).z
+    }
+
     /// Three blocks of this snow from z = -2 on, on bare stone, and someone in front of it who looks at it.
     fn before_a_drift(snow: Block) -> (World, Player, f32) {
         let mut world = made::world(1, 1);
@@ -533,7 +538,7 @@ mod tests {
         let (world, mut player, floor) = before_a_drift(Block::Snow);
         let forward = Input { walk: Vec2::Y, ..Input::default() };
         (0..150).for_each(|_| player.tick(&world, &forward));
-        assert!(player.pos.raw().z < -2.0 && (player.pos.y - floor - 3.0).abs() < 0.02, "{}", player.pos);
+        assert!(north(&player) > 2.0 && (player.pos.y - floor - 3.0).abs() < 0.02, "{}", player.pos);
         let stands = player.pos.y;
         (0..30).for_each(|_| player.tick(&world, &Input::default()));
         assert_eq!(player.pos.y, stands);
@@ -552,7 +557,7 @@ mod tests {
     fn packed_snow_stops_them() {
         let (world, mut player, floor) = before_a_drift(Block::PackedSnow);
         (0..150).for_each(|_| player.tick(&world, &Input { walk: Vec2::Y, jump: true, ..Input::default() }));
-        assert!(player.pos.raw().z > -1.0 && player.pos.y < floor + 2.0, "{}", player.pos);
+        assert!(north(&player) < 1.0 && player.pos.y < floor + 2.0, "{}", player.pos);
     }
 
     #[test]
@@ -562,7 +567,7 @@ mod tests {
             world.set(IVec3::new(x, floor as i32 + 2, z), Block::Planks);
         }
         (0..240).for_each(|_| player.tick(&world, &Input { walk: Vec2::Y, ..Input::default() }));
-        assert!(player.pos.raw().z < -3.0 && player.pos.y < floor + 0.25, "{}", player.pos);
+        assert!(north(&player) > 3.0 && player.pos.y < floor + 0.25, "{}", player.pos);
     }
 
     /// Whether a swimmer who holds forward and jump gets out of a pool. `up` is how many blocks its banks are above the

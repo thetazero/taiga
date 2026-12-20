@@ -370,6 +370,11 @@ impl World {
         self.snow_at(p).is_some_and(|(layers, packed)| !packed && at.y - at.y.floor() < f32::from(layers) / 8.0)
     }
 
+    /// The first cell from here up that isn't full of loose snow. What's seen of someone in the snow is lit as it is there.
+    pub fn over_loose_snow(&self, p: IVec3) -> IVec3 {
+        (0..).map(|up| p + IVec3::Y * up).find(|&p| !self.is_full_of_loose_snow(p)).unwrap_or(p)
+    }
+
     /// Whether whoever wades through the loose snow in a cell can be all the way down in it.
     pub(crate) fn is_full_of_loose_snow(&self, p: IVec3) -> bool {
         self.floats_at(p, 0).is_some_and(|height| height >= 1.0)
@@ -1046,6 +1051,18 @@ impl World {
 mod tests {
     use super::*;
     use crate::made;
+
+    #[test]
+    fn someone_in_loose_snow_is_lit_as_over_it() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let deep = IVec3::new(3, made::GROUND + 20, 3);
+        for (up, block) in [(0, Block::Snow), (1, Block::Snow), (2, Block::Snow3)] {
+            world.set(deep + IVec3::Y * up, block);
+        }
+        assert_eq!(world.over_loose_snow(deep), deep + IVec3::Y * 2);
+        assert_eq!(world.over_loose_snow(deep + IVec3::Y * 3), deep + IVec3::Y * 3);
+    }
 
     /// Whatever there was at first, also if it got as deep as it can, and settled after that.
     #[test]

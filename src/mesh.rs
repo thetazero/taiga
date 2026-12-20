@@ -69,6 +69,13 @@ impl Lit {
         Self { shade: if sim.world.sees_sky(cell) { 1.0 } else { 0.8 }, level: lights.at(light_at) }
     }
 
+    /// What someone who's at a point is lit by, who may be in loose snow.
+    pub fn someone(sim: &Sim, lights: &Lights, at: Vec3) -> Self {
+        let cell = at.floor().as_ivec3();
+        let over = sim.world.over_loose_snow(cell);
+        Self::at(sim, lights, over, at + (over - cell).as_vec3())
+    }
+
     pub fn times(self, shade: f32) -> Self {
         Self { shade: self.shade * shade, ..self }
     }
