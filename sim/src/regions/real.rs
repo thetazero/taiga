@@ -40,6 +40,8 @@ const REAL: [Kind; KINDS.len()] = [
 ];
 /// Of how many that could live in a chunk where one likes it best, how many are where it doesn't like it.
 const PASSING: f32 = 0.01;
+/// How far off one gets to where it can live, in chunks, if it was somewhere else when it became a number.
+const NEAR: i32 = 12;
 /// How far animals wander in a step of `Regions`, in blocks, so how many cross the edge of loaded land.
 const WANDERS: f32 = 40.0;
 
@@ -116,7 +118,7 @@ impl Regions {
 
     /// A chunk loaded: these are real from now on. If what's in it is real already, that's none. `is_it` tells which
     /// kinds do that.
-    pub fn load(&mut self, pos: ChunkPos, is_it: fn(Kind) -> bool) -> Vec<Head> {
+    pub fn load(&mut self, pos: ChunkPos, is_it: impl Fn(Kind) -> bool) -> Vec<Head> {
         let i = index(pos.x, pos.z);
         if self.fits.len() <= i || self.real.contains(&i) {
             return Vec::new();
@@ -136,6 +138,23 @@ impl Regions {
         }
         self.real.insert(i);
         self.count_chunk(i, true);
+        heads
+    }
+
+    /// More kinds become real in a chunk that's loaded, as those that were away for winter.
+    pub fn join(&mut self, pos: ChunkPos, is_it: impl Fn(Kind) -> bool) -> Vec<Head> {
+        let i = index(pos.x, pos.z);
+        let mut heads = Vec::new();
+        if !self.real.contains(&i) {
+            return heads;
+        }
+        for kind in (0..KINDS.len()).filter(|k| is_it(REAL[*k])) {
+            let Some(region) = self.region_of(kind, i) else { continue };
+            let likes = self.likes(kind, i);
+            let about = self.all[region].count(kind) * likes / (self.all[region].room[kind].max(0.0) + likes);
+            let count = whole(about, self.random.next());
+            self.take(kind, region, i, count, &mut heads);
+        }
         heads
     }
 
@@ -170,10 +189,12 @@ impl Regions {
     pub fn leave(&mut self, head: Head) {
         let Some(kind) = number(head.kind) else { return };
         let pos = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
-        // Those by the shore may just be on the wrong side of it.
-        let near = |i: usize| super::beside(i).into_iter().find_map(|i| self.region_of(kind, i));
-        let i = index(pos.x, pos.z);
-        let Some(region) = self.region_of(kind, i).or_else(|| near(i)) else { return };
+        // Those by the shore may just be on the wrong side of it, and those in caves under a lake.
+        let near = |far: i32| {
+            let around = (-far..=far).flat_map(|x| (-far..=far).map(move |z| index(pos.x + x, pos.z + z)));
+            around.filter_map(|i| self.region_of(kind, i)).next()
+        };
+        let Some(region) = (0..=NEAR).find_map(near) else { return };
         // Those of a herd are where it is, which may be elsewhere by now.
         let region = match herds::is_in_herds(kind) {
             true => self.give_to_herd(kind, region, head.herd, head.grown),
@@ -185,7 +206,7 @@ impl Regions {
 
     /// Those that come from other land to the edge of what's loaded in a step of `Regions`: as many as would leave it if
     /// there were as many there.
-    pub fn arrivals(&mut self, is_it: fn(Kind) -> bool) -> Vec<Head> {
+    pub fn arrivals(&mut self, is_it: impl Fn(Kind) -> bool) -> Vec<Head> {
         let mut heads = Vec::new();
         let mut real: Vec<_> = self.real.iter().copied().collect();
         real.sort_unstable();

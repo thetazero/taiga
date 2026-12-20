@@ -125,6 +125,9 @@ pub struct Flock {
     speed: f32,
     /// How high it flies.
     cruise: f32,
+    /// Whether they're of those that live in the world, and not just passing by.
+    #[serde(skip)]
+    pub(crate) lives_here: bool,
     /// The water where it lands, if it does.
     goal: Option<Point>,
     until_call: f32,
@@ -134,6 +137,7 @@ impl Flock {
     /// What a client elsewhere is told of one.
     pub(crate) fn seen(geese: Vec<Animal>) -> Self {
         Self {
+            lives_here: false,
             geese,
             lead: Vec3::ZERO.into(),
             heading: Vec2::ZERO,
@@ -150,7 +154,7 @@ impl Flock {
             // They don't all beat their wings at once.
             goose.airborne = 1.0 + (i as f32 * 0.77).fract();
         }
-        Self { geese, lead, heading, speed, cruise: lead.y, goal, until_call: 0.0 }
+        Self { geese, lead, heading, speed, cruise: lead.y, goal, until_call: 0.0, lives_here: false }
     }
 
     /// Where one flies, in a V.
@@ -306,6 +310,9 @@ impl Sim {
             let off = players.distance(flock.lead.xz()) > SEEN * 1.2;
             match flock.goal {
                 Some(goal) if off || goal.xz().distance(flock.lead.xz()) < LANDS => self.land_flock(flock.geese, goal),
+                None if off && flock.lives_here => {
+                    flock.geese.iter().for_each(|goose| self.populations.leave(goose));
+                }
                 None if off => {}
                 _ => flocks.push(flock),
             }
@@ -399,7 +406,8 @@ impl Sim {
             if geese[0].kind == Kind::Goose {
                 self.make_noise(Sound::Wings, middle);
             }
-            self.animals.flocks.push(Flock::new(geese, middle, Vec2::Y, START, None));
+            let flock = Flock::new(geese, middle, Vec2::Y, START, None);
+            self.animals.flocks.push(Flock { lives_here: true, ..flock });
         }
     }
 

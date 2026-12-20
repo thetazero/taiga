@@ -713,6 +713,8 @@ pub struct Ecology {
     pub nests: Vec<Nest>,
     /// Where some were that fell apart.
     pub(crate) old_nests: Vec<IVec3>,
+    /// Where there may be lodges on that.
+    lodging: Vec<Search>,
     /// Land that the player just came near.
     new: HashSet<AreaPos>,
     /// What land is like that the player came near since the last step, and where they were when that was last looked
@@ -755,6 +757,7 @@ impl Ecology {
             lodges: Lodges::default(),
             nests: Vec::new(),
             old_nests: Vec::new(),
+            lodging: Vec::new(),
             new: HashSet::default(),
             scouted: HashMap::default(),
             scouted_from: Vec::new(),
@@ -898,7 +901,7 @@ impl Ecology {
         let (counts, left, food) = usual(time);
         let mut owed = Kind::ALL.map(|kind| if kind.multiplies() { self.random.next() } else { 0.0 });
         self.new.extend(&new);
-        if salmon::run_at(time) {
+        if salmon::run_at(time) && !is_number(Kind::Salmon) {
             let is_new: HashSet<_> = new.iter().copied().collect();
             let middles = new.iter().map(|pos| pos.at(Vec2::splat(0.5)));
             let there = |p: Flat| is_new.contains(&area_of(p));
@@ -914,13 +917,13 @@ impl Ecology {
             let nests = area.nests.clone();
             self.areas.insert(pos, area);
             self.roamers.extend(lair.map(|lair| dragon_of(&lair, self.random.between(0.6, 1.0), time)));
-            for nest in nests {
+            for nest in nests.into_iter().filter(|_| !is_number(Kind::CaveSpider)) {
                 for _ in 0..nest.spiders {
                     let food = self.random.between(0.6, 1.0);
                     self.arrive(Kind::CaveSpider, nest.middle(), food, false);
                 }
             }
-            for (kind, count) in Kind::ALL.into_iter().zip(counts).filter(|k| !is_number(k.0)) {
+            for (kind, count) in Kind::ALL.into_iter().zip(counts).filter(|k| !is_number(k.0) || k.0 == Kind::Beaver) {
                 let group = kind.group();
                 // Spread evenly, so that no land has none by chance.
                 let owed = &mut owed[kind as usize];
@@ -928,6 +931,10 @@ impl Ecology {
                 while *owed >= 1.0 {
                     *owed -= 1.0;
                     let at = self.somewhere(kind, pos);
+                    if kind == Kind::Beaver {
+                        self.lodging.push(Search::new(at, true));
+                        continue;
+                    }
                     for _ in 0..group {
                         let winter = kind.hibernates() && season(time) == Season::Winter;
                         let hibernating = winter && self.random.next() < USUALLY_FAT;
@@ -989,6 +996,7 @@ impl Ecology {
         let beavers = self.roamers.iter().filter(|r| r.kind == Kind::Beaver);
         let homeless = beavers.filter(|r| self.lodges.home(r.pos).is_none());
         let mut searches: Vec<_> = homeless.map(|r| Search::new(r.pos, new.contains(&area_of(r.pos)))).collect();
+        searches.append(&mut self.lodging);
         if is_new {
             self.lodges.search_all(&self.land, time, searches);
         } else {
@@ -1083,7 +1091,6 @@ impl Ecology {
         crate::milk::make(&mut self.roamers, DAYS);
         self.hatch(time);
         self.wander(time, hunted);
-        self.migrate(players, time);
         // Where their water is gone.
         let dry = |p: Flat| !self.land.is_wet(p.x.floor() as i32, p.z.floor() as i32);
         self.roamers.retain(|r| r.is_kept() || !(r.kind.swims() || r.kind.floats()) || !dry(r.pos));
@@ -1093,8 +1100,6 @@ impl Ecology {
         self.lodges.rot(time);
         if self.open {
             self.immigrate(time);
-            self.turn_up(time);
-            self.turn_up_in_nests();
         }
     }
 
@@ -1608,7 +1613,7 @@ impl Ecology {
 
     /// Salmon come up rivers from lakes that aren't known.
     fn run_up_rivers(&mut self, time: f64) {
-        if !salmon::set_off_at(time) {
+        if !salmon::set_off_at(time) || is_number(Kind::Salmon) {
             return;
         }
         let Self { land, areas, random, .. } = self;
