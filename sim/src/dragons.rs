@@ -68,6 +68,8 @@ const COMES_HIGH: f32 = 30.0;
 /// Above how many degrees one melts. One as big as a bear is gone in a day where it's so many degrees warmer.
 pub(crate) const WARMEST: f32 = 0.0;
 const MELTS_BY: f32 = 7.5;
+/// How many times as much what flames radiate melts it as it would warm others: it's all taken in by ice.
+const FLAMES: f32 = 20.0;
 /// How far it keeps from a bigger one that it doesn't belong to, unless it's at home, in blocks.
 const YIELDS: f32 = 70.0;
 /// About how many seconds it looks around where it hunts before it thinks of somewhere else.
@@ -858,13 +860,18 @@ impl Sim {
         NEAR.min((self.world.load_radius() * crate::chunk::SIZE) as f32 - 24.0).max(60.0)
     }
 
-    /// It melts where it's warm. What counts is the air, and fires, but not the sun.
+    /// How warm a place is to something made of ice. What counts is the air, and fires, but not the sun.
+    fn warmth_for_ice(&self, at: Point) -> f32 {
+        self.temperature(at.floor().as_ivec3()) + FLAMES * self.heat.warm_radiation_at(&self.world, at)
+    }
+
+    /// It melts where it's warm.
     fn melt(&mut self, dragon: &mut Animal) {
         if !self.ticks.wrapping_add(dragon.tag).is_multiple_of(TICK_RATE as u32) {
             return;
         }
         let at = dragon.middle();
-        let warm = self.temperature(at.floor().as_ivec3()) + self.heat.warm_radiation_at(&self.world, at);
+        let warm = self.warmth_for_ice(at);
         dragon.too_warm = warm > WARMEST;
         let melts = melts(warm, dragon.life.size(dragon.kind), TICK_RATE as f32 * TICK);
         dragon.health -= dragon.life.health(dragon.kind) * melts;
@@ -1074,7 +1081,6 @@ mod tests {
         let hour = DAY as f32 / 24.0;
         assert_eq!([melts(-20.0, 1.0, hour), melts(0.0, 1.0, hour)], [0.0; 2]);
         assert!((0.02..0.3).contains(&melts(10.0, 1.0, hour)), "a mild day takes hours");
-        assert!(melts(150.0, 1.0, 60.0) > 0.5, "a big fire is quick");
         assert!(melts(10.0, 4.0, hour) < 0.3 * melts(10.0, 1.0, hour));
     }
 
@@ -1148,5 +1154,22 @@ mod tests {
         sim.world.set(p + IVec3::X, Block::Air);
         sim.freeze_around(p, 1.5);
         assert_eq!([p, p + IVec3::X].map(|p| sim.world.at(p)), [Some(nest), Some(Block::IceBlock)]);
+    }
+
+    #[test]
+    fn fires_keep_it_off_even_in_winter() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.time = crate::climate::WINTER + 4.0 * DAY;
+        sim.animals.spawning = false;
+        let p = IVec3::new(0, crate::made::GROUND + 1, 0);
+        for at in (0..3).map(|x| p + IVec3::X * x) {
+            sim.world.set(at - IVec3::Y, Block::Stone);
+            sim.world.set(at, Block::LitCampfire);
+            sim.fires.insert(at, 500.0);
+        }
+        (0..60).for_each(|_| sim.tick(&crate::Input::default()));
+        let feels = |far: f32| sim.warmth_for_ice(Point::from(p.as_vec3() + Vec3::new(0.5, 0.7, 0.5 + far)));
+        assert!(feels(2.5) > 60.0 && feels(12.0) < WARMEST, "{} {}", feels(2.5), feels(12.0));
+        assert!(melts(feels(2.5), size(YOUNGEST), 90.0) > 1.0, "a small one is gone soon");
     }
 }
