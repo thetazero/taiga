@@ -766,6 +766,13 @@ impl Renderer {
         self.cartographer.is_settled()
     }
 
+    /// Let go of the memory that went into updates, when nothing is drawn after them. Otherwise wgpu keeps all that was
+    /// written to the GPU, and all buffers that were replaced since, until the next frame.
+    pub fn finish_uploads(&self) {
+        self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Poll).expect("the GPU failed");
+    }
+
     /// Whether every chunk that can be drawn, will be.
     pub fn is_settled(&self) -> bool {
         let near = self.meshing.is_empty() && self.stale.is_empty() && self.near_settled;
