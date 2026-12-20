@@ -255,13 +255,10 @@ impl Forage {
     /// The plants and the trees that were eaten or picked, and when. By where they are, however often around the world.
     #[cfg(test)]
     fn bitten(&self) -> [Vec<([i32; 3], f64)>; 2] {
-        let plants = self
-            .taken
-            .iter()
-            .flat_map(|(_, all)| all.iter())
-            .filter_map(|(p, t)| Some((crate::torus::wrapped(*p).to_array(), t.at?)));
-        let trees =
-            self.bark.iter().flat_map(|(_, all)| all.iter()).map(|(p, at)| (crate::torus::wrapped(*p).to_array(), *at));
+        use crate::torus::wrap;
+        let place = |p: &IVec3| [wrap(p.x), p.y, wrap(p.z)];
+        let plants = self.taken.iter().flat_map(|(_, all)| all.iter()).filter_map(|(p, t)| Some((place(p), t.at?)));
+        let trees = self.bark.iter().flat_map(|(_, all)| all.iter()).map(|(p, at)| (place(p), *at));
         let mut all = [plants.collect::<Vec<_>>(), trees.collect()];
         all.iter_mut().for_each(|all| all.sort_by_key(|b| b.0));
         all
