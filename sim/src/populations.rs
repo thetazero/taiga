@@ -265,8 +265,8 @@ impl Sim {
 
     /// Let animals become real where land loaded, and numbers where it isn't loaded anymore.
     pub(crate) fn tick_numbers(&mut self) {
-        // Tests have their own, as it would take too long.
-        if !self.world.waits {
+        // Tests have their own, as it would take too long. Some run a whole server, whose world doesn't wait.
+        if !self.world.waits && !cfg!(test) {
             self.populations.prepare(&self.world.chunks);
         }
         let arrived = self.populations.pass(self.time, &self.animals.all, self.world.waits);
