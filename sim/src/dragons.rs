@@ -922,7 +922,7 @@ impl Sim {
         let last = self.animals.ecology.flew.replace(self.time).unwrap_or(self.time);
         let seconds = (self.time - last).clamp(0.0, DAY);
         let (land, players) = (self.world.land.clone(), self.whereabouts().0);
-        let forecast = Forecast::new(self.world.seed(), self.time);
+        let forecast = Forecast::new(&self.weather(), self.time);
         let Animals { all, random, .. } = &mut self.animals;
         let regions = self.populations.regions_mut();
         let mut wilds = Wilds {
@@ -972,7 +972,7 @@ impl Sim {
             return;
         }
         let players = self.whereabouts().0;
-        let forecast = Forecast::new(self.world.seed(), self.time);
+        let forecast = Forecast::new(&self.weather(), self.time);
         let Animals { all, random, .. } = &mut self.animals;
         let regions = self.populations.regions_mut();
         let wilds = Wilds {

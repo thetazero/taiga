@@ -6,8 +6,10 @@ mod told;
 #[cfg(test)]
 pub(crate) use told::NewsKnown;
 
+use crate::air::Near;
 use crate::bees::Hive;
 use crate::chunk::{Chunk, SIZE};
+use crate::cover::{CoverTold, RowNews};
 use crate::dragons::Bolt;
 use crate::engines::Engine;
 use crate::geese::Flock;
@@ -16,6 +18,7 @@ use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
 use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId, chunks_from};
+use crate::skies::SkiesTold;
 use crate::stress::{Creak, FallingBlock};
 use crate::torus::wrap;
 use crate::turning::Shaft;
@@ -367,6 +370,10 @@ pub struct News {
     unloaded: Vec<ChunkPos>,
     changes: Vec<Change>,
     land: LandNews,
+    /// The air around the player, now and soon.
+    skies: Vec<Near>,
+    /// The snow and ice all over the world, where that changed.
+    cover: Vec<RowNews>,
 }
 
 /// Tells a client the news. It knows what it told before.
@@ -385,6 +392,8 @@ pub struct Teller {
     /// How much of the world's log of changes it was told.
     log: usize,
     land: LandTold,
+    skies: SkiesTold,
+    cover: CoverTold,
 }
 
 impl Teller {
@@ -427,6 +436,8 @@ impl Teller {
             unloaded,
             changes,
             land,
+            skies: self.skies.news(&sim.world.skies, sim.time, sim.player.pos),
+            cover: self.cover.news(&sim.world.cover, sim.player.pos, most),
         }
     }
 
@@ -548,6 +559,8 @@ impl News {
         self.same.learn(seen);
         seen.death = self.death.map_or(seen.death, |new| new.0);
         seen.world.time = seen.time;
+        seen.world.skies.learn(self.skies, seen.time);
+        seen.world.cover.learn(self.cover);
         seen.drift_on(seen.time - before);
         if let Some((chest,)) = self.chest {
             seen.chests = chest.into_iter().collect();

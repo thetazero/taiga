@@ -2,9 +2,10 @@
 //! written, what's in the file is all from that save, or all from the one before.
 
 use crate::save::{Chunk, SavedLand, State, Summary, from_bytes, to_bytes};
+use crate::skies;
 use crate::worlds::RELEASE;
 use crate::{ChunkPos, Land, Save, Snapshot, day};
-use redb::{Database, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition};
+use redb::{Database, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition, TableError};
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -13,8 +14,12 @@ type Table<K> = TableDefinition<'static, K, &'static [u8]>;
 const WORLD: Table<&str> = TableDefinition::new("world");
 const CHUNKS: Table<(i32, i32)> = TableDefinition::new("chunks");
 const LAND: Table<(i32, i32)> = TableDefinition::new("land");
+/// By the step, counted around: each takes the place of the oldest.
+const AIR: Table<u32> = TableDefinition::new("air");
 /// In `WORLD`.
 const STATE: &str = "state";
+const WEATHER: &str = "weather";
+const COVER: &str = "cover";
 const SUMMARY: &str = "summary";
 /// How much of the file is kept in memory, in bytes. With too little, big worlds take seconds to save.
 const CACHE: usize = 64 << 20;
@@ -51,8 +56,19 @@ impl Store {
             let mut world = write.open_table(WORLD).map_err(text)?;
             world.insert(STATE, &to_bytes(&snapshot.state)?[..]).map_err(text)?;
             world.insert(SUMMARY, &to_bytes(&summary)?[..]).map_err(text)?;
+            world.insert(WEATHER, &to_bytes(&snapshot.weather)?[..]).map_err(text)?;
             if snapshot.everything {
                 write.delete_table(CHUNKS).map_err(text)?;
+                write.delete_table(AIR).map_err(text)?;
+                world.remove(COVER).map_err(text)?;
+            }
+            if let Some(cover) = &snapshot.cover {
+                world.insert(COVER, &to_bytes(cover)?[..]).map_err(text)?;
+            }
+            let mut air = write.open_table(AIR).map_err(text)?;
+            for saved in snapshot.air() {
+                let slot = saved.step.rem_euclid(skies::KEPT as i64) as u32;
+                air.insert(slot, &to_bytes(&saved)?[..]).map_err(text)?;
             }
             let mut chunks = write.open_table(CHUNKS).map_err(text)?;
             for (pos, chunk) in snapshot.chunks() {
@@ -81,6 +97,12 @@ impl Store {
     fn get<T: serde::de::DeserializeOwned>(file: &ReadTransaction, key: &str) -> Result<T, String> {
         let table = file.open_table(WORLD).map_err(text)?;
         from_bytes(table.get(key).map_err(text)?.ok_or("it's incomplete")?.value())
+    }
+
+    /// The same, but it may not be there.
+    fn get_any<T: serde::de::DeserializeOwned + Default>(file: &ReadTransaction, key: &str) -> Result<T, String> {
+        let table = file.open_table(WORLD).map_err(text)?;
+        table.get(key).map_err(text)?.map_or(Ok(T::default()), |saved| from_bytes(saved.value()))
     }
 
     pub fn summary(path: &Path) -> Result<Summary, String> {
@@ -112,7 +134,18 @@ impl Store {
             let state: State = Self::get(file, STATE)?;
             let land = all::<SavedLand>(file, LAND)?.into_iter().map(|((x, z), l)| (ChunkPos::new(x, z), l.packed));
             let land = Land::saved(state.seed, land)?;
-            Ok((Save { state, chunks: all::<Chunk>(file, CHUNKS)?.into_iter().collect() }, land))
+            let chunks = all::<Chunk>(file, CHUNKS)?.into_iter().collect();
+            // Older saves have none of this.
+            let air = match file.open_table(AIR) {
+                Ok(table) => {
+                    let each = table.iter().map_err(text)?.map(|entry| from_bytes(entry.map_err(text)?.1.value()));
+                    each.collect::<Result<_, String>>()?
+                }
+                Err(TableError::TableDoesNotExist(_)) => Vec::new(),
+                Err(error) => return Err(text(error)),
+            };
+            let (weather, cover) = (Self::get_any(file, WEATHER)?, Self::get_any(file, COVER)?);
+            Ok((Save { state, chunks, air, weather, cover }, land))
         })
     }
 }

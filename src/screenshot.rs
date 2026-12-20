@@ -3,6 +3,7 @@
 use crate::SEED;
 use crate::book::Book;
 use crate::cold::Cold;
+use crate::command::Command;
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
@@ -203,6 +204,8 @@ pub struct Options {
     moment: Option<f64>,
     /// The weather to draw it in, whatever it would be then.
     weather: Option<taiga_sim::Forced>,
+    /// Weather that someone conjured a while ago, as with `/weather`: it's only around the player.
+    conjure: Option<String>,
     /// Instead of drawing anything, print how high the ground is between two corners.
     ground: Option<[i32; 4]>,
     /// Or save the world to a new file, with what was put there, after waiting.
@@ -322,6 +325,7 @@ impl Options {
                 "--last-wait" => options.last_wait = Some(value.parse().ok()?),
                 "--moment" => options.moment = Some(value.parse().ok()?),
                 "--weather" => options.weather = Some(taiga_sim::Forced::named(value)?),
+                "--conjure" => options.conjure = Some(value.clone()),
                 "--write" => options.write = Some(value.clone()),
                 "--globe-far" => options.globe_far = Some(value.parse().ok()?),
                 "--ground" => options.ground = Some(numbers(value)?),
@@ -470,6 +474,7 @@ impl Options {
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
+                        "command" => Screen::Command(Command::of("/weather s")),
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
@@ -653,6 +658,7 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
         pass(sim, 8.0);
         settle(sim);
         sim.time += days * DAY / 3.0;
+        know_weather(sim);
     }
     pass(sim, 12.0);
     settle(sim);
@@ -691,6 +697,12 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
         Some(((birds, eggs), eye, (at - eye).normalize()))
     });
     views.max_by_key(|v| v.0).map(|v| (v.1, v.2))
+}
+
+/// Have the weather up to now be known, and all of the snow and ice that's seen from afar.
+fn know_weather(sim: &mut Sim) {
+    sim.keep_weather();
+    sim.finish_cover();
 }
 
 /// What draws the pictures. It's told of the world like in the game.
@@ -798,6 +810,7 @@ pub fn take(options: &mut Options) {
         sim.clear_cursor();
     }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
+    know_weather(&mut sim);
 
     sim.collapses = !options.still;
 
@@ -905,6 +918,12 @@ pub fn take(options: &mut Options) {
     // However long that took.
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
+        know_weather(&mut sim);
+        if let Some(name) = &options.conjure {
+            sim.conjure(name);
+            sim.time += 30.0;
+            know_weather(&mut sim);
+        }
     }
     if let Some(warmth) = options.warmth {
         sim.vitals.warmth = warmth;
@@ -1066,6 +1085,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some(hour) = options.moment {
         sim.time = hour / 24.0 * DAY;
+        know_weather(&mut sim);
     }
     sim.forced_weather = options.weather;
     viewer.seen.force_weather(options.weather);

@@ -269,7 +269,7 @@ fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<
 }
 
 fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
-    Ok(match start {
+    let (mut sim, saver) = match start {
         Start::Unsaved(seed) => (Sim::new(seed, load_radius), None),
         Start::New(file, seed, rules) => {
             let mut sim = Sim::new(seed, load_radius);
@@ -280,7 +280,9 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
             (sim, Some(Saver::new(file, None)))
         }
         Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
-    })
+    };
+    sim.keep_weather();
+    Ok((sim, saver))
 }
 
 /// A server without a game, which others can join by its address, and its password if it has one. While nobody's there,

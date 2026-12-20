@@ -588,6 +588,52 @@ mod tests {
         }
     }
 
+    /// It's the server's, for everyone, and it's still there once the world is opened again.
+    #[test]
+    fn everyone_sees_weather_that_was_conjured() {
+        let mut sim = made::sim(1, 2);
+        sim.time = climate::WINTER + 300.0;
+        sim.rules.cheats = true;
+        sim.keep_weather();
+        sim.finish_cover();
+        let mut test = Test::new(sim);
+        let is_same = |test: &Test| {
+            let sim = &test.server.sim;
+            let at = |sim: &Sim| format!("{:?}", sim.weather().at(sim.player.pos));
+            [&test.seen, &test.far].iter().all(|seen| at(seen) == at(sim) && seen.world.cover == sim.world.cover)
+        };
+        // The snow of the world comes a bit at a time.
+        (0..130).for_each(|_| test.tick(Input::default()));
+        assert!(is_same(&test));
+        test.act(Action::Conjure("clear".into()));
+        (0..600).for_each(|_| test.tick(Input::default()));
+        assert!(is_same(&test) && test.far.weather().at(test.far.player.pos).clouds < 0.1);
+        test.act(Action::Conjure("storm".into()));
+        (0..600).for_each(|_| test.tick(Input::default()));
+        let storms = |sim: &Sim| sim.weather().at(sim.player.pos).storm;
+        assert!(is_same(&test) && storms(&test.far) > 0.5);
+
+        let folder = std::env::temp_dir().join(format!("taiga-weather-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("world.taiga");
+        let sim = &mut test.server.sim;
+        crate::worlds::Saver::new(path.clone(), None).finish(sim).unwrap();
+        let (mut loaded, saver) = crate::worlds::open(&path, 2).unwrap();
+        loaded.keep_weather();
+        assert!(loaded.world.cover == sim.world.cover);
+        // Also what's next.
+        for after in [0.0, 60.0, 200.0] {
+            for sim in [&mut *sim, &mut loaded] {
+                sim.time += after;
+                sim.world.time = sim.time;
+                sim.world.keep_up_weather();
+            }
+            assert!(storms(&loaded) > 0.5 && storms(&loaded) == storms(sim));
+        }
+        drop(saver);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn clients_see_doors_swing_in_the_wind() {
         let mut sim = made::sim(1, 2);

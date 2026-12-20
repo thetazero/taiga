@@ -10,28 +10,28 @@
 //!   north is cold.
 //! - **Wetness** is carried along as well. Air rises in lows, and where warm air slides onto cold, which makes clouds.
 //!
-//! It only depends on the seed and the time, so a client works out the same weather as the server by itself, and nothing
-//! about it is saved. That works because air soon forgets how it once was: each year is simulated from still air some days
-//! before it starts, and by then it's the same as at the end of the year before. It also means that computers that round
-//! numbers differently don't end up with different weather.
+//! Air soon forgets how it once was: whatever it's like at first, after `BEFORE` days it only depends on the seed and the
+//! time, unless something changed it since. `skies.rs` keeps it for a world, as only the server simulates it.
 
 use crate::DAY;
-use crate::climate::{YEAR, day_of_year, latitude, latitude_warmth, storminess};
+use crate::climate::{YEAR, latitude, latitude_warmth, storminess};
 use crate::noise::hash01;
-use crate::torus::AROUND;
-use glam::{Vec2, Vec4};
+use crate::torus::{AROUND, closest};
+use glam::{IVec2, Mat2, Vec2, Vec4};
+use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// How many cells there are around the world, along x and z. A power of 2.
-const CELLS: usize = 64;
+pub(crate) const CELLS: usize = 64;
 /// How wide one is, in blocks.
-const CELL: f32 = AROUND as f32 / CELLS as f32;
+pub(crate) const CELL: f32 = AROUND as f32 / CELLS as f32;
 /// How many steps there are in a day, and how many seconds each is.
 const STEPS: usize = 12;
-const STEP: f32 = DAY as f32 / STEPS as f32;
+pub(crate) const STEP: f32 = DAY as f32 / STEPS as f32;
 const DAYS: usize = (YEAR / DAY) as usize;
-/// How many days before its first one a year is simulated from.
+pub(crate) const STEPS_A_YEAR: usize = DAYS * STEPS;
+/// After how many days air has forgotten how it was. What's left is less than can be told from none.
 const BEFORE: usize = 6;
 
 /// How fast wind of 1 goes, in blocks per second. All weather moves with it.
@@ -66,6 +66,9 @@ const LOWS: [f32; 2] = [0.005, 0.028];
 const HIGHS: f32 = 0.3;
 const HIGH: f32 = -0.006;
 
+/// How far around a place the air is bent, in blocks: there it's about 60% of what it is in the middle.
+pub(crate) const BENDS: f32 = 600.0;
+
 /// The air in a place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Air {
@@ -76,42 +79,112 @@ pub(crate) struct Air {
     pub wet: f32,
 }
 
-/// A day, and the air in each cell at the start of each of its steps, and at the end of the last: its wind along x and z,
-/// warmth and wetness.
-#[derive(Debug)]
-pub(crate) struct Day {
-    air: Vec<Vec<Vec4>>,
-    end: State,
-}
+/// The air in all cells at the start of a step: its wind along x and z, warmth and wetness, in `STEPS_OF`. So it's exactly the
+/// same once it's been saved or told.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Frame(Vec<Packed>);
+
+pub(crate) type Packed = [i16; 4];
+
+/// What 1 of each is in a `Frame`. The difference is too small to notice.
+const STEPS_OF: Vec4 = Vec4::new(1000.0, 1000.0, 400.0, 8000.0);
 
 /// What the air carries along, by cell: how fast it spins, per second, warmth and wetness.
-#[derive(Clone, Debug)]
-struct State(Vec<Vec4>);
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct State(Vec<Vec4>);
 
-#[derive(Default)]
-struct Year([OnceLock<Arc<Day>>; DAYS]);
+/// Which step a time is in, since the start of the world.
+pub(crate) fn step_at(time: f64) -> i64 {
+    (time / f64::from(STEP)).floor() as i64
+}
 
-/// How many years are remembered. A game needs this one and the last. Tests look at many worlds.
-const REMEMBERED: usize = 32;
-/// By seed and number, the ones used last at the end.
-static YEARS: Mutex<Vec<((u32, i64), Arc<Year>)>> = Mutex::new(Vec::new());
+/// When that starts.
+pub(crate) fn start_of(step: i64) -> f64 {
+    step as f64 * f64::from(STEP)
+}
+
+impl Frame {
+    /// Without any wind or clouds.
+    pub fn blank() -> Self {
+        Self(vec![[0; 4]; CELLS * CELLS])
+    }
+
+    fn of(air: &[Vec4]) -> Self {
+        Self(air.iter().map(|v| (*v * STEPS_OF).round().to_array().map(|v| v as i16)).collect())
+    }
+
+    fn cell(&self, i: usize) -> Vec4 {
+        Vec4::from(self.0[i].map(f32::from)) / STEPS_OF
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.iter().flatten().flat_map(|v| v.to_le_bytes()).collect()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut all = bytes.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
+        let cells = std::iter::from_fn(|| Some([all.next()?, all.next()?, all.next()?, all.next()?]));
+        Some(Self(cells.collect())).filter(|frame| frame.0.len() == CELLS * CELLS)
+    }
+
+    /// The part of it from a corner as in `Near::around`.
+    pub fn near(&self, step: i64, corner: IVec2) -> Near {
+        Near { step, corner, cells: Near::cells(corner).map(|i| self.0[i]).collect() }
+    }
+
+    /// Know more of it. What isn't told stays as it was.
+    pub fn learn(&mut self, near: &Near) {
+        for (i, cell) in Near::cells(near.corner).zip(&near.cells) {
+            self.0[i] = *cell;
+        }
+    }
+}
+
+/// A part of a `Frame`: all that's seen from a place in it.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub(crate) struct Near {
+    pub step: i64,
+    /// Its first cell, along x and z.
+    corner: IVec2,
+    cells: Vec<Packed>,
+}
+
+impl Near {
+    /// How many cells of it there are along x and z. That's as far as clouds are seen, about 3 km, and what's around that
+    /// for it to be smooth.
+    const SIDE: i32 = 20;
+
+    /// Whether it can be what another computer told.
+    pub fn is_whole(&self) -> bool {
+        let cells = 0..CELLS as i32;
+        self.cells.len() == (Self::SIDE * Self::SIDE) as usize
+            && cells.contains(&self.corner.x)
+            && cells.contains(&self.corner.y)
+    }
+
+    /// The corner of what's around a place.
+    pub fn around(x: f32, z: f32) -> IVec2 {
+        let cell = |v: f32| (v / CELL).floor() as i32 - (Self::SIDE / 2 - 1);
+        IVec2::new(cell(x), cell(z)).rem_euclid(IVec2::splat(CELLS as i32))
+    }
+
+    fn cells(corner: IVec2) -> impl Iterator<Item = usize> {
+        let cell = |v: i32| v.rem_euclid(CELLS as i32) as usize;
+        (0..Self::SIDE).flat_map(move |z| (0..Self::SIDE).map(move |x| cell(corner.y + z) * CELLS + cell(corner.x + x)))
+    }
+}
 
 /// The air of the whole world at a time.
 #[derive(Clone, Debug)]
 pub(crate) struct Now {
-    day: Arc<Day>,
-    /// The last step before it, and how much of the way to the next it is.
-    step: usize,
+    /// At the start of the step it is, and of the next, and how much of the way to that it is.
+    frames: [Arc<Frame>; 2],
     part: f32,
 }
 
 impl Now {
-    pub fn new(seed: u32, time: f64) -> Self {
-        let number = (time / YEAR).floor() as i64;
-        let steps = (day_of_year(time) * STEPS as f64).min((DAYS * STEPS) as f64 - 1e-3);
-        let (day, step) = (steps as usize / STEPS, steps as usize % STEPS);
-        let day = year(seed, number).day(seed, number, day);
-        Self { day, step, part: steps.fract() as f32 }
+    pub fn new(frames: [Arc<Frame>; 2], time: f64) -> Self {
+        Self { frames, part: ((time - start_of(step_at(time))) / f64::from(STEP)) as f32 }
     }
 
     pub fn at(&self, x: f32, z: f32) -> Air {
@@ -119,12 +192,60 @@ impl Now {
         let goes = aloft(z) * STEP;
         let seen = |i: usize| {
             let there = Vec2::new(x, z) + goes * (i as f32 - self.part);
-            Spots::new(there / CELL).smooth(&self.day.air[self.step + i])
+            Spots::new(there / CELL).smooth(|cell| self.frames[i].cell(cell))
         };
         let [from, to] = [0, 1].map(seen);
-        let [x, y, z, w] = from.lerp(to, self.part).to_array();
-        Air { wind: Vec2::new(x, y), warmth: z, wet: w }
+        Air::of(from.lerp(to, self.part))
     }
+}
+
+impl Air {
+    fn of(seen: Vec4) -> Self {
+        let [x, y, z, w] = seen.to_array();
+        Self { wind: Vec2::new(x, y), warmth: z, wet: w }
+    }
+}
+
+/// How the air was in the past year and is at the start of `step` and the next, if nothing ever changed it. The oldest is
+/// first. Also returns what those last two carry along.
+pub(crate) fn past_year(seed: u32, step: i64) -> (Vec<Arc<Frame>>, [State; 2]) {
+    let first = step - STEPS_A_YEAR as i64;
+    let mut state = State::still();
+    for step in first - (BEFORE * STEPS) as i64..first {
+        state = state.next(seed, step);
+    }
+    let mut frames = Vec::with_capacity(STEPS_A_YEAR + 2);
+    for step in first..step {
+        frames.push(Arc::new(state.frame()));
+        state = state.next(seed, step);
+    }
+    let next = state.next(seed, step);
+    frames.extend([&state, &next].map(|state| Arc::new(state.frame())));
+    (frames, [state, next])
+}
+
+/// A day, by its steps, and the end of the last.
+struct Day {
+    frames: Vec<Arc<Frame>>,
+    end: State,
+}
+
+#[derive(Default)]
+struct Year([OnceLock<Arc<Day>>; DAYS]);
+
+/// How many years are remembered of worlds that nobody plays in. Tests look at many.
+const REMEMBERED: usize = if cfg!(test) { 32 } else { 8 };
+/// By seed and number, the ones used last at the end.
+static YEARS: Mutex<Vec<((u32, i64), Arc<Year>)>> = Mutex::new(Vec::new());
+
+/// How the air is at the start of the step that a time is in, and of the next, in a world where nothing ever changed it. It's
+/// quick to look at any time, as each year is simulated by itself.
+pub(crate) fn usual(seed: u32, time: f64) -> [Arc<Frame>; 2] {
+    let step = step_at(time);
+    let number = step.div_euclid(STEPS_A_YEAR as i64);
+    let step = step.rem_euclid(STEPS_A_YEAR as i64) as usize;
+    let day = year(seed, number).day(seed, number, step / STEPS);
+    [0, 1].map(|i| day.frames[step % STEPS + i].clone())
 }
 
 fn year(seed: u32, number: i64) -> Arc<Year> {
@@ -142,10 +263,10 @@ fn year(seed: u32, number: i64) -> Arc<Year> {
 
 impl Year {
     fn day(&self, seed: u32, number: i64, day: usize) -> Arc<Day> {
-        let start = |day: i64| (number * DAYS as i64 + day) as f64 * DAY;
+        let start = |day: i64| (number * DAYS as i64 + day) * STEPS as i64;
         let make = || {
             let state = match day {
-                0 => (-(BEFORE as i64)..0).fold(State::still(), |state, day| Day::new(seed, start(day), state).end),
+                0 => (start(-(BEFORE as i64))..start(0)).fold(State::still(), |state, step| state.next(seed, step)),
                 _ => self.day(seed, number, day - 1).end.clone(),
             };
             Arc::new(Day::new(seed, start(day as i64), state))
@@ -155,15 +276,14 @@ impl Year {
 }
 
 impl Day {
-    fn new(seed: u32, start: f64, mut state: State) -> Self {
-        let mut air = Vec::with_capacity(STEPS + 1);
-        for i in 0..STEPS {
-            let winds = state.winds();
-            air.push(state.seen(&winds));
-            state = state.step(&winds, seed, start + i as f64 * f64::from(STEP));
+    fn new(seed: u32, start: i64, mut state: State) -> Self {
+        let mut frames = Vec::with_capacity(STEPS + 1);
+        for step in start..start + STEPS as i64 {
+            frames.push(Arc::new(state.frame()));
+            state = state.next(seed, step);
         }
-        air.push(state.seen(&state.winds()));
-        Self { air, end: state }
+        frames.push(Arc::new(state.frame()));
+        Self { frames, end: state }
     }
 }
 
@@ -213,12 +333,83 @@ impl State {
         waves
     }
 
-    fn seen(&self, winds: &[Vec2]) -> Vec<Vec4> {
-        self.0.iter().zip(winds).map(|(cell, wind)| Vec4::new(wind.x, wind.y, cell.y, cell.z)).collect()
+    fn seen(&self) -> Vec<Vec4> {
+        let cells = self.0.iter().zip(self.winds());
+        cells.map(|(cell, wind)| Vec4::new(wind.x, wind.y, cell.y, cell.z)).collect()
     }
 
-    fn step(&self, winds: &[Vec2], seed: u32, time: f64) -> Self {
-        let starting = starting(seed, time);
+    pub fn frame(&self) -> Frame {
+        Frame::of(&self.seen())
+    }
+
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.iter().flat_map(|v| v.truncate().to_array()).flat_map(f32::to_le_bytes).collect()
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut all = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+        let cells = std::iter::from_fn(|| Some(Vec4::new(all.next()?, all.next()?, all.next()?, 0.0)));
+        Some(Self(cells.collect())).filter(|state| state.0.len() == CELLS * CELLS)
+    }
+
+    /// Have the air at a place, and less so around it, become what `to` makes of it, or a share of the way there. It's like
+    /// that for as far as it goes along the jets in a step, both ways, so that it's also there between steps: see `Now::at`.
+    pub fn bend(&mut self, at: Vec2, to: impl FnOnce(Air) -> Air, share: f32) {
+        let spots = Spots::new(at / CELL);
+        let seen_at = |cells: &[Vec4]| Air::of(spots.smooth(|i| cells[i]));
+        let is = seen_at(&self.seen());
+        let to = to(is);
+        // How far each cell is from there, whatever way around the world.
+        let off = |i: usize| {
+            let cell = Vec2::new((i % CELLS) as f32, (i / CELLS) as f32) * CELL;
+            Vec2::new(closest(cell.x, at.x), closest(cell.y, at.y)) - at
+        };
+        // And how much it's bent.
+        let goes = aloft(at.y).x.abs() * STEP;
+        let bends = |off: Vec2| {
+            let past = Vec2::new((off.x.abs() - goes).max(0.0), off.y);
+            (-past.length_squared() / (2.0 * BENDS * BENDS)).exp()
+        };
+        // How much of that is seen there, as it's smoothed.
+        let whole = spots.smooth(|i| Vec4::splat(bends(off(i)))).x;
+        let near: Vec<f32> = (0..CELLS * CELLS).map(|i| bends(off(i)) / whole).collect();
+        let becomes = |i: usize| {
+            let cell = Vec2::new(self.0[i].y, self.0[i].z);
+            cell.lerp(Vec2::new(to.warmth, to.wet), near[i].min(1.0))
+        };
+        // What's still missing there, as those around it aren't bent as much.
+        let seen = spots.smooth(|i| becomes(i).extend(0.0).extend(0.0));
+        let missing = Vec2::new(to.warmth - seen.x, to.wet - seen.y);
+        let blows = to.wind - is.wind;
+        // Air that streams along x or z in the middle, and back around both sides, spins like this.
+        const STEPS: f32 = 60.0;
+        let streams = [Vec2::X, Vec2::Y].map(|way| {
+            let stream = |off: Vec2| off.dot(way.perp()) * bends(off);
+            let spins = |i: usize| {
+                let off = off(i);
+                let around = [Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y].map(|to| stream(off + to * STEPS));
+                (around.iter().sum::<f32>() - 4.0 * stream(off)) / (STEPS * STEPS)
+            };
+            Self((0..CELLS * CELLS).map(|i| Vec4::new(spins(i), 0.0, 0.0, 0.0)).collect())
+        });
+        // How much it takes of each for it to blow that way.
+        let [x, z] = streams.each_ref().map(|stream| seen_at(&stream.seen()).wind);
+        let much = Mat2::from_cols(x, z).inverse() * blows;
+        let spins = |i: usize| streams[0].0[i].x * much.x + streams[1].0[i].x * much.y;
+        let bent: Vec<Vec4> = (0..CELLS * CELLS)
+            .map(|i| {
+                let becomes = becomes(i) + missing * near[i];
+                Vec4::new(self.0[i].x + spins(i), becomes.x, becomes.y, 0.0)
+            })
+            .collect();
+        for (cell, bent) in self.0.iter_mut().zip(bent) {
+            *cell += (bent - *cell) * share;
+        }
+    }
+
+    /// What becomes of it in a step.
+    pub fn next(&self, seed: u32, step: i64) -> Self {
+        let (winds, starting) = (self.winds(), starting(seed, start_of(step)));
         let mut cells = Vec::with_capacity(CELLS * CELLS);
         for z in 0..CELLS {
             let (at, [north, south]) = (row(z), [-CELL, CELL].map(|by| row(z) + by));
@@ -229,7 +420,7 @@ impl State {
                 let i = z * CELLS + x;
                 // What's here now came from there.
                 let from = Vec2::new(x as f32, z as f32) - (winds[i] + aloft(at)) * STEP / CELL;
-                let carried = Spots::new(from).sharp(&self.0);
+                let carried = Spots::new(from).sharp(|i| self.0[i]);
                 let rises = RISES * carried.x - SLIDES * winds[i].y * warmer;
                 let usual = usual + Vec4::new(starting[i], 0.0, rises, 0.0);
                 cells.push(carried + (usual - carried) * Vec4::new(STEP / RUBS, STEP / WARMS, STEP / DRIES, 0.0));
@@ -262,7 +453,7 @@ fn starting(seed: u32, time: f64) -> Vec<f32> {
         // The same around both sides of the world.
         let along = |middle: f32| -> [f32; CELLS] {
             std::array::from_fn(|i| {
-                let off = crate::torus::closest(i as f32 * CELL, middle) - middle;
+                let off = closest(i as f32 * CELL, middle) - middle;
                 (-off * off / (2.0 * reach * reach)).exp()
             })
         };
@@ -289,14 +480,14 @@ impl Spots {
         Self { xs: around(corner.x), zs: around(corner.y), part: at - corner }
     }
 
-    fn sum(&self, cells: &[Vec4], weights: impl Fn(f32) -> [f32; 4]) -> Vec4 {
+    fn sum(&self, cells: impl Fn(usize) -> Vec4, weights: impl Fn(f32) -> [f32; 4]) -> Vec4 {
         let (xs, zs) = (weights(self.part.x), weights(self.part.y));
-        let row = |z: usize| (0..4).map(|i| cells[z * CELLS + self.xs[i]] * xs[i]).sum::<Vec4>();
+        let row = |z: usize| (0..4).map(|i| cells(z * CELLS + self.xs[i]) * xs[i]).sum::<Vec4>();
         (0..4).map(|i| row(self.zs[i]) * zs[i]).sum()
     }
 
     /// With no edges where one cell meets the next.
-    fn smooth(&self, cells: &[Vec4]) -> Vec4 {
+    fn smooth(&self, cells: impl Fn(usize) -> Vec4) -> Vec4 {
         self.sum(cells, |t| {
             let (s, t2, t3) = (1.0 - t, t * t, t * t * t);
             [s * s * s, 3.0 * t3 - 6.0 * t2 + 4.0, -3.0 * t3 + 3.0 * t2 + 3.0 * t + 1.0, t3].map(|w| w / 6.0)
@@ -304,7 +495,7 @@ impl Spots {
     }
 
     /// The same as the cells have, where one is. This doesn't blur what's carried along.
-    fn sharp(&self, cells: &[Vec4]) -> Vec4 {
+    fn sharp(&self, cells: impl Fn(usize) -> Vec4) -> Vec4 {
         self.sum(cells, |t| {
             let (t2, t3) = (t * t, t * t * t);
             [-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2].map(|w| w / 2.0)
@@ -360,7 +551,7 @@ mod tests {
     }
 
     fn at(seed: u32, time: f64, p: Vec2) -> Air {
-        Now::new(seed, time).at(p.x, p.y)
+        Now::new(usual(seed, time), time).at(p.x, p.y)
     }
 
     #[test]
@@ -390,7 +581,7 @@ mod tests {
         }
     }
 
-    /// Each year is simulated by itself, so it has to have become what it would have been.
+    /// Each year is simulated by itself here, so it has to have become what it would have been.
     #[test]
     fn nothing_jumps_at_new_year() {
         for year in [0.0, 1.0] {
@@ -429,5 +620,67 @@ mod tests {
             here += was(p);
         }
         assert!(upwind < 0.8 * here, "{upwind} {here}");
+    }
+
+    /// How different air is at the most, anywhere.
+    fn off(a: &Frame, b: &Frame) -> Vec4 {
+        (0..CELLS * CELLS).map(|i| (a.cell(i) - b.cell(i)).abs()).fold(Vec4::ZERO, Vec4::max)
+    }
+
+    #[test]
+    fn it_forgets_how_it_was() {
+        let to = (BEFORE * STEPS) as i64;
+        let before = (-to..0).fold(State::still(), |state, step| state.next(5, step));
+        let [old, new] = [before, State::still()].map(|state| (0..to).fold(state, |state, step| state.next(5, step)));
+        let off = off(&old.frame(), &new.frame());
+        assert!(off.cmplt(Vec4::new(0.02, 0.02, 0.02, 0.002)).all(), "{off}");
+    }
+
+    #[test]
+    fn it_can_be_bent_in_a_place() {
+        let mut state = (0..STEPS as i64).fold(State::still(), |state, step| state.next(6, step));
+        // Across the edge of the grid, and between cells.
+        let p = Vec2::new(-130.0, 220.0);
+        let at = |state: &State, p: Vec2| Now::new([0, 1].map(|_| Arc::new(state.frame())), 0.0).at(p.x, p.y);
+        let far = Vec2::new(9000.0, -4000.0);
+        let (was, was_far) = (at(&state, p), at(&state, far));
+        let to = Air { wind: Vec2::new(-5.0, 6.0), warmth: -20.0, wet: 0.5 };
+        // Halfway first.
+        state.bend(p, |_| to, 0.5);
+        let half = at(&state, p);
+        assert!((half.warmth - (was.warmth + to.warmth) / 2.0).abs() < 0.05, "{half:?}");
+        state.bend(p, |_| to, 1.0);
+        let is = at(&state, p);
+        assert!((is.wind - to.wind).length() < 0.05, "{is:?}");
+        assert!((is.warmth - to.warmth).abs() < 0.05 && (is.wet - to.wet).abs() < 0.005, "{is:?}");
+        // It's not the whole world that's different.
+        let is = at(&state, far);
+        assert!((is.wind - was_far.wind).length() < 0.05 && (is.wet - was_far.wet).abs() < 0.005, "{is:?} {was_far:?}");
+    }
+
+    #[test]
+    fn what_is_told_is_all_that_is_seen_from_a_place() {
+        let frames = usual(7, WINTER);
+        let now = Now::new(frames.clone(), WINTER + 50.0);
+        for p in places() {
+            let told = frames.clone().map(|frame| {
+                let mut told = Frame::blank();
+                told.learn(&frame.near(0, Near::around(p.x, p.y)));
+                Arc::new(told)
+            });
+            let told = Now::new(told, WINTER + 50.0);
+            for way in [Vec2::ZERO, Vec2::X, Vec2::NEG_X, Vec2::Y, Vec2::NEG_Y, Vec2::ONE, Vec2::NEG_ONE] {
+                let there = p + way * 2900.0;
+                assert_eq!(told.at(there.x, there.y), now.at(there.x, there.y));
+            }
+        }
+    }
+
+    #[test]
+    fn frames_come_back_from_bytes() {
+        let state = State::still().next(8, 0);
+        assert_eq!(Frame::from_bytes(&state.frame().to_bytes()), Some(state.frame()));
+        assert_eq!(State::from_bytes(&state.to_bytes()), Some(state));
+        assert_eq!((Frame::from_bytes(&[1, 2, 3]), State::from_bytes(&[])), (None, None));
     }
 }

@@ -36,6 +36,7 @@ mod coal;
 mod cold;
 pub mod copper;
 mod courses;
+pub mod cover;
 pub mod craters;
 pub mod crops;
 pub mod depths;
@@ -107,6 +108,7 @@ pub mod save;
 mod senses;
 pub mod server;
 pub mod shape;
+mod skies;
 pub mod sleds;
 mod sleep;
 mod slides;
@@ -506,6 +508,7 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
+        self.world.keep_up_weather();
         self.drift_on(f64::from(TICK));
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
@@ -677,7 +680,7 @@ impl Sim {
     }
 
     pub fn weather(&self) -> Weather {
-        Weather::new(self.world.seed(), self.time).forced(self.forced_weather)
+        self.world.weather_at(self.time).forced(self.forced_weather)
     }
 
     /// How fast the player warms up, per second. Less than 0 is getting colder.
