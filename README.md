@@ -75,7 +75,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click outside to throw it, or with the right button, one of it. Click a recipe to make it, or Shift-click to make as many as you can. The check mark hides those you can't make |
 | F | Swap what's in the two hands. In the inventory, put what's pointed at in the off-hand |
 | Q | Throw one of what's in hand, or with Ctrl, all of it |
-| M | Map, with where the other players are: blue arrows, at its edge if they're farther away. Click to place a waypoint, or on one to edit it: type a name, choose an icon, or remove it. Enter or a click elsewhere when done. Click on a skull to remove it. Drag to look around, and scroll to zoom |
+| M | Map, with where the other players are: blue arrows with their names, at its edge if they're farther away. Click to place a waypoint, or on one to edit it: type a name, choose an icon, or remove it. Enter or a click elsewhere when done. Click on a skull to remove it. Drag to look around, and scroll to zoom |
 | T | Thermal vision, on or off |
 | R | Flow view of water, on or off |
 | G | Stress view, on or off: blocks with something under them are gray, and those that reach out sideways go from green to yellow to orange, and are red if they fall |

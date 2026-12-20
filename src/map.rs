@@ -14,7 +14,9 @@ use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
 use taiga_sim::ways::{CHUNKS, Ways};
-use taiga_sim::{Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Player, Sign, Sim, Waypoint, chunk, climate};
+use taiga_sim::{
+    Action, Block, Chunk, ChunkPos, Item, Land, MAX_NAME, Player, Sign, Sim, Someone, Waypoint, chunk, climate,
+};
 
 /// Of the picture of the land, in pixels.
 pub const WIDTH: usize = 1024;
@@ -592,16 +594,11 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
     for waypoint in &sim.waypoints {
         let icon = icon(waypoint.sign);
         mark(ui, icon, waypoint.at);
-        let name = waypoint.name.trim();
-        if !name.is_empty() {
-            let width = name.chars().count() as f32 * LETTER;
-            let at = (map.middle(layout, icon, waypoint.at) + Vec2::new(-width / 2.0, 11.0)).round();
-            ui.boxed(at - 2.0, Vec2::new(width + 4.0, LETTER + 4.0), None, SHADE);
-            ui.text(at.x, at.y, name, WHITE);
-        }
+        let under = map.middle(layout, icon, waypoint.at) + Vec2::Y * UNDER;
+        paint_name(ui, under, &waypoint.name);
     }
     for other in friends::seen(sim) {
-        paint_other(ui, layout, map, other.player);
+        paint_other(ui, layout, map, &other);
     }
     arrow(ui, map.mark_on_screen(layout, sim.player.pos.xz().raw()), ahead(&sim.player), ME);
     if let (Some(editor), Some(i)) = (map.editor(layout, sim), map.editing) {
@@ -609,10 +606,37 @@ pub fn paint(ui: &mut Painter, sim: &Sim, layout: &Layout, map: &Map) {
     }
 }
 
-/// Where someone else is, or at the edge, which way that is.
-fn paint_other(ui: &mut Painter, layout: &Layout, map: &Map, player: &Player) {
+/// How far below the middle of a mark the top of its name is.
+const UNDER: f32 = 11.0;
+
+/// A name, with the middle of its top here, if there is one.
+fn paint_name(ui: &mut Painter, top: Vec2, name: &str) {
+    let name = name.trim();
+    if !name.is_empty() {
+        let width = name.chars().count() as f32 * LETTER;
+        let at = (top - Vec2::X * width / 2.0).round();
+        ui.boxed(at - 2.0, Vec2::new(width + 4.0, LETTER + 4.0), None, SHADE);
+        ui.text(at.x, at.y, name, WHITE);
+    }
+}
+
+/// Where the name of someone past the edge goes, who's shown here at it: all of it is on the screen, and it's over them in the
+/// lower half, so that it's clear of the vitals.
+fn name_at_edge(size: Vec2, edge: Vec2, name: &str) -> Vec2 {
+    let room = name.trim().chars().count() as f32 * LETTER / 2.0 + 4.0;
+    let down = if edge.y > size.y / 2.0 { -UNDER - LETTER } else { UNDER };
+    Vec2::new(edge.x.min(size.x - room).max(room), edge.y + down)
+}
+
+/// Where someone else is, or at the edge, which way that is, and their name.
+fn paint_other(ui: &mut Painter, layout: &Layout, map: &Map, who: &Someone) {
+    let (player, name) = (who.player, &who.character.name);
     let at = map.mark_on_screen(layout, player.pos.xz().raw());
-    let Some(edge) = at_edge(layout.size, at) else { return arrow(ui, at, ahead(player), OTHERS) };
+    let Some(edge) = at_edge(layout.size, at) else {
+        paint_name(ui, at + Vec2::Y * UNDER, name);
+        return arrow(ui, at, ahead(player), OTHERS);
+    };
+    paint_name(ui, name_at_edge(layout.size, edge, name), name);
     let way = (at - edge).normalize_or(Vec2::Y);
     for (size, color) in [(1.0, DARK), (0.6, OTHERS)] {
         let point = |forward: f32, right: f32| edge + (way * forward + way.perp() * right) * size;
@@ -1337,6 +1361,22 @@ mod tests {
         // Not under the time or the vitals.
         assert!(at_edge(size, Vec2::new(9000.0, -4500.0)).unwrap().y > hud::TIME);
         assert!(at_edge(size, Vec2::new(-8000.0, 5100.0)).unwrap().y < 600.0 - hud::VITALS.y);
+    }
+
+    #[test]
+    fn names_at_the_edge_are_on_the_screen_and_clear_of_the_vitals() {
+        let size = Layout::new((560, 400)).size;
+        let name = "W".repeat(taiga_sim::character::LONGEST_NAME);
+        let half = name.len() as f32 * LETTER / 2.0;
+        for i in 0..64 {
+            let way = Vec2::from_angle(i as f32 / 64.0 * std::f32::consts::TAU);
+            let edge = at_edge(size, size / 2.0 + way * 5000.0).unwrap();
+            let top = name_at_edge(size, edge, &name);
+            assert!(top.x - half >= 2.0 && top.x + half <= size.x - 2.0, "{edge} {top}");
+            assert!(top.y >= 2.0 && top.y + LETTER <= size.y - 2.0, "{edge} {top}");
+            let is_over_vitals = edge.x < hud::VITALS.x && top.y + LETTER > size.y - hud::VITALS.y;
+            assert!(!is_over_vitals, "{edge} {top}");
+        }
     }
 
     #[test]
