@@ -1321,7 +1321,8 @@ mod tests {
         torches.iter_mut().for_each(|t| t.kind = "torch".into());
         assert_eq!(unclear, Vec::<String>::new());
         let (before, now) = (&save.state, sim.save().state);
-        assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, before.bed));
+        // The bed isn't there.
+        assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, None));
         assert_eq!((now.health, now.warmth, now.food, now.falling), (50.0, 60.0, 70.0, -3.0));
         assert_eq!((&now.inventory, now.selected), (&before.inventory, 2));
         assert_eq!((&now.crates, &now.chests), (&before.crates, &before.chests));

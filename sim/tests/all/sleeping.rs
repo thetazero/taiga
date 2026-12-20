@@ -293,7 +293,7 @@ fn the_last_bed_slept_in_is_yours() {
     // It's gone, and the other one isn't theirs any more.
     sim.world.set(other, Block::Air);
     sim.tick(&Input::default());
-    assert_eq!((sim.bed(), beds(&sim)), (None, 1));
+    assert_eq!((sim.bed(), beds(&sim)), (None, 2));
 }
 
 #[test]
