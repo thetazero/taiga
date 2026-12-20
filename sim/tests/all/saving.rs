@@ -54,6 +54,23 @@ fn saving_what_changed_saves_everything() {
     std::fs::remove_file(path).unwrap();
 }
 
+/// Else they'd be generated again the next time, maybe by another version of the game.
+#[test]
+fn chunks_that_are_made_while_a_world_is_loaded_are_saved() {
+    let path = file("made");
+    let mut sim = common::new(1);
+    sim.player.pos.x += 1000.0;
+    let mut store = create(&path, &mut sim);
+    let (saved, _) = Store::load(&path).unwrap();
+    let mut loaded = common::load(&saved, 1).unwrap();
+    store.write(&loaded.snapshot(false)).unwrap();
+    drop(store);
+    let (again, _) = Store::load(&path).unwrap();
+    assert!(again.chunks.len() > saved.chunks.len());
+    assert!(loaded.save().chunks.keys().all(|pos| again.chunks.contains_key(pos)));
+    std::fs::remove_file(path).unwrap();
+}
+
 /// The hosted server's world is backed up by copying its file while it's being played.
 #[test]
 fn a_copy_of_a_world_that_is_open_can_be_loaded() {

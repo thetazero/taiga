@@ -184,7 +184,7 @@ impl Survey {
             let y = (0..under_sky.len() as i32).rev().find(shown).unwrap_or(0);
             // A bed that ran dry isn't wet, whatever it was.
             let dry = !under_sky.iter().skip(y as usize + 1).any(|b| b.is_wet());
-            let level = if dry { chunk.level(x, z).min(y) } else { chunk.level(x, z) };
+            let level = if dry { chunk.level(x, z).min(y) } else { chunk.water_top(x, z) };
             Column { y: y as u16, top: column[y as usize], lowest: y as u16, level: level as u16 }
         })
         .collect()

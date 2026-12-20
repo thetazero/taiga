@@ -293,7 +293,7 @@ impl World {
         self.at(IVec3::new(x, y, z))
     }
 
-    /// The y of the highest block of the water in a column, or of what there was, or of water close by.
+    /// The highest y that water ever had in a column, or water close by, as `Chunk::level`.
     pub(crate) fn level(&self, x: i32, z: i32) -> i32 {
         let chunk = self.chunks.get(&ChunkPos::of_block(x, z));
         chunk.map_or(WATER_LEVEL, |c| c.level(x, z))

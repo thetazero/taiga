@@ -482,11 +482,11 @@ impl Sim {
             HashSet::default()
         };
         sim.load_chunks(save);
-        sim.loaded(&unworked);
         if state.version >= WHOLE {
-            // It's as it was saved. Of an older one, all is still to be saved as it is now.
+            // It's as it was saved. Of an older one, all is still to be saved as it is now. So are chunks made from here on.
             sim.world.take_dirty();
         }
+        sim.loaded(&unworked);
         Ok((sim, unclear))
     }
 

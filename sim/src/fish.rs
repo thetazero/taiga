@@ -76,7 +76,7 @@ impl World {
     fn can_leap(&self, from: Point, heading: f32) -> bool {
         (0..=LEAPS_FAR).all(|far| {
             let p = (from + ahead(heading) * far as f32).floor().as_ivec3();
-            let surface = p.with_y(self.level(p.x, p.z));
+            let surface = p.with_y(self.water_top(p.x, p.z));
             let over = |up: i32| self.at(surface + IVec3::Y * up) == Some(Block::Air);
             self.at(surface).is_some_and(Block::is_water) && (1..=LEAPS_UP).all(over)
         })
