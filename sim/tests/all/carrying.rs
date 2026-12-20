@@ -122,6 +122,8 @@ fn what_is_thrown_stays_there() {
     assert_eq!(sim.inventory.count(LOG), 2);
     walk(&mut sim, Vec2::ZERO, 4.0);
     assert_eq!(sim.inventory.count(LOG), 2, "it isn't picked up again from here");
+    let far = (sim.drops[0].pos - sim.player.pos).with_y(0.0).length();
+    assert!((4.5..6.5).contains(&far), "it lies {far} blocks away");
     sim.throw(true);
     assert_eq!(sim.inventory.count(LOG), 0);
     assert_eq!(sim.drops.iter().map(|d| d.batch.count).sum::<u32>(), 3);
