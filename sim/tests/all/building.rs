@@ -29,12 +29,14 @@ fn dig_out_under(on_top: Block) -> (Sim, IVec3) {
     sim.player.look_at(p.as_vec3() + 0.5);
     assert_eq!(sim.target().map(|t| t.pos), Some(p));
     for _ in 0..600 {
-        if sim.world.at(p) == Some(Block::Air) {
+        if sim.world.at(p) != Some(Block::Dirt) {
             break;
         }
         sim.tick(&Input { dig: true, ..Default::default() });
     }
-    assert_eq!(sim.world.at(p), Some(Block::Air));
+    // Rocks come down to where it was.
+    let left = if on_top == Block::Pebbles { on_top } else { Block::Air };
+    assert_eq!(sim.world.at(p), Some(left));
     (sim, p + IVec3::Y)
 }
 
@@ -47,7 +49,7 @@ fn what_grows_on_a_block_is_not_lost_with_it() {
     for (plant, item, count) in [
         (Block::RipeBarley, Item::Grain, 3),
         (Block::RipeBlueberryBush, BERRIES, 3),
-        (Block::Pebbles, Item::Rock, 2),
+        (Block::Pebbles, Item::Rock, 0),
         (Block::CopperNugget, Item::Nugget(Metal::Copper), 1),
         (Block::IronNugget, Item::Nugget(Metal::Iron), 1),
         (Block::Mushroom, Item::Mushroom, 1),
