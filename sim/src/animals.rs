@@ -916,6 +916,17 @@ impl Animal {
         self.kind.is_hunted() && !(self.asleep && self.home.is_some()) && self.den.is_none()
     }
 
+    /// Whether others look out for its kind, or go by where it is: only a few are.
+    fn is_noted(&self) -> bool {
+        let kind = self.kind;
+        self.fights()
+            || self.is_feared()
+            || self.felling.is_some()
+            || kind.is_raptor()
+            || kind.swims()
+            || matches!(kind, Kind::Goose | Kind::CaveSpider)
+    }
+
     pub fn is_dead(&self) -> bool {
         self.health <= 0.0
     }
@@ -1149,6 +1160,23 @@ impl Animal {
         }
         self.walk(world, speed)
     }
+}
+
+/// Those that lists of prey are made for, in this order.
+const HUNTERS: [Kind; 7] =
+    [Kind::Wolf, Kind::Bear, Kind::Owl, Kind::Eagle, Kind::Pike, Kind::IceDragon, Kind::Salamander];
+
+/// What the animals have to know of each other.
+#[derive(Default)]
+struct Others<'a> {
+    /// See `Animal::is_noted`.
+    noted: Vec<(usize, &'a Animal)>,
+    /// What each of the `HUNTERS` could go after, and where its middle is.
+    prey: [Vec<(usize, Point)>; HUNTERS.len()],
+    /// Where they and their homes are, by who they are.
+    mothers: HashMap<u32, (Point, Option<IVec3>)>,
+    for_spiders: Vec<Creature>,
+    for_beetles: Vec<Creature>,
 }
 
 /// Who bit someone.
@@ -1391,6 +1419,39 @@ impl Sim {
         walker.map(|c| c.pos).or(fire.filter(|f| f.distance(animal.pos) < FEARS_FIRE))
     }
 
+    /// Everything that others have to know of the animals that live.
+    fn look_around(&self) -> Others<'_> {
+        let mut around = Others::default();
+        // Those in the water aren't in reach.
+        let swims = |a: &Animal| self.world.at((a.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
+        for (i, animal) in self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead()) {
+            let kind = animal.kind;
+            if animal.is_noted() {
+                around.noted.push((i, animal));
+            }
+            if animal.life.id > 0 {
+                around.mothers.insert(animal.life.id, (animal.pos, animal.home));
+            }
+            if self.world.spiders_get(animal) {
+                around.for_spiders.push(Creature::animal(i, animal));
+            }
+            if Kind::Beetle.is_hunted_by(kind) {
+                around.for_beetles.push(Creature::animal(i, animal));
+            }
+            if !animal.is_prey() || kind.has_lodge() && swims(animal) {
+                continue;
+            }
+            let at = animal.middle();
+            for (hunter, prey) in HUNTERS.into_iter().zip(&mut around.prey) {
+                let in_reach = || hunter.swims() || !kind.swims() || self.world.is_in_shallows(at);
+                if hunter.preys_on(kind, &animal.life).is_some() && in_reach() {
+                    prey.push((i, at));
+                }
+            }
+        }
+        around
+    }
+
     pub(crate) fn tick_animals(&mut self) {
         if self.animals.spawning {
             self.tick_numbers();
@@ -1413,58 +1474,33 @@ impl Sim {
         let Animals { all, tags, .. } = &mut self.animals;
         all.iter_mut().for_each(|a| a.tag_from(tags));
         let players: Vec<_> = self.those_up().map(Creature::player).collect();
-        let wolves: Vec<_> =
-            self.animals.living().filter(|a| a.kind == Kind::Wolf && a.fights()).map(|a| a.pos).collect();
-        let creatures = |is: fn(&Animal) -> bool| {
-            let living = self.animals.all.iter().enumerate().filter(move |(_, a)| !a.is_dead() && is(a));
-            living.map(|(i, a)| Creature::animal(i, a))
-        };
+        // Going over all of them takes long, so that's done once.
+        let Others { noted, prey, mothers, for_spiders, for_beetles } = self.look_around();
+        let noted_as = |is: fn(&Animal) -> bool| noted.iter().map(|n| n.1).filter(move |a| is(a));
+        let wolves: Vec<_> = noted_as(|a| a.kind == Kind::Wolf && a.fights()).map(|a| a.pos).collect();
+        let creatures =
+            |is: fn(&Animal) -> bool| noted.iter().filter(move |(_, a)| is(a)).map(|&(i, a)| Creature::animal(i, a));
         let fighters = creatures(|a| a.is_feared() && (a.kind == Kind::Wolf || !a.asleep));
         let feared: Vec<_> = players.iter().copied().chain(fighters).collect();
-        let raptors = self.animals.living().filter(|a| a.kind.is_raptor() && !a.asleep && !a.is_young());
+        let raptors = noted_as(|a| a.kind.is_raptor() && !a.asleep && !a.is_young());
         let (flying, sitting): (Vec<_>, Vec<_>) = raptors.partition(|a| a.airborne > 0.0);
         let soaring: Vec<_> = flying.iter().map(|a| a.middle()).collect();
-        let hunters = self.animals.living().filter(|a| a.is_feared() && !a.asleep).chain(flying);
+        let hunters = noted_as(|a| a.is_feared() && !a.asleep).chain(flying);
         let hunters: Vec<_> = hunters.map(Animal::middle).collect();
         let sitting: Vec<_> = sitting.into_iter().map(Animal::middle).collect();
-        let living = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead() && a.is_prey());
-        // Nor are those in the water in reach.
-        let swims = |a: &Animal| self.world.at((a.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
-        let prey: Vec<_> =
-            living.filter(|(_, a)| !(a.kind.has_lodge() && swims(a))).map(|(i, a)| (i, a.middle())).collect();
-        let fish = self.animals.living().filter(|a| a.kind.swims());
+        let fish = noted_as(|a| a.kind.swims());
         let fish: Vec<_> = fish.map(|a| (a.kind, a.pos, !a.asleep && !a.is_young())).collect();
-        let geese: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::Goose).map(|a| a.pos).collect();
-        let prey_of = |hunter: Kind| -> Vec<_> {
-            let hunted = prey.iter().copied().filter(|p| {
-                let animal = &self.animals.all[p.0];
-                hunter.preys_on(animal.kind, &animal.life).is_some()
-            });
-            let in_reach = |p: &(usize, Point)| {
-                let kind = self.animals.all[p.0].kind;
-                let in_shallows = || self.world.is_in_shallows(p.1);
-                hunter.swims() || !kind.swims() || in_shallows()
-            };
-            hunted.filter(in_reach).collect()
-        };
-        let [game, for_bears, for_owls, for_eagles, for_pike, for_dragons, for_salamanders] =
-            [Kind::Wolf, Kind::Bear, Kind::Owl, Kind::Eagle, Kind::Pike, Kind::IceDragon, Kind::Salamander]
-                .map(prey_of);
-        let fought_by_beetles: Vec<_> =
-            players.iter().copied().chain(creatures(|a| Kind::Beetle.is_hunted_by(a.kind))).collect();
-        let living = self.animals.all.iter().enumerate().filter(|(_, a)| !a.is_dead());
-        let for_spiders: Vec<_> =
-            living.filter(|(_, a)| self.world.spiders_get(a)).map(|(i, a)| Creature::animal(i, a)).collect();
+        let geese: Vec<_> = noted_as(|a| a.kind == Kind::Goose).map(|a| a.pos).collect();
+        let [game, for_bears, for_owls, for_eagles, for_pike, for_dragons, for_salamanders] = prey;
+        let fought_by_beetles: Vec<_> = players.iter().copied().chain(for_beetles).collect();
         // Owls aren't heard coming.
         let eagles = creatures(|a| a.kind == Kind::Eagle && a.airborne > 0.0);
         let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
-        let mothers: HashMap<_, _> =
-            self.animals.living().filter(|a| a.life.id > 0).map(|a| (a.life.id, (a.pos, a.home))).collect();
-        let spiders = self.animals.living().filter(|a| a.kind == Kind::CaveSpider);
+        let spiders = noted_as(|a| a.kind == Kind::CaveSpider);
         let spiders: PlaceSet<_> = spiders.map(|a| a.middle().floor().as_ivec3()).collect();
-        let felling: Vec<_> = self.animals.living().filter_map(|a| a.felling).collect();
+        let felling: Vec<_> = noted_as(|a| a.felling.is_some()).filter_map(|a| a.felling).collect();
         let warm = self.draws_walkers();
-        let dragons: Vec<_> = self.animals.living().filter(|a| a.kind == Kind::IceDragon).map(Rival::of).collect();
+        let dragons: Vec<_> = noted_as(|a| a.kind == Kind::IceDragon).map(Rival::of).collect();
         let mut bitten = Vec::new();
         self.forget_dug();
         let mut all = std::mem::take(&mut self.animals.all);
