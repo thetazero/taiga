@@ -148,7 +148,7 @@ const CONTROLS: [(&str, &str); 19] = [
     ("Mouse", "Look around"),
     ("W A S D", "Walk"),
     ("Left Shift", "Run"),
-    ("Ctrl", "Crouch, to stay on edges"),
+    ("Ctrl", "Crouch at edges, or dive"),
     ("Space", "Jump, or swim up"),
     ("Left button", "Dig, hit, or pick up"),
     ("Right button", "Use, place, eat, or name"),
