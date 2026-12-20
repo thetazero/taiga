@@ -574,6 +574,8 @@ pub struct Animal {
     /// How well fed it is, 0 to 1. At 0 it starves.
     pub food: f32,
     pub asleep: bool,
+    /// Whether it stays where it is because all players sleep: see `doze`.
+    pub(crate) dozes: bool,
     /// Whether it's asleep until spring, unless it's woken.
     pub hibernating: bool,
     pub life: Life,
@@ -823,6 +825,7 @@ impl Animal {
             dead_for: 0.0,
             food: FED,
             asleep: false,
+            dozes: false,
             hibernating: false,
             life: Life::default(),
             pull: None,
@@ -1164,6 +1167,8 @@ impl Random {
 
 pub struct Animals {
     pub all: Vec<Animal>,
+    /// Those that aren't in there for most of the ticks while everyone sleeps: see `doze`.
+    pub(crate) aside: Vec<Animal>,
     /// Whether there are others than these, and they live as populations.
     pub spawning: bool,
     pub ecology: Ecology,
@@ -1192,6 +1197,7 @@ impl Animals {
     pub(crate) fn new(land: Arc<Land>) -> Self {
         Self {
             all: Vec::new(),
+            aside: Vec::new(),
             spawning: true,
             ecology: Ecology::on(land),
             burrows: Burrows::default(),
@@ -1372,7 +1378,9 @@ impl Sim {
 
     pub(crate) fn tick_animals(&mut self) {
         if self.animals.spawning {
-            self.tick_numbers();
+            if !self.animals.are_aside() {
+                self.tick_numbers();
+            }
             self.tick_populations();
             self.raise_walkers();
         }
@@ -1383,6 +1391,7 @@ impl Sim {
         self.claim_beds();
         self.animals.herds = self.gather_herds();
         self.move_herds_on();
+        self.settle_animals();
         // Whoever is the closest is who they'd hunt.
         let hunted: Vec<_> = self.those_up().map(|p| (p.player.pos, self.hunted_at(p.player.pos))).collect();
         let is_hunted_by = |a: &Animal| {
@@ -2286,7 +2295,7 @@ impl Sim {
     /// Let animals live on, and those dragons come that a player could see.
     fn tick_populations(&mut self) {
         let crowd = self.whereabouts();
-        if self.animals.ecology.is_due(self.time) {
+        if self.animals.ecology.is_due(self.time) && !self.animals.are_aside() {
             // Not who's deep underground.
             let smelled = |p: &Someone| self.hunted_at(p.player.pos) && self.world.scent(p.player.eye(1.0)) > 0.0;
             let hunted = Crowd(self.those_up().filter(smelled).map(|p| p.player.pos.xz()).collect());

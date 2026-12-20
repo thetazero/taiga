@@ -11,7 +11,7 @@
 use crate::FLAT_SIDES;
 use crate::animals::{Animal, Animals, Kind, RESTLESS};
 use crate::ecology::Newborn;
-use crate::hash::HashSet;
+use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
 use crate::paths::{Aim, Through};
 use crate::places::{PlaceSet, same};
@@ -357,16 +357,21 @@ impl Sim {
         let mut nests = std::mem::take(&mut self.animals.ecology.nests);
         let places: Vec<_> = nests.iter().filter_map(|n| n.place).collect();
         nests.retain_mut(|nest| self.tick_nest(nest, &places));
-        nests.iter_mut().filter(|n| self.keeps_warm(n)).for_each(|n| n.warm_at = self.time);
+        // Those that doze sit on their eggs, even if they weren't when they fell asleep.
+        let sits = |a: &&Animal| !a.is_chick() && (a.in_nest || a.dozes && a.nest.is_some());
+        let sitting: Vec<_> = self.animals.living().filter(sits).collect();
+        nests.iter_mut().filter(|n| self.keeps_warm(n, &sitting)).for_each(|n| n.warm_at = self.time);
         self.settle_in_beds(&mut nests);
         self.adopt_nests(&mut nests);
         let chicks = self.animals.all.iter().filter(|a| a.is_chick() && !a.is_dead());
-        let chicks: Vec<_> = chicks.map(|a| a.life.mother).collect();
+        let chicks: HashSet<_> = chicks.map(|a| a.life.mother).collect();
+        // The first that each has.
+        let nest_of: HashMap<_, _> = nests.iter().rev().filter(|n| n.mother > 0).map(|n| (n.mother, n)).collect();
         for bird in self.animals.all.iter_mut().filter(|a| a.kind.nests().is_some()) {
             let (id, chick) = (bird.life.id, bird.is_chick());
             let has_chicks = id > 0 && chicks.contains(&id);
             let mother = if chick { bird.life.mother } else { id };
-            let nest = nests.iter().find(|n| mother > 0 && n.mother == mother);
+            let nest = nest_of.get(&mother).copied();
             let busy = |n: &&Nest| !n.built || !n.eggs.is_empty() || (has_chicks && bird.kind.chicks_stay());
             bird.nest = nest.filter(|n| chick || busy(n)).and_then(|n| n.place);
             bird.leads_chicks = has_chicks && !bird.kind.chicks_stay();
@@ -380,11 +385,14 @@ impl Sim {
         self.animals.ecology.nests = nests;
     }
 
-    /// Whether a bird sits on the eggs in a nest, or it's warm enough there without.
-    fn keeps_warm(&self, nest: &Nest) -> bool {
+    /// Whether a bird sits on the eggs in a nest, of all that sit, or it's warm enough there without.
+    fn keeps_warm(&self, nest: &Nest, sitting: &[&Animal]) -> bool {
         let Some(p) = nest.place.filter(|p| !nest.eggs.is_empty() && self.world.at(*p).is_some()) else { return false };
-        let sits = |a: &Animal| a.kind == nest.kind && a.in_nest && !a.is_chick() && a.pos.distance(middle(p)) < IN;
-        self.animals.living().any(sits) || self.temperature(p) >= WARM
+        let is_there = |a: &Animal| match a.dozes {
+            true => a.nest.is_some_and(|its| same(its, p)),
+            false => a.pos.distance(middle(p)) < IN,
+        };
+        sitting.iter().any(|a| a.kind == nest.kind && is_there(a)) || self.temperature(p) >= WARM
     }
 
     /// Eggs in a bed are for the goose that has it now, unless it has others.
@@ -411,17 +419,22 @@ impl Sim {
         let Animals { all, ecology, .. } = &mut self.animals;
         let living = || all.iter().filter(|a| !a.is_dead()).map(|a| a.life.id);
         let known: HashSet<u32> = living().filter(|&id| id > 0).collect();
+        let is_tame = |a: &&mut Animal| a.life.tame && !a.is_dead() && !a.is_young() && a.kind.nests().is_some();
+        // There are far more nests and wild birds.
+        let mut tame: Vec<&mut Animal> = all.iter_mut().filter(is_tame).collect();
+        if tame.is_empty() {
+            return;
+        }
         for i in 0..nests.len() {
             let nest = &nests[i];
             let Some(p) = nest.place.filter(|_| !nest.eggs.is_empty() && !known.contains(&nest.mother)) else {
                 continue;
             };
             let has_none = |id: u32| id == 0 || nests.iter().all(|n| n.mother != id);
-            let adopts = |a: &&mut Animal| {
-                let near = a.pos.distance(middle(p)) < tame::NEST_LEFT;
-                a.kind == nest.kind && a.life.tame && !a.is_dead() && !a.is_young() && near && has_none(a.life.id)
+            let adopts = |a: &&mut &mut Animal| {
+                a.kind == nest.kind && a.pos.distance(middle(p)) < tame::NEST_LEFT && has_none(a.life.id)
             };
-            if let Some(goose) = all.iter_mut().find(adopts) {
+            if let Some(goose) = tame.iter_mut().find(adopts) {
                 nests[i].mother = ecology.name(&mut goose.life);
             }
         }
@@ -597,7 +610,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Player;
+    use crate::{Player, made};
     use std::sync::Arc;
 
     #[test]
@@ -654,6 +667,22 @@ mod tests {
         assert_eq!(after(&[(true, 0.5 * HATCHES), (false, 0.9 * DIES), (true, 0.5 * HATCHES)]), (true, false));
         assert_eq!(after(&[(true, 0.5 * HATCHES), (false, DIES), (true, 0.5 * HATCHES)]), (false, false), "it's dead");
         assert_eq!(after(&[(false, KEEPS)]), (false, true));
+    }
+
+    #[test]
+    fn birds_that_doze_keep_their_eggs_warm_wherever_they_are() {
+        let mut sim = made::sim(1, 2);
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 5;
+        let nest = Nest { place: Some(p), eggs: vec![Egg::of(false)], ..Nest::new(Kind::Goose, 1, middle(p).xz()) };
+        // Too cold without a bird.
+        sim.time = 0.0;
+        let mut goose = Animal::at(Kind::Goose, middle(p) + Vec3::X * 20.0);
+        goose.nest = Some(p);
+        assert!(!sim.keeps_warm(&nest, &[&goose]));
+        goose.dozes = true;
+        assert!(sim.keeps_warm(&nest, &[&goose]));
+        goose.nest = Some(p + IVec3::Z);
+        assert!(!sim.keeps_warm(&nest, &[&goose]));
     }
 
     #[test]
