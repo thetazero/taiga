@@ -154,7 +154,8 @@ fn main() {
         && command == "regions"
     {
         let (seed, years) = (number(rest, 0, SEED), number(rest, 1, 40));
-        taiga_sim::regions::record::record(folder.as_ref(), seed, years).expect("the tables can be written");
+        taiga_sim::regions::record::record(folder.as_ref(), seed, years, rest.iter().any(|a| a == "trials"))
+            .expect("the tables can be written");
         return;
     }
     if let [command, file, rest @ ..] = &args[..]

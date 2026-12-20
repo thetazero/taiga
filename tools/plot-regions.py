@@ -3,10 +3,12 @@
 # dependencies = ["matplotlib", "numpy"]
 # ///
 """Draw what `taiga regions FOLDER` wrote there: how many of each animal there are over the years, why that changes, what eats
-what, where they live, how herds do, and how a place that's hunted empty fills up again. Usage: tools/plot-regions.py FOLDER [OUT_FOLDER] [ROW]
+what, where they live, how herds do, and how a place that's hunted empty fills up again.
+Usage: tools/plot-regions.py FOLDER [OUT_FOLDER] [ROW]
 
-With a ROW, why numbers change and what eats what is also drawn for only the 10 rows of squares from there on. Players start at 0, 20 is the warm south, and 70
-the cold north."""
+Hunting a place empty is only tried with `taiga regions FOLDER SEED YEARS trials`. With a ROW, why numbers change and what
+eats what is also drawn for only the 10 rows of squares from there on. Players start at 0, 20 is the warm south, and 70 the
+cold north."""
 import csv, sys
 from collections import defaultdict
 from pathlib import Path
@@ -236,7 +238,7 @@ def changes(folder, out, row=None):
 
 def herds(folder, out):
     """How many herds there are and how big, by how far south, in the last year, and how many salmon get up a river."""
-    rows = table(folder, "herds")
+    rows = [{**r, "year": int(r["day"]) // 24} for r in table(folder, "herds") if int(r["day"]) % 24 == 8]
     last = max(int(r["year"]) for r in rows)
     kinds = list(dict.fromkeys(r["animal"] for r in rows))
     fig, axes = plt.subplots(2, len(kinds), figsize=(17, 7), squeeze=False)
@@ -280,6 +282,8 @@ def herds(folder, out):
 
 
 def refill(folder, out):
+    if not (folder / "refill.csv").exists():
+        return
     counts = defaultdict(list)
     for r in table(folder, "refill"):
         counts[r["animal"]].append(float(r["count"]))
