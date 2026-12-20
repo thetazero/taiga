@@ -114,7 +114,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
 
 /// What a world is like, kept in a file among those that aren't needed for long, as it takes a while to find out.
 fn survey(seed: u32) -> Survey {
-    let (land, file) = (Land::new(seed), std::env::temp_dir().join(format!("taiga-survey-{seed}")));
+    let (land, file) = (Land::new(seed), std::env::temp_dir().join(format!("taiga-survey-2-{seed}")));
     if let Some(survey) = std::fs::read(&file).ok().and_then(|bytes| Survey::from_bytes(&bytes, &land)) {
         return survey;
     }
@@ -221,18 +221,21 @@ fn try_hunt(folder: &Path, mut world: Regions) -> Result<()> {
 
 /// Every chunk of water that can be reached from one.
 fn lake_of(world: &Regions, from: usize) -> Vec<usize> {
-    let mut lake = vec![from];
-    let mut seen: std::collections::HashSet<_> = [from].into();
+    let mut lake = vec![(from, 0)];
+    let mut seen: std::collections::HashSet<_> = [(from, 0)].into();
     let mut next = 0;
     while next < lake.len() && lake.len() < LAKE.end {
-        for to in super::beside(lake[next]) {
-            if world.ways.can_swim(chunk(to)) && seen.insert(to) {
+        for to in super::spots_beside(&world.ways, true, lake[next]) {
+            if seen.insert(to) {
                 lake.push(to);
             }
         }
         next += 1;
     }
-    lake
+    let mut chunks: Vec<_> = lake.into_iter().map(|spot| spot.0).collect();
+    chunks.sort_unstable();
+    chunks.dedup();
+    chunks
 }
 
 fn fish_in(world: &mut Regions, lake: &[usize]) -> f32 {

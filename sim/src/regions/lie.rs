@@ -80,7 +80,7 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
     let all = (CHUNKS * CHUNKS) as usize;
     let mut joined = vec![false; all];
     let seas = pieces(ways, true, |_, _| true).into_iter().filter(|p| p.len() >= SEA);
-    seas.flatten().for_each(|i| joined[i] = true);
+    seas.flatten().for_each(|(i, _)| joined[i] = true);
     let mut caves = vec![0.0; all];
     survey.caves.iter().for_each(|&i| caves[i as usize] += 1.0);
     let fits = |i: usize| {

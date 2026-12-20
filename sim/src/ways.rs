@@ -1,16 +1,23 @@
 //! Where in the whole world animals can go: what's land to those that walk, and water to those that swim.
 //!
 //! It's known by chunk. At first that's a guess from the seed: big lakes and the ocean for each square of 4 by 4 chunks, and
-//! then rivers and the lakes and ponds that they go through. Rivers are too narrow to stop anyone who walks. Chunks that were generated are looked at instead, and those that were changed
-//! are again when they're evicted, so what players build and dig counts. Loaded ones aren't kept up to date: the animals
-//! there are real, and find out for themselves.
+//! then rivers and the lakes and ponds that they go through. Rivers are too narrow to stop anyone who walks. Chunks that
+//! were generated are looked at instead, and those that were changed are again when they're evicted, so what players build
+//! and dig counts. Loaded ones aren't kept up to date: the animals there are real, and find out for themselves.
+//!
+//! What's thinner than a chunk still keeps waters apart, like a dam. So a chunk that was looked at can have several waters,
+//! and it's known where each gets to its edges: only where two meet there can fish go from one to the other. They get
+//! through shallow water, and leap up and down falls as salmon do.
 //!
 //! Nothing of it is saved, as it's quick to work out again. That's done in the background, once somebody asks for it.
 
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::fish::DEPTH;
+use crate::hash::{HashMap, HashSet};
 use crate::overview::{overview, share};
+use crate::rivers::Deep;
+use crate::salmon::LEAPS_UP;
 use crate::torus::AROUND;
 use crate::{Block, Land};
 use glam::IVec2;
@@ -47,6 +54,12 @@ fn index(pos: ChunkPos) -> usize {
     (pos.z.rem_euclid(CHUNKS) * CHUNKS + pos.x.rem_euclid(CHUNKS)) as usize
 }
 
+/// The chunk on one of `SIDES`.
+fn next(pos: ChunkPos, side: usize) -> ChunkPos {
+    let (dx, dz) = SIDES[side];
+    ChunkPos { x: pos.x + dx, z: pos.z + dz }
+}
+
 /// Whether the water in a column, given from the bottom up, is too deep to walk through. Ice and snow on it don't count, nor
 /// do leaves over it. Anything else to stand on does, like a bridge.
 fn is_deep(column: &[Block]) -> bool {
@@ -56,16 +69,125 @@ fn is_deep(column: &[Block]) -> bool {
     over_ground.filter(|b| is_wet(**b)).count() >= DEPTH as usize
 }
 
+/// The water in a column: the y of its lowest and highest blocks, and whether nothing's over it.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+struct Wet {
+    bottom: u16,
+    top: u16,
+    open: bool,
+}
+
+impl Wet {
+    /// The highest water in a column, given from the bottom up. Ice and snow on it don't cover it, nor do leaves.
+    fn of(column: &[Block]) -> Option<Self> {
+        let is_wet = |b: &Block| b.is_water() || b.is_ice();
+        let top = column.iter().rposition(is_wet)?;
+        let bottom = column[..top].iter().rposition(|b| !is_wet(b)).map_or(0, |y| y + 1);
+        let covers = |b: &Block| b.is_solid() && !b.is_any_ice() && !b.is_snow() && !b.is_leaves();
+        Some(Self { bottom: bottom as u16, top: top as u16, open: !column[top..].iter().any(covers) })
+    }
+
+    fn is_deep(self) -> bool {
+        i32::from(self.top - self.bottom) + 1 >= DEPTH
+    }
+
+    /// Whether fish get from here to the water in the next column. Where there's room over both, they leap.
+    fn meets(self, other: Self) -> bool {
+        let leaps = self.open && other.open && i32::from(self.top.abs_diff(other.top)) <= LEAPS_UP;
+        leaps || self.bottom <= other.top && other.bottom <= self.top
+    }
+}
+
+/// The ways to the chunks beside one, as x and z. The one across from each is two on.
+pub(crate) const SIDES: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+/// How many waters are told apart in a chunk, at most.
+const MOST: usize = 8;
+
+/// The waters in a chunk that was looked at, which fish can't get between without leaving it.
+#[derive(Clone, Serialize, Deserialize)]
+struct Waters {
+    count: u8,
+    /// Which one is in each column at each of `SIDES`, and what it's like there.
+    edges: [Vec<Option<(u8, Wet)>>; 4],
+}
+
+impl Waters {
+    /// The largest is first. Those that fish can neither live in nor get through don't count, nor do those in caves.
+    fn of(chunk: &Chunk) -> Option<Self> {
+        let at = |x: i32, z: i32| (x * SIZE + z) as usize;
+        let wet: Vec<_> = all_columns().map(|(x, z)| Wet::of(chunk.under_sky(x, z))).collect();
+        let mut seen = vec![false; wet.len()];
+        let mut found: Vec<Vec<(i32, i32)>> = Vec::new();
+        for start in all_columns() {
+            if wet[at(start.0, start.1)].is_none() || std::mem::replace(&mut seen[at(start.0, start.1)], true) {
+                continue;
+            }
+            let (mut water, mut next) = (vec![start], 0);
+            while let Some(&(x, z)) = water.get(next) {
+                next += 1;
+                for (x2, z2) in SIDES.map(|(dx, dz)| (x + dx, z + dz)) {
+                    if (0..SIZE).contains(&x2)
+                        && (0..SIZE).contains(&z2)
+                        && !seen[at(x2, z2)]
+                        && wet[at(x, z)].zip(wet[at(x2, z2)]).is_some_and(|(a, b)| a.meets(b))
+                    {
+                        seen[at(x2, z2)] = true;
+                        water.push((x2, z2));
+                    }
+                }
+            }
+            let any = |is: fn(Wet) -> bool| water.iter().any(|&(x, z)| wet[at(x, z)].is_some_and(is));
+            let gets_to = (0..4).filter(|&side| water.iter().any(|&(x, z)| edge(side, x, z).is_some())).count();
+            if any(|w| w.open) && (any(Wet::is_deep) || gets_to > 1) {
+                found.push(water);
+            }
+        }
+        found.sort_by_key(|water| std::cmp::Reverse(water.len()));
+        found.truncate(MOST);
+        let mut edges = std::array::from_fn(|_| vec![None; SIZE as usize]);
+        for (i, water) in found.iter().enumerate() {
+            for &(x, z) in water {
+                for side in 0..4 {
+                    if let Some(along) = edge(side, x, z) {
+                        edges[side][along] = wet[at(x, z)].map(|w| (i as u8, w));
+                    }
+                }
+            }
+        }
+        (!found.is_empty()).then_some(Self { count: found.len() as u8, edges })
+    }
+
+    /// Whether one of them gets to a side.
+    fn gets_to(&self, water: u8, side: usize) -> bool {
+        self.edges[side].iter().flatten().any(|e| e.0 == water)
+    }
+}
+
+/// How far along one of `SIDES` a column of a chunk is, if it's at it.
+fn edge(side: usize, x: i32, z: i32) -> Option<usize> {
+    let (is_at, along) = [(x == SIZE - 1, z), (z == SIZE - 1, x), (x == 0, z), (z == 0, x)][side];
+    is_at.then_some(along as usize)
+}
+
 /// Whether animals can walk through each chunk, and swim.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Ways {
     walk: Bits,
     swim: Bits,
+    /// Where it's only a guess: whether the water goes on into the next chunk along x, and along z.
+    goes_on: [Bits; 2],
+    /// The waters of chunks that were looked at and have any, by `index`.
+    waters: HashMap<u32, Waters>,
 }
 
 impl Ways {
     pub(crate) fn all_land() -> Self {
-        Self { walk: Bits::all(true), swim: Bits::all(false) }
+        Self {
+            walk: Bits::all(true),
+            swim: Bits::all(false),
+            goes_on: [Bits::all(false), Bits::all(false)],
+            waters: HashMap::default(),
+        }
     }
 
     /// As far as it can be told without generating anything.
@@ -96,23 +218,71 @@ impl Ways {
         for (pos, wet) in shores.iter().zip(wet.expect("it isn't cancelled")) {
             ways.set(*pos, wet < 4, wet > 0);
         }
-        for deep in land.also_deep() {
-            deep.some.iter().for_each(|pos| ways.swim.set(index(*pos), true));
-            deep.all.iter().for_each(|pos| ways.walk.set(index(*pos), false));
-        }
+        land.also_deep().iter().for_each(|deep| ways.add(deep));
         ways
     }
 
+    /// Rivers and ponds.
+    pub(crate) fn add(&mut self, deep: &Deep) {
+        deep.some.iter().for_each(|pos| self.swim.set(index(*pos), true));
+        deep.all.iter().for_each(|pos| self.walk.set(index(*pos), false));
+        deep.goes_on.iter().for_each(|&(pos, side)| self.join(pos, side));
+    }
+
+    /// A chunk is like this, and its water gets to all of that beside it.
     pub(crate) fn set(&mut self, pos: ChunkPos, walk: bool, swim: bool) {
         self.walk.set(index(pos), walk);
         self.swim.set(index(pos), swim);
+        self.waters.remove(&(index(pos) as u32));
+        if swim {
+            (0..4).for_each(|side| self.join(pos, side));
+        }
     }
 
-    /// A chunk is like this. One column to stand on is enough to walk through it, so water stops nobody unless it's wider
+    /// The water in a chunk goes on to one of `SIDES`, if there's any there.
+    fn join(&mut self, pos: ChunkPos, side: usize) {
+        let from = if side < 2 { pos } else { next(pos, side) };
+        self.goes_on[side % 2].set(index(from), true);
+    }
+
+    /// A chunk that was looked at is like this. One column to stand on is enough to walk through it, so water stops nobody unless it's wider
     /// than a chunk.
     pub fn see(&mut self, pos: ChunkPos, chunk: &Chunk) {
         let deep = all_columns().filter(|&(x, z)| is_deep(chunk.under_sky(x, z))).count();
-        self.set(pos, deep < (SIZE * SIZE) as usize, deep > 0);
+        let (i, waters) = (index(pos), Waters::of(chunk));
+        self.walk.set(i, deep < (SIZE * SIZE) as usize);
+        self.swim.set(i, waters.is_some());
+        match waters {
+            Some(waters) => self.waters.insert(i as u32, waters),
+            None => self.waters.remove(&(i as u32)),
+        };
+    }
+
+    /// How many waters there are in a chunk that fish can't get between without leaving it.
+    pub(crate) fn waters(&self, pos: ChunkPos) -> u8 {
+        self.waters.get(&(index(pos) as u32)).map_or(u8::from(self.can_swim(pos)), |w| w.count)
+    }
+
+    /// Which waters of the chunk on one of `SIDES` fish get to from one of a chunk's, as bits.
+    pub(crate) fn swims_to(&self, pos: ChunkPos, water: u8, side: usize) -> u8 {
+        let (there, across) = (next(pos, side), (side + 2) % 4);
+        if !self.can_swim(there) {
+            return 0;
+        }
+        let known = |pos: ChunkPos| self.waters.get(&(index(pos) as u32));
+        match (known(pos), known(there)) {
+            (Some(a), Some(b)) => {
+                let meet = a.edges[side].iter().zip(&b.edges[across]).filter_map(|(a, b)| a.zip(b.as_ref().copied()));
+                meet.filter(|(a, b)| a.0 == water && a.1.meets(b.1)).fold(0, |all, (_, b)| all | 1 << b.0)
+            }
+            // What gets to the edge of one goes on in the other.
+            (Some(a), None) => u8::from(a.gets_to(water, side)),
+            (None, Some(b)) => (0..b.count).filter(|&w| b.gets_to(w, across)).fold(0, |all, w| all | 1 << w),
+            (None, None) => {
+                let from = if side < 2 { pos } else { there };
+                u8::from(self.goes_on[side % 2].get(index(from)))
+            }
+        }
     }
 
     pub fn can_walk(&self, pos: ChunkPos) -> bool {
@@ -194,6 +364,15 @@ impl WaysNow {
             let mut ways = Ways::guess(&land);
             land.made_since(0).into_iter().for_each(|pos| ways.see(pos, &land.chunk(pos)));
             changed.iter().for_each(|(pos, chunk)| ways.see(*pos, chunk));
+            // What was only guessed beside a dam could lead around it.
+            let mut known: HashSet<_> = land.made_since(0).into_iter().map(index).collect();
+            known.extend(changed.iter().map(|(pos, _)| index(*pos)));
+            for (pos, _) in &changed {
+                if ways.waters(*pos) > 1 {
+                    let beside = (0..4).map(|side| next(*pos, side)).filter(|pos| known.insert(index(*pos)));
+                    beside.for_each(|pos| ways.see(pos, &land.chunk(pos)));
+                }
+            }
             ways
         })
     }
@@ -220,7 +399,7 @@ impl ChunkListener for WaysNow {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{World, made};
     use Block::{Air, Ice, Mud, Planks, Snow, SpruceLeaves, Stone, Water};
@@ -287,5 +466,80 @@ mod tests {
         assert!(go(&mut world, away));
         // As when it's loaded from a save.
         assert!(WaysNow::new(world.land.clone()).get(&world.chunks, true).unwrap().can_walk(here));
+    }
+
+    /// A river along x that's two blocks wide and shallow in places, with a dam of one row of planks across it at an x, if any.
+    pub(crate) fn river(dam: Option<i32>) -> Chunk {
+        let mut chunk = Chunk::default();
+        for (x, z) in all_columns() {
+            (0..5).for_each(|y| chunk.set(x, y, z, Mud));
+            if (7..9).contains(&z) {
+                let block = if dam == Some(x) { Planks } else { Water };
+                (if x == 3 { 4 } else { 3 }..5).for_each(|y| chunk.set(x, y, z, block));
+            }
+        }
+        chunk
+    }
+
+    /// How many chunks fish get to along x from the one at 0, along such a row of them.
+    fn gets_far(ways: &Ways) -> i32 {
+        let (mut water, mut far) = (1u8, 0);
+        while water != 0 && far < 100 {
+            let pos = ChunkPos::new(far, 0);
+            water =
+                (0..ways.waters(pos)).filter(|w| water >> w & 1 == 1).fold(0, |all, w| all | ways.swims_to(pos, w, 0));
+            far += i32::from(water != 0);
+        }
+        far
+    }
+
+    #[test]
+    fn a_thin_river_joins_waters_and_a_dam_cuts_it() {
+        let mut ways = Ways::all_land();
+        (0..5).for_each(|x| ways.see(ChunkPos::new(x, 0), &river(None)));
+        assert_eq!(gets_far(&ways), 4);
+        assert!((0..5).all(|x| ways.can_walk(ChunkPos::new(x, 0))), "those on land wade through it");
+        // In the middle, and at either edge of the chunk.
+        for (dam, far) in [(7, 2), (0, 1), (SIZE - 1, 2)] {
+            ways.see(ChunkPos::new(2, 0), &river(Some(dam)));
+            assert_eq!(gets_far(&ways), far, "{dam}");
+        }
+        ways.see(ChunkPos::new(2, 0), &river(None));
+        assert_eq!(gets_far(&ways), 4);
+    }
+
+    #[test]
+    fn a_dam_cuts_a_river_that_was_only_guessed_around_it() {
+        let mut ways = Ways::all_land();
+        (0..5).for_each(|x| ways.set(ChunkPos::new(x, 0), true, true));
+        ways.see(ChunkPos::new(2, 0), &river(None));
+        assert_eq!(gets_far(&ways), 4);
+        ways.see(ChunkPos::new(2, 0), &river(Some(7)));
+        assert_eq!(gets_far(&ways), 2);
+    }
+
+    #[test]
+    fn waters_meet_where_fish_get_through() {
+        let of = |blocks: &[Block]| Wet::of(blocks).unwrap();
+        let lake = of(&[Mud, Water, Water, Water, Air]);
+        assert!(lake.meets(of(&[Mud, Water, Water, Water, Air, Planks])), "under a bridge");
+        assert!(lake.meets(of(&[Mud, Mud, Mud, Water, Ice, Snow])));
+        assert!(!of(&[Mud, Mud, Mud, Mud, Water]).meets(of(&[Water, Stone, Mud])), "a cave under it");
+        let fall = |high: i32| of(&[vec![Mud; high as usize], vec![Water; 4]].concat());
+        assert!(lake.meets(fall(LEAPS_UP)) && fall(LEAPS_UP).meets(lake));
+        assert!(!lake.meets(fall(LEAPS_UP + 1)));
+        assert_eq!(Wet::of(&[Stone, Mud]), None);
+    }
+
+    #[test]
+    fn waters_in_one_chunk_are_told_apart() {
+        let count = |chunk: &Chunk| Waters::of(chunk).map_or(0, |w| w.count);
+        assert_eq!([count(&river(None)), count(&river(Some(7)))], [1, 2]);
+        assert_eq!(count(&lake(SIZE)), 1, "fish go under a bridge");
+        let mut puddle = river(None);
+        for (x, z) in all_columns().filter(|(x, _)| *x != 3) {
+            (3..5).for_each(|y| puddle.set(x, y, z, Mud));
+        }
+        assert_eq!(count(&puddle), 0);
     }
 }

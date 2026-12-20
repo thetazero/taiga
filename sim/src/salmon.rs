@@ -35,7 +35,7 @@ const GOES_ON_FROM_GROUNDS: f32 = 0.06;
 /// About how many blocks of a river there are for each.
 const APART: f32 = 4.0;
 /// How many blocks up and down they leap at falls, how far ahead, and how fast forward, in blocks per second.
-const LEAPS_UP: i32 = 4;
+pub(crate) const LEAPS_UP: i32 = 4;
 const LEAPS_DOWN: i32 = 8;
 const AHEAD: i32 = 3;
 const FORWARD: f32 = 3.0;
