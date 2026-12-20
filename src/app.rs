@@ -4,6 +4,7 @@ use crate::SEED;
 use crate::audio::Audio;
 use crate::book::Book;
 use crate::clicks::Button;
+use crate::command::Command;
 use crate::hud;
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
@@ -93,8 +94,14 @@ struct Screen {
 /// On the way to a world elsewhere.
 struct Joining {
     address: String,
-    /// How that went, once it's known.
-    client: Receiver<Result<Client, Refusal>>,
+    news: Receiver<Joined>,
+}
+
+/// How that goes.
+enum Joined {
+    /// They're let in, and this much of what they need is there, of 100.
+    Loading(u8),
+    Done(Result<Client, Refusal>),
 }
 
 struct App {
@@ -243,8 +250,8 @@ impl App {
     }
 
     fn set_mode(&mut self, mode: hud::Screen) {
-        // A name is only typed.
-        self.capture_mouse(matches!(mode, hud::Screen::Playing | hud::Screen::Naming(_)));
+        // A name or a command is only typed.
+        self.capture_mouse(matches!(mode, hud::Screen::Playing | hud::Screen::Naming(_) | hud::Screen::Command(_)));
         if let hud::Screen::Inventory(open) = std::mem::replace(&mut self.mode, mode) {
             self.book = open.book;
             self.book.close();
@@ -277,7 +284,8 @@ impl App {
                 new
             });
         }
-        self.joining = None;
+        // Going anywhere else gives up on it.
+        self.joining = self.joining.take().filter(|_| page == Page::Loading);
         self.lookout = self.lookout.take().filter(|_| page == Page::Join);
         if page == Page::Join && self.lookout.is_none() {
             // Without it, they can still type an address.
@@ -485,23 +493,40 @@ impl App {
         let (joined, joining) = channel();
         let player = self.identity.player;
         let to = address.clone();
-        std::thread::spawn(move || drop(joined.send(Client::join(&to, player, password.as_deref()))));
-        self.joining = Some(Joining { address, client: joining });
+        std::thread::spawn(move || {
+            // Once nobody listens, they've given up.
+            let tell = |part| joined.send(Joined::Loading(part)).is_ok();
+            let client = Client::join_telling(&to, player, password.as_deref(), tell);
+            let _ = joined.send(Joined::Done(client));
+        });
+        self.joining = Some(Joining { address, news: joining });
     }
 
     /// See how that's going, and whether whoever's world it is is still there.
     fn watch_friends(&mut self) {
-        match self.joining.as_ref().map(|joining| joining.client.try_recv()) {
-            None | Some(Err(TryRecvError::Empty)) => {}
-            Some(Ok(Ok(client))) => self.enter(client),
-            Some(Ok(Err(Refusal::Password { is_wrong }))) => {
+        let mut news = self.joining.as_ref().map(|joining| joining.news.try_recv());
+        while let Some(Ok(Joined::Loading(part))) = news {
+            if !matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == Page::Loading) {
+                self.show(Page::Loading, None);
+            }
+            if let hud::Screen::Menu(menu) = &mut self.mode {
+                menu.loaded = part;
+            }
+            news = self.joining.as_ref().map(|joining| joining.news.try_recv());
+        }
+        match news {
+            None | Some(Err(TryRecvError::Empty) | Ok(Joined::Loading(_))) => {}
+            Some(Ok(Joined::Done(Ok(client)))) => self.enter(client),
+            Some(Ok(Joined::Done(Err(Refusal::Password { is_wrong })))) => {
                 let address = self.joining.take().map(|joining| joining.address);
                 self.show(Page::Password, is_wrong.then(|| "Wrong password".into()));
                 if let (hud::Screen::Menu(menu), Some(address)) = (&mut self.mode, address) {
                     menu.address = address;
                 }
             }
-            Some(Ok(Err(Refusal::Other(error)))) => self.show(Page::Join, Some(format!("Couldn't join: {error}"))),
+            Some(Ok(Joined::Done(Err(Refusal::Other(error))))) => {
+                self.show(Page::Join, Some(format!("Couldn't join: {error}")))
+            }
             Some(Err(TryRecvError::Disconnected)) => self.show(Page::Join, Some("Couldn't join".into())),
         }
         if self.is_playing && self.client.is_lost() {
@@ -583,6 +608,44 @@ impl App {
         self.play();
     }
 
+    /// Type a command, if the key that was pressed is for that. Returns whether it is.
+    fn open_command(&mut self, event: &KeyEvent) -> bool {
+        let is_up = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
+        let opens = event.state.is_pressed()
+            && event.text.as_deref() == Some("/")
+            && matches!(self.mode, hud::Screen::Playing)
+            && self.is_playing
+            && self.client.rules.cheats
+            && is_up;
+        if opens {
+            self.let_go();
+            self.set_mode(hud::Screen::Command(Command::default()));
+        }
+        opens
+    }
+
+    /// Type more of it, or do it.
+    fn type_command(&mut self, event: &KeyEvent) {
+        let hud::Screen::Command(command) = &mut self.mode else { return };
+        match &event.logical_key {
+            Key::Named(NamedKey::Backspace) => {
+                if !command.erase() {
+                    self.play();
+                }
+            }
+            Key::Named(NamedKey::Tab) => command.complete(),
+            Key::Named(NamedKey::Escape) => self.play(),
+            Key::Named(NamedKey::Enter) => {
+                // Or it stays, to be corrected.
+                if let Some(action) = command.action() {
+                    self.client.act(action);
+                    self.play();
+                }
+            }
+            _ => event.text.iter().for_each(|text| command.type_in(text)),
+        }
+    }
+
     fn layout(&self) -> Option<hud::Layout> {
         let layout = self.screen.as_ref().map(|s| hud::Layout::new((s.config.width, s.config.height)))?;
         Some(hud::Layout { chest: self.client.open_chest.is_some(), ..layout })
@@ -635,12 +698,21 @@ impl App {
                 self.flies = (self.flies * FASTER.powi(-by)).clamp(SLOWEST_FLIGHT, FASTEST_FLIGHT);
             }
             hud::Screen::Playing => self.client.act(Action::Move(Move::Scroll(by))),
-            hud::Screen::Naming(_) => {}
+            hud::Screen::Naming(_) | hud::Screen::Command(_) => {}
         }
     }
 
-    /// Returns whether the key was for the recipe book's search bar, a name, or what's typed in the menu.
+    /// Returns whether the key was for the recipe book's search bar, a name, a command, or what's typed in the menu.
     fn type_key(&mut self, event: &KeyEvent) -> bool {
+        if self.open_command(event) {
+            return true;
+        }
+        if matches!(self.mode, hud::Screen::Command(_)) {
+            if event.state.is_pressed() {
+                self.type_command(event);
+            }
+            return event.state.is_pressed();
+        }
         if let hud::Screen::Naming(naming) = &mut self.mode {
             if !event.state.is_pressed() {
                 return false;
@@ -848,7 +920,10 @@ impl App {
 
     fn frame(&mut self) {
         let in_menu = matches!(self.mode, hud::Screen::Menu(_));
-        let is_open = matches!(self.mode, hud::Screen::Inventory(_) | hud::Screen::Map(_) | hud::Screen::Naming(_));
+        let is_open = matches!(
+            self.mode,
+            hud::Screen::Inventory(_) | hud::Screen::Map(_) | hud::Screen::Naming(_) | hud::Screen::Command(_)
+        );
         let is_gone = matches!(&self.mode, hud::Screen::Naming(naming) if !self.client.is_nameable(naming.animal));
         if ((self.client.death.is_some() || self.client.won) && is_open) || is_gone {
             self.play();
@@ -1145,6 +1220,25 @@ mod tests {
     }
 
     #[test]
+    fn joining_shows_that_it_loads_and_then_the_world() {
+        let mut app = new_app(35);
+        let (host, address) = elsewhere();
+        app.show(Page::Join, None);
+        app.join(address.clone(), None);
+        pass_until(&mut app, |app| page(app) == Some((Page::Loading, false)));
+        assert!(!app.is_playing && app.joining.is_some());
+        // They change their mind, and then go after all.
+        app.show(Page::Join, None);
+        assert!(app.joining.is_none());
+        app.join(address, None);
+        pass_until(&mut app, is_played);
+        assert!(app.client.world.cover.is_known());
+        drop(app);
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
     fn the_main_menu_is_there_after_losing_a_world_elsewhere() {
         let mut app = new_app(34);
         let (host, address) = elsewhere();
@@ -1168,8 +1262,8 @@ mod tests {
             [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]
         {
             let (told, client) = channel();
-            let _ = told.send(Client::join(&address, PlayerId(32), password));
-            app.joining = Some(Joining { address: address.clone(), client });
+            let _ = told.send(Joined::Done(Client::join(&address, PlayerId(32), password)));
+            app.joining = Some(Joining { address: address.clone(), news: client });
             app.watch_friends();
             assert_eq!(page(&app), asked);
             if let hud::Screen::Menu(menu) = &app.mode {

@@ -275,9 +275,9 @@ impl World {
     pub(super) fn change_ground(&mut self, pos: ChunkPos) {
         let Some(mut ground) = self.grounds.remove(&pos) else { return };
         if (self.time - ground.until).abs() > FORGOTTEN {
-            return self.catch_up_ground(pos, &Past::new(self.seed(), self.time));
+            return self.catch_up_ground(pos, &self.past());
         }
-        let past = Past::since(self.seed(), ground.until, self.time);
+        let past = self.past_since(ground.until);
         let height = self.ground_height(pos);
         let air: Vec<_> = past.weather.iter().map(|w| w.at(height)).map(|here| (here.temperature, here.sun)).collect();
         let over: Vec<_> = (0..)
@@ -322,7 +322,7 @@ impl World {
             let (top, wet) = (self.land.ground(x, z), self.land.is_wet(x, z));
             let p = IVec3::new(x, top, z).as_vec3();
             let far = if let Some(mut far) = before.remove(&at) {
-                let since = || Past::since(self.seed(), far.until, self.time);
+                let since = || self.past_since(far.until);
                 let past = pasts.entry(far.until.to_bits()).or_insert_with(since);
                 far.column.move_top(top);
                 for here in past.weather.iter().map(|w| w.at(p)).filter(|_| !wet) {
@@ -331,7 +331,7 @@ impl World {
                 }
                 Far { until: self.time, ..far }
             } else {
-                let past = all_past.get_or_insert_with(|| Past::new(self.seed(), self.time));
+                let past = all_past.get_or_insert_with(|| self.past());
                 let PastGround { dry, wet: under_water, snow, .. } = past.ground(p, wet);
                 let column = Column { top, layers: if wet { under_water } else { dry } };
                 Far { column, snow, until: self.time }

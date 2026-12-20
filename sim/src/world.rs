@@ -4,6 +4,7 @@ use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::courses::Courses;
+use crate::cover::{self, Cover};
 use crate::forage::Forage;
 use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
@@ -12,6 +13,7 @@ use crate::ice::Melting;
 use crate::land::{Land, LandNews, Made};
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
+use crate::skies::Skies;
 use crate::snow::has_work;
 use crate::turning::Turners;
 use crate::water::Flow;
@@ -103,6 +105,12 @@ pub struct World {
     pub(crate) land_news: LandNews,
     /// The column that new players start in, once it was found: that stays, whatever grows or is built there.
     pub(crate) start: Option<IVec2>,
+    /// Its weather. See `keep_weather`.
+    pub(crate) skies: Skies,
+    /// How much snow and ice there is all over the world, as it's seen from afar.
+    pub cover: Cover,
+    /// What a server keeps to know that.
+    pub(crate) covering: Option<cover::Kept>,
 }
 
 /// A field of `World` that's new has to be told of in `News` too, unless clients needn't know it. Then it goes to the latter
@@ -122,6 +130,8 @@ const _: fn(World) = |world| {
         fills: _,
         forage: _,
         told_current: _,
+        skies: _,
+        cover: _,
         // The client's own.
         land_news: _,
         // Not at all.
@@ -155,6 +165,7 @@ const _: fn(World) = |world| {
         bodies: _,
         turners: _,
         animal_beds: _,
+        covering: _,
     } = world;
 };
 
@@ -227,11 +238,14 @@ impl World {
 
     /// One that a client is told about. Nothing is ever generated in it.
     pub(crate) fn seen(land: Arc<Land>, load_radius: i32) -> Self {
-        Self::with(ChunkManager::told(land.clone(), load_radius), land)
+        Self { skies: Skies::Told(Vec::new()), ..Self::with(ChunkManager::told(land.clone(), load_radius), land) }
     }
 
     fn with(chunks: ChunkManager, land: Arc<Land>) -> Self {
         Self {
+            skies: Skies::Usual(land.seed),
+            cover: Cover::default(),
+            covering: None,
             land,
             unsurveyed: HashSet::default(),
             chunks,
@@ -308,8 +322,11 @@ impl World {
     pub(crate) fn survey(&mut self, most: usize) {
         for pos in self.unsurveyed.iter().copied().take(most).collect::<Vec<_>>() {
             self.unsurveyed.remove(&pos);
-            if let Some(chunk) = self.known_chunk(pos) {
-                self.land.resurvey(pos, &chunk, self.trees_in_chunk(pos));
+            if let Some(chunk) = self.known_chunk(pos)
+                && self.land.resurvey(pos, &chunk, self.trees_in_chunk(pos))
+            {
+                // It may have been saved since it changed.
+                self.chunks.note_unsaved(pos);
             }
         }
     }
@@ -705,6 +722,20 @@ mod tests {
     use super::*;
     use crate::{Stage, made};
     use glam::Vec3Swizzles;
+
+    #[test]
+    fn a_chunk_is_saved_again_when_it_is_surveyed_after_a_save() {
+        let mut world = made::world(1, 1);
+        world.make_chunk(ChunkPos::new(0, 0));
+        let ground = world.land.ground(8, 8);
+        world.set(IVec3::new(8, ground, 8), Block::Air);
+        world.survey(usize::MAX);
+        world.set(IVec3::new(8, ground, 8), Block::Stone);
+        world.chunks.take_unsaved();
+        world.survey(usize::MAX);
+        assert_eq!(world.land.lowest_in(ChunkPos::new(0, 0)).len(), 1);
+        assert_eq!(world.chunks.take_unsaved(), HashSet::from_iter([ChunkPos::new(0, 0)]));
+    }
 
     #[test]
     fn the_start_stays_where_it_was_found() {

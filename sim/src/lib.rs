@@ -36,6 +36,7 @@ mod coal;
 mod cold;
 pub mod copper;
 mod courses;
+pub mod cover;
 pub mod craters;
 pub mod crops;
 pub mod depths;
@@ -108,6 +109,7 @@ pub mod save;
 mod senses;
 pub mod server;
 pub mod shape;
+mod skies;
 pub mod sleds;
 mod sleep;
 mod slides;
@@ -335,6 +337,8 @@ pub struct Sim {
     moves: u64,
     /// Where those took them, and how fast they were then.
     left_at: Option<(Point, glam::Vec3)>,
+    /// Whether the player's client is still being told what's around them. Until it's done, nothing happens to them.
+    arriving: bool,
     /// What the wind moves.
     moved: wind::Moved,
     /// See `drifted`.
@@ -395,6 +399,7 @@ impl Sim {
             falling,
             moves,
             left_at,
+            arriving,
             player: _,
             here: _,
         } = Person::new(UNNAMED, player.pos);
@@ -460,6 +465,7 @@ impl Sim {
             falling,
             moves,
             left_at,
+            arriving,
             moved: wind::Moved::default(),
             drifted: wind::Drifted::default(),
             shafts: Vec::new(),
@@ -504,6 +510,7 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
+        self.world.keep_up_weather();
         self.drift_on(f64::from(TICK));
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
@@ -674,7 +681,7 @@ impl Sim {
     }
 
     pub fn weather(&self) -> Weather {
-        Weather::new(self.world.seed(), self.time).forced(self.forced_weather)
+        self.world.weather_at(self.time).forced(self.forced_weather)
     }
 
     /// How fast the player warms up, per second. Less than 0 is getting colder.
@@ -740,7 +747,7 @@ impl Sim {
 
     /// Hurt the player if they just landed too hard.
     fn land(&mut self) {
-        let damage = vitals::fall_damage(self.player.fell, self.player.snow_depth(&self.world));
+        let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
             self.hurt_player(damage, vitals::FELL);
         }

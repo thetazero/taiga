@@ -60,9 +60,10 @@ fn chunks_that_are_made_while_a_world_is_loaded_are_saved() {
     let path = file("made");
     let mut sim = common::new(1);
     sim.player.pos.x += 1000.0;
-    let mut store = create(&path, &mut sim);
+    drop(create(&path, &mut sim));
     let (saved, _) = Store::load(&path).unwrap();
     let mut loaded = common::load(&saved, 1).unwrap();
+    let mut store = Store::open(&path).unwrap();
     store.write(&loaded.snapshot(false)).unwrap();
     drop(store);
     let (again, _) = Store::load(&path).unwrap();

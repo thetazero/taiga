@@ -122,6 +122,11 @@ impl Water {
     }
 }
 
+/// Layers of snow on the ice on water, after some of what was there settled and this much fell.
+pub(crate) fn snow_on_ice(water: &Water, snow: f32, keep: f32, fell: f32) -> f32 {
+    if water.ice >= CARRIES { (snow * keep + fell).clamp(0.0, MAX_COVER) } else { 0.0 }
+}
+
 /// The weather over water since some time.
 pub struct PastAir {
     /// The temperature in each step, the sun's heat, and how many layers of snow fell, or melted if it's negative.
@@ -149,7 +154,7 @@ impl PastAir {
     pub fn over(&self, mut water: Water, depth: i32, mut snow: f32, open: f32) -> (Water, f32) {
         for &(air, sun, fell) in &self.steps {
             water.pass(air, sun * open, depth, snow, self.seconds);
-            snow = if water.ice >= CARRIES { (snow * self.keep + fell).clamp(0.0, MAX_COVER) } else { 0.0 };
+            snow = snow_on_ice(&water, snow, self.keep, fell);
         }
         (water, snow)
     }
@@ -218,7 +223,7 @@ impl World {
     pub(super) fn catch_up_ice(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>) {
         let over = self.over_water(pos);
         if let Some(from) = from.filter(|_| self.waters.contains_key(&pos)) {
-            let air = Past::since(self.seed(), from, self.time).over_water(over);
+            let air = self.past_since(from).over_water(over);
             self.change_water(pos, |world, p, depth, water, snow| air.over(water, depth, snow, world.open_to_sun(p)).0);
         } else {
             let air = past.over_water(over);
@@ -336,6 +341,7 @@ mod tests {
     use super::*;
     use crate::DAY;
     use crate::ice::frozen;
+    use crate::skies::Skies;
 
     /// Staying there as it freezes goes through the same stages, in order, as coming back later does.
     #[test]
@@ -344,7 +350,7 @@ mod tests {
         let come_back = |day: f64| Past::new(1, day * DAY).over_water(p).over(Water::default(), 1, 0.0, 1.0);
         let (mut water, mut snow) = come_back(7.0);
         let mut stages = vec![frozen(water.ice)];
-        let days = Past::since(1, 7.0 * DAY, 14.5 * DAY).over_water(p);
+        let days = Past::since(&Skies::Usual(1), 7.0 * DAY, 14.5 * DAY).over_water(p);
         let mut passed = 0.0;
         for step in &days.steps {
             (water, snow) = PastAir { steps: vec![*step], ..days }.over(water, 1, snow, 1.0);

@@ -1,5 +1,5 @@
 //! Snow: where it falls, and where it ends up. In the chunks that are loaded, it falls by the weather there, and melts
-//! by how warm it is where it lies. Those that weren't loaded catch up once they are, because weather follows from the time.
+//! by how warm it is where it lies. Those that weren't loaded catch up once they are, because the past year's weather is still known.
 
 use crate::FLAT_SIDES;
 use crate::block::Table;
@@ -9,6 +9,7 @@ use crate::hash::HashSet;
 use crate::heat::Heat;
 use crate::noise::{noise_over, place_hash01};
 use crate::places::{PlaceSet, Places};
+use crate::skies::Skies;
 use crate::slides::Slopes;
 use crate::turns::TURN;
 use crate::{Block, DAY, Point, TICK, TICK_RATE, Weather, World, sun};
@@ -21,11 +22,11 @@ const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
 const MELT_RATE: f32 = 0.04 * 24.0 / DAY as f32;
 /// How much of the snow settles per second. The deeper it is, the more, so it only gets as deep as what falls
 /// makes up for.
-const SETTLE_RATE: f32 = 0.4 / DAY as f32;
+pub(crate) const SETTLE_RATE: f32 = 0.4 / DAY as f32;
 /// The most that lies on open ground, in layers. It hardly ever gets there. Drifts get deeper.
 pub const MAX_COVER: f32 = 16.0;
 /// Seconds between the times that past weather is looked at.
-const PAST_STEP: f64 = 60.0;
+pub(crate) const PAST_STEP: f64 = 60.0;
 /// How deep snow that slid down can get, in blocks, and more layers than lie anywhere.
 pub(crate) const DEEPEST: i32 = 24;
 const ALL_LAYERS: f32 = (DEEPEST * 8) as f32;
@@ -115,16 +116,21 @@ impl Does {
 }
 
 impl Past {
-    /// The last year, even if the world is younger. Hardly any older snow is left, however much there was.
+    /// That of a world where nothing ever changed it. For tests.
     pub fn new(seed: u32, time: f64) -> Self {
-        Self::since(seed, time - YEAR, time)
+        Self::of(&Skies::Usual(seed), time)
     }
 
-    pub(crate) fn since(seed: u32, from: f64, time: f64) -> Self {
+    /// The last year, even if the world is younger. Hardly any older snow is left, however much there was.
+    pub(crate) fn of(skies: &Skies, time: f64) -> Self {
+        Self::since(skies, time - YEAR, time)
+    }
+
+    pub(crate) fn since(skies: &Skies, from: f64, time: f64) -> Self {
         let from = from.max(time - YEAR);
         let steps = ((time - from) / PAST_STEP).ceil().max(0.0);
         let step = if steps > 0.0 { (time - from) / steps } else { 0.0 };
-        let weather = (0..steps as u32).map(|i| Weather::new(seed, from + (f64::from(i) + 0.5) * step)).collect();
+        let weather = (0..steps as u32).map(|i| Weather::of(skies, from + (f64::from(i) + 0.5) * step)).collect();
         Self { weather, step: step as f32 }
     }
 
@@ -610,7 +616,7 @@ impl World {
         let ground = past.ground(self.ground_height(pos), false);
         // Where nobody built, it's as if there had never been any, after so long: that's a lot quicker than to go through
         // all that fell and melted.
-        let long_ago = |from: &f64| !is_built_on && Past::since(self.seed(), *from, self.time).forgets(middle);
+        let long_ago = |from: &f64| !is_built_on && self.past_since(*from).forgets(middle);
         let from = if let Some(from) = from.filter(long_ago) {
             let thaw = ground.thaw(self.time - from, 0.0);
             let melts = |world: &Self, p: IVec3| world.depth(p).map_or(ALL_LAYERS, |depth| thaw(depth) * MELT_RATE);
@@ -633,7 +639,7 @@ impl World {
             // It isn't its turn yet.
             Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
             Some(from) => {
-                let since = Past::since(self.seed(), from, self.time);
+                let since = self.past_since(from);
                 let (spells, way) = (since.spells(middle), since.blew(middle));
                 // Turns that differ, so that it isn't always the same columns that get more.
                 let mut turn = self.snow_tick() / TURN;
@@ -1091,7 +1097,7 @@ mod tests {
     fn spells_come_to_what_the_weather_does_step_by_step() {
         let p = Vec3::new(37.0, 60.0, 21.0);
         for (seed, day) in (0..8).flat_map(|seed| [7.0, 11.0, 14.0, 18.0].map(|day| (seed, day))) {
-            let past = Past::since(seed, day * DAY, (day + 2.0) * DAY);
+            let past = Past::since(&Skies::Usual(seed), day * DAY, (day + 2.0) * DAY);
             for first in [0.0, 8.0, MAX_COVER] {
                 let all = past.changes(p).fold(first, |c, change| (c * past.keep() + change).clamp(0.0, MAX_COVER));
                 let spells = past.spells(p).into_iter();
@@ -1104,7 +1110,7 @@ mod tests {
     #[test]
     fn snow_from_long_ago_makes_no_difference() {
         let p = Vec3::new(37.0, 60.0, 21.0);
-        let forgets = |from: f64, to: f64| Past::since(1, from * DAY, to * DAY).forgets(p);
+        let forgets = |from: f64, to: f64| Past::since(&Skies::Usual(1), from * DAY, to * DAY).forgets(p);
         let winter = crate::climate::AUTUMN / DAY + 5.0;
         assert!(!forgets(winter, winter + 0.1) && !forgets(winter, winter));
         assert!(forgets(winter, winter + YEAR / DAY));
