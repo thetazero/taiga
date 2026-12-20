@@ -125,6 +125,11 @@ pub(crate) struct PastGround {
 }
 
 impl PastGround {
+    /// How warm the topmost of it was, where it's dry.
+    pub fn soils(&self, time: f64) -> Soils {
+        Soils::from_past(self.history.iter().map(|layers| layers[0]), self.step, time)
+    }
+
     /// How warm it was over a stretch of time, which began and ended so many seconds ago: degrees above freezing, times
     /// seconds, by how deep it is.
     pub fn thaw(&self, began: f64, ended: f64) -> impl Fn(f32) -> f32 + use<> {
@@ -272,8 +277,7 @@ impl World {
             (Column { top: p.y, layers: found.dry.map(|t| t - colder) }, through(under_snow(found.snow)))
         });
         self.grounds.insert(pos, Ground { columns, until: self.time });
-        let soil = found.history.iter().map(|layers| layers[0]);
-        self.soils.insert(pos, Soils::from_past(soil, found.step, self.time));
+        self.soils.entry(pos).or_insert_with(|| found.soils(self.time));
     }
 
     /// The middle of a chunk, as high as the ground is there.

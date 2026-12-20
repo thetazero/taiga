@@ -1,7 +1,7 @@
 use crate::common;
 use glam::IVec3;
 use taiga_sim::grass::{STAGE, STAGES};
-use taiga_sim::{Block, ChunkPos, Input, Item, Point, Sim};
+use taiga_sim::{Block, ChunkPos, DAY, Input, Item, Point, Sim};
 
 const RADIUS: i32 = 4;
 
@@ -30,7 +30,7 @@ fn settle(sim: &mut Sim) {
 }
 
 fn age(sim: &mut Sim, stages: f64) {
-    sim.world.grass_age += stages * STAGE;
+    sim.world.let_grow((stages * STAGE / DAY) as f32);
     run(sim, 60);
 }
 
@@ -65,9 +65,14 @@ fn stage(sim: &Sim, p: IVec3) -> u8 {
     stage
 }
 
+/// Whether grass grows as fast as it can there, as far as it's up to daylight.
+fn is_sunny(sim: &Sim, p: IVec3) -> bool {
+    sim.world.open_sky(p).is_some_and(|open| open >= 0.5)
+}
+
 /// One that gets two blocks high.
 fn tallest(sim: &Sim) -> IVec3 {
-    field(sim).into_iter().find(|g| g.1 == STAGES).unwrap().0
+    field(sim).into_iter().find(|g| g.1 == STAGES && is_sunny(sim, g.0)).unwrap().0
 }
 
 #[test]
@@ -84,7 +89,8 @@ fn grows_through_every_stage() {
     // Grown, all of it is one to two blocks high.
     age(&mut sim, 10.0);
     let grown = field(&sim);
-    assert!(grown.len() > before.len() && grown.iter().all(|g| g.1 >= 3));
+    assert!(grown.len() > before.len(), "{} {}", grown.len(), before.len());
+    assert!(grown.iter().filter(|g| is_sunny(&sim, g.0)).all(|g| g.1 >= 3));
     assert!((3..=STAGES).all(|stage| grown.iter().any(|g| g.1 == stage)));
 }
 
@@ -116,18 +122,14 @@ fn regrows_after_being_cut() {
 #[test]
 fn growth_is_saved() {
     let mut sim = start();
-    age(&mut sim, 0.7);
     let cut = tallest(&sim);
     sim.world.set(cut, Block::Air);
-    age(&mut sim, 1.5);
-    assert!((1..=2).contains(&stage(&sim, cut)));
+    // It really grows for this long: what `age` does isn't saved.
+    run(&mut sim, (1.8 * STAGE * 60.0) as u32);
+    assert!((1..=2).contains(&stage(&sim, cut)), "{}", stage(&sim, cut));
     let mut loaded = common::load(&sim.save(), RADIUS).unwrap();
-    assert_eq!(loaded.world.grass_age, sim.world.grass_age);
     settle(&mut loaded);
-    // Both up to date.
-    loaded.world.grass_age = sim.world.grass_age;
-    age(&mut sim, 0.3);
-    age(&mut loaded, 0.3);
+    settle(&mut sim);
     assert_eq!(stage(&sim, cut), stage(&loaded, cut));
     let (a, b) = (field(&sim), field(&loaded));
     // But for those that are just about to grow.
@@ -150,7 +152,6 @@ fn does_not_grow_under_a_roof_unless_its_leaves() {
 
 /// Add layers, or melt them.
 fn snow(sim: &mut Sim, layers: f32) {
-    sim.time = 0.0;
     sim.world.add_snow(layers);
     run(sim, 300);
 }
@@ -228,7 +229,7 @@ fn starts_over_as_sprouts_when_snow_melts() {
         snow(&mut sim, -40.0);
         assert!(melted.iter().all(|g| stage(&sim, g.0) == 1));
         age(&mut sim, 10.0);
-        assert!(melted.iter().all(|g| stage(&sim, g.0) >= 3));
+        assert!(melted.iter().filter(|g| is_sunny(&sim, g.0)).all(|g| stage(&sim, g.0) >= 3));
     }
 }
 
@@ -248,7 +249,6 @@ fn sprouts_before_all_snow_has_melted() {
 #[test]
 fn stays_where_no_snow_fell() {
     let mut sim = start();
-    age(&mut sim, 10.0);
     let center = ChunkPos::containing(sim.player.pos);
     let near = center.within(RADIUS - 2);
     let before: Vec<_> = field(&sim).into_iter().filter(|g| near.contains(&ChunkPos::of_block(g.0.x, g.0.z))).collect();
@@ -257,11 +257,13 @@ fn stays_where_no_snow_fell() {
     let dry: Vec<_> = before.into_iter().filter(|g| !in_snow(&sim, g.0)).collect();
     assert!(dry.len() > 20, "{}", dry.len());
     snow(&mut sim, -40.0);
-    assert!(dry.iter().all(|&(p, was)| stage(&sim, p) == was));
+    // But for those that got to their next stage.
+    let differ = dry.iter().filter(|&&(p, was)| stage(&sim, p) != was).count();
+    assert!(differ * 20 < dry.len(), "{differ} of {}", dry.len());
     let mut loaded = common::load(&sim.save(), RADIUS).unwrap();
     settle(&mut loaded);
     let differ = dry.iter().filter(|&&(p, was)| stage(&loaded, p) != was).count();
-    assert!(differ * 20 < dry.len(), "{differ} of {}", dry.len());
+    assert!(differ * 20 < dry.len(), "loaded, {differ} of {}", dry.len());
 }
 
 #[test]
@@ -434,10 +436,12 @@ fn each_earth_is_only_covered_by_what_grows_on_it() {
         run(&mut sim, 300);
         assert!(all.iter().all(|&p| sim.world.at(p) == Some(earth)), "grass spread onto {earth:?}");
         sim.world.set(middle, cover);
+        let mut stages = 0;
         while all.iter().any(|&p| sim.world.at(p) == Some(earth)) {
             age(&mut sim, 1.0);
             run(&mut sim, 300);
-            assert!(sim.world.grass_age < 100.0 * STAGE, "{cover:?} doesn't spread");
+            stages += 1;
+            assert!(stages < 100, "{cover:?} doesn't spread");
         }
         assert!(all.iter().all(|&p| sim.world.at(p) == Some(cover)));
     }

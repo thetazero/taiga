@@ -50,7 +50,7 @@ const fn needs(days: f32, stops: f32, light: Light, frost: Frost) -> Needs {
 /// Where what grows wild stops: the soil in the north hardly thaws.
 const HARDY: f32 = -5.0;
 
-pub(crate) const GRASS: Needs = needs(1.5, HARDY, Light::Sky(0.0, 0.5), Frost::DiesBack);
+pub(crate) const GRASS: Needs = needs(1.25, HARDY, Light::Sky(0.0, 0.5), Frost::DiesBack);
 pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25), Frost::DiesBack);
 pub(crate) const MUSHROOMS: Needs = needs(3.0, HARDY, Light::Shade, Frost::DiesBack);
 pub(crate) const REEDS: Needs = needs(4.0, HARDY, Light::Sky(0.0, 0.25), Frost::Rests);
@@ -173,7 +173,7 @@ impl World {
     }
 
     /// How much of the sky around a plant isn't behind leaves, 0 to 1. `None` if it's under a roof.
-    pub(crate) fn open_sky(&self, p: IVec3) -> Option<f32> {
+    pub fn open_sky(&self, p: IVec3) -> Option<f32> {
         (!self.is_in_the_dark(p)).then(|| Canopy::over(self, (p.x, p.z), 1).open(p))
     }
 }

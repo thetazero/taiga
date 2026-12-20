@@ -4,6 +4,7 @@
 use crate::chunk::ChunkPos;
 use crate::climate::YEAR;
 use crate::plants::{Growth, Needs};
+use crate::snow::Past;
 use crate::{DAY, World};
 use std::collections::VecDeque;
 
@@ -19,22 +20,27 @@ struct Span {
     soil: f32,
 }
 
-/// Oldest first, without gaps.
 #[derive(Clone, Default, Debug)]
-pub(crate) struct Soils(VecDeque<Span>);
+pub(crate) struct Soils {
+    /// Oldest first, without gaps.
+    spans: VecDeque<Span>,
+    /// When the world began, unless `World::let_grow` made it seem longer ago.
+    pub began: f64,
+}
 
 impl Soils {
     /// All of these were as long, and the last one ended at `time`.
     pub fn from_past(soil: impl ExactSizeIterator<Item = f32>, step: f32, time: f64) -> Self {
         let count = soil.len();
         let ended = |i: usize| time - (count - 1 - i) as f64 * f64::from(step);
-        Self(soil.enumerate().map(|(i, soil)| Span { ended: ended(i), seconds: step, soil }).collect())
+        let spans = soil.enumerate().map(|(i, soil)| Span { ended: ended(i), seconds: step, soil }).collect();
+        Self { spans, began: 0.0 }
     }
 
     /// It was this warm since the last time.
     pub fn pass(&mut self, time: f64, soil: f32) {
-        let Some(last) = self.0.back_mut() else {
-            return self.0.push_back(Span { ended: time, seconds: 0.0, soil });
+        let Some(last) = self.spans.back_mut() else {
+            return self.spans.push_back(Span { ended: time, seconds: 0.0, soil });
         };
         let seconds = (time - last.ended).max(0.0) as f32;
         if f64::from(last.seconds + seconds) <= SPAN {
@@ -42,23 +48,23 @@ impl Soils {
             last.soil += if all > 0.0 { (soil - last.soil) * seconds / all } else { 0.0 };
             (last.ended, last.seconds) = (time, all);
         } else {
-            self.0.push_back(Span { ended: time, seconds, soil });
+            self.spans.push_back(Span { ended: time, seconds, soil });
         }
-        while self.0.front().is_some_and(|first| time - first.ended > YEAR) {
-            self.0.pop_front();
+        while self.spans.front().is_some_and(|first| time - first.ended > YEAR) {
+            self.spans.pop_front();
         }
     }
 
     /// Until when it's known.
     pub fn until(&self) -> Option<f64> {
-        self.0.back().map(|last| last.ended)
+        self.spans.back().map(|last| last.ended)
     }
 
     /// When something that began to grow at some time was full-grown, if it's by now. Frost doesn't matter.
     pub fn done(&self, from: f64, needs: &Needs, sky: Option<f32>) -> Option<f64> {
         let mut left = needs.days * DAY as f32;
-        let first = self.0.partition_point(|span| span.ended <= from);
-        self.0.range(first..).find_map(|span| {
+        let first = self.spans.partition_point(|span| span.ended <= from);
+        self.spans.range(first..).find_map(|span| {
             let seconds = span.seconds.min((span.ended - from) as f32);
             let speed = needs.speed(span.soil, sky, 1.0);
             let more = speed * seconds;
@@ -72,8 +78,8 @@ impl Soils {
 
     /// What becomes of a plant that was this far along at some time.
     pub fn grow(&self, mut growth: Growth, from: f64, needs: &Needs, sky: Option<f32>, fit: f32) -> Growth {
-        let first = self.0.partition_point(|span| span.ended <= from);
-        for span in self.0.range(first..) {
+        let first = self.spans.partition_point(|span| span.ended <= from);
+        for span in self.spans.range(first..) {
             let seconds = span.seconds.min((span.ended - from) as f32);
             growth.pass(needs, span.soil, sky, fit, seconds);
         }
@@ -82,11 +88,43 @@ impl Soils {
 }
 
 impl World {
-    /// Note how warm the soil in a chunk is by now, on average.
+    /// Bring how warm the soil in some loaded chunks was up to date, or find it out where it isn't known yet. The ground itself is only known
+    /// later, as snow falls on what grows there.
+    pub(crate) fn know_soils(&mut self, chunks: &[ChunkPos]) {
+        for pos in chunks.iter().filter(|pos| self.soils.contains_key(pos)).copied().collect::<Vec<_>>() {
+            self.note_soil(pos);
+        }
+        let mut past = None;
+        for &pos in chunks.iter().filter(|pos| !self.soils.contains_key(pos)).collect::<Vec<_>>() {
+            let past = past.get_or_insert_with(|| Past::new(self.seed(), self.time));
+            let soils = past.ground(self.ground_height(pos), false).soils(self.time);
+            self.soils.insert(pos, soils);
+        }
+    }
+
+    /// Have so many warm days pass for what grows on loaded land, and nothing else. For tests and screenshots.
+    pub fn let_grow(&mut self, days: f32) {
+        let seconds = f64::from(days) * DAY;
+        for soils in self.soils.values_mut() {
+            soils.spans.iter_mut().for_each(|span| span.ended -= seconds);
+            soils.spans.push_back(Span { ended: self.time, seconds: seconds as f32, soil: 10.0 });
+            soils.began -= seconds;
+        }
+        let chunks: Vec<_> = self.cut_grass.keys().copied().collect();
+        for pos in chunks {
+            self.cut_grass.or_default(pos).values_mut().for_each(|cut| cut.at -= seconds);
+        }
+        self.grown.values_mut().for_each(|last| *last = f64::NEG_INFINITY);
+    }
+
+    /// Note how warm the soil in a chunk is by now, on average, or as warm as it was if that isn't known yet.
     pub(crate) fn note_soil(&mut self, pos: ChunkPos) {
-        let Some(soil) = self.grounds.get(&pos).and_then(|ground| ground.soil()) else { return };
+        let soil = self.grounds.get(&pos).and_then(|ground| ground.soil());
         let time = self.time;
-        self.soils.entry(pos).or_default().pass(time, soil);
+        let soils = self.soils.entry(pos).or_default();
+        if let Some(soil) = soil.or(soils.spans.back().map(|last| last.soil)) {
+            soils.pass(time, soil);
+        }
     }
 }
 
@@ -109,7 +147,7 @@ mod tests {
         let done = |from: f64| soils.done(from, &short, Some(1.0));
         assert!(done(1010.0).is_some_and(|t| (t - 1510.0).abs() < 1.0), "{:?}", done(1010.0));
         assert_eq!(done(2600.0), None);
-        assert!(soils.0.len() <= 51, "{}", soils.0.len());
+        assert!(soils.spans.len() <= 51, "{}", soils.spans.len());
     }
 
     #[test]
@@ -129,6 +167,6 @@ mod tests {
         world.prepare(0, 0);
         let soils = &world.soils[&ChunkPos::new(0, 0)];
         assert_eq!(soils.until(), Some(YEAR));
-        assert!(soils.0.front().is_some_and(|first| first.ended < 0.01 * YEAR));
+        assert!(soils.spans.front().is_some_and(|first| first.ended < 0.01 * YEAR));
     }
 }

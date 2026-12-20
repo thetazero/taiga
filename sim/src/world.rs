@@ -6,6 +6,7 @@ use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::courses::Courses;
 use crate::forage::Forage;
 use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
+use crate::grass::Cut;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
@@ -41,11 +42,10 @@ pub struct World {
     pub grass_age: f64,
     /// For how much longer they have where it's warm enough, by `grass::climate`.
     pub(crate) warm_age: [f64; crate::grass::CLIMATES],
-    /// How old grass was when loaded chunks last caught up with it.
+    /// When the grass in loaded chunks was last brought up to date.
     pub(crate) grown: HashMap<ChunkPos, f64>,
-    /// What that was when grass was last cut somewhere, or dirt there was bared or overgrown, or a stage before snow last
-    /// killed it. Kept like `buried`.
-    pub(crate) cut_grass: ByChunk<Places<IVec3, f64>>,
+    /// When grass was last cut somewhere, or dirt there was bared or overgrown, or snow killed it. Kept like `buried`.
+    pub(crate) cut_grass: ByChunk<Places<IVec3, Cut>>,
     /// The `Sim`'s time, for snow.
     pub(crate) time: f64,
     /// When chunks that don't have the snow they should last had it. Kept like `buried`.

@@ -437,7 +437,9 @@ impl Sim {
             "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
             "cut" => {
                 let (p, age) = place(rest)?;
-                self.world.note_cut(p, age.parse().ok()?);
+                let age: f64 = age.parse().ok()?;
+                let at = self.time - (self.world.grass_age_at(p) - age).max(0.0);
+                self.world.note_cut(p, crate::grass::Cut { at, sprouted: false });
             }
             "block" => {
                 let (p, name) = place(rest)?;

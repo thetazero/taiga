@@ -72,10 +72,13 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
+        /// From before all plants grew alike: by how long grass had been growing.
         cut: Vec<(u32, f64)>,
         taken: Vec<u32>,
         growing: Vec<Growing>,
         tended: Option<i64>,
+        /// When grass was cut, and whether it was a sprout then.
+        cuts: Vec<(u32, (f64, bool))>,
     }
 
     /// For so many columns in a row.

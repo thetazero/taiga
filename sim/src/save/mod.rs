@@ -21,6 +21,7 @@ use crate::climate::YEAR;
 use crate::ecology::AreaPos;
 use crate::food::{self, Hung};
 use crate::generate::Species;
+use crate::grass::Cut;
 use crate::hash::{HashMap, HashSet};
 use crate::heat;
 use crate::ice::Melting;
@@ -81,7 +82,7 @@ struct Parts {
     waters: Option<Arc<Vec<heat::Water>>>,
     buried: Option<Arc<Places<IVec3, u8>>>,
     fills: Option<Arc<Places<IVec3, u8>>>,
-    cut: Option<Arc<Places<IVec3, f64>>>,
+    cut: Option<Arc<Places<IVec3, Cut>>>,
     taken: Option<Arc<PlaceSet<IVec3>>>,
     growing: Option<Arc<Vec<saplings::Growing>>>,
     tended: Option<i64>,
@@ -134,7 +135,7 @@ impl Parts {
         }
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
-        chunk.cut = sorted(&self.cut);
+        chunk.cuts = sorted(&self.cut).into_iter().map(|(at, cut)| (at, (cut.at, cut.sprouted))).collect();
         chunk.taken = self.taken.iter().flat_map(|t| t.iter()).map(|p| within(*p)).collect();
         chunk.taken.sort_unstable();
         let growing = self.growing.iter().flat_map(|g| g.iter()).map(|g| Growing {
@@ -710,7 +711,13 @@ impl Sim {
                 world.forage.taken.insert(pos, chunk.taken.iter().map(|&at| out_of(pos, at)).collect());
             }
             for &(at, age) in &chunk.cut {
-                world.note_cut(out_of(pos, at), age);
+                // About when that was.
+                let p = out_of(pos, at);
+                let at = save.state.time - (world.grass_age_at(p) - age).max(0.0);
+                world.note_cut(p, Cut { at, sprouted: false });
+            }
+            for &(at, (time, sprouted)) in &chunk.cuts {
+                world.note_cut(out_of(pos, at), Cut { at: time, sprouted });
             }
             let blocks: Vec<_> = chunk.names.iter().map(|n| known(Block::named(n), n, unclear)).collect();
             let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
