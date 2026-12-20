@@ -4,7 +4,6 @@
 use crate::bees::Hive;
 use crate::block::Torch;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
-use crate::climate::Weather;
 use crate::engines::Engine;
 use crate::forage::{Taken, whole};
 use crate::generate::{TREE_CELL, WATER_LEVEL};
@@ -715,7 +714,7 @@ impl House {
             let around = (self.min.0 - SIZE..=self.max.0 + SIZE, self.min.1 - SIZE..=self.max.1 + SIZE);
             around.0.contains(&p.x) && around.1.contains(&p.z)
         };
-        let weather = Weather::new(sim.world.seed(), sim.time);
+        let weather = sim.weather();
         sim.heat.bring(&old.heat, is_near, |p| to(&p), &sim.world, &weather);
         for hive in old.hives.iter().filter(|h| h.is_built() && !h.gone && here(&h.place)) {
             sim.hives.push(Hive { bees: hive.bees, honey: hive.honey, ..Hive::built(to(&hive.place)) });

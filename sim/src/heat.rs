@@ -32,6 +32,7 @@ pub use passing::lets_air_by;
 pub(crate) use passing::{AIR_RESISTANCE, SIDES, WATER_MASS};
 pub use rooms::{Room, Spread, spread};
 pub(crate) use rooms::{Rooms, is_indoors, is_same_wall};
+pub(crate) use water::snow_on_ice;
 pub use water::{DEEPEST, PastAir, Water};
 pub(crate) use water::{HEAVIEST, MELTING, UNFROZEN, loses};
 

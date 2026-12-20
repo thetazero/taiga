@@ -184,7 +184,7 @@ impl Survey {
             let y = (0..under_sky.len() as i32).rev().find(shown).unwrap_or(0);
             // A bed that ran dry isn't wet, whatever it was.
             let dry = !under_sky.iter().skip(y as usize + 1).any(|b| b.is_wet());
-            let level = if dry { chunk.level(x, z).min(y) } else { chunk.level(x, z) };
+            let level = if dry { chunk.level(x, z).min(y) } else { chunk.water_top(x, z) };
             Column { y: y as u16, top: column[y as usize], lowest: y as u16, level: level as u16 }
         })
         .collect()
@@ -458,15 +458,17 @@ impl Land {
         self.kept.read().unwrap().surveys.get(&wrap_chunk(pos)).cloned()
     }
 
-    /// A chunk has changed, and is like this now, with these trees.
-    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>) {
-        let Some(before) = self.survey(pos) else { return };
+    /// A chunk has changed, and is like this now, with these trees. Returns whether `lowest_in` did, which is saved.
+    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>) -> bool {
+        let Some(before) = self.survey(pos) else { return false };
+        let lowest = self.lowest_in(pos);
         let now = Survey::new(wrap_chunk(pos), chunk, in_middle(trees), |i| Some(before.columns[i].lowest));
         if now != *before {
             let kept = &mut *self.kept.write().unwrap();
             kept.surveys.insert(wrap_chunk(pos), Arc::new(now));
             kept.edits.push(pos);
         }
+        lowest != self.lowest_in(pos)
     }
 
     /// What a client doesn't know yet, if this is how much it was told before: these chunks, as it's told of all of them

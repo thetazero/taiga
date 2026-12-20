@@ -6,8 +6,10 @@ mod told;
 #[cfg(test)]
 pub(crate) use told::NewsKnown;
 
+use crate::air::Near;
 use crate::bees::Hive;
 use crate::chunk::{Chunk, SIZE};
+use crate::cover::{CoverTold, RowNews};
 use crate::dragons::Bolt;
 use crate::engines::Engine;
 use crate::geese::Flock;
@@ -16,6 +18,7 @@ use crate::heat::{Here, Rooms};
 use crate::land::{LandNews, LandTold};
 use crate::places::{PlaceSet, Places};
 use crate::players::{Look, PlayerId, chunks_from};
+use crate::skies::SkiesTold;
 use crate::stress::{Creak, FallingBlock};
 use crate::torus::wrap;
 use crate::turning::Shaft;
@@ -208,6 +211,7 @@ const _: fn(Sim) = |sim| {
         doing: _,
         falling: _,
         left_at: _,
+        arriving: _,
         collapses: _,
         flows: _,
         forced_weather: _,
@@ -344,6 +348,8 @@ pub struct News {
     pub(crate) finished: Option<Result<(), String>>,
     /// Where friends can join now, or why they can't.
     pub(crate) opened: Option<Result<String, String>>,
+    /// How far the client is with loading, of 100. None once it has all that it needs, and the player is there.
+    pub(crate) loading: Option<u8>,
     same: Same,
     death: New<Option<&'static str>>,
     /// What's in the open chest, if there's anything.
@@ -366,6 +372,10 @@ pub struct News {
     unloaded: Vec<ChunkPos>,
     changes: Vec<Change>,
     land: LandNews,
+    /// The air around the player, now and soon.
+    skies: Vec<Near>,
+    /// The snow and ice all over the world, where that changed.
+    cover: Vec<RowNews>,
 }
 
 /// Tells a client the news. It knows what it told before.
@@ -384,9 +394,26 @@ pub struct Teller {
     /// How much of the world's log of changes it was told.
     log: usize,
     land: LandTold,
+    skies: SkiesTold,
+    cover: CoverTold,
 }
 
 impl Teller {
+    /// How many chunks around the player the client has, and how many there are to be. With those, and how much snow and
+    /// ice there is all over the world, it has all that it needs.
+    pub fn loaded(&self, sim: &Sim) -> (usize, usize) {
+        let center = ChunkPos::containing(sim.player.pos);
+        let needed = center.within(sim.world.load_radius());
+        (needed.iter().filter(|pos| self.chunks.contains_key(pos)).count(), needed.len())
+    }
+
+    /// Whether it does.
+    pub fn has_all(&self, sim: &Sim) -> bool {
+        let (has, all) = self.loaded(sim);
+        let world = &sim.world;
+        has == all && (world.covering.is_none() || world.cover.is_known()) && self.cover.has_all(&world.cover)
+    }
+
     /// Tell the client of the player whose turn it is. `noises` is what's been heard since the last time, and `most` is how
     /// many chunks it can be told of that it doesn't have yet.
     pub fn tell(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize) -> News {
@@ -410,6 +437,7 @@ impl Teller {
             not_saved: None,
             finished: None,
             opened: None,
+            loading: None,
             same: self.same.news(sim),
             death: self.death.news(&sim.death),
             chest: self.chest.news(&chest),
@@ -426,6 +454,8 @@ impl Teller {
             unloaded,
             changes,
             land,
+            skies: self.skies.news(&sim.world.skies, sim.time, sim.player.pos),
+            cover: self.cover.news(&sim.world.cover, sim.player.pos, most),
         }
     }
 
@@ -547,6 +577,8 @@ impl News {
         self.same.learn(seen);
         seen.death = self.death.map_or(seen.death, |new| new.0);
         seen.world.time = seen.time;
+        seen.world.skies.learn(self.skies, seen.time);
+        seen.world.cover.learn(self.cover);
         seen.drift_on(seen.time - before);
         if let Some((chest,)) = self.chest {
             seen.chests = chest.into_iter().collect();

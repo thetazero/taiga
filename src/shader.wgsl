@@ -215,7 +215,7 @@ fn snow_color() -> vec3f {
 
 // How much what the eye is in hides of what's this far, 0 to 1, if that isn't air.
 fn murk(from_eye: vec3f) -> f32 {
-    return 1.0 - exp(-length(from_eye) * select(0.16, 4.0, globals.medium == IN_SNOW));
+    return 1.0 - exp(-length(from_eye) * select(0.16, 0.5, globals.medium == IN_SNOW));
 }
 
 // Random, but smooth, 0 to 1.
@@ -236,8 +236,9 @@ fn sunward(direction: vec3f) -> f32 {
 // The sky with no clouds, in a haze that's as gray as it is cloudy here.
 fn haze(direction: vec3f) -> vec3f {
     if globals.medium == IN_SNOW {
-        // Light gets through some of it.
-        return vec3f(0.6, 0.64, 0.69) * globals.daylight.rgb * mix(0.8, 1.0, globals.outdoors);
+        // It's brighter towards the top, so that it's clear which way that is.
+        let up = 0.5 + 0.5 * direction.y;
+        return vec3f(0.6, 0.64, 0.69) * globals.daylight.rgb * mix(0.25, 1.0, globals.outdoors) * mix(0.55, 1.15, up);
     }
     if globals.medium == IN_WATER {
         // Under ice with deep snow on it, or in a flooded cave, there's nothing to light the water up. Squared like in `shade`.
@@ -949,6 +950,11 @@ fn shade(in: BlockVertex, color: vec3f) -> vec3f {
     let light = in.light * in.light * level.x * SUNLIGHT * globals.daylight.rgb
         + sqrt(in.light) * level.y * FIRELIGHT * flicker();
     // Not squared in the dark, or corners and ceilings would be black, and dark things like dirt are paler, to be seen.
+    if globals.medium == IN_SNOW {
+        // The snow around it lights it from all sides.
+        let around = haze(normal_of(in.from_eye)) * mix(0.8, 1.4, in.light);
+        return add_fog(color * (around + sqrt(in.light) * level.y * FIRELIGHT * flicker()), in.from_eye, 1.0, 0.0);
+    }
     let dark = in.light * (1.0 - max(level.x, level.y)) * darkness(length(in.from_eye)) * mix(color, vec3f(0.2), 0.3);
     return add_fog(color * light + dark, in.from_eye, in.level.x, in.veil);
 }

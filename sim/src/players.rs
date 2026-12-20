@@ -140,6 +140,8 @@ own! {
     falling: f32 = 0.0,
     moves: u64 = 0,
     left_at: Option<(Point, Vec3)> = None,
+    /// Whether their client is still being told what's around them. Until it's done, nothing happens to them.
+    arriving: bool = false,
 }
 
 /// What of a player matters to others.
@@ -158,16 +160,16 @@ pub struct Someone<'a> {
     pub(crate) input: &'a Input,
 }
 
-/// Whether someone is alive, and neither looking at the end of the winter nor only around.
-fn is_up(is_dead: bool, won: bool, player: &Player) -> bool {
-    !is_dead && !won && !player.is_spectating()
+/// Whether someone is alive and has arrived, and is neither looking at the end of the winter nor only around.
+fn is_up(is_dead: bool, won: bool, arriving: bool, player: &Player) -> bool {
+    !is_dead && !won && !arriving && !player.is_spectating()
 }
 
 impl Person {
     fn seen(&self) -> Someone<'_> {
         let Self { id, character, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
-        let is_up = is_up(is_dead, self.won, player);
+        let is_up = is_up(is_dead, self.won, self.arriving, player);
         Someone { id: *id, character, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
     }
 }
@@ -225,7 +227,7 @@ impl Sim {
 
     /// Whether the player is alive, and neither looking at the end of the winter nor only around.
     pub fn is_up(&self) -> bool {
-        is_up(self.death.is_some(), self.won, &self.player)
+        is_up(self.death.is_some(), self.won, self.arriving, &self.player)
     }
 
     /// The one whose turn it is.
@@ -449,6 +451,7 @@ impl Sim {
         self.hands = Hands::default();
         (self.held, self.doing) = Default::default();
         self.steps.clear();
+        self.arriving = false;
         self.player.velocity = Vec3::new(0.0, self.player.velocity.y.min(0.0), 0.0);
         self.player.previous_pos = self.player.pos;
     }
@@ -649,6 +652,25 @@ mod tests {
     }
 
     #[test]
+    fn a_bed_that_is_destroyed_is_nobodys() {
+        let mut sim = two(6.0);
+        let (bed, other) = (IVec3::new(4, 70, 9), IVec3::new(8, 70, 9));
+        [bed, other].into_iter().for_each(|p| sim.world.set(p, Block::BedHead));
+        // Two share one, and one of them isn't here.
+        sim.bed = Some(bed);
+        friend(&mut sim, |sim| sim.bed = Some(other));
+        let mut left = Person::new(PlayerId(77), sim.player.pos);
+        left.bed = Some(bed);
+        sim.away.push(left);
+        ticks(&mut sim, 1);
+        assert_eq!((sim.bed, sim.away[0].bed), (Some(bed), Some(bed)));
+        sim.world.set(bed, Block::Air);
+        ticks(&mut sim, 1);
+        assert_eq!((sim.bed, sim.away[0].bed), (None, None));
+        assert_eq!(friend(&mut sim, |sim| sim.bed), Some(other));
+    }
+
+    #[test]
     fn wolves_go_for_whoever_is_closest() {
         let mut sim = two(16.0);
         while !sim.is_night() {
@@ -676,6 +698,7 @@ mod tests {
     fn friends_are_saved_and_come_back() {
         let mut sim = two(4.0);
         let bed = IVec3::new(4, 70, 9);
+        sim.world.set(bed, Block::BedHead);
         friend(&mut sim, |sim| {
             sim.inventory.add(Item::Berries(crate::Berry::Blueberry), 2);
             (sim.vitals.food, sim.bed, sim.winters) = (30.0, Some(bed), 2);

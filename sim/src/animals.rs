@@ -3,7 +3,7 @@
 //! farther away.
 
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
-use crate::body::{Body, DIVES, GAP, InSnow, RISES, eighths_up, slowed, step_up};
+use crate::body::{Body, GAP, InSnow, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
 use crate::burrows::{Burrows, toward};
 use crate::cave_life::{self, KILLED_BY_BEETLE};
 use crate::climate::{Season, season};
@@ -1024,9 +1024,10 @@ impl Animal {
             slowed(1.0 - self.kind.slowed() * layers, under / self.size().1)
         };
         let slow = slow * self.pull.map_or(1.0, load::deer_speed);
-        let blend = 1.0 - (-TICK * if self.on_ground { 12.0 } else { 6.0 }).exp();
+        let blend = 1.0 - (-TICK * if self.on_ground || under > 0.0 { 12.0 } else { 6.0 }).exp();
         let change = (wanted * slow + world.current(self.pos + Vec3::Y * 0.15) - self.velocity) * blend;
         self.velocity += change.with_y(0.0);
+        let plunges = plunges(self.velocity.y) && !swimming;
         if self.blocked && may_jump && (self.on_ground || swimming) {
             self.velocity.y = self.kind.jump_speed();
         } else if floats {
@@ -1035,14 +1036,20 @@ impl Animal {
             self.velocity.y += (1.5 - self.velocity.y) * eases(8.0);
         } else {
             let fastest = if self.kind.flies() && !self.is_dead() { 3.0 } else { 50.0 };
-            self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-fastest);
-            if self.dives && (under > 0.0 || layers > 0.0) {
+            // Loose snow carries what's in it, unless it means to go down.
+            let carried = under > 0.0 && (plunges || !self.dives) && self.velocity.y <= 0.0;
+            let pull = if carried { 0.0 } else { GRAVITY * TICK };
+            self.velocity.y = (self.velocity.y - pull).max(-fastest);
+            if plunges {
+                self.dives = true;
+            } else if self.dives && (under > 0.0 || layers > 0.0) {
                 // No farther than it's going.
                 let left = level.map_or(0.0, |level| self.pos.y - level);
-                self.velocity.y = self.velocity.y.max(-DIVES.min(left / TICK));
+                self.velocity.y = self.velocity.y.max(-WADES.min(left / TICK));
             } else if under > 0.0 && self.velocity.y <= 0.0 {
                 let up = level.map_or(under, |level| under.min(level + GAP - self.pos.y).max(0.0));
-                self.pos.y += self.body().free_distance(world, 1, up.min(RISES * TICK));
+                self.pos.y += self.body().free_distance(world, 1, up.min(WADES * TICK));
+                self.velocity.y = -GRAVITY * TICK;
             }
         }
 
@@ -1058,6 +1065,9 @@ impl Animal {
                 free = step_up(&mut self.pos, (axis, moving[axis]), free, from);
             }
             self.pos.go(axis, free);
+            if axis == 1 && plunges {
+                self.velocity.y = broken_fall(self.velocity.y, self.body().under_snow(world) - under);
+            }
             if free != moving[axis] {
                 self.on_ground |= axis == 1 && moving.y < 0.0;
                 // Not for brushing along something.

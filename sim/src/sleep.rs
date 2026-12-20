@@ -2,7 +2,6 @@
 //! `doze`.
 
 use crate::places::same;
-use crate::torus::off;
 use crate::{Block, ChunkPos, Input, Player, Point, Sim, TICK, climate};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -30,6 +29,10 @@ pub struct Sleep {
 /// Where the eyes of someone are who sleeps in the bed with this head.
 pub fn sleep_eye(head: IVec3) -> Vec3 {
     head.as_vec3() + Vec3::new(0.5, EYES, 0.5)
+}
+
+pub(crate) fn is_bed_head(block: Block) -> bool {
+    block.bed().is_some_and(|bed| bed.is_head)
 }
 
 impl Sim {
@@ -66,9 +69,9 @@ impl Sim {
     pub(crate) fn go_to_sleep(&mut self, pos: IVec3) {
         let Some(bed) = self.world.at(pos).and_then(Block::bed) else { return };
         let head = if bed.is_head { pos } else { pos + bed.to_other };
-        self.bed = Some(head);
         let is_taken = self.others().any(|p| p.sleep.is_some_and(|sleep| same(sleep.head, head)));
         if self.can_sleep(head) && !is_taken {
+            self.bed = Some(head);
             self.sleep = Some(Sleep { head, way: bed.way, time: 0.0, restless: true, health: self.vitals.health });
         }
     }
@@ -117,20 +120,32 @@ impl Sim {
         if fits { vec![(foot, Block::of_bed(false, way)), (head, Block::of_bed(true, way))] } else { Vec::new() }
     }
 
-    /// The head of the player's bed. If it's gone, of the nearest other one.
+    /// The head of the bed that the player last slept in, while it's there.
     pub fn bed(&self) -> Option<IVec3> {
-        // It may be too far away to be loaded.
-        let is_head = |p: &IVec3| {
+        self.bed
+    }
+
+    /// Those whose bed was destroyed have none any more, whether they're here or not.
+    pub(crate) fn lose_beds(&mut self) {
+        for head in std::mem::take(&mut self.world.beds_gone) {
+            self.keep_beds(|bed| !same(bed, head));
+        }
+    }
+
+    /// The same for beds that already weren't there when the world was saved.
+    pub(crate) fn lose_missing_beds(&mut self) {
+        let of_all = self.others.iter().chain(&self.away).map(|p| p.bed).chain([self.bed]);
+        let is_there = |p: &IVec3| {
             let chunk = self.world.known_chunk(ChunkPos::of_block(p.x, p.z));
-            chunk.and_then(|c| c.at(*p).bed()).is_some_and(|b| b.is_head)
+            chunk.is_some_and(|c| is_bed_head(c.at(*p)))
         };
-        let here = self.player.pos.floor().as_ivec3();
-        // It takes a while to look for one everywhere.
-        let nearest = || {
-            let others = self.world.chunks.find(|b| b.bed().is_some_and(|b| b.is_head)).into_iter().map(|(p, _)| p);
-            others.min_by_key(|p| off(*p, here).length_squared())
-        };
-        self.bed.filter(is_head).or_else(nearest)
+        let missing: Vec<_> = of_all.flatten().filter(|p| !is_there(p)).collect();
+        self.keep_beds(|bed| !missing.contains(&bed));
+    }
+
+    fn keep_beds(&mut self, stays: impl Fn(IVec3) -> bool) {
+        let all = self.others.iter_mut().chain(&mut self.away).map(|p| &mut p.bed).chain([&mut self.bed]);
+        all.for_each(|bed| *bed = bed.filter(|p| stays(*p)));
     }
 
     /// Where to stand by the player's bed, which is loaded if need be.

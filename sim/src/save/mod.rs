@@ -15,11 +15,13 @@ mod old;
 pub use format::*;
 pub use old::old_day;
 
+use crate::air::{self, Frame};
 use crate::animals::{Animal, Kind};
 use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::{HEIGHT, SIZE, in_chunk};
-use crate::climate::YEAR;
+use crate::climate::{Forced, YEAR};
+use crate::cover;
 use crate::ecology::AreaPos;
 use crate::food::{self, Hung};
 use crate::forage::{self, Taken};
@@ -32,6 +34,7 @@ use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::places::Places;
 use crate::saplings::{self, Stage};
+use crate::skies::{self, Skies};
 use crate::sleds::{Puller, SledKind};
 use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
@@ -57,6 +60,10 @@ pub struct Save {
     pub state: State,
     /// By where they are in the middle of the world: see `torus`.
     pub chunks: BTreeMap<(i32, i32), Chunk>,
+    /// Of the past year, in any order. Like the next two, it's empty if the world was never played since that's saved.
+    pub air: Vec<SavedAir>,
+    pub weather: SavedWeather,
+    pub cover: SavedCover,
 }
 
 /// What's to be written for a save, as of the moment it was taken. Taking one is quick: all that's slow is left to `write`.
@@ -65,12 +72,21 @@ pub struct Snapshot {
     pub(crate) everything: bool,
     pub(crate) state: State,
     chunks: Vec<(ChunkPos, Option<Parts>)>,
+    /// The air of steps that are new.
+    air: Vec<(i64, Arc<Frame>)>,
+    pub(crate) weather: SavedWeather,
+    /// If it's time to save that again.
+    pub(crate) cover: Option<SavedCover>,
 }
 
 impl Snapshot {
     /// The chunks that changed. Those that are `None` aren't there.
     pub(crate) fn chunks(&self) -> impl Iterator<Item = ((i32, i32), Option<Chunk>)> {
         self.chunks.iter().map(|(pos, parts)| ((pos.x, pos.z), parts.as_ref().map(Parts::chunk)))
+    }
+
+    pub(crate) fn air(&self) -> impl Iterator<Item = SavedAir> {
+        self.air.iter().map(|(step, frame)| SavedAir { step: *step, packed: frame.to_bytes() })
     }
 
     /// How many of those there are.
@@ -198,6 +214,34 @@ impl World {
         dirty.extend(self.growing.take_dirty());
         dirty.extend(self.tended.take_dirty());
         dirty
+    }
+}
+
+impl World {
+    fn saved_weather(&self) -> SavedWeather {
+        let Some(kept) = self.skies.kept() else { return SavedWeather::default() };
+        let conjured =
+            kept.conjured().iter().map(|c| Conjured { name: c.name.into(), at: c.at, since: c.since, eased: c.eased });
+        SavedWeather { states: kept.states().iter().map(|s| s.to_bytes()).collect(), conjured: conjured.collect() }
+    }
+
+    /// Have the weather, and the snow and ice all over the world, go on as they were saved, if they were.
+    fn load_weather(&mut self, save: &Save) {
+        let frames = save.air.iter().filter_map(|air| Some((air.step, Frame::from_bytes(&air.packed)?))).collect();
+        let states: Option<Vec<_>> = save.weather.states.iter().map(|state| air::State::from_bytes(state)).collect();
+        let conjured = save.weather.conjured.iter().filter_map(|c| {
+            let name = Forced::NAMES.into_iter().find(|name| *name == c.name)?;
+            Some(skies::Conjured { name, at: c.at, since: c.since, eased: c.eased })
+        });
+        if let Some(states) = states.and_then(|states| states.try_into().ok())
+            && let Some(kept) = skies::Kept::saved(self.seed(), save.state.time, frames, states, conjured.collect())
+        {
+            self.skies = Skies::Kept(Box::new(kept));
+        }
+        if let Some(kept) = cover::Kept::of_numbers(&save.cover.until, &save.cover.numbers) {
+            self.cover = kept.cover();
+            self.covering = Some(kept);
+        }
     }
 }
 
@@ -439,7 +483,16 @@ impl Sim {
             let pos = settle_chunk(pos);
             Some(((pos.x, pos.z), parts.chunk()))
         });
-        Save { state: self.state(), chunks: chunks.collect() }
+        let world = &self.world;
+        let air = world.skies.kept().into_iter().flat_map(|kept| kept.frames());
+        let (until, numbers) = world.covering.as_ref().map(cover::Kept::numbers).unwrap_or_default();
+        Save {
+            state: self.state(),
+            chunks: chunks.collect(),
+            air: air.map(|(step, frame)| SavedAir { step, packed: frame.to_bytes() }).collect(),
+            weather: world.saved_weather(),
+            cover: SavedCover { until, numbers },
+        }
     }
 
     /// What changed since the last one, or everything: once it can't be known what the last ones wrote.
@@ -448,9 +501,12 @@ impl Sim {
         if everything {
             dirty.extend(self.world.chunks.all());
         }
+        let air = self.world.skies.kept_mut().map(|kept| kept.take_unsaved(everything)).unwrap_or_default();
+        let cover = self.world.covering.as_mut().and_then(|covering| covering.take_unsaved(everything));
+        let cover = cover.map(|(until, numbers)| SavedCover { until, numbers });
         let world = &self.world;
         let chunks = dirty.into_iter().map(|pos| (settle_chunk(pos), world.parts(pos))).collect();
-        Snapshot { everything, chunks, state: self.state() }
+        Snapshot { everything, chunks, state: self.state(), air, weather: world.saved_weather(), cover }
     }
 
     pub fn load(save: &Save, load_radius: i32) -> Result<Self, String> {
@@ -484,6 +540,7 @@ impl Sim {
         let mut sim = Self::empty(World::on_land(land, load_radius), Player::at(state.pos));
         let mut unclear = Vec::new();
         sim.load_state(state, &mut unclear);
+        sim.world.load_weather(save);
         let none = Originals::new(state.seed);
         let unworked = if state.version < WHOLE {
             sim.convert_chunks(save, originals.unwrap_or(&none), &mut unclear)
@@ -492,11 +549,11 @@ impl Sim {
             HashSet::default()
         };
         sim.load_chunks(save);
-        sim.loaded(&unworked);
         if state.version >= WHOLE {
-            // It's as it was saved. Of an older one, all is still to be saved as it is now.
+            // It's as it was saved. Of an older one, all is still to be saved as it is now. So are chunks made from here on.
             sim.world.take_dirty();
         }
+        sim.loaded(&unworked);
         Ok((sim, unclear))
     }
 
@@ -511,6 +568,8 @@ impl Sim {
         self.show_lodges_loaded(unworked);
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
+        self.world.beds_gone.clear();
+        self.lose_missing_beds();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
         if self.world.start.is_none() {
@@ -1376,6 +1435,8 @@ mod tests {
         // Berries have kinds since the first version.
         state.inventory.slots.truncate(1);
         state.inventory.old.clear();
+        // It isn't in that world.
+        state.bed = None;
         state.guests = vec![Guest { id: state.player + 1, ..state.me() }];
         let save = Save { state, ..Save::default() };
         let (sim, _) = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap();
@@ -1389,7 +1450,7 @@ mod tests {
     fn saves_of_the_first_version_load() {
         let (state, chunk): (State, Chunk) = from_bytes(include_bytes!("first-version.bin")).unwrap();
         assert!(state == everything().0 && chunk == everything().1);
-        let mut save = Save { state, chunks: [((0, 0), chunk)].into() };
+        let mut save = Save { state, chunks: [((0, 0), chunk)].into(), ..Save::default() };
         let (sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap();
         // Berries have kinds since then, and there's more than barley, and than torches.
         let State { inventory, crates, chests, crops, torches, .. } = &mut save.state;
@@ -1404,7 +1465,8 @@ mod tests {
         torches.iter_mut().for_each(|t| t.kind = "torch".into());
         assert_eq!(unclear, Vec::<String>::new());
         let (before, now) = (&save.state, sim.save().state);
-        assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, before.bed));
+        // The bed isn't there.
+        assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, None));
         assert_eq!((now.health, now.warmth, now.food, now.falling), (50.0, 60.0, 70.0, -3.0));
         assert_eq!((&now.inventory, now.selected), (&before.inventory, 2));
         assert_eq!((&now.crates, &now.chests), (&before.crates, &before.chests));
@@ -1455,7 +1517,7 @@ mod tests {
         let mut state = everything().0;
         state.inventory.slots[1].item = "no such item".into();
         state.animals[0].kind = "no such animal".into();
-        let save = Save { state, chunks: [((0, 0), chunk)].into() };
+        let save = Save { state, chunks: [((0, 0), chunk)].into(), ..Save::default() };
         let (mut sim, unclear) = Sim::load_noting(&save, 1, Some(made::land(1)), None).unwrap();
         assert_eq!(unclear, ["no such item", "no such animal", "no such block"]);
         assert_eq!(sim.inventory.count(Item::Hatchet), 1);

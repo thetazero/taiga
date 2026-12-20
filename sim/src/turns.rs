@@ -5,7 +5,6 @@ use crate::chunk::ChunkPos;
 use crate::chunk::SIZE;
 use crate::noise::hash;
 use crate::players::chunks_from;
-use crate::snow::Past;
 use crate::torus::wrap_cell;
 use crate::{Heat, TICK, TICK_RATE, Weather, World};
 
@@ -63,7 +62,7 @@ impl World {
             return;
         }
         self.turnover += 1;
-        let past = Past::new(self.seed(), self.time);
+        let past = self.past();
         for &pos in chunks {
             self.caught_up.insert(pos);
             // Before it snows on them.
