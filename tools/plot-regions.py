@@ -32,7 +32,7 @@ COLORS = {
     "honey": "#f9a825", "nuts": "#8d6e63", "acorns": "#bf9b5a", "seeds": "#d4b106", "small seeds": "#e6cf5c",
     "worms": "#d98c8c", "caterpillars": "#66bb6a", "flying insects": "#90a4ae", "insects": "#5c6bc0",
     "scraps and roots": "#b0793c", "water plants": "#26a69a", "small water life": "#4dd0e1",
-    "small sea life": "#0277bd", "plants by water": "#26a69a", "fungi in caves": "#8d8d5a", "gnats in caves": "#b0bec5",
+    "shrimp": "#0277bd", "plants by water": "#26a69a", "fungi in caves": "#8d8d5a", "gnats in caves": "#b0bec5",
     "bat": "#5e4b8b", "beetle": "#795548", "salamander": "#ff8f00", "cave spider": "#37474f", "bear": "#5d2e0c", "wolf": "#546e7a", "ice dragon": "#29b6f6", "owl": "#7e57c2",
     "eagle": "#ef6c00", "deer": "#c77b30", "hare": "#b39d7a", "rat": "#78716c", "chipmunk": "#e59866",
     "beaver": "#212121", "grouse": "#9c6b9e", "jay": "#3f7fd9", "great tit": "#c0ca33", "warbler": "#9ccc65",
@@ -237,8 +237,8 @@ def changes(folder, out, row=None):
 
 
 def herds(folder, out):
-    """How many herds there are and how big, by how far south, in the last year, and how many salmon get up a river."""
-    rows = [{**r, "year": int(r["day"]) // 24} for r in table(folder, "herds") if int(r["day"]) % 24 == 8]
+    """How many herds there are and how big, by how far south, in the last year."""
+    rows = [{**r, "year": int(r["day"]) // 24} for r in table(folder, "herds") if int(r["day"]) % 24 == 4]
     last = max(int(r["year"]) for r in rows)
     kinds = list(dict.fromkeys(r["animal"] for r in rows))
     fig, axes = plt.subplots(2, len(kinds), figsize=(17, 7), squeeze=False)
@@ -265,9 +265,6 @@ def herds(folder, out):
             here = [r for r in of if (20 <= int(r["z"]) < 40) == south]
             by_year = [sum(float(r["size"]) for r in here if int(r["year"]) == y) for y in range(last + 1)]
             low.plot(range(1, last + 2), by_year, color=color, lw=1.6, label="in the warm south" if south else "elsewhere")
-        if name == "salmon":
-            up = [sum(float(r["size"]) for r in of if int(r["year"]) == y and r["upriver"] == "1") for y in range(last + 1)]
-            low.plot(range(1, last + 2), up, color=INK, lw=1.2, ls="--", label="up a river in autumn, anywhere")
         low.set_ylim(0)
         low.yaxis.set_major_formatter(lambda v, _: short(v))
         low.set_title(f"{name}: how many, by year", loc="left", fontsize=10)

@@ -107,13 +107,32 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
             Food::ShorePlants => yes(fresh) * low,
             Food::Fungi | Food::Gnats => caves[i],
             Food::WaterLife => yes(!salty),
-            Food::SeaLife => yes(salty),
+            Food::Shrimp => 1.0,
         })
     };
     let rows = share(CHUNKS as usize, &never, |z| {
         (0..CHUNKS as usize).map(|x| fits(z * CHUNKS as usize + x)).collect::<Vec<_>>()
     });
     rows.expect("nobody cancels it").concat()
+}
+
+/// Which chunks of water are part of the sea or a big lake, or joined to one: those are all at the lowest level.
+pub(super) fn big_waters(survey: &Survey) -> Vec<bool> {
+    let n = (CHUNKS / EVERY) as usize;
+    joined_to(&survey.ways, |i| {
+        let pos = chunk(i);
+        let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
+        // It doesn't know of water that's higher up.
+        survey.spots[part(pos.z) * n + part(pos.x)].wet
+    })
+}
+
+/// Which chunks of water can be reached from some of them.
+pub(super) fn joined_to(ways: &Ways, some: impl Fn(usize) -> bool) -> Vec<bool> {
+    let mut joined = vec![false; (CHUNKS * CHUNKS) as usize];
+    let pieces = pieces(ways, true, |_, _| true).into_iter().filter(|piece| piece.iter().any(|&i| some(i)));
+    pieces.flatten().for_each(|i| joined[i] = true);
+    joined
 }
 
 /// The chunk of each cave's mouth.
