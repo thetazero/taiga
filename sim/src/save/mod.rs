@@ -392,7 +392,6 @@ impl Sim {
                     built: n.built,
                     eggs: Vec::new(),
                     clutch: n.eggs.iter().map(|e| Egg { warmed: e.warmed, cold: e.cold, tame: e.tame }).collect(),
-                    housed: n.housed,
                 })
                 .collect(),
             hives: self
@@ -667,7 +666,7 @@ impl Sim {
             };
             let mut nest = crate::nests::Nest::new(kind, n.mother, n.pos.into());
             nest.place = n.y.map(|y| IVec3::new(n.pos.x.floor() as i32, y, n.pos.y.floor() as i32));
-            (nest.built, nest.housed) = (n.built, n.housed);
+            nest.built = n.built;
             // Those in older saves were warm since they were laid.
             let old = n.eggs.iter().map(|laid| (state.time - laid, 0.0, tame.contains(&n.mother)));
             let eggs = old.chain(n.clutch.iter().map(|e| (e.warmed, e.cold, e.tame)));

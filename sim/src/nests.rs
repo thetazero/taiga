@@ -5,7 +5,7 @@
 //! Until a nest has its place, nobody is seen to sit in it: its eggs are warm if any of their kind live around them.
 //!
 //! A wild egg counts as a bird from when it's laid. On land that isn't loaded there are no eggs, only numbers of birds: see
-//! `populations`. Those of tame geese, and in players' houses, aren't part of that, and wait there until it's loaded.
+//! `populations`. Only those of tame geese aren't part of that, and wait there until it's loaded.
 //!
 //! Ice dragons have one egg at a time in their lairs, which takes a year, and hatches if its mother lives.
 //!
@@ -126,8 +126,6 @@ pub struct Nest {
     pub(crate) warm_at: f64,
     /// Whether its block is in the world.
     pub(crate) shown: bool,
-    /// Whether it's in a player's house, or was.
-    pub(crate) housed: bool,
 }
 
 impl Nest {
@@ -141,7 +139,6 @@ impl Nest {
             eggs: Vec::new(),
             warm_at: f64::NEG_INFINITY,
             shown: false,
-            housed: false,
         }
     }
 
@@ -152,7 +149,7 @@ impl Nest {
 
     /// Whether there are eggs in it that become numbers once its land isn't loaded, or that died.
     pub(crate) fn is_wild(&self) -> bool {
-        is_number(self.kind) && !self.housed && self.eggs.iter().any(|egg| !egg.tame)
+        is_number(self.kind) && self.eggs.iter().any(|egg| !egg.tame)
     }
 
     /// How many birds its eggs count as.
@@ -480,7 +477,6 @@ impl Sim {
             nest.shown = false;
             return true;
         };
-        nest.housed |= block.is_small_bed() || self.heat.room_at(p).is_some();
         let is_lair = nest.kind.nests() == Some(Site::Lair);
         let is_free = block.holds_eggs() || block.has_room() || is_lair && block.is_snow();
         if !under.is_solid() || !is_free || (nest.shown && !block.holds_eggs()) {

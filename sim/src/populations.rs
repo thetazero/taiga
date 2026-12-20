@@ -612,8 +612,7 @@ mod tests {
         let mut dead = Egg::warmed(0.0);
         dead.pass(false, DAY);
         let nests = [nest(Kind::Goose, vec![Egg::of(true)]), nest(Kind::Jay, vec![dead])];
-        let kept = Nest { housed: true, ..nest(Kind::Jay, vec![Egg::of(false)]) };
-        sim.animals.ecology.nests.extend(nests.into_iter().chain([kept]));
+        sim.animals.ecology.nests.extend(nests);
         let hatching = sim.animals.ecology.nests.iter_mut().find(|n| n.birds() > 0).unwrap();
         hatching.eggs.pop();
         let new = Newborn { kind: Kind::Jay, pos: hatching.pos, life: Life { age: 0.0, ..Life::default() } };
@@ -624,7 +623,7 @@ mod tests {
         assert_eq!((eggs(&sim), count(&sim, Kind::Jay).1), (0, 0));
         assert!((all(&sim) - 3000.0).abs() < 0.01, "{}", all(&sim));
         let left: Vec<_> = sim.animals.ecology.nests.iter().filter(|n| !n.eggs.is_empty()).map(|n| n.kind).collect();
-        assert_eq!(left, [Kind::Goose, Kind::Jay], "they wait there");
+        assert_eq!(left, [Kind::Goose], "it waits there");
         go(&mut sim, x);
         assert!(eggs(&sim) > 0 && (all(&sim) - 3000.0).abs() < 0.01, "{}", all(&sim));
         // Those that are taken are missing.
