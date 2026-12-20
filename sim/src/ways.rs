@@ -14,6 +14,7 @@ use crate::overview::{overview, share};
 use crate::torus::AROUND;
 use crate::{Block, Land};
 use glam::IVec2;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
@@ -25,7 +26,7 @@ const SQUARE: i32 = 4;
 const _: () = assert!(CHUNKS / 2 % SQUARE == 0);
 
 /// Something that's so or not for each chunk of the world.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Bits(Vec<u64>);
 
 impl Bits {
@@ -56,7 +57,7 @@ fn is_deep(column: &[Block]) -> bool {
 }
 
 /// Whether animals can walk through each chunk, and swim.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Ways {
     walk: Bits,
     swim: Bits,

@@ -2,10 +2,10 @@
 # /// script
 # dependencies = ["matplotlib", "numpy"]
 # ///
-"""Draw what `taiga regions FOLDER` wrote there: how many of each animal there are over the years, what eats what, and where
-they live. Usage: tools/plot-regions.py FOLDER [OUT_FOLDER] [ROW]
+"""Draw what `taiga regions FOLDER` wrote there: how many of each animal there are over the years, why that changes, what eats
+what, where they live, how herds do, and how a place that's hunted empty fills up again. Usage: tools/plot-regions.py FOLDER [OUT_FOLDER] [ROW]
 
-With a ROW, what eats what is only of the 10 rows of squares from there on. Players start at 0, 20 is the warm south, and 70
+With a ROW, why numbers change and what eats what is also drawn for only the 10 rows of squares from there on. Players start at 0, 20 is the warm south, and 70
 the cold north."""
 import csv, sys
 from collections import defaultdict
@@ -19,6 +19,8 @@ from matplotlib.colors import LinearSegmentedColormap, LogNorm
 
 BLUE, ORANGE, INK, DIM, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e4e4e4"
 RAMP = LinearSegmentedColormap.from_list("blue", ["#b6d5f8", "#6aabf1", "#257de0", "#1757ac", "#0a2a58"])
+# More of them, starved and eaten.
+GREW, STARVED, EATEN = "#6aabf1", "#c9ccd1", "#f47230"
 plt.rcParams.update({"font.family": "DejaVu Sans", "text.color": INK, "axes.labelcolor": DIM, "xtick.color": DIM,
                      "ytick.color": DIM, "axes.edgecolor": GRID, "font.size": 9})
 
@@ -188,11 +190,128 @@ def places(folder, out):
     fig.savefig(out / "places.png", dpi=100)
 
 
+def changes(folder, out, row=None):
+    """Why there are more or fewer of each kind, by year."""
+    rows = [r for r in table(folder, "changes") if row is None or int(r["row"]) == row]
+    years = max(int(r["day"]) for r in rows) // 24 + 1
+    parts = ("grew", "starved", "eaten")
+    sums = defaultdict(lambda: {part: np.zeros(years) for part in parts})
+    counts = defaultdict(lambda: np.zeros(years * 24))
+    for r in rows:
+        day = int(r["day"])
+        counts[r["animal"]][day] += float(r["count"])
+        for part in parts:
+            sums[r["animal"]][part][day // 24] += float(r[part])
+    x, high = np.arange(years) + 0.5, -(-len(counts) // 4)
+    fig, axes = plt.subplots(high, 4, figsize=(17, 2.5 * high))
+    for ax in axes.flat:
+        ax.axis("off")
+    for ax, (name, count) in zip(axes.flat, counts.items()):
+        ax.axis("on")
+        bare(ax)
+        by = sums[name]
+        ax.bar(x, by["grew"], 0.8, color=GREW)
+        ax.bar(x, -by["starved"], 0.8, color=STARVED)
+        ax.bar(x, -by["eaten"], 0.8, bottom=-by["starved"], color=EATEN)
+        ax.plot(np.arange(years * 24) / 24, count, color=INK, lw=1.2)
+        ax.axhline(0, color=INK, lw=0.8)
+        ax.set_title(name, loc="left", fontsize=10, weight="bold", pad=14)
+        last = " · ".join(f"{part} {short(by[part][-1])}" for part in parts)
+        ax.text(0, 1.03, f"{short(count[0])} → {short(count[-1])}, last year: {last}", transform=ax.transAxes, fontsize=7.5,
+                color=DIM)
+        ax.yaxis.set_major_locator(plt.MaxNLocator(4))
+        ax.yaxis.set_major_formatter(lambda v, _: short(abs(v)))
+        ax.grid(axis="y", color=GRID, lw=0.6)
+        ax.set_axisbelow(True)
+        ax.tick_params(length=0, labelsize=7)
+        ax.set_xlim(0, years)
+    where = "" if row is None else f" Only from {row} to {row + 9} squares south of the start."
+    fig.suptitle("Why there are more or fewer, by year. Black line: how many there are." + where, x=0.01, ha="left", fontsize=12)
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (GREW, STARVED, EATEN)]
+    fig.legend(handles, ["had enough to eat: this many more", "starved", "eaten"], loc="upper right", ncols=3, frameon=False)
+    fig.tight_layout(rect=(0, 0, 1, 0.985))
+    fig.savefig(out / ("changes.png" if row is None else f"changes-{row}.png"), dpi=110)
+    plt.close(fig)
+
+
+def herds(folder, out):
+    """How many herds there are and how big, by how far south, in the last year, and how many salmon get up a river."""
+    rows = table(folder, "herds")
+    last = max(int(r["year"]) for r in rows)
+    kinds = list(dict.fromkeys(r["animal"] for r in rows))
+    fig, axes = plt.subplots(2, len(kinds), figsize=(17, 7), squeeze=False)
+    for (top, low), name in zip(axes.T, kinds):
+        of = [r for r in rows if r["animal"] == name]
+        sizes = defaultdict(list)
+        for r in of:
+            if int(r["year"]) == last:
+                sizes[int(r["z"]) // 10 * 10].append(float(r["size"]))
+        # From the start south, around the world, and back to it.
+        bands = range(0, 100, 10)
+        some = [b for b in bands if sizes[b]]
+        top.boxplot([sizes[b] for b in some], positions=some, widths=6, whis=(0, 100), patch_artist=True,
+                    boxprops={"facecolor": RAMP(0.2), "edgecolor": BLUE}, medianprops={"color": INK})
+        top.set_yscale("log")
+        top.yaxis.set_major_formatter(lambda v, _: short(v))
+        for b in some:
+            top.text(b, 1.01, len(sizes[b]), transform=top.get_xaxis_transform(), ha="center", fontsize=8, color=DIM)
+        top.set_xticks(bands, bands)
+        top.set_xlim(-6, 96)
+        top.set_title(f"{name}: sizes of herds in year {last + 1}, and how many", loc="left", fontsize=10, pad=16)
+        top.set_xlabel("squares south of the start (20 to 39 is the warm south, 60 to 89 the cold north)")
+        for south, color in ((True, BLUE), (False, ORANGE)):
+            here = [r for r in of if (20 <= int(r["z"]) < 40) == south]
+            by_year = [sum(float(r["size"]) for r in here if int(r["year"]) == y) for y in range(last + 1)]
+            low.plot(range(1, last + 2), by_year, color=color, lw=1.6, label="in the warm south" if south else "elsewhere")
+        if name == "salmon":
+            up = [sum(float(r["size"]) for r in of if int(r["year"]) == y and r["upriver"] == "1") for y in range(last + 1)]
+            low.plot(range(1, last + 2), up, color=INK, lw=1.2, ls="--", label="up a river in autumn, anywhere")
+        low.set_ylim(0)
+        low.yaxis.set_major_formatter(lambda v, _: short(v))
+        low.set_title(f"{name}: how many, by year", loc="left", fontsize=10)
+        low.legend(frameon=False, fontsize=8)
+        for ax in (top, low):
+            bare(ax)
+            ax.grid(axis="y", color=GRID, lw=0.6)
+            ax.tick_params(length=0)
+    fig.tight_layout()
+    fig.savefig(out / "herds.png", dpi=110)
+    plt.close(fig)
+
+
+def refill(folder, out):
+    counts = defaultdict(list)
+    for r in table(folder, "refill"):
+        counts[r["animal"]].append(float(r["count"]))
+    counts = {name: np.array(c) for name, c in counts.items() if np.mean(c[:24]) >= 1}
+    high = -(-len(counts) // 5)
+    fig, axes = plt.subplots(high, 5, figsize=(17, 2.1 * high), squeeze=False)
+    for ax in axes.flat:
+        ax.axis("off")
+    for ax, (name, count) in zip(axes.flat, counts.items()):
+        ax.axis("on")
+        bare(ax)
+        was = np.mean(count[:24])
+        ax.plot(np.arange(len(count)) / 24 - 1, count, color=BLUE, lw=1.4)
+        ax.axhline(was, color=DIM, lw=0.8, ls=(0, (4, 3)))
+        ax.set_title(f"{name}: of {short(was)}, {count[48] / was:.0%} are back after a year", loc="left", fontsize=9)
+        ax.set_ylim(0)
+        ax.yaxis.set_major_locator(plt.MaxNLocator(3))
+        ax.grid(axis="y", color=GRID, lw=0.6)
+        ax.tick_params(length=0, labelsize=7)
+    fig.suptitle("How many live in 3 by 3 squares near the start, which are hunted empty at year 0. Dashed: how many there were.",
+                 x=0.01, ha="left", fontsize=12)
+    fig.tight_layout()
+    fig.savefig(out / "refill.png", dpi=110)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     folder = Path(sys.argv[1])
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else folder
     out.mkdir(parents=True, exist_ok=True)
-    for draw in (populations, eaten, places):
+    for draw in (populations, changes, eaten, places, herds, refill):
         draw(folder, out)
     if len(sys.argv) > 3:
+        changes(folder, out, int(sys.argv[3]))
         eaten(folder, out, int(sys.argv[3]))
