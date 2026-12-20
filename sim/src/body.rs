@@ -14,9 +14,11 @@ const NEAR: f32 = 0.01;
 /// What's walked up without jumping, like snow.
 pub(crate) const STEP: f32 = 0.51;
 
-/// How fast whoever wades gets up through loose snow, and down, in blocks per second.
-pub(crate) const RISES: f32 = 3.0;
-pub(crate) const DIVES: f32 = 1.5;
+/// How fast whoever wades gets up through loose snow, or down, in blocks per second.
+pub(crate) const WADES: f32 = 1.5;
+/// How much slower whoever falls into it gets for each block of it that they go through, in blocks per second. After a jump,
+/// their head stays out.
+const BREAKS_FALLS: f32 = 5.0;
 /// How much of their speed those have who are all in it.
 const DEEP: f32 = 0.2;
 
@@ -34,6 +36,16 @@ pub(crate) enum InSnow {
 /// How fast someone goes in loose snow who'd go this fast on top of it, when so much of them is under where they float.
 pub(crate) fn slowed(on_top: f32, under: f32) -> f32 {
     on_top + (DEEP - on_top).min(0.0) * under.clamp(0.0, 1.0)
+}
+
+/// Whether someone who moves up at this speed goes on down through loose snow: faster than it lifts them.
+pub(crate) fn plunges(speed: f32) -> bool {
+    speed < -WADES
+}
+
+/// How fast someone still falls who got this much deeper into loose snow.
+pub(crate) fn broken_fall(speed: f32, deeper: f32) -> f32 {
+    (speed + BREAKS_FALLS * deeper.max(0.0)).min(0.0)
 }
 
 #[derive(Clone, Copy)]

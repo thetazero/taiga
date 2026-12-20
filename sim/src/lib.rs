@@ -738,7 +738,7 @@ impl Sim {
 
     /// Hurt the player if they just landed too hard.
     fn land(&mut self) {
-        let damage = vitals::fall_damage(self.player.fell, self.player.snow_depth(&self.world));
+        let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
             self.hurt_player(damage, vitals::FELL);
         }
