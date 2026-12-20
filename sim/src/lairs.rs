@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex};
 /// How many there are in the world.
 pub const COUNT: RangeInclusive<u32> = 20..=30;
 /// How far north they are: as `latitude`, with a minus sign.
-const NORTH: f32 = 0.75;
+pub(crate) const NORTH: f32 = 0.75;
 /// And so by how much their z is, at least and at most.
 const ALONG: RangeInclusive<i32> = -10_700..=-5_300;
 /// How many places are tried for each.
@@ -274,12 +274,14 @@ mod tests {
 
         let lair = Lair { at: home, mouth: Some(home + IVec3::X * 12), age: dragons::YOUNGEST };
         let mut sim = Sim::empty(world, Player::at(middle_of(home)));
+        // It stays in while it's warm.
+        sim.time = crate::climate::WINTER + 4.0 * crate::DAY;
         let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
         dragon.lair = Some(lair);
         let mut reach = |sim: &mut Sim, food: f32, there: fn(f32) -> bool| {
             dragon.food = food;
             (0..(20.0 / TICK) as u32).any(|_| {
-                sim.tick_dragon(&mut dragon, &[], &[]);
+                sim.tick_dragon(&mut dragon, &[], &[], &[]);
                 there(dragon.pos.distance(lair.middle()))
             })
         };

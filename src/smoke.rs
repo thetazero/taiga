@@ -203,6 +203,8 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
     }
     let breath = dragons::breath(sim, t).into_iter().filter(|b| eye.distance(b.0) < SEEN);
     puffs.extend(breath.map(|(pos, size, alpha)| Puff { pos, size, alpha, what: What::Cold }));
+    let melting = dragons::melting(sim, t, time).into_iter().filter(|m| eye.distance(m.0) < SEEN);
+    puffs.extend(melting.map(|(pos, size, alpha)| Puff { pos, size, alpha, what: What::Steam }));
     let look = sim.look_direction(t);
     let right = look.cross(Vec3::Y).normalize();
     let up = right.cross(look).normalize();

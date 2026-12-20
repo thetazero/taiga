@@ -5,14 +5,20 @@
 //! What grows on loaded land is still part of its region, and real animals tell what they eat of it.
 
 use super::kinds::{BAT, FOOD, Food, Goes, KINDS};
-use super::{CHUNKS, Regions, STEPS, chunk, herds, index};
+use super::{CHUNKS, Regions, SIDE, STEPS, chunk, herds, index};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
+use crate::dragons::Ground;
 use crate::forage::Plant;
 use crate::ways::MOST;
 use glam::Vec2;
 use std::f32::consts::PI;
+use std::sync::LazyLock;
+
+/// What ice dragons hunt.
+static GAME: LazyLock<Vec<usize>> =
+    LazyLock::new(|| (0..KINDS.len()).filter(|k| REAL[*k].is_hunted_by(Kind::IceDragon)).collect());
 
 /// Which kind each of `KINDS` is.
 const REAL: [Kind; KINDS.len()] = [
@@ -258,17 +264,66 @@ impl Regions {
     /// So many of a kind in a region become real, if there are that many, in the part of a chunk that some region has.
     fn take(&mut self, kind: usize, region: usize, to: (usize, usize), count: f32, heads: &mut Vec<Head>) {
         for _ in 0..count.min(self.all[region].count(kind).floor()).max(0.0) as usize {
-            let herd = if herds::is_in_herds(kind) {
-                let Some(tag) = self.take_from_herd(kind, region) else { return };
-                Some(tag)
-            } else {
-                None
-            };
-            let left = self.all[region].count(kind) - 1.0;
-            self.all[region].set_count(kind, left);
+            let Some(herd) = self.lose(kind, region) else { return };
             let at = self.somewhere_in(kind, to);
             heads.push(Head { kind: REAL[kind], at, herd, grown: 1.0 });
         }
+    }
+
+    /// There's one less of a kind in a region. Returns the `Herd::tag` of its herd, if it's in one. None is if there was none.
+    fn lose(&mut self, kind: usize, region: usize) -> Option<Option<u32>> {
+        let herd = if herds::is_in_herds(kind) { Some(self.take_from_herd(kind, region)?) } else { None };
+        let left = self.all[region].count(kind) - 1.0;
+        self.all[region].set_count(kind, left);
+        Some(herd)
+    }
+
+    /// The large animals that ice dragons hunt here, per square block of what isn't loaded.
+    fn game(&self, region: usize) -> f32 {
+        let region = &self.all[region];
+        let each = GAME.iter().filter(|k| region.suits(**k)).map(|k| region.per_chunk(super::FOOD + k));
+        each.sum::<f32>() / (SIZE * SIZE) as f32
+    }
+
+    /// Everywhere that ice dragons find some.
+    pub(crate) fn grounds(&self) -> Vec<Ground> {
+        let grounds = (0..self.all.len()).map(|i| Ground { at: self.middle_of(i), dense: self.game(i) });
+        grounds.filter(|g| g.dense > 0.0).collect()
+    }
+
+    /// The middle of the square that a region is in.
+    fn middle_of(&self, region: usize) -> Flat {
+        let (square, squares) = (self.all[region].square as i32, CHUNKS / SIDE);
+        let middle = |v: i32| ((v * SIDE + SIDE / 2) * SIZE) as f32;
+        Flat::new(middle(square % squares), middle(square / squares))
+    }
+
+    /// The regions with any of it in the square around a place.
+    fn with_game(&self, at: Flat) -> Vec<usize> {
+        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
+        let square = super::square_of(index(pos.x, pos.z));
+        (0..self.all.len()).filter(|&i| self.all[i].square == square && self.game(i) > 0.0).collect()
+    }
+
+    /// How much of it there is around a place, per square block.
+    pub(crate) fn game_at(&self, at: Flat) -> f32 {
+        self.with_game(at).into_iter().map(|i| self.game(i)).sum()
+    }
+
+    /// An ice dragon caught one of them there. Returns what that is.
+    pub(crate) fn lose_game(&mut self, at: Flat) -> Option<Kind> {
+        let mut all = Vec::new();
+        for i in self.with_game(at) {
+            all.extend(GAME.iter().filter(|k| self.all[i].has_any(**k)).map(|&k| (i, k, self.all[i].count(k))));
+        }
+        let mut left = self.random.next() * all.iter().map(|a| a.2).sum::<f32>();
+        let last = all.len().checked_sub(1)?;
+        let picked = all.iter().position(|a| {
+            left -= a.2;
+            left < 0.0
+        });
+        let (region, kind, _) = all[picked.unwrap_or(last)];
+        self.lose(kind, region).map(|_| REAL[kind])
     }
 
     /// A chunk unloaded, with these in it.
@@ -464,6 +519,20 @@ mod tests {
         real.into_iter().for_each(|head| world.leave(head));
         world.count_herds();
         assert_eq!((world.herds.len(), world.count(DEER)), (1, 30.0));
+    }
+
+    #[test]
+    fn a_dragon_takes_one_out_of_what_lives_there() {
+        let mut world = world(WOLF, 2.0);
+        world.add_herd(DEER, 0, 100.0);
+        world.count_herds();
+        let grounds = world.grounds();
+        let [ground] = grounds[..] else { panic!("{}", grounds.len()) };
+        assert!((world.game_at(ground.at) - ground.dense).abs() < 1e-9 && ground.dense > 0.0);
+        let caught: Vec<_> = (0..102).map_while(|_| world.lose_game(ground.at)).collect();
+        assert_eq!(caught.iter().filter(|k| **k == Kind::Wolf).count(), 2);
+        assert_eq!((caught.len(), world.count(WOLF), world.count(DEER)), (102, 0.0, 0.0));
+        assert!(world.lose_game(ground.at).is_none() && world.grounds().is_empty());
     }
 
     #[test]

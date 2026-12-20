@@ -944,6 +944,7 @@ pub fn take(options: &mut Options) {
         if kind == Kind::IceDragon {
             animal.life = Life::aged(options.dragons_age.unwrap_or(100.0));
             animal.attack = options.dragons_attack;
+            animal.too_warm = sim.weather().outdoors(animal.pos.raw()) > 0.0;
             if let Some(grip) = options.dragons_kill {
                 let mut deer = Animal::at(Kind::Deer, animal.pos);
                 (deer.health, deer.dead_for, deer.yaw) = (0.0, 10.0, animal.yaw + 1.2);
