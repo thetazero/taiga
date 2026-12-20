@@ -14,8 +14,10 @@ use serde::{Deserialize, Serialize};
 
 /// At this temperature, food lasts as long as `Item::keeps`.
 const WARM: f32 = 15.0;
-/// The weight of what fits in a crate. That of planks is 1.
+/// The weight of what fits in a wooden crate: see `Block::capacity`. That of planks is 1.
 pub const CRATE_HOLDS: f32 = 40.0;
+/// How much more fits in a crate or a chest of stone, as a factor.
+pub(crate) const STONE_HOLDS: f32 = 1.2;
 /// How much hangs on a rack.
 pub const RACK_HOLDS: u32 = 10;
 /// How much is taken from one at a time, and what part of it once the button is held, if that's more.
@@ -365,10 +367,10 @@ impl Stored {
         pile
     }
 
-    /// How many more fit in a crate.
-    fn room(&self) -> u32 {
+    /// How many more fit in a crate that holds this weight.
+    fn room(&self, holds: f32) -> u32 {
         // Not one less for rounding.
-        (((CRATE_HOLDS - self.weight()) / self.item.weight() + 0.01).max(0.0)) as u32
+        (((holds - self.weight()) / self.item.weight() + 0.01).max(0.0)) as u32
     }
 
     /// Leave it in smoke this thick for a while. It's no fresher for it.
@@ -666,7 +668,7 @@ impl Sim {
             Some(Block::Cast) => CAST_HOLDS.saturating_sub(stored.pile.count()),
             Some(Block::Pot) => POT_HOLDS.saturating_sub(stored.pile.count()),
             Some(Block::Mill) => MILL_HOLDS.saturating_sub(stored.pile.count()),
-            _ => stored.room(),
+            _ => stored.room(block.map_or(CRATE_HOLDS, Block::capacity)),
         };
         if room > 0 {
             let taken = self.inventory.take_from(self.inventory.selected(), room);
@@ -715,6 +717,12 @@ impl Sim {
             Some(Block::Mill) => self.crates.contains_key(&p) || self.world.driven_from(p).is_some(),
             block => block.is_some_and(Block::holds_things),
         }
+    }
+
+    /// Some food in a crate or on a rack that rats can get at.
+    pub(crate) fn stored_feeds_rats(&self, p: IVec3) -> Option<Item> {
+        let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.keeps().is_some())?;
+        (!self.world.at(p).is_some_and(Block::is_stone_store)).then_some(food)
     }
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
@@ -778,7 +786,7 @@ impl Sim {
 
     /// Whether it's a crate with something in it, which is too much to take along.
     pub(crate) fn is_full_crate(&self, p: IVec3) -> bool {
-        self.world.at(p).map(Block::in_spruce) == Some(Block::Crate) && self.crates.contains_key(&p)
+        self.world.at(p).is_some_and(Block::is_crate) && self.crates.contains_key(&p)
     }
 }
 

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// How many slots one has.
 pub const CHEST_SLOTS: usize = 30;
-/// The weight of what fits in one. That of planks is 1.
+/// The weight of what fits in a wooden one: see `Block::capacity`. That of planks is 1.
 pub const CHEST_HOLDS: f32 = 10.0;
 /// How far from an open one the player can get before it's closed, in blocks.
 const CLOSES: f32 = REACH + 1.5;
@@ -56,11 +56,12 @@ impl Sim {
     /// Do something with the inventory, and with what's in the open chest, if one is.
     pub fn with_chest<T>(&mut self, act: impl FnOnce(&mut Sim) -> T) -> T {
         let Some(open) = self.open_chest else { return act(self) };
-        let Chest { items, room } = match open {
+        let Chest { mut items, room } = match open {
             OpenChest::At(p) => self.chests.remove(&p),
             OpenChest::On(..) => self.chest_on(open).map(std::mem::take),
         }
         .unwrap_or_default();
+        items.holds = self.holds(open);
         self.inventory.chest = Some(Box::new(items));
         let result = act(self);
         if let Some(items) = self.inventory.chest.take() {
@@ -82,9 +83,20 @@ impl Sim {
         let mut inventory = self.inventory.clone();
         inventory.chest = self.open_chest.map(|open| {
             let chest = self.look_in(open);
-            Box::new(chest.map_or_else(Inventory::of_chest, |chest| chest.items.clone()))
+            let mut items = chest.map_or_else(Inventory::of_chest, |chest| chest.items.clone());
+            items.holds = self.holds(open);
+            Box::new(items)
         });
         inventory
+    }
+
+    /// The weight of what fits in it.
+    fn holds(&self, open: OpenChest) -> f32 {
+        match open {
+            OpenChest::At(p) => self.world.at(p).map_or(CHEST_HOLDS, Block::capacity),
+            // Those are of wood.
+            OpenChest::On(..) => CHEST_HOLDS,
+        }
     }
 
     /// A chest that isn't empty, or is on a sled.
@@ -144,7 +156,7 @@ impl Sim {
     /// Some food in a chest that rats can get at.
     pub(crate) fn chest_feeds_rats(&self, p: IVec3) -> Option<Item> {
         let food = self.chests.get(&p)?.food()?;
-        (self.world.at(p) != Some(Block::StoneChest)).then_some(food)
+        (!self.world.at(p).is_some_and(Block::is_stone_store)).then_some(food)
     }
 
     /// Remove a piece of food from a chest.
