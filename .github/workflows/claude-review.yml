@@ -1,0 +1,61 @@
+name: Claude review
+
+# vibrant adds the label once a tab's PR is ready, and tells the tab how the review ended, from the last line of the
+# comment here. What it looks for is in tools/claude-review.md.
+#
+# `pull_request_target` runs main's version of this and of tools/, so a PR can't change what reviews it. Nothing of the
+# PR may ever run here: it's only read. The token is in an environment that only main can use, as a PR could otherwise
+# add a workflow of its own that reads it.
+on:
+  pull_request_target:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
+
+jobs:
+  review:
+    if: github.event.label.name == 'needs claude review'
+    runs-on: ubuntu-24.04
+    environment:
+      name: claude-review
+      deployment: false
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Take the labels off
+        run: gh pr edit "$PR" --remove-label "needs claude review" --remove-label "review passing"
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+        timeout-minutes: 3
+      - name: Review
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: tools/claude-review.py "$PR" "$HEAD_SHA" > comment.md
+        timeout-minutes: 30
+      - name: Say how it ended
+        if: always()
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ ! -s comment.md ]; then
+            printf '%s\n\n%s\n' "Claude's review [didn't finish]($RUN)." "<!-- vibrant:claude-review failed $HEAD_SHA -->" > comment.md
+          fi
+          gh pr comment "$PR" --body-file comment.md
+          if tail -n 1 comment.md | grep -q '^<!-- vibrant:claude-review passed '; then
+            gh pr edit "$PR" --add-label "review passing"
+          fi
