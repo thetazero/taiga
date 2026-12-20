@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, YEAR};
 use taiga_sim::generate;
-use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
+use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage, made};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 
@@ -185,7 +185,9 @@ fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
 /// Those of trees that grew and that were generated, even if nobody is there, but not those of trees that were felled.
 #[test]
 fn lost_leaves_grow_back_in_spring_and_summer() {
-    let mut sim = start();
+    let mut sim = made::sim(made::SEED, RADIUS);
+    sim.animals.spawning = false;
+    settle(&mut sim);
     let p = sim.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 12);
     let places = [(-6, -6), (6, -6), (6, 6), (-6, 6)].map(|(x, z)| ground(&sim, x, z));
@@ -194,7 +196,8 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     }
     sim.time = AUTUMN + 0.1 * DAY;
     let mut sim = later(&sim, 0.0);
-    let all = crowns(&sim);
+    // Those of the smallest trees nearby will be elsewhere once those are higher.
+    let all: Vec<_> = crowns(&sim).into_iter().filter(|(q, _)| q.y > p.y + 2).collect();
     let felled = places[0];
     let of_felled = |p: &IVec3| (p.x - felled.x).abs().max((p.z - felled.z).abs()) <= 2;
     for p in (2..40).map(|y| felled + IVec3::Y * y) {
@@ -215,7 +218,6 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     assert!(of > 200 && bare == of, "{bare} of {of} in winter");
     let autumn = later(&winter, 0.6);
     let (bare, of) = gone(&autumn, false);
-    // Some small trees nearby got higher, and have them elsewhere now.
     assert!(bare * 20 <= of, "{bare} of {of} in autumn");
     let (bare, of) = gone(&autumn, true);
     assert!(of > 20 && bare == of, "{bare} of {of} where a tree was felled");

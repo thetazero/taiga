@@ -103,6 +103,8 @@ fn plays_until_it_is_killed() {
     let mut sim = common::new(1);
     let chest = IVec3::new(3, 80, 3);
     sim.inventory.add(Item::Stick, STICKS);
+    // All of the chunks are in the first save.
+    spots().for_each(|p| sim.world.set(p, Block::Stone));
     let store = create(Path::new(&path), &mut sim);
     for step in 0.. {
         // All of it from one step or from the next.
@@ -144,7 +146,8 @@ fn a_crash_at_any_moment_leaves_a_world_that_loads() {
         let count = |slots: &taiga_sim::save::Slots| slots.slots.iter().map(|s| s.count).sum::<u32>();
         let carried = count(&state.inventory);
         assert_eq!(carried + state.chests.iter().map(|c| count(&c.items)).sum::<u32>(), STICKS);
-        if !save.chunks.is_empty() {
+        // Before the first step, all of them are carried.
+        if !state.chests.is_empty() {
             let block = if state.winters % 2 == 0 { "spruce planks" } else { "stone" };
             assert_eq!(carried, state.winters % (STICKS - 1) + 1);
             for p in spots() {

@@ -209,6 +209,9 @@ fn cells_of(pos: ChunkPos) -> impl Iterator<Item = (i32, i32)> {
     cells(pos.x).flat_map(move |x| cells(pos.z).map(move |z| (x, z)))
 }
 
+/// Trees are shaped as in a world with this seed, so that in that their leaves grow back where they were.
+pub const SEED: u32 = SALT;
+
 struct Made;
 
 impl Made {
@@ -277,7 +280,7 @@ impl Terrain for Made {
         }
         // Those outside of it can reach into it.
         for tree in cells_of(pos).flat_map(|(x, z)| trees(x, z)) {
-            tree.put(SALT, &mut |x, y, z, block| {
+            tree.put(SEED, &mut |x, y, z, block| {
                 let (x, z) = (x - ox, z - oz);
                 if inside(x, z) && (0..HEIGHT).contains(&y) {
                     let old = chunk.get(x, y, z);

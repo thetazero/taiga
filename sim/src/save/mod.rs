@@ -831,6 +831,13 @@ fn whole(chunk: &Chunk, block: impl Fn(u16) -> Option<Block>) -> Option<crate::c
     let fits = blocks.len() == (SIZE * SIZE * HEIGHT) as usize && chunk.levels.len() == (SIZE * SIZE) as usize;
     let mut whole = fits.then(|| crate::chunk::Chunk::new(&blocks, chunk.levels.clone().into()))?;
     whole.set_lakes(chunk.lakes.clone().try_into().unwrap_or_default());
+    // Those that are said by themselves come instead.
+    for (&at, &number) in chunk.places.iter().zip(&chunk.blocks) {
+        let p = out_of(ChunkPos::new(0, 0), at);
+        if let Some(block) = block(number) {
+            whole.set(p.x, p.y, p.z, block);
+        }
+    }
     Some(whole)
 }
 

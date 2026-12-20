@@ -312,7 +312,9 @@ impl World {
     /// The trees around a column that still stand, but for the one in it.
     pub(crate) fn trees_around(&self, x: i32, z: i32, reach: i32) -> Vec<Tree> {
         let near = |t: &Tree| wrap(t.x - x).abs().max(wrap(t.z - z).abs()) <= reach && !same((t.x, t.z), (x, z));
-        let all = around(ChunkPos::of_block(x, z)).filter_map(|pos| self.growing.get(&pos)).flatten();
+        let (from, to) = (ChunkPos::of_block(x - reach, z - reach), ChunkPos::of_block(x + reach, z + reach));
+        let chunks = (from.x..=to.x).flat_map(|x| (from.z..=to.z).map(move |z| ChunkPos::new(x, z)));
+        let all = chunks.filter_map(|pos| self.growing.get(&pos)).flatten();
         let all = all.filter_map(Growing::tree).filter(|t| near(t) && self.stands(t));
         // As they are from here.
         all.map(|t| Tree { x: x + wrap(t.x - x), z: z + wrap(t.z - z), ..t }).collect()

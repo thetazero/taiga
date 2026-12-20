@@ -98,7 +98,7 @@ fn dammed_rivers_fill_ponds_and_find_another_way_while_the_player_is_gone() {
     assert!(river(&sim, NEXT, 22).len() < next + 20, "not over yet");
 
     // Even in a game that's loaded.
-    sim = Sim::load(&sim.save(), 6).unwrap();
+    sim = common::load(&sim.save(), 6).unwrap();
     (sim.animals.spawning, sim.collapses) = (false, false);
     settle(&mut sim);
     go_away(&mut sim, 1.5);
