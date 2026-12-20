@@ -15,6 +15,7 @@
 //! chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the water that
 //! touches it.
 
+pub mod fares;
 pub mod herds;
 mod kept;
 pub(crate) mod kinds;

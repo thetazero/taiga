@@ -627,6 +627,8 @@ pub struct Animal {
     pub(crate) blocked: bool,
     /// Where it's going, if it isn't after or away from something.
     pub(crate) heading: f32,
+    /// Where it's going to live, if it's on its way to a better region.
+    pub(crate) bound: Option<Flat>,
     /// Seconds until it goes another way.
     pub(crate) until_turn: f32,
     /// Seconds that it keeps running away, or for a wolf or bear, backs off.
@@ -688,6 +690,9 @@ pub struct Animal {
 
 /// For how many seconds after a hit it can be seen.
 const LOOKS_HIT: f32 = 5.0;
+
+/// How far to a side one strays that's going somewhere, in radians.
+const STRAYS: f32 = 0.7;
 
 /// How many numbers a client elsewhere is told of one. How exact those are, a part of 1, and of a second: a tick is a whole
 /// number of the latter.
@@ -847,6 +852,7 @@ impl Animal {
             treading: None,
             blocked: false,
             heading: 0.0,
+            bound: None,
             until_turn: 0.0,
             fear: 0.0,
             bites: None,
@@ -1032,10 +1038,21 @@ impl Animal {
             return self.wander_by_water(world, ticks, speed, random);
         }
         if self.sets_off(ticks) {
-            self.heading += random.between(-1.5, 1.5);
+            self.heading = self.way_on(1.5, random);
             self.stroll(world, ticks, random);
         }
         self.walk(world, speed)
+    }
+
+    /// Which way it goes next: about where it's bound, or else as before, but for so much.
+    pub(crate) fn way_on(&self, turns: f32, random: &mut Random) -> f32 {
+        match self.bound {
+            Some(to) => {
+                let way = to - self.pos.xz();
+                heading::yaw(Vec3::new(way.x, 0.0, way.y)) + random.between(-STRAYS, STRAYS)
+            }
+            None => self.heading + random.between(-turns, turns),
+        }
     }
 
     /// Whether it has been where it went for long enough, or where it gave up on getting there.
@@ -1662,11 +1679,16 @@ impl Sim {
                 if random.next() < TICK / time {
                     let plant = self.world.plant_at(p);
                     let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
-                    self.world.eat(p, is_tree);
                     let food = match animal.kind {
                         Kind::Beaver => eats_most(Kind::Beaver),
                         _ => Some(grows_as((!is_tree).then_some(plant))),
                     };
+                    // A small one leaves most of it.
+                    let uses =
+                        food.filter(|_| !animal.life.tame).map_or(1.0, |f| self.populations.uses(animal.kind, f));
+                    if self.animals.random.next() < uses {
+                        self.world.eat(p, is_tree);
+                    }
                     self.populations.eaten(animal.kind, p.as_vec3().into(), food, feeds);
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
@@ -2271,7 +2293,8 @@ impl Sim {
             let chunks = &self.world.chunks;
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let left = |p: Flat, kind: Kind| self.populations.left(p, kind);
-            let around = Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left };
+            let grows = |p: Flat, kind: Kind| self.populations.grows(p, kind);
+            let around = Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, grows: &grows };
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
@@ -2279,6 +2302,7 @@ impl Sim {
             }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
+            self.populations.weigh(self.world.forage.standing());
             self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
         }
         self.animals.ecology.prepare(&crowd, self.time);

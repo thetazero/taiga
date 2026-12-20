@@ -4,6 +4,7 @@ use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::ecology::TREE_REGROWS;
+use crate::feeding::TREE;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::place_hash01;
@@ -110,6 +111,21 @@ fn rank(seed: u32, p: IVec3) -> f32 {
     place_hash01(seed ^ 0xEA7, p.x, p.z)
 }
 
+/// How much some plants would feed if none were eaten, and how much of that was eaten or picked here, and not far away.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Standing {
+    pub feeds: f32,
+    pub eaten: f32,
+}
+
+impl Standing {
+    /// How much of the others has to be missing for this share of all to be.
+    pub(crate) fn still_missing(&self, share: f32) -> f32 {
+        let eaten = if self.feeds > 0.0 { self.eaten / self.feeds } else { 0.0 };
+        if share > eaten { (share - eaten) / (1.0 - eaten) } else { 0.0 }
+    }
+}
+
 /// What's been eaten. Where the player isn't near, only how much is known; which plants those are follows from
 /// their ranks once they're loaded.
 #[derive(Default)]
@@ -143,6 +159,25 @@ impl Forage {
 
     pub fn is_taken(&self, p: IVec3) -> bool {
         self.taken.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|t| t.contains(&p))
+    }
+
+    /// What there is on loaded land of each of `Plant::ALL`, and then of the trees.
+    pub(crate) fn standing(&self) -> [Standing; PLANTS + 1] {
+        let mut all = [Standing::default(); PLANTS + 1];
+        let plants = self.plants.values().flatten().map(|g| (Plant::of(g.block) as usize, g, g.block.worth()));
+        for (what, growth, feeds) in plants.chain(self.trees.values().flatten().map(|g| (PLANTS, g, TREE))) {
+            let of = &mut all[what];
+            of.feeds += feeds;
+            of.eaten += if self.bitten.contains_key(&growth.p) { feeds } else { 0.0 };
+        }
+        all
+    }
+
+    /// How much of a kind of plant is missing on loaded land, 0 to 1.
+    #[cfg(test)]
+    pub(crate) fn gone(&self, plant: Plant) -> f32 {
+        let all: Vec<_> = self.plants.values().flatten().filter(|g| Plant::of(g.block) == plant).collect();
+        all.iter().filter(|g| self.is_taken(g.p)).count() as f32 / all.len().max(1) as f32
     }
 
     /// Whether it's known what grows in a chunk.

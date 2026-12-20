@@ -24,6 +24,8 @@ const FLEEING_TURNS: f32 = 0.6;
 /// Land along an area is told apart from water at points this far from each other, in blocks.
 const EVERY: i32 = 8;
 
+/// How much one that's going somewhere likes the way there, of how it likes a bit of water.
+const GOES_ON: f32 = 6.0;
 /// Every way, as a heading.
 fn ways() -> impl Iterator<Item = f32> {
     (0..WAYS).map(|i| i as f32 / WAYS as f32 * TAU)
@@ -98,6 +100,7 @@ impl Animal {
     /// Go in and out of the water.
     pub(crate) fn wander_by_water(&mut self, world: &World, ticks: u32, speed: f32, random: &mut Random) -> Vec3 {
         if self.sets_off(ticks) {
+            let on = self.bound.map(|_| ahead(self.way_on(0.0, random)));
             let here = world.is_lake(self.pos);
             let near = |far: f32| ways().any(|way| world.is_lake(self.pos + ahead(way) * far) != here);
             // Where it's far from the shore, it goes back there.
@@ -107,7 +110,9 @@ impl Animal {
             let to_water = if strayed { !here || self.kind == Kind::Goose } else { random.next() < wet };
             let score = |way: f32| {
                 let there = LOOKS.iter().filter(|&&far| world.is_lake(self.pos + ahead(way) * far) == to_water);
-                2.0 * there.count() as f32 + 0.5 * ahead(way).dot(ahead(self.heading))
+                2.0 * there.count() as f32
+                    + 0.5 * ahead(way).dot(ahead(self.heading))
+                    + on.map_or(0.0, |on| GOES_ON * ahead(way).dot(on))
             };
             self.heading = Self::best_way(score, random).unwrap_or(self.heading);
             self.stroll(world, ticks, random);

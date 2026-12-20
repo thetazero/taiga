@@ -22,7 +22,7 @@ static GAME: LazyLock<Vec<usize>> =
     LazyLock::new(|| (0..KINDS.len()).filter(|k| REAL[*k].is_hunted_by(Kind::IceDragon)).collect());
 
 /// Which kind each of `KINDS` is.
-const REAL: [Kind; KINDS.len()] = [
+pub(super) const REAL: [Kind; KINDS.len()] = [
     Kind::Deer,
     Kind::Hare,
     Kind::Wolf,
@@ -98,7 +98,7 @@ fn whole(about: f32, luck: f32) -> f32 {
     (about + luck).floor()
 }
 
-fn swims(kind: usize) -> bool {
+pub(super) fn swims(kind: usize) -> bool {
     KINDS[kind].goes == Goes::Swims
 }
 
@@ -127,7 +127,7 @@ impl Regions {
     }
 
     /// The region that one of a kind is in at a place, if it can be there.
-    fn region_here(&self, kind: usize, at: Flat) -> Option<usize> {
+    pub(super) fn region_here(&self, kind: usize, at: Flat) -> Option<usize> {
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let pos = ChunkPos::of_block(x, z);
         let water = if swims(kind) { self.ways.water_at(pos, in_chunk(x, z))? } else { 0 };

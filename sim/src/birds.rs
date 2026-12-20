@@ -132,6 +132,9 @@ impl Kind {
     }
 }
 
+/// How far a bird gets in a flight that's going somewhere, in blocks, and then some.
+const ONWARD: f32 = 20.0;
+
 impl World {
     /// Whether a bird can't fly through a cell. It gets through leaves.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
@@ -375,12 +378,18 @@ impl Sim {
         }
         let far = |p: &Point| p.distance_squared(bird.pos);
         let player = self.positions_up().into_iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(bird.pos);
+        // One that's going somewhere looks around farther on.
+        let on = bird
+            .bound
+            .filter(|_| from.is_none())
+            .map_or(Vec2::ZERO, |to| (to - bird.pos.xz()).clamp_length_max(ONWARD));
+        let at = bird.pos + Vec3::new(on.x, 0.0, on.y);
         let random = &mut self.animals.random;
         let roost =
-            if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, bird.pos, random) } else { None };
+            if from.is_none() && bird.kind.is_raptor() { self.world.roost(bird.kind, at, random) } else { None };
         // An owl with no old trees around goes elsewhere.
         let from = from.or_else(|| (roost.is_none() && bird.kind == Kind::Owl).then_some(player));
-        let mut to = roost.or_else(|| self.world.landing(bird.kind, bird.pos, from, in_tree, random));
+        let mut to = roost.or_else(|| self.world.landing(bird.kind, at, from, in_tree, random));
         if from.is_some() {
             to = to.or_else(|| self.world.landing(bird.kind, bird.pos, from, !in_tree, random));
         }
