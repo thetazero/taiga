@@ -52,7 +52,7 @@ pub struct Herd {
     /// The regions it goes through, from its summer place to where it is in winter.
     pub route: Vec<u32>,
     /// Where it is on that.
-    along: usize,
+    pub(super) along: usize,
 }
 
 impl Herd {
@@ -87,9 +87,33 @@ impl Regions {
             }
     }
 
-    fn add_herd(&mut self, kind: usize, at: u32, size: f32) {
+    pub(super) fn add_herd(&mut self, kind: usize, at: u32, size: f32) {
         self.herds.push(Herd { kind, tag: self.next_tag, size, route: vec![at], along: 0 });
         self.next_tag += 1;
+    }
+
+    /// One of those in a region leaves its herd, which is this one.
+    pub(super) fn take_from_herd(&mut self, kind: usize, at: usize) -> Option<u32> {
+        let here = |h: &&mut Herd| (h.kind, h.at()) == (kind, at) && h.size >= 1.0;
+        let herd = self.herds.iter_mut().filter(here).max_by(|a, b| a.size.total_cmp(&b.size))?;
+        herd.size -= 1.0;
+        Some(herd.tag)
+    }
+
+    /// One is back with its herd, wherever that is, which is returned. If there's none like that, it's with one that's here,
+    /// or starts it again.
+    pub(super) fn give_to_herd(&mut self, kind: usize, at: usize, tag: Option<u32>, grown: f32) -> usize {
+        let all = &mut self.herds;
+        let its = all.iter().position(|h| h.kind == kind && Some(h.tag) == tag);
+        if let Some(i) = its.or_else(|| all.iter().position(|h| (h.kind, h.at()) == (kind, at))) {
+            all[i].size += grown;
+            return all[i].at();
+        }
+        self.add_herd(kind, at as u32, grown);
+        if let (Some(herd), Some(tag)) = (self.herds.last_mut(), tag) {
+            herd.tag = tag;
+        }
+        at
     }
 
     /// One of them, at random.

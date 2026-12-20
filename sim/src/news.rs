@@ -214,6 +214,7 @@ const _: fn(Sim) = |sim| {
         heard: _,
         // It works that out by itself.
         drifted: _,
+        populations: _,
     } = sim;
 };
 

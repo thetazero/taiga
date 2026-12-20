@@ -88,6 +88,7 @@ pub mod places;
 pub mod player;
 pub mod players;
 pub mod point;
+pub mod populations;
 pub mod rails;
 mod raptors;
 mod reeds;
@@ -182,6 +183,7 @@ pub use world::World;
 
 use crate::hash::HashSet;
 use crate::places::{Places, same};
+use crate::populations::Populations;
 use crate::ways::WaysNow;
 use glam::{IVec2, IVec3};
 use heat::Warm;
@@ -238,6 +240,8 @@ pub struct Sim {
     pub animals: Animals,
     /// Where animals can go, in all of the world.
     pub ways: WaysNow,
+    /// How many of them there are in all of it.
+    pub populations: Populations,
     /// Ice that dragons threw, while it flies.
     pub bolts: Vec<dragons::Bolt>,
     /// Campfires that are burning, and for how many more seconds. Those that are down to coals have less than 0,
@@ -350,6 +354,7 @@ impl Sim {
     fn empty(world: World, player: Player) -> Self {
         let animals = Animals::new(world.land.clone());
         let ways = WaysNow::new(world.land.clone());
+        let populations = Populations::new(world.land.clone());
         // What's a player's own is as for anyone who's new.
         let Person {
             id,
@@ -400,6 +405,7 @@ impl Sim {
             hands,
             animals,
             ways,
+            populations,
             bolts: Vec::new(),
             fires: Places::default(),
             blown: Places::default(),

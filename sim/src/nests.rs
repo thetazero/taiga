@@ -10,7 +10,7 @@
 
 use crate::FLAT_SIDES;
 use crate::animals::{Animal, Animals, Kind, RESTLESS};
-use crate::ecology::Roamer;
+use crate::ecology::Newborn;
 use crate::hash::HashSet;
 use crate::lairs::Lair;
 use crate::paths::{Aim, Through};
@@ -35,7 +35,6 @@ const STAYS_WARM: f64 = 150.0;
 const WARM: f32 = 20.0;
 /// How many days old chicks are that get to fly, and how long those that leave the nest at once are in it.
 pub const FLEDGES: f32 = 1.5;
-const JUST_HATCHED: f32 = 0.15;
 /// Seconds between a bird's visits to its nest, and that it stays.
 const RETURNS: (f32, f32) = (40.0, 100.0);
 const SITS: (f32, f32) = (25.0, 60.0);
@@ -205,14 +204,6 @@ impl Kind {
     /// Whether one is a chick, which can't fly yet. Young dragons can.
     pub(crate) fn is_chick(self, life: &Life) -> bool {
         self.nests().is_some_and(|site| site != Site::Lair) && life.age < FLEDGES
-    }
-}
-
-impl Roamer {
-    /// Whether it's a chick that's in its nest.
-    fn nestles(&self) -> bool {
-        let until = if self.kind.chicks_stay() { FLEDGES } else { JUST_HATCHED };
-        self.kind.nests().is_some() && self.life.age < until
     }
 }
 
@@ -419,8 +410,7 @@ impl Sim {
     fn adopt_nests(&mut self, nests: &mut [Nest]) {
         let Animals { all, ecology, .. } = &mut self.animals;
         let living = || all.iter().filter(|a| !a.is_dead()).map(|a| a.life.id);
-        let known: HashSet<u32> =
-            living().chain(ecology.roamers.iter().map(|r| r.life.id)).filter(|&id| id > 0).collect();
+        let known: HashSet<u32> = living().filter(|&id| id > 0).collect();
         for i in 0..nests.len() {
             let nest = &nests[i];
             let Some(p) = nest.place.filter(|_| !nest.eggs.is_empty() && !known.contains(&nest.mother)) else {
@@ -591,11 +581,9 @@ impl Sim {
         Some(lair_of_young(&self.animals.ecology.nests, life, lair))
     }
 
-    /// Where a chick is in its nest, if that's loaded.
-    pub(crate) fn in_nest(&self, chick: &Roamer) -> Option<Point> {
-        if !chick.nestles() {
-            return None;
-        }
+    /// Where one that just hatched is in its nest, if that's loaded.
+    pub(crate) fn in_nest(&self, chick: &Newborn) -> Option<Point> {
+        chick.kind.nests()?;
         // Not only its mother may have sat on it.
         let is_its = |n: &&Nest| (n.mother > 0 && n.mother == chick.life.mother) || n.pos.distance(chick.pos) < 0.1;
         let nest = self.animals.ecology.nests.iter().find(is_its)?;
