@@ -210,6 +210,7 @@ pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
     } else {
         Saver::new(path.into(), Some(Store::open(path)?))
     };
+    sim.populations.keep_beside(path);
     if saver.everything {
         saver.finish(&mut sim)?;
     }

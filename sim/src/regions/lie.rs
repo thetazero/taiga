@@ -3,11 +3,19 @@
 use super::kinds::{FOOD, Food};
 use super::{beside, chunk, pieces};
 use crate::chunk::SIZE;
+use crate::hash::HashMap;
 use crate::overview::{overview, share};
 use crate::ways::{CHUNKS, Ways};
-use crate::{Land, caves, generate};
+use crate::{Land, caves, generate, lakes, torus};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+
+/// What this version of the game is.
+const VERSION: &str = env!("TAIGA_VERSION");
+/// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
+const FORMAT: u32 = 3;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
@@ -26,20 +34,24 @@ struct Spot {
 /// What takes long to find out about a new world.
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Survey {
+    /// Which version of the game found this out.
+    version: String,
+    sample: Sample,
     pub ways: Ways,
     /// From the corner of the world, not its middle, as `overview` has them.
     spots: Vec<Spot>,
     /// The chunk of each cave's mouth.
     caves: Vec<u32>,
-    /// To know if land is still generated in the same way.
-    sample: String,
 }
 
 impl Survey {
     /// `done` is told what was found out.
     pub fn of(land: &Land, mut done: impl FnMut(&str)) -> Self {
-        let ways = Ways::guess(land);
-        done("water");
+        // Those of a basin are looked for while its rivers are known, as finding those takes the longest.
+        let caves = CavesByBasin::new(land.seed);
+        let ways = Ways::guess_and(land, &|basin| caves.find(basin));
+        let caves = caves.finish();
+        done("water and the caves");
         let n = (CHUNKS / EVERY) as usize;
         let look = |p: glam::IVec2| {
             let lie = generate::glimpse(land.seed, p.x, p.y);
@@ -47,19 +59,19 @@ impl Survey {
         };
         let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
         done("ground");
-        let caves = caves_in(land.seed);
-        done("caves");
-        Self { ways, spots, caves, sample: sample(land) }
+        Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, caves }
     }
 
-    /// The same, kept in a file among those that aren't needed for long, as it takes a while to find out.
-    pub fn kept(land: &Land, done: impl FnMut(&str)) -> Self {
-        let file = std::env::temp_dir().join(format!("taiga-survey-2-{}", land.seed));
-        if let Some(survey) = std::fs::read(&file).ok().and_then(|bytes| Self::from_bytes(&bytes, land)) {
-            return survey;
+    /// The same, kept in a file, as it takes a while to find out.
+    pub fn kept(land: &Land, file: &Path, done: impl FnMut(&str)) -> Self {
+        let kept = std::fs::read(file).ok().and_then(|bytes| Self::from_bytes(&bytes, land));
+        if let Some(survey) = kept.as_ref().filter(|survey| survey.version == VERSION) {
+            return survey.clone();
         }
-        let survey = Self::of(land, done);
-        // Otherwise it takes as long the next time. Another game may be reading it.
+        // One of another version that's still right is written again, so that it needn't be looked at as closely.
+        let survey = kept.map(|kept| Self { version: VERSION.into(), ..kept });
+        let survey = survey.unwrap_or_else(|| Self::of(land, done));
+        // If it can't be, it takes as long the next time. Another game may be reading it.
         let new = file.with_extension(std::process::id().to_string());
         if std::fs::write(&new, survey.to_bytes()).is_ok() {
             let _ = std::fs::rename(new, file);
@@ -69,7 +81,12 @@ impl Survey {
 
     /// One that was kept, if it's still right.
     fn from_bytes(bytes: &[u8], land: &Land) -> Option<Self> {
-        postcard::from_bytes(bytes).ok().filter(|survey: &Self| survey.sample == sample(land))
+        let is_right = |survey: &Self| {
+            let Sample { format, columns, caves } = &survey.sample;
+            // The same version finds the same caves. Looking for them takes a while.
+            *format == FORMAT && *columns == columns_of(land) && (survey.version == VERSION || *caves == caves_of(land))
+        };
+        postcard::from_bytes(bytes).ok().filter(is_right)
     }
 
     fn to_bytes(&self) -> Vec<u8> {
@@ -77,14 +94,31 @@ impl Survey {
     }
 }
 
-/// What a few places are like.
-fn sample(land: &Land) -> String {
+/// What a few places are like, to know if land is still generated in the same way.
+#[derive(Clone, Serialize, Deserialize)]
+struct Sample {
+    format: u32,
+    columns: String,
+    caves: String,
+}
+
+impl Sample {
+    fn of(land: &Land) -> Self {
+        Self { format: FORMAT, columns: columns_of(land), caves: caves_of(land) }
+    }
+}
+
+fn columns_of(land: &Land) -> String {
     let columns = (0..200).map(|i| {
         let [x, z] = [i * 7919, i * 6007].map(|v| (v % (CHUNKS * SIZE)) - CHUNKS * SIZE / 2);
         (land.seems_deep(x, z), generate::glimpse(land.seed, x, z))
     });
-    let caves = (0..100).map(|i| caves::find(land.seed, i % 10 * 9 - 45, i / 10 * 9 - 45).map(|c| c.mouth));
-    format!("{:?} {:?}", columns.collect::<Vec<_>>(), caves.collect::<Vec<_>>())
+    format!("{:?}", columns.collect::<Vec<_>>())
+}
+
+fn caves_of(land: &Land) -> String {
+    let cave = |i: usize| caves::find(land.seed, i as i32 % 10 * 9 - 45, i as i32 / 10 * 9 - 45).map(|c| c.mouth);
+    format!("{:?}", share(100, &AtomicBool::new(false), cave).expect("nobody cancels it"))
 }
 
 /// How well each of `FOODS` grows in each chunk, 0 to 1.
@@ -150,14 +184,67 @@ pub(super) fn joined_to(ways: &Ways, some: impl Fn(usize) -> bool) -> Vec<bool> 
     joined
 }
 
-/// The chunk of each cave's mouth.
-fn caves_in(seed: u32) -> Vec<u32> {
-    const WIDE: i32 = caves::CELL / SIZE;
-    let cells = CHUNKS / WIDE;
-    let mouths = share(cells as usize, &AtomicBool::new(false), |z| {
-        let mouth = |x: i32| caves::find(seed, x - cells / 2, z as i32 - cells / 2).map(|c| c.mouth);
-        (0..cells).filter_map(mouth).collect::<Vec<_>>()
-    });
-    let chunk = |mouth: glam::IVec3| super::index(mouth.x.div_euclid(SIZE), mouth.z.div_euclid(SIZE)) as u32;
-    mouths.expect("nobody cancels it").into_iter().flatten().map(chunk).collect()
+/// The cells that caves are in, by the basin that their corner is in, until those were looked at.
+struct CavesByBasin {
+    seed: u32,
+    cells: Mutex<HashMap<(i32, i32), Vec<(i32, i32)>>>,
+    /// The chunk of each cave's mouth.
+    found: Mutex<Vec<u32>>,
+}
+
+impl CavesByBasin {
+    fn new(seed: u32) -> Self {
+        let around = CHUNKS * SIZE / caves::CELL;
+        let mut cells: HashMap<_, Vec<_>> = HashMap::default();
+        for (x, z) in (-around / 2..around / 2).flat_map(|z| (-around / 2..around / 2).map(move |x| (x, z))) {
+            let id = lakes::basin(seed, (x * caves::CELL) as f32, (z * caves::CELL) as f32).id;
+            let laps = torus::laps(id.0, id.1);
+            cells.entry((id.0 - laps.x, id.1 - laps.y)).or_default().push((x, z));
+        }
+        Self { seed, cells: Mutex::new(cells), found: Mutex::default() }
+    }
+
+    fn find(&self, basin: (i32, i32)) {
+        let cells = self.cells.lock().unwrap().remove(&basin).unwrap_or_default();
+        let found: Vec<_> = cells.into_iter().filter_map(|cell| cave_in(self.seed, cell)).collect();
+        self.found.lock().unwrap().extend(found);
+    }
+
+    /// Look for the others, and return all.
+    fn finish(self) -> Vec<u32> {
+        let mut found = self.found.into_inner().unwrap();
+        let others = self.cells.into_inner().unwrap().into_values().flatten().collect::<Vec<_>>();
+        let others = share(others.len(), &AtomicBool::new(false), |i| cave_in(self.seed, others[i]));
+        found.extend(others.expect("nobody cancels it").into_iter().flatten());
+        // Always in the same order.
+        found.sort_unstable();
+        found
+    }
+}
+
+/// The chunk of the mouth of the cave in a cell.
+fn cave_in(seed: u32, (x, z): (i32, i32)) -> Option<u32> {
+    let mouth = caves::find(seed, x, z)?.mouth;
+    Some(super::index(mouth.x.div_euclid(SIZE), mouth.z.div_euclid(SIZE)) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_that_was_kept_is_only_right_for_the_same_land() {
+        let land = crate::made::world(1, 1).land.clone();
+        let (version, sample) = (VERSION.to_string(), Sample::of(&land));
+        let survey = Survey { version, sample, ways: Ways::all_land(), spots: Vec::new(), caves: vec![7] };
+        let is_right = |survey: &Survey, land: &Land| Survey::from_bytes(&survey.to_bytes(), land).is_some();
+        assert!(is_right(&survey, &land));
+        assert!(!is_right(&survey, &Land::new(2)));
+        let other = |caves: &str| {
+            let sample = Sample { caves: caves.into(), ..survey.sample.clone() };
+            Survey { version: "another".into(), sample, ..survey.clone() }
+        };
+        assert!(is_right(&other(&survey.sample.caves), &land), "it finds the same");
+        assert!(!is_right(&other("elsewhere"), &land));
+    }
 }

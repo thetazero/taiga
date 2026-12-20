@@ -10,7 +10,7 @@ use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
 use crate::places::PlaceSet;
-use crate::rivers::{Deep, Spring};
+use crate::rivers::{Deep, Meanwhile, Spring};
 use crate::rock;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
@@ -670,9 +670,10 @@ impl Land {
         self.terrain.seems_deep(x, z)
     }
 
-    /// Where that leaves out deep water, in the whole world. It takes several seconds.
-    pub(crate) fn also_deep(&self) -> Vec<Deep> {
-        self.terrain.also_deep()
+    /// Where that leaves out deep water, in the whole world. It takes several seconds. `meanwhile` is as for
+    /// `Terrain::also_deep`.
+    pub(crate) fn also_deep(&self, meanwhile: &Meanwhile) -> Vec<Deep> {
+        self.terrain.also_deep(meanwhile)
     }
 
     fn tree_if(&self, cell_x: i32, cell_z: i32, stands: bool) -> Option<Tree> {
