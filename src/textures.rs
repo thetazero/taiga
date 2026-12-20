@@ -368,7 +368,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Ice => Ice,
         Block::ThickIce => ThickIce,
         block if block.ice_layers().is_some() => ThickIce,
-        Block::Stone | Block::Mill => Stone,
+        Block::Stone | Block::Mill | Block::StoneChest => Stone,
         Block::Granite => Granite,
         Block::Slate => Slate,
         Block::Limestone => Limestone,

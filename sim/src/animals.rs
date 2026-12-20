@@ -1777,7 +1777,7 @@ impl Sim {
     /// The food around a rat.
     fn stores_near(&self, rat: Point) -> PlaceSet<IVec3> {
         let stores = self.crates.iter().filter(|(_, s)| s.item.keeps().is_some()).map(|(p, _)| *p);
-        let chests = self.chests.iter().filter(|(_, c)| c.food().is_some()).map(|(p, _)| *p);
+        let chests = self.chests.keys().copied().filter(|p| self.chest_feeds_rats(*p).is_some());
         let tables = self.tables.iter().filter(|(_, laid)| laid.food().is_some()).map(|(p, _)| *p);
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
@@ -1841,7 +1841,7 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        if let Some(item) = self.chests.get(&next).and_then(|c| c.food()) {
+        if let Some(item) = self.chest_feeds_rats(next) {
             rat.turn_to(to);
             if self.finishes_piece(rat, item) {
                 self.lose_from_chest(next);
@@ -2464,6 +2464,29 @@ mod tests {
             for weapon in [Tool::Axe, Tool::Spear, Tool::Sword].into_iter().filter_map(|tool| of(tool, metal)) {
                 assert!(two < hurts(Some(weapon)), "{knife:?}, {weapon:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_rat_eats_out_of_a_wooden_chest_beside_it_but_not_out_of_a_stone_one() {
+        for (block, eats) in [(Block::Chest, true), (Block::BirchChest, true), (Block::StoneChest, false)] {
+            let mut sim = made::sim(1, 1);
+            let mut rat = Animal::at(Kind::Rat, sim.player.pos);
+            rat.food = 0.1;
+            let p = rat.pos.floor().as_ivec3() + IVec3::X;
+            sim.world.set(p, block);
+            let mut chest = crate::Chest::default();
+            chest.items.add(Item::Turnip, 5);
+            sim.chests.insert(p, chest);
+            let left = |sim: &Sim| sim.chests[&p].items.count(Item::Turnip);
+            // It takes a while to eat a piece.
+            for _ in 0..10_000 {
+                if left(&sim) < 5 {
+                    break;
+                }
+                sim.raid(&mut rat);
+            }
+            assert_eq!((left(&sim), rat.food > 0.1), if eats { (4, true) } else { (5, false) }, "{block:?}");
         }
     }
 
