@@ -69,7 +69,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | Ctrl | Crouch: go slowly, not over edges, and into gaps 1.5 blocks tall |
 | Space | Jump, or swim up |
 | Left mouse button | Dig or hit, held down. With a spear or a bow, hold to aim and let go |
-| Right mouse button | Use or place what's in hand, or use what you look at. Hold to eat |
+| Right mouse button | Use or place what's in hand, or use what you look at. Hold to eat. With nothing in hand to use, name a tame animal |
 | Middle mouse button | Take in hand what you look at, if you have some |
 | Scroll, or 1 to 0 | Choose what's in hand from the hotbar |
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click outside to throw it, or with the right button, one of it. Click a recipe to make it, or Shift-click to make as many as you can. The check mark hides those you can't make |

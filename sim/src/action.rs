@@ -46,6 +46,8 @@ pub enum Action {
     CarryOn,
     /// Look like this from now on, and be called that.
     Become(Character),
+    /// Call the tame animal with this `tag` that, or nothing if it's empty.
+    NameAnimal(u32, String),
     AddWaypoint(Waypoint),
     /// Which one, and what's on it now.
     SetSign(usize, Sign),
@@ -132,6 +134,7 @@ impl Sim {
                     self.with_chest(|sim| sim.throw_from(slot, all));
                 }
             }
+            Action::NameAnimal(tag, ref name) => self.name_animal(tag, name),
             Action::PickBlock => self.pick_block(),
             Action::LowerHands => self.hands.lower(),
             Action::CloseInventory => {

@@ -334,13 +334,7 @@ impl Editor {
 
         let at = self.name();
         ui.boxed(at, Vec2::new(INSIDE, ROW), None, hud::CELL);
-        let text = at + Vec2::new(4.0, 5.0);
-        if waypoint.name.is_empty() {
-            ui.text(text.x + 4.0, text.y, "Name", GRAY);
-        }
-        ui.text(text.x, text.y, &waypoint.name, WHITE);
-        let end = text.x + waypoint.name.chars().count() as f32 * LETTER;
-        ui.rect(end, text.y - 1.0, 1.0, LETTER + 2.0, WHITE);
+        hud::text_field(ui, at + Vec2::new(4.0, 5.0), &waypoint.name);
 
         for sign in Sign::ALL {
             let at = self.sign(sign);

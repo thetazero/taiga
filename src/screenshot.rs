@@ -3,7 +3,7 @@
 use crate::SEED;
 use crate::book::Book;
 use crate::cold::Cold;
-use crate::hud::{self, Open, Screen};
+use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
 use crate::render::{Renderer, open_gpu};
@@ -174,6 +174,8 @@ pub struct Options {
     animals_fed: Option<f32>,
     /// How much milk those have to give, 0 to 1. Then they're tame.
     animals_milk: Option<f32>,
+    /// What those are called, in order. Then they're tame.
+    animals_named: Vec<String>,
     /// The log that those have in their mouths.
     animals_carry: Option<Block>,
     /// Whether those are asleep.
@@ -365,6 +367,7 @@ impl Options {
                     options.dragons_attack = Some(Attack { strike: Strike::named(strike)?, time, way });
                 }
                 "--animals-milk" => options.animals_milk = Some(value.parse().ok()?),
+                "--animals-named" => options.animals_named = value.split(',').map(Into::into).collect(),
                 "--animals-fed" => options.animals_fed = Some(value.parse().ok()?),
                 "--animals-carry" => options.animals_carry = Some(Block::named(value)?),
                 "--animals-on-top" => options.animals_on_top = value.parse().ok()?,
@@ -465,6 +468,8 @@ impl Options {
                         "play" => Screen::Playing,
                         "inventory" => Screen::Inventory(Open::default()),
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
+                        // Of what's looked at.
+                        "naming" => Screen::Naming(Naming::default()),
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
@@ -981,6 +986,10 @@ pub fn take(options: &mut Options) {
         (animal.since_hit, animal.dead_for) = (since_hit, since_hit);
         sim.animals.all.push(animal);
     }
+    for (i, name) in options.animals_named.iter().enumerate() {
+        sim.animals.all[i].life.tame = true;
+        sim.give_name(i, name);
+    }
     if let Some([x, z, yaw, crates]) = options.sled {
         let y = sim.world.prepare(x.floor() as i32, z.floor() as i32).y;
         let mut sled = Sled::at(glam::Vec3::new(x, y, z), yaw.to_radians());
@@ -1157,6 +1166,9 @@ pub fn take(options: &mut Options) {
             viewer.renderer.finish_uploads();
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    if let Some(Screen::Naming(naming)) = &mut options.hud {
+        *naming = Naming::of(&sim).expect("no animal is looked at that can be named");
     }
     viewer.update(&sim);
     if let Some((count, speed)) = options.frames {

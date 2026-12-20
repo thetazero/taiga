@@ -246,6 +246,8 @@ saved! {
         asleep: bool,
         bed: Option<IVec3>,
         life: Life,
+        /// What players call it. Empty if they don't call it anything.
+        name: String,
         carries: Option<Name>,
         /// If it's a carcass.
         dead_for: f32,
