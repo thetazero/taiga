@@ -177,6 +177,12 @@ pub fn run(options: &Options) {
         weather.storm + weather.severity,
         weather.rain
     );
+    let mut kinds: HashMap<_, usize> = HashMap::new();
+    client.animals.all.iter().for_each(|a| *kinds.entry(a.kind.name()).or_default() += 1);
+    let mut kinds: Vec<_> = kinds.into_iter().collect();
+    kinds.sort_by_key(|(name, count)| (std::cmp::Reverse(*count), *name));
+    let kinds: Vec<_> = kinds.iter().map(|(name, count)| format!("{count} {name}")).collect();
+    println!("{} animals are near: {}", client.animals.all.len(), kinds.join(", "));
     report(&frames, options.seconds);
     report_worst(&frames);
     println!("everything was there after {settled:.1?} s; the player went {went:.0} blocks");

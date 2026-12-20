@@ -1123,9 +1123,21 @@ pub fn add_beam(
 
 /// A box from corner to corner, put in the world by `place`.
 pub fn add_box(out: &mut Vec<Vertex>, min: Vec3, max: Vec3, layer: u16, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
-    for face in FACES {
-        add_side(out, [min, max], face, layer, from_corner([min, max], face), lit, &place);
-    }
+    // Animals are made of thousands of these in every frame, so each corner is only placed once, for the three sides there.
+    let corners: [Vec3; 8] = std::array::from_fn(|i| {
+        let far = IVec3::new(i as i32 & 1, i as i32 >> 1 & 1, i as i32 >> 2);
+        place(Vec3::select(far.cmpeq(IVec3::ONE), max, min))
+    });
+    let pixels = ((max - min) * 16.0).round().clamp(Vec3::ONE, Vec3::splat(16.0));
+    out.extend(FACES.into_iter().flat_map(|(face, right, up, face_light)| {
+        let lit = lit.times(face_light);
+        let [width, height] = [right, up].map(|along| pixels.dot(along.as_vec3().abs()) as u8);
+        [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| {
+            let to = (face + right * r + up * u).max(IVec3::ZERO);
+            let pos = corners[(to.x + to.y * 2 + to.z * 4) as usize];
+            lit.vertex(pos, [if r > 0 { width } else { 0 }, if u < 0 { height } else { 0 }], layer)
+        })
+    }));
 }
 
 /// The same, as a piece of an upright log: bark, with all of the log's end on both ends.
@@ -1568,6 +1580,23 @@ mod tests {
     /// All blocks, but of one wood only: the others are drawn the same.
     fn shapes() -> impl Iterator<Item = Block> {
         Block::ALL.iter().copied().filter(|&b| b.in_spruce() == b)
+    }
+
+    #[test]
+    fn boxes_have_the_sides_that_are_added_one_by_one() {
+        let (min, max) = (Vec3::new(-0.3, 0.1, 0.2), Vec3::new(0.02, 0.8, 1.7));
+        let lit = Lit { shade: 0.9, level: Level { sky: 0.5, fire: 0.2 } };
+        let place = |p: Vec3| Vec3::new(5.0, 6.0, 7.0) + glam::Mat3::from_rotation_y(0.7) * p;
+        let (mut whole, mut sides) = (Vec::new(), Vec::new());
+        add_box(&mut whole, min, max, 300, lit, place);
+        for face in FACES {
+            add_side(&mut sides, [min, max], face, 300, from_corner([min, max], face), lit, place);
+        }
+        assert_eq!(whole.len(), sides.len());
+        for (a, b) in whole.iter().zip(&sides) {
+            assert!(Vec3::from(a.pos).distance(b.pos.into()) < 1e-5, "{:?} {:?}", a.pos, b.pos);
+            assert_eq!((a.tex, a.level), (b.tex, b.level));
+        }
     }
 
     #[test]

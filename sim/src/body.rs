@@ -1,8 +1,11 @@
 //! How the player and animals bump into blocks. A body is a box; its position is the middle of its bottom.
 
+use crate::block::Table;
 use crate::shape::{self, Part, Steps};
+use crate::world::Lookup;
 use crate::{Block, Point, World};
 use glam::{IVec3, Vec3};
+use std::sync::LazyLock;
 
 /// Kept between a body and what it touches, so rounding never puts it inside.
 pub(crate) const GAP: f32 = 0.001;
@@ -26,13 +29,39 @@ fn overlap(min: Vec3, max: Vec3, part: &Part) -> bool {
     min.cmplt(part.max).all() && max.cmpgt(part.min).all()
 }
 
+/// What of a block stops any body, if it's the same whatever is around it, and whoever asks: nothing, or one part.
+fn always_stops(block: Block) -> Option<Option<Part>> {
+    static STOPS: LazyLock<Table<Option<Option<Part>>>> = LazyLock::new(|| {
+        Block::table(|block| {
+            let depends = block.stands_in_snow() || block.lying_snow().is_some() || block.is_flap();
+            if depends || block.stairs().is_some() || block.is_slab() || block.trapdoor().is_some() {
+                return None;
+            }
+            let (height, inset) = (block.standing_height_with(0), block.inset().with_y(0.0));
+            let part = Part { min: inset, max: (1.0 - inset).with_y(height), capped: false };
+            Some((height > 0.0).then_some(part))
+        })
+    });
+    STOPS[block as usize]
+}
+
 impl World {
-    /// What stops bodies in a cell, whose corner is at `at` for whoever asks, if they sink like this one into
+    /// What stops bodies in a cell with this block, whose corner is at `at` for whoever asks, if they sink like this one into
     /// loose snow, and fit through as much.
-    fn obstacles(&self, p: IVec3, at: Vec3, body: &Body) -> impl Iterator<Item = Part> + use<> {
+    fn obstacles(&self, block: Option<Block>, p: IVec3, at: Vec3, body: &Body) -> impl Iterator<Item = Part> + use<> {
+        // Every animal asks this about all that's around it, in every tick.
+        let parts = match block.filter(|_| p.y >= 0).and_then(always_stops) {
+            Some(part) => [part, None, None],
+            None => self.find_obstacles(p, body),
+        };
+        parts.into_iter().flatten().map(move |part| part.moved(at))
+    }
+
+    /// The same from the corner of the cell, for any block.
+    fn find_obstacles(&self, p: IVec3, body: &Body) -> [Option<Part>; 3] {
         let block = self.at(p).unwrap_or_default();
         // Feet get through the snow on a step, or it'd be too high, unless it fills the cell.
-        let parts = match self.steps(p) {
+        match self.steps(p) {
             _ if body.fits_flaps && block.is_flap() => [None; 3],
             Some(steps) if self.buried(p) < 8 => steps.parts(),
             _ if block.is_slab() && self.buried(p) < 8 => [Some(shape::slab(block)), None, None],
@@ -45,8 +74,7 @@ impl World {
                 let part = Part { min: inset, max: (1.0 - inset).with_y(height), capped: false };
                 [(height > 0.0).then_some(part), None, None]
             }
-        };
-        parts.into_iter().flatten().map(move |part| part.moved(at))
+        }
     }
 
     /// Whether a point is over or in the slab or the lower step of the stairs in a cell.
@@ -157,13 +185,13 @@ impl Body {
             swept_max[axis] += distance + GAP;
         }
         let (lo, hi) = (swept_min.floor().as_ivec3(), swept_max.floor().as_ivec3());
-        let mut free = distance;
+        let (mut free, blocks) = (distance, Lookup::new(world));
         for x in lo.x..=hi.x {
             // From one lower, because fences are higher than their block.
             for y in lo.y - 1..=hi.y {
                 for z in lo.z..=hi.z {
                     let cell = IVec3::new(x, y, z);
-                    let parts = world.obstacles(base + cell, cell.as_vec3(), self);
+                    let parts = world.obstacles(blocks.at(base + cell), base + cell, cell.as_vec3(), self);
                     for part in parts.filter(|p| overlap(swept_min, swept_max, p)) {
                         // Never push backwards out of a block.
                         if distance < 0.0 {
@@ -182,11 +210,11 @@ impl Body {
     pub fn rests_on(&self, world: &World) -> Vec<(IVec3, f32)> {
         let (base, min, max) = self.local();
         let (lo, hi) = ((min - Vec3::Y * NEAR).floor().as_ivec3(), max.floor().as_ivec3());
-        let mut found = Vec::new();
+        let (mut found, blocks) = (Vec::new(), Lookup::new(world));
         // From one lower, because fences are higher than their block.
         for (x, y) in (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=min.y.floor() as i32).map(move |y| (x, y))) {
             for cell in (lo.z..=hi.z).map(|z| IVec3::new(x, y, z)) {
-                let parts = world.obstacles(base + cell, cell.as_vec3(), self);
+                let parts = world.obstacles(blocks.at(base + cell), base + cell, cell.as_vec3(), self);
                 let under = |part: &Part| part.min.y < min.y && part.max.y > min.y - NEAR;
                 let over = |part: Part| (max.min(part.max) - min.max(part.min)).with_y(0.0).max(Vec3::ZERO);
                 let area: f32 = parts.filter(under).map(over).map(|over| over.x * over.z).sum();
@@ -204,7 +232,11 @@ impl Body {
         let (lo, hi) = (min.floor().as_ivec3(), max.floor().as_ivec3());
         let cells = (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=hi.y).map(move |y| (x, y)));
         let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
-        let solid = |p: &IVec3| world.obstacles(base + p, p.as_vec3(), self).any(|part| overlap(min, max, &part));
+        let blocks = Lookup::new(world);
+        let solid = |p: &IVec3| {
+            let mut parts = world.obstacles(blocks.at(base + p), base + p, p.as_vec3(), self);
+            parts.any(|part| overlap(min, max, &part))
+        };
         cells.filter(solid).map(|p| base + p).collect()
     }
 
@@ -235,7 +267,29 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made;
     use crate::torus::AROUND;
+
+    #[test]
+    fn what_always_stops_is_the_same_as_in_the_world() {
+        let mut world = made::world(1, 1);
+        let top = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
+        let mut known = 0;
+        for &block in Block::ALL.iter() {
+            let Some(always) = always_stops(block) else { continue };
+            world.set(top, block);
+            if world.at(top) != Some(block) {
+                continue;
+            }
+            for sinks in [0, 5] {
+                let body = Body { pos: top.as_vec3().into(), width: 0.8, height: 1.5, sinks, fits_flaps: sinks > 0 };
+                assert_eq!(world.find_obstacles(top, &body), [always, None, None], "{block:?}");
+            }
+            known += 1;
+        }
+        assert!(known > 100 && always_stops(Block::Air) == Some(None), "{known}");
+        assert!(always_stops(Block::Stone).is_some() && always_stops(Block::Snow1).is_none());
+    }
 
     #[test]
     fn it_is_in_both_cells_across_the_seam() {
