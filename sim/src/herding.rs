@@ -27,6 +27,8 @@ pub(crate) const WARNS: f32 = 60.0;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Gathering {
     at: Point,
+    /// Where the middle of them is now.
+    middle: Point,
     room: f32,
     /// Whether it's where it was going.
     arrived: bool,
@@ -38,11 +40,17 @@ impl Gathering {
         let room = ROOM + ROOM_EACH * (count as f32).sqrt();
         let way = spot.map(|spot| spot - middle.xz()).filter(|way| way.length() > room).unwrap_or_default();
         let ahead = way.clamp_length_max(room);
-        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), room, arrived: ahead == Vec2::ZERO }
+        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: ahead == Vec2::ZERO }
     }
 }
 
 impl Gathering {
+    /// Where one goes that's here. It keeps its side of the herd, or they'd all get to the same place.
+    fn place(&self, pos: Point) -> Point {
+        let aside = (pos.xz() - self.middle.xz()).clamp_length_max(COMES * self.room);
+        self.at + Vec3::new(aside.x, 0.0, aside.y)
+    }
+
     /// Whether one that's here is about to go off loaded land with its herd. It couldn't walk there itself.
     pub(crate) fn takes_off(&self, animal: &Animal, is_loaded: impl Fn(Flat) -> bool) -> bool {
         let way = self.at.xz() - animal.pos.xz();
@@ -106,13 +114,15 @@ impl Sim {
         if !animal.keeps_to_herd() || animal.pull.is_some() {
             return None;
         }
-        let Gathering { at, room, .. } = *self.animals.herds.get(&animal.herd?)?;
+        let herd = *self.animals.herds.get(&animal.herd?)?;
+        let Gathering { at, room, .. } = herd;
         let far = at.xz().distance(animal.pos.xz());
         let near = if animal.is_under_way(Aim::Flock) { COMES * room } else { room };
         if far < near {
             return None;
         }
-        let to = self.world.place_to_stand(at).unwrap_or(at);
+        let to = herd.place(animal.pos);
+        let to = self.world.place_to_stand(to).unwrap_or(to);
         if !self.gets_to(animal, Aim::Flock, to) {
             return None;
         }
@@ -133,10 +143,19 @@ mod tests {
     #[test]
     fn a_herd_goes_to_its_spot_a_bit_at_a_time() {
         let middle = Point::from(Vec3::new(10.0, 5.0, 10.0));
-        let to = |x: f32| Gathering::of(25, middle, Some(glam::Vec2::new(x, 10.0).into())).at;
+        let to = |x: f32| Gathering::of(25, middle, Some(Vec2::new(x, 10.0).into())).at;
         assert_eq!([10.0, 20.0, 500.0].map(|x| to(x).distance(middle)), [0.0, 0.0, 16.0]);
         assert!((to(500.0) - middle).x > 0.0);
         assert!(Gathering::of(100, middle, None).room > Gathering::of(5, middle, None).room);
+    }
+
+    #[test]
+    fn each_keeps_its_side_of_the_herd() {
+        let middle = Point::from(Vec3::new(10.0, 5.0, 10.0));
+        let herd = Gathering::of(25, middle, Some(Vec2::new(500.0, 10.0).into()));
+        let off = |z: f32| herd.place(middle + Vec3::Z * z) - herd.at;
+        assert_eq!([-5.0, 0.0, 5.0].map(|z| off(z).z), [-5.0, 0.0, 5.0]);
+        assert!(off(300.0).length() < herd.room, "those that strayed come back");
     }
 
     /// Some deer of a herd in a field, this far apart.

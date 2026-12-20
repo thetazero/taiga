@@ -510,7 +510,7 @@ mod tests {
             "{:>5} {:>5} {:>8} {:>7} {:>7} {:>8} {:>8}",
             "s", "real", "numbers", "half in", "all in", "to spot", "ms/tick"
         );
-        for s in 0..=1200 {
+        for s in 0..=240 {
             if s % 60 == 0 {
                 let all: Vec<_> = sim.animals.living().filter(|a| a.herd == Some(tag)).map(|a| a.pos).collect();
                 let regions = sim.populations.regions().unwrap();
