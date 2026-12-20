@@ -15,6 +15,10 @@ pub(super) const SWEEP: f32 = 1.0;
 /// How far around rooms blocks are simulated, at least, and for how many sweeps after there's no room.
 pub(super) const MARGIN: i32 = 5;
 const KEPT: u32 = 1000;
+/// How many sweeps there are between looking whether one that's near no room is as warm by now as if it had never been, give
+/// or take so many degrees. Then it isn't kept. Trees and the ground are up to 2 degrees behind the weather by themselves.
+const LOOKS: u32 = 60;
+const SETTLED: f32 = 3.0;
 
 /// A temperature as it's stored: in steps of 1/512 of a degree, from -64 degrees. What's colder is less than 0, as an `i32`.
 pub(super) fn pack(temperature: f32) -> u32 {
@@ -32,6 +36,17 @@ pub(super) struct Section {
     pub(super) temperatures: Vec<u32>,
     /// Sweeps since it was last near a room.
     pub(super) unused: u32,
+}
+
+impl Section {
+    /// Whether nothing in it is warmer or colder than if nothing had ever heated it.
+    fn is_settled(&self, world: &World, weather: &Weather, s: IVec3) -> bool {
+        let is_usual = |p: IVec3| (unpack(self.temperatures[index(p)]) - world.unheated(weather, p)).abs() < SETTLED;
+        // What isn't loaded can't be told.
+        let is_there = world.chunk(ChunkPos::new(s.x, s.z)).is_some();
+        let holds = |p: IVec3| world.at(p).is_some_and(|b| material(b).is_some());
+        is_there && cells(0, SIZE).map(|c| s * SIZE + c).filter(|p| holds(*p)).all(is_usual)
+    }
 }
 
 pub(super) const CELLS: usize = (SIZE * SIZE * SIZE) as usize;
@@ -127,9 +142,12 @@ impl Blocks {
         for room in rooms.iter_mut() {
             room.sweep(world, self, weather);
         }
-        self.sections.retain(|_, section| {
+        self.sections.retain(|&s, section| {
             section.unused += 1;
-            section.unused < KEPT
+            // Not all in the same sweep.
+            let looks = section.unused > 1
+                && section.unused.wrapping_add(s.dot(IVec3::new(1, 7, 31)) as u32).is_multiple_of(LOOKS);
+            section.unused < KEPT && !(looks && section.is_settled(world, weather, s))
         });
         let swept: Vec<_> = self
             .sections

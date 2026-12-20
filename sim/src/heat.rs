@@ -68,8 +68,17 @@ pub(crate) struct Warm {
     pub flame: Option<Point>,
     /// How much smoke it makes, next to a campfire.
     pub smoke: f32,
-    /// Burrows aren't simulated just because something lives there: there are too many.
     pub in_burrow: bool,
+    /// Whether it's a wild animal.
+    pub wild: bool,
+}
+
+impl Warm {
+    /// Whether what's around it is simulated just because it's there. There are too many burrows and wild animals for that:
+    /// those only warm rooms that matter to someone.
+    fn matters(&self) -> bool {
+        !self.in_burrow && !self.wild
+    }
 }
 
 /// How warm it is where a player is, and why.
@@ -287,8 +296,8 @@ impl Heat {
             let air = old.smoky.iter().filter(|&&p| world.at(p).is_some_and(|b| material(b).is_none()));
             air.copied().take_while(|&p| find(p, &mut rooms).is_some()).for_each(drop);
         }
-        let (in_burrows, elsewhere): (Vec<&Warm>, Vec<_>) = warm.iter().partition(|w| w.in_burrow);
-        for w in elsewhere.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
+        let (matter, others): (Vec<&Warm>, Vec<_>) = warm.iter().partition(|w| w.matters());
+        for w in matter.into_iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if let Some(i) = find(w.pos, &mut rooms) {
                 rooms[i].heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
                 if w.smoke > 0.0 {
@@ -299,7 +308,7 @@ impl Heat {
                 open_fires.push(w.pos);
             }
         }
-        for w in in_burrows {
+        for w in others {
             if let Some(room) = rooms.iter_mut().find(|r| r.cells.contains(&w.pos)) {
                 room.heat += w.heat;
             }
@@ -554,5 +563,61 @@ impl Sim {
         } else if self.world.at(p).is_some_and(|b| !lets_air_by(b)) {
             self.heat.chill(p, self.weather().outdoors(p.as_vec3()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::made;
+
+    /// A closed room high up in the air, 3 blocks in each direction, and its middle.
+    fn closed() -> (Sim, IVec3) {
+        let mut sim = made::sim(1, 2);
+        let middle = sim.world.prepare(8, 8).floor().as_ivec3() + IVec3::Y * 40;
+        for c in cells(-2, 3) {
+            let block = if c.abs().max_element() == 2 { Block::Planks } else { Block::Air };
+            sim.world.set(middle + c, block);
+        }
+        (sim, middle)
+    }
+
+    /// Let heat pass for so many seconds, with these heads and what's warm there.
+    fn pass(heat: &mut Heat, sim: &Sim, seconds: usize, heads: &[IVec3], warm: &[Warm]) {
+        for _ in 0..seconds {
+            heat.tick(&sim.world, heads, std::iter::empty(), std::iter::empty(), warm, &sim.weather(), 1.0);
+        }
+    }
+
+    #[test]
+    fn a_wild_animal_only_warms_a_room_that_matters_to_someone() {
+        let (sim, pos) = closed();
+        let animal = |wild| [Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow: false, wild }];
+        let rooms = |heads: &[IVec3], warm: &[Warm]| {
+            let mut heat = Heat::default();
+            pass(&mut heat, &sim, 1, heads, warm);
+            (heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), heat.blocks.sections.is_empty())
+        };
+        assert_eq!(rooms(&[], &animal(true)), (vec![], true));
+        assert_eq!(rooms(&[], &animal(false)), (vec![5.0], false));
+        assert_eq!(rooms(&[pos], &animal(true)), (vec![5.0], false), "with a player in there");
+    }
+
+    #[test]
+    fn what_was_heated_is_simulated_until_it_has_cooled_down() {
+        let (sim, pos) = closed();
+        let mut heat = Heat::default();
+        pass(&mut heat, &sim, 1, &[pos], &[]);
+        assert!(heat.blocks.sections.len() > 1);
+        // Nobody is there anymore, but a wall is still hot.
+        (heat.rooms, heat.main_rooms) = (Rooms::default(), 0);
+        let wall = pos + IVec3::X * 2;
+        let outdoors = sim.weather().outdoors(wall.as_vec3());
+        heat.set(wall, outdoors + 40.0);
+        pass(&mut heat, &sim, 65, &[], &[]);
+        assert_eq!(heat.blocks.sections.keys().collect::<Vec<_>>(), [&section_of(wall)]);
+        cells(-2, 3).for_each(|c| heat.set(pos + c, outdoors));
+        pass(&mut heat, &sim, 65, &[], &[]);
+        assert!(heat.blocks.sections.is_empty());
     }
 }
