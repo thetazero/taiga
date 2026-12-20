@@ -19,6 +19,7 @@ use crate::noise::{along, hash, hash01, mix, noise_over};
 use crate::overview::share;
 use crate::torus;
 use crate::water::{PART, kept};
+use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -216,6 +217,8 @@ struct Rivers {
     ponds: Vec<Cell>,
     mouths: Vec<(Cell, u32)>,
     stretches: Vec<Stretch>,
+    /// The ways from the mouths on to the middle of the lake, which may be shallow for a while, from cell to cell.
+    through_lake: Vec<(Cell, Cell)>,
 }
 
 /// Part of a river, from one cell of the grid to the next.
@@ -302,6 +305,8 @@ struct Ground {
     /// The level that water from there has to rise to, to get away.
     fills: f32,
     down: Option<Cell>,
+    /// Where it was got to from, also in the lake.
+    from: Cell,
     /// In which order it was got to from the lake.
     order: usize,
 }
@@ -370,20 +375,35 @@ impl Rivers {
         }
         let places = Self::place(seed, &springs, &wet, &order);
         let ponds = Self::fill(seed, &grounds, &lakes, &order, &places, &mut wet);
-        Self::lay(seed, &springs, &wet, &order, &places, &ponds)
+        let mut rivers = Self::lay(seed, &springs, &wet, &order, &places, &ponds);
+        let mut seen = HashSet::default();
+        for &mouth in order.iter().filter(|c| wet[c].down.is_none()) {
+            let mut at = mouth;
+            while seen.insert(at) && grounds[&at].from != at {
+                rivers.through_lake.push((at, grounds[&at].from));
+                at = grounds[&at].from;
+            }
+        }
+        rivers
     }
 
     /// Roughly where it's deep: rivers are in the middle, and ponds if enough of a chunk is in one.
     fn deep(&self) -> Deep {
         let mut deep = Deep::default();
-        for s in &self.stretches {
-            let steps = s.from.distance(s.to).ceil().max(1.0) as i32;
-            let along = (0..=steps).map(|i| s.from.lerp(s.to, i as f32 / steps as f32));
-            deep.some.extend(along.map(|p| ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32)));
-        }
+        self.stretches.iter().for_each(|s| deep.go_along(s.from, s.to));
+        self.through_lake.iter().for_each(|(from, to)| deep.go_along(corner(*from), corner(*to)));
         let mut ponds: HashMap<ChunkPos, usize> = HashMap::default();
-        for (x, z) in self.filled.keys() {
+        for &(x, z) in self.filled.keys() {
             *ponds.entry(ChunkPos::of_block(x * FINE, z * FINE)).or_default() += 1;
+        }
+        // Where their water goes on from one chunk into the next.
+        let of = |x: i32, z: i32| ChunkPos::of_block(x * FINE, z * FINE);
+        for &(x, z) in self.filled.keys() {
+            for (side, (x2, z2)) in [(x + 1, z), (x, z + 1)].into_iter().enumerate() {
+                if of(x2, z2) != of(x, z) && self.filled.contains_key(&(x2, z2)) {
+                    deep.goes_on.insert((of(x, z), side));
+                }
+            }
         }
         let whole = (SIZE / FINE).pow(2) as usize;
         deep.some.extend(ponds.iter().filter(|(_, n)| **n >= whole / 4).map(|(pos, _)| *pos));
@@ -397,7 +417,7 @@ impl Rivers {
         let start = ((start.x as i32).div_euclid(CELL), (start.y as i32).div_euclid(CELL));
         let lake = WATER_LEVEL as f32;
         let mut grounds: HashMap<Cell, Ground> = HashMap::default();
-        grounds.insert(start, Ground { height: lake, fills: lake, down: None, order: 0 });
+        grounds.insert(start, Ground { height: lake, fills: lake, down: None, from: start, order: 0 });
         // Heights in steps, which can be compared.
         let key = |height: f32| (height * 256.0) as i64;
         let mut next = BinaryHeap::from([Reverse((key(lake), 0, start))]);
@@ -418,7 +438,7 @@ impl Rivers {
                 let fills = fills.max(height);
                 count += 1;
                 let down = (height > lake || fills > lake).then_some(cell);
-                grounds.insert(other, Ground { height, fills, down, order: 0 });
+                grounds.insert(other, Ground { height, fills, down, from: cell, order: 0 });
                 // Where it's flat, at random, so that rivers don't go straight.
                 next.push(Reverse((key(height), hash(seed ^ 0xF1A7, other.0, other.1), other)));
             }
@@ -1162,11 +1182,37 @@ pub fn all_springs(seed: u32) -> Vec<Spring> {
     all(seed, |rivers| rivers.springs.values().copied().collect::<Vec<_>>()).concat()
 }
 
-/// The chunks that rivers and ponds make deep: those where some of it is, and those where all of it is.
+/// The chunks that rivers and ponds make deep: those where some of it is, and those where all of it is. Rivers can be shallow,
+/// and so can lakes where they flow into them, but fish get through.
 #[derive(Default, Debug)]
 pub(crate) struct Deep {
     pub some: HashSet<ChunkPos>,
     pub all: HashSet<ChunkPos>,
+    /// From which chunks water goes on to which of `ways::SIDES`.
+    pub goes_on: HashSet<(ChunkPos, usize)>,
+}
+
+impl Deep {
+    /// Water goes from one point to another.
+    fn go_along(&mut self, from: Vec2, to: Vec2) {
+        let steps = from.distance(to).ceil().max(1.0) as i32;
+        let along = (0..=steps).map(|i| from.lerp(to, i as f32 / steps as f32));
+        let mut last = None;
+        for at in along.map(|p| ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32)) {
+            // Around a corner, it goes through one of those beside it.
+            let last = last.replace(at).unwrap_or(at);
+            let between = ChunkPos { x: at.x, z: last.z };
+            self.go_on(last, between);
+            self.go_on(between, at);
+        }
+    }
+
+    /// A river goes from a chunk into one beside it, or stays in it.
+    fn go_on(&mut self, from: ChunkPos, to: ChunkPos) {
+        self.some.extend([from, to]);
+        let side = SIDES.iter().position(|&side| side == (to.x - from.x, to.z - from.z));
+        self.goes_on.extend(side.map(|side| (from, side)));
+    }
 }
 
 /// That of the whole world, by basin.
@@ -1198,6 +1244,7 @@ pub fn places(seed: u32, x: i32, z: i32) -> Places {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ways::Ways;
 
     #[test]
     fn rivers_and_ponds_are_deep_where_they_are_said_to_be() {
@@ -1258,5 +1305,46 @@ mod tests {
         let part = |from: Vec2| parts().find(|r| r.ends[0] == from).expect("it's there");
         let (before, after) = (part(stretch.from), part(stretch.from.lerp(stretch.to, 0.5)));
         assert!(before.warm[0] > before.warm[1] && after.warm == [before.warm[1]; 2]);
+    }
+
+    #[test]
+    fn fish_get_from_the_lake_to_the_upper_ends_of_rivers() {
+        let id = lakes::basins(1, 0, 0)[0];
+        let rivers = Rivers::new(1, id);
+        let of = |p: Vec2| ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32);
+        // Where nothing was generated yet.
+        let mut ways = Ways::all_land();
+        ways.add(&rivers.deep());
+        let lake = of(corner(rivers.through_lake.last().expect("a river gets there").1));
+        let from_lake = reached(&ways, lake);
+        let mut springs = rivers.stretches.iter().filter(|s| s.gives > 0);
+        assert!(springs.clone().count() > 5 && springs.all(|s| from_lake.contains(&of(s.from))));
+        // And where it was, along the thinnest.
+        let thin =
+            rivers.stretches.iter().filter(|s| s.gives == 1).min_by_key(|s| s.level).expect("there's a small one");
+        let mut course = vec![thin];
+        while let Some(down) = course[course.len() - 1].down {
+            course.push(&rivers.stretches[down]);
+        }
+        let mut deep = Deep::default();
+        course.iter().for_each(|s| deep.go_along(s.from, s.to));
+        let mut ways = Ways::all_land();
+        let land = crate::Land::new(1);
+        deep.some.iter().for_each(|&pos| ways.see(pos, &land.chunk(pos)));
+        assert!(reached(&ways, of(course[course.len() - 1].to)).contains(&of(thin.from)));
+        assert!(deep.some.iter().all(|&pos| ways.can_walk(pos)), "those on land can cross it");
+    }
+
+    /// The chunks that fish get to from the largest water in one.
+    fn reached(ways: &Ways, from: ChunkPos) -> HashSet<ChunkPos> {
+        let (mut seen, mut next) = (HashSet::from_iter([(from, 0)]), vec![(from, 0)]);
+        while let Some((pos, water)) = next.pop() {
+            for (side, (dx, dz)) in SIDES.into_iter().enumerate() {
+                let there = ways.swims_to(pos, water, side);
+                let to = (0..8).filter(|w| there >> w & 1 == 1).map(|w| (ChunkPos { x: pos.x + dx, z: pos.z + dz }, w));
+                next.extend(to.filter(|to| seen.insert(*to)));
+            }
+        }
+        seen.into_iter().map(|s| s.0).collect()
     }
 }

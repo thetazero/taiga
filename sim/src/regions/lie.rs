@@ -54,7 +54,7 @@ impl Survey {
 
     /// The same, kept in a file among those that aren't needed for long, as it takes a while to find out.
     pub fn kept(land: &Land, done: impl FnMut(&str)) -> Self {
-        let file = std::env::temp_dir().join(format!("taiga-survey-{}", land.seed));
+        let file = std::env::temp_dir().join(format!("taiga-survey-2-{}", land.seed));
         if let Some(survey) = std::fs::read(&file).ok().and_then(|bytes| Self::from_bytes(&bytes, land)) {
             return survey;
         }
@@ -95,7 +95,7 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
     let all = (CHUNKS * CHUNKS) as usize;
     let mut joined = vec![false; all];
     let seas = pieces(ways, true, |_, _| true).into_iter().filter(|p| p.len() >= SEA);
-    seas.flatten().for_each(|i| joined[i] = true);
+    seas.flatten().for_each(|(i, _)| joined[i] = true);
     let mut caves = vec![0.0; all];
     survey.caves.iter().for_each(|&i| caves[i as usize] += 1.0);
     let fits = |i: usize| {
@@ -122,13 +122,32 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
             Food::ShorePlants => yes(fresh) * low,
             Food::Fungi | Food::Gnats => caves[i],
             Food::WaterLife => yes(!salty),
-            Food::SeaLife => yes(salty),
+            Food::Shrimp => 1.0,
         })
     };
     let rows = share(CHUNKS as usize, &never, |z| {
         (0..CHUNKS as usize).map(|x| fits(z * CHUNKS as usize + x)).collect::<Vec<_>>()
     });
     rows.expect("nobody cancels it").concat()
+}
+
+/// Which chunks of water are part of the sea or a big lake, or joined to one: those are all at the lowest level.
+pub(super) fn big_waters(survey: &Survey) -> Vec<bool> {
+    let n = (CHUNKS / EVERY) as usize;
+    joined_to(&survey.ways, |i| {
+        let pos = chunk(i);
+        let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
+        // It doesn't know of water that's higher up.
+        survey.spots[part(pos.z) * n + part(pos.x)].wet
+    })
+}
+
+/// Which chunks of water can be reached from some of them.
+pub(super) fn joined_to(ways: &Ways, some: impl Fn(usize) -> bool) -> Vec<bool> {
+    let mut joined = vec![false; (CHUNKS * CHUNKS) as usize];
+    let pieces = pieces(ways, true, |_, _| true).into_iter().filter(|piece| piece.iter().any(|&(i, _)| some(i)));
+    pieces.flatten().for_each(|(i, _)| joined[i] = true);
+    joined
 }
 
 /// The chunk of each cave's mouth.
