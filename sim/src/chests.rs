@@ -113,7 +113,7 @@ impl Sim {
         let at = match self.open_chest {
             None => return,
             Some(OpenChest::At(p)) => {
-                self.world.at(p).is_some_and(|b| b.in_spruce() == Block::Chest).then(|| Point::from(p.as_vec3() + 0.5))
+                self.world.at(p).is_some_and(|b| b.is_chest()).then(|| Point::from(p.as_vec3() + 0.5))
             }
             Some(open @ OpenChest::On(i, n)) => {
                 self.look_in(open).map(|_| self.sleds[i].crate_place(n) + Vec3::Y * 0.5)
@@ -134,11 +134,17 @@ impl Sim {
             chest.items.spoil(temperature(&mut chest.room, p, world, heat, fires, &weather), dt);
             // There may be no slot for what has gone bad.
             spilled.extend(chest.items.take_spilled().into_iter().map(|s| (p, s)));
-            block.is_none_or(|b| b.in_spruce() == Block::Chest) && !chest.is_empty()
+            block.is_none_or(|b| b.is_chest()) && !chest.is_empty()
         });
         for (p, (item, batch)) in spilled {
             self.drop_item(item, batch, p.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
         }
+    }
+
+    /// Some food in a chest that rats can get at.
+    pub(crate) fn chest_feeds_rats(&self, p: IVec3) -> Option<Item> {
+        let food = self.chests.get(&p)?.food()?;
+        (self.world.at(p) != Some(Block::StoneChest)).then_some(food)
     }
 
     /// Remove a piece of food from a chest.

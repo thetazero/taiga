@@ -711,6 +711,8 @@ blocks! {
     ThatchTopSlab = "upper thatch slab",
     /// It grows on the floors of caves.
     CaveFungus = "cave fungus",
+    /// Like a wooden one, but rats can't get into it.
+    StoneChest = "stone chest",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1362,7 +1364,12 @@ impl Block {
     /// Whether things can be put in or on it: in a mill, only while an axle drives it.
     pub fn holds_things(self) -> bool {
         use Block::*;
-        matches!(self.in_spruce(), Crate | Rack | Chest | Cast | Pot | Mill)
+        matches!(self.in_spruce(), Crate | Rack | Cast | Pot | Mill) || self.is_chest()
+    }
+
+    /// Whether it holds many kinds of things, which are in `Sim::chests`.
+    pub fn is_chest(self) -> bool {
+        matches!(self.in_spruce(), Block::Chest | Block::StoneChest)
     }
 
     pub fn is_table(self) -> bool {

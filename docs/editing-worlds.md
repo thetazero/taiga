@@ -29,7 +29,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 | `bed X,Y,Z WAY` | Its foot, and where its head is: `north`, `east`, `south` or `west` |
 | `door X,Y,Z` | Its bottom |
 | `fire X,Y,Z HOURS` | A campfire, and how long it burns. Indoors, it needs a hole in the roof for its smoke |
-| `chest X,Y,Z 8 coal, 2 torch` | |
+| `chest X,Y,Z 8 coal, 2 torch` | Or `stone-chest` |
 | `player X,Y,Z YAW,PITCH` | Where they stand, like `0.5,0,0.5`. The second part can be left out |
 | `give 12 arrow` | |
 | `wear fur coat` | |

@@ -1105,8 +1105,7 @@ pub fn take(options: &mut Options) {
 
     let texture = picture(&device, (width, height));
     if let Some(items) = &options.chest {
-        let chest =
-            sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p).map(Block::in_spruce) == Some(Block::Chest));
+        let chest = sim.target().map(|t| t.pos).filter(|p| sim.world.at(*p).is_some_and(Block::is_chest));
         sim.open_chest = chest.map(taiga_sim::OpenChest::At);
         assert!(sim.open_chest.is_some(), "there's no chest");
         for &(item, count) in items {
