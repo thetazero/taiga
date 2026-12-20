@@ -364,6 +364,17 @@ impl World {
         if buried > 0 { Some((buried, false)) } else { self.at(p)?.lying_snow() }
     }
 
+    /// Whether a point is under the top of loose snow.
+    pub fn is_in_loose_snow(&self, at: Point) -> bool {
+        let p = at.floor().as_ivec3();
+        self.snow_at(p).is_some_and(|(layers, packed)| !packed && at.y - at.y.floor() < f32::from(layers) / 8.0)
+    }
+
+    /// Whether whoever wades through the loose snow in a cell can be all the way down in it.
+    pub(crate) fn is_full_of_loose_snow(&self, p: IVec3) -> bool {
+        self.floats_at(p, 0).is_some_and(|height| height >= 1.0)
+    }
+
     fn has_step(&self, p: IVec3) -> bool {
         self.at(p).is_some_and(Block::has_step)
     }

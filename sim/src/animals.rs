@@ -3,7 +3,7 @@
 //! farther away.
 
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
-use crate::body::{Body, GAP, eighths_up, step_up};
+use crate::body::{Body, DIVES, GAP, InSnow, RISES, eighths_up, slowed, step_up};
 use crate::burrows::{Burrows, toward};
 use crate::cave_life::{self, KILLED_BY_BEETLE};
 use crate::climate::{Season, season};
@@ -49,6 +49,8 @@ use std::sync::Arc;
 pub const KILLED_BY_WOLVES: &str = "Wolves killed you.";
 pub const KILLED_BY_BEAR: &str = "A bear killed you.";
 
+/// How much lower than its size an animal is for what it bumps into, so that it fits where `paths` has it go.
+const DUCKS: f32 = 0.01;
 /// How long a wolf or bear backs off after a bite, in seconds.
 pub(crate) const BACK_OFF: f32 = 1.3;
 /// How far it bites prey, from middle to middle.
@@ -657,6 +659,11 @@ pub struct Animal {
     pub(crate) route: Option<Route>,
     pub(crate) looked: [u32; AIMS],
     pub(crate) hops: bool,
+    /// How high it keeps to in loose snow in the next step, if it's on its way through that, and whether it goes down.
+    #[serde(skip)]
+    pub(crate) level: Option<f32>,
+    #[serde(skip)]
+    dives: bool,
     #[serde(skip)]
     rest: Rest,
     /// Where a beaver is in its lodge, if it is.
@@ -873,6 +880,8 @@ impl Animal {
             route: None,
             looked: [0; AIMS],
             hops: false,
+            level: None,
+            dives: false,
             rest: Rest::default(),
             den: None,
             felling: None,
@@ -937,7 +946,8 @@ impl Animal {
 
     pub(crate) fn body(&self) -> Body {
         let (width, height) = self.size();
-        Body { pos: self.pos, width, height, sinks: 0, fits_flaps: self.fits_flaps() }
+        let in_snow = if self.dives { InSnow::Dives } else { InSnow::Wades(0) };
+        Body { pos: self.pos, width, height: height - DUCKS, in_snow, fits_flaps: self.fits_flaps() }
     }
 
     /// How far off it notices things, of what it does while it's awake.
@@ -975,7 +985,7 @@ impl Animal {
     pub(crate) fn step(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
-        let stays = wanted == Vec3::ZERO;
+        let stays = wanted == Vec3::ZERO && self.level.is_none();
         if stays && self.rest.goes_on(world, self) {
             (self.blocked, self.hops, self.airborne) = (false, false, 0.0);
             return;
@@ -998,6 +1008,9 @@ impl Animal {
             return;
         }
         self.climb_out(world);
+        let level = self.level.take();
+        self.dives = level.is_some_and(|level| self.pos.y > level + GAP);
+        let under = self.body().under_snow(world);
         let is_held = self.kind != Kind::CaveSpider && world.is_webbed(&self.body());
         let (wanted, may_jump) = if is_held { (wanted * spiders::HELD, false) } else { (wanted, may_jump) };
         let swimming = world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1));
@@ -1011,7 +1024,7 @@ impl Animal {
         } else if swimming {
             SWIMS
         } else {
-            1.0 - self.kind.slowed() * layers
+            slowed(1.0 - self.kind.slowed() * layers, under / self.size().1)
         };
         let slow = slow * self.pull.map_or(1.0, load::deer_speed);
         let blend = 1.0 - (-TICK * if self.on_ground { 12.0 } else { 6.0 }).exp();
@@ -1026,6 +1039,14 @@ impl Animal {
         } else {
             let fastest = if self.kind.flies() && !self.is_dead() { 3.0 } else { 50.0 };
             self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-fastest);
+            if self.dives && (under > 0.0 || layers > 0.0) {
+                // No farther than it's going.
+                let left = level.map_or(0.0, |level| self.pos.y - level);
+                self.velocity.y = self.velocity.y.max(-DIVES.min(left / TICK));
+            } else if under > 0.0 && self.velocity.y <= 0.0 {
+                let up = level.map_or(under, |level| under.min(level + GAP - self.pos.y).max(0.0));
+                self.pos.y += self.body().free_distance(world, 1, up.min(RISES * TICK));
+            }
         }
 
         let moving = self.velocity * TICK;
@@ -1067,6 +1088,20 @@ impl Animal {
             }
         }
         self.pos.y = start;
+    }
+
+    /// The same, and up to the top of the loose snow that it's in, at once.
+    pub(crate) fn get_on_top(&mut self, world: &World) {
+        self.climb_out(world);
+        while let up = self.body().under_snow(world)
+            && up > 0.0
+        {
+            let up = self.body().free_distance(world, 1, up);
+            if up <= 0.0 {
+                break;
+            }
+            self.pos.y += up;
+        }
     }
 
     pub(crate) fn turn_to(&mut self, direction: Vec3) {
@@ -1594,9 +1629,6 @@ impl Sim {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 self.tick_prey(animal, if small { &feared_by_small } else { &feared });
             }
-            if !animal.is_dead() && !animal.kind.swims() && animal.kind != Kind::CaveSpider {
-                self.dig_out_of_snow(animal);
-            }
         }
         for alarm in std::mem::take(&mut self.animals.alarms) {
             all.iter_mut().for_each(|a| a.hear_alarm(&self.world, &alarm));
@@ -1789,7 +1821,7 @@ impl Sim {
     fn find_crop(&self, animal: &mut Animal) -> Option<IVec3> {
         let at = animal.pos;
         let near = || paths::columns(self.crops_near(at, SMELLS_CROPS), 0, 1);
-        if self.finds_way(animal, Aim::Crop, (Through::Snow, false), near) != Some(true) {
+        if self.finds_way(animal, Aim::Crop, (Through::Nothing, false), near) != Some(true) {
             return None;
         }
         let end = animal.route.as_ref()?.end()?;
@@ -1836,7 +1868,7 @@ impl Sim {
                 true => found.iter().flat_map(|p| paths::beside(*p)).collect(),
                 false => paths::columns(found.iter().copied(), 1, 1),
             };
-            if self.finds_way(animal, Aim::Meal, (Through::Snow, false), goals)? {
+            if self.finds_way(animal, Aim::Meal, (Through::Nothing, false), goals)? {
                 let end = animal.route.as_ref()?.end()?;
                 let reach = i32::from(is_tree);
                 let is_there =
@@ -2064,7 +2096,7 @@ impl Sim {
         };
         let goals = || noticed.into_iter().collect();
         // On land, it may only see from up close where to dig.
-        let way = if swims { (Through::Snow, false) } else { (Through::Soft, true) };
+        let way = if swims { (Through::Nothing, false) } else { (Through::Soft, true) };
         if self.finds_way(hunter, Aim::Prey, way, goals) != Some(true) {
             return None;
         }

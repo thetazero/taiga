@@ -179,7 +179,6 @@ mod tests {
             sim.ticks += 1;
             beaver.step(&sim.world, way * 1.5, true);
             sim.tread_snow(&mut beaver);
-            sim.dig_out_of_snow(&mut beaver);
             (beaver.pos - surface.as_vec3().into() - 0.5).dot(way) > 4.0
         })?;
         let is_packed = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.1);
@@ -188,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn beavers_dig_through_snow_on_the_bank() {
+    fn beavers_get_through_snow_on_the_bank() {
         let mut sim = made::sim(1, 2);
         sim.world.prepare(0, 0);
         for way in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {

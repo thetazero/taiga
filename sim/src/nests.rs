@@ -577,7 +577,7 @@ impl Sim {
             goose.step(&self.world, Vec3::ZERO, false);
             return true;
         }
-        if self.finds_way(goose, Aim::Nest, (Through::Snow, false), || PlaceSet::from_iter([p])) != Some(true) {
+        if self.finds_way(goose, Aim::Nest, (Through::Nothing, false), || PlaceSet::from_iter([p])) != Some(true) {
             return false;
         }
         goose.asleep = false;
