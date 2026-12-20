@@ -69,7 +69,8 @@ impl Conjured {
     /// Bend some air at a time toward it, all of the way or a share of it.
     fn bend(&self, state: &mut State, time: f64, share: f32) {
         let forced = Forced::named(self.name).expect("it's one of them");
-        state.bend(Vec2::new(self.at.x, self.at.z), |is| forced.of_air(is, time, self.at), share);
+        let at = Vec2::new(self.at.x, self.at.z);
+        state.bend(at, |is| forced.of_air(is, time, at), share);
     }
 }
 
@@ -329,10 +330,11 @@ impl Sim {
         self.world.keep_up_weather();
     }
 
-    /// Wait until it's known how much snow and ice there is all over the world.
+    /// Wait until it's known how much snow and ice there is all over the world by now.
     pub fn finish_cover(&mut self) {
-        if let Some(covering) = &mut self.world.covering {
-            covering.finish(&mut self.world.cover);
+        let (time, world) = (self.time, &mut self.world);
+        if let Some(covering) = &mut world.covering {
+            covering.catch_up(&world.skies, time, &mut world.cover);
         }
     }
 
@@ -347,7 +349,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::climate::{AUTUMN, YEAR};
+    use crate::climate::{AUTUMN, WINTER, YEAR};
     use crate::{Action, Input, Rules};
 
     fn kept(time: f64) -> Skies {
@@ -409,6 +411,22 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    /// Whoever flies gets the same weather as whoever stands under them.
+    #[test]
+    fn it_does_not_matter_how_high_it_is_conjured_from() {
+        for (name, start) in [("rain", WINTER + 2.5 * DAY), ("snow", 1.5 * DAY)] {
+            let low = Vec3::new(40.0, 70.0, 300.0);
+            let mut skies = kept(start);
+            let [ground, flying] = [low, low.with_y(400.0)].map(|from| {
+                skies.keep(start).conjure(name, from.into(), start);
+                skies.keep(start).keep_up(start + 20.0);
+                at(&skies, start + 20.0, low)
+            });
+            assert!((ground.temperature - flying.temperature).abs() < 0.5, "{name}: {ground:?} {flying:?}");
+            assert!(if name == "rain" { flying.rain > 0.6 } else { flying.snowfall > 0.4 }, "{name}: {flying:?}");
+        }
     }
 
     #[test]

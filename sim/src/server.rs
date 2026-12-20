@@ -1,5 +1,9 @@
 //! The server: runs a world and saves it, in a thread of its own. `client` is what it talks to: the one here, if it's part
 //! of a game, and others through `net`. `Host` is one without a game.
+//!
+//! Whoever joins from elsewhere loads first. They're told of all that's around them, as fast as they take it in, and say
+//! so. Meanwhile, nothing happens to their player. Once they have everything, they're told that too, and play from then on:
+//! only then does the client show the world. See `Connection::load`.
 
 use crate::net::{self, Door, Joined, Refusal};
 use crate::news::{News, Question, Teller};
@@ -27,6 +31,9 @@ const CHUNKS: usize = 4;
 const BUSY: u64 = 45;
 /// How many ticks apart those get one chunk anyway, or they'd walk out of what they know.
 const TRICKLE: u64 = 12;
+/// The same while they load, when there's nothing else to wait for it, and how much news can be on its way then.
+const LOADS: usize = 32;
+const LOADS_AHEAD: u64 = 8;
 /// Steps that are there before they're needed make up for others that come late. If there were some to spare for this many
 /// ticks, from here or from afar, they're taken too. More than so many are never left.
 const SPARE_TICKS: (u32, u32) = (8, 45);
@@ -347,6 +354,8 @@ struct Connection {
     client: ClientId,
     player: PlayerId,
     news: Sender<News>,
+    /// Whether they don't have all that they need yet.
+    loading: bool,
     teller: Teller,
     /// What the player does that's yet to be done.
     todo: VecDeque<Action>,
@@ -373,6 +382,8 @@ impl Connection {
             client,
             player,
             news,
+            // Here, all of it is shared, and shown as it comes.
+            loading: client != HERE,
             teller: Teller::default(),
             todo: VecDeque::new(),
             heard: 0,
@@ -419,16 +430,34 @@ impl Connection {
         }
     }
 
+    /// Whether they're to be told nothing yet, as they're still taking in what they need: either enough of it is on its way,
+    /// or all of it.
+    fn takes_in(&self, sim: &Sim) -> bool {
+        self.loading && self.unseen() > 0 && (self.unseen() >= LOADS_AHEAD || self.teller.has_all(sim))
+    }
+
+    /// How far they are, of 100, if they aren't done with loading. They are once they've taken in everything.
+    fn load(&mut self, sim: &Sim) -> Option<u8> {
+        self.loading &= self.unseen() > 0 || !self.teller.has_all(sim);
+        let (has, all) = self.teller.loaded(sim);
+        self.loading.then(|| (99 * has / all.max(1)) as u8)
+    }
+
     /// Returns whether they're still there.
     fn tell(&mut self, sim: &Sim, noises: &[Noise]) -> bool {
+        if self.finished.is_none() && self.takes_in(sim) {
+            return true;
+        }
+        let loading = self.load(sim);
         self.told += 1;
         let most = match self.client {
             HERE => usize::MAX,
+            _ if self.loading => LOADS,
             _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
         let mut news = self.teller.tell(sim, noises.to_vec(), most);
-        news.heard = self.heard;
+        (news.heard, news.loading) = (self.heard, loading);
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
         news.opened = self.opened.take();
@@ -583,6 +612,7 @@ impl Server {
                     self.take_out(i);
                 }
                 self.sim.join(player);
+                self.sim.as_player(player, |sim| sim.arriving = true);
                 self.connections.push(Connection::new(client, player, news));
                 self.tell_one(self.connections.len() - 1, &[]);
                 self.log("Someone joined");
@@ -709,7 +739,9 @@ impl Server {
         let connection = &mut self.connections[i];
         let is_there = self.sim.as_player(connection.player, |sim| {
             sim.count_down();
-            connection.tell(sim, noises)
+            let is_there = connection.tell(sim, noises);
+            sim.arriving = connection.loading;
+            is_there
         });
         if is_there != Some(true) {
             self.part(self.connections[i].client);

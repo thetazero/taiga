@@ -514,6 +514,11 @@ impl Options {
                             menu.list_nearby(all.into_iter().map(nearby).collect());
                             Screen::Menu(menu)
                         }
+                        "loading" => {
+                            let mut menu = Menu::new(Page::Loading, Settings::default());
+                            menu.loaded = 40;
+                            Screen::Menu(menu)
+                        }
                         "password" | "wrong" => {
                             let mut menu = Menu::new(Page::Password, Settings::default());
                             menu.address = "example.org:25000".into();

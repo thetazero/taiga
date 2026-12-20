@@ -104,14 +104,15 @@ impl Forced {
     pub const NAMES: [&str; 9] =
         ["clear", "cloudy", "overcast", "drizzle", "rain", "light snow", "snow", "storm", "blizzard"];
 
-    /// Air like that at a place, some time, from the air that's there. It blows the way it did.
-    pub(crate) fn of_air(&self, is: Air, time: f64, p: Vec3) -> Air {
+    /// Air like that at a place along x and z, some time, from the air that's there. It blows the way it did. How warm it is
+    /// goes by low land, however high up whoever wants it is: it's colder than that on mountains, as always.
+    pub(crate) fn of_air(&self, is: Air, time: f64, p: Vec2) -> Air {
         let (mean, swing) = normal(day_of_year(time) as f32);
         let clouds = smoothstep(CLEAR, OVERCAST, self.wet);
-        let others = still(mean, swing, time, clouds) - altitude_chill(p.y);
+        let others = still(mean, swing, time, clouds);
         let [least, most] = self.temperature;
         // Storms need it to be cold for there.
-        let most = if most <= STORM_COLD[1] { most + latitude_warmth(p.z).min(0.0) } else { most };
+        let most = if most <= STORM_COLD[1] { most + latitude_warmth(p.y).min(0.0) } else { most };
         let warmth = (others + is.warmth).clamp(least, most) - others;
         let way = is.wind.try_normalize().unwrap_or(Vec2::X);
         Air { wind: way * air::SPEED * self.wind.sqrt(), warmth, wet: self.wet }

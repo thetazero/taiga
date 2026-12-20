@@ -94,8 +94,14 @@ struct Screen {
 /// On the way to a world elsewhere.
 struct Joining {
     address: String,
-    /// How that went, once it's known.
-    client: Receiver<Result<Client, Refusal>>,
+    news: Receiver<Joined>,
+}
+
+/// How that goes.
+enum Joined {
+    /// They're let in, and this much of what they need is there, of 100.
+    Loading(u8),
+    Done(Result<Client, Refusal>),
 }
 
 struct App {
@@ -278,7 +284,8 @@ impl App {
                 new
             });
         }
-        self.joining = None;
+        // Going anywhere else gives up on it.
+        self.joining = self.joining.take().filter(|_| page == Page::Loading);
         self.lookout = self.lookout.take().filter(|_| page == Page::Join);
         if page == Page::Join && self.lookout.is_none() {
             // Without it, they can still type an address.
@@ -486,23 +493,40 @@ impl App {
         let (joined, joining) = channel();
         let player = self.identity.player;
         let to = address.clone();
-        std::thread::spawn(move || drop(joined.send(Client::join(&to, player, password.as_deref()))));
-        self.joining = Some(Joining { address, client: joining });
+        std::thread::spawn(move || {
+            // Once nobody listens, they've given up.
+            let tell = |part| joined.send(Joined::Loading(part)).is_ok();
+            let client = Client::join_telling(&to, player, password.as_deref(), tell);
+            let _ = joined.send(Joined::Done(client));
+        });
+        self.joining = Some(Joining { address, news: joining });
     }
 
     /// See how that's going, and whether whoever's world it is is still there.
     fn watch_friends(&mut self) {
-        match self.joining.as_ref().map(|joining| joining.client.try_recv()) {
-            None | Some(Err(TryRecvError::Empty)) => {}
-            Some(Ok(Ok(client))) => self.enter(client),
-            Some(Ok(Err(Refusal::Password { is_wrong }))) => {
+        let mut news = self.joining.as_ref().map(|joining| joining.news.try_recv());
+        while let Some(Ok(Joined::Loading(part))) = news {
+            if !matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == Page::Loading) {
+                self.show(Page::Loading, None);
+            }
+            if let hud::Screen::Menu(menu) = &mut self.mode {
+                menu.loaded = part;
+            }
+            news = self.joining.as_ref().map(|joining| joining.news.try_recv());
+        }
+        match news {
+            None | Some(Err(TryRecvError::Empty) | Ok(Joined::Loading(_))) => {}
+            Some(Ok(Joined::Done(Ok(client)))) => self.enter(client),
+            Some(Ok(Joined::Done(Err(Refusal::Password { is_wrong })))) => {
                 let address = self.joining.take().map(|joining| joining.address);
                 self.show(Page::Password, is_wrong.then(|| "Wrong password".into()));
                 if let (hud::Screen::Menu(menu), Some(address)) = (&mut self.mode, address) {
                     menu.address = address;
                 }
             }
-            Some(Ok(Err(Refusal::Other(error)))) => self.show(Page::Join, Some(format!("Couldn't join: {error}"))),
+            Some(Ok(Joined::Done(Err(Refusal::Other(error))))) => {
+                self.show(Page::Join, Some(format!("Couldn't join: {error}")))
+            }
             Some(Err(TryRecvError::Disconnected)) => self.show(Page::Join, Some("Couldn't join".into())),
         }
         if self.is_playing && self.client.is_lost() {
@@ -1196,6 +1220,25 @@ mod tests {
     }
 
     #[test]
+    fn joining_shows_that_it_loads_and_then_the_world() {
+        let mut app = new_app(35);
+        let (host, address) = elsewhere();
+        app.show(Page::Join, None);
+        app.join(address.clone(), None);
+        pass_until(&mut app, |app| page(app) == Some((Page::Loading, false)));
+        assert!(!app.is_playing && app.joining.is_some());
+        // They change their mind, and then go after all.
+        app.show(Page::Join, None);
+        assert!(app.joining.is_none());
+        app.join(address, None);
+        pass_until(&mut app, is_played);
+        assert!(app.client.world.cover.is_known());
+        drop(app);
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
     fn the_main_menu_is_there_after_losing_a_world_elsewhere() {
         let mut app = new_app(34);
         let (host, address) = elsewhere();
@@ -1219,8 +1262,8 @@ mod tests {
             [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]
         {
             let (told, client) = channel();
-            let _ = told.send(Client::join(&address, PlayerId(32), password));
-            app.joining = Some(Joining { address: address.clone(), client });
+            let _ = told.send(Joined::Done(Client::join(&address, PlayerId(32), password)));
+            app.joining = Some(Joining { address: address.clone(), news: client });
             app.watch_friends();
             assert_eq!(page(&app), asked);
             if let hud::Screen::Menu(menu) = &app.mode {

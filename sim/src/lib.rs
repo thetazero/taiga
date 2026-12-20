@@ -337,6 +337,8 @@ pub struct Sim {
     moves: u64,
     /// Where those took them, and how fast they were then.
     left_at: Option<(Point, glam::Vec3)>,
+    /// Whether the player's client is still being told what's around them. Until it's done, nothing happens to them.
+    arriving: bool,
     /// What the wind moves.
     moved: wind::Moved,
     /// See `drifted`.
@@ -398,6 +400,7 @@ impl Sim {
             falling,
             moves,
             left_at,
+            arriving,
             player: _,
             here: _,
         } = Person::new(UNNAMED, player.pos);
@@ -464,6 +467,7 @@ impl Sim {
             falling,
             moves,
             left_at,
+            arriving,
             moved: wind::Moved::default(),
             drifted: wind::Drifted::default(),
             shafts: Vec::new(),

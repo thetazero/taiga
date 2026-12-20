@@ -173,8 +173,15 @@ pub(crate) type RowNews = (usize, Arc<Vec<Shown>>);
 pub(crate) struct CoverTold(Vec<Option<Arc<Vec<Shown>>>>);
 
 impl CoverTold {
-    /// Up to so many rows that are new, the nearest to the player first.
+    /// Whether the client has all of it, if there's any.
+    pub fn has_all(&self, cover: &Cover) -> bool {
+        self.0.len() == cover.0.len()
+    }
+
+    /// Up to so many rows that are new, the nearest to the player first. If they have none yet, it's all of them: what's
+    /// missing would look bare.
     pub fn news(&mut self, cover: &Cover, at: Point, most: usize) -> Vec<RowNews> {
+        let most = if self.0.is_empty() { usize::MAX } else { most };
         self.0.resize(cover.0.len(), None);
         let is_new = |z: &usize| !self.0[*z].as_ref().is_some_and(|told| Arc::ptr_eq(told, &cover.0[*z]));
         let mut new: Vec<_> = (0..cover.0.len()).filter(is_new).collect();
@@ -324,8 +331,19 @@ impl Kept {
         }
     }
 
+    /// Have all of it be known by now.
+    pub fn catch_up(&mut self, skies: &Skies, time: f64, cover: &mut Cover) {
+        self.finish(cover);
+        // One that's a minute ahead stays that way, as in `keep_up`.
+        let is_off = |(z, row): (usize, &Row)| !(-1..=0).contains(&(due(z, time) - row.until));
+        while self.rows.is_empty() || self.rows.iter().enumerate().any(is_off) {
+            self.keep_up(skies, time, cover);
+            self.finish(cover);
+        }
+    }
+
     /// Wait for what's worked out in the background, if anything is.
-    pub fn finish(&mut self, cover: &mut Cover) {
+    fn finish(&mut self, cover: &mut Cover) {
         if let Some(filling) = self.filling.take() {
             self.rows = filling.thread.join().expect("it can be worked out");
             self.saved = None;
@@ -432,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn clients_are_told_of_rows_that_changed_the_nearest_first() {
+    fn clients_are_told_of_all_rows_and_then_of_those_that_changed_the_nearest_first() {
         let row = |v: u8| Arc::new(vec![[v; 8]; SPOTS]);
         let mut cover = Cover(vec![row(0); SPOTS]);
         let (mut told, mut seen) = (CoverTold::default(), Cover::default());
@@ -443,9 +461,12 @@ mod tests {
             seen.learn(news.collect());
             (rows, seen.clone())
         };
-        let (mut first, _) = tell(&cover, 3);
-        first.sort_unstable();
-        assert_eq!(first, [0, SPOTS - 2, SPOTS - 1]);
+        // All of it at first, whatever else there is to tell.
+        assert_eq!(tell(&cover, 3).0.len(), SPOTS);
+        cover.0.iter_mut().for_each(|old| *old = row(1));
+        let (mut near, _) = tell(&cover, 3);
+        near.sort_unstable();
+        assert_eq!(near, [0, SPOTS - 2, SPOTS - 1]);
         assert_eq!(tell(&cover, usize::MAX).0.len(), SPOTS - 3);
         cover.0[40] = row(255);
         let (rows, seen) = tell(&cover, usize::MAX);
