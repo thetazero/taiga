@@ -27,6 +27,8 @@ const GRIP: f32 = 14.0;
 const MAX_FALL_SPEED: f32 = 50.0;
 const SWIM_UP_SPEED: f32 = 5.0;
 const SINK_SPEED: f32 = 1.5;
+/// The same while they hold crouch: as fast as they swim up.
+const DIVE_SPEED: f32 = SWIM_UP_SPEED;
 /// How fast water slows swimmers, per second. So it takes this much off the speed of a fall for each block of depth.
 const WATER_DRAG: f32 = 8.0;
 /// How far up a swimmer gets onto a bank: from floating, a block over the water with some snow on it, even where
@@ -46,7 +48,7 @@ pub struct Input {
     pub walk: Vec2,
     pub jump: bool,
     pub run: bool,
-    /// Go slowly, and not over an edge.
+    /// Go slowly, and not over an edge. In water, dive.
     pub crouch: bool,
     /// Dig what's looked at, or hit it. Held down until it's done.
     pub dig: bool,
@@ -302,7 +304,11 @@ impl Player {
             let target = if climbs > 0.0 { climbs * load::speed(self.load + self.pull) } else { climbs };
             self.velocity.y += (target - self.velocity.y) * eases(GRIP);
         } else if swimming {
-            let target = if input.jump { SWIM_UP_SPEED } else { -SINK_SPEED };
+            let target = match () {
+                _ if input.jump => SWIM_UP_SPEED,
+                _ if input.crouch => -DIVE_SPEED,
+                _ => -SINK_SPEED,
+            };
             self.velocity.y += (target - self.velocity.y) * eases(WATER_DRAG);
         } else {
             // Out of loose snow, they first have to get up to where it holds them.
@@ -613,6 +619,25 @@ mod tests {
         }
         (0..240).for_each(|_| player.tick(&world, &Input { walk: Vec2::Y, ..Input::default() }));
         assert!(north(&player) > 3.0 && player.pos.y < floor + 0.25, "{}", player.pos);
+    }
+
+    #[test]
+    fn swimmers_sink_faster_while_they_crouch() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let floor = made::GROUND + 1;
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            (0..20).for_each(|y| world.set(IVec3::new(x, floor + y, z), Block::Water));
+        }
+        let mut player = Player::at(Vec3::new(0.5, floor as f32 + 17.0, 0.5));
+        let mut sinks = |crouch: bool| {
+            (0..60).for_each(|_| player.tick(&world, &Input { crouch, ..Input::default() }));
+            assert!(!player.on_ground, "{}", player.pos);
+            -player.velocity.y
+        };
+        let speeds = [false, true, false].map(&mut sinks);
+        let wanted = [SINK_SPEED, DIVE_SPEED, SINK_SPEED];
+        assert!(speeds.iter().zip(wanted).all(|(speed, wanted)| (speed - wanted).abs() < 0.05), "{speeds:?}");
     }
 
     /// Whether a swimmer who holds forward and jump gets out of a pool. `up` is how many blocks its banks are above the
