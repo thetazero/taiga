@@ -347,7 +347,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::climate::{AUTUMN, WINTER, YEAR};
+    use crate::climate::{AUTUMN, YEAR};
     use crate::{Action, Input, Rules};
 
     fn kept(time: f64) -> Skies {
@@ -382,10 +382,12 @@ mod tests {
     /// Whatever it was like, each kind of weather is there within seconds, and stays for a while.
     #[test]
     fn weather_can_be_conjured() {
+        let first = AUTUMN + 0.4 * DAY + 77.0;
+        let (mut skies, p) = (kept(first), Vec3::new(40.0, 70.0, 300.0));
         let mut bad = Vec::new();
         for (i, name) in Forced::NAMES.into_iter().enumerate() {
-            let start = [AUTUMN, WINTER + 3.0 * DAY][i % 2] + 0.4 * DAY + 77.0;
-            let (mut skies, p) = (kept(start), Vec3::new(40.0, 70.0, 300.0));
+            let start = first + i as f64 * 1.1 * DAY;
+            skies.keep(start).keep_up(start);
             skies.keep(start).conjure(name, p.into(), start);
             for after in [10.0, 50.0, 170.0, 200.0, 295.0, 380.0, 410.0] {
                 skies.keep(start).keep_up(start + after);

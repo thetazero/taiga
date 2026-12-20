@@ -421,29 +421,6 @@ mod tests {
         }
     }
 
-    /// It's worked out in the background first, and then a bit each tick. It stays as it is after saving it.
-    #[test]
-    fn a_world_keeps_it() {
-        let mut sim = crate::Sim::new(1, 1);
-        sim.time = WINTER + 2.0 * 960.0;
-        sim.keep_weather();
-        assert!(!sim.world.cover.is_known());
-        sim.finish_cover();
-        let before = sim.world.cover.clone();
-        assert!((before.snow(Vec3::new(0.0, LOWEST, 0.0)) * 10.0).round() >= 0.0 && before.is_known());
-        for _ in 0..200 {
-            sim.time += 1.0;
-            sim.world.time = sim.time;
-            sim.world.keep_up_weather();
-        }
-        assert!(!sim.world.cover.is_same(&before));
-        let loaded = crate::Sim::load(&sim.save().reread().unwrap(), 1).unwrap();
-        for spot in [IVec2::ZERO, IVec2::new(30, -31), IVec2::new(62, 100)] {
-            assert_eq!(loaded.world.cover.spot(spot), sim.world.cover.spot(spot));
-        }
-        assert!(loaded.world.skies.kept().is_some());
-    }
-
     #[test]
     fn rows_take_turns_through_each_minute() {
         let all = |time: f64| (0..SPOTS).map(|z| due(z, time)).sum::<i64>();

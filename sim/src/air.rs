@@ -234,7 +234,7 @@ struct Day {
 struct Year([OnceLock<Arc<Day>>; DAYS]);
 
 /// How many years are remembered of worlds that nobody plays in. Tests look at many.
-const REMEMBERED: usize = if cfg!(test) { 32 } else { 8 };
+const REMEMBERED: usize = 32;
 /// By seed and number, the ones used last at the end.
 static YEARS: Mutex<Vec<((u32, i64), Arc<Year>)>> = Mutex::new(Vec::new());
 

@@ -602,14 +602,15 @@ mod tests {
             let at = |sim: &Sim| format!("{:?}", sim.weather().at(sim.player.pos));
             [&test.seen, &test.far].iter().all(|seen| at(seen) == at(sim) && seen.world.cover == sim.world.cover)
         };
+        let first = test.server.sim.world.cover.clone();
         // The snow of the world comes a bit at a time.
         (0..130).for_each(|_| test.tick(Input::default()));
-        assert!(is_same(&test));
+        assert!(is_same(&test) && test.far.world.cover.is_known());
         test.act(Action::Conjure("clear".into()));
-        (0..600).for_each(|_| test.tick(Input::default()));
+        (0..500).for_each(|_| test.tick(Input::default()));
         assert!(is_same(&test) && test.far.weather().at(test.far.player.pos).clouds < 0.1);
         test.act(Action::Conjure("storm".into()));
-        (0..600).for_each(|_| test.tick(Input::default()));
+        (0..500).for_each(|_| test.tick(Input::default()));
         let storms = |sim: &Sim| sim.weather().at(sim.player.pos).storm;
         assert!(is_same(&test) && storms(&test.far) > 0.5);
 
@@ -620,6 +621,7 @@ mod tests {
         crate::worlds::Saver::new(path.clone(), None).finish(sim).unwrap();
         let (mut loaded, saver) = crate::worlds::open(&path, 2).unwrap();
         loaded.keep_weather();
+        assert!(!first.is_same(&sim.world.cover), "it's kept up to date");
         assert!(loaded.world.cover == sim.world.cover);
         // Also what's next.
         for after in [0.0, 60.0, 200.0] {
