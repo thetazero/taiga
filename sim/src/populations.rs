@@ -913,24 +913,30 @@ mod tests {
         };
         println!("birds seed day what kind grown young eggs more");
         show(&sim, &nobody, "loads");
+        // A step may also pass as they go somewhere.
+        let mut last = sim.populations.time;
+        let mut catch_up = |sim: &Sim, nobody: &mut Regions| {
+            if last.is_some() && sim.populations.time != last {
+                nobody.pass_step(&nobody.next_step(sim.time).work_out());
+            }
+            last = sim.populations.time;
+        };
         let is_alone = number_of("ALONE", 0.0) > 0.0;
         let half = if is_alone { 16 } else { (DAY as f32 * crate::TICK_RATE as f32 / 2.0) as u32 };
         for step in 1..=(days * 2.0) as u32 * half {
             sim.vitals = Default::default();
-            let was = sim.populations.time;
             if is_alone {
                 sim.live_alone(1.0 / 32.0);
             } else {
                 sim.tick(&Input::default());
             }
-            if was.is_some() && sim.populations.time != was {
-                nobody.pass_step(&nobody.next_step(sim.time).work_out());
-            }
+            catch_up(&sim, &mut nobody);
             if step % half == 0 {
                 show(&sim, &nobody, "later");
                 if away {
                     let x = if (step / half) % 2 == 1 { home + 2000.0 } else { home };
                     go(&mut sim, x);
+                    catch_up(&sim, &mut nobody);
                     show(&sim, &nobody, "loads");
                 }
             }
