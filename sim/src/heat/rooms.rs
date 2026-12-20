@@ -4,9 +4,10 @@ use super::ABSOLUTE_ZERO;
 use super::blocks::{Blocks, MARGIN, SWEEP};
 use super::flames::{FIRE_HEAT, RADIATED};
 use super::passing::{AIR_RESISTANCE, SIDES, lets_air_by, material, passes};
+use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
 use crate::world::Lookup;
-use crate::{ChunkPos, Weather, World};
+use crate::{Block, ChunkPos, Weather, World};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -19,6 +20,10 @@ const MAX_OPEN: f32 = 0.25;
 /// Air is indoors if there's something this near, in blocks, in at least so many of the six directions.
 const WALL_REACH: i32 = 8;
 const WALLS: usize = 4;
+/// Among how many chunks a place that isn't a room is still remembered.
+const MOST_CHUNKS: usize = 16;
+/// How many times heat passes until what isn't a room is forgotten, unless it's asked for.
+const KEPT: u32 = 20;
 /// How much smoke a campfire makes, and how much each hole that it gets to lets out, in blocks of air per second.
 const FIRE_SMOKE: f32 = 0.5;
 const HOLE_CLEARS: f32 = 1.0;
@@ -204,8 +209,24 @@ fn has_walls(blocks: &Lookup, p: IVec3) -> bool {
     walls >= WALLS
 }
 
+/// Whether air gets past a block over or under it.
+fn is_half(block: Block) -> bool {
+    block.is_slab() || block.is_shut_trapdoor()
+}
+
+/// Whether rooms are the same with one block as with another there.
+pub(crate) fn is_same_wall(a: Block, b: Block) -> bool {
+    lets_air_by(a) == lets_air_by(b) && is_half(a) == is_half(b)
+}
+
 /// The room around a block of air, or else cells there that aren't in one. Its temperature isn't known yet.
 pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3>> {
+    survey_until(world, start, |_| false)
+}
+
+/// The same, but it's also done once it gets to a cell of which it's known that it isn't in a room: then none are that it
+/// came through.
+fn survey_until(world: &World, start: IVec3, mut is_known: impl FnMut(IVec3) -> bool) -> Result<Room, PlaceSet<IVec3>> {
     let blocks = &Lookup::new(world);
     if !has_walls(blocks, start) {
         return Err(PlaceSet::from_iter([start]));
@@ -223,9 +244,9 @@ pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3
         for side in SIDES {
             let next = p + side;
             let Some(block) = blocks.at(next) else { return Err(room.cells) };
-            // There's a gap above or below a slab or a trapdoor in a wall.
+            // There's a gap above or below a slab or a trapdoor in a wall. All this asks of blocks is in `is_same_wall`.
             let beyond = next + side;
-            let gap = (block.is_slab() || block.is_shut_trapdoor())
+            let gap = is_half(block)
                 && side.y == 0
                 && blocks.at(beyond).is_some_and(lets_air_by)
                 && (outdoors.contains(&beyond) || !has_walls(blocks, beyond));
@@ -240,7 +261,7 @@ pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3
                 }
             } else {
                 room.cells.insert(next);
-                if room.cells.len() > MAX_ROOM {
+                if room.cells.len() > MAX_ROOM || is_known(next) {
                     return Err(room.cells);
                 }
                 queue.push_back(next);
@@ -250,10 +271,10 @@ pub(super) fn survey(world: &World, start: IVec3) -> Result<Room, PlaceSet<IVec3
     if open as f32 <= MAX_OPEN * (open + walls) as f32 { Ok(room) } else { Err(room.cells) }
 }
 
-/// The chunks that decided what `survey` found, if they were these cells, and their stamps. None if they're many.
+/// The chunks that decided what `survey` found, if they were these cells, and their `Chunk::walls`. None if they're many.
 fn looked_at(world: &World, cells: &PlaceSet<IVec3>) -> Option<Stamps> {
     let all: Vec<_> = chunks_around(cells)?.collect();
-    (all.len() <= 16).then(|| all.into_iter().map(|pos| (pos, world.chunk(pos).map(|c| c.stamp()))).collect())
+    (all.len() <= MOST_CHUNKS).then(|| all.into_iter().map(|pos| (pos, world.chunk(pos).map(|c| c.walls()))).collect())
 }
 
 /// The chunks that `survey` looks at to find these cells.
@@ -268,38 +289,90 @@ fn chunks_around(cells: &PlaceSet<IVec3>) -> Option<impl Iterator<Item = ChunkPo
 
 type Stamps = Vec<(ChunkPos, Option<u64>)>;
 
-/// Where `survey` found no room, so that it isn't asked again until something around there changes. Animals stand at the
-/// same places for long.
+/// Where `survey` found no room, so that it isn't asked again until something around there changes. Animals stay around the
+/// same places for long, and wherever one goes in air that isn't a room, that isn't one either.
 #[derive(Default)]
 pub(super) struct NoRooms {
-    last: Places<IVec3, Stamps>,
-    pub(super) now: Places<IVec3, Stamps>,
+    /// By number.
+    all: HashMap<u32, NoRoom>,
+    /// Which of them each cell is in. If it's in two, that's one of those.
+    of: Places<IVec3, u32>,
+    last: u32,
+}
+
+/// Cells that `survey` came through before it knew that they aren't a room.
+struct NoRoom {
+    cells: PlaceSet<IVec3>,
+    stamps: Stamps,
+    /// How many times `pass` was called since it was last asked for, if it was still the same then.
+    unasked: u32,
 }
 
 impl NoRooms {
     pub(super) fn survey(&mut self, world: &World, start: IVec3) -> Option<Room> {
-        if self.now.contains_key(&start) {
+        if self.known(world, start).is_some() {
             return None;
         }
-        let is_same = |(pos, stamp): &(ChunkPos, Option<u64>)| world.chunk(*pos).map(|c| c.stamp()) == *stamp;
-        if let Some(stamps) = self.last.remove(&start).filter(|stamps| stamps.iter().all(is_same)) {
-            self.now.insert(start, stamps);
-            return None;
-        }
-        match survey(world, start) {
+        let mut beside = None;
+        let is_known = |p| {
+            beside = self.known(world, p);
+            beside.is_some()
+        };
+        match survey_until(world, start, is_known) {
             Ok(room) => Some(room),
             Err(cells) => {
                 // It's quick to find out again if it's only that one.
-                let stamps = if cells.len() > 1 { looked_at(world, &cells) } else { None };
-                stamps.map(|stamps| self.now.insert(start, stamps));
+                if cells.len() > 1
+                    && let Some(mut stamps) = looked_at(world, &cells)
+                {
+                    // It's only as sure as what that's beside.
+                    let more = beside.map_or(&[][..], |i| &self.all[&i].stamps);
+                    let more: Vec<_> = more.iter().filter(|s| !stamps.contains(s)).copied().collect();
+                    stamps.extend(more);
+                    if stamps.len() > MOST_CHUNKS {
+                        return None;
+                    }
+                    self.last = self.last.wrapping_add(1);
+                    cells.iter().for_each(|p| _ = self.of.insert(*p, self.last));
+                    self.all.insert(self.last, NoRoom { cells, stamps, unasked: 0 });
+                }
                 None
             }
         }
     }
 
-    /// Forget those that weren't asked for since this was last called.
+    /// The one that a cell is in, if it's still the same.
+    fn known(&mut self, world: &World, p: IVec3) -> Option<u32> {
+        let i = *self.of.get(&p)?;
+        let known = self.all.get_mut(&i).expect("cells are forgotten with it");
+        // Nothing changes until it's `pass`ed.
+        if known.unasked > 0 && !known.is_same(world) {
+            self.forget(i);
+            return None;
+        }
+        known.unasked = 0;
+        Some(i)
+    }
+
+    fn forget(&mut self, i: u32) {
+        let Some(old) = self.all.remove(&i) else { return };
+        for p in old.cells.iter().filter(|p| self.of.get(p) == Some(&i)).collect::<Vec<_>>() {
+            self.of.remove(p);
+        }
+    }
+
+    /// Some time went by. Forget those that weren't asked for in a while.
     pub(super) fn pass(&mut self) {
-        self.last = std::mem::take(&mut self.now);
+        self.all.values_mut().for_each(|known| known.unasked += 1);
+        let old: Vec<_> = self.all.iter().filter(|(_, known)| known.unasked > KEPT).map(|(i, _)| *i).collect();
+        old.into_iter().for_each(|i| self.forget(i));
+    }
+}
+
+impl NoRoom {
+    /// Whether nothing changed around it since.
+    fn is_same(&self, world: &World) -> bool {
+        self.stamps.iter().all(|(pos, stamp)| world.chunk(*pos).map(|c| c.walls()) == *stamp)
     }
 }
 
@@ -481,6 +554,13 @@ mod tests {
     }
 
     #[test]
+    fn plants_are_no_walls() {
+        assert!(is_same_wall(Block::Shrub, Block::Air) && is_same_wall(Block::Moss, Block::Needles));
+        assert!(!is_same_wall(Block::Planks, Block::Air) && !is_same_wall(Block::Door, Block::OpenDoor));
+        assert!(!is_same_wall(Block::Planks, Block::Slab));
+    }
+
+    #[test]
     fn where_there_was_no_room_there_is_one_once_its_built() {
         let mut world = made::world(1, 2);
         let middle = world.prepare(0, 0).floor().as_ivec3() + IVec3::Y * 20;
@@ -494,9 +574,40 @@ mod tests {
             no_rooms.pass();
             assert!(no_rooms.survey(&world, middle).is_none());
         }
-        assert!(no_rooms.now.contains_key(&middle), "it's not kept");
+        assert!(no_rooms.of.contains_key(&middle), "it's not kept");
+        assert!(no_rooms.of.contains_key(&(middle + IVec3::X)), "nor is what's beside it");
         sides.into_iter().for_each(|c| world.set(middle + c, Block::Planks));
         no_rooms.pass();
         assert_eq!(no_rooms.survey(&world, middle).map(|room| room.cells.len()), Some(27));
+    }
+
+    #[test]
+    fn what_opens_into_no_room_is_none_until_its_closed() {
+        let mut world = made::world(1, 2);
+        world.prepare(0, 0);
+        // A passage that's too long for a room.
+        let start = IVec3::new(-26, made::GROUND + 40, 4);
+        let long = MAX_ROOM as i32 / 9 + 10;
+        for (x, y, z) in cells(-2, 3).map(|c| (c.x, c.y, c.z)).filter(|c| c.0 == 0) {
+            let is_wall = y.abs() == 2 || z.abs() == 2;
+            (-1..=long)
+                .for_each(|x| world.set(start + IVec3::new(x, y, z), if is_wall { Block::Planks } else { Block::Air }));
+        }
+        let end = |world: &mut World, x: i32| {
+            let sides = cells(-1, 2).filter(|c| c.x == 0);
+            sides.for_each(|c| world.set(start + c + IVec3::X * x, Block::Planks));
+        };
+        end(&mut world, -1);
+        let mut no_rooms = NoRooms::default();
+        no_rooms.pass();
+        assert!(no_rooms.survey(&world, start + IVec3::X * (long - 1)).is_none());
+        assert!(!no_rooms.of.contains_key(&start), "that's too far");
+        assert!(no_rooms.survey(&world, start).is_none());
+        let beside = no_rooms.of[&start];
+        assert!(no_rooms.all[&beside].cells.len() < MAX_ROOM / 2, "it stopped where it's known");
+        // That wall is far from where it was asked first.
+        end(&mut world, 12);
+        no_rooms.pass();
+        assert_eq!(no_rooms.survey(&world, start).map(|room| room.cells.len()), Some(12 * 9));
     }
 }

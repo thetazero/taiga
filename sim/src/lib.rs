@@ -181,7 +181,7 @@ pub use waypoints::{MAX_NAME, Sign, Waypoint};
 pub use world::World;
 
 use crate::hash::HashSet;
-use crate::places::{Places, same};
+use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
 use crate::ways::WaysNow;
 use glam::{IVec2, IVec3};
@@ -780,9 +780,10 @@ impl Sim {
             Warm { pos, heat: candle.heat(), flame, smoke: candle.smoke(), in_burrow: false }
         });
         let torches = torches.chain(on_tables);
-        let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(|a| {
+        let burrows: PlaceSet<IVec3> = self.animals.burrows.iter().flat_map(|b| b.way.iter().copied()).collect();
+        let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
-            let in_burrow = self.animals.burrows.iter().any(|b| b.way.iter().any(|&p| same(p, pos)));
+            let in_burrow = burrows.contains(&pos);
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
         let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
