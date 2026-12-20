@@ -468,15 +468,18 @@ fn the_worst_storms_can_be_waited_out() {
 }
 
 #[test]
-fn winter_takes_the_berries() {
+fn frost_takes_the_berries() {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
-    sim.time = WINTER - 1.0;
     settle(&mut sim);
     run(&mut sim, 0.5);
     let feet = sim.player.pos.floor().as_ivec3();
     let mut around = (0..96 * 96 * 80).map(|i| feet + IVec3::new(i % 96 - 48, i / 9216 - 40, i / 96 % 96 - 48));
     let p = around.find(|p| sim.world.at(*p).is_some_and(Block::is_ripe_bush)).expect("there are some");
+    // Deep in winter.
+    sim.time = WINTER + 5.0 * DAY;
+    let mut sim = common::load(&sim.save(), 4).unwrap();
+    settle(&mut sim);
     run(&mut sim, 3.0);
     assert!(sim.world.at(p).is_some_and(|b| b.is_bush() && !b.is_ripe_bush()));
 }

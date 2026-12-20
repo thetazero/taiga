@@ -673,6 +673,38 @@ mod tests {
     }
 
     #[test]
+    fn plants_grow_the_same_whether_someone_stays_or_leaves() {
+        let mut sim = settled();
+        let bush = |sim: &Sim| {
+            let mut bushes = sim.world.forage.plants.values().flatten().filter(|g| g.block.is_ripe_bush());
+            bushes.find(|g| sim.world.at(g.p) == Some(g.block)).unwrap().p
+        };
+        let p = bush(&sim);
+        let pos = ChunkPos::of_block(p.x, p.z);
+        sim.world.eat(p, false);
+        let grown = |sim: &Sim| {
+            let (soils, bitten) = (&sim.world.soils[&pos], sim.world.forage.bitten[&p].1);
+            soils.grow(Grown::default(), bitten, &plants::BERRIES.at(p), Some(1.0), 1.0).grown
+        };
+        // Who stays sees each minute of a day, and who leaves only comes back after it.
+        let save = sim.save();
+        for _ in 0..16 {
+            sim.time += 60.0;
+            sim.tick(&crate::Input::default());
+            sim.world.know_soils(&[pos]);
+        }
+        let mut left = crate::made::load(&save, 4).unwrap();
+        left.time = sim.time;
+        let mut left = crate::made::load(&left.save(), 4).unwrap();
+        while !left.world.is_settled() {
+            left.tick(&crate::Input::default());
+        }
+        left.world.know_soils(&[pos]);
+        let (stayed, left) = (grown(&sim), grown(&left));
+        assert!(stayed > 0.1 && (stayed - left).abs() < 0.05, "{stayed} {left}");
+    }
+
+    #[test]
     fn wild_stubble_grows_back_unless_it_is_dug_up() {
         let mut sim = settled();
         let mut shrubs = sim.world.forage.plants.values().flatten().filter(|g| g.block == Block::Shrub);

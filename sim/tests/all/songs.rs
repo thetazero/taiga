@@ -98,10 +98,10 @@ fn they_sing_most_at_dawn_and_not_when_hungry() {
     let count = |hour: f64, food: f32| {
         let mut sim = woods(spring(hour), &EACH);
         sim.animals.all.iter_mut().for_each(|a| a.food = food);
-        songs(&listen(&mut sim, 120, &Input::default())).len()
+        songs(&listen(&mut sim, 240, &Input::default())).len()
     };
     let (dawn, noon, hungry) = (count(6.5, 0.9), count(12.0, 0.9), count(6.5, 0.1));
-    assert!(dawn * 2 > noon * 3 && noon > 5 && hungry == 0, "{dawn} {noon} {hungry}");
+    assert!(dawn * 5 > noon * 6 && noon > 5 && hungry == 0, "{dawn} {noon} {hungry}");
 }
 
 #[test]

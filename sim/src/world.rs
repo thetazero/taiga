@@ -5,7 +5,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::courses::Courses;
 use crate::forage::Forage;
-use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
+use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::grass::Cut;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
@@ -196,9 +196,6 @@ const SURVEYS: usize = 2;
 const WIDE: usize = 15;
 const WIDE_REACH: i32 = 3;
 
-/// How high the trees are that a clearing is without, in blocks.
-const SMALLEST: i32 = 3;
-
 /// Whether it's flat around a column, without trees, and most of it is grass.
 fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
     let is_grass = |dx: i32, dz: i32| land.top(x + dx, z + dz).1.is_grassy();
@@ -206,9 +203,8 @@ fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
     let y = land.ground(x, z);
     let flat = (-4..=4).all(|dx| (-4..=4).all(|dz| (land.ground(x + dx, z + dz) - y).abs() <= 1));
     let cell = |v: i32| v.div_euclid(TREE_CELL);
-    // What only just grew from a sapling doesn't count, as that didn't.
-    let is_small = |t: &Tree| t.species != Species::Dead && t.height < SMALLEST;
-    let free = |x: i32, z: i32| land.tree(x, z).is_none_or(|t| is_small(&t));
+    // Only of those that were always there. What grew since doesn't count, or people would wake up elsewhere once it's high.
+    let free = |x: i32, z: i32| land.grown_tree(x, z).is_none();
     let open = || (-3..=3).all(|dx| (-3..=3).all(|dz| free(cell(x) + dx, cell(z) + dz)));
     flat && is_grass(0, 0) && open() && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
 }

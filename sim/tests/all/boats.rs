@@ -732,7 +732,7 @@ fn rats_swim(out: f32, bank: i32) {
         let far = (rat.pos - boat.pos).with_y(0.0).length();
         assert!(left(&sim) == before || far < 2.0, "it ate from {far} blocks away");
     }
-    let dug = ground.iter().filter(|p| sim.world.at(**p) != Some(Block::Dirt)).count();
+    let dug = ground.iter().filter(|p| !matches!(sim.world.at(**p), Some(Block::Dirt | Block::Grass))).count();
     assert_eq!(dug, 0, "{out} {bank}");
     assert!(left(&sim) < 5, "{out} {bank}: {:?}", sim.animals.all[0].pos - middle.as_vec3().into());
 }

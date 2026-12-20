@@ -322,7 +322,13 @@ impl ChunkManager {
         let gone: Vec<_> = self.loaded.keys().copied().filter(|pos| !self.stays(centers, pos)).collect();
         gone.iter().for_each(|pos| self.evict(pos));
         for pos in std::mem::take(&mut self.noted) {
-            if !self.is_loaded(&pos) {
+            if self.is_loaded(&pos) {
+                continue;
+            }
+            if self.stays(centers, &pos) {
+                // It's about to be loaded, as around players of a game that was just loaded.
+                self.noted.insert(pos);
+            } else {
                 self.events.push(ChunkEvent::Noted { pos, changed: self.is_changed(&pos) });
             }
         }
