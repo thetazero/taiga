@@ -51,7 +51,7 @@ impl Block {
     fn is_wild(self) -> bool {
         (self == Block::Air || self.is_water() || self.is_frozen())
             || (self.lying_snow().is_some() && self != Block::PackedSnow)
-            || (self.is_plant() && !self.is_crop())
+            || (self.is_plant() && !self.is_crop() && self.lone().is_none())
             || self.is_dug_out()
             || matches!(self, Block::Lodge | Block::Branches | Block::Stump)
     }

@@ -1,6 +1,6 @@
 use crate::chairs::SEAT;
 use crate::torches::TorchKind;
-use crate::{COALS, FADES};
+use crate::{COALS, FADES, Item};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -217,6 +217,10 @@ blocks! {
     IronNugget = "loose iron nugget",
     /// Fallen from trees. On snow that's less than a block, they're in the cell above, but lie on it.
     Sticks = "sticks",
+    /// One of either, put there by a player. Another makes it `Pebbles` or `Sticks`. The items are `Item::Rock` and
+    /// `Item::Stick`.
+    LoneRock = "lone rock",
+    LoneStick = "lone stick",
     /// Less than a full block of snow. In order, as are those of packed snow.
     Snow1 = "snow layer",
     Snow2 = "2 snow layers",
@@ -1454,6 +1458,8 @@ impl Block {
                     | Block::CopperNugget
                     | Block::IronNugget
                     | Block::Sticks
+                    | Block::LoneRock
+                    | Block::LoneStick
             )
             || self.is_spun()
             || self.is_sapling()
@@ -1502,6 +1508,30 @@ impl Block {
     /// Rocks, nuggets or sticks lying on the ground.
     pub fn is_litter(self) -> bool {
         matches!(self, Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Sticks)
+            || self.lone().is_some()
+    }
+
+    /// The item that was put on the ground, if it's a single one.
+    pub(crate) fn lone(self) -> Option<Item> {
+        match self {
+            Block::LoneRock => Some(Item::Rock),
+            Block::LoneStick => Some(Item::Stick),
+            _ => None,
+        }
+    }
+
+    /// What a single rock or stick becomes when another is put there.
+    pub(crate) fn with_another(self) -> Option<Self> {
+        match self {
+            Block::LoneRock => Some(Block::Pebbles),
+            Block::LoneStick => Some(Block::Sticks),
+            _ => None,
+        }
+    }
+
+    /// Whether it lies on top of snow that's less than a block, in the cell above, and comes down when what's under it goes.
+    pub(crate) fn lies_on_snow(self) -> bool {
+        matches!(self, Block::Sticks | Block::Pebbles) || self.lone().is_some()
     }
 
     /// Whether snow lies around it, in the same cell. It also falls past it, unless it `has_step`. Sticks it buries for good.
