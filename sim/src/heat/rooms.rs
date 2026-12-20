@@ -588,7 +588,7 @@ mod tests {
         // A passage that's too long for a room.
         let start = IVec3::new(-26, made::GROUND + 40, 4);
         let long = MAX_ROOM as i32 / 9 + 10;
-        for (x, y, z) in cells(-2, 3).map(|c| (c.x, c.y, c.z)).filter(|c| c.0 == 0) {
+        for (_, y, z) in cells(-2, 3).map(|c| (c.x, c.y, c.z)).filter(|c| c.0 == 0) {
             let is_wall = y.abs() == 2 || z.abs() == 2;
             (-1..=long)
                 .for_each(|x| world.set(start + IVec3::new(x, y, z), if is_wall { Block::Planks } else { Block::Air }));

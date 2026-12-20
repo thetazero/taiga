@@ -487,7 +487,7 @@ mod tests {
         for turn in 0..33 * turns {
             time += TURN;
             if turn % 4 == 0 {
-                regions.pass_step(time);
+                regions.pass_step(&regions.next_step(time).work_out());
             }
             let days = (TURN / DAY) as f32;
             let forecast = Forecast::new(1, time);
