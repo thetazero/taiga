@@ -14,8 +14,8 @@ use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
-    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, HOTBAR, Inventory, Item,
-    Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
+    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
+    Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -46,7 +46,7 @@ pub enum Screen {
 impl Screen {
     /// Whether the player is in the world, rather than its being only the view behind this.
     pub fn is_in_world(&self) -> bool {
-        !matches!(self, Screen::Menu(menu) if !matches!(menu.page(), Page::Paused | Page::Settings { paused: true } | Page::Controls { paused: true }))
+        !matches!(self, Screen::Menu(menu) if !matches!(menu.page(), Page::Paused | Page::Settings { paused: true } | Page::Controls { paused: true } | Page::Character { paused: true }))
     }
 }
 
@@ -150,6 +150,16 @@ impl Painter {
         }
     }
 
+    /// A player, turned this far around, with their middle here, and a block this big.
+    pub fn figure(&mut self, character: &Character, worn: &Inventory, middle: Vec2, around: f32, scale: f32) {
+        let turn = Mat3::from_rotation_x(0.15) * Mat3::from_rotation_y(around);
+        self.solid(&figure::faces(character, worn), middle, turn, scale, [255; 3]);
+        // On top of all else, so not through the back of the head.
+        if around.cos() > 0.0 {
+            self.solid(&figure::eyes(), middle, turn, scale, [255; 3]);
+        }
+    }
+
     pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Color) {
         self.boxed(Vec2::new(x, y), Vec2::new(w, h), None, color);
     }
@@ -202,8 +212,15 @@ impl Painter {
     }
 }
 
-/// `told` is what's told about what's looked at.
-pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, told: Option<String>) -> Vec<Vertex> {
+/// `named` is what other players are called and where that goes, and `told` is what's told about what's looked at.
+pub fn paint(
+    sim: &Sim,
+    screen: &Screen,
+    size: (u32, u32),
+    view_proj: &Mat4,
+    named: &[(Vec3, String)],
+    told: Option<String>,
+) -> Vec<Vertex> {
     let layout = Layout { chest: sim.open_chest.is_some(), ..Layout::new(size) };
     let mut ui = Painter::new(size);
     if let Screen::Menu(menu) = screen
@@ -215,6 +232,9 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
     let open = if let Screen::Inventory(open) = screen { Some(open) } else { None };
     let is_up = sim.sleep.is_none() && sim.is_up();
     let is_aiming = is_up && matches!(screen, Screen::Playing);
+    if sim.sleep.is_none() {
+        names(&mut ui, view_proj, named);
+    }
     if let Some(sleep) = &sim.sleep {
         // Their eyes fall shut, almost.
         let shut = (sleep.time / SHUT).min(1.0);
@@ -272,6 +292,23 @@ pub fn paint(sim: &Sim, screen: &Screen, size: (u32, u32), view_proj: &Mat4, tol
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
     }
     ui.out
+}
+
+/// Each in the middle over whoever has it.
+fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, String)]) {
+    for (at, name) in named {
+        let Some((at, _)) = on_screen(view_proj, ui.size, *at) else { continue };
+        let width = name.chars().count() as f32 * LETTER;
+        let corner = (at - Vec2::new(width / 2.0, LETTER)).round();
+        ui.rect(corner.x - 3.0, corner.y - 2.0, width + 6.0, LETTER + 4.0, [10, 14, 18, 110]);
+        ui.text(corner.x, corner.y, name, WHITE);
+    }
+}
+
+/// Where a point of the world is on a screen of this size, and how deep. Behind the eye, it's nowhere.
+fn on_screen(view_proj: &Mat4, size: Vec2, p: Vec3) -> Option<(Vec2, f32)> {
+    let p = *view_proj * p.extend(1.0);
+    (p.w > 0.01).then(|| (Vec2::new(p.x / p.w + 1.0, 1.0 - p.y / p.w) / 2.0 * size, p.z / p.w))
 }
 
 /// Like `9:59`.
@@ -430,13 +467,8 @@ fn outline_litter(ui: &mut Painter, eye: Point, litter: Litter, view_proj: &Mat4
 
 /// A line between two points in the world.
 fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
-    let size = ui.size;
-    let on_screen = |p: Vec3| {
-        let p = *view_proj * p.extend(1.0);
-        // Behind the eye, there's no such point on the screen.
-        (p.w > 0.01).then(|| (Vec2::new(p.x / p.w + 1.0, 1.0 - p.y / p.w) / 2.0 * size, p.z / p.w))
-    };
-    if let (Some((a, depth_a)), Some((b, depth_b))) = (on_screen(a), on_screen(b)) {
+    let [a, b] = [a, b].map(|p| on_screen(view_proj, ui.size, p));
+    if let (Some((a, depth_a)), Some((b, depth_b))) = (a, b) {
         ui.line([a, b], [depth_a, depth_b], 1.0, [0, 0, 0, 150]);
     }
 }
@@ -847,7 +879,7 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
     for i in HOTBAR..SLOTS {
         slot(ui, seen, layout, i, Some(open));
     }
-    clothes(ui, seen, layout, open);
+    clothes(ui, &sim.character, seen, layout, open);
     if sim.inventory.on_cursor().is_some() {
         // The cursor is on the middle of its picture.
         let at = (open.cursor / layout.scale).round() - Vec2::new(12.0, 10.0);
@@ -882,14 +914,11 @@ fn inventory(ui: &mut Painter, sim: &Sim, seen: &Inventory, layout: &Layout, ope
 const FIGURE: Vec2 = Vec2::new(60.0, CLOTHES.len() as f32 * SLOT);
 
 /// The player, and the slots of what they wear.
-fn clothes(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
+fn clothes(ui: &mut Painter, character: &Character, seen: &Inventory, layout: &Layout, open: &Open) {
     let (panel, size) = layout.clothes_panel();
     ui.boxed(panel, size, None, PANEL);
     let corner = layout.slot(CLOTHES_FROM) - Vec2::new(FIGURE.x, 0.0);
-    let turn = Mat3::from_rotation_x(0.15) * Mat3::from_rotation_y(-0.4);
-    for faces in [figure::faces(seen), figure::eyes()] {
-        ui.solid(&faces, corner + FIGURE / 2.0, turn, 50.0, [255; 3]);
-    }
+    ui.figure(character, seen, corner + FIGURE / 2.0, -0.4, 50.0);
     for i in CLOTHES_FROM..ALL_SLOTS {
         slot(ui, seen, layout, i, Some(open));
     }

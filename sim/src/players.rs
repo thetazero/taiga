@@ -5,6 +5,7 @@
 //! one of them does is written as if there were no others, and done for each with `Sim::each`. What's about all of them
 //! goes by `Sim::everyone`, or by who's the `nearest`.
 
+use crate::animals::is_clear;
 use crate::body::GAP;
 use crate::chunk::HEIGHT;
 use crate::hands::Use;
@@ -12,7 +13,9 @@ use crate::heat::Here;
 use crate::ladders::Hold;
 use crate::player::Input;
 use crate::sleds::Puller;
-use crate::{ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals};
+use crate::{
+    Character, ChunkPos, Flat, Hands, Inventory, Line, OpenChest, Player, Point, Sim, Sleep, Vitals, Waypoint, vitals,
+};
 use glam::{IVec2, IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -108,6 +111,7 @@ macro_rules! own {
 
 own! {
     id: PlayerId = UNNAMED,
+    character: Character = Character::default(),
     player: Player = Player::at(Vec3::ZERO),
     vitals: Vitals = Vitals::default(),
     since_hurt: f32 = f32::MAX,
@@ -143,6 +147,7 @@ own! {
 #[derive(Clone, Copy)]
 pub struct Someone<'a> {
     pub id: PlayerId,
+    pub character: &'a Character,
     pub player: &'a Player,
     pub inventory: &'a Inventory,
     pub hands: &'a Hands,
@@ -161,10 +166,10 @@ fn is_up(is_dead: bool, won: bool, player: &Player) -> bool {
 
 impl Person {
     fn seen(&self) -> Someone<'_> {
-        let Self { id, player, inventory, hands, line, sleep, doing, .. } = self;
+        let Self { id, character, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
         let is_up = is_up(is_dead, self.won, player);
-        Someone { id: *id, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
+        Someone { id: *id, character, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
     }
 }
 
@@ -172,6 +177,7 @@ impl Person {
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Look {
     id: PlayerId,
+    character: Character,
     player: Player,
     hands: Hands,
     inventory: Inventory,
@@ -183,11 +189,12 @@ pub(crate) struct Look {
 
 impl Look {
     fn of(someone: Someone) -> Self {
-        let Someone { id, player, inventory, hands, line, sleep, is_up, is_dead, .. } = someone;
+        let Someone { id, character, player, inventory, hands, line, sleep, is_up, is_dead, .. } = someone;
         let player_spectates = player.is_spectating();
         let (player, hands, inventory) = (player.clone(), hands.clone(), inventory.shown());
         Self {
             id,
+            character: character.clone(),
             player,
             hands,
             inventory,
@@ -204,10 +211,10 @@ impl Look {
 
     /// Someone of whom no more than this is known.
     pub fn person(self) -> Person {
-        let Self { id, player, hands, inventory, line, sleep, is_dead, won } = self;
+        let Self { id, character, player, hands, inventory, line, sleep, is_dead, won } = self;
         // It isn't told of what.
         let death = is_dead.then_some(vitals::FROZE);
-        Person { player, hands, inventory, line, sleep, death, won, ..Person::new(id, Vec3::ZERO) }
+        Person { character, player, hands, inventory, line, sleep, death, won, ..Person::new(id, Vec3::ZERO) }
     }
 }
 
@@ -224,9 +231,20 @@ impl Sim {
 
     /// The one whose turn it is.
     pub fn me(&self) -> Someone<'_> {
-        let Self { id, player, inventory, hands, line, sleep, doing, .. } = self;
+        let Self { id, character, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
-        Someone { id: *id, player, inventory, hands, line, sleep, is_up: self.is_up(), is_dead, input: doing }
+        Someone {
+            id: *id,
+            character,
+            player,
+            inventory,
+            hands,
+            line,
+            sleep,
+            is_up: self.is_up(),
+            is_dead,
+            input: doing,
+        }
     }
 
     /// Everyone who ever played here, where they are or were when they left, and what they have.
@@ -252,6 +270,11 @@ impl Sim {
 
     pub fn someone(&self, id: PlayerId) -> Option<Someone<'_>> {
         self.everyone().find(|p| p.id == id)
+    }
+
+    /// Whether nothing solid is between two points.
+    pub fn is_clear(&self, from: Point, to: Point) -> bool {
+        is_clear(&self.world, from, to)
     }
 
     /// Who's the closest to a point.

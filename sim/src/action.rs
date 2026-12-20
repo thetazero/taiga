@@ -5,7 +5,7 @@
 use crate::hands::Use;
 use crate::places::same;
 use crate::players::{Motion, Step};
-use crate::{CHEST_FROM, CHEST_SLOTS, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
+use crate::{CHEST_FROM, CHEST_SLOTS, Character, Input, Inventory, RECIPES, Sign, Sim, Waypoint};
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
 
@@ -44,6 +44,8 @@ pub enum Action {
     /// Leave the body behind to look around the world, or go back to it.
     Spectate,
     CarryOn,
+    /// Look like this from now on, and be called that.
+    Become(Character),
     AddWaypoint(Waypoint),
     /// Which one, and what's on it now.
     SetSign(usize, Sign),
@@ -185,6 +187,7 @@ impl Sim {
                 self.inventory.clear_cursor();
                 self.open_chest = None;
             }
+            Action::Become(ref character) => self.character = character.checked(),
             Action::AddWaypoint(ref waypoint) => {
                 let mut added = Waypoint { name: String::new(), ..*waypoint };
                 added.rename(&waypoint.name);

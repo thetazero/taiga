@@ -6,7 +6,7 @@ use crate::fishing;
 use crate::held::{self, Held, Pose};
 use crate::light::Lights;
 use crate::mesh::{Lit, Vertex, add_box};
-use crate::textures::{CLOTH, FUR, TANNED, WARM_FUR};
+use crate::textures::{self, FUR, TANNED, WARM_FUR};
 use crate::thermal;
 use glam::{Mat3, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
@@ -72,7 +72,7 @@ pub fn paint(sim: &Sim, lights: &Lights, wider: f32, t: f32) -> Vec<Vertex> {
         Some(WARM_FUR) => (0.096, WARM_FUR),
         Some(TANNED) => (0.088, TANNED),
         Some(worn) => (0.082, worn),
-        None => (0.078, CLOTH),
+        None => (0.078, textures::cloth(sim.character.shirt)),
     };
     // It may have been the last piece.
     let eats = |off_hand: bool, item: Option<Item>| {
@@ -323,7 +323,8 @@ mod tests {
         items.push(None);
         for held in items {
             for aim in [0.0, 1.0] {
-                for sleeve in [(0.075, crate::textures::CLOTH), (0.1, crate::textures::CLOTH)] {
+                let cloth = textures::cloth(Default::default());
+                for sleeve in [(0.075, cloth), (0.1, cloth)] {
                     let mut out = Vec::new();
                     paint_arm(&mut out, held, sleeve, lit, Moves { aim, ..Moves::default() });
                     let found = flicker::find_from_above(&out);
