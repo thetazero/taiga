@@ -39,6 +39,9 @@ fn is_away(kind: Kind, pos: ChunkPos, time: f64) -> bool {
     kind.species().migrates && !geese::winters_here(middle) && geese::share(time) <= middle.luck(0x5317)
 }
 
+/// How many geese come back together, at most.
+const FLOCK: usize = 15;
+
 /// The animals of a whole world that's being played.
 pub struct Populations {
     land: Arc<Land>,
@@ -148,7 +151,7 @@ impl Populations {
     }
 
     /// Let time pass on land that isn't loaded.
-    fn pass(&mut self, time: f64) -> Vec<Head> {
+    fn pass(&mut self, time: f64, all: &[Animal]) -> Vec<Head> {
         let Some(regions) = &mut self.regions else { return Vec::new() };
         let last = self.time.get_or_insert(time);
         // As after loading an older save.
@@ -160,8 +163,12 @@ impl Populations {
             return Vec::new();
         }
         *last += step;
+        let mut here = HashMap::default();
+        let real = all.iter().filter(|a| is_wild(a)).map(|a| a.herd).chain(self.waiting.iter().map(|h| h.herd));
+        real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
+        regions.count_here(&here);
         regions.pass_step(time);
-        regions.arrivals(is_number)
+        regions.arrivals(|kind, pos| is_number(kind) && !is_away(kind, pos, time))
     }
 }
 
@@ -229,7 +236,7 @@ impl Sim {
         if !self.world.waits {
             self.populations.prepare(&self.world.chunks);
         }
-        let arrived = self.populations.pass(self.time);
+        let arrived = self.populations.pass(self.time, &self.animals.all);
         self.populations.waiting.extend(arrived);
         let Populations { regions, changed, left, waiting, new, loading, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
@@ -276,10 +283,10 @@ impl Sim {
             // Always in the same order.
             back.sort_unstable_by_key(|pos| (pos.x, pos.z));
             for pos in back {
-                let (geese, others) =
+                let (geese, others): (Vec<_>, Vec<_>) =
                     regions.join(pos, |k| k.species().migrates).into_iter().partition(|h| h.kind == Kind::Goose);
-                flocks.push(geese);
-                waiting.extend::<Vec<_>>(others);
+                flocks.extend(geese.chunks(FLOCK).map(<[Head]>::to_vec));
+                waiting.extend(others);
             }
         }
         let waiting = std::mem::take(waiting);

@@ -27,6 +27,7 @@ impl Regions {
             size: herd.size,
             route: herd.route.iter().map(|&r| self.firsts[r as usize]).collect(),
             along: herd.along as u32,
+            spot: Some(herd.spot as u32),
         });
         let mut real: Vec<_> = self.real.iter().map(|&i| i as u32).collect();
         real.sort_unstable();
@@ -58,9 +59,16 @@ impl Regions {
             let route: Option<Vec<_>> = herd.route.iter().map(|&chunk| of(swims, chunk)).collect();
             // Where the way that it went is gone, it finds another.
             let (route, along) = route.map_or((vec![at], 0), |route| (route, herd.along as usize));
-            Some(Herd { kind, tag: herd.tag, size: herd.size, route, along })
+            let spot = herd.spot.map(|spot| spot as usize).filter(|spot| *spot < self.fits.len());
+            Some((Herd { kind, tag: herd.tag, size: herd.size, route, along, spot: 0, from: 0, here: 0 }, spot))
         });
-        self.herds = herds.collect();
+        let herds: Vec<_> = herds.collect();
+        self.herds.clear();
+        for (mut herd, spot) in herds {
+            herd.spot = spot.unwrap_or_else(|| self.find_spot(herd.kind, herd.at()));
+            herd.from = herd.spot;
+            self.herds.push(herd);
+        }
         for (at, _) in &regions {
             self.all[*at].has = [0.0; ALL];
         }
@@ -104,6 +112,7 @@ mod tests {
         again.restore(&world.saved());
         assert_eq!([HARE, DEER].map(|k| again.count(k)), [HARE, DEER].map(|k| world.count(k)));
         assert_eq!((again.herds[0].tag, &again.herds[0].route), (world.herds[0].tag, &vec![7, 8]));
+        assert_eq!(again.herds[0].spot, world.herds[0].spot);
         assert!((again.left(pos, Food::Grass).unwrap() - world.left(pos, Food::Grass).unwrap()).abs() < 1e-5);
         assert!(again.is_real(pos) && again.load(pos, |_| true).is_empty(), "they're real already");
     }

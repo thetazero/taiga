@@ -267,8 +267,8 @@ saved! {
     }
     /// How much there is of each food, of all that there can be, and how many animals, in the region with this chunk.
     SavedRegion { chunk: u32, swims: bool, food: Vec<f32>, animals: Vec<f32>, }
-    /// It goes through the regions with these chunks.
-    SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, }
+    /// It goes through the regions with these chunks, and is around `spot`.
+    SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, spot: Option<u32>, }
     SavedHead { kind: Name, pos: DVec2, herd: Option<u32>, grown: f32, }
     /// What a dragon killed and hasn't eaten yet: which of `State::animals` that is, and how it has it.
     SavedKill { animal: u32, grip: Name, }

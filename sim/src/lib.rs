@@ -59,6 +59,7 @@ pub mod hardcore;
 pub mod hash;
 pub mod heading;
 pub mod heat;
+mod herding;
 pub mod house;
 pub mod ice;
 pub mod iron;
