@@ -3,7 +3,7 @@
 //!
 //! Nothing here knows the season, or whether someone planted it.
 
-use crate::chunk::{ChunkPos, HEIGHT};
+use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::{Block, DAY, World};
 use glam::IVec3;
 
@@ -124,27 +124,57 @@ impl Growth {
 /// How far around a plant trees shade it, in blocks.
 const SHADED_FROM: i32 = 3;
 
-impl World {
-    /// How much of the sky around a plant isn't behind leaves, 0 to 1. `None` if it's under a roof. Only what's right over it
-    /// is one: a house beside it doesn't matter, so that crops grow in a small greenhouse too.
-    pub(crate) fn open_sky(&self, p: IVec3) -> Option<f32> {
-        let over = |x: i32, z: i32, is: fn(Block) -> bool| {
-            let column = self.chunk(ChunkPos::of_block(x, z)).map(|chunk| chunk.under_sky(x, z));
-            let from = (p.y + 1).clamp(0, HEIGHT) as usize;
-            column.is_some_and(|column| column.iter().skip(from).any(|b| is(*b)))
+/// The highest leaves in each column of some land, to look up how much light many plants get.
+pub(crate) struct Canopy {
+    corner: (i32, i32),
+    width: i32,
+    /// Along x, then z. `i32::MIN` if there are none.
+    tops: Vec<i32>,
+}
+
+impl Canopy {
+    /// Over all plants in a square with this corner, this wide.
+    fn over(world: &World, corner: (i32, i32), width: i32) -> Self {
+        let corner = (corner.0 - SHADED_FROM, corner.1 - SHADED_FROM);
+        let width = width + 2 * SHADED_FROM;
+        let columns = (0..width).flat_map(|x| (0..width).map(move |z| (corner.0 + x, corner.1 + z)));
+        let top = |(x, z): (i32, i32)| {
+            let column = world.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z);
+            column.iter().rposition(|b| b.is_leaves()).map(|y| y as i32)
         };
-        if over(p.x, p.z, |b| !b.lets_plants_grow_under()) {
-            return None;
-        }
+        Self { corner, width, tops: columns.map(|c| top(c).unwrap_or(i32::MIN)).collect() }
+    }
+
+    pub fn over_chunk(world: &World, pos: ChunkPos) -> Self {
+        Self::over(world, (pos.x * SIZE, pos.z * SIZE), SIZE)
+    }
+
+    /// How much of the sky around a place isn't behind leaves, 0 to 1.
+    pub fn open(&self, p: IVec3) -> f32 {
         let reach = -SHADED_FROM..=SHADED_FROM;
         let around = reach.clone().flat_map(|x| reach.clone().map(move |z| (x, z)));
-        let around = around.filter(|(x, z)| x * x + z * z <= SHADED_FROM * SHADED_FROM);
         let (mut open, mut all) = (0, 0);
-        for (x, z) in around {
+        for (x, z) in around.filter(|(x, z)| x * x + z * z <= SHADED_FROM * SHADED_FROM) {
+            let (x, z) = (p.x + x - self.corner.0, p.z + z - self.corner.1);
             all += 1;
-            open += i32::from(!over(p.x + x, p.z + z, Block::is_leaves));
+            open += i32::from(self.tops[(x * self.width + z) as usize] <= p.y);
         }
-        Some(open as f32 / all as f32)
+        open as f32 / all as f32
+    }
+}
+
+impl World {
+    /// Whether a roof keeps daylight from a plant. Only what's right over it is one: a house beside it doesn't matter, so that crops
+    /// grow in a small greenhouse too.
+    pub(crate) fn is_in_the_dark(&self, p: IVec3) -> bool {
+        let column = self.chunk(ChunkPos::of_block(p.x, p.z)).map(|chunk| chunk.under_sky(p.x, p.z));
+        let from = (p.y + 1).clamp(0, HEIGHT) as usize;
+        column.is_some_and(|column| column.iter().skip(from).any(|b| !b.lets_plants_grow_under()))
+    }
+
+    /// How much of the sky around a plant isn't behind leaves, 0 to 1. `None` if it's under a roof.
+    pub(crate) fn open_sky(&self, p: IVec3) -> Option<f32> {
+        (!self.is_in_the_dark(p)).then(|| Canopy::over(self, (p.x, p.z), 1).open(p))
     }
 }
 
@@ -194,5 +224,30 @@ mod tests {
             growth.pass(&needs, 5.0, OPEN, 1.0, needs.days * DAY as f32 + 1.0);
             assert_eq!(growth, Growth { grown: 1.0, chill: 0.0 });
         }
+    }
+
+    #[test]
+    fn only_leaves_that_are_higher_and_near_shade_a_plant() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::new(8, 200, 8);
+        let mut sky = |at: IVec3, block: Block| {
+            let before = world.at(at).unwrap();
+            world.put(at, block);
+            let open = world.open_sky(p);
+            assert_eq!(
+                open,
+                (!world.is_in_the_dark(p)).then(|| Canopy::over_chunk(&world, ChunkPos::new(0, 0)).open(p))
+            );
+            world.put(at, before);
+            open
+        };
+        let some = 28.0 / 29.0;
+        assert_eq!(sky(p + IVec3::new(2, 5, 0), Block::SpruceLeaves), Some(some));
+        assert_eq!(sky(p + IVec3::Y * 5, Block::SpruceLeaves), Some(some));
+        assert_eq!(sky(p + IVec3::new(4, 5, 0), Block::SpruceLeaves), Some(1.0));
+        assert_eq!(sky(p + IVec3::new(2, 5, 0), Block::Planks), Some(1.0), "a house beside it");
+        assert_eq!([Block::Glass, Block::Window, Block::Ice].map(|b| sky(p + IVec3::Y * 5, b)), [Some(1.0); 3]);
+        assert_eq!(sky(p + IVec3::Y * 5, Block::Planks), None);
     }
 }

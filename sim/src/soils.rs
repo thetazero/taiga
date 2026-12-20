@@ -1,10 +1,10 @@
 //! How warm the soil in loaded chunks was over the last year, so that what grows there can catch up at any time. Before a
 //! chunk was loaded, that follows from the weather then.
 
-use crate::World;
 use crate::chunk::ChunkPos;
 use crate::climate::YEAR;
 use crate::plants::{Growth, Needs};
+use crate::{DAY, World};
 use std::collections::VecDeque;
 
 /// Turns are added up until they're this long, in seconds.
@@ -54,6 +54,22 @@ impl Soils {
         self.0.back().map(|last| last.ended)
     }
 
+    /// When something that began to grow at some time was full-grown, if it's by now. Frost doesn't matter.
+    pub fn done(&self, from: f64, needs: &Needs, sky: Option<f32>) -> Option<f64> {
+        let mut left = needs.days * DAY as f32;
+        let first = self.0.partition_point(|span| span.ended <= from);
+        self.0.range(first..).find_map(|span| {
+            let seconds = span.seconds.min((span.ended - from) as f32);
+            let speed = needs.speed(span.soil, sky, 1.0);
+            let more = speed * seconds;
+            if more < left || speed <= 0.0 {
+                left -= more;
+                return None;
+            }
+            Some(span.ended - f64::from(seconds - left / speed))
+        })
+    }
+
     /// What becomes of a plant that was this far along at some time.
     pub fn grow(&self, mut growth: Growth, from: f64, needs: &Needs, sky: Option<f32>, fit: f32) -> Growth {
         let first = self.0.partition_point(|span| span.ended <= from);
@@ -77,8 +93,8 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::made;
     use crate::plants::{BERRIES, REEDS};
-    use crate::{DAY, made};
 
     #[test]
     fn plants_grow_only_since_they_began() {
@@ -89,6 +105,10 @@ mod tests {
         assert!((grown(0.0) * seconds - 3000.0).abs() < 1.0, "{}", grown(0.0) * seconds);
         assert!((grown(2000.0) * seconds - 1000.0).abs() < 1.0, "{}", grown(2000.0) * seconds);
         assert_eq!(grown(3000.0), 0.0);
+        let short = Needs { days: 500.0 / DAY as f32, ..REEDS };
+        let done = |from: f64| soils.done(from, &short, Some(1.0));
+        assert!(done(1010.0).is_some_and(|t| (t - 1510.0).abs() < 1.0), "{:?}", done(1010.0));
+        assert_eq!(done(2600.0), None);
         assert!(soils.0.len() <= 51, "{}", soils.0.len());
     }
 
