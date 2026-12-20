@@ -345,11 +345,11 @@ impl Sim {
             let near = school.filter(|p| (CLOSE..SCHOOL).contains(&distance(p)));
             let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));
             fish.heading = match nearest {
-                Some(to) if random.next() < 0.6 => {
+                Some(to) if fish.bound.is_none() && random.next() < 0.6 => {
                     let to = to - fish.pos;
                     heading::yaw(to) + random.between(-0.4, 0.4)
                 }
-                _ => fish.heading + random.between(-1.2, 1.2),
+                _ => fish.way_on(1.2, random),
             };
             fish.until_turn = random.between(TURNS.0, TURNS.1);
         }

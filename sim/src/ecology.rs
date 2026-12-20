@@ -64,8 +64,9 @@ const TURNS_IN: f64 = 1.0;
 const USUALLY_FAT: f32 = 0.9;
 /// How near a grown bird is that a chick without a mother follows, in blocks.
 const TAKES_TO: f32 = 16.0;
-/// How many birds that turn up have eggs, while they lay any, and how many those have at most.
-const USUALLY_NESTS: f32 = 0.5;
+/// How many birds that turn up have eggs, while they lay any, and how many those have at most. That's about as many eggs
+/// as they lay in the time those take to hatch.
+const USUALLY_NESTS: f32 = 0.05;
 const USUALLY_LAID: f32 = 3.0;
 /// How much of what they'd need otherwise kinds that hibernate use up in autumn, when they live off what they hoarded.
 const HOARD: f32 = 0.6;
@@ -217,6 +218,8 @@ pub(crate) struct Around<'a> {
     pub is_loaded: &'a dyn Fn(Flat) -> bool,
     /// How much is left somewhere of what a kind eats that isn't really there, 0 to 1.
     pub left: &'a dyn Fn(Flat, Kind) -> f32,
+    /// How many more of a kind there'd be in a day somewhere for each there is, if that's known.
+    pub grows: &'a dyn Fn(Flat, Kind) -> Option<f32>,
 }
 
 pub struct Ecology {
@@ -437,7 +440,7 @@ impl Ecology {
         }
         come_for(&mut living, around.hunted, time);
         crate::milk::make(&mut living, DAYS);
-        let mut born = self.breed(&mut living, time);
+        let mut born = self.breed(&mut living, around.grows, time);
         born.extend(self.hatch(&mut living, around, time));
         away.retain(|a| !a.is_dead());
         self.dragons = away;
@@ -482,7 +485,8 @@ impl Ecology {
         heal(animal);
     }
 
-    fn breed(&mut self, all: &mut [&mut Animal], time: f64) -> Vec<Newborn> {
+    /// Wild ones have as many young as there'd be more of them if they were only numbers, and tame ones as many as they can.
+    fn breed(&mut self, all: &mut [&mut Animal], grows: &dyn Fn(Flat, Kind) -> Option<f32>, time: f64) -> Vec<Newborn> {
         let mut born = Vec::new();
         // A dragon has no more of them as long as one lives with it.
         let dragons = all.iter().filter(|a| a.kind == Kind::IceDragon);
@@ -501,7 +505,8 @@ impl Ecology {
             if busy.contains(&mother.life.id) || (mother.life.tame && kind.nests().is_some()) {
                 continue;
             }
-            if self.random.next() >= young.a_day * DAYS {
+            let grows = if mother.life.tame { None } else { grows(mother.pos.xz(), kind) };
+            if self.random.next() >= grows.unwrap_or(young.a_day) * DAYS {
                 continue;
             }
             let nest = self.nests.iter().position(|n| mother.life.id > 0 && n.mother == mother.life.id);
@@ -651,7 +656,8 @@ mod tests {
     /// Let steps pass on loaded land, where this much is left of all food. Returns who was born.
     fn pass(e: &mut Ecology, all: &mut [Animal], time: f64, left: f32) -> Vec<Newborn> {
         let nobody = Crowd::default();
-        let around = Around { players: &nobody, hunted: &nobody, is_loaded: &|_| true, left: &|_, _| left };
+        let around =
+            Around { players: &nobody, hunted: &nobody, is_loaded: &|_| true, left: &|_, _| left, grows: &|_, _| None };
         e.step(all, &around, time)
     }
 
@@ -665,7 +671,7 @@ mod tests {
                 let mut young = Vec::new();
                 for _ in 0..5000 {
                     (all[0].food, all[0].life.age) = (food, Life::default().age);
-                    young.extend(e.breed(&mut all.iter_mut().collect::<Vec<_>>(), time));
+                    young.extend(e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &|_, _| None, time));
                 }
                 if kind.nests().is_some() {
                     assert!(young.is_empty(), "they're still eggs");
@@ -677,6 +683,22 @@ mod tests {
                 assert!(young.iter().all(|new| new.life.is_young() && new.life.mother == id && id > 0));
             }
         }
+    }
+
+    #[test]
+    fn wild_ones_have_young_as_fast_as_numbers_grow_and_tame_ones_faster() {
+        let born = |tame: bool, grows: f32| {
+            let mut e = Ecology::on(made::land(1));
+            let mut all = vec![one(Kind::Hare, 0.9, Life { tame, ..Life::default() })];
+            let some = (0..5000).map(|_| {
+                all[0].food = 0.9;
+                e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &|_, _| Some(grows), SUMMER).len()
+            });
+            some.sum::<usize>() as f32 / (5000.0 * DAYS)
+        };
+        assert_eq!(born(false, -0.04), 0.0);
+        assert!((0.03..0.12).contains(&born(false, 0.07)));
+        assert!(born(true, 0.07) > 0.5);
     }
 
     #[test]
@@ -692,7 +714,13 @@ mod tests {
             let nest = Nest::new(Kind::Goose, 1, Vec2::ZERO.into());
             e.nests.push(Nest { eggs: vec![egg, Egg::of(false)], place: Some(IVec3::ZERO), warm_at, ..nest });
             let nobody = Crowd::default();
-            let around = Around { players: &nobody, hunted: &nobody, is_loaded: &|_| is_loaded, left: &|_, _| 1.0 };
+            let around = Around {
+                players: &nobody,
+                hunted: &nobody,
+                is_loaded: &|_| is_loaded,
+                left: &|_, _| 1.0,
+                grows: &|_, _| None,
+            };
             let born = e.hatch(&mut all.iter_mut().collect::<Vec<_>>(), &around, WINTER);
             born.first().map(|new| (new.life.mother, new.life.tame))
         };
@@ -768,7 +796,7 @@ mod tests {
     fn birds_that_turn_up_have_the_nests_that_nobody_has() {
         let mut e = Ecology::on(made::land(1));
         e.nests.push(Nest::new(Kind::Jay, 9, Vec2::new(20.0, 0.0).into()));
-        let mut birds = vec![one(Kind::Jay, 0.8, Life::default()); 40];
+        let mut birds = vec![one(Kind::Jay, 0.8, Life::default()); 200];
         birds.iter_mut().for_each(|bird| e.give_nest(bird, &[], WINTER));
         assert_eq!((e.nests.len(), e.nests[0].mother), (1, 9), "they don't nest in winter");
         e.last_id = 9;
@@ -778,6 +806,6 @@ mod tests {
             had.push(bird);
         }
         assert_eq!(e.nests[0].mother, had[0].life.id);
-        assert!((10..35).contains(&e.nests.len()), "{}", e.nests.len());
+        assert!((4..25).contains(&e.nests.len()), "{}", e.nests.len());
     }
 }
