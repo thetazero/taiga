@@ -280,7 +280,8 @@ fn the_last_bed_slept_in_is_yours() {
     sim.world.set(other + IVec3::Z, Block::BedHeadSouth);
     sim.player.pos = Point::from(corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5));
     // By day they can't sleep in it, so it isn't theirs.
-    let night = std::mem::replace(&mut sim.time, clear_year(&sim) + 0.5 * DAY);
+    let night = sim.time;
+    sim.time = clear_year(&sim) + 0.5 * DAY;
     lie_down(&mut sim);
     assert_ne!(sim.bed(), Some(other + IVec3::Z));
     sim.time = night;
