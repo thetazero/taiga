@@ -48,7 +48,7 @@ const STRAIGHT: usize = 8;
 /// How far someone may get from where a way to them ends for a digger to finish the block it's at.
 const KEEPS_DIGGING: f32 = 5.0;
 /// How close they come to the middle of a cell before they go on.
-const ARRIVES: f32 = 0.3;
+pub(crate) const ARRIVES: f32 = 0.3;
 
 /// How near a lit fire wolves and bears don't go, in blocks.
 pub(crate) const FEARS_FIRE: f32 = 6.0;
@@ -578,6 +578,14 @@ impl Ground<'_> {
                 go(to, h, 14 + cost);
             }
         }
+        // Down into the snow that it stands on, or it would only dig beside where it is, and never keep to it.
+        let below = from - IVec3::Y;
+        if !in_column(from) && self.world.is_loose_snow(below) && self.filled(below - IVec3::Y) > 0.0 {
+            let here = if self.filled(from) > 0.0 { self.work(from) } else { Some(0) };
+            if let Some(work) = here.zip(self.work(below)).map(|(a, b)| a + b) {
+                go(below, below.y as f32, 18 + work);
+            }
+        }
         if in_column(from) {
             let near_ground = (1..=up).any(|down| self.filled(from - IVec3::Y * down) > 0.0);
             for to in [from - IVec3::Y, from + IVec3::Y] {
@@ -612,6 +620,19 @@ impl World {
 /// How many ticks it takes until one that found no way looks for one again.
 fn gives_up_for(aim: Aim) -> u32 {
     if aim == Aim::Mother { LOOKS_FOR_MOTHER } else { LOOKS }
+}
+
+/// How high what's at the bottom of some cells on top of each other reaches, given how much of each is filled. What hangs
+/// over a gap isn't part of it, like a branch over snow.
+fn stacked(filled: [f32; 4]) -> Option<f32> {
+    let mut top = 0.0;
+    for (y, height) in filled.into_iter().enumerate().take_while(|(_, height)| *height > 0.0) {
+        top = y as f32 + height;
+        if height < 1.0 {
+            break;
+        }
+    }
+    (top > 0.0).then_some(top)
 }
 
 impl Animal {
@@ -652,6 +673,11 @@ impl Animal {
 
     /// Go on with the way it's on: how it moves.
     pub(crate) fn walk(&mut self, world: &World, speed: f32) -> Vec3 {
+        if !self.snow_over_next(world).is_empty() {
+            // It digs down first: see `Sim::dig_out_of_snow`.
+            self.hops = false;
+            return Vec3::ZERO;
+        }
         let on = self.route.as_mut().and_then(|r| r.go_on(self.pos));
         let Some((next, way)) = on else { return Vec3::ZERO };
         self.hops = next.y as f32 > self.pos.y + STEP || self.can_get_over(world, way);
@@ -663,9 +689,8 @@ impl Animal {
         let gait = self.gait();
         let ahead = (self.pos + way * (self.size().0 / 2.0 + 0.3)).floor().as_ivec3();
         let ground = Ground::new(world, &gait);
-        let top = |y: i32| y as f32 + ground.filled(ahead.with_y(y));
-        let filled = |y: &i32| top(*y) > *y as f32;
-        (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= gait.leaps)
+        let filled: [f32; 4] = std::array::from_fn(|i| ground.filled(ahead + IVec3::Y * i as i32));
+        stacked(filled).is_some_and(|top| ahead.y as f32 + top - self.pos.y <= gait.leaps)
     }
 
     /// Go wherever scores the most of the places around it, given how many blocks it is to them.
@@ -813,6 +838,14 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::made;
+
+    #[test]
+    fn only_what_lies_on_each_other_has_to_be_got_over() {
+        assert_eq!(stacked([0.0; 4]), None);
+        assert_eq!(stacked([0.5, 0.0, 1.0, 0.0]), Some(0.5), "not the branch over it");
+        assert_eq!(stacked([1.0, 0.25, 0.0, 0.0]), Some(1.25));
+        assert_eq!(stacked([0.375, 1.0, 0.0, 0.0]), Some(0.375), "there's a gap");
+    }
 
     #[test]
     fn it_finishes_a_block_unless_who_it_is_after_is_gone() {

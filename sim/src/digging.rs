@@ -6,6 +6,7 @@ use crate::animals::{Animal, Kind};
 use crate::body::columns_between;
 use crate::hands::stone_tool_time;
 use crate::heading::ahead;
+use crate::paths::{ARRIVES, Route, center};
 use crate::sound::Material;
 use crate::{Block, Sim, Sound, TICK, World};
 use glam::{IVec3, Vec3};
@@ -131,6 +132,9 @@ impl Animal {
     fn deep_snow_ahead(&self, world: &World) -> Vec<IVec3> {
         let (body, facing) = (self.body(), ahead(self.yaw));
         let (tall, leaps) = (self.size().1, self.kind.leaps());
+        // It only gets up as far as there's room over it, too.
+        let above = tall + body.free_distance(world, 1, leaps);
+        let above = if above < tall + leaps { above } else { f32::INFINITY };
         let mut deep = Vec::new();
         for axis in [0, 2].into_iter().filter(|&axis| facing[axis].abs() > 0.4) {
             let reach = 0.1 * facing[axis].signum();
@@ -152,12 +156,24 @@ impl Animal {
                 let drift = Drift {
                     bottom: rise(first - 1) + height(first - 1),
                     top: rise(top) + height(top),
-                    ceiling: over.map_or(f32::INFINITY, rise),
+                    ceiling: over.map_or(f32::INFINITY, rise).min(above),
                 };
                 drift.stops(tall, leaps).then_some(IVec3::new(x, top, z))
             }));
         }
         deep
+    }
+
+    /// The loose snow that it stands on, if where it goes next is right under that.
+    pub(crate) fn snow_over_next(&self, world: &World) -> Vec<IVec3> {
+        let next = self.route.as_ref().and_then(Route::next).filter(|_| self.on_ground);
+        let is_under = |p: &IVec3| {
+            let to = center(*p) - self.pos;
+            to.with_y(0.0).length() <= ARRIVES && to.y <= -1.0
+        };
+        let Some(next) = next.filter(is_under) else { return Vec::new() };
+        let under = self.body().rests_on(world).into_iter().map(|(p, _)| p);
+        under.filter(|p| p.y >= next.y && world.is_loose_snow(*p)).collect()
     }
 
     /// Whether it has dug in this tick or the last.
@@ -232,7 +248,13 @@ impl Sim {
     pub(crate) fn dig_out_of_snow(&mut self, animal: &mut Animal) {
         let swims = self.world.is_in_water(animal.pos + Vec3::Y * 0.3);
         let walks = animal.den.is_none() && (animal.on_ground || swims);
-        if !animal.blocked || !walks || animal.dug_at == Some(self.ticks) {
+        if !walks || animal.dug_at == Some(self.ticks) {
+            return;
+        }
+        for p in animal.snow_over_next(&self.world) {
+            self.dig_through(animal, p);
+        }
+        if !animal.blocked {
             return;
         }
         let deep = animal.deep_snow_ahead(&self.world);
@@ -248,7 +270,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paths::center;
+    use crate::body::cells_between;
+    use crate::paths::{Aim, Through};
     use crate::places::PlaceSet;
     use crate::{Item, made};
 
@@ -407,6 +430,36 @@ mod tests {
                 });
                 assert!(gets_there, "{kind:?}, {lintel}: {}", animal.pos);
             }
+        }
+    }
+
+    #[test]
+    fn it_digs_down_to_what_is_under_a_branch() {
+        for kind in [Kind::Hare, Kind::Rat] {
+            let (mut sim, middle) = bare();
+            for p in cells_between(IVec3::new(-3, 0, -3), IVec3::new(3, 5, 3)) {
+                let is_wall = p.x.abs().max(p.z.abs()) == 3;
+                let block = if is_wall { Block::Stone } else { Block::Snow };
+                if is_wall || p.y < 2 {
+                    sim.world.set(middle + p, block);
+                }
+            }
+            // The snow lies on it, and not under it.
+            sim.world.set(middle, Block::Air);
+            sim.world.set(middle + IVec3::Y, Block::SpruceLeaves);
+            let mut animal = Animal::at(kind, center(middle + IVec3::new(2, 2, 0)));
+            let gets_there = (0..300 * 60).any(|_| {
+                sim.ticks += 1;
+                sim.animals.looks.set(0);
+                let goal = || PlaceSet::from_iter([middle]);
+                sim.finds_way(&mut animal, Aim::Meal, (Through::Snow, false), goal);
+                let wanted = animal.walk(&sim.world, 1.2);
+                let hops = animal.hops;
+                animal.step(&sim.world, wanted, hops);
+                sim.dig_out_of_snow(&mut animal);
+                (center(middle) - animal.pos).length() < 0.5
+            });
+            assert!(gets_there, "{kind:?}: {:?}", animal.pos);
         }
     }
 }

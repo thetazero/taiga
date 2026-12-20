@@ -92,6 +92,9 @@ impl World {
     }
 }
 
+/// How high steps up are tried, the highest first: under a low ceiling, there's only room for a lower one.
+const STEPS_UP: [f32; 4] = [STEP, 0.375 + 2.0 * GAP, 0.25 + 2.0 * GAP, 0.125 + 2.0 * GAP];
+
 /// Try to get further along an axis than `moved` by stepping up. `free` is how much of a distance along an axis it can go
 /// from somewhere. Returns how far it gets then.
 pub(crate) fn step_up(
@@ -101,12 +104,14 @@ pub(crate) fn step_up(
     free: impl Fn(Point, usize, f32) -> f32,
 ) -> f32 {
     let start = *pos;
-    pos.y += free(*pos, 1, STEP);
-    let further = free(*pos, axis, wanted);
-    if further.abs() <= moved.abs() {
-        *pos = start;
-        return moved;
-    }
+    let room = free(start, 1, STEP);
+    let found = STEPS_UP.into_iter().find_map(|up| {
+        let raised = start + Vec3::Y * up.min(room);
+        let further = free(raised, axis, wanted);
+        (further.abs() > moved.abs()).then_some((raised, further))
+    });
+    let Some((raised, further)) = found else { return moved };
+    *pos = raised;
     pos.go(axis, further);
     pos.y += free(*pos, 1, start.y - pos.y);
     pos.go(axis, (start - *pos)[axis]);
@@ -289,6 +294,22 @@ mod tests {
         }
         assert!(known > 100 && always_stops(Block::Air) == Some(None), "{known}");
         assert!(always_stops(Block::Stone).is_some() && always_stops(Block::Snow1).is_none());
+    }
+
+    #[test]
+    fn it_steps_up_only_as_high_as_there_is_room() {
+        // A step of 0.375, and a ceiling over that which leaves room only for something that's no higher than that.
+        let free = |pos: Point, axis: usize, wanted: f32| match axis {
+            1 => wanted.clamp(if pos.x.raw() > 0.0 { 0.376 - pos.y } else { -pos.y }, 1.0 - pos.y),
+            _ if (0.375..0.4).contains(&pos.y) => wanted,
+            _ => 0.0,
+        };
+        let mut pos = Point::from(Vec3::ZERO);
+        assert_eq!(step_up(&mut pos, (0, 0.1), 0.0, free), 0.1);
+        assert!((pos.y - 0.376).abs() < 0.001, "{}", pos.y);
+        // Nothing gets over what's higher.
+        let wall = |_: Point, axis: usize, wanted: f32| if axis == 1 { wanted } else { 0.0 };
+        assert_eq!(step_up(&mut pos, (0, 0.1), 0.0, wall), 0.0);
     }
 
     #[test]

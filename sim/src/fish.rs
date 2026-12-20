@@ -204,6 +204,9 @@ impl Animal {
         let wet = world.is_wet(self.middle());
         let done = blocked || wet && (!was_wet || time > LEAP_FAILS);
         self.leap = Some(time + TICK).filter(|_| !done);
+        if self.leap.is_none() {
+            self.airborne = 0.0;
+        }
         wet != was_wet
     }
 }

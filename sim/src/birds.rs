@@ -563,7 +563,8 @@ impl Sim {
                 kind if kind.is_songbird() => !aloft || self.animals.random.next() < STAYS_UP,
                 _ => !aloft || raptor || bird.food > CONTENT,
             };
-            if self.take_off(bird, None, in_tree) {
+            // Where there are no trees, it looks for some farther on.
+            if self.take_off(bird, None, in_tree) || in_tree && !raptor && self.take_off(bird, None, false) {
                 return;
             }
             bird.until_flight = SITS.0;

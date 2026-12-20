@@ -584,7 +584,28 @@ impl Sim {
             return if animal.asleep { Vec3::ZERO } else { to.clamp_length_max(0.25) * 4.0 };
         };
         animal.asleep = false;
+        if let Some(wanted) = self.get_down(animal, i, way[at]) {
+            return wanted;
+        }
         self.go_through(animal, i, way[at], next, 1.5)
+    }
+
+    /// Get down to a cell of a burrow's way from over it, as from the snow on that: how it moves, unless it's down there.
+    /// The rest of the way goes on from there, and maybe under where it came from.
+    fn get_down(&mut self, animal: &mut Animal, burrow: usize, to: IVec3) -> Option<Vec3> {
+        if self.animals.burrows[burrow].cave || cell(animal.pos).y <= to.y {
+            return None;
+        }
+        let aside = toward(animal, to);
+        if aside.length() > paths::ARRIVES {
+            return Some(aside.normalize() * 1.5);
+        }
+        let under = animal.body().rests_on(&self.world).into_iter().map(|(p, _)| p);
+        let snow: Vec<_> = under.filter(|p| self.world.is_loose_snow(*p)).collect();
+        for &p in &snow {
+            self.burrow_through(animal, burrow, p);
+        }
+        (!snow.is_empty()).then_some(Vec3::ZERO)
     }
 
     /// Get out of a burrow, if it's in one: how it moves.
@@ -703,6 +724,33 @@ mod tests {
             });
         assert_eq!(after[..3], [Block::Rails, Block::Campfire, Block::OpenGate]);
         assert_eq!(after[3..], [Block::Dirt; 3]);
+    }
+
+    #[test]
+    fn it_gets_into_its_burrow_from_the_snow_on_the_entrance() {
+        let mut sim = crate::made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        let start = IVec3::Y * (crate::made::GROUND + 10);
+        for (x, y, z) in (-3..=3).flat_map(|x| (-1..5).flat_map(move |y| (-3..=3).map(move |z| (x, y, z)))) {
+            // A slope that it goes into, with snow in front, as high as that.
+            let block = if y < 0 || (x > 0 && y < 2) { Block::Dirt } else { Block::Air };
+            let block = if x <= 0 && (0..2).contains(&y) { Block::Snow } else { block };
+            sim.world.set(start + IVec3::new(x, y, z), block);
+        }
+        let way: Vec<_> = (0..3).map(|x| start + IVec3::X * x).collect();
+        sim.animals.burrows.push(Burrow { residents: 1, ..Burrow::new(Kind::Rat, way.clone()) });
+        let mut rat = Animal::at(Kind::Rat, center(start + IVec3::new(1, 2, 0)));
+        rat.home = Some(start);
+        let sleeps = (0..300 * 60).any(|_| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            let wanted = sim.turn_in(&mut rat);
+            let hops = rat.hops;
+            rat.step(&sim.world, wanted, hops);
+            sim.dig_out_of_snow(&mut rat);
+            rat.asleep
+        });
+        assert!(sleeps && same(cell(rat.pos), way[2]), "{:?}", rat.pos);
     }
 
     #[test]

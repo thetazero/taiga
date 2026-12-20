@@ -138,6 +138,9 @@ const REACHES_IN: f32 = 1.3;
 pub(crate) const RAIDS: f32 = 2.0;
 /// How fast animals swim that aren't made for it, of how fast they walk.
 pub(crate) const SWIMS: f32 = 0.35;
+/// How much lower than it is one can make itself, in blocks. It stands a bit over what it stands on, and has to fit where
+/// there's exactly as much room as it's high: see `paths`.
+const DUCKS: f32 = 0.01;
 /// How deep they're in the water then, in blocks, and how much of a small one is at most.
 const DEEP: f32 = 0.3;
 const SUBMERGED: f32 = 0.4;
@@ -646,7 +649,7 @@ pub struct Animal {
     pub(crate) foe: Option<Foe>,
     stamina: f32,
     /// What it's about to eat, and whether that's a tree.
-    meal: Option<(IVec3, bool)>,
+    pub(crate) meal: Option<(IVec3, bool)>,
     /// How much more of what doesn't make it fat it ate than it has used up since.
     pub(crate) grazed: f32,
     /// Seconds until a bird of prey hunts again.
@@ -936,7 +939,7 @@ impl Animal {
 
     pub(crate) fn body(&self) -> Body {
         let (width, height) = self.size();
-        Body { pos: self.pos, width, height, sinks: 0, fits_flaps: self.fits_flaps() }
+        Body { pos: self.pos, width, height: height - DUCKS, sinks: 0, fits_flaps: self.fits_flaps() }
     }
 
     /// How far off it notices things, of what it does while it's awake.

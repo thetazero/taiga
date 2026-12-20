@@ -133,6 +133,8 @@ mod turns;
 mod veins;
 pub mod vitals;
 pub mod walker;
+#[cfg(test)]
+mod watching;
 pub mod water;
 mod waypoints;
 pub mod ways;
