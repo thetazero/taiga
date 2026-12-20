@@ -22,7 +22,7 @@ SUMMER = 0.7
 GOOD = {
     "Grass": 0.3, "Twigs": 0.4, "Bark": 0.15, "ShorePlants": 0.4, "Buds": 0.4, "Berries": 0.2, "Honey": 0.2,
     "Nuts": 0.4, "Acorns": 0.4, "SmallSeeds": 0.3, "Worms": 0.4, "Caterpillars": 0.4, "Flies": 0.65, "Roots": 0.4,
-    "Fungi": 0.0075, "Gnats": 0.0075, "WaterLife": 1, "SeaLife": 1,
+    "Fungi": 0.0075, "Gnats": 0.0075, "WaterLife": 1, "Shrimp": 1,
 }
 
 # - `goes`, `kcal`, `keeps`, `dies`, `grows`, `flows` and `starts` are as in `Kind`.
@@ -88,9 +88,9 @@ KINDS = [
     dict(name="pike", goes="Swims", kcal=5200, keeps=0.3, dies=0.015, grows=0.05, flows=10,
          starts=0.036,
          hunts={"perch": (1, 0.28)}),
-    dict(name="salmon", goes="Swims", kcal=8000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
-         starts=215, supports=0.295,
-         eats={"SeaLife": 1}),
+    dict(name="salmon", goes="Swims", kcal=8000, keeps=0.5, dies=0.04, grows=0.05, flows=6,
+         starts=0.4, supports=0.295,
+         eats={"Shrimp": 1}),
     dict(name="bat", goes="Flies", kcal=12, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=8.5, supports=0.12,
          eats={"Gnats": 1}),

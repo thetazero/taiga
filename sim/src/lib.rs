@@ -96,7 +96,6 @@ pub mod regions;
 pub mod rivers;
 pub mod rock;
 pub mod rules;
-mod salmon;
 pub mod saplings;
 pub mod save;
 mod senses;

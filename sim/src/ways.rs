@@ -7,7 +7,7 @@
 //!
 //! What's thinner than a chunk still keeps waters apart, like a dam. So a chunk that was looked at can have several waters,
 //! and it's known where each gets to its edges: only where two meet there can fish go from one to the other. They get
-//! through shallow water, and leap up and down falls as salmon do.
+//! through shallow water, and up and down low falls, or rivers would be cut at each step down.
 //!
 //! Nothing of it is saved, as it's quick to work out again. That's done in the background, once somebody asks for it.
 
@@ -17,7 +17,6 @@ use crate::fish::DEPTH;
 use crate::hash::{HashMap, HashSet};
 use crate::overview::{overview, share};
 use crate::rivers::Deep;
-use crate::salmon::LEAPS_UP;
 use crate::torus::AROUND;
 use crate::{Block, Land};
 use glam::IVec2;
@@ -31,6 +30,9 @@ pub const CHUNKS: i32 = AROUND / SIZE;
 /// How wide the squares are that it's guessed for, in chunks.
 const SQUARE: i32 = 4;
 const _: () = assert!(CHUNKS / 2 % SQUARE == 0);
+
+/// How many blocks high a fall is at most that fish get over. Nearly all of those that rivers are generated with are lower.
+const FALL: i32 = 4;
 
 /// Something that's so or not for each chunk of the world.
 #[derive(Clone, Serialize, Deserialize)]
@@ -91,10 +93,10 @@ impl Wet {
         i32::from(self.top - self.bottom) + 1 >= DEPTH
     }
 
-    /// Whether fish get from here to the water in the next column. Where there's room over both, they leap.
+    /// Whether fish get from here to the water in the next column. Where there's room over both, that can be a fall.
     fn meets(self, other: Self) -> bool {
-        let leaps = self.open && other.open && i32::from(self.top.abs_diff(other.top)) <= LEAPS_UP;
-        leaps || self.bottom <= other.top && other.bottom <= self.top
+        let falls = self.open && other.open && i32::from(self.top.abs_diff(other.top)) <= FALL;
+        falls || self.bottom <= other.top && other.bottom <= self.top
     }
 }
 
@@ -556,8 +558,8 @@ pub(crate) mod tests {
         assert!(lake.meets(of(&[Mud, Mud, Mud, Water, Ice, Snow])));
         assert!(!of(&[Mud, Mud, Mud, Mud, Water]).meets(of(&[Water, Stone, Mud])), "a cave under it");
         let fall = |high: i32| of(&[vec![Mud; high as usize], vec![Water; 4]].concat());
-        assert!(lake.meets(fall(LEAPS_UP)) && fall(LEAPS_UP).meets(lake));
-        assert!(!lake.meets(fall(LEAPS_UP + 1)));
+        assert!(lake.meets(fall(FALL)) && fall(FALL).meets(lake));
+        assert!(!lake.meets(fall(FALL + 1)));
         assert_eq!(Wet::of(&[Stone, Mud]), None);
     }
 

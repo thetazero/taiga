@@ -11,9 +11,9 @@
 //! - food sources change by: growth × (1 − how full they are) − what's eaten
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
 //!
-//! That's the same for all of them, but deer, geese and salmon go in herds instead: see `herds`. Only where those go is
-//! left to chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the
-//! water that touches it.
+//! That's the same for all of them, but deer and geese go in herds instead: see `herds`. Only where those go is left to
+//! chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the water that
+//! touches it.
 
 pub mod herds;
 mod kept;
@@ -30,7 +30,7 @@ use crate::climate::{Weather, YEAR, latitude_warmth};
 use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Land};
-use kinds::{FOOD, Food, Goes, HUNTERS};
+use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
 
 /// How wide the squares are, in chunks.
 pub const SIDE: i32 = 20;
@@ -95,8 +95,6 @@ pub struct Regions {
     /// How well things grow in each row of squares on each day of the year, 0 to 1.
     grows: Vec<[f32; YEAR_DAYS]>,
     pub herds: Vec<herds::Herd>,
-    /// How far it is to the upper end of a river from each region of water that's joined to the sea, in regions.
-    upriver: Vec<Option<u32>>,
     next_tag: u32,
     random: Random,
     pub day: usize,
@@ -221,7 +219,7 @@ impl Regions {
 
     /// Those of a new world that's like this.
     fn settled(seed: u32, survey: lie::Survey) -> Self {
-        let fits = lie::fits(&survey);
+        let (fits, big) = (lie::fits(&survey), lie::big_waters(&survey));
         let mut regions = Self::of(survey.ways, fits);
         regions.random = Random(seed.wrapping_mul(0x9E37_79B9));
         let grows: Vec<f32> = regions.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect();
@@ -229,8 +227,18 @@ impl Regions {
             region.settle(grows[region.row()]);
             region.has[..FOOD].iter_mut().for_each(|food| *food *= LEFT_OVER);
         }
+        regions.keep_salmon_in(&big);
         regions.add_herds();
         regions
+    }
+
+    /// In a new world, salmon are only in some chunks of water. They get to others once those are joined.
+    fn keep_salmon_in(&mut self, some: &[bool]) {
+        let mut has = vec![false; self.all.len()];
+        for (&region, _) in self.of_chunk[1].iter().zip(some).filter(|(region, some)| **region != NONE && **some) {
+            has[region as usize] = true;
+        }
+        self.all.iter_mut().zip(has).filter(|(_, has)| !has).for_each(|(region, _)| region.set_count(SALMON, 0.0));
     }
 
     /// Without any animals, where each food grows this well in each chunk.
@@ -250,7 +258,6 @@ impl Regions {
             more_waters: HashMap::default(),
             grows: (0..CHUNKS / SIDE).map(|row| growing(warmth(row as usize))).collect(),
             herds: Vec::new(),
-            upriver: Vec::new(),
             next_tag: 0,
             random: Random(1),
             day: 0,
@@ -315,7 +322,6 @@ impl Regions {
         }
         self.find_around();
         self.find_waters();
-        self.find_upriver();
         self.count_real();
     }
 
@@ -359,32 +365,6 @@ impl Regions {
                 }
             }
         }
-    }
-
-    /// How far each region of water is from the nearest of some, going through water.
-    fn far_from(&self, from: impl Fn(usize) -> bool) -> Vec<Option<u32>> {
-        let mut far = vec![None; self.all.len()];
-        let mut next: std::collections::VecDeque<usize> = (0..far.len()).filter(|&i| from(i)).collect();
-        next.iter().for_each(|&i| far[i] = Some(0));
-        while let Some(i) = next.pop_front() {
-            for &(to, _) in &self.all[i].beside {
-                if far[to as usize].is_none() {
-                    far[to as usize] = far[i].map(|f| f + 1);
-                    next.push_back(to as usize);
-                }
-            }
-        }
-        far
-    }
-
-    fn find_upriver(&mut self) {
-        let is_sea = |i: usize| {
-            let region = &self.all[i];
-            region.swims
-                && region.full[Food::SeaLife as usize] > most(Food::SeaLife as usize) * region.size as f32 / 2.0
-        };
-        let from_sea = self.far_from(is_sea);
-        self.upriver = self.far_from(|i| from_sea[i].is_some_and(|far| far >= herds::RIVER));
     }
 
     /// Players changed where animals can go. Those there stay about where they are.
@@ -892,6 +872,23 @@ mod tests {
     }
 
     #[test]
+    fn a_new_world_has_salmon_in_big_waters_and_what_is_joined_to_them() {
+        let pos = |x: i32, z: i32| ChunkPos { x, z };
+        let mut ways = Ways::all_land();
+        // A big lake with a river to the next square, and a pond.
+        (2..12).for_each(|x| (2..12).for_each(|z| ways.set(pos(x, z), false, true)));
+        (12..40).for_each(|x| ways.set(pos(x, 5), true, true));
+        (50..58).for_each(|x| (2..12).for_each(|z| ways.set(pos(x, z), false, true)));
+        let big = lie::joined_to(&ways, |i| i == index(3, 3));
+        let mut world = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        world.all.iter_mut().for_each(|r| r.settle(1.0));
+        world.keep_salmon_in(&big);
+        let salmon = [5, 30, 55].map(|x| world.at(pos(x, 5), true).unwrap().count(SALMON));
+        assert!(salmon[0] > 10.0 && salmon[1] >= 1.0 && salmon[2] == 0.0, "{salmon:?}");
+        assert!(world.at(pos(55, 5), true).unwrap().count(PERCH) > 1.0);
+    }
+
+    #[test]
     fn a_canal_brings_fish_to_an_empty_lake_and_a_dam_keeps_them_out() {
         let pos = |x: i32, z: i32| ChunkPos { x, z };
         let mut ways = Ways::all_land();
@@ -922,28 +919,24 @@ mod tests {
         use crate::ways::tests::river;
         let pos = |x: i32| ChunkPos { x, z: 5 };
         let mut ways = Ways::all_land();
-        (2..12).for_each(|x| ways.see(pos(x), &river(None)));
+        (2..12).for_each(|x| ways.see(pos(x), &river((x == 4).then_some(7))));
         let mut fits = vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize];
         (2..12).for_each(|x| fits[index(x, 5)] = [1.0; FOOD]);
         let mut world = Regions::of(ways.clone(), fits);
-        world.at(pos(2), true).unwrap().set_count(PERCH, 90.0);
-        assert_eq!(world.at(pos(2), true).unwrap().size, 10);
-        let fits = |world: &Regions| {
-            world.all.iter().filter(|r| r.swims).map(|r| r.full[Food::WaterLife as usize]).sum::<f32>()
+        let part = |world: &mut Regions, x: i32| {
+            let part = world.at(pos(x), true).unwrap();
+            (part.size, part.beside.len(), part.count(PERCH).round())
         };
-        let food = fits(&world);
-        ways.see(pos(6), &river(Some(7)));
-        world.change(ways.clone());
-        let sides = [pos(2), pos(11)].map(|p| world.at(p, true).unwrap().clone());
-        assert_eq!(sides.each_ref().map(|r| (r.size, r.beside.len())), [(5, 0), (6, 0)]);
-        assert!((sides[0].count(PERCH) + sides[1].count(PERCH) - 90.0).abs() < 0.01 && sides[1].count(PERCH) > 40.0);
-        assert!((fits(&world) / food - 1.0).abs() < 0.001, "what grows in that chunk is shared");
-        // Those on land get at both.
-        assert_eq!(world.at(pos(0), false).unwrap().waters.len(), 2);
-        // Something else changes far away. Nobody gets over the dam by that.
-        world.at(pos(2), true).unwrap().set_count(PERCH, 0.0);
-        ways.set(ChunkPos { x: 500, z: 500 }, false, true);
+        let food = |world: &Regions| world.all.iter().map(|r| r.full[Food::WaterLife as usize]).sum::<f32>();
+        world.at(pos(11), true).unwrap().set_count(PERCH, 90.0);
+        assert_eq!([2, 11].map(|x| part(&mut world, x)), [(3, 0, 0.0), (8, 0, 90.0)]);
+        let before = food(&world);
+        ways.see(pos(8), &river(Some(7)));
         world.change(ways);
-        assert_eq!(world.at(pos(2), true).unwrap().count(PERCH), 0.0);
+        // Nobody gets over the first one by that.
+        assert_eq!([2, 6, 11].map(|x| part(&mut world, x)), [(3, 0, 0.0), (5, 0, 50.0), (4, 0, 40.0)]);
+        assert!((food(&world) / before - 1.0).abs() < 0.001, "what grows in a chunk is shared");
+        // Those on land get at all of them.
+        assert_eq!(world.at(pos(0), false).unwrap().waters.len(), 3);
     }
 }
