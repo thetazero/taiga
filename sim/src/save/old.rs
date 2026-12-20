@@ -162,7 +162,8 @@ impl Sim {
             // For the last burrow.
             "dug" => {
                 let (p, name) = place(rest)?;
-                self.animals.burrows.last_mut()?.dug.push((p, Block::named(&name)?));
+                let last = self.animals.burrows.len().checked_sub(1)?;
+                self.animals.burrows.dug_mut(last).push((p, Block::named(&name)?));
             }
             "area" => {
                 let [x, z, ..] = numbers(rest)?[..] else { return None };

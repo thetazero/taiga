@@ -2,13 +2,16 @@
 //! again.
 
 use crate::animals::{Animal, Kind, Random};
+use crate::chunk::ChunkPos;
 use crate::digging::Dug;
 use crate::ecology::KNOWS_CAVE;
+use crate::hash::HashMap;
 use crate::paths::{self, Aim, Through, center};
-use crate::places::{PlaceSet, same};
+use crate::places::{PlaceSet, Places, same};
 use crate::torus::{near, off};
 use crate::{Block, DAY, FLAT_SIDES, Point, Sim, Sound, TICK, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
+use std::ops::Deref;
 
 /// How far off animals look for a burrow of their kind, in blocks, and how many share one.
 const FINDS: f32 = 40.0;
@@ -132,6 +135,74 @@ impl Burrow {
 
     fn is_near(&self, pos: Point, distance: f32) -> bool {
         self.way.first().is_some_and(|w| pos.distance(w.as_vec3()) < distance)
+    }
+}
+
+/// All burrows, and which of them are where: each animal that digs them asks in every tick.
+#[derive(Default)]
+pub struct Burrows {
+    all: Vec<Burrow>,
+    /// Those whose way an animal in a chunk may be in, in the order of `all`.
+    by_chunk: HashMap<ChunkPos, Vec<usize>>,
+}
+
+impl Deref for Burrows {
+    type Target = [Burrow];
+
+    fn deref(&self) -> &[Burrow] {
+        &self.all
+    }
+}
+
+impl Burrows {
+    pub(crate) fn push(&mut self, burrow: Burrow) {
+        self.note(self.all.len(), &burrow.way);
+        self.all.push(burrow);
+    }
+
+    fn note(&mut self, i: usize, way: &[IVec3]) {
+        // As far beside it as `Burrow::index` looks.
+        let beside = BESIDE.ceil() as i32;
+        for w in way {
+            for (x, z) in [(-beside, -beside), (-beside, beside), (beside, -beside), (beside, beside)] {
+                let here = self.by_chunk.entry(ChunkPos::of_block(w.x + x, w.z + z)).or_default();
+                if here.last() != Some(&i) {
+                    here.push(i);
+                }
+            }
+        }
+    }
+
+    /// Those that something here may be in, and which they are.
+    fn around(&self, pos: Point) -> impl Iterator<Item = (usize, &Burrow)> {
+        let here = self.by_chunk.get(&ChunkPos::containing(pos));
+        here.into_iter().flatten().map(|&i| (i, &self.all[i]))
+    }
+
+    /// The one whose way starts here.
+    fn at(&self, start: IVec3) -> Option<usize> {
+        let here = self.by_chunk.get(&ChunkPos::of_block(start.x, start.z))?;
+        here.iter().copied().find(|&i| same_home(self.all[i].home(), Some(start)))
+    }
+
+    /// What was dug in one.
+    pub(crate) fn dug_mut(&mut self, i: usize) -> &mut Vec<(IVec3, Block)> {
+        &mut self.all[i].dug
+    }
+
+    /// Nobody goes in there anymore. It's still noted where it was, which does no harm: nothing is in an empty way.
+    fn give_up(&mut self, i: usize) {
+        self.all[i].way.clear();
+    }
+
+    fn retain(&mut self, keep: impl FnMut(&Burrow) -> bool) {
+        let before = self.all.len();
+        self.all.retain(keep);
+        if self.all.len() < before {
+            self.by_chunk.clear();
+            let all = std::mem::take(&mut self.all);
+            all.into_iter().for_each(|b| self.push(b));
+        }
     }
 }
 
@@ -313,7 +384,7 @@ impl Sim {
         if let Some(ground) = ground {
             // However deep the snow is.
             self.world.clear_off(p + IVec3::Y);
-            self.animals.burrows[burrow].note_dug(p, ground);
+            self.animals.burrows.all[burrow].note_dug(p, ground);
         }
     }
 
@@ -322,7 +393,7 @@ impl Sim {
         let Some(block) = self.world.at(p) else { return };
         self.world.hollow_out(p);
         let i = burrow;
-        let burrow = &mut self.animals.burrows[i];
+        let burrow = &mut self.animals.burrows.all[i];
         burrow.note_dug(p, block);
         if !burrow.kind.burrows() {
             return;
@@ -333,7 +404,7 @@ impl Sim {
         for (p, block) in self.world.mound(&way).into_iter().take(holes) {
             let there = self.world.at(p) == Some(block);
             if !there && !(block.is_solid() && self.someone_overlaps(p)) {
-                let burrow = &mut self.animals.burrows[i];
+                let burrow = &mut self.animals.burrows.all[i];
                 // What lay there doesn't end up on top.
                 self.world.clear_off(p);
                 self.world.set(p, block);
@@ -403,7 +474,7 @@ impl Sim {
         let mut there: Vec<_> = (0..self.animals.burrows.len()).filter(|i| room(&self.animals.burrows[*i])).collect();
         there.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
         if let Some(i) = there.into_iter().find(|i| gets_to(self.animals.burrows[*i].way[0])) {
-            self.animals.burrows[i].residents += 1;
+            self.animals.burrows.all[i].residents += 1;
             return Some(self.animals.burrows[i].way[0]);
         }
         let animals = &mut self.animals;
@@ -417,13 +488,14 @@ impl Sim {
     }
 
     fn burrow_at(&self, start: IVec3) -> Option<usize> {
-        self.animals.burrows.iter().position(|b| same_home(b.home(), Some(start)))
+        self.animals.burrows.at(start)
     }
 
     /// The burrow of its kind that an animal is in.
     fn burrow_around(&self, animal: &Animal) -> Option<IVec3> {
         let near = |b: &&Burrow| b.is_near(animal.pos, b.way.len().max(LONGEST as usize) as f32 + 3.0);
-        let mut near = self.animals.burrows.iter().filter(near).filter(|b| b.kind == animal.kind);
+        let mut near =
+            self.animals.burrows.around(animal.pos).map(|(_, b)| b).filter(near).filter(|b| b.kind == animal.kind);
         near.find(|b| b.index(&self.world, animal.pos).is_some_and(|at| at > 0))?.home()
     }
 
@@ -521,8 +593,10 @@ impl Sim {
             return None;
         }
         let near = |b: &Burrow| b.is_near(animal.pos, b.way.len().max(LONGEST as usize) as f32 + 3.0);
-        let mut inside = self.animals.burrows.iter().enumerate().filter(|(_, b)| near(b));
-        let (i, at) = inside.find_map(|(i, b)| Some((i, b.index(&self.world, animal.pos).filter(|&at| at > 0)?)))?;
+        let (i, at) = {
+            let mut inside = self.animals.burrows.around(animal.pos).filter(|(_, b)| near(b));
+            inside.find_map(|(i, b)| Some((i, b.index(&self.world, animal.pos).filter(|&at| at > 0)?)))?
+        };
         let way = self.animals.burrows[i].way_from(animal.pos);
         let (from, to) = (way[at], way[at - 1]);
         // And then on that way, instead of back in.
@@ -543,7 +617,7 @@ impl Sim {
                 Dug::NotYet => return Vec3::ZERO,
                 Dug::Never => {
                     // It's given up.
-                    self.animals.burrows[burrow].way.clear();
+                    self.animals.burrows.give_up(burrow);
                     animal.home = None;
                     return Vec3::ZERO;
                 }
@@ -566,10 +640,12 @@ impl Sim {
             return;
         }
         let animals = &mut self.animals;
-        for burrow in &mut animals.burrows {
-            let home = burrow.home();
-            let here = animals.all.iter().filter(|a| same_home(a.home, home) && !a.is_dead());
-            burrow.residents = here.count();
+        let mut residents: Places<IVec3, usize> = Places::default();
+        for home in animals.all.iter().filter(|a| !a.is_dead()).filter_map(|a| a.home) {
+            *residents.entry(home).or_default() += 1;
+        }
+        for burrow in &mut animals.burrows.all {
+            burrow.residents = burrow.home().and_then(|home| residents.get(&home).copied()).unwrap_or(0);
         }
         let weather = self.weather();
         let days = f64::from(CAVE_IN_TICKS as f32 * TICK) / DAY;
@@ -587,11 +663,11 @@ impl Sim {
 
     /// Let a burrow cave in, but not on anyone.
     pub fn cave_in(&mut self, burrow: usize) {
-        let dug = std::mem::take(&mut self.animals.burrows[burrow].dug);
+        let dug = std::mem::take(self.animals.burrows.dug_mut(burrow));
         let middle = |p: IVec3| p.as_vec3() + 0.5;
         let spared = dug.iter().any(|d| self.far_from_players(middle(d.0).into()) < SPARES);
         if spared || dug.iter().any(|d| self.world.at(d.0).is_none()) {
-            self.animals.burrows[burrow].dug = dug;
+            *self.animals.burrows.dug_mut(burrow) = dug;
             return;
         }
         // Whoever is asleep in it is still there.
@@ -605,7 +681,7 @@ impl Sim {
         if let Some(&(p, _)) = filled.first() {
             self.block_noise(Sound::Break, Block::Dirt, p);
         }
-        self.animals.burrows[burrow].dug = kept;
+        *self.animals.burrows.dug_mut(burrow) = kept;
     }
 }
 
@@ -627,6 +703,28 @@ mod tests {
             });
         assert_eq!(after[..3], [Block::Rails, Block::Campfire, Block::OpenGate]);
         assert_eq!(after[3..], [Block::Dirt; 3]);
+    }
+
+    #[test]
+    fn a_burrow_is_found_from_all_along_its_way_and_from_around_the_world() {
+        let way = |x: i32| (0..4).map(|i| IVec3::new(x + i, 60, 5)).collect::<Vec<_>>();
+        let mut burrows = Burrows::default();
+        // The second one goes on in the next chunk.
+        for x in [100, 14, 40] {
+            burrows.push(Burrow { residents: 1, ..Burrow::new(Kind::Hare, way(x)) });
+        }
+        let around = |b: &Burrows, p: IVec3| b.around(center(p)).map(|(i, _)| i).collect::<Vec<_>>();
+        for p in way(14).into_iter().chain(way(14 + AROUND)) {
+            assert_eq!(around(&burrows, p), [1]);
+        }
+        assert!(around(&burrows, IVec3::new(70, 60, 5)).is_empty());
+        assert_eq!((burrows.at(way(14 + AROUND)[0]), burrows.at(way(14)[1])), (Some(1), None));
+
+        burrows.all[0].residents = 0;
+        burrows.retain(|b| b.residents > 0);
+        assert_eq!((burrows.at(way(100)[0]), burrows.at(way(14)[0]), burrows.at(way(40)[0])), (None, Some(0), Some(1)));
+        burrows.give_up(0);
+        assert_eq!(burrows.at(way(14)[0]), None);
     }
 
     #[test]
