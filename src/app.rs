@@ -20,7 +20,8 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::player::FASTEST_FLIGHT;
 use taiga_sim::server::Start;
 use taiga_sim::{
-    Action, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim, UNNAMED,
+    Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
+    UNNAMED,
 };
 use taiga_sim::{kept, worlds};
 use winit::application::ApplicationHandler;
@@ -56,6 +57,9 @@ pub fn run(world: Option<&Path>) {
     {
         eprintln!("couldn't open {}: {error}", file.display());
         std::process::exit(1);
+    }
+    if !app.is_playing && app.identity.character.is_none() {
+        app.show(Page::Character { paused: false }, None);
     }
     event_loop.run_app(&mut app).expect("the window failed");
 }
@@ -263,6 +267,13 @@ impl App {
         let mut menu = Menu::new(page, self.settings);
         menu.error = error;
         menu.address = self.identity.address.clone();
+        if let Page::Character { .. } = page {
+            menu.character = self.identity.character.clone().unwrap_or_else(|| {
+                let mut new = Character::default();
+                settings::new_look(&mut new);
+                new
+            });
+        }
         self.joining = None;
         self.lookout = self.lookout.take().filter(|_| page == Page::Join);
         if page == Page::Join && self.lookout.is_none() {
@@ -310,10 +321,30 @@ impl App {
         Some(error)
     }
 
+    /// Be who was made in the menu, if that's open. Returns what went wrong, if something did.
+    fn save_character(&mut self) -> Option<String> {
+        let hud::Screen::Menu(menu) = &self.mode else { return None };
+        if !matches!(menu.page(), Page::Character { .. }) || self.identity.character.as_ref() == Some(&menu.character) {
+            return None;
+        }
+        self.identity.character = Some(menu.character.clone());
+        self.show_character();
+        let error = format!("Couldn't save your character: {}", self.identity.save().err()?);
+        eprintln!("{error}");
+        Some(error)
+    }
+
+    /// Have others in the world see it.
+    fn show_character(&mut self) {
+        if let Some(character) = self.identity.character.clone().filter(|_| self.is_playing) {
+            self.client.act(Action::Become(character));
+        }
+    }
+
     fn act(&mut self, action: menu::Action, event_loop: &ActiveEventLoop) {
         match action {
             menu::Action::Show(page) => {
-                let error = self.save_settings();
+                let error = self.save_character().or(self.save_settings());
                 self.show(page, error);
             }
             menu::Action::Switch(setting) => {
@@ -326,11 +357,18 @@ impl App {
             | menu::Action::Name
             | menu::Action::Seed
             | menu::Action::Address
+            | menu::Action::Called
+            | menu::Action::Choose(_)
             | menu::Action::Password
             | menu::Action::Opened => {}
             menu::Action::Reseed => {
                 if let hud::Screen::Menu(Menu { globe: Some(globe), .. }) = &mut self.mode {
                     globe.reseed(worlds::new_seed());
+                }
+            }
+            menu::Action::NewLook => {
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    settings::new_look(&mut menu.character);
                 }
             }
             menu::Action::SwitchHardcore => {
@@ -486,6 +524,7 @@ impl App {
         if let Some(screen) = &mut self.screen {
             screen.renderer.change_world(&self.client.world.land);
         }
+        self.show_character();
         self.play();
     }
 
@@ -966,6 +1005,10 @@ impl ApplicationHandler for App {
         // It has printed what went wrong, if anything did.
         let _ = self.finish_saving();
         self.save_settings();
+        // One that they haven't gone on with yet isn't theirs.
+        if self.identity.character.is_some() {
+            self.save_character();
+        }
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
@@ -1010,7 +1053,11 @@ mod tests {
     }
 
     fn new_app(player: u64) -> App {
-        App::new(Settings::default(), Identity { player: PlayerId(player), address: String::new() }, Audio::silent())
+        App::new(
+            Settings::default(),
+            Identity { player: PlayerId(player), address: String::new(), character: None },
+            Audio::silent(),
+        )
     }
 
     fn is_played(app: &App) -> bool {

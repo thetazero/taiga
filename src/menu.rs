@@ -4,10 +4,12 @@ use crate::globe::Globe;
 use crate::hud::{self, GRAY, LETTER, Painter, RED, SHADE, WHITE};
 use crate::settings::{Setting, Settings};
 use glam::Vec2;
+use std::f32::consts::PI;
 use std::path::{Path, PathBuf};
+use taiga_sim::character::Feature;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::worlds::{self, Saved};
-use taiga_sim::{LONGEST_PASSWORD, Nearby, Rules};
+use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, Rules};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
@@ -23,6 +25,10 @@ pub enum Page {
     Password,
     /// Opened from the pause menu, or else from the main one.
     Settings {
+        paused: bool,
+    },
+    /// Where the player says who they are and what they look like. The same.
+    Character {
         paused: bool,
     },
     /// What the keys do. The same.
@@ -44,6 +50,12 @@ pub enum Action {
     Name,
     /// Nothing at once: it's where the seed is typed.
     Seed,
+    /// Nothing at once: it's where the name of the player is typed.
+    Called,
+    /// Nothing at once: `press` and `slide` choose another.
+    Choose(Feature),
+    /// Look some other way, at random.
+    NewLook,
     /// Pick another seed at random.
     Reseed,
     /// Have the new world be hardcore, or not.
@@ -92,6 +104,7 @@ pub struct Menu {
     /// Whether typing goes to its seed, rather than its name.
     types_seed: bool,
     pub settings: Settings,
+    pub character: Character,
     /// The slider that's being dragged.
     dragged: Option<Setting>,
     /// Which button.
@@ -156,10 +169,18 @@ const CONTROLS_HEIGHT: f32 = CONTROLS.len() as f32 * CONTROLS_ROW + 14.0;
 /// How many worlds are shown at once.
 const MAX_WORLDS: usize = 8;
 /// How many buttons the main menu has.
-const MAIN: usize = 6;
+const MAIN: usize = 7;
 /// Which button creates a new world, and which joins one elsewhere, after those that are listed.
 const CREATE: usize = 5;
 const JOIN: usize = 1;
+/// Which button is done with a character, after its name, its features, and the one for another look.
+const DONE: usize = Feature::ALL.len() + 2;
+/// How far from the right the arrows around what's chosen are, and how much around the left one is for going back.
+const ARROWS: (f32, f32) = (108.0, 18.0);
+const AROUND_ARROW: f32 = 10.0;
+/// How wide what's left of a character's buttons is, where it's seen from both sides, and how big a block is there.
+const MIRROR: f32 = 176.0;
+const MIRROR_SCALE: f32 = 84.0;
 /// Which button goes back from a world of another release.
 const GO_BACK: usize = 1;
 /// How many letters the name of a world can have. That many are listed.
@@ -196,6 +217,7 @@ impl Menu {
             Page::New => CREATE,
             Page::Join | Page::Password => JOIN,
             Page::Release => GO_BACK,
+            Page::Character { .. } => DONE,
             _ => 0,
         };
         Self {
@@ -209,6 +231,7 @@ impl Menu {
             rules: Rules::default(),
             types_seed: false,
             settings,
+            character: Character::default(),
             dragged: None,
             selected,
             scrolled: 0,
@@ -244,6 +267,7 @@ impl Menu {
                 button("New world", Action::Show(Page::New)),
                 button("Load world", Action::Show(Page::Load)),
                 button("Join a world", Action::Show(Page::Join)),
+                button("Character", Action::Show(Page::Character { paused: false })),
                 button("Controls", Action::Show(Page::Controls { paused: false })),
                 button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
@@ -316,6 +340,16 @@ impl Menu {
                 let back = button("Back", Action::Show(Self::before_settings(paused)));
                 Setting::ALL.into_iter().map(row).chain([back]).collect()
             }
+            Page::Character { paused } => {
+                let name = Button { label: "Name".into(), note: self.character.name.clone(), action: Action::Called };
+                // What's chosen goes between arrows.
+                let choice = |feature: Feature| button(feature.name(), Action::Choose(feature));
+                let others = [
+                    button("Another look", Action::NewLook),
+                    button("Done", Action::Show(Self::before_settings(paused))),
+                ];
+                [name].into_iter().chain(Feature::ALL.map(choice)).chain(others).collect()
+            }
             Page::Controls { paused } => vec![button("Back", Action::Show(Self::before_settings(paused)))],
             Page::Paused => {
                 let lan = match &self.opened {
@@ -328,6 +362,7 @@ impl Menu {
                 let mut buttons = vec![
                     button("Keep playing", Action::Resume),
                     lan,
+                    button("Character", Action::Show(Page::Character { paused: true })),
                     button("Controls", Action::Show(Page::Controls { paused: true })),
                     button("Settings", Action::Show(Page::Settings { paused: true })),
                     button(leave, Action::Leave),
@@ -356,7 +391,9 @@ impl Menu {
             Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
             Page::Release => Some(Action::Show(Page::Load)),
             Page::Password => Some(Action::Show(Page::Join)),
-            Page::Settings { paused } | Page::Controls { paused } => Some(Action::Show(Self::before_settings(paused))),
+            Page::Settings { paused } | Page::Controls { paused } | Page::Character { paused } => {
+                Some(Action::Show(Self::before_settings(paused)))
+            }
             Page::Paused => Some(Action::Resume),
         }
     }
@@ -414,6 +451,9 @@ impl Menu {
         if let Action::Slide(setting) | Action::Switch(setting) = self.selected() {
             self.settings.step(setting, by);
         }
+        if let Action::Choose(feature) = self.selected() {
+            self.character.step(feature, by);
+        }
     }
 
     /// Start dragging the selected slider, if it is one, from a pixel of a window of this size, or typing there.
@@ -422,6 +462,11 @@ impl Menu {
         if let Action::Slide(setting) = self.selected() {
             self.dragged = Some(setting);
             self.drag(at, window);
+        }
+        if let Action::Choose(feature) = self.selected() {
+            let right = self.places(Painter::new(window).size)[0].1.x + WIDTH;
+            let from_arrow = at.x / hud::scale(window) - (right - ARROWS.0 + LETTER / 2.0);
+            self.character.step(feature, if from_arrow.abs() < AROUND_ARROW { -1 } else { 1 });
         }
     }
 
@@ -458,6 +503,14 @@ impl Menu {
             }
             return true;
         }
+        if let Page::Character { .. } = self.page {
+            if text.is_empty() || text.contains(char::is_control) {
+                return false;
+            }
+            self.character.type_in(text);
+            self.selected = DONE;
+            return true;
+        }
         let Some(globe) = &mut self.globe else { return false };
         if text.is_empty() || text.contains(char::is_control) {
             return false;
@@ -488,6 +541,10 @@ impl Menu {
                 self.password.pop();
                 self.error = None;
             }
+            return true;
+        }
+        if let Page::Character { .. } = self.page {
+            self.character.name.pop();
             return true;
         }
         let Some(globe) = &mut self.globe else { return false };
@@ -564,7 +621,9 @@ impl Menu {
             Page::Release => (size.y - (MAX_WORLDS + 1) as f32 * ROW) / 2.0 + 20.0 + MAX_WORLDS as f32 * ROW,
             _ => left / 2.0 + 20.0,
         };
-        let corner = Vec2::new((size.x - WIDTH) / 2.0, top).round();
+        // On the right of whom they're about.
+        let beside = if let Page::Character { .. } = self.page { MIRROR } else { 0.0 };
+        let corner = Vec2::new((size.x - WIDTH + beside) / 2.0, top).round();
         shown.into_iter().enumerate().map(|(row, i)| (i, corner + Vec2::new(0.0, row as f32 * ROW))).collect()
     }
 
@@ -598,6 +657,7 @@ impl Menu {
             Page::Join | Page::Password => ("Join a world", 2.0),
             Page::Settings { .. } => ("Settings", 2.0),
             Page::Controls { .. } => ("Controls", 2.0),
+            Page::Character { .. } => ("Character", 2.0),
             Page::Paused if self.is_paused => ("Paused", 2.0),
             Page::Paused => ("Not paused", 2.0),
         };
@@ -607,6 +667,15 @@ impl Menu {
         ui.big_text(x, y, letter, title, WHITE);
         for (row, line) in warning.iter().enumerate() {
             ui.centered(top + row as f32 * WARNING_ROW, line, if row == 0 { hud::YELLOW } else { WHITE });
+        }
+        if let Page::Character { .. } = self.page {
+            let (right, height) = (places[0].1.x, places.len() as f32 * ROW - (ROW - BUTTON_HEIGHT));
+            let left = right - MIRROR;
+            ui.rect(left, top, MIRROR - 6.0, height, hud::PANEL);
+            for (part, around) in [(0.27, -0.4), (0.73, PI - 0.4)] {
+                let middle = Vec2::new(left + (MIRROR - 6.0) * part, top + height / 2.0);
+                ui.figure(&self.character, &Inventory::default(), middle, around, MIRROR_SCALE);
+            }
         }
         if self.page == Page::Load && self.worlds.is_empty() {
             ui.centered(top - 18.0, "No saved worlds yet", GRAY);
@@ -632,18 +701,29 @@ impl Menu {
             } else {
                 false
             };
-            let is_typed = [Action::Name, Action::Seed, Action::Address, Action::Password].contains(action);
+            let is_typed =
+                [Action::Name, Action::Called, Action::Seed, Action::Address, Action::Password].contains(action);
             let is_typed_now = match action {
                 Action::Name => !self.types_seed,
                 Action::Seed => self.types_seed,
                 _ => is_typed,
             };
             let is_unnamed = *action == Action::Name && self.name.is_empty();
-            let is_told =
-                matches!(action, Action::Opened | Action::Switch(_) | Action::SwitchHardcore | Action::SwitchCheats);
+            let is_told = matches!(
+                action,
+                Action::Choose(_) | Action::Opened | Action::Switch(_) | Action::SwitchHardcore | Action::SwitchCheats
+            );
             if is_typed_now {
                 // Where typing goes.
                 ui.rect(p.x + WIDTH - 9.0, p.y + 6.0, 1.0, LETTER + 2.0, WHITE);
+            }
+            if let Action::Choose(feature) = action {
+                let [back, on] = [ARROWS.0, ARROWS.1].map(|from_right| p.x + WIDTH - from_right);
+                ui.text(back, p.y + 7.0, "<", GRAY);
+                ui.text(on, p.y + 7.0, ">", GRAY);
+                let chosen = self.character.shown(*feature);
+                let middle = (back + on + LETTER) / 2.0;
+                ui.text((middle - chosen.len() as f32 * LETTER / 2.0).round(), p.y + 7.0, chosen, WHITE);
             }
             // Worlds, sliders and the like are a list; the rest are in the middle.
             let indent = if i < self.listed() || is_slider || is_typed || is_told {
@@ -871,6 +951,34 @@ mod tests {
         assert_eq!((menu.selected(), note(&menu).as_str()), (Action::SwitchHardcore, "Off"));
         menu.step(2);
         assert!(picks(&menu, rules(true, false)));
+    }
+
+    #[test]
+    fn a_character_is_made() {
+        let mut menu = Menu::new(Page::Character { paused: true }, Settings::default());
+        assert!("Ada w".chars().all(|c| menu.type_in(&c.to_string())) && menu.erase() && menu.erase());
+        assert_eq!(menu.character.name, "Ada");
+        assert_eq!((menu.selected(), menu.back()), (Action::Show(Page::Paused), Some(Action::Show(Page::Paused))));
+        for window in [(560, 400), (1280, 800)] {
+            let places = menu.places(Painter::new(window).size);
+            assert!(places[0].1.x >= MIRROR && places[0].1.y >= 40.0 && places[DONE].1.y + ROW <= 400.0);
+            for (i, feature) in Feature::ALL.into_iter().enumerate() {
+                let before = menu.character.clone();
+                let mut click = |x: f32| {
+                    let at = (places[i + 1].1 + Vec2::new(x, 5.0)) * hud::scale(window);
+                    assert!(menu.point(at, window));
+                    menu.press(at, window);
+                    menu.character.shown(feature)
+                };
+                // On the left arrow, it goes back.
+                assert_ne!(click(WIDTH / 2.0), before.shown(feature));
+                assert_eq!(click(WIDTH - ARROWS.0 + 4.0), before.shown(feature));
+                assert_ne!(click(WIDTH - ARROWS.1 + 4.0), before.shown(feature));
+                assert_eq!(menu.selected(), Action::Choose(feature));
+                menu.slide(-1);
+                assert_eq!(menu.character, before);
+            }
+        }
     }
 
     #[test]

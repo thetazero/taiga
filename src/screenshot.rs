@@ -16,6 +16,7 @@ use crate::thermal::Thermal;
 use std::time::{Duration, Instant};
 use taiga_sim::LOAD_RADIUS;
 use taiga_sim::animals::Kind;
+use taiga_sim::character::Feature;
 use taiga_sim::client::Seen;
 use taiga_sim::dragons::{Attack, Strike};
 use taiga_sim::food::{Batch, Stored};
@@ -30,7 +31,9 @@ use taiga_sim::torches::Placed;
 use taiga_sim::torus::off;
 use taiga_sim::trains::{ENGINE, Link, Motor};
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Waypoint};
+use taiga_sim::{
+    Action, Animal, Block, Character, DAY, Group, Input, Item, Player, PlayerId, Sign, Sim, Sled, Stage, TICK, Waypoint,
+};
 
 /// In pixels.
 const SIZE: (u32, u32) = (1600, 900);
@@ -141,6 +144,8 @@ pub struct Options {
     /// Other players: where, which way they look, in degrees, how high they stand if it isn't on top, what they're doing,
     /// and what they have on and hold.
     friends: Vec<([f32; 4], Option<f32>, Input, Vec<Item>)>,
+    /// Who those are, in the same order, and after them, the player.
+    characters: Vec<Character>,
     friends_do: Option<f32>,
     /// Where a sled is, which way its front is, in degrees, and how many crates of logs are on it. The first of `animals`
     /// pulls it, if there are any.
@@ -296,6 +301,16 @@ impl Options {
                         };
                         let has = parts[5..].iter().copied().map(Item::named).collect::<Option<_>>()?;
                         options.friends.push((numbers.try_into().ok()?, height, input, has));
+                    }
+                }
+                // Like `Ada,Light,Long,Red,None,Green,Brown;Olaf`: names, and what's chosen of `Feature::ALL`.
+                "--characters" => {
+                    for character in value.split(';') {
+                        let mut parts = character.split(',');
+                        let mut made = Character::default();
+                        made.type_in(parts.next()?);
+                        Feature::ALL.into_iter().zip(parts).for_each(|(feature, name)| made.pick(feature, name));
+                        options.characters.push(made);
                     }
                 }
                 "--friends-do" => options.friends_do = Some(value.parse().ok()?),
@@ -515,6 +530,7 @@ impl Options {
                             });
                             Screen::Menu(menu)
                         }
+                        "character" => Screen::Menu(Menu::new(Page::Character { paused: false }, Settings::default())),
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
                         "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
                         "settings" => Screen::Menu(Menu::new(Page::Settings { paused: false }, Settings::default())),
@@ -530,6 +546,9 @@ impl Options {
         }
         if let Some(Screen::Menu(menu)) = &mut options.hud {
             menu.settings = options.settings;
+            if let Some(character) = options.characters.first() {
+                menu.character = character.clone();
+            }
         }
         (!options.file.is_empty()).then_some(options)
     }
@@ -989,6 +1008,9 @@ pub fn take(options: &mut Options) {
         // Until they've turned along with the rails.
         pass(&mut sim, 0.1);
     }
+    if let Some(character) = options.characters.get(options.friends.len()) {
+        sim.act(&Action::Become(character.clone()));
+    }
     for (n, ([x, z, yaw, pitch], height, _, has)) in options.friends.iter().enumerate() {
         let id = PlayerId(n as u64 + 1);
         sim.join(id);
@@ -996,6 +1018,9 @@ pub fn take(options: &mut Options) {
             let ground = sim.world.prepare(x.floor() as i32, z.floor() as i32);
             sim.player = Player::at(glam::Vec3::new(*x, height.unwrap_or(ground.y), *z));
             sim.player.look(yaw.to_radians(), pitch.to_radians());
+            if let Some(character) = options.characters.get(n) {
+                sim.act(&Action::Become(character.clone()));
+            }
             // So that they can eat.
             sim.vitals.food = 50.0;
             for &item in has {
