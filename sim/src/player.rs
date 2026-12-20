@@ -1,4 +1,4 @@
-use crate::body::{Body, DIVES, GAP, InSnow, RISES, STEP, columns_between, slowed, step_up};
+use crate::body::{Body, GAP, InSnow, STEP, WADES, broken_fall, columns_between, plunges, slowed, step_up};
 use crate::ladders::Hold;
 use crate::spiders::{HELD, SAGS};
 use crate::{Block, Point, TICK, World, chunk, eases, heading, ladders, load};
@@ -234,13 +234,6 @@ impl Player {
         if self.aboard { None } else { world.snow_underfoot(self.pos) }
     }
 
-    /// How many layers of loose snow they'd land in here.
-    pub(crate) fn snow_depth(&self, world: &World) -> u32 {
-        let Some((top, _)) = self.snow_underfoot(world) else { return 0 };
-        let loose = |y| world.layers_at(top.with_y(y)).filter(|&(_, packed)| !packed);
-        (0..=top.y).rev().map_while(loose).map(|(layers, _)| u32::from(layers)).sum()
-    }
-
     /// Which way walking like that goes, by where they look. At most 1 long.
     pub(crate) fn heads(&self, walk: Vec2) -> Vec3 {
         let (sin, cos) = self.yaw.sin_cos();
@@ -285,8 +278,9 @@ impl Player {
         let on_snow = self.on_ground || under > 0.0;
         let deep = if on_snow { self.snow_underfoot(world).map_or(0, |s| s.1) } else { 0 };
         let speed = speed * slowed(1.0 - 0.07 * f32::from(deep), under / HEIGHT) * load::speed(self.load + self.pull);
-        // Feet grip better than air.
-        let grip = if self.on_ground || hangs {
+        let plunges = plunges(self.velocity.y) && !swimming && !self.aboard;
+        // Feet grip better than air, and so does snow around them.
+        let grip = if self.on_ground || hangs || under > 0.0 {
             GRIP
         } else if swimming {
             6.0
@@ -311,16 +305,22 @@ impl Player {
             let target = if input.jump { SWIM_UP_SPEED } else { -SINK_SPEED };
             self.velocity.y += (target - self.velocity.y) * eases(WATER_DRAG);
         } else {
-            if input.jump && self.on_ground && !webbed {
+            // Out of loose snow, they first have to get up to where it holds them.
+            if input.jump && self.on_ground && under < GAP && !webbed {
                 self.velocity.y = JUMP_SPEED;
             }
-            self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-MAX_FALL_SPEED);
+            // Loose snow carries who's in it, unless they mean to go down.
+            let carried = under > 0.0 && (plunges || !self.dives) && self.velocity.y <= 0.0;
+            let pull = if carried { 0.0 } else { GRAVITY * TICK };
+            self.velocity.y = (self.velocity.y - pull).max(-MAX_FALL_SPEED);
         }
         // Up to where they float, or down.
-        if self.dives && (under > 0.0 || deep > 0) {
-            self.velocity.y = self.velocity.y.max(-DIVES);
+        if plunges {
+            self.dives = true;
+        } else if self.dives && (under > 0.0 || deep > 0) {
+            self.velocity.y = self.velocity.y.max(-WADES);
         } else if under > 0.0 && !swimming && !hangs && self.velocity.y <= 0.0 {
-            let up = self.free_distance(world, 1, under.min(RISES * TICK));
+            let up = self.free_distance(world, 1, under.min(WADES * TICK));
             self.pos.y += up;
             self.velocity.y = -GRAVITY * TICK;
         }
@@ -354,6 +354,9 @@ impl Player {
                 moved = self.up_to_edge(world, axis, moved);
             }
             self.pos.go(axis, moved);
+            if axis == 1 && plunges {
+                self.velocity.y = broken_fall(self.velocity.y, self.body().under_snow(world) - under);
+            }
             // Too shallow to swim, or they only just fell in.
             if axis == 1 && !swimming && self.velocity.y < -SINK_SPEED {
                 let wet = world.water_between(self.pos.raw(), moved.abs());
@@ -538,6 +541,7 @@ mod tests {
         let (world, mut player, floor) = before_a_drift(Block::Snow);
         let forward = Input { walk: Vec2::Y, ..Input::default() };
         (0..150).for_each(|_| player.tick(&world, &forward));
+        (0..120).for_each(|_| player.tick(&world, &Input::default()));
         assert!(north(&player) > 2.0 && (player.pos.y - floor - 3.0).abs() < 0.02, "{}", player.pos);
         let stands = player.pos.y;
         (0..30).for_each(|_| player.tick(&world, &Input::default()));
@@ -549,8 +553,49 @@ mod tests {
         (0..120).for_each(|_| player.tick(&world, &crouch));
         assert!((player.pos.y - floor).abs() < 0.02, "{}", player.pos);
         // And back up.
-        (0..90).for_each(|_| player.tick(&world, &Input::default()));
+        (0..180).for_each(|_| player.tick(&world, &Input::default()));
         assert!((player.pos.y - stands).abs() < 0.02, "{}", player.pos);
+    }
+
+    #[test]
+    fn they_plunge_into_loose_snow_the_deeper_the_faster_they_fall() {
+        let (world, player, floor) = before_a_drift(Block::Snow);
+        let depth = |from: f32| {
+            let mut player = Player { pos: Point::from(Vec3::new(0.5, floor + 3.0 + from, -4.5)), ..player.clone() };
+            let heights = (0..240).map(|_| {
+                player.tick(&world, &Input::default());
+                player.pos.y
+            });
+            let lowest = heights.fold(f32::MAX, f32::min);
+            assert!((player.pos.y - floor - 3.0).abs() < 0.02, "it's back up: {}", player.pos);
+            floor + 3.0 - lowest
+        };
+        let depths = [0.1, 1.0, 3.0, 8.0].map(depth);
+        assert!(depths[0] < 0.25 && depths.is_sorted_by(|a, b| a < b), "{depths:?}");
+    }
+
+    #[test]
+    fn jumping_over_loose_snow_is_hardly_faster_than_running() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let floor = made::GROUND + 1;
+        let mut far = |snow: Block, jump: bool| -> f32 {
+            for (x, z) in (-2..=2).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+                (0..8).for_each(|y| world.set(IVec3::new(x, floor + y, z), if y < 4 { snow } else { Block::Air }));
+            }
+            let mut player = Player::at(Vec3::new(0.5, floor as f32 + 4.0, 12.5));
+            let input = Input { walk: Vec2::Y, run: true, jump, ..Input::default() };
+            // Over some distance, wherever in a jump it ends.
+            let far = (0..200).map(|_| {
+                player.tick(&world, &input);
+                north(&player) + 12.5
+            });
+            far.sum::<f32>()
+        };
+        let (runs, jumps) = (far(Block::Snow, false), far(Block::Snow, true));
+        assert!(jumps < 1.3 * runs, "{jumps} jumping, and {runs} running");
+        // The air is the same over anything.
+        assert!(far(Block::PackedSnow, true) > 1.5 * jumps);
     }
 
     #[test]
