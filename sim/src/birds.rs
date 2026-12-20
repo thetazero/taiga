@@ -625,3 +625,22 @@ impl Sim {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Block, made};
+
+    #[test]
+    fn one_is_aloft_when_the_ground_is_far_below_it() {
+        let mut world = made::world(1, 1);
+        let ground = world.prepare(8, 8).floor().as_ivec3() - glam::IVec3::Y;
+        let is_aloft = |world: &World, up: i32| world.is_aloft(Point::from((ground + glam::IVec3::Y * up).as_vec3()));
+        assert!((1..=ALOFT).all(|up| !is_aloft(&world, up)) && is_aloft(&world, ALOFT + 1));
+        // Leaves over it or under it aren't ground.
+        [2, 9].into_iter().for_each(|up| world.set(ground + glam::IVec3::Y * up, Block::SpruceLeaves));
+        assert!(!is_aloft(&world, ALOFT) && is_aloft(&world, ALOFT + 1));
+        // Nowhere that isn't loaded has any.
+        assert!(world.is_aloft(Vec3::new(5000.0, 10.0, 0.0).into()));
+    }
+}

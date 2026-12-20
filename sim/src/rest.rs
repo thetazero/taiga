@@ -66,3 +66,60 @@ impl Still {
             && like(world, self.chunk) == Some(self.like)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::animals::Kind;
+    use crate::made;
+
+    /// A hare that lies still in the middle of a chunk, and the cell it's in.
+    fn lying() -> (World, Animal, IVec3) {
+        let mut world = made::world(1, 1);
+        world.prepare(8, 8);
+        let p = IVec3::new(8, made::GROUND + 20, 8);
+        world.set(p - IVec3::Y, Block::Stone);
+        let mut hare = Animal::at(Kind::Hare, p.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        (0..10).for_each(|_| hare.step(&world, Vec3::ZERO, false));
+        (world, hare, p)
+    }
+
+    #[test]
+    fn it_rests_until_something_around_it_changes() {
+        let (mut world, mut hare, p) = lying();
+        assert!(hare.rest().goes_on(&world, &hare));
+        world.set(p + IVec3::X * 3, Block::Stone);
+        assert!(!hare.rest().goes_on(&world, &hare), "a block may be in its way");
+        hare.step(&world, Vec3::ZERO, false);
+        assert!(hare.rest().goes_on(&world, &hare), "that one wasn't");
+        hare.velocity.x = 1.0;
+        assert!(!hare.rest().goes_on(&world, &hare), "it was pushed");
+    }
+
+    #[test]
+    fn it_falls_once_nothing_is_under_it() {
+        let (mut world, mut hare, p) = lying();
+        world.set(p - IVec3::Y, Block::Air);
+        (0..10).for_each(|_| hare.step(&world, Vec3::ZERO, false));
+        assert!(hare.pos.y < p.y as f32 - 0.05, "{}", hare.pos.y);
+    }
+
+    #[test]
+    fn it_gets_out_of_snow_that_piles_up_around_a_plant() {
+        let (mut world, mut hare, p) = lying();
+        world.set(p, Block::Shrub);
+        hare.step(&world, Vec3::ZERO, false);
+        assert!(hare.rest().goes_on(&world, &hare));
+        world.bury(p, 4);
+        hare.step(&world, Vec3::ZERO, false);
+        assert!(hare.pos.y > p.y as f32 + 0.2, "{}", hare.pos.y);
+    }
+
+    #[test]
+    fn it_never_rests_in_water() {
+        let (mut world, mut hare, p) = lying();
+        world.set(p + IVec3::X, Block::Water);
+        (0..10).for_each(|_| hare.step(&world, Vec3::ZERO, false));
+        assert!(!hare.rest().goes_on(&world, &hare));
+    }
+}

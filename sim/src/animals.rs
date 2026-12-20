@@ -966,6 +966,11 @@ impl Animal {
         self.rest = if is_still { Rest::of(world, self) } else { Rest::default() };
     }
 
+    #[cfg(test)]
+    pub(crate) fn rest(&self) -> &Rest {
+        &self.rest
+    }
+
     fn move_by(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
         let cell = (self.pos + Vec3::Y * 0.3).floor().as_ivec3();
         // Where it isn't loaded yet, it waits.
