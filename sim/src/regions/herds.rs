@@ -1,11 +1,11 @@
-//! Deer, geese and salmon live in herds. A herd is a size and a yearly route: it goes out along it in autumn, and back
-//! later. Deer and geese go south until spring, geese farther and over water. Salmon go up a river, and soon back to the
-//! sea. Where a herd is on a day, it counts as that region's deer, so it eats and is hunted there. Its size stays with it.
+//! Deer and geese live in herds. A herd is a size and a yearly route: it goes out along it in autumn, and back later. They
+//! go south until spring, geese farther and over water. Where a herd is on a day, it counts as that region's deer, so it
+//! eats and is hunted there. Its size stays with it.
 //! Where it stays, it moves on once there's too little left to live on, or too many hunters.
 //!
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
-use super::kinds::{DEER, Food, GOOSE, SALMON};
+use super::kinds::{DEER, Food, GOOSE};
 use super::{CHUNKS, KINDS, Regions, SIDE, YEAR_DAYS, warmth};
 use crate::hash::HashMap;
 
@@ -25,13 +25,10 @@ struct Habits {
     room: u32,
 }
 
-const ALL_HABITS: [Habits; 3] = [
+const ALL_HABITS: [Habits; 2] = [
     Habits { kind: DEER, long: 10, a_day: 2, leaves: 5, returns: 19, splits: 300.0, merges: 50.0, room: 5100 },
     Habits { kind: GOOSE, long: 20, a_day: 5, leaves: 5, returns: 19, splits: 200.0, merges: 30.0, room: 4100 },
-    Habits { kind: SALMON, long: 8, a_day: 4, leaves: 6, returns: 9, splits: 600.0, merges: 50.0, room: 620 },
 ];
-/// How far up a river salmon go, in regions from the sea.
-pub(super) const RIVER: u32 = 2;
 /// By how many regions its summer place moves in a year, at most.
 const DRIFTS: usize = 2;
 /// How often it goes to one that's no nearer to where it's headed.
@@ -85,10 +82,6 @@ impl Regions {
         region.suits(kind)
             && self.grows[region.row()].iter().any(|grows| *grows > 0.5)
             && match kind {
-                SALMON => {
-                    let near = self.upriver[at].is_some_and(|far| far as usize <= habits(kind).long);
-                    near && grows(Food::SeaLife)
-                }
                 GOOSE => grows(Food::ShorePlants),
                 _ => region.size * 2 >= (SIDE * SIDE) as u32,
             }
@@ -128,12 +121,10 @@ impl Regions {
         from.get((self.random.next() * from.len() as f32) as usize).copied()
     }
 
-    /// How much nearer to where a kind is headed one region is than another: south is where it's usually warmer, and salmon
-    /// go to the upper ends of rivers.
-    fn nearer(&self, kind: usize, to: u32, from: u32) -> f32 {
-        let far = |r: u32| self.upriver[r as usize].map_or(0.0, |far| far as f32);
+    /// How much nearer to where herds are headed one region is than another: south is where it's usually warmer.
+    fn nearer(&self, to: u32, from: u32) -> f32 {
         let warm = |r: u32| warmth(self.all[r as usize].row());
-        if kind == SALMON { far(from) - far(to) } else { warm(to) - warm(from) }
+        warm(to) - warm(from)
     }
 
     /// A way to where a kind goes in autumn from a region, at random.
@@ -141,12 +132,9 @@ impl Regions {
         let mut route = vec![from];
         while route.len() <= habits(kind).long {
             let here = route[route.len() - 1];
-            if kind == SALMON && self.upriver[here as usize].unwrap_or(0) == 0 {
-                break;
-            }
             let new = self.all[here as usize].ways(kind).iter().map(|b| b.0).filter(|to| !route.contains(to));
-            let (on, others): (Vec<_>, Vec<_>) = new.partition(|&to| self.nearer(kind, to, here) > 0.0);
-            let aside: Vec<_> = others.into_iter().filter(|&to| self.nearer(kind, to, here) == 0.0).collect();
+            let (on, others): (Vec<_>, Vec<_>) = new.partition(|&to| self.nearer(to, here) > 0.0);
+            let aside: Vec<_> = others.into_iter().filter(|&to| self.nearer(to, here) == 0.0).collect();
             let goes_aside = !aside.is_empty() && (on.is_empty() || self.random.next() < ASIDE);
             let Some(to) = self.pick(if goes_aside { &aside } else { &on }) else { break };
             route.push(to);
@@ -237,7 +225,7 @@ impl Regions {
         }
     }
 
-    /// Those that are left are the deer, geese or salmon where they are. Less than one is none.
+    /// Those that are left are the deer or geese where they are. Less than one is none.
     pub(super) fn count_herds(&mut self) {
         self.herds.retain(|h| h.size >= 1.0);
         self.all.iter_mut().for_each(|r| ALL_HABITS.iter().for_each(|h| r.set_count(h.kind, 0.0)));
@@ -274,7 +262,7 @@ impl Regions {
     }
 }
 
-const _: () = assert!(CHUNKS / SIDE > 40 && KINDS.len() > SALMON);
+const _: () = assert!(CHUNKS / SIDE > 40 && KINDS.len() > GOOSE);
 
 #[cfg(test)]
 mod tests {
@@ -378,31 +366,6 @@ mod tests {
         world.merge_herds();
         world.count_herds();
         assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [40.0]);
-    }
-
-    #[test]
-    fn salmon_go_up_a_river_and_back_to_the_sea() {
-        // A sea, and a river that goes east from it for 5 squares.
-        let mut ways = Ways::all_land();
-        (0..SIDE).for_each(|x| (0..SIDE).for_each(|z| ways.set(ChunkPos { x, z }, false, true)));
-        (SIDE..6 * SIDE).for_each(|x| ways.set(ChunkPos { x, z: 5 }, true, true));
-        let mut fits = vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize];
-        (0..SIDE).for_each(|x| (0..SIDE).for_each(|z| fits[index(x, z)][Food::SeaLife as usize] = 1.0));
-        let mut world = Regions::of(ways, fits);
-        let sea = world.of_chunk[1][0];
-        world.add_herd(SALMON, sea, 50.0);
-        world.count_herds();
-        let mut on = |day: usize| {
-            while world.day < day {
-                world.pass();
-            }
-            world.herds[0].at() as u32
-        };
-        assert_eq!(on(habits(SALMON).leaves - 1), sea);
-        let up = on(habits(SALMON).returns - 1);
-        assert_ne!(up, sea);
-        assert_eq!(on(habits(SALMON).returns + 2), sea);
-        assert!(world.upriver[up as usize] == Some(0));
     }
 
     #[test]

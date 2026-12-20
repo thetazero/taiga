@@ -306,8 +306,8 @@ fn fish_look_for_deeper_water_when_it_drains() {
 }
 
 #[test]
-fn hungry_bears_catch_salmon_while_they_run() {
-    for (day, food, catches) in [(7.5, 0.5, true), (7.5, 0.96, false), (2.5, 0.5, false)] {
+fn hungry_bears_catch_salmon_in_rivers() {
+    for (day, food, catches) in [(7.5, 0.5, true), (7.5, 0.96, false), (2.5, 0.5, true)] {
         let mut sim = by_river(day);
         let (x, z) = (river_x(-52), -52);
         // Out of their way.
