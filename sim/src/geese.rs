@@ -7,6 +7,7 @@ use crate::noise::place_hash01;
 use crate::paths::Aim;
 use crate::regions::real::Head;
 use crate::senses::Creature;
+use crate::tally::Why;
 use crate::{Flat, Point, Sim, Sound, TICK, TICK_RATE, World, heading};
 use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
@@ -303,7 +304,10 @@ impl Sim {
             match flock.goal {
                 Some(goal) if off || goal.xz().distance(flock.lead.xz()) < LANDS => self.land_flock(flock.geese, goal),
                 None if off && flock.lives_here => {
-                    flock.geese.iter().for_each(|goose| self.populations.leave(goose));
+                    for goose in &flock.geese {
+                        self.animals.ecology.tally.note(goose.kind, Why::Left);
+                        self.populations.leave(goose);
+                    }
                 }
                 None if off => {}
                 _ => flocks.push(flock),
