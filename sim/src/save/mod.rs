@@ -484,6 +484,8 @@ impl Sim {
         self.world.unworked.clear();
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
+        self.world.beds_gone.clear();
+        self.lose_missing_beds();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
         self.world.note_saved();
