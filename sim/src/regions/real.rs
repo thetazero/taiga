@@ -134,11 +134,17 @@ impl Regions {
     }
 
     /// After the regions changed, or were loaded.
-    pub(super) fn count_real(&mut self) {
+    pub(crate) fn count_real(&mut self) {
         for region in &mut self.all {
             (region.room, region.real) = ([0.0; KINDS.len()], 0);
         }
+        self.firsts = vec![super::NONE; self.all.len()];
         for i in 0..self.fits.len() {
+            for of_chunk in &self.of_chunk {
+                if let Some(first) = self.firsts.get_mut(of_chunk[i] as usize) {
+                    *first = (*first).min(i as u32);
+                }
+            }
             self.count_chunk(i, false);
         }
         self.real.clone().into_iter().for_each(|i| self.count_chunk(i, true));
@@ -261,6 +267,12 @@ impl Regions {
             self.count_chunk(i, false);
         }
         heads.into_iter().for_each(|head| self.leave(head));
+    }
+
+    /// All chunks but these are unloaded, with nothing in them.
+    pub fn unload_but(&mut self, is_loaded: impl Fn(ChunkPos) -> bool) {
+        let real: Vec<_> = self.real.iter().map(|&i| chunk(i)).filter(|pos| !is_loaded(*pos)).collect();
+        real.into_iter().for_each(|pos| self.unload(pos, []));
     }
 
     /// One left loaded land, so it's a number.

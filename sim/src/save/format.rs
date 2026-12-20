@@ -135,6 +135,8 @@ saved! {
         nests: Vec<Nest>,
         hives: Vec<Hive>,
         bitten: Vec<Bitten>,
+        /// Animals on land that isn't loaded. Older saves have none, and get those of a new world.
+        numbers: Option<SavedNumbers>,
         melting: Vec<Ice>,
         altered: Vec<IVec2>,
         /// The chunks that have the snow they should, and as of when.
@@ -251,7 +253,27 @@ saved! {
         kill: Option<SavedKill>,
         /// Where a dragon lives.
         lair: Option<DVec3>,
+        herd: Option<u32>,
     }
+    /// `Regions`, and when they last changed. `foods` and `kinds` are what's counted, in the order that it is in regions.
+    SavedNumbers {
+        foods: Vec<Name>,
+        kinds: Vec<Name>,
+        regions: Vec<SavedRegion>,
+        herds: Vec<SavedHerd>,
+        /// The chunks whose animals are among `State::animals`, instead.
+        real: Vec<u32>,
+        /// Those that were neither.
+        heads: Vec<SavedHead>,
+        next_tag: u32,
+        steps: u32,
+        time: Option<f64>,
+    }
+    /// How much there is of each food, of all that there can be, and how many animals, in the region with this chunk.
+    SavedRegion { chunk: u32, swims: bool, food: Vec<f32>, animals: Vec<f32>, }
+    /// It goes through the regions with these chunks.
+    SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, }
+    SavedHead { kind: Name, pos: DVec2, herd: Option<u32>, grown: f32, }
     /// What a dragon killed and hasn't eaten yet: which of `State::animals` that is, and how it has it.
     SavedKill { animal: u32, grip: Name, }
     /// A frost walker, in saves from before they were animals.

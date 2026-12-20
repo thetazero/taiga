@@ -16,6 +16,7 @@
 //! water that touches it.
 
 pub mod herds;
+mod kept;
 pub(crate) mod kinds;
 mod lie;
 pub mod real;
@@ -101,6 +102,8 @@ pub struct Regions {
     steps: usize,
     /// The chunks that are loaded: see `real`.
     real: HashSet<usize>,
+    /// The first chunk of each of `all`.
+    firsts: Vec<u32>,
     /// What became of animals since this was last taken, for each band of `BAND` rows of squares.
     tallies: Vec<Tally>,
 }
@@ -209,7 +212,7 @@ impl Regions {
     }
 
     /// Without any animals, where each food grows this well in each chunk.
-    fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
+    pub(crate) fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
         let mut regions = Self::empty(ways.clone(), fits);
         regions.split(ways);
         regions
@@ -230,6 +233,7 @@ impl Regions {
             day: 0,
             steps: 0,
             real: HashSet::default(),
+            firsts: Vec::new(),
             tallies: vec![Tally::none(); BANDS],
         }
     }

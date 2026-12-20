@@ -243,6 +243,7 @@ fn animals(all: &[Animal]) -> Vec<SavedAnimal> {
         cut: a.cut,
         kill: a.kill.and_then(kill),
         lair: a.lair.map(|l| l.middle().into()),
+        herd: a.herd,
     });
     saved.collect()
 }
@@ -361,6 +362,7 @@ impl Sim {
             animals: animals(&all),
             roamers,
             all_dragons: ecology.has_dragons,
+            numbers: self.saved_numbers(),
             burrows: self
                 .animals
                 .burrows
@@ -606,8 +608,8 @@ impl Sim {
             (animal.pos, animal.previous_pos, animal.yaw, animal.health) =
                 (a.pos.into(), a.pos.into(), a.yaw, a.health);
             (animal.life, animal.bed) = (self.load_life(&a.life), a.bed);
-            animal.carries = carried(&a.carries, unclear);
             animal.lair = a.lair.map(|at| self.saved_lair(at));
+            (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
@@ -669,6 +671,7 @@ impl Sim {
             ecology.nests.push(nest);
         }
         (ecology.time, ecology.has_dragons) = (state.ecology_time, state.all_dragons);
+        self.populations.restore(state.numbers.clone());
         // Those that were built aren't on anything.
         for h in state.hives.iter().filter(|h| h.side.length_squared() <= 1) {
             let Hive { bees, gone, flowers, .. } = *h;
@@ -983,6 +986,7 @@ fn unboat(b: &Boat, player: PlayerId, unclear: &mut Vec<String>) -> crate::Boat 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use glam::DVec2;
 
     #[test]
     fn places_are_read_from_before_they_were_saved_as_exactly() {
@@ -1066,6 +1070,8 @@ mod tests {
                 life: life.clone(),
                 ..Default::default()
             }],
+            // `regions::kept` tests them.
+            numbers: None,
             roamers: vec![SavedRoamer { kind: n("wolf"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], dug: vec![Dug { at, was: n("dirt") }] }],
             areas: vec![Area { at: (0, 0), greens: 0.1, moss: 0.2, snow: 3.0, ..Area::default() }],
