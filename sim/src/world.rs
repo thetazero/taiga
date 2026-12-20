@@ -468,8 +468,11 @@ impl World {
 
     /// A chunk was just generated, so there's one now.
     fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
-        self.add_unmade(pos, &mut made.chunk);
         self.land.add_made(pos, &mut made);
+        // Whoever guessed what's here from the seed, like the far view, is told of what beavers did as of an edit.
+        if self.add_unmade(pos, &mut made.chunk) {
+            self.unsurveyed.insert(pos);
+        }
         self.add_trees(pos, &made);
         self.chunks.add(pos, made.chunk);
     }
@@ -590,7 +593,7 @@ impl World {
             Some(block) if p.y >= 0 => {
                 // Only into the topmost.
                 let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
-                let snow = Block::of_snow(self.buried(p), false);
+                let snow = Block::of_snow(self.buried(p));
                 block.standing_height_with(sinks).max(snow.standing_height_with(sinks))
             }
             _ => 1.0,
@@ -692,5 +695,27 @@ impl World {
             }
         }
         self.prepare(near.x, near.y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Stage, made};
+    use glam::Vec3Swizzles;
+
+    #[test]
+    fn the_start_stays_where_it_was_found() {
+        let mut sim = made::sim(1, 2);
+        let start = sim.world.start.expect("someone started there");
+        // It wouldn't be found there again: it's no clearing now.
+        for (x, z) in [(-5, -5), (5, -5), (5, 5), (-5, 5)] {
+            let (x, z) = (start.x + x, start.y + z);
+            sim.grow_at(IVec3::new(x, sim.world.land.ground(x, z), z), Block::SpruceSapling, Stage::Full);
+        }
+        assert!(!sim.world.trees_around(start.x, start.y, 8).is_empty());
+        assert_eq!(sim.world.prepare_spawn().floor().as_ivec3().xz(), start);
+        let mut again = made::load(&sim.save().reread().unwrap(), 2).unwrap();
+        assert_eq!(again.world.prepare_spawn().floor().as_ivec3().xz(), start);
     }
 }

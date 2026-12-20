@@ -117,7 +117,7 @@ fn loaded_sleds_are_easier_than_carrying_but_not_in_summer() {
         sim.player.yaw = std::f32::consts::FRAC_PI_2;
         walk(&mut sim, Vec2::Y, 4.0)
     };
-    for snow in [Block::of_snow(3, true), Block::of_snow(3, false)] {
+    for snow in [Block::PackedSnow, Block::of_snow(3)] {
         let (far, logs) = pulled(Some(snow));
         let with_all = carried(Some(snow), logs);
         assert!(far > 1.5 * with_all, "{far} and {with_all} on {snow:?}");
@@ -128,7 +128,7 @@ fn loaded_sleds_are_easier_than_carrying_but_not_in_summer() {
 
 #[test]
 fn full_crates_are_loaded_and_unloaded() {
-    let (mut sim, middle) = flat(Some(Block::of_snow(2, true)));
+    let (mut sim, middle) = flat(Some(Block::of_snow(2)));
     place(&mut sim);
     let p = middle + IVec3::new(2, 0, 7);
     sim.world.set(p, Block::Crate);
@@ -170,7 +170,7 @@ fn full_crates_are_loaded_and_unloaded() {
 
 #[test]
 fn sleds_stay_where_they_are_left_and_get_up_hills() {
-    let (mut sim, middle) = flat(Some(Block::of_snow(3, true)));
+    let (mut sim, middle) = flat(Some(Block::of_snow(3)));
     for x in -12..=12 {
         for z in -20..=0 {
             sim.world.set(middle + IVec3::new(x, 0, z), Block::Dirt);
@@ -285,10 +285,10 @@ fn sleds_come_out_of_deep_snow() {
 
 #[test]
 fn sleds_glide_over_the_edges_of_steps() {
-    let (mut sim, middle) = flat(Some(Block::of_snow(3, true)));
+    let (mut sim, middle) = flat(Some(Block::of_snow(3)));
     for (x, z) in (1..=12).flat_map(|x| (-20..=14).map(move |z| (x, z))) {
         sim.world.set(middle + IVec3::new(x, 0, z), Block::Air);
-        sim.world.set(middle + IVec3::new(x, -1, z), Block::of_snow(3, true));
+        sim.world.set(middle + IVec3::new(x, -1, z), Block::of_snow(3));
     }
     place(&mut sim);
     load(&mut sim);
@@ -401,7 +401,7 @@ fn press_deer(sim: &mut Sim) {
 
 #[test]
 fn deer_haul_faster_than_players() {
-    for snow in [Some(Block::of_snow(3, true)), Some(Block::of_snow(3, false)), None] {
+    for snow in [Some(Block::PackedSnow), Some(Block::of_snow(3)), None] {
         let [alone, with_deer] = [false, true].map(|by_deer| hauled(snow, by_deer, 5.0));
         let times = if snow.is_some() { 1.1 } else { 2.5 };
         assert!(with_deer > times * alone, "{with_deer} and {alone} on {snow:?}");
@@ -410,7 +410,7 @@ fn deer_haul_faster_than_players() {
 
 #[test]
 fn a_deer_waits_with_its_sled_until_the_rope_is_taken_back() {
-    let (mut sim, _) = flat(Some(Block::of_snow(3, true)));
+    let (mut sim, _) = flat(Some(Block::of_snow(3)));
     place(&mut sim);
     take_rope(&mut sim);
     harness(&mut sim);

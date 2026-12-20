@@ -323,8 +323,6 @@ pub struct Sim {
     pub waypoints: Vec<Waypoint>,
     /// Where the player died, along x and z.
     pub deaths: Vec<IVec2>,
-    /// The loose snow under the player's feet.
-    treading: Option<IVec3>,
     /// What the player did since the last tick, what they did in the last of those steps, and what that all comes to for
     /// this tick.
     steps: Vec<players::Step>,
@@ -392,7 +390,6 @@ impl Sim {
             bed,
             waypoints,
             deaths,
-            treading,
             steps,
             uses,
             told_uses,
@@ -458,7 +455,6 @@ impl Sim {
             bed,
             waypoints,
             deaths,
-            treading,
             steps,
             uses,
             told_uses,
@@ -542,7 +538,6 @@ impl Sim {
         }
         self.drop_sticks();
         self.tick_trees();
-        self.each_up(Self::tread);
         self.each_up(|sim| {
             if sim.sleep.is_none() {
                 sim.use_hands(&sim.doing.clone());
@@ -750,18 +745,6 @@ impl Sim {
         }
     }
 
-    /// Pack the snow that the player walks over, as they step off it.
-    fn tread(&mut self) {
-        let on = self.player.on_ground.then(|| self.player.snow_underfoot(&self.world)).flatten();
-        let on = on.map(|(p, _)| p);
-        if let Some(p) = self.treading
-            && self.treading != on
-        {
-            self.world.pack_snow(p, load::sinks(self.player.load));
-        }
-        self.treading = on;
-    }
-
     fn burn(&mut self) {
         self.settle_fires();
         let (world, blown) = (&mut self.world, &self.blown);
@@ -833,7 +816,6 @@ impl Sim {
         self.give_up_seat();
         (self.death, self.died_at, self.out_for) = (None, None, 0);
         self.sleep = None;
-        self.treading = None;
     }
 }
 

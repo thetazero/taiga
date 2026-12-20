@@ -44,11 +44,11 @@ impl Store {
     }
 
     /// Returns once it's on the disk, and would be there even after a power cut.
-    pub fn write(&self, snapshot: &Snapshot) -> Result<(), String> {
+    pub fn write(&mut self, snapshot: &Snapshot) -> Result<(), String> {
         let saved_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_secs());
         let summary = Summary { day: day(snapshot.state.time), saved_at, release: RELEASE.into() };
         let write = self.0.begin_write().map_err(text)?;
-        {
+        let had_land = {
             let mut world = write.open_table(WORLD).map_err(text)?;
             world.insert(STATE, &to_bytes(&snapshot.state)?[..]).map_err(text)?;
             world.insert(SUMMARY, &to_bytes(&summary)?[..]).map_err(text)?;
@@ -63,9 +63,14 @@ impl Store {
                 };
             }
             // Once a world that had it is saved, it's all in the chunks.
-            write.delete_table(LAND).map_err(text)?;
+            write.delete_table(LAND).map_err(text)?
+        };
+        write.commit().map_err(text)?;
+        if had_land {
+            // Give back the room that took.
+            self.0.compact().map_err(text)?;
         }
-        write.commit().map_err(text)
+        Ok(())
     }
 
     /// Read what's in a file, without changing it, unless it wasn't closed.

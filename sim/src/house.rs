@@ -174,7 +174,7 @@ impl World {
     fn trees_blocks_in(&self, pos: ChunkPos) -> Places<IVec3, Block> {
         let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         let trees = around.flat_map(|pos| self.trees_in_chunk(pos));
-        let blocks = trees.flat_map(|t| blocks_of(self.seed(), &t));
+        let blocks = trees.flat_map(|t| blocks_of(self.land.tree_seed(), &t));
         blocks.filter(|(p, _)| ChunkPos::of_block(p.x, p.z) == pos).collect()
     }
 
@@ -600,7 +600,7 @@ impl House {
             .collect();
         for (x, z) in cells {
             let Some(tree) = world.land.tree(x, z) else { continue };
-            let parts: Vec<_> = blocks_of(world.seed(), &tree).into_keys().collect();
+            let parts: Vec<_> = blocks_of(world.land.tree_seed(), &tree).into_keys().collect();
             if regraded.contains(&(tree.x, tree.z)) || parts.iter().any(|p| close.contains(&(p.x, p.z))) {
                 felled.extend(parts);
             } else {

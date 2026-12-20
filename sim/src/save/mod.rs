@@ -792,10 +792,11 @@ impl Sim {
             for &(at, (time, sprouted)) in &chunk.cuts {
                 world.note_cut(out_of(pos, at), Cut { at: time, sprouted });
             }
-            // Where it never was, a year makes up for it.
+            // In older saves, some were changed without anyone having been there. A year makes up for it.
+            let is_old = save.state.version < WHOLE;
             let is_caught_up = caught_up.contains(&(pos.x, pos.z));
             let snowed = if is_caught_up { Some(save.state.caught_up_at) } else { chunk.snowed };
-            if let Some(snowed) = snowed.or(chunk.changed.then_some(self.time - YEAR)) {
+            if let Some(snowed) = snowed.or((is_old && chunk.changed).then_some(self.time - YEAR)) {
                 world.snowed.insert(pos, snowed);
             }
             let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
@@ -873,9 +874,13 @@ fn growing(pos: ChunkPos, chunk: &Chunk, unclear: &mut Vec<String>) -> impl Iter
 
 /// The blocks of a chunk, if they were saved. Those that aren't in the game any more are gone.
 fn whole(chunk: &Chunk, block: impl Fn(u16) -> Option<Block>) -> Option<crate::chunk::Chunk> {
-    let runs = chunk.runs.iter().map(|&(number, count)| (block(number).unwrap_or_default(), count));
-    let blocks: Vec<_> = runs.flat_map(|(block, count)| std::iter::repeat_n(block, count.into())).collect();
-    let fits = blocks.len() == (SIZE * SIZE * HEIGHT) as usize && chunk.levels.len() == (SIZE * SIZE) as usize;
+    let all = (SIZE * SIZE * HEIGHT) as usize;
+    let mut blocks = Vec::with_capacity(all);
+    for &(number, count) in &chunk.runs {
+        // Not one at a time, as there are over a hundred thousand.
+        blocks.resize((blocks.len() + usize::from(count)).min(all + 1), block(number).unwrap_or_default());
+    }
+    let fits = blocks.len() == all && chunk.levels.len() == (SIZE * SIZE) as usize;
     let mut whole = fits.then(|| crate::chunk::Chunk::new(&blocks, chunk.levels.clone().into()))?;
     whole.set_lakes(chunk.lakes.clone().try_into().unwrap_or_default());
     // Those that are said by themselves come instead.

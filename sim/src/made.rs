@@ -209,9 +209,6 @@ fn cells_of(pos: ChunkPos) -> impl Iterator<Item = (i32, i32)> {
     cells(pos.x).flat_map(move |x| cells(pos.z).map(move |z| (x, z)))
 }
 
-/// Trees are shaped as in a world with this seed, so that in that their leaves grow back where they were.
-pub const SEED: u32 = SALT;
-
 struct Made;
 
 impl Made {
@@ -280,7 +277,7 @@ impl Terrain for Made {
         }
         // Those outside of it can reach into it.
         for tree in cells_of(pos).flat_map(|(x, z)| trees(x, z)) {
-            tree.put(SEED, &mut |x, y, z, block| {
+            tree.put(SALT, &mut |x, y, z, block| {
                 let (x, z) = (x - ox, z - oz);
                 if inside(x, z) && (0..HEIGHT).contains(&y) {
                     let old = chunk.get(x, y, z);
@@ -463,6 +460,11 @@ struct Around;
 const REMEMBERED: usize = 6000;
 
 impl Terrain for Around {
+    /// The same in every world, like the rest.
+    fn tree_seed(&self, _: u32) -> u32 {
+        SALT
+    }
+
     /// It's the same in every world, so tests that run together make each only once, unless there are other trees by it.
     fn made_up(&self, pos: ChunkPos, trees: &Trees) -> Option<Chunk> {
         static MADE: LazyLock<RwLock<HashMap<ChunkPos, Chunk>>> = LazyLock::new(RwLock::default);

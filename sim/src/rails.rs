@@ -391,6 +391,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::body::InSnow;
     use crate::food::CRATE_HOLDS;
     use crate::{Item, made};
 
@@ -512,7 +513,9 @@ mod tests {
     fn rolled(rails: &[([i32; 3], IVec3)], way: Vec3, far: f32) -> (Vec3, Rolled) {
         let world = world_with(rails);
         let pos = start(&world);
-        let rolled = world.roll(Body { pos, width: 0.9, height: 0.9, sinks: 0, fits_flaps: false }, way, far).unwrap();
+        let rolled = world
+            .roll(Body { pos, width: 0.9, height: 0.9, in_snow: InSnow::Solid, fits_flaps: false }, way, far)
+            .unwrap();
         (rolled.pos - Point::from(BASE.as_vec3()) - Vec3::new(0.5, RAIL + GAP, 0.5), rolled)
     }
 
@@ -587,7 +590,7 @@ mod tests {
                     let mut pos = start(&world);
                     let mut way = Vec3::Z;
                     for _ in 0..(1.8 / step) as u32 {
-                        let body = Body { pos, width: 0.9, height: 0.9, sinks: 0, fits_flaps: false };
+                        let body = Body { pos, width: 0.9, height: 0.9, in_snow: InSnow::Solid, fits_flaps: false };
                         let rolled = world.roll(body, push.unwrap_or(way), step).unwrap();
                         (pos, way) = (rolled.pos, rolled.way);
                     }

@@ -24,7 +24,7 @@ fn saving_what_changed_saves_everything() {
     let mut sim = common::new(4);
     sim.time = WINTER;
     sim.world.add_snow(5.0);
-    let store = create(&path, &mut sim);
+    let mut store = create(&path, &mut sim);
     for i in 0..12 {
         // Walk through the snow, build, and plant and fell trees.
         sim.player.look(0.4, 0.0);
@@ -59,7 +59,7 @@ fn saving_what_changed_saves_everything() {
 fn a_copy_of_a_world_that_is_open_can_be_loaded() {
     let (path, copy) = (file("open"), file("open-copy"));
     let mut sim = common::new(3);
-    let store = create(&path, &mut sim);
+    let mut store = create(&path, &mut sim);
     let at = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
     sim.world.set(at, Block::Planks);
     store.write(&sim.snapshot(false)).unwrap();
@@ -105,7 +105,7 @@ fn plays_until_it_is_killed() {
     sim.inventory.add(Item::Stick, STICKS);
     // All of the chunks are in the first save.
     spots().for_each(|p| sim.world.set(p, Block::Stone));
-    let store = create(Path::new(&path), &mut sim);
+    let mut store = create(Path::new(&path), &mut sim);
     for step in 0.. {
         // All of it from one step or from the next.
         sim.inventory.take(Item::Stick, sim.inventory.count(Item::Stick));
@@ -181,7 +181,7 @@ fn time_to_save() {
         let start = Instant::now();
         let all = sim.snapshot(true);
         let taken = start.elapsed();
-        let store = Store::create(&path, &all).unwrap();
+        let mut store = Store::create(&path, &all).unwrap();
         println!(
             "{name}: everything {:.2} ms, then {:.0} ms in the background",
             ms(taken),
@@ -215,7 +215,7 @@ fn trodden(chunks: i32) -> Sim {
     for i in 0..chunks {
         let (x, z) = (i % 200 * 16 - 1600, i / 200 * 16 - 1600);
         for (dx, dz) in (0..16).flat_map(|dx| (0..16).map(move |dz| (dx, dz))) {
-            sim.world.set(IVec3::new(x + dx, 100, z + dz), Block::of_snow(1 + (dx * dz % 7) as u8, false));
+            sim.world.set(IVec3::new(x + dx, 100, z + dz), Block::of_snow(1 + (dx * dz % 7) as u8));
         }
     }
     sim

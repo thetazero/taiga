@@ -67,7 +67,7 @@ fn built_climbed_and_brought_down() {
 /// Only the player moves.
 #[test]
 fn climbs_onto_what_is_covered_in_snow() {
-    for snow in [Block::Snow1, Block::Snow3, Block::Snow6, Block::Packed4] {
+    for snow in [Block::Snow1, Block::Snow3, Block::Snow6] {
         let (mut sim, feet) = by_wall();
         for y in 0..5 {
             sim.world.set(feet + IVec3::Y * y, Block::Ladder);

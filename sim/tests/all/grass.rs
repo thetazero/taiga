@@ -291,7 +291,7 @@ fn cutting_snowy_grass_leaves_snow() {
                 sim.tick(&Input { dig: true, ..Default::default() });
             }
         }
-        assert_eq!(sim.world.at(p), Some(Block::of_snow(layers, false)));
+        assert_eq!(sim.world.at(p), Some(Block::of_snow(layers)));
         assert!(!top(&sim, p));
     }
 }

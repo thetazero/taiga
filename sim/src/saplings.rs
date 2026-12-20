@@ -303,8 +303,10 @@ impl World {
         let chunks = (from.x..=to.x).flat_map(|x| (from.z..=to.z).map(move |z| ChunkPos::new(x, z)));
         let all = chunks.filter_map(|pos| self.growing.get(&pos)).flatten();
         let all = all.filter_map(Growing::tree).filter(|t| near(t) && self.stands(t));
-        // As they are from here.
-        all.map(|t| Tree { x: x + wrap(t.x - x), z: z + wrap(t.z - z), ..t }).collect()
+        // As they are from here, and in the same order whichever was there first.
+        let mut all: Vec<_> = all.map(|t| Tree { x: x + wrap(t.x - x), z: z + wrap(t.z - z), ..t }).collect();
+        all.sort_unstable_by_key(|t| (t.x, t.z));
+        all
     }
 
     /// The trees in a chunk, loaded or not.
@@ -315,7 +317,7 @@ impl World {
     /// Where a tree has leaves, but for those of the trees around it.
     pub(crate) fn leaves_of(&self, tree: &Tree) -> PlaceSet<IVec3> {
         let others = self.trees_blocks_around(tree.x, tree.z);
-        let blocks = blocks_of(self.seed(), tree).into_iter();
+        let blocks = blocks_of(self.land.tree_seed(), tree).into_iter();
         blocks.filter(|(p, b)| b.is_leaves() && !others.contains(p)).map(|(p, _)| p).collect()
     }
 
@@ -402,7 +404,7 @@ impl World {
         }
         // There may still be snow in their place from before, when this catches up.
         let is_gone = |p: IVec3| self.at(p).is_some_and(|b| b == Block::Air || b.is_thin_snow() || b == Block::Snow);
-        let mut gone: Vec<_> = self.leaves_in(pos).into_iter().filter(|(p, _)| is_gone(*p)).collect();
+        let mut gone = self.leaves_in(pos, is_gone);
         gone.sort_unstable_by_key(|(p, _)| (p.y, p.x, p.z));
         gone.dedup_by_key(|(p, _)| *p);
         for &step in steps {
@@ -421,16 +423,25 @@ impl World {
         }
     }
 
-    /// Where the trees that stand have leaves in a chunk.
-    fn leaves_in(&self, pos: ChunkPos) -> Vec<(IVec3, Block)> {
+    /// Where the trees that stand have leaves in a chunk, of the cells that are looked for. Some may be there twice.
+    fn leaves_in(&self, pos: ChunkPos, wanted: impl Fn(IVec3) -> bool) -> Vec<(IVec3, Block)> {
         let corner = IVec3::new(pos.x, 0, pos.z) * SIZE;
         let is_near = |x: i32, z: i32| {
             let near = |v: i32| (-TREE_REACH..SIZE + TREE_REACH).contains(&v);
             near(wrap(x - corner.x)) && near(wrap(z - corner.z))
         };
         let trees = around(pos).flat_map(|pos| self.trees_in_chunk(pos));
-        let blocks = trees.filter(|t| is_near(t.x, t.z) && self.stands(t)).flat_map(|t| blocks_of(self.seed(), &t));
-        blocks.filter(|(p, b)| b.is_leaves() && ChunkPos::of_block(p.x, p.z) == pos).collect()
+        let mut leaves = Vec::new();
+        for tree in trees.filter(|t| is_near(t.x, t.z) && self.stands(t)) {
+            // Where one has both, there's a log, so nothing's missing.
+            tree.put(self.land.tree_seed(), &mut |x, y, z, block| {
+                let p = IVec3::new(x, y, z);
+                if block.is_leaves() && ChunkPos::of_block(x, z) == pos && wanted(p) {
+                    leaves.push((p, block));
+                }
+            });
+        }
+        leaves
     }
 
     /// Whether leaves could grow from what's beside a cell, with nobody in the way.
@@ -462,7 +473,7 @@ impl World {
     /// Where the blocks of all trees are that may reach one in this column.
     pub(crate) fn trees_blocks_around(&self, x: i32, z: i32) -> PlaceSet<IVec3> {
         let trees = self.trees_around(x, z, 2 * TREE_CELL);
-        trees.iter().flat_map(|t| blocks_of(self.seed(), t).into_keys()).collect()
+        trees.iter().flat_map(|t| blocks_of(self.land.tree_seed(), t).into_keys()).collect()
     }
 
     /// Seeds fall from full-grown trees.
@@ -579,19 +590,19 @@ impl World {
         if self.bodies.iter().any(in_the_way) {
             return false;
         }
-        let own = from.blocks(self.seed());
+        let own = from.blocks(self.land.tree_seed());
         let free = |(p, block): (&IVec3, &Block)| {
             let Some(old) = self.at(*p) else { return false };
             p.y < HEIGHT && (!block.is_log() || block.grows_over(old) || own.contains_key(p))
         };
         let full = |t: &Tree| t.species.sapling().is_some() && t.height > 3;
         let crowded = || full(&tree) && self.trees_around(tree.x, tree.z, APART).iter().any(full);
-        to.blocks(self.seed()).iter().all(free) && !crowded()
+        to.blocks(self.land.tree_seed()).iter().all(free) && !crowded()
     }
 
     fn become_tree(&mut self, from: &Growing, to: Growing) {
         let (x, z) = to.column();
-        let (old, new) = (from.blocks(self.seed()), to.blocks(self.seed()));
+        let (old, new) = (from.blocks(self.land.tree_seed()), to.blocks(self.land.tree_seed()));
         // Not the leaves of those around it.
         let others = self.trees_blocks_around(x, z);
         let is_own = |world: &World, p: &IVec3, block: &Block| world.at(*p) == Some(*block) && !others.contains(p);
@@ -752,5 +763,31 @@ mod tests {
         // One that was generated higher than it would be at its age.
         let young = Growing { stage: Stage::Young, ..growing(Species::Spruce, 0) };
         assert_eq!(young.next(SEED, 6, 14), None);
+    }
+
+    #[test]
+    fn generated_trees_are_like_those_that_grew() {
+        let tree = |species, height| Tree { x: 3, y: 60, z: 4, height, species };
+        let old = Growing::generated(SEED, &tree(Species::Pine, 17));
+        assert_eq!((old.stage, old.tree(), old.highest(SEED)), (Stage::Full, Some(tree(Species::Pine, 17)), 17));
+        assert_eq!(old.next(SEED, 17, 17), None, "it's as high as it gets");
+        let young = Growing::generated(SEED, &tree(Species::YoungSpruce, 4));
+        assert_eq!((young.species, young.stage), (Species::Spruce, Stage::Young));
+        assert_eq!(young.tree(), Some(tree(Species::YoungSpruce, 4)));
+        assert!(grow(young, 12).ends_with(&[12]), "it still grows");
+    }
+
+    #[test]
+    fn a_tree_that_is_taken_away_has_no_leaves_to_grow_back() {
+        let mut sim = crate::made::sim(1, 2);
+        let pos = ChunkPos::of_block(sim.player.pos.floor().as_ivec3().x, sim.player.pos.floor().as_ivec3().z);
+        let is_leafy = |t: &Tree| t.species.leaves().is_some() && t.height > 5;
+        let trees: Vec<_> = pos.within(1).into_iter().flat_map(|pos| sim.world.trees_in_chunk(pos)).collect();
+        let tree = trees.into_iter().find(is_leafy).expect("there are trees");
+        let leaves = sim.world.leaves_of(&tree);
+        assert!(!leaves.is_empty() && leaves.iter().all(|p| sim.world.at(*p).is_some_and(Block::is_leaves)));
+        sim.world.take_away(&tree);
+        assert_eq!(sim.world.tree_in(tree.x, tree.z), None);
+        assert!(sim.world.leaves_in(ChunkPos::of_block(tree.x, tree.z), |p| leaves.contains(&p)).is_empty());
     }
 }

@@ -572,11 +572,11 @@ fn rework_in(chunk: &mut Chunk, p: IVec3, work: Block) {
 }
 
 impl World {
-    /// Put what beavers did into a chunk that was just generated.
-    pub(crate) fn add_unmade(&mut self, pos: ChunkPos, chunk: &mut Chunk) {
-        for (p, block) in self.unmade.remove(&pos).into_iter().flatten() {
-            rework_in(chunk, p, block);
-        }
+    /// Put what beavers did into a chunk that was just generated. Returns whether there was any.
+    pub(crate) fn add_unmade(&mut self, pos: ChunkPos, chunk: &mut Chunk) -> bool {
+        let Some(work) = self.unmade.remove(&pos) else { return false };
+        work.into_iter().for_each(|(p, block)| rework_in(chunk, p, block));
+        true
     }
 
     /// Beavers change a block, whether it's loaded or not. Where there's no chunk yet, that's done once there is.
@@ -660,8 +660,8 @@ impl World {
             let Some(tree) = tree else { continue };
             let is_other = |t: &Tree| !same((t.x, t.z), (tree.x, tree.z)) && !felled.contains(&IVec2::new(t.x, t.z));
             let others = land.trees_near(tree.x, tree.z, 2).filter(is_other);
-            let others = others.flat_map(|t| blocks_of(land.seed, &t).into_keys()).collect();
-            work.extend(without_tree(land.seed, &tree, &others));
+            let others = others.flat_map(|t| blocks_of(land.tree_seed(), &t).into_keys()).collect();
+            work.extend(without_tree(land.tree_seed(), &tree, &others));
             self.forget_tree(tree.x, tree.z);
         }
         for (p, block) in work {
@@ -932,7 +932,7 @@ impl Sim {
             _ => 2.0,
         };
         let goals = || paths::columns([surface], 2, 2);
-        if self.finds_way(animal, Aim::Home, (Through::Snow, true), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, speed))
@@ -960,7 +960,7 @@ impl Sim {
             animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
             let logs = self.world.logs_to_gnaw(middle, taken);
             let goals = || logs.iter().flat_map(|p| paths::beside(*p)).collect();
-            if self.finds_way(animal, Aim::Tree, (Through::Snow, false), goals) != Some(true) {
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
                 return None;
             }
             let end = animal.route.as_ref()?.end()?;
@@ -969,7 +969,7 @@ impl Sim {
         let tree = animal.felling?;
         let to = toward(animal, tree);
         if to.length() > GNAWS_FROM {
-            if self.finds_way(animal, Aim::Tree, (Through::Snow, true), || paths::beside(tree)) != Some(true) {
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, true), || paths::beside(tree)) != Some(true) {
                 animal.felling = None;
                 return None;
             }
@@ -1021,7 +1021,7 @@ impl Sim {
             return None;
         }
         let goals = || self.drops.iter().filter(|d| wanted(d)).map(Drop::cell).collect();
-        if self.finds_way(animal, Aim::Store, (Through::Snow, false), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, 1.5))
@@ -1073,6 +1073,23 @@ mod tests {
         assert!(lodges.home(pos).is_some());
         lodges.all.clear();
         assert!(builds(&mut lodges));
+    }
+
+    #[test]
+    fn trees_felled_before_there_was_a_chunk_are_known_to_be_gone_from_afar() {
+        let mut world = made::world(1, 1);
+        let land = world.land.clone();
+        let mut trees = (100..200).flat_map(|x| (100..110).map(move |z| (x, z)));
+        let tree = trees.find_map(|(x, z)| land.tree(x, z)).unwrap();
+        let pos = ChunkPos::of_block(tree.x, tree.z);
+        assert!(!world.chunks.exists(&pos));
+        for (p, block) in without_tree(land.tree_seed(), &tree, &PlaceSet::default()) {
+            world.rework(p, block);
+        }
+        world.make_chunk(pos);
+        world.survey(usize::MAX);
+        assert!(land.edits(0).contains(&pos) && land.tree_in(tree.x, tree.z).is_none());
+        assert_eq!(world.known_block(tree.foot()), Some(Block::Stump));
     }
 
     /// A lodge at a lake in deep winter, with the player by it, and its way in and out.
