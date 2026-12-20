@@ -571,6 +571,7 @@ impl Sim {
         }
         // After all that changes blocks.
         self.drop_broken();
+        self.lose_beds();
         self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);

@@ -652,6 +652,25 @@ mod tests {
     }
 
     #[test]
+    fn a_bed_that_is_destroyed_is_nobodys() {
+        let mut sim = two(6.0);
+        let (bed, other) = (IVec3::new(4, 70, 9), IVec3::new(8, 70, 9));
+        [bed, other].into_iter().for_each(|p| sim.world.set(p, Block::BedHead));
+        // Two share one, and one of them isn't here.
+        sim.bed = Some(bed);
+        friend(&mut sim, |sim| sim.bed = Some(other));
+        let mut left = Person::new(PlayerId(77), sim.player.pos);
+        left.bed = Some(bed);
+        sim.away.push(left);
+        ticks(&mut sim, 1);
+        assert_eq!((sim.bed, sim.away[0].bed), (Some(bed), Some(bed)));
+        sim.world.set(bed, Block::Air);
+        ticks(&mut sim, 1);
+        assert_eq!((sim.bed, sim.away[0].bed), (None, None));
+        assert_eq!(friend(&mut sim, |sim| sim.bed), Some(other));
+    }
+
+    #[test]
     fn wolves_go_for_whoever_is_closest() {
         let mut sim = two(16.0);
         while !sim.is_night() {
@@ -679,6 +698,7 @@ mod tests {
     fn friends_are_saved_and_come_back() {
         let mut sim = two(4.0);
         let bed = IVec3::new(4, 70, 9);
+        sim.world.set(bed, Block::BedHead);
         friend(&mut sim, |sim| {
             sim.inventory.add(Item::Berries(crate::Berry::Blueberry), 2);
             (sim.vitals.food, sim.bed, sim.winters) = (30.0, Some(bed), 2);
