@@ -1,11 +1,11 @@
 //! The seasons, and what the weather is like in a place: that follows from the air there, see `air.rs`. A year starts in late
 //! summer, when the player does.
 
-use crate::DAY;
 use crate::air::{self, Air};
 use crate::generate::WATER_LEVEL;
 use crate::noise::smoothstep;
 use crate::torus::AROUND;
+use crate::{DAY, Point};
 use glam::{Vec2, Vec3};
 
 pub const YEAR: f64 = 24.0 * DAY;
@@ -339,6 +339,11 @@ pub fn under_clouds(p: Vec3) -> Vec3 {
 /// How hard wind blows that goes this many blocks per second: what it does to things goes by the square of that.
 fn push(speed: f32) -> f32 {
     (speed / air::SPEED).powi(2).min(STRONGEST_WIND)
+}
+
+/// How much warmer a place usually is than the lowlands where the player starts, in degrees.
+pub(crate) fn warmth(p: Point) -> f32 {
+    latitude_warmth(p.z.raw()) - altitude_chill(p.y)
 }
 
 /// How much colder it is this high up.

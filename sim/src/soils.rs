@@ -61,6 +61,22 @@ impl Soils {
         self.spans.back().map(|last| last.ended)
     }
 
+    /// How warm it was for some seconds from some time on, of as warm as a plant needs, 0 to 1. What's longer ago than it's
+    /// known was like the last year.
+    pub fn warmth(&self, from: f64, seconds: f64, needs: &Needs) -> f32 {
+        let Some(first) = self.spans.front() else { return 0.0 };
+        let known = first.ended - f64::from(first.seconds);
+        let from = from + ((known - from) / YEAR).ceil().max(0.0) * YEAR;
+        let first = self.spans.partition_point(|span| span.ended <= from);
+        let during = self.spans.range(first..).take_while(|span| span.ended - f64::from(span.seconds) < from + seconds);
+        let (mut all, mut warm) = (0.0, 0.0);
+        for span in during {
+            all += span.seconds;
+            warm += span.seconds * needs.warmth(span.soil);
+        }
+        if all > 0.0 { warm / all } else { 0.0 }
+    }
+
     /// When something that began to grow at some time was full-grown, if it's by now. Frost doesn't matter.
     pub fn done(&self, from: f64, needs: &Needs, sky: Option<f32>) -> Option<f64> {
         let mut left = needs.days * DAY as f32;

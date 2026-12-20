@@ -2,7 +2,7 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::climate::{AUTUMN, YEAR};
+use taiga_sim::climate::{WINTER, YEAR};
 use taiga_sim::generate;
 use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
@@ -87,7 +87,7 @@ fn trees_take_a_year_to_be_young_and_two_to_be_full() {
 }
 
 #[test]
-fn trees_only_grow_in_spring_and_summer() {
+fn trees_only_grow_while_the_soil_is_warm() {
     let (sim, all) = planted();
     let mut sim = later(&sim, 1.0);
     let ages = |sim: &Sim| {
@@ -95,9 +95,9 @@ fn trees_only_grow_in_spring_and_summer() {
         let growing = chunks.iter().flat_map(|(pos, chunk)| chunk.growing.iter().map(move |g| (*pos, g.clone())));
         growing.collect::<Vec<_>>()
     };
-    sim.time = YEAR * 1.0 + AUTUMN + 0.1 * DAY;
+    sim.time = YEAR + WINTER + 1.1 * DAY;
     let autumn = later(&sim, 0.0);
-    let winter = later(&autumn, 0.5);
+    let winter = later(&autumn, 0.35);
     assert_eq!(ages(&autumn), ages(&winter));
     assert!(stages(&winter, &all).iter().all(Option::is_some));
     assert_ne!(ages(&winter), ages(&later(&winter, 0.3)));
@@ -184,7 +184,7 @@ fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
 
 /// Those of trees that grew and that were generated, even if nobody is there, but not those of trees that were felled.
 #[test]
-fn lost_leaves_grow_back_in_spring_and_summer() {
+fn lost_leaves_grow_back_while_the_soil_is_warm() {
     let mut sim = start();
     let p = sim.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 12);
@@ -192,7 +192,7 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     for (sapling, ground) in SAPLINGS.into_iter().zip(places) {
         assert!(sim.grow_at(ground, sapling, Stage::Full), "{sapling:?}");
     }
-    sim.time = AUTUMN + 0.1 * DAY;
+    sim.time = WINTER + 1.1 * DAY;
     let mut sim = later(&sim, 0.0);
     let all = crowns(&sim);
     let felled = places[0];
@@ -210,13 +210,13 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
         let bare = |p: IVec3| !sim.world.at(p).is_some_and(|b| b.is_leaves() || b.is_log());
         (still.clone().filter(|(p, _)| bare(*p)).count(), still.count())
     };
-    let winter = later(&sim, 0.4);
+    let winter = later(&sim, 0.35);
     let (bare, of) = gone(&winter, false);
     assert!(of > 200 && bare == of, "{bare} of {of} in winter");
-    let autumn = later(&winter, 0.6);
+    let autumn = later(&winter, 0.65);
     let (bare, of) = gone(&autumn, false);
     // Some small trees nearby got higher, and have them elsewhere now.
-    assert!(bare * 20 <= of, "{bare} of {of} in autumn");
+    assert!(bare * 12 <= of, "{bare} of {of} in autumn");
     let (bare, of) = gone(&autumn, true);
     assert!(of > 20 && bare == of, "{bare} of {of} where a tree was felled");
     // It's the same for someone who stays.

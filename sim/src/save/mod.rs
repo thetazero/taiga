@@ -147,7 +147,7 @@ impl Parts {
         });
         chunk.growing = growing.collect();
         chunk.growing.sort_by_key(|g| g.ground);
-        chunk.tended = self.tended;
+        chunk.trees_at = self.tended;
         chunk
     }
 }
@@ -703,7 +703,7 @@ impl Sim {
                 let (ground, stage) = (out_of(pos, g.ground), stage.unwrap_or(Stage::Full));
                 world.add_growing(saplings::Growing { ground, species, stage, age: g.age, height: g.height });
             }
-            if let Some(step) = chunk.tended {
+            if let Some(step) = chunk.trees_at.or(chunk.tended.map(|_| saplings::steps(self.time))) {
                 world.tended.insert(pos, step);
             }
         }

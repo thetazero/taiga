@@ -240,7 +240,7 @@ impl Crop {
         }
         self.indoors = room.is_some();
         let soil = heat.temperature(world, weather, p - IVec3::Y);
-        self.growth.pass(self.sown.needs(), soil, self.sky, 1.0, dt);
+        self.growth.pass(&self.sown.needs().at(p), soil, self.sky, 1.0, dt);
     }
 }
 

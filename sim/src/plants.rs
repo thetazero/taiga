@@ -4,6 +4,7 @@
 //! Nothing here knows the season, or whether someone planted it.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::climate::warmth;
 use crate::{DAY, World};
 use glam::IVec3;
 
@@ -47,8 +48,10 @@ const fn needs(days: f32, stops: f32, light: Light, frost: Frost) -> Needs {
     Needs { days, stops, light, frost }
 }
 
-/// Where what grows wild stops: the soil in the north hardly thaws.
+/// Where what grows wild stops, where the player starts. In colder places, it's hardier: by this many degrees for each that
+/// it's usually colder there. So there's a shorter summer there, but there is one, though the soil hardly thaws.
 const HARDY: f32 = -5.0;
+const HARDIER: f32 = 0.8;
 
 pub(crate) const GRASS: Needs = needs(1.25, HARDY, Light::Sky(0.0, 0.5), Frost::DiesBack);
 pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25), Frost::DiesBack);
@@ -58,7 +61,8 @@ pub(crate) const MOSS: Needs = needs(3.0, HARDY, Light::Shade, Frost::Rests);
 pub(crate) const TURNIP: Needs = crop(1.5);
 pub(crate) const BARLEY: Needs = crop(2.0);
 pub(crate) const CABBAGE: Needs = crop(2.5);
-pub(crate) const TREE: Needs = needs(20.0, HARDY, Light::Sky(0.45, 0.75), Frost::Rests);
+/// It's warm enough for these for about 12 days a year where the player starts.
+pub(crate) const TREE: Needs = needs(24.0, HARDY, Light::Sky(0.45, 0.75), Frost::Rests);
 pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade, Frost::Rests);
 pub(crate) const FUNGI: Needs = needs(3.0, HARDY, Light::Dark, Frost::Rests);
 
@@ -68,7 +72,7 @@ const fn crop(days: f32) -> Needs {
 
 impl Light {
     /// How much of what it needs it gets, 0 to 1. `sky` is how much around it is open, or `None` under a roof.
-    fn of(self, sky: Option<f32>) -> f32 {
+    pub fn of(self, sky: Option<f32>) -> f32 {
         match (self, sky) {
             (Light::Dark, _) | (Light::Shade, Some(_)) => 1.0,
             (Light::Sky(none, full), Some(sky)) => ((sky - none) / (full - none)).clamp(0.0, 1.0),
@@ -78,9 +82,29 @@ impl Light {
 }
 
 impl Needs {
+    /// What one that grows at some place needs.
+    pub fn at(&self, p: IVec3) -> Needs {
+        self.where_warmer(warmth(p.as_vec3().into()))
+    }
+
+    /// The same, by how much warmer it usually is there than where the player starts.
+    fn where_warmer(&self, warmer: f32) -> Needs {
+        let is_wild = self.stops == HARDY;
+        Needs { stops: self.stops + if is_wild { HARDIER * warmer.min(0.0) } else { 0.0 }, ..*self }
+    }
+
     /// How fast it grows, of how fast it can, 0 to 1. `fit` is how well the ground suits it.
     pub fn speed(&self, soil: f32, sky: Option<f32>, fit: f32) -> f32 {
-        let warmth = ((soil - self.stops) / WARM).clamp(0.0, 1.0);
+        self.least(self.warmth(soil), sky, fit)
+    }
+
+    /// How warm it is, of as warm as it needs, 0 to 1.
+    pub fn warmth(&self, soil: f32) -> f32 {
+        ((soil - self.stops) / WARM).clamp(0.0, 1.0)
+    }
+
+    /// `speed`, by its `warmth`.
+    pub fn least(&self, warmth: f32, sky: Option<f32>, fit: f32) -> f32 {
         warmth.min(self.light.of(sky)).min(fit)
     }
 
@@ -182,6 +206,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::Block;
+    use crate::climate::YEAR;
 
     const OPEN: Option<f32> = Some(1.0);
 
@@ -250,5 +275,21 @@ mod tests {
         assert_eq!(sky(p + IVec3::new(2, 5, 0), Block::Planks), Some(1.0), "a house beside it");
         assert_eq!([Block::Glass, Block::Window, Block::Ice].map(|b| sky(p + IVec3::Y * 5, b)), [Some(1.0); 3]);
         assert_eq!(sky(p + IVec3::Y * 5, Block::Planks), None);
+    }
+
+    #[test]
+    fn wild_plants_have_a_summer_everywhere_and_the_colder_the_shorter() {
+        let around = crate::torus::AROUND as f32;
+        let days = |needs: &Needs, z: f32| {
+            let p = glam::Vec3::new(0.0, 60.0, z * around);
+            let soils = crate::snow::Past::new(1, 2.0 * YEAR).ground(p, false).soils(2.0 * YEAR);
+            soils.warmth(YEAR, YEAR, &needs.at(p.as_ivec3())) * (YEAR / DAY) as f32
+        };
+        let wild = [-0.25, -0.12, 0.0, 0.05, 0.25].map(|z| days(&TREE, z));
+        assert!(wild.is_sorted() && wild[0] > 1.0 && wild[4] > 23.0, "{wild:?}");
+        assert!((10.0..14.0).contains(&wild[2]), "trees take about two years where the player starts: {wild:?}");
+        // Barley ripens in summer there, but not in the north.
+        let barley = [-0.12, 0.0].map(|z| days(&BARLEY, z));
+        assert!(barley[0] == 0.0 && barley[1] > 2.0 * BARLEY.days, "{barley:?}");
     }
 }

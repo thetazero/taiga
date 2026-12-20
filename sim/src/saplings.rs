@@ -3,19 +3,16 @@
 //! and what was changed comes after. Leaves that standing trees lost grow back.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
-use crate::climate::{AUTUMN, SPRING, YEAR};
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
 use crate::noise::{place_hash, place_hash01};
 use crate::places::{PlaceSet, Places, same};
+use crate::plants::TREE;
 use crate::soil::BARELY;
 use crate::torus::wrap;
 use crate::{Block, DAY, FLAT_SIDES, Land, Point, Sim, World};
 use glam::{IVec3, Vec3};
-use std::ops::RangeInclusive;
 
-/// Trees grow this many seconds of a year: in spring and summer.
-const SEASON: f64 = AUTUMN + YEAR - SPRING;
-/// They're brought up to date each time they could have grown for this long, in seconds.
+/// They're brought up to date each time this many seconds passed.
 const STEP: f64 = DAY / 2.0;
 /// How many places in a chunk a seed falls on in that time. Few of them sprout.
 const SEEDS: i32 = 4;
@@ -24,14 +21,10 @@ const SEED_REACH: i32 = 8;
 /// Saplings don't sprout this close to other trees, and full-grown trees don't grow this close to each other.
 const SPROUT_APART: i32 = 3;
 const APART: i32 = 2;
-/// How far around a tree others shade it, in blocks, squared.
-const SHADED_FROM: i32 = 9;
-/// How much light there has to be for a sapling to sprout; below and above which trees grow the least and the most;
-/// and how much the least is.
+/// How much open sky there has to be around a sapling for it to sprout.
 const SPROUTS: f32 = 0.6;
-const DARK: f32 = 0.45;
-const BRIGHT: f32 = 0.75;
-const SLOWEST: f32 = 0.04;
+/// It has to be this warm in a `STEP`, of as warm as trees need it, for seeds to sprout and leaves to grow back.
+const SPRINGLIKE: f32 = 0.5;
 /// Trees don't get bigger while someone is this close, in blocks, and leaves don't grow back this close to them.
 const IN_THE_WAY: f32 = 4.5;
 const BY_LEAVES: f32 = 2.5;
@@ -59,21 +52,15 @@ pub(crate) struct Growing {
     /// What it'll be when it's full-grown.
     pub species: Species,
     pub stage: Stage,
-    /// For how long it has grown, in seconds, as if it always had enough light.
+    /// For how long it has grown, in seconds, as if it always had all it needs.
     pub age: f64,
     /// How high it got so far, in blocks. 0 if it's a sapling, as it was generated, or from before this was kept.
     pub height: i32,
 }
 
-/// For how long trees have been growing by then, in seconds.
-fn growing_time(time: f64) -> f64 {
-    let in_year = time.rem_euclid(YEAR);
-    (time / YEAR).floor() * SEASON + in_year.min(AUTUMN) + (in_year - SPRING).max(0.0)
-}
-
-/// How many `STEP`s that is.
-fn steps(time: f64) -> i64 {
-    (growing_time(time) / STEP) as i64
+/// How many `STEP`s there have been by then.
+pub(crate) fn steps(time: f64) -> i64 {
+    (time / STEP) as i64
 }
 
 impl Block {
@@ -156,8 +143,8 @@ impl Species {
         }
     }
 
-    /// How many years it takes to be as high as generated young trees, and then again to be full-grown.
-    fn years(self) -> f64 {
+    /// How many times as long as most it takes to grow.
+    fn slowness(self) -> f64 {
         match self {
             Species::Birch => 0.75,
             Species::Spruce | Species::BogSpruce => 1.2,
@@ -254,7 +241,7 @@ impl Growing {
     /// How old it is when it gets to a stage, in seconds. Each grows at its own pace.
     fn age_at(&self, seed: u32, stage: Stage) -> f64 {
         let pace = 0.9 + 0.2 * f64::from(place_hash01(seed ^ 0x9121, self.ground.x, self.ground.z));
-        f64::from(stage as u8) * self.species.years() * SEASON * pace
+        f64::from(stage as u8) / 2.0 * self.species.slowness() * f64::from(TREE.days) * DAY * pace
     }
 }
 
@@ -450,19 +437,32 @@ impl World {
         let now = steps(self.time);
         // Where nothing ever was, it starts now.
         let from = *self.tended.or_insert(pos, now);
+        if from < now {
+            self.know_soils(&[pos]);
+        }
+        let mut springlike = Vec::new();
+        let needs = TREE.at(self.ground_height(pos).as_ivec3());
         for step in from + 1..=now {
-            self.sprout(pos, step);
+            let soils = self.soils.get(&pos);
+            let warmth = soils.map_or(0.0, |soils| soils.warmth((step - 1) as f64 * STEP, STEP, &needs));
+            if warmth <= 0.0 {
+                continue;
+            }
+            if warmth >= SPRINGLIKE {
+                springlike.push(step);
+                self.sprout(pos, step);
+            }
             self.notice_young(pos);
             for growing in self.growing.get(&pos).cloned().unwrap_or_default() {
-                self.grow_tree(growing);
+                self.grow_tree(growing, warmth);
             }
         }
-        self.mend(pos, from + 1..=now);
+        self.mend(pos, &springlike);
         self.tended.insert(pos, now);
     }
 
     /// Have the leaves in a chunk that standing trees lost grow back, from the trunk out.
-    fn mend(&mut self, pos: ChunkPos, steps: RangeInclusive<i64>) {
+    fn mend(&mut self, pos: ChunkPos, steps: &[i64]) {
         // Elsewhere, trees are whole.
         if steps.is_empty() || !self.chunks.is_changed(&pos) {
             return;
@@ -472,7 +472,7 @@ impl World {
         let mut gone: Vec<_> = self.leaves_in(pos).into_iter().filter(|(p, _)| is_gone(*p)).collect();
         gone.sort_unstable_by_key(|(p, _)| (p.y, p.x, p.z));
         gone.dedup_by_key(|(p, _)| *p);
-        for step in steps {
+        for &step in steps {
             if gone.is_empty() {
                 break;
             }
@@ -526,25 +526,6 @@ impl World {
         }
     }
 
-    /// How much light gets to what's that high in a column, 0 to 1: how much of what's around has nothing over it.
-    fn daylight(&self, p: IVec3) -> f32 {
-        let is_open = |x: i32, z: i32, roof: bool| {
-            let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return true };
-            let column = chunk.under_sky(x, z);
-            !column
-                .iter()
-                .skip(p.y.max(0) as usize)
-                .any(|b| *b != Block::Air && (b.shades() || b.is_leaves()) && !(roof && (b.is_leaves() || b.is_snow())))
-        };
-        // Not in a house.
-        if !is_open(p.x, p.z, true) {
-            return 0.0;
-        }
-        let columns = || square(3).filter(|(x, z)| x * x + z * z <= SHADED_FROM);
-        let open = columns().filter(|(x, z)| is_open(p.x + x, p.z + z, false)).count();
-        open as f32 / columns().count() as f32
-    }
-
     /// What's random in a step of growing.
     fn step_seed(&self, step: i64) -> u32 {
         self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1)
@@ -570,7 +551,7 @@ impl World {
             if !self.can_root(foot) || !self.at(foot).is_some_and(Block::has_room) {
                 continue;
             }
-            if self.daylight(foot + IVec3::Y * 2) < SPROUTS {
+            if self.open_sky(foot + IVec3::Y * 2).is_none_or(|sky| sky < SPROUTS) {
                 continue;
             }
             let crowded = square(SPROUT_APART).any(|(dx, dz)| {
@@ -622,7 +603,7 @@ impl World {
     fn notice_young(&mut self, pos: ChunkPos) {
         for tree in self.land.generated_trees(pos).into_iter().filter(|t| t.species == Species::YoungSpruce) {
             let ground = IVec3::new(tree.x, tree.y, tree.z);
-            let lit = || self.daylight(ground + IVec3::Y * (tree.height + 3)) > DARK;
+            let lit = || TREE.light.of(self.open_sky(ground + IVec3::Y * (tree.height + 3))) > 0.0;
             if self.growing_in(tree.x, tree.z).is_none() && self.stands(&tree) && lit() {
                 let mut growing =
                     Growing { ground, species: Species::Spruce, stage: Stage::Young, age: 0.0, height: 0 };
@@ -638,8 +619,8 @@ impl World {
         species.fit(self.soil_for(species, ground, would_be.highest(seed)))
     }
 
-    /// Let a tree grow for a `STEP`.
-    fn grow_tree(&mut self, mut growing: Growing) {
+    /// Let a tree grow for a `STEP` in which it was this warm, of as warm as it needs.
+    fn grow_tree(&mut self, mut growing: Growing, warmth: f32) {
         let seed = self.seed();
         let (x, z) = growing.column();
         let before = growing.tree(&self.land);
@@ -658,9 +639,9 @@ impl World {
             if fit < BARELY {
                 return;
             }
-            let light = self.daylight(growing.foot() + IVec3::Y * (now + 2));
-            let lit = ((light - DARK) / (BRIGHT - DARK)).clamp(0.0, 1.0);
-            growing.age += STEP * f64::from(SLOWEST + (1.0 - SLOWEST) * lit);
+            let sky = self.open_sky(growing.foot() + IVec3::Y * (now + 2));
+            // The soil only decides how high it gets.
+            growing.age += STEP * f64::from(TREE.least(warmth, sky, 1.0));
         }
         let next = growing.next(seed, now, height).filter(|next| self.has_room(&growing, next));
         if let Some(next) = next {
@@ -792,6 +773,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::climate::YEAR;
 
     const SEED: u32 = 5;
 

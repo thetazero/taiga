@@ -231,9 +231,10 @@ impl Sim {
                 self.world.add_growing(Growing { ground, species, stage, age, height: 0 });
             }
             "tended" => {
-                let [x, z, step] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+                // By steps of only spring and summer.
+                let [x, z, _] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
                 let pos = ChunkPos::new(x.parse().ok()?, z.parse().ok()?);
-                self.world.tended.insert(pos, step.parse().ok()?);
+                self.world.tended.insert(pos, crate::saplings::steps(self.time));
             }
             "slot" => {
                 let (slot, rest) = rest.split_once(' ')?;

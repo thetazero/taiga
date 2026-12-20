@@ -189,7 +189,7 @@ impl World {
             now
         });
         // It takes as long as a stage.
-        let needs = Needs { days: self.days(above) / f32::from(STAGES), ..GRASS };
+        let needs = Needs { days: self.days(above) / f32::from(STAGES), ..GRASS.at(above) };
         let soils = self.soils.get(&ChunkPos::of_block(p.x, p.z));
         let then = soils.and_then(|soils| soils.done(bare_since.at.max(since), &needs, Some(canopy.open(above))));
         let Some(then) = then else { return false };
@@ -271,7 +271,7 @@ impl World {
                 Growth { grown: place_hash01(seed ^ 0x6E, p.x, p.z), chill: 0.0 },
             ),
         };
-        let needs = Needs { days: self.days(p), ..GRASS };
+        let needs = Needs { days: self.days(p), ..GRASS.at(p) };
         let growth = soils.map_or(before, |soils| soils.grow(before, from, &needs, Some(sky), 1.0));
         // Rounding mustn't make a fresh sprout of 0.999 stages.
         ((growth.grown * f32::from(STAGES) + 1e-3) as u8).min(grown(seed, p.x, p.z))

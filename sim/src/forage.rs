@@ -341,7 +341,7 @@ impl World {
     /// Whether something is full-grown: it was never eaten, or had the time since, and no frost took it. `canopy` is that
     /// over the chunk, once it's known.
     fn is_grown_back(&self, growth: &Growth, is_tree: bool, canopy: &mut Option<Canopy>) -> bool {
-        let needs = growth.needs(is_tree);
+        let needs = &growth.needs(is_tree).at(growth.p);
         let bitten = self.forage.bitten.get(&growth.p).map(|b| b.1);
         if bitten.is_none() && needs.frost == plants::Frost::Rests {
             return true;

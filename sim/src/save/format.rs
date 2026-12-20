@@ -79,6 +79,9 @@ saved! {
         tended: Option<i64>,
         /// When grass was cut, and whether it was a sprout then.
         cuts: Vec<(u32, (f64, bool))>,
+        /// When its trees were last brought up to date, in steps of half a day. `tended` is from when those were only of
+        /// spring and summer.
+        trees_at: Option<i64>,
     }
 
     /// For so many columns in a row.
