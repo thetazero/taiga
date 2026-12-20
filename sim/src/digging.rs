@@ -3,19 +3,13 @@
 //! a log for a beaver's pile, or it's where a den goes.
 
 use crate::animals::{Animal, Kind};
-use crate::body::columns_between;
 use crate::hands::stone_tool_time;
-use crate::heading::ahead;
 use crate::sound::Material;
 use crate::{Block, Sim, Sound, TICK, World};
-use glam::{IVec3, Vec3};
+use glam::IVec3;
 
 /// Ticks between the sounds of digging.
 const SOUNDS: u32 = 21;
-/// How far up from its feet an animal clears snow, in blocks.
-const UP: i32 = 6;
-/// How much room it needs over its head, in blocks.
-const ROOM: f32 = 0.05;
 
 /// How hard it is to get through something, the softest first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -111,55 +105,7 @@ impl World {
     }
 }
 
-/// A stretch of loose snow in a column, in blocks above an animal's feet: its bottom and its top, and what's over it.
-struct Drift {
-    bottom: f32,
-    top: f32,
-    ceiling: f32,
-}
-
-impl Drift {
-    /// Whether an animal this tall that jumps so high doesn't get over it, but would if there was less.
-    fn stops(&self, tall: f32, leaps: f32) -> bool {
-        let gets_over = |y: f32| y <= leaps && self.ceiling - y.max(0.0) >= tall + ROOM;
-        !gets_over(self.top) && gets_over(self.bottom)
-    }
-}
-
 impl Animal {
-    /// The tops of the loose snow right in front of it that it can't get over, but could if there was less.
-    fn deep_snow_ahead(&self, world: &World) -> Vec<IVec3> {
-        let (body, facing) = (self.body(), ahead(self.yaw));
-        let (tall, leaps) = (self.size().1, self.kind.leaps());
-        let mut deep = Vec::new();
-        for axis in [0, 2].into_iter().filter(|&axis| facing[axis].abs() > 0.4) {
-            let reach = 0.1 * facing[axis].signum();
-            if body.free_distance(world, axis, reach) == reach {
-                continue;
-            }
-            // Only what's just ahead.
-            let (mut low, mut high) = (Vec3::ZERO, Vec3::ZERO);
-            (low[axis], high[axis]) =
-                if reach > 0.0 { (body.width + reach, reach) } else { (reach, reach - body.width) };
-            let (lo, hi) = body.cells_within(low, high);
-            deep.extend(columns_between(lo, hi).filter_map(|(x, z)| {
-                let height = |y: i32| world.standing_height(x, y, z);
-                let is_loose = |y: i32| world.is_loose_snow(IVec3::new(x, y, z));
-                let rise = |y: i32| y as f32 - self.pos.y;
-                let first = (lo.y..lo.y + UP).take_while(|&y| height(y) > 0.0).find(|&y| is_loose(y))?;
-                let top = (first..lo.y + UP).take_while(|&y| is_loose(y)).last()?;
-                let over = (top + 1..top + 1 + UP).find(|&y| height(y) > 0.0);
-                let drift = Drift {
-                    bottom: rise(first - 1) + height(first - 1),
-                    top: rise(top) + height(top),
-                    ceiling: over.map_or(f32::INFINITY, rise),
-                };
-                drift.stops(tall, leaps).then_some(IVec3::new(x, top, z))
-            }));
-        }
-        deep
-    }
-
     /// Whether it has dug in this tick or the last.
     pub(crate) fn is_digging(&self, ticks: u32) -> bool {
         self.dug_at.is_some_and(|at| ticks.saturating_sub(at) <= 1)
@@ -227,22 +173,6 @@ impl Sim {
         let world = &self.world;
         self.animals.dug.retain(|p, (block, _)| world.outermost(*p) == Some(*block));
     }
-
-    /// Whoever walks digs down loose snow that it can't get over, unless it's digging at something else already.
-    pub(crate) fn dig_out_of_snow(&mut self, animal: &mut Animal) {
-        let swims = self.world.is_in_water(animal.pos + Vec3::Y * 0.3);
-        let walks = animal.den.is_none() && (animal.on_ground || swims);
-        if !animal.blocked || !walks || animal.dug_at == Some(self.ticks) {
-            return;
-        }
-        let deep = animal.deep_snow_ahead(&self.world);
-        // It doesn't jump at it.
-        animal.blocked &= deep.is_empty();
-
-        for p in deep {
-            self.dig_through(animal, p);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -251,6 +181,7 @@ mod tests {
     use crate::paths::center;
     use crate::places::PlaceSet;
     use crate::{Item, made};
+    use glam::Vec3;
 
     const WALKERS: [Kind; 8] =
         [Kind::Hare, Kind::Rat, Kind::Chipmunk, Kind::Deer, Kind::Wolf, Kind::Bear, Kind::Beaver, Kind::Goose];
@@ -376,17 +307,6 @@ mod tests {
     }
 
     #[test]
-    fn snow_stops_those_that_do_not_get_over_it() {
-        let open = |top: f32| Drift { bottom: 0.0, top, ceiling: f32::INFINITY };
-        assert!(open(1.5).stops(0.9, 1.2) && !open(1.1).stops(0.9, 1.2));
-        // In a doorway, its head has to get through too.
-        assert!(Drift { ceiling: 2.0, ..open(1.1) }.stops(1.0, 1.2));
-        // And digging doesn't help here.
-        assert!(!Drift { ceiling: 0.5, ..open(0.4) }.stops(0.9, 1.2));
-        assert!(!Drift { bottom: 1.5, ..open(2.0) }.stops(0.9, 1.2));
-    }
-
-    #[test]
     fn loose_snow_slows_whoever_walks_but_stops_nobody() {
         let (mut sim, middle) = bare();
         for kind in WALKERS {
@@ -402,7 +322,6 @@ mod tests {
                 let gets_there = (0..120 * 60).any(|_| {
                     sim.ticks += 1;
                     animal.step(&sim.world, Vec3::X * 1.5, true);
-                    sim.dig_out_of_snow(&mut animal);
                     (center(goal) - animal.pos).x < 0.0
                 });
                 assert!(gets_there, "{kind:?}, {lintel}: {}", animal.pos);

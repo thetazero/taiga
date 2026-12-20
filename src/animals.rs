@@ -990,7 +990,9 @@ pub fn redness(animal: &Animal) -> f32 {
 /// The light that an animal is in. There's none in the cell of a flap, so it goes from that on one side to that on the
 /// other as one walks through.
 fn level_at(sim: &Sim, lights: &Lights, at: Vec3) -> Level {
-    let cell = at.floor().as_ivec3();
+    let below = at.floor().as_ivec3();
+    let cell = sim.world.over_loose_snow(below);
+    let at = at + (cell - below).as_vec3();
     let block = |p: IVec3| sim.world.at(p).unwrap_or_default();
     if !block(cell).is_flap() {
         return lights.at(at);
@@ -1035,7 +1037,7 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
     let turn = Mat3::from_rotation_y(-animal.yaw);
     // Onto its side, with its middle staying over where it stood.
     let aside = turn * Vec3::X * side * roll.sin() * middle / 16.0;
-    let shade = if sim.world.sees_sky(pos.floor().as_ivec3()) { 1.0 } else { 0.72 };
+    let shade = if sim.world.sees_sky(sim.world.over_loose_snow(pos.floor().as_ivec3())) { 1.0 } else { 0.72 };
     // In the cell that its feet are in, even if they've sunk a bit.
     let light = Lit { shade, level: level_at(sim, lights, pos + Vec3::Y * 0.1) };
     let ground = pos.with_y(sim.world.on_snow(pos.into()));

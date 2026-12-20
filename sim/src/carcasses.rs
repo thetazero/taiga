@@ -1,7 +1,7 @@
 //! What dead animals leave: they lie where they died until they're cut up, best with a knife, or are gone.
 
 use crate::animals::{Animal, Kind, is_clear};
-use crate::body::Body;
+use crate::body::{Body, InSnow};
 use crate::food::Batch;
 use crate::item::Item;
 use crate::metal::Tool;
@@ -63,7 +63,7 @@ impl Animal {
             pos: self.pos.with_y(world.on_snow(self.pos)),
             width: width.max(height),
             height: width,
-            sinks: 0,
+            in_snow: InSnow::Solid,
             fits_flaps: false,
         }
     }

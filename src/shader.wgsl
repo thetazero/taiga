@@ -9,7 +9,8 @@ struct Globals {
     eye: vec3f,
     // Where chunks give way to the far view.
     near_distance: f32,
-    underwater: u32,
+    // What the eye is in.
+    medium: u32,
     // Where the far view ends.
     far_distance: f32,
     // The first of the two textures of embers, and in the upper half, that of molten metal.
@@ -106,6 +107,9 @@ struct Globals {
 @group(1) @binding(0) var depths: Depths;
 
 const WATER_FOG = vec3f(0.02, 0.07, 0.11);
+// What the eye is in, where that isn't air: see `Medium`.
+const IN_WATER = 1u;
+const IN_SNOW = 2u;
 
 // How wide the squares are that clouds are in, and how much a block of one hides.
 const CLOUDS_SQUARE = 24.0;
@@ -209,6 +213,11 @@ fn snow_color() -> vec3f {
     return mix(vec3f(0.27, 0.32, 0.4), vec3f(0.6, 0.64, 0.69), inside) * globals.daylight.rgb;
 }
 
+// How much what the eye is in hides of what's this far, 0 to 1, if that isn't air.
+fn murk(from_eye: vec3f) -> f32 {
+    return 1.0 - exp(-length(from_eye) * select(0.16, 4.0, globals.medium == IN_SNOW));
+}
+
 // Random, but smooth, 0 to 1.
 fn billow(p: vec2f) -> f32 {
     let cell = floor(p);
@@ -226,7 +235,11 @@ fn sunward(direction: vec3f) -> f32 {
 
 // The sky with no clouds, in a haze that's as gray as it is cloudy here.
 fn haze(direction: vec3f) -> vec3f {
-    if globals.underwater != 0u {
+    if globals.medium == IN_SNOW {
+        // Light gets through some of it.
+        return vec3f(0.6, 0.64, 0.69) * globals.daylight.rgb * mix(0.8, 1.0, globals.outdoors);
+    }
+    if globals.medium == IN_WATER {
         // Under ice with deep snow on it, or in a flooded cave, there's nothing to light the water up. Squared like in `shade`.
         return WATER_FOG * globals.daylight.rgb * globals.outdoors * globals.outdoors;
     }
@@ -467,7 +480,7 @@ fn clear_sky(direction: vec3f) -> vec3f {
 }
 
 fn sky(direction: vec3f) -> vec3f {
-    if globals.underwater != 0u {
+    if globals.medium != 0u {
         return haze(direction);
     }
     let seen = direction * CLOUDS_FAR;
@@ -480,7 +493,7 @@ fn sky(direction: vec3f) -> vec3f {
 
 // The sky as rippling water mirrors it: clouds have no sharp edges in it, which would look like the water was torn.
 fn blurred_sky(direction: vec3f) -> vec3f {
-    if globals.underwater != 0u {
+    if globals.medium != 0u {
         return haze(direction);
     }
     var color = clear_sky(direction);
@@ -643,8 +656,8 @@ fn stress_sky(direction: vec3f) -> vec3f {
 // Like `thermal_look`.
 fn stress_look(stress: f32, detail: f32, from_eye: vec3f, veil: f32) -> vec3f {
     let color = stress_color(stress) * mix(0.3, 1.05, detail);
-    if globals.underwater != 0u {
-        return mix(color, stress_color(0.0) * 0.3, 1.0 - exp(-length(from_eye) * 0.16));
+    if globals.medium != 0u {
+        return mix(color, stress_color(0.0) * 0.3, murk(from_eye));
     }
     let distance = length(from_eye.xz) / globals.far_distance;
     let fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
@@ -703,9 +716,9 @@ fn thermal_sky(direction: vec3f) -> vec3f {
 // `detail` is how bright it is otherwise, 0 to 1, for shapes to be seen. Snow in the air still hides what's far.
 fn thermal_look(temperature: f32, detail: f32, from_eye: vec3f, veil: f32) -> vec3f {
     let color = thermal_color(temperature) * mix(0.4, 1.05, detail);
-    if globals.underwater != 0u {
+    if globals.medium != 0u {
         let around = thermal_color(temperature_in(globals.eye));
-        return mix(color, around * 0.5, 1.0 - exp(-length(from_eye) * 0.16));
+        return mix(color, around * 0.5, murk(from_eye));
     }
     let distance = length(from_eye.xz) / globals.far_distance;
     let fog = mix(1.0 - exp(-distance * 1.5), 1.0, smoothstep(0.65, 0.98, distance));
@@ -871,8 +884,8 @@ fn add_smoke(color: vec3f, distance: f32) -> vec3f {
 // `sky_level` is how much daylight there is, 0 to 1. Where there's none, nor at the eye, there's nothing for haze to show.
 fn add_fog(color: vec3f, from_eye: vec3f, sky_level: f32, veil: f32) -> vec3f {
     var fog: f32;
-    if globals.underwater != 0u {
-        fog = 1.0 - exp(-length(from_eye) * 0.16);
+    if globals.medium != 0u {
+        fog = murk(from_eye);
     } else {
         // Haze, which becomes complete before the end of the far view.
         let distance = length(from_eye.xz) / globals.far_distance;
@@ -1161,7 +1174,7 @@ fn water_fragment(in: BlockVertex) -> Sampled {
     }
     let direction = normalize(in.from_eye);
     var alpha = color.a;
-    if globals.underwater == 0u {
+    if globals.medium == 0u {
         // Murky: the deeper, the less shows through.
         alpha = 1.0 - (1.0 - alpha) * exp(-water_thickness(in.clip, in.from_eye) * 0.5);
     }
@@ -1647,7 +1660,7 @@ fn frost_time(p: vec2f, inward: f32) -> f32 {
 // The breath, as how much it hides: a puff that starts below the middle, then rises, spreads and fades.
 fn breath(p: vec2f) -> f32 {
     let age = globals.breath.y / 0.7;
-    if age > 1.0 || globals.underwater != 0u || globals.sight.w != 0 {
+    if age > 1.0 || globals.medium != 0u || globals.sight.w != 0 {
         return 0.0;
     }
     let puff = p - vec2f(0.03 * age, 0.3 - 0.16 * age);

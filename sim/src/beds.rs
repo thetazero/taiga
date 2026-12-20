@@ -187,7 +187,7 @@ impl Sim {
             }
             return Some(Vec3::ZERO);
         }
-        match self.finds_way(animal, Aim::Home, (Through::Snow, true), || cells) {
+        match self.finds_way(animal, Aim::Home, (Through::Nothing, true), || cells) {
             Some(true) => {
                 animal.asleep = false;
                 Some(animal.walk(&self.world, WALKS))

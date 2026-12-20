@@ -9,7 +9,7 @@
 //! and stop where there's none. Snow isn't in their way: they plow what's too deep for them.
 
 use crate::block::EngineSize;
-use crate::body::Body;
+use crate::body::{Body, InSnow};
 use crate::engines::beats;
 use crate::places::same;
 use crate::player::GRAVITY;
@@ -349,7 +349,8 @@ impl Sled {
         let places =
             along.flat_map(|Rolled { pos, way, .. }| [-1.0, 0.0, 1.0].map(|side| pos + right(way) * side * BESIDE));
         let touched = places.flat_map(|p| {
-            let body = Body { pos: p + Vec3::Y * UNDER, width: AROUND, height, sinks: 0, fits_flaps: false };
+            let body =
+                Body { pos: p + Vec3::Y * UNDER, width: AROUND, height, in_snow: InSnow::Solid, fits_flaps: false };
             body.touched(world)
         });
         touched.filter(|&p| world.at(p).is_some_and(|block| block.is_solid() && !block.is_snow())).collect()

@@ -113,7 +113,7 @@ impl Sim {
         let to = prey + Vec3::Y * bird.size().1 / 2.0;
         // Not of the leaves that it flies through.
         if bird.airborne == 0.0 {
-            bird.climb_out(&self.world);
+            bird.get_on_top(&self.world);
         }
         let straight = self.world.is_open(bird.middle(), to, bird.size());
         if !straight && let Some(flight) = bird.flight.take_if(|f| f.hunts && f.time < CHECKS) {
