@@ -1698,10 +1698,13 @@ impl Sim {
         let wants_crops = wants_crops && animal.fear <= 0.0 && leaving.is_none() && follows.is_none();
         let crop = if wants_crops { self.find_crop(animal) } else { None };
         let idle = animal.fear <= 0.0 && crop.is_none() && leaving.is_none() && follows.is_none();
-        let raid = if idle && animal.kind.eats(Food::Stores) && animal.food < appetite(animal.kind, self.time) {
+        let peckish = idle && animal.food < appetite(animal.kind, self.time);
+        let raid = if peckish && animal.kind.eats(Food::Stores) {
             self.raid(animal)
         } else if idle && animal.life.tame {
             self.eat_fodder(animal)
+        } else if peckish {
+            self.go_for_bait(animal)
         } else {
             None
         };
@@ -1845,7 +1848,7 @@ impl Sim {
         None
     }
 
-    /// The food around a rat.
+    /// The food around a rat, also in traps.
     fn stores_near(&self, rat: Point) -> PlaceSet<IVec3> {
         let stores = self.crates.keys().copied().filter(|p| self.stored_feeds_rats(*p).is_some());
         let chests = self.chests.keys().copied().filter(|p| self.chest_feeds_rats(*p).is_some());
@@ -1853,7 +1856,8 @@ impl Sim {
         let lying = self.drops.iter().filter(|d| d.is_food()).map(Drop::cell);
         let sleds = self.sleds.iter().filter(|s| s.food().is_some()).map(Sled::cell);
         let boats = self.boats.iter().filter_map(|b| Some(b.room_cell(b.food()?)));
-        let all = stores.chain(chests).chain(tables).chain(lying).chain(sleds).chain(boats);
+        let traps = self.traps_near(Kind::Rat, rat);
+        let all = stores.chain(chests).chain(tables).chain(lying).chain(sleds).chain(boats).chain(traps);
         let here = rat.floor().as_ivec3();
         all.filter(|p| rat.distance(p.as_vec3() + 0.5) < SMELLS_FOOD).map(|p| near(p, here)).collect()
     }
@@ -1863,6 +1867,9 @@ impl Sim {
         let at = rat.pos;
         if self.finds_way(rat, Aim::Store, (Through::Soft, false), || self.stores_near(at)) != Some(true) {
             return None;
+        }
+        if self.is_trapped(rat) {
+            return Some(Vec3::ZERO);
         }
         let next = rat.route.as_ref().and_then(|r| r.next().or(r.end()));
         let here = (rat.pos + Vec3::Y * 0.1).floor().as_ivec3();

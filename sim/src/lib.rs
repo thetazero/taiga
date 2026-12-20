@@ -127,6 +127,7 @@ pub mod torches;
 pub mod torus;
 pub mod trains;
 pub mod trapdoors;
+mod traps;
 mod trees;
 pub mod turning;
 mod turns;

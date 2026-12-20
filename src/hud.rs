@@ -369,7 +369,10 @@ fn aim(ui: &mut Painter, sim: &Sim, view_proj: &Mat4) {
             outline_litter(ui, eye, litter, view_proj);
         }
         let is_boxy = |b: Block| {
-            !b.is_campfire() && b.torch().is_none() && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
+            !b.is_campfire()
+                && !b.is_trap()
+                && b.torch().is_none()
+                && (!b.is_plant() || b.is_litter() || b.is_nest() || b.is_hive())
         };
         if sim.world.at(target.pos).is_some_and(|b| b == Block::Rug || b.is_animal_bed()) {
             // Not each of its rows, or boards.

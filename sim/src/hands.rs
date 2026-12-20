@@ -320,6 +320,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug || block.is_animal_bed() => {
             (0.4, None)
         }
+        _ if block.is_trap() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }

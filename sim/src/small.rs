@@ -71,6 +71,9 @@ impl Sim {
             if block.is_small_bed() {
                 self.lose_eggs(p);
             }
+            if block.is_trap() {
+                self.spill(p);
+            }
             for (item, count) in all_drops(block, p) {
                 self.drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
             }

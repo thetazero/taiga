@@ -496,6 +496,14 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     if block.is_campfire() {
         return add_campfire(mesh, blocks, origin, p, block);
     }
+    if block.is_trap() {
+        let (base, light) = ((origin + p).as_vec3(), plain_light(blocks, p));
+        let beams = shape::trap(block == Block::SetTrap, origin + p, |to| blocks.get(p + to));
+        for (Beam { middle, half, turn, .. }, of) in beams.into_iter().zip([Block::Slate, Block::SpruceLog]) {
+            add_box(&mut mesh.solid, -half, half, textures::layer(of, 0), light, |p| base + middle + turn * p);
+        }
+        return;
+    }
     if block.is_animal_bed() {
         return add_animal_bed(mesh, blocks, origin, p, block);
     }
