@@ -22,7 +22,7 @@ const MAX_OPEN: f32 = 0.25;
 const WALL_REACH: i32 = 8;
 const WALLS: usize = 4;
 /// Among how many chunks a place is still remembered.
-const MOST_CHUNKS: usize = 16;
+const MOST_CHUNKS: usize = 64;
 /// How many times heat passes until a place is forgotten, unless it's asked for.
 const KEPT: u32 = 20;
 /// How much smoke a campfire makes, and how much each hole that it gets to lets out, in blocks of air per second.
@@ -327,16 +327,15 @@ struct Surveyed {
 impl Surveys {
     /// The room around a block of air, with the fires in it. Its temperature isn't known yet.
     pub(super) fn room(&mut self, world: &World, start: IVec3) -> Option<Room> {
-        let i = self.known(world, start).or_else(|| self.survey(world, start))?;
+        let i = self.known(world, start).unwrap_or_else(|| self.survey(world, start));
         let Surveyed { cells, holes, .. } = &self.all[&i];
         let mut room = Room { cells: cells.clone(), holes: holes.clone()?, ..Room::default() };
         room.count_fires(world);
         Some(room)
     }
 
-    /// Look at the blocks around there, and remember what it is, unless it's a single cell that isn't a room: it's quick to
-    /// find that out again.
-    fn survey(&mut self, world: &World, start: IVec3) -> Option<u32> {
+    /// Look at the blocks around there, and remember what it is.
+    fn survey(&mut self, world: &World, start: IVec3) -> u32 {
         let mut beside = None;
         let is_no_room = |p| {
             beside = self.known(world, p).filter(|i| self.all[i].holes.is_none());
@@ -344,8 +343,7 @@ impl Surveys {
         };
         let (cells, holes) = match survey_until(world, start, is_no_room) {
             Ok(room) => (room.cells, Some(room.holes)),
-            Err(cells) if cells.len() > 1 => (cells, None),
-            Err(_) => return None,
+            Err(cells) => (cells, None),
         };
         let mut stamps = looked_at(world, &cells);
         if let Some(i) = beside {
@@ -360,7 +358,7 @@ impl Surveys {
         self.last = self.last.wrapping_add(1);
         cells.iter().for_each(|p| _ = self.of.insert(*p, self.last));
         self.all.insert(self.last, Surveyed { cells, holes, stamps, unasked: 0 });
-        Some(self.last)
+        self.last
     }
 
     /// The one that a cell is in, if it's still the same.
