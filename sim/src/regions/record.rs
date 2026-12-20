@@ -1,7 +1,8 @@
 //! What becomes of all animals over the years without players, as tables, and what happens to a lake that's fished empty.
 
-use super::kinds::{DEER, PERCH};
-use super::{BAND, BANDS, FOOD, FOODS, GROWS_BACK, KINDS, Regions, SIDE, YEAR_DAYS, chunk, index};
+use super::kinds::{DEER, PERCH, SALMON};
+use super::lie::Survey;
+use super::{BAND, BANDS, FOOD, FOODS, GROWS_BACK, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, index};
 use crate::Land;
 use crate::chunk::ChunkPos;
 use crate::ways::CHUNKS;
@@ -18,6 +19,12 @@ const LEFT: f32 = 10.0;
 /// How many years are watched after each change to a lake, and to a herd.
 const WATCHED: usize = 8;
 
+/// The squares near the start that are hunted empty, each way.
+const HUNTED: std::ops::Range<usize> = 1..4;
+/// The days of the year when all herds are at home, and when salmon are up the rivers.
+const HOME: usize = 4;
+const UPRIVER: usize = 8;
+
 type Table = BufWriter<std::fs::File>;
 
 fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
@@ -27,22 +34,37 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 }
 
 /// Run a new world for some years, and write to a folder:
+/// - `changes.csv`: for each day and band of 10 rows of squares, how many of each kind there were, and until the next day how
+///   many more there were where they had enough to eat, how many fewer where they hadn't, and how many were eaten. `row` is
+///   the first of those. What's missing went to other bands.
 /// - `populations.csv`: how many of each kind there are on each day, and in how many regions there are any.
-/// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band of 10 rows of squares. `row` is the
-///   first of those.
-/// - `grows.csv`: how much of each food source grows in a year in those, in kcal, if it's all eaten as it grows.
+/// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band.
+/// - `grows.csv`: how much of each food source grows in a year in each band, in kcal, if it's all eaten as it grows.
 /// - `land.csv`: how much of each square is land.
 /// - `places.csv`: how many are in each square, by the end. x and z are in squares.
-/// - `herds.csv`: how big each herd is and where, by the end.
+/// - `herds.csv`: how big each herd is and where, in summer of each year, and in autumn when salmon that got up a river are
+///   there. `chunks` is how big the region is. For each animal, `feeds` is how much more of them there'd be in a day there,
+///   `could` is the same if nothing had been eaten there, and `hunted` is how many are eaten.
+///
+/// And if there are `trials`, which take some minutes:
+/// - `refill.csv`: how many live where nearly a square kilometer near the start is hunted empty after a year.
 /// - `hunt.csv`: how big a herd is that all but 10 deer of are killed.
 /// - `lake.csv`: how many perch a lake has that's fished empty, then gets a canal, then a dam in it and is fished again.
-pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
+pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()> {
     std::fs::create_dir_all(folder)?;
     let start = Instant::now();
-    let mut world = Regions::new(&Land::new(seed));
+    let mut world = Regions::settled(
+        seed,
+        Survey::kept(&Land::new(seed), |what| {
+            println!("found the {what}, after {:.1} s", start.elapsed().as_secs_f32());
+        }),
+    );
     println!("{} regions, after {:.1} s", world.all.len(), start.elapsed().as_secs_f32());
     let start = Instant::now();
     let mut populations = table(folder, "populations.csv", "day,animal,count,regions")?;
+    let mut changes = table(folder, "changes.csv", "day,row,animal,count,grew,starved,eaten")?;
+    let mut herds = table(folder, "herds.csv", "day,animal,herd,size,x,z,upriver,chunks,feeds,could,hunted")?;
+    let mut year = vec![Tally::none(); BANDS];
     let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
     write_land(folder, &world)?;
     for day in 0..=years * YEAR_DAYS {
@@ -50,13 +72,31 @@ pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
             let regions = world.all.iter().filter(|r| r.has_any(k)).count();
             writeln!(populations, "{day},{},{:.0},{regions}", kind.name, world.count(k))?;
         }
-        if day < years * YEAR_DAYS {
-            world.pass();
+        if [HOME, UPRIVER].contains(&(day % YEAR_DAYS)) {
+            write_herds(&mut herds, day, &world)?;
+        }
+        if day == years * YEAR_DAYS {
+            break;
+        }
+        let mut counts = vec![[0.0f64; KINDS.len()]; BANDS];
+        for region in &world.all {
+            let here = (0..KINDS.len()).filter(|k| region.has_any(*k));
+            here.for_each(|k| counts[region.row() / BAND][k] += f64::from(region.count(k)));
+        }
+        world.pass();
+        for (band, counts) in counts.iter().enumerate() {
+            let today = std::mem::replace(&mut world.tallies[band], Tally::none());
+            for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| counts[*k] > 0.0) {
+                let (grew, starved, eaten) = (today.grew[k], today.starved[k], today.eaten(k));
+                let row = band * BAND;
+                writeln!(changes, "{day},{row},{},{:.0},{grew:.1},{starved:.1},{eaten:.1}", kind.name, counts[k])?;
+            }
+            year[band].add(&today);
         }
         if day % YEAR_DAYS == YEAR_DAYS - 1 {
-            for (band, eater, what, kcal) in world.take_ate() {
-                let food = if what < FOOD { FOODS[what].0 } else { KINDS[what - FOOD].name };
-                writeln!(eaten, "{},{},{},{food},{kcal:.0}", day / YEAR_DAYS, band * BAND, KINDS[eater].name)?;
+            for (band, tally) in year.iter_mut().enumerate() {
+                write_eaten(&mut eaten, day / YEAR_DAYS, band * BAND, tally)?;
+                *tally = Tally::none();
             }
         }
     }
@@ -69,21 +109,60 @@ pub fn record(folder: &Path, seed: u32, years: usize) -> Result<()> {
             writeln!(places, "{},{x},{z},{:.0}", kind.name, region.count(k))?;
         }
     }
-    let mut herds = table(folder, "herds.csv", "animal,herd,size,x,z")?;
-    for herd in &world.herds {
-        let square = world.all[herd.at()].square;
-        writeln!(
-            herds,
-            "{},{},{:.0},{},{}",
-            KINDS[herd.kind].name,
-            herd.tag,
-            herd.size,
-            square % squares,
-            square / squares
-        )?;
+    if !trials {
+        return Ok(());
     }
     try_hunt(folder, world.clone())?;
+    try_refill(folder, world.clone())?;
     try_lake(folder, world)
+}
+
+fn write_eaten(table: &mut Table, year: usize, row: usize, tally: &Tally) -> Result<()> {
+    for (eater, ate) in KINDS.iter().zip(&tally.ate) {
+        for (what, kcal) in ate.iter().enumerate().filter(|(_, kcal)| **kcal > 0.0) {
+            let food = if what < FOOD { FOODS[what].0 } else { KINDS[what - FOOD].name };
+            writeln!(table, "{year},{row},{},{food},{kcal:.0}", eater.name)?;
+        }
+    }
+    Ok(())
+}
+
+fn write_herds(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
+    let squares = (CHUNKS / SIDE) as usize;
+    for herd in &world.herds {
+        let region = &world.all[herd.at()];
+        let (square, chunks) = (region.square, region.size);
+        let (feeds, good) = (region.feeds(herd.kind), region.good(herd.kind));
+        let mut full = region.clone();
+        full.has[..FOOD].copy_from_slice(&region.full);
+        let (could, hunted) = (full.feeds(herd.kind), feeds - good);
+        let upriver = u8::from(herd.kind == SALMON && world.upriver[herd.at()] == Some(0));
+        let (name, tag, size) = (KINDS[herd.kind].name, herd.tag, herd.size);
+        let (x, z) = (square % squares, square / squares);
+        let rates = format!("{feeds:.4},{could:.4},{hunted:.4}");
+        writeln!(table, "{day},{name},{tag},{size:.0},{x},{z},{upriver},{chunks},{rates}")?;
+    }
+    Ok(())
+}
+
+/// Hunt all that live near the start except those in herds, and watch how many come back.
+fn try_refill(folder: &Path, mut world: Regions) -> Result<()> {
+    let squares = (CHUNKS / SIDE) as usize;
+    let is_near = |square: usize| HUNTED.contains(&(square % squares)) && HUNTED.contains(&(square / squares));
+    let near: Vec<_> = (0..world.all.len()).filter(|&i| is_near(world.all[i].square)).collect();
+    let hunted: Vec<_> = (0..KINDS.len()).filter(|k| !super::herds::is_in_herds(*k)).collect();
+    let mut table = table(folder, "refill.csv", "day,animal,count")?;
+    for day in 0..=(WATCHED * YEAR_DAYS) {
+        if day == YEAR_DAYS {
+            near.iter().for_each(|&i| hunted.iter().for_each(|&k| world.all[i].set_count(k, 0.0)));
+        }
+        for &k in &hunted {
+            let count: f32 = near.iter().map(|&i| &world.all[i]).filter(|r| r.has_any(k)).map(|r| r.count(k)).sum();
+            writeln!(table, "{day},{},{count:.1}", KINDS[k].name)?;
+        }
+        world.pass();
+    }
+    Ok(())
 }
 
 /// `grows.csv` and `land.csv`.

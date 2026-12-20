@@ -138,10 +138,6 @@ impl AreaPos {
         Self { x: wrap(x), z: wrap(z) }
     }
 
-    pub fn of_block(x: i32, z: i32) -> Self {
-        Self::new(x.div_euclid(AREA as i32), z.div_euclid(AREA as i32))
-    }
-
     pub fn saved(self) -> (i32, i32) {
         (self.x, self.z)
     }
@@ -230,8 +226,8 @@ pub(crate) struct Around<'a> {
     /// The players that those that are hungry smell.
     pub hunted: &'a Crowd,
     pub is_loaded: &'a dyn Fn(Flat) -> bool,
-    /// How much is left somewhere of a food that isn't really there, 0 to 1.
-    pub left: &'a dyn Fn(Flat, Food) -> f32,
+    /// How much is left somewhere of what a kind eats that isn't really there, 0 to 1.
+    pub left: &'a dyn Fn(Flat, Kind) -> f32,
 }
 
 pub struct Ecology {
@@ -254,6 +250,8 @@ pub struct Ecology {
     scouted: HashMap<AreaPos, Scouted>,
     scouted_from: Vec<AreaPos>,
     scout: Option<JoinHandle<Vec<(AreaPos, Scouted)>>>,
+    /// Which kinds ate how much where that isn't really there, since this was last taken.
+    pub(crate) ate: Vec<(Kind, Flat, f32)>,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
     random: Random,
@@ -283,6 +281,7 @@ impl Ecology {
             scouted: HashMap::default(),
             scouted_from: Vec::new(),
             scout: None,
+            ate: Vec::new(),
             last_id: 0,
             random,
         }
@@ -469,9 +468,11 @@ impl Ecology {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
             let wanted = needs * (room + uses).clamp(0.0, FEAST);
-            for &food in species.eats.iter().filter(|f| f.is_fake()) {
-                let left = if food == Food::Plenty { 1.0 } else { finds((around.left)(at, food)) };
-                eaten += (wanted - eaten).max(0.0) * left;
+            if species.eats.contains(&Food::Plenty) {
+                eaten = wanted;
+            } else if species.eats.iter().any(|f| f.is_fake()) {
+                eaten = wanted * finds((around.left)(at, kind));
+                self.ate.push((kind, at, eaten));
             }
         }
         let gains = if needs > 0.0 { eaten / needs } else { 0.0 };

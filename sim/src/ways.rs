@@ -14,6 +14,7 @@ use crate::overview::{overview, share};
 use crate::torus::AROUND;
 use crate::{Block, Land};
 use glam::IVec2;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
@@ -25,7 +26,7 @@ const SQUARE: i32 = 4;
 const _: () = assert!(CHUNKS / 2 % SQUARE == 0);
 
 /// Something that's so or not for each chunk of the world.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Bits(Vec<u64>);
 
 impl Bits {
@@ -56,7 +57,7 @@ fn is_deep(column: &[Block]) -> bool {
 }
 
 /// Whether animals can walk through each chunk, and swim.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Ways {
     walk: Bits,
     swim: Bits,
@@ -156,6 +157,21 @@ impl Ways {
     }
 }
 
+/// What's changed in a world.
+pub(crate) struct Seen(Vec<(ChunkPos, Arc<Chunk>)>);
+
+impl Seen {
+    pub fn of(chunks: &ChunkManager) -> Self {
+        Self(chunks.changed().filter_map(|pos| Some((*pos, chunks.known(pos)?.clone()))).collect())
+    }
+
+    /// Have the ways be as they are with that, and with the land that was generated already.
+    pub fn change(&self, ways: &mut Ways, land: &Land) {
+        land.made_since(0).into_iter().for_each(|pos| ways.see(pos, &land.chunk(pos)));
+        self.0.iter().for_each(|(pos, chunk)| ways.see(*pos, chunk));
+    }
+}
+
 /// The `Ways` of a world that's being played.
 pub struct WaysNow {
     land: Arc<Land>,
@@ -186,13 +202,11 @@ impl WaysNow {
     }
 
     fn start(&self, chunks: &ChunkManager) -> JoinHandle<Ways> {
-        let land = self.land.clone();
-        let changed: Vec<_> = chunks.changed().filter_map(|pos| Some((*pos, chunks.known(pos)?.clone()))).collect();
+        let (land, seen) = (self.land.clone(), Seen::of(chunks));
         // Guessing starts threads of its own.
         crate::background::lead("ways", move || {
             let mut ways = Ways::guess(&land);
-            land.made_since(0).into_iter().for_each(|pos| ways.see(pos, &land.chunk(pos)));
-            changed.iter().for_each(|(pos, chunk)| ways.see(*pos, chunk));
+            seen.change(&mut ways, &land);
             ways
         })
     }

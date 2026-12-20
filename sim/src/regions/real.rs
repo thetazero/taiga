@@ -9,6 +9,7 @@ use super::{Regions, STEPS, chunk, herds, index};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE};
+use crate::forage::Plant;
 use glam::Vec2;
 use std::f32::consts::PI;
 
@@ -48,6 +49,27 @@ const WANDERS: f32 = 40.0;
 /// Which of `KINDS` a kind is. Ice dragons and frost walkers aren't among them.
 pub fn number(kind: Kind) -> Option<usize> {
     REAL.iter().position(|k| *k == kind)
+}
+
+/// Which food a plant is, or else a tree that something other than a beaver eats the bark of.
+pub fn grows_as(plant: Option<Plant>) -> Food {
+    match plant {
+        Some(Plant::Berries) => Food::Berries,
+        Some(Plant::Fungi) => Food::Fungi,
+        None | Some(Plant::Shrubs) => Food::Twigs,
+        Some(Plant::Grass | Plant::Moss | Plant::Mushrooms) => Food::Grass,
+    }
+}
+
+/// What a kind eats most that isn't an animal. For real ones, some of it isn't really there: see `species::Food::is_fake`.
+pub fn eats_most(kind: Kind) -> Option<Food> {
+    KINDS[number(kind)?].eats.first().map(|e| e.0)
+}
+
+/// How many kcal something is that feeds a kind this much, counted like `Item::feeds`. What it needs in a day is as much in
+/// both.
+pub fn kcal(kind: Kind, feeds: f32) -> f32 {
+    number(kind).map_or(0.0, |k| feeds / kind.species().needs * KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps)
 }
 
 /// An animal, as it goes from being a number to being real, and back.
@@ -251,11 +273,13 @@ impl Regions {
         }
     }
 
-    /// How much is left of a food where a chunk is, of all that there can be, 0 to 1.
-    pub fn left(&mut self, pos: ChunkPos, food: Food) -> f32 {
-        let region = self.at(pos, super::FOODS[food as usize].2);
-        let full = region.as_ref().map_or(0.0, |r| r.full[food as usize]);
-        region.filter(|_| full > 0.0).map_or(0.0, |r| (r.has[food as usize] / full).clamp(0.0, 1.0))
+    /// How much is left of a food where a chunk is, of all that there can be, 0 to 1. It isn't known where none of it is
+    /// counted, as in ponds.
+    pub fn left(&self, pos: ChunkPos, food: Food) -> Option<f32> {
+        let swims = super::FOODS[food as usize].2;
+        let region = self.all.get(self.of_chunk[usize::from(swims)][index(pos.x, pos.z)] as usize)?;
+        let full = region.full[food as usize];
+        (full > 0.0).then(|| (region.has[food as usize] / full).clamp(0.0, 1.0))
     }
 }
 
@@ -291,6 +315,18 @@ mod tests {
     fn each_of_the_numbers_is_a_kind() {
         for (kind, real) in KINDS.iter().zip(REAL) {
             assert!(real.name().ends_with(kind.name), "{} {real:?}", kind.name);
+        }
+    }
+
+    #[test]
+    fn a_day_of_food_is_as_much_for_real_ones_as_for_numbers() {
+        for (kind, real) in KINDS.iter().zip(REAL) {
+            let needs = kcal(real, real.species().needs);
+            assert!(needs > 0.0 && needs < kind.eats_at_most(), "{real:?} {needs}");
+            // All that it's kept alive by goes into as much as dies in a day.
+            assert!((needs * kind.keeps / kind.kcal - kind.dies).abs() < 1e-6);
+            let fakes = real.species().eats.iter().any(|f| f.is_fake());
+            assert!(!fakes || eats_most(real).is_some(), "{real:?}");
         }
     }
 
@@ -378,11 +414,11 @@ mod tests {
     #[test]
     fn what_real_animals_eat_is_gone_from_the_region() {
         let mut world = LAND.clone();
-        assert_eq!(world.left(pos(3, 3), Food::Grass), 1.0);
+        assert_eq!(world.left(pos(3, 3), Food::Grass), Some(1.0));
         let full = world.at(pos(3, 3), false).unwrap().full[Food::Grass as usize];
         world.eaten(pos(3, 3), Food::Grass, full / 4.0);
-        assert!((world.left(pos(9, 9), Food::Grass) - 0.75).abs() < 0.001);
-        assert_eq!(world.left(pos(3, 3), Food::WaterLife), 0.0, "there's no water");
+        assert!((world.left(pos(9, 9), Food::Grass).unwrap() - 0.75).abs() < 0.001);
+        assert_eq!(world.left(pos(3, 3), Food::WaterLife), None, "there's no water");
     }
 
     #[test]

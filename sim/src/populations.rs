@@ -4,11 +4,14 @@ use crate::animals::{Animal, Animals, Kind, TURNS_UP};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::ecology::newcomer;
-use crate::hash::HashSet;
+use crate::forage::{PLANTS, Plant};
+use crate::hash::{HashMap, HashSet};
+use crate::players::Crowd;
 use crate::regions::Regions;
-use crate::regions::real::{Head, number};
-use crate::ways::WaysNow;
-use crate::{DAY, Flat, Land, Sim, geese};
+use crate::regions::kinds::Food;
+use crate::regions::real::{Head, eats_most, grows_as, kcal, number};
+use crate::ways::Seen;
+use crate::{DAY, Flat, Land, Point, Sim, geese};
 use glam::{Vec2, Vec3Swizzles};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -16,6 +19,8 @@ use std::thread::JoinHandle;
 /// How many spots in a chunk are tried for one that turns up there.
 const SPOTS: usize = 8;
 
+/// How far off chunks may load before what was eaten there is next looked at, in chunks.
+const SOON: i32 = 16;
 /// Ticks between looking for room for those that had none.
 const TRIES: u32 = 60;
 /// How far from the mouth of a cave those in it are, in blocks.
@@ -81,19 +86,40 @@ impl Populations {
         }
     }
 
+    /// How much is left where one is of what its kind eats that isn't really there, 0 to 1.
+    pub(crate) fn left(&self, at: Flat, kind: Kind) -> f32 {
+        let left = |regions: &Regions| regions.left(chunk_of(at), eats_most(kind)?);
+        self.regions.as_ref().and_then(left).unwrap_or(1.0)
+    }
+
+    /// A real animal ate something, that feeds this much.
+    pub(crate) fn eaten(&mut self, kind: Kind, at: Point, food: Option<Food>, feeds: f32) {
+        if let (Some(regions), Some(food)) = (&mut self.regions, food) {
+            regions.eaten(chunk_of(at.xz()), food, kcal(kind, feeds));
+        }
+    }
+
+    /// How much of each kind of plant, and of the trees, was eaten in the chunks around players, 0 to 1.
+    pub(crate) fn shares(&self, players: &Crowd, radius: i32) -> HashMap<ChunkPos, ([f32; PLANTS], f32)> {
+        let Some(regions) = &self.regions else { return HashMap::default() };
+        // Those that may load soon, too.
+        let near = players.0.iter().flat_map(|p| chunk_of(*p).within(radius + SOON));
+        let eaten = |pos, plant| 1.0 - regions.left(pos, grows_as(plant)).unwrap_or(1.0);
+        near.map(|pos| (pos, (Plant::ALL.map(|p| eaten(pos, Some(p))), eaten(pos, None)))).collect()
+    }
+
     /// Get on with setting them up.
-    fn prepare(&mut self, ways: &mut WaysNow, chunks: &ChunkManager) {
+    fn prepare(&mut self, chunks: &ChunkManager) {
         if self.regions.is_some() {
             return;
         }
         if let Some(job) = self.job.take_if(|job| job.is_finished()) {
             self.set(job.join().expect("setting up regions doesn't panic"), chunks);
-        } else if self.job.is_none()
-            && let Some(ways) = ways.get(chunks, false)
-        {
-            let (land, ways) = (self.land.clone(), ways.clone());
+        } else if self.job.is_none() {
+            let (land, seen) = (self.land.clone(), Seen::of(chunks));
             // It starts threads of its own.
-            self.job = Some(crate::background::lead("regions", move || Regions::on(&land, ways)));
+            let set_up = move || Regions::on(&land, |ways| seen.change(ways, &land));
+            self.job = Some(crate::background::lead("regions", set_up));
         }
     }
 
@@ -147,7 +173,7 @@ impl Sim {
     pub(crate) fn tick_numbers(&mut self) {
         // Tests have their own, as it would take too long.
         if !self.world.waits {
-            self.populations.prepare(&mut self.ways, &self.world.chunks);
+            self.populations.prepare(&self.world.chunks);
         }
         let new = self.populations.pass(self.time);
         self.populations.waiting.extend(new);
@@ -166,7 +192,14 @@ impl Sim {
             }
         }
         let gone = |a: &mut Animal| is_number(a.kind) && !a.life.tame && !a.is_dead() && !chunks.is_loaded(&a.chunk());
-        self.animals.all.extract_if(.., gone).for_each(|a| regions.leave(a.head()));
+        for animal in self.animals.all.extract_if(.., gone) {
+            regions.leave(animal.head());
+            // Nobody sees its log get to its pile.
+            let lodges = &mut self.animals.ecology.lodges;
+            if let Some(home) = lodges.home(animal.pos.xz()).filter(|_| animal.carries.is_some()) {
+                lodges.store_log(home);
+            }
+        }
         if !tries {
             return;
         }

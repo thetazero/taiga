@@ -25,6 +25,7 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, c
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
+use crate::regions::real::{eats_most, grows_as};
 use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
@@ -1633,6 +1634,11 @@ impl Sim {
                     let plant = self.world.plant_at(p);
                     let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
                     self.world.eat(p, is_tree);
+                    let food = match animal.kind {
+                        Kind::Beaver => eats_most(Kind::Beaver),
+                        _ => Some(grows_as((!is_tree).then_some(plant))),
+                    };
+                    self.populations.eaten(animal.kind, p.as_vec3().into(), food, feeds);
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
                     }
@@ -2231,11 +2237,15 @@ impl Sim {
             let hunted = Crowd(self.those_up().filter(smelled).map(|p| p.player.pos.xz()).collect());
             let chunks = &self.world.chunks;
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
-            let left = |_: Flat, _: Food| 1.0;
+            let left = |p: Flat, kind: Kind| self.populations.left(p, kind);
             let around = Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left };
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
+            for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
+                self.populations.eaten(kind, at.with_y(0.0), eats_most(kind), feeds);
+            }
             born.iter().for_each(|new| self.bear(new));
+            self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
         }
         self.animals.ecology.prepare(&crowd, self.time);
         if self.ticks.is_multiple_of(COMES_TICKS) {
