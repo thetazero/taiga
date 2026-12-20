@@ -6,7 +6,7 @@ use crate::birds::Alarm;
 use crate::hash::HashMap;
 use crate::paths::Aim;
 use crate::{Flat, Point, Sim};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 
 /// How far from the middle of its herd one grazes: at least this, and so much more the more there are.
 const ROOM: f32 = 6.0;
@@ -16,6 +16,8 @@ const COMES: f32 = 0.7;
 /// How fast it goes there, in blocks per second, and how fast if it's far off, of how fast it can.
 const WALKS: f32 = 1.6;
 const HURRIES: f32 = 0.5;
+/// The share of a herd that finds nothing to eat for all of it to move on.
+const MOVES_ON: f32 = 0.25;
 /// How near the edge of loaded land one leaves it, in blocks, if its herd goes on there.
 const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
@@ -26,6 +28,8 @@ pub(crate) const WARNS: f32 = 60.0;
 pub(crate) struct Gathering {
     at: Point,
     room: f32,
+    /// Whether it's where it was going.
+    arrived: bool,
 }
 
 impl Gathering {
@@ -34,7 +38,7 @@ impl Gathering {
         let room = ROOM + ROOM_EACH * (count as f32).sqrt();
         let way = spot.map(|spot| spot - middle.xz()).filter(|way| way.length() > room).unwrap_or_default();
         let ahead = way.clamp_length_max(room);
-        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), room }
+        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), room, arrived: ahead == Vec2::ZERO }
     }
 }
 
@@ -75,12 +79,32 @@ impl Sim {
         herds.into_iter().filter_map(gather).collect()
     }
 
+    /// Herds go on from where they are once there's too little left to eat.
+    pub(crate) fn move_herds_on(&mut self) {
+        let mut herds: HashMap<u32, (u32, u32)> = HashMap::default();
+        for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
+            if let Some(tag) = animal.herd.filter(|tag| self.animals.herds.get(tag).is_some_and(|h| h.arrived)) {
+                let (all, hungry) = herds.entry(tag).or_default();
+                (*all, *hungry) = (*all + 1, *hungry + u32::from(animal.finds_nothing));
+            }
+        }
+        let is_bare = |(all, hungry): (u32, u32)| hungry as f32 > MOVES_ON * all as f32;
+        let mut on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
+        // Always in the same order.
+        on.sort_unstable();
+        for tag in on {
+            self.populations.move_on(tag);
+            // They look again where they get to.
+            self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| a.finds_nothing = false);
+        }
+    }
+
     /// Go after its herd, if that's too far off: how it moves.
     pub(crate) fn keep_to_herd(&self, animal: &mut Animal) -> Option<Vec3> {
         if !animal.keeps_to_herd() || animal.pull.is_some() {
             return None;
         }
-        let Gathering { at, room } = *self.animals.herds.get(&animal.herd?)?;
+        let Gathering { at, room, .. } = *self.animals.herds.get(&animal.herd?)?;
         let far = at.xz().distance(animal.pos.xz());
         let near = if animal.is_under_way(Aim::Flock) { COMES * room } else { room };
         if far < near {
@@ -194,6 +218,21 @@ mod tests {
             "{:?}",
             all.iter().map(|a| a.xz().distance(spot)).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn a_herd_moves_on_from_where_theres_nothing_left_to_eat() {
+        let (mut sim, tag) = walk_to(-30.0);
+        let spot = |sim: &Sim| sim.populations.regions().unwrap().herd_spot(tag).unwrap();
+        let first = spot(&sim);
+        sim.animals.herds = sim.gather_herds();
+        sim.animals.all.iter_mut().for_each(|a| a.finds_nothing = false);
+        let mut hungry = |count: usize| {
+            sim.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).take(count).for_each(|a| a.finds_nothing = true);
+            sim.move_herds_on();
+            spot(&sim) != first
+        };
+        assert_eq!([1, 3].map(&mut hungry), [false, true]);
     }
 
     #[test]

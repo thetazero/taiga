@@ -551,6 +551,8 @@ pub struct Animal {
     pub kind: Kind,
     /// The `Herd::tag` of its herd, if it's in one.
     pub(crate) herd: Option<u32>,
+    /// Whether there was nothing to eat around when it last looked.
+    pub(crate) finds_nothing: bool,
     /// What others know it by, once it isn't 0.
     pub(crate) tag: u32,
     /// The middle of its bottom.
@@ -802,6 +804,7 @@ impl Animal {
         Self {
             kind,
             herd: None,
+            finds_nothing: false,
             tag: 0,
             pos,
             previous_pos: pos,
@@ -1360,6 +1363,7 @@ impl Sim {
         self.animals.looks.set(0);
         self.claim_beds();
         self.animals.herds = self.gather_herds();
+        self.move_herds_on();
         // Whoever is the closest is who they'd hunt.
         let hunted: Vec<_> = self.those_up().map(|p| (p.player.pos, self.hunted_at(p.player.pos))).collect();
         let is_hunted_by = |a: &Animal| {
@@ -1736,9 +1740,11 @@ impl Sim {
                 let is_there =
                     |p: &&IVec3| (p.xz() - end.xz()).abs().element_sum() == reach && (p.y - end.y).abs() <= 1;
                 animal.meal = found.iter().find(is_there).map(|p| (*p, is_tree));
+                animal.finds_nothing = false;
                 return animal.meal;
             }
         }
+        animal.finds_nothing = true;
         None
     }
 
