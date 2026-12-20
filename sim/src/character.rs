@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The most letters in the name of a player.
+/// The most letters in the name of a player, or an animal.
 pub const LONGEST_NAME: usize = 16;
 
 /// Something that can be chosen, one of a few.
@@ -171,17 +171,27 @@ impl Character {
 
     /// Add to the name what can be in one, and fits.
     pub fn type_in(&mut self, text: &str) {
-        let room = LONGEST_NAME.saturating_sub(self.name.chars().count());
-        self.name.extend(text.chars().filter(|&c| fits_name(c)).take(room));
+        type_name(&mut self.name, text);
     }
 
     /// As it may be in a world, whatever their client says.
     pub(crate) fn checked(&self) -> Self {
-        let mut checked = Self { name: String::new(), ..*self };
-        checked.type_in(self.name.trim());
-        checked.name.truncate(checked.name.trim_end().len());
-        checked
+        Self { name: checked_name(&self.name), ..*self }
     }
+}
+
+/// Add to a name, of a player or an animal, what can be in one, and fits.
+pub fn type_name(name: &mut String, text: &str) {
+    let room = LONGEST_NAME.saturating_sub(name.chars().count());
+    name.extend(text.chars().filter(|&c| fits_name(c)).take(room));
+}
+
+/// A name as it may be in a world, whatever a client says.
+pub(crate) fn checked_name(name: &str) -> String {
+    let mut checked = String::new();
+    type_name(&mut checked, name.trim());
+    checked.truncate(checked.trim_end().len());
+    checked
 }
 
 /// Only what there are letters for.

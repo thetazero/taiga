@@ -221,6 +221,7 @@ impl Camera {
             creatures: [friends::paint(sim, lights, seen_from, t), dragons::bolts(sim, lights, t)].concat(),
             names: friends::names(sim, seen_from, t)
                 .into_iter()
+                .chain(if playing { needs::names(sim, seen_from, t) } else { Vec::new() })
                 .map(|(from_eye, name)| (eye + from_eye, name))
                 .collect(),
             items: [
@@ -764,6 +765,13 @@ impl Renderer {
         self.draw_land(seen, sim, true);
         map.drawn = self.cartographer.drawn();
         self.cartographer.is_settled()
+    }
+
+    /// Let go of the memory that went into updates, when nothing is drawn after them. Otherwise wgpu keeps all that was
+    /// written to the GPU, and all buffers that were replaced since, until the next frame.
+    pub fn finish_uploads(&self) {
+        self.queue.submit([]);
+        self.device.poll(wgpu::PollType::Poll).expect("the GPU failed");
     }
 
     /// Whether every chunk that can be drawn, will be.

@@ -222,7 +222,7 @@ fn life(life: young::Life) -> Life {
 }
 
 /// Nothing is left of those that were eaten.
-fn animals(all: &[Animal]) -> Vec<SavedAnimal> {
+fn animals(all: &[Animal], names: &BTreeMap<u32, String>) -> Vec<SavedAnimal> {
     let left: Vec<_> = all.iter().filter(|a| !a.eaten).collect();
     let kill = |kill: Kill| {
         let animal = left.iter().position(|a| a.tag == kill.tag && a.is_dead())? as u32;
@@ -238,6 +238,7 @@ fn animals(all: &[Animal]) -> Vec<SavedAnimal> {
         asleep: a.asleep,
         bed: a.bed,
         life: life(a.life),
+        name: names.get(&a.life.id).cloned().unwrap_or_default(),
         carries: a.carries.map(|b| b.name().into()),
         dead_for: a.dead_for,
         cut: a.cut,
@@ -359,7 +360,7 @@ impl Sim {
             walkers: Vec::new(),
             heat: self.heat.saved().map(|(section, t)| Heat { section, temperatures: t.to_vec() }).collect(),
             smoke: self.heat.saved_smoke().map(|(room, smoky, amount)| Smoke { room, smoky, amount }).collect(),
-            animals: animals(&all),
+            animals: animals(&all, &self.names),
             roamers,
             all_dragons: ecology.has_dragons,
             numbers: self.saved_numbers(),
@@ -609,6 +610,9 @@ impl Sim {
             (animal.pos, animal.previous_pos, animal.yaw, animal.health) =
                 (a.pos.into(), a.pos.into(), a.yaw, a.health);
             (animal.life, animal.bed) = (self.load_life(&a.life), a.bed);
+            if !a.name.is_empty() && animal.life.id > 0 {
+                self.names.insert(animal.life.id, a.name.clone());
+            }
             animal.lair = a.lair.map(|at| self.saved_lair(at));
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);

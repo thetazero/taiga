@@ -147,6 +147,11 @@ impl Hands {
         if (0.0..CHEWS).contains(&chews) { (chews * PI).sin().abs() } else { 0.0 }
     }
 
+    /// Whether they're about to throw or shoot.
+    pub(crate) fn takes_aim(&self) -> bool {
+        self.aim.is_some()
+    }
+
     /// Don't throw or shoot after all.
     pub fn lower(&mut self) {
         self.aim = None;
@@ -231,6 +236,19 @@ impl Item {
             _ => None,
         }
     }
+
+    /// Whether the button does something with it by itself, so that it doesn't use what's in the other hand. See
+    /// `Sim::use_item`.
+    pub(crate) fn is_used(self) -> bool {
+        let eaten = self.food().is_some() || matches!(self, Item::Rotten | Item::Salt);
+        eaten
+            || self.tool() == Some(Tool::Hoe)
+            || self.worn_in().is_some()
+            || SledKind::of(self).is_some()
+            || matches!(self, Item::Keel | Item::FishingRod)
+            || self.sows().is_some()
+            || self.places().is_some()
+    }
 }
 
 /// What a player's client did with what's in hand: it places blocks right away, and then the server does the same.
@@ -272,9 +290,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::Ice => (3.0, Some((Tool::Pick, 0.8))),
         Block::ThickIce => (8.0, Some((Tool::Pick, 2.0))),
         _ if let Some(layers) = block.ice_layers() => (f32::from(layers), Some((Tool::Pick, 0.25 * f32::from(layers)))),
-        _ if block == Block::RockSalt || block == Block::StoneChest || block.is_bricks() => {
-            (6.0, Some((Tool::Pick, 1.5)))
-        }
+        _ if block == Block::RockSalt || block.is_stone_store() || block.is_bricks() => (6.0, Some((Tool::Pick, 1.5))),
         Block::Glass => (0.6, None),
         Block::Mill => (1.5, Some((Tool::Pick, 0.5))),
         _ if block.is_spring() => (f32::INFINITY, None),
@@ -858,11 +874,11 @@ impl Sim {
             self.hands.with = tool_in_hand;
         }
         // A full crate is put on a sled or in a boat, or has to be emptied first. So is a chest, but not in a boat,
-        // and one of stone is too heavy for either.
+        // and those of stone are too heavy for either.
         let is_full = buried == 0 && self.is_full_crate(pos);
         let is_full_chest = buried == 0 && self.chests.contains_key(&pos);
-        let sled = self.sled_for(pos).filter(|_| is_full || (is_full_chest && dug != Block::StoneChest));
-        let boat = self.boat_for(pos).filter(|_| is_full && sled.is_none());
+        let sled = self.sled_for(pos).filter(|_| (is_full || is_full_chest) && !dug.is_stone_store());
+        let boat = self.boat_for(pos).filter(|_| is_full && !dug.is_stone_store() && sled.is_none());
         // Nor does metal come out of a cast before it has set.
         let is_molten = self.crates.get(&pos).is_some_and(|stored| stored.molten().is_some());
         let stays = (is_full || is_full_chest || is_molten) && sled.is_none() && boat.is_none();
@@ -1553,18 +1569,8 @@ impl Sim {
         {
             return None;
         }
-        let used = |item: &Item| {
-            let eaten = item.food().is_some() || matches!(item, Item::Rotten | Item::Salt);
-            eaten
-                || item.tool() == Some(Tool::Hoe)
-                || item.worn_in().is_some()
-                || SledKind::of(*item).is_some()
-                || matches!(item, Item::Keel | Item::FishingRod)
-                || item.sows().is_some()
-                || item.places().is_some()
-        };
         let peels = || self.hands.peeled || (pressed && self.world.bark_at(target.pos).is_some());
-        let item = match held.filter(used) {
+        let item = match held.filter(|item| item.is_used()) {
             Some(item) => item,
             None => self.inventory.off_hand().filter(|_| !peels())?,
         };
@@ -1739,23 +1745,31 @@ mod tests {
     }
 
     #[test]
-    fn a_full_chest_is_lifted_onto_a_sled_unless_it_is_of_stone() {
-        for (block, lifted) in [(Block::Chest, true), (Block::StoneChest, false)] {
+    fn a_full_chest_or_crate_is_lifted_onto_a_sled_unless_it_is_of_stone() {
+        let of_wood = [(Block::Chest, true), (Block::Crate, true)];
+        for (block, lifted) in of_wood.into_iter().chain([(Block::StoneChest, false), (Block::StoneCrate, false)]) {
             let mut sim = crate::made::sim(1, 1);
             sim.inventory.add(Item::Tool(crate::Tool::Pick, crate::Metal::Steel), 1);
             sim.tick(&Input::default());
             let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 0, -2);
             sim.player.look_at(p.as_vec3() + 0.5);
             sim.world.set(p, block);
-            let mut chest = crate::Chest::default();
-            chest.items.add(Item::Rock, 3);
-            sim.chests.insert(p, chest);
+            if block.is_chest() {
+                let mut chest = crate::Chest::default();
+                chest.items.add(Item::Rock, 3);
+                sim.chests.insert(p, chest);
+            } else {
+                let mut stored = crate::food::Stored::new(Item::Rock);
+                stored.pile.add(Batch { rot: 0.0, count: 3 });
+                sim.crates.insert(p, stored);
+            }
             sim.sleds.push(crate::Sled::at(p.as_vec3() + Vec3::new(2.0, 0.0, 0.5), 0.0));
             for _ in 0..120 {
                 sim.tick(&Input { dig: true, ..Default::default() });
             }
             assert_eq!(sim.sleds[0].crates[0].is_some(), lifted, "{block:?}");
-            assert_eq!(sim.world.at(p) == Some(block) && sim.chests.contains_key(&p), !lifted, "{block:?}");
+            let is_full = sim.chests.contains_key(&p) || sim.crates.contains_key(&p);
+            assert_eq!(sim.world.at(p) == Some(block) && is_full, !lifted, "{block:?}");
         }
     }
 

@@ -669,6 +669,9 @@ impl House {
             (new.food, new.health) = (animal.food, animal.health);
             // What its young know it by may be another's there.
             new.life = Life { id: 0, mother: 0, ..animal.life };
+            if let Some(name) = old.names.get(&animal.life.id) {
+                sim.names.insert(sim.animals.ecology.name(&mut new.life), name.clone());
+            }
             new.bed = animal.bed.filter(|p| here(p)).map(|p| to(&p));
             sim.animals.all.push(new);
         }
@@ -823,6 +826,10 @@ mod tests {
             Batch { rot: 0.0, count: 3 },
             floor.as_vec3() + Vec3::new(3.25, 1.0, 2.5),
         ));
+        let mut goose = Animal::at(crate::animals::Kind::Goose, floor.as_vec3() + Vec3::new(3.5, 1.0, 2.5));
+        goose.life.tame = true;
+        sim.animals.all.push(goose);
+        sim.give_name(sim.animals.all.len() - 1, "Ada");
         sim.inventory.add(Item::Hatchet, 1);
         sim.vitals.health = 61.0;
         sim.player = Player::at(floor.as_vec3() + Vec3::new(3.5, 1.0, 2.5));
@@ -847,6 +854,7 @@ mod tests {
 
             assert_eq!((new.time, new.vitals.health), (old.time, 61.0));
             assert_eq!(new.inventory.count(Item::Hatchet), 1);
+            assert_eq!(new.names.values().collect::<Vec<_>>(), ["Ada"], "the goose keeps it");
             assert!(same(new.player.pos.floor().as_ivec3(), to(3, 1, 2)));
             let log = if turns % 2 == 0 { Block::SpruceLogX } else { Block::SpruceLogZ };
             assert_eq!((at(0, 1, 0), at(3, 4, 2), at(3, 0, 2)), (log, Block::Planks, Block::Planks));

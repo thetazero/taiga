@@ -145,8 +145,12 @@ impl Populations {
 
     /// One is only a number from now on.
     pub(crate) fn leave(&mut self, animal: &Animal) {
-        if let Some(regions) = &mut self.regions {
-            regions.leave(animal.head());
+        match (&mut self.regions, &mut self.saved) {
+            (Some(regions), _) => regions.leave(animal.head()),
+            // It's counted once they're set up.
+            (None, Some(saved)) => saved.heads.push(animal.head().saved()),
+            // A new world gets all of its animals then.
+            (None, None) => {}
         }
     }
 
@@ -264,6 +268,12 @@ fn chunk_of(at: Flat) -> ChunkPos {
     ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32)
 }
 
+impl Head {
+    fn saved(self) -> SavedHead {
+        SavedHead { kind: self.kind.name().into(), pos: self.at.into(), herd: self.herd, grown: self.grown }
+    }
+}
+
 impl Animal {
     fn head(&self) -> Head {
         Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown: self.counts() }
@@ -313,18 +323,17 @@ fn clear_nests(all: &[Animal], ecology: &mut Ecology, is_here: impl Fn(ChunkPos)
 }
 
 impl Sim {
-    /// The numbers, to save. Those that wait for room, or are flying off, are among them once they're loaded.
+    /// The numbers, to save. Those that wait for room, or are flying off, are among them once they're loaded. A new world
+    /// has none until they're set up, and nothing is lost by that: nobody has met any of its animals yet.
     pub(crate) fn saved_numbers(&self) -> Option<SavedNumbers> {
         let Populations { regions, waiting, saved, time, .. } = &self.populations;
-        let Some(regions) = regions else { return saved.clone() };
+        let mut numbers = match regions {
+            Some(regions) => SavedNumbers { time: *time, ..regions.saved() },
+            None => saved.clone()?,
+        };
         let leaving = self.animals.flocks.iter().filter(|flock| flock.lives_here).flat_map(|flock| &flock.geese);
-        let heads = waiting.iter().copied().chain(leaving.map(Animal::head)).map(|head| SavedHead {
-            kind: head.kind.name().into(),
-            pos: head.at.into(),
-            herd: head.herd,
-            grown: head.grown,
-        });
-        Some(SavedNumbers { heads: heads.collect(), time: *time, ..regions.saved() })
+        numbers.heads.extend(waiting.iter().copied().chain(leaving.map(Animal::head)).map(Head::saved));
+        Some(numbers)
     }
 
     /// What a step does to those that are real, by the same rules as to numbers: some starve where there's too little, and
@@ -605,6 +614,35 @@ mod tests {
         sim.animals.ecology.nests.iter_mut().for_each(|n| n.eggs.clear());
         go(&mut sim, x + 2000.0);
         assert!((all(&sim) + taken as f64 - 3000.0).abs() < 0.01, "{}", all(&sim));
+    }
+
+    #[test]
+    fn a_new_world_has_no_wild_animals_to_lose_before_theyre_set_up() {
+        let mut sim = crate::made::sim(1, 2);
+        for _ in 0..200 {
+            sim.tick(&Input::default());
+        }
+        assert!(sim.populations.regions().is_none());
+        assert!(!sim.animals.all.iter().any(is_wild));
+        assert!(sim.save().state.numbers.is_none());
+    }
+
+    #[test]
+    fn geese_that_leave_before_theyre_set_up_are_still_counted() {
+        let mut regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        regions.count_real();
+        let mut sim = Sim::new(1, 2);
+        let kind = number(Kind::Goose).unwrap();
+        let before = regions.count_all(kind);
+        sim.populations.restore(Some(regions.saved()));
+        let goose = Animal::at(Kind::Goose, sim.player.pos);
+        // One is gone already, and one still flies.
+        sim.populations.leave(&goose);
+        sim.add_flock(goose.pos, 1, true, None);
+        sim.animals.flocks[0].lives_here = true;
+        let mut again = Sim::load(&sim.save(), 2).unwrap();
+        again.populations.set(regions, &again.world.chunks);
+        assert_eq!(again.populations.regions().unwrap().count_all(kind), before + 2.0);
     }
 
     #[test]

@@ -9,13 +9,14 @@ use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::textures;
 use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
+use taiga_sim::character::LONGEST_NAME;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::{GRID, Litter};
 use taiga_sim::shape::Part;
 use taiga_sim::{
-    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_HOLDS, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory,
-    Item, Metal, OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
+    ALL_SLOTS, ARMOR, Block, CHEST_FROM, CHEST_SLOTS, CLOTHES, CLOTHES_FROM, Character, HOTBAR, Inventory, Item, Metal,
+    OFF_HAND, ON_CURSOR, Point, SLOTS, Season, Sim,
 };
 
 #[repr(C)]
@@ -41,6 +42,44 @@ pub enum Screen {
     Menu(Menu),
     Inventory(Open),
     Map(Map),
+    Naming(Naming),
+}
+
+/// What a tame animal is about to be called.
+#[derive(Default)]
+pub struct Naming {
+    /// The `tag` of that.
+    pub animal: u32,
+    pub name: String,
+}
+
+impl Naming {
+    /// Of the animal that's looked at, if the button would name it. It starts with what that's called now.
+    pub fn of(sim: &Sim) -> Option<Self> {
+        let tag = sim.to_name()?;
+        let animal = sim.animals.all.iter().find(|a| a.tag() == tag)?;
+        Some(Self { animal: tag, name: sim.name_of(animal).unwrap_or_default().into() })
+    }
+
+    fn paint(&self, ui: &mut Painter) {
+        let size = Vec2::new(LONGEST_NAME as f32 * LETTER + 9.0, 18.0);
+        // Under the crosshair, so that the animal can still be seen.
+        let at = Vec2::new((ui.size.x - size.x) / 2.0, ui.size.y / 2.0 + 24.0).round();
+        ui.boxed(at - 1.0, size + 2.0, None, GRAY);
+        let [r, g, b, _] = PANEL;
+        ui.boxed(at, size, None, [r, g, b, 255]);
+        text_field(ui, at + Vec2::new(4.0, 5.0), &self.name);
+    }
+}
+
+/// A name that's being typed, and where the next letter goes.
+pub fn text_field(ui: &mut Painter, at: Vec2, name: &str) {
+    if name.is_empty() {
+        ui.text(at.x + 4.0, at.y, "Name", GRAY);
+    }
+    ui.text(at.x, at.y, name, WHITE);
+    let end = at.x + name.chars().count() as f32 * LETTER;
+    ui.rect(end, at.y - 1.0, 1.0, LETTER + 2.0, WHITE);
 }
 
 impl Screen {
@@ -288,6 +327,7 @@ pub fn paint(
     }
     match screen {
         Screen::Playing | Screen::Map(_) => {}
+        Screen::Naming(naming) => naming.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
     }
@@ -848,13 +888,15 @@ fn hotbar(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: Option<&Ope
 
 /// What's in the open chest, and how heavy that is.
 fn chest(ui: &mut Painter, seen: &Inventory, layout: &Layout, open: &Open) {
-    let Some(chest) = seen.chest() else { return };
+    if seen.chest().is_none() {
+        return;
+    }
     let first = layout.slot(CHEST_FROM);
     let (corner, size) = layout.slots_panel(CHEST_FROM, CHEST_SLOTS);
     ui.boxed(corner, size, None, PANEL);
     ui.text(first.x, first.y - 13.0, "Chest", WHITE);
     let right = first.x + HOTBAR as f32 * SLOT - 2.0;
-    let filled = (chest.weight() / CHEST_HOLDS).min(1.0);
+    let filled = seen.chest_filled();
     let color = if filled > 0.99 { RED } else { GRAY };
     ui.text(right - AGE_BAR.x - 6.0 - 6.0 * LETTER, first.y - 13.0, "Weight", WHITE);
     bar(ui, Vec2::new(right - AGE_BAR.x, first.y - 12.0), filled, color);

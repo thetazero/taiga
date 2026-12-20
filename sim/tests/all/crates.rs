@@ -6,6 +6,7 @@ use taiga_sim::food::CRATE_HOLDS;
 use taiga_sim::{Block, Input, Item, LIT_TORCH, Point, Sim, TORCH};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
+const PLANKS: Item = Item::Block(Block::Planks);
 const CRATE: IVec3 = IVec3::new(0, 0, -2);
 
 /// On flat ground, by a crate.
@@ -55,6 +56,19 @@ fn a_crate_holds_anything_by_weight() {
         press(&mut sim, 600);
         assert_eq!((sim.crates.len(), sim.inventory.count(item)), (0, 5000), "{item:?}");
     }
+}
+
+#[test]
+fn a_stone_crate_holds_a_fifth_more_than_a_wooden_one() {
+    let held = [Block::Crate, Block::StoneCrate].map(|block| {
+        let (mut sim, p) = by_crate();
+        sim.world.set(p, block);
+        sim.inventory.add(PLANKS, 100);
+        hold(&mut sim, PLANKS);
+        press(&mut sim, 2);
+        sim.crates[&p].pile.count()
+    });
+    assert_eq!(held, [40, 48]);
 }
 
 #[test]

@@ -29,6 +29,7 @@ use crate::{
 };
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// What something is now, if that's news. It's wrapped, as in bytes, a `None` that's news would be the same as no news.
@@ -135,6 +136,7 @@ same! {
     creaks: Vec<Creak>,
     shafts: Vec<Shaft>,
     engines: Places<IVec3, Engine>,
+    names: BTreeMap<u32, String>,
     winters: u32,
     won: bool,
     out_for: u32,
@@ -182,6 +184,7 @@ const _: fn(Sim) = |sim| {
         creaks: _,
         shafts: _,
         engines: _,
+        names: _,
         winters: _,
         won: _,
         out_for: _,
