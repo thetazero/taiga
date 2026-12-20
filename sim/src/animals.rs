@@ -15,6 +15,7 @@ use crate::forage::Plant;
 use crate::geese::Flock;
 use crate::hands::march;
 use crate::hash::HashMap;
+use crate::herding::Gathering;
 use crate::item::{Cure, Item, Meat};
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
@@ -1152,7 +1153,9 @@ pub struct Animals {
     pub(crate) random: Random,
     /// For sounds, so that they change nothing else.
     pub(crate) voices: Random,
-    /// The screams of jays in this tick.
+    /// Where each herd that's here goes, by its tag.
+    pub(crate) herds: HashMap<u32, Gathering>,
+    /// The screams of jays, and what herds were warned of, in this tick.
     pub(crate) alarms: Vec<Alarm>,
     /// What songbirds sing right now, and what they just warned of.
     pub(crate) sung: Vec<Sung>,
@@ -1174,6 +1177,7 @@ impl Animals {
             tags: 0,
             random: Random(0),
             voices: Random(0),
+            herds: HashMap::default(),
             alarms: Vec::new(),
             sung: Vec::new(),
             warnings: Vec::new(),
@@ -1355,6 +1359,7 @@ impl Sim {
         self.tick_nests();
         self.animals.looks.set(0);
         self.claim_beds();
+        self.animals.herds = self.gather_herds();
         // Whoever is the closest is who they'd hunt.
         let hunted: Vec<_> = self.those_up().map(|p| (p.player.pos, self.hunted_at(p.player.pos))).collect();
         let is_hunted_by = |a: &Animal| {
@@ -1556,7 +1561,12 @@ impl Sim {
             animal.flees_from = threat.pos;
         }
         if animal.kind == Kind::Deer {
-            self.alarm(animal, Sound::Bark, true);
+            if let Some(threat) = threat.filter(|_| !animal.alarmed) {
+                self.animals.alarms.extend(animal.warns(threat.pos));
+            }
+            // Those that it warned run without a sound.
+            let warned = animal.warned_of.is_some() && threat.is_none();
+            self.alarm(animal, Sound::Bark, !warned);
         }
         animal.fear -= TICK;
         // It runs from what it notices itself.
@@ -1586,7 +1596,11 @@ impl Sim {
         let knows_way = animal.fear <= 0.0 && animal.knows_way(self.ticks);
         let leaving = if knows_way { None } else { self.turn_out(animal, speed) };
         let calm = animal.fear <= 0.0 && leaving.is_none();
-        let follows = if calm { self.follow_feeder(animal, threats).or_else(|| self.follow(animal)) } else { None };
+        let follows = if calm {
+            self.follow_feeder(animal, threats).or_else(|| self.follow(animal)).or_else(|| self.keep_to_herd(animal))
+        } else {
+            None
+        };
         let wants_crops = wants_crops && animal.fear <= 0.0 && leaving.is_none() && follows.is_none();
         let crop = if wants_crops { self.find_crop(animal) } else { None };
         let idle = animal.fear <= 0.0 && crop.is_none() && leaving.is_none() && follows.is_none();
@@ -2288,6 +2302,7 @@ impl Sim {
         } else if let Some(mother) = mother {
             let mut young = Animal::at(kind, mother.pos);
             (young.den, young.crawl, young.heading) = (mother.den, mother.crawl.clone(), mother.heading);
+            young.herd = mother.herd;
             young.home = mother.home.filter(|_| young.shares_den());
             young
         } else {

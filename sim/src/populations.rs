@@ -40,6 +40,9 @@ fn is_away(kind: Kind, pos: ChunkPos, time: f64) -> bool {
     kind.species().migrates && !geese::winters_here(middle) && geese::share(time) <= middle.luck(0x5317)
 }
 
+/// How many geese come back together, at most.
+const FLOCK: usize = 15;
+
 /// The animals of a whole world that's being played.
 pub struct Populations {
     land: Arc<Land>,
@@ -161,7 +164,7 @@ impl Populations {
     }
 
     /// Let time pass on land that isn't loaded.
-    fn pass(&mut self, time: f64) -> Vec<Head> {
+    fn pass(&mut self, time: f64, all: &[Animal]) -> Vec<Head> {
         let Some(regions) = &mut self.regions else { return Vec::new() };
         let last = self.time.get_or_insert(time);
         // As after loading an older save.
@@ -173,8 +176,12 @@ impl Populations {
             return Vec::new();
         }
         *last += step;
+        let mut here = HashMap::default();
+        let real = all.iter().filter(|a| is_wild(a)).map(|a| a.herd).chain(self.waiting.iter().map(|h| h.herd));
+        real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
+        regions.count_here(&here);
         regions.pass_step(time);
-        regions.arrivals(is_number)
+        regions.arrivals(|kind, pos| is_number(kind) && !is_away(kind, pos, time))
     }
 }
 
@@ -242,7 +249,7 @@ impl Sim {
         if !self.world.waits {
             self.populations.prepare(&self.world.chunks);
         }
-        let arrived = self.populations.pass(self.time);
+        let arrived = self.populations.pass(self.time, &self.animals.all);
         self.populations.waiting.extend(arrived);
         let Populations { regions, changed, left, waiting, new, loading, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
@@ -267,7 +274,13 @@ impl Sim {
         }
         // Some may be back before the land is that they were on.
         let is_here = |pos: ChunkPos| chunks.is_loaded(&pos) || *loading && regions.is_real(pos);
-        let gone: Vec<_> = self.animals.all.extract_if(.., |a| is_wild(a) && !is_here(a.chunk())).collect();
+        let herds = &self.animals.herds;
+        let takes_off = |a: &Animal| {
+            let herd = a.herd.and_then(|tag| herds.get(&tag));
+            herd.is_some_and(|herd| herd.takes_off(a, |at| chunks.is_loaded(&chunk_of(at))))
+        };
+        let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || takes_off(a));
+        let gone: Vec<_> = self.animals.all.extract_if(.., is_gone).collect();
         for animal in gone {
             regions.leave(animal.head());
             // Nobody sees its log get to its pile.
@@ -289,10 +302,10 @@ impl Sim {
             // Always in the same order.
             back.sort_unstable_by_key(|pos| (pos.x, pos.z));
             for pos in back {
-                let (geese, others) =
+                let (geese, others): (Vec<_>, Vec<_>) =
                     regions.join(pos, |k| k.species().migrates).into_iter().partition(|h| h.kind == Kind::Goose);
-                flocks.push(geese);
-                waiting.extend::<Vec<_>>(others);
+                flocks.extend(geese.chunks(FLOCK).map(<[Head]>::to_vec));
+                waiting.extend(others);
             }
         }
         let waiting = std::mem::take(waiting);
@@ -449,6 +462,58 @@ mod tests {
         go(&mut again, 0.0);
         for (kind, (was, is)) in kinds.iter().zip(after.iter().zip(all(&again))) {
             println!("{:12} {:>9.2} {:>6}, and {:>9.2} {:>6} once it's loaded", kind.name(), was.0, was.1, is.0, is.1);
+        }
+    }
+
+    /// What a herd in a real world does over some days with a player by it, which takes a while:
+    /// `cargo test --release report_herds -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_herds() {
+        let mut sim = Sim::new(1, crate::LOAD_RADIUS);
+        let regions = Regions::new(&sim.world.land);
+        let start = sim.player.pos.xz();
+        let deer = regions.herds.iter().filter(|h| h.kind == number(Kind::Deer).unwrap());
+        let far = |tag: u32| regions.herd_spot(tag).unwrap().distance(start);
+        let tag = deer.map(|h| h.tag).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap();
+        let at = regions.herd_spot(tag).unwrap();
+        println!("herd {tag}, {:.0} blocks from the start", far(tag));
+        sim.populations.set(regions, &sim.world.chunks);
+        // Not so near that it flees.
+        (sim.player.pos.x, sim.player.pos.z) = ((at.x.raw() - 90.0).into(), at.z);
+        let x = sim.player.pos.x.raw();
+        let ground = sim.world.land.ground(x as i32, at.z.raw() as i32);
+        sim.player.pos.y = ground as f32 + 1.0;
+        go(&mut sim, x);
+        let begin = std::time::Instant::now();
+        println!(
+            "{:>5} {:>5} {:>8} {:>7} {:>7} {:>8} {:>8}",
+            "s", "real", "numbers", "half in", "all in", "to spot", "ms/tick"
+        );
+        for s in 0..=1200 {
+            if s % 60 == 0 {
+                let all: Vec<_> = sim.animals.living().filter(|a| a.herd == Some(tag)).map(|a| a.pos).collect();
+                let regions = sim.populations.regions().unwrap();
+                let numbers = regions.herds.iter().find(|h| h.tag == tag).map_or(0.0, |h| h.size);
+                let middle = Point::middle_of(all.iter().copied());
+                let mut off: Vec<_> = all.iter().map(|p| p.distance(middle.unwrap())).collect();
+                off.sort_by(f32::total_cmp);
+                let (half, last) = (off.get(off.len() / 2).copied(), off.last().copied());
+                let to = middle.zip(regions.herd_spot(tag)).map(|(m, spot)| m.xz().distance(spot));
+                let ms = begin.elapsed().as_secs_f32() * 1000.0 / (s * crate::TICK_RATE as u32).max(1) as f32;
+                let show = |x: Option<f32>| x.unwrap_or(0.0);
+                println!(
+                    "{s:>5} {:>5} {numbers:>8.1} {:>7.1} {:>7.1} {:>8.0} {ms:>8.2}",
+                    all.len(),
+                    show(half),
+                    show(last),
+                    show(to)
+                );
+            }
+            for _ in 0..crate::TICK_RATE as u32 {
+                sim.vitals = Default::default();
+                sim.tick(&Input::default());
+            }
         }
     }
 }
