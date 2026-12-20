@@ -261,7 +261,13 @@ impl Sim {
         }
         // Some may be back before the land is that they were on.
         let is_here = |pos: ChunkPos| chunks.is_loaded(&pos) || *loading && regions.is_real(pos);
-        let gone: Vec<_> = self.animals.all.extract_if(.., |a| is_wild(a) && !is_here(a.chunk())).collect();
+        let herds = &self.animals.herds;
+        let takes_off = |a: &Animal| {
+            let herd = a.herd.and_then(|tag| herds.get(&tag));
+            herd.is_some_and(|herd| herd.takes_off(a, |at| chunks.is_loaded(&chunk_of(at))))
+        };
+        let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || takes_off(a));
+        let gone: Vec<_> = self.animals.all.extract_if(.., is_gone).collect();
         for animal in gone {
             regions.leave(animal.head());
             // Nobody sees its log get to its pile.

@@ -141,6 +141,17 @@ impl Regions {
         self.herds.iter().find(|h| h.tag == tag).map(|h| middle(h.spot))
     }
 
+    /// Have a herd that's all real, and goes to a chunk.
+    #[cfg(test)]
+    pub(crate) fn add_real_herd(&mut self, to: crate::chunk::ChunkPos, here: u32) -> u32 {
+        let spot = index(to.x, to.z);
+        let at = self.land_of(DEER, spot).expect("it's land");
+        self.add_herd(DEER, at as u32, 0.0);
+        let herd = self.herds.last_mut().expect("it was just added");
+        (herd.spot, herd.from, herd.here) = (spot, spot, here);
+        herd.tag
+    }
+
     /// How many of each herd are real, by its tag.
     pub fn count_here(&mut self, real: &HashMap<u32, u32>) {
         self.herds.iter_mut().for_each(|h| h.here = real.get(&h.tag).copied().unwrap_or(0));

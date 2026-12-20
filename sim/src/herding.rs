@@ -16,6 +16,8 @@ const COMES: f32 = 0.7;
 /// How fast it goes there, in blocks per second, and how fast if it's far off, of how fast it can.
 const WALKS: f32 = 1.6;
 const HURRIES: f32 = 0.5;
+/// How near the edge of loaded land one leaves it, in blocks, if its herd goes on there.
+const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
 pub(crate) const WARNS: f32 = 60.0;
 
@@ -33,6 +35,14 @@ impl Gathering {
         let way = spot.map(|spot| spot - middle.xz()).filter(|way| way.length() > room).unwrap_or_default();
         let ahead = way.clamp_length_max(room);
         Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), room }
+    }
+}
+
+impl Gathering {
+    /// Whether one that's here is about to go off loaded land with its herd. It couldn't walk there itself.
+    pub(crate) fn takes_off(&self, animal: &Animal, is_loaded: impl Fn(Flat) -> bool) -> bool {
+        let way = self.at.xz() - animal.pos.xz();
+        animal.keeps_to_herd() && !is_loaded(self.at.xz()) && !is_loaded(animal.pos.xz() + way.clamp_length_max(EDGE))
     }
 }
 
@@ -89,6 +99,10 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::Input;
+    use crate::chunk::ChunkPos;
+    use crate::regions::Regions;
+    use crate::regions::kinds::FOOD;
+    use crate::ways::{CHUNKS, Ways};
 
     #[test]
     fn a_herd_goes_to_its_spot_a_bit_at_a_time() {
@@ -141,5 +155,52 @@ mod tests {
         sim.animals.all.iter_mut().for_each(|a| a.hear_alarm(world, &alarm));
         let scared: Vec<_> = sim.animals.all.iter().map(|a| a.fear > 0.0).collect();
         assert_eq!(scared, [true, true, true, true, false]);
+    }
+
+    /// Let a herd go to a spot this far east, until it's there or none of it is real anymore.
+    fn walk_to(east: f32) -> (Sim, u32) {
+        let mut sim = herd(3.0);
+        sim.animals.spawning = true;
+        let mut regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        regions.count_real();
+        let to = sim.player.pos + Vec3::X * east;
+        let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
+        let tag = regions.add_real_herd(to, 5);
+        sim.animals.all.iter_mut().for_each(|a| a.herd = Some(tag));
+        sim.populations.set(regions, &sim.world.chunks);
+        // Nobody's there to run from.
+        sim.player.pos.x -= 25.0;
+        for _ in 0..90 * crate::TICK_RATE as u32 {
+            sim.tick(&Input::default());
+            let (all, spot) = (of(&sim, tag), sim.populations.regions().unwrap().herd_spot(tag).unwrap());
+            if all.iter().all(|at| at.xz().distance(spot) < 25.0) {
+                break;
+            }
+        }
+        (sim, tag)
+    }
+
+    fn of(sim: &Sim, tag: u32) -> Vec<Point> {
+        sim.animals.all.iter().filter(|a| a.herd == Some(tag)).map(|a| a.pos).collect()
+    }
+
+    #[test]
+    fn a_herd_walks_to_its_next_spot() {
+        let (sim, tag) = walk_to(-30.0);
+        let (all, spot) = (of(&sim, tag), sim.populations.regions().unwrap().herd_spot(tag).unwrap());
+        assert_eq!(all.len(), 5);
+        assert!(
+            all.iter().all(|at| at.xz().distance(spot) < 25.0),
+            "{:?}",
+            all.iter().map(|a| a.xz().distance(spot)).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_herd_that_leaves_walks_off_loaded_land() {
+        let (sim, tag) = walk_to(400.0);
+        assert!(of(&sim, tag).is_empty(), "they're numbers");
+        let herd = sim.populations.regions().unwrap().herds.iter().find(|h| h.tag == tag).unwrap();
+        assert!((herd.size - 5.0).abs() < 0.01, "{}", herd.size);
     }
 }
