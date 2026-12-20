@@ -278,7 +278,8 @@ fn mix(from: f32, to: f32, part: f32) -> f32 {
     from + (to - from) * part
 }
 
-fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
+/// Those who are there to be seen, however far away.
+pub fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
     sim.others().filter(|p| !p.is_dead && !p.player.is_spectating())
 }
 
