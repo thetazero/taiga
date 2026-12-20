@@ -18,6 +18,7 @@
 pub mod herds;
 mod kinds;
 mod lie;
+pub mod real;
 pub mod record;
 
 pub use kinds::{FOODS, KINDS, Kind};
@@ -25,7 +26,7 @@ pub use kinds::{FOODS, KINDS, Kind};
 use crate::animals::Random;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::{Weather, YEAR, latitude_warmth};
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, Ways};
 use crate::{DAY, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS};
@@ -74,6 +75,10 @@ pub struct Region {
     /// If it's land: the same for those that fly, which get over water, and the water that touches it.
     around: Vec<(u32, u32)>,
     waters: Vec<u32>,
+    /// How many of its chunks are loaded, so that what's in them is real and none of these numbers: see `real`.
+    real: u32,
+    /// How much each kind likes all others together.
+    room: [f32; KINDS.len()],
 }
 
 #[derive(Clone)]
@@ -92,6 +97,8 @@ pub struct Regions {
     next_tag: u32,
     random: Random,
     pub day: usize,
+    /// The chunks that are loaded: see `real`.
+    real: HashSet<usize>,
     /// What each kind ate of each food source and kind so far, in kcal, for each band of `BAND` rows of squares: see `ate`.
     ate: Vec<f64>,
 }
@@ -179,6 +186,7 @@ impl Regions {
             next_tag: 0,
             random: Random(1),
             day: 0,
+            real: HashSet::default(),
             ate: vec![0.0; BANDS * KINDS.len() * ALL],
         }
     }
@@ -217,6 +225,7 @@ impl Regions {
         self.find_around();
         self.find_waters();
         self.find_upriver();
+        self.count_real();
     }
 
     /// Those that fly get to all land in the squares beside theirs, and in their own.
@@ -420,6 +429,8 @@ impl Region {
             beside: Vec::new(),
             around: Vec::new(),
             waters: Vec::new(),
+            real: 0,
+            room: [0.0; KINDS.len()],
         }
     }
 
@@ -494,7 +505,12 @@ impl Region {
 
     /// How much there is of a food source or a kind of animal, per chunk. Less than one animal is none.
     fn per_chunk(&self, what: usize) -> f32 {
-        if what >= FOOD && self.has[what] < 1.0 { 0.0 } else { self.has[what] / self.size as f32 }
+        if what >= FOOD && self.has[what] < 1.0 { 0.0 } else { self.has[what] / self.spread(what) }
+    }
+
+    /// Over how many chunks that is: loaded ones have none of its animals.
+    fn spread(&self, what: usize) -> f32 {
+        if what >= FOOD { (self.size - self.real).max(1) as f32 } else { self.size as f32 }
     }
 
     /// How much one of a kind finds to eat in a day here, in kcal.
@@ -539,7 +555,7 @@ impl Region {
                 let there = if what >= FOOD && before[what] < 1.0 { 0.0 } else { before[what] };
                 // There's no more than that.
                 let eaten =
-                    (well * there / self.size as f32 * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
+                    (well * there / self.spread(what) * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
                 ate += eaten * kcal(what);
                 ate_what(k, what, eaten * kcal(what));
