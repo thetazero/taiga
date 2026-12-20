@@ -1322,9 +1322,6 @@ impl Sim {
         if block == Block::Beehive {
             self.put_beehive(pos);
         }
-        if block == Block::Bed {
-            self.bed = self.world.bed_at(pos);
-        }
         self.block_noise(Sound::Place, placed, pos);
     }
 

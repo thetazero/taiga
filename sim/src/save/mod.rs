@@ -549,6 +549,8 @@ impl Sim {
         self.world.unworked.clear();
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
+        self.world.beds_gone.clear();
+        self.lose_missing_beds();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
         self.world.note_saved();
@@ -1293,6 +1295,8 @@ mod tests {
         // Berries have kinds since the first version.
         state.inventory.slots.truncate(1);
         state.inventory.old.clear();
+        // It isn't in that world.
+        state.bed = None;
         state.guests = vec![Guest { id: state.player + 1, ..state.me() }];
         let save = Save { state, ..Save::default() };
         let (sim, _) = Sim::load_noting(&save, 1, Some(made::land(1))).unwrap();
@@ -1319,7 +1323,8 @@ mod tests {
         torches.iter_mut().for_each(|t| t.kind = "torch".into());
         assert_eq!(unclear, Vec::<String>::new());
         let (before, now) = (&save.state, sim.save().state);
-        assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, before.bed));
+        // The bed isn't there.
+        assert_eq!((now.time, now.winters, now.won, now.bed), (before.time, 2, true, None));
         assert_eq!((now.health, now.warmth, now.food, now.falling), (50.0, 60.0, 70.0, -3.0));
         assert_eq!((&now.inventory, now.selected), (&before.inventory, 2));
         assert_eq!((&now.crates, &now.chests), (&before.crates, &before.chests));
