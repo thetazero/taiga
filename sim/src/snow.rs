@@ -946,8 +946,14 @@ impl World {
                 // Fresh snow hides a trail.
                 Some((n, _)) if n < 8 => {
                     self.set_layers(top, n + 1, false);
-                    if self.at(top + IVec3::Y) == Some(Block::Sticks) {
-                        self.set_snow(top + IVec3::Y, Block::Air);
+                    let above = top + IVec3::Y;
+                    if let Some(lying) = self.at(above).filter(|b| b.lies_on_snow()) {
+                        self.set_snow(above, Block::Air);
+                        // Rocks, and what was put there, are still in it, for when it melts.
+                        if lying.is_worth_having() {
+                            self.set_snow(top, lying);
+                            self.bury(top, n + 1);
+                        }
                     }
                 }
                 None if block.has_step() => self.bury(top, 1),

@@ -27,6 +27,11 @@ impl Block {
     fn holds_sticks(self) -> bool {
         self.is_solid() || self.is_thin_snow()
     }
+
+    /// Whether a rock or stick can be put on it.
+    pub(crate) fn holds_lone(self) -> bool {
+        self.is_level() || self.is_thin_snow()
+    }
 }
 
 impl World {
@@ -53,19 +58,25 @@ impl World {
         range().any(|x| range().any(|z| (-1..=1).any(|y| self.at(p + IVec3::new(x, y, z)) == Some(Block::Sticks))))
     }
 
-    /// Sticks fall when what's under them goes.
+    /// Sticks fall when what's under them goes. So do rocks, and what was put there: where those can't lie, they
+    /// become items.
     pub(crate) fn lower_sticks(&mut self, p: IVec3) {
         let above = p + IVec3::Y;
-        if self.at(above) != Some(Block::Sticks) || self.at(p).is_some_and(Block::holds_sticks) {
+        let Some(block) = self.at(above).filter(|b| b.lies_on_snow()) else { return };
+        if self.at(p).is_some_and(Block::holds_sticks) {
             return;
         }
+        let is_kept = block.is_worth_having();
+        let holds = |b: Block| if is_kept { b.holds_lone() } else { b.holds_sticks() };
         self.set_snow(above, Block::Air);
         let mut to = p;
         while to.y > 0 && self.at(to - IVec3::Y) == Some(Block::Air) {
             to.y -= 1;
         }
-        if self.at(to) == Some(Block::Air) && self.at(to - IVec3::Y).is_some_and(Block::holds_sticks) {
-            self.set_snow(to, Block::Sticks);
+        if self.at(to) == Some(Block::Air) && self.at(to - IVec3::Y).is_some_and(holds) {
+            self.set_snow(to, block);
+        } else if is_kept {
+            self.broken.push((above, block));
         }
     }
 

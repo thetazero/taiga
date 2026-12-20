@@ -633,6 +633,21 @@ mod tests {
     }
 
     #[test]
+    fn who_finds_nothing_doesnt_look_again_for_a_while() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0);
+        (sim.world.forage.plants, sim.world.forage.trees) = Default::default();
+        let mut deer = Animal::at(Kind::Deer, top);
+        deer.food = 0.1;
+        assert_eq!(sim.find_meal(&mut deer), None);
+        let mut looks_after = |seconds: u32| {
+            sim.ticks = seconds * crate::TICK_RATE as u32;
+            deer.looks_again(crate::paths::Aim::Meal, sim.ticks)
+        };
+        assert_eq!([1, 29, 61].map(&mut looks_after), [false, false, true]);
+    }
+
+    #[test]
     fn deer_dig_deep_for_plants_unless_there_is_bark() {
         let mut sim = made::sim(1, 1);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();

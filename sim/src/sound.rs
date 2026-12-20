@@ -141,6 +141,7 @@ impl Material {
             Block::Water => Material::Water,
             _ if block == Block::ThinIce || block.is_any_ice() => Material::Stone,
             _ if block.lying_snow().is_some() => Material::Snow,
+            Block::LoneRock => Material::Stone,
             Block::Gravel | Block::Pebbles | Block::CopperNugget | Block::IronNugget | Block::Mill | Block::Cast => {
                 Material::Stone
             }
@@ -150,7 +151,7 @@ impl Material {
             _ if block.is_spring() || block.is_rock() || block.is_bricks() || block == Block::Glass => Material::Stone,
             _ if block.is_thatch() => Material::Grass,
             _ if block.is_planks() || block.is_shingles() => Material::Wood,
-            Block::Window | Block::Flap | Block::Fence | Block::Sticks => Material::Wood,
+            Block::Window | Block::Flap | Block::Fence | Block::Sticks | Block::LoneStick => Material::Wood,
             Block::Lodge | Block::Branches | Block::Stump => Material::Wood,
             Block::Gate | Block::OpenGate | Block::Crate | Block::Rack | Block::Chest | Block::Bellows => {
                 Material::Wood
