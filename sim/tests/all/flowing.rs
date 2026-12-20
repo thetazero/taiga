@@ -332,3 +332,27 @@ fn hungry_bears_catch_salmon_in_rivers() {
         assert_eq!(left < 8, catches, "day {day}, food {food}: {left}");
     }
 }
+
+#[test]
+fn fish_go_over_steps_in_a_river() {
+    let mut sim = by_river(1.5);
+    for (i, z) in (-52..-36).enumerate() {
+        let (x, kind) = (river_x(z), [Kind::Perch, Kind::Pike, Kind::Salmon][i % 3]);
+        let y = level(&sim, x, z) - 1.0;
+        sim.animals.all.push(Animal::at(kind, Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5)));
+        // So pike leave the others alone.
+        sim.animals.all[i].food = 1.0;
+    }
+    let mut still = vec![0; sim.animals.all.len()];
+    for _ in 0..60 {
+        let was: Vec<_> = sim.animals.all.iter().map(|a| a.pos).collect();
+        run(&mut sim, 1.0);
+        assert_eq!(sim.animals.all.len(), was.len());
+        for ((a, was), still) in sim.animals.all.iter().zip(was).zip(&mut still) {
+            *still = if a.pos.distance(was) < 0.1 { *still + 1 } else { 0 };
+            assert!(*still < 8, "{:?} is stuck at {:?}", a.kind, a.pos);
+        }
+    }
+    // They may be out of the water for a moment.
+    assert!(sim.animals.all.iter().all(|a| a.health > 0.9 * a.kind.health()));
+}
