@@ -15,6 +15,8 @@ const REACH: f32 = 1.5;
 const SETTLES: f32 = 0.5;
 /// How many more until what was thrown can be.
 const STAYS: f32 = 1.5;
+/// How fast what the player drops leaves their hand, in blocks per second.
+const THROWN: f32 = 12.0;
 /// Seconds until what nobody picked up is gone.
 const LASTS: f32 = 300.0;
 /// Items of a kind this close together become one heap, in blocks.
@@ -249,7 +251,7 @@ impl Sim {
         }
         let first = self.drops.len();
         self.drop_slot(slot, if all { u32::MAX } else { 1 }, self.player.eye(1.0) + Vec3::NEG_Y * 0.3);
-        let velocity = self.player.look_direction() * 6.0 + Vec3::Y * 2.0;
+        let velocity = self.player.look_direction() * THROWN + Vec3::Y * 2.0;
         for drop in &mut self.drops[first..] {
             drop.velocity += velocity;
             drop.age = -STAYS;
