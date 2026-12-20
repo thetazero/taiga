@@ -132,9 +132,9 @@ impl Animal {
     fn deep_snow_ahead(&self, world: &World) -> Vec<IVec3> {
         let (body, facing) = (self.body(), ahead(self.yaw));
         let (tall, leaps) = (self.size().1, self.kind.leaps());
-        // It only gets up as far as there's room over it, too.
-        let above = tall + body.free_distance(world, 1, leaps);
-        let above = if above < tall + leaps { above } else { f32::INFINITY };
+        // It only gets up as far as there's room over it, too. Where it is, it fits.
+        let up = body.free_distance(world, 1, leaps);
+        let above = if up < leaps { up + tall + ROOM } else { f32::INFINITY };
         let mut deep = Vec::new();
         for axis in [0, 2].into_iter().filter(|&axis| facing[axis].abs() > 0.4) {
             let reach = 0.1 * facing[axis].signum();
@@ -431,6 +431,23 @@ mod tests {
                 assert!(gets_there, "{kind:?}, {lintel}: {}", animal.pos);
             }
         }
+    }
+
+    #[test]
+    fn it_digs_ahead_from_where_it_only_just_fits() {
+        let (mut sim, middle) = bare();
+        // Half a block of room under a branch, and snow in front that's higher than that.
+        sim.world.set(middle, Block::Snow7);
+        sim.world.set(middle + IVec3::Y, Block::SpruceLeaves);
+        (0..2).for_each(|y| sim.world.set(middle + IVec3::new(1, y, 0), Block::Snow));
+        let mut hare = Animal::at(Kind::Hare, center(middle) + Vec3::Y * 0.501);
+        let gets_through = (0..60 * 60).any(|_| {
+            sim.ticks += 1;
+            hare.step(&sim.world, Vec3::X * 1.5, false);
+            sim.dig_out_of_snow(&mut hare);
+            hare.pos.x.raw() > 1.5
+        });
+        assert!(gets_through, "{:?}", hare.pos);
     }
 
     #[test]

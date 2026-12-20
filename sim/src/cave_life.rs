@@ -202,7 +202,9 @@ impl Sim {
             new.pos = new.hung_in(cell) + Vec3::Y * GAP;
             new.previous_pos = new.pos;
         }
-        let fits = is_open && new.body().touched(&self.world).is_empty();
+        // Not in a pit, where it'd starve.
+        let gets_about = || like.kind.flies() || new.gets_about(&self.world);
+        let fits = is_open && new.body().touched(&self.world).is_empty() && gets_about();
         (fits && !self.would_see(new.middle())).then_some(new)
     }
 }
@@ -241,6 +243,15 @@ mod tests {
             sim.tick(&Input::default());
             done(sim)
         })
+    }
+
+    #[test]
+    fn none_turns_up_in_a_pit() {
+        let (mut sim, middle) = hall(9);
+        let pit = middle - IVec3::Y * 3;
+        cells_between(pit, middle - IVec3::Y).for_each(|p| sim.world.set(p, Block::Air));
+        let gets_about = |p: IVec3| Animal::at(Kind::Beetle, center(p)).gets_about(&sim.world);
+        assert!(gets_about(middle + IVec3::X * 3) && !gets_about(pit));
     }
 
     #[test]

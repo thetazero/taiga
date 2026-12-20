@@ -163,10 +163,7 @@ fn report_what_animals_do() {
             }
             if stayed.1 == LONG + 1 && w.put.len() < 12 && !(a.dug_at.is_some_and(|at| at + 90 > sim.ticks)) {
                 let p = a.pos.raw();
-                if std::env::var("CELLS").is_ok()
-                    && (a.blocked
-                        || a.route.as_ref().is_none_or(|r| r.aim == crate::paths::Aim::Home || r.next().is_none()))
-                {
+                if std::env::var("CELLS").is_ok() {
                     println!(
                         "  trace #{} {} {:?} inside {:?}\n{}",
                         a.tag(),

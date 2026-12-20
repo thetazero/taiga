@@ -2454,7 +2454,8 @@ impl Sim {
         let new = Animal::at(kind, pos);
         let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..new };
         // Big ones don't fit everywhere.
-        if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
+        let fits = || animal.body().touched(&self.world).is_empty() && animal.gets_about(&self.world);
+        if !kind.swims() && !kind.flies() && !fits() {
             return None;
         }
         // It's been in its burrow for a while.

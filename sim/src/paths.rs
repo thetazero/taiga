@@ -32,6 +32,8 @@ const DOWN: i32 = 4;
 const SPAN: usize = DOWN as usize + 8;
 /// What a second of digging is worth in tenths of blocks of walking, and getting closer to what it flees from.
 const DIGGING: f32 = 40.0;
+/// How many cells one gets to from anywhere that it can live.
+const ROAMS: usize = 30;
 const NEARS: u32 = 60;
 /// How far up in the topmost block of water they swim.
 const AFLOAT: f32 = 0.55;
@@ -732,6 +734,12 @@ impl Animal {
     pub(crate) fn could_reach(&self, world: &World, goals: &PlaceSet<IVec3>) -> bool {
         let reach = Reach::look(world, &self.gait(), (self.pos, self.size().0), goals, MOST);
         reach.is_some_and(|r| r.found.is_some() || r.seen.len() >= MOST)
+    }
+
+    /// Whether it gets away from here, or it's in a pit or on a ledge where it'd starve.
+    pub(crate) fn gets_about(&self, world: &World) -> bool {
+        let reach = Reach::look(world, &self.gait(), (self.pos, self.size().0), &PlaceSet::default(), ROAMS);
+        reach.is_some_and(|r| r.seen.len() >= ROAMS)
     }
 
     /// Whether it would look for a way now, rather than go on with the one it's on or wait.
