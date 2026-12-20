@@ -136,6 +136,9 @@ fn frost_takes_berries_but_not_the_bush() {
     let p = feet + IVec3::X * 3;
     let sown = Sown::Bush(Berry::Raspberry);
     sim.world.set(p, sown.stage(3));
+    // The ground is as cold as it is then, too.
+    let mut sim = common::load(&sim.save(), 2).unwrap();
+    sim.animals.spawning = false;
     sim.crops.insert(p, Crop { sown, growth: sown.grown(sown.ripens(), FREEZES - 1.0), ..Crop::default() });
     run(&mut sim, 35.0);
     assert!(sim.crops[&p].growth.grown < 0.1, "{:?}", sim.crops[&p]);
