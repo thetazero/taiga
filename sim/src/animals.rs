@@ -27,6 +27,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
 use crate::regions::real::{eats_most, grows_as};
+use crate::rest::Rest;
 use crate::senses::{Creature, Foe, SMELLS, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
@@ -653,6 +654,8 @@ pub struct Animal {
     pub(crate) route: Option<Route>,
     pub(crate) looked: [u32; AIMS],
     pub(crate) hops: bool,
+    #[serde(skip)]
+    rest: Rest,
     /// Where a beaver is in its lodge, if it is.
     pub(crate) den: Option<Den>,
     /// The tree that it's felling, and seconds until it looks for one.
@@ -866,6 +869,7 @@ impl Animal {
             route: None,
             looked: [0; AIMS],
             hops: false,
+            rest: Rest::default(),
             den: None,
             felling: None,
             until_fell: 0.0,
@@ -951,6 +955,18 @@ impl Animal {
     pub(crate) fn step(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
+        let stays = wanted == Vec3::ZERO;
+        if stays && self.rest.goes_on(world, self) {
+            (self.blocked, self.hops, self.airborne) = (false, false, 0.0);
+            return;
+        }
+        let before = (self.pos, self.velocity, self.on_ground);
+        self.move_by(world, wanted, may_jump);
+        let is_still = stays && self.on_ground && (self.pos, self.velocity, self.on_ground) == before;
+        self.rest = if is_still { Rest::of(world, self) } else { Rest::default() };
+    }
+
+    fn move_by(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
         let cell = (self.pos + Vec3::Y * 0.3).floor().as_ivec3();
         // Where it isn't loaded yet, it waits.
         if world.at(cell).is_none() {

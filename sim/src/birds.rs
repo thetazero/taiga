@@ -160,7 +160,8 @@ impl World {
 
     pub(crate) fn is_aloft(&self, pos: Point) -> bool {
         let p = pos.floor().as_ivec3();
-        self.ground(p.x, p.z).is_none_or(|y| p.y > y + ALOFT)
+        // Every bird asks in every tick, so where the ground is under it isn't looked for.
+        !self.has_ground_from(p.with_y(p.y - ALOFT))
     }
 
     /// Where to sit on the tree in a column, if there's one.
