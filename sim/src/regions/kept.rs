@@ -1,10 +1,10 @@
 //! The numbers of a world that's being played, as they're saved. What follows from the seed isn't: how well things grow, and
-//! which regions there are. So each region is known by its first chunk, and if the land was changed since, what was in it is
-//! in the one that has that chunk now.
+//! which regions there are. So each region is known by its first chunk, see `Regions::firsts`, and if the land was
+//! changed since, what was in it is in the one that has that chunk now.
 
 use super::herds::{Herd, is_in_herds};
 use super::kinds::{FOOD, FOODS, Goes, KINDS};
-use super::{NONE, Regions};
+use super::{CHUNKS, Regions};
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
 
@@ -47,8 +47,8 @@ impl Regions {
         let foods = known(&saved.foods, &FOODS, |f| f.0);
         let kinds = known(&saved.kinds, &KINDS, |k| k.name);
         let of = |swims: bool, chunk: u32| {
-            let region = *self.of_chunk[usize::from(swims)].get(chunk as usize)?;
-            (region != NONE).then_some(region)
+            let all = (CHUNKS * CHUNKS) as u32;
+            Some(self.region_of(swims, ((chunk % all) as usize, (chunk / all) as u8))? as u32)
         };
         let regions: Vec<_> = saved.regions.iter().filter_map(|r| Some((of(r.swims, r.chunk)? as usize, r))).collect();
         let herds = saved.herds.iter().filter_map(|herd| {
@@ -89,7 +89,7 @@ mod tests {
     use super::super::{SIDE, index};
     use super::*;
     use crate::chunk::ChunkPos;
-    use crate::ways::{CHUNKS, Ways};
+    use crate::ways::Ways;
 
     #[test]
     fn numbers_are_the_same_after_saving() {

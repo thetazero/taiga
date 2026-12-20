@@ -28,7 +28,7 @@ use crate::animals::Random;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::{Weather, YEAR, latitude_warmth};
 use crate::hash::{HashMap, HashSet};
-use crate::ways::{CHUNKS, Ways};
+use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
 
@@ -90,6 +90,8 @@ pub struct Regions {
     pub all: Vec<Region>,
     /// Which region each chunk is part of for those that walk, and for those that swim.
     of_chunk: [Vec<u32>; 2],
+    /// Which region the other waters of a chunk are part of, if it has several: `of_chunk` is that of the largest.
+    more_waters: HashMap<Spot, u32>,
     /// How well things grow in each row of squares on each day of the year, 0 to 1.
     grows: Vec<[f32; YEAR_DAYS]>,
     pub herds: Vec<herds::Herd>,
@@ -100,7 +102,8 @@ pub struct Regions {
     steps: usize,
     /// The chunks that are loaded: see `real`.
     real: HashSet<usize>,
-    /// The first chunk of each of `all`.
+    /// The first chunk of each of `all`. If its water is only the nth in every chunk it has, that many worlds of chunks are
+    /// added to it.
     firsts: Vec<u32>,
     /// What became of animals since this was last taken, for each band of `BAND` rows of squares.
     tallies: Vec<Tally>,
@@ -154,30 +157,56 @@ fn beside(i: usize) -> [usize; 4] {
     [index(x + 1, z), index(x - 1, z), index(x, z + 1), index(x, z - 1)]
 }
 
-fn goes(ways: &Ways, swims: bool, i: usize) -> bool {
-    if swims { ways.can_swim(chunk(i)) } else { ways.can_walk(chunk(i)) }
+/// A chunk, and which of the waters in it: see `Ways::waters`. For those that walk it's always the first.
+type Spot = (usize, u8);
+
+fn spots(ways: &Ways, swims: bool, i: usize) -> u8 {
+    if swims { ways.waters(chunk(i)) } else { u8::from(ways.can_walk(chunk(i))) }
 }
 
-/// All chunks that can be reached from each other, for those that walk or swim, if `joined` ones count as connected.
-fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Vec<Vec<usize>> {
-    let mut seen = vec![false; (CHUNKS * CHUNKS) as usize];
+/// Where those that walk or swim get to from a spot, in the chunks beside it.
+fn spots_beside(ways: &Ways, swims: bool, (i, water): Spot) -> impl Iterator<Item = Spot> {
+    let ChunkPos { x, z } = chunk(i);
+    (0..SIDES.len()).flat_map(move |side| {
+        let to = index(x + SIDES[side].0, z + SIDES[side].1);
+        let there = if swims { ways.swims_to(chunk(i), water, side) } else { u8::from(ways.can_walk(chunk(to))) };
+        (0..u8::BITS as u8)
+            .take_while(move |w| there >> w > 0)
+            .filter(move |w| there >> w & 1 == 1)
+            .map(move |w| (to, w))
+    })
+}
+
+/// All that can be reached from each other, for those that walk or swim, if chunks that are `joined` count as connected.
+fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Vec<Vec<Spot>> {
+    // Which spots of each chunk, as bits.
+    let mut seen = vec![0u8; (CHUNKS * CHUNKS) as usize];
     let mut pieces = Vec::new();
     for start in 0..seen.len() {
-        if seen[start] || !goes(ways, swims, start) {
-            continue;
-        }
-        seen[start] = true;
-        let (mut piece, mut next) = (vec![start], 0);
-        while let Some(&i) = piece.get(next) {
-            next += 1;
-            for to in beside(i) {
-                if !seen[to] && goes(ways, swims, to) && joined(i, to) {
-                    seen[to] = true;
-                    piece.push(to);
+        for water in 0..spots(ways, swims, start) {
+            if seen[start] >> water & 1 == 1 {
+                continue;
+            }
+            seen[start] |= 1 << water;
+            let (mut piece, mut next) = (vec![(start, water)], 0);
+            while let Some(&spot) = piece.get(next) {
+                next += 1;
+                let mut reach = |to: Spot| {
+                    if seen[to.0] >> to.1 & 1 == 0 && joined(spot.0, to.0) {
+                        seen[to.0] |= 1 << to.1;
+                        piece.push(to);
+                    }
+                };
+                if swims {
+                    spots_beside(ways, swims, spot).for_each(reach);
+                } else {
+                    // The same, but quicker.
+                    let there = beside(spot.0).into_iter().filter(|&to| ways.can_walk(chunk(to)));
+                    there.for_each(|to| reach((to, 0)));
                 }
             }
+            pieces.push(piece);
         }
-        pieces.push(piece);
     }
     pieces
 }
@@ -232,7 +261,8 @@ impl Regions {
             ways,
             fits,
             all: Vec::new(),
-            of_chunk: [Vec::new(), Vec::new()],
+            of_chunk: Default::default(),
+            more_waters: HashMap::default(),
             grows: (0..CHUNKS / SIDE).map(|row| growing(warmth(row as usize))).collect(),
             herds: Vec::new(),
             next_tag: 0,
@@ -249,36 +279,71 @@ impl Regions {
     fn split(&mut self, ways: Ways) {
         self.ways = ways;
         self.all.clear();
+        self.more_waters.clear();
         for swims in [false, true] {
             let mut of_chunk = vec![NONE; (CHUNKS * CHUNKS) as usize];
             let first = self.all.len();
             for piece in pieces(&self.ways, swims, |a, b| square_of(a) == square_of(b)) {
                 let mut full = [0.0; FOOD];
-                for &i in &piece {
-                    of_chunk[i] = self.all.len() as u32;
+                for &(i, water) in &piece {
+                    if water == 0 {
+                        of_chunk[i] = self.all.len() as u32;
+                    } else {
+                        self.more_waters.insert((i, water), self.all.len() as u32);
+                    }
+                    // Waters in one chunk share what grows there.
+                    let share = 1.0 / f32::from(spots(&self.ways, swims, i));
                     for (food, full) in full.iter_mut().enumerate().filter(|(food, _)| FOODS[*food].2 == swims) {
-                        *full += self.fits[i][food] * most(food);
+                        *full += self.fits[i][food] * most(food) * share;
                     }
                 }
-                let (square, size) = (square_of(piece[0]), piece.len() as u32);
+                // A chunk that has several of its waters is only one.
+                let mut chunks: Vec<usize> = piece.iter().map(|spot| spot.0).collect();
+                if piece.iter().any(|spot| spot.1 > 0) {
+                    chunks.sort_unstable();
+                    chunks.dedup();
+                }
+                let (square, size) = (square_of(piece[0].0), chunks.len() as u32);
                 let mut has = [0.0; ALL];
                 has[..FOOD].copy_from_slice(&full);
                 self.all.push(Region { square, size, full, has, ..Region::none(swims) });
             }
+            self.of_chunk[usize::from(swims)] = of_chunk;
             let mut borders: HashMap<(u32, u32), u32> = HashMap::default();
-            for (i, &from) in of_chunk.iter().enumerate().filter(|(_, r)| **r != NONE) {
-                for to in beside(i).map(|to| of_chunk[to]).into_iter().filter(|&to| to != from && to != NONE) {
-                    *borders.entry((from, to)).or_default() += 1;
+            for i in 0..(CHUNKS * CHUNKS) as usize {
+                let here = self.region_at(swims, (i, 0));
+                // In the middle of a region there's no border.
+                let several = |i: usize| swims && self.more_waters.contains_key(&(i, 1));
+                if here == NONE
+                    || beside(i).iter().all(|&to| self.region_at(swims, (to, 0)) == here && !several(to)) && !several(i)
+                {
+                    continue;
+                }
+                for spot in (0..spots(&self.ways, swims, i)).map(|water| (i, water)) {
+                    let from = self.region_at(swims, spot);
+                    let to = spots_beside(&self.ways, swims, spot).map(|to| self.region_at(swims, to));
+                    to.filter(|&to| to != from).for_each(|to| *borders.entry((from, to)).or_default() += 1);
                 }
             }
             borders.into_iter().for_each(|((from, to), long)| self.all[from as usize].beside.push((to, long)));
             // Always in the same order.
             self.all[first..].iter_mut().for_each(|r| r.beside.sort_unstable());
-            self.of_chunk[usize::from(swims)] = of_chunk;
         }
         self.find_around();
         self.find_waters();
         self.count_real();
+    }
+
+    /// Which region a spot of the world is part of.
+    fn region_at(&self, swims: bool, (i, water): Spot) -> u32 {
+        if water == 0 { self.of_chunk[usize::from(swims)][i] } else { self.more_waters[&(i, water)] }
+    }
+
+    /// The same, or `None` if there's none.
+    fn region_of(&self, swims: bool, (i, water): Spot) -> Option<usize> {
+        let region =
+            if water == 0 { self.of_chunk[usize::from(swims)].get(i) } else { self.more_waters.get(&(i, water)) };
+        region.filter(|r| **r != NONE && (swims || water == 0)).map(|r| *r as usize)
     }
 
     /// Those that fly get to all land in the squares beside theirs, and in their own.
@@ -301,7 +366,9 @@ impl Regions {
         for i in 0..(CHUNKS * CHUNKS) as usize {
             let Some(land) = self.all.get_mut(self.of_chunk[0][i] as usize) else { continue };
             let near = beside(i).into_iter().filter(|to| square_of(*to) == square_of(i)).chain([i]);
-            for water in near.map(|to| self.of_chunk[1][to]).filter(|water| *water != NONE) {
+            let (of, more, ways) = (&self.of_chunk[1], &self.more_waters, &self.ways);
+            let all = |to: usize| (0..spots(ways, true, to)).map(move |w| if w == 0 { of[to] } else { more[&(to, w)] });
+            for water in near.flat_map(all) {
                 if !land.waters.contains(&water) {
                     land.waters.push(water);
                 }
@@ -311,16 +378,46 @@ impl Regions {
 
     /// Players changed where animals can go. Those there stay about where they are.
     pub fn change(&mut self, ways: Ways) {
-        let (was, was_of) = (std::mem::take(&mut self.all), std::mem::take(&mut self.of_chunk));
+        let was = std::mem::take(&mut self.all);
+        let (was_of, was_more) = (std::mem::take(&mut self.of_chunk), std::mem::take(&mut self.more_waters));
+        let were = self.ways.clone();
         self.split(ways);
         // Where nothing was before, it has yet to grow.
         self.all.iter_mut().for_each(|r| r.has = [0.0; ALL]);
         let mut now = vec![(0, None); was.len()];
-        for (was_of, now_of) in was_of.iter().zip(&self.of_chunk) {
+        for swims in [false, true] {
             let mut shared: HashMap<(u32, u32), u32> = HashMap::default();
-            for (&a, &b) in was_of.iter().zip(now_of).filter(|(a, b)| **a != NONE && **b != NONE) {
-                *shared.entry((a, b)).or_default() += 1;
+            let was_at = |i: usize, w: u8| if w == 0 { was_of[usize::from(swims)][i] } else { was_more[&(i, w)] };
+            // Most chunks are like the one before, so those are counted together.
+            let mut last = ((NONE, NONE), 0);
+            let mut count = |both: (u32, u32)| {
+                if both == last.0 {
+                    last.1 += 1;
+                } else {
+                    let (both, chunks) = std::mem::replace(&mut last, (both, 1));
+                    if chunks > 0 {
+                        *shared.entry(both).or_default() += chunks;
+                    }
+                }
+            };
+            for i in 0..(CHUNKS * CHUNKS) as usize {
+                let (a, b) = (was_at(i, 0), self.region_at(swims, (i, 0)));
+                if a == NONE || b == NONE {
+                    continue;
+                }
+                let (before, after) = if swims { (spots(&were, true, i), spots(&self.ways, true, i)) } else { (1, 1) };
+                if (before, after) == (1, 1) {
+                    count((a, b));
+                    continue;
+                }
+                for (a, b) in (0..before).flat_map(|a| (0..after).map(move |b| (a, b))) {
+                    // If there are as many waters as before, they're the same ones.
+                    if before != after || a == b {
+                        count((was_at(i, a), self.region_at(swims, (i, b))));
+                    }
+                }
             }
+            count((NONE, NONE));
             let mut shared: Vec<_> = shared.into_iter().collect();
             shared.sort_unstable();
             for part in shared.chunk_by(|a, b| a.0.0 == b.0.0) {
@@ -824,5 +921,31 @@ mod tests {
         world.change(ways);
         world.at(empty, true).unwrap().set_count(PERCH, 0.0);
         assert_eq!(after(&mut world, 2), 0.0);
+    }
+
+    #[test]
+    fn a_dam_thinner_than_a_chunk_splits_a_river() {
+        use crate::ways::tests::river;
+        let pos = |x: i32| ChunkPos { x, z: 5 };
+        let mut ways = Ways::all_land();
+        (2..12).for_each(|x| ways.see(pos(x), &river((x == 4).then_some(7))));
+        let mut fits = vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize];
+        (2..12).for_each(|x| fits[index(x, 5)] = [1.0; FOOD]);
+        let mut world = Regions::of(ways.clone(), fits);
+        let part = |world: &mut Regions, x: i32| {
+            let part = world.at(pos(x), true).unwrap();
+            (part.size, part.beside.len(), part.count(PERCH).round())
+        };
+        let food = |world: &Regions| world.all.iter().map(|r| r.full[Food::WaterLife as usize]).sum::<f32>();
+        world.at(pos(11), true).unwrap().set_count(PERCH, 90.0);
+        assert_eq!([2, 11].map(|x| part(&mut world, x)), [(3, 0, 0.0), (8, 0, 90.0)]);
+        let before = food(&world);
+        ways.see(pos(8), &river(Some(7)));
+        world.change(ways);
+        // Nobody gets over the first one by that.
+        assert_eq!([2, 6, 11].map(|x| part(&mut world, x)), [(3, 0, 0.0), (5, 0, 50.0), (4, 0, 40.0)]);
+        assert!((food(&world) / before - 1.0).abs() < 0.001, "what grows in a chunk is shared");
+        // Those on land get at all of them.
+        assert_eq!(world.at(pos(0), false).unwrap().waters.len(), 3);
     }
 }

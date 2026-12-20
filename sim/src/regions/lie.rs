@@ -54,7 +54,7 @@ impl Survey {
 
     /// The same, kept in a file among those that aren't needed for long, as it takes a while to find out.
     pub fn kept(land: &Land, done: impl FnMut(&str)) -> Self {
-        let file = std::env::temp_dir().join(format!("taiga-survey-{}", land.seed));
+        let file = std::env::temp_dir().join(format!("taiga-survey-2-{}", land.seed));
         if let Some(survey) = std::fs::read(&file).ok().and_then(|bytes| Self::from_bytes(&bytes, land)) {
             return survey;
         }
@@ -95,7 +95,7 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
     let all = (CHUNKS * CHUNKS) as usize;
     let mut joined = vec![false; all];
     let seas = pieces(ways, true, |_, _| true).into_iter().filter(|p| p.len() >= SEA);
-    seas.flatten().for_each(|i| joined[i] = true);
+    seas.flatten().for_each(|(i, _)| joined[i] = true);
     let mut caves = vec![0.0; all];
     survey.caves.iter().for_each(|&i| caves[i as usize] += 1.0);
     let fits = |i: usize| {
@@ -145,8 +145,8 @@ pub(super) fn big_waters(survey: &Survey) -> Vec<bool> {
 /// Which chunks of water can be reached from some of them.
 pub(super) fn joined_to(ways: &Ways, some: impl Fn(usize) -> bool) -> Vec<bool> {
     let mut joined = vec![false; (CHUNKS * CHUNKS) as usize];
-    let pieces = pieces(ways, true, |_, _| true).into_iter().filter(|piece| piece.iter().any(|&i| some(i)));
-    pieces.flatten().for_each(|i| joined[i] = true);
+    let pieces = pieces(ways, true, |_, _| true).into_iter().filter(|piece| piece.iter().any(|&(i, _)| some(i)));
+    pieces.flatten().for_each(|(i, _)| joined[i] = true);
     joined
 }
 

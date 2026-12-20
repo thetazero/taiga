@@ -307,6 +307,10 @@ impl Sim {
             if players.distance(at) < TURNS_UP {
                 continue;
             }
+            let regions = self.populations.regions.as_ref();
+            if regions.is_some_and(|r| !r.is_same_water(head.kind, head.at, at)) {
+                continue;
+            }
             let new = newcomer(head.kind, at, self.time, random);
             if let Some(mut animal) = self.give_place(&new, at) {
                 animal.herd = head.herd;
