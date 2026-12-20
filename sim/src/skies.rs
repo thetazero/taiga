@@ -4,7 +4,8 @@
 //!
 //! - It's kept by the step, see `air.rs`: a new one takes the place of the oldest, so it always takes as much memory. Nothing
 //!   looks back farther than that.
-//! - The step after the next is worked out in the background, so that a tick doesn't have to wait for it.
+//! - The step after the next is worked out in the background, as a tick has better things to do. It never waits for that: if
+//!   it isn't done in time, the tick does it.
 //! - It's saved, so it goes on as it was.
 
 use crate::air::{self, Frame, Near, Now, STEPS_A_YEAR, State, start_of, step_at};
@@ -148,7 +149,11 @@ impl Kept {
 
     fn go_on(&mut self) {
         let step = self.last() + 1;
-        let next = self.next.take().expect("it's always being worked out").join().expect("it can be worked out");
+        let next = match self.next.take().filter(JoinHandle::is_finished) {
+            Some(done) => done.join().expect("it can be worked out"),
+            // That thread gives way to all others, so on a busy computer it could take long. This doesn't.
+            None => next(&self.states[1], self.seed, step - 1, &self.conjured),
+        };
         self.states.swap(0, 1);
         self.states[1] = Arc::new(next);
         self.next = Some(begin(&self.states[1], self.seed, step, &self.conjured));
