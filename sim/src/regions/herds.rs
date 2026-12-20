@@ -3,11 +3,17 @@
 //! eats and is hunted there. Its size stays with it.
 //! Where it stays, it moves on once there's too little left to live on, or too many hunters.
 //!
+//! In its region, a herd is around one chunk, its spot, and goes to another each day. That's where those of it that load are,
+//! and where the real ones walk to: see `herding`.
+//!
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
-use super::kinds::{DEER, Food, GOOSE};
-use super::{CHUNKS, KINDS, Regions, SIDE, YEAR_DAYS, warmth};
+use super::kinds::{DEER, Food, GOOSE, Goes};
+use super::{CHUNKS, KINDS, Regions, SIDE, YEAR_DAYS, chunk, index, warmth};
+use crate::Flat;
+use crate::chunk::SIZE;
 use crate::hash::HashMap;
+use glam::Vec2;
 
 /// How a kind goes in herds.
 struct Habits {
@@ -31,6 +37,10 @@ const ALL_HABITS: [Habits; 2] = [
 ];
 /// By how many regions its summer place moves in a year, at most.
 const DRIFTS: usize = 2;
+/// How many chunks from its spot a herd reaches.
+const GATHERS: i32 = 2;
+/// The best of how many chunks is a herd's next spot.
+const LOOKS: usize = 4;
 /// How often it goes to one that's no nearer to where it's headed.
 const ASIDE: f32 = 0.25;
 
@@ -53,12 +63,23 @@ pub struct Herd {
     pub route: Vec<u32>,
     /// Where it is on that.
     pub(super) along: usize,
+    /// The chunk that it's around, and the one that it was around before.
+    pub(super) spot: usize,
+    pub(super) from: usize,
+    /// How many of it are real, so not in `size`.
+    pub(super) here: u32,
 }
 
 impl Herd {
     pub fn at(&self) -> usize {
         self.route[self.along] as usize
     }
+}
+
+/// The middle of a chunk.
+pub(super) fn middle(i: usize) -> Flat {
+    let pos = chunk(i);
+    (Vec2::new(pos.x as f32 + 0.5, pos.z as f32 + 0.5) * SIZE as f32).into()
 }
 
 impl Regions {
@@ -88,12 +109,56 @@ impl Regions {
     }
 
     pub(super) fn add_herd(&mut self, kind: usize, at: u32, size: f32) {
-        self.herds.push(Herd { kind, tag: self.next_tag, size, route: vec![at], along: 0 });
+        let spot = self.find_spot(kind, at as usize);
+        self.herds.push(Herd { kind, tag: self.next_tag, size, route: vec![at], along: 0, spot, from: spot, here: 0 });
         self.next_tag += 1;
     }
 
-    /// One of those in a region leaves its herd, which is this one.
-    pub(super) fn take_from_herd(&mut self, kind: usize, at: usize) -> Option<u32> {
+    /// The region of a chunk that a kind can be in. None of those in herds swim.
+    pub(super) fn land_of(&self, kind: usize, i: usize) -> Option<usize> {
+        self.region_of(KINDS[kind].goes == Goes::Swims, (i, 0))
+    }
+
+    /// Where in a region a herd goes: one of the best of some chunks.
+    pub(super) fn find_spot(&mut self, kind: usize, at: usize) -> usize {
+        let (square, across) = (self.all[at].square as i32, CHUNKS / SIDE);
+        let corner = (square % across * SIDE, square / across * SIDE);
+        let all = (0..SIDE * SIDE).map(|i| index(corner.0 + i % SIDE, corner.1 + i / SIDE));
+        let all: Vec<_> = all.filter(|&i| self.land_of(kind, i) == Some(at)).map(|i| i as u32).collect();
+        let some: Vec<_> = (0..LOOKS).filter_map(|_| self.pick(&all)).map(|i| i as usize).collect();
+        let best = some.into_iter().max_by(|a, b| self.likes(kind, *a).total_cmp(&self.likes(kind, *b)));
+        best.unwrap_or(index(corner.0, corner.1))
+    }
+
+    /// The chunks that a herd is in, if its kind can be there.
+    pub(super) fn gathers_in(&self, herd: &Herd) -> Vec<usize> {
+        let around = chunk(herd.spot).within(GATHERS).into_iter().map(|pos| index(pos.x, pos.z));
+        around.filter(|&i| self.land_of(herd.kind, i).is_some()).collect()
+    }
+
+    /// The middle of where the herd with this tag is, or is going.
+    pub fn herd_spot(&self, tag: u32) -> Option<Flat> {
+        self.herds.iter().find(|h| h.tag == tag).map(|h| middle(h.spot))
+    }
+
+    /// Have a herd that's all real, and goes to a chunk.
+    #[cfg(test)]
+    pub(crate) fn add_real_herd(&mut self, to: crate::chunk::ChunkPos, here: u32) -> u32 {
+        let spot = index(to.x, to.z);
+        let at = self.land_of(DEER, spot).expect("it's land");
+        self.add_herd(DEER, at as u32, 0.0);
+        let herd = self.herds.last_mut().expect("it was just added");
+        (herd.spot, herd.from, herd.here) = (spot, spot, here);
+        herd.tag
+    }
+
+    /// How many of each herd are real, by its tag.
+    pub fn count_here(&mut self, real: &HashMap<u32, u32>) {
+        self.herds.iter_mut().for_each(|h| h.here = real.get(&h.tag).copied().unwrap_or(0));
+    }
+
+    /// One of those in a region is gone from its herd, the biggest there, which is returned.
+    pub(super) fn lose_from_herd(&mut self, kind: usize, at: usize) -> Option<u32> {
         let here = |h: &&mut Herd| (h.kind, h.at()) == (kind, at) && h.size >= 1.0;
         let herd = self.herds.iter_mut().filter(here).max_by(|a, b| a.size.total_cmp(&b.size))?;
         herd.size -= 1.0;
@@ -107,6 +172,7 @@ impl Regions {
         let its = all.iter().position(|h| h.kind == kind && Some(h.tag) == tag);
         if let Some(i) = its.or_else(|| all.iter().position(|h| (h.kind, h.at()) == (kind, at))) {
             all[i].size += grown;
+            all[i].here = all[i].here.saturating_sub(1);
             return all[i].at();
         }
         self.add_herd(kind, at as u32, grown);
@@ -147,7 +213,10 @@ impl Regions {
         let mut were: HashMap<(usize, usize), f32> = HashMap::default();
         self.herds.iter().for_each(|h| *were.entry((h.kind, h.at())).or_default() += h.size);
         for herd in &mut self.herds {
-            herd.size *= self.all[herd.at()].count(herd.kind) / were[&(herd.kind, herd.at())];
+            let were = were[&(herd.kind, herd.at())];
+            if were > 0.0 {
+                herd.size *= self.all[herd.at()].count(herd.kind) / were;
+            }
         }
         let day = self.day % YEAR_DAYS;
         for i in 0..self.herds.len() {
@@ -158,6 +227,8 @@ impl Regions {
                 (self.herds[i].route, self.herds[i].along) = (self.find_route(kind, from), 0);
             }
             (0..habits.a_day).for_each(|_| self.step(i, (habits.leaves..habits.returns).contains(&day)));
+            let spot = self.find_spot(kind, self.herds[i].at());
+            self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
         }
         self.split_herds();
         self.merge_herds();
@@ -205,7 +276,7 @@ impl Regions {
             if self.herds[i].size > habits(self.herds[i].kind).splits {
                 self.herds[i].size /= 2.0;
                 // It goes the same way for now.
-                self.herds.push(Herd { tag: self.next_tag, ..self.herds[i].clone() });
+                self.herds.push(Herd { tag: self.next_tag, here: 0, ..self.herds[i].clone() });
                 self.next_tag += 1;
             }
         }
@@ -216,7 +287,8 @@ impl Regions {
             for j in 0..i {
                 let (a, b) = (&self.herds[i], &self.herds[j]);
                 let few = 1.0..habits(a.kind).merges;
-                if (a.kind, a.at()) == (b.kind, b.at()) && few.contains(&a.size) && few.contains(&b.size) {
+                let real = a.here + b.here > 0;
+                if !real && (a.kind, a.at()) == (b.kind, b.at()) && few.contains(&a.size) && few.contains(&b.size) {
                     // The bigger one leads.
                     let (from, to) = if a.size > b.size { (j, i) } else { (i, j) };
                     self.herds[to].size += std::mem::take(&mut self.herds[from].size);
@@ -225,9 +297,10 @@ impl Regions {
         }
     }
 
-    /// Those that are left are the deer or geese where they are. Less than one is none.
+    /// Those that are left are the deer or geese where they are. Less than one is none, unless
+    /// others of it are real.
     pub(super) fn count_herds(&mut self) {
-        self.herds.retain(|h| h.size >= 1.0);
+        self.herds.retain(|h| h.size >= 1.0 || h.here > 0);
         self.all.iter_mut().for_each(|r| ALL_HABITS.iter().for_each(|h| r.set_count(h.kind, 0.0)));
         for herd in &self.herds {
             let here = &mut self.all[herd.at()];
@@ -243,7 +316,7 @@ impl Regions {
             // Where it is, or else the nearest place on its route that's still there.
             let near = (0..herd.route.len()).filter(|&at| stays(&herd.route[at]).is_some());
             let Some(at) = near.min_by_key(|at| at.abs_diff(herd.along)) else {
-                self.herds[i].size = 0.0;
+                (self.herds[i].size, self.herds[i].here) = (0.0, 0);
                 continue;
             };
             let still = |a: u32, b: u32| self.all[a as usize].ways(herd.kind).iter().any(|x| x.0 == b);
@@ -257,6 +330,10 @@ impl Regions {
             route.dedup();
             self.herds[i].along = route.iter().position(|r| *r == here).unwrap_or(0);
             self.herds[i].route = route;
+            let (kind, at) = (self.herds[i].kind, self.herds[i].at());
+            if self.land_of(kind, self.herds[i].spot) != Some(at) {
+                self.herds[i].spot = self.find_spot(kind, at);
+            }
         }
         self.count_herds();
     }

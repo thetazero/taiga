@@ -4,6 +4,7 @@
 use crate::animals::{Animal, Kind, Random};
 use crate::body::{GAP, cells_between};
 use crate::hands::march;
+use crate::herding;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
 use crate::senses::Creature;
 use crate::torus::off;
@@ -63,11 +64,13 @@ const FIDGETS: f32 = 0.5;
 /// How likely a songbird in a tree goes on to another, rather than to the ground.
 const STAYS_UP: f32 = 0.7;
 
-/// A jay's scream.
+/// A jay's scream, or how one of a herd warns the others in it.
 pub(crate) struct Alarm {
-    at: Point,
+    pub at: Point,
     /// Where the danger is.
-    danger: Point,
+    pub danger: Point,
+    /// Which herd it's for, if it isn't for all.
+    pub herd: Option<u32>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -262,7 +265,12 @@ impl Animal {
     pub(crate) fn hear_alarm(&mut self, world: &World, alarm: &Alarm) {
         let deaf = self.kind.swims() || self.kind.fights() || self.hibernating || self.den.is_some();
         let deaf = deaf || self.kind.is_raptor() || world.is_under_snow(self);
-        if deaf || self.is_dead() || self.pos.distance(alarm.at) > ALARMS * self.hears() {
+        let far = match alarm.herd {
+            Some(_) if alarm.herd != self.herd => return,
+            Some(_) => herding::WARNS,
+            None => ALARMS * self.hears(),
+        };
+        if deaf || self.is_dead() || self.pos.distance(alarm.at) > far {
             return;
         }
         // What it already runs from is worse.
@@ -603,7 +611,7 @@ impl Sim {
             // It doesn't call right after that.
             jay.until_voice = jay.until_voice.max(CALLS.0);
             self.make_noise(Sound::JayScream, jay.pos);
-            self.animals.alarms.push(Alarm { at: jay.pos, danger });
+            self.animals.alarms.push(Alarm { at: jay.pos, danger, herd: None });
         }
     }
 }
