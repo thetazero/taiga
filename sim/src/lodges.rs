@@ -1059,8 +1059,9 @@ mod tests {
             lodges.search_all(&land, 1.5 * DAY, vec![Search::new(pos, false)]);
             lodges.all.len() > before
         };
-        let known = land.edits(0).len();
-        let fill = |sim: &mut Sim, lodges: &mut Lodges, block: Block| {
+        let mut known = 0;
+        land.edits(&mut known);
+        let mut fill = |sim: &mut Sim, lodges: &mut Lodges, block: Block| {
             let middle = pos.floor().as_ivec2();
             for (x, z) in (-60..=60).flat_map(|x| (-60..=60).map(move |z| (middle.x + x, middle.y + z))) {
                 if land.terrain.is_wet(x, z) {
@@ -1068,7 +1069,7 @@ mod tests {
                 }
             }
             sim.world.survey(usize::MAX);
-            land.edits(known).into_iter().for_each(|edit| lodges.notice_edit(&land, edit));
+            land.edits(&mut known).into_iter().for_each(|edit| lodges.notice_edit(&land, edit));
         };
         fill(&mut sim, &mut lodges, Block::Dirt);
         assert!(lodges.home(pos).is_none() && !builds(&mut lodges));

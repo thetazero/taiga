@@ -156,8 +156,8 @@ pub struct Far<T> {
     tiles: HashMap<TilePos, T>,
     pending: HashSet<TilePos>,
     land: Arc<Land>,
-    /// How many of the land's edits are known, and the tiles that don't show them yet.
-    edits: usize,
+    /// Which of the land's edits are known, and the tiles that don't show them yet.
+    edits: u64,
     stale: HashSet<TilePos>,
     meshes: Workers<TilePos, Mesh>,
     center: Option<ChunkPos>,
@@ -211,8 +211,7 @@ impl<T> Far<T> {
             self.tiles.insert(pos, upload(&mesh));
             changed = true;
         }
-        let edits = self.land.edits_unless_busy(self.edits);
-        self.edits += edits.len();
+        let edits = self.land.edits_unless_busy(&mut self.edits);
         for chunk in edits {
             let made = self.tiles.keys().chain(&self.pending);
             self.stale.extend(made.filter(|tile| tile.contains(chunk)));

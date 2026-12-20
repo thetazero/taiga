@@ -25,6 +25,7 @@ mod carcasses;
 mod cave_life;
 pub mod caves;
 mod chairs;
+pub mod changes;
 pub mod character;
 pub mod charcoal;
 pub mod chests;
@@ -488,6 +489,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which everyone does what's in their `steps`.
     pub(crate) fn pass(&mut self) {
+        self.world.trim_log();
         self.late_noises = self.noises.split_off(self.heard.min(self.noises.len()));
         (self.noises, self.heard) = (Vec::new(), 0);
         self.each(Self::tick_chest);
