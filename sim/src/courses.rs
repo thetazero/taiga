@@ -1091,4 +1091,10 @@ mod tests {
             assert_eq!(away(IVec2::new(x, 6), &stretch), 2.5);
         }
     }
+
+    #[test]
+    fn where_there_is_no_chunk_a_column_is_open_from_the_ground_up() {
+        assert_eq!(open_over(60, 50), [(61, HEIGHT, 61)], "dry");
+        assert_eq!(open_over(60, 63), [(61, HEIGHT, 64)], "with water over it");
+    }
 }

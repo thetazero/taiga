@@ -521,6 +521,11 @@ impl Land {
         Some(self.survey(ChunkPos::of_block(x, z))?.column(x, z))
     }
 
+    /// What the shapes of trees go by.
+    pub(crate) fn tree_seed(&self) -> u32 {
+        self.terrain.tree_seed(self.seed)
+    }
+
     /// The y and the block of the top of the land in a column, or of what's built on it.
     pub fn top(&self, x: i32, z: i32) -> (i32, Block) {
         self.column(x, z).map_or_else(|| self.terrain.top(x, z), |c| (c.y.into(), c.top))

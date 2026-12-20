@@ -56,13 +56,13 @@ impl World {
         let growing = as_generated.map_or(growing, |b| Growing { height: b.height, ..growing }).measured(seed);
         if let Some(before) = before {
             let others = self.trees_blocks_around(x, z);
-            for (p, block) in before.blocks(seed) {
+            for (p, block) in before.blocks(self.land.tree_seed()) {
                 if self.known_block(p) == Some(block) && !others.contains(&p) {
                     self.change_unseen(p, Block::Air);
                 }
             }
         }
-        for (p, block) in growing.blocks(seed) {
+        for (p, block) in growing.blocks(self.land.tree_seed()) {
             if self.known_block(p).is_some_and(|b| b == Block::Air || b.is_leaves() && !block.is_leaves()) {
                 self.change_unseen(p, block);
             }
@@ -86,5 +86,70 @@ impl World {
                 self.forget_tree(tree.x, tree.z);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::land::pack;
+    use crate::originals::Originals;
+    use crate::save::format::Growing;
+    use crate::save::{Chunk, VERSION, WHOLE, within};
+    use crate::{Block, ChunkPos, Save, Sim, made};
+    use glam::IVec3;
+
+    /// Neither land as any version generated it, what was changed there, nor what grew, is lost.
+    #[test]
+    fn older_worlds_are_put_together_once() {
+        let far = ChunkPos::new(40, 5);
+        let at = |x, y, z| IVec3::new(far.x * 16 + x, y, far.z * 16 + z);
+        let mut odd = crate::chunk::Chunk::default();
+        for (x, z) in crate::chunk::all_columns() {
+            (0..60).for_each(|y| odd.set(x, y, z, Block::Stone));
+            odd.set(x, 60, z, Block::Grass);
+        }
+        odd.set(2, 61, 2, Block::RipeBlueberryBush);
+        let originals = Originals::saved(1, [(far, pack(&odd))]);
+
+        // What was there of it before was only what differs.
+        let sim = made::sim(1, 1);
+        let mut save = sim.save();
+        save.state.version = WHOLE - 1;
+        save.chunks.clear();
+        let tree = Growing {
+            ground: within(at(8, 60, 8)),
+            species: "birch".into(),
+            stage: 2,
+            height: 9,
+            ..Growing::default()
+        };
+        let chunk = Chunk {
+            changed: true,
+            names: vec!["stone".into()],
+            places: vec![within(at(4, 61, 4))],
+            blocks: vec![0],
+            taken: vec![within(at(2, 61, 2))],
+            growing: vec![tree],
+            ..Chunk::default()
+        };
+        save.chunks.insert((far.x, far.z), chunk);
+
+        let load = |save: &Save, originals| Sim::load_noting(save, 1, Some(made::land(1)), originals).unwrap().0;
+        let check = |sim: &Sim| {
+            let block = |x, y, z| sim.world.known_block(at(x, y, z)).unwrap();
+            assert_eq!((block(4, 61, 4), block(0, 59, 0), block(0, 60, 0)), (Block::Stone, Block::Stone, Block::Grass));
+            assert!((61..69).all(|y| block(8, y, 8).is_log()));
+            assert_eq!(sim.world.growing_in(at(8, 0, 8).x, at(8, 0, 8).z).unwrap().height, 9);
+            let taken = sim.world.forage.taken.get(&far).unwrap();
+            assert_eq!(taken.get(&at(2, 61, 2)), Some(&Block::RipeBlueberryBush));
+            assert_eq!(sim.world.land.ground(at(0, 0, 0).x, at(0, 0, 0).z), 60);
+        };
+        let mut sim = load(&save, Some(&originals));
+        check(&sim);
+        // Then all there is is saved, and it doesn't take the original any more.
+        assert_eq!(sim.snapshot(false).chunks_to_write(), sim.world.chunks.all().count());
+        let again = sim.save().reread().unwrap();
+        assert_eq!(again.state.version, VERSION);
+        check(&load(&again, None));
     }
 }

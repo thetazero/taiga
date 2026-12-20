@@ -4,7 +4,7 @@ use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::climate::{AUTUMN, YEAR};
 use taiga_sim::generate;
-use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage, made};
+use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 
@@ -185,9 +185,7 @@ fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
 /// Those of trees that grew and that were generated, even if nobody is there, but not those of trees that were felled.
 #[test]
 fn lost_leaves_grow_back_in_spring_and_summer() {
-    let mut sim = made::sim(made::SEED, RADIUS);
-    sim.animals.spawning = false;
-    settle(&mut sim);
+    let mut sim = start();
     let p = sim.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 12);
     let places = [(-6, -6), (6, -6), (6, 6), (-6, 6)].map(|(x, z)| ground(&sim, x, z));

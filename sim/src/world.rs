@@ -696,3 +696,25 @@ impl World {
         self.prepare(near.x, near.y)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Stage, made};
+    use glam::Vec3Swizzles;
+
+    #[test]
+    fn the_start_stays_where_it_was_found() {
+        let mut sim = made::sim(1, 2);
+        let start = sim.world.start.expect("someone started there");
+        // It wouldn't be found there again: it's no clearing now.
+        for (x, z) in [(-5, -5), (5, -5), (5, 5), (-5, 5)] {
+            let (x, z) = (start.x + x, start.y + z);
+            sim.grow_at(IVec3::new(x, sim.world.land.ground(x, z), z), Block::SpruceSapling, Stage::Full);
+        }
+        assert!(!sim.world.trees_around(start.x, start.y, 8).is_empty());
+        assert_eq!(sim.world.prepare_spawn().floor().as_ivec3().xz(), start);
+        let mut again = made::load(&sim.save().reread().unwrap(), 2).unwrap();
+        assert_eq!(again.world.prepare_spawn().floor().as_ivec3().xz(), start);
+    }
+}

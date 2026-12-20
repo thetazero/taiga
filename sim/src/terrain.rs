@@ -19,6 +19,10 @@ pub(crate) trait Terrain: Send + Sync {
     fn made_up(&self, _: ChunkPos, _: &Trees) -> Option<Chunk> {
         None
     }
+    /// What the shapes of trees go by, in a world with this seed.
+    fn tree_seed(&self, seed: u32) -> u32 {
+        seed
+    }
     /// The y and the block of the top of the ground in a column.
     fn top(&self, x: i32, z: i32) -> (i32, Block);
     fn ground(&self, x: i32, z: i32) -> i32;

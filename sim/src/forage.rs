@@ -133,6 +133,8 @@ pub(crate) struct Forage {
     trees: HashMap<ChunkPos, Vec<Growth>>,
     /// What grows back where plants were eaten or picked. Kept like `World::buried`.
     pub taken: ByChunk<Places<IVec3, Block>>,
+    /// Bushes that were planted: those grow like crops, and aren't of what grows here.
+    planted: PlaceSet<IVec3>,
     /// Trees without bark.
     pub(crate) stripped: HashMap<ChunkPos, PlaceSet<IVec3>>,
     /// What was seen being eaten: whether it's a tree, and `World::plant_age_at` there then.
@@ -272,7 +274,8 @@ impl World {
     pub(crate) fn forage_in(&mut self, pos: ChunkPos, chunk: &mut Chunk) -> bool {
         let seed = self.seed();
         let before = self.forage.taken.get(&pos).cloned().unwrap_or_default();
-        let plants = plants_in(seed, pos, chunk, &before);
+        let mut plants = plants_in(seed, pos, chunk, &before);
+        plants.retain(|g| !self.forage.planted.contains(&g.p));
         let mut taken = before.clone();
         let mut changed = false;
         for growth in plants.iter().filter(|g| self.forage.is_eaten(g, false)) {
@@ -481,6 +484,24 @@ impl World {
         let tree = self.tree_at(p).filter(|t| matches!(t.species, Species::Birch | Species::YoungBirch))?;
         let bottom = tree.foot();
         (p.y <= bottom.y + 1 && self.buried(p) < 8 && !self.forage.is_stripped(bottom)).then_some(bottom)
+    }
+
+    /// A bush was planted here. Whatever grew here before doesn't come back.
+    pub(crate) fn note_planted(&mut self, p: IVec3) {
+        let pos = ChunkPos::of_block(p.x, p.z);
+        self.forage.planted.insert(p);
+        self.forage.bitten.remove(&p);
+        if let Some(plants) = self.forage.plants.get_mut(&pos) {
+            plants.retain(|g| !same(g.p, p));
+        }
+        if self.forage.is_taken(p) {
+            self.forage.taken.or_default(pos).remove(&p);
+        }
+    }
+
+    /// It's gone.
+    pub(crate) fn forget_planted(&mut self, p: IVec3) {
+        self.forage.planted.remove(&p);
     }
 
     /// Take the bark off a birch, as if an animal had eaten it. `p` is where it's seen to be missing. Returns whether
@@ -768,5 +789,23 @@ mod tests {
             let loaded = made::load(&sim.save(), 4).unwrap();
             assert_eq!(loaded.world.forage.bitten, sim.world.forage.bitten);
         }
+    }
+
+    #[test]
+    fn what_was_eaten_grows_back_as_it_was() {
+        let (bush, grass) = (IVec3::new(1, 61, 1), IVec3::new(2, 61, 2));
+        let mut chunk = Chunk::default();
+        chunk.set(1, 60, 1, Block::Stone);
+        chunk.set(1, 61, 1, Block::RipeBlueberryBush);
+        chunk.set(2, 60, 2, Block::Grass);
+        assert_eq!(grew_at(&chunk, bush), Some(Block::RipeBlueberryBush));
+        assert_eq!(grew_at(&chunk, grass), Some(Block::TallGrass3));
+        assert_eq!(grew_at(&chunk, bush + IVec3::Y * 5), None);
+
+        let pos = ChunkPos::new(0, 0);
+        let mut now = chunk.copy();
+        assert_eq!(picked(1, pos, &chunk, &now), []);
+        now.set(1, 61, 1, leftover(Block::RipeBlueberryBush));
+        assert_eq!(picked(1, pos, &chunk, &now), [(bush, Block::RipeBlueberryBush)]);
     }
 }

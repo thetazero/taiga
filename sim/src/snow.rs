@@ -151,6 +151,13 @@ impl Past {
         self.changes(p).fold(0.0, |cover, change| (cover * keep + change).clamp(0.0, MAX_COVER))
     }
 
+    /// Whether it makes no difference any more how much snow there was at first, on open ground.
+    fn forgets(&self, p: Vec3) -> bool {
+        let keep = self.keep();
+        let after = |first| self.changes(p).fold(first, |c: f32, change| (c * keep + change).clamp(0.0, MAX_COVER));
+        after(MAX_COVER) - after(0.0) < 0.5
+    }
+
     /// What to do, in turn, to snow that was there at first.
     fn spells(&self, p: Vec3) -> Vec<Spell> {
         let keep = self.keep();
@@ -589,15 +596,29 @@ impl World {
     pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>) {
         // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
         // Roofs shed it layer by layer, but that's slow.
-        let step = if self.is_built_on(pos) { 1.0 } else { 3.0 };
+        let is_built_on = self.is_built_on(pos);
+        let step = if is_built_on { 1.0 } else { 3.0 };
         let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
+        let middle = under_clouds(self.middle(pos).raw());
+        let ground = past.ground(self.ground_height(pos), false);
+        // Where nobody built, it's as if there had never been any, after so long: that's a lot quicker than to go through
+        // all that fell and melted.
+        let long_ago = |from: &f64| !is_built_on && Past::since(self.seed(), *from, self.time).forgets(middle);
+        let from = if let Some(from) = from.filter(long_ago) {
+            let thaw = ground.thaw(self.time - from, 0.0);
+            let melts = |world: &Self, p: IVec3| world.depth(p).map_or(ALL_LAYERS, |depth| thaw(depth) * MELT_RATE);
+            self.snow_on_chunk(pos, |_| 0.0, Some(&melts), 1.0, Vec2::ZERO, 0, false);
+            None
+        } else {
+            from
+        };
         match from {
             None => {
                 let cover = by_height(pos, self.heights(pos), |p| past.cover(under_clouds(p)));
                 let most = (0..HEIGHT).map(|y| cover.at(y)).fold(0.0, f32::max);
                 let on_ice = self.snow_on_ice(pos, past);
                 let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
-                let way = past.blew(under_clouds(self.middle(pos).raw()));
+                let way = past.blew(middle);
                 for i in 0..(most / step).ceil() as u32 {
                     self.snow_on_chunk(pos, |p| part(all(p), i), None, 1.0, way, i, false);
                 }
@@ -605,12 +626,10 @@ impl World {
             // It isn't its turn yet.
             Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
             Some(from) => {
-                let middle = under_clouds(self.middle(pos).raw());
                 let since = Past::since(self.seed(), from, self.time);
                 let (spells, way) = (since.spells(middle), since.blew(middle));
                 // Turns that differ, so that it isn't always the same columns that get more.
                 let mut turn = self.snow_tick() / TURN;
-                let ground = past.ground(self.ground_height(pos), false);
                 let mut began = self.time - from;
                 for Spell { keep, change, ended } in spells {
                     // Nothing heated it meanwhile, but underground it was as warm as the ground.
@@ -1064,6 +1083,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn snow_from_long_ago_makes_no_difference() {
+        let p = Vec3::new(37.0, 60.0, 21.0);
+        let forgets = |from: f64, to: f64| Past::since(1, from * DAY, to * DAY).forgets(p);
+        let winter = crate::climate::AUTUMN / DAY + 5.0;
+        assert!(!forgets(winter, winter + 0.1) && !forgets(winter, winter));
+        assert!(forgets(winter, winter + YEAR / DAY));
+    }
+
     /// Layers under a roof after some turns, in which as many fall in the open.
     fn inside_after(turns: u32, falls: f32, share: f32, keep: f32, lying: i32) -> i32 {
         let patch = |turn: u32| (turn as f32 * 0.618_034).rem_euclid(1.0);
@@ -1124,5 +1152,14 @@ mod tests {
         }
         world.bury(p, 2);
         assert!(world.has_snow(pos));
+    }
+
+    #[test]
+    fn work_is_what_does_not_come_about_by_itself() {
+        use Block::*;
+        for block in [Air, Stone, Dirt, Grass, Water, SpruceLog, SpruceLeaves, TallGrass1, Block::of_snow(3, true)] {
+            assert!(!is_work(block), "{block:?}");
+        }
+        assert!([Planks, Torch, LarchTable].into_iter().all(is_work));
     }
 }

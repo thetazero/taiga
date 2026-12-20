@@ -660,8 +660,8 @@ impl World {
             let Some(tree) = tree else { continue };
             let is_other = |t: &Tree| !same((t.x, t.z), (tree.x, tree.z)) && !felled.contains(&IVec2::new(t.x, t.z));
             let others = land.trees_near(tree.x, tree.z, 2).filter(is_other);
-            let others = others.flat_map(|t| blocks_of(land.seed, &t).into_keys()).collect();
-            work.extend(without_tree(land.seed, &tree, &others));
+            let others = others.flat_map(|t| blocks_of(land.tree_seed(), &t).into_keys()).collect();
+            work.extend(without_tree(land.tree_seed(), &tree, &others));
             self.forget_tree(tree.x, tree.z);
         }
         for (p, block) in work {
