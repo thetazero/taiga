@@ -1,10 +1,10 @@
 //! The numbers of a world that's being played, as they're saved. What follows from the seed isn't: how well things grow, and
-//! which regions there are. So each region is known by its first chunk, and if the land was changed since, what was in it is
-//! in the one that has that chunk now.
+//! which regions there are. So each region is known by its first chunk, see `Regions::firsts`, and if the land was
+//! changed since, what was in it is in the one that has that chunk now.
 
-use super::herds::Herd;
+use super::herds::{Herd, is_in_herds};
 use super::kinds::{FOOD, FOODS, Goes, KINDS};
-use super::{ALL, NONE, Regions};
+use super::{CHUNKS, Regions};
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
 
@@ -47,12 +47,13 @@ impl Regions {
         let foods = known(&saved.foods, &FOODS, |f| f.0);
         let kinds = known(&saved.kinds, &KINDS, |k| k.name);
         let of = |swims: bool, chunk: u32| {
-            let region = *self.of_chunk[usize::from(swims)].get(chunk as usize)?;
-            (region != NONE).then_some(region)
+            let all = (CHUNKS * CHUNKS) as u32;
+            Some(self.region_of(swims, ((chunk % all) as usize, (chunk / all) as u8))? as u32)
         };
         let regions: Vec<_> = saved.regions.iter().filter_map(|r| Some((of(r.swims, r.chunk)? as usize, r))).collect();
         let herds = saved.herds.iter().filter_map(|herd| {
-            let kind = KINDS.iter().position(|k| k.name == herd.kind)?;
+            // Salmon used to be in herds. They're also counted where they are.
+            let kind = KINDS.iter().position(|k| k.name == herd.kind).filter(|k| is_in_herds(*k))?;
             let swims = KINDS[kind].goes == Goes::Swims;
             let at = of(swims, *herd.route.get(herd.along as usize)?)?;
             let route: Option<Vec<_>> = herd.route.iter().map(|&chunk| of(swims, chunk)).collect();
@@ -62,7 +63,9 @@ impl Regions {
         });
         self.herds = herds.collect();
         for (at, _) in &regions {
-            self.all[*at].has = [0.0; ALL];
+            // Food that the save doesn't know of is as in a new world.
+            foods.iter().flatten().for_each(|food| self.all[*at].has[*food] = 0.0);
+            self.all[*at].has[FOOD..].fill(0.0);
         }
         for (at, saved) in regions {
             let region = &mut self.all[at];
@@ -82,11 +85,11 @@ impl Regions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::SIDE;
-    use super::super::kinds::{DEER, Food, HARE};
+    use super::super::kinds::{DEER, Food, HARE, SALMON};
+    use super::super::{SIDE, index};
     use super::*;
     use crate::chunk::ChunkPos;
-    use crate::ways::{CHUNKS, Ways};
+    use crate::ways::Ways;
 
     #[test]
     fn numbers_are_the_same_after_saving() {
@@ -106,5 +109,24 @@ mod tests {
         assert_eq!((again.herds[0].tag, &again.herds[0].route), (world.herds[0].tag, &vec![7, 8]));
         assert!((again.left(pos, Food::Grass).unwrap() - world.left(pos, Food::Grass).unwrap()).abs() < 1e-5);
         assert!(again.is_real(pos) && again.load(pos, |_| true).is_empty(), "they're real already");
+    }
+
+    #[test]
+    fn salmon_saved_in_a_herd_are_still_there_and_find_food() {
+        let mut ways = Ways::all_land();
+        ways.set(ChunkPos { x: 5, z: 5 }, false, true);
+        let mut new = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let lake = new.of_chunk[1][index(5, 5)] as usize;
+        let mut old = new.clone();
+        old.all[lake].set_count(SALMON, 30.0);
+        let mut saved = old.saved();
+        let route = vec![index(5, 5) as u32];
+        saved.herds = vec![SavedHerd { kind: "salmon".into(), tag: 0, size: 30.0, route, along: 0 }];
+        saved.foods[Food::Shrimp as usize] = "small sea life".into();
+        new.restore(&saved);
+        assert!(new.herds.is_empty() && new.all[lake].count(SALMON) == 30.0);
+        assert_eq!(new.all[lake].has[Food::Shrimp as usize], new.all[lake].full[Food::Shrimp as usize]);
+        new.pass();
+        assert!(new.all[lake].count(SALMON) > 0.0);
     }
 }

@@ -1168,7 +1168,7 @@ mod tests {
         sim.animals.ecology.has_dragons = true;
         let again = Sim::load_on(&sim.save(), 1, Some(made::land(1))).unwrap().animals.ecology;
         let [d] = &again.dragons[..] else { panic!("{} dragons", again.dragons.len()) };
-        assert!(again.has_dragons && d.lair == Some(stays) && d.pos.xz() == dragon.pos.xz());
+        assert!(again.has_dragons && d.lair.unwrap().middle() == stays.middle() && d.pos.xz() == dragon.pos.xz());
         assert!(d.carcass.as_ref().is_some_and(|c| c.kind == Kind::Bear && c.is_dead()));
     }
 

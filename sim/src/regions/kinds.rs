@@ -27,7 +27,7 @@ pub enum Food {
     Fungi,
     Gnats,
     WaterLife,
-    SeaLife,
+    Shrimp,
 }
 
 pub const FOOD: usize = 18;
@@ -51,7 +51,7 @@ impl Food {
         Food::Fungi,
         Food::Gnats,
         Food::WaterLife,
-        Food::SeaLife,
+        Food::Shrimp,
     ];
 }
 
@@ -75,7 +75,7 @@ pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("fungi in caves", 8.0, false),
     ("gnats in caves", 2.6, false),
     ("small water life", 8.7, true),
-    ("small sea life", 21.0, true),
+    ("shrimp", 21.0, true),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -180,8 +180,8 @@ pub static KINDS: [Kind; 23] = [
         flows: 6.0, starts: 2.7 },
     Kind { name: "pike", goes: Goes::Swims, kcal: 5200.0, keeps: 0.3, dies: 0.015, grows: 0.05, eats: &[], hunts: &[(PERCH, 2.4)],
         flows: 10.0, starts: 0.036 },
-    Kind { name: "salmon", goes: Goes::Swims, kcal: 8000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::SeaLife, 0.55)], hunts: &[],
-        flows: 0.0, starts: 215.0 },
+    Kind { name: "salmon", goes: Goes::Swims, kcal: 8000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Shrimp, 0.55)], hunts: &[],
+        flows: 6.0, starts: 0.4 },
     Kind { name: "bat", goes: Goes::Flies, kcal: 12.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Gnats, 1.3)], hunts: &[],
         flows: 1.5, starts: 8.5 },
     Kind { name: "beetle", goes: Goes::Walks, kcal: 30.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Fungi, 1.1)], hunts: &[],

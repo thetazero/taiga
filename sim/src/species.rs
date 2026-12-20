@@ -290,7 +290,7 @@ const JAY: Species = Species {
 };
 
 const BEAR: Species = Species {
-    // It doesn't bother with hares. Salmon it only gets at while they run.
+    // It doesn't bother with hares. Salmon it only gets at in shallow water.
     eats: &[Food::Berries, prey(Kind::Salmon), prey(Kind::Deer), Food::Greens, Food::Crops, Food::Player],
     needs: 56.0,
     endures: 6.0,

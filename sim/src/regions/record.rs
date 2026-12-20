@@ -1,6 +1,6 @@
 //! What becomes of all animals over the years without players, as tables, and what happens to a lake that's fished empty.
 
-use super::kinds::{DEER, PERCH, SALMON};
+use super::kinds::{DEER, PERCH};
 use super::lie::Survey;
 use super::{BAND, BANDS, FOOD, FOODS, GROWS_BACK, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, index};
 use crate::Land;
@@ -21,9 +21,8 @@ const WATCHED: usize = 8;
 
 /// The squares near the start that are hunted empty, each way.
 const HUNTED: std::ops::Range<usize> = 1..4;
-/// The days of the year when all herds are at home, and when salmon are up the rivers.
+/// A day of the year when all herds are at home.
 const HOME: usize = 4;
-const UPRIVER: usize = 8;
 
 type Table = BufWriter<std::fs::File>;
 
@@ -42,8 +41,7 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 /// - `grows.csv`: how much of each food source grows in a year in each band, in kcal, if it's all eaten as it grows.
 /// - `land.csv`: how much of each square is land.
 /// - `places.csv`: how many are in each square, by the end. x and z are in squares.
-/// - `herds.csv`: how big each herd is and where, in summer of each year, and in autumn when salmon that got up a river are
-///   there. `chunks` is how big the region is. For each animal, `feeds` is how much more of them there'd be in a day there,
+/// - `herds.csv`: how big each herd is and where, in summer of each year. `chunks` is how big the region is. For each animal, `feeds` is how much more of them there'd be in a day there,
 ///   `could` is the same if nothing had been eaten there, and `hunted` is how many are eaten.
 ///
 /// And if there are `trials`, which take some minutes:
@@ -63,7 +61,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let start = Instant::now();
     let mut populations = table(folder, "populations.csv", "day,animal,count,regions")?;
     let mut changes = table(folder, "changes.csv", "day,row,animal,count,grew,starved,eaten")?;
-    let mut herds = table(folder, "herds.csv", "day,animal,herd,size,x,z,upriver,chunks,feeds,could,hunted")?;
+    let mut herds = table(folder, "herds.csv", "day,animal,herd,size,x,z,chunks,feeds,could,hunted")?;
     let mut year = vec![Tally::none(); BANDS];
     let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
     write_land(folder, &world)?;
@@ -72,7 +70,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
             let regions = world.all.iter().filter(|r| r.has_any(k)).count();
             writeln!(populations, "{day},{},{:.0},{regions}", kind.name, world.count(k))?;
         }
-        if [HOME, UPRIVER].contains(&(day % YEAR_DAYS)) {
+        if day % YEAR_DAYS == HOME {
             write_herds(&mut herds, day, &world)?;
         }
         if day == years * YEAR_DAYS {
@@ -136,11 +134,10 @@ fn write_herds(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
         let mut full = region.clone();
         full.has[..FOOD].copy_from_slice(&region.full);
         let (could, hunted) = (full.feeds(herd.kind), feeds - good);
-        let upriver = u8::from(herd.kind == SALMON && world.upriver[herd.at()] == Some(0));
         let (name, tag, size) = (KINDS[herd.kind].name, herd.tag, herd.size);
         let (x, z) = (square % squares, square / squares);
         let rates = format!("{feeds:.4},{could:.4},{hunted:.4}");
-        writeln!(table, "{day},{name},{tag},{size:.0},{x},{z},{upriver},{chunks},{rates}")?;
+        writeln!(table, "{day},{name},{tag},{size:.0},{x},{z},{chunks},{rates}")?;
     }
     Ok(())
 }
@@ -212,18 +209,21 @@ fn try_hunt(folder: &Path, mut world: Regions) -> Result<()> {
 
 /// Every chunk of water that can be reached from one.
 fn lake_of(world: &Regions, from: usize) -> Vec<usize> {
-    let mut lake = vec![from];
-    let mut seen: std::collections::HashSet<_> = [from].into();
+    let mut lake = vec![(from, 0)];
+    let mut seen: std::collections::HashSet<_> = [(from, 0)].into();
     let mut next = 0;
     while next < lake.len() && lake.len() < LAKE.end {
-        for to in super::beside(lake[next]) {
-            if world.ways.can_swim(chunk(to)) && seen.insert(to) {
+        for to in super::spots_beside(&world.ways, true, lake[next]) {
+            if seen.insert(to) {
                 lake.push(to);
             }
         }
         next += 1;
     }
-    lake
+    let mut chunks: Vec<_> = lake.into_iter().map(|spot| spot.0).collect();
+    chunks.sort_unstable();
+    chunks.dedup();
+    chunks
 }
 
 fn fish_in(world: &mut Regions, lake: &[usize]) -> f32 {
