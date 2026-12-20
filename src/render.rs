@@ -34,6 +34,7 @@ use glam::{DVec2, IVec3, Mat4, Vec2, Vec3, Vec3Swizzles, Vec4};
 use half::f16;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::news::{Answer, Question};
@@ -79,7 +80,13 @@ const SPACE: wgpu::Color = wgpu::Color { r: 0.004, g: 0.006, b: 0.011, a: 1.0 };
 /// The most doors that swing at once.
 pub const DOORS: usize = 16;
 const MESH_THREADS: usize = 4;
-const MAX_MESHING: usize = 24;
+/// How many chunks may be asked for at once. They're made in that order, so what the player does waits for those before it,
+/// but the threads shouldn't run out before the next frame.
+const MAX_MESHING: usize = 3 * MESH_THREADS;
+/// How many of those may be drawn anew, so that there's always room for land that isn't drawn yet.
+const MAX_ANEW: usize = 2 * MESH_THREADS;
+/// How long changes in a chunk that isn't near add up before it's drawn anew once more, in seconds.
+const ADD_UP: f32 = 0.5;
 /// How much farther chunks may be shown than the frame before, in blocks, so that the change is gradual.
 const NEAR_GROWTH: f32 = 2.0;
 
@@ -463,6 +470,8 @@ pub struct Renderer {
     meshing: HashSet<ChunkPos>,
     /// Chunks whose mesh is out of date.
     stale: HashSet<ChunkPos>,
+    /// When chunks were last drawn anew, if that's not long ago.
+    drawn_anew: HashMap<ChunkPos, Instant>,
     breaking: Option<Breaking>,
     /// How much of the world's log of changes has been seen.
     log_seen: usize,
@@ -532,6 +541,7 @@ impl Renderer {
             near_settled: false,
             meshing: HashSet::new(),
             stale: HashSet::new(),
+            drawn_anew: HashMap::new(),
             breaking: None,
             log_seen: 0,
             meshes: start_meshing(),
@@ -551,6 +561,7 @@ impl Renderer {
         self.near_settled = false;
         self.meshing.clear();
         self.stale.clear();
+        self.drawn_anew.clear();
         self.log_seen = 0;
         self.breaking = None;
         // Meshes of the old world that are still being made go nowhere.
@@ -639,15 +650,19 @@ impl Renderer {
         }
         self.log_seen = world.log().len();
         self.stale.retain(|pos| self.chunks.contains_key(pos) || self.meshing.contains(pos));
+        self.drawn_anew.retain(|_, at| at.elapsed().as_secs_f32() < ADD_UP);
         // Nearest first, so that what the player does shows right away.
         let mut stale: Vec<_> = self.stale.iter().copied().collect();
         stale.sort_by_key(|pos| pos.distance_squared(here));
         for pos in stale {
+            let is_near = pos.distance_squared(here) <= 2;
             // One at a time, or an older mesh might arrive last.
             if !self.meshing.contains(&pos)
+                && may_draw_anew(is_near, self.meshing.len(), self.drawn_anew.contains_key(&pos))
                 && let Some(neighborhood) = Neighborhood::of(world, pos)
             {
                 self.stale.remove(&pos);
+                self.drawn_anew.insert(pos, Instant::now());
                 self.meshing.insert(pos);
                 self.meshes.ask((pos, Box::new(neighborhood)));
             }
@@ -1127,6 +1142,12 @@ fn bounds(chunk: ChunkPos, from: Vec3) -> (Vec3, Vec3) {
     (min.as_vec3(), (min + IVec3::new(SIZE, HEIGHT, SIZE)).as_vec3())
 }
 
+/// Whether a chunk that changed may be drawn anew yet, while so many are being drawn, and if it was drawn anew just before.
+/// Animals change more than there's time for, but where the player is never waits for that.
+fn may_draw_anew(is_near: bool, meshing: usize, just_was: bool) -> bool {
+    is_near || (meshing < MAX_ANEW && !just_was)
+}
+
 /// Start the threads that turn chunks into meshes.
 fn start_meshing() -> Meshing {
     Workers::new("meshes", MESH_THREADS, |(_, neighborhood): &MeshRequest| neighborhood.mesh())
@@ -1594,6 +1615,15 @@ impl<'a> PipelineMaker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_changes_far_away_waits_but_not_where_the_player_is() {
+        assert!(may_draw_anew(true, 10 * MAX_MESHING, true));
+        assert!(may_draw_anew(false, 0, false));
+        assert!(!may_draw_anew(false, 0, true), "changes add up first");
+        assert!(!may_draw_anew(false, MAX_ANEW, false));
+        const { assert!(MAX_ANEW < MAX_MESHING, "there's room for new land") };
+    }
 
     #[test]
     fn the_camera_goes_on_past_the_seam() {
