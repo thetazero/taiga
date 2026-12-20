@@ -28,9 +28,12 @@ pub enum Why {
     /// They died of anything else, as by a player.
     Killed,
     Tamed,
-    /// What becomes of eggs, which aren't among the animals until they've `Hatched`. `Found` ones came with a bird.
+    /// What becomes of eggs, which aren't among the animals until they've `Hatched`.
     Laid,
+    /// One that `Loaded` is still an egg.
     Found,
+    /// Their land isn't loaded anymore, so they're numbers.
+    Counted,
     /// They got too cold.
     Spoiled,
     /// Someone took them, or their nest broke.
@@ -38,7 +41,7 @@ pub enum Why {
 }
 
 impl Why {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Loaded,
         Self::Arrived,
         Self::Born,
@@ -54,6 +57,7 @@ impl Why {
         Self::Tamed,
         Self::Laid,
         Self::Found,
+        Self::Counted,
         Self::Spoiled,
         Self::Taken,
     ];
@@ -65,8 +69,9 @@ impl Why {
             Self::Hatched => (1, -1),
             Self::Unloaded | Self::Left | Self::Tamed => (-1, 0),
             Self::Starved | Self::Aged | Self::Froze | Self::Eaten | Self::Killed => (-1, 0),
-            Self::Laid | Self::Found => (0, 1),
-            Self::Spoiled | Self::Taken => (0, -1),
+            Self::Laid => (0, 1),
+            Self::Found => (-1, 1),
+            Self::Counted | Self::Spoiled | Self::Taken => (0, -1),
         }
     }
 
