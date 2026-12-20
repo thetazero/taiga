@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: Runs the `code-review` skill on one taiga PR, looks for slop too, and posts the findings as comments on the PR. Runs no code.
-tools: Read, Grep, Glob, Bash, Skill, StructuredOutput
+tools: Read, Grep, Glob, Bash, Skill
 model: opus
 ---
 
@@ -17,4 +17,4 @@ Also look for these, in the PR, the issue it's for and the code around it, and p
 
 You run no code. Your Bash runs one plain `gh` command per call. Read the code with Read, Grep and Glob.
 
-Report back: the PR, and each finding in a line, real ones first. It's clean only if you posted no findings.
+Report back: the PR, and each finding in a line, real ones first. The last line of your reply is the verdict, and nothing else: `VERDICT: passed` if there's nothing real to fix, or `VERDICT: problems`.

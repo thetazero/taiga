@@ -29,6 +29,9 @@ jobs:
       GH_REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    defaults:
+      run:
+        shell: bash # Fails if anything in a pipe does.
     steps:
       - name: Take the labels off
         run: gh pr edit "$PR" --remove-label "needs claude review" --remove-label "review passing"
@@ -53,14 +56,12 @@ jobs:
         timeout-minutes: 25
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        # No --json-schema for the verdict: code-review would then give its findings to that, and they'd be lost.
         run: |
           claude -p "Review PR #$PR. Its tree at the head commit is checked out under pr/, without its CLAUDE.md and .claude; the repository root is main." \
             --agent reviewer \
             --allowedTools 'Read,Grep,Glob,Skill,Bash(gh:*)' \
-            --output-format json \
-            --json-schema '{"type":"object","properties":{"report":{"type":"string"},"clean":{"type":"boolean","description":"true when the review found nothing real to fix"}},"required":["report","clean"]}' \
-            > result.json || { cat result.json; exit 1; }
-          jq -r '.structured_output.report // .result' result.json
+            | tee report.md
       - name: Say how it ended
         if: always()
         env:
@@ -69,11 +70,11 @@ jobs:
         run: |
           outcome=failed text="Claude's review [didn't finish]($RUN)."
           if [ "$OUTCOME" = success ]; then
-            case $(jq -r '.structured_output.clean' result.json) in
-              true)
+            case $(grep . report.md | tail -n 1) in
+              "VERDICT: passed")
                 outcome=passed text="Claude's review found nothing to fix."
                 gh pr edit "$PR" --add-label "review passing" ;;
-              false) outcome=problems text="Claude's review found problems: they're in its comments." ;;
+              "VERDICT: problems") outcome=problems text="Claude's review found problems: they're in its comments." ;;
             esac
           fi
           printf '%s\n\n<!-- vibrant:claude-review %s %s -->\n' "$text" "$outcome" "$HEAD_SHA" > comment.md
