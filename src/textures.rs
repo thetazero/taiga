@@ -855,9 +855,9 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Cabbage3 => ["", "", "", "  YYYY  ", " YYCCYY ", "YYCCCCYY", "YGYCCYGY", " GYYYYG "],
         RipeCabbage => ["", "  YCCY  ", " YCCCCY ", "YCCYCCCY", "CYCCCYCC", "YCCYCCYC", "GYCCCCYG", " GYYYYG "],
         FrozenCabbage => ["", "", "", "  KwwK  ", " KwwwwK ", "KwwKwwwK", "KkwwwwkK", " kKKKKk "],
-        ReedStubble => ["", "", "", "", "", "m   m M ", "mM mM m ", " M mM mM"],
+        ReedStubble => ["", "", "", "", "", "o   o G ", "oG gG o ", " G oG gG"],
         ShrubStubble => ["", "", "", "", "", "    b   ", " b bb b ", "  bb b  "],
-        SedgeStubble => ["", "", "", "", "", "", " t tt t ", "tt ttt t"],
+        SedgeStubble => ["", "", "", "", "", "", " B oB B ", "Bo BKB o"],
         Shrub => ["", "", "", "", "", " l   Ll ", "lLlLllLl", " llLlLl "],
         ThinBirchIcon => {
             ["  cccc  ", "  ccsc  ", "  cccc  ", "  bccc  ", "  cccc  ", "  ccbb  ", "  cccc  ", "  sccc  "]
