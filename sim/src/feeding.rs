@@ -16,8 +16,6 @@ const LEAVES: f32 = 2.0 * HAY;
 const BIRCH_BARK: f32 = 4.5;
 /// The bark and twigs of a tree.
 pub(crate) const TREE: f32 = BARK as f32 * BIRCH_BARK;
-/// How well fed an animal is that stands for others of its kind.
-const USUALLY_FED: f32 = 0.5;
 /// How much of what a grown one feeds a young one does that's too small to give any meat.
 const YOUNG_FEEDS: f32 = 0.3;
 
@@ -82,11 +80,6 @@ impl Kind {
             _ => of(&Life::default()),
         };
         if life.is_young() { YOUNG_FEEDS * grown } else { grown }
-    }
-
-    /// How much a grown one usually does.
-    pub(crate) fn usually_worth(self) -> f32 {
-        self.worth(&Life::default(), USUALLY_FED)
     }
 }
 

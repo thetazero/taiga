@@ -7,9 +7,8 @@ use crate::burrows::Burrow;
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::SIZE;
 use crate::drops::Drop;
-use crate::ecology::{AreaPos, Eaten, Roamer};
+use crate::ecology::AreaPos;
 use crate::food::{Batch, Hung, Stored};
-use crate::forage::Plant;
 use crate::generate::Species;
 use crate::heat::Water;
 use crate::ice::Melting;
@@ -148,11 +147,10 @@ impl Sim {
             "roamer" => {
                 let (name, rest) = rest.split_once(' ')?;
                 let [x, z, food, health, hibernating, age, id, mother] = numbers(rest)?[..] else { return None };
-                let (kind, pos, hibernating) = (Kind::named(name)?, Vec2::new(x, z), hibernating > 0.0);
                 let life = self.load_life(&saved(age, id, mother));
-                let roamer =
-                    Roamer { kind, pos: pos.into(), food, health, hibernating, life, near: None, carries: None };
-                self.animals.ecology.roamers.push(roamer);
+                let mut animal = Animal::at(Kind::named(name)?, Vec3::new(x, 0.0, z));
+                (animal.food, animal.health, animal.hibernating, animal.life) = (food, health, hibernating > 0.0, life);
+                self.load_roamer(animal);
             }
             "burrow" => {
                 let mut parts = rest.split(' ');
@@ -167,14 +165,10 @@ impl Sim {
                 self.animals.burrows.last_mut()?.dug.push((p, Block::named(&name)?));
             }
             "area" => {
-                let [x, z, greens, trees, snow, water, _, berries, tidbits] = numbers(rest)?[..] else { return None };
-                let eaten = Eaten { plants: [greens, berries, 0.0, 0.0, 0.0, 0.0], trees, water, tidbits };
-                self.animals.ecology.add_area(AreaPos::new(x as i32, z as i32), snow, eaten);
+                let [x, z, ..] = numbers(rest)?[..] else { return None };
+                self.animals.ecology.known.insert(AreaPos::new(x as i32, z as i32));
             }
-            "moss" => {
-                let [x, z, eaten] = numbers(rest)?[..] else { return None };
-                self.animals.ecology.add_eaten(AreaPos::new(x as i32, z as i32), Plant::Moss, eaten);
-            }
+            "moss" => {}
             "lodge" => {
                 let [x, y, z, out_x, out_z, pile] = numbers(rest)?[..] else { return None };
                 let (middle, out) =

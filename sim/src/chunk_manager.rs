@@ -385,7 +385,7 @@ impl Sim {
     /// Tell all who listen what happened to chunks.
     pub(crate) fn tell_of_chunks(&mut self) {
         let events = self.world.chunks.take_events();
-        let listeners: [&mut dyn ChunkListener; 1] = [&mut self.ways];
+        let listeners: [&mut dyn ChunkListener; 2] = [&mut self.ways, &mut self.populations];
         for listener in listeners {
             listener.hear(&events);
         }
@@ -527,7 +527,6 @@ mod tests {
         go(&mut world, AWAY);
         assert_eq!(known_of(&world, HERE), NOTHING);
         assert_eq!(known_of(&world, saved), [vec![], all]);
-        assert_eq!(world.forage.left_behind.len(), 2);
         // What's in it is found again.
         go(&mut world, HERE);
         let found = known_of(&world, saved)[0].clone();
@@ -570,7 +569,7 @@ mod tests {
         let mut world = made::load(&sim.save(), 1).unwrap().world;
         assert_eq!(known_of(&world, AWAY)[0], ["bitten"]);
         world.stream(&[HERE]);
-        assert_eq!((known_of(&world, AWAY), world.forage.left_behind.len()), (NOTHING, 1));
+        assert_eq!(known_of(&world, AWAY), NOTHING);
     }
 
     #[test]

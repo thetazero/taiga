@@ -3,9 +3,8 @@
 
 use crate::animals::{Animal, BACK_OFF, Kind, Quarry, Random, SEES_PREY};
 use crate::body::GAP;
-use crate::ecology::{Roamer, would_hunt};
+use crate::ecology::would_hunt;
 use crate::hands::march;
-use crate::players::Crowd;
 use crate::senses::Creature;
 use crate::{Block, Point, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
@@ -188,21 +187,18 @@ impl Sim {
     }
 
     /// One that lives in a cave near the players, if that's loaded, and none of them would see it turn up.
-    pub(crate) fn cave_comes(&mut self, r: &Roamer, near: f32, players: &Crowd) -> Option<Animal> {
-        if players.distance(r.pos) > near {
-            return None;
-        }
-        let (x, z) = (r.pos.x.floor() as i32 - ABOUT, r.pos.z.floor() as i32 - ABOUT);
+    pub(crate) fn cave_comes(&mut self, like: &Animal) -> Option<Animal> {
+        let (x, z) = (like.pos.x.floor() as i32 - ABOUT, like.pos.z.floor() as i32 - ABOUT);
         let floors = self.world.land.terrain.cave_floors(x, z, 2 * ABOUT + 1);
         let random = &mut self.animals.random;
         let floor = floors.get((random.next() * floors.len() as f32) as usize)?.at;
         let yaw = random.between(0.0, TAU);
         // It may have been filled in, or dug away.
         let is_open = !self.world.stops_birds(floor) && self.world.stops_birds(floor - IVec3::Y);
-        let cell = if r.kind == Kind::Bat { self.world.ceiling(floor + IVec3::Y)? } else { floor };
-        let mut new = Animal::at(r.kind, cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        (new.life, new.yaw, new.heading) = (r.life, yaw, yaw);
-        if r.kind == Kind::Bat {
+        let cell = if like.kind == Kind::Bat { self.world.ceiling(floor + IVec3::Y)? } else { floor };
+        let mut new = Animal::at(like.kind, cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
+        (new.life, new.yaw, new.heading) = (like.life, yaw, yaw);
+        if like.kind == Kind::Bat {
             new.pos = new.hung_in(cell) + Vec3::Y * GAP;
             new.previous_pos = new.pos;
         }

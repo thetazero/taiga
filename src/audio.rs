@@ -415,9 +415,12 @@ fn woods(library: &Library, kind: Kind, time: f64, walks: bool) -> Vec<[f32; 2]>
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     };
+    // It takes a while until the land has its animals.
+    while sim.populations.regions().is_none() {
+        settle(&mut sim);
+    }
     settle(&mut sim);
-    let all = &sim.animals.ecology.roamers;
-    let birds: Vec<_> = all.iter().filter(|r| r.kind == kind).map(|r| r.pos).collect();
+    let birds: Vec<_> = sim.animals.all.iter().filter(|a| a.kind == kind).map(|a| a.pos.xz()).collect();
     let near = |p: &Flat| birds.iter().filter(|b| b.distance(*p) < 60.0).count();
     if let Some(there) = birds.iter().copied().max_by_key(near) {
         sim.player.pos = sim.world.prepare(there.x.floor() as i32, there.z.floor() as i32);

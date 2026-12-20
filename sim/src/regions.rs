@@ -16,8 +16,10 @@
 //! water that touches it.
 
 pub mod herds;
-mod kinds;
+mod kept;
+pub(crate) mod kinds;
 mod lie;
+pub mod real;
 pub mod record;
 
 pub use kinds::{FOODS, KINDS, Kind};
@@ -25,7 +27,7 @@ pub use kinds::{FOODS, KINDS, Kind};
 use crate::animals::Random;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::{Weather, YEAR, latitude_warmth};
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, Ways};
 use crate::{DAY, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS};
@@ -36,7 +38,7 @@ const _: () = assert!(CHUNKS % SIDE == 0);
 
 pub const YEAR_DAYS: usize = (YEAR / DAY) as usize;
 /// How many steps a day is worked out in.
-const STEPS: usize = 8;
+pub(crate) const STEPS: usize = 8;
 const STEP: f32 = 1.0 / STEPS as f32;
 /// How many days of summer it takes for a food source to grow as much as there can be of it, and how many a year has, about.
 const GROWS_BACK: f32 = 8.0;
@@ -74,6 +76,10 @@ pub struct Region {
     /// If it's land: the same for those that fly, which get over water, and the water that touches it.
     around: Vec<(u32, u32)>,
     waters: Vec<u32>,
+    /// How many of its chunks are loaded, so that what's in them is real and none of these numbers: see `real`.
+    real: u32,
+    /// How much each kind likes all others together.
+    room: [f32; KINDS.len()],
 }
 
 #[derive(Clone)]
@@ -92,6 +98,12 @@ pub struct Regions {
     next_tag: u32,
     random: Random,
     pub day: usize,
+    /// How many steps passed while it was played.
+    steps: usize,
+    /// The chunks that are loaded: see `real`.
+    real: HashSet<usize>,
+    /// The first chunk of each of `all`.
+    firsts: Vec<u32>,
     /// What became of animals since this was last taken, for each band of `BAND` rows of squares.
     tallies: Vec<Tally>,
 }
@@ -175,7 +187,14 @@ fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Ve
 impl Regions {
     /// Those of a new world.
     pub fn new(land: &Land) -> Self {
-        Self::settled(land.seed, lie::Survey::of(land, |_| ()))
+        Self::on(land, |_| ())
+    }
+
+    /// Those of a new world, once `see` has changed where animals can go.
+    pub fn on(land: &Land, see: impl FnOnce(&mut Ways)) -> Self {
+        let mut survey = lie::Survey::kept(land, |_| ());
+        see(&mut survey.ways);
+        Self::settled(land.seed, survey)
     }
 
     /// Those of a new world that's like this.
@@ -193,7 +212,7 @@ impl Regions {
     }
 
     /// Without any animals, where each food grows this well in each chunk.
-    fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
+    pub(crate) fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
         let mut regions = Self::empty(ways.clone(), fits);
         regions.split(ways);
         regions
@@ -212,6 +231,9 @@ impl Regions {
             next_tag: 0,
             random: Random(1),
             day: 0,
+            steps: 0,
+            real: HashSet::default(),
+            firsts: Vec::new(),
             tallies: vec![Tally::none(); BANDS],
         }
     }
@@ -250,6 +272,7 @@ impl Regions {
         self.find_around();
         self.find_waters();
         self.find_upriver();
+        self.count_real();
     }
 
     /// Those that fly get to all land in the squares beside theirs, and in their own.
@@ -350,31 +373,53 @@ impl Regions {
         self.all.iter().filter(|r| r.has_any(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
+    /// The same with the rest of those of which there's less than one, which is only good for telling whether any got lost.
+    pub fn count_all(&self, kind: usize) -> f64 {
+        self.all.iter().filter(|r| r.suits(kind)).map(|r| f64::from(r.count(kind))).sum()
+    }
+
     /// Let a day pass.
     pub fn pass(&mut self) {
         let day = self.day % YEAR_DAYS;
-        for _ in 0..STEPS {
-            self.fish_from_land(false);
-            let grows = &self.grows;
-            let threads = self.all.len().div_ceil(THREADS).max(1);
-            let tallies: Vec<_> = std::thread::scope(|scope| {
-                let some = self.all.chunks_mut(threads).map(|some| {
-                    scope.spawn(move || {
-                        let mut tallies = vec![Tally::none(); BANDS];
-                        for region in some {
-                            region.pass(grows[region.row()][day], &mut tallies[region.row() / BAND]);
-                        }
-                        tallies
-                    })
-                });
-                some.collect::<Vec<_>>().into_iter().map(|t| t.join().expect("it's only sums")).collect()
-            });
-            tallies.iter().for_each(|some| self.tallies.iter_mut().zip(some).for_each(|(all, some)| all.add(some)));
-            self.fish_from_land(true);
-            self.flow();
+        (0..STEPS).for_each(|_| self.live(day));
+        self.end_day();
+    }
+
+    /// Let one of the `STEPS` of a day pass, up to this time.
+    pub fn pass_step(&mut self, time: f64) {
+        self.live((time.rem_euclid(YEAR) / DAY) as usize % YEAR_DAYS);
+        self.steps += 1;
+        if self.steps.is_multiple_of(STEPS) {
+            self.day = (time / DAY) as usize;
+            self.move_herds();
         }
+    }
+
+    fn end_day(&mut self) {
         self.day += 1;
         self.move_herds();
+    }
+
+    /// What happens in a step, on a day of the year.
+    fn live(&mut self, day: usize) {
+        self.fish_from_land(false);
+        let grows = &self.grows;
+        let threads = self.all.len().div_ceil(THREADS).max(1);
+        let tallies: Vec<_> = std::thread::scope(|scope| {
+            let some = self.all.chunks_mut(threads).map(|some| {
+                scope.spawn(move || {
+                    let mut tallies = vec![Tally::none(); BANDS];
+                    for region in some {
+                        region.pass(grows[region.row()][day], &mut tallies[region.row() / BAND]);
+                    }
+                    tallies
+                })
+            });
+            some.collect::<Vec<_>>().into_iter().map(|t| t.join().expect("it's only sums")).collect()
+        });
+        tallies.iter().for_each(|some| self.tallies.iter_mut().zip(some).for_each(|(all, some)| all.add(some)));
+        self.fish_from_land(true);
+        self.flow();
     }
 
     /// Those on land find the fish in the water that touches it, as if they were spread over both. Before they eat, that's
@@ -442,6 +487,8 @@ impl Region {
             beside: Vec::new(),
             around: Vec::new(),
             waters: Vec::new(),
+            real: 0,
+            room: [0.0; KINDS.len()],
         }
     }
 
@@ -516,7 +563,12 @@ impl Region {
 
     /// How much there is of a food source or a kind of animal, per chunk. Less than one animal is none.
     fn per_chunk(&self, what: usize) -> f32 {
-        if what >= FOOD && self.has[what] < 1.0 { 0.0 } else { self.has[what] / self.size as f32 }
+        if what >= FOOD && self.has[what] < 1.0 { 0.0 } else { self.has[what] / self.spread(what) }
+    }
+
+    /// Over how many chunks that is: loaded ones have none of its animals.
+    fn spread(&self, what: usize) -> f32 {
+        if what >= FOOD { (self.size - self.real).max(1) as f32 } else { self.size as f32 }
     }
 
     /// How much one of a kind finds to eat in a day here, in kcal.
@@ -561,7 +613,7 @@ impl Region {
                 let there = if what >= FOOD && before[what] < 1.0 { 0.0 } else { before[what] };
                 // There's no more than that.
                 let eaten =
-                    (well * there / self.size as f32 * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
+                    (well * there / self.spread(what) * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
                 ate += eaten * kcal(what);
                 tally.ate[k][what] += f64::from(eaten * kcal(what));

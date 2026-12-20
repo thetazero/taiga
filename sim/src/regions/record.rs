@@ -53,7 +53,12 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()> {
     std::fs::create_dir_all(folder)?;
     let start = Instant::now();
-    let mut world = Regions::settled(seed, survey(seed));
+    let mut world = Regions::settled(
+        seed,
+        Survey::kept(&Land::new(seed), |what| {
+            println!("found the {what}, after {:.1} s", start.elapsed().as_secs_f32());
+        }),
+    );
     println!("{} regions, after {:.1} s", world.all.len(), start.elapsed().as_secs_f32());
     let start = Instant::now();
     let mut populations = table(folder, "populations.csv", "day,animal,count,regions")?;
@@ -110,20 +115,6 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     try_hunt(folder, world.clone())?;
     try_refill(folder, world.clone())?;
     try_lake(folder, world)
-}
-
-/// What a world is like, kept in a file among those that aren't needed for long, as it takes a while to find out.
-fn survey(seed: u32) -> Survey {
-    let (land, file) = (Land::new(seed), std::env::temp_dir().join(format!("taiga-survey-{seed}")));
-    if let Some(survey) = std::fs::read(&file).ok().and_then(|bytes| Survey::from_bytes(&bytes, &land)) {
-        return survey;
-    }
-    let start = Instant::now();
-    let survey = Survey::of(&land, |what| println!("found the {what}, after {:.1} s", start.elapsed().as_secs_f32()));
-    if let Err(e) = std::fs::write(&file, survey.to_bytes()) {
-        println!("it will take as long the next time: {e}");
-    }
-    survey
 }
 
 fn write_eaten(table: &mut Table, year: usize, row: usize, tally: &Tally) -> Result<()> {

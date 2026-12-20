@@ -1,8 +1,8 @@
 //! Tame deer give milk, into a pot or a bucket. They make it of what they eat, as long as they have young that aren't
 //! grown. It's to drink, or in a fire it becomes cheese, which keeps.
 
+use crate::animals::Animal;
 use crate::animals::Kind;
-use crate::ecology::Roamer;
 use crate::hash::HashSet;
 use crate::sound::Material;
 use crate::{Block, Item, Sim, Sound};
@@ -84,11 +84,11 @@ impl Kind {
 }
 
 /// Let tame ones that have young make milk for this many days. What wild ones make, their young drink.
-pub(crate) fn make(roamers: &mut [Roamer], days: f32) {
+pub(crate) fn make(all: &mut [&mut Animal], days: f32) {
     let nursed: HashSet<u32> =
-        roamers.iter().filter(|r| r.life.is_young() && r.health > 0.0).map(|r| r.life.mother).collect();
-    for r in roamers.iter_mut().filter(|r| r.kind.gives_milk() && r.life.tame && r.life.id > 0) {
-        if r.food > FED && !r.life.is_young() && nursed.contains(&r.life.id) {
+        all.iter().filter(|r| r.life.is_young() && r.health > 0.0).map(|r| r.life.mother).collect();
+    for r in all.iter_mut().filter(|r| r.kind.gives_milk() && r.life.tame && r.life.id > 0) {
+        if !r.is_dead() && r.food > FED && !r.life.is_young() && nursed.contains(&r.life.id) {
             let made = (A_DAY * days).min(1.0 - r.life.milk).max(0.0);
             r.life.milk += made;
             r.food -= made * COSTS;
@@ -128,26 +128,18 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::young::Life;
-    use glam::Vec2;
+    use glam::Vec3;
 
     /// How much milk a deer has after a day, and how much less food.
     fn after_a_day(food: f32, tame: bool) -> (f32, f32) {
         let deer = |life, food| {
-            let kind = Kind::Deer;
-            Roamer {
-                kind,
-                pos: Vec2::ZERO.into(),
-                food,
-                health: 1.0,
-                hibernating: false,
-                life,
-                near: None,
-                carries: None,
-            }
+            let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
+            (deer.life, deer.food, deer.health) = (life, food, 1.0);
+            deer
         };
         let mother = deer(Life { id: 1, tame, ..Life::default() }, food);
         let mut all = [mother, deer(Life { age: 0.0, mother: 1, tame, ..Life::default() }, 0.9)];
-        (0..40).for_each(|_| make(&mut all, 1.0 / 32.0));
+        (0..40).for_each(|_| make(&mut all.iter_mut().collect::<Vec<_>>(), 1.0 / 32.0));
         assert_eq!(all[1].life.milk, 0.0);
         (all[0].life.milk, food - all[0].food)
     }
@@ -163,23 +155,15 @@ mod tests {
     #[test]
     fn only_those_with_young_that_live_make_milk() {
         let deer = |life, health| {
-            let kind = Kind::Deer;
-            Roamer {
-                kind,
-                pos: Vec2::ZERO.into(),
-                food: 0.9,
-                health,
-                hibernating: false,
-                life,
-                near: None,
-                carries: None,
-            }
+            let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
+            (deer.life, deer.food, deer.health) = (life, 0.9, health);
+            deer
         };
         let mother = deer(Life { id: 1, tame: true, ..Life::default() }, 1.0);
         let fawn = |mother, health| deer(Life { age: 0.0, mother, tame: true, ..Life::default() }, health);
         for (young, makes) in [(fawn(1, 1.0), true), (fawn(2, 1.0), false), (fawn(1, 0.0), false)] {
             let mut all = [mother.clone(), young];
-            make(&mut all, 0.1);
+            make(&mut all.iter_mut().collect::<Vec<_>>(), 0.1);
             assert_eq!(all[0].life.milk > 0.0, makes);
         }
     }

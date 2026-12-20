@@ -150,7 +150,7 @@ fn geese_come_back_to_land_on_water() {
     sim.add_flock(goal + Vec3::new(20.0, 45.0, 180.0), 6, false, Some(goal));
     // They're not lost if it's saved meanwhile.
     let save = sim.save();
-    assert_eq!(save.state.roamers.iter().filter(|r| r.kind == "goose").count(), 6);
+    assert_eq!(save.state.animals.iter().filter(|a| a.kind == "goose").count(), 6);
     let landed = (0..40 * 60).any(|_| {
         tick(&mut sim, 1);
         geese(&sim).filter(|a| is_afloat(&sim, a)).count() == 6

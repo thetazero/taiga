@@ -9,11 +9,10 @@ use crate::animals::{Animal, Biter, Kind, Random, is_clear};
 use crate::body::{Body, cells_between};
 use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
-use crate::ecology::{Roamer, would_hunt};
+use crate::ecology::would_hunt;
 use crate::hash::HashMap;
 use crate::heat::SIDES;
 use crate::places::PlaceSet;
-use crate::players::Crowd;
 use crate::senses::{Creature, Foe};
 use crate::sound::Material;
 use crate::torus::near;
@@ -220,11 +219,6 @@ impl Animal {
     /// How it's turned, if it's a spider: its back is up, and it faces along -z.
     pub fn clings_as(&self) -> Quat {
         Quat::from_rotation_arc(Vec3::Y, self.crawl.up.normalize_or(Vec3::Y)) * Quat::from_rotation_y(-self.yaw)
-    }
-
-    /// Where it goes back to, if it's a spider.
-    pub(crate) fn nest(&self) -> Option<Point> {
-        self.crawl.home.map(|home| Point::from(home.as_vec3() + 0.5))
     }
 
     /// Whether it's after someone.
@@ -474,11 +468,8 @@ impl Sim {
 
     /// One that lives near the players, if it's in the part of the caves that's loaded, and none of them would see it turn
     /// up.
-    pub(crate) fn spider_comes(&mut self, r: &Roamer, near: f32, players: &Crowd) -> Option<Animal> {
-        if players.distance(r.pos) > near {
-            return None;
-        }
-        let nest = self.world.land.nest_near(r.pos, LEAVES)?;
+    pub(crate) fn spider_comes(&mut self, new: &Animal) -> Option<Animal> {
+        let nest = self.world.land.nest_near(new.pos.xz(), LEAVES)?;
         let random = &mut self.animals.random;
         let steps = random.between(0.0, 14.0) as usize;
         let open = (0..8).map(|y| nest.at + IVec3::Y * y).find(|&p| self.world.toll(p, false).is_some())?;
@@ -487,7 +478,7 @@ impl Sim {
         if self.would_see(middle) {
             return None;
         }
-        let mut spider = put_at(&self.world, at, Vec3::Y, r.life);
+        let mut spider = put_at(&self.world, at, Vec3::Y, new.life);
         spider.crawl.home = Some(nest.at);
         spider.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
         Some(spider)
