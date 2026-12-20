@@ -9,7 +9,7 @@ use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
 use crate::dragons::is_lair;
 use crate::hash::{HashMap, HashSet};
 use crate::lodges::{Lodges, Search};
-use crate::nests::{Egg, HATCHES, Nest};
+use crate::nests::{Egg, Nest};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
 use crate::species::{Food, Site};
@@ -65,10 +65,6 @@ const TURNS_IN: f64 = 1.0;
 const USUALLY_FAT: f32 = 0.9;
 /// How near a grown bird is that a chick without a mother follows, in blocks.
 const TAKES_TO: f32 = 16.0;
-/// How many birds that turn up have eggs, while they lay any, and how many those have at most. That's about as many eggs
-/// as they lay in the time those take to hatch.
-const USUALLY_NESTS: f32 = 0.05;
-const USUALLY_LAID: f32 = 3.0;
 /// How much of what they'd need otherwise kinds that hibernate use up in autumn, when they live off what they hoarded.
 const HOARD: f32 = 0.6;
 /// With how little food left they get up early.
@@ -192,6 +188,13 @@ pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> 
 fn breeds(kind: Kind, time: f64) -> bool {
     let day = day_of_year(time);
     day > 19.8 || (day < 4.5 && !kind.species().young.spring_only)
+}
+
+/// How many of the birds on land that loads are still eggs: as many as were laid in the time those take to hatch, if there
+/// are this many more of them in a day for each there is.
+pub(crate) fn unhatched(kind: Kind, grows: f32, time: f64) -> f32 {
+    let lays = kind.nests().is_some_and(|site| site != Site::Lair) && breeds(kind, time);
+    if lays { grows.max(0.0) * (kind.species().young.hatches / DAY) as f32 } else { 0.0 }
 }
 
 /// How easily an animal finds a food of which this much is left, of all there can be: 0 to 1.
@@ -527,23 +530,47 @@ impl Ecology {
             if !tame && kind.nests().is_some() {
                 self.tally.note(kind, Why::Laid);
             }
-            match (kind.nests(), nest) {
-                (None, _) => {
+            match kind.nests() {
+                None => {
                     born.push(Newborn { kind, pos, life: Life { age: 0.0, id: 0, mother: id, tame, milk: 0.0 } });
                 }
-                (Some(_), Some(i)) => self.nests[i].eggs.push(Egg::of(tame)),
-                (Some(site), None) => {
+                Some(site) => {
                     // Dragons may be out to hunt.
                     let lair = mother.lair.filter(|_| site == Site::Lair).map_or(pos, |l| l.middle().xz());
-                    self.nests.push(Nest { eggs: vec![Egg::of(tame)], ..Nest::new(kind, id, lair) });
+                    self.lay(kind, id, lair, Egg::of(tame));
                 }
             }
         }
         born
     }
 
+    /// Put an egg in the nest of a bird, or in a new one here if it has none.
+    fn lay(&mut self, kind: Kind, mother: u32, at: Flat, egg: Egg) {
+        match self.nests.iter_mut().find(|n| n.mother == mother) {
+            Some(nest) => nest.eggs.push(egg),
+            None => self.nests.push(Nest { eggs: vec![egg], ..Nest::new(kind, mother, at) }),
+        }
+    }
+
+    /// A bird on land that loaded is an egg, which was laid some time ago, in the nest of the nearest wild one of its kind
+    /// that has room for it. Returns whether there's any.
+    pub(crate) fn lay_among(&mut self, all: &mut [Animal], kind: Kind, at: Flat) -> bool {
+        let far = |a: &Animal| a.pos.xz().distance(at);
+        let has_room = |id: u32| {
+            let its = self.nests.iter().find(|n| id > 0 && n.mother == id);
+            its.is_none_or(|n| n.eggs.len() < kind.clutch().into())
+        };
+        let nests = |a: &Animal| a.kind == kind && !a.life.tame && !a.is_young() && !a.is_dead();
+        let near = all.iter_mut().filter(|a| nests(a) && far(a) < AREA && has_room(a.life.id));
+        let Some(mother) = near.min_by(|a, b| far(a).total_cmp(&far(b))) else { return false };
+        let egg = Egg::warmed(kind.species().young.hatches * f64::from(self.random.next()));
+        let id = self.name(&mut mother.life);
+        self.lay(kind, id, mother.pos.xz(), egg);
+        true
+    }
+
     /// Eggs hatch once they were kept warm for long enough: see `nests`. On land that isn't loaded, nothing becomes of
-    /// them. What's left of empty nests is gone after winter, if their birds are.
+    /// those that are still there. What's left of empty nests is gone after winter, if their birds are.
     fn hatch(&mut self, all: &mut [&mut Animal], around: &Around, time: f64) -> Vec<Newborn> {
         let mothers: HashSet<u32> = all.iter().map(|a| a.life.id).filter(|&id| id > 0).collect();
         let mut born = Vec::new();
@@ -565,7 +592,7 @@ impl Ecology {
             }
         }
         if season(time) == Season::Winter {
-            let lasts = |n: &Nest| (!n.eggs.is_empty() && lives(n)) || mothers.contains(&n.mother);
+            let lasts = |n: &Nest| !n.eggs.is_empty() || mothers.contains(&n.mother);
             let left = self.nests.extract_if(.., |n| !lasts(n));
             self.old_nests.extend(left.filter_map(|n| n.place));
         }
@@ -583,7 +610,7 @@ impl Ecology {
         near.min_by(|a, b| far(a).total_cmp(&far(b))).map_or(0, |bird| self.name(&mut bird.life))
     }
 
-    /// Give a bird that turned up a nest, while they lay: one near it that nobody has, or else some have a new one.
+    /// Give a bird that turned up a nest near it that nobody has, while they lay.
     pub(crate) fn give_nest(&mut self, bird: &mut Animal, all: &[Animal], time: f64) {
         let kind = bird.kind;
         if !matches!(kind.nests(), Some(site) if site != Site::Lair) || !breeds(kind, time) {
@@ -594,12 +621,6 @@ impl Ecology {
         let free = self.nests.iter().position(|n| n.kind == kind && n.pos.distance(at) < AREA && !is_had(n.mother));
         if let Some(i) = free {
             self.nests[i].mother = self.name(&mut bird.life);
-        } else if self.random.next() < USUALLY_NESTS {
-            let mut nest = Nest::new(kind, self.name(&mut bird.life), at);
-            let count = 1 + (self.random.next() * USUALLY_LAID) as usize;
-            nest.eggs = (0..count).map(|_| Egg::warmed(HATCHES * f64::from(self.random.next()))).collect();
-            self.tally.note_some(kind, Why::Found, count);
-            self.nests.push(nest);
         }
     }
 }
@@ -657,6 +678,7 @@ mod tests {
     use super::*;
     use crate::climate::{AUTUMN, SPRING};
     use crate::made;
+    use crate::nests::HATCHES;
 
     const SUMMER: f64 = 20.5 * DAY;
 
@@ -825,7 +847,34 @@ mod tests {
             e.give_nest(&mut bird, &had, SUMMER);
             had.push(bird);
         }
-        assert_eq!(e.nests[0].mother, had[0].life.id);
-        assert!((4..25).contains(&e.nests.len()), "{}", e.nests.len());
+        assert_eq!((e.nests.len(), e.nests[0].mother), (1, had[0].life.id));
+    }
+
+    #[test]
+    fn as_many_birds_are_eggs_as_were_laid_in_the_time_those_take_to_hatch() {
+        assert!((unhatched(Kind::Jay, 0.07, SUMMER) - 0.0875).abs() < 1e-6);
+        assert_eq!(unhatched(Kind::Jay, -0.06, SUMMER), 0.0, "they starve");
+        assert_eq!(unhatched(Kind::Jay, 0.07, WINTER), 0.0);
+        assert_eq!(unhatched(Kind::Hare, 0.07, SUMMER), 0.0);
+    }
+
+    #[test]
+    fn eggs_on_land_that_loads_are_in_nests_of_wild_birds_near_them() {
+        let mut e = Ecology::on(made::land(1));
+        let here = Flat::from(Vec2::ZERO);
+        let grown = Life::default();
+        let mut others = vec![
+            one(Kind::Jay, 0.8, Life { tame: true, ..grown }),
+            one(Kind::Jay, 0.8, Life { age: 1.0, ..grown }),
+            one(Kind::Robin, 0.8, grown),
+        ];
+        assert!(!e.lay_among(&mut others, Kind::Jay, here), "none of them would");
+        let mut jay = vec![one(Kind::Jay, 0.8, grown)];
+        assert!(!e.lay_among(&mut jay, Kind::Jay, Vec2::new(AREA + 1.0, 0.0).into()), "it's too far off");
+        let clutch = usize::from(Kind::Jay.clutch());
+        let laid = (0..clutch + 2).filter(|_| e.lay_among(&mut jay, Kind::Jay, here)).count();
+        assert_eq!((laid, e.nests.len(), e.nests[0].birds()), (clutch, 1, clutch));
+        assert!(jay[0].life.id > 0 && e.nests[0].mother == jay[0].life.id);
+        assert!(e.nests[0].eggs.iter().all(|egg| (0.0..HATCHES).contains(&egg.warmed)));
     }
 }
