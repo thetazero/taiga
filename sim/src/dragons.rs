@@ -43,9 +43,9 @@ const GROWS: f32 = 30.0;
 /// Smaller ones than this fit in caves.
 pub(crate) const ROOMY: f32 = 1.5;
 
-/// How far from its lair one hunts, in blocks, and how far from a place it sees prey.
+/// How far from its lair one hunts, in blocks, and how far off it goes for prey.
 pub(crate) const RANGE: f32 = 600.0;
-const SEES: f32 = 60.0;
+const HUNTS: f32 = 60.0;
 /// Who comes this close to its lair is attacked, and who comes this close is roared at, in blocks.
 const GUARDS: f32 = 26.0;
 const WARNS: f32 = 42.0;
@@ -442,7 +442,7 @@ impl Sim {
         &mut self,
         dragon: &mut Animal,
         others: &[Creature],
-        prey: &[(usize, Point)],
+        prey: &[Creature],
         rivals: &[Rival],
     ) -> Vec<(usize, f32)> {
         let lair = self.lair_of(dragon);
@@ -466,8 +466,8 @@ impl Sim {
                 && rivals.iter().any(|r| r.at == c.pos && (r.life == dragon.life || r.is_family(&dragon.life)))
         };
         let minds = |c: &Creature, far: f32| {
-            let is_near = c.pos.distance(home) < far && c.pos.distance(dragon.pos) < far + SEES;
-            is_near && !is_family(c) && self.notices(dragon, c.seen_at, c.noise)
+            let is_near = c.pos.distance(home) < far && c.pos.distance(dragon.pos) < far + HUNTS;
+            is_near && !is_family(c) && dragon.listens_for(c)
         };
         let intruder = dragon.nearest(others, |c| minds(c, GUARDS));
         let comer = if dragon.asleep { None } else { dragon.nearest(others, |c| minds(c, WARNS)) };
@@ -538,14 +538,12 @@ impl Sim {
         Vec::new()
     }
 
-    /// The closest that it would eat, of what it sees. It doesn't wait for anyone who hides.
-    fn game_of(&self, dragon: &Animal, others: &[Creature], prey: &[(usize, Point)]) -> Option<Target> {
+    /// The closest that it would eat, of what it notices, and gets at from the air. It doesn't wait over a roof.
+    fn game_of(&self, dragon: &mut Animal, others: &[Creature], prey: &[Creature]) -> Option<Target> {
         let from = dragon.middle();
-        let players = others.iter().filter(|c| c.as_player().is_some()).map(Target::of);
-        let animals = prey.iter().map(|&(i, at)| Target { who: Who::Animal(0), index: Some(i), at, lost: false });
-        let near = players.chain(animals).filter(|t| t.at.distance(from) < SEES && self.notices(dragon, t.at, 0.0));
-        let near = near.filter(|t| is_clear(&self.world, from, t.at));
-        near.min_by(|a, b| a.at.distance(from).total_cmp(&b.at.distance(from)))
+        let players = others.iter().filter(|c| c.as_player().is_some());
+        let nearest = dragon.picks(players.chain(prey), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
+        nearest.map(Target::of)
     }
 
     /// Get somewhere, out of its cave first, or back into it.
@@ -1062,7 +1060,9 @@ mod tests {
         let mut sim = crate::made::sim(1, 3);
         sim.animals.spawning = true;
         let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::X * 20.0);
-        (dragon.food, dragon.life) = (0.7, Life::aged(LIVES / 2.0));
+        (dragon.food, dragon.life) = (1.0, Life::aged(LIVES / 2.0));
+        // It stays at home, as it's fed.
+        dragon.lair = Some(Lair { at: dragon.pos.floor().as_ivec3(), mouth: None, age: 0.0 });
         sim.animals.ecology.dragons = vec![dragon];
         let wait = |sim: &mut Sim| {
             (0..240).for_each(|_| sim.tick(&crate::Input::default()));

@@ -42,8 +42,7 @@ const CALLS: (f32, f32) = (8.0, 30.0);
 const RAPTOR_CALLS: (f32, f32) = (10.0, 45.0);
 /// The most seconds until a bird that just turned up first calls.
 pub(crate) const UNTIL_CALL: f32 = 20.0;
-/// How far off jays see danger, and how far off their scream alarms others, in blocks.
-const SEES: f32 = 20.0;
+/// How far off a jay's scream alarms others, in blocks.
 const ALARMS: f32 = 30.0;
 /// Seconds that it alarms them for.
 const ALARMED: f32 = 5.0;
@@ -55,8 +54,7 @@ const USED_TO: f32 = 120.0;
 const COLD: f32 = -5.0;
 /// How far under the top of the snow they are, in blocks: it has to be that deep.
 const UNDER: f32 = 0.75;
-/// How near the player and wolves make them burst out, in blocks, and how near the player they don't go to sleep.
-const BURSTS: f32 = 4.0;
+/// How near the player they don't go to sleep there, in blocks.
 const SHUNS: f32 = 10.0;
 
 /// How much shorter a songbird stays in one place than others.
@@ -150,12 +148,6 @@ impl World {
             let from = from + half * Vec3::new(side(1), side(2), side(4));
             !march(from, direction, distance).any(|s| self.stops_birds(s.pos))
         })
-    }
-
-    /// Whether a bird sees something: leaves don't keep it from that either.
-    pub(crate) fn bird_sees(&self, from: Point, to: Point) -> bool {
-        let distance = from.distance(to);
-        distance < SEES && !march(from, (to - from).normalize_or_zero(), distance).any(|s| self.stops_birds(s.pos))
     }
 
     pub(crate) fn is_aloft(&self, pos: Point) -> bool {
@@ -493,10 +485,7 @@ impl Sim {
         }
         let aloft = self.world.is_aloft(bird.pos);
         let under_snow = self.world.is_under_snow(bird);
-        let threat = match under_snow {
-            true => bird.nearest(threats, |c| c.pos.distance(bird.pos) < BURSTS),
-            false => bird.hears_any(threats, bird.hears()),
-        };
+        let threat = bird.hears_any(threats);
         if let Some(threat) = threat {
             bird.flees_from = threat.pos;
         }
@@ -594,27 +583,31 @@ impl Sim {
         }
     }
 
-    /// A jay screams if it sees one of `hunters`, a player, or one of `sitting`, which are birds of prey.
-    pub(crate) fn keep_watch(&mut self, jay: &mut Animal, hunters: &[Point], sitting: &[Point]) {
+    /// A jay screams if it notices one of `hunters`, a player, or one of `sitting`, which are birds of prey.
+    pub(crate) fn keep_watch(
+        &mut self,
+        jay: &mut Animal,
+        hunters: &[Creature],
+        players: &[Creature],
+        sitting: &[Creature],
+    ) {
         jay.until_scream = jay.until_scream.map(|t| t - TICK);
         if jay.asleep {
             return;
         }
-        let eye = jay.middle();
         let mut danger = None;
-        let players: Vec<_> = self.those_up().map(|p| p.player.eye(1.0)).collect();
-        for (i, calm) in [(2, sitting), (1, &players[..])] {
-            if let Some(seen) = calm.iter().copied().find(|c| self.world.bird_sees(eye, *c)) {
+        for (i, calm) in [(2, sitting), (1, players)] {
+            if let Some(noticed) = calm.iter().find(|c| jay.listens_for(c)) {
                 if jay.until_scream[i] <= 0.0 {
-                    danger = Some(seen);
+                    danger = Some(noticed.pos);
                 }
                 jay.until_scream[i] = USED_TO;
             }
         }
         if jay.until_scream[0] <= 0.0
-            && let Some(hunter) = hunters.iter().copied().find(|h| self.world.bird_sees(eye, *h))
+            && let Some(hunter) = hunters.iter().find(|h| jay.listens_for(h))
         {
-            danger = Some(hunter);
+            danger = Some(hunter.pos);
             jay.until_scream[0] = self.animals.voices.between(SCREAMS.0, SCREAMS.1);
         }
         if let Some(danger) = danger {

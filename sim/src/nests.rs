@@ -587,7 +587,7 @@ impl Sim {
         if !sits && (is_there || goose.until_nest > 0.0) {
             return false;
         }
-        if goose.hears_any(&self.in_sight(goose, others), goose.hears()).is_some() {
+        if goose.hears_any(others).is_some() {
             return false;
         }
         if sits {

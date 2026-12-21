@@ -11,7 +11,7 @@
 use crate::animals::{Animal, Kind};
 use crate::climate::{YEAR, daylight, season};
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
-use crate::senses::Creature;
+use crate::senses::{Creature, WALK_NOISE};
 use crate::{DAY, Material, Point, Season, Sim, Sound, TICK};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -55,8 +55,6 @@ const JOINS: f32 = 15.0;
 const JOINING: f32 = 0.3;
 /// How far off they hear that one saw a bird of prey fly.
 const WARNS: f32 = 30.0;
-/// How far from someone they're silent, of how far off they're heard.
-const SILENT: f32 = 1.5;
 /// How often one scolds until it's used to it, and how many seconds later it would once more.
 const SCOLDS: f32 = 4.0;
 const USED_TO: f32 = 25.0;
@@ -266,7 +264,13 @@ impl Sim {
     }
 
     /// Look out for birds of prey, those that fly and those that sit, and for who else is near.
-    pub(crate) fn watch_out(&mut self, bird: &mut Animal, threats: &[Creature], flying: &[Point], sitting: &[Point]) {
+    pub(crate) fn watch_out(
+        &mut self,
+        bird: &mut Animal,
+        threats: &[Creature],
+        flying: &[Creature],
+        sitting: &[Creature],
+    ) {
         let singer = &mut bird.singer;
         singer.quiet = (singer.quiet - TICK).max(0.0);
         singer.until_scold -= TICK;
@@ -277,7 +281,7 @@ impl Sim {
             return;
         }
         let eye = bird.middle();
-        if flying.iter().any(|p| self.world.bird_sees(eye, *p)) {
+        if flying.iter().any(|c| bird.listens_for(c)) {
             // The others know by now.
             if bird.singer.quiet < FREEZES / 2.0 {
                 self.make_noise(Sound::Seet, eye);
@@ -285,21 +289,20 @@ impl Sim {
             }
             return bird.freeze();
         }
-        let minds = |c: &Creature| !c.offers_to(bird.kind) && c.pos.distance(bird.pos) < c.noise * SILENT;
+        let minds = |c: &Creature| !c.offers_to(bird.kind) && bird.listens_for(c);
         let near = bird.nearest(threats, minds);
-        let moves = |c: &Creature| c.noise >= crate::senses::HUNTER_NOISE;
+        let moves = |c: &Creature| c.noise >= WALK_NOISE;
         if near.as_ref().is_some_and(moves) {
             bird.singer.quiet = bird.singer.quiet.max(HUSHES);
         }
-        let close = near.filter(|c| c.pos.distance(bird.pos) < c.noise);
-        let mobs = || sitting.iter().any(|p| p.distance(eye) < MOBS && self.world.bird_sees(eye, *p));
         let joins = std::mem::take(&mut bird.singer.joins);
+        let mobs = || sitting.iter().any(|c| c.seen_at.distance(eye) < MOBS);
         let can = bird.singer.until_scold <= 0.0 && bird.singer.scolded < SCOLDS - 1.0 && self.world.is_aloft(bird.pos);
-        if !can || !(joins || close.is_some() || mobs()) {
+        if !can || !(joins || near.is_some() || mobs()) {
             return;
         }
         // Those that hunt, and who runs.
-        let rattled = close.is_some_and(|c| c.kind.is_some() || c.noise > crate::senses::HUNTER_NOISE);
+        let rattled = near.is_some_and(|c| c.kind.is_some() || c.noise > WALK_NOISE);
         let (least, most) = if rattled { RATTLED_EVERY } else { SCOLD_EVERY };
         bird.singer.until_scold = self.animals.voices.between(least, most);
         bird.singer.scolded += 1.0;

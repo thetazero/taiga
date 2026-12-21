@@ -1,14 +1,14 @@
 //! Fish, which live in water that's deep enough not to freeze to the bottom: perch, which swim in schools, and in lakes,
 //! pike, which hunt them, and in the big ones, salmon, which leap out of the water.
 
-use crate::animals::{Animal, Kind, PREY_REACH, Random, SEES_PREY, is_clear};
+use crate::animals::{Animal, Kind, PREY_REACH, Random, is_clear};
 use crate::body::{cells_between, columns_between};
 use crate::ecology::would_hunt;
 use crate::heading::{self, ahead};
 use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
-use crate::senses::Creature;
+use crate::senses::{Creature, LISTENS_MOST};
 use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
 
@@ -38,8 +38,6 @@ const HOLDS: f32 = 2.0;
 const STARTLED: f32 = 3.0;
 /// Seconds that it lives out of water.
 const GASPS: f32 = 15.0;
-/// How near a pike scares perch, in blocks.
-const FEARS_PIKE: f32 = 5.0;
 /// Seconds between leaps of a salmon: the least and the most.
 pub(crate) const LEAPS: (f32, f32) = (20.0, 80.0);
 /// How fast it leaps, forward and up, in blocks per second.
@@ -211,14 +209,14 @@ impl Animal {
 }
 
 impl Sim {
-    /// `others` is what fish there are, where, and whether they're
+    /// `others` is what fish there are, and whether they're
     /// grown and awake, and `prey` is what pike hunt. Returns which of those it bit, if it did.
     pub(crate) fn tick_fish(
         &mut self,
         fish: &mut Animal,
         players: &[Creature],
-        others: &[(Kind, Point, bool)],
-        prey: &[(usize, Point)],
+        others: &[(Creature, bool)],
+        prey: &[Creature],
     ) -> Option<usize> {
         let world = &self.world;
         let middle = fish.pos + Vec3::Y * fish.size().1 / 2.0;
@@ -254,20 +252,16 @@ impl Sim {
             }
         }
         let beside = |p: &Creature| p.pos.with_y(middle.y.clamp(p.pos.y, p.pos.y + 1.8));
-        let heard = players.iter().map(|p| (beside(p), p.noise * fish.hears() * fish.kind.wary()));
-        let heard = heard.map(|(p, far)| (p, p.distance(middle), far)).filter(|(_, at, far)| at < far);
-        if let Some((from, ..)) = heard.min_by(|a, b| a.1.total_cmp(&b.1)) {
+        let players = players.iter().map(|p| Creature { pos: beside(p), ..*p });
+        let hunts_it = |c: &Creature| c.kind.is_some_and(|k| k.preys_on(fish.kind, &fish.life).is_some());
+        let hunters = others.iter().filter(|o| o.1 && hunts_it(&o.0)).map(|o| o.0);
+        let far = |c: &Creature| c.pos.distance(fish.pos);
+        let noticed = players.chain(hunters).filter(|c| fish.notices(c));
+        if let Some(threat) = noticed.min_by(|a, b| far(a).total_cmp(&far(b))) {
             fish.fear = fish.fear.max(1.5);
-            fish.flees_from = from;
+            fish.flees_from = threat.pos;
         }
         let hears = fish.hears();
-        let hunters = others.iter().filter(|o| o.2 && o.0.preys_on(fish.kind, &fish.life).is_some()).map(|o| o.1);
-        let far = |p: &Point| p.distance(fish.pos);
-        let nearest = hunters.min_by(|a, b| far(a).total_cmp(&far(b)));
-        if let Some(hunter) = nearest.filter(|p| far(p) < FEARS_PIKE * hears) {
-            fish.fear = fish.fear.max(1.5);
-            fish.flees_from = hunter;
-        }
         if let Some(noise) = self.audible().find(|n| n.at.distance(middle) < n.sound.scares_fish() * hears) {
             // What it already flees from is worse.
             if fish.fear <= 0.0 {
@@ -321,9 +315,9 @@ impl Sim {
         }
         if hunts && !scared {
             // Not those in other water, or on land.
-            let near = |p: &Point| p.distance(middle) < SEES_PREY && world.is_wet(*p);
-            let prey: Vec<_> = prey.iter().copied().filter(|p| near(&p.1)).collect();
-            if let Some((i, at)) = self.prey_in_reach(fish, &prey, SEES_PREY) {
+            let near = |p: &Creature| p.seen_at.distance(middle) < LISTENS_MOST && world.is_wet(p.seen_at);
+            let prey: Vec<_> = prey.iter().copied().filter(near).collect();
+            if let Some((i, at)) = self.prey_in_reach(fish, &prey, f32::INFINITY) {
                 let around = fish.next_to(Aim::Prey).filter(|_| !is_clear(world, middle, at));
                 let to = around.map_or(at, |p| Point::from(p.as_vec3() + 0.5)) - middle;
                 fish.heading = heading::yaw(to);
@@ -356,7 +350,11 @@ impl Sim {
             fish.until_turn = random.between(0.5, 1.5);
         } else if fish.until_turn <= 0.0 {
             let distance = |p: &Point| p.distance(fish.pos);
-            let school = others.iter().filter(|o| o.0 == fish.kind && fish.kind != Kind::Pike).map(|o| o.1);
+            let school = others
+                .iter()
+                .map(|o| o.0)
+                .filter(|c| c.kind == Some(fish.kind) && fish.kind != Kind::Pike)
+                .map(|c| c.pos);
             // Not itself.
             let near = school.filter(|p| (CLOSE..SCHOOL).contains(&distance(p)));
             let nearest = near.min_by(|a, b| distance(a).total_cmp(&distance(b)));

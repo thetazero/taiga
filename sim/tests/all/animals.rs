@@ -669,11 +669,11 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
     let loaded = on_cold_night(&sim);
     assert_eq!(under_snow(&loaded), before);
 
-    // Those that the player gets close to burst out.
+    // Those that the player runs over burst out.
     let i = sim.animals.all.iter().position(|a| sim.world.is_under_snow(a)).unwrap();
     let bed = sim.animals.all[i].pos;
-    sim.player.pos = bed + Vec3::new(2.5, 2.0, 0.0);
-    assert!(wait(&mut sim, 1));
+    sim.player.pos = bed + Vec3::new(1.5, 1.5, 0.0);
+    (0..60).for_each(|_| sim.tick(&Input { walk: Vec2::Y, run: true, ..Input::default() }));
     assert!(!sim.world.is_under_snow(&sim.animals.all[i]));
     assert!(sim.animals.all[i].pos.y > bed.y + 0.5);
 
@@ -784,9 +784,9 @@ fn jays_scream_at_danger() {
                 sim.world.set(feet + IVec3::new(x, y, z), block);
             }
         }
-        add(&mut sim, Kind::Jay, feet, -10.0, 0.0);
+        add(&mut sim, Kind::Jay, feet, -12.0, 0.0);
         if let Some(kind) = danger {
-            add(&mut sim, kind, feet, -10.0, 12.0);
+            add(&mut sim, kind, feet, -12.0, 8.0);
         }
         assert_eq!(count(&mut sim, Sound::JayScream, 1) > 0, screams, "{danger:?}");
     }
@@ -795,7 +795,7 @@ fn jays_scream_at_danger() {
 #[test]
 fn jays_get_used_to_the_player() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    add(&mut sim, Kind::Jay, feet, 0.0, 12.0);
+    add(&mut sim, Kind::Jay, feet, 0.0, 8.0);
     assert_eq!(count(&mut sim, Sound::JayScream, 1), 1);
     assert_eq!(count(&mut sim, Sound::JayScream, 20), 0);
 }
@@ -818,7 +818,7 @@ fn screams_alarm_others() {
             add(&mut sim, kind, feet, x, 10.0);
         }
         if jay {
-            add(&mut sim, Kind::Jay, feet, -12.0, 8.0);
+            add(&mut sim, Kind::Jay, feet, -7.0, 6.0);
         }
         let player = sim.player.pos;
         let before: Vec<_> = sim.animals.all[..2].iter().map(|a| a.pos.distance(player)).collect();

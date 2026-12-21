@@ -15,8 +15,8 @@ const ROOSTS: i32 = 32;
 /// How far an eagle flies, and how far if there's nowhere to sit that near, as over a lake.
 const FLIES: [(f32, f32); 2] = [(15.0, 45.0), (30.0, 80.0)];
 const PLACES: u32 = 60;
-/// How far off they see prey, in blocks, how far from the player it is at least, and from how far they strike.
-const SEES: f32 = 40.0;
+/// How far off they hunt, in blocks, how far from the player it is at least, and from how far they strike.
+const HUNTS: f32 = 40.0;
 const SHUNS_PLAYER: f32 = 8.0;
 const STRIKES: f32 = 1.3;
 /// How deep under the surface an eagle gets at fish, in blocks.
@@ -64,23 +64,19 @@ impl World {
 }
 
 impl Sim {
-    /// The nearest prey that a bird of prey sees, unless a player is close to it.
-    fn quarry(&self, bird: &Animal, prey: &[(usize, Point)]) -> Option<(usize, Point)> {
+    /// The nearest prey that a bird of prey notices and gets straight at, unless a player is close to it.
+    fn quarry(&self, bird: &mut Animal, prey: &[Creature]) -> Option<(usize, Point)> {
         let from = bird.middle();
         let players = self.positions_up();
         let is_shunned = |at: Point| players.iter().any(|p| p.distance(at) <= SHUNS_PLAYER);
-        let near = prey.iter().filter(|p| p.1.distance(from) < SEES && !is_shunned(p.1));
-        let seen = near.filter(|p| self.world.bird_sees(from, p.1));
-        seen.min_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from))).copied()
+        let game = prey.iter().filter(|p| !is_shunned(p.seen_at));
+        // Or it would wait for what's behind a wall or under the ground.
+        let nearest = bird.picks(game, HUNTS, |p| self.world.is_open(from, p.seen_at, (0.0, 0.0)))?;
+        Some((nearest.index?, nearest.seen_at))
     }
 
     /// Returns which prey it struck, if it did.
-    pub(crate) fn tick_raptor(
-        &mut self,
-        bird: &mut Animal,
-        feared: &[Creature],
-        prey: &[(usize, Point)],
-    ) -> Option<usize> {
+    pub(crate) fn tick_raptor(&mut self, bird: &mut Animal, feared: &[Creature], prey: &[Creature]) -> Option<usize> {
         bird.until_meal -= TICK;
         // The young are fed by their mother.
         let hungry = would_hunt(bird.kind, bird.food, self.time) && !bird.is_young();

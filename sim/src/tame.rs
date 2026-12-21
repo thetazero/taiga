@@ -16,7 +16,7 @@
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
-use crate::animals::{Animal, Animals, EATS_PLANT, Kind, SEES_PREY, is_clear};
+use crate::animals::{Animal, Animals, EATS_PLANT, Kind};
 use crate::ecology::HUNGRY;
 use crate::food::Holder;
 use crate::milk::Vessel;
@@ -240,13 +240,6 @@ impl Sim {
             return None;
         }
         Some(animal.walk(&self.world, 1.5))
-    }
-
-    /// The threats that a tame animal sees. It knows that it's safe behind walls.
-    pub(crate) fn in_sight(&self, animal: &Animal, threats: &[Creature]) -> Vec<Creature> {
-        let from = animal.middle();
-        let near = threats.iter().filter(|c| c.seen_at.distance(from) < SEES_PREY);
-        near.filter(|c| is_clear(&self.world, from, c.seen_at)).copied().collect()
     }
 
     /// Tame geese stay on land, and for the winter, and lay all year.
