@@ -138,7 +138,7 @@ mod tests {
     fn a_waterfall_in_a_gorge_is_told_as_one() {
         // It runs along x, 5 wide, and drops by 7 halfway.
         let [from, to] = [Vec2::new(0.5, 0.5), Vec2::new(8.5, 0.5)];
-        let run = Run { from, to, of: [from, to], flow: 4 };
+        let run = Run { from, to, flow: 4 };
         let wet = |p: IVec2| p.y.abs() <= 2;
         let reach = Reach::new(&run, |p| if wet(p) { 40 } else { 80 }, |p| if p.x < 4 { 60 } else { 53 }, wet);
         assert_eq!(reach, Reach { at: IVec2::ZERO, level: 60, falls: 7, width: 5, banks: [20, 20] });
