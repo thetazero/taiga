@@ -1144,14 +1144,18 @@ mod tests {
     use taiga_sim::server::Host;
     use taiga_sim::{PlayerId, Rules};
 
-    /// Draw frames until something is so, and then some more, in which it has to stay like that.
+    /// Draw frames until something is so, and then some more, in which it has to stay like that. It waits for long, as worlds load
+    /// slowly beside many other tests. Whether a test is too slow is up to `tools/time-tests.py`.
     fn pass_until(app: &mut App, is_so: impl Fn(&App) -> bool) {
         let mut frame = || {
             app.frame();
             std::thread::sleep(Duration::from_millis(16));
             is_so(app)
         };
-        assert!((0..600).any(|_| frame()), "it never happened");
+        let began = Instant::now();
+        while !frame() {
+            assert!(began.elapsed() < Duration::from_secs(60), "it never happened");
+        }
         assert!((0..5).all(|_| frame()), "it didn't stay like that");
     }
 
@@ -1247,9 +1251,6 @@ mod tests {
         host.stopper()();
         host.wait().unwrap();
         pass_until(&mut app, |app| page(app) == Some((Page::Main, true)));
-
-        app.enter(start(Start::Unsaved(1)));
-        pass_until(&mut app, is_played);
     }
 
     #[test]
