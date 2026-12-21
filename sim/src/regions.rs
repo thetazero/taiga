@@ -795,6 +795,17 @@ fn growing(warmer: f32) -> [f32; YEAR_DAYS] {
 }
 
 #[cfg(test)]
+impl Regions {
+    /// Only land, with all foods everywhere. That takes a second to make, so it's done once for all tests.
+    pub(crate) fn plenty() -> Self {
+        use std::sync::LazyLock;
+        static PLENTY: LazyLock<Regions> =
+            LazyLock::new(|| Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]));
+        PLENTY.clone()
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::kinds::{DEER, EAGLE, HARE, PERCH, WOLF};
     use super::*;
@@ -909,7 +920,7 @@ mod tests {
 
     #[test]
     fn a_change_leaves_as_much_food_as_there_was() {
-        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::plenty();
         world.all.iter_mut().for_each(|r| r.has[GRASS] *= 0.25);
         let grass = |world: &Regions| world.all.iter().map(|r| f64::from(r.has[GRASS])).sum::<f64>();
         let before = grass(&world);
@@ -940,7 +951,7 @@ mod tests {
 
     #[test]
     fn what_real_animals_did_while_a_step_was_worked_out_still_counts() {
-        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::plenty();
         world.all[7].set_count(HARE, 50.0);
         let mut other = world.clone();
         let passed = world.next_step(DAY).work_out();

@@ -101,7 +101,7 @@ mod tests {
 
     #[test]
     fn numbers_are_the_same_after_saving() {
-        let mut new = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut new = Regions::plenty();
         new.count_real();
         let mut world = new.clone();
         world.all[7].set_count(HARE, 40.25);

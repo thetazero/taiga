@@ -513,10 +513,6 @@ mod tests {
     use super::*;
     use crate::hash::HashMap;
     use crate::ways::Ways;
-    use std::sync::LazyLock;
-
-    static LAND: LazyLock<Regions> =
-        LazyLock::new(|| Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]));
 
     fn pos(x: i32, z: i32) -> ChunkPos {
         ChunkPos { x, z }
@@ -528,7 +524,7 @@ mod tests {
 
     /// Good land with this many of a kind in the first square.
     fn world(kind: usize, count: f32) -> Regions {
-        let mut world = LAND.clone();
+        let mut world = Regions::plenty();
         world.at(pos(0, 0), false).unwrap().set_count(kind, count);
         world
     }
@@ -606,7 +602,7 @@ mod tests {
 
     #[test]
     fn deer_go_back_to_their_herd() {
-        let mut world = LAND.clone();
+        let mut world = Regions::plenty();
         world.add_herd(DEER, 0, 100.0);
         world.herds[0].spot = index(8, 8);
         world.count_herds();
@@ -625,7 +621,7 @@ mod tests {
 
     #[test]
     fn a_herd_that_was_all_real_is_one_again() {
-        let mut world = LAND.clone();
+        let mut world = Regions::plenty();
         world.add_herd(DEER, 0, 30.0);
         world.herds[0].spot = index(8, 8);
         world.count_herds();
@@ -644,7 +640,7 @@ mod tests {
 
     #[test]
     fn a_herd_is_all_in_one_place() {
-        let mut world = LAND.clone();
+        let mut world = Regions::plenty();
         world.add_herd(DEER, 0, 100.0);
         (world.herds[0].spot, world.herds[0].from) = (index(8, 8), index(8, 8));
         world.count_herds();
@@ -656,7 +652,7 @@ mod tests {
 
     #[test]
     fn a_herd_comes_to_loaded_land_from_where_it_was() {
-        let mut world = LAND.clone();
+        let mut world = Regions::plenty();
         world.add_herd(DEER, 0, 100.0);
         square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |k| k != Kind::Deer));
         (world.herds[0].size, world.herds[0].from, world.herds[0].spot) = (100.0, index(18, 5), index(2, 5));
@@ -704,7 +700,7 @@ mod tests {
 
     #[test]
     fn what_real_animals_eat_is_gone_from_the_region() {
-        let mut world = LAND.clone();
+        let mut world = Regions::plenty();
         assert_eq!(world.left(pos(3, 3), Food::Grass), Some(1.0));
         let full = world.at(pos(3, 3), false).unwrap().full[Food::Grass as usize];
         world.eaten(pos(3, 3), Food::Grass, full / 4.0);

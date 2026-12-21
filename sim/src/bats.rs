@@ -394,11 +394,6 @@ mod tests {
         }
         let here = ChunkPos::of_block(mouth.x, mouth.z);
         let there = ChunkPos::new(here.x + 10, here.z);
-        let mut fits = vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize];
-        for at in [here, there] {
-            fits[(at.z.rem_euclid(CHUNKS) * CHUNKS + at.x.rem_euclid(CHUNKS)) as usize][Food::Gnats as usize] = 1.0;
-        }
-        sim.populations.set(Regions::of(Ways::all_land(), fits), &sim.world.chunks);
         sim.tick_numbers();
         (sim, here, there)
     }
@@ -435,6 +430,16 @@ mod tests {
         assert!(sim.gets_into(here).is_some() && sim.gets_into(there).is_none(), "there's no cave in this world");
         close(&mut sim);
         assert!(sim.gets_into(here).is_none());
+    }
+
+    /// Count animals beyond loaded land too, which takes a second to set up.
+    fn with_regions(sim: &mut Sim, caves: [ChunkPos; 2]) {
+        let mut fits = vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize];
+        for at in caves {
+            fits[(at.z.rem_euclid(CHUNKS) * CHUNKS + at.x.rem_euclid(CHUNKS)) as usize][Food::Gnats as usize] = 1.0;
+        }
+        sim.populations.set(Regions::of(Ways::all_land(), fits), &sim.world.chunks);
+        sim.tick_numbers();
     }
 
     /// At midnight, with this many bats in the hall.
@@ -480,6 +485,7 @@ mod tests {
     #[test]
     fn a_bat_flies_off_to_a_cave_that_isnt_loaded_and_another_comes_from_there() {
         let (mut sim, here, there) = with_bats(1);
+        with_regions(&mut sim, [here, there]);
         let number = number(Kind::Bat).unwrap();
         // Or none leave loaded land.
         sim.animals.spawning = true;
@@ -501,7 +507,8 @@ mod tests {
 
     #[test]
     fn none_are_lost_or_made_as_they_change_caves() {
-        let (mut sim, _, there) = with_bats(20);
+        let (mut sim, here, there) = with_bats(20);
+        with_regions(&mut sim, [here, there]);
         let bat = number(Kind::Bat).unwrap();
         // As while everyone sleeps.
         sim.animals.alone = true;

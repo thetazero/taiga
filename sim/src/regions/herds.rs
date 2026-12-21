@@ -350,21 +350,16 @@ const _: () = assert!(CHUNKS / SIDE > 40 && KINDS.len() > GOOSE);
 
 #[cfg(test)]
 mod tests {
-    use super::super::kinds::{FOOD, WOLF};
+    use super::super::kinds::WOLF;
     use super::super::*;
     use super::*;
-    use std::sync::LazyLock;
 
     const GRASS: usize = Food::Grass as usize;
     const TWIGS: usize = Food::Twigs as usize;
 
-    /// A world of only good land, as it takes a while to split into regions.
-    static LAND: LazyLock<Regions> =
-        LazyLock::new(|| Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]));
-
     /// A strip of good land, from the start's latitude south, with a herd at its northern end.
     fn strip(size: f32) -> Regions {
-        let mut world = LAND.clone();
+        let mut world = Regions::plenty();
         world.all.truncate(20 * (CHUNKS / SIDE) as usize);
         for (i, region) in world.all.iter_mut().enumerate() {
             region.beside = [i.checked_sub(100), Some(i + 100).filter(|i| *i < 2000)]
@@ -454,7 +449,7 @@ mod tests {
 
     #[test]
     fn a_herd_goes_only_as_far_as_its_way_is_open() {
-        let mut world = LAND.clone();
+        let mut world = Regions::plenty();
         world.add_herd(DEER, 0, 100.0);
         world.herds[0].route = world.find_route(DEER, 0);
         world.count_herds();
