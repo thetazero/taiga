@@ -12,7 +12,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::players::Crowd;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::Food;
-use crate::regions::real::{Head, eats_most, grows_as, kcal, number};
+use crate::regions::real::{Head, Real, eats_most, grows_as, kcal, number};
 use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers};
 use crate::tally::Why;
@@ -243,7 +243,8 @@ impl Populations {
         real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
         regions.count_here(&here);
         regions.pass_step(&job.join().expect("it's only sums"));
-        let flows = regions.flows(&regions.real_in(who_is_real(animals, &self.waiting)));
+        // This is only about those that come.
+        let flows = regions.flows(&regions.real_in(who_is_real(animals, &self.waiting)), &Real::default());
         regions.arrivals(&flows, |kind, pos| is_number(kind) && !is_away(kind, pos, time))
     }
 }
@@ -353,15 +354,15 @@ impl Sim {
     fn fare(&mut self) {
         let Populations { regions: Some(regions), waiting, .. } = &mut self.populations else { return };
         let real = regions.real_in(who_is_real(&self.animals, waiting));
-        let (fares, flows) = (regions.fares(&real), regions.flows(&real));
+        let wild = self.animals.all.iter().filter(|a| is_wild(a)).map(Animal::head);
+        let can_leave = regions.real_in(wild.map(|h| (h.kind, h.at, h.grown)));
+        let (fares, flows) = (regions.fares(&real), regions.flows(&real, &can_leave));
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a)) {
             let (kind, at) = (animal.kind, animal.pos.xz());
-            let goes_on =
-                |to: &Flat| regions.goes_on(&fares, kind, at, *to) || regions.is_crowded_out(&flows, kind, at, *to);
-            animal.bound = match animal.bound {
-                Some(to) => Some(to).filter(goes_on),
-                None => regions.sets_out(&fares, kind, at).or_else(|| regions.makes_room(&flows, kind, at)),
-            };
+            // Who makes room is up again in each step, so no more go than have to, and none are stuck on their way.
+            let bound = animal.bound.filter(|to| regions.goes_on(&fares, kind, at, *to));
+            let bound = bound.or_else(|| regions.sets_out(&fares, kind, at));
+            animal.bound = bound.or_else(|| regions.makes_room(&flows, kind, at));
         }
         self.populations.fares = fares;
     }
@@ -688,6 +689,34 @@ mod tests {
     }
 
     #[test]
+    fn one_that_makes_room_walks_to_the_edge_before_its_a_number() {
+        let mut regions = GOOD_LAND.clone();
+        regions.count_real();
+        let mut sim = crate::made::sim(1, 3);
+        sim.populations.set(regions, &sim.world.chunks);
+        let x = sim.player.pos.x.raw();
+        go(&mut sim, x);
+        let start = sim.world.place_to_stand(sim.player.pos + glam::Vec3::X * 8.0).unwrap();
+        let mut hare = Animal::at(Kind::Hare, start);
+        let bound = Some((start + glam::Vec3::X * 500.0).xz());
+        hare.bound = bound;
+        sim.animals.all = vec![hare];
+        let mut last = start;
+        for _ in 0..600 * crate::TICK_RATE as u32 {
+            sim.vitals = Default::default();
+            // As if it stayed crowded, and no others came.
+            sim.animals.all.truncate(1);
+            let Some(hare) = sim.animals.all.first_mut() else { break };
+            hare.bound = bound;
+            last = hare.pos;
+            sim.tick(&Input::default());
+        }
+        assert_eq!(sim.animals.ecology.tally.count(Kind::Hare, Why::Left), 1);
+        let on = last.xz() + Vec2::X * (EDGE + 1.0);
+        assert!(!sim.world.chunks.is_loaded(&chunk_of(on)) && last.distance(start) > 10.0, "{last:?} from {start:?}");
+    }
+
+    #[test]
     fn small_animals_use_up_fewer_plants_than_big_ones() {
         let mut regions = Regions::of(Ways::all_land(), vec![[0.3; FOOD]; (CHUNKS * CHUNKS) as usize]);
         let mut populations = Populations::new(crate::made::land(1));
@@ -827,7 +856,7 @@ mod tests {
     /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a while:
     /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
-    /// `nobody` was in the world, so that all were only numbers.
+    /// `nobody` was in the world, so that all were only numbers. With `CAVE=1` it's around the nearest cave.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -851,6 +880,15 @@ mod tests {
         };
         let mut nobody = regions.clone();
         sim.populations.set(regions, &sim.world.chunks);
+        if number_of("CAVE", 0.0) > 0.0 {
+            let beetles = number(Kind::Beetle).unwrap();
+            let here = chunk_of(sim.player.pos.xz());
+            let caves = (0..100).flat_map(|far| here.within(far));
+            let cave = caves.into_iter().find(|pos| nobody.would_be_in(beetles, std::iter::once(*pos)) > 1.0);
+            let ChunkPos { x, z } = cave.expect("there's a cave");
+            println!("a cave in chunk {x} {z}");
+            (sim.player.pos.x, sim.player.pos.z) = (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
+        }
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let mut last = sim.populations.time;

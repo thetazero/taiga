@@ -116,7 +116,7 @@ struct Comes {
     count: f32,
 }
 
-/// Which share of those in the loaded part of a region leave it, and the chunks beside it that they get to.
+/// Which share of those that can leave the loaded part of a region do, and the chunks beside it that they get to.
 #[derive(Default)]
 struct Leaves {
     share: f32,
@@ -477,8 +477,9 @@ impl Regions {
     }
 
     /// How animals flow over the edge of loaded land in a step, given those that are real: from where it's more crowded to
-    /// where it's less, so that loaded land stays as crowded as what's around it.
-    pub(crate) fn flows(&self, real: &Real) -> Flows {
+    /// where it's less, so that loaded land stays as crowded as what's around it. Some of those can't leave, as eggs.
+    /// How good a region is, as `Region::leave` goes by, is the same in both parts of it, so that can't tell them apart.
+    pub(crate) fn flows(&self, real: &Real, can_leave: &Real) -> Flows {
         let mut loaded: Vec<_> = self.real.iter().copied().collect();
         // Always in the same order.
         loaded.sort_unstable();
@@ -505,17 +506,17 @@ impl Regions {
                 for kind in (0..BAT).filter(|k| !herds::is_in_herds(*k)) {
                     let likes = (self.likes(kind, here) + self.likes(kind, there)) / 2.0;
                     for &(from, to) in &crossings[usize::from(swims(kind))] {
-                        let count = real.0.get(&to).map_or(0.0, |real| real[kind]);
+                        let count = |real: &Real| real.0.get(&to).map_or(0.0, |real| real[kind]);
                         let crowded = [
                             self.all[from].count(kind) / self.all[from].room[kind].max(PASSING),
-                            count / room[&to][kind].max(PASSING),
+                            count(real) / room[&to][kind].max(PASSING),
                         ];
                         let come = crosses(crowded, likes);
                         if come > 0.0 {
                             flows.come.push(Comes { kind, from, to: (here, to), count: come });
-                        } else if come < 0.0 {
+                        } else if come < 0.0 && count(can_leave) > 0.0 {
                             let leave = flows.leave.entry((kind, to)).or_default();
-                            leave.share -= come / count;
+                            leave.share -= come / count(can_leave);
                             leave.to.push(there);
                         }
                     }
@@ -575,13 +576,6 @@ impl Regions {
         }
         let far = |to: &Flat| to.distance(at);
         leave.to.iter().map(|&i| herds::middle(i)).min_by(|a, b| far(a).total_cmp(&far(b)))
-    }
-
-    /// Whether one that's on its way to land that isn't loaded still has to make room.
-    pub(crate) fn is_crowded_out(&self, flows: &Flows, kind: Kind, at: Flat, to: Flat) -> bool {
-        let region = |kind| Some((kind, self.region_here(kind, at)?));
-        let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
-        !self.is_real(to) && number(kind).and_then(region).is_some_and(|here| flows.leave.contains_key(&here))
     }
 
     /// Real animals ate so much of what grows in a chunk, in kcal.
@@ -667,7 +661,8 @@ mod tests {
     }
 
     fn flows(world: &Regions, real: &[Head]) -> Flows {
-        world.flows(&world.real_in(real.iter().map(|h| (h.kind, h.at, h.grown))))
+        let real = world.real_in(real.iter().map(|h| (h.kind, h.at, h.grown)));
+        world.flows(&real, &real)
     }
 
     #[test]
@@ -692,7 +687,6 @@ mod tests {
                 all.extend(world.arrivals(&flows, |_, _| true));
                 let gone = all.extract_if(.., |h| match world.makes_room(&flows, h.kind, h.at) {
                     Some(to) => {
-                        assert!(world.is_crowded_out(&flows, h.kind, h.at, to));
                         h.at = to;
                         true
                     }
@@ -703,6 +697,16 @@ mod tests {
             assert!((world.count(HARE) + all.len() as f64 - before).abs() < 1.0, "none are lost or made");
             assert!((150..250).contains(&all.len()), "{real} {}", all.len());
         }
+    }
+
+    #[test]
+    fn as_many_make_room_if_some_of_them_cant() {
+        let mut world = world(HARE, 0.0);
+        square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |_| true));
+        let hares = |count| world.real_in(std::iter::repeat_n((Kind::Hare, Flat::new(8.0, 8.0), 1.0), count));
+        let share = |can: usize| world.flows(&hares(200), &hares(can)).leave.values().next().map(|l| l.share);
+        assert!((share(100).unwrap() / share(200).unwrap() - 2.0).abs() < 1e-3);
+        assert_eq!(share(0), None);
     }
 
     #[test]
