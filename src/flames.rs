@@ -20,7 +20,7 @@ const LAST: f64 = 1.6;
 
 /// The campfires that have flames.
 fn campfires(sim: &Sim, eye: Point, seen: f32) -> impl Iterator<Item = IVec3> {
-    let fires = sim.all_fires().filter(|fire| fire.what == Burns::Campfire && fire.flames > 0.0);
+    let fires = sim.all_fires().filter(|fire| fire.what == Burns::Campfire && fire.is_there);
     fires.map(|fire| fire.pos).filter(move |p| eye.distance(p.as_vec3()) < seen)
 }
 
@@ -69,7 +69,7 @@ pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
         Flame { corner, high, size: 1.0, blown, held: false, seed: seed(p) }
     };
     let mut flames: Vec<_> = campfires(sim, eye, SEEN).map(campfire).collect();
-    for fire in sim.all_fires().filter(|fire| eye.distance(fire.at) < SEEN) {
+    for fire in sim.all_fires().filter(|fire| fire.is_there && eye.distance(fire.at) < SEEN) {
         if let Burns::Torch(kind) = fire.what {
             // Not just like those next to it on a table.
             let seed = seed((fire.at.raw() * 4.0).floor().as_ivec3());

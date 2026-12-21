@@ -118,7 +118,7 @@ fn wind_at(sim: &Sim, at: Point) -> Vec3 {
 pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     let mut puffs = Vec::new();
-    for fire in sim.all_fires().filter(|fire| fire.smoke > 0.0) {
+    for fire in sim.all_fires().filter(|fire| fire.is_there && fire.smoke > 0.0) {
         match fire.what {
             Burns::Campfire | Burns::Engine if eye.distance(fire.at) < SEEN => {
                 rise(&FIRE, &path(sim, fire.smokes), fire.smokes, time, fire.flames, &mut puffs);

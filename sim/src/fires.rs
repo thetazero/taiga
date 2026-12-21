@@ -36,6 +36,8 @@ pub struct Fire {
     pub smokes: IVec3,
     /// How high its flames are, 0 to 1. Coals have none.
     pub flames: f32,
+    /// Whether its block is loaded, and burns. Torches also go on burning where it isn't, but aren't drawn there.
+    pub is_there: bool,
     /// How much heat it gives off, per second.
     pub(crate) heat: f32,
     /// How much smoke it makes, next to a campfire.
@@ -58,10 +60,12 @@ impl Fire {
     }
 
     /// How far its smoke has risen when it gets as high as a place, if it's big enough for that to matter outdoors, and how
-    /// far to the side of that the place is.
+    /// far to the side of that the place is. What's beside where it comes out gets none, as it rises past that.
     pub(crate) fn smoke_to(&self, p: IVec3) -> Option<(i32, i32)> {
         let up = off(p, self.smokes);
-        (self.is_big() && self.smoke > 0.0 && up.y >= 0).then_some((up.y, up.x.abs().max(up.z.abs())))
+        let aside = up.x.abs().max(up.z.abs());
+        let gets_there = up.y > 0 || up == IVec3::ZERO;
+        (self.is_big() && self.smoke > 0.0 && gets_there).then_some((up.y, aside))
     }
 
     /// Whether its smoke rises to a place no higher than this over it, with nothing in the way.
@@ -89,13 +93,16 @@ impl Sim {
     /// One that smokes from its own cell, and has its flames in the middle of that.
     fn fire_in(what: Burns, pos: IVec3) -> Fire {
         let at = Point::from(pos.as_vec3() + 0.5);
-        Fire { what, pos, at, bottom: center(pos), smokes: pos, flames: 1.0, heat: 0.0, smoke: 0.0 }
+        Fire { what, pos, at, bottom: center(pos), smokes: pos, flames: 1.0, is_there: true, heat: 0.0, smoke: 0.0 }
     }
 
     fn campfire(&self, p: IVec3) -> Fire {
         let (burns, flames) = (self.burns(p), self.flames(p));
-        let heat = FIRE_HEAT * burns * self.world.at(p).map_or(0.0, Block::fire);
-        Fire { flames, heat, smoke: if flames > 0.0 { burns } else { 0.0 }, ..Self::fire_in(Burns::Campfire, p) }
+        let block = self.world.at(p);
+        let (heat, is_there) =
+            (FIRE_HEAT * burns * block.map_or(0.0, Block::fire), block.is_some_and(Block::has_flames));
+        let smoke = if flames > 0.0 { burns } else { 0.0 };
+        Fire { flames, is_there, heat, smoke, ..Self::fire_in(Burns::Campfire, p) }
     }
 
     fn engine(&self, p: IVec3, engine: &Engine) -> Fire {
@@ -125,9 +132,11 @@ impl Sim {
             Fire { at, flames, heat, smoke, ..Self::fire_in(what, pos) }
         };
         let placed = self.torches.iter().filter(|(_, torch)| torch.lit).map(move |(&p, torch)| {
-            let pose = self.world.at(p).and_then(Block::torch).map(torch_pose);
-            let tip = pose.map_or(Vec3::splat(0.5), |(foot, turn)| foot + turn * Vec3::Y * torch.kind.tip());
-            of(Burns::Torch(torch.kind), torch.kind, p, Point::from(p.as_vec3() + tip), torch.flame())
+            let block = self.world.at(p).and_then(Block::torch);
+            let tip =
+                block.map(torch_pose).map_or(Vec3::splat(0.5), |(foot, turn)| foot + turn * Vec3::Y * torch.kind.tip());
+            let fire = of(Burns::Torch(torch.kind), torch.kind, p, Point::from(p.as_vec3() + tip), torch.flame());
+            Fire { is_there: block.is_some_and(|b| b.lit), ..fire }
         });
         let on_tables = self.candles_on_tables().filter(|(.., candle)| candle.lit).map(move |(p, foot, candle)| {
             let tip = Point::from(foot + Vec3::Y * candle.kind.tip());
@@ -151,6 +160,7 @@ mod tests {
     use super::*;
     use crate::block::EngineSize;
     use crate::sleds::SledKind;
+    use crate::torches::Placed;
     use crate::trains::Motor;
     use crate::{COALS, Sled, made};
 
@@ -203,8 +213,26 @@ mod tests {
             assert_eq!(sim.world.at(chimney), Some(Block::Air), "{size:?}");
             assert!(gets_to(&sim, chimney) && gets_to(&sim, chimney + IVec3::Y * 4));
             assert!(!gets_to(&sim, chimney + IVec3::Y * 5) && !gets_to(&sim, chimney + IVec3::X));
+            assert!(
+                !sim.is_smoked(chimney + IVec3::X) && sim.is_smoked(chimney + IVec3::new(1, 1, 0)),
+                "it rises past"
+            );
             sim.world.set(chimney + IVec3::Y, Block::Planks);
             assert!(!gets_to(&sim, chimney + IVec3::Y * 2), "something's in the way");
+        }
+    }
+
+    #[test]
+    fn what_burns_is_only_there_with_its_block() {
+        let is_there = |sim: &Sim| sim.all_fires().map(|fire| fire.is_there).collect::<Vec<_>>();
+        let mut campfire = with_campfire(100.0);
+        let mut torch = made::sim(1, 1);
+        torch.world.set(AT, Block::LitTorch);
+        torch.torches.insert(AT, Placed { kind: TorchKind::Torch, left: 100.0, lit: true });
+        for sim in [&mut campfire, &mut torch] {
+            assert_eq!(is_there(sim), [true]);
+            sim.world.set(AT, Block::Air);
+            assert_eq!(is_there(sim), [false]);
         }
     }
 
