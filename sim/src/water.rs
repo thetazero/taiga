@@ -173,6 +173,13 @@ struct Link {
     usual: f32,
 }
 
+/// How much of its speed is that of waves, rather than how it always flows there. Beds are ragged, so a bit of any river goes
+/// uphill, and shouldn't be held back like a wave. Some is always, or eddies would never end.
+fn unusual(speed: f32, usual: f32) -> f32 {
+    const AT_LEAST: f32 = 0.05;
+    if speed == 0.0 { 1.0 } else { ((speed - usual) / speed).abs().clamp(AT_LEAST, 1.0) }
+}
+
 /// How fast water goes from one pool to the other when it starts to move there, if both have a current.
 fn starts(pools: [&Pool; 2], along_x: bool, (bottom, top): (f32, f32)) -> f32 {
     let [a, b] = pools.map(|p| (if along_x { p.velocity.x } else { p.velocity.y }) * p.water.clamp(SEEN, DEEP));
@@ -429,8 +436,8 @@ impl Flow {
             }
             // Where it's as calm as in a pond: it rushes on over bumps in a river.
             let calms = CALMS * (1.0 - CALM_AT * speed * speed / (GRAVITY * depth)).max(0.0);
-            let thick = if uphill { calms + THICK } else { THICK };
-            let speed = speed / (1.0 + STEP * (thick + DRAG * speed.abs() / depth));
+            let calms = if uphill { calms * unusual(speed, link.usual / depth.min(DEEP)) } else { 0.0 };
+            let speed = speed / (1.0 + STEP * (calms + THICK + DRAG * speed.abs() / depth));
             // What this link itself adds is as of now, not of a step ago, or it'd overshoot.
             let free = [a, b].iter().filter(|p| p.kind == Kind::Free).count() as f32;
             let others = a.gathers - b.gathers + free * link.speed;
@@ -1150,6 +1157,13 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_waves_are_unusual() {
+        assert!(unusual(0.5, 0.5) < 0.1 && unusual(-0.5, -0.5) < 0.1);
+        assert_eq!((unusual(0.5, 0.0), unusual(0.5, -0.5), unusual(0.0, 0.5)), (1.0, 1.0, 1.0));
+        assert!(unusual(0.5, 0.5) > 0.0, "eddies end");
+    }
     use crate::made;
     use crate::torus::AROUND;
 

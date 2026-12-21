@@ -2,6 +2,7 @@
 
 use crate::common;
 use glam::IVec3;
+use taiga_sim::torus::wrap;
 use taiga_sim::{Block, DAY, Input, Sim, made};
 
 fn tick(sim: &mut Sim) {
@@ -68,7 +69,7 @@ fn rivers_go_on_as_they_were_left() {
     sim.collapses = false;
     // How many columns of it run, below where the dam is to be.
     let runs = |sim: &Sim| {
-        let below = |x: i32, z: i32| (x - made::RIVER).abs() < 20 && (-95..-55).contains(&z);
+        let below = |x: i32, z: i32| (wrap(x) - made::RIVER).abs() < 20 && (-95..-55).contains(&wrap(z));
         sim.world.surfaces().filter(|s| below(s.x, s.z) && s.velocity.length() > 0.1).count()
     };
     // From farther down, where the dam isn't loaded.
