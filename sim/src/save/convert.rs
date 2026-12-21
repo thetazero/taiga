@@ -7,6 +7,7 @@ use crate::land::Made;
 use crate::originals::Originals;
 use crate::saplings::Growing;
 use crate::{Block, ChunkPos, World};
+use crate::currents::Borders;
 use glam::IVec3;
 use std::sync::Arc;
 
@@ -17,7 +18,8 @@ impl World {
             return;
         }
         if let Some((chunk, dens)) = originals.known(pos) {
-            let mut made = Made::new(pos, chunk, dens);
+            // Its rivers are planned once water moves there.
+            let mut made = Made::new(pos, chunk, dens, Borders::default());
             self.land.add_made(pos, &mut made);
             self.add_trees(pos, &made);
             self.chunks.restore(pos, Arc::new(made.chunk));

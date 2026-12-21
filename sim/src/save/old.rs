@@ -127,10 +127,8 @@ impl Sim {
                 let (x, z) = rest.split_once(' ')?;
                 self.deaths.push(IVec2::new(x.parse().ok()?, z.parse().ok()?));
             }
-            "altered" => {
-                let (x, z) = rest.split_once(' ')?;
-                self.world.courses.alter(IVec2::new(x.parse().ok()?, z.parse().ok()?), self.time);
-            }
+            // Where rivers were changed: they're as their water is now.
+            "altered" => {}
             "dead" => {
                 self.vitals.health = 0.0;
                 let deaths = [FROZE, BURNED, CHOKED, STARVED, FELL, CRUSHED, KILLED_BY_WOLVES, KILLED_BY_BEAR, STUNG];

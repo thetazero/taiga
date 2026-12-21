@@ -1,0 +1,178 @@
+//! How much water goes from chunk to chunk.
+//!
+//! Water only moves in loaded chunks. The others are paused, and keep how much goes over their borders. So where a river
+//! comes from one that's paused, as much comes in as when it last moved there.
+//!
+//! A chunk that's generated gets that from the plan of its rivers, but by chunks that there are already, it's what they say.
+//! From then on it's only what really flows, and the plan is never asked again.
+
+use crate::World;
+use crate::chunk::{ChunkPos, SIZE};
+use crate::rivers::Run;
+use crate::water::{PART, SIDES};
+use glam::{IVec2, Vec2};
+
+/// How far along a border water is of a river that crosses it, in blocks.
+const WIDEST: f32 = 24.0;
+
+/// Where water goes over the border of a chunk.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Crossing {
+    /// The x or z along the border, from the corner of the chunk.
+    pub along: i32,
+    /// About how high.
+    pub y: i32,
+    /// How much comes in, in blocks per second, or less than 0 if it leaves.
+    pub flow: f32,
+}
+
+/// Over each border of a chunk, as in `SIDES`.
+pub(crate) type Borders = [Vec<Crossing>; 4];
+
+/// The border of the chunk next to it that's the same.
+pub(crate) fn opposite(side: usize) -> usize {
+    side ^ 1
+}
+
+pub(crate) fn beside(pos: ChunkPos, side: usize) -> ChunkPos {
+    ChunkPos::new(pos.x + SIDES[side].x, pos.z + SIDES[side].y)
+}
+
+/// The same, seen from the other side.
+pub(crate) fn turned(crossings: &[Crossing]) -> Vec<Crossing> {
+    crossings.iter().map(|c| Crossing { flow: -c.flow, ..*c }).collect()
+}
+
+/// The column in a chunk that's by a border.
+pub(crate) fn column_at(pos: ChunkPos, side: usize, along: i32) -> IVec2 {
+    let corner = IVec2::new(pos.x, pos.z) * SIZE;
+    corner
+        + match side {
+            0 => IVec2::new(SIZE - 1, along),
+            1 => IVec2::new(0, along),
+            2 => IVec2::new(along, SIZE - 1),
+            _ => IVec2::new(along, 0),
+        }
+}
+
+/// Whether it's a river coming in that's closest to somewhere along a border, rather than one that leaves.
+pub(crate) fn comes_in(crossings: &[Crossing], along: i32) -> bool {
+    let close = crossings.iter().filter(|c| ((c.along - along).abs() as f32) < WIDEST);
+    close.map(|c| c.flow / (1.0 + ((c.along - along) as f32).powi(2))).sum::<f32>() > 0.0
+}
+
+/// How much comes in at each crossing, in blocks per second. Where a river comes in, some of it may go back over the border
+/// in eddies: that's taken off.
+pub(crate) fn incoming(crossings: &[Crossing]) -> Vec<(Crossing, f32)> {
+    let sum = |sign: f32| -> f32 {
+        let there = crossings.iter().filter(|c| c.flow * sign > 0.0 && comes_in(crossings, c.along));
+        there.map(|c| c.flow.abs()).sum()
+    };
+    let (comes, leaves) = (sum(1.0), sum(-1.0));
+    let share = if comes > 0.0 { (1.0 - leaves / comes).max(0.0) } else { 0.0 };
+    let coming = crossings.iter().filter(|c| c.flow > 0.0);
+    coming.map(|c| (*c, c.flow * if comes_in(crossings, c.along) { share } else { 1.0 })).collect()
+}
+
+/// The columns on the way from one point to another, each right beside the last.
+fn columns_along(from: Vec2, to: Vec2) -> Vec<IVec2> {
+    let (mut at, end) = (from.floor().as_ivec2(), to.floor().as_ivec2());
+    let (way, step) = (to - from, (end - at).signum());
+    // How much of the way it is to the next column along x and z.
+    let next = |at: i32, step: i32, from: f32, way: f32| {
+        if step == 0 { f32::INFINITY } else { ((at + step.max(0)) as f32 - from) / way }
+    };
+    let mut columns = vec![at];
+    while at != end {
+        let x = if at.x == end.x { f32::INFINITY } else { next(at.x, step.x, from.x, way.x) };
+        let z = if at.y == end.y { f32::INFINITY } else { next(at.y, step.y, from.y, way.y) };
+        if x <= z { at.x += step.x } else { at.y += step.y }
+        columns.push(at);
+    }
+    columns
+}
+
+/// Where rivers cross the borders of a chunk as they're planned, given how high water is in its columns.
+pub(crate) fn planned(pos: ChunkPos, runs: &[Run], level: impl Fn(i32, i32) -> i32) -> Borders {
+    let mut borders = Borders::default();
+    let corner = IVec2::new(pos.x, pos.z) * SIZE;
+    let is_here = |c: IVec2| (c - corner).min_element() >= 0 && (c - corner).max_element() < SIZE;
+    for run in runs {
+        let mut cross = |here: IVec2, there: IVec2, flow: f32| {
+            let side = SIDES.iter().position(|s| here + s == there).expect("they're side by side");
+            let within = here - corner;
+            let along = if side < 2 { within.y } else { within.x };
+            borders[side].push(Crossing { along, y: level(within.x, within.y), flow });
+        };
+        let flow = run.flow as f32 * PART;
+        for pair in columns_along(run.from, run.to).windows(2) {
+            match (is_here(pair[0]), is_here(pair[1])) {
+                (false, true) => cross(pair[1], pair[0], flow),
+                (true, false) => cross(pair[0], pair[1], -flow),
+                _ => {}
+            }
+        }
+    }
+    borders
+}
+
+impl World {
+    /// What goes over the borders of a chunk that was just generated: by those that there are, as they have it.
+    pub(crate) fn add_borders(&mut self, pos: ChunkPos, mut planned: Borders) {
+        for (side, border) in planned.iter_mut().enumerate() {
+            if let Some(known) = self.borders.get(&beside(pos, side)) {
+                *border = turned(&known[opposite(side)]);
+            }
+        }
+        self.borders.or_insert(pos, planned);
+    }
+
+    /// Note what goes over a border now, for the chunks on both sides of it.
+    pub(crate) fn note_border(&mut self, pos: ChunkPos, side: usize, crossings: Vec<Crossing>) {
+        let other = beside(pos, side);
+        for (pos, side, crossings) in [(other, opposite(side), turned(&crossings)), (pos, side, crossings)] {
+            if self.borders.get(&pos).is_some_and(|b| b[side] != crossings) {
+                self.borders.or_default(pos)[side] = crossings;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(along: i32, flow: f32) -> Crossing {
+        Crossing { along, y: 60, flow }
+    }
+
+    #[test]
+    fn planned_rivers_come_in_and_leave_as_much() {
+        let run = |from: Vec2, to: Vec2| Run { from, to, flow: 4 };
+        // Over a corner of the chunk beside it, and on.
+        let runs = [run(Vec2::new(12.5, 14.2), Vec2::new(17.5, 17.5)), run(Vec2::new(17.5, 17.5), Vec2::new(40.0, 20.0))];
+        let of = |x, z| planned(ChunkPos::new(x, z), &runs, |_, _| 60);
+        let sum = |b: &Borders| b.iter().flatten().map(|c| c.flow).sum::<f32>();
+        assert_eq!(sum(&of(0, 0)), -4.0 * PART);
+        assert_eq!(sum(&of(1, 1)), 0.0);
+        assert_eq!(sum(&of(2, 1)), 4.0 * PART);
+        // Both sides of each border agree.
+        for (x, z) in (0..3).flat_map(|x| (0..2).map(move |z| (x, z))) {
+            for side in 0..4 {
+                let other = beside(ChunkPos::new(x, z), side);
+                assert_eq!(of(x, z)[side], turned(&of(other.x, other.z)[opposite(side)]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_river_comes_in_by_all_of_its_bed() {
+        let river = [at(2, 0.5), at(3, 2.0), at(4, -0.1), at(12, -3.0)];
+        assert!([0, 2, 3, 4, 5].iter().all(|&along| comes_in(&river, along)));
+        assert!([11, 12, 15].iter().all(|&along| !comes_in(&river, along)));
+        assert!(!comes_in(&[], 3));
+        // As much as really does.
+        let all: f32 = incoming(&river).iter().map(|i| i.1).sum();
+        assert!((all - 2.4).abs() < 1e-5, "{all}");
+    }
+}

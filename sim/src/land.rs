@@ -4,6 +4,7 @@
 //! `ChunkManager`'s. Where there's none yet, it's a guess from the seed.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
+use crate::currents::{self, Borders};
 use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
@@ -45,12 +46,14 @@ pub(crate) struct Made {
     pub trees: Vec<Tree>,
     /// The ways into caves.
     dens: Vec<Vec<IVec3>>,
+    /// Where its rivers come from and go to.
+    pub borders: Borders,
 }
 
 impl Made {
-    pub fn new(pos: ChunkPos, chunk: Chunk, dens: Vec<Vec<IVec3>>) -> Self {
+    pub fn new(pos: ChunkPos, chunk: Chunk, dens: Vec<Vec<IVec3>>, borders: Borders) -> Self {
         let trees = trees_of(wrap_chunk(pos), &chunk);
-        Self { chunk, trees, dens }
+        Self { chunk, trees, dens, borders }
     }
 }
 
@@ -602,6 +605,13 @@ impl Land {
         let laps = laps(pos.x * SIZE, pos.z * SIZE);
         let moved = |&(p, block): &(IVec3, Block)| (p + IVec3::new(laps.x, 0, laps.y), block);
         self.survey(pos).map_or_else(Vec::new, |s| s.springs.iter().map(moved).collect())
+    }
+
+    /// What rivers bring over the borders of a chunk that's just generated.
+    pub(crate) fn planned_borders(&self, pos: ChunkPos, chunk: &Chunk) -> Borders {
+        let pos = wrap_chunk(pos);
+        let runs = self.terrain.runs_near(pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2, SIZE);
+        currents::planned(pos, &runs, |x, z| chunk.level(x, z))
     }
 
     /// How much warmer the water in each column of a square usually is than other water, as in `Terrain::warm_in`.

@@ -35,7 +35,7 @@ pub mod climate;
 mod coal;
 mod cold;
 pub mod copper;
-mod courses;
+mod currents;
 pub mod cover;
 pub mod craters;
 pub mod crops;
@@ -541,8 +541,7 @@ impl Sim {
         self.each_up(Self::hear_steps);
         self.stream();
         if self.flows {
-            let centers = self.centers();
-            self.world.tick_water(&centers, self.ticks);
+            self.world.tick_water(self.ticks);
         }
         self.drop_sticks();
         self.tick_trees();

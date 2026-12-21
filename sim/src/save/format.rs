@@ -87,6 +87,8 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
+        /// Where water goes over its borders. Older saves have none.
+        borders: Option<Vec<Crossing>>,
         cut: Vec<(u32, f64)>,
         taken: Vec<u32>,
         /// What grows back in each of `taken`, by its number in `names`.
@@ -102,6 +104,8 @@ saved! {
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }
+    /// Over a border, by its number, how far along that, at what y, and how much comes in.
+    Crossing { side: u8, along: u8, y: i32, flow: f32, }
     Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, most: i32, }
 
     /// All but the chunks.
@@ -162,7 +166,6 @@ saved! {
         /// Animals on land that isn't loaded. Older saves have none, and get those of a new world.
         numbers: Option<SavedNumbers>,
         melting: Vec<Ice>,
-        altered: Vec<IVec2>,
         /// The chunks that have the snow they should, and as of when.
         caught_up: Vec<(i32, i32)>,
         caught_up_at: f64,
@@ -393,7 +396,7 @@ impl Save {
         }
         list! {
             waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals walkers roamers burrows areas
-            lodges nests hives bitten melting altered
+            lodges nests hives bitten melting
         }
         lines.push(format!("state {rest:?}"));
         for (pos, chunk) in &self.chunks {
