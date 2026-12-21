@@ -105,7 +105,6 @@ struct Parts {
     growing: Option<Arc<Vec<saplings::Growing>>>,
     tended: Option<i64>,
     dens: Vec<Vec<IVec3>>,
-    lowest: Vec<(u8, u16)>,
 }
 
 /// Where a block is in its chunk, as one number. Those up to a height of 256 are as they were when the world was that high.
@@ -171,7 +170,6 @@ impl Parts {
         chunk.growing.sort_by_key(|g| g.ground);
         chunk.tended = self.tended;
         chunk.dens = self.dens.clone();
-        chunk.lowest = self.lowest.clone();
         chunk
     }
 }
@@ -190,7 +188,6 @@ impl World {
             growing: self.growing.shared(&pos),
             tended: self.tended.get(&pos).copied(),
             dens: self.land.dens_in(pos),
-            lowest: self.land.lowest_in(pos),
         })
     }
 
@@ -785,7 +782,7 @@ impl Sim {
             if !taken.is_empty() {
                 world.forage.taken.insert(pos, taken);
             }
-            world.restore(pos, whole, chunk.dens.clone(), &chunk.lowest);
+            world.restore(pos, whole, chunk.dens.clone());
         }
     }
 
