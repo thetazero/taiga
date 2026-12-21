@@ -102,6 +102,7 @@ struct Parts {
     buried: Option<Arc<Places<IVec3, u8>>>,
     fills: Option<Arc<Places<IVec3, u8>>>,
     borders: Option<Arc<currents::Borders>>,
+    currents: Option<Arc<currents::Within>>,
     cut: Option<Arc<Places<IVec3, f64>>>,
     taken: Option<Arc<Places<IVec3, Block>>>,
     growing: Option<Arc<Vec<saplings::Growing>>>,
@@ -156,6 +157,7 @@ impl Parts {
         }
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
+        chunk.currents = self.currents.as_deref().cloned().unwrap_or_default();
         chunk.borders = self.borders.as_ref().map(|borders| {
             let numbered = (0..).zip(borders.iter()).flat_map(|(side, all)| all.iter().map(move |c| (side, c)));
             numbered.map(|(side, c)| Crossing { side, along: c.along as u8, y: c.y, flow: c.flow }).collect()
@@ -192,6 +194,7 @@ impl World {
             buried: self.buried.shared(&pos),
             fills: self.fills.shared(&pos),
             borders: self.borders.shared(&pos),
+            currents: self.currents.shared(&pos),
             cut: self.cut_grass.shared(&pos),
             taken: self.forage.taken.shared(&pos),
             growing: self.growing.shared(&pos),
@@ -209,6 +212,7 @@ impl World {
         dirty.extend(self.buried.take_dirty());
         dirty.extend(self.fills.take_dirty());
         dirty.extend(self.borders.take_dirty());
+        dirty.extend(self.currents.take_dirty());
         dirty.extend(self.cut_grass.take_dirty());
         dirty.extend(self.forage.taken.take_dirty());
         dirty.extend(self.growing.take_dirty());
@@ -854,6 +858,9 @@ impl Sim {
                     borders[c.side as usize].push(currents::Crossing { along: c.along.into(), y: c.y, flow: c.flow });
                 }
                 world.borders.insert(pos, borders);
+                let mut within = chunk.currents.clone();
+                within.sort_unstable();
+                world.currents.insert(pos, within);
             }
             let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
             let runs = chunk.waters.iter().map(|w| (w.columns, water(w)));

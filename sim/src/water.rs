@@ -173,6 +173,17 @@ struct Link {
     usual: f32,
 }
 
+/// How fast water goes from one pool to the other when it starts to move there, if both have a current.
+fn starts(pools: [&Pool; 2], along_x: bool, (bottom, top): (f32, f32)) -> f32 {
+    let [a, b] = pools.map(|p| (if along_x { p.velocity.x } else { p.velocity.y }) * p.water.clamp(SEEN, DEEP));
+    let depth = (pools[0].level().max(pools[1].level()).min(top) - bottom).min(DEEP);
+    if a * b <= 0.0 || depth <= FILM {
+        return 0.0;
+    }
+    let most = (GRAVITY * depth).sqrt();
+    ((a + b) / 2.0 / depth).clamp(-most, most)
+}
+
 /// How warm some water is together with some more, by how much there is of each.
 fn mixed((a, warm_a): (f32, f32), (b, warm_b): (f32, f32)) -> f32 {
     if a + b > 0.0 { (a * warm_a + b * warm_b) / (a + b) } else { 0.0 }
@@ -323,7 +334,9 @@ impl Flow {
                 }
                 let ends = if side.x + side.y > 0 { [i, other] } else { [other, i] };
                 let (bottom, top) = (bottom as f32, top as f32);
-                let link = Link { ends, along_x: side.x != 0, bottom, top, speed: 0.0, flow: 0.0, usual: 0.0 };
+                let along_x = side.x != 0;
+                let speed = starts([&self.pools[i as usize], there], along_x, (bottom, top));
+                let link = Link { ends, along_x, bottom, top, speed, flow: 0.0, usual: 0.0 };
                 let id = match self.unused_links.pop() {
                     Some(id) => {
                         self.links[id as usize] = link;
@@ -676,6 +689,7 @@ impl World {
         }
         let gone: HashSet<_> = flow.near.difference(&near).copied().collect();
         self.note_borders(flow, |pos| gone.contains(&pos));
+        gone.iter().for_each(|pos| self.note_currents(flow, *pos));
         flow.since.retain(|pos, _| near.contains(pos));
         for &pos in &near {
             flow.since.entry(pos).or_insert(flow.steps);
@@ -788,6 +802,20 @@ impl World {
         }
     }
 
+    /// The same for how it goes in one of them.
+    fn note_currents(&mut self, flow: &Flow, pos: ChunkPos) {
+        if flow.since.get(&pos).is_none_or(|&s| flow.steps.wrapping_sub(s) <= STEADY_STEPS) {
+            return;
+        }
+        let of = |(x, z): (i32, i32)| {
+            let pools = flow.pools_in(IVec2::new(pos.x * SIZE + x, pos.z * SIZE + z)).iter();
+            let pools = pools.map(|&i| &flow.pools[i as usize]).filter(|p| p.kind == Kind::Free && p.cells > 0);
+            let pool = pools.max_by_key(|p| p.floor)?;
+            currents::current((x, z), pool.velocity * pool.water.clamp(SEEN, DEEP))
+        };
+        self.currents.insert(pos, all_columns().filter_map(of).collect());
+    }
+
     /// Where water comes from: springs, and rivers from where it doesn't move.
     fn find_sources(&mut self, flow: &mut Flow) {
         flow.sources.clear();
@@ -818,8 +846,9 @@ impl World {
         if !self.borders.contains_key(&pos)
             && let Some(chunk) = self.chunks.get(&pos)
         {
-            let borders = self.land.planned_borders(pos, chunk);
+            let (borders, within) = self.land.planned_rivers(pos, chunk);
             self.add_borders(pos, borders);
+            self.currents.or_insert(pos, within);
         }
     }
 
@@ -939,6 +968,13 @@ impl World {
                 }
                 _ => seen,
             };
+            // As it went when it last moved here.
+            let goes = match (kind, old, top) {
+                (Kind::Free, None, Some(_)) => {
+                    self.currents.get(&pos).map_or(Vec2::ZERO, |c| currents::current_at(c, (x, z)))
+                }
+                _ => Vec2::ZERO,
+            };
             let i = flow.add_pool(Pool {
                 column,
                 kind,
@@ -951,8 +987,8 @@ impl World {
                 fill: (fill * 16.0) as u8,
                 ice: (floor..y).rev().find(|&y| blocks[y as usize].is_frozen()),
                 surrounded: false,
-                velocity: Vec2::ZERO,
-                through: 0.0,
+                velocity: goes / water.clamp(SEEN, DEEP),
+                through: goes.length(),
                 white: 0.0,
                 leaves: 0.0,
                 gathers: 0.0,

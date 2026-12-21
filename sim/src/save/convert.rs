@@ -2,7 +2,6 @@
 //! or all of them, trees that grew, and what beavers did. That's put together once, and the original is dropped.
 
 use crate::chunk::Chunk;
-use crate::currents::Borders;
 use crate::forage;
 use crate::land::Made;
 use crate::originals::Originals;
@@ -19,7 +18,7 @@ impl World {
         }
         if let Some((chunk, dens)) = originals.known(pos) {
             // Its rivers are planned once water moves there.
-            let mut made = Made::new(pos, chunk, dens, Borders::default());
+            let mut made = Made::new(pos, chunk, dens, Default::default());
             self.land.add_made(pos, &mut made);
             self.add_trees(pos, &made);
             self.chunks.restore(pos, Arc::new(made.chunk));

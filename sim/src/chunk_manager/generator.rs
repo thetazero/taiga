@@ -22,8 +22,8 @@ pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     chunk.find_lakes();
     let caves = land.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
     let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
-    let borders = land.planned_borders(pos, &chunk);
-    Made::new(pos, chunk, here.filter_map(|c| c.den()).collect(), borders)
+    let rivers = land.planned_rivers(pos, &chunk);
+    Made::new(pos, chunk, here.filter_map(|c| c.den()).collect(), rivers)
 }
 
 /// What there was, or would be, before anything happened there, by this version of the game. Only for `house`, which finds

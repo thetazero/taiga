@@ -89,6 +89,8 @@ saved! {
         fills: Vec<(u32, u8)>,
         /// Where water goes over its borders. Older saves have none.
         borders: Option<Vec<Crossing>>,
+        /// As `currents::Within`.
+        currents: Vec<(u8, [i8; 2])>,
         cut: Vec<(u32, f64)>,
         taken: Vec<u32>,
         /// What grows back in each of `taken`, by its number in `names`.

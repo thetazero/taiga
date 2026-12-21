@@ -7,8 +7,9 @@
 //! From then on it's only what really flows, and the plan is never asked again.
 
 use crate::World;
-use crate::chunk::{ChunkPos, SIZE};
-use crate::rivers::Run;
+use crate::chunk::{ChunkPos, SIZE, all_columns};
+use crate::noise::along;
+use crate::rivers::{Run, half};
 use crate::water::{PART, SIDES};
 use glam::{IVec2, Vec2};
 
@@ -28,6 +29,39 @@ pub(crate) struct Crossing {
 
 /// Over each border of a chunk, as in `SIDES`.
 pub(crate) type Borders = [Vec<Crossing>; 4];
+
+/// How much water goes along x and z in the columns of a chunk that have a current, in sixteenths of a block per second. So
+/// a river runs as soon as water moves there, rather than piling up until it does.
+pub(crate) type Within = Vec<(u8, [i8; 2])>;
+
+const PARTS: f32 = 16.0;
+
+/// One of `Within`, unless there's hardly a current.
+pub(crate) fn current((x, z): (i32, i32), flow: Vec2) -> Option<(u8, [i8; 2])> {
+    let flow = flow * PARTS;
+    let flow = [flow.x, flow.y].map(|v| v.round().clamp(-127.0, 127.0) as i8);
+    (flow != [0; 2]).then_some(((x * SIZE + z) as u8, flow))
+}
+
+/// How much goes through a column.
+pub(crate) fn current_at(within: &Within, (x, z): (i32, i32)) -> Vec2 {
+    let found = within.binary_search_by_key(&((x * SIZE + z) as u8), |c| c.0);
+    found.map_or(Vec2::ZERO, |i| Vec2::from(within[i].1.map(f32::from)) / PARTS)
+}
+
+/// The currents of rivers as they're planned.
+pub(crate) fn planned_within(pos: ChunkPos, runs: &[Run]) -> Within {
+    let corner = Vec2::new(pos.x as f32, pos.z as f32) * SIZE as f32;
+    let of = |(x, z): (i32, i32)| {
+        let p = corner + Vec2::new(x as f32, z as f32) + 0.5;
+        let away = |run: &&Run| p.distance(run.from.lerp(run.to, along([run.from, run.to], p)));
+        let run = runs.iter().filter(|r| r.from != r.to).min_by(|a, b| away(a).total_cmp(&away(b)))?;
+        let half = half(run.flow as f32);
+        let flow = (run.to - run.from).normalize() * run.flow as f32 * PART / (2.0 * half);
+        current((x, z), flow).filter(|_| away(&run) < half)
+    };
+    all_columns().filter_map(of).collect()
+}
 
 /// The border of the chunk next to it that's the same.
 pub(crate) fn opposite(side: usize) -> usize {
@@ -145,6 +179,19 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_planned_river_has_a_current_in_its_bed() {
+        let run = Run { from: Vec2::new(-5.0, 8.0), to: Vec2::new(20.0, 8.0), flow: 16 };
+        let within = planned_within(ChunkPos::new(0, 0), &[run]);
+        assert!(within.is_sorted());
+        // All of it goes by each line across.
+        for x in 0..SIZE {
+            let all: Vec2 = (0..SIZE).map(|z| current_at(&within, (x, z))).sum();
+            assert!((all.x - 16.0 * PART).abs() < 1.5 && all.y == 0.0, "{all}");
+        }
+        assert_eq!(current_at(&within, (3, 1)), Vec2::ZERO);
+    }
 
     fn at(along: i32, flow: f32) -> Crossing {
         Crossing { along, y: 60, flow }

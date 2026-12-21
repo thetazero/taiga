@@ -5,7 +5,7 @@ use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::cover::{self, Cover};
-use crate::currents::Borders;
+use crate::currents::{Borders, Within};
 use crate::forage::Forage;
 use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
@@ -81,6 +81,8 @@ pub struct World {
     pub(crate) flow: Flow,
     /// How much of it goes over the borders of chunks. Kept like `buried`.
     pub(crate) borders: ByChunk<Borders>,
+    /// How it goes in them, as of when it last stopped moving there. Kept like `buried`.
+    pub(crate) currents: ByChunk<Within>,
     /// Where something may not be held up anymore, as blocks or snow changed.
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// Ladders whose wall may be gone.
@@ -160,6 +162,7 @@ const _: fn(World) = |world| {
         air_over_water: _,
         flow: _,
         borders: _,
+        currents: _,
         disturbed: _,
         unhung: _,
         broken: _,
@@ -282,6 +285,7 @@ impl World {
             fills: ByChunk::default(),
             flow: Flow::default(),
             borders: ByChunk::default(),
+            currents: ByChunk::default(),
             disturbed: HashSet::default(),
             unmade: HashMap::default(),
             growing: ByChunk::default(),
@@ -508,6 +512,7 @@ impl World {
         }
         self.add_trees(pos, &made);
         self.add_borders(pos, made.borders);
+        self.currents.or_insert(pos, made.currents);
         self.chunks.add(pos, made.chunk);
     }
 
@@ -547,7 +552,7 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 17] = [
+        let kept: [&mut dyn ChunkListener; 18] = [
             &mut self.turners,
             &mut self.animal_beds,
             &mut self.windswept,
@@ -559,6 +564,7 @@ impl World {
             &mut self.stirred,
             &mut self.fills,
             &mut self.borders,
+            &mut self.currents,
             &mut self.snowed,
             &mut self.waters,
             &mut self.cut_grass,
