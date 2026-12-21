@@ -13,6 +13,7 @@ use crate::rock;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
+use crate::world::is_deep;
 use crate::{Block, Flat, Point};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -176,9 +177,10 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
         })
 }
 
-/// The y of the highest ground in a column, but for thin roofs of earth or stone. 0 if there's none.
+/// The y of the highest ground in a column, but for thin roofs of earth or stone. 0 if there's none. Unlike for
+/// `World::is_ground`, what's beside it doesn't matter, as that can be in chunks that there aren't yet.
 fn ground_of(column: &[Block]) -> i32 {
-    let deep = |y: &usize| column[y.saturating_sub(2)..=*y].iter().all(|b| b.is_ground());
+    let deep = |y: &usize| is_deep(|down| column.get(y.checked_sub(down as usize)?).copied());
     (0..column.len()).rev().find(deep).map_or(0, |y| y as i32)
 }
 
