@@ -8,7 +8,6 @@ use super::real::{Head, PASSING, whole};
 use super::{Regions, SIDE, chunk, herds, index};
 use crate::Flat;
 use crate::chunk::ChunkPos;
-use crate::populations::chunk_of;
 
 /// How far off caves are that a bat flies to, in chunks.
 const FLIES: i32 = SIDE;
@@ -84,6 +83,7 @@ mod tests {
     use super::super::{CHUNKS, NOWHERE};
     use super::*;
     use crate::animals::Kind;
+    use crate::populations::chunk_of;
     use crate::ways::Ways;
 
     fn pos(x: i32, z: i32) -> ChunkPos {
