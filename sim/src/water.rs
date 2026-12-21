@@ -66,6 +66,10 @@ const USUAL: f32 = 0.5;
 const WHITE: (f32, f32) = (1.1, 2.6);
 /// How much warmer than other water it has to be for that to matter, in degrees.
 const LUKEWARM: f32 = 0.02;
+/// How many chunks water starts to move in at a time.
+const AT_ONCE: usize = 6;
+/// Those this close to a player all do at once, in chunks, or water there would run off to where it's still paused.
+const CLOSE: i32 = 4;
 /// A pool that isn't one.
 const NONE: u32 = u32::MAX;
 
@@ -515,6 +519,10 @@ impl World {
         if poured || before.lets_water_by() != after.lets_water_by() {
             self.flow.touched.push((p, poured));
         }
+        if poured && !self.flow.near.contains(&ChunkPos::of_block(p.x, p.z)) {
+            // Once it moves there, it's not to be taken for a river that nothing has happened to.
+            self.set_fill(p, Some((FULL * 16.0) as u8));
+        }
         if !after.is_wet() {
             self.set_fill(p, None);
         }
@@ -610,7 +618,7 @@ impl World {
     }
 
     /// Move the water near the player for a tick.
-    pub(crate) fn tick_water(&mut self, tick: u32) {
+    pub(crate) fn tick_water(&mut self, centers: &[ChunkPos], tick: u32) {
         if !tick.is_multiple_of(STEP_TICKS) {
             return;
         }
@@ -618,7 +626,7 @@ impl World {
         // What's changed meanwhile is by the water.
         self.flow.busy = true;
         if flow.turnover != Some(self.turnover) {
-            self.come_near(&mut flow);
+            self.come_near(&mut flow, centers);
         }
         for (p, poured) in std::mem::take(&mut flow.touched) {
             self.change_column(&mut flow, p, poured);
@@ -649,13 +657,22 @@ impl World {
     }
 
     /// Catch up with which chunks are near.
-    fn come_near(&mut self, flow: &mut Flow) {
+    fn come_near(&mut self, flow: &mut Flow, centers: &[ChunkPos]) {
         flow.turnover = Some(self.turnover);
         let is_loaded = |pos: &ChunkPos| self.chunks.is_loaded(pos);
         let is_near = |pos: &&ChunkPos| (0..4).all(|side| is_loaded(&beside(**pos, side)));
-        let near: HashSet<_> = self.chunks.loaded().filter(is_near).copied().collect();
+        let mut near: HashSet<_> = self.chunks.loaded().filter(is_near).copied().collect();
         if near == flow.near {
             return;
+        }
+        // A few at a time. Until then, it's as if the others were still paused.
+        let mut new: Vec<_> = near.difference(&flow.near).copied().collect();
+        let far = |pos: &ChunkPos| centers.iter().map(|c| pos.distance_squared(*c)).min();
+        new.sort_by_key(|pos| (far(pos), pos.x, pos.z));
+        let close = new.iter().filter(|pos| far(pos).is_some_and(|far| far <= CLOSE * CLOSE)).count();
+        for pos in new.into_iter().skip(close.max(AT_ONCE)) {
+            near.remove(&pos);
+            flow.turnover = None;
         }
         let gone: HashSet<_> = flow.near.difference(&near).copied().collect();
         self.note_borders(flow, |pos| gone.contains(&pos));
@@ -665,13 +682,25 @@ impl World {
         }
         let before = std::mem::replace(&mut flow.near, near);
         self.find_sources(flow);
-        // Everything that's left, and what was past the edge, which may not be it anymore.
-        let is_old = |c: &IVec2| !flow.near.contains(&chunk_of(*c)) || !before.contains(&chunk_of(*c));
-        for column in flow.columns.keys().copied().filter(is_old).collect::<Vec<_>>() {
-            flow.remove(column);
-        }
-        for pool in flow.pools.iter_mut().filter(|p| p.kind == Kind::Free) {
-            pool.surrounded = false;
+        // Only by those that changed: going over all of the water takes long.
+        let changed = gone.iter().chain(flow.near.difference(&before));
+        let changed: HashSet<_> = changed.flat_map(|&pos| (0..4).map(move |s| beside(pos, s)).chain([pos])).collect();
+        let mut changed: Vec<_> = changed.into_iter().collect();
+        changed.sort_by_key(|pos| (pos.x, pos.z));
+        for pos in changed {
+            let stays = flow.near.contains(&pos) && before.contains(&pos);
+            for (x, z) in all_columns() {
+                let column = IVec2::new(pos.x * SIZE + x, pos.z * SIZE + z);
+                if !stays {
+                    // What was past the edge may not be anymore.
+                    flow.remove(column);
+                    continue;
+                }
+                for i in flow.pools_in(column).to_vec() {
+                    let pool = &mut flow.pools[i as usize];
+                    pool.surrounded &= pool.kind != Kind::Free;
+                }
+            }
         }
         let mut new: Vec<_> = flow.near.iter().copied().filter(|pos| !before.contains(pos)).collect();
         new.sort_by_key(|pos| (pos.x, pos.z));
@@ -819,7 +848,7 @@ impl World {
                     (to, tier.gives() as f32 * PART, warm)
                 }
                 Source::Spring(..) => (Vec::new(), 0.0, 0.0),
-                Source::River(p, gives, warm) => (self.pool_by(flow, p).into_iter().collect(), gives, warm),
+                Source::River(p, gives, warm) => (self.pool_for(flow, p).into_iter().collect(), gives, warm),
             };
             for &i in &to {
                 let pool = &mut flow.pools[i as usize];
@@ -836,17 +865,6 @@ impl World {
         self.at(p).filter(|b| b.lets_water_by())?;
         self.add_column(flow, IVec2::new(p.x, p.z));
         flow.pool_at(p)
-    }
-
-    /// The pool in a column that's the closest to some height.
-    fn pool_by(&self, flow: &mut Flow, p: IVec3) -> Option<u32> {
-        let column = IVec2::new(p.x, p.z);
-        self.add_column(flow, column);
-        let far = |i: &u32| {
-            let pool = &flow.pools[*i as usize];
-            (pool.floor - p.y).max(p.y - pool.ceiling + 1).max(0)
-        };
-        flow.pools_in(column).iter().copied().min_by_key(far)
     }
 
     /// Give the water in pools somewhere to go.

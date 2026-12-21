@@ -541,7 +541,8 @@ impl Sim {
         self.each_up(Self::hear_steps);
         self.stream();
         if self.flows {
-            self.world.tick_water(self.ticks);
+            let centers = self.centers();
+            self.world.tick_water(&centers, self.ticks);
         }
         self.drop_sticks();
         self.tick_trees();
