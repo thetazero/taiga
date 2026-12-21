@@ -643,14 +643,6 @@ impl Sim {
         }
         true
     }
-
-    /// The engines in trains that burn: the cell that each is in, the heat that it gives off, per second, and how many
-    /// times as fast as a campfire it burns.
-    pub(crate) fn motor_heat(&self) -> impl Iterator<Item = (IVec3, f32, f32)> {
-        self.sleds
-            .iter()
-            .filter_map(|sled| Some((sled.cell(), sled.motor.filter(Motor::burns)?.heat(), ENGINE.burns())))
-    }
 }
 
 /// Keep two from being in the same place, if they are: the one that came pushes the other, if `pushes` and that can make

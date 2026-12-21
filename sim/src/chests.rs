@@ -1,5 +1,6 @@
 //! Chests hold many kinds of things, in slots like the inventory's, but little in all.
 
+use crate::fires::Fire;
 use crate::food::temperature;
 use crate::hands::REACH;
 use crate::{Block, Inventory, Item, Point, Sim};
@@ -139,7 +140,7 @@ impl Sim {
 
     pub(crate) fn spoil_chests(&mut self, dt: f32) {
         let weather = self.weather();
-        let fires: Vec<_> = self.lit_fires().collect();
+        let fires: Vec<_> = self.all_fires().filter(Fire::is_big).collect();
         let (world, heat) = (&self.world, &self.heat);
         let mut spilled = Vec::new();
         self.chests.retain(|&p, chest| {

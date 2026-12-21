@@ -1,50 +1,155 @@
-//! Where there's a fire, whatever it burns in: a campfire, a steam engine or a locomotive. All that minds fires or their smoke
-//! goes by this: animals, bees, and what's stored near them. Coals aren't one, nor are torches, which are too small to smoke:
-//! animals fear those too, see `Sim::burning`.
+//! All that burns: campfires, steam engines, locomotives, torches and candles. Whatever fires do to something goes by this: their
+//! heat, the smoke in rooms and past racks, what animals fear, what calms bees, and how they're drawn.
 
-use crate::block::EngineSize;
-use crate::heat::lets_air_by;
+use crate::engines::Engine;
+use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
+use crate::paths::center;
+use crate::shape::torch_pose;
+use crate::torches::TorchKind;
 use crate::torus::off;
-use crate::{Block, Sim, World};
-use glam::IVec3;
+use crate::trains::ENGINE;
+use crate::{Block, FADES, Point, Sim, World};
+use glam::{IVec3, Vec3};
 
-/// Something that burns with flames.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct Fire {
-    pub at: IVec3,
-    /// The cell that its smoke rises from: its own, or the top of an engine, below the chimney.
+pub enum Burns {
+    Campfire,
+    Engine,
+    Locomotive,
+    /// On the ground, on a wall or on a table.
+    Torch(TorchKind),
+    /// In someone's hand.
+    Held(TorchKind),
+}
+
+/// Something that burns, or a campfire that's down to coals.
+#[derive(Clone, Copy, Debug)]
+pub struct Fire {
+    pub what: Burns,
+    /// The cell that it's in.
+    pub pos: IVec3,
+    /// Where its heat radiates from, which for torches is their tip.
+    pub at: Point,
+    /// The middle of the bottom of what burns, or of who holds it.
+    pub(crate) bottom: Point,
+    /// The cell that its smoke comes out into: its own, or the one with the chimney.
     pub smokes: IVec3,
+    /// How high its flames are, 0 to 1. Coals have none.
+    pub flames: f32,
+    /// How much heat it gives off, per second.
+    pub(crate) heat: f32,
+    /// How much smoke it makes, next to a campfire.
+    pub smoke: f32,
 }
 
 impl Fire {
-    /// How far below a place its smoke rises from, if that's right below, and nothing in between is in the way.
-    pub fn smokes_below(&self, world: &World, p: IVec3) -> Option<i32> {
+    /// Whether it's more than a torch or a candle.
+    pub(crate) fn is_big(&self) -> bool {
+        !matches!(self.what, Burns::Torch(_) | Burns::Held(_))
+    }
+
+    /// Whether wolves and bears stay away from it. The flame of a candle is too small, and coals have none.
+    pub(crate) fn scares(&self) -> bool {
+        self.flames > 0.0
+            && match self.what {
+                Burns::Torch(kind) | Burns::Held(kind) => kind == TorchKind::Torch,
+                _ => true,
+            }
+    }
+
+    /// How far its smoke has risen when it gets as high as a place, if it's big enough for that to matter outdoors, and how
+    /// far to the side of that the place is.
+    pub(crate) fn smoke_to(&self, p: IVec3) -> Option<(i32, i32)> {
         let up = off(p, self.smokes);
+        (self.is_big() && self.smoke > 0.0 && up.y >= 0).then_some((up.y, up.x.abs().max(up.z.abs())))
+    }
+
+    /// Whether its smoke rises to a place no higher than this over it, with nothing in the way.
+    pub(crate) fn smokes_past(&self, world: &World, p: IVec3, high: i32) -> bool {
         let free = |y| world.at(p - IVec3::Y * y).is_some_and(lets_air_by);
-        (up.x == 0 && up.z == 0 && up.y > 0 && (1..up.y).all(free)).then_some(up.y)
+        self.smoke_to(p).is_some_and(|(up, aside)| aside == 0 && up <= high && (1..up).all(free))
+    }
+}
+
+impl From<Fire> for Warm {
+    fn from(fire: Fire) -> Self {
+        Self { pos: fire.pos, heat: fire.heat, flame: Some(fire.at), smoke: fire.smoke, in_burrow: false }
     }
 }
 
 impl Sim {
-    /// All that burn.
-    pub(crate) fn lit_fires(&self) -> impl Iterator<Item = Fire> {
-        let campfires = self.fires.iter().filter(|(_, fuel)| **fuel > 0.0).map(|(&at, _)| Fire { at, smokes: at });
-        let engines = self.engines.iter().filter(|(_, engine)| engine.burns()).map(|(&at, engine)| {
-            // Where it isn't loaded, nobody knows how big it is.
-            let size = self.world.at(at).and_then(Block::engine).unwrap_or(EngineSize::Small);
-            Fire { at, smokes: at + size.chimney(engine.way) - IVec3::Y }
+    /// All that burns, and coals.
+    pub fn all_fires(&self) -> impl Iterator<Item = Fire> {
+        let campfires = self.fires.keys().map(|&p| self.campfire(p));
+        let engines =
+            self.engines.iter().filter(|(_, engine)| engine.burns()).map(|(&p, engine)| self.engine(p, engine));
+        campfires.chain(engines).chain(self.locomotives()).chain(self.all_torches())
+    }
+
+    /// One that smokes from its own cell, and has its flames in the middle of that.
+    fn fire_in(what: Burns, pos: IVec3) -> Fire {
+        let at = Point::from(pos.as_vec3() + 0.5);
+        Fire { what, pos, at, bottom: center(pos), smokes: pos, flames: 1.0, heat: 0.0, smoke: 0.0 }
+    }
+
+    fn campfire(&self, p: IVec3) -> Fire {
+        let (burns, flames) = (self.burns(p), self.flames(p));
+        let heat = FIRE_HEAT * burns * self.world.at(p).map_or(0.0, Block::fire);
+        Fire { flames, heat, smoke: if flames > 0.0 { burns } else { 0.0 }, ..Self::fire_in(Burns::Campfire, p) }
+    }
+
+    fn engine(&self, p: IVec3, engine: &Engine) -> Fire {
+        let fire = Fire { flames: (engine.fuel / FADES).min(1.0), ..Self::fire_in(Burns::Engine, p) };
+        // Where it isn't loaded, nobody knows how big it is.
+        let Some(size) = self.world.at(p).and_then(Block::engine) else { return fire };
+        let chimney = p + size.chimney(engine.way);
+        let is_free = self.world.at(chimney).is_some_and(lets_air_by);
+        Fire { smokes: if is_free { chimney } else { p }, heat: engine.heat(size), smoke: size.burns(), ..fire }
+    }
+
+    fn locomotives(&self) -> impl Iterator<Item = Fire> {
+        let lit = self.sleds.iter().filter_map(|sled| Some((sled, sled.motor.filter(|motor| motor.burns())?)));
+        lit.map(|(sled, motor)| Fire {
+            smokes: sled.chimney(1.0).floor().as_ivec3(),
+            flames: (motor.fuel / FADES).min(1.0),
+            heat: motor.heat(),
+            smoke: ENGINE.burns(),
+            ..Self::fire_in(Burns::Locomotive, sled.cell())
+        })
+    }
+
+    /// Torches and candles that are lit.
+    fn all_torches(&self) -> impl Iterator<Item = Fire> {
+        let of = |what, kind: TorchKind, pos, at, flames| {
+            let (heat, smoke) = (kind.heat() * flames, kind.smoke() * flames);
+            Fire { at, flames, heat, smoke, ..Self::fire_in(what, pos) }
+        };
+        let placed = self.torches.iter().filter(|(_, torch)| torch.lit).map(move |(&p, torch)| {
+            let pose = self.world.at(p).and_then(Block::torch).map(torch_pose);
+            let tip = pose.map_or(Vec3::splat(0.5), |(foot, turn)| foot + turn * Vec3::Y * torch.kind.tip());
+            of(Burns::Torch(torch.kind), torch.kind, p, Point::from(p.as_vec3() + tip), torch.flame())
         });
-        let locomotives = self.sleds.iter().filter(|sled| sled.motor.is_some_and(|motor| motor.burns()));
-        let locomotives =
-            locomotives.map(|sled| Fire { at: sled.cell(), smokes: sled.chimney(1.0).floor().as_ivec3() });
-        campfires.chain(engines).chain(locomotives)
+        let on_tables = self.candles_on_tables().filter(|(.., candle)| candle.lit).map(move |(p, foot, candle)| {
+            let tip = Point::from(foot + Vec3::Y * candle.kind.tip());
+            of(Burns::Torch(candle.kind), candle.kind, p, tip, candle.flame())
+        });
+        let held = self.those_up().flat_map(move |someone| {
+            let feet = someone.player.pos;
+            let lit = TorchKind::ALL.into_iter().map(move |kind| (kind, someone.inventory.flame(kind)));
+            lit.filter(|(_, flames)| *flames > 0.0).map(move |(kind, flames)| {
+                // Held up next to the head.
+                let at = feet + Vec3::Y * 1.5;
+                Fire { bottom: feet, ..of(Burns::Held(kind), kind, someone.player.head(), at, flames) }
+            })
+        });
+        placed.chain(on_tables).chain(held)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engines::Engine;
+    use crate::block::EngineSize;
     use crate::sleds::SledKind;
     use crate::trains::Motor;
     use crate::{COALS, Sled, made};
@@ -80,13 +185,8 @@ mod tests {
         let lit = of(100.0).chain([with_campfire(100.0)]).map(|sim| (sim, true));
         let out = of(0.0).chain([with_campfire(-COALS / 4.0)]).map(|sim| (sim, false));
         for (i, (sim, burns)) in lit.chain(out).enumerate() {
-            // Where its smoke is, if there is any.
-            let (smokes, fires) = match sim.lit_fires().next() {
-                Some(fire) => (fire.smokes, sim.lit_fires().collect::<Vec<_>>()),
-                None => (AT + IVec3::Y, Vec::new()),
-            };
-            let over = smokes + IVec3::Y * 2;
-            assert_eq!(fires.len(), usize::from(burns), "{i}");
+            let fires: Vec<_> = sim.all_fires().collect();
+            let over = fires.first().map_or(AT, |fire| fire.smokes) + IVec3::Y * 2;
             assert_eq!(sim.burning().count(), usize::from(burns), "{i}");
             assert_eq!(sim.is_smoked(over), burns, "{i}");
             assert_eq!(sim.heat.smoke_passing(&sim.world, &fires, over) > 0.0, burns, "{i}");
@@ -97,14 +197,28 @@ mod tests {
     fn smoke_of_engines_comes_out_of_their_chimney() {
         for size in EngineSize::ALL {
             let mut sim = with_engine(size, 100.0);
-            let fire = sim.lit_fires().next().unwrap();
-            assert!(sim.engine_at(fire.smokes).is_some(), "{size:?}: it's on the engine");
-            let over = fire.smokes + IVec3::Y;
-            assert_eq!(sim.world.at(over), Some(Block::Air), "{size:?}: nothing's over that");
-            assert_eq!(fire.smokes_below(&sim.world, over + IVec3::Y), Some(2));
-            assert_eq!(fire.smokes_below(&sim.world, over + IVec3::X), None, "it's beside it");
-            sim.world.set(over, Block::Planks);
-            assert_eq!(fire.smokes_below(&sim.world, over + IVec3::Y), None, "something's in the way");
+            let gets_to = |sim: &Sim, p| sim.all_fires().next().unwrap().smokes_past(&sim.world, p, 4);
+            let chimney = sim.all_fires().next().unwrap().smokes;
+            assert!(sim.engine_at(chimney - IVec3::Y).is_some(), "{size:?}: it's right over the engine");
+            assert_eq!(sim.world.at(chimney), Some(Block::Air), "{size:?}");
+            assert!(gets_to(&sim, chimney) && gets_to(&sim, chimney + IVec3::Y * 4));
+            assert!(!gets_to(&sim, chimney + IVec3::Y * 5) && !gets_to(&sim, chimney + IVec3::X));
+            sim.world.set(chimney + IVec3::Y, Block::Planks);
+            assert!(!gets_to(&sim, chimney + IVec3::Y * 2), "something's in the way");
+        }
+    }
+
+    #[test]
+    fn torches_scare_and_only_tallow_smokes_but_not_enough_for_racks_and_bees() {
+        for kind in TorchKind::ALL {
+            let mut sim = made::sim(1, 1);
+            sim.inventory.add(kind.item(true), 1);
+            let fire = sim.all_fires().next().expect("it's in hand");
+            assert!(fire.what == Burns::Held(kind) && fire.heat > 0.0, "{kind:?}");
+            assert_eq!((fire.scares(), fire.smoke > 0.0), (kind == TorchKind::Torch, kind == TorchKind::Tallow));
+            assert_eq!(fire.smoke_to(fire.pos + IVec3::Y), None);
+            sim.inventory.douse_torches();
+            assert_eq!(sim.all_fires().count(), 0);
         }
     }
 }

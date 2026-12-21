@@ -106,6 +106,11 @@ impl Engine {
     pub fn burns(&self) -> bool {
         self.fuel > 0.0
     }
+
+    /// The heat that it gives off right now, per second.
+    pub(crate) fn heat(&self, size: EngineSize) -> f32 {
+        size.heat(self.speed)
+    }
 }
 
 impl Item {
@@ -198,16 +203,6 @@ impl Sim {
                 engine.fuel = (engine.fuel - TICK * size.burns()).max(0.0);
             }
         }
-    }
-
-    /// Those that burn, with those in trains, the heat that each gives off, per second, and how many times as fast as a
-    /// campfire it burns.
-    pub(crate) fn engine_heat(&self) -> impl Iterator<Item = (IVec3, f32, f32)> {
-        let standing = self.engines.iter().filter(|(_, engine)| engine.burns()).filter_map(|(&p, engine)| {
-            let size = self.world.at(p)?.engine()?;
-            Some((p, size.heat(engine.speed), size.burns()))
-        });
-        standing.chain(self.motor_heat())
     }
 }
 

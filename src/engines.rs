@@ -7,8 +7,7 @@ use crate::turning::UNEVEN;
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 use taiga_sim::block::{AXLE, EngineSize};
-use taiga_sim::heat::lets_air_by;
-use taiga_sim::{Block, Sim, World};
+use taiga_sim::{Block, Sim};
 
 /// Instead of a texture: steel that's darker than the rest, for what's around and between that.
 const TRIM: u16 = u16::MAX;
@@ -27,12 +26,6 @@ pub struct State {
     pub fuel: f32,
     /// Whether there's room over it for its chimney.
     pub chimney: bool,
-}
-
-/// The cell that smoke comes out into, if nothing's in the way there, or else the engine's own.
-pub fn smokes_from(world: &World, at: IVec3, size: EngineSize, way: IVec3) -> IVec3 {
-    let over = at + size.chimney(way);
-    if world.at(over).is_some_and(lets_air_by) { over } else { at }
 }
 
 pub fn state(sim: &Sim, at: IVec3, size: EngineSize, turned: f32) -> State {

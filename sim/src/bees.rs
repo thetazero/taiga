@@ -7,6 +7,7 @@
 
 use crate::FLAT_SIDES;
 use crate::climate::{self, Season, WINTER, withers};
+use crate::fires::Fire;
 use crate::flowers::{bloom, flower};
 use crate::food::Batch;
 use crate::generate::{Species, Tree};
@@ -44,7 +45,7 @@ const ANGRY: f32 = 12.0;
 const FOLLOW: f32 = 16.0;
 const STING_INTERVAL: f32 = 1.0;
 const STING: f32 = 3.0;
-/// How far below a nest the fire can be whose smoke calms them, and how far to its side, in blocks.
+/// How far below a nest smoke that calms them can come out of a fire, and how far to its side, in blocks.
 const SMOKE_BELOW: i32 = 6;
 const SMOKE_ASIDE: i32 = 2;
 /// Some move to a nest without any this near, in blocks, in about so many seconds of spring.
@@ -237,11 +238,8 @@ impl World {
 impl Sim {
     /// Whether smoke gets to a place.
     pub(crate) fn is_smoked(&self, p: IVec3) -> bool {
-        let gets_there = |from: IVec3| {
-            let up = off(p, from);
-            up.x.abs() <= SMOKE_ASIDE && up.z.abs() <= SMOKE_ASIDE && (1..=SMOKE_BELOW).contains(&up.y)
-        };
-        self.heat.smoke_at(p) > 0.0 || self.lit_fires().any(|fire| gets_there(fire.smokes))
+        let gets_there = |fire: Fire| fire.smoke_to(p).is_some_and(|(up, by)| up <= SMOKE_BELOW && by <= SMOKE_ASIDE);
+        self.heat.smoke_at(p) > 0.0 || self.all_fires().any(gets_there)
     }
 
     pub(crate) fn tick_bees(&mut self) {

@@ -7,8 +7,7 @@ use crate::climate::Local;
 use crate::food::Batch;
 use crate::heat::TORCH_HEAT;
 use crate::item::{CANDLE, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, OFF_HAND, TALLOW_CANDLE, TORCH};
-use crate::paths::center;
-use crate::{Block, DAY, Inventory, Item, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::{Block, DAY, Inventory, Item, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +67,7 @@ impl TorchKind {
     }
 
     /// The heat one gives off, per second.
-    fn heat(self) -> f32 {
+    pub(crate) fn heat(self) -> f32 {
         match self {
             TorchKind::Torch => TORCH_HEAT,
             TorchKind::Candle | TorchKind::Tallow => TORCH_HEAT / 10.0,
@@ -82,11 +81,6 @@ impl TorchKind {
             TorchKind::Torch | TorchKind::Candle => 0.0,
             TorchKind::Tallow => 0.05,
         }
-    }
-
-    /// Whether wolves fear it. The flame of a candle is too small.
-    fn scares(self) -> bool {
-        self == TorchKind::Torch
     }
 
     /// How many layers of snow around one put it out.
@@ -130,15 +124,6 @@ impl Placed {
     pub fn flame(self) -> f32 {
         if self.lit { flame(self.left) } else { 0.0 }
     }
-
-    pub(crate) fn heat(self) -> f32 {
-        self.kind.heat() * self.flame()
-    }
-
-    /// How much smoke it makes, next to a campfire.
-    pub(crate) fn smoke(self) -> f32 {
-        self.kind.smoke() * self.flame()
-    }
 }
 
 fn flame(left: f32) -> f32 {
@@ -167,16 +152,6 @@ impl Inventory {
     /// How bright the brightest that's in hand is, 0 to 1.
     pub fn torchlight(&self) -> f32 {
         TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(0.0, f32::max)
-    }
-
-    /// The heat that the hottest in hand gives off, per second.
-    pub(crate) fn torch_heat(&self) -> f32 {
-        TorchKind::ALL.into_iter().map(|kind| kind.heat() * self.flame(kind)).fold(0.0, f32::max)
-    }
-
-    /// How much smoke those in hand make, next to a campfire.
-    pub(crate) fn torch_smoke(&self) -> f32 {
-        TorchKind::ALL.into_iter().map(|kind| kind.smoke() * self.flame(kind)).sum()
     }
 }
 
@@ -291,13 +266,6 @@ impl Sim {
         }
     }
 
-    /// Where torches scare wolves.
-    pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Point> {
-        let placed = self.torches.iter().filter(|t| t.1.lit && t.1.kind.scares()).map(|(p, _)| center(*p));
-        let holds = |p: &Inventory| TorchKind::ALL.into_iter().any(|kind| kind.scares() && p.holds(kind.item(true)));
-        placed.chain(self.those_up().filter(move |p| holds(p.inventory)).map(|p| p.player.pos))
-    }
-
     /// Peel the bark off a birch. Returns whether there was any.
     pub(crate) fn peel(&mut self, p: IVec3) -> bool {
         let Some(block) = self.world.at(p).filter(|_| self.world.peel(p)) else { return false };
@@ -342,17 +310,6 @@ mod tests {
         }
         assert_eq!(Block::LitCandleWest.name(), "lit candle on a wall to the west");
         assert_eq!(Block::LitTallowCandleSouth.glow(), Block::LitTallowCandle.glow());
-    }
-
-    #[test]
-    fn only_tallow_that_burns_smokes() {
-        let smokes = |kind, lit| Placed { kind, left: 100.0, lit }.smoke() > 0.0;
-        assert_eq!(TorchKind::ALL.map(|kind| smokes(kind, true)), [false, false, true]);
-        assert!(!smokes(TorchKind::Tallow, false));
-        let mut inventory = Inventory::default();
-        inventory.add(TALLOW_CANDLE, 1);
-        assert_eq!(inventory.torch_smoke(), 0.0);
-        assert!(inventory.light_torch(0) && inventory.torch_smoke() > 0.0);
     }
 
     #[test]

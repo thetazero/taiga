@@ -501,7 +501,7 @@ pub(crate) fn temperature(
 ) -> f32 {
     if world.at(p).is_some() {
         *room = heat.room_temperature(p);
-    } else if !fires.iter().any(|f| off(f.at, p).as_vec3().length() < SAME_ROOM) {
+    } else if !fires.iter().any(|f| off(f.pos, p).as_vec3().length() < SAME_ROOM) {
         // Whatever kept it warm has burned down.
         *room = None;
     }
@@ -513,7 +513,7 @@ impl Sim {
         self.spoil_chests(dt);
         self.each(|sim| sim.inventory.spoil(sim.heat.air(), dt));
         let weather = self.weather();
-        let fires: Vec<_> = self.lit_fires().collect();
+        let fires: Vec<_> = self.all_fires().filter(Fire::is_big).collect();
         let (world, heat) = (&self.world, &self.heat);
         self.crates.retain(|&p, stored| {
             let block = world.at(p).map(Block::in_spruce);

@@ -3,12 +3,12 @@
 
 use crate::light::Lights;
 use crate::mesh::{Vertex, wave};
-use crate::{dragons, engines, friends, hand};
+use crate::{dragons, friends, hand};
 use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
+use taiga_sim::fires::Burns;
 use taiga_sim::heat::{Room, lets_air_by, spread};
 use taiga_sim::noise::hash01;
-use taiga_sim::shape::torch_pose;
 use taiga_sim::water::Surface;
 use taiga_sim::{Block, FADES, Point, Sim, TICK};
 
@@ -118,34 +118,19 @@ fn wind_at(sim: &Sim, at: Point) -> Vec3 {
 pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     let mut puffs = Vec::new();
-    for &fire in sim.fires.keys() {
-        if eye.distance(fire.as_vec3()) < SEEN && sim.world.at(fire).is_some_and(Block::has_flames) {
-            rise(&FIRE, &path(sim, fire), fire, time, sim.flames(fire), &mut puffs);
-        }
-    }
-    for (&at, engine) in sim.engines.iter().filter(|(_, engine)| engine.burns()) {
-        let Some(size) = sim.world.at(at).and_then(Block::engine) else { continue };
-        if eye.distance(at.as_vec3()) < SEEN {
-            let from = engines::smokes_from(&sim.world, at, size, engine.way);
-            rise(&FIRE, &path(sim, from), from, time, (engine.fuel / FADES).min(1.0), &mut puffs);
-        }
-    }
-    for (&at, placed) in sim.torches.iter().filter(|(_, placed)| placed.lit && placed.kind.smoke() > 0.0) {
-        let Some(torch) = sim.world.at(at).and_then(Block::torch) else { continue };
-        if eye.distance(at.as_vec3()) < CANDLE_SEEN {
-            let (foot, turn) = torch_pose(torch);
-            let mut way = path(sim, at);
-            way.truncate(CANDLE_RISE + 1);
-            way[0] = at.as_vec3() + foot + turn * Vec3::Y * torch.kind.tip();
-            rise(&CANDLE, &way, at, time, placed.flame(), &mut puffs);
-        }
-    }
-    for (at, foot, candle) in sim.candles_on_tables().filter(|c| c.2.lit && c.2.kind.smoke() > 0.0) {
-        if eye.distance(foot) < CANDLE_SEEN {
-            let mut way = path(sim, at);
-            way.truncate(CANDLE_RISE + 1);
-            way[0] = foot + Vec3::Y * candle.kind.tip();
-            rise(&CANDLE, &way, at, time, candle.flame(), &mut puffs);
+    for fire in sim.all_fires().filter(|fire| fire.smoke > 0.0) {
+        match fire.what {
+            Burns::Campfire | Burns::Engine if eye.distance(fire.at) < SEEN => {
+                rise(&FIRE, &path(sim, fire.smokes), fire.smokes, time, fire.flames, &mut puffs);
+            }
+            Burns::Torch(_) if eye.distance(fire.at) < CANDLE_SEEN => {
+                let mut way = path(sim, fire.pos);
+                way.truncate(CANDLE_RISE + 1);
+                way[0] = fire.at.near(way[0]);
+                rise(&CANDLE, &way, fire.pos, time, fire.flames, &mut puffs);
+            }
+            // Those move between ticks: see below.
+            _ => {}
         }
     }
     let others = friends::torch_tips(sim, t).map(|(tip, kind, high)| (tip.raw(), kind, high));

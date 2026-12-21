@@ -10,6 +10,7 @@ use crate::climate::{Season, season};
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, bear_is_desperate, feast, would_hunt};
 use crate::feeding::TREE;
+use crate::fires::Fire;
 use crate::food::Holder;
 use crate::forage::Plant;
 use crate::geese::Flock;
@@ -22,7 +23,7 @@ use crate::lairs::Lair;
 use crate::lodges::Den;
 use crate::metal::Tool;
 use crate::noise::{hash01, place_hash01};
-use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, center};
+use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
@@ -1459,7 +1460,7 @@ impl Sim {
 
     /// The bottoms of the fires and torches that wolves and bears fear.
     pub(crate) fn burning(&self) -> impl Iterator<Item = Point> {
-        self.lit_fires().map(|fire| center(fire.at)).chain(self.lit_torches())
+        self.all_fires().filter(Fire::scares).map(|fire| fire.bottom)
     }
 
     fn nearest_fire(&self, p: Point) -> Option<Point> {
@@ -2089,7 +2090,8 @@ impl Sim {
         let within = within.min(SMELLS);
         // Those by a fire are safe, but for those under water.
         let swims = hunter.kind.swims();
-        let is_safe = |at: Point| !swims && self.burning().any(|f| f.distance(at) < FEARS_FIRE);
+        let fires: Vec<_> = self.burning().collect();
+        let is_safe = |at: Point| !swims && fires.iter().any(|f| f.distance(at) < FEARS_FIRE);
         let near: Vec<_> = prey.iter().copied().filter(|p| p.1.distance(from) < within && !is_safe(p.1)).collect();
         if near.is_empty() {
             return None;
