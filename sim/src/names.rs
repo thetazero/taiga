@@ -95,6 +95,14 @@ mod tests {
         assert!(!with(Kind::Deer, Item::Block(Block::Planks)), "they're placed");
         assert!(with(Kind::Goose, Item::Bucket) && with(Kind::Deer, Item::Hatchet));
 
+        // Also with nothing behind it to place them on.
+        let mut sim = before(Kind::Deer);
+        sim.player.pitch = 0.0;
+        sim.animals.all[0].pos.y = sim.player.pos.y + 0.5;
+        assert!(sim.target().is_none() && sim.to_name().is_some());
+        sim.inventory.add(Item::Block(Block::Planks), 1);
+        assert_eq!(sim.to_name(), None);
+
         let mut sim = before(Kind::Deer);
         sim.sleds.push(Sled::at(sim.player.pos + Vec3::NEG_X * 3.0, 0.0));
         for (id, puller) in [(0, Puller::Player(sim.id)), (3, Puller::Animal(3))] {

@@ -1136,9 +1136,10 @@ impl Sim {
         (block.is_picked() && picks).then_some(Click::Pick(pos, block))
     }
 
-    /// Whether a click does something with what's in the main hand by itself.
+    /// Whether a click does something with what's in the main hand by itself, if there's a block in reach to do it to.
     pub(crate) fn uses_held(&self) -> bool {
-        self.click_with_held(self.target(), true).is_some()
+        let anywhere = Target { pos: IVec3::ZERO, front: IVec3::ZERO };
+        self.click_with_held(Some(anywhere), true).is_some()
     }
 
     /// What the button does with what's in the main hand by itself.
