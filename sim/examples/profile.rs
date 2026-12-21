@@ -26,7 +26,9 @@ fn main() {
     let mut at = runs.iter().max_by_key(near).unwrap();
     // Up a bit, and then down.
     for _ in 0..8 {
-        if let Some(up) = runs.iter().filter(|r| r.to == at.from && r.from != r.to).max_by_key(|r| r.flow) { at = up }
+        if let Some(up) = runs.iter().filter(|r| r.to == at.from && r.from != r.to).max_by_key(|r| r.flow) {
+            at = up
+        }
     }
     for _ in 0..45 {
         let way = (at.to - at.from).normalize_or_zero();
@@ -35,15 +37,25 @@ fn main() {
             let (px, pz) = (p.x.floor() as i32, p.y.floor() as i32);
             let y = tops.get(&(px, pz)).copied();
             let high = y.map(|y| y as f32 + sim.world.fill(glam::IVec3::new(px, y, pz)));
-            let across: String = (-14..=14).map(|i| {
-                let c = p + way.perp() * i as f32;
-                let (cx, cz) = (c.x.floor() as i32, c.y.floor() as i32);
-                let l = level(seed, cx, cz);
-                if is_wet(seed, cx, cz) { char::from_digit((l - ground(seed, cx, cz)).clamp(0, 9) as u32, 10).unwrap() } else if tops.contains_key(&(cx, cz)) { '!' } else { '.' }
-            }).collect();
+            let across: String = (-14..=14)
+                .map(|i| {
+                    let c = p + way.perp() * i as f32;
+                    let (cx, cz) = (c.x.floor() as i32, c.y.floor() as i32);
+                    let l = level(seed, cx, cz);
+                    if is_wet(seed, cx, cz) {
+                        char::from_digit((l - ground(seed, cx, cz)).clamp(0, 9) as u32, 10).unwrap()
+                    } else if tops.contains_key(&(cx, cz)) {
+                        '!'
+                    } else {
+                        '.'
+                    }
+                })
+                .collect();
             println!("{px:6} {pz:6} flow {:4} made {} now {high:6.2?} {across}", at.flow, level(seed, px, pz));
         }
-        let Some(next) = runs.iter().filter(|r| r.from == at.to && r.to != r.from).max_by_key(|r| r.flow) else { break };
+        let Some(next) = runs.iter().filter(|r| r.from == at.to && r.to != r.from).max_by_key(|r| r.flow) else {
+            break;
+        };
         at = next;
     }
 }

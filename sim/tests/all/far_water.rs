@@ -1,4 +1,4 @@
-//! What rivers do far from the player, once land was changed.
+//! What becomes of rivers that were changed, once nobody is there.
 
 use crate::common;
 use glam::IVec3;
@@ -61,61 +61,42 @@ fn river(sim: &Sim, (x, z): (i32, i32), far: i32) -> Vec<(i32, i32)> {
     all.filter(|&(x, z)| sim.world.land.is_wet(x, z) && sim.world.land.level(x, z) > 50).collect()
 }
 
-/// A dam across a valley, where what it holds back gets over into the next one.
-fn dam() -> Vec<IVec3> {
-    let wall = (160..=240).flat_map(|x| (-44..=-42).map(move |z| (x, z)));
-    wall.flat_map(|(x, z)| (50..=64).map(move |y| IVec3::new(x, y, z))).collect()
-}
-
-fn build(sim: &mut Sim, dam: &[IVec3]) -> Vec<IVec3> {
-    let is_open = |p: &&IVec3| p.y > sim.world.land.ground(p.x, p.z);
-    let open: Vec<_> = dam.iter().filter(is_open).copied().collect();
-    open.iter().for_each(|&p| sim.world.set(p, Block::Stone));
-    open
-}
-
-/// The river below the dam, and what's above it and in the next valley.
-const BELOW: (i32, i32) = (made::RIVER, -75);
-const POND: (i32, i32) = (made::RIVER, -20);
-const NEXT: (i32, i32) = (made::RIVER + made::NEXT_VALLEY, -60);
-
+/// Water doesn't move where no one is, so a river that comes from there brings as much as when someone left.
 #[test]
-fn dammed_rivers_fill_ponds_and_find_another_way_while_the_player_is_gone() {
+fn rivers_go_on_as_they_were_left() {
     let mut sim = start(made::RIVER, -30);
     sim.collapses = false;
-    let bed = river(&sim, BELOW, 20);
-    let (above, next) = (river(&sim, POND, 20).len(), river(&sim, NEXT, 22).len());
-    assert!(bed.len() > 150, "{}", bed.len());
-    let dam = build(&mut sim, &dam());
-    settle(&mut sim);
+    // How many columns of it run, below where the dam is to be.
+    let runs = |sim: &Sim| {
+        let below = |x: i32, z: i32| (x - made::RIVER).abs() < 20 && (-95..-55).contains(&z);
+        sim.world.surfaces().filter(|s| below(s.x, s.z) && s.velocity.length() > 0.1).count()
+    };
+    // From farther down, where the dam isn't loaded.
+    let come_back = |sim: &mut Sim| {
+        go_away(sim, 0.5);
+        go(sim, made::RIVER, -150);
+        run(sim, 20.0);
+    };
+    let before = runs(&sim);
+    assert!(before > 100, "{before}");
+    come_back(&mut sim);
+    let after = runs(&sim);
+    assert!(after * 10 > before * 7, "{after} of {before} still run");
 
-    // It's only begun to fill.
-    go_away(&mut sim, 0.2);
-    let dry = bed.len() - wet(&sim, &bed);
-    assert!(dry * 10 > bed.len() * 9, "{dry} of {} dry", bed.len());
-    let filling = river(&sim, POND, 20).len();
-    assert!(filling > above + 100, "{above} to {filling}");
-    assert!(river(&sim, NEXT, 22).len() < next + 20, "not over yet");
-
-    // Even in a game that's loaded.
-    sim = common::load(&sim.save(), 6).unwrap();
-    (sim.animals.spawning, sim.collapses) = (false, false);
-    settle(&mut sim);
-    go_away(&mut sim, 1.5);
-    let full = river(&sim, POND, 20).len();
-    assert!(full > filling, "{filling} to {full}");
-    let over = river(&sim, NEXT, 22).len();
-    assert!(over > next + 60, "a new river: {next} to {over}");
-
-    // Break it, and all is as it was, but for a few puddles.
     go(&mut sim, made::RIVER, -30);
-    dam.iter().for_each(|&p| sim.world.set(p, Block::Air));
-    run(&mut sim, 5.0);
-    go_away(&mut sim, 0.5);
-    let back = wet(&sim, &bed);
-    assert!(back * 10 > bed.len() * 8, "{back} of {} back", bed.len());
-    assert!(river(&sim, POND, 20).len() < above + 60, "drained: {above} to {}", river(&sim, POND, 20).len());
-    assert!(river(&sim, NEXT, 22).len() < next + 60, "dry: {next} to {}", river(&sim, NEXT, 22).len());
+    for (x, z) in (160..=240).flat_map(|x| (-44..=-42).map(move |z| (x, z))) {
+        let ground = sim.world.land.ground(x, z);
+        (ground + 1..=64).for_each(|y| sim.world.set(IVec3::new(x, y, z), Block::Stone));
+    }
+    run(&mut sim, 60.0);
+    let dammed = runs(&sim);
+    assert!(dammed * 10 < before, "{dammed} of {before} run below a dam");
+    // Also in a game that's loaded.
+    sim = common::load(&sim.save(), 6).unwrap();
+    sim.animals.spawning = false;
+    come_back(&mut sim);
+    let after = runs(&sim);
+    assert!(after * 10 < before, "{after} of {before} run again");
 }
 
 #[test]

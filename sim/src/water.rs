@@ -14,8 +14,8 @@
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
-use crate::generate::WATER_LEVEL;
 use crate::currents::{self, Crossing, beside, column_at, incoming, opposite};
+use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{WATER_MASS, loses};
 use crate::places::Places;
@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 /// Ticks between steps, and how long that is.
 const STEP_TICKS: u32 = 3;
 const STEP: f32 = STEP_TICKS as f32 * TICK;
-/// Steps between changing blocks, and between looking at it from afar.
+/// Steps between changing blocks, and between looking at it from afar, and at what goes over borders.
 const SHOW_STEPS: u32 = 4;
 const SURVEY_STEPS: u32 = 60;
 /// How many blocks of water a second a part is: what a small spring gives.
@@ -642,6 +642,8 @@ impl World {
         flow.unsurveyed.extend(&self.flow.unsurveyed);
         if flow.steps.is_multiple_of(SURVEY_STEPS) {
             self.unsurveyed.extend(flow.unsurveyed.drain());
+            // So that it's saved.
+            self.note_borders(&flow, |_| true);
         }
         self.flow = flow;
     }
@@ -755,13 +757,6 @@ impl World {
             crossings.sort_by_key(|c| (c.along, c.y));
             self.note_border(pos, side, crossings);
         }
-    }
-
-    /// Note how much goes over all borders where water moves, to be saved.
-    pub(crate) fn note_all_borders(&mut self) {
-        let flow = std::mem::take(&mut self.flow);
-        self.note_borders(&flow, |_| true);
-        self.flow = flow;
     }
 
     /// Where water comes from: springs, and rivers from where it doesn't move.

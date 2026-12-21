@@ -86,7 +86,11 @@ fn columns_along(from: Vec2, to: Vec2) -> Vec<IVec2> {
     while at != end {
         let x = if at.x == end.x { f32::INFINITY } else { next(at.x, step.x, from.x, way.x) };
         let z = if at.y == end.y { f32::INFINITY } else { next(at.y, step.y, from.y, way.y) };
-        if x <= z { at.x += step.x } else { at.y += step.y }
+        if x <= z {
+            at.x += step.x
+        } else {
+            at.y += step.y
+        }
         columns.push(at);
     }
     columns
@@ -150,7 +154,8 @@ mod tests {
     fn planned_rivers_come_in_and_leave_as_much() {
         let run = |from: Vec2, to: Vec2| Run { from, to, flow: 4 };
         // Over a corner of the chunk beside it, and on.
-        let runs = [run(Vec2::new(12.5, 14.2), Vec2::new(17.5, 17.5)), run(Vec2::new(17.5, 17.5), Vec2::new(40.0, 20.0))];
+        let runs =
+            [run(Vec2::new(12.5, 14.2), Vec2::new(17.5, 17.5)), run(Vec2::new(17.5, 17.5), Vec2::new(40.0, 20.0))];
         let of = |x, z| planned(ChunkPos::new(x, z), &runs, |_, _| 60);
         let sum = |b: &Borders| b.iter().flatten().map(|c| c.flow).sum::<f32>();
         assert_eq!(sum(&of(0, 0)), -4.0 * PART);

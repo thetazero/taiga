@@ -1,14 +1,15 @@
 //! Whether generated rivers stay in their beds: how much land that was made dry gets wet, though nobody touched it.
 
+use glam::IVec3;
 use std::collections::HashSet;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use taiga_sim::generate::{WATER_LEVEL, is_wet, level};
 use taiga_sim::rivers::places;
 use taiga_sim::{Block, DAY, Input, Sim, TICK_RATE};
-use glam::IVec3;
 
-static LOADED: std::sync::LazyLock<i32> = std::sync::LazyLock::new(|| std::env::var("LOADED").map_or(16, |v| v.parse().unwrap()));
+static LOADED: std::sync::LazyLock<i32> =
+    std::sync::LazyLock::new(|| std::env::var("LOADED").map_or(16, |v| v.parse().unwrap()));
 /// How far from its bed water is a flood, in blocks: beds are ragged.
 const BESIDE: i32 = 2;
 
@@ -23,9 +24,8 @@ struct Spot {
 fn count(sim: &Sim, seed: u32) -> (usize, HashSet<(i32, i32)>, usize, usize) {
     let all: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.z)).collect();
     let dry: Vec<_> = all.iter().copied().filter(|&(x, z)| !is_wet(seed, x, z)).collect();
-    let far = |&(x, z): &(i32, i32)| {
-        !(-BESIDE..=BESIDE).any(|dx| (-BESIDE..=BESIDE).any(|dz| is_wet(seed, x + dx, z + dz)))
-    };
+    let far =
+        |&(x, z): &(i32, i32)| !(-BESIDE..=BESIDE).any(|dx| (-BESIDE..=BESIDE).any(|dz| is_wet(seed, x + dx, z + dz)));
     let risen = sim.world.surfaces().filter(|s| is_wet(seed, s.x, s.z) && s.y > level(seed, s.x, s.z)).count();
     (dry.len(), dry.iter().copied().filter(far).collect(), risen, all.len())
 }

@@ -2,12 +2,12 @@
 //! or all of them, trees that grew, and what beavers did. That's put together once, and the original is dropped.
 
 use crate::chunk::Chunk;
+use crate::currents::Borders;
 use crate::forage;
 use crate::land::Made;
 use crate::originals::Originals;
 use crate::saplings::Growing;
 use crate::{Block, ChunkPos, World};
-use crate::currents::Borders;
 use glam::IVec3;
 use std::sync::Arc;
 

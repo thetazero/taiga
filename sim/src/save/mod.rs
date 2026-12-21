@@ -494,7 +494,6 @@ impl Sim {
 
     /// What changed since the last one, or everything: once it can't be known what the last ones wrote.
     pub fn snapshot(&mut self, everything: bool) -> Snapshot {
-        self.world.note_all_borders();
         let mut dirty = self.world.take_dirty();
         if everything {
             dirty.extend(self.world.chunks.all());
@@ -1257,7 +1256,6 @@ mod tests {
             waters: vec![Water { columns: 256, top: 4.0, bottom: 5.0, ice: 0.25, ..Water::default() }],
             buried: vec![(within(at + IVec3::X * 2), 3)],
             fills: vec![(within(at + IVec3::X * 3), 5)],
-            borders: Some(vec![Crossing { side: 1, along: 3, y: 60, flow: 2.5 }]),
             cut: vec![(within(at + IVec3::X * 4), 800.0)],
             taken: vec![within(at + IVec3::X * 5)],
             growing: vec![Growing {
