@@ -849,8 +849,7 @@ impl Sim {
 
     pub(crate) fn tick_beaver(&mut self, animal: &mut Animal, threats: &[Creature], felling: &[IVec3]) {
         let hidden = animal.den.is_some();
-        let hears = if hidden { 0.25 } else { animal.hears() };
-        if let Some(threat) = animal.hears_any(threats, hears) {
+        if let Some(threat) = animal.hears_any(threats) {
             animal.flees_from = threat.pos;
             animal.fear = animal.fear.max(3.0);
         }

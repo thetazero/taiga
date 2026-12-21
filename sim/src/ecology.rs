@@ -41,9 +41,9 @@ const SCARCE: f32 = 0.15;
 const FEAST: f32 = 3.0;
 /// Predators with less food in them than this hunt, but for bears.
 pub(crate) const PECKISH: f32 = 0.85;
-/// Wolves with less than this also go for the player, and smell them from this far away, in blocks.
+/// Wolves with less than this also go for the player, and roam to where one is from this far away, in blocks.
 pub(crate) const HUNGRY: f32 = 0.75;
-const SMELLS_PLAYER: f32 = 400.0;
+const ROAMS_TO_PLAYER: f32 = 400.0;
 /// How many wolves at most come for a player, and how many bears.
 const PACK: usize = 5;
 /// How much of its health a fed animal heals in a day.
@@ -217,7 +217,7 @@ impl Newborn {
 /// What's around the animals.
 pub(crate) struct Around<'a> {
     pub players: &'a Crowd,
-    /// The players that those that are hungry smell.
+    /// The players that those that are hungry roam to.
     pub hunted: &'a Crowd,
     pub is_loaded: &'a dyn Fn(Flat) -> bool,
     /// How much is left somewhere of what a kind eats that isn't really there, 0 to 1.
@@ -647,7 +647,7 @@ fn heal(animal: &mut Animal) {
     }
 }
 
-/// Whether one goes for players that it smells from afar: hungry wolves, and bears that weren't fat enough to hibernate.
+/// Whether one roams to players from afar: hungry wolves, and bears that weren't fat enough to hibernate.
 pub(crate) fn wants_player(animal: &Animal, time: f64) -> bool {
     let hungry = match animal.kind {
         Kind::Wolf => animal.food < HUNGRY,
@@ -662,7 +662,7 @@ fn come_for(all: &mut [&mut Animal], hunted: &Crowd, time: f64) {
     for player in &hunted.0 {
         let far = |a: &Animal| a.pos.xz().distance(*player);
         for (kind, most) in [(Kind::Wolf, PACK), (Kind::Bear, 1)] {
-            let come = all.iter_mut().filter(|a| a.kind == kind && far(a) < SMELLS_PLAYER && wants_player(a, time));
+            let come = all.iter_mut().filter(|a| a.kind == kind && far(a) < ROAMS_TO_PLAYER && wants_player(a, time));
             let mut come: Vec<_> = come.collect();
             come.sort_by(|a, b| far(a).total_cmp(&far(b)));
             for animal in come.into_iter().take(most) {
@@ -821,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pack_of_hungry_wolves_and_one_thin_bear_head_for_a_player_that_they_smell() {
+    fn a_pack_of_hungry_wolves_and_one_thin_bear_roam_to_a_player() {
         let player = Crowd(vec![Vec2::new(200.0, 0.0).into()]);
         let come = |kind: Kind, food: f32, time: f64| {
             let mut all = vec![one(kind, food, Life::default()); 8];

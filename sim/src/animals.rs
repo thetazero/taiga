@@ -28,7 +28,7 @@ use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
 use crate::regions::real::{eats_most, grows_as};
 use crate::rest::Rest;
-use crate::senses::{Creature, Foe, SMELLS, Who};
+use crate::senses::{Creature, Foe, LISTENS_MOST, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::spiders::{self, Crawl};
@@ -60,7 +60,7 @@ const BESIDE: f32 = 0.8;
 /// Below this much health, a wolf gives up, and a bear.
 const WOLF_GIVES_UP: f32 = 18.0;
 const BEAR_GIVES_UP: f32 = 25.0;
-/// A bear that sees someone dangerous this close growls at them, and goes for them when they're even closer, in blocks.
+/// A bear that notices someone dangerous this close growls at them, and goes for them when they're even closer, in blocks.
 const BEAR_WARNS: f32 = 12.0;
 const BEAR_CHARGES: f32 = 5.0;
 /// The same for a wolf.
@@ -70,8 +70,7 @@ const FEARS_WALKERS: f32 = 12.0;
 /// How many seconds they're angry for then, and after they were hurt.
 const ANGRY: f32 = 5.0;
 const HURT_ANGRY: f32 = 20.0;
-/// How far predators see, and how near wolves keep away from who's dangerous, in blocks.
-pub(crate) const SEES_PREY: f32 = 26.0;
+/// How near wolves keep away from who's dangerous, in blocks.
 const SHUNS: f32 = 30.0;
 /// How near to where its foe was last noticed an animal gives up, in blocks.
 const LOOKED: f32 = 2.0;
@@ -127,7 +126,7 @@ const BELLOWS: f32 = 45.0;
 const WOLF_STRIDE: f32 = 1.5;
 /// An animal with less food in it than this is too hungry to sleep.
 pub(crate) const RESTLESS: f32 = 0.25;
-/// How much of what it would hear wakes an animal that's asleep, and one that's in its burrow.
+/// How much of what it would hear wakes an animal that's asleep, and one that's in its burrow or lodge.
 const ASLEEP_HEARS: f32 = 0.5;
 const BURROW_HEARS: f32 = 0.25;
 /// How far off rats smell food that's stored or lies around, in blocks.
@@ -510,10 +509,10 @@ impl Kind {
         }
     }
 
-    /// How far off it notices the player, of what a deer does.
+    /// How far off it notices others, of what a deer does.
     pub(crate) fn wary(self) -> f32 {
         match self {
-            Kind::Hare | Kind::Jay | Kind::Beaver | Kind::Owl | Kind::Goose => 0.7,
+            Kind::Hare | Kind::Jay | Kind::Beaver | Kind::Goose => 0.7,
             // Grouse sit tight.
             Kind::Rat
             | Kind::Chipmunk
@@ -525,9 +524,12 @@ impl Kind {
             // Nor do those that hardly see.
             Kind::Bat | Kind::Beetle | Kind::Salamander => 0.5,
             // Who wades in with a spear gets close enough.
-            Kind::Perch | Kind::Pike | Kind::Salmon => 0.3,
-            Kind::Deer | Kind::Wolf | Kind::Bear | Kind::Eagle | Kind::IceDragon | Kind::CaveSpider => 1.0,
-            Kind::FrostWalker => 1.0,
+            Kind::Perch | Kind::Salmon => 0.3,
+            Kind::Pike => 0.5,
+            Kind::Deer | Kind::Wolf | Kind::Bear | Kind::CaveSpider | Kind::FrostWalker => 1.0,
+            // They find prey from high up.
+            Kind::Owl | Kind::Eagle => 1.5,
+            Kind::IceDragon => 2.0,
         }
     }
 
@@ -950,6 +952,7 @@ impl Animal {
     /// How far off it notices things, of what it does while it's awake.
     pub(crate) fn hears(&self) -> f32 {
         match self.asleep {
+            _ if self.den.is_some() => BURROW_HEARS,
             true if self.home.is_some() => BURROW_HEARS,
             true => ASLEEP_HEARS,
             false => 1.0,
@@ -1222,8 +1225,8 @@ const HUNTERS: [Kind; 7] =
 struct Others<'a> {
     /// See `Animal::is_noted`.
     noted: Vec<(usize, &'a Animal)>,
-    /// What each of the `HUNTERS` could go after, and where its middle is.
-    prey: [Vec<(usize, Point)>; HUNTERS.len()],
+    /// What each of the `HUNTERS` could go after.
+    prey: [Vec<Creature>; HUNTERS.len()],
     /// Where they and their homes are, by who they are.
     mothers: HashMap<u32, (Point, Option<IVec3>)>,
     for_spiders: Vec<Creature>,
@@ -1470,9 +1473,8 @@ impl Sim {
     /// What a wolf or a bear runs from, however angry or hungry it is: a fire, or a frost walker.
     fn scared_by(&self, animal: &Animal, fire: Option<Point>, others: &[Creature]) -> Option<Point> {
         let is_near = |c: &Creature| c.pos.distance(animal.pos) < FEARS_WALKERS;
-        let walker = animal.nearest(others, |c| {
-            c.kind == Some(Kind::FrostWalker) && is_near(c) && self.notices(animal, c.seen_at, c.noise)
-        });
+        let walker =
+            animal.nearest(others, |c| c.kind == Some(Kind::FrostWalker) && is_near(c) && animal.listens_for(c));
         walker.map(|c| c.pos).or(fire.filter(|f| f.distance(animal.pos) < FEARS_FIRE))
     }
 
@@ -1502,7 +1504,7 @@ impl Sim {
             for (hunter, prey) in HUNTERS.into_iter().zip(&mut around.prey) {
                 let in_reach = || hunter.swims() || !kind.swims() || self.world.is_in_shallows(at);
                 if hunter.preys_on(kind, &animal.life).is_some() && in_reach() {
-                    prey.push((i, at));
+                    prey.push(Creature::animal(i, animal));
                 }
             }
         }
@@ -1542,20 +1544,18 @@ impl Sim {
             |is: fn(&Animal) -> bool| noted.iter().filter(move |(_, a)| is(a)).map(|&(i, a)| Creature::animal(i, a));
         let fighters = creatures(|a| a.is_feared() && (a.kind == Kind::Wolf || !a.asleep));
         let feared: Vec<_> = players.iter().copied().chain(fighters).collect();
-        let raptors = noted_as(|a| a.kind.is_raptor() && !a.asleep && !a.is_young());
-        let (flying, sitting): (Vec<_>, Vec<_>) = raptors.partition(|a| a.airborne > 0.0);
-        let soaring: Vec<_> = flying.iter().map(|a| a.middle()).collect();
-        let hunters = noted_as(|a| a.is_feared() && !a.asleep).chain(flying);
-        let hunters: Vec<_> = hunters.map(Animal::middle).collect();
-        let sitting: Vec<_> = sitting.into_iter().map(Animal::middle).collect();
-        let fish = noted_as(|a| a.kind.swims());
-        let fish: Vec<_> = fish.map(|a| (a.kind, a.pos, !a.asleep && !a.is_young())).collect();
+        fn is_raptor_up(a: &Animal) -> bool {
+            a.kind.is_raptor() && !a.asleep && !a.is_young()
+        }
+        let sitting: Vec<_> = creatures(|a| is_raptor_up(a) && a.airborne == 0.0).collect();
+        let flying: Vec<_> = creatures(|a| is_raptor_up(a) && a.airborne > 0.0).collect();
+        let hunters: Vec<_> = creatures(|a| a.is_feared() && !a.asleep).chain(flying.iter().copied()).collect();
+        let fish = noted.iter().filter(|n| n.1.kind.swims());
+        let fish: Vec<_> = fish.map(|&(i, a)| (Creature::animal(i, a), !a.asleep && !a.is_young())).collect();
         let geese: Vec<_> = noted_as(|a| a.kind == Kind::Goose).map(|a| a.pos).collect();
         let [game, for_bears, for_owls, for_eagles, for_pike, for_dragons, for_salamanders] = prey;
         let fought_by_beetles: Vec<_> = players.iter().copied().chain(for_beetles).collect();
-        // Owls aren't heard coming.
-        let eagles = creatures(|a| a.kind == Kind::Eagle && a.airborne > 0.0);
-        let feared_by_small: Vec<_> = feared.iter().copied().chain(eagles).collect();
+        let feared_by_small: Vec<_> = feared.iter().chain(&flying).copied().collect();
         let spiders = noted_as(|a| a.kind == Kind::CaveSpider);
         let spiders: PlaceSet<_> = spiders.map(|a| a.middle().floor().as_ivec3()).collect();
         let felling: Vec<_> = noted_as(|a| a.felling.is_some()).filter_map(|a| a.felling).collect();
@@ -1621,9 +1621,9 @@ impl Sim {
                 bitten.extend(struck.map(|i| (i, Biter::of(animal, PREY_BITE))));
             } else if animal.kind.flies() {
                 if animal.kind == Kind::Jay {
-                    self.keep_watch(animal, &hunters, &sitting);
+                    self.keep_watch(animal, &hunters, &players, &sitting);
                 } else if animal.kind.is_songbird() {
-                    self.watch_out(animal, &feared, &soaring, &sitting);
+                    self.watch_out(animal, &feared, &flying, &sitting);
                 }
                 self.tick_bird(animal, &feared);
             } else if animal.kind.has_lodge() {
@@ -1691,10 +1691,7 @@ impl Sim {
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, threats: &[Creature]) {
         let eats_crops = animal.kind.eats(Food::Crops);
         let wants_crops = eats_crops && animal.food < appetite(animal.kind, self.time);
-        let threat = match animal.life.tame {
-            true => animal.hears_any(&self.in_sight(animal, threats), animal.hears()),
-            false => animal.hears_any(threats, animal.hears()),
-        };
+        let threat = animal.hears_any(threats);
         if let Some(threat) = threat {
             animal.fear = animal.fear.max(3.0);
             animal.flees_from = threat.pos;
@@ -2002,14 +1999,14 @@ impl Sim {
         hunting: bool,
         others: &[Creature],
         pack: &[Point],
-        prey: &[(usize, Point)],
+        prey: &[Creature],
     ) -> Option<usize> {
         let speed = wolf.speed();
         wolf.fear -= TICK;
         let fire = self.nearest_fire(wolf.pos);
         let scary = self.scared_by(wolf, fire, others);
         // Even by day, or when they're fed, those that were just hurt or cornered fight back.
-        let near = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far && self.notices(wolf, c.seen_at, c.noise);
+        let near = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far && wolf.listens_for(c);
         let danger = wolf.nearest(others, |c| near(c, SHUNS));
         if let Some(close) = danger.filter(|c| scary.is_none() && c.pos.distance(wolf.pos) <= WOLF_CHARGES) {
             wolf.anger_at(close.who, close.pos, TICK * 2.0);
@@ -2080,24 +2077,19 @@ impl Sim {
 
     /// The prey that a predator is after, of what it notices and gets to, or at least closer to, and that's nearer than
     /// `within`.
-    pub(crate) fn prey_in_reach(
-        &self,
-        hunter: &mut Animal,
-        prey: &[(usize, Point)],
-        within: f32,
-    ) -> Option<(usize, Point)> {
+    pub(crate) fn prey_in_reach(&self, hunter: &mut Animal, prey: &[Creature], within: f32) -> Option<(usize, Point)> {
         let from = hunter.middle();
-        let within = within.min(SMELLS);
+        let within = within.min(LISTENS_MOST);
         // Those by a fire are safe, but for those under water.
         let swims = hunter.kind.swims();
         let is_safe = |at: Point| !swims && self.burning().any(|f| f.distance(at) < FEARS_FIRE);
-        let near: Vec<_> = prey.iter().copied().filter(|p| p.1.distance(from) < within && !is_safe(p.1)).collect();
+        let near: Vec<_> = prey.iter().filter(|p| p.seen_at.distance(from) < within && !is_safe(p.seen_at)).collect();
         if near.is_empty() {
             return None;
         }
         let cell = |at: Point| if swims { at.floor().as_ivec3() } else { self.world.cell_under(at) };
         let noticed: Vec<_> = match hunter.looks_again(Aim::Prey, self.ticks) {
-            true => near.iter().filter(|p| self.notices(hunter, p.1, 0.0)).map(|p| cell(p.1)).collect(),
+            true => near.iter().filter(|p| hunter.listens_for(p)).map(|p| cell(p.seen_at)).collect(),
             false => Vec::new(),
         };
         let goals = || noticed.into_iter().collect();
@@ -2108,13 +2100,14 @@ impl Sim {
         }
         // It has moved on a bit since.
         let end = paths::center(hunter.route.as_ref()?.end()?);
-        near.into_iter().min_by(|a, b| a.1.distance(end).total_cmp(&b.1.distance(end)))
+        let nearest = near.into_iter().min_by(|a, b| a.seen_at.distance(end).total_cmp(&b.seen_at.distance(end)))?;
+        Some((nearest.index?, nearest.seen_at))
     }
 
     /// Whom a predator is after, of some prey and `others`, of whom it's after players: the closest that it notices.
-    fn quarry_of(&self, hunter: &mut Animal, prey: &[(usize, Point)], others: &[Creature]) -> Option<Quarry> {
+    fn quarry_of(&self, hunter: &mut Animal, prey: &[Creature], others: &[Creature]) -> Option<Quarry> {
         let players = others.iter().filter(|c| c.as_player().is_some());
-        let noticed = players.filter(|c| self.notices(hunter, c.seen_at, c.noise));
+        let noticed = players.filter(|c| hunter.listens_for(c));
         let far = |c: &Creature| c.seen_at.distance(hunter.middle());
         let player = noticed.map(|c| (c, far(c))).min_by(|a, b| a.1.total_cmp(&b.1));
         let nearest = self.prey_in_reach(hunter, prey, player.map_or(f32::INFINITY, |p| p.1));
@@ -2127,13 +2120,7 @@ impl Sim {
     }
 
     /// Returns which animal it bit, if it did.
-    fn tick_bear(
-        &mut self,
-        bear: &mut Animal,
-        hunting: bool,
-        others: &[Creature],
-        game: &[(usize, Point)],
-    ) -> Option<usize> {
+    fn tick_bear(&mut self, bear: &mut Animal, hunting: bool, others: &[Creature], game: &[Creature]) -> Option<usize> {
         let speed = bear.speed();
         bear.fear -= TICK;
         let gives_up = bear.health < BEAR_GIVES_UP;
@@ -2146,22 +2133,21 @@ impl Sim {
         let flees_walker = self.scared_by(bear, None, others).is_some();
         bear.asleep &= !desperate && !flees_walker;
         if bear.asleep
-            && let Some(heard) = bear.hears_any(others, bear.hears())
+            && let Some(heard) = bear.hears_any(others)
         {
             bear.anger_at(heard.who, heard.pos, ANGRY);
         }
-        // Not through walls, nor while it jumps, or it would stop in front of what it jumps onto, over and over.
-        let sees =
-            |c: &Creature| c.pos.distance(bear.pos) < BEAR_WARNS && is_clear(&self.world, bear.middle(), c.seen_at);
-        let seen = if bear.asleep || bear.is_in_the_air() { None } else { bear.nearest(others, sees) };
-        if let Some(close) = seen.filter(|c| !flees_walker && c.pos.distance(bear.pos) < BEAR_CHARGES) {
+        // Not while it jumps, or it would stop in front of what it jumps onto, over and over.
+        let is_near = |c: &Creature| c.pos.distance(bear.pos) < BEAR_WARNS && bear.listens_for(c);
+        let close = if bear.asleep || bear.is_in_the_air() { None } else { bear.nearest(others, is_near) };
+        if let Some(close) = close.filter(|c| !flees_walker && c.pos.distance(bear.pos) < BEAR_CHARGES) {
             bear.anger_at(close.who, close.pos, ANGRY);
         }
         bear.asleep &= bear.foe.is_none();
         let foe = self.watch_foe(bear, others);
         if !bear.asleep {
             let flees_from = match scary {
-                None if gives_up => bear.foe.map(|f| f.at).or(seen.map(|c| c.pos)),
+                None if gives_up => bear.foe.map(|f| f.at).or(close.map(|c| c.pos)),
                 scary => scary,
             };
             if let Some(from) = flees_from {
@@ -2175,7 +2161,7 @@ impl Sim {
             }
             let tired = bear.is_tired(self.hour());
             let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
-            let game = if hungry && (desperate || !tired && seen.is_none()) { game } else { &[] };
+            let game = if hungry && (desperate || !tired && close.is_none()) { game } else { &[] };
             let players = if desperate { others } else { &[] };
             if let Some(quarry) = self.quarry_of(bear, game, players) {
                 // It may have woken up in its den.
@@ -2188,9 +2174,9 @@ impl Sim {
                 return self.go_for(bear, quarry, fire, &[]);
             }
             // When it's starving, it has no time to.
-            if let Some(seen) = seen.filter(|_| !bear.hibernating && bear.food > RESTLESS) {
-                self.speak(bear, seen.pos.distance(bear.pos));
-                bear.turn_to(seen.pos - bear.pos);
+            if let Some(close) = close.filter(|_| !bear.hibernating && bear.food > RESTLESS) {
+                self.speak(bear, close.pos.distance(bear.pos));
+                bear.turn_to(close.pos - bear.pos);
                 bear.step(&self.world, Vec3::ZERO, false);
                 return None;
             }
@@ -2407,9 +2393,8 @@ impl Sim {
     pub(crate) fn tick_populations(&mut self) {
         let crowd = self.whereabouts();
         if self.animals.ecology.is_due(self.time) && !self.animals.are_aside() {
-            // Not who's deep underground.
-            let smelled = |p: &Someone| self.hunted_at(p.player.pos) && self.world.scent(p.player.eye(1.0)) > 0.0;
-            let hunted = Crowd(self.those_up().filter(smelled).map(|p| p.player.pos.xz()).collect());
+            let is_hunted = |p: &Someone| self.hunted_at(p.player.pos);
+            let hunted = Crowd(self.those_up().filter(is_hunted).map(|p| p.player.pos.xz()).collect());
             let chunks = &self.world.chunks;
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let left = |p: Flat, kind: Kind| self.populations.left(p, kind);

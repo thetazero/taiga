@@ -29,6 +29,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Power:** water, wind and steam turn axles, which do work like grinding grain and blowing on fires.
 - **Boats:** you design and build your own, and their shape and weight decide how they handle.
 - **Animals:** real populations all over the world that eat, breed, hunt and starve, whether you're there or not. Places that are hunted or fished out recover slowly.
+- **Senses:** every animal notices players and other animals by how close they are and how much noise they make. Running carries far, crouching and standing still don't. Walls and trees make no difference to any of them.
 - **Herds:** some animals live in herds, which stay together and travel with the seasons.
 - **Ice dragons:** at the top of what eats what, and animals, not evil. They melt above 0°C, so they keep away from warmth. They hunt as far from home as they need to. Their number is limited by how they defend territory, and by how slowly they breed. They mostly avoid each other, and fight a little.
 - **Digging:** animals break blocks in one way, as the player does: as fast as their strength allows, and what's dug drops its item. Most get through soft things: snow, leaves, thin ice and earth. Cave spiders get through all that's softer than stone. Small ones that fit within a block burrow. Only beavers fell trees.
