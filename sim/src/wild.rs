@@ -153,7 +153,7 @@ impl World {
     fn wild_top(&self, x: i32, z: i32) -> Option<Top> {
         let column = self.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z);
         let is_over = |b: Block| b == Block::Air || b.is_leaves() || b.is_plant() || b.lying_snow().is_some();
-        let y = column.iter().rposition(|&b| !is_over(b) && !b.lets_plants_grow_under())?;
+        let y = column.iter().rposition(|&b| !is_over(b) && !b.lets_daylight_by())?;
         let roofed = column[y + 1..].iter().any(|&b| !is_over(b));
         (y as i32 + 2 < HEIGHT).then_some(Top { p: IVec3::new(x, y as i32, z), roofed })
     }

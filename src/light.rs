@@ -51,8 +51,8 @@ impl Cell {
             _ if block.in_spruce() == Block::Window => Cell::Window,
             _ if block.is_leaves() => Cell::Leaves,
             _ if is_cut(block) => Cell::Cut(filled(block)),
-            _ if block.blocks_light() => Cell::Opaque,
-            _ => Cell::Clear,
+            _ if block.lets_daylight_by() => Cell::Clear,
+            _ => Cell::Opaque,
         }
     }
 }
@@ -459,6 +459,18 @@ mod tests {
             c.set(3, GROUND + 2, 7, Block::SpruceLeaves);
         });
         assert_eq!(covered.get(above_ground(5, 2, 7)).sky, 0.0);
+    }
+
+    /// Plants and the sun's heat go by the same.
+    #[test]
+    fn rooms_are_lit_through_the_roofs_that_let_daylight_by() {
+        for roof in [Block::Glass, Block::Window, Block::IceBlock, Block::Fence, Block::Planks, Block::PackedSnow] {
+            let light = light(|c| {
+                room(c, Block::Planks);
+                (5..10).for_each(|x| (5..10).for_each(|z| c.set(x, GROUND + 4, z, roof)));
+            });
+            assert_eq!(light.get(above_ground(7, 1, 7)).sky > 0.5, roof.lets_daylight_by(), "{roof:?}");
+        }
     }
 
     #[test]

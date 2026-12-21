@@ -50,7 +50,7 @@ fn until(sim: &mut Sim, day: f64, hour: f64) {
 }
 
 #[test]
-fn a_room_under_glass_gets_warmer_than_outdoors_by_day() {
+fn a_room_under_glass_or_windows_gets_warmer_than_outdoors_by_day() {
     let warm = |roof: Block| {
         let (mut sim, feet, day) = room(roof);
         sim.time = day + 13.0 / 24.0 * DAY;
@@ -59,6 +59,8 @@ fn a_room_under_glass_gets_warmer_than_outdoors_by_day() {
     };
     let ((glass, outdoors), (planks, _)) = (warm(Block::Glass), warm(Block::Planks));
     assert!(glass > outdoors && glass > planks + 4.0, "glass {glass}, planks {planks}, outdoors {outdoors}");
+    let (window, _) = warm(Block::Window);
+    assert!(window < glass && window > planks + 3.0, "window {window}, glass {glass}, planks {planks}");
 }
 
 #[test]

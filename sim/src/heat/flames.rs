@@ -204,10 +204,14 @@ impl Heat {
             let sunshine: HashMap<_, _> = sections().map(|&s| (s, sunshine(s))).filter(|s| s.1 > 0.0).collect();
             let heat = beam * sun.y * SUN_RAYS_APART.powi(2) / AVERAGED;
             for (from, reach) in sun::rays(sunshine.keys().copied(), sun, SUN_RAYS_APART, moved) {
-                let (Some(hit), left) = sun::shines_on(world, from, -sun, reach) else { continue };
-                let Some(sunshine) = sunshine.get(&section_of(hit.pos)).filter(|_| !hit.snow) else { continue };
-                let takes = world.at(hit.pos).map_or(1.0, sun::takes);
-                *self.sunlit.entry((hit.pos, hit.front, false)).or_default() += heat * left * sunshine * takes;
+                sun::shines_on(world, from, -sun, reach, |hit, taken| {
+                    if hit.snow || taken == 0.0 {
+                        return;
+                    }
+                    if let Some(sunshine) = sunshine.get(&section_of(hit.pos)) {
+                        *self.sunlit.entry((hit.pos, hit.front, false)).or_default() += heat * taken * sunshine;
+                    }
+                });
             }
         }
         let [mut blocks, mut airs] = [Places::default(), Places::default()];
@@ -329,6 +333,11 @@ mod tests {
         assert!((ground / into(Block::Dirt) - 1.0).abs() < 0.1, "all of it, once: {ground} of {}", here.sun);
         let [under_glass, glass] = sunlit(Block::Glass, &sunny);
         assert!((under_glass / ground - 0.8).abs() < 0.05 && glass == 0.0, "{under_glass} of {ground}");
+        for (roof, lets_by, takes) in [(Block::Window, 0.5, 0.2), (Block::IceBlock, 0.4, 0.5)] {
+            let [under, over] = sunlit(roof, &sunny).map(|heat| heat / here.sun);
+            assert!((under / (ground / here.sun) - lets_by).abs() < 0.05, "{under} under {roof:?}");
+            assert!((over / goes_into_of(material(roof)) - takes).abs() < 0.05, "{over} into {roof:?}");
+        }
         let [under_planks, planks] = sunlit(Block::Planks, &sunny);
         assert!(under_planks == 0.0 && (planks / into(Block::Planks) - 1.0).abs() < 0.1, "{under_planks} {planks}");
         assert_eq!((sunlit(Block::Glass, &night), sunlit(Block::Glass, &cloudy)), ([0.0; 2], [0.0; 2]));
