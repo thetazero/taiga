@@ -33,7 +33,7 @@ use crate::climate::{Weather, YEAR, latitude_warmth};
 use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Land};
-use kinds::{BAT, FOOD, Food, Goes, HUNTERS, SALMON};
+use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
 use std::path::{Path, PathBuf};
 
 /// How wide the squares are, in chunks.
@@ -143,7 +143,7 @@ impl Tally {
 }
 
 const NONE: u32 = u32::MAX;
-/// How good a region without caves is for bats, so that they never go there, and leave it if they can.
+/// How good a region is where nothing grows that a kind eats, so that none go there, and all leave it if they can.
 const NOWHERE: f32 = -1000.0;
 
 fn chunk(i: usize) -> ChunkPos {
@@ -634,6 +634,12 @@ impl Region {
         (KINDS[kind].goes == Goes::Swims) == self.swims
     }
 
+    /// Whether nothing ever grows here that a kind eats, which hunts nothing either. For bats, that's where no caves are.
+    fn starves(&self, kind: usize) -> bool {
+        let Kind { eats, hunts, .. } = &KINDS[kind];
+        hunts.is_empty() && eats.iter().all(|(food, _)| self.full[*food as usize] == 0.0)
+    }
+
     /// Whether any of a kind live here. Less than one is none.
     pub fn has_any(&self, kind: usize) -> bool {
         self.suits(kind) && self.count(kind) >= 1.0
@@ -726,7 +732,7 @@ impl Region {
 
     /// How good it is here for a kind: how much more of them there'd be in a day for each there is, even if there are none.
     fn good(&self, kind: usize) -> f32 {
-        if kind == BAT && self.full[Food::Gnats as usize] == 0.0 {
+        if self.starves(kind) {
             return NOWHERE;
         }
         let hunted: f32 =

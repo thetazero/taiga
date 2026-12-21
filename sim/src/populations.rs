@@ -363,13 +363,6 @@ impl Sim {
         self.populations.fares = fares;
     }
 
-    /// Have those that just came to loaded land turn up there, once there's room.
-    pub(crate) fn let_come(&mut self, heads: Vec<Head>) {
-        let tally = &mut self.animals.ecology.tally;
-        heads.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
-        self.populations.waiting.extend(heads);
-    }
-
     /// Let animals become real where land loaded, and numbers where it isn't loaded anymore.
     pub(crate) fn tick_numbers(&mut self) {
         // Tests have their own, as it would take too long. Some run a whole server, whose world doesn't wait.
@@ -377,7 +370,9 @@ impl Sim {
             self.populations.prepare(&self.world.chunks);
         }
         let arrived = self.populations.pass(self.time, &self.animals.all, self.world.waits);
-        self.let_come(arrived);
+        let tally = &mut self.animals.ecology.tally;
+        arrived.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
+        self.populations.waiting.extend(arrived);
         if self.populations.passed != self.populations.time {
             self.populations.passed = self.populations.time;
             self.fare();
@@ -494,7 +489,7 @@ impl Sim {
         let corner = Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32);
         let players = self.whereabouts();
         if head.kind.lives_in_caves() {
-            return self.turn_up_in_cave(head, corner);
+            return self.turn_up_in_cave(head.kind, corner);
         }
         for i in 0..SPOTS {
             let random = &mut self.animals.random;
@@ -518,15 +513,16 @@ impl Sim {
         None
     }
 
-    fn turn_up_in_cave(&mut self, head: &Head, corner: Vec2) -> Option<Animal> {
+    /// The same in a cave that's in a chunk or near it, given the corner of that.
+    pub(crate) fn turn_up_in_cave(&mut self, kind: Kind, corner: Vec2) -> Option<Animal> {
         let (x, z) = (corner.x as i32 - CAVE, corner.y as i32 - CAVE);
         let floors = self.world.land.terrain.cave_floors(x, z, SIZE + 2 * CAVE);
         let floors: Vec<_> = floors.iter().map(|f| Flat::from(f.at.as_vec3().xz() + 0.5)).collect();
         for _ in 0..SPOTS {
             let random = &mut self.animals.random;
             let at = *floors.get((random.next() * floors.len() as f32) as usize)?;
-            let new = newcomer(head.kind, at, self.time, random);
-            let animal = match head.kind {
+            let new = newcomer(kind, at, self.time, random);
+            let animal = match kind {
                 Kind::CaveSpider => self.spider_comes(&new),
                 _ => self.cave_comes(&new),
             };

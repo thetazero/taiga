@@ -7,8 +7,9 @@ use crate::places::PlaceSet;
 use crate::populations::{chunk_of, is_wild};
 use crate::regions::real::Head;
 use crate::tally::Why;
-use crate::{Block, Sim, World};
-use glam::IVec3;
+use crate::torus::near;
+use crate::{Block, Flat, Sim, World};
+use glam::{IVec3, Vec2};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
@@ -44,50 +45,64 @@ impl World {
         }
         false
     }
+}
 
-    /// Whether bats get into the cave with its mouth in a chunk.
-    fn lets_bats_in(&self, pos: ChunkPos) -> bool {
-        let caves = self.land.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
-        let mut here = caves.iter().filter(|cave| ChunkPos::of_block(cave.mouth.x, cave.mouth.z) == pos);
-        here.any(|cave| [cave.back, cave.hall].iter().any(|at| self.flies_out(*at, cave.mouth)))
-    }
+/// About where the mouth of a cave is, given its chunk, as counted from something in it.
+fn mouth_from(at: IVec3, cave: ChunkPos) -> IVec3 {
+    near(IVec3::new(cave.x * SIZE + SIZE / 2, at.y, cave.z * SIZE + SIZE / 2), at)
 }
 
 impl Sim {
     /// In a step of `Regions`, some bats fly from loaded caves to others, and some come from those that aren't loaded.
     pub(crate) fn bats_change_caves(&mut self) {
         let mut all = std::mem::take(&mut self.animals.all);
-        let mut come = Vec::new();
-        all.retain(|bat| {
+        all.retain_mut(|bat| {
             let Some(to) = self.leaves_cave(bat) else { return true };
-            self.animals.ecology.tally.note(bat.kind, Why::Left);
-            let head = Head { at: to, ..bat.head() };
             if self.world.chunks.is_loaded(&chunk_of(to)) {
-                come.push(head);
-            } else if let Some(regions) = self.populations.regions_mut() {
-                regions.leave(head);
+                if let Some(mut new) = self.gets_into(chunk_of(to)) {
+                    (new.life, new.food, new.health) = (bat.life, bat.food, bat.health);
+                    *bat = new;
+                }
+                return true;
+            }
+            self.animals.ecology.tally.note(bat.kind, Why::Left);
+            if let Some(regions) = self.populations.regions_mut() {
+                regions.leave(Head { at: to, ..bat.head() });
             }
             false
         });
-        self.animals.all = all;
-        if let Some(regions) = self.populations.regions_mut() {
-            come.extend(regions.bats_come(|pos| self.world.lets_bats_in(pos)));
+        let come = self.populations.regions_mut().map(|regions| regions.bats_come());
+        for (head, to) in come.into_iter().flatten() {
+            if let Some(bat) = self.gets_into(to) {
+                self.animals.ecology.tally.note(bat.kind, Why::Arrived);
+                all.push(bat);
+            } else if let Some(regions) = self.populations.regions_mut() {
+                regions.leave(head);
+            }
         }
-        self.let_come(come);
+        self.animals.all = all;
     }
 
     /// Where the cave is that one leaves for in a step, if it does and can. The young stay.
-    fn leaves_cave(&mut self, bat: &Animal) -> Option<crate::Flat> {
+    fn leaves_cave(&mut self, bat: &Animal) -> Option<Flat> {
         if bat.kind != Kind::Bat || !is_wild(bat) || bat.is_young() || self.world.is_webbed(&bat.body()) {
             return None;
         }
         let to = self.populations.regions_mut()?.bat_flies_to(bat.pos.xz())?;
         let home = self.populations.regions()?.cave_of(bat.pos.xz())?;
-        let from = bat.middle().floor().as_ivec3();
-        let mouth = IVec3::new(home.x * SIZE + SIZE / 2, from.y, home.z * SIZE + SIZE / 2);
-        let there = chunk_of(to);
-        let gets_there = !self.world.chunks.is_loaded(&there) || self.world.lets_bats_in(there);
-        (gets_there && !self.would_see(bat.middle()) && self.world.flies_out(from, mouth)).then_some(to)
+        (!self.would_see(bat.middle()) && self.has_way_out(bat, home)).then_some(to)
+    }
+
+    /// A bat that came to the cave with its mouth in this chunk, or one beside it, if it got in. Of a cave that's partly loaded,
+    /// that's somewhere in the loaded part.
+    fn gets_into(&mut self, cave: ChunkPos) -> Option<Animal> {
+        let corner = Vec2::new((cave.x * SIZE) as f32, (cave.z * SIZE) as f32);
+        self.turn_up_in_cave(Kind::Bat, corner).filter(|bat| self.has_way_out(bat, cave))
+    }
+
+    fn has_way_out(&self, bat: &Animal, cave: ChunkPos) -> bool {
+        let at = bat.middle().floor().as_ivec3();
+        self.world.flies_out(at, mouth_from(at, cave))
     }
 }
 
@@ -122,21 +137,31 @@ mod tests {
         (sim, here, there)
     }
 
-    /// Fill the tunnel from the mouth.
+    /// Fill the tunnel from the mouth to the hall.
     fn close(sim: &mut Sim) {
         let cave = made::cave();
-        let x = cave.mouth.x - 10;
-        for (&(_, z), hollow) in cave.hollows.iter().filter(|(at, _)| at.0 == x) {
+        let hall = cave.mouth.x - 18;
+        for (&(x, z), hollow) in cave.hollows.iter().filter(|(at, _)| at.0 > hall) {
             (hollow.floor..=hollow.ceiling).for_each(|y| sim.world.set(IVec3::new(x, y, z), Block::Stone));
         }
     }
 
     #[test]
+    fn the_mouth_is_close_by_however_its_chunk_is_counted() {
+        let at = IVec3::new(-100, 20, -300);
+        let cave = ChunkPos::of_block(-130, -310);
+        let other = ChunkPos::new(cave.x + CHUNKS, cave.z + CHUNKS);
+        assert_eq!(mouth_from(at, other), mouth_from(at, cave));
+        assert!(mouth_from(at, other).distance_squared(at) < 50 * 50);
+    }
+
+    #[test]
     fn bats_get_into_a_cave_until_its_closed() {
         let (mut sim, here, there) = by_cave();
-        assert!(sim.world.lets_bats_in(here) && !sim.world.lets_bats_in(there), "there's no cave in this world");
+        let gets_in = |sim: &mut Sim, cave| (0..20).any(|_| sim.gets_into(cave).is_some());
+        assert!(gets_in(&mut sim, here) && !gets_in(&mut sim, there), "there's no cave in this world");
         close(&mut sim);
-        assert!(!sim.world.lets_bats_in(here));
+        assert!(!gets_in(&mut sim, here));
     }
 
     #[test]
@@ -144,36 +169,23 @@ mod tests {
         let (mut sim, _, there) = by_cave();
         let bat = number(Kind::Bat).unwrap();
         let hall = Point::from(made::cave().hall.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
-        sim.animals.all = (0..20).map(|_| Animal::at(Kind::Bat, hall)).collect();
         let count = |sim: &Sim| (sim.animals.all.len(), sim.populations.regions().unwrap().count_all(bat));
         let steps = |sim: &mut Sim| (0..500).for_each(|_| sim.bats_change_caves());
-        close(&mut sim);
-        steps(&mut sim);
-        assert_eq!(count(&sim), (20, 0.0), "it's closed");
-        let cave = made::cave();
-        for (&(x, z), hollow) in cave.hollows.iter().filter(|(at, _)| at.0 == cave.mouth.x - 10) {
-            (hollow.floor..=hollow.ceiling).for_each(|y| sim.world.set(IVec3::new(x, y, z), Block::Air));
-        }
+        sim.animals.all = (0..20).map(|_| Animal::at(Kind::Bat, hall)).collect();
         steps(&mut sim);
         let (left, gone) = count(&sim);
-        // Some came back, and wait for room.
-        let back = sim.animals.ecology.tally.count(Kind::Bat, Why::Arrived);
-        assert!(gone > 0.0 && (left + back as usize) as f64 + gone == 20.0, "{left} {gone} {back}");
-        // All that are there now come from the other one.
+        assert!(gone > 0.0 && left as f64 + gone == 20.0, "{left} {gone}");
+
+        // All that are here now come from the other one.
         sim.animals.all.clear();
-        let region = sim.populations.regions_mut().unwrap().at(there, false).unwrap();
-        region.set_count(bat, 1000.0);
+        sim.populations.regions_mut().unwrap().at(there, false).unwrap().set_count(bat, 1000.0);
         (0..20).for_each(|_| sim.bats_change_caves());
-        (0..200).for_each(|_| {
-            sim.ticks += 60;
-            sim.tick_numbers();
-        });
-        let tally = &sim.animals.ecology.tally;
-        let came = tally.count(Kind::Bat, Why::Arrived) - back;
-        let (here, far) = count(&sim);
-        assert!(here > 0 && far + f64::from(came) == 1000.0, "{here} {far} {came}");
-        assert!(
-            sim.animals.all.iter().all(|a| a.kind == Kind::Bat && !sim.world.sees_sky(a.middle().floor().as_ivec3()))
-        );
+        let (came, far) = count(&sim);
+        assert!(came > 0 && far + came as f64 == 1000.0, "{came} {far}");
+        assert!(sim.animals.all.iter().all(|a| !sim.world.sees_sky(a.middle().floor().as_ivec3())));
+
+        close(&mut sim);
+        steps(&mut sim);
+        assert_eq!(count(&sim), (came, far), "it's closed");
     }
 }

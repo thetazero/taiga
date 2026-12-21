@@ -13,7 +13,8 @@ use crate::populations::chunk_of;
 /// How far off caves are that a bat flies to, in chunks.
 const FLIES: i32 = SIDE;
 /// How likely a bat flies to each of those in a step of `Regions`. Around most caves there are about ten, so one in seven
-/// bats leaves its cave in a day.
+/// bats leaves its cave in a day. An empty cave gets 1.6% of the bats of each of those in a day. Far from players, that's
+/// 2% of those in each region beside it, by `Kind::flows`.
 const LEAVES: f32 = 0.002;
 
 impl Regions {
@@ -31,7 +32,7 @@ impl Regions {
         caves.into_iter().map(|(_, i)| i).collect()
     }
 
-    /// The chunk of the mouth of the cave that something is in.
+    /// The chunk of the mouth of the cave that something is in. It may be on the other side of the seam.
     pub(crate) fn cave_of(&self, at: Flat) -> Option<ChunkPos> {
         self.caves_around(chunk_of(at)).first().map(|i| chunk(*i))
     }
@@ -42,24 +43,25 @@ impl Regions {
         others.into_iter().find(|_| self.random.next() < LEAVES).map(herds::middle)
     }
 
-    /// The bats that come to loaded caves from others in a step, if they get in there.
-    pub(crate) fn bats_come(&mut self, gets_in: impl Fn(ChunkPos) -> bool) -> Vec<Head> {
+    /// The bats that would come to loaded caves from others in a step, where they are, and the chunk of the mouth of the cave
+    /// that each goes to. Those that don't get in there have to be given back: see `leave`.
+    pub(crate) fn bats_come(&mut self) -> Vec<(Head, ChunkPos)> {
         // Always in the same order.
         let mut caves: Vec<_> = self.real.iter().copied().filter(|i| self.has_cave(*i)).collect();
         caves.sort_unstable();
-        let mut heads = Vec::new();
+        let mut come = Vec::new();
         for to in caves {
             for from in self.caves_around(chunk(to)) {
                 let Some(region) = self.region_of(false, (from, 0)).filter(|_| !self.real.contains(&from)) else {
                     continue;
                 };
                 let count = whole(self.bats_in(region, from) * LEAVES, self.random.next());
-                if count > 0.0 && gets_in(chunk(to)) {
-                    self.take(BAT, region, (to, region), count, &mut heads);
-                }
+                let mut heads = Vec::new();
+                self.take(BAT, region, (from, region), count, &mut heads);
+                come.extend(heads.into_iter().map(|head| (head, chunk(to))));
             }
         }
-        heads
+        come
     }
 
     /// About how many bats of a region are in one of its chunks that isn't loaded.
@@ -130,17 +132,16 @@ mod tests {
         const TIMES: usize = 100;
         let mut came = 0;
         for _ in 0..TIMES {
-            let bats = world.bats_come(|_| true);
-            assert!(bats.iter().all(|b| b.kind == Kind::Bat && chunk_of(b.at) == HERE));
+            let bats = world.bats_come();
+            assert!(bats.iter().all(|(b, to)| b.kind == Kind::Bat && chunk_of(b.at) == THERE && *to == HERE));
             came += bats.len();
             assert_eq!(world.count(BAT) + bats.len() as f64, 4000.0);
-            bats.into_iter().for_each(|b| world.leave(Head { at: herds::middle(there), ..b }));
+            bats.into_iter().for_each(|(bat, _)| world.leave(bat));
         }
         let off: Vec<_> = (0..20_000).filter_map(|_| world.bat_flies_to(herds::middle(here))).collect();
         assert!(off.iter().all(|to| chunk_of(*to) == THERE));
         let [off, came] = [off.len() as f32 / 20_000.0, came as f32 / TIMES as f32 / share];
         assert!(off > 0.0 && (came / off - 1.0).abs() < 0.5, "{off} {came}");
-        assert!((0..TIMES).all(|_| world.bats_come(|_| false).is_empty()), "it's closed");
         assert_eq!(world.count(BAT), 4000.0);
     }
 
