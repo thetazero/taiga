@@ -71,11 +71,6 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point, t: f32) -> Vec<Vertex> {
     out
 }
 
-/// Where the smoke of an engine in a car comes out.
-pub fn chimney(sled: &Sled, t: f32) -> Point {
-    sled.drawn(t).0 + sled.turned(t) * locomotive::CHIMNEY
-}
-
 /// One without what's on it, but with its engine.
 fn empty(out: &mut Vec<Vertex>, sled: &Sled, t: f32, lit: Lit, place: impl Fn(Vec3) -> Vec3) {
     match sled.kind {

@@ -1457,10 +1457,9 @@ impl Sim {
         self.is_night() || self.weather().at(p).snowfall > 0.6
     }
 
-    /// The bottoms of the fires and torches that wolves fear. Coals don't count.
+    /// The bottoms of the fires and torches that wolves and bears fear.
     pub(crate) fn burning(&self) -> impl Iterator<Item = Point> {
-        let fires = self.fires.iter().filter(|f| *f.1 > 0.0).map(|(f, _)| center(*f));
-        fires.chain(self.lit_torches())
+        self.lit_fires().map(|fire| center(fire.at)).chain(self.lit_torches())
     }
 
     fn nearest_fire(&self, p: Point) -> Option<Point> {

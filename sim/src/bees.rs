@@ -236,11 +236,12 @@ impl World {
 
 impl Sim {
     /// Whether smoke gets to a place.
-    fn is_smoked(&self, p: IVec3) -> bool {
-        let aside = || -SMOKE_ASIDE..=SMOKE_ASIDE;
-        let fire = |p: IVec3| self.world.at(p).is_some_and(Block::has_flames);
-        self.heat.smoke_at(p) > 0.0
-            || aside().any(|x| aside().any(|z| (1..=SMOKE_BELOW).any(|y| fire(p + IVec3::new(x, -y, z)))))
+    pub(crate) fn is_smoked(&self, p: IVec3) -> bool {
+        let gets_there = |from: IVec3| {
+            let up = off(p, from);
+            up.x.abs() <= SMOKE_ASIDE && up.z.abs() <= SMOKE_ASIDE && (1..=SMOKE_BELOW).contains(&up.y)
+        };
+        self.heat.smoke_at(p) > 0.0 || self.lit_fires().any(|fire| gets_there(fire.smokes))
     }
 
     pub(crate) fn tick_bees(&mut self) {

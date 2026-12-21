@@ -3,7 +3,7 @@
 
 use crate::light::Lights;
 use crate::mesh::{Vertex, wave};
-use crate::{dragons, engines, friends, hand, sleds};
+use crate::{dragons, engines, friends, hand};
 use glam::{IVec3, Vec3};
 use taiga_sim::FLAT_SIDES;
 use taiga_sim::heat::{Room, lets_air_by, spread};
@@ -159,7 +159,7 @@ pub fn paint(sim: &Sim, lights: &Lights, warm: &[Surface], eye: Point, wider: f3
     }
     for sled in &sim.sleds {
         let Some(motor) = sled.motor.filter(|motor| motor.burns()) else { continue };
-        let from = sleds::chimney(sled, t);
+        let from = sled.chimney(t);
         let cell = from.floor().as_ivec3();
         if eye.distance(from) < SEEN {
             // It's left behind as the train goes on.

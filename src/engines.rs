@@ -31,18 +31,8 @@ pub struct State {
 
 /// The cell that smoke comes out into, if nothing's in the way there, or else the engine's own.
 pub fn smokes_from(world: &World, at: IVec3, size: EngineSize, way: IVec3) -> IVec3 {
-    let over = at + chimney_over(size, way);
+    let over = at + size.chimney(way);
     if world.at(over).is_some_and(lets_air_by) { over } else { at }
-}
-
-/// Where the cell with the chimney is from the one with the axle.
-fn chimney_over(size: EngineSize, way: IVec3) -> IVec3 {
-    let across = IVec3::Y.cross(way);
-    match size {
-        EngineSize::Small => IVec3::Y,
-        EngineSize::Medium => across + IVec3::Y,
-        EngineSize::Large => across + IVec3::Y * 2,
-    }
 }
 
 pub fn state(sim: &Sim, at: IVec3, size: EngineSize, turned: f32) -> State {
@@ -51,7 +41,7 @@ pub fn state(sim: &Sim, at: IVec3, size: EngineSize, turned: f32) -> State {
     State {
         angle: if is_along { turned } else { -turned },
         fuel: engine.fuel / size.holds(),
-        chimney: sim.world.at(at + chimney_over(size, engine.way)).is_some_and(|b| !b.is_solid()),
+        chimney: sim.world.at(at + size.chimney(engine.way)).is_some_and(|b| !b.is_solid()),
     }
 }
 

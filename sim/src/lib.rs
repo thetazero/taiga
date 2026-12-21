@@ -48,6 +48,7 @@ mod drops;
 pub mod ecology;
 pub mod engines;
 mod feeding;
+mod fires;
 mod fish;
 pub mod fishing;
 mod flaps;

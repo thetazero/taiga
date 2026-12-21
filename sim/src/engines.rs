@@ -75,6 +75,16 @@ impl EngineSize {
         };
         all.into_iter().take(count)
     }
+
+    /// Where the cell that its chimney is in is from the one with the axle, if it faces that way: right over the engine.
+    pub fn chimney(self, way: IVec3) -> IVec3 {
+        let across = IVec3::Y.cross(way);
+        match self {
+            EngineSize::Small => IVec3::Y,
+            EngineSize::Medium => across + IVec3::Y,
+            EngineSize::Large => across + IVec3::Y * 2,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

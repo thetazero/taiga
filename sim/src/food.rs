@@ -4,8 +4,8 @@
 
 use crate::boats::BoatPart;
 use crate::charcoal::{CHARS_AT, POT_HOLDS};
+use crate::fires::Fire;
 use crate::milk::Vessel;
-use crate::places::Places;
 use crate::sleds::SledPart;
 use crate::torus::off;
 use crate::{Berry, Block, Cure, DAY, Heat, Item, Metal, Point, Sim, Weather, World};
@@ -485,14 +485,7 @@ impl Stored {
         smoked.into_iter().chain(dried).max_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    fn temperature(
-        &mut self,
-        p: IVec3,
-        world: &World,
-        heat: &Heat,
-        fires: &Places<IVec3, f32>,
-        weather: &Weather,
-    ) -> f32 {
+    fn temperature(&mut self, p: IVec3, world: &World, heat: &Heat, fires: &[Fire], weather: &Weather) -> f32 {
         temperature(&mut self.room, p, world, heat, fires, weather)
     }
 }
@@ -503,12 +496,12 @@ pub(crate) fn temperature(
     p: IVec3,
     world: &World,
     heat: &Heat,
-    fires: &Places<IVec3, f32>,
+    fires: &[Fire],
     weather: &Weather,
 ) -> f32 {
     if world.at(p).is_some() {
         *room = heat.room_temperature(p);
-    } else if !fires.keys().any(|f| off(*f, p).as_vec3().length() < SAME_ROOM) {
+    } else if !fires.iter().any(|f| off(f.at, p).as_vec3().length() < SAME_ROOM) {
         // Whatever kept it warm has burned down.
         *room = None;
     }
@@ -520,13 +513,14 @@ impl Sim {
         self.spoil_chests(dt);
         self.each(|sim| sim.inventory.spoil(sim.heat.air(), dt));
         let weather = self.weather();
-        let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
+        let fires: Vec<_> = self.lit_fires().collect();
+        let (world, heat) = (&self.world, &self.heat);
         self.crates.retain(|&p, stored| {
             let block = world.at(p).map(Block::in_spruce);
             let around = Around {
                 block,
-                temperature: stored.temperature(p, world, heat, fires, &weather),
-                smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, p) } else { 0.0 },
+                temperature: stored.temperature(p, world, heat, &fires, &weather),
+                smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, &fires, p) } else { 0.0 },
                 rain: weather.at(p.as_vec3()).rain,
                 open: block.is_some() && world.sees_sky(p),
             };
@@ -535,7 +529,7 @@ impl Sim {
         });
         for (&p, laid) in &mut self.tables {
             for Stored { item, pile, room, .. } in laid.0.iter_mut().flatten().map(|thing| &mut thing.stored) {
-                pile.spoil(*item, temperature(room, p, world, heat, fires, &weather), dt);
+                pile.spoil(*item, temperature(room, p, world, heat, &fires, &weather), dt);
             }
         }
         // There may be no slot for what has gone bad.
@@ -543,11 +537,11 @@ impl Sim {
         for sled in &mut self.sleds {
             let p = sled.cell();
             for stored in sled.crates.iter_mut().flatten().filter_map(|l| l.stored.as_mut()) {
-                let temperature = stored.temperature(p, world, heat, fires, &weather);
+                let temperature = stored.temperature(p, world, heat, &fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
             for chest in sled.crates.iter_mut().flatten().filter_map(|l| l.chest.as_mut()) {
-                let outdoors = temperature(&mut chest.room, p, world, heat, fires, &weather);
+                let outdoors = temperature(&mut chest.room, p, world, heat, &fires, &weather);
                 chest.items.spoil(outdoors, dt);
                 spilled.extend(chest.items.take_spilled().into_iter().map(|(item, batch)| (item, batch, sled.pos)));
             }
@@ -555,7 +549,7 @@ impl Sim {
         for boat in &mut self.boats {
             let p = (boat.pos + Vec3::Y * 0.1).floor().as_ivec3();
             for stored in boat.stored_mut() {
-                let temperature = stored.temperature(p, world, heat, fires, &weather);
+                let temperature = stored.temperature(p, world, heat, &fires, &weather);
                 stored.pile.spoil(stored.item, temperature, dt);
             }
         }

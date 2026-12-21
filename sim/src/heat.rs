@@ -37,6 +37,7 @@ pub use water::{DEEPEST, PastAir, Water};
 pub(crate) use water::{HEAVIEST, MELTING, UNFROZEN, loses};
 
 use crate::chunk::{HEIGHT, SIZE};
+use crate::fires::Fire;
 use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
@@ -199,9 +200,8 @@ impl Heat {
     }
 
     /// The same, with what's only rising past from a fire below.
-    pub(crate) fn smoke_passing(&self, world: &World, p: IVec3) -> f32 {
-        let below = (1..=SMOKE_RISES).filter_map(|y| world.at(p - IVec3::Y * y));
-        let over_fire = below.take_while(|&b| lets_air_by(b)).any(Block::has_flames);
+    pub(crate) fn smoke_passing(&self, world: &World, fires: &[Fire], p: IVec3) -> f32 {
+        let over_fire = fires.iter().any(|fire| fire.smokes_below(world, p).is_some_and(|y| y <= SMOKE_RISES));
         self.smoke_at(p).max(if over_fire { RISING_SMOKE } else { 0.0 })
     }
 

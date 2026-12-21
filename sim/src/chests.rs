@@ -139,11 +139,12 @@ impl Sim {
 
     pub(crate) fn spoil_chests(&mut self, dt: f32) {
         let weather = self.weather();
-        let (world, heat, fires) = (&self.world, &self.heat, &self.fires);
+        let fires: Vec<_> = self.lit_fires().collect();
+        let (world, heat) = (&self.world, &self.heat);
         let mut spilled = Vec::new();
         self.chests.retain(|&p, chest| {
             let block = world.at(p);
-            chest.items.spoil(temperature(&mut chest.room, p, world, heat, fires, &weather), dt);
+            chest.items.spoil(temperature(&mut chest.room, p, world, heat, &fires, &weather), dt);
             // There may be no slot for what has gone bad.
             spilled.extend(chest.items.take_spilled().into_iter().map(|s| (p, s)));
             block.is_none_or(|b| b.is_chest()) && !chest.is_empty()
