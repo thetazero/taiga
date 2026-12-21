@@ -362,8 +362,10 @@ mod tests {
         world
     }
 
+    /// Only where things grow: not at the edge of what's loaded, which waits for its snow.
     fn all(world: &World, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
-        let columns = ChunkPos::new(0, 0).within(3).into_iter().flat_map(|pos| pos.columns());
+        let grows = ChunkPos::new(0, 0).within(3).into_iter().filter(|&pos| world.is_snowed(pos));
+        let columns = grows.flat_map(|pos| pos.columns());
         let cells = columns.flat_map(|(x, z)| (1..HEIGHT - 1).map(move |y| IVec3::new(x, y, z)));
         cells.filter(|&p| world.at(p).is_some_and(&is)).collect()
     }
