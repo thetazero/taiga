@@ -642,7 +642,8 @@ impl World {
 
     /// Move the water near the player for a tick.
     pub(crate) fn tick_water(&mut self, centers: &[ChunkPos], tick: u32) {
-        if !tick.is_multiple_of(STEP_TICKS) {
+        // Not in the same as heat, or both would make that one slow.
+        if tick % STEP_TICKS != 1 {
             return;
         }
         let mut flow = std::mem::take(&mut self.flow);
