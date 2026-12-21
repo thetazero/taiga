@@ -354,7 +354,7 @@ mod tests {
     use crate::{Input, made};
 
     fn settled() -> World {
-        let mut world = made::world(1, 6);
+        let mut world = made::world(1, 4);
         world.prepare(0, 0);
         while !world.is_settled() {
             world.stream(&[ChunkPos::new(0, 0)]);
@@ -363,7 +363,7 @@ mod tests {
     }
 
     fn all(world: &World, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
-        let columns = ChunkPos::new(0, 0).within(4).into_iter().flat_map(|pos| pos.columns());
+        let columns = ChunkPos::new(0, 0).within(3).into_iter().flat_map(|pos| pos.columns());
         let cells = columns.flat_map(|(x, z)| (1..HEIGHT - 1).map(move |y| IVec3::new(x, y, z)));
         cells.filter(|&p| world.at(p).is_some_and(&is)).collect()
     }

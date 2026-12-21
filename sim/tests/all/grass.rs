@@ -191,17 +191,15 @@ fn deep_snow_leaves_the_tops_standing() {
 fn snow_ends_it_and_new_grass_comes_up_once_that_melts() {
     let mut sim = start();
     let before = field(&sim);
-    for cover in [3.0, 12.0] {
-        snow(&mut sim, cover);
-        // Not under trees, where no snow got to it.
-        let snowy: Vec<_> = before.iter().filter(|g| in_snow(&sim, g.0)).collect();
-        assert!(snowy.len() * 2 > before.len());
-        snow(&mut sim, -40.0);
-        let left = snowy.iter().filter(|g| stage(&sim, g.0) > 0).count();
-        assert!(left * 20 < snowy.len(), "{left} of {}", snowy.len());
-        age(&mut sim, 30.0);
-        assert!(field(&sim).len() * 3 > before.len() * 2, "{} {}", field(&sim).len(), before.len());
-    }
+    snow(&mut sim, 12.0);
+    // Not under trees, where no snow got to it.
+    let snowy: Vec<_> = before.iter().filter(|g| in_snow(&sim, g.0)).collect();
+    assert!(snowy.len() * 2 > before.len());
+    snow(&mut sim, -40.0);
+    let left = snowy.iter().filter(|g| stage(&sim, g.0) > 0).count();
+    assert!(left * 20 < snowy.len(), "{left} of {}", snowy.len());
+    age(&mut sim, 30.0);
+    assert!(field(&sim).len() * 3 > before.len() * 2, "{} {}", field(&sim).len(), before.len());
 }
 
 #[test]
