@@ -369,7 +369,10 @@ impl Sim {
             animal.bound = match animal.bound {
                 // It goes on once it's up.
                 bound if stays_in(animal.kind, self.time, weather.outdoors(at.with_y(WATER_LEVEL as f32))) => bound,
-                Some(to) => Some(to).filter(|to| regions.goes_on(&fares, animal.kind, at, *to)),
+                Some(to) => {
+                    let on = |to: &Flat| regions.goes_on(&fares, animal.kind, at, *to);
+                    Some(to).filter(on).or_else(|| regions.tries_again(animal.kind, at, to))
+                }
                 None => regions.sets_out(&fares, animal.kind, at).or_else(|| regions.wanders_off(animal.kind, at)),
             };
         }

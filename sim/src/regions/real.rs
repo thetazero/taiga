@@ -485,19 +485,33 @@ impl Regions {
         heads
     }
 
+    /// The chunks beside one that's at the edge of loaded land where it gets off it, and which region it's in there.
+    fn ways_off(&self, kind: usize, at: Flat) -> Vec<(usize, usize)> {
+        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
+        let i = index(pos.x, pos.z);
+        let Some(region) = self.region_here(kind, at).filter(|_| self.real.contains(&i)) else { return Vec::new() };
+        let sides = super::beside(i).into_iter().filter(|to| !self.real.contains(to));
+        let way = |to| self.crossings(swims(kind), i, to).into_iter().find(|c| c.0 == region).map(|c| (to, c.1));
+        sides.filter_map(way).collect()
+    }
+
     /// Where one goes that wanders off loaded land in a step, if it does: as many do as in `arrivals`, or loaded land would
     /// fill up.
     pub(crate) fn wanders_off(&mut self, kind: Kind, at: Flat) -> Option<Flat> {
         let kind = number(kind).filter(|k| !herds::is_in_herds(*k) && *k < BAT)?;
-        let region = self.region_here(kind, at)?;
-        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-        let i = index(pos.x, pos.z);
-        let sides = if self.real.contains(&i) { super::beside(i).to_vec() } else { Vec::new() };
-        sides.into_iter().find_map(|to| {
-            let crosses =
-                !self.real.contains(&to) && self.crossings(swims(kind), i, to).iter().any(|(from, _)| *from == region);
-            (crosses && self.random.next() < CROSSES).then(|| herds::middle(to))
-        })
+        let way = self.ways_off(kind, at).into_iter().find(|_| self.random.next() < CROSSES)?;
+        Some(self.somewhere_in(kind, way))
+    }
+
+    /// Where one goes now that was to get off loaded land by now, but is still at its edge. If it turned back, fewer would
+    /// get off than come. But something may be in its way, so it tries elsewhere.
+    pub(crate) fn tries_again(&mut self, kind: Kind, at: Flat, to: Flat) -> Option<Flat> {
+        let kind = number(kind)?;
+        let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
+        let ways = self.ways_off(kind, at);
+        ways.iter().find(|way| way.0 == index(to.x, to.z))?;
+        let way = ways[(self.random.next() * ways.len() as f32) as usize];
+        Some(self.somewhere_in(kind, way))
     }
 
     /// Real animals ate so much of what grows in a chunk, in kcal.
@@ -576,6 +590,21 @@ mod tests {
         assert!(half().all(|p| world.load(p, |_| true).is_empty()), "they're real already");
         real.into_iter().for_each(|(p, heads)| world.unload(p, heads));
         assert!((world.count(HARE) - 60.7).abs() < 0.01);
+    }
+
+    #[test]
+    fn one_that_didnt_get_off_loaded_land_tries_another_way() {
+        let mut world = GOOD_LAND.clone();
+        world.load(pos(5, 5), |_| false);
+        let at = Flat::new(5.5 * SIZE as f32, 5.5 * SIZE as f32);
+        let to = |x, z| herds::middle(index(x, z));
+        let mut tried: Vec<_> = (0..40).map(|_| world.tries_again(Kind::Hare, at, to(6, 5)).unwrap()).collect();
+        tried.iter_mut().for_each(|p| *p = herds::middle(index((p.x.raw() / 16.0) as i32, (p.z.raw() / 16.0) as i32)));
+        assert!([(6, 5), (4, 5), (5, 6), (5, 4)].iter().all(|(x, z)| tried.contains(&to(*x, *z))));
+        // Not once that's loaded too, or if it was going somewhere else.
+        assert_eq!(world.tries_again(Kind::Hare, at, to(9, 5)), None);
+        world.load(pos(6, 5), |_| false);
+        assert_eq!(world.tries_again(Kind::Hare, at, to(6, 5)), None);
     }
 
     #[test]

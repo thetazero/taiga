@@ -480,9 +480,7 @@ impl Ecology {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
             let wanted = needs * (room + uses).clamp(0.0, FEAST);
-            if species.eats.contains(&Food::Plenty) {
-                eaten = wanted;
-            } else if around.alone || species.eats.iter().any(|f| f.is_fake()) {
+            if around.alone || species.eats.iter().any(|f| f.is_fake()) {
                 eaten = wanted * finds((around.left)(at, kind));
                 self.ate.push((kind, at, eaten));
             }
@@ -790,12 +788,13 @@ mod tests {
 
     #[test]
     fn they_live_on_what_is_not_really_there_as_long_as_there_is_some() {
-        for (left, starves) in [(1.0, false), (0.0, true)] {
+        let kinds = [Kind::Perch, Kind::Goose];
+        for (kind, left, starves) in kinds.into_iter().flat_map(|k| [(k, 1.0, false), (k, 0.0, true)]) {
             let mut e = Ecology::on(made::land(1));
-            let mut all = vec![one(Kind::Perch, 0.7, Life::default())];
-            let days = Kind::Perch.species().endures;
+            let mut all = vec![one(kind, 0.7, Life::default())];
+            let days = kind.species().endures;
             (0..(days / DAYS) as u32).for_each(|_| drop(pass(&mut e, &mut all, AUTUMN, left)));
-            assert_eq!(all[0].is_dead(), starves, "{left}");
+            assert_eq!(all[0].is_dead(), starves, "{kind:?} {left}");
         }
     }
 
