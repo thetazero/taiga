@@ -42,10 +42,14 @@ struct Step {
     froze: bool,
 }
 
-/// Whether what happens once in so many days, on average, happens in this part of a turn. `chance` is random for the turn.
+/// Below which chances what happens once in so many days, on average, has happened by some time.
+fn by(time: f32, days: f32) -> f32 {
+    1.0 - (-time / days).exp()
+}
+
+/// Whether that happens in a part of a turn. `chance` is random for the turn.
 fn happens(chance: f32, (before, after): (f32, f32), days: f32) -> bool {
-    let by = |time: f32| 1.0 - (-time / days).exp();
-    before < after && (by(before)..by(after)).contains(&chance)
+    before < after && (by(before, days)..by(after, days)).contains(&chance)
 }
 
 /// The top of the ground in a column, under trees and whatever else lets daylight through.
@@ -115,10 +119,9 @@ impl World {
                 self.heal_bark(pos, seed, step.warm);
             }
             // It's never too cold down there.
-            for (x, z) in pos.columns() {
-                if happens(place_hash01(seed ^ 0xF1, x, z), step.all, plants::FUNGI.days) {
-                    changed |= self.come_up_below(x, z, seed);
-                }
+            let fungi = by(step.all.0, plants::FUNGI.days)..by(step.all.1, plants::FUNGI.days);
+            for (x, z) in pos.columns().filter(|&(x, z)| fungi.contains(&place_hash01(seed ^ 0xF1, x, z))) {
+                changed |= self.come_up_below(x, z, seed);
             }
         }
         if changed {
@@ -130,18 +133,18 @@ impl World {
 
     fn grow_step(&mut self, pos: ChunkPos, seed: u32, warm: (f32, f32), canopy: &Canopy) -> bool {
         let mut changed = false;
+        // The chances of all that may happen, so that most columns needn't be looked at.
+        let coming = by(warm.0, plants::GRASS.days)..by(warm.1, plants::GRASS.days);
+        let growing = by(warm.1, grass::STAGE_DAYS);
         for (x, z) in pos.columns() {
             let (grows, comes) = (place_hash01(seed ^ 0x6206, x, z), place_hash01(seed ^ 0xC0E, x, z));
+            let (comes_up, may_grow) = (coming.contains(&comes), grows < growing);
             // What came up before may already have grown.
             let when = |chance: f32, days: f32| -(1.0 - chance).ln() * days;
-            let is_first = when(comes, plants::GRASS.days) < when(grows, grass::STAGE_DAYS);
-            for comes_up in [is_first, !is_first] {
-                if comes_up {
-                    changed |= happens(comes, warm, plants::GRASS.days) && self.come_up(x, z, seed, canopy);
-                } else if happens(grows, (0.0, warm.1), grass::STAGE_DAYS) {
-                    changed |= self.go_on_growing(x, z, grows, warm, canopy);
-                }
-            }
+            let is_first = comes_up && when(comes, plants::GRASS.days) < when(grows, grass::STAGE_DAYS);
+            changed |= is_first && self.come_up(x, z, seed, canopy);
+            changed |= may_grow && self.go_on_growing(x, z, grows, warm, canopy);
+            changed |= comes_up && !is_first && self.come_up(x, z, seed, canopy);
         }
         changed
     }
