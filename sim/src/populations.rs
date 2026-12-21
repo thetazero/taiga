@@ -14,7 +14,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::players::Crowd;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::Food;
-use crate::regions::real::{Head, eats_most, grows_as, kcal, number};
+use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, kcal, number};
 use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers};
 use crate::tally::Why;
@@ -54,12 +54,11 @@ fn middle_of(pos: ChunkPos) -> Flat {
 }
 
 /// Whether those of a kind stay where they are now, if it's this warm outside: they sleep, keep out of the cold, or live
-/// under the ice. Then none set off, and none come to loaded land either, or they'd pile up there.
+/// under the ice. Then none wander off loaded land, and none come to it either, or they'd pile up there.
 fn stays_in(kind: Kind, time: f64, warmth: f32) -> bool {
-    let winter = season(time) == Season::Winter && (kind.hibernates() || kind == Kind::Beaver);
+    let winter = season(time) == Season::Winter && (kind.hibernates() || kind.has_lodge());
     // Herds go together, by their own rules.
-    let alone = !matches!(kind, Kind::Deer | Kind::Goose);
-    alone && (winter || kind.sleeps(climate::hour(time), USUAL) || kind.keeps_in_at(warmth))
+    !goes_in_herds(kind) && (winter || kind.sleeps(climate::hour(time), USUAL) || kind.keeps_in_at(warmth))
 }
 
 /// How late most do everything: see `Kind::sleeps`.
@@ -366,14 +365,18 @@ impl Sim {
         let fares = regions.fares(all.map(|a| (a.kind, a.pos.xz(), a.counts())).chain(eggs));
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a)) {
             let at = animal.pos.xz();
+            let stays = stays_in(animal.kind, self.time, weather.outdoors(at.with_y(WATER_LEVEL as f32)));
             animal.bound = match animal.bound {
                 // It goes on once it's up.
-                bound if stays_in(animal.kind, self.time, weather.outdoors(at.with_y(WATER_LEVEL as f32))) => bound,
+                Some(to) if stays => Some(to),
                 Some(to) => {
                     let on = |to: &Flat| regions.goes_on(&fares, animal.kind, at, *to);
                     Some(to).filter(on).or_else(|| regions.tries_again(animal.kind, at, to))
                 }
-                None => regions.sets_out(&fares, animal.kind, at).or_else(|| regions.wanders_off(animal.kind, at)),
+                None => {
+                    let better = regions.sets_out(&fares, animal.kind, at);
+                    better.or_else(|| if stays { None } else { regions.wanders_off(animal.kind, at) })
+                }
             };
         }
         self.populations.fares = fares;

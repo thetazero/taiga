@@ -63,6 +63,11 @@ pub fn number(kind: Kind) -> Option<usize> {
     REAL.iter().position(|k| *k == kind)
 }
 
+/// Whether a kind goes in herds, all together: see `herds`.
+pub(crate) fn goes_in_herds(kind: Kind) -> bool {
+    number(kind).is_some_and(herds::is_in_herds)
+}
+
 /// Which food a plant is, or else a tree that something other than a beaver eats the bark of.
 pub fn grows_as(plant: Option<Plant>) -> Food {
     match plant {
