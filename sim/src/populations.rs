@@ -354,15 +354,19 @@ impl Sim {
     fn fare(&mut self) {
         let Populations { regions: Some(regions), waiting, .. } = &mut self.populations else { return };
         let real = regions.real_in(who_is_real(&self.animals, waiting));
-        let wild = self.animals.all.iter().filter(|a| is_wild(a)).map(Animal::head);
-        let can_leave = regions.real_in(wild.map(|h| (h.kind, h.at, h.grown)));
-        let (fares, flows) = (regions.fares(&real), regions.flows(&real, &can_leave));
+        let fares = regions.fares(&real);
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a)) {
             let (kind, at) = (animal.kind, animal.pos.xz());
-            // Who makes room is up again in each step, so no more go than have to, and none are stuck on their way.
             let bound = animal.bound.filter(|to| regions.goes_on(&fares, kind, at, *to));
-            let bound = bound.or_else(|| regions.sets_out(&fares, kind, at));
-            animal.bound = bound.or_else(|| regions.makes_room(&flows, kind, at));
+            animal.bound = bound.or_else(|| regions.sets_out(&fares, kind, at));
+        }
+        // Of the others, some make room. That's up again in each step, so no more go than have to, and none are stuck on
+        // their way.
+        let stays = |a: &Animal| is_wild(a) && a.bound.is_none();
+        let heads = self.animals.all.iter().filter(|a| stays(a)).map(Animal::head);
+        let flows = regions.flows(&real, &regions.real_in(heads.map(|h| (h.kind, h.at, h.grown))));
+        for animal in self.animals.all.iter_mut().filter(|a| stays(a)) {
+            animal.bound = regions.makes_room(&flows, animal.kind, animal.pos.xz());
         }
         self.populations.fares = fares;
     }
