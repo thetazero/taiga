@@ -3,7 +3,7 @@ use crate::Point;
 use crate::by_chunk::ByChunk;
 use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
-use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager, gone};
+use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::courses::Courses;
 use crate::cover::{self, Cover};
 use crate::forage::Forage;
@@ -11,11 +11,12 @@ use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
-use crate::land::{Land, LandNews};
+use crate::land::{Land, LandNews, Made};
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
 use crate::skies::Skies;
 use crate::sleep::is_bed_head;
+use crate::snow::has_work;
 use crate::turning::Turners;
 use crate::water::Flow;
 use glam::{IVec2, IVec3, Vec3};
@@ -23,9 +24,9 @@ use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::sync::Arc;
 
-/// The loaded chunks around the players. Others are generated in the background.
+/// All chunks there are, and what's known of them. Those around the players are loaded.
 pub struct World {
-    /// The land as it was generated, and what it's like from afar now.
+    /// What it's like from afar.
     pub land: Arc<Land>,
     /// Chunks that `land` is yet to be told about.
     pub(crate) unsurveyed: HashSet<ChunkPos>,
@@ -36,7 +37,7 @@ pub struct World {
     pub waits: bool,
     /// Everywhere a block was changed.
     log: Log,
-    /// Layers of loose snow around things that stand in it. Kept for loaded chunks, and those in `changed`.
+    /// Layers of loose snow around things that stand in it. Kept for all chunks there are.
     pub(crate) buried: ByChunk<Places<IVec3, u8>>,
     /// How often that changed, by chunk. See `rest`.
     pub(crate) stirred: HashMap<ChunkPos, u64>,
@@ -88,15 +89,11 @@ pub struct World {
     pub(crate) broken: Vec<(IVec3, Block)>,
     /// Where the heads of players' beds were that are gone since the last tick.
     pub(crate) beds_gone: Vec<IVec3>,
-    /// What isn't as it was generated because of beavers, loaded or not. Chunks in `changed` have it already.
-    pub(crate) beavers_work: HashMap<ChunkPos, Places<IVec3, Block>>,
-    /// But for these, which are from an old save.
-    pub(crate) unworked: HashSet<ChunkPos>,
-    /// Trees that aren't as they were generated, by the chunk they stand in, loaded or not.
+    /// What beavers did where there's no chunk yet, to be put in once there is.
+    pub(crate) unmade: HashMap<ChunkPos, Places<IVec3, Block>>,
+    /// All trees that stand, by the chunk they stand in, and saplings.
     pub(crate) growing: ByChunk<Vec<Growing>>,
-    /// Their blocks, by the chunk those are in.
-    pub(crate) grown_blocks: HashMap<ChunkPos, Places<IVec3, Block>>,
-    /// How far along trees were when they were last brought up to date. Kept like `buried`, and with `growing`.
+    /// How far along trees were when they were last brought up to date. Kept like `buried`.
     pub(crate) tended: ByChunk<i64>,
     /// Where players, animals, sleds and boats are: trees don't grow into them.
     pub(crate) bodies: Vec<Point>,
@@ -110,6 +107,8 @@ pub struct World {
     pub(crate) told_current: Vec3,
     /// What a server told of the land that `land` is yet to learn.
     pub(crate) land_news: LandNews,
+    /// The column that new players start in, once it was found: that stays, whatever grows or is built there.
+    pub(crate) start: Option<IVec2>,
     /// Its weather. See `keep_weather`.
     pub(crate) skies: Skies,
     /// How much snow and ice there is all over the world, as it's seen from afar.
@@ -144,7 +143,7 @@ const _: fn(World) = |world| {
         turnover: _,
         stirred: _,
         waits: _,
-        unworked: _,
+        start: _,
         grass_age: _,
         warm_age: _,
         cut_grass: _,
@@ -165,9 +164,8 @@ const _: fn(World) = |world| {
         unhung: _,
         broken: _,
         beds_gone: _,
-        beavers_work: _,
+        unmade: _,
         growing: _,
-        grown_blocks: _,
         tended: _,
         bodies: _,
         turners: _,
@@ -285,10 +283,8 @@ impl World {
             flow: Flow::default(),
             courses: Courses::default(),
             disturbed: HashSet::default(),
-            beavers_work: HashMap::default(),
-            unworked: HashSet::default(),
+            unmade: HashMap::default(),
             growing: ByChunk::default(),
-            grown_blocks: HashMap::default(),
             tended: ByChunk::default(),
             bodies: Vec::new(),
             turners: Turners::default(),
@@ -296,6 +292,7 @@ impl World {
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             land_news: LandNews::default(),
+            start: None,
         }
     }
 
@@ -316,7 +313,7 @@ impl World {
         self.at(IVec3::new(x, y, z))
     }
 
-    /// The y of the highest block of the water in a column, or of what there was, or of water close by.
+    /// The highest y that water ever had in a column, or water close by, as `Chunk::level`.
     pub(crate) fn level(&self, x: i32, z: i32) -> i32 {
         let chunk = self.chunks.get(&ChunkPos::of_block(x, z));
         chunk.map_or(WATER_LEVEL, |c| c.level(x, z))
@@ -331,8 +328,12 @@ impl World {
     pub(crate) fn survey(&mut self, most: usize) {
         for pos in self.unsurveyed.iter().copied().take(most).collect::<Vec<_>>() {
             self.unsurveyed.remove(&pos);
-            let chunk = self.chunk_now(pos);
-            self.land.resurvey(pos, &chunk, self.grown_trees(pos));
+            if let Some(chunk) = self.known_chunk(pos)
+                && self.land.resurvey(pos, &chunk, self.trees_in_chunk(pos))
+            {
+                // It may have been saved since it changed.
+                self.chunks.note_unsaved(pos);
+            }
         }
     }
 
@@ -362,6 +363,16 @@ impl World {
 
     pub fn at(&self, p: IVec3) -> Option<Block> {
         Some(self.chunks.get(&ChunkPos::of_block(p.x, p.z))?.at(p))
+    }
+
+    /// Everywhere that there's such a block, in all chunks there are. It takes a moment.
+    pub fn find(&self, is: impl Fn(Block) -> bool) -> Vec<(IVec3, Block)> {
+        self.chunks.find(is)
+    }
+
+    /// The same, if there's a chunk, loaded or not.
+    pub(crate) fn known_block(&self, p: IVec3) -> Option<Block> {
+        self.at(p).or_else(|| Some(self.known_chunk(ChunkPos::of_block(p.x, p.z))?.at(p)))
     }
 
     /// Change a block, whether it's loaded or not. If that lets water in, it comes.
@@ -396,8 +407,7 @@ impl World {
         } else if !block.stands_in_snow() || new_step {
             self.bury(p, 0);
         }
-        let pos = ChunkPos::of_block(p.x, p.z);
-        self.keep_changes(pos);
+        self.make_chunk(ChunkPos::of_block(p.x, p.z));
         let before = self.at(p);
         self.put(p, block);
         if let Some(before) = before {
@@ -436,8 +446,7 @@ impl World {
         self.at(other).filter(|b| b.is_door() && b.is_door_top() != is_top).map(|_| other)
     }
 
-    /// Like `set`, for falling snow and sticks: chunks aren't saved because of it, so elsewhere it's gone once it's far
-    /// away. Doesn't go in the log.
+    /// Like `set`, for falling snow and sticks. Doesn't go in the log.
     pub(crate) fn set_snow(&mut self, p: IVec3, block: Block) {
         // It may have been snow that kept water out.
         self.touch_water(p, self.at(p), block);
@@ -452,8 +461,8 @@ impl World {
         self.lower_sticks(p);
     }
 
-    /// A chunk that's loaded, or that's saved.
-    pub(crate) fn known_chunk(&self, pos: ChunkPos) -> Option<&Arc<Chunk>> {
+    /// A chunk as it is now, loaded or not. It takes a moment to unpack one that isn't.
+    pub(crate) fn known_chunk(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
         self.chunks.known(&pos)
     }
 
@@ -483,34 +492,44 @@ impl World {
         }
     }
 
-    /// A chunk as it is, or else as it would be without what grew in it.
-    pub(crate) fn chunk_now(&self, pos: ChunkPos) -> Arc<Chunk> {
-        if let Some(chunk) = self.known_chunk(pos).filter(|_| self.chunks.is_changed(&pos)) {
-            return chunk.clone();
+    /// Have there be a chunk, if there's none yet: it's generated right now.
+    pub(crate) fn make_chunk(&mut self, pos: ChunkPos) {
+        if let Some(made) = self.chunks.make(pos) {
+            self.add_made(pos, made);
         }
-        let mut chunk = self.land.make(pos);
-        self.add_beavers_work(pos, &mut chunk);
-        Arc::new(chunk)
     }
 
-    /// From a chunk that was just generated, the one that should be there.
-    fn made_of(&mut self, pos: ChunkPos, generated: Chunk) -> Arc<Chunk> {
-        if let Some(mut saved) = self.chunks.take_stored(&pos) {
-            let chunk = Arc::make_mut(&mut saved);
-            self.forage_in(pos, &generated, chunk);
-            self.root_saplings(pos, chunk);
-            return saved;
+    /// A chunk was just generated, so there's one now.
+    fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
+        self.land.add_made(pos, &mut made);
+        // Whoever guessed what's here from the seed, like the far view, is told of what beavers did as of an edit.
+        if self.add_unmade(pos, &mut made.chunk) {
+            self.unsurveyed.insert(pos);
         }
-        let mut chunk = generated.clone();
-        self.forage_in(pos, &generated, &mut chunk);
-        self.add_beavers_work(pos, &mut chunk);
-        self.grown_in(pos, &mut chunk);
-        Arc::new(chunk)
+        self.add_trees(pos, &made);
+        self.chunks.add(pos, made.chunk);
     }
 
-    fn add_chunk(&mut self, pos: ChunkPos, generated: Chunk) {
-        let chunk = self.made_of(pos, generated);
+    /// A chunk from a save, once its trees are known.
+    pub(crate) fn restore(&mut self, pos: ChunkPos, chunk: Chunk, dens: Vec<Vec<IVec3>>, lowest: &[(u8, u16)]) {
+        self.land.restore(pos, &chunk, self.trees_in_chunk(pos), dens, lowest);
+        if has_work(&chunk) {
+            // It may be from when less had to be held up.
+            self.disturbed.insert(pos);
+        }
+        self.chunks.restore(pos, Arc::new(chunk));
+        self.chunks.pack(usize::MAX);
+    }
+
+    /// Load a chunk that there is.
+    fn load_chunk(&mut self, pos: ChunkPos) {
+        let Some(mut chunk) = self.chunks.take_stored(&pos) else { return };
+        self.root_saplings(pos, &chunk);
+        let changed = self.forage_in(pos, Arc::make_mut(&mut chunk));
         self.chunks.load(pos, chunk);
+        if changed {
+            self.chunks.edit(&pos);
+        }
     }
 
     /// Bring what's kept by chunk up to date with which are loaded.
@@ -527,7 +546,7 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 14] = [
+        let kept: [&mut dyn ChunkListener; 16] = [
             &mut self.turners,
             &mut self.animal_beds,
             &mut self.windswept,
@@ -542,23 +561,18 @@ impl World {
             &mut self.waters,
             &mut self.cut_grass,
             &mut self.forage,
+            &mut self.tended,
+            &mut self.growing,
         ];
         kept.into_iter().for_each(|kept| kept.hear(&events));
-        for (pos, _) in gone(&events).filter(|(pos, changed)| !changed && !self.growing.contains_key(pos)) {
-            self.tended.forget(&pos);
-        }
     }
 
     /// Look for what's to be known of in a chunk that was just loaded.
     fn find_in(&mut self, pos: ChunkPos) {
         self.turnover += 1;
-        // They're never generated.
-        if let Some(chunk) = self.chunks.get(&pos).filter(|_| self.chunks.is_changed(&pos)).cloned() {
+        if let Some(chunk) = self.chunks.get(&pos).cloned() {
             self.turners.find_in(pos, &chunk);
             self.find_animal_beds(pos, &chunk);
-        }
-        if self.beavers_work.contains_key(&pos) {
-            self.unsurveyed.insert(pos);
         }
     }
 
@@ -570,34 +584,6 @@ impl World {
         let plants = self.cut_grass.keys().chain(self.forage.taken.keys()).chain(self.tended.keys()).copied();
         let all: HashSet<_> = bitten.chain(snow).chain(water).chain(plants).collect();
         all.into_iter().for_each(|pos| self.chunks.note(pos));
-    }
-
-    /// From now on, a chunk is saved.
-    pub(crate) fn keep_changes(&mut self, pos: ChunkPos) {
-        if self.chunks.is_changed(&pos) {
-            return;
-        }
-        if self.chunks.is_loaded(&pos) {
-            self.chunks.mark_changed(pos);
-        } else {
-            let chunk = self.land.make(pos);
-            let chunk = self.made_of(pos, chunk);
-            self.chunks.store(pos, chunk);
-        }
-    }
-
-    /// All the blocks in chunks that are saved, but air.
-    pub fn saved_blocks(&self) -> impl Iterator<Item = (IVec3, Block)> {
-        let chunks = self.chunks.changed().filter_map(|&pos| Some((pos, self.known_chunk(pos)?)));
-        chunks.flat_map(|(pos, c)| c.filled().map(move |(i, b)| (Chunk::cell(pos, i), b)))
-    }
-
-    /// Everything that isn't as it was generated, in chunks that are saved. It's slow: only to find houses to move.
-    pub fn changes(&self) -> impl Iterator<Item = (IVec3, Block)> {
-        self.chunks.changed().filter_map(|&pos| Some((pos, self.known_chunk(pos)?))).flat_map(|(pos, chunk)| {
-            let cells = chunk.unlike(&self.land.chunk(pos)).into_iter();
-            cells.map(move |(i, _, now)| (Chunk::cell(pos, i), now))
-        })
     }
 
     /// Everywhere that a loaded block was changed, oldest first. The world lets go of what all have seen who read it, when
@@ -665,9 +651,11 @@ impl World {
 
     /// Load and unload chunks around the players, who are in these. Doesn't block, unless it `waits`.
     pub fn stream(&mut self, centers: &[ChunkPos]) {
-        for (pos, chunk) in self.chunks.arrived(centers, self.waits) {
-            self.add_chunk(pos, chunk);
+        let Arrived { new, wanted } = self.chunks.arrived(centers, self.waits);
+        for (pos, made) in new {
+            self.add_made(pos, made);
         }
+        wanted.into_iter().for_each(|pos| self.load_chunk(pos));
         self.tell_of_chunks();
         self.survey(SURVEYS);
         self.grow_grass(centers);
@@ -695,8 +683,8 @@ impl World {
         let mut loaded = center.within(2);
         loaded.retain(|pos| !self.chunks.is_loaded(pos));
         for &pos in &loaded {
-            let chunk = self.land.make(pos);
-            self.add_chunk(pos, chunk);
+            self.make_chunk(pos);
+            self.load_chunk(pos);
         }
         self.tell_of_chunks();
         for pos in loaded {
@@ -708,8 +696,19 @@ impl World {
         Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5).into()
     }
 
+    /// Where new players start.
+    pub(crate) fn prepare_spawn(&mut self) -> Point {
+        if let Some(IVec2 { x, y: z }) = self.start {
+            return self.prepare(x, z);
+        }
+        let start = self.find_start(IVec2::ZERO);
+        let at = start.floor().as_ivec3();
+        self.start = Some(IVec2::new(at.x, at.z));
+        start
+    }
+
     /// Find somewhere to start: dry, open ground near a column.
-    pub(crate) fn prepare_spawn(&mut self, near: IVec2) -> Point {
+    fn find_start(&mut self, near: IVec2) -> Point {
         for i in 0..10000 {
             // A spiral outwards.
             let (angle, r) = (i as f32 * 2.4, (i as f32).sqrt() * 8.0);
@@ -734,5 +733,41 @@ impl World {
             }
         }
         self.prepare(near.x, near.y)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Stage, made};
+    use glam::Vec3Swizzles;
+
+    #[test]
+    fn a_chunk_is_saved_again_when_it_is_surveyed_after_a_save() {
+        let mut world = made::world(1, 1);
+        world.make_chunk(ChunkPos::new(0, 0));
+        let ground = world.land.ground(8, 8);
+        world.set(IVec3::new(8, ground, 8), Block::Air);
+        world.survey(usize::MAX);
+        world.set(IVec3::new(8, ground, 8), Block::Stone);
+        world.chunks.take_unsaved();
+        world.survey(usize::MAX);
+        assert_eq!(world.land.lowest_in(ChunkPos::new(0, 0)).len(), 1);
+        assert_eq!(world.chunks.take_unsaved(), HashSet::from_iter([ChunkPos::new(0, 0)]));
+    }
+
+    #[test]
+    fn the_start_stays_where_it_was_found() {
+        let mut sim = made::sim(1, 2);
+        let start = sim.world.start.expect("someone started there");
+        // It wouldn't be found there again: it's no clearing now.
+        for (x, z) in [(-5, -5), (5, -5), (5, 5), (-5, 5)] {
+            let (x, z) = (start.x + x, start.y + z);
+            sim.grow_at(IVec3::new(x, sim.world.land.ground(x, z), z), Block::SpruceSapling, Stage::Full);
+        }
+        assert!(!sim.world.trees_around(start.x, start.y, 8).is_empty());
+        assert_eq!(sim.world.prepare_spawn().floor().as_ivec3().xz(), start);
+        let mut again = made::load(&sim.save().reread().unwrap(), 2).unwrap();
+        assert_eq!(again.world.prepare_spawn().floor().as_ivec3().xz(), start);
     }
 }

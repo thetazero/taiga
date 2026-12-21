@@ -46,6 +46,18 @@ const WINDSWEPT: i32 = 3;
 /// Snow slides on if it's this many layers higher than that next to it.
 pub(crate) const STEEPEST: i32 = 5;
 
+/// Whether a block is somebody's work: it's neither from the ground, nor grows, nor is it of water, snow or ice. Trunks that
+/// were put somewhere look like others.
+pub(crate) fn is_work(block: Block) -> bool {
+    !(block.is_ground() || block.is_wild() || block.is_log() || block.is_leaves())
+}
+
+/// Whether anything in a chunk is, as far as can be told by the kinds of blocks.
+pub(crate) fn has_work(chunk: &Chunk) -> bool {
+    static WORK: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(is_work));
+    chunk.filled().any(|(_, b)| WORK[b as usize])
+}
+
 /// Layers of snow that fall per second on open ground, or melt if it's negative.
 pub(crate) fn rate(here: &Local) -> f32 {
     let warmth = here.temperature + sun::feels_like(here.sun * sun::SNOW_TAKES);
@@ -143,6 +155,13 @@ impl Past {
     pub fn cover(&self, p: Vec3) -> f32 {
         let keep = self.keep();
         self.changes(p).fold(0.0, |cover, change| (cover * keep + change).clamp(0.0, MAX_COVER))
+    }
+
+    /// Whether it makes no difference any more how much snow there was at first, on open ground.
+    fn forgets(&self, p: Vec3) -> bool {
+        let keep = self.keep();
+        let after = |first| self.changes(p).fold(first, |c: f32, change| (c * keep + change).clamp(0.0, MAX_COVER));
+        after(MAX_COVER) - after(0.0) < 0.5
     }
 
     /// What to do, in turn, to snow that was there at first.
@@ -351,12 +370,16 @@ impl World {
         }
     }
 
+    pub(crate) fn is_built_on(&self, pos: ChunkPos) -> bool {
+        self.chunk(pos).is_some_and(|chunk| has_work(chunk))
+    }
+
     /// The same in all of a chunk, as in worlds where some was left floating.
     fn settle_chunk(&mut self, pos: ChunkPos) {
         let Some(chunk) = self.chunks.get(&pos).cloned() else { return };
         let mut lying: Vec<IVec3> = self.buried_in(pos).into_keys().collect();
         for (x, z) in all_columns() {
-            let column = chunk.column(x, z).iter().enumerate().filter(|(_, b)| b.lying_snow().is_some());
+            let column = chunk.under_sky(x, z).iter().enumerate().filter(|(_, b)| b.lying_snow().is_some());
             lying.extend(column.map(|(y, _)| IVec3::new(pos.x * SIZE + x, y as i32, pos.z * SIZE + z)));
         }
         lying.retain(|&p| self.floats(p));
@@ -409,7 +432,6 @@ impl World {
     pub(crate) fn press_snow(&mut self, p: IVec3) {
         let buried = self.buried(p);
         if buried > 0 {
-            self.keep_changes(ChunkPos::of_block(p.x, p.z));
             self.bury(p, buried - 1);
             self.log_change(p, false);
         } else if let Some((layers, false)) = self.at(p).and_then(Block::lying_snow) {
@@ -587,15 +609,29 @@ impl World {
     pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>) {
         // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
         // Roofs shed it layer by layer, but that's slow.
-        let step = if self.chunks.is_changed(&pos) { 1.0 } else { 3.0 };
+        let is_built_on = self.is_built_on(pos);
+        let step = if is_built_on { 1.0 } else { 3.0 };
         let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
+        let middle = under_clouds(self.middle(pos).raw());
+        let ground = past.ground(self.ground_height(pos), false);
+        // Where nobody built, it's as if there had never been any, after so long: that's a lot quicker than to go through
+        // all that fell and melted.
+        let long_ago = |from: &f64| !is_built_on && self.past_since(*from).forgets(middle);
+        let from = if let Some(from) = from.filter(long_ago) {
+            let thaw = ground.thaw(self.time - from, 0.0);
+            let melts = |world: &Self, p: IVec3| world.depth(p).map_or(ALL_LAYERS, |depth| thaw(depth) * MELT_RATE);
+            self.snow_on_chunk(pos, |_| 0.0, Some(&melts), 1.0, Vec2::ZERO, 0, false);
+            None
+        } else {
+            from
+        };
         match from {
             None => {
                 let cover = by_height(pos, self.heights(pos), |p| past.cover(under_clouds(p)));
                 let most = (0..HEIGHT).map(|y| cover.at(y)).fold(0.0, f32::max);
                 let on_ice = self.snow_on_ice(pos, past);
                 let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
-                let way = past.blew(under_clouds(self.middle(pos).raw()));
+                let way = past.blew(middle);
                 for i in 0..(most / step).ceil() as u32 {
                     self.snow_on_chunk(pos, |p| part(all(p), i), None, 1.0, way, i, false);
                 }
@@ -603,12 +639,10 @@ impl World {
             // It isn't its turn yet.
             Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
             Some(from) => {
-                let middle = under_clouds(self.middle(pos).raw());
                 let since = self.past_since(from);
                 let (spells, way) = (since.spells(middle), since.blew(middle));
                 // Turns that differ, so that it isn't always the same columns that get more.
                 let mut turn = self.snow_tick() / TURN;
-                let ground = past.ground(self.ground_height(pos), false);
                 let mut began = self.time - from;
                 for Spell { keep, change, ended } in spells {
                     // Nothing heated it meanwhile, but underground it was as warm as the ground.
@@ -661,11 +695,9 @@ impl World {
         if !self.is_grown(pos) || !self.is_surrounded(pos) {
             return;
         }
-        if self.chunks.is_changed(&pos) {
-            self.settle_chunk(pos);
-            for (x, z) in all_columns() {
-                self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
-            }
+        self.settle_chunk(pos);
+        for (x, z) in all_columns() {
+            self.sink(pos.x * SIZE + x, pos.z * SIZE + z);
         }
         // None lands over the clouds.
         let gets_snow = |ground: IVec3| (ground.y + 1) as f32 <= CLOUDS.start;
@@ -730,7 +762,7 @@ impl World {
         if let Some(melt) = melt {
             melts |= self.melt_covered(pos, melt, turn);
         }
-        if self.chunks.is_changed(&pos) {
+        if self.is_built_on(pos) {
             // What melted may have held something up.
             self.disturbed.insert(pos);
         }
@@ -1075,6 +1107,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn snow_from_long_ago_makes_no_difference() {
+        let p = Vec3::new(37.0, 60.0, 21.0);
+        let forgets = |from: f64, to: f64| Past::since(&Skies::Usual(1), from * DAY, to * DAY).forgets(p);
+        let winter = crate::climate::AUTUMN / DAY + 5.0;
+        assert!(!forgets(winter, winter + 0.1) && !forgets(winter, winter));
+        assert!(forgets(winter, winter + YEAR / DAY));
+    }
+
     /// Layers under a roof after some turns, in which as many fall in the open.
     fn inside_after(turns: u32, falls: f32, share: f32, keep: f32, lying: i32) -> i32 {
         let patch = |turn: u32| (turn as f32 * 0.618_034).rem_euclid(1.0);
@@ -1135,5 +1176,14 @@ mod tests {
         }
         world.bury(p, 2);
         assert!(world.has_snow(pos));
+    }
+
+    #[test]
+    fn work_is_what_does_not_come_about_by_itself() {
+        use Block::*;
+        for block in [Air, Stone, Dirt, Grass, Water, SpruceLog, SpruceLeaves, TallGrass1, Block::of_snow(3)] {
+            assert!(!is_work(block), "{block:?}");
+        }
+        assert!([Planks, Torch, LarchTable, PackedSnow].into_iter().all(is_work));
     }
 }

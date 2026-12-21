@@ -24,7 +24,7 @@ fn saving_what_changed_saves_everything() {
     let mut sim = common::new(4);
     sim.time = WINTER;
     sim.world.add_snow(5.0);
-    let store = create(&path, &mut sim);
+    let mut store = create(&path, &mut sim);
     for i in 0..12 {
         // Walk through the snow, build, and plant and fell trees.
         sim.player.look(0.4, 0.0);
@@ -44,14 +44,31 @@ fn saving_what_changed_saves_everything() {
     (0..5).for_each(|_| sim.tick(&Input::default()));
     store.write(&sim.snapshot(false)).unwrap();
     drop(store);
-    let (saved, land) = Store::load(&path).unwrap();
+    let (saved, _) = Store::load(&path).unwrap();
     assert!(saved.chunks.len() > 10 && !saved.state.areas.is_empty());
     let (saved, now) = (saved.lines(), sim.save().lines());
     for (a, b) in saved.iter().zip(&now) {
         assert_eq!(a, b);
     }
     assert_eq!(saved.len(), now.len());
-    assert!(land.has(taiga_sim::ChunkPos::containing(sim.player.pos)));
+    std::fs::remove_file(path).unwrap();
+}
+
+/// Else they'd be generated again the next time, maybe by another version of the game.
+#[test]
+fn chunks_that_are_made_while_a_world_is_loaded_are_saved() {
+    let path = file("made");
+    let mut sim = common::new(1);
+    sim.player.pos.x += 1000.0;
+    drop(create(&path, &mut sim));
+    let (saved, _) = Store::load(&path).unwrap();
+    let mut loaded = common::load(&saved, 1).unwrap();
+    let mut store = Store::open(&path).unwrap();
+    store.write(&loaded.snapshot(false)).unwrap();
+    drop(store);
+    let (again, _) = Store::load(&path).unwrap();
+    assert!(again.chunks.len() > saved.chunks.len());
+    assert!(loaded.save().chunks.keys().all(|pos| again.chunks.contains_key(pos)));
     std::fs::remove_file(path).unwrap();
 }
 
@@ -60,7 +77,7 @@ fn saving_what_changed_saves_everything() {
 fn a_copy_of_a_world_that_is_open_can_be_loaded() {
     let (path, copy) = (file("open"), file("open-copy"));
     let mut sim = common::new(3);
-    let store = create(&path, &mut sim);
+    let mut store = create(&path, &mut sim);
     let at = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
     sim.world.set(at, Block::Planks);
     store.write(&sim.snapshot(false)).unwrap();
@@ -72,18 +89,20 @@ fn a_copy_of_a_world_that_is_open_can_be_loaded() {
 }
 
 #[test]
-fn nothing_is_saved_of_chunks_that_did_not_change() {
+fn chunks_are_only_saved_again_once_they_change() {
     let mut sim = common::new(3);
     (sim.animals.spawning, sim.flows) = (false, false);
     let p = sim.player.pos.floor().as_ivec3();
     for x in -3..=3 {
         sim.world.set(p + IVec3::new(x * 16, 100, 0), Block::Planks);
     }
-    assert_eq!(sim.snapshot(false).chunks_to_write(), 7);
+    // All of them once, as they're new.
+    let all = sim.snapshot(false).chunks_to_write();
+    assert!(all >= 7);
     assert_eq!(sim.snapshot(false).chunks_to_write(), 0);
     sim.world.set(p + IVec3::new(16, 101, 0), Block::Planks);
     assert_eq!(sim.snapshot(false).chunks_to_write(), 1);
-    assert_eq!(sim.snapshot(true).chunks_to_write(), 7);
+    assert_eq!(sim.snapshot(true).chunks_to_write(), all);
 }
 
 const STICKS: u32 = 10;
@@ -102,7 +121,9 @@ fn plays_until_it_is_killed() {
     let mut sim = common::new(1);
     let chest = IVec3::new(3, 80, 3);
     sim.inventory.add(Item::Stick, STICKS);
-    let store = create(Path::new(&path), &mut sim);
+    // All of the chunks are in the first save.
+    spots().for_each(|p| sim.world.set(p, Block::Stone));
+    let mut store = create(Path::new(&path), &mut sim);
     for step in 0.. {
         // All of it from one step or from the next.
         sim.inventory.take(Item::Stick, sim.inventory.count(Item::Stick));
@@ -143,7 +164,8 @@ fn a_crash_at_any_moment_leaves_a_world_that_loads() {
         let count = |slots: &taiga_sim::save::Slots| slots.slots.iter().map(|s| s.count).sum::<u32>();
         let carried = count(&state.inventory);
         assert_eq!(carried + state.chests.iter().map(|c| count(&c.items)).sum::<u32>(), STICKS);
-        if !save.chunks.is_empty() {
+        // Before the first step, all of them are carried.
+        if !state.chests.is_empty() {
             let block = if state.winters % 2 == 0 { "spruce planks" } else { "stone" };
             assert_eq!(carried, state.winters % (STICKS - 1) + 1);
             for p in spots() {
@@ -168,8 +190,8 @@ fn time_to_save() {
     let ms = |t: Duration| t.as_secs_f64() * 1000.0;
     let worlds: Vec<(String, Sim)> = match std::env::var("WORLD") {
         Ok(world) => {
-            let (save, land) = Store::load(Path::new(&world)).unwrap();
-            vec![(world, Sim::load_on(&save, 16, Some(land.into())).unwrap())]
+            let sim = taiga_sim::worlds::read(Path::new(&world), 16).unwrap();
+            vec![(world, sim)]
         }
         Err(_) => [0, 1000, 10_000, 40_000].map(|n| (format!("{n} chunks"), trodden(n))).into(),
     };
@@ -177,7 +199,7 @@ fn time_to_save() {
         let start = Instant::now();
         let all = sim.snapshot(true);
         let taken = start.elapsed();
-        let store = Store::create(&path, &all).unwrap();
+        let mut store = Store::create(&path, &all).unwrap();
         println!(
             "{name}: everything {:.2} ms, then {:.0} ms in the background",
             ms(taken),

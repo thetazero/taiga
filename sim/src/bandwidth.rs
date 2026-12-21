@@ -309,9 +309,9 @@ fn bandwidth_of_joining() {
     }
     guest.report("Joining a new world");
 
-    let sim = world(DAY / 2.0);
+    let mut sim = world(DAY / 2.0);
     for pos in crate::ChunkPos::new(0, 0).within(40) {
-        sim.world.land.make(pos);
+        sim.world.make_chunk(pos);
     }
     let mut guest = Guest::join(sim);
     guest.play(60.0);
@@ -448,7 +448,7 @@ fn bandwidth_of_waking_up() {
 #[ignore = "it only measures"]
 fn bandwidth_of_a_server_that_was_left_running() {
     let of = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} isn't set"));
-    let mut sim = crate::worlds::read(of("WORLD").as_ref(), None, LOAD_RADIUS).unwrap();
+    let mut sim = crate::worlds::read(of("WORLD").as_ref(), LOAD_RADIUS).unwrap();
     // Someone is there all the time.
     let mut teller = Teller::default();
     println!("minutes  changes in the log, kB  memory of all, MB");

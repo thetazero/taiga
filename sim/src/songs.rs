@@ -194,6 +194,14 @@ impl Sound {
     }
 }
 
+/// How much birds want to sing so many hours after they begin, and before they stop: the most at dawn, and once more in the
+/// evening.
+fn by_hour(since: f32, left: f32) -> f32 {
+    let dawn = 1.0 - smoothstep(1.5, 4.0, since);
+    let evening = 0.6 * (1.0 - smoothstep(0.5, 2.0, left));
+    dawn.max(evening).max(0.45)
+}
+
 impl Sim {
     /// How much a bird wants to sing, 0 to 1.
     fn urge(&self, bird: &Animal) -> f32 {
@@ -203,10 +211,7 @@ impl Sim {
         if !(from..to).contains(&hour) {
             return 0.0;
         }
-        // The most at dawn, and once more in the evening.
-        let dawn = 1.0 - smoothstep(1.5, 4.0, hour - from);
-        let evening = 0.6 * (1.0 - smoothstep(0.5, 2.0, to - hour));
-        let day = dawn.max(evening).max(0.45);
+        let day = by_hour(hour - from, to - hour);
         // It has no time to while it's hungry, or looks after its eggs and chicks.
         let fed = smoothstep(0.2, 0.7, bird.food);
         let busy = if bird.nest.is_some() { 0.4 } else { 1.0 };
@@ -395,6 +400,11 @@ impl Song {
 mod tests {
     use super::*;
     use glam::Vec2;
+
+    #[test]
+    fn they_want_to_sing_twice_as_much_at_dawn_as_at_noon() {
+        assert_eq!([(0.5, 14.0), (6.0, 8.0), (14.2, 0.3)].map(|(since, left)| by_hour(since, left)), [1.0, 0.45, 0.6]);
+    }
 
     #[test]
     fn rivals_that_are_close_get_heated_until_one_leaves() {

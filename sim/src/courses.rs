@@ -8,7 +8,8 @@
 //! to, except near the player, where water really moves.
 
 use crate::FLAT_SIDES;
-use crate::chunk::{Chunk, ChunkPos, all_columns, nth_column};
+use crate::chunk::{ChunkPos, HEIGHT, all_columns, nth_column};
+use crate::chunk_manager::Stored;
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::places::{Place, PlaceSet, Places};
@@ -66,8 +67,8 @@ fn passes(block: Block) -> bool {
 /// The land as it is now.
 struct Ground {
     land: Arc<Land>,
-    /// Those that are loaded, and those that are saved.
-    chunks: HashMap<ChunkPos, Arc<Chunk>>,
+    /// All that there are.
+    chunks: HashMap<ChunkPos, Stored>,
     known: HashMap<ChunkPos, Known>,
 }
 
@@ -77,15 +78,28 @@ struct Known {
     lakes: Vec<bool>,
 }
 
+impl Known {
+    /// Where there's no chunk yet.
+    fn guess(land: &Land, pos: ChunkPos) -> Self {
+        let columns = pos.columns().map(|(x, z)| {
+            let (ground, level) = (land.ground(x, z), land.level(x, z));
+            (open_over(ground, level), land.is_wet(x, z) && level == WATER_LEVEL)
+        });
+        let (spaces, lakes) = columns.unzip();
+        Self { spaces, lakes }
+    }
+}
+
+/// The only open space in a column where nothing is known but how high the ground is, and the water if that's higher.
+fn open_over(ground: i32, level: i32) -> Vec<(i32, i32, i32)> {
+    vec![(ground + 1, HEIGHT, ground.max(level) + 1)]
+}
+
 impl Ground {
     fn known(&mut self, pos: ChunkPos) -> &Known {
         let Self { land, chunks, known } = self;
         known.entry(pos).or_insert_with(|| {
-            let chunk = chunks.get(&pos).cloned().unwrap_or_else(|| {
-                let mut chunk = land.chunk(pos);
-                chunk.find_lakes();
-                Arc::new(chunk)
-            });
+            let Some(chunk) = chunks.get(&pos).map(Stored::chunk) else { return Known::guess(land, pos) };
             let spaces = all_columns().map(|(x, z)| {
                 let (mut spaces, mut y) = (Vec::new(), 0);
                 for part in chunk.whole_column(x, z).chunk_by(|a, b| passes(*a) == passes(*b)) {
@@ -388,6 +402,12 @@ impl Builder {
         (!altered && s.y <= r.stretch.level).then_some(run)
     }
 
+    /// Whether a space is in the bed of any river, whatever became of that.
+    fn is_in_bed(&mut self, s: Space) -> bool {
+        self.add_basin(column(s));
+        self.run_of.get(&column(s)).is_some_and(|&run| s.y <= self.model.runs[run].stretch.level)
+    }
+
     /// Whether a river comes back to where these columns are.
     fn comes_back(&self, mut run: usize, origin: usize, filled: &PlaceSet<IVec2>) -> bool {
         loop {
@@ -536,13 +556,8 @@ impl Builder {
     fn drain(&mut self, old: PlaceSet<Space>) {
         let mut left = old;
         left.retain(|s| !self.pond_of.contains_key(s));
-        // But not what's always been there.
-        let mut chunks: HashMap<ChunkPos, Chunk> = HashMap::default();
-        left.retain(|s| {
-            let pos = chunk_of(column(*s));
-            let chunk = chunks.entry(pos).or_insert_with(|| self.ground.land.chunk(pos));
-            !chunk.column(s.x, s.z).iter().any(|b| b.is_water())
-        });
+        // But not out of rivers and lakes. Beds that nothing comes to dry up by themselves.
+        left.retain(|s| !self.is_in_bed(*s) && !self.ground.is_lake(*s));
         let mut down: Places<Space, i32> = Places::default();
         let mut next = BinaryHeap::new();
         for &s in &left {
@@ -923,7 +938,7 @@ impl World {
             self.courses.since = None;
             let (send, receive) = channel();
             self.courses.job = Some(receive);
-            let (land, chunks, altered) = (self.land.clone(), self.chunks.all_known(), self.courses.altered.clone());
+            let (land, chunks, altered) = (self.land.clone(), self.chunks.share_all(), self.courses.altered.clone());
             let mut old = self.courses.model.spaces.clone();
             old.extend(self.courses.left.drain());
             crate::background::spawn("courses", move || {
@@ -1000,8 +1015,9 @@ impl World {
         ready.sort_by_key(|pos| (pos.x, pos.z));
         for pos in ready.into_iter().take(CHUNKS) {
             let Some(todo) = self.courses.todo.remove(&pos) else { continue };
-            let chunk = self.chunks.get(&pos).cloned().unwrap_or_else(|| self.chunk_now(pos));
-            let mut made = None;
+            // Where there's none yet, a river that's dammed would be generated as it was before.
+            self.make_chunk(pos);
+            let Some(chunk) = self.known_chunk(pos) else { continue };
             for (s, todo) in todo {
                 if chunk.is_lake(s.x, s.z) {
                     continue;
@@ -1012,12 +1028,9 @@ impl World {
                 let mut y = s.y;
                 let mut to = todo.to;
                 if y < 0 {
-                    // All of a bed, up to where water was to begin with: there may be a waterfall.
+                    // All of a bed, up to where water last was: there may be a waterfall.
                     if todo.raise {
-                        let made = made.get_or_insert_with(|| self.land.make(pos));
-                        let column = made.column(s.x, s.z);
-                        let Some(wet) = column.iter().rposition(|b| b.is_wet()) else { continue };
-                        to = to.min(wet as f32 + 0.5);
+                        to = to.min(chunk.level(s.x, s.z) as f32 + 0.5);
                     }
                     top = to.ceil() as i32;
                     y = top - 1;
@@ -1077,5 +1090,11 @@ mod tests {
         for x in [16_003, 16_003 - AROUND] {
             assert_eq!(away(IVec2::new(x, 6), &stretch), 2.5);
         }
+    }
+
+    #[test]
+    fn where_there_is_no_chunk_a_column_is_open_from_the_ground_up() {
+        assert_eq!(open_over(60, 50), [(61, HEIGHT, 61)], "dry");
+        assert_eq!(open_over(60, 63), [(61, HEIGHT, 64)], "with water over it");
     }
 }

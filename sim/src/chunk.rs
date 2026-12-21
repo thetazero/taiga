@@ -313,8 +313,7 @@ impl Chunk {
         self.stored = stored;
     }
 
-    /// The y of the highest block of the water in a column, frozen or not. If there's none, of what there was, or of
-    /// water close by.
+    /// The highest y that water ever had in a column, or water close by. For where it is now, see `water_top`.
     pub fn level(&self, x: i32, z: i32) -> i32 {
         self.levels[nth_column(x, z)].into()
     }
@@ -337,7 +336,7 @@ impl Chunk {
         self.lakes[x as usize] >> z & 1 == 1
     }
 
-    /// The y of the topmost water in a column, frozen or not, or where there'd be some as generated.
+    /// The y of the topmost water in a column, frozen or not, or if there's none, where it was.
     pub fn water_top(&self, x: i32, z: i32) -> i32 {
         let top = self.under_sky(x, z).iter().rposition(|b| b.is_wet());
         top.map_or_else(|| self.level(x, z), |y| y as i32)
@@ -368,17 +367,10 @@ impl Chunk {
     }
 
     pub fn set(&mut self, x: i32, y: i32, z: i32, block: Block) {
-        let before = self.put(x, y, z, block);
-        if block.is_wet() != before.is_wet() {
-            let level = self.level(x, z);
-            if block.is_wet() && (y > level || !self.get(x, level, z).is_wet()) {
-                self.set_level(x, z, y);
-            } else if before.is_wet()
-                && y == level
-                && let Some(y) = (0..y).rev().find(|&y| self.get(x, y, z).is_wet())
-            {
-                self.set_level(x, z, y);
-            }
+        self.put(x, y, z, block);
+        // It stays as high when the water goes, so that a river that dried up comes back as deep as it was.
+        if block.is_wet() && y > self.level(x, z) {
+            self.set_level(x, z, y);
         }
     }
 
@@ -407,6 +399,22 @@ mod tests {
         chunk.set(0, HEIGHT - 1, 0, Block::Stone);
         assert_eq!((chunk.stored, chunk.get(0, HEIGHT - 1, 0)), (HEIGHT, Block::Stone));
         assert_eq!(there(&chunk), [Block::Stone, Block::Planks, Block::Air]);
+    }
+
+    #[test]
+    fn it_is_known_how_high_water_was_once_it_is_gone() {
+        let mut chunk = Chunk::default();
+        chunk.set_level(3, 4, 60);
+        (61..=64).for_each(|y| chunk.set(3, y, 4, Block::Water));
+        let heights = |chunk: &Chunk| (chunk.level(3, 4), chunk.water_top(3, 4));
+        assert_eq!(heights(&chunk), (64, 64));
+        chunk.set(3, 64, 4, Block::Air);
+        chunk.set(3, 63, 4, Block::Air);
+        assert_eq!(heights(&chunk), (64, 62));
+        (61..=62).for_each(|y| chunk.set(3, y, 4, Block::Air));
+        // It comes back from the bottom up.
+        chunk.set(3, 61, 4, Block::Water);
+        assert_eq!(heights(&chunk), (64, 61));
     }
 
     #[test]
