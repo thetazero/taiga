@@ -634,10 +634,10 @@ impl Region {
         (KINDS[kind].goes == Goes::Swims) == self.swims
     }
 
-    /// Whether nothing ever grows here that a kind eats, which hunts nothing either. For bats, that's where no caves are.
-    fn starves(&self, kind: usize) -> bool {
+    /// Whether a kind lives in caves and none here have what it eats, as where there are none. Others may cross land like that.
+    fn has_no_cave_for(&self, kind: usize) -> bool {
         let Kind { eats, hunts, .. } = &KINDS[kind];
-        hunts.is_empty() && eats.iter().all(|(food, _)| self.full[*food as usize] == 0.0)
+        kind >= kinds::BAT && hunts.is_empty() && eats.iter().all(|(food, _)| self.full[*food as usize] == 0.0)
     }
 
     /// Whether any of a kind live here. Less than one is none.
@@ -732,7 +732,7 @@ impl Region {
 
     /// How good it is here for a kind: how much more of them there'd be in a day for each there is, even if there are none.
     fn good(&self, kind: usize) -> f32 {
-        if self.starves(kind) {
+        if self.has_no_cave_for(kind) {
             return NOWHERE;
         }
         let hunted: f32 =

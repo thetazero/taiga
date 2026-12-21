@@ -356,8 +356,8 @@ impl Sim {
                 continue;
             }
             animal.bound = match animal.bound {
-                // A bat on its way to another cave.
-                Some(to) if animal.outing.is_some() => Some(to),
+                // Where bats go is up to `bats`.
+                to if animal.kind == Kind::Bat => to,
                 Some(to) => Some(to).filter(|to| regions.goes_on(&fares, animal.kind, at, *to)),
                 None => regions.sets_out(&fares, animal.kind, at).or_else(|| regions.wanders_off(animal.kind, at)),
             };

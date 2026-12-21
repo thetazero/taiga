@@ -23,6 +23,13 @@ impl Regions {
         self.fits.get(i).is_some_and(|fits| fits[Food::Gnats as usize] > 0.0) && self.region_of(false, (i, 0)).is_some()
     }
 
+    /// The chunks with caves in reach of one, without that itself, from the nearest.
+    fn others(&self, cave: ChunkPos) -> Vec<usize> {
+        let mut caves = self.caves_around(cave);
+        caves.retain(|i| *i != index(cave.x, cave.z));
+        caves
+    }
+
     /// The chunks with caves around one, from the nearest.
     fn caves_around(&self, pos: ChunkPos) -> Vec<usize> {
         let all = (-FLIES..=FLIES).flat_map(|x| (-FLIES..=FLIES).map(move |z| (x * x + z * z, x, z)));
@@ -32,16 +39,15 @@ impl Regions {
         caves.into_iter().map(|(_, i)| i).collect()
     }
 
-    /// Some other cave that's in reach of a bat.
-    pub(crate) fn other_cave(&mut self, at: Flat) -> Option<Flat> {
-        let others = self.caves_around(chunk_of(at)).into_iter().skip(1).collect::<Vec<_>>();
+    /// Some other cave that's in reach of a bat from this one, given by the chunk of its mouth.
+    pub(crate) fn other_cave(&mut self, cave: ChunkPos) -> Option<Flat> {
+        let others = self.others(cave);
         others.get((self.random.next() * others.len() as f32) as usize).copied().map(herds::middle)
     }
 
-    /// The other cave that a bat flies to in a step, if it does.
-    pub(crate) fn bat_flies_to(&mut self, at: Flat) -> Option<Flat> {
-        let others = self.caves_around(chunk_of(at)).into_iter().skip(1);
-        others.into_iter().find(|_| self.random.next() < LEAVES).map(herds::middle)
+    /// The other cave that a bat of this one flies to in a step, if it does.
+    pub(crate) fn bat_flies_to(&mut self, home: ChunkPos) -> Option<Flat> {
+        self.others(home).into_iter().find(|_| self.random.next() < LEAVES).map(herds::middle)
     }
 
     /// The bats that would come to loaded caves from others in a step, where they are, and the chunk of the mouth of the cave
@@ -128,7 +134,7 @@ mod tests {
         let mut world = world(&[HERE, THERE]);
         world.load(HERE, |_| false);
         world.at(THERE, false).unwrap().set_count(BAT, 4000.0);
-        let [here, there] = [HERE, THERE].map(|p| index(p.x, p.z));
+        let there = index(THERE.x, THERE.z);
         let share = world.bats_in(world.region_of(false, (there, 0)).unwrap(), there);
         const TIMES: usize = 100;
         let mut came = 0;
@@ -139,7 +145,7 @@ mod tests {
             assert_eq!(world.count(BAT) + bats.len() as f64, 4000.0);
             bats.into_iter().for_each(|(bat, _)| world.leave(bat));
         }
-        let off: Vec<_> = (0..20_000).filter_map(|_| world.bat_flies_to(herds::middle(here))).collect();
+        let off: Vec<_> = (0..20_000).filter_map(|_| world.bat_flies_to(HERE)).collect();
         assert!(off.iter().all(|to| chunk_of(*to) == THERE));
         let [off, came] = [off.len() as f32 / 20_000.0, came as f32 / TIMES as f32 / share];
         assert!(off > 0.0 && (came / off - 1.0).abs() < 0.5, "{off} {came}");
@@ -150,5 +156,14 @@ mod tests {
     fn bats_only_fly_so_far() {
         let far = pos(HERE.x + FLIES + 1, HERE.z);
         assert_eq!(world(&[HERE, THERE, far]).caves_around(HERE), [HERE, THERE].map(|p| index(p.x, p.z)));
+    }
+
+    #[test]
+    fn a_bat_never_flies_to_its_own_cave_nor_leaves_out_the_nearest() {
+        let near = pos(HERE.x + 1, HERE.z);
+        let world = world(&[HERE, near, THERE]);
+        assert_eq!(world.others(near), [HERE, THERE].map(|p| index(p.x, p.z)));
+        // From where there's no cave, all are others.
+        assert_eq!(world.others(pos(HERE.x + 2, HERE.z)).len(), 3);
     }
 }
