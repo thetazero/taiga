@@ -35,6 +35,7 @@ use half::f16;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
+use taiga_sim::changes::LogReader;
 use taiga_sim::chunk::{HEIGHT, SIZE};
 use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::news::{Answer, Question};
@@ -499,8 +500,8 @@ pub struct Renderer {
     /// When chunks were last drawn anew, if that's not long ago.
     drawn_anew: HashMap<ChunkPos, Instant>,
     breaking: Option<Breaking>,
-    /// How much of the world's log of changes has been seen.
-    log_seen: usize,
+    /// Of the world's changes.
+    log: LogReader,
     meshes: Meshing,
 }
 
@@ -568,7 +569,7 @@ impl Renderer {
             stale: HashSet::new(),
             drawn_anew: HashMap::new(),
             breaking: None,
-            log_seen: 0,
+            log: LogReader::default(),
             meshes: start_meshing(),
             device,
             queue,
@@ -587,7 +588,7 @@ impl Renderer {
         self.meshing.clear();
         self.stale.clear();
         self.drawn_anew.clear();
-        self.log_seen = 0;
+        self.log = LogReader::default();
         self.breaking = None;
         // Meshes of the old world that are still being made go nowhere.
         self.meshes = start_meshing();
@@ -666,13 +667,12 @@ impl Renderer {
         self.near_settled = self.near_distance == most;
 
         // Blocks also decide how those next to them look, which can be in the next chunk, and how far light gets.
-        for change in &world.log()[self.log_seen..] {
+        for change in world.changes_for(&mut self.log) {
             let reach = if change.relit { light::REACH } else { 1 };
             for (dx, dz) in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx * reach, dz * reach))) {
                 self.stale.insert(ChunkPos::of_block(change.at.x + dx, change.at.z + dz));
             }
         }
-        self.log_seen = world.log().len();
         self.stale.retain(|pos| self.chunks.contains_key(pos) || self.meshing.contains(pos));
         self.drawn_anew.retain(|_, at| at.elapsed().as_secs_f32() < ADD_UP);
         // Nearest first, so that what the player does shows right away.
@@ -734,7 +734,7 @@ impl Renderer {
         if self.sight == Sight::Stress {
             questions.extend(self.stress.ask(&self.queue, sim));
         } else {
-            self.stress.forget(&self.queue, sim);
+            self.stress.forget(&self.queue);
         }
         questions
     }

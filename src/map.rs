@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use taiga_sim::background;
+use taiga_sim::changes::LogReader;
 use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
@@ -688,9 +689,9 @@ pub struct Cartographer {
     pending: Option<(Drawn, f64)>,
     newest: Option<(Drawn, f64)>,
     land: Arc<Land>,
-    /// How many of the land's edits are known, and of the changes in the world's log.
+    /// How many of the land's edits are known.
     edits: usize,
-    log_seen: usize,
+    log: LogReader,
     /// The chunks that aren't drawn as they are now.
     changed: HashSet<ChunkPos>,
     /// When something was last to be drawn.
@@ -712,7 +713,7 @@ impl Cartographer {
             newest: None,
             land,
             edits: 0,
-            log_seen: 0,
+            log: LogReader::default(),
             changed: HashSet::new(),
             asked: Instant::now(),
             settled: false,
@@ -756,11 +757,9 @@ impl Cartographer {
         self.changed.extend(edits);
         // The land doesn't tell what's frozen. That's also news where a chunk has just been loaded, which is logged at its
         // bottom.
-        let log = sim.world.log();
         let is_wet = |p: IVec3| sim.world.at(p).is_some_and(Block::is_wet);
-        let news = log[self.log_seen..].iter().filter(|change| change.at.y == 0 || is_wet(change.at));
+        let news = sim.world.changes_for(&mut self.log).iter().filter(|change| change.at.y == 0 || is_wet(change.at));
         self.changed.extend(news.map(|change| ChunkPos::of_block(change.at.x, change.at.z)));
-        self.log_seen = log.len();
     }
 
     pub fn drawn(&self) -> Option<Drawn> {
