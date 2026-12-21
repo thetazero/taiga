@@ -7,7 +7,8 @@
 
 use crate::FLAT_SIDES;
 use crate::climate::{self, Season, WINTER, withers};
-use crate::flowers::{bloom, flower};
+use crate::fires::Fire;
+use crate::flowers::{self, bloom};
 use crate::food::Batch;
 use crate::generate::{Species, Tree};
 use crate::noise::{hash01, place_hash01};
@@ -44,7 +45,7 @@ const ANGRY: f32 = 12.0;
 const FOLLOW: f32 = 16.0;
 const STING_INTERVAL: f32 = 1.0;
 const STING: f32 = 3.0;
-/// How far below a nest the fire can be whose smoke calms them, and how far to its side, in blocks.
+/// How far below a nest smoke that calms them can come out of a fire, and how far to its side, in blocks.
 const SMOKE_BELOW: i32 = 6;
 const SMOKE_ASIDE: i32 = 2;
 /// Some move to a nest without any this near, in blocks, in about so many seconds of spring.
@@ -214,21 +215,17 @@ impl World {
     /// Whether enough flowers can grow near a place.
     fn is_flowery(&self, p: IVec3) -> bool {
         let seed = self.seed();
-        let blooms = |&(x, z): &(i32, i32)| {
-            crate::grass::grows(seed, x, z)
-                && flower(seed, x, z).is_some()
-                && self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy))
-        };
-        columns_near(p).filter(blooms).take(FEW).count() == FEW
+        let grassy = |x, z| self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy));
+        let grows = columns_near(p).filter(|&(x, z)| grassy(x, z));
+        grows.map(|(x, z)| crate::grass::density(seed, x, z) * flowers::share(seed, x, z)).sum::<f32>() >= FEW as f32
     }
 
     /// The flowers near a place.
     fn flowers_near(&self, p: IVec3) -> Vec<IVec3> {
-        let seed = self.seed();
-        let columns = columns_near(p).filter(|&(x, z)| flower(seed, x, z).is_some());
-        let found = columns.filter_map(|(x, z)| {
-            let heights = (p.y - REACH..=p.y + REACH).map(|y| IVec3::new(x, y, z));
-            heights.into_iter().find(|&p| self.at(p).is_some_and(Block::is_flower))
+        let found = columns_near(p).filter_map(|(x, z)| {
+            let y = self.ground(x, z)?;
+            let on = IVec3::new(x, y + 1, z);
+            ((y - p.y).abs() <= REACH && self.at(on)?.is_flower()).then_some(on)
         });
         found.collect()
     }
@@ -236,11 +233,9 @@ impl World {
 
 impl Sim {
     /// Whether smoke gets to a place.
-    fn is_smoked(&self, p: IVec3) -> bool {
-        let aside = || -SMOKE_ASIDE..=SMOKE_ASIDE;
-        let fire = |p: IVec3| self.world.at(p).is_some_and(Block::has_flames);
-        self.heat.smoke_at(p) > 0.0
-            || aside().any(|x| aside().any(|z| (1..=SMOKE_BELOW).any(|y| fire(p + IVec3::new(x, -y, z)))))
+    pub(crate) fn is_smoked(&self, p: IVec3) -> bool {
+        let gets_there = |fire: Fire| fire.smoke_to(p).is_some_and(|(up, by)| up <= SMOKE_BELOW && by <= SMOKE_ASIDE);
+        self.heat.smoke_at(p) > 0.0 || self.all_fires().any(gets_there)
     }
 
     pub(crate) fn tick_bees(&mut self) {

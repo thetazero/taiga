@@ -7,7 +7,7 @@ use crate::animals::{Animal, Animals, Kind, TURNS_UP};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::ecology::{Ecology, newcomer, unhatched};
-use crate::forage::{PLANTS, Plant, Standing};
+use crate::forage::{PLANTS, Plant};
 use crate::hash::{HashMap, HashSet};
 use crate::players::Crowd;
 use crate::regions::fares::Fares;
@@ -77,8 +77,8 @@ pub struct Populations {
     loading: bool,
     /// How those on loaded land fared in the last step.
     fares: Fares,
-    /// What grows on loaded land.
-    standing: [Standing; PLANTS + 1],
+    /// How much there is to eat on loaded land.
+    standing: [f32; PLANTS + 1],
 }
 
 impl Populations {
@@ -174,7 +174,7 @@ impl Populations {
     }
 
     /// Note what grows on loaded land.
-    pub(crate) fn weigh(&mut self, standing: [Standing; PLANTS + 1]) {
+    pub(crate) fn weigh(&mut self, standing: [f32; PLANTS + 1]) {
         self.standing = standing;
     }
 
@@ -182,7 +182,7 @@ impl Populations {
     pub(crate) fn uses(&self, kind: Kind, food: Food) -> f32 {
         let Some(regions) = &self.regions else { return 1.0 };
         let plants = Plant::ALL.into_iter().map(Some).chain([None]).zip(&self.standing);
-        let feeds = plants.filter(|(plant, _)| is_food(*plant, food)).map(|(_, all)| all.feeds).sum::<f32>();
+        let feeds = plants.filter(|(plant, _)| is_food(*plant, food)).map(|(_, all)| *all).sum::<f32>();
         let full = regions.full_here(food);
         if full > 0.0 && feeds > 0.0 { (kcal(kind, feeds) / full).min(1.0) } else { 1.0 }
     }
@@ -193,11 +193,7 @@ impl Populations {
         // Those that may load soon, too.
         let near = players.0.iter().flat_map(|p| chunk_of(*p).within(radius + SOON));
         let eaten = |pos, plant| 1.0 - regions.left(pos, grows_as(plant)).unwrap_or(1.0);
-        // What was eaten on loaded land is missing there already.
-        let missing = |pos, plant: Option<Plant>| {
-            self.standing[plant.map_or(PLANTS, |p| p as usize)].still_missing(eaten(pos, plant))
-        };
-        near.map(|pos| (pos, (Plant::ALL.map(|p| missing(pos, Some(p))), missing(pos, None)))).collect()
+        near.map(|pos| (pos, (Plant::ALL.map(|p| eaten(pos, Some(p))), eaten(pos, None)))).collect()
     }
 
     /// Get on with setting them up.
@@ -691,7 +687,7 @@ mod tests {
         regions.load(ChunkPos::new(0, 0), |_| false);
         populations.regions = Some(regions);
         let berries = &mut populations.standing[Plant::Berries as usize];
-        berries.feeds = 5.0;
+        *berries = 5.0;
         let uses = [Kind::Jay, Kind::Rat, Kind::Bear].map(|kind| populations.uses(kind, Food::Berries));
         assert!(0.0 < uses[0] && uses.is_sorted() && uses[1] < 0.2 && uses[2] > 0.5, "{uses:?}");
     }
@@ -858,7 +854,7 @@ mod tests {
                     let left: Vec<_> = left.collect();
                     1.0 - left.iter().sum::<f32>() / left.len() as f32
                 };
-                let gone = |plant| sim.world.forage.gone(plant);
+                let left = |plant| sim.world.forage.standing()[plant as usize];
                 println!(
                     "{:>5.2} {:>6} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.2}",
                     sim.time / DAY,
@@ -866,9 +862,9 @@ mod tests {
                     all().filter(|a| a.is_young()).count(),
                     all().filter(|a| a.kind == Kind::Hare).count(),
                     all().filter(|a| a.bound.is_some()).count(),
-                    gone(Plant::Grass),
+                    left(Plant::Grass),
                     eaten(Food::Grass),
-                    gone(Plant::Berries),
+                    left(Plant::Berries),
                     eaten(Food::Berries),
                     start.elapsed().as_secs_f32() * 1000.0 / tick.max(1) as f32
                 );

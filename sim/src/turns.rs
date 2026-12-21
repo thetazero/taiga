@@ -69,9 +69,16 @@ impl World {
             self.tend(pos);
             let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             let from = self.snowed.remove(&pos);
+            // What came up before the snow that lies by now is under that, and nothing comes up through it. It may have grown
+            // for a bit after it stopped to get its snow.
+            let grew = self.grown.get(&pos).copied().or(from).unwrap_or(f64::NEG_INFINITY);
+            let bare = self.time - past.bare_ago(crate::climate::under_clouds(self.middle(pos).raw()));
+            self.grow_wild(pos, grew, bare.max(grew));
             // First, so that snow falls on it.
             self.catch_up_heat(pos, &past, from);
             self.catch_up_snow(pos, &past, from);
+            self.grow_wild(pos, bare.max(grew), self.time);
+            self.eat_shares(pos);
             self.log_changes_since(pos, &before.0, &before.1);
         }
         self.unslid.extend(chunks);

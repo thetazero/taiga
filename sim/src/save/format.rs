@@ -87,17 +87,16 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
-        cut: Vec<(u32, f64)>,
-        taken: Vec<u32>,
-        /// What grows back in each of `taken`, by its number in `names`.
-        grows_back: Vec<u16>,
+        /// Trees without bark.
+        stripped: Vec<u32>,
         /// All trees, and saplings. Older saves only have those that grew.
         growing: Vec<Growing>,
         tended: Option<i64>,
+        /// When its trees were last brought up to date, in steps of half a day. `tended` is from when those were only of
+        /// spring and summer.
+        trees_at: Option<i64>,
         /// The ways into caves with their mouth in it.
         dens: Vec<Vec<IVec3>>,
-        /// The columns where the ground was lower once, and how low.
-        lowest: Vec<(u8, u16)>,
     }
 
     /// For so many columns in a row.
@@ -128,8 +127,8 @@ saved! {
         chair: Option<IVec3>,
         inventory: Slots,
         selected: u32,
+        /// From before all plants grew alike: how long they had been growing, and how much longer in each climate.
         grass_age: f64,
-        /// How much longer plants have grown in each climate.
         warm_age: Vec<f64>,
         /// Where new players start.
         start: Option<IVec2>,
@@ -203,8 +202,9 @@ saved! {
     Engine { at: IVec3, way: IVec3, fuel: f32, }
     /// `kind` is empty if it's a torch from before there were candles.
     Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
-    /// `sown` is empty if it's barley from before there was more.
-    Crop { at: IVec3, sown: Name, growth: f32, chill: f32, indoors: bool, dark: bool, }
+    /// `sown` is empty if it's barley from before there was more. `grown` is from 0 to 1. Older saves have `growth`
+    /// instead, in seconds.
+    Crop { at: IVec3, sown: Name, growth: f32, chill: f32, indoors: bool, dark: bool, shade: f32, grown: f32, }
     Crate { at: IVec3, stored: Stored, }
     Stored {
         item: Name,
@@ -338,6 +338,7 @@ saved! {
     }
     Egg { warmed: f64, cold: f64, tame: bool, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
+    /// From before that was kept with chunks: see `Chunk::stripped`.
     Bitten { at: IVec3, is_tree: bool, age: f64, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }

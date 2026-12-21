@@ -9,13 +9,9 @@ impl Sim {
     /// is of no use to it or anything else, and there's no sled to tie to it or to take from it.
     pub fn to_name(&self) -> Option<u32> {
         let is_free = self.is_up() && self.sleep.is_none() && self.line.is_none() && !self.hands.takes_aim();
-        let does_else = || {
-            let held = self.inventory.held();
-            held.is_some_and(|item| item.is_used()) || self.to_harness().is_some() || self.to_milk().is_some()
-        };
+        let does_else = || self.click_on_animal().is_some() || self.uses_held();
         let animal = &self.animals.all[self.animal_in_reach().filter(|_| is_free)?];
-        let is_fed = self.inventory.held().is_some_and(|item| animal.kind.likes(item));
-        (self.can_be_named(animal) && !is_fed && !does_else()).then_some(animal.tag)
+        (self.can_be_named(animal) && !does_else()).then_some(animal.tag)
     }
 
     /// Whether the animal with this `tag` is still there to be named.
@@ -98,6 +94,14 @@ mod tests {
         assert!(!with(Kind::Deer, Item::Bucket), "it's milked");
         assert!(!with(Kind::Deer, Item::Block(Block::Planks)), "they're placed");
         assert!(with(Kind::Goose, Item::Bucket) && with(Kind::Deer, Item::Hatchet));
+
+        // Also with nothing behind it to place them on.
+        let mut sim = before(Kind::Deer);
+        sim.player.pitch = 0.0;
+        sim.animals.all[0].pos.y = sim.player.pos.y + 0.5;
+        assert!(sim.target().is_none() && sim.to_name().is_some());
+        sim.inventory.add(Item::Block(Block::Planks), 1);
+        assert_eq!(sim.to_name(), None);
 
         let mut sim = before(Kind::Deer);
         sim.sleds.push(Sled::at(sim.player.pos + Vec3::NEG_X * 3.0, 0.0));

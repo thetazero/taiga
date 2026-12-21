@@ -683,49 +683,60 @@ fn is_dry(ground: Block) -> bool {
     ground.earth().is_some() || ground.is_stone() || matches!(ground, Gravel | Mud | CopperOre | IronOre | CoalSeam)
 }
 
+/// How much of the ground in woods has mushrooms on it.
+pub(crate) const MUSHROOM_SHARE: f32 = 0.008;
+
+/// How much of the ground around a column sedge grows on, given what that's made of, and whether it's by water.
+pub(crate) fn sedge_share(seed: u32, x: i32, z: i32, ground: Block, on_shore: bool) -> f32 {
+    let thick = || noise_over(seed ^ 0x5ED6, x as f32, z as f32, 8.0);
+    match ground {
+        Block::BogMoss => 0.65 - 0.5 * smoothstep(-0.2, 0.4, thick()),
+        Block::Mud | Block::Grass | Block::LushGrass | Block::Moss | Block::Needles if on_shore => {
+            0.6 - 0.5 * smoothstep(0.1, -0.3, thick())
+        }
+        _ => 0.0,
+    }
+}
+
+/// The same for reeds, by water that the ground is this high above.
+pub(crate) fn reed_share(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), above_water: i32) -> f32 {
+    if !reeds::root_in(ground, above_water) || (y - WATER_LEVEL) as f32 + lift(seed, x, z) >= TUNDRA {
+        return 0.0;
+    }
+    reeds::density(noise_over(seed ^ 0x4EED, x as f32, z as f32, 14.0))
+}
+
+/// The same for low shrubs, which grow in patches.
+pub(crate) fn shrub_share(seed: u32, x: i32, z: i32, ground: Block, slopes: bool) -> f32 {
+    let share = match ground {
+        Block::Moss | Block::Needles => 0.6,
+        Block::BogMoss => 0.1,
+        Block::Lichen => 0.2,
+        Block::SandyLichen => 0.08,
+        // They hide the steps.
+        Block::Grass | Block::LushGrass if slopes => 0.3,
+        _ => return 0.0,
+    };
+    share * smoothstep(-0.3, 0.4, noise_over(seed ^ 0x54, x as f32, z as f32, 10.0))
+}
+
 /// What grows or lies in a column, given the top of the ground, and whether that's on a slope.
 pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes: bool) -> Option<Block> {
     let chance = place_hash01(seed ^ 0xF00D, x, z);
-    let wooded = matches!(ground, Block::Needles | Block::Moss | Block::Lichen);
     let on_shore = (0..=2).contains(&(y - level(seed, x, z)));
-    let sedge = || {
-        let thick = noise_over(seed ^ 0x5ED6, x as f32, z as f32, 8.0);
-        match ground {
-            Block::BogMoss => chance > 0.35 + 0.5 * smoothstep(-0.2, 0.4, thick),
-            Block::Mud | Block::Grass | Block::LushGrass | Block::Moss | Block::Needles => {
-                on_shore && chance > 0.4 + 0.5 * smoothstep(0.1, -0.3, thick)
-            }
-            _ => false,
-        }
-    };
+    let sedge = || chance > 1.0 - sedge_share(seed, x, z, ground, on_shore);
     let reeds = || {
-        let stand = || reeds::density(noise_over(seed ^ 0x4EED, x as f32, z as f32, 14.0));
-        reeds::root_in(ground, y - level(seed, x, z))
-            && place_hash01(seed ^ 0x4EEE, x, z) < stand()
-            && (y - WATER_LEVEL) as f32 + lift(seed, x, z) < TUNDRA
+        place_hash01(seed ^ 0x4EEE, x, z) < reed_share(seed, x, z, (ground, y), y - level(seed, x, z))
             && by_water(seed, x, z)
     };
-    // Low shrubs grow in patches.
-    let shrub = || {
-        let share = match ground {
-            Block::Moss | Block::Needles => 0.6,
-            Block::BogMoss => 0.1,
-            Block::Lichen => 0.2,
-            Block::SandyLichen => 0.08,
-            // They hide the steps.
-            Block::Grass | Block::LushGrass if slopes => 0.3,
-            _ => return false,
-        };
-        let dense = smoothstep(-0.3, 0.4, noise_over(seed ^ 0x54, x as f32, z as f32, 10.0));
-        (0.1..0.1 + share * dense).contains(&chance)
-    };
+    let shrub = || (0.1..0.1 + shrub_share(seed, x, z, ground, slopes)).contains(&chance);
     match ground {
         _ if chance < berries(seed, x, z, ground) => Berry::on(ground).map(|b| b.bush(true)),
         _ if is_dry(ground) && place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) => {
             Some(Block::CopperNugget)
         }
         _ if is_dry(ground) && place_hash01(seed ^ 0xFE5, x, z) < iron::nuggets(seed, x, z) => Some(Block::IronNugget),
-        _ if wooded && (0.06..0.068).contains(&chance) => Some(Block::Mushroom),
+        _ if ground.is_forest_floor() && (0.06..0.06 + MUSHROOM_SHARE).contains(&chance) => Some(Block::Mushroom),
         Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
         _ if (ground.earth().is_some() || ground.is_stone() || ground == Block::Mud) && chance > 0.99 => {
             Some(Block::Pebbles)

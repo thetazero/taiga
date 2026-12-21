@@ -49,6 +49,7 @@ mod drops;
 pub mod ecology;
 pub mod engines;
 mod feeding;
+pub mod fires;
 mod fish;
 pub mod fishing;
 mod flaps;
@@ -93,6 +94,7 @@ pub mod originals;
 pub mod overview;
 mod paths;
 pub mod places;
+pub mod plants;
 pub mod player;
 pub mod players;
 pub mod point;
@@ -117,6 +119,7 @@ mod slides;
 mod small;
 pub mod snow;
 mod soil;
+mod soils;
 pub mod songs;
 pub mod sound;
 mod spear;
@@ -142,6 +145,7 @@ pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod ways;
+mod wild;
 pub mod wind;
 mod wire;
 pub mod wood;
@@ -518,10 +522,6 @@ impl Sim {
         let weather = self.weather();
         self.world.pass_weather(&weather, &self.heat);
         self.world.settle_snow();
-        self.world.age_grass(&weather);
-        if season == Season::Winter {
-            self.world.wither();
-        }
         self.each_up(|sim| {
             sim.falling = if sim.player.on_ground { 0.0 } else { -sim.player.velocity.y };
             sim.take_steps();
@@ -774,26 +774,12 @@ impl Sim {
         });
     }
 
-    /// What gives off heat, besides fires, or takes it.
+    /// What gives off heat, or takes it.
     fn warm(&self) -> impl Iterator<Item = Warm> {
-        let players = self.those_up().flat_map(|p| {
-            let head = p.player.head();
-            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false };
-            // Held up next to the head.
-            let at = p.player.pos + glam::Vec3::Y * 1.5;
-            let (heat, smoke) = (p.inventory.torch_heat(), p.inventory.torch_smoke());
-            let held = Warm { heat, flame: Some(at), smoke, ..body };
-            [body, held]
+        let players = self.those_up().map(|p| {
+            let (pos, heat) = (p.player.head(), heat::PLAYER_HEAT);
+            Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false }
         });
-        let torches = self.torches.iter().map(|(&p, t)| {
-            let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), smoke: t.smoke(), in_burrow: false }
-        });
-        let on_tables = self.candles_on_tables().map(|(pos, at, candle)| {
-            let flame = Some(Point::from(at));
-            Warm { pos, heat: candle.heat(), flame, smoke: candle.smoke(), in_burrow: false }
-        });
-        let torches = torches.chain(on_tables);
         let burrows: PlaceSet<IVec3> = self.animals.burrows.iter().flat_map(|b| b.way.iter().copied()).collect();
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
@@ -801,11 +787,8 @@ impl Sim {
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
         let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
-        let engines = self.engine_heat().map(|(pos, heat, burns)| {
-            let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            Warm { pos, heat, flame, smoke: burns, in_burrow: false }
-        });
-        players.chain(torches).chain(animals).chain(colds).chain(engines).filter(|w| w.heat != 0.0)
+        let fires = self.all_fires().map(Warm::from);
+        players.chain(fires).chain(animals).chain(colds).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.

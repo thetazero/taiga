@@ -282,6 +282,8 @@ pub struct House {
     wet: HashSet<Xz>,
     /// How many trees there are around it, in as much land as could have one.
     wooded: f32,
+    /// Bushes where none grew wild.
+    planted: Vec<(IVec3, Block)>,
 }
 
 impl House {
@@ -302,13 +304,16 @@ impl House {
 
         // Those that the player put somewhere, and those they dug away.
         let mut made: HashMap<Xz, Vec<i32>> = HashMap::default();
-        let mut dug = Vec::new();
+        let (mut dug, mut planted) = (Vec::new(), Vec::new());
         let chunks: BTreeSet<Xz> = square(min, max, 0).map(|(x, z)| (x.div_euclid(SIZE), z.div_euclid(SIZE))).collect();
         let changes = view.changes(chunks.into_iter().map(|(x, z)| wrap_chunk(ChunkPos::new(x, z))));
         for (p, block) in changes {
             let p = near(p, a);
             if !(min.0..=max.0).contains(&p.x) || !(min.1..=max.1).contains(&p.z) {
                 continue;
+            }
+            if block.is_bush() && !view.land(p).is_bush() {
+                planted.push((p, block));
             }
             if view.is_made(p, block) {
                 made.entry((p.x, p.z)).or_default().push(p.y);
@@ -360,7 +365,7 @@ impl House {
         for c in square(min, max, 0).filter(|c| !outside.contains(c)) {
             columns.entry(c).or_insert(Column { ground: ground[&c], cells: BTreeMap::new() });
         }
-        Self { min, max, columns, ground, wet, wooded }
+        Self { min, max, columns, ground, wet, wooded, planted }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -669,12 +674,11 @@ impl House {
         sim.torches.extend(old.torches.iter().filter(|(p, _)| here(p)).map(|(p, torch)| (to(p), *torch)));
         for (p, crop) in old.crops.iter().filter(|(p, _)| here(p)) {
             sim.crops.insert(to(p), *crop);
-            // Unlike other crops, they look like wild ones, which stay behind.
-            if crop.block().is_bush() {
-                sim.world.set(to(p), crop.block());
-            }
         }
-        sim.note_bushes();
+        // Unlike crops, they look like wild ones, which stay behind.
+        for (p, block) in self.planted.iter().filter(|(p, _)| here(p)) {
+            sim.world.set(to(p), *block);
+        }
         sim.crates.extend(old.crates.iter().filter(|(p, _)| here(p)).map(|(p, food)| (to(p), food.clone())));
         sim.chests.extend(old.chests.iter().filter(|(p, _)| here(p)).map(|(p, chest)| (to(p), chest.clone())));
         for (p, laid) in old.tables.iter().filter(|(p, _)| here(p)) {
@@ -741,8 +745,7 @@ impl House {
     pub fn move_to_new(&self, old: &mut Sim, world: World, spot: &Spot) -> Sim {
         let mut sim = Sim::empty(world, Player::at(Vec3::ZERO));
         sim.rules = old.rules;
-        (sim.time, sim.world.time, sim.world.grass_age) = (old.time, old.time, old.world.grass_age);
-        sim.world.warm_age = old.world.warm_age;
+        (sim.time, sim.world.time) = (old.time, old.time);
         self.put(old, &mut sim, spot);
 
         for was in old.others.iter().chain(&old.away) {
@@ -856,10 +859,15 @@ mod tests {
         put(3, 2, 1, Block::LitTorchNorth);
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
+        put(3, 0, 1, Block::Dirt);
+        put(3, 1, 1, crate::Berry::Raspberry.bush(false));
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { kind: TorchKind::Torch, left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
         sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
-        sim.crops.insert(floor + IVec3::new(4, 1, 1), Crop { growth: 700.0, lit: true, ..Crop::default() });
+        sim.crops.insert(
+            floor + IVec3::new(4, 1, 1),
+            Crop { growth: crate::Sown::Barley.grown(700.0, 0.0), sky: Some(1.0), ..Crop::default() },
+        );
         for (x, item) in [(1, Item::Mushroom), (2, Item::Berries(crate::Berry::Blueberry))] {
             let mut stored = Stored::new(item);
             stored.pile.add(Batch { rot: 0.25, count: 7 });
@@ -923,7 +931,11 @@ mod tests {
             let on = to(3, 2, 0) - to(3, 2, 1);
             assert_eq!(at(3, 2, 1).torch(), Some(Torch { kind: TorchKind::Torch, lit: true, on }));
             assert_eq!(new.torches[&to(3, 2, 1)].left, 99.0);
-            assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, 700.0));
+            assert_eq!(
+                (at(4, 1, 1), new.crops[&to(4, 1, 1)].growth),
+                (Block::Barley2, crate::Sown::Barley.grown(700.0, 0.0))
+            );
+            assert_eq!(at(3, 1, 1), crate::Berry::Raspberry.bush(false));
             assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
         }
     }

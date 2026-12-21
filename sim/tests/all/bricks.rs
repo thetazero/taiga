@@ -154,7 +154,7 @@ fn barley_grows_under_glass() {
         pass(&mut sim, 0.1, &Input { use_held: true, ..Default::default() });
         pass(&mut sim, 5.0, &Input::default());
         let crop = sim.crops.get(&(soil + IVec3::Y)).expect("it's sown");
-        assert_eq!(crop.lit, grows, "{roof:?}");
+        assert_eq!(crop.sky.is_some(), grows, "{roof:?}");
     }
 }
 

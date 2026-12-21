@@ -787,7 +787,7 @@ pub fn take(options: &mut Options) {
         return scout::print_ground(&mut sim, corners);
     }
     if let Some(hours) = options.grass {
-        sim.world.grass_age = hours / 24.0 * DAY;
+        sim.world.let_grow(hours as f32 / 24.0);
     }
     if let Some((x, z)) = options.at.or(options.eye.map(|e| (e.x.floor(), e.z.floor()))) {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));

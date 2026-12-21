@@ -75,6 +75,16 @@ impl EngineSize {
         };
         all.into_iter().take(count)
     }
+
+    /// Where the cell that its chimney is in is from the one with the axle, if it faces that way: right over the engine.
+    pub fn chimney(self, way: IVec3) -> IVec3 {
+        let across = IVec3::Y.cross(way);
+        match self {
+            EngineSize::Small => IVec3::Y,
+            EngineSize::Medium => across + IVec3::Y,
+            EngineSize::Large => across + IVec3::Y * 2,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -95,6 +105,11 @@ impl Engine {
 
     pub fn burns(&self) -> bool {
         self.fuel > 0.0
+    }
+
+    /// The heat that it gives off right now, per second.
+    pub(crate) fn heat(&self, size: EngineSize) -> f32 {
+        size.heat(self.speed)
     }
 }
 
@@ -188,16 +203,6 @@ impl Sim {
                 engine.fuel = (engine.fuel - TICK * size.burns()).max(0.0);
             }
         }
-    }
-
-    /// Those that burn, with those in trains, the heat that each gives off, per second, and how many times as fast as a
-    /// campfire it burns.
-    pub(crate) fn engine_heat(&self) -> impl Iterator<Item = (IVec3, f32, f32)> {
-        let standing = self.engines.iter().filter(|(_, engine)| engine.burns()).filter_map(|(&p, engine)| {
-            let size = self.world.at(p)?.engine()?;
-            Some((p, size.heat(engine.speed), size.burns()))
-        });
-        standing.chain(self.motor_heat())
     }
 }
 

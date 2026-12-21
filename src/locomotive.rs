@@ -8,7 +8,7 @@ use crate::textures;
 use glam::{Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 use taiga_sim::sleds::{BENCH, CAR_AXLE, CAR_FRAME};
-use taiga_sim::trains::{ENGINE, GEAR, Motor};
+use taiga_sim::trains::{CHIMNEY, ENGINE, GEAR, Motor};
 use taiga_sim::{Block, Metal};
 
 /// How often its wheels turn while its engine does once. It's a whole number, as `Motor::turned` starts over after a turn.
@@ -33,8 +33,6 @@ const CAB: f32 = 0.62;
 const CAB_WIDE: f32 = 0.88;
 const WALLS: f32 = 1.5;
 const ROOF: f32 = 2.74;
-/// Where the top of the chimney is.
-pub const CHIMNEY: Vec3 = Vec3::new(0.0, 2.52, -1.38);
 
 struct Builder<'a, P> {
     out: &'a mut Vec<Vertex>,

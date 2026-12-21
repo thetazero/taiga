@@ -710,22 +710,19 @@ mod tests {
             ("caught up", world.caught_up.contains(&pos)),
             ("unslid", world.unslid.contains(&pos)),
             ("windswept", world.windswept.contains_key(&pos)),
-            ("withered", world.withered.contains(&pos)),
             ("ground", world.grounds.contains_key(&pos)),
+            ("soils", world.soils.contains_key(&pos)),
             ("grown", world.grown.contains_key(&pos)),
             ("animal beds", world.animal_beds.iter().any(is_in)),
             ("turners", world.turners.places().any(is_in)),
-            ("bitten", forage.bitten.keys().any(is_in)),
             ("forage", forage.grows_in(pos)),
-            ("stripped", forage.stripped.contains_key(&pos)),
         ];
         let of_saved = [
             ("buried", world.buried.contains_key(&pos)),
             ("fills", world.fills.contains_key(&pos)),
             ("snowed", world.snowed.contains_key(&pos)),
             ("waters", world.waters.contains_key(&pos)),
-            ("cut grass", world.cut_grass.contains_key(&pos)),
-            ("taken", forage.taken.contains_key(&pos)),
+            ("stripped", forage.stripped.contains_key(&pos)),
             ("tended", world.tended.contains_key(&pos)),
         ];
         let known = |all: &[(&'static str, bool)]| all.iter().filter(|(_, is)| *is).map(|(name, _)| *name).collect();
@@ -738,17 +735,18 @@ mod tests {
         for (y, block) in [(0, Block::Axle), (2, Block::SmallBed)] {
             world.put(p + IVec3::Y * y, block);
         }
-        for set in [&mut world.caught_up, &mut world.unslid, &mut world.withered] {
+        for set in [&mut world.caught_up, &mut world.unslid] {
             set.insert(pos);
         }
         world.windswept.insert(pos, PlaceSet::default());
+        world.grown.insert(pos, 0.0);
         world.grounds.insert(pos, Ground::default());
-        world.forage.bitten.insert(p, (true, 0.0));
+        world.soils.insert(pos, Default::default());
+        world.forage.stripped.or_default(pos).insert(p);
         world.buried.or_default(pos);
         world.fills.or_default(pos);
         world.snowed.insert(pos, 0.0);
         world.waters.or_default(pos);
-        world.cut_grass.or_default(pos);
         world.tended.insert(pos, 0);
     }
 
@@ -758,7 +756,7 @@ mod tests {
         go(&mut world, HERE);
         know_all(&mut world, HERE);
         let [of_loaded, of_saved] = known_of(&world, HERE);
-        assert_eq!((of_loaded.len(), of_saved.len()), (11, 6), "{of_loaded:?} {of_saved:?}");
+        assert_eq!((of_loaded.len(), of_saved.len()), (9, 6), "{of_loaded:?} {of_saved:?}");
         go(&mut world, AWAY);
         assert_eq!(known_of(&world, HERE), [vec![], of_saved]);
         // What's in it is found again.
@@ -777,16 +775,6 @@ mod tests {
         assert_eq!(known_of(&world, other), [vec![], vec!["buried"]]);
         go(&mut world, ChunkPos::new(1, 0));
         assert_eq!(known_of(&world, other), NOTHING);
-    }
-
-    #[test]
-    fn what_a_save_knows_of_chunks_that_are_not_loaded_is_let_go_of() {
-        let mut sim = made::sim(1, 1);
-        sim.world.forage.bitten.insert(IVec3::new(AWAY.x * 16, made::GROUND, 0), (true, 0.0));
-        let mut world = made::load(&sim.save(), 1).unwrap().world;
-        assert_eq!(known_of(&world, AWAY)[0], ["bitten"]);
-        world.stream(&[HERE]);
-        assert_eq!(known_of(&world, AWAY), NOTHING);
     }
 
     #[test]

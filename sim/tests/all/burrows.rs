@@ -275,7 +275,7 @@ fn rats_go_in_by_the_door_rather_than_dig() {
         sim.animals.all.push(Animal::at(Kind::Rat, middle.as_vec3() + Vec3::new(7.5, 0.0, 0.5)));
         wait(&mut sim, 60);
         assert!(sim.crates.get(&middle).map_or(0, |s| s.pile.count()) < 5, "{has_door}");
-        let whole = ground.iter().all(|p| sim.world.at(*p) == Some(Block::Dirt));
+        let whole = ground.iter().all(|p| matches!(sim.world.at(*p), Some(Block::Dirt | Block::Grass)));
         assert_eq!(whole, has_door);
     }
 }

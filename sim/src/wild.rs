@@ -1,0 +1,523 @@
+//! What grows in the wild. The blocks that are there are all there is to it: what's gone is gone, and nothing remembers that
+//! it was there, or who planted it. New plants come up by chance wherever it's warm and light enough and the ground suits
+//! them, moss and lichen only spread from beside, and berries, bark and the height of grass come by chance as well.
+//!
+//! What's random goes by the place and the time. So it's the same whether someone stays, or comes back later.
+
+use crate::caves;
+use crate::chunk::{ChunkPos, HEIGHT, SIZE};
+use crate::climate::YEAR;
+use crate::generate::{MUSHROOM_SHARE, reed_share, sedge_share, shrub_share};
+use crate::noise::place_hash01;
+use crate::plants::{self, Canopy, Needs};
+use crate::players::chunks_from;
+use crate::{Block, DAY, Sim, World, flowers, grass};
+use glam::IVec3;
+
+/// Each spot has one chance for something to happen in each of these, in seconds.
+const TURN: f64 = DAY / 4.0;
+/// Chunks this near to a player grow often enough to watch; others only now and then.
+const NEAR: i32 = 3;
+const NEAR_INTERVAL: f64 = 5.0;
+const FAR_INTERVAL: f64 = 60.0;
+const CHUNKS_PER_STEP: usize = 4;
+/// How often bushes under a roof are looked at, in seconds.
+const ROOFED_INTERVAL: f64 = DAY / 24.0;
+/// How far under the ground fungi grow, in blocks.
+const FUNGI_DEPTH: i32 = 5;
+
+/// What spreads onto bare ground beside it: the first of these that can. Grass is quicker than the others.
+const SPREADING: [Block; 6] =
+    [Block::Grass, Block::LushGrass, Block::Moss, Block::Lichen, Block::SandyLichen, Block::BogMoss];
+
+/// A part of a `TURN` that passed. All times are in days since that began.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Step {
+    turn: i64,
+    /// For how long it had been as warm as wild plants need, before and after.
+    warm: (f32, f32),
+    /// The same for all of the time.
+    all: (f32, f32),
+    /// Whether there was a hard frost.
+    froze: bool,
+}
+
+/// Below which chances what happens once in so many days, on average, has happened by some time.
+fn by(time: f32, days: f32) -> f32 {
+    1.0 - (-time / days).exp()
+}
+
+/// Whether that happens in a part of a turn. `chance` is random for the turn.
+fn happens(chance: f32, (before, after): (f32, f32), days: f32) -> bool {
+    before < after && (by(before, days)..by(after, days)).contains(&chance)
+}
+
+/// The top of the ground in a column, under trees and whatever else lets daylight through.
+#[derive(Clone, Copy)]
+struct Top {
+    p: IVec3,
+    /// Whether glass or the like is over it.
+    roofed: bool,
+}
+
+impl World {
+    /// The parts of turns between two times in a chunk, as warm as it was there.
+    fn parts_of_turns(&self, pos: ChunkPos, from: f64, to: f64) -> Vec<Step> {
+        let Some(soils) = self.soils.get(&pos) else { return Vec::new() };
+        // It's as warm for all that grows wild.
+        let needs = plants::GRASS.at(self.ground_height(pos).as_ivec3());
+        let mut from = from.max(to - YEAR).max(soils.began);
+        let mut steps = Vec::new();
+        while from < to {
+            let turn = ((from - soils.began) / TURN).floor();
+            let began = soils.began + turn * TURN;
+            let until = to.min(began + TURN);
+            if until <= from {
+                break;
+            }
+            let days = |time: f64| ((time - began) / DAY) as f32;
+            let before = soils.warm(began, from, &needs);
+            steps.push(Step {
+                turn: turn as i64,
+                warm: (before, before + soils.warm(from, until, &needs)),
+                all: (days(from), days(until)),
+                froze: soils.froze(from, until, &needs),
+            });
+            from = until;
+        }
+        steps
+    }
+
+    /// Let chunks that are due grow, the nearest first. Those that don't have their snow catch up once they get it.
+    pub(crate) fn grow_near(&mut self, centers: &[ChunkPos]) {
+        let is_due = |(pos, last): (&ChunkPos, &f64)| {
+            let near = chunks_from(centers, *pos) <= NEAR * NEAR;
+            self.time - last >= if near { NEAR_INTERVAL } else { FAR_INTERVAL } || self.time < *last
+        };
+        let mut due: Vec<_> =
+            self.grown.iter().filter(|&d| self.is_snowed(*d.0) && is_due(d)).map(|(pos, last)| (*pos, *last)).collect();
+        due.sort_unstable_by_key(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
+        due.truncate(CHUNKS_PER_STEP);
+        for (pos, last) in due {
+            self.grow_wild(pos, last, self.time);
+        }
+    }
+
+    /// Let what's wild in a chunk grow, as it has between two times.
+    pub(crate) fn grow_wild(&mut self, pos: ChunkPos, from: f64, to: f64) {
+        self.grown.insert(pos, to);
+        self.know_soils(&[pos]);
+        let mut canopy = None;
+        let mut changed = false;
+        for step in self.parts_of_turns(pos, from, to) {
+            if step.froze {
+                changed |= self.freeze_wild(pos);
+            }
+            let seed = self.seed() ^ (step.turn as u32).wrapping_mul(0x9E37_79B1);
+            if step.warm.0 < step.warm.1 {
+                let canopy = canopy.get_or_insert_with(|| Canopy::over_chunk(self, pos));
+                changed |= self.grow_step(pos, seed, step.warm, canopy);
+                self.heal_bark(pos, seed, step.warm);
+            }
+            // It's never too cold down there.
+            let fungi = by(step.all.0, plants::FUNGI.days)..by(step.all.1, plants::FUNGI.days);
+            for (x, z) in pos.columns().filter(|&(x, z)| fungi.contains(&place_hash01(seed ^ 0xF1, x, z))) {
+                changed |= self.come_up_below(x, z, seed);
+            }
+        }
+        if changed {
+            // One for all of it: the middle, as chunks around it needn't be drawn anew.
+            self.log_change(IVec3::new(pos.x * SIZE + SIZE / 2, 0, pos.z * SIZE + SIZE / 2), false);
+        }
+        self.find_plants(pos);
+    }
+
+    fn grow_step(&mut self, pos: ChunkPos, seed: u32, warm: (f32, f32), canopy: &Canopy) -> bool {
+        let mut changed = false;
+        // The chances of all that may happen, so that most columns needn't be looked at.
+        let coming = by(warm.0, plants::GRASS.days)..by(warm.1, plants::GRASS.days);
+        let growing = by(warm.1, grass::STAGE_DAYS);
+        for (x, z) in pos.columns() {
+            let (grows, comes) = (place_hash01(seed ^ 0x6206, x, z), place_hash01(seed ^ 0xC0E, x, z));
+            let (comes_up, may_grow) = (coming.contains(&comes), grows < growing);
+            // What came up before may already have grown.
+            let when = |chance: f32, days: f32| -(1.0 - chance).ln() * days;
+            let is_first = comes_up && when(comes, plants::GRASS.days) < when(grows, grass::STAGE_DAYS);
+            changed |= is_first && self.come_up(x, z, seed, canopy);
+            changed |= may_grow && self.go_on_growing(x, z, grows, warm, canopy);
+            changed |= comes_up && !is_first && self.come_up(x, z, seed, canopy);
+        }
+        changed
+    }
+
+    fn wild_top(&self, x: i32, z: i32) -> Option<Top> {
+        let column = self.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z);
+        let is_over = |b: Block| b == Block::Air || b.is_leaves() || b.is_plant() || b.lying_snow().is_some();
+        let y = column.iter().rposition(|&b| !is_over(b) && !b.lets_plants_grow_under())?;
+        let roofed = column[y + 1..].iter().any(|&b| !is_over(b));
+        (y as i32 + 2 < HEIGHT).then_some(Top { p: IVec3::new(x, y as i32, z), roofed })
+    }
+
+    /// Something new may come up in a column, if there's room.
+    fn come_up(&mut self, x: i32, z: i32, seed: u32, canopy: &Canopy) -> bool {
+        let Some(Top { p: ground, .. }) = self.wild_top(x, z) else { return false };
+        let p = ground + IVec3::Y;
+        let (Some(on), Some(Block::Air)) = (self.at(ground), self.at(p)) else { return false };
+        let sky = Some(canopy.open(p));
+        let mut left = place_hash01(seed ^ 0xC0F, x, z);
+        // Of all that comes up as often as grass would if it grew everywhere.
+        let mut is_it = |share: f32, needs: &Needs| {
+            left -= share * needs.light.of(sky) * plants::GRASS.days / needs.days;
+            left < 0.0
+        };
+        let world_seed = self.seed();
+        let over_water = self.height_over_water(ground);
+        let block = if on.is_grassy() && is_it(grass::density(world_seed, x, z), &plants::GRASS) {
+            flowers::flower(world_seed, seed, x, z).unwrap_or(Block::TallGrass1)
+        } else if is_it(if on.is_forest_floor() { MUSHROOM_SHARE } else { 0.0 }, &plants::MUSHROOMS) {
+            Block::Mushroom
+        } else if self.at(p + IVec3::Y) == Some(Block::Air)
+            && over_water <= 1.0
+            && is_it(reed_share(world_seed, x, z, (on, ground.y), over_water as i32), &plants::REEDS)
+        {
+            Block::Reeds
+        } else if is_it(sedge_share(world_seed, x, z, on, over_water <= 2.0), &plants::REEDS) {
+            Block::Sedge
+        } else if is_it(shrub_share(world_seed, x, z, on, false), &plants::REEDS) {
+            Block::Shrub
+        } else {
+            return false;
+        };
+        self.put(p, block);
+        true
+    }
+
+    /// Fungi may come up on the floor of a cave in a column, or of whatever else is dark and that deep.
+    fn come_up_below(&mut self, x: i32, z: i32, seed: u32) -> bool {
+        let deep = self.land.bare_ground(x, z) - FUNGI_DEPTH;
+        let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return false };
+        let column = chunk.under_sky(x, z);
+        let is_floor = |b: Block| b.is_stone() || matches!(b, Block::Mud | Block::Gravel);
+        let floors = column.windows(2).take(deep.max(0) as usize).enumerate();
+        let floors: Vec<_> =
+            floors.filter(|(_, b)| b[1] == Block::Air && is_floor(b[0])).map(|(y, _)| y as i32).collect();
+        let which = (place_hash01(seed ^ 0xF2, x, z) * floors.len() as f32) as usize;
+        let Some(&y) = floors.get(which) else { return false };
+        let (ground, p) = (IVec3::new(x, y, z), IVec3::new(x, y + 1, z));
+        let share = caves::fungi_share(self.seed(), x, z, self.at(ground) == Some(Block::Mud));
+        let comes = place_hash01(seed ^ 0xF3, x, z) < share && self.is_in_the_dark(p) && self.buried(p) == 0;
+        if comes {
+            self.put(p, Block::CaveFungus);
+        }
+        comes
+    }
+
+    /// What's in a column may get higher or ripe, or something spreads onto it from beside.
+    fn go_on_growing(&mut self, x: i32, z: i32, chance: f32, warm: (f32, f32), canopy: &Canopy) -> bool {
+        let Some(Top { p: ground, roofed }) = self.wild_top(x, z) else { return false };
+        let p = ground + IVec3::Y;
+        let (Some(on), Some(here)) = (self.at(ground), self.at(p)) else { return false };
+        // How light it is takes a while to tell, and is only needed if it would grow in the best light.
+        let grows = |days: f32, needs: &Needs| {
+            let light = || needs.light.of(Some(canopy.open(p)));
+            chance < by(warm.1, days) && happens(chance, warm, days / light().max(f32::MIN_POSITIVE))
+        };
+        if let Some(stage) = here.grass_stage().filter(|&stage| stage < grass::STAGES) {
+            let above = self.at(p + IVec3::Y);
+            let has_room = stage < grass::ONE_BLOCK || above.is_some_and(|b| b == Block::Air || b.is_grass_top());
+            if has_room && grows(grass::days_to_next(stage), &plants::GRASS) {
+                let (block, top) = Block::of_grass(stage + 1);
+                self.put(p, block);
+                if top != Block::Air {
+                    self.put(p + IVec3::Y, top);
+                }
+                return true;
+            }
+        }
+        // Under a roof, it goes by how warm it is there: see `Sim::tick_roofed`.
+        if let Some((berry, false)) = here.bush().filter(|_| !roofed)
+            && grows(plants::BERRIES.days, &plants::BERRIES)
+        {
+            self.put(p, berry.bush(true));
+            return true;
+        }
+        // Nothing spreads quicker than grass.
+        if chance >= by(warm.1, grass::STAGE_DAYS) {
+            return false;
+        }
+        let Some(spreads) = self.spreads_onto(ground, on, here) else { return false };
+        let grown = if spreads.is_grassy() {
+            grows(grass::STAGE_DAYS, &plants::GRASS)
+        } else {
+            grows(plants::MOSS.days, &plants::MOSS)
+        };
+        if grown {
+            self.set(ground, spreads);
+        }
+        grown
+    }
+
+    /// What would spread onto some bare ground from beside it.
+    fn spreads_onto(&self, p: IVec3, on: Block, above: Block) -> Option<Block> {
+        let is_earth = on.earth() == Some(on);
+        if !is_earth && !matches!(on, Block::Needles | Block::Peat) {
+            return None;
+        }
+        let free = above == Block::Air || (above.is_plant() && above.snowy_grass().is_none());
+        if !free || self.buried(p + IVec3::Y) > 0 {
+            return None;
+        }
+        let around = (0..27).map(|i| p + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1));
+        let beside: Vec<_> = around.filter_map(|q| self.at(q)).filter(|b| SPREADING.contains(b)).collect();
+        let is_beside = |b: &Block| beside.contains(b);
+        if is_earth {
+            return SPREADING.into_iter().find(|b| b.earth() == Some(on) && is_beside(b));
+        }
+        // Needles and peat are fine as they are. Only where it's as damp, or as dry, as moss or lichen likes it, that spreads.
+        let suits = SPREADING.into_iter().any(|b| b.when_grazed() == Some(on) && is_beside(&b));
+        let liked = suits.then(|| self.land.natural_top(p.x, p.z))?;
+        (liked.when_grazed() == Some(on) && is_beside(&liked)).then_some(liked)
+    }
+
+    /// A hard frost takes what isn't under snow or a roof, but only the berries of bushes.
+    fn freeze_wild(&mut self, pos: ChunkPos) -> bool {
+        let mut changed = false;
+        for (x, z) in pos.columns() {
+            let Some(Top { p, roofed: false }) = self.wild_top(x, z) else { continue };
+            let p = p + IVec3::Y;
+            let Some(here) = self.at(p) else { continue };
+            match here.bush() {
+                Some((berry, true)) => self.put(p, berry.bush(false)),
+                _ if here.is_tall_grass() || here == Block::Mushroom => {
+                    self.put(p, self.left_without(p));
+                    self.drop_grass_top(p);
+                }
+                _ => continue,
+            }
+            changed = true;
+        }
+        changed
+    }
+
+    /// Trees that lost their bark may get it back.
+    fn heal_bark(&mut self, pos: ChunkPos, seed: u32, warm: (f32, f32)) {
+        for p in self.forage.stripped.get(&pos).cloned().unwrap_or_default() {
+            if happens(place_hash01(seed ^ 0xBA2, p.x, p.z), warm, plants::BARK.days) || self.tree_at(p).is_none() {
+                self.set_stripped(p, false);
+            }
+        }
+    }
+
+    /// Whether glass or the like is over what grows here.
+    pub(crate) fn is_under_glass(&self, p: IVec3) -> bool {
+        self.wild_top(p.x, p.z).is_some_and(|top| top.roofed && top.p.y + 1 == p.y)
+    }
+
+    /// The bushes that are under a roof which lets daylight through.
+    pub(crate) fn roofed_bushes(&self) -> Vec<IVec3> {
+        self.forage.roofed.values().flatten().copied().collect()
+    }
+}
+
+impl Sim {
+    /// Bushes under glass and the like ripen, or freeze, by how warm it is there. What's in a warm room bears berries in
+    /// winter, too.
+    pub(crate) fn tick_roofed(&mut self) {
+        let every = (ROOFED_INTERVAL * f64::from(crate::TICK_RATE as f32)) as u32;
+        if !self.ticks.is_multiple_of(every) {
+            return;
+        }
+        let weather = self.weather();
+        let seed = self.world.seed() ^ (self.world.time as u32).wrapping_mul(0x9E37_79B1);
+        for p in self.world.roofed_bushes() {
+            let Some((berry, ripe)) = self.world.at(p).and_then(Block::bush) else { continue };
+            let needs = plants::BERRIES.at(p);
+            let soil = self.heat.temperature(&self.world, &weather, p - IVec3::Y);
+            let speed = needs.speed(soil, self.world.open_sky(p), 1.0);
+            let days = (ROOFED_INTERVAL / DAY) as f32 * speed;
+            let is_ripe = if ripe {
+                !needs.is_frost(soil)
+            } else {
+                happens(place_hash01(seed ^ 0x600F, p.x, p.z), (0.0, days), needs.days)
+            };
+            if is_ripe != ripe {
+                self.world.put(p, berry.bush(is_ripe));
+                self.world.log_change(p, false);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Input, made};
+
+    fn settled() -> World {
+        let mut world = made::world(1, 4);
+        world.prepare(0, 0);
+        while !world.is_settled() {
+            world.stream(&[ChunkPos::new(0, 0)]);
+        }
+        world
+    }
+
+    /// Only where things grow: not at the edge of what's loaded, which waits for its snow.
+    fn all(world: &World, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
+        let grows = ChunkPos::new(0, 0).within(3).into_iter().filter(|&pos| world.is_snowed(pos));
+        let columns = grows.flat_map(|pos| pos.columns());
+        let cells = columns.flat_map(|(x, z)| (1..HEIGHT - 1).map(move |y| IVec3::new(x, y, z)));
+        cells.filter(|&p| world.at(p).is_some_and(&is)).collect()
+    }
+
+    #[test]
+    fn it_happens_as_often_however_often_someone_looks() {
+        let mut count = 0;
+        for i in 0..1000 {
+            let chance = i as f32 / 1000.0;
+            let once = happens(chance, (0.0, 0.25), 0.5);
+            let parts = (0..10).filter(|&i| happens(chance, (i as f32 * 0.025, (i + 1) as f32 * 0.025), 0.5)).count();
+            assert_eq!(parts, usize::from(once), "{chance}");
+            count += parts;
+        }
+        assert!((count as f32 / 1000.0 - 0.39).abs() < 0.01, "a quarter day of a half: {count}");
+        assert!(!happens(0.0, (0.1, 0.1), 0.5), "it was too cold");
+    }
+
+    #[test]
+    fn the_same_grows_whether_someone_stays_or_leaves() {
+        let (mut stayed, mut left) = (settled(), settled());
+        left.let_grow(2.0);
+        (0..16).for_each(|_| stayed.let_grow(0.125));
+        let grown =
+            |world: &World| all(world, |b| b.is_plant()).into_iter().map(|p| (p, world.at(p))).collect::<Vec<_>>();
+        assert!(grown(&left) != grown(&settled()));
+        let (stayed, left) = (grown(&stayed), grown(&left));
+        // Something that came up beside may have been in the shade, or in the way.
+        let differ = stayed.iter().filter(|p| !left.contains(p)).count();
+        assert!(stayed.len() > 1000 && differ * 40 < stayed.len(), "{differ} of {}", stayed.len());
+    }
+
+    #[test]
+    fn what_is_gone_is_gone_and_others_come_up_elsewhere() {
+        let mut world = settled();
+        let is_bush = |b: Block| b.is_bush();
+        let (bushes, grass) = (all(&world, is_bush), all(&world, Block::is_tall_grass));
+        assert!(!bushes.is_empty() && !grass.is_empty());
+        bushes.iter().chain(&grass).for_each(|&p| world.set(p, Block::Air));
+        world.let_grow(6.0);
+        assert_eq!(all(&world, is_bush), [], "bushes stay where they are, or were");
+        let now = all(&world, Block::is_tall_grass);
+        assert!(now.len() * 2 > grass.len(), "{} {}", now.len(), grass.len());
+        assert!(now.iter().any(|p| !grass.contains(p)) && grass.iter().any(|p| !now.contains(p)));
+    }
+
+    #[test]
+    fn frost_takes_grass_and_berries_but_not_bushes_nor_what_is_under_snow() {
+        let mut world = settled();
+        let grass = all(&world, |b| b.grass_stage().is_some());
+        world.put(grass[0], Block::SnowyGrass3);
+        let (bushes, shrubs) = (all(&world, Block::is_bush), all(&world, |b| b == Block::Shrub));
+        assert!(!all(&world, Block::is_ripe_bush).is_empty() && !all(&world, |b| b == Block::Mushroom).is_empty());
+        world.let_freeze();
+        assert_eq!(all(&world, |b| b.is_tall_grass() || b.is_ripe_bush() || b == Block::Mushroom), []);
+        assert_eq!((all(&world, Block::is_bush), all(&world, |b| b == Block::Shrub)), (bushes, shrubs));
+        assert_eq!(world.at(grass[0]), Some(Block::SnowyGrass3));
+        // Years later, too, it's neither bare nor all overgrown.
+        for _ in 0..4 {
+            world.let_freeze();
+            world.let_grow(12.0);
+        }
+        let grassy = all(&world, Block::is_grassy).len();
+        let share = all(&world, Block::is_tall_grass).len() as f32 / grassy as f32;
+        assert!((0.4..0.95).contains(&share), "{share}");
+    }
+
+    #[test]
+    fn moss_only_comes_back_from_beside_and_where_it_was_damp() {
+        let mut world = settled();
+        let is_moss = |b: Block| b == Block::Moss;
+        let in_moss = |world: &World, p: &IVec3| {
+            let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+            around.into_iter().all(|by| world.at(*p + by) == Some(Block::Moss))
+        };
+        let moss = all(&world, is_moss);
+        let middle = *moss.iter().find(|p| in_moss(&world, p)).expect("a patch of it");
+        world.set(middle + IVec3::Y, Block::Air);
+        world.set(middle, Block::Needles);
+        let needles = all(&world, |b| b == Block::Needles).len();
+        world.let_grow(30.0);
+        assert_eq!(world.at(middle), Some(Block::Moss));
+        // Where there were needles before, they stay.
+        assert_eq!(all(&world, |b| b == Block::Needles).len(), needles - 1);
+        // If all of it is gone, none comes back.
+        let is_any = |b: Block| b == Block::Moss || b == Block::Lichen;
+        let everywhere: Vec<_> = world.chunks.loaded().copied().collect();
+        for (x, z) in everywhere.into_iter().flat_map(|pos| pos.columns()) {
+            let top = (1..HEIGHT).rev().map(|y| IVec3::new(x, y, z)).find(|&p| world.at(p).is_some_and(is_any));
+            if let Some(p) = top {
+                world.put(p, Block::Needles);
+            }
+        }
+        world.let_grow(30.0);
+        assert_eq!(all(&world, is_moss), []);
+    }
+
+    #[test]
+    fn fungi_come_up_in_the_dark_and_deep_down() {
+        let mut world = settled();
+        let deep = made::GROUND - 20;
+        let hall: Vec<_> = (0..256).map(|i| IVec3::new(i % 16, deep, i / 16)).collect();
+        for &p in &hall {
+            world.put(p, Block::Mud);
+            world.put(p + IVec3::Y, Block::Air);
+        }
+        world.let_grow(12.0);
+        let count = |world: &World| hall.iter().filter(|&&p| world.at(p + IVec3::Y) == Some(Block::CaveFungus)).count();
+        assert!((30..120).contains(&count(&world)), "{}", count(&world));
+    }
+
+    #[test]
+    fn bushes_under_glass_go_by_how_warm_it_is_there() {
+        let mut sim = made::sim(1, 1);
+        sim.collapses = false;
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        let p = sim.world.prepare(0, 0).floor().as_ivec3();
+        let (bare, ripe) = (crate::Berry::Raspberry.bush(false), crate::Berry::Raspberry.bush(true));
+        sim.world.set(p - IVec3::Y, Block::Dirt);
+        sim.world.set(p, ripe);
+        sim.world.set(p + IVec3::Y * 3, Block::Glass);
+        let pos = ChunkPos::of_block(p.x, p.z);
+        sim.world.find_plants(pos);
+        assert_eq!(sim.world.roofed_bushes(), [p]);
+        sim.world.let_freeze();
+        assert_eq!(sim.world.at(p), Some(ripe), "that's outside");
+        sim.world.put(p, bare);
+        sim.world.let_grow(40.0);
+        assert_eq!(sim.world.at(p), Some(bare));
+        sim.ticks = 0;
+        for _ in 0..24 * 20 {
+            sim.world.time += ROOFED_INTERVAL;
+            sim.tick_roofed();
+        }
+        assert_eq!(sim.world.at(p), Some(ripe));
+    }
+
+    #[test]
+    fn a_summer_is_not_missed_by_who_comes_back_in_winter() {
+        let mut world = settled();
+        let is_shrub = |b: Block| matches!(b, Block::Shrub | Block::Sedge);
+        for p in all(&world, is_shrub) {
+            world.put(p, Block::Air);
+        }
+        let near: Vec<_> = world.grown.keys().copied().collect();
+        near.iter().for_each(|&pos| world.fall_behind(pos));
+        world.time += 1.6 * YEAR;
+        world.catch_up(&near);
+        let snowy = all(&world, |b| b.lying_snow().is_some()).len();
+        let shrubs = all(&world, is_shrub).len();
+        assert!(snowy > 1000 && shrubs > 10, "{snowy} {shrubs}");
+    }
+}

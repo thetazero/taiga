@@ -3,7 +3,6 @@
 use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::crops::FREEZES;
 use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
@@ -48,7 +47,7 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
         assert_eq!((sim.world.at(p), sim.crops[&p].sown), (Some(sown.stage(0)), sown));
         assert_eq!(sim.inventory.count(seed), 0);
         for stage in 1..=3 {
-            sim.crops.get_mut(&p).unwrap().growth = sown.ripens() * [0.0, 0.3, 0.7, 1.0][stage];
+            sim.crops.get_mut(&p).unwrap().growth.grown = [0.0, 0.3, 0.7, 1.0][stage];
             run(&mut sim, 0.6);
             assert_eq!(sim.world.at(p), Some(sown.stage(stage)));
         }
@@ -117,12 +116,14 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
         for year in 1..=2 {
             run(&mut sim, 1.0);
             assert_eq!(sim.world.at(p), Some(bare), "it takes a while");
-            sim.crops.get_mut(&p).unwrap().growth += Sown::Bush(berry).ripens();
-            run(&mut sim, 0.6);
+            sim.world.let_grow(30.0);
             assert_eq!(sim.world.at(p), Some(ripe));
+            // What came up between the player and it would be in the way.
+            for by in (-2..=2).flat_map(|x| (-2..=2).map(move |z| p + IVec3::new(x, 0, z))).filter(|&by| by != p) {
+                sim.world.set(by, Block::Air);
+            }
             sim = common::load(&sim.save(), 2).unwrap();
             sim.animals.spawning = false;
-            assert_eq!(sim.crops[&p].sown, Sown::Bush(berry));
             click(&mut sim);
             assert_eq!((sim.world.at(p), sim.inventory.count(berries)), (Some(bare), 3 * year));
         }
@@ -132,14 +133,13 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
 #[test]
 fn frost_takes_berries_but_not_the_bush() {
     let (mut sim, feet) = field(Block::Dirt);
-    sim.time = 12.0 * DAY;
+    sim.time = 15.0 * DAY;
     let p = feet + IVec3::X * 3;
-    let sown = Sown::Bush(Berry::Raspberry);
-    sim.world.set(p, sown.stage(3));
-    sim.crops.insert(p, Crop { sown, growth: sown.ripens(), chill: FREEZES - 1.0, ..Crop::default() });
-    run(&mut sim, 35.0);
-    assert!(sim.crops[&p].growth < 1.0, "{:?}", sim.crops[&p]);
-    assert!(sim.world.at(p) == Some(sown.stage(0)), "{:?}", sim.world.at(p));
+    sim.world.set(p, Berry::Raspberry.bush(true));
+    let mut sim = common::load(&sim.save(), 2).unwrap();
+    sim.animals.spawning = false;
+    run(&mut sim, 1.0);
+    assert_eq!(sim.world.at(p), Some(Berry::Raspberry.bush(false)));
 }
 
 #[test]
@@ -148,15 +148,13 @@ fn animals_eat_what_is_planted() {
         (Kind::Deer, Sown::Turnip, Block::Air),
         (Kind::Hare, Sown::Cabbage, Block::Air),
         (Kind::Deer, Sown::Flax, Block::Air),
-        (Kind::Chipmunk, Sown::Bush(Berry::Lingonberry), Block::LingonberryBush),
-        (Kind::Bear, Sown::Bush(Berry::Blueberry), Block::BlueberryBush),
     ] {
         let (mut sim, feet) = field(Block::Dirt);
         let p = feet + IVec3::X * 10;
         // Or the bear would mind them.
         sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
         sim.world.set(p, sown.stage(3));
-        sim.crops.insert(p, Crop { sown, growth: sown.ripens(), ..Crop::default() });
+        sim.crops.insert(p, Crop { sown, growth: sown.grown(sown.ripens(), 0.0), ..Crop::default() });
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
         sim.animals.all.push(animal);
@@ -167,6 +165,31 @@ fn animals_eat_what_is_planted() {
             run(&mut sim, 1.0);
         }
         assert_eq!(sim.world.at(p), Some(left), "{kind:?} {sown:?}");
+    }
+}
+
+#[test]
+fn animals_eat_berries_off_bushes_by_the_house() {
+    for (kind, berry) in [(Kind::Chipmunk, Berry::Lingonberry), (Kind::Bear, Berry::Blueberry)] {
+        let (mut sim, feet) = field(Block::Dirt);
+        let p = feet + IVec3::X * 10;
+        // Or the bear would mind them.
+        sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
+        sim.world.set(p, berry.bush(true));
+        let mut sim = common::load(&sim.save(), 2).unwrap();
+        (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
+        let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
+        animal.food = 0.3;
+        sim.animals.all.push(animal);
+        for _ in 0..60 {
+            if sim.world.at(p) == Some(berry.bush(false)) {
+                break;
+            }
+            // Also if it found something else first.
+            sim.animals.all[0].food = 0.3;
+            run(&mut sim, 1.0);
+        }
+        assert_eq!(sim.world.at(p), Some(berry.bush(false)), "{kind:?}");
     }
 }
 

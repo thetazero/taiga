@@ -15,6 +15,7 @@ use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
+use crate::tame::AnimalClick;
 use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -199,16 +200,76 @@ pub struct Target {
     pub front: IVec3,
 }
 
+/// What a click does, or the button that's held. See `Sim::click`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Click {
+    OfAnimal(AnimalClick),
+    UseSled(usize, SledPart),
+    UseBoat(usize, BoatPart),
+    /// Of flour, with the water that's looked at.
+    MakeDough,
+    /// Open or close a door, a gate or a trapdoor: what it is, and what it becomes.
+    Toggle(IVec3, Block, Block),
+    Pump(IVec3),
+    OpenChest(IVec3, Block),
+    UseTable(IVec3),
+    UseStored(IVec3, Block),
+    Sleep(IVec3),
+    Sit(IVec3),
+    /// With what's in this slot.
+    Tend(usize, IVec3, Block, Tending),
+    PickUp(IVec3),
+    TakeEggs(IVec3, Block),
+    TakeComb(IVec3, Block),
+    Pick(IVec3, Block),
+    Cast,
+    Eat(Item),
+    ThrowAway(Item),
+    PutOn(Item),
+    Salt,
+    Till(Item, IVec3),
+    Sow(Item, IVec3, Sown),
+    PlaceSled(Target, SledKind),
+    LayKeel(Target),
+    Place(Block, Target),
+    /// Take the bark off a birch.
+    Peel(IVec3),
+    /// Nothing more, until the button is pressed again.
+    Wait,
+}
+
+/// What something in hand does to the block that's looked at.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tending {
+    /// In a fire, it becomes this.
+    Roast(Item),
+    Grind,
+    /// An engine.
+    Stoke,
+    /// Of flour, with snow that melts at a fire.
+    MakeDough,
+    /// It burns in a campfire for so many seconds.
+    Fuel(f32),
+    /// It's lit there.
+    Light,
+    /// It lights the torch there.
+    LightBlock,
+}
+
 impl Block {
-    /// Whether something in hand is for this rather than to be placed: to cook or burn it, and so on. See `Sim::tend`.
-    fn is_tended_with(self, item: Item) -> bool {
+    /// What something in hand is for here, if it's not to be placed.
+    fn tended_with(self, item: Item) -> Option<Tending> {
         let burns = self.fire() > 0.0;
-        match item {
-            _ if let Some((_, lit)) = item.torch() => (burns && !lit) || self.torch().is_some_and(|t| t.lit != lit),
-            _ if burns && (item.roasted().is_some() || item == Item::Flour) => true,
-            _ if self == Block::Mill => item.is_grain(),
-            _ if self.in_engine() => item.engine_fuel().is_some(),
-            _ => self.is_campfire() && item.fuel().is_some(),
+        let torch = self.torch();
+        match item.torch() {
+            _ if let Some(roast) = item.roasted().filter(|_| burns) => Some(Tending::Roast(roast)),
+            _ if self == Block::Mill && item.is_grain() => Some(Tending::Grind),
+            _ if self.in_engine() && item.engine_fuel().is_some() => Some(Tending::Stoke),
+            _ if burns && item == Item::Flour => Some(Tending::MakeDough),
+            _ if let Some(fuel) = item.fuel().filter(|_| self.is_campfire()) => Some(Tending::Fuel(fuel)),
+            Some((_, false)) if burns || torch.is_some_and(|t| t.lit) => Some(Tending::Light),
+            Some((_, true)) if torch.is_some_and(|t| !t.lit) => Some(Tending::LightBlock),
+            _ => None,
         }
     }
 }
@@ -235,19 +296,6 @@ impl Item {
             Item::Stick => Some(Block::LoneStick),
             _ => None,
         }
-    }
-
-    /// Whether the button does something with it by itself, so that it doesn't use what's in the other hand. See
-    /// `Sim::use_item`.
-    pub(crate) fn is_used(self) -> bool {
-        let eaten = self.food().is_some() || matches!(self, Item::Rotten | Item::Salt);
-        eaten
-            || self.tool() == Some(Tool::Hoe)
-            || self.worn_in().is_some()
-            || SledKind::of(self).is_some()
-            || matches!(self, Item::Keel | Item::FishingRod)
-            || self.sows().is_some()
-            || self.places().is_some()
     }
 }
 
@@ -756,7 +804,7 @@ impl Sim {
         button.until_next = PLACE_INTERVAL;
         // A click that wakes them does nothing else.
         button.is_taken |= self.sleep.is_some() || !self.is_up();
-        let to_place = self.to_place(pressed).filter(|_| !button.is_taken);
+        let to_place = self.to_place(self.target(), pressed).filter(|_| !button.is_taken);
         button.is_taken |= pressed && to_place.is_none() && self.can_use_something();
         let (_, target) = to_place?;
         Some(Use { target, pressed, yaw: self.player.yaw, pitch: self.player.pitch })
@@ -774,13 +822,13 @@ impl Sim {
     /// For a client: place what the server is about to.
     pub(crate) fn place_ahead(&mut self, used: &Use, from: Motion) {
         self.standing(from, used, |sim| {
-            let Some((block, _)) = sim.to_place(used.pressed) else { return };
+            let Some((block, target)) = sim.to_place(Some(used.target), used.pressed) else { return };
             // How it floats up is only known to the server.
             let floats = |(p, _): (IVec3, Block)| sim.world.at(p).is_some_and(Block::is_water);
-            if Item::Block(block) == ICE && sim.placed_ice(used.target).is_some_and(floats) {
+            if Item::Block(block) == ICE && sim.placed_ice(target).is_some_and(floats) {
                 return;
             }
-            sim.put(block, used.target);
+            sim.put(block, target);
         });
     }
 
@@ -985,8 +1033,6 @@ impl Sim {
         if block.is_small_bed() {
             self.lose_eggs(pos);
         }
-        self.world.pick(pos);
-        self.picked_planted(pos);
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Rocks and sticks have come down by themselves, and nests of bees hang on trunks.
@@ -1021,126 +1067,230 @@ impl Sim {
         (is_grass && self.world.at(p)?.is_grass_top()).then_some(bottom)
     }
 
+    /// What the button does, if anything, when it's used on this target. `pressed` is whether it was only just pressed,
+    /// rather than held. Only this decides it: `use_held` does it, and a client goes by it to place blocks ahead of the server.
+    /// The first of these that there is comes first.
+    fn click(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
+        // Any click only pulls that out. See `use_hands`.
+        if self.line.is_some() {
+            return None;
+        }
+        let flour_at_water = || self.inventory.held() == Some(Item::Flour) && self.looks_at_water();
+        self.click_on_animal()
+            .map(Click::OfAnimal)
+            .or_else(|| self.sled_in_reach().map(|(i, part)| Click::UseSled(i, part)))
+            .or_else(|| self.boat_in_reach().map(|(i, part)| Click::UseBoat(i, part)))
+            .or_else(|| flour_at_water().then_some(Click::MakeDough))
+            .or_else(|| self.click_on_block(target?.pos, pressed))
+            .or_else(|| self.click_with_held(target, pressed))
+            // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
+            .or_else(|| self.click_to_peel(target, pressed))
+            .or_else(|| self.click_with(self.inventory.off_hand()?, target, pressed))
+    }
+
+    /// What the button does with the block that's looked at, rather than with what's in hand by itself.
+    fn click_on_block(&self, pos: IVec3, pressed: bool) -> Option<Click> {
+        let block = self.world.at(pos)?;
+        // What's buried has to be dug out first.
+        let in_sight = self.world.buried(pos) < 8;
+        if let Some(to) = block.toggled().filter(|_| in_sight) {
+            return Some(Click::Toggle(pos, block, to));
+        }
+        if block == Block::Bellows && !self.holds_turner() {
+            return Some(Click::Pump(pos));
+        }
+        if block.is_chest() && in_sight {
+            return Some(Click::OpenChest(pos, block));
+        }
+        if block.has_slots() && in_sight {
+            return Some(Click::UseTable(pos));
+        }
+        if self.holds_things_at(pos) && in_sight {
+            return Some(Click::UseStored(pos, block));
+        }
+        let covers = self.inventory.held() == Some(Item::Block(Block::Snow1));
+        if block.bed().is_some() && !covers {
+            return Some(Click::Sleep(pos));
+        }
+        if block.is_chair() && !covers {
+            return Some(Click::Sit(pos));
+        }
+        let tends =
+            |slot: usize| Some(Click::Tend(slot, pos, block, block.tended_with(self.inventory.slots()[slot]?.0)?));
+        if let Some(click) = self.hand_slots().into_iter().find_map(tends) {
+            return Some(click);
+        }
+        let picks = (pressed || self.hands.picking) && in_sight && !self.adds_to(pos);
+        if block.is_litter() && picks {
+            return Some(Click::PickUp(pos));
+        }
+        // The nest stays, and something is only placed there with another click.
+        if block.eggs().is_some_and(|eggs| eggs > 0 || !pressed) && in_sight {
+            return Some(Click::TakeEggs(pos, block));
+        }
+        if block.combs().is_some() {
+            return Some(Click::TakeComb(pos, block));
+        }
+        (block.is_picked() && picks).then_some(Click::Pick(pos, block))
+    }
+
+    /// Whether a click does something with what's in the main hand by itself, if there's a block in reach to do it to.
+    pub(crate) fn uses_held(&self) -> bool {
+        let anywhere = Target { pos: IVec3::ZERO, front: IVec3::ZERO };
+        self.click_with_held(Some(anywhere), true).is_some()
+    }
+
+    /// What the button does with what's in the main hand by itself.
+    fn click_with_held(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
+        match self.inventory.held()? {
+            Item::FishingRod => Some(Click::Cast),
+            held => self.click_with(held, target, pressed),
+        }
+    }
+
+    /// What the button does with an item that's in either hand, if that's of use by itself here.
+    /// It goes by whether there's a target, never by where that is, as `uses_held` has none to give.
+    fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
+        if item.food().is_some() {
+            return Some(Click::Eat(item));
+        }
+        if item.worn_in().is_some() {
+            return Some(Click::PutOn(item));
+        }
+        match item {
+            Item::Flour if self.looks_at_water() => return Some(Click::MakeDough),
+            Item::Rotten => return Some(Click::ThrowAway(item)),
+            Item::Salt => return Some(Click::Salt),
+            _ => {}
+        }
+        let target = target?;
+        if item.tool() == Some(Tool::Hoe) {
+            return Some(Click::Till(item, target.pos));
+        }
+        if let Some(sown) = item.sows() {
+            return Some(Click::Sow(item, target.pos, sown));
+        }
+        if let Some(kind) = SledKind::of(item) {
+            return Some(Click::PlaceSled(target, kind));
+        }
+        if item == Item::Keel {
+            return Some(Click::LayKeel(target));
+        }
+        let block = item.places()?;
+        // Or else it would be planted again right after it's pulled up. Nor is it a row of torches.
+        let goes_on = !(block.is_put_singly() || block.torch().is_some() || self.hands.picking);
+        Some(if pressed || goes_on { Click::Place(block, target) } else { Click::Wait })
+    }
+
+    /// Whether the button peels a birch, or did since it was pressed.
+    fn click_to_peel(&self, target: Option<Target>, pressed: bool) -> Option<Click> {
+        if !pressed {
+            return self.hands.peeled.then_some(Click::Wait);
+        }
+        target.filter(|t| self.world.bark_at(t.pos).is_some()).map(|t| Click::Peel(t.pos))
+    }
+
     /// `pressed` is whether the button was only just pressed, rather than held.
     fn use_held(&mut self, target: Option<Target>, pressed: bool) {
-        let held = self.inventory.held();
-        if self.harness(pressed) || self.feed(pressed) || self.milk(pressed) {
-            return;
+        let click = self.click(target, pressed);
+        if pressed {
+            self.hands.peeled = matches!(click, Some(Click::Peel(_)));
         }
-        if let Some((i, part)) = self.sled_in_reach() {
-            return self.use_sled(i, part, pressed);
-        }
-        if let Some((i, part)) = self.boat_in_reach() {
-            return self.use_boat(i, part, pressed);
-        }
-        if held == Some(Item::Flour) && self.looks_at_water() {
-            return self.make_dough(None);
-        }
-        if let Some(Target { pos, .. }) = target
-            && let Some(block) = self.world.at(pos)
-        {
-            // What's buried has to be dug out first.
-            if let Some(to) = block.toggled().filter(|_| self.world.buried(pos) < 8) {
-                if pressed {
-                    self.toggle(pos, block, to);
-                }
-                return;
-            }
-            if block == Block::Bellows && !self.holds_turner() {
-                return self.pump(pos);
-            }
-            if block.is_chest() && self.world.buried(pos) < 8 {
-                if pressed {
-                    self.open_chest = Some(OpenChest::At(pos));
-                    self.block_noise(Sound::Place, block, pos);
-                }
-                return;
-            }
-            if block.has_slots() && self.world.buried(pos) < 8 {
-                if pressed {
-                    self.use_table(pos);
-                }
-                return;
-            }
-            if self.holds_things_at(pos) && self.world.buried(pos) < 8 {
-                return self.use_stored(Holder::Block(pos), block, pos, pressed);
-            }
-            if block.bed().is_some() && held != Some(Item::Block(Block::Snow1)) {
-                if pressed {
-                    self.go_to_sleep(pos);
-                }
-                return;
-            }
-            if block.is_chair() && held != Some(Item::Block(Block::Snow1)) {
-                if pressed {
-                    self.sit_down(pos);
-                }
-                return;
-            }
-            for slot in self.hand_slots() {
-                if self.tend(slot, pos, block, pressed) {
-                    return;
-                }
-            }
-            let in_sight = self.world.buried(pos) < 8;
-            let picks = (pressed || self.hands.picking) && in_sight && !self.adds_to(pos);
-            if block.is_litter() && picks {
+        let Some(click) = click else { return };
+        match click {
+            // These go on for as long as the button is held, or some of what they do does.
+            Click::OfAnimal(click) => self.use_animal(click, pressed),
+            Click::UseSled(i, part) => self.use_sled(i, part, pressed),
+            Click::UseBoat(i, part) => self.use_boat(i, part, pressed),
+            Click::MakeDough => self.make_dough(None),
+            Click::Pump(pos) => self.pump(pos),
+            Click::UseStored(pos, block) => self.use_stored(Holder::Block(pos), block, pos, pressed),
+            Click::Tend(slot, pos, block, how) => self.tend(slot, pos, block, how, pressed),
+            Click::PickUp(pos) => {
                 self.hands.picking = true;
-                return self.pick_up(pos);
+                self.pick_up(pos);
             }
-            if let Some(eggs) = block.eggs().filter(|_| in_sight) {
-                // The nest stays.
-                if pressed && eggs > 0 {
-                    self.block_noise(Sound::PickUp, block, pos);
-                    let (eggs, feathers) = self.take_eggs(pos);
-                    self.inventory.add(block.laid().unwrap_or(Item::Egg), eggs);
-                    self.inventory.add(Item::Feather, feathers);
-                }
-                if eggs > 0 || !pressed {
-                    return;
-                }
-            }
-            if block.combs().is_some() {
-                // So does this.
-                if pressed {
-                    let combs = self.take_comb(pos);
-                    if combs > 0 {
-                        self.block_noise(Sound::PickUp, block, pos);
-                        for (item, count) in out_of_combs(combs) {
-                            self.inventory.add(item, count);
-                        }
-                    }
-                }
-                return;
-            }
-            if block.is_picked() && picks {
+            Click::Pick(pos, block) => {
                 self.hands.picking = true;
                 self.block_noise(Sound::Break, block, pos);
                 // Picked by hand, so that's where it goes.
                 for (item, batch) in self.gather(pos, block) {
                     self.inventory.add_food(item, batch);
                 }
-                return;
             }
-        }
-        if held == Some(Item::FishingRod) {
-            if pressed {
-                self.cast();
+            Click::Salt => {
+                if self.salt_food() {
+                    self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
+                }
             }
-            return;
-        }
-        // What's in the other hand is used if what's in this one is of no use by itself, as most tools are.
-        if held.is_some_and(|item| self.use_item(item, target, pressed)) {
-            return;
-        }
-        if pressed {
-            self.hands.peeled = target.is_some_and(|target| self.peel(target.pos));
-            if self.hands.peeled {
+            Click::Till(hoe, pos) => {
+                if let Some(ground) = self.till(pos) {
+                    self.hands.swing = Some(0.0);
+                    self.hands.until_next_use = PLACE_INTERVAL / hoe.speed();
+                    self.wear_tool(hoe, 1);
+                    self.block_noise(Sound::Dig, Block::Soil, ground);
+                }
+            }
+            Click::Sow(seed, pos, sown) => {
+                if self.sow(pos, sown) {
+                    self.inventory.take(seed, 1);
+                    self.block_noise(Sound::Place, Block::Soil, pos);
+                }
+            }
+            Click::Place(block, target) => {
+                // Or else the player's client says when, and where.
+                if !self.told_uses {
+                    self.place(block, target);
+                }
+            }
+            // The rest takes a click for each.
+            _ if !pressed => {}
+            Click::Toggle(pos, block, to) => self.toggle(pos, block, to),
+            Click::OpenChest(pos, block) => {
+                self.open_chest = Some(OpenChest::At(pos));
+                self.block_noise(Sound::Place, block, pos);
+            }
+            Click::UseTable(pos) => self.use_table(pos),
+            Click::Sleep(pos) => self.go_to_sleep(pos),
+            Click::Sit(pos) => self.sit_down(pos),
+            Click::TakeEggs(pos, block) => {
+                self.block_noise(Sound::PickUp, block, pos);
+                let (eggs, feathers) = self.take_eggs(pos);
+                self.inventory.add(block.laid().unwrap_or(Item::Egg), eggs);
+                self.inventory.add(Item::Feather, feathers);
+            }
+            Click::TakeComb(pos, block) => {
+                // The hive stays.
+                let combs = self.take_comb(pos);
+                if combs > 0 {
+                    self.block_noise(Sound::PickUp, block, pos);
+                    for (item, count) in out_of_combs(combs) {
+                        self.inventory.add(item, count);
+                    }
+                }
+            }
+            Click::Cast => self.cast(),
+            Click::Eat(item) => {
+                // It takes a click, as it may only just have been roasted or picked.
+                if self.vitals.food < 99.0 {
+                    self.hands.eating = Some((item, 0.0));
+                    self.hands.pressed_to_eat = true;
+                    self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
+                }
+            }
+            Click::ThrowAway(item) => {
+                self.inventory.take(item, self.inventory.count(item));
+            }
+            Click::PutOn(item) => {
+                self.inventory.put_on(item);
+            }
+            Click::PlaceSled(target, kind) => self.place_sled(target, kind),
+            Click::LayKeel(target) => self.lay_keel(target),
+            Click::Peel(pos) => {
+                self.peel(pos);
                 self.hands.swing = Some(0.0);
             }
-        }
-        if let Some(item) = self.inventory.off_hand().filter(|_| !self.hands.peeled) {
-            self.use_item(item, target, pressed);
+            Click::Wait => {}
         }
     }
 
@@ -1162,111 +1312,54 @@ impl Sim {
         }
     }
 
-    /// Grind what's in a slot, cook or fire it at a fire, feed the fire with it, or light a torch. Returns whether it's for that.
-    fn tend(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
-        let Some((item, _)) = self.inventory.slots()[slot] else { return false };
-        if let Some(roast) = item.roasted().filter(|_| block.fire() > 0.0) {
-            if self.inventory.take(item, 1) {
-                self.inventory.add(roast, item.roasts_into());
-                if let Some(empty) = item.emptied() {
-                    self.inventory.add(empty, 1);
+    /// Do this with what's in a slot, and the block that's looked at.
+    fn tend(&mut self, slot: usize, pos: IVec3, block: Block, how: Tending, pressed: bool) {
+        let Some((item, _)) = self.inventory.slots()[slot] else { return };
+        match how {
+            Tending::Roast(roast) => {
+                if self.inventory.take(item, 1) {
+                    self.inventory.add(roast, item.roasts_into());
+                    if let Some(empty) = item.emptied() {
+                        self.inventory.add(empty, 1);
+                    }
                 }
             }
-            return true;
+            Tending::Grind => {
+                if self.world.mill_is_clear(pos) && self.inventory.take(item, 1) {
+                    self.inventory.add(Item::Flour, 1);
+                    self.hands.until_next_use = GRIND_INTERVAL;
+                    self.hands.swing = Some(0.0);
+                    self.block_noise(Sound::Dig, block, pos);
+                }
+            }
+            // For as long as the button is held, as big ones hold a lot.
+            Tending::Stoke => {
+                if self.stoke(pos, item) {
+                    self.block_noise(Sound::Place, Block::Campfire, pos);
+                }
+            }
+            Tending::MakeDough => self.make_dough(Some(Item::Block(Block::Snow1))),
+            _ if !pressed => {}
+            Tending::Fuel(fuel) => {
+                let left = self.fires.get(&pos).map_or(0.0, |left| left.max(0.0));
+                if left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
+                    self.fires.insert(pos, left + fuel);
+                    let block = Block::of_fire(left + fuel);
+                    self.world.set(pos, block);
+                    self.block_noise(Sound::Place, block, pos);
+                }
+            }
+            Tending::Light => {
+                if self.inventory.light_torch(slot) {
+                    self.block_noise(Sound::Place, Block::Torch, pos);
+                }
+            }
+            Tending::LightBlock => {
+                if self.set_lit(pos, true) {
+                    self.block_noise(Sound::Place, Block::Torch, pos);
+                }
+            }
         }
-        // For as long as the button is held.
-        if block == Block::Mill && item.is_grain() {
-            if self.world.mill_is_clear(pos) && self.inventory.take(item, 1) {
-                self.inventory.add(Item::Flour, 1);
-                self.hands.until_next_use = GRIND_INTERVAL;
-                self.hands.swing = Some(0.0);
-                self.block_noise(Sound::Dig, block, pos);
-            }
-            return true;
-        }
-        // So does an engine take fuel: big ones hold a lot.
-        if block.in_engine() && item.engine_fuel().is_some() {
-            if self.stoke(pos, item) {
-                self.block_noise(Sound::Place, Block::Campfire, pos);
-            }
-            return true;
-        }
-        if block.fire() > 0.0 && item == Item::Flour {
-            self.make_dough(Some(Item::Block(Block::Snow1)));
-            return true;
-        }
-        if let Some(fuel) = item.fuel().filter(|_| block.is_campfire()) {
-            let left = self.fires.get(&pos).map_or(0.0, |left| left.max(0.0));
-            if pressed && left + fuel <= MAX_FUEL && self.inventory.take(item, 1) {
-                self.fires.insert(pos, left + fuel);
-                let block = Block::of_fire(left + fuel);
-                self.world.set(pos, block);
-                self.block_noise(Sound::Place, block, pos);
-            }
-            return true;
-        }
-        self.use_torch(slot, pos, block, pressed)
-    }
-
-    /// Use an item that's in either hand. Returns whether it's of use here.
-    fn use_item(&mut self, item: Item, target: Option<Target>, pressed: bool) -> bool {
-        if item.food().is_some() {
-            // Not what was only just roasted or picked.
-            if pressed && self.vitals.food < 99.0 {
-                self.hands.eating = Some((item, 0.0));
-                self.hands.pressed_to_eat = true;
-                self.hands.eats_from_off_hand = self.inventory.held() != Some(item);
-            }
-        } else if item == Item::Flour && self.looks_at_water() {
-            self.make_dough(None);
-        } else if item == Item::Rotten {
-            // It's thrown away.
-            if pressed {
-                self.inventory.take(item, self.inventory.count(item));
-            }
-        } else if item.worn_in().is_some() {
-            if pressed {
-                self.inventory.put_on(item);
-            }
-        } else if item == Item::Salt {
-            if self.salt_food() {
-                self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
-            }
-        } else if let (Some(Tool::Hoe), Some(target)) = (item.tool(), target) {
-            if let Some(ground) = self.till(target.pos) {
-                self.hands.swing = Some(0.0);
-                self.hands.until_next_use = PLACE_INTERVAL / item.speed();
-                self.wear_tool(item, 1);
-                self.block_noise(Sound::Dig, Block::Soil, ground);
-            }
-        } else if let (Some(sown), Some(target)) = (item.sows(), target) {
-            if self.sow(target.pos, sown) {
-                self.inventory.take(item, 1);
-                self.block_noise(Sound::Place, Block::Soil, target.pos);
-            }
-        } else if let (Some(_), Some(target)) = (item.torch(), target) {
-            // Not a row of them.
-            if pressed && !self.told_uses {
-                self.place(item, target);
-            }
-        } else if let (Some(kind), Some(target)) = (SledKind::of(item), target) {
-            if pressed {
-                self.place_sled(target, kind);
-            }
-        } else if let (Item::Keel, Some(target)) = (item, target) {
-            if pressed {
-                self.lay_keel(target);
-            }
-        } else if let (Some(block), Some(target)) = (item.places(), target) {
-            // Or else it would be planted again right after it's pulled up.
-            let places = pressed || !(block.is_put_singly() || self.hands.picking);
-            if places && !self.told_uses {
-                self.place(item, target);
-            }
-        } else {
-            return false;
-        }
-        true
     }
 
     /// Put what's in hand in a crate or on a rack, or else take some: more as long as the button is held.
@@ -1305,8 +1398,7 @@ impl Sim {
     }
 
     /// Place a block that's in hand, if there's room.
-    fn place(&mut self, item: Item, target: Target) {
-        let Some(block) = item.places() else { return };
+    fn place(&mut self, block: Block, target: Target) {
         let way = self.engine_way(self.place_at(target));
         let Some((pos, placed)) = self.put(block, target) else { return };
         if block.engine().is_some() {
@@ -1314,9 +1406,6 @@ impl Sim {
         }
         if block.is_sapling() {
             self.world.plant(pos, block);
-        }
-        if let Some((berry, _)) = block.bush() {
-            self.grow_crop(pos, Sown::Bush(berry));
         }
         if block == Block::Beehive {
             self.put_beehive(pos);
@@ -1525,61 +1614,17 @@ impl Sim {
         matches!(self.inventory.held(), Some(Item::Block(block)) if block.turner().is_some())
     }
 
-    /// Whether the button uses the block that's looked at, rather than what's in hand. See `use_held`.
-    fn is_used(&self, Target { pos, .. }: Target, pressed: bool) -> bool {
-        let Some(at) = self.world.at(pos) else { return false };
-        let picks = (pressed || self.hands.picking) && (at.is_litter() || at.is_picked()) && !self.adds_to(pos);
-        let gives_eggs = at.eggs().is_some_and(|eggs| eggs > 0 || !pressed);
-        let is_for_hands = at.toggled().is_some()
-            || self.holds_things_at(pos)
-            || at.is_chest()
-            || at.has_slots()
-            || picks
-            || gives_eggs;
-        if is_for_hands && self.world.buried(pos) < 8 {
-            return true;
+    /// What the button would place now, if there's room, and what it would be placed at.
+    fn to_place(&self, target: Option<Target>, pressed: bool) -> Option<(Block, Target)> {
+        match self.click(target, pressed)? {
+            Click::Place(block, target) => Some((block, target)),
+            _ => None,
         }
-        let covers = self.inventory.held() == Some(Item::Block(Block::Snow1));
-        if (at == Block::Bellows && !self.holds_turner())
-            || ((at.bed().is_some() || at.is_chair()) && !covers)
-            || at.combs().is_some()
-        {
-            return true;
-        }
-        let slots = self.inventory.slots();
-        self.hand_slots().into_iter().filter_map(|slot| slots[slot]).any(|(item, _)| at.is_tended_with(item))
-    }
-
-    /// What the button would place now, if there's room, and what it would be placed at. `pressed` is whether it was only
-    /// just pressed, rather than held. This has to be what `use_held` comes to, as a client goes by it.
-    fn to_place(&self, pressed: bool) -> Option<(Block, Target)> {
-        let target = self.target()?;
-        let held = self.inventory.held();
-        let is_fed = |i: usize| held.is_some_and(|item| self.animals.all[i].kind.likes(item));
-        if self.line.is_some()
-            || (held == Some(Item::Flour) && self.looks_at_water())
-            || self.to_harness().is_some()
-            || self.animal_in_reach().is_some_and(is_fed)
-            || self.to_milk().is_some()
-            || self.sled_in_reach().is_some()
-            || self.boat_in_reach().is_some()
-            || self.is_used(target, pressed)
-        {
-            return None;
-        }
-        let peels = || self.hands.peeled || (pressed && self.world.bark_at(target.pos).is_some());
-        let item = match held.filter(|item| item.is_used()) {
-            Some(item) => item,
-            None => self.inventory.off_hand().filter(|_| !peels())?,
-        };
-        let block = item.places()?;
-        let goes_on = !(block.is_put_singly() || self.hands.picking || item.torch().is_some());
-        (pressed || goes_on).then_some((block, target))
     }
 
     /// What the player is about to place: the blocks that would hold, or have to be held.
     pub fn placing(&self) -> Vec<(IVec3, Block)> {
-        let Some((block, target)) = self.to_place(true) else { return Vec::new() };
+        let Some((block, target)) = self.to_place(self.target(), true) else { return Vec::new() };
         if block.torch().is_some() || block == Block::Snow1 {
             return Vec::new();
         }
@@ -1796,5 +1841,52 @@ mod tests {
         assert_eq!((sim.world.at(p), sim.inventory.held()), (Some(Block::EnginePart), Some(pick)));
         sim.pick_block();
         assert_eq!(sim.inventory.held(), Some(Item::Block(Block::MediumEngine)));
+    }
+
+    /// What the button does with the block that someone looks at, with these in hand.
+    fn click_at(block: Block, held: Item, off_hand: Option<Item>, pressed: bool) -> Option<Click> {
+        let mut sim = looking_at(block);
+        if let Some(item) = off_hand {
+            sim.inventory.add(item, 1);
+            sim.inventory.swap_hands();
+        }
+        sim.inventory.add(held, 1);
+        assert_eq!((sim.inventory.held(), sim.inventory.off_hand()), (Some(held), off_hand));
+        sim.click(sim.target(), pressed)
+    }
+
+    fn looking_at(block: Block) -> Sim {
+        let mut sim = crate::made::sim(1, 1);
+        sim.animals.spawning = false;
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::new(0, 1, -2);
+        sim.world.set(p, block);
+        sim.player.look_at(p.as_vec3() + 0.5);
+        assert_eq!(sim.target().map(|t| t.pos), Some(p));
+        sim
+    }
+
+    #[test]
+    fn what_is_looked_at_is_used_before_what_is_in_hand() {
+        let (planks, pot, stick) = (Item::Block(Block::Planks), Item::Block(Block::Pot), Item::Stick);
+        let places = |click, block| matches!(click, Some(Click::Place(b, _)) if b == block);
+        assert!(places(click_at(Block::Stone, planks, None, true), Block::Planks));
+        assert!(places(click_at(Block::Stone, planks, None, false), Block::Planks), "more of them");
+        assert_eq!(click_at(Block::Stone, pot, None, false), Some(Click::Wait), "one for each click");
+        assert!(matches!(click_at(Block::Chest, planks, None, true), Some(Click::OpenChest(..))));
+        let burns = click_at(Block::Campfire, planks, None, true);
+        assert!(matches!(burns, Some(Click::Tend(.., Tending::Fuel(_)))), "{burns:?}");
+        // A tool is of no use by itself, but what's eaten is, even by who isn't hungry.
+        assert!(places(click_at(Block::Stone, Item::Hatchet, Some(stick), true), Block::LoneStick));
+        assert_eq!(click_at(Block::Stone, Item::Turnip, Some(stick), true), Some(Click::Eat(Item::Turnip)));
+    }
+
+    #[test]
+    fn the_click_after_peeling_a_birch_places_again() {
+        let mut sim = looking_at(Block::Stone);
+        sim.inventory.add(Item::Block(Block::Planks), 1);
+        sim.inventory.swap_hands();
+        sim.hands.peeled = true;
+        assert_eq!(sim.to_place(sim.target(), false), None, "it's still held");
+        assert!(sim.to_place(sim.target(), true).is_some());
     }
 }
