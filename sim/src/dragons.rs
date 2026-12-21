@@ -467,7 +467,7 @@ impl Sim {
         };
         let minds = |c: &Creature, far: f32| {
             let is_near = c.pos.distance(home) < far && c.pos.distance(dragon.pos) < far + HUNTS;
-            is_near && !is_family(c) && dragon.listens_for(c)
+            is_near && !is_family(c) && dragon.notices(c)
         };
         let intruder = dragon.nearest(others, |c| minds(c, GUARDS));
         let comer = if dragon.asleep { None } else { dragon.nearest(others, |c| minds(c, WARNS)) };

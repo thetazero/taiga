@@ -597,7 +597,7 @@ impl Sim {
         }
         let mut danger = None;
         for (i, calm) in [(2, sitting), (1, players)] {
-            if let Some(noticed) = calm.iter().find(|c| jay.listens_for(c)) {
+            if let Some(noticed) = calm.iter().find(|c| jay.notices(c)) {
                 if jay.until_scream[i] <= 0.0 {
                     danger = Some(noticed.pos);
                 }
@@ -605,7 +605,7 @@ impl Sim {
             }
         }
         if jay.until_scream[0] <= 0.0
-            && let Some(hunter) = hunters.iter().find(|h| jay.listens_for(h))
+            && let Some(hunter) = hunters.iter().find(|h| jay.notices(h))
         {
             danger = Some(hunter.pos);
             jay.until_scream[0] = self.animals.voices.between(SCREAMS.0, SCREAMS.1);
