@@ -48,7 +48,7 @@ pub(super) const REAL: [Kind; KINDS.len()] = [
     Kind::CaveSpider,
 ];
 /// Of how many that could live in a chunk where one likes it best, how many are where it doesn't like it.
-const PASSING: f32 = 0.01;
+pub(super) const PASSING: f32 = 0.01;
 /// How far off one gets to where it can live, in chunks, if it was somewhere else when it became a number.
 const NEAR: i32 = 12;
 /// At how many places a herd comes to loaded land.
@@ -96,7 +96,7 @@ pub struct Head {
 }
 
 /// How many that is, if it's about so many: at least that, and maybe one more.
-fn whole(about: f32, luck: f32) -> f32 {
+pub(super) fn whole(about: f32, luck: f32) -> f32 {
     (about + luck).floor()
 }
 
@@ -275,7 +275,7 @@ impl Regions {
     }
 
     /// So many of a kind in a region become real, if there are that many, in the part of a chunk that some region has.
-    fn take(&mut self, kind: usize, region: usize, to: (usize, usize), count: f32, heads: &mut Vec<Head>) {
+    pub(super) fn take(&mut self, kind: usize, region: usize, to: (usize, usize), count: f32, heads: &mut Vec<Head>) {
         for _ in 0..count.min(self.all[region].count(kind).floor()).max(0.0) as usize {
             let left = self.all[region].count(kind) - 1.0;
             self.all[region].set_count(kind, left);
@@ -445,7 +445,7 @@ impl Regions {
                     continue;
                 }
                 let crossings = [false, true].map(|swims| self.crossings(swims, from, i));
-                // Nothing walks from one cave to another.
+                // Bats don't go from chunk to chunk: see `caves`. Nothing else goes from one cave to another.
                 let kinds = (0..KINDS.len()).filter(|k| *k < BAT && goes_alone(k, i));
                 let all = kinds.flat_map(|k| crossings[usize::from(swims(k))].iter().map(move |c| (k, *c)));
                 for (kind, (region, to)) in all {
@@ -459,7 +459,9 @@ impl Regions {
         }
         // Those that went to a region that's all loaded.
         for &i in &real {
-            for kind in (0..KINDS.len()).filter(|k| goes_alone(k, i)) {
+            // What lives in caves would find no room elsewhere.
+            let most = if self.has_cave(i) { KINDS.len() } else { BAT };
+            for kind in (0..most).filter(|k| goes_alone(k, i)) {
                 for region in self.regions_in(kind, i) {
                     if self.all[region].real == self.all[region].size {
                         self.take(kind, region, (i, region), 1.0, &mut heads);

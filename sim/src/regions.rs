@@ -15,6 +15,7 @@
 //! chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the water that
 //! touches it.
 
+mod caves;
 pub mod fares;
 pub mod herds;
 mod kept;
@@ -32,7 +33,7 @@ use crate::climate::{Weather, YEAR, latitude_warmth};
 use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Land};
-use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
+use kinds::{BAT, FOOD, Food, Goes, HUNTERS, SALMON};
 use std::path::{Path, PathBuf};
 
 /// How wide the squares are, in chunks.
@@ -142,6 +143,8 @@ impl Tally {
 }
 
 const NONE: u32 = u32::MAX;
+/// How good a region without caves is for bats, so that they never go there, and leave it if they can.
+const NOWHERE: f32 = -1000.0;
 
 fn chunk(i: usize) -> ChunkPos {
     ChunkPos { x: i as i32 % CHUNKS, z: i as i32 / CHUNKS }
@@ -723,6 +726,9 @@ impl Region {
 
     /// How good it is here for a kind: how much more of them there'd be in a day for each there is, even if there are none.
     fn good(&self, kind: usize) -> f32 {
+        if kind == BAT && self.full[Food::Gnats as usize] == 0.0 {
+            return NOWHERE;
+        }
         let hunted: f32 =
             HUNTERS[kind].iter().map(|(k, well)| well * self.per_chunk(FOOD + k) * self.appetite(*k)).sum();
         self.feeds(kind) - hunted

@@ -265,7 +265,7 @@ impl ChunkListener for Populations {
     }
 }
 
-fn chunk_of(at: Flat) -> ChunkPos {
+pub(crate) fn chunk_of(at: Flat) -> ChunkPos {
     ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32)
 }
 
@@ -276,7 +276,7 @@ impl Head {
 }
 
 impl Animal {
-    fn head(&self) -> Head {
+    pub(crate) fn head(&self) -> Head {
         Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown: self.counts() }
     }
 
@@ -302,7 +302,7 @@ fn count_first(all: &mut [Animal], waiting: &mut Vec<Head>) {
 }
 
 /// Whether one becomes a number once its land isn't loaded.
-fn is_wild(animal: &Animal) -> bool {
+pub(crate) fn is_wild(animal: &Animal) -> bool {
     is_number(animal.kind) && !animal.life.tame && !animal.is_dead()
 }
 
@@ -363,6 +363,13 @@ impl Sim {
         self.populations.fares = fares;
     }
 
+    /// Have those that just came to loaded land turn up there, once there's room.
+    pub(crate) fn let_come(&mut self, heads: Vec<Head>) {
+        let tally = &mut self.animals.ecology.tally;
+        heads.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
+        self.populations.waiting.extend(heads);
+    }
+
     /// Let animals become real where land loaded, and numbers where it isn't loaded anymore.
     pub(crate) fn tick_numbers(&mut self) {
         // Tests have their own, as it would take too long. Some run a whole server, whose world doesn't wait.
@@ -370,12 +377,11 @@ impl Sim {
             self.populations.prepare(&self.world.chunks);
         }
         let arrived = self.populations.pass(self.time, &self.animals.all, self.world.waits);
-        let tally = &mut self.animals.ecology.tally;
-        arrived.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
-        self.populations.waiting.extend(arrived);
+        self.let_come(arrived);
         if self.populations.passed != self.populations.time {
             self.populations.passed = self.populations.time;
             self.fare();
+            self.bats_change_caves();
         }
         let Populations { regions, changed, left, waiting, new, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);

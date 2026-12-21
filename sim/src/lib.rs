@@ -9,6 +9,7 @@ pub mod areas;
 pub mod background;
 #[cfg(test)]
 mod bandwidth;
+mod bats;
 mod beavers;
 pub mod beds;
 pub mod bees;

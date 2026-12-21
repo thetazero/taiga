@@ -75,7 +75,7 @@ impl Regions {
 
     /// Where one goes that leaves for a better region in a step, if it does: as many do as in `Region::leave`.
     pub(crate) fn sets_out(&mut self, fares: &Fares, kind: Kind, at: Flat) -> Option<Flat> {
-        // Herds go together, and nothing walks from one cave to another.
+        // Herds go together, and bats go by the rule in `caves`. Nothing else goes from one cave to another.
         let kind = number(kind).filter(|k| !is_in_herds(*k) && *k < BAT)?;
         let from = self.region_here(kind, at)?;
         let mut left = self.random.next();

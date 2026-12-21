@@ -101,7 +101,7 @@ pub struct Kind {
     pub(super) eats: &'static [(Food, f32)],
     pub(super) hunts: &'static [(usize, f32)],
     /// How easily they go to a better region beside theirs: how many do in a day, for each chunk of the border, each that
-    /// there is per chunk, and each 1 that it's better. Those in herds don't.
+    /// there is per chunk, and each 1 that it's better. Those in herds don't, nor does what lives in caves, but for bats.
     pub(super) flows: f32,
     /// How many there are per chunk in a new world, where all that it eats grows as well as it can, or in each herd.
     /// Those with 0 aren't in the world yet.
@@ -183,13 +183,13 @@ pub static KINDS: [Kind; 23] = [
     Kind { name: "salmon", goes: Goes::Swims, kcal: 8000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Shrimp, 0.55)], hunts: &[],
         flows: 6.0, starts: 0.4 },
     Kind { name: "bat", goes: Goes::Flies, kcal: 12.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Gnats, 1.3)], hunts: &[],
-        flows: 1.5, starts: 8.5 },
+        flows: 6.0, starts: 8.5 },
     Kind { name: "beetle", goes: Goes::Walks, kcal: 30.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Fungi, 1.1)], hunts: &[],
-        flows: 1.5, starts: 14.0 },
+        flows: 0.0, starts: 14.0 },
     Kind { name: "salamander", goes: Goes::Walks, kcal: 60.0, keeps: 0.4, dies: 0.02, grows: 0.05, eats: &[], hunts: &[(BEETLE, 2.0), (BAT, 0.31)],
-        flows: 1.5, starts: 4.6 },
+        flows: 0.0, starts: 4.6 },
     Kind { name: "cave spider", goes: Goes::Walks, kcal: 100.0, keeps: 0.4, dies: 0.01, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.42), (BAT, 5.2), (SALAMANDER, 0.21)],
-        flows: 1.5, starts: 2.2 },
+        flows: 0.0, starts: 2.2 },
 ];
 
 /// Who hunts each of them, and how well.
