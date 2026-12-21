@@ -1,8 +1,7 @@
 //! Beavers' lodges: heaps of sticks and mud in the water, with a dry room that's only reached from underwater. Around
 //! them are the stumps of trees that they felled, and in front, underwater, a pile of branches to eat in winter.
 //!
-//! None of that is saved block by block. It's known from where the lodge is and what was felled, and put into chunks
-//! as they're loaded.
+//! They're put into the chunks they're in when they're built or change. Where there's none yet, that waits until there is.
 
 use crate::animals::{Animal, Kind};
 use crate::body::GAP;
@@ -18,6 +17,7 @@ use crate::noise::{hash01, place_hash01};
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::players::Crowd;
+use crate::saplings::blocks_of;
 use crate::senses::Creature;
 use crate::{
     Block, ChunkPos, DAY, FLAT_SIDES, Flat, Item, LOAD_RADIUS, Land, Point, Sim, Sound, TICK, World, fish, heading,
@@ -89,6 +89,15 @@ pub struct Lodge {
     trees: Vec<IVec3>,
     /// The cells of the pile, in the order it grows.
     stack: Vec<IVec3>,
+    /// What of it is in the world already, if any is.
+    pub(crate) shown: Option<Shown>,
+}
+
+/// How many blocks of a lodge's pile are in the world, and how many of the trees that were felled for it are gone.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Shown {
+    pile: usize,
+    felled: usize,
 }
 
 /// How much farther they'd go for a tree they like best.
@@ -171,6 +180,7 @@ impl Lodge {
             residents: 0,
             trees: Vec::new(),
             stack: Vec::new(),
+            shown: None,
         }
     }
 
@@ -395,6 +405,11 @@ pub struct Lodges {
 }
 
 impl Lodges {
+    /// The columns of all the trees that they felled.
+    fn felled(&self) -> PlaceSet<IVec2> {
+        self.all.iter().flat_map(|l| l.felled.iter().copied()).collect()
+    }
+
     /// The lodge where a beaver here lives.
     pub(crate) fn home(&self, pos: Flat) -> Option<usize> {
         let near = (0..self.all.len()).filter(|&i| !self.all[i].dry && self.all[i].is_home(pos));
@@ -541,72 +556,51 @@ fn gives_way(here: Block, work: Block) -> bool {
     }
 }
 
-/// What's different about the land where beavers felled a tree.
-fn without_tree(land: &Land, tree: &Tree, felled: &PlaceSet<IVec2>) -> Vec<(IVec3, Block)> {
-    let leaves = land.leaves(tree, |other| !felled.contains(&IVec2::new(other.x, other.z)));
-    let trunk = tree.column();
-    let mut cells: HashMap<_, _> = leaves.into_iter().chain(trunk).map(|p| (p, Block::Air)).collect();
-    cells.insert(tree.foot(), Block::Stump);
-    cells.into_iter().collect()
+/// What's different where beavers felled a tree. `others` are the blocks of those around it, which stay.
+fn without_tree(seed: u32, tree: &Tree, others: &PlaceSet<IVec3>) -> Vec<(IVec3, Block)> {
+    let cells = blocks_of(seed, tree).into_iter().filter(|(p, b)| b.is_log() || !others.contains(p));
+    cells.map(|(p, _)| (p, if same(p, tree.foot()) { Block::Stump } else { Block::Air })).collect()
+}
+
+/// Do a beaver's work on a block of a chunk, if it can be there.
+fn rework_in(chunk: &mut Chunk, p: IVec3, work: Block) {
+    let (x, z) = in_chunk(p.x, p.z);
+    if gives_way(chunk.get(x, p.y, z), work) {
+        chunk.set(x, p.y, z, work);
+        chunk.drop_reeds_top(x, p.y, z);
+    }
 }
 
 impl World {
-    /// Put what beavers did into a chunk that was just generated.
-    pub(crate) fn add_beavers_work(&self, pos: ChunkPos, chunk: &mut Chunk) {
-        for (p, &block) in self.beavers_work.get(&pos).into_iter().flatten() {
-            let (x, z) = in_chunk(p.x, p.z);
-            if gives_way(chunk.get(x, p.y, z), block) {
-                chunk.set(x, p.y, z, block);
-                chunk.drop_reeds_top(x, p.y, z);
-            }
-        }
+    /// Put what beavers did into a chunk that was just generated. Returns whether there was any.
+    pub(crate) fn add_unmade(&mut self, pos: ChunkPos, chunk: &mut Chunk) -> bool {
+        let Some(work) = self.unmade.remove(&pos) else { return false };
+        work.into_iter().for_each(|(p, block)| rework_in(chunk, p, block));
+        true
     }
 
-    /// Whether beavers felled a tree that was generated.
-    pub(crate) fn beavers_felled(&self, tree: &Tree) -> bool {
-        self.reworked(tree.foot()) == Some(Block::Stump)
-    }
-
-    /// What beavers last made of a block, if they did.
-    fn reworked(&self, p: IVec3) -> Option<Block> {
-        self.beavers_work.get(&ChunkPos::of_block(p.x, p.z))?.get(&p).copied()
-    }
-
-    /// Beavers change a block, whether it's loaded or not. Chunks aren't saved because of it. `now` as in `show_lodges`.
-    fn rework(&mut self, p: IVec3, block: Block, now: bool) {
+    /// Beavers change a block, whether it's loaded or not. Where there's no chunk yet, that's done once there is.
+    fn rework(&mut self, p: IVec3, block: Block) {
         let pos = ChunkPos::of_block(p.x, p.z);
-        self.beavers_work.entry(pos).or_default().insert(p, block);
-        if self.land.has(pos) {
-            self.unsurveyed.insert(pos);
-        }
-        // Trees that grew after they felled others stay.
-        let grown = self.grown_blocks.get(&pos).is_some_and(|b| b.contains_key(&p));
-        if grown && matches!(block, Block::Air | Block::Stump) {
+        if !self.chunks.exists(&pos) {
+            self.unmade.entry(pos).or_default().insert(p, block);
             return;
         }
-        // It's saved as it was left.
-        if !now && self.chunks.is_changed(&pos) && !self.unworked.contains(&pos) {
-            return;
-        }
-        let (x, z) = in_chunk(p.x, p.z);
-        let Some(here) = self.known_chunk(pos).map(|c| c.get(x, p.y, z)).filter(|&b| gives_way(b, block)) else {
-            return;
-        };
+        let Some(here) = self.known_block(p).filter(|&b| gives_way(b, block)) else { return };
         self.break_up(p, here);
-        let loaded = self.chunks.is_loaded(&pos);
+        let (x, z) = in_chunk(p.x, p.z);
         let Some(chunk) = self.chunk_mut(pos) else { return };
-        chunk.set(x, p.y, z, block);
-        chunk.drop_reeds_top(x, p.y, z);
+        rework_in(chunk, p, block);
         let mut above = p + IVec3::Y;
         while block != Block::Lodge && here != Block::Branches && chunk.get(x, above.y, z).is_snow() {
             chunk.set(x, above.y, z, Block::Air);
             above.y += 1;
         }
-        if !loaded {
-            return;
+        self.unsurveyed.insert(pos);
+        if self.chunks.is_loaded(&pos) {
+            self.log_change(p, here.lit_differently(block));
+            self.touch_water(p, Some(here), block);
         }
-        self.log_change(p, here.lit_differently(block));
-        self.touch_water(p, Some(here), block);
     }
 
     /// The logs near a lodge that a beaver would gnaw through, in a tree or in a house: the lowest of those on top of
@@ -645,39 +639,34 @@ impl World {
         logs
     }
 
-    /// Put a lodge, its pile and its stumps into the world, or change them.
-    fn show_lodge(&mut self, lodge: &Lodge, felled: &PlaceSet<IVec2>, is_new: bool, now: bool) {
+    /// Put a lodge, its pile and its stumps into the world, or what changed about them. `felled` are all trees that beavers
+    /// felled. If it's from a save, the chunks that were in that have it already: then it only goes into the rest.
+    fn show_lodge(&mut self, lodge: &mut Lodge, felled: &PlaceSet<IVec2>, only: impl Fn(&Self, ChunkPos) -> bool) {
         let land = self.land.clone();
-        if is_new {
-            for (p, block) in lodge.blocks(&land) {
-                self.rework(p, block, now);
-            }
-        }
-        for (i, &p) in lodge.stack.iter().enumerate() {
-            let there = i < lodge.stacked();
-            if there || self.reworked(p).is_some() {
-                self.rework(p, if there { Block::Branches } else { Block::Water }, now);
-            }
-        }
-        for tree in &lodge.felled {
-            let base = land.grown_tree(tree.x.div_euclid(TREE_CELL), tree.y.div_euclid(TREE_CELL));
-            let base = base.filter(|t| same(IVec2::new(t.x, t.z), *tree));
-            // It may have grown since, or only then.
-            let grown = self.grown_tree_in(tree.x, tree.y).filter(|_| now);
-            let Some(tree) = grown.or(base) else { continue };
-            let p = tree.foot();
-            let pos = ChunkPos::of_block(p.x, p.z);
-            if self.beavers_work.get(&pos).is_some_and(|w| w.contains_key(&p)) {
+        let now = Shown { pile: lodge.stacked(), felled: lodge.felled.len() };
+        let before = lodge.shown.replace(now);
+        let mut work = if before.is_none() { lodge.blocks(&land) } else { Vec::new() };
+        let before = before.unwrap_or(Shown { pile: 0, felled: 0 });
+        let pile = lodge.stack.iter().enumerate().take(now.pile.max(before.pile));
+        work.extend(pile.map(|(i, &p)| (p, if i < now.pile { Block::Branches } else { Block::Water })));
+        for column in lodge.felled.iter().skip(before.felled) {
+            let pos = ChunkPos::of_block(column.x, column.y);
+            let exists = self.chunks.exists(&pos);
+            if !only(self, pos) {
                 continue;
             }
-            let mut cells: HashMap<_, _> = base.iter().flat_map(|t| without_tree(&land, t, felled)).collect();
-            if grown.is_some() {
-                self.forget_tree(tree.x, tree.z);
-                cells.extend(self.without_grown(&tree));
-                cells.insert(p, Block::Stump);
-            }
-            for (p, block) in cells {
-                self.rework(p, block, now);
+            // One that a player saw them fell is gone already.
+            let tree = if exists { self.tree_in(column.x, column.y) } else { land.tree_in(column.x, column.y) };
+            let Some(tree) = tree else { continue };
+            let is_other = |t: &Tree| !same((t.x, t.z), (tree.x, tree.z)) && !felled.contains(&IVec2::new(t.x, t.z));
+            let others = land.trees_near(tree.x, tree.z, 2).filter(is_other);
+            let others = others.flat_map(|t| blocks_of(land.tree_seed(), &t).into_keys()).collect();
+            work.extend(without_tree(land.tree_seed(), &tree, &others));
+            self.forget_tree(tree.x, tree.z);
+        }
+        for (p, block) in work {
+            if only(self, ChunkPos::of_block(p.x, p.z)) {
+                self.rework(p, block);
             }
         }
     }
@@ -711,20 +700,28 @@ impl Sim {
         }
     }
 
-    /// Put what beavers did into the world. `now` is whether they just did it, rather than before trees grew back.
-    pub(crate) fn show_lodges(&mut self, now: bool) {
+    /// Put what beavers did into the world.
+    pub(crate) fn show_lodges(&mut self) {
         let lodges = &mut self.animals.ecology.lodges;
         let dirty = std::mem::take(&mut lodges.dirty);
         if dirty.is_empty() {
             return;
         }
-        let felled: PlaceSet<_> = lodges.all.iter().flat_map(|l| l.felled.iter().copied()).collect();
+        let felled = lodges.felled();
         for lodge in lodges.all.iter_mut().filter(|l| dirty.contains(&l.middle)) {
-            // The top of it.
-            let top = lodge.middle + IVec3::Y * 2;
-            let work = self.world.beavers_work.get(&ChunkPos::of_block(top.x, top.z));
-            let is_new = !work.is_some_and(|w| w.contains_key(&top));
-            self.world.show_lodge(lodge, &felled, is_new, now);
+            self.world.show_lodge(lodge, &felled, |_, _| true);
+        }
+    }
+
+    /// Once a world is loaded: what goes in chunks that there aren't yet, or that don't have it yet as they're from an old
+    /// save.
+    pub(crate) fn show_lodges_loaded(&mut self, old: &HashSet<ChunkPos>) {
+        let lodges = &mut self.animals.ecology.lodges;
+        lodges.dirty.clear();
+        let felled = lodges.felled();
+        for lodge in &mut lodges.all {
+            lodge.shown = None;
+            self.world.show_lodge(lodge, &felled, |world, pos| old.contains(&pos) || !world.chunks.exists(&pos));
         }
     }
 
@@ -733,8 +730,8 @@ impl Sim {
         let lodge = &mut self.animals.ecology.lodges.all[i];
         let missing = |p: &&IVec3| self.world.at(**p).is_some_and(|b| b != Block::Branches);
         // What was only just brought isn't there yet.
-        let shown = |p: &&IVec3| self.world.reworked(**p) == Some(Block::Branches);
-        let taken = lodge.stack.iter().take(lodge.stacked()).filter(shown).filter(missing).count();
+        let there = lodge.stacked().min(lodge.shown.map_or(0, |shown| shown.pile));
+        let taken = lodge.stack.iter().take(there).filter(missing).count();
         if taken > 0 {
             lodge.pile = (lodge.pile - taken as f32).max(0.0);
             let middle = lodge.middle;
@@ -750,7 +747,7 @@ impl Sim {
                 self.check_pile(i);
             }
         }
-        self.show_lodges(true);
+        self.show_lodges();
         self.keep_open();
     }
 
@@ -1078,6 +1075,23 @@ mod tests {
         assert!(builds(&mut lodges));
     }
 
+    #[test]
+    fn trees_felled_before_there_was_a_chunk_are_known_to_be_gone_from_afar() {
+        let mut world = made::world(1, 1);
+        let land = world.land.clone();
+        let mut trees = (100..200).flat_map(|x| (100..110).map(move |z| (x, z)));
+        let tree = trees.find_map(|(x, z)| land.tree(x, z)).unwrap();
+        let pos = ChunkPos::of_block(tree.x, tree.z);
+        assert!(!world.chunks.exists(&pos));
+        for (p, block) in without_tree(land.tree_seed(), &tree, &PlaceSet::default()) {
+            world.rework(p, block);
+        }
+        world.make_chunk(pos);
+        world.survey(usize::MAX);
+        assert!(land.edits(0).contains(&pos) && land.tree_in(tree.x, tree.z).is_none());
+        assert_eq!(world.known_block(tree.foot()), Some(Block::Stump));
+    }
+
     /// A lodge at a lake in deep winter, with the player by it, and its way in and out.
     fn in_winter() -> (Sim, [IVec3; 2]) {
         let mut sim = made::sim(1, 3);
@@ -1089,7 +1103,7 @@ mod tests {
         lodges.search_all(&land, sim.time, vec![Search::new(lake.into(), false)]);
         let (middle, holes) = (lodges.all[0].middle, lodges.all[0].holes());
         sim.animals.ecology.lodges = lodges;
-        sim.show_lodges(true);
+        sim.show_lodges();
         sim.player.pos = sim.world.prepare(middle.x, middle.z);
         (sim, holes)
     }

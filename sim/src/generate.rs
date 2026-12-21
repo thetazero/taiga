@@ -1,16 +1,13 @@
 //! The taiga: forest, bogs, lakes, rivers, and mountains with snow on top.
-//! A chunk depends only on the seed and its position.
+//! This is what the land is like at a place, by the seed. Chunks are made from that in `chunk_manager::generator`.
 
 use crate::boulders;
-use crate::caves;
-use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::chunk::HEIGHT;
 use crate::climate::latitude;
 use crate::coal;
 use crate::copper;
 use crate::craters;
-use crate::depths;
 use crate::iron;
-use crate::lairs;
 use crate::lakes::{self, Basin};
 use crate::mountains::{self, Mountain};
 use crate::noise::{fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
@@ -32,7 +29,7 @@ pub const TREE_CELL: i32 = 4;
 pub(crate) const TREE_REACH: i32 = 3;
 
 /// How much of the ground under trees has sticks on it.
-const STICKS: f32 = 0.05;
+pub(crate) const STICKS: f32 = 0.05;
 
 /// Above this much over the water, steep ground is bare rock.
 pub(crate) const ROCKY: i32 = 14;
@@ -401,8 +398,8 @@ fn fertility(seed: u32, x: f32, z: f32) -> f32 {
 
 /// What's in the ground of a column, from the top down.
 #[derive(Clone, Copy, Debug)]
-struct Ground {
-    top: Block,
+pub(crate) struct Ground {
+    pub(crate) top: Block,
     under: Block,
     /// How many blocks of `under` there are.
     deep: i32,
@@ -416,12 +413,17 @@ struct Ground {
 const CLAY: i32 = 2;
 
 impl Ground {
-    fn new(top: Block, under: Block) -> Self {
+    pub(crate) fn new(top: Block, under: Block) -> Self {
         Self { top, under, deep: 3, on_clay: false, coal: [0; 2] }
     }
 
+    /// The same under a boulder, where nothing grows.
+    pub(crate) fn without_top(self) -> Self {
+        Self { top: self.under, ..self }
+    }
+
     /// The block this far down.
-    fn at(self, down: i32) -> Block {
+    pub(crate) fn at(self, down: i32) -> Block {
         match down {
             _ if (self.coal[0]..self.coal[1]).contains(&down) => Block::CoalSeam,
             0 => self.top,
@@ -499,7 +501,7 @@ fn surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
 }
 
 /// The same without boulders.
-fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
+pub(crate) fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
     let (x, z) = (wrap(x), wrap(z));
     if salt(seed, x, z) > 0 {
         return Ground::new(Block::RockSalt, Block::RockSalt);
@@ -660,136 +662,6 @@ fn stands(seed: u32, x: i32, z: i32, soil: Soil, forest: f32) -> [(Species, f32)
         let fed = species.fed_by(soil.food) * (TREE_CELL * TREE_CELL) as f32;
         (species, likes / total * open * fed.min(1.0))
     })
-}
-
-pub fn generate(seed: u32, pos: ChunkPos) -> Chunk {
-    let pos = torus::wrap_chunk(pos);
-    let mut chunk = Chunk::default();
-    let (ox, oz) = (pos.x * SIZE, pos.z * SIZE);
-    let mut tops = Vec::with_capacity((SIZE * SIZE) as usize);
-    for x in 0..SIZE {
-        for z in 0..SIZE {
-            let top = bare_ground(seed, ox + x, oz + z);
-            let boulder = boulders::at(seed, ox + x, oz + z);
-            tops.push(boulder.map_or(top, |[_, high]| high));
-            let ground = bare_surface(seed, ox + x, oz + z, top);
-            // Nothing grows right under one.
-            let buried = boulder.is_some_and(|[low, _]| low == top + 1);
-            let ground = if buried { Ground { top: ground.under, ..ground } } else { ground };
-            let bridge = under_bridge(seed, ox + x, oz + z);
-            // Dirt wouldn't hold.
-            let ground = if bridge.is_some() { Ground::new(ground.top, Block::Stone) } else { ground };
-            (0..=top).for_each(|y| chunk.set(x, y, z, ground.at(top - y)));
-            if let Some([low, high]) = bridge {
-                (low..=high).for_each(|y| chunk.set(x, y, z, Block::Air));
-            }
-            let copper = copper::ore(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CopperOre));
-            let iron = iron::ore(seed, ox + x, oz + z, top).into_iter();
-            let iron = iron.chain(craters::ore(seed, ox + x, oz + z, top));
-            let coal = coal::seams(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CoalSeam));
-            for (y, ore) in copper.chain(iron.map(|y| (y, Block::IronOre))).chain(coal) {
-                if chunk.get(x, y, z) == Block::Stone {
-                    chunk.set(x, y, z, ore);
-                }
-            }
-            let level = level(seed, ox + x, oz + z);
-            chunk.set_level(x, z, level);
-            for y in top + 1..=level {
-                chunk.set(x, y, z, Block::Water);
-            }
-            if let Some([low, high]) = boulder {
-                // Ice brought them from where there's more of it.
-                (low..=high).for_each(|y| chunk.set(x, y, z, Block::Granite));
-            }
-        }
-    }
-
-    // Before anything grows, so that nothing does where the ground is gone.
-    for cave in caves::near(seed, ox, oz, SIZE) {
-        for (&(x, z), hollow) in &cave.hollows {
-            let (cx, cz) = (x - ox, z - oz);
-            if !(0..SIZE).contains(&cx) || !(0..SIZE).contains(&cz) {
-                continue;
-            }
-            let top = &mut tops[(cx * SIZE + cz) as usize];
-            for y in hollow.floor..=hollow.ceiling.max(if hollow.open { *top } else { 0 }) {
-                chunk.set(cx, y, cz, Block::Air);
-            }
-            if hollow.open {
-                *top = (*top).min(hollow.floor - 1);
-                continue;
-            }
-            let (floor, lying) = caves::floor(seed, x, z, false);
-            // Where that's rock, so it was before.
-            if floor != Block::Stone || !chunk.get(cx, hollow.floor - 1, cz).is_rock() {
-                chunk.set(cx, hollow.floor - 1, cz, floor);
-            }
-            if let Some(lying) = lying {
-                chunk.set(cx, hollow.floor, cz, lying);
-            }
-        }
-    }
-
-    for system in depths::near(seed, ox, oz, SIZE) {
-        system.carve(seed, &mut chunk, pos);
-    }
-
-    // Trees rooted outside the chunk can reach into it.
-    let cells = |o: i32| (o - TREE_REACH).div_euclid(TREE_CELL)..=(o + SIZE + TREE_REACH).div_euclid(TREE_CELL);
-    for cx in cells(ox) {
-        for cz in cells(oz) {
-            let Some(tree) = tree(seed, cx, cz) else { continue };
-            tree.put(seed, &mut |x, y, z, block| {
-                let (x, z) = (x - ox, z - oz);
-                if !(0..SIZE).contains(&x) || !(0..SIZE).contains(&z) || !(0..HEIGHT).contains(&y) {
-                    return;
-                }
-                // Leaves never replace anything; trunks replace leaves.
-                let old = chunk.get(x, y, z);
-                if old == Block::Air || (old.is_leaves() && !block.is_leaves()) {
-                    chunk.set(x, y, z, block);
-                }
-            });
-        }
-    }
-
-    let cells = |o: i32| (o - LONGEST_LOG).div_euclid(LOG_CELL)..=(o + SIZE).div_euclid(LOG_CELL);
-    for (cx, cz) in cells(ox).flat_map(|cx| cells(oz).map(move |cz| (cx, cz))) {
-        let Some((cells, block)) = fallen_log(seed, cx, cz) else { continue };
-        for IVec3 { x, y, z } in cells.into_iter().map(|p| p - IVec3::new(ox, 0, oz)) {
-            if (0..SIZE).contains(&x) && (0..SIZE).contains(&z) && chunk.get(x, y, z) == Block::Air {
-                chunk.set(x, y, z, block);
-            }
-        }
-    }
-
-    for x in 0..SIZE {
-        for z in 0..SIZE {
-            let y = tops[(x * SIZE + z) as usize];
-            let beside = |x: i32, z: i32| tops[(x.clamp(0, SIZE - 1) * SIZE + z.clamp(0, SIZE - 1)) as usize];
-            let slopes =
-                [beside(x - 1, z), beside(x + 1, z), beside(x, z - 1), beside(x, z + 1)].iter().any(|&b| b != y);
-            let under_tree = || chunk.under_sky(x, z).iter().skip(y as usize + 2).any(|b| b.is_leaves());
-            let sticks =
-                || (place_hash01(seed ^ 0x57C, ox + x, oz + z) < STICKS && under_tree()).then_some(Block::Sticks);
-            if let Some(plant) = plant(seed, ox + x, oz + z, (chunk.get(x, y, z), y), slopes).or_else(sticks)
-                && chunk.get(x, y + 1, z) == Block::Air
-                && (plant != Block::Reeds || chunk.get(x, y + 2, z) == Block::Air)
-            {
-                chunk.set(x, y + 1, z, plant);
-                if plant == Block::Reeds {
-                    chunk.set(x, y + 2, z, Block::ReedsTop);
-                }
-            }
-        }
-    }
-    let top = |x: i32, z: i32| tops[((x - ox) * SIZE + z - oz) as usize];
-    for (x, z, high) in lairs::ice(seed, (ox, oz), SIZE, top) {
-        (top(x, z) + 1..=top(x, z) + high).for_each(|y| chunk.set(x - ox, y, z - oz, Block::IceBlock));
-    }
-    // Last, so that all else only has to know of stone.
-    rock::lay(seed, &mut chunk, pos);
-    chunk
 }
 
 /// How likely a column in the middle of a patch of berries has a bush, and one between patches.
@@ -1227,11 +1099,11 @@ impl Tree {
 }
 
 /// Fallen logs are kept apart by having at most one per square cell this wide.
-const LOG_CELL: i32 = 10;
-const LONGEST_LOG: i32 = 6;
+pub(crate) const LOG_CELL: i32 = 10;
+pub(crate) const LONGEST_LOG: i32 = 6;
 
 /// The cells of the fallen log in a log cell, and which block it's made of, if there is one.
-fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)> {
+pub(crate) fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVec3>, Block)> {
     let h = place_hash(seed ^ 0xFA11, cell_x * LOG_CELL, cell_z * LOG_CELL);
     if h % 100 >= 52 {
         return None;

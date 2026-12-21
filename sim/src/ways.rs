@@ -12,9 +12,9 @@
 //! Nothing of it is saved, as it's quick to work out again. That's done in the background, once somebody asks for it.
 
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
+use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager, Stored};
 use crate::fish::DEPTH;
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::overview::{overview, share};
 use crate::rivers::{Deep, Meanwhile};
 use crate::torus::AROUND;
@@ -351,27 +351,17 @@ impl Ways {
     }
 }
 
-/// What's changed in a world.
-pub(crate) struct Seen(Vec<(ChunkPos, Arc<Chunk>)>);
+/// The chunks there are in a world.
+pub(crate) struct Seen(HashMap<ChunkPos, Stored>);
 
 impl Seen {
     pub fn of(chunks: &ChunkManager) -> Self {
-        Self(chunks.changed().filter_map(|pos| Some((*pos, chunks.known(pos)?.clone()))).collect())
+        Self(chunks.share_all())
     }
 
-    /// Have the ways be as they are with that, and with the land that was generated already.
-    pub fn change(&self, ways: &mut Ways, land: &Land) {
-        land.made_since(0).into_iter().for_each(|pos| ways.see(pos, &land.chunk(pos)));
-        self.0.iter().for_each(|(pos, chunk)| ways.see(*pos, chunk));
-        // What was only guessed beside a dam could lead around it.
-        let mut known: HashSet<_> = land.made_since(0).into_iter().map(index).collect();
-        known.extend(self.0.iter().map(|(pos, _)| index(*pos)));
-        for (pos, _) in &self.0 {
-            if ways.waters(*pos) > 1 {
-                let beside = (0..4).map(|side| next(*pos, side)).filter(|pos| known.insert(index(*pos)));
-                beside.for_each(|pos| ways.see(pos, &land.chunk(pos)));
-            }
-        }
+    /// Have the ways be as they are with those. Between them and others, it's still a guess.
+    pub fn change(&self, ways: &mut Ways) {
+        self.0.iter().for_each(|(pos, chunk)| ways.see(*pos, &chunk.chunk()));
     }
 }
 
@@ -409,7 +399,7 @@ impl WaysNow {
         // Guessing starts threads of its own.
         crate::background::lead("ways", move || {
             let mut ways = Ways::guess(&land);
-            seen.change(&mut ways, &land);
+            seen.change(&mut ways);
             ways
         })
     }
@@ -423,9 +413,8 @@ impl ChunkListener for WaysNow {
         }
         for event in events {
             let (pos, chunk) = match event {
-                ChunkEvent::Generated(pos) => (*pos, Arc::new(self.land.chunk(*pos))),
-                ChunkEvent::Evicted { pos, chunk, changed: true } => (*pos, chunk.clone()),
-                ChunkEvent::Loaded(_) | ChunkEvent::Evicted { .. } | ChunkEvent::Noted { .. } => continue,
+                ChunkEvent::Generated { pos, chunk } | ChunkEvent::Evicted { pos, chunk, .. } => (*pos, chunk.clone()),
+                ChunkEvent::Loaded(_) | ChunkEvent::Noted { .. } => continue,
             };
             match &mut self.ways {
                 Some(ways) => ways.see(pos, &chunk),

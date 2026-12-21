@@ -12,7 +12,7 @@ fn main() -> Result<(), String> {
     let path = args.first().ok_or(USAGE)?;
     let rounds: u32 = args.get(1).map_or(Ok(10), |n| n.parse()).map_err(|_| USAGE)?;
     let hour: Option<f64> = args.get(2).map(|h| h.parse()).transpose().map_err(|_| USAGE)?;
-    let mut sim = worlds::read(path.as_ref(), None, LOAD_RADIUS)?;
+    let mut sim = worlds::read(path.as_ref(), LOAD_RADIUS)?;
     if let Some(hour) = hour {
         sim.time = ((sim.time / DAY).ceil() + hour / 24.0) * DAY;
     }

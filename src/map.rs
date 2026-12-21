@@ -659,7 +659,7 @@ impl Loaded {
     fn ice(&self, p: IVec2) -> Option<Ice> {
         let chunk = self.0.get(&Self::place(ChunkPos::of_block(p.x, p.y)))?;
         let (x, z) = (p.x.rem_euclid(chunk::SIZE), p.y.rem_euclid(chunk::SIZE));
-        let y = chunk.level(x, z);
+        let y = chunk.water_top(x, z);
         let thickness = match chunk.get(x, y, z) {
             Block::ThinIce => 0.1,
             Block::Ice => 0.5,

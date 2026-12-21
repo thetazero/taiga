@@ -571,9 +571,11 @@ mod tests {
                     assert!(seen.world.chunk(pos).unwrap().runs() == sim.world.chunk(pos).unwrap().runs());
                     assert!(seen.world.chunk(pos).unwrap().levels() == sim.world.chunk(pos).unwrap().levels());
                     assert!(seen.world.buried.shared(&pos) == sim.world.buried.shared(&pos));
-                    let middle = (pos.x * 16 + 8, pos.z * 16 + 8);
-                    let afar =
-                        |sim: &Sim| (sim.world.land.top(middle.0, middle.1), sim.world.land.generated_trees(pos));
+                    let afar = |sim: &Sim| {
+                        let columns =
+                            pos.columns().map(|(x, z)| (sim.world.land.top(x, z), sim.world.land.tree_in(x, z)));
+                        columns.collect::<Vec<_>>()
+                    };
                     assert!(afar(seen) == afar(sim));
                     assert!(seen.world.fills.shared(&pos) == sim.world.fills.shared(&pos));
                     assert_eq!(seen.world.is_snowed(pos), sim.world.is_snowed(pos));

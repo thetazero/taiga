@@ -281,6 +281,7 @@ impl Sim {
         self.crops.retain(|&p, crop| {
             // Dug up, eaten, built over or washed away.
             if world.at(p).is_some_and(|b| !crop.sown.is(b)) {
+                world.forget_planted(p);
                 return false;
             }
             let before = world.at(p).unwrap_or(crop.block());
@@ -339,6 +340,14 @@ impl Sim {
     pub(crate) fn grow_crop(&mut self, p: IVec3, sown: Sown) {
         self.world.set(p, sown.stage(0));
         self.crops.insert(p, Crop { sown, ..Crop::default() });
+        self.note_bushes();
+    }
+
+    /// Those that were planted aren't what grows in the wild.
+    pub(crate) fn note_bushes(&mut self) {
+        for (&p, _) in self.crops.iter().filter(|(_, c)| matches!(c.sown, Sown::Bush(_))) {
+            self.world.note_planted(p);
+        }
     }
 
     /// The berries of a bush were taken, if the player planted it: more grow.
