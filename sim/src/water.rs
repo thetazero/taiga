@@ -62,6 +62,9 @@ const SOAKS: f32 = 0.004;
 pub const FULL: f32 = 0.875;
 /// And about how full that of a river is, once it flows.
 const USUAL: f32 = 0.5;
+/// That where a new one flows, when it starts to: it fills up from there. With more, what's too much would run down it in a
+/// wave, and over its banks.
+const LOW: f32 = 0.35;
 /// From how fast on it's white, and where it's all white, in blocks per second.
 const WHITE: (f32, f32) = (1.1, 2.6);
 /// How much warmer than other water it has to be for that to matter, in degrees.
@@ -964,7 +967,19 @@ impl World {
             let fill = top.map_or(0.0, |y| self.fill(IVec3::new(column.x, y, column.y)));
             // Rivers that nothing has happened to are about this full.
             let is_usual = top.is_some_and(|y| !self.has_fill(IVec3::new(column.x, y, column.y)));
-            let seen = (cells - 1).max(0) as f32 + if is_usual { USUAL } else { fill };
+            // As it went when it last moved here.
+            let goes = match (kind, old, top) {
+                (Kind::Free, None, Some(_)) => {
+                    self.currents.get(&pos).map_or(Vec2::ZERO, |c| currents::current_at(c, (x, z)))
+                }
+                _ => Vec2::ZERO,
+            };
+            let seen = (cells - 1).max(0) as f32
+                + match () {
+                    _ if is_usual && goes != Vec2::ZERO => LOW,
+                    _ if is_usual => USUAL,
+                    _ => fill,
+                };
             let water = match (kind, old) {
                 (Kind::Lake, _) => (WATER_LEVEL - floor) as f32 + FULL,
                 (Kind::Free, Some(old)) => {
@@ -974,13 +989,6 @@ impl World {
                     water
                 }
                 _ => seen,
-            };
-            // As it went when it last moved here.
-            let goes = match (kind, old, top) {
-                (Kind::Free, None, Some(_)) => {
-                    self.currents.get(&pos).map_or(Vec2::ZERO, |c| currents::current_at(c, (x, z)))
-                }
-                _ => Vec2::ZERO,
             };
             let i = flow.add_pool(Pool {
                 column,
