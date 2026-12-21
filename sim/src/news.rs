@@ -8,6 +8,7 @@ pub(crate) use told::NewsKnown;
 
 use crate::air::Near;
 use crate::bees::Hive;
+use crate::changes::LogReader;
 use crate::chunk::{Chunk, SIZE};
 use crate::cover::{CoverTold, RowNews};
 use crate::dragons::Bolt;
@@ -391,8 +392,7 @@ pub struct Teller {
     /// The `World::turnover` when it was last looked whether there are others to tell of, and where the client was. None if
     /// some were left.
     looked: Option<(u64, Vec<ChunkPos>)>,
-    /// How much of the world's log of changes it was told.
-    log: usize,
+    log: LogReader,
     land: LandTold,
     skies: SkiesTold,
     cover: CoverTold,
@@ -479,8 +479,7 @@ impl Teller {
             self.chunks.remove(pos);
         }
         let known = |change: &&Change| self.chunks.contains_key(&ChunkPos::of_block(change.at.x, change.at.z));
-        let changes: Vec<_> = world.log()[self.log..].iter().filter(known).copied().collect();
-        self.log = world.log().len();
+        let changes: Vec<_> = world.changes_for(&mut self.log).iter().filter(known).copied().collect();
         let changed: HashSet<_> = changes.iter().map(|c| ChunkPos::of_block(c.at.x, c.at.z)).collect();
         if is_same {
             let chunks = changed.into_iter().filter_map(|pos| world.tell_chunk(pos)).collect();
@@ -551,6 +550,7 @@ impl News {
 
     /// Bring a client's `seen` up to date.
     pub(crate) fn learn(self, seen: &mut Sim) {
+        seen.world.trim_log();
         seen.world.land_news.add(self.land);
         seen.world.learn_land();
         for pos in self.unloaded {
