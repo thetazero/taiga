@@ -94,6 +94,7 @@ pub mod originals;
 pub mod overview;
 mod paths;
 pub mod places;
+pub mod plants;
 pub mod player;
 pub mod players;
 pub mod point;
@@ -118,6 +119,7 @@ mod slides;
 mod small;
 pub mod snow;
 mod soil;
+mod soils;
 pub mod songs;
 pub mod sound;
 mod spear;
@@ -143,6 +145,7 @@ pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod ways;
+mod wild;
 pub mod wind;
 mod wire;
 pub mod wood;
@@ -519,10 +522,6 @@ impl Sim {
         let weather = self.weather();
         self.world.pass_weather(&weather, &self.heat);
         self.world.settle_snow();
-        self.world.age_grass(&weather);
-        if season == Season::Winter {
-            self.world.wither();
-        }
         self.each_up(|sim| {
             sim.falling = if sim.player.on_ground { 0.0 } else { -sim.player.velocity.y };
             sim.take_steps();

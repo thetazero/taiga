@@ -2,14 +2,14 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::climate::{AUTUMN, YEAR};
+use taiga_sim::climate::{WINTER, YEAR};
 use taiga_sim::generate;
 use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 
 /// No more than these tests need, as loading it is most of the time they take.
-const RADIUS: i32 = 4;
+const RADIUS: i32 = 3;
 
 fn start() -> Sim {
     let mut sim = common::new(RADIUS);
@@ -34,9 +34,9 @@ fn tick(sim: &mut Sim, ticks: u32, input: &Input) {
 
 /// Be away for some years.
 fn later(sim: &Sim, years: f64) -> Sim {
-    let mut sim = common::load(&sim.save(), RADIUS).unwrap();
-    sim.time += years * YEAR;
-    let mut sim = common::load(&sim.save(), RADIUS).unwrap();
+    let mut save = sim.save();
+    save.state.time += years * YEAR;
+    let mut sim = common::load(&save, RADIUS).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -77,9 +77,10 @@ fn trees_take_a_year_to_be_young_and_two_to_be_full() {
     ] {
         let sim = later(&sim, years);
         let (mut stages, expected) = (stages(&sim, &all), expected.map(Some).to_vec());
-        // Some birches are quicker than others.
-        if years == 1.45 && stages[1] == Some(Full) {
-            stages[1] = Some(Young);
+        // Some are quicker than others, and some worlds are warmer.
+        for (years, i) in [(1.45, 1), (1.9, 2)].into_iter().filter(|at| at.0 == years) {
+            assert!(stages[i] >= Some(Young), "after {years} years");
+            stages[i] = Some(Young);
         }
         // Where the year is at the end of summer, the last of it is growing too.
         assert_eq!(stages, expected, "after {years} years");
@@ -87,7 +88,7 @@ fn trees_take_a_year_to_be_young_and_two_to_be_full() {
 }
 
 #[test]
-fn trees_only_grow_in_spring_and_summer() {
+fn trees_only_grow_while_the_soil_is_warm() {
     let (sim, all) = planted();
     let mut sim = later(&sim, 1.0);
     let ages = |sim: &Sim| {
@@ -95,9 +96,9 @@ fn trees_only_grow_in_spring_and_summer() {
         let growing = chunks.iter().flat_map(|(pos, chunk)| chunk.growing.iter().map(move |g| (*pos, g.clone())));
         growing.collect::<Vec<_>>()
     };
-    sim.time = YEAR * 1.0 + AUTUMN + 0.1 * DAY;
+    sim.time = YEAR + WINTER + 1.1 * DAY;
     let autumn = later(&sim, 0.0);
-    let winter = later(&autumn, 0.5);
+    let winter = later(&autumn, 0.35);
     assert_eq!(ages(&autumn), ages(&winter));
     assert!(stages(&winter, &all).iter().all(Option::is_some));
     assert_ne!(ages(&winter), ages(&later(&winter, 0.3)));
@@ -177,14 +178,14 @@ fn woods_hold_themselves_in_check() {
 /// The leaves around the player.
 fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
     let p = sim.player.pos.floor().as_ivec3();
-    let columns = (-24..=24).flat_map(|x| (-24..=24).map(move |z| (p.x + x, p.z + z)));
+    let columns = (-16..=16).flat_map(|x| (-16..=16).map(move |z| (p.x + x, p.z + z)));
     let cells = columns.flat_map(|(x, z)| (0..160).map(move |y| IVec3::new(x, y, z)));
     cells.filter_map(|p| Some((p, sim.world.at(p).filter(|b| b.is_leaves())?))).collect()
 }
 
 /// Those of trees that grew and that were generated, even if nobody is there, but not those of trees that were felled.
 #[test]
-fn lost_leaves_grow_back_in_spring_and_summer() {
+fn lost_leaves_grow_back_while_the_soil_is_warm() {
     let mut sim = start();
     let p = sim.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 12);
@@ -192,12 +193,14 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     for (sapling, ground) in SAPLINGS.into_iter().zip(places) {
         assert!(sim.grow_at(ground, sapling, Stage::Full), "{sapling:?}");
     }
-    sim.time = AUTUMN + 0.1 * DAY;
+    sim.time = WINTER + 1.1 * DAY;
     let mut sim = later(&sim, 0.0);
-    // Those of the smallest trees nearby will be elsewhere once those are higher.
-    let all: Vec<_> = crowns(&sim).into_iter().filter(|(q, _)| q.y > p.y + 2).collect();
+    // Not of young trees around them, which get higher and have their leaves elsewhere then.
+    let near = |p: &IVec3, tree: &IVec3| (p.x - tree.x).abs().max((p.z - tree.z).abs()) <= 3;
+    let mut all = crowns(&sim);
+    all.retain(|(p, _)| places.iter().any(|tree| near(p, tree)));
     let felled = places[0];
-    let of_felled = |p: &IVec3| (p.x - felled.x).abs().max((p.z - felled.z).abs()) <= 2;
+    let of_felled = |p: &IVec3| near(p, &felled);
     for p in (2..40).map(|y| felled + IVec3::Y * y) {
         if sim.world.at(p).is_some_and(Block::is_log) {
             sim.world.set(p, Block::Air);
@@ -211,12 +214,13 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
         let bare = |p: IVec3| !sim.world.at(p).is_some_and(|b| b.is_leaves() || b.is_log());
         (still.clone().filter(|(p, _)| bare(*p)).count(), still.count())
     };
-    let winter = later(&sim, 0.4);
+    let winter = later(&sim, 0.35);
     let (bare, of) = gone(&winter, false);
-    assert!(of > 200 && bare == of, "{bare} of {of} in winter");
-    let autumn = later(&winter, 0.6);
+    assert!(of > 50 && bare == of, "{bare} of {of} in winter");
+    let autumn = later(&winter, 0.65);
     let (bare, of) = gone(&autumn, false);
-    assert!(bare * 20 <= of, "{bare} of {of} in autumn");
+    // Some get a little higher, and have theirs elsewhere now.
+    assert!(of > 50 && bare * 10 <= of, "{bare} of {of} in autumn");
     let (bare, of) = gone(&autumn, true);
     assert!(of > 20 && bare == of, "{bare} of {of} where a tree was felled");
     // It's the same for someone who stays.

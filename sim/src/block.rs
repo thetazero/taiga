@@ -1523,6 +1523,11 @@ impl Block {
         matches!(self, Block::Grass | Block::LushGrass)
     }
 
+    /// Whether it's what mushrooms grow on.
+    pub(crate) fn is_forest_floor(self) -> bool {
+        matches!(self, Block::Needles | Block::Moss | Block::Lichen)
+    }
+
     /// Whether it's dirt from a burrow.
     pub fn is_dug_out(self) -> bool {
         matches!(self, Block::Mound | Block::LooseDirt)
@@ -1616,14 +1621,14 @@ impl Block {
             || self.glow() != other.glow()
     }
 
-    /// Whether grass and trees don't grow under it, for want of daylight.
-    pub(crate) fn shades(self) -> bool {
-        self.is_solid() && !self.is_leaves() && self != Block::Glass
-    }
-
     /// Whether enough daylight gets through for crops: through leaves and snow, but not through a roof.
     pub(crate) fn lets_daylight_by(self) -> bool {
         !(self.is_opaque() || self.is_cut() || self.is_shut_trapdoor()) || self.is_snow()
+    }
+
+    /// The same for plants. Windows of rawhide and ice let light through as well.
+    pub(crate) fn lets_plants_grow_under(self) -> bool {
+        self.lets_daylight_by() || self.is_any_ice() || self.in_spruce() == Block::Window
     }
 
     /// Whether it's made of bricks, in any shape.

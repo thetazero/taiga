@@ -85,8 +85,6 @@ const SHARES: f32 = 16.0;
 pub(crate) const TURNS_UP: f32 = 24.0;
 /// Ticks between looking for those that came close.
 const COMES_TICKS: u32 = 30;
-/// Ticks between bringing what they ate elsewhere up to date, in a few chunks.
-const FORAGE_TICKS: u32 = 8;
 /// How well fed animals are if nothing else is known.
 const FED: f32 = 0.45;
 /// How far off prey smells crops, and about how long it takes to eat one, in seconds.
@@ -2434,9 +2432,6 @@ impl Sim {
             self.tick_lodges();
             self.tick_dragons(&crowd);
             self.plan_hunts(COMES_TICKS as f32 * TICK);
-        }
-        if self.ticks.is_multiple_of(FORAGE_TICKS) {
-            self.world.tick_forage();
         }
     }
 

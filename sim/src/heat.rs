@@ -472,7 +472,7 @@ impl Sim {
         let heads: Vec<_> = self.everyone().map(|p| p.player.head()).collect();
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
-        let grows = self.crops.keys().copied();
+        let grows = self.crops.keys().copied().chain(self.world.roofed_bushes()).collect::<Vec<_>>().into_iter();
         self.heat.tick(&self.world, &heads, grows, &warm, &weather, dt);
         self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
         self.warm_water();

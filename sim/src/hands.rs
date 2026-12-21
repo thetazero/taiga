@@ -1033,8 +1033,6 @@ impl Sim {
         if block.is_small_bed() {
             self.lose_eggs(pos);
         }
-        self.world.pick(pos);
-        self.picked_planted(pos);
         self.world.set(pos, left);
         self.fires.remove(&pos);
         // Rocks and sticks have come down by themselves, and nests of bees hang on trunks.
@@ -1408,9 +1406,6 @@ impl Sim {
         }
         if block.is_sapling() {
             self.world.plant(pos, block);
-        }
-        if let Some((berry, _)) = block.bush() {
-            self.grow_crop(pos, Sown::Bush(berry));
         }
         if block == Block::Beehive {
             self.put_beehive(pos);

@@ -31,8 +31,6 @@ pub(crate) const AREA: f32 = 64.0;
 /// How far around players that is, in areas.
 const KNOWN: i32 = 7;
 
-/// How many warm days the bark and twigs of a tree take to grow back.
-pub(crate) const TREE_REGROWS: f32 = 4.0;
 /// How much of what they'd need otherwise fish use up in winter, when they're sluggish.
 const SLUGGISH: f32 = 0.5;
 /// An animal finds half as much as it could when only this much of a food is left.

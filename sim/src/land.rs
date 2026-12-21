@@ -547,6 +547,11 @@ impl Land {
         self.column(x, z).map_or_else(|| self.terrain.top(x, z), |c| (c.y.into(), c.top))
     }
 
+    /// What the top of the land was made of before anyone was there. That tells how damp it is.
+    pub(crate) fn natural_top(&self, x: i32, z: i32) -> Block {
+        self.terrain.top(x, z).1
+    }
+
     pub fn ground(&self, x: i32, z: i32) -> i32 {
         self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.y.into())
     }

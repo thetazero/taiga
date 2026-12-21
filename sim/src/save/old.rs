@@ -223,18 +223,8 @@ impl Sim {
                 self.hives.push(Hive { bees, gone, flowers, ..Hive::new(p, side, honey) });
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
-            "bitten" => {
-                let (p, rest) = place(rest)?;
-                let (is_tree, age) = rest.split_once(' ')?;
-                let age = age.parse().ok().filter(|a: &f64| a.is_finite())?;
-                self.world.forage.bitten.insert(p, (is_tree == "1", age));
-            }
-            "eaten" => {
-                let (p, _) = place(rest)?;
-                let pos = ChunkPos::of_block(p.x, p.z);
-                self.world.make_chunk(pos);
-                self.world.add_taken(pos, [p]);
-            }
+            // What was eaten is gone, and others come up.
+            "eaten" => {}
             "tree" => {
                 let (ground, rest) = place(rest)?;
                 let [stage, age, name] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
@@ -245,9 +235,10 @@ impl Sim {
                 self.world.regrow(Growing { ground, species, stage, age, height: 0, most: 0 });
             }
             "tended" => {
-                let [x, z, step] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
+                // By steps of only spring and summer.
+                let [x, z, _] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };
                 let pos = ChunkPos::new(x.parse().ok()?, z.parse().ok()?);
-                self.world.tended.insert(pos, step.parse().ok()?);
+                self.world.tended.insert(pos, crate::saplings::steps(self.time));
             }
             "slot" => {
                 let (slot, rest) = rest.split_once(' ')?;
@@ -428,17 +419,22 @@ impl Sim {
             "crop" => {
                 let (p, state) = place(rest)?;
                 let [growth, chill, indoors] = numbers(&state)?[..] else { return None };
-                self.crops.insert(p, Crop { growth, chill, indoors: indoors > 0.0, lit: true, ..Crop::default() });
+                self.crops.insert(
+                    p,
+                    Crop {
+                        growth: crate::Sown::Barley.grown(growth, chill),
+                        indoors: indoors > 0.0,
+                        sky: Some(1.0),
+                        ..Crop::default()
+                    },
+                );
             }
             "winters" => self.winters = rest.parse().ok()?,
             "won" => self.won = true,
             // Saved by an older version.
             "geese" => {}
-            "grass" => self.world.grass_age = rest.parse().ok().filter(|a: &f64| a.is_finite())?,
-            "cut" => {
-                let (p, age) = place(rest)?;
-                self.world.note_cut(p, age.parse().ok()?);
-            }
+            // How long plants had been growing. By now, all that was cut or eaten has grown back.
+            "grass" | "cut" | "bitten" => {}
             "block" => {
                 let (p, name) = place(rest)?;
                 self.world.set(p, Block::named(&name)?);

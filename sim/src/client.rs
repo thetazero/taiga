@@ -1692,6 +1692,11 @@ mod tests {
     #[test]
     fn what_cannot_be_placed_after_all_is_gone_again() {
         let (mut party, who) = builder(Some(0.15));
+        // No tall grass is in the way.
+        let feet = party.pos(who as u64).floor().as_ivec3();
+        for i in 0..50 {
+            party.server.sim.world.set(feet + IVec3::new(i % 5 - 2, i / 25, i / 5 % 5 - 2), Block::Air);
+        }
         party.all[who].client.act(Action::Look { right: 0.0, up: -0.9 });
         party.play(1.0);
         let [(at, _)] = party.all[who].client.placing()[..] else { panic!("there's room for one") };
