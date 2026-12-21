@@ -1,4 +1,7 @@
 //! Whether generated rivers stay in their beds: how much land that was made dry gets wet, though nobody touched it.
+//!
+//! `floods WORLDS MINUTES THREADS`. `DAM=1` dams each river, to see that floods are found. `AT=SEED,X,Z` only looks there, and
+//! `LOADED` is how many chunks around that are loaded.
 
 use glam::IVec3;
 use std::collections::HashSet;
