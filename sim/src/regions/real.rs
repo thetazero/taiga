@@ -431,6 +431,21 @@ impl Regions {
         self.all[region].set_count(kind, count);
     }
 
+    /// How many of a kind there'd be in some chunks if they were as crowded there as where their regions aren't loaded. A
+    /// region that's all loaded counts as if it had none.
+    #[cfg(test)]
+    pub(crate) fn would_be_in(&self, kind: usize, chunks: impl Iterator<Item = ChunkPos>) -> f32 {
+        let in_chunk = |pos: ChunkPos| {
+            let i = index(pos.x, pos.z);
+            let crowded = |region: usize| match &self.all[region] {
+                all if all.real == all.size => 0.0,
+                part => part.count(kind) / part.room[kind].max(PASSING),
+            };
+            self.likes(kind, i) * self.regions_in(kind, i).into_iter().map(crowded).sum::<f32>()
+        };
+        chunks.map(in_chunk).sum()
+    }
+
     /// Those that come from other land to the edge of what's loaded in a step of `Regions`: as many as would leave it if
     /// there were as many there.
     pub fn arrivals(&mut self, is_it: impl Fn(Kind, ChunkPos) -> bool) -> Vec<Head> {

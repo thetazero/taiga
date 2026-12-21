@@ -1,4 +1,4 @@
-//! How real animals fare by the same rules as numbers: how many are born or starve, and who goes to a better region. For
+//! How real animals fare by the same rules as numbers: how many are born, and who goes to a better region. For
 //! that, those in a region that are real and those that are numbers count alike.
 
 use super::herds::{is_in_herds, middle};
@@ -7,11 +7,13 @@ use super::real::{number, swims};
 use super::{Region, Regions, SIDE, STEP, index, most};
 use crate::Flat;
 use crate::animals::Kind;
-use crate::chunk::ChunkPos;
+use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::HashMap;
 
 /// How far off a region beside one's own is looked for, in chunks.
 const FAR: i32 = 2 * SIDE;
+/// How near one is to the middle of the chunk that it wanders off to, at most, in blocks.
+const NEXT: f32 = 2.0 * SIZE as f32;
 
 /// How good some regions are for each kind, and how much more of them there'd be in a day for each there is.
 #[derive(Default)]
@@ -66,7 +68,7 @@ impl Regions {
         region
     }
 
-    /// How much more of a kind there'd be in a day where one is, for each there is: less than 0 if they starve.
+    /// How much more of a kind there'd be in a day where one is, for each there is: less than 0 if there's too little to eat.
     pub(crate) fn grows(&self, fares: &Fares, kind: Kind, at: Flat) -> Option<f32> {
         let kind = number(kind)?;
         let region = self.region_here(kind, at)?;
@@ -92,8 +94,13 @@ impl Regions {
         self.nearest_in(kind, to.0, at)
     }
 
-    /// Whether it's still better there than where one is that's on its way.
+    /// Whether one that's on its way still goes there: if it's still better than where it is, or if it's just about to get
+    /// off loaded land. If those turned back, fewer would wander off than come, and loaded land would fill up.
     pub(crate) fn goes_on(&self, fares: &Fares, kind: Kind, at: Flat, to: Flat) -> bool {
+        let there = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
+        if at.distance(to) < NEXT && !self.is_real(there) {
+            return true;
+        }
         let region = |at: Flat| number(kind).and_then(|k| self.region_here(k, at).map(|region| (k, region)));
         let Some(((kind, from), (_, to))) = region(at).zip(region(to)) else { return false };
         let good = |i: usize| fares.0.get(&i).map(|fare| fare.good[kind]);
@@ -159,6 +166,18 @@ mod tests {
         };
         assert_eq!(go(1.0), 0);
         assert!(go(0.0) > 20);
+    }
+
+    #[test]
+    fn one_that_wanders_off_loaded_land_isnt_called_back() {
+        let mut world = world(1.0);
+        let fares = world.fares(hares(5));
+        let next = Flat::new(here().x.raw() + SIZE as f32, here().z.raw());
+        assert_eq!(world.region_here(HARE, here()), world.region_here(HARE, next), "it's no better there");
+        assert!(world.goes_on(&fares, Kind::Hare, here(), next));
+        // Once that's loaded too, it isn't the edge anymore.
+        world.load(ChunkPos::of_block(next.x.floor() as i32, next.z.floor() as i32), |_| false);
+        assert!(!world.goes_on(&fares, Kind::Hare, here(), next));
     }
 
     #[test]
