@@ -688,8 +688,8 @@ pub struct Cartographer {
     pending: Option<(Drawn, f64)>,
     newest: Option<(Drawn, f64)>,
     land: Arc<Land>,
-    /// How many of the land's edits are known, and of the changes in the world's log.
-    edits: usize,
+    /// Which of the land's edits are known, and how many of the changes in the world's log.
+    edits: u64,
     log_seen: usize,
     /// The chunks that aren't drawn as they are now.
     changed: HashSet<ChunkPos>,
@@ -751,8 +751,7 @@ impl Cartographer {
     }
 
     fn notice_changes(&mut self, sim: &Sim) {
-        let edits = self.land.edits_unless_busy(self.edits);
-        self.edits += edits.len();
+        let edits = self.land.edits_unless_busy(&mut self.edits);
         self.changed.extend(edits);
         // The land doesn't tell what's frozen. That's also news where a chunk has just been loaded, which is logged at its
         // bottom.
@@ -1253,7 +1252,8 @@ mod tests {
         assert!(sheet.is_wet(far), "it's {}", sheet.at(far));
 
         // Ice comes and goes without any land changing.
-        let edits = client.world.land.edits(0).len();
+        let mut known = 0;
+        client.world.land.edits(&mut known);
         for (block, is_frozen) in [(Block::ThickIce, true), (Block::Water, false)] {
             sim.world.set(far, block);
             assert_eq!(sim.world.at(far), Some(block));
@@ -1261,7 +1261,7 @@ mod tests {
             sheet.catch_up(&client);
             assert_eq!(sheet.is_wet(far), !is_frozen, "it's {}", sheet.at(far));
         }
-        assert_eq!(client.world.land.edits(0).len(), edits);
+        assert!(client.world.land.edits(&mut known).is_empty());
 
         // Drained, its bottom is seen again.
         basin(ground).for_each(|p| sim.world.set(p, Block::Air));

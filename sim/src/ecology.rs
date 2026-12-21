@@ -230,8 +230,8 @@ pub(crate) struct Around<'a> {
 
 pub struct Ecology {
     land: Arc<Land>,
-    /// How many of its edits are known.
-    edits: usize,
+    /// Which of its edits are known: see `Land::edits`.
+    edits: u64,
     /// When the last step was.
     pub(crate) time: Option<f64>,
     /// The land that a player was near, whose lodges are known.
@@ -314,10 +314,9 @@ impl Ecology {
 
     /// Find out what the land is like now where it changed.
     fn notice_edits(&mut self) {
-        let edits = self.land.edits(self.edits);
-        self.edits += edits.len();
-        for pos in edits.iter().collect::<HashSet<_>>() {
-            self.lodges.notice_edit(&self.land, *pos);
+        let edits = self.land.edits(&mut self.edits);
+        for &pos in &edits {
+            self.lodges.notice_edit(&self.land, pos);
         }
         let middle = |v: i32| (v * SIZE + SIZE / 2) as f32;
         let changed: HashSet<_> =
