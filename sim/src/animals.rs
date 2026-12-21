@@ -658,6 +658,9 @@ pub struct Animal {
     pub(crate) flees_from: Point,
     /// Whom a wolf, bear or dragon is angry at.
     pub(crate) foe: Option<Foe>,
+    /// Whom a predator is hunting. See `Animal::tracks`.
+    #[serde(skip)]
+    pub(crate) hunts: Option<Who>,
     stamina: f32,
     /// What it's about to eat, and whether that's a tree.
     meal: Option<(IVec3, bool)>,
@@ -883,6 +886,7 @@ impl Animal {
             warned_of: None,
             flees_from: pos,
             foe: None,
+            hunts: None,
             stamina: STAMINA,
             meal: None,
             grazed: 0.0,
@@ -2094,12 +2098,13 @@ impl Sim {
             let fires: Vec<_> = self.burning().collect();
             near.retain(|p| fires.iter().all(|f| f.distance(p.seen_at) >= FEARS_FIRE));
         }
+        let hunted = hunter.hunts.take();
         if near.is_empty() {
             return None;
         }
         let cell = |at: Point| if swims { at.floor().as_ivec3() } else { self.world.cell_under(at) };
         let noticed: Vec<_> = match hunter.looks_again(Aim::Prey, self.ticks) {
-            true => near.iter().filter(|p| hunter.notices(p)).map(|p| cell(p.seen_at)).collect(),
+            true => near.iter().filter(|p| hunter.tracks(p, hunted)).map(|p| cell(p.seen_at)).collect(),
             false => Vec::new(),
         };
         let goals = || noticed.into_iter().collect();
@@ -2111,22 +2116,23 @@ impl Sim {
         // It has moved on a bit since.
         let end = paths::center(hunter.route.as_ref()?.end()?);
         let nearest = near.into_iter().min_by(|a, b| a.seen_at.distance(end).total_cmp(&b.seen_at.distance(end)))?;
+        hunter.hunts = Some(nearest.who);
         Some((nearest.index?, nearest.seen_at))
     }
 
     /// Whom a predator is after, of some prey and `others`, of whom it's after players: the closest that it notices.
     fn quarry_of(&self, hunter: &mut Animal, prey: &[Creature], others: &[Creature]) -> Option<Quarry> {
         let players = others.iter().filter(|c| c.as_player().is_some());
-        let noticed = players.filter(|c| hunter.notices(c));
+        let noticed = players.filter(|c| hunter.tracks(c, hunter.hunts));
         let far = |c: &Creature| c.seen_at.distance(hunter.middle());
         let player = noticed.map(|c| (c, far(c))).min_by(|a, b| a.1.total_cmp(&b.1));
         let nearest = self.prey_in_reach(hunter, prey, player.map_or(f32::INFINITY, |p| p.1));
-        nearest.map(|(i, at)| Quarry::prey(i, at)).or(player.map(|(c, _)| Quarry {
-            who: Some(Target::of(*c)),
-            aim: Aim::Player,
-            at: c.pos,
-            seen_at: c.seen_at,
-        }))
+        if let Some((i, at)) = nearest {
+            return Some(Quarry::prey(i, at));
+        }
+        let (c, _) = player?;
+        hunter.hunts = Some(c.who);
+        Some(Quarry { who: Some(Target::of(*c)), aim: Aim::Player, at: c.pos, seen_at: c.seen_at })
     }
 
     /// Returns which animal it bit, if it did.

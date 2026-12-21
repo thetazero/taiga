@@ -64,14 +64,18 @@ impl World {
 }
 
 impl Sim {
-    /// The nearest prey that a bird of prey notices, unless a player is close to it.
-    fn quarry(&self, bird: &Animal, prey: &[Creature]) -> Option<(usize, Point)> {
+    /// The nearest prey that a bird of prey notices and gets straight at, unless a player is close to it.
+    fn quarry(&self, bird: &mut Animal, prey: &[Creature]) -> Option<(usize, Point)> {
         let from = bird.middle();
         let players = self.positions_up();
         let is_shunned = |at: Point| players.iter().any(|p| p.distance(at) <= SHUNS_PLAYER);
         let far = |p: &Creature| p.seen_at.distance(from);
-        let noticed = prey.iter().filter(|p| far(p) < HUNTS && bird.notices(p) && !is_shunned(p.seen_at));
-        let nearest = noticed.min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let noticed = prey.iter().filter(|p| far(p) < HUNTS && bird.tracks(p, bird.hunts) && !is_shunned(p.seen_at));
+        // Or it would wait for what's behind a wall or under the ground.
+        let in_reach = noticed.filter(|p| self.world.is_open(from, p.seen_at, (0.0, 0.0)));
+        let nearest = in_reach.min_by(|a, b| far(a).total_cmp(&far(b)));
+        bird.hunts = nearest.map(|p| p.who);
+        let nearest = nearest?;
         Some((nearest.index?, nearest.seen_at))
     }
 
