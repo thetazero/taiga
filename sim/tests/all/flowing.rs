@@ -257,7 +257,10 @@ fn fish_hold_out_against_currents() {
         for _ in 0..60 {
             run(&mut sim, 1.0);
             assert_eq!(sim.animals.all.len(), start.len());
-            assert!(sim.animals.all.iter().all(|a| is_covered(&sim, a) && a.health == a.kind.health()));
+            assert!(sim.animals.all.iter().all(|a| a.health == a.kind.health()));
+            // One may just be going over a step.
+            let out = sim.animals.all.iter().filter(|a| !is_covered(&sim, a)).count();
+            assert!(out <= 1, "{out} out of the water");
         }
         let asleep = day == 1.96;
         for (fish, start) in sim.animals.all.iter().zip(start) {

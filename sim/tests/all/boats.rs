@@ -12,6 +12,11 @@ const CRATE: Item = Item::Block(Block::Crate);
 
 /// Flat ground, with the player on it, looking along -z to a pool that starts right at `middle`.
 fn shore() -> (Sim, IVec3) {
+    shore_with(|_, _| false)
+}
+
+/// The same, but with dirt wherever this is so, given a z and y from `middle`.
+fn shore_with(is_dirt: impl Fn(i32, i32) -> bool) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
@@ -20,6 +25,7 @@ fn shore() -> (Sim, IVec3) {
         for y in -5..12 {
             let is_pool = x.abs() <= 12 && (-32..=0).contains(&z);
             let block = match y {
+                y if is_dirt(z, y) => Block::Dirt,
                 y if y >= 0 => Block::Air,
                 -3..=-1 if is_pool => Block::Water,
                 _ => Block::Dirt,
@@ -701,15 +707,15 @@ fn rats_swim_to_food_from_a_bank() {
 /// How far out the boat is, and how high the bank.
 fn rats_swim(out: f32, bank: i32) {
     let grain = crate_of_grain();
-    let (mut sim, middle) = shore();
+    // It's shallow, so that rats could also dig their way under the water.
+    let is_dirt = |z: i32, y: i32| if z > 0 { y < bank } else { z >= -9 && y < -1 };
+    let (mut sim, middle) = shore_with(is_dirt);
     sim.time = 23.0 / 24.0 * DAY;
     let cells = |z: std::ops::RangeInclusive<i32>, y: std::ops::Range<i32>| -> Vec<_> {
         let columns = (-14..=14).flat_map(|x| z.clone().map(move |z| (x, z)));
         columns.flat_map(|(x, z)| y.clone().map(move |y| middle + IVec3::new(x, y, z))).collect()
     };
-    // It's shallow, so that rats could also dig their way under the water.
     let ground = [cells(1..=16, -5..bank), cells(-9..=0, -5..-1)].concat();
-    ground.iter().for_each(|p| sim.world.set(*p, Block::Dirt));
     sim.player = Player::at(middle.as_vec3() + Vec3::new(-11.0, bank as f32, 15.0));
     let mut boat = built(&[1; 5], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.3, -2.0 - out));
     boat.sections[2].room[0].clone_from(&grain);
