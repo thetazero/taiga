@@ -29,15 +29,21 @@ const SUN_HEAT: f32 = 50.0;
 const AIR_LETS_BY: f32 = 0.7;
 /// How high it has to be, as the sine of that, for there to be any to speak of.
 const LOWEST: f32 = 0.1;
-/// How much of it glass, ice and windows of rawhide let through.
-const GLASS_LETS_BY: f32 = 0.8;
-const ICE_LETS_BY: f32 = 0.4;
-const WINDOW_LETS_BY: f32 = 0.5;
-/// How much of it snow, bare ice and windows take in. Glass takes in none, and anything else all. What's neither taken in
-/// nor let through is reflected.
+/// How much of it snow takes in. It reflects the rest.
 pub(crate) const SNOW_TAKES: f32 = 0.2;
-pub(crate) const ICE_TAKES: f32 = 0.5;
-const WINDOW_TAKES: f32 = 0.2;
+
+/// How much of it something that's clear lets through and takes in. The rest is reflected.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Pane {
+    lets_by: f32,
+    pub takes: f32,
+}
+
+const GLASS: Pane = Pane { lets_by: 0.8, takes: 0.0 };
+pub(crate) const ICE: Pane = Pane { lets_by: 0.4, takes: 0.5 };
+/// Of rawhide.
+const WINDOW: Pane = Pane { lets_by: 0.5, takes: 0.2 };
+
 /// How much higher than something what keeps the sun off it can be, in blocks, and how far away.
 const SHADE_HEIGHT: f32 = 40.0;
 const SHADE_REACH: f32 = 128.0;
@@ -79,34 +85,19 @@ pub(crate) fn feels_like(heat: f32) -> f32 {
     heat * AIR_RESISTANCE
 }
 
-/// How much of the sun's heat a block takes in.
-fn takes(block: Block) -> f32 {
+/// What a block that lets only a part of the sun's heat through is. Those next to each other are one piece.
+fn pane(block: Block) -> Option<Pane> {
     match block {
-        _ if block.is_snow() => SNOW_TAKES,
-        _ if block.is_any_ice() => ICE_TAKES,
-        _ if block.in_spruce() == Block::Window => WINDOW_TAKES,
-        Block::Glass => 0.0,
-        _ => 1.0,
+        _ if block.is_any_ice() => Some(ICE),
+        _ if block.in_spruce() == Block::Window => Some(WINDOW),
+        Block::Glass => Some(GLASS),
+        _ => None,
     }
 }
 
 /// How much of the sun's heat gets through a block.
 fn lets_by(block: Block) -> f32 {
-    match block {
-        _ if !block.lets_daylight_by() => 0.0,
-        _ if block.is_any_ice() => ICE_LETS_BY,
-        _ if block.in_spruce() == Block::Window => WINDOW_LETS_BY,
-        Block::Glass => GLASS_LETS_BY,
-        _ => 1.0,
-    }
-}
-
-/// What a block that lets only a part of the sun's heat through is made of. Those next to each other are one piece.
-fn pane(block: Block) -> Option<Block> {
-    match block {
-        _ if block.is_any_ice() => Some(Block::Ice),
-        _ => Some(block.in_spruce()).filter(|b| matches!(b, Block::Window | Block::Glass)),
-    }
+    pane(block).map_or(if block.lets_daylight_by() { 1.0 } else { 0.0 }, |pane| pane.lets_by)
 }
 
 /// How far back towards the sun there could be something that keeps it out.
@@ -135,14 +126,14 @@ pub(crate) fn shines_on(
             continue;
         }
         let Some(hit) = hit_by(world, &step, block, from, direction) else { continue };
-        if hit.snow || pane.is_none() {
-            let takes = if hit.snow { SNOW_TAKES } else { takes(block) };
+        let Some(clear) = pane.filter(|_| !hit.snow) else {
+            let takes = if hit.snow || block.is_snow() { SNOW_TAKES } else { 1.0 };
             catch(hit, left * takes);
             return 0.0;
-        }
+        };
         if pane != before {
-            catch(hit, left * takes(block));
-            left *= lets_by(block);
+            catch(hit, left * clear.takes);
+            left *= clear.lets_by;
         }
     }
     left
@@ -254,7 +245,7 @@ mod tests {
     fn no_block_makes_more_of_the_heat_and_only_what_lets_daylight_by_lets_it_through() {
         for &block in Block::ALL {
             assert_eq!(lets_by(block) > 0.0, block.lets_daylight_by(), "{block:?}");
-            assert!(pane(block).is_none() || lets_by(block) + takes(block) <= 1.0, "{block:?}");
+            assert!(pane(block).is_none_or(|pane| pane.lets_by + pane.takes <= 1.0), "{block:?}");
         }
     }
 
@@ -269,9 +260,9 @@ mod tests {
             world.open_to_sun(p)
         };
         assert_eq!(under(&[]), 1.0);
-        assert_eq!(under(&[Block::Glass, Block::Glass]), GLASS_LETS_BY);
-        assert_eq!(under(&[Block::Glass, Block::Air, Block::Glass]), GLASS_LETS_BY * GLASS_LETS_BY);
-        assert_eq!(under(&[Block::IceBlock, Block::Window]), ICE_LETS_BY * WINDOW_LETS_BY);
+        assert_eq!(under(&[Block::Glass, Block::Glass]), GLASS.lets_by);
+        assert_eq!(under(&[Block::Glass, Block::Air, Block::Glass]), GLASS.lets_by * GLASS.lets_by);
+        assert_eq!(under(&[Block::IceBlock, Block::Window]), ICE.lets_by * WINDOW.lets_by);
         assert_eq!(under(&[Block::PackedSnow]), 1.0);
         assert_eq!(under(&[Block::Air, Block::PackedSnow]), 0.0);
     }

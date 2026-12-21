@@ -77,7 +77,7 @@ impl Water {
         let takes = match () {
             _ if self.ice == 0.0 => 1.0,
             _ if snow > 0.0 => sun::SNOW_TAKES,
-            _ => sun::ICE_TAKES,
+            _ => sun::ICE.takes,
         };
         let over = air + sun::feels_like(sun * takes);
         // It's only thicker than a block if the player made it that.
@@ -316,7 +316,7 @@ impl Sim {
                 let air = outdoors.filter(|_| !indoors).unwrap_or_else(now);
                 let snow = block.lying_snow().map_or(0.0, |s| f32::from(s.0));
                 let sun = if *side == IVec3::Y { then.map_or_else(sun_now, |t| t.1) } else { 0.0 };
-                let over = air + sun::feels_like(sun * if snow > 0.0 { sun::SNOW_TAKES } else { sun::ICE_TAKES });
+                let over = air + sun::feels_like(sun * if snow > 0.0 { sun::SNOW_TAKES } else { sun::ICE.takes });
                 let thaws = !indoors && over > 0.0 && *side == IVec3::Y && self.world.open_to_sun(p) > 0.0;
                 over * passes(inside, if thaws { thawing(snow) } else { under_snow(snow) })
             } else {
