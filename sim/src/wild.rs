@@ -216,10 +216,10 @@ impl World {
         let Some(Top { p: ground, roofed }) = self.wild_top(x, z) else { return false };
         let p = ground + IVec3::Y;
         let (Some(on), Some(here)) = (self.at(ground), self.at(p)) else { return false };
-        let sky = Some(canopy.open(p));
+        // How light it is takes a while to tell, and is only needed if it would grow in the best light.
         let grows = |days: f32, needs: &Needs| {
-            let light = needs.light.of(sky);
-            light > 0.0 && happens(chance, warm, days / light)
+            let light = || needs.light.of(Some(canopy.open(p)));
+            chance < by(warm.1, days) && happens(chance, warm, days / light().max(f32::MIN_POSITIVE))
         };
         if let Some(stage) = here.grass_stage().filter(|&stage| stage < grass::STAGES) {
             let above = self.at(p + IVec3::Y);
@@ -239,6 +239,10 @@ impl World {
         {
             self.put(p, berry.bush(true));
             return true;
+        }
+        // Nothing spreads quicker than grass.
+        if chance >= by(warm.1, grass::STAGE_DAYS) {
+            return false;
         }
         let Some(spreads) = self.spreads_onto(ground, on, here) else { return false };
         let grown = if spreads.is_grassy() {
