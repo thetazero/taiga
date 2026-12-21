@@ -337,7 +337,8 @@ mod tests {
         assert!(sim.animals.all[0].food > 0.3);
         sim.animals.all.clear();
         sim.world.let_grow(4.0);
-        (0..1000).for_each(|_| sim.world.tick_forage());
-        assert_eq!(sim.world.at(at), Some(Block::CaveFungus));
+        let others =
+            (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-8..8).map(move |y| at + IVec3::new(x, y, z))));
+        assert!(others.filter(|&p| sim.world.at(p) == Some(Block::CaveFungus)).count() > 0, "there are others");
     }
 }

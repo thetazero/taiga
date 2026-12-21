@@ -87,22 +87,11 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
-        /// From before all plants grew alike: by how long grass had been growing.
-        cut: Vec<(u32, f64)>,
-        taken: Vec<u32>,
-        /// What grows back in each of `taken`, by its number in `names`.
-        grows_back: Vec<u16>,
-        /// When each of `taken` was eaten or picked, if anyone was there.
-        taken_at: Vec<Option<f64>>,
-        /// How far along each of `taken` was then, for how long there was frost, and whether it's in a room.
-        taken_grown: Vec<(f32, f32, bool)>,
-        /// When trees lost their bark.
-        bark: Vec<(u32, f64)>,
+        /// Trees without bark.
+        stripped: Vec<u32>,
         /// All trees, and saplings. Older saves only have those that grew.
         growing: Vec<Growing>,
         tended: Option<i64>,
-        /// When grass was cut, and whether it was a sprout then.
-        cuts: Vec<(u32, (f64, bool))>,
         /// When its trees were last brought up to date, in steps of half a day. `tended` is from when those were only of
         /// spring and summer.
         trees_at: Option<i64>,
@@ -351,7 +340,7 @@ saved! {
     }
     Egg { warmed: f64, cold: f64, tame: bool, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
-    /// From before that was kept with chunks: see `Chunk::taken_at`.
+    /// From before that was kept with chunks: see `Chunk::stripped`.
     Bitten { at: IVec3, is_tree: bool, age: f64, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }

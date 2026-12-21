@@ -716,16 +716,13 @@ mod tests {
             ("animal beds", world.animal_beds.iter().any(is_in)),
             ("turners", world.turners.places().any(is_in)),
             ("forage", forage.grows_in(pos)),
-            ("stripped", forage.stripped.contains_key(&pos)),
         ];
         let of_saved = [
             ("buried", world.buried.contains_key(&pos)),
             ("fills", world.fills.contains_key(&pos)),
             ("snowed", world.snowed.contains_key(&pos)),
             ("waters", world.waters.contains_key(&pos)),
-            ("cut grass", world.cut_grass.contains_key(&pos)),
-            ("taken", forage.taken.contains_key(&pos)),
-            ("bark", forage.bark.contains_key(&pos)),
+            ("stripped", forage.stripped.contains_key(&pos)),
             ("tended", world.tended.contains_key(&pos)),
         ];
         let known = |all: &[(&'static str, bool)]| all.iter().filter(|(_, is)| *is).map(|(name, _)| *name).collect();
@@ -742,14 +739,14 @@ mod tests {
             set.insert(pos);
         }
         world.windswept.insert(pos, PlaceSet::default());
+        world.grown.insert(pos, 0.0);
         world.grounds.insert(pos, Ground::default());
         world.soils.insert(pos, Default::default());
-        world.forage.bark.or_default(pos).insert(p, 0.0);
+        world.forage.stripped.or_default(pos).insert(p);
         world.buried.or_default(pos);
         world.fills.or_default(pos);
         world.snowed.insert(pos, 0.0);
         world.waters.or_default(pos);
-        world.cut_grass.or_default(pos);
         world.tended.insert(pos, 0);
     }
 
@@ -759,7 +756,7 @@ mod tests {
         go(&mut world, HERE);
         know_all(&mut world, HERE);
         let [of_loaded, of_saved] = known_of(&world, HERE);
-        assert_eq!((of_loaded.len(), of_saved.len()), (10, 7), "{of_loaded:?} {of_saved:?}");
+        assert_eq!((of_loaded.len(), of_saved.len()), (9, 6), "{of_loaded:?} {of_saved:?}");
         go(&mut world, AWAY);
         assert_eq!(known_of(&world, HERE), [vec![], of_saved]);
         // What's in it is found again.

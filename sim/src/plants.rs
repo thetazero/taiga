@@ -1,7 +1,7 @@
 //! How plants grow: all of them by one rule, `Needs::speed`, and a table of what each needs. It goes by how warm the soil is,
 //! how much daylight there is, and how well the ground suits them. What's scarcest holds them back.
 //!
-//! Nothing here knows the season, or whether someone planted it.
+//! Nothing here knows the season, or whether someone planted it. What's wild grows by chance, see `wild`, and crops steadily.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::warmth;
@@ -13,15 +13,6 @@ const WARM: f32 = 2.0;
 /// How many degrees under that is a hard frost for it, and for how many seconds it has to last.
 const FROST: f32 = 3.0;
 pub const FREEZES: f32 = 2.0 / 24.0 * DAY as f32;
-
-/// What a hard frost does to a plant.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Frost {
-    Rests,
-    /// It starts over.
-    DiesBack,
-    Dies,
-}
 
 /// The daylight that a plant needs.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -36,16 +27,16 @@ pub(crate) enum Light {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Needs {
-    /// How many days it takes to grow, if it has all it needs.
+    /// How many days it takes to grow, if it has all it needs: on average, if that's by chance. For what comes up by itself,
+    /// that's how long it takes in a spot where nothing else would.
     pub days: f32,
     /// How cold the soil is when it stops growing, in °C.
     pub stops: f32,
     pub light: Light,
-    pub frost: Frost,
 }
 
-const fn needs(days: f32, stops: f32, light: Light, frost: Frost) -> Needs {
-    Needs { days, stops, light, frost }
+const fn needs(days: f32, stops: f32, light: Light) -> Needs {
+    Needs { days, stops, light }
 }
 
 /// Where what grows wild stops, where the player starts. In colder places, it's hardier: by this many degrees for each that
@@ -53,21 +44,26 @@ const fn needs(days: f32, stops: f32, light: Light, frost: Frost) -> Needs {
 const HARDY: f32 = -5.0;
 const HARDIER: f32 = 0.8;
 
-pub(crate) const GRASS: Needs = needs(1.25, HARDY, Light::Sky(0.0, 0.5), Frost::DiesBack);
-pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25), Frost::DiesBack);
-pub(crate) const MUSHROOMS: Needs = needs(3.0, HARDY, Light::Shade, Frost::DiesBack);
-pub(crate) const REEDS: Needs = needs(4.0, HARDY, Light::Sky(0.0, 0.25), Frost::Rests);
-pub(crate) const MOSS: Needs = needs(3.0, HARDY, Light::Shade, Frost::Rests);
+/// What comes up by itself. It's warm enough for about 12 days a year where the player starts, and most of it is gone after
+/// each winter.
+pub(crate) const GRASS: Needs = needs(4.0, HARDY, Light::Sky(0.0, 0.5));
+pub(crate) const MUSHROOMS: Needs = needs(6.0, HARDY, Light::Shade);
+/// And shrubs and sedge. They stand for years.
+pub(crate) const REEDS: Needs = needs(12.0, HARDY, Light::Sky(0.0, 0.25));
+pub(crate) const FUNGI: Needs = needs(12.0, HARDY, Light::Dark);
+/// How long it takes to spread by a block.
+pub(crate) const MOSS: Needs = needs(3.0, HARDY, Light::Shade);
+/// What comes back on what stays.
+pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25));
+pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade);
+/// It takes two of those years.
+pub(crate) const TREE: Needs = needs(24.0, HARDY, Light::Sky(0.45, 0.75));
 pub(crate) const TURNIP: Needs = crop(1.5);
 pub(crate) const BARLEY: Needs = crop(2.0);
 pub(crate) const CABBAGE: Needs = crop(2.5);
-/// It's warm enough for these for about 12 days a year where the player starts.
-pub(crate) const TREE: Needs = needs(24.0, HARDY, Light::Sky(0.45, 0.75), Frost::Rests);
-pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade, Frost::Rests);
-pub(crate) const FUNGI: Needs = needs(3.0, HARDY, Light::Dark, Frost::Rests);
 
 const fn crop(days: f32) -> Needs {
-    needs(days, 0.0, Light::Sky(0.0, 0.75), Frost::Dies)
+    needs(days, 0.0, Light::Sky(0.0, 0.75))
 }
 
 impl Light {
@@ -113,7 +109,7 @@ impl Needs {
     }
 }
 
-/// How far along a plant is.
+/// How far along a crop is.
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 pub struct Growth {
     /// 0 to 1.
@@ -123,20 +119,17 @@ pub struct Growth {
 }
 
 impl Growth {
-    pub(crate) fn is_dead(&self, needs: &Needs) -> bool {
-        needs.frost == Frost::Dies && self.chill >= FREEZES
+    pub(crate) fn is_dead(&self) -> bool {
+        self.chill >= FREEZES
     }
 
     /// Let some seconds pass, in which the soil was this warm.
     pub(crate) fn pass(&mut self, needs: &Needs, soil: f32, sky: Option<f32>, fit: f32, seconds: f32) {
-        if self.is_dead(needs) {
+        if self.is_dead() {
             return;
         }
         if needs.is_frost(soil) {
             self.chill = (self.chill + seconds).min(FREEZES);
-            if self.chill >= FREEZES && needs.frost == Frost::DiesBack {
-                self.grown = 0.0;
-            }
             return;
         }
         self.chill = (self.chill - seconds).max(0.0);
@@ -236,20 +229,9 @@ mod tests {
         assert_eq!(after(BARLEY, -1.0, OPEN, 9.0), Growth::default());
         assert!(after(BARLEY, 5.0, OPEN, 2.01).grown >= 1.0);
         let mut frozen = after(BARLEY, -4.0, OPEN, 0.1);
-        assert!(frozen.is_dead(&BARLEY));
+        assert!(frozen.is_dead());
         frozen.pass(&BARLEY, 9.0, OPEN, 1.0, DAY as f32);
-        assert!(frozen.is_dead(&BARLEY) && frozen.grown == 0.0);
-    }
-
-    #[test]
-    fn a_hard_frost_takes_berries_but_not_reeds() {
-        for (needs, left) in [(BERRIES, 0.0), (REEDS, 1.0)] {
-            let mut growth = Growth { grown: 1.0, chill: 0.0 };
-            growth.pass(&needs, -9.0, OPEN, 1.0, FREEZES);
-            assert_eq!(growth.grown, left);
-            growth.pass(&needs, 5.0, OPEN, 1.0, needs.days * DAY as f32 + 1.0);
-            assert_eq!(growth, Growth { grown: 1.0, chill: 0.0 });
-        }
+        assert!(frozen.is_dead() && frozen.grown == 0.0);
     }
 
     #[test]

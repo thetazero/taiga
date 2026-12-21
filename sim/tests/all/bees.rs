@@ -131,7 +131,7 @@ fn flowers_bloom_in_the_warm_seasons() {
         }
         wait(&mut sim, 5.0);
         let p = sim.player.pos.floor().as_ivec3();
-        let near = || -24..24;
+        let near = || -14..14;
         let all = near().flat_map(|x| near().flat_map(move |z| (-4..6).map(move |y| p + IVec3::new(x, y, z))));
         all.filter(|&p| sim.world.at(p).is_some_and(Block::is_flower)).count()
     };
@@ -153,9 +153,8 @@ fn built(time: f64, flowers: i32) -> (Sim, IVec3) {
     click(&mut sim);
     let p = sim.hives.iter().find(|h| h.is_built()).expect("it was built").place;
     assert_eq!((sim.world.at(p), sim.inventory.count(Item::Block(Block::Beehive))), (Some(Block::Beehive), 0));
-    let seed = sim.world.seed();
     let near = (-14..=14).flat_map(|x| (-14..=14).map(move |z| feet + IVec3::new(x, 0, z)));
-    let blooms = near.filter(|f| taiga_sim::flowers::flower(seed, f.x, f.z).is_some() && f.x != p.x);
+    let blooms = near.filter(|f| f.x != p.x);
     for f in blooms.take(flowers as usize).collect::<Vec<_>>() {
         sim.world.set(f, Block::Buttercup);
     }

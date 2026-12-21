@@ -3,7 +3,7 @@
 
 use crate::chunk::ChunkPos;
 use crate::climate::YEAR;
-use crate::plants::{Growth, Needs};
+use crate::plants::{FREEZES, Needs};
 use crate::snow::Past;
 use crate::{DAY, World};
 use std::collections::VecDeque;
@@ -76,30 +76,36 @@ impl Soils {
         if all > 0.0 { warm / all } else { 0.0 }
     }
 
-    /// When something that began to grow at some time was full-grown, if it's by now. Frost doesn't matter.
-    pub fn done(&self, from: f64, needs: &Needs, sky: Option<f32>) -> Option<f64> {
-        let mut left = needs.days * DAY as f32;
+    /// For how many days it was as warm as a plant needs between two times, counting less warm ones for less.
+    pub fn warm(&self, from: f64, to: f64, needs: &Needs) -> f32 {
         let first = self.spans.partition_point(|span| span.ended <= from);
-        self.spans.range(first..).find_map(|span| {
-            let seconds = span.seconds.min((span.ended - from) as f32);
-            let speed = needs.speed(span.soil, sky, 1.0);
-            let more = speed * seconds;
-            if more < left || speed <= 0.0 {
-                left -= more;
-                return None;
-            }
-            Some(span.ended - f64::from(seconds - left / speed))
-        })
+        let during = self.spans.range(first..).map(|span| {
+            let began = (span.ended - f64::from(span.seconds)).max(from);
+            (span.ended.min(to) - began).max(0.0) as f32 * needs.warmth(span.soil)
+        });
+        during.sum::<f32>() / DAY as f32
     }
 
-    /// What becomes of a plant that was this far along at some time.
-    pub fn grow(&self, mut growth: Growth, from: f64, needs: &Needs, sky: Option<f32>, fit: f32) -> Growth {
-        let first = self.spans.partition_point(|span| span.ended <= from);
+    /// Whether there was a hard frost between two times: whether it had lasted long enough at any time then.
+    pub fn froze(&self, from: f64, to: f64, needs: &Needs) -> bool {
+        let first = self.spans.partition_point(|span| span.ended <= from - f64::from(FREEZES));
+        let mut chill = 0.0;
         for span in self.spans.range(first..) {
-            let seconds = span.seconds.min((span.ended - from) as f32);
-            growth.pass(needs, span.soil, sky, fit, seconds);
+            let began = span.ended - f64::from(span.seconds);
+            if began >= to {
+                return false;
+            }
+            if !needs.is_frost(span.soil) {
+                chill = 0.0;
+                continue;
+            }
+            let lasted = began + f64::from((FREEZES - chill).max(0.0));
+            chill += span.seconds;
+            if chill >= FREEZES && lasted.max(began) < to && span.ended > from {
+                return true;
+            }
         }
-        growth
+        false
     }
 }
 
@@ -120,27 +126,25 @@ impl World {
         }
     }
 
-    /// Have there be a hard frost just now for what grows on loaded land, and nothing else.
+    /// Have there be a hard frost for what grows on loaded land, and nothing else.
     #[cfg(test)]
     pub(crate) fn let_freeze(&mut self) {
-        let span = Span { ended: self.time, seconds: 2.0 * crate::plants::FREEZES, soil: -30.0 };
-        self.soils.values_mut().for_each(|soils| soils.spans.push_back(span));
+        self.let_pass(2.0 * f64::from(FREEZES), -30.0);
     }
 
     /// Have so many warm days pass for what grows on loaded land, and nothing else. For tests and screenshots.
     pub fn let_grow(&mut self, days: f32) {
-        let seconds = f64::from(days) * DAY;
+        self.let_pass(f64::from(days) * DAY, 10.0);
+    }
+
+    fn let_pass(&mut self, seconds: f64, soil: f32) {
         for soils in self.soils.values_mut() {
             soils.spans.iter_mut().for_each(|span| span.ended -= seconds);
-            soils.spans.push_back(Span { ended: self.time, seconds: seconds as f32, soil: 10.0 });
+            soils.spans.push_back(Span { ended: self.time, seconds: seconds as f32, soil });
             soils.began -= seconds;
         }
-        let chunks: Vec<_> = self.cut_grass.keys().copied().collect();
-        for pos in chunks {
-            self.cut_grass.or_default(pos).values_mut().for_each(|cut| cut.at -= seconds);
-        }
-        self.forage.let_grow(seconds);
-        self.grown.values_mut().for_each(|last| *last = f64::NEG_INFINITY);
+        let since: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, last - seconds)).collect();
+        since.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last));
     }
 
     /// Note how warm the soil in a chunk is by now, on average, or as warm as it was if that isn't known yet.
@@ -164,32 +168,26 @@ impl World {
 mod tests {
     use super::*;
     use crate::made;
-    use crate::plants::{BERRIES, REEDS};
+    use crate::plants::GRASS;
 
     #[test]
-    fn plants_grow_only_since_they_began() {
+    fn it_is_known_how_long_it_was_warm_between_any_times() {
         let mut soils = Soils::default();
-        (0..=100).for_each(|i| soils.pass(f64::from(i) * 30.0, 10.0));
-        let grown = |from: f64| soils.grow(Growth::default(), from, &REEDS, Some(1.0), 1.0).grown;
-        let seconds = REEDS.days * DAY as f32;
-        assert!((grown(0.0) * seconds - 3000.0).abs() < 1.0, "{}", grown(0.0) * seconds);
-        assert!((grown(2000.0) * seconds - 1000.0).abs() < 1.0, "{}", grown(2000.0) * seconds);
-        assert_eq!(grown(3000.0), 0.0);
-        let short = Needs { days: 500.0 / DAY as f32, ..REEDS };
-        let done = |from: f64| soils.done(from, &short, Some(1.0));
-        assert!(done(1010.0).is_some_and(|t| (t - 1510.0).abs() < 1.0), "{:?}", done(1010.0));
-        assert_eq!(done(2600.0), None);
+        (0..=100).for_each(|i| soils.pass(f64::from(i) * 30.0, if i > 50 { 10.0 } else { -4.0 }));
+        let seconds = |from: f64, to: f64| soils.warm(from, to, &GRASS) * DAY as f32;
+        assert!((seconds(1600.0, 2600.0) - 1000.0).abs() < 1.0, "{}", seconds(1600.0, 2600.0));
+        assert!((seconds(0.0, 1400.0) - 700.0).abs() < 1.0, "half as warm as it needs: {}", seconds(0.0, 1400.0));
+        assert_eq!(seconds(3000.0, 9000.0), 0.0);
         assert!(soils.spans.len() <= 51, "{}", soils.spans.len());
     }
 
     #[test]
-    fn what_froze_while_away_starts_over() {
-        let soil: Vec<f32> = [-20.0, 5.0].into_iter().flat_map(|t| [t; 24]).collect();
-        let soils = Soils::from_past(soil.into_iter(), 60.0, 48.0 * 60.0);
-        let ripe = Growth { grown: 1.0, chill: 0.0 };
-        let berries = soils.grow(ripe, 0.0, &BERRIES, Some(1.0), 1.0).grown;
-        assert!((berries - 0.5).abs() < 0.01, "a day and a half of three: {berries}");
-        assert_eq!(soils.grow(ripe, 0.0, &REEDS, Some(1.0), 1.0).grown, 1.0);
+    fn a_hard_frost_has_to_last_and_is_only_noted_once() {
+        let soils = Soils::from_past([5.0, -20.0, 5.0, -20.0, -20.0, 5.0].into_iter(), 60.0, 360.0);
+        let froze = |from: f64, to: f64| soils.froze(from, to, &GRASS);
+        assert!(!froze(0.0, 180.0), "too short");
+        assert!(froze(180.0, 300.0) && froze(0.0, 360.0));
+        assert!(!froze(180.0, 250.0) && !froze(300.0, 360.0));
     }
 
     #[test]

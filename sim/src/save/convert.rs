@@ -1,8 +1,6 @@
 //! Worlds from before chunks were saved whole. They had land as it was generated, and what was different: some of the blocks
 //! or all of them, trees that grew, and what beavers did. That's put together once, and the original is dropped.
 
-use crate::chunk::Chunk;
-use crate::forage::{self, Taken};
 use crate::land::Made;
 use crate::originals::Originals;
 use crate::saplings::Growing;
@@ -26,24 +24,6 @@ impl World {
             self.make_chunk(pos);
         }
         self.chunks.pack(usize::MAX);
-    }
-
-    /// What of these grows back is what grew there before anything happened.
-    pub(super) fn add_taken(&mut self, pos: ChunkPos, taken: impl IntoIterator<Item = IVec3>) {
-        let Some(chunk) = self.known_chunk(pos) else { return };
-        for p in taken {
-            if let Some(block) = forage::grew_at(&chunk, p) {
-                self.forage.taken.or_default(pos).insert(p, Taken::new(block, None));
-            }
-        }
-    }
-
-    /// What was picked before it grew back is as if it had been eaten.
-    pub(super) fn find_picked(&mut self, pos: ChunkPos, now: &Chunk) {
-        let Some(chunk) = self.known_chunk(pos) else { return };
-        for (p, block) in forage::picked(self.seed(), pos, &chunk, now) {
-            self.forage.taken.or_default(pos).insert(p, Taken::new(block, None));
-        }
     }
 
     /// Have there be a tree that grew, instead of the one that was generated in its place.
@@ -128,7 +108,6 @@ mod tests {
             names: vec!["stone".into()],
             places: vec![within(at(4, 61, 4))],
             blocks: vec![0],
-            taken: vec![within(at(2, 61, 2))],
             growing: vec![tree],
             ..Chunk::default()
         };
@@ -140,8 +119,6 @@ mod tests {
             assert_eq!((block(4, 61, 4), block(0, 59, 0), block(0, 60, 0)), (Block::Stone, Block::Stone, Block::Grass));
             assert!((61..69).all(|y| block(8, y, 8).is_log()));
             assert_eq!(sim.world.growing_in(at(8, 0, 8).x, at(8, 0, 8).z).unwrap().height, 9);
-            let taken = sim.world.forage.taken.get(&far).unwrap();
-            assert_eq!(taken.get(&at(2, 61, 2)).map(|t| t.block), Some(Block::RipeBlueberryBush));
             assert_eq!(sim.world.land.ground(at(0, 0, 0).x, at(0, 0, 0).z), 60);
         };
         let mut sim = load(&save, Some(&originals));

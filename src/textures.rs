@@ -241,9 +241,6 @@ layers! {
     DeadTrim,
     RugFur,
     Reeds,
-    ReedStubble,
-    ShrubStubble,
-    SedgeStubble,
     ReedsTop,
     Shingles,
     PineShingles,
@@ -467,9 +464,6 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Shrub => Shrub,
         Block::Sedge => Sedge,
         Block::Reeds => Reeds,
-        Block::ReedStubble => ReedStubble,
-        Block::ShrubStubble => ShrubStubble,
-        Block::SedgeStubble => SedgeStubble,
         Block::ReedsTop => ReedsTop,
         Block::Thatch => Thatch,
         Block::SpruceSapling => SpruceSapling,
@@ -855,7 +849,6 @@ fn sprite(layer: Layer) -> Option<[&'static str; 8]> {
         Cabbage3 => ["", "", "", "  YYYY  ", " YYCCYY ", "YYCCCCYY", "YGYCCYGY", " GYYYYG "],
         RipeCabbage => ["", "  YCCY  ", " YCCCCY ", "YCCYCCCY", "CYCCCYCC", "YCCYCCYC", "GYCCCCYG", " GYYYYG "],
         FrozenCabbage => ["", "", "", "  KwwK  ", " KwwwwK ", "KwwKwwwK", "KkwwwwkK", " kKKKKk "],
-        ShrubStubble => ["", "", "", "", "", " b   b  ", " b b b b", " bbb bbb"],
         Shrub => ["", "", "", "", "", " l   Ll ", "lLlLllLl", " llLlLl "],
         ThinBirchIcon => {
             ["  cccc  ", "  ccsc  ", "  cccc  ", "  bccc  ", "  cccc  ", "  ccbb  ", "  cccc  ", "  sccc  "]
@@ -1531,8 +1524,6 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
         FrozenFlax => (14, 0),
         Reeds => (15, 0),
         ReedsTop => (15, 16),
-        ReedStubble => (16, 0),
-        SedgeStubble => (17, 0),
         _ => return None,
     })
 }
@@ -1541,7 +1532,7 @@ fn tall_grass(layer: Layer) -> Option<(usize, i32)> {
 const SNOWY_FROM: f32 = 0.82;
 const SNOW_ON_BLADES: [u8; 3] = [222, 229, 240];
 
-/// Blades of grass, from 5 up of barley, at 10 of sedge, from 11 up of flax, at 15 of reeds, or from 16 up of the stubble of reeds and sedge, at a stage of growth, from the roots up. If it's `snowy`,
+/// Blades of grass, from 5 up of barley, at 10 of sedge, from 11 up of flax, or at 15 of reeds, at a stage of growth, from the roots up. If it's `snowy`,
 /// snow lies on their tips.
 fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     // How tall, how many, and the colors of roots and tips.
@@ -1562,8 +1553,6 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
         (16.0, 10, [138, 122, 62], [204, 182, 112]),
         (15.0, 8, [98, 92, 76], [150, 148, 136]),
         (31.0, 6, [70, 94, 48], [134, 138, 76]),
-        (6.0, 6, [70, 94, 48], [150, 146, 92]),
-        (4.0, 10, [74, 66, 42], [136, 114, 72]),
     ][stage];
     // The shortest with seeds, how far up those are, and their color.
     let seeds = match stage {
@@ -1576,7 +1565,7 @@ fn blades(stage: usize, x: i32, up: i32, snowy: bool) -> Option<[u8; 3]> {
     let blade = |i: i32| {
         let random = |salt: u32| hash01(0x6A55 + salt, i, stage as i32);
         // Reeds and frozen crops stand stiff, so that what's above snow doesn't look like it floats.
-        let stiff = matches!(stage, 9 | 14 | 15 | 16 | 17);
+        let stiff = matches!(stage, 9 | 14 | 15);
         let shortest = if stiff { 0.75 } else { 0.5 };
         let height = tall * if i == 0 { 1.0 } else { shortest + (1.0 - shortest) * random(0) };
         let along = (up as f32 + 0.5) / height;

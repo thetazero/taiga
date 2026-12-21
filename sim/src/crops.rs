@@ -1,5 +1,5 @@
 //! Crops, which are sown on tilled soil. How they grow, and what frost does to them, is up to `plants`. All other plants are
-//! up to `forage`, also those that someone planted.
+//! up to `wild`, also bushes that someone planted.
 //! In winter, crops only grow in a room that keeps the soil warm, under a roof that lets daylight in.
 
 use crate::chunk::HEIGHT;
@@ -13,7 +13,7 @@ use glam::IVec3;
 use serde::{Deserialize, Serialize};
 
 /// How often it's looked up how much daylight gets to a crop, in ticks.
-pub(crate) const LOOKS_UP: u32 = 5 * TICK_RATE as u32;
+const LOOKS_UP: u32 = 5 * TICK_RATE as u32;
 /// How far around crops in a room chunks stay loaded, in chunks: enough for the whole room.
 const KEPT: i32 = 3;
 
@@ -205,7 +205,7 @@ impl Block {
 impl Crop {
     /// Whether it froze for good.
     pub(crate) fn is_dead(&self) -> bool {
-        self.growth.is_dead(self.sown.needs())
+        self.growth.is_dead()
     }
 
     pub(crate) fn block(&self) -> Block {
@@ -254,16 +254,15 @@ impl Sim {
             }
             true
         });
-        self.grow_indoors(dt);
+        self.tick_roofed();
         self.keep_loaded();
     }
 
-    /// Keep rooms with crops and other plants, and tame animals, simulated while the player is away.
+    /// Keep rooms with crops, and tame animals, simulated while the player is away.
     pub(crate) fn keep_loaded(&mut self) {
         let alive = self.crops.iter().filter(|(_, c)| c.indoors && !c.is_dead()).map(|(p, _)| *p);
         let tame = self.animals.all.iter().filter(|a| a.life.tame && !a.is_dead()).map(|a| a.pos.floor().as_ivec3());
-        let housed = self.world.forage.housed.keys().copied();
-        let chunks: HashSet<_> = alive.chain(housed).chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
+        let chunks: HashSet<_> = alive.chain(tame).map(|p| ChunkPos::of_block(p.x, p.z)).collect();
         let kept = chunks.into_iter().flat_map(|pos| pos.within(KEPT)).collect();
         self.world.chunks.keep(kept);
     }

@@ -15,7 +15,7 @@ use crate::players::Motion;
 use crate::shape::Part;
 use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
-use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, TICK, forage};
+use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -310,7 +310,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::PackedSnow => (2.0, Some((Tool::Shovel, 0.56))),
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
-        _ if block.bush().is_some_and(|b| !b.1) || block.stubble().is_some() => (0.6, None),
+        _ if block.bush().is_some_and(|b| !b.1) => (0.6, None),
         _ if block.is_campfire() => (0.6, None),
         Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
         Block::Branches => (0.8, Some((Tool::Axe, 0.4))),
@@ -425,8 +425,7 @@ impl Block {
         let only_dug = (self.is_tall_grass() && !self.is_wild_crop())
             || self.snowy_grass().is_some()
             || (self.is_crop() && !self.is_ripe_crop())
-            || (self.is_bush() && !self.is_ripe_bush())
-            || self.stubble().is_some();
+            || (self.is_bush() && !self.is_ripe_bush());
         self.is_plant() && !self.is_nest() && !self.is_hive() && !self.is_spun() && !only_dug
     }
 }
@@ -974,7 +973,6 @@ impl Sim {
             (Some((layers, false)), _) => Block::of_snow(layers - 1),
             (_, Some(layers)) => Block::of_snow(layers),
             _ if let Some((berry, true)) = block.bush() => berry.bush(false),
-            _ if let Some(stubble) = block.cut() => stubble,
             _ => self.world.left_without(pos),
         };
         if block.is_ice() {
@@ -986,10 +984,6 @@ impl Sim {
         }
         if block.is_small_bed() {
             self.lose_eggs(pos);
-        }
-        self.world.pick(pos);
-        if block.stubble().is_some() || block.bush().is_some_and(|b| !b.1) {
-            self.world.uproot(pos);
         }
         self.world.set(pos, left);
         self.fires.remove(&pos);
@@ -1319,9 +1313,6 @@ impl Sim {
         if block.is_sapling() {
             self.world.plant(pos, block);
         }
-        if let Some(grown) = forage::whole(block) {
-            self.world.root(pos, grown);
-        }
         if block == Block::Beehive {
             self.put_beehive(pos);
         }
@@ -1439,11 +1430,7 @@ impl Sim {
                 return Vec::new();
             }
         }
-        let can_root = || match block.stubble() {
-            Some(stubble) => self.world.can_root_stubble(stubble, pos),
-            None => self.world.can_root(pos),
-        };
-        if block.has_to_root() && (self.world.at(pos).is_some_and(Block::is_water) || !can_root()) {
+        if block.has_to_root() && (self.world.at(pos).is_some_and(Block::is_water) || !self.world.can_root(pos)) {
             return Vec::new();
         }
         // Logs point away from what they're placed against, and stand on what they replace.

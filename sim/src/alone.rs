@@ -29,7 +29,6 @@ impl Sim {
             self.animals.all.iter_mut().for_each(|a| a.dozes = !a.life.tame);
             self.tick_numbers();
             self.tick_populations();
-            self.tick_plants();
             self.tick_nests();
             self.bury_dead();
         }

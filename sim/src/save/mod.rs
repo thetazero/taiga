@@ -24,15 +24,13 @@ use crate::climate::{Forced, YEAR};
 use crate::cover;
 use crate::ecology::AreaPos;
 use crate::food::{self, Hung};
-use crate::forage::{self, Taken};
 use crate::generate::Species;
-use crate::grass::Cut;
 use crate::hash::{HashMap, HashSet};
 use crate::heat;
 use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
-use crate::places::Places;
+use crate::places::{PlaceSet, Places};
 use crate::saplings::{self, Stage};
 use crate::skies::{self, Skies};
 use crate::sleds::{Puller, SledKind};
@@ -102,9 +100,7 @@ struct Parts {
     waters: Option<Arc<Vec<heat::Water>>>,
     buried: Option<Arc<Places<IVec3, u8>>>,
     fills: Option<Arc<Places<IVec3, u8>>>,
-    cut: Option<Arc<Places<IVec3, Cut>>>,
-    taken: Option<Arc<Places<IVec3, Taken>>>,
-    bark: Option<Arc<Places<IVec3, f64>>>,
+    stripped: Option<Arc<PlaceSet<IVec3>>>,
     growing: Option<Arc<Vec<saplings::Growing>>>,
     tended: Option<i64>,
     dens: Vec<Vec<IVec3>>,
@@ -157,14 +153,8 @@ impl Parts {
         }
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
-        chunk.cuts = sorted(&self.cut).into_iter().map(|(at, cut)| (at, (cut.at, cut.sprouted))).collect();
-        chunk.bark = sorted(&self.bark);
-        for (place, Taken { block, at, grown, indoors }) in sorted(&self.taken) {
-            chunk.taken_grown.push((grown.grown, grown.chill, indoors));
-            chunk.taken.push(place);
-            chunk.taken_at.push(at);
-            chunk.grows_back.push(number(block, &mut chunk.names));
-        }
+        chunk.stripped = self.stripped.iter().flat_map(|s| s.iter()).map(|p| within(*p)).collect();
+        chunk.stripped.sort_unstable();
         let growing = self.growing.iter().flat_map(|g| g.iter()).map(|g| Growing {
             ground: within(g.ground),
             species: g.species.grown_name().into(),
@@ -191,9 +181,7 @@ impl World {
             waters: self.waters.shared(&pos),
             buried: self.buried.shared(&pos),
             fills: self.fills.shared(&pos),
-            cut: self.cut_grass.shared(&pos),
-            taken: self.forage.taken.shared(&pos),
-            bark: self.forage.bark.shared(&pos),
+            stripped: self.forage.stripped.shared(&pos),
             growing: self.growing.shared(&pos),
             tended: self.tended.get(&pos).copied(),
             dens: self.land.dens_in(pos),
@@ -208,9 +196,7 @@ impl World {
         dirty.extend(self.waters.take_dirty());
         dirty.extend(self.buried.take_dirty());
         dirty.extend(self.fills.take_dirty());
-        dirty.extend(self.cut_grass.take_dirty());
-        dirty.extend(self.forage.taken.take_dirty());
-        dirty.extend(self.forage.bark.take_dirty());
+        dirty.extend(self.forage.stripped.take_dirty());
         dirty.extend(self.growing.take_dirty());
         dirty.extend(self.tended.take_dirty());
         dirty
@@ -601,7 +587,9 @@ impl Sim {
             let Some(kind) = known(kind, &t.kind, unclear) else { continue };
             self.torches.insert(t.at, Placed { kind, left: t.left, lit: t.lit });
         }
-        for c in state.crops.iter().filter(|c| planted(c).is_none()) {
+        // Bushes that someone planted were crops once. They're like any other now: what's there is up to their block.
+        let is_bush = |c: &&Crop| Block::named(&c.sown).is_some_and(Block::is_bush);
+        for c in state.crops.iter().filter(|c| !is_bush(c)) {
             let sown = if c.sown.is_empty() { Some(Sown::Barley) } else { Sown::named(&c.sown) };
             let Some(sown) = known(sown, &c.sown, unclear) else { continue };
             let sky = (!c.dark).then_some(1.0 - c.shade);
@@ -785,20 +773,6 @@ impl Sim {
             if !trees.is_empty() {
                 world.growing.insert(pos, trees);
             }
-            // If it isn't known when, it only starts to grow back now.
-            let times = chunk.taken_at.iter().copied().chain(std::iter::repeat(Some(self.time)));
-            let grown = chunk.taken_grown.iter().copied().chain(std::iter::repeat((0.0, 0.0, false)));
-            let taken = chunk.taken.iter().zip(&chunk.grows_back).zip(times.zip(grown));
-            let taken = taken.filter_map(|((&p, &b), (at, (grown, chill, indoors)))| {
-                let grown = crate::plants::Growth { grown, chill };
-                Some((out_of(pos, p), Taken { block: block(b)?, at, grown, indoors }))
-            });
-            let taken: Places<_, _> = taken.collect();
-            let housed = taken.iter().filter(|(_, t)| t.indoors);
-            world.forage.housed.extend(housed.map(|(p, _)| (*p, None)));
-            if !taken.is_empty() {
-                world.forage.taken.insert(pos, taken);
-            }
             world.restore(pos, whole, chunk.dens.clone(), &chunk.lowest);
         }
     }
@@ -809,7 +783,6 @@ impl Sim {
         originals.places().for_each(|pos| world.add_original(originals, pos));
         chunks(save).for_each(|(pos, _)| world.add_original(originals, pos));
         for (pos, chunk) in chunks(save) {
-            world.add_taken(pos, chunk.taken.iter().map(|&at| out_of(pos, at)));
             for tree in growing(pos, chunk, unclear).collect::<Vec<_>>() {
                 world.regrow(tree);
             }
@@ -819,7 +792,6 @@ impl Sim {
             let blocks = named(chunk, unclear);
             let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
             if let Some(whole) = whole(chunk, block) {
-                world.find_picked(pos, &whole);
                 if let Some(now) = world.chunks.edit(&pos) {
                     *now = whole;
                 }
@@ -845,11 +817,8 @@ impl Sim {
             if let Some(step) = chunk.trees_at.or(chunk.tended.map(|_| saplings::steps(self.time))) {
                 world.tended.insert(pos, step);
             }
-            for &(at, time) in &chunk.bark {
-                world.forage.bark.or_default(pos).insert(out_of(pos, at), time);
-            }
-            for &(at, (time, sprouted)) in &chunk.cuts {
-                world.note_cut(out_of(pos, at), Cut { at: time, sprouted });
+            for &at in &chunk.stripped {
+                world.forage.stripped.or_default(pos).insert(out_of(pos, at));
             }
             // In older saves, some were changed without anyone having been there. A year makes up for it.
             let is_old = save.state.version < WHOLE;
@@ -865,29 +834,8 @@ impl Sim {
                 world.waters.insert(pos, waters);
             }
         }
-        // Bushes that someone planted were crops once.
-        for (c, block) in save.state.crops.iter().filter_map(|c| Some((c, planted(c)?))) {
-            let p = wrapped(c.at);
-            let grown = crate::plants::Growth {
-                grown: c.grown.max(c.growth / (crate::plants::BERRIES.days * crate::DAY as f32)).min(1.0),
-                chill: c.chill,
-            };
-            let taken = Taken { block, at: Some(self.time), grown, indoors: c.indoors };
-            if c.indoors {
-                world.forage.housed.insert(p, None);
-            }
-            if c.indoors || grown.grown < 1.0 {
-                world.forage.taken.or_default(ChunkPos::of_block(p.x, p.z)).insert(p, taken);
-            }
-        }
-        // From before it was known when. It only starts to grow back now.
-        for (p, is_tree) in save.state.bitten.iter().map(|b| (wrapped(b.at), b.is_tree)) {
-            let pos = ChunkPos::of_block(p.x, p.z);
-            if is_tree {
-                world.forage.bark.or_default(pos).insert(p, self.time);
-            } else if let Some(taken) = world.forage.taken.get_mut(&pos).and_then(|all| all.get_mut(&p)) {
-                taken.at = Some(self.time);
-            }
+        for p in save.state.bitten.iter().filter(|b| b.is_tree).map(|b| wrapped(b.at)) {
+            world.forage.stripped.or_default(ChunkPos::of_block(p.x, p.z)).insert(p);
         }
         for m in &save.state.melting {
             let p = wrapped(m.at);
@@ -910,11 +858,6 @@ impl Sim {
 
 fn chunks(save: &Save) -> impl Iterator<Item = (ChunkPos, &Chunk)> {
     save.chunks.iter().map(|(&(x, z), chunk)| (ChunkPos::new(x, z), chunk))
-}
-
-/// What a bush that's saved as a crop is when it's full-grown.
-fn planted(crop: &Crop) -> Option<Block> {
-    forage::whole(Block::named(&crop.sown)?)
 }
 
 /// The blocks that are in a chunk, by their number.
@@ -1292,8 +1235,6 @@ mod tests {
             waters: vec![Water { columns: 256, top: 4.0, bottom: 5.0, ice: 0.25, ..Water::default() }],
             buried: vec![(within(at + IVec3::X * 2), 3)],
             fills: vec![(within(at + IVec3::X * 3), 5)],
-            cut: vec![(within(at + IVec3::X * 4), 800.0)],
-            taken: vec![within(at + IVec3::X * 5)],
             growing: vec![Growing {
                 ground: within(IVec3::new(9, 60, 9)),
                 species: n("spruce"),
@@ -1310,18 +1251,16 @@ mod tests {
     }
 
     #[test]
-    fn bushes_that_were_crops_grow_like_any_other() {
+    fn bushes_that_were_crops_are_like_any_other() {
         let mut sim = made::sim(1, 1);
         let p = sim.world.prepare(0, 0).floor().as_ivec3() + IVec3::X;
-        let (bare, ripe) = (crate::Berry::Raspberry.bush(false), crate::Berry::Raspberry.bush(true));
+        let bare = crate::Berry::Raspberry.bush(false);
         sim.world.set(p, bare);
         let mut save = sim.save();
         let old = Crop { at: p, sown: bare.name().into(), grown: 0.5, indoors: true, ..Crop::default() };
         save.state.crops = vec![old];
         let sim = made::load(&save, 1).unwrap();
-        let taken = sim.world.forage.taken_at(p).unwrap();
-        assert_eq!((taken.block, taken.grown.grown, taken.indoors), (ripe, 0.5, true));
-        assert!(sim.crops.is_empty() && sim.world.forage.housed.contains_key(&p));
+        assert!(sim.crops.is_empty() && sim.world.known_block(p) == Some(bare));
     }
 
     #[test]

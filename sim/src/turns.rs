@@ -72,6 +72,9 @@ impl World {
             // First, so that snow falls on it.
             self.catch_up_heat(pos, &past, from);
             self.catch_up_snow(pos, &past, from);
+            // After the snow is as it is by now, as nothing comes up through that.
+            self.grow_wild(pos, from.unwrap_or(f64::NEG_INFINITY));
+            self.eat_shares(pos);
             self.log_changes_since(pos, &before.0, &before.1);
         }
         self.unslid.extend(chunks);

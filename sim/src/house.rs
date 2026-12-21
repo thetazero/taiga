@@ -5,7 +5,6 @@ use crate::bees::Hive;
 use crate::block::Torch;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::engines::Engine;
-use crate::forage::{Taken, whole};
 use crate::generate::{TREE_CELL, WATER_LEVEL};
 use crate::hash::{HashMap, HashSet};
 use crate::nests::Nest;
@@ -283,8 +282,8 @@ pub struct House {
     wet: HashSet<Xz>,
     /// How many trees there are around it, in as much land as could have one.
     wooded: f32,
-    /// Bushes and stubble where none grew wild, and what's known of those that aren't full-grown.
-    planted: Vec<(IVec3, Block, Option<Taken>)>,
+    /// Bushes where none grew wild.
+    planted: Vec<(IVec3, Block)>,
 }
 
 impl House {
@@ -313,8 +312,8 @@ impl House {
             if !(min.0..=max.0).contains(&p.x) || !(min.1..=max.1).contains(&p.z) {
                 continue;
             }
-            if whole(block).is_some() && whole(view.land(p)) != whole(block) {
-                planted.push((p, block, sim.world.forage.taken_at(p).copied()));
+            if block.is_bush() && !view.land(p).is_bush() {
+                planted.push((p, block));
             }
             if view.is_made(p, block) {
                 made.entry((p.x, p.z)).or_default().push(p.y);
@@ -677,9 +676,8 @@ impl House {
             sim.crops.insert(to(p), *crop);
         }
         // Unlike crops, they look like wild ones, which stay behind.
-        for (p, block, taken) in self.planted.iter().filter(|(p, ..)| here(p)) {
+        for (p, block) in self.planted.iter().filter(|(p, _)| here(p)) {
             sim.world.set(to(p), *block);
-            sim.world.forage.bring(to(p), *taken);
         }
         sim.crates.extend(old.crates.iter().filter(|(p, _)| here(p)).map(|(p, food)| (to(p), food.clone())));
         sim.chests.extend(old.chests.iter().filter(|(p, _)| here(p)).map(|(p, chest)| (to(p), chest.clone())));
@@ -863,7 +861,6 @@ mod tests {
         put(4, 1, 1, Block::Barley2);
         put(3, 0, 1, Block::Dirt);
         put(3, 1, 1, crate::Berry::Raspberry.bush(false));
-        sim.world.root(floor + IVec3::new(3, 1, 1), crate::Berry::Raspberry.bush(true));
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { kind: TorchKind::Torch, left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
         sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
@@ -938,8 +935,7 @@ mod tests {
                 (at(4, 1, 1), new.crops[&to(4, 1, 1)].growth),
                 (Block::Barley2, crate::Sown::Barley.grown(700.0, 0.0))
             );
-            let bush = |sim: &Sim, p| (sim.world.at(p), sim.world.forage.taken_at(p).copied());
-            assert_eq!(bush(&new, to(3, 1, 1)), bush(&old, floor + IVec3::new(3, 1, 1)));
+            assert_eq!(at(3, 1, 1), crate::Berry::Raspberry.bush(false));
             assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
         }
     }

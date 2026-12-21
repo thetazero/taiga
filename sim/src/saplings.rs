@@ -73,7 +73,7 @@ impl Block {
 
     /// Whether it can only be planted where there's enough soil for its roots.
     pub(crate) fn has_to_root(self) -> bool {
-        self.is_sapling() || self.is_bush() || self.stubble().is_some()
+        self.is_sapling() || self.is_bush()
     }
 
     /// Whether trees and bushes grow on it.

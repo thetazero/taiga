@@ -215,11 +215,6 @@ impl Heat {
         self.room_at(p).map(|r| r.temperature)
     }
 
-    /// Every cell of the rooms that are simulated.
-    pub(crate) fn indoors(&self) -> impl Iterator<Item = IVec3> {
-        self.rooms.iter().flat_map(|room| room.cells.iter().copied())
-    }
-
     /// The temperature of the air around the player.
     pub fn air(&self) -> f32 {
         self.room().map_or(self.here.unheated, |room| room.temperature)
@@ -494,7 +489,7 @@ impl Sim {
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
         let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
-        let grows = self.crops.keys().chain(self.world.forage.housed.keys()).copied().collect::<Vec<_>>().into_iter();
+        let grows = self.crops.keys().copied().chain(self.world.roofed_bushes()).collect::<Vec<_>>().into_iter();
         self.heat.tick(&self.world, &heads, grows, fires.into_iter(), &warm, &weather, dt);
         self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
         self.warm_water();

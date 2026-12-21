@@ -678,11 +678,6 @@ blocks! {
     /// Two blocks high, by water: see `reeds`.
     Reeds = "reeds",
     ReedsTop = "top of reeds",
-    /// What's left of each of `Stubble::ALL`, in order, once it's cut or eaten. It grows back from that. Also the items, to
-    /// plant.
-    ReedStubble = "reed stubble",
-    ShrubStubble = "shrub stubble",
-    SedgeStubble = "sedge stubble",
     /// Split from logs, for roofs, and what's made of them, like that of planks. Those of other wood are above.
     Shingles = "spruce shingles",
     ShingleStairs = "spruce shingle stairs",
@@ -1477,7 +1472,6 @@ impl Block {
     /// Small things that lie or grow on the ground, nests, and webs.
     pub fn is_plant(self) -> bool {
         matches!(self, Block::Shrub | Block::Sedge | Block::Reeds | Block::ReedsTop)
-            || self.stubble().is_some()
             || self.is_bush()
             || matches!(
                 self,
@@ -1527,6 +1521,11 @@ impl Block {
     /// Whether tall grass and flowers grow on it.
     pub fn is_grassy(self) -> bool {
         matches!(self, Block::Grass | Block::LushGrass)
+    }
+
+    /// Whether it's what mushrooms grow on.
+    pub(crate) fn is_forest_floor(self) -> bool {
+        matches!(self, Block::Needles | Block::Moss | Block::Lichen)
     }
 
     /// Whether it's dirt from a burrow.
@@ -1620,11 +1619,6 @@ impl Block {
             || (self.in_spruce() == Block::Window) != (other.in_spruce() == Block::Window)
             || ((self.is_cut() || other.is_cut()) && self != other)
             || self.glow() != other.glow()
-    }
-
-    /// Whether grass and trees don't grow under it, for want of daylight.
-    pub(crate) fn shades(self) -> bool {
-        self.is_solid() && !self.is_leaves() && self != Block::Glass
     }
 
     /// Whether enough daylight gets through for crops: through leaves and snow, but not through a roof.

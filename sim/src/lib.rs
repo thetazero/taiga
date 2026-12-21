@@ -143,6 +143,7 @@ pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod ways;
+mod wild;
 pub mod wind;
 mod wire;
 pub mod wood;
@@ -175,7 +176,6 @@ pub use metal::{Metal, Tool};
 pub use milk::Vessel;
 pub use originals::Originals;
 pub use player::{Input, Player};
-pub use reeds::Stubble;
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;
 

@@ -223,12 +223,8 @@ impl Sim {
                 self.hives.push(Hive { bees, gone, flowers, ..Hive::new(p, side, honey) });
             }
             "ecology" => self.animals.ecology.time = Some(rest.parse().ok().filter(|t: &f64| t.is_finite())?),
-            "eaten" => {
-                let (p, _) = place(rest)?;
-                let pos = ChunkPos::of_block(p.x, p.z);
-                self.world.make_chunk(pos);
-                self.world.add_taken(pos, [p]);
-            }
+            // What was eaten is gone, and others come up.
+            "eaten" => {}
             "tree" => {
                 let (ground, rest) = place(rest)?;
                 let [stage, age, name] = rest.splitn(3, ' ').collect::<Vec<_>>()[..] else { return None };

@@ -101,7 +101,6 @@ mod tests {
             CaveFungus,
             BlueberryBush,
             RipeBlueberryBush,
-            ReedStubble,
             SpruceSapling,
             Barley1,
             RipeTurnip,

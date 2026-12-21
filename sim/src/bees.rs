@@ -7,7 +7,7 @@
 
 use crate::FLAT_SIDES;
 use crate::climate::{self, Season, WINTER, withers};
-use crate::flowers::{bloom, flower};
+use crate::flowers::{self, bloom};
 use crate::food::Batch;
 use crate::generate::{Species, Tree};
 use crate::noise::{hash01, place_hash01};
@@ -214,21 +214,17 @@ impl World {
     /// Whether enough flowers can grow near a place.
     fn is_flowery(&self, p: IVec3) -> bool {
         let seed = self.seed();
-        let blooms = |&(x, z): &(i32, i32)| {
-            crate::grass::grows(seed, x, z)
-                && flower(seed, x, z).is_some()
-                && self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy))
-        };
-        columns_near(p).filter(blooms).take(FEW).count() == FEW
+        let grassy = |x, z| self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy));
+        let grows = columns_near(p).filter(|&(x, z)| grassy(x, z));
+        grows.map(|(x, z)| crate::grass::density(seed, x, z) * flowers::share(seed, x, z)).sum::<f32>() >= FEW as f32
     }
 
     /// The flowers near a place.
     fn flowers_near(&self, p: IVec3) -> Vec<IVec3> {
-        let seed = self.seed();
-        let columns = columns_near(p).filter(|&(x, z)| flower(seed, x, z).is_some());
-        let found = columns.filter_map(|(x, z)| {
-            let heights = (p.y - REACH..=p.y + REACH).map(|y| IVec3::new(x, y, z));
-            heights.into_iter().find(|&p| self.at(p).is_some_and(Block::is_flower))
+        let found = columns_near(p).filter_map(|(x, z)| {
+            let y = self.ground(x, z)?;
+            let on = IVec3::new(x, y + 1, z);
+            ((y - p.y).abs() <= REACH && self.at(on)?.is_flower()).then_some(on)
         });
         found.collect()
     }

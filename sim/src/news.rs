@@ -258,8 +258,6 @@ impl World {
     pub(crate) fn learn_chunk(&mut self, news: ChunkNews) {
         let pos = news.pos;
         self.chunks.load(pos, news.blocks);
-        // When its grass last grew is nothing to a client.
-        self.grown.insert(pos, 0.0);
         if news.snowed {
             self.caught_up.insert(pos);
         } else {
@@ -267,7 +265,7 @@ impl World {
         }
         self.buried.share(pos, news.buried);
         self.fills.share(pos, news.fills);
-        self.forage.stripped.insert(pos, news.stripped);
+        self.forage.stripped.share(pos, Some(Arc::new(news.stripped)));
     }
 
     fn forget_chunk(&mut self, pos: ChunkPos) {
@@ -492,7 +490,7 @@ impl Teller {
             let is_news = match self.chunks.get(&pos) {
                 Some(&snowed) => changed.contains(&pos) || snowed != world.is_snowed(pos),
                 // It would soon be told anew once it gets its grass and snow.
-                None => world.is_grown(pos) && world.is_snowed_if_ever(pos),
+                None => world.is_snowed_if_ever(pos),
             };
             if is_news && self.chunks.contains_key(&pos) {
                 chunks.push(pos);

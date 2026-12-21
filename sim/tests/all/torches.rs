@@ -246,8 +246,8 @@ fn made_of_bark_peeled_off_birches() {
         wait(&mut sim, 20.0);
         !sim.world.stripped_in(chunk).contains(&bottom)
     };
-    assert!(!is_grown(2.0));
-    assert!(is_grown(3.0));
+    assert!(!is_grown(0.1));
+    assert!(is_grown(30.0));
 }
 
 #[test]

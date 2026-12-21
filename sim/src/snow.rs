@@ -601,7 +601,7 @@ impl World {
 
     /// Loaded chunks that don't have the snow they should, but can get it now.
     pub(crate) fn behind(&self) -> impl Iterator<Item = ChunkPos> {
-        let can = |pos: &ChunkPos| !self.is_snowed(*pos) && self.is_grown(*pos) && self.is_surrounded(*pos);
+        let can = |pos: &ChunkPos| !self.is_snowed(*pos) && self.is_surrounded(*pos);
         self.chunks.loaded().copied().filter(can)
     }
 
@@ -691,8 +691,7 @@ impl World {
         turn: u32,
         now: bool,
     ) {
-        // It falls on the grass that's there.
-        if !self.is_grown(pos) || !self.is_surrounded(pos) {
+        if !self.is_surrounded(pos) {
             return;
         }
         self.settle_chunk(pos);
@@ -704,7 +703,6 @@ impl World {
         let falls = |ground: IVec3| if gets_snow(ground) { falls(ground) } else { 0.0 };
         let heights = Heights::new(self, pos);
         let (insides, windswept) = self.openings(pos, &heights);
-        let mut melts = false;
         let mut fell = Vec::new();
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
             for z in pos.z * SIZE..(pos.z + 1) * SIZE {
@@ -720,7 +718,6 @@ impl World {
                 let lies = if self.snow_at(top).is_some() { top } else { top + IVec3::Y };
                 let left = amount - melt.map_or(0.0, |melt| melt(self, lies));
                 if left < 0.0 {
-                    melts = true;
                     let layers = more(left).min(0);
                     self.pile(top, layers);
                     continue;
@@ -760,15 +757,11 @@ impl World {
         }
         self.snow_inside(&insides, falls, keep, turn);
         if let Some(melt) = melt {
-            melts |= self.melt_covered(pos, melt, turn);
+            self.melt_covered(pos, melt, turn);
         }
         if self.is_built_on(pos) {
             // What melted may have held something up.
             self.disturbed.insert(pos);
-        }
-        if melts {
-            // There may be room for grass again.
-            self.grown.insert(pos, f64::NEG_INFINITY);
         }
     }
 
@@ -1015,7 +1008,7 @@ impl World {
                         continue;
                     }
                     self.set_snow(top, was.snowed_on());
-                    // The top of grass that's left standing won't grow again, so it's saved along with the snow.
+                    // The top of tall grass is left standing.
                     let above = top + IVec3::Y;
                     if let Some(grass) = self.at(above).filter(|b| b.is_grass_top()) {
                         self.set_snow(above, grass);
