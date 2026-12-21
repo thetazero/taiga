@@ -144,7 +144,7 @@ impl World {
             soils.began -= seconds;
         }
         let since: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, last - seconds)).collect();
-        since.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last));
+        since.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last, self.time));
     }
 
     /// Note how warm the soil in a chunk is by now, on average, or as warm as it was if that isn't known yet.

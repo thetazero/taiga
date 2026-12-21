@@ -85,7 +85,9 @@ fn grows_through_every_stage() {
     }
     age(&mut sim, 1.5);
     assert!(before.iter().all(|&(p, was)| stage(&sim, p) >= was));
-    assert!(before.iter().filter(|&&(p, was)| stage(&sim, p) > was).count() > before.len() / 5);
+    let can: Vec<_> = before.iter().filter(|&&(p, was)| was < STAGES && is_sunny(&sim, p)).collect();
+    let grew = can.iter().filter(|&&&(p, was)| stage(&sim, p) > was).count();
+    assert!(grew > can.len() / 5, "{grew} of {}", can.len());
 }
 
 #[test]

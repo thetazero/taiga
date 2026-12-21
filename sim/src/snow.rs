@@ -157,6 +157,18 @@ impl Past {
         self.changes(p).fold(0.0, |cover, change| (cover * keep + change).clamp(0.0, MAX_COVER))
     }
 
+    /// How many seconds ago open ground last had no snow, if there was none at first.
+    pub(crate) fn bare_ago(&self, p: Vec3) -> f64 {
+        let keep = self.keep();
+        let mut cover = 0.0;
+        let bare = self.changes(p).map(|change| {
+            cover = (cover * keep + change).clamp(0.0, MAX_COVER);
+            cover == 0.0
+        });
+        let last = bare.enumerate().filter(|(_, is_bare)| *is_bare).last().map_or(0, |(i, _)| i + 1);
+        (self.weather.len() - last) as f64 * f64::from(self.step)
+    }
+
     /// Whether it makes no difference any more how much snow there was at first, on open ground.
     fn forgets(&self, p: Vec3) -> bool {
         let keep = self.keep();
@@ -554,7 +566,7 @@ impl World {
     }
 
     /// The top of the middle of a chunk.
-    fn middle(&self, pos: ChunkPos) -> Point {
+    pub(crate) fn middle(&self, pos: ChunkPos) -> Point {
         let (x, z) = (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2);
         IVec3::new(x, self.highest(x, z), z).as_vec3().into()
     }

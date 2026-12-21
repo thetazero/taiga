@@ -118,6 +118,10 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
             assert_eq!(sim.world.at(p), Some(bare), "it takes a while");
             sim.world.let_grow(30.0);
             assert_eq!(sim.world.at(p), Some(ripe));
+            // What came up between the player and it would be in the way.
+            for by in (-2..=2).flat_map(|x| (-2..=2).map(move |z| p + IVec3::new(x, 0, z))).filter(|&by| by != p) {
+                sim.world.set(by, Block::Air);
+            }
             sim = common::load(&sim.save(), 2).unwrap();
             sim.animals.spawning = false;
             click(&mut sim);
@@ -181,6 +185,8 @@ fn animals_eat_berries_off_bushes_by_the_house() {
             if sim.world.at(p) == Some(berry.bush(false)) {
                 break;
             }
+            // Also if it found something else first.
+            sim.animals.all[0].food = 0.3;
             run(&mut sim, 1.0);
         }
         assert_eq!(sim.world.at(p), Some(berry.bush(false)), "{kind:?}");

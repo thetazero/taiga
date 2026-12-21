@@ -538,6 +538,11 @@ impl Sim {
         if state.version >= WHOLE {
             // It's as it was saved. Of an older one, all is still to be saved as it is now. So are chunks made from here on.
             sim.world.take_dirty();
+            // But for what's kept differently since.
+            let old = chunks(save).filter(|(_, chunk)| chunk.tended.is_some()).map(|(pos, _)| pos);
+            let bitten = state.bitten.iter().map(|b| wrapped(b.at)).map(|p| ChunkPos::of_block(p.x, p.z));
+            let old: Vec<_> = old.chain(bitten).collect();
+            old.into_iter().for_each(|pos| sim.world.chunks.note_unsaved(pos));
         }
         sim.loaded(&unworked);
         Ok((sim, unclear))

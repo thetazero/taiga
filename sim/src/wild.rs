@@ -88,27 +88,28 @@ impl World {
         steps
     }
 
-    /// Let chunks that are due grow, the nearest first.
+    /// Let chunks that are due grow, the nearest first. Those that don't have their snow catch up once they get it.
     pub(crate) fn grow_near(&mut self, centers: &[ChunkPos]) {
         let is_due = |(pos, last): (&ChunkPos, &f64)| {
             let near = chunks_from(centers, *pos) <= NEAR * NEAR;
             self.time - last >= if near { NEAR_INTERVAL } else { FAR_INTERVAL } || self.time < *last
         };
-        let mut due: Vec<_> = self.grown.iter().filter(|&d| is_due(d)).map(|(pos, last)| (*pos, *last)).collect();
+        let mut due: Vec<_> =
+            self.grown.iter().filter(|&d| self.is_snowed(*d.0) && is_due(d)).map(|(pos, last)| (*pos, *last)).collect();
         due.sort_unstable_by_key(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
         due.truncate(CHUNKS_PER_STEP);
         for (pos, last) in due {
-            self.grow_wild(pos, last);
+            self.grow_wild(pos, last, self.time);
         }
     }
 
-    /// Let what's wild in a chunk grow, as it has since some time.
-    pub(crate) fn grow_wild(&mut self, pos: ChunkPos, from: f64) {
-        self.grown.insert(pos, self.time);
+    /// Let what's wild in a chunk grow, as it has between two times.
+    pub(crate) fn grow_wild(&mut self, pos: ChunkPos, from: f64, to: f64) {
+        self.grown.insert(pos, to);
         self.know_soils(&[pos]);
         let mut canopy = None;
         let mut changed = false;
-        for step in self.parts_of_turns(pos, from, self.time) {
+        for step in self.parts_of_turns(pos, from, to) {
             if step.froze {
                 changed |= self.freeze_wild(pos);
             }
@@ -500,5 +501,21 @@ mod tests {
             sim.tick_roofed();
         }
         assert_eq!(sim.world.at(p), Some(ripe));
+    }
+
+    #[test]
+    fn a_summer_is_not_missed_by_who_comes_back_in_winter() {
+        let mut world = settled();
+        let is_shrub = |b: Block| matches!(b, Block::Shrub | Block::Sedge);
+        for p in all(&world, is_shrub) {
+            world.put(p, Block::Air);
+        }
+        let near: Vec<_> = world.grown.keys().copied().collect();
+        near.iter().for_each(|&pos| world.fall_behind(pos));
+        world.time += 1.6 * YEAR;
+        world.catch_up(&near);
+        let snowy = all(&world, |b| b.lying_snow().is_some()).len();
+        let shrubs = all(&world, is_shrub).len();
+        assert!(snowy > 1000 && shrubs > 10, "{snowy} {shrubs}");
     }
 }

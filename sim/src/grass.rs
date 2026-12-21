@@ -81,16 +81,20 @@ pub(crate) fn days_to_next(stage: u8) -> f32 {
     if stage < ONE_BLOCK { STAGE_DAYS } else { HIGHER_DAYS }
 }
 
+/// How much of the grass grows right under leaves in new land.
+const UNDER_LEAVES: f32 = 0.5;
+
 /// A chunk that was just generated gets tall grass, some of every stage, and flowers.
 pub(crate) fn sow(seed: u32, pos: ChunkPos, chunk: &mut Chunk) {
     for (x, z) in all_columns() {
         let (at_x, at_z) = (pos.x * SIZE + x, pos.z * SIZE + z);
-        let y = chunk.top(x, z);
+        // Under trees, too, but less of it.
+        let top = chunk.top(x, z);
+        let lets_by = |y: i32| chunk.get(x, y, z).is_leaves() || !chunk.get(x, y, z).is_solid();
+        let y = (1..=top).rev().find(|&y| !lets_by(y)).unwrap_or(0);
+        let share = density(seed, at_x, at_z) * if y == top { 1.0 } else { UNDER_LEAVES };
         let is_free = |y: i32| y < HEIGHT && chunk.get(x, y, z) == Block::Air;
-        if !chunk.get(x, y, z).is_grassy()
-            || !is_free(y + 1)
-            || place_hash01(seed ^ 0x6B, at_x, at_z) >= density(seed, at_x, at_z)
-        {
+        if !chunk.get(x, y, z).is_grassy() || !is_free(y + 1) || place_hash01(seed ^ 0x6B, at_x, at_z) >= share {
             continue;
         }
         let stage = 1 + (place_hash01(seed ^ 0x6E, at_x, at_z) * f32::from(STAGES)) as u8;
