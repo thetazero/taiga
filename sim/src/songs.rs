@@ -281,7 +281,7 @@ impl Sim {
             return;
         }
         let eye = bird.middle();
-        if flying.iter().any(|c| bird.listens_for(c)) {
+        if flying.iter().any(|c| bird.notices(c)) {
             // The others know by now.
             if bird.singer.quiet < FREEZES / 2.0 {
                 self.make_noise(Sound::Seet, eye);
@@ -289,14 +289,14 @@ impl Sim {
             }
             return bird.freeze();
         }
-        let minds = |c: &Creature| !c.offers_to(bird.kind) && bird.listens_for(c);
+        let minds = |c: &Creature| !c.offers_to(bird.kind) && bird.notices(c);
         let near = bird.nearest(threats, minds);
         let moves = |c: &Creature| c.noise >= WALK_NOISE;
         if near.as_ref().is_some_and(moves) {
             bird.singer.quiet = bird.singer.quiet.max(HUSHES);
         }
         let joins = std::mem::take(&mut bird.singer.joins);
-        let mobs = || sitting.iter().any(|c| c.seen_at.distance(eye) < MOBS && bird.listens_for(c));
+        let mobs = || sitting.iter().any(|c| c.seen_at.distance(eye) < MOBS && bird.notices(c));
         let can = bird.singer.until_scold <= 0.0 && bird.singer.scolded < SCOLDS - 1.0 && self.world.is_aloft(bird.pos);
         if !can || !(joins || near.is_some() || mobs()) {
             return;

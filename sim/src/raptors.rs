@@ -70,7 +70,7 @@ impl Sim {
         let players = self.positions_up();
         let is_shunned = |at: Point| players.iter().any(|p| p.distance(at) <= SHUNS_PLAYER);
         let far = |p: &Creature| p.seen_at.distance(from);
-        let noticed = prey.iter().filter(|p| far(p) < HUNTS && bird.listens_for(p) && !is_shunned(p.seen_at));
+        let noticed = prey.iter().filter(|p| far(p) < HUNTS && bird.notices(p) && !is_shunned(p.seen_at));
         let nearest = noticed.min_by(|a, b| far(a).total_cmp(&far(b)))?;
         Some((nearest.index?, nearest.seen_at))
     }

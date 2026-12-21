@@ -29,7 +29,7 @@ use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
 use crate::regions::real::{eats_most, grows_as};
 use crate::rest::Rest;
-use crate::senses::{Creature, Foe, LISTENS_MOST, Who};
+use crate::senses::{Creature, Foe, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::spiders::{self, Crawl};
@@ -508,10 +508,10 @@ impl Kind {
         }
     }
 
-    /// How far off it notices others, of what a deer does.
+    /// How far off others scare it, of what they do a deer.
     pub(crate) fn wary(self) -> f32 {
         match self {
-            Kind::Hare | Kind::Jay | Kind::Beaver | Kind::Goose => 0.7,
+            Kind::Hare | Kind::Jay | Kind::Beaver | Kind::Owl | Kind::Goose => 0.7,
             // Grouse sit tight.
             Kind::Rat
             | Kind::Chipmunk
@@ -523,12 +523,24 @@ impl Kind {
             // Nor do those that hardly see.
             Kind::Bat | Kind::Beetle | Kind::Salamander => 0.5,
             // Who wades in with a spear gets close enough.
-            Kind::Perch | Kind::Salmon => 0.3,
-            Kind::Pike => 0.5,
-            Kind::Deer | Kind::Wolf | Kind::Bear | Kind::CaveSpider | Kind::FrostWalker => 1.0,
+            Kind::Perch | Kind::Pike | Kind::Salmon => 0.3,
+            Kind::Deer | Kind::Wolf | Kind::Bear | Kind::Eagle | Kind::IceDragon | Kind::CaveSpider => 1.0,
+            Kind::FrostWalker => 1.0,
+        }
+    }
+
+    /// How far off it notices those it hunts, fights or warns others of, on the same scale as `wary`.
+    pub(crate) fn keen(self) -> f32 {
+        match self {
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 1.2,
+            Kind::Pike | Kind::Beetle | Kind::Salamander => 1.5,
+            Kind::Jay => 2.1,
+            Kind::Wolf | Kind::Bear => 3.0,
             // They find prey from high up.
-            Kind::Owl | Kind::Eagle => 1.5,
-            Kind::IceDragon => 2.0,
+            Kind::Owl | Kind::Eagle => 4.5,
+            Kind::IceDragon => 6.0,
+            // The others only mind what scares them, or feel steps, or go to warmth.
+            _ => self.wary(),
         }
     }
 
@@ -1467,8 +1479,7 @@ impl Sim {
     /// What a wolf or a bear runs from, however angry or hungry it is: a fire, or a frost walker.
     fn scared_by(&self, animal: &Animal, fire: Option<Point>, others: &[Creature]) -> Option<Point> {
         let is_near = |c: &Creature| c.pos.distance(animal.pos) < FEARS_WALKERS;
-        let walker =
-            animal.nearest(others, |c| c.kind == Some(Kind::FrostWalker) && is_near(c) && animal.listens_for(c));
+        let walker = animal.nearest(others, |c| c.kind == Some(Kind::FrostWalker) && is_near(c) && animal.notices(c));
         walker.map(|c| c.pos).or(fire.filter(|f| f.distance(animal.pos) < FEARS_FIRE))
     }
 
@@ -2002,7 +2013,7 @@ impl Sim {
         let fire = nearest(fires, wolf.pos);
         let scary = self.scared_by(wolf, fire, others);
         // Even by day, or when they're fed, those that were just hurt or cornered fight back.
-        let near = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far && wolf.listens_for(c);
+        let near = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far && wolf.notices(c);
         let danger = wolf.nearest(others, |c| near(c, SHUNS));
         if let Some(close) = danger.filter(|c| scary.is_none() && c.pos.distance(wolf.pos) <= WOLF_CHARGES) {
             wolf.anger_at(close.who, close.pos, TICK * 2.0);
@@ -2075,7 +2086,7 @@ impl Sim {
     /// `within`.
     pub(crate) fn prey_in_reach(&self, hunter: &mut Animal, prey: &[Creature], within: f32) -> Option<(usize, Point)> {
         let from = hunter.middle();
-        let within = within.min(LISTENS_MOST);
+        let within = within.min(hunter.notices_most());
         let mut near: Vec<_> = prey.iter().filter(|p| p.seen_at.distance(from) < within).collect();
         // Those by a fire are safe, but for those under water.
         let swims = hunter.kind.swims();
@@ -2088,7 +2099,7 @@ impl Sim {
         }
         let cell = |at: Point| if swims { at.floor().as_ivec3() } else { self.world.cell_under(at) };
         let noticed: Vec<_> = match hunter.looks_again(Aim::Prey, self.ticks) {
-            true => near.iter().filter(|p| hunter.listens_for(p)).map(|p| cell(p.seen_at)).collect(),
+            true => near.iter().filter(|p| hunter.notices(p)).map(|p| cell(p.seen_at)).collect(),
             false => Vec::new(),
         };
         let goals = || noticed.into_iter().collect();
@@ -2106,7 +2117,7 @@ impl Sim {
     /// Whom a predator is after, of some prey and `others`, of whom it's after players: the closest that it notices.
     fn quarry_of(&self, hunter: &mut Animal, prey: &[Creature], others: &[Creature]) -> Option<Quarry> {
         let players = others.iter().filter(|c| c.as_player().is_some());
-        let noticed = players.filter(|c| hunter.listens_for(c));
+        let noticed = players.filter(|c| hunter.notices(c));
         let far = |c: &Creature| c.seen_at.distance(hunter.middle());
         let player = noticed.map(|c| (c, far(c))).min_by(|a, b| a.1.total_cmp(&b.1));
         let nearest = self.prey_in_reach(hunter, prey, player.map_or(f32::INFINITY, |p| p.1));
@@ -2144,7 +2155,7 @@ impl Sim {
             bear.anger_at(heard.who, heard.pos, ANGRY);
         }
         // Not while it jumps, or it would stop in front of what it jumps onto, over and over.
-        let is_near = |c: &Creature| c.pos.distance(bear.pos) < BEAR_WARNS && bear.listens_for(c);
+        let is_near = |c: &Creature| c.pos.distance(bear.pos) < BEAR_WARNS && bear.notices(c);
         let close = if bear.asleep || bear.is_in_the_air() { None } else { bear.nearest(others, is_near) };
         if let Some(close) = close.filter(|c| !flees_walker && c.pos.distance(bear.pos) < BEAR_CHARGES) {
             bear.anger_at(close.who, close.pos, ANGRY);

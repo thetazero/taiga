@@ -8,7 +8,7 @@ use crate::heading::{self, ahead};
 use crate::paths::Aim;
 use crate::player::GRAVITY;
 use crate::players::PlayerId;
-use crate::senses::{Creature, LISTENS_MOST};
+use crate::senses::Creature;
 use crate::{Block, Flat, Land, Point, Sim, Sound, TICK, World, eases};
 use glam::{IVec3, Vec3};
 
@@ -256,7 +256,7 @@ impl Sim {
         let hunts_it = |c: &Creature| c.kind.is_some_and(|k| k.preys_on(fish.kind, &fish.life).is_some());
         let hunters = others.iter().filter(|o| o.1 && hunts_it(&o.0)).map(|o| o.0);
         let far = |c: &Creature| c.pos.distance(fish.pos);
-        let noticed = players.chain(hunters).filter(|c| fish.notices(c));
+        let noticed = players.chain(hunters).filter(|c| fish.fears(c));
         if let Some(threat) = noticed.min_by(|a, b| far(a).total_cmp(&far(b))) {
             fish.fear = fish.fear.max(1.5);
             fish.flees_from = threat.pos;
@@ -315,7 +315,8 @@ impl Sim {
         }
         if hunts && !scared {
             // Not those in other water, or on land.
-            let near = |p: &Creature| p.seen_at.distance(middle) < LISTENS_MOST && world.is_wet(p.seen_at);
+            let reach = fish.notices_most();
+            let near = |p: &Creature| p.seen_at.distance(middle) < reach && world.is_wet(p.seen_at);
             let prey: Vec<_> = prey.iter().copied().filter(near).collect();
             if let Some((i, at)) = self.prey_in_reach(fish, &prey, f32::INFINITY) {
                 let around = fish.next_to(Aim::Prey).filter(|_| !is_clear(world, middle, at));
