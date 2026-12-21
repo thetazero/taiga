@@ -37,6 +37,7 @@ pub use water::{DEEPEST, PastAir, Water};
 pub(crate) use water::{HEAVIEST, MELTING, UNFROZEN, loses};
 
 use crate::chunk::{HEIGHT, SIZE};
+use crate::fires::Fire;
 use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
@@ -59,7 +60,7 @@ const SMOKE_RISES: i32 = 4;
 /// How much colder the heaviest rain makes whoever it falls on.
 const RAIN_CHILL: f32 = 6.0;
 
-/// What gives off heat, besides fires.
+/// What gives off heat.
 #[derive(Clone, Copy)]
 pub(crate) struct Warm {
     pub pos: IVec3,
@@ -199,9 +200,8 @@ impl Heat {
     }
 
     /// The same, with what's only rising past from a fire below.
-    pub(crate) fn smoke_passing(&self, world: &World, p: IVec3) -> f32 {
-        let below = (1..=SMOKE_RISES).filter_map(|y| world.at(p - IVec3::Y * y));
-        let over_fire = below.take_while(|&b| lets_air_by(b)).any(Block::has_flames);
+    pub(crate) fn smoke_passing(&self, world: &World, fires: &[Fire], p: IVec3) -> f32 {
+        let over_fire = fires.iter().any(|fire| fire.smokes_past(world, p, SMOKE_RISES));
         self.smoke_at(p).max(if over_fire { RISING_SMOKE } else { 0.0 })
     }
 
@@ -233,8 +233,6 @@ impl Heat {
         world: &World,
         heads: &[IVec3],
         grows: impl Iterator<Item = IVec3>,
-        // With how many times as fast as usual each burns.
-        fires: impl Iterator<Item = (IVec3, f32)>,
         warm: &[Warm],
         weather: &Weather,
         dt: f32,
@@ -256,21 +254,6 @@ impl Heat {
             found.add(surveys, world, head);
         }
         self.flames.clear();
-        let mut open_fires = Vec::new();
-        for (fire, burns) in fires {
-            let Some(block) = world.at(fire).filter(|b| b.fire() > 0.0) else { continue };
-            let heat = FIRE_HEAT * block.fire();
-            self.flames.push(Flame { at: Point::from(fire.as_vec3() + 0.5), radiates: RADIATED * heat * burns });
-            if let Some(room) = found.add(surveys, world, fire) {
-                // What it gives off otherwise is already counted.
-                room.heat += (1.0 - RADIATED) * heat * (burns - 1.0);
-                if block.has_flames() {
-                    room.add_smoke(fire, burns - 1.0);
-                }
-            } else {
-                open_fires.push(fire);
-            }
-        }
         let flames = warm.iter().filter_map(|w| Some(Flame { at: w.flame?, radiates: RADIATED * w.heat }));
         self.flames.extend(flames.filter(|f| world.at(f.at.floor().as_ivec3()).is_some()));
         for start in left {
@@ -281,6 +264,7 @@ impl Heat {
             let air = old.smoky.iter().filter(|&&p| world.at(p).is_some_and(|b| material(b).is_none()));
             air.copied().take_while(|&p| found.add(surveys, world, p).is_some()).for_each(drop);
         }
+        let mut open_fires = Vec::new();
         for w in warm.iter().filter(|w| world.at(w.pos).is_some_and(lets_air_by)) {
             if let Some(room) = found.add(surveys, world, w.pos) {
                 room.heat += w.heat * if w.flame.is_some() { 1.0 - RADIATED } else { 1.0 };
@@ -488,9 +472,8 @@ impl Sim {
         let heads: Vec<_> = self.everyone().map(|p| p.player.head()).collect();
         let weather = self.weather();
         let warm: Vec<_> = self.warm().collect();
-        let fires: Vec<_> = self.fires.keys().map(|&p| (p, self.burns(p))).collect();
         let grows = self.crops.keys().copied();
-        self.heat.tick(&self.world, &heads, grows, fires.into_iter(), &warm, &weather, dt);
+        self.heat.tick(&self.world, &heads, grows, &warm, &weather, dt);
         self.each(|sim| sim.heat.feel(&sim.world, sim.player.pos, sim.player.head(), &weather));
         self.warm_water();
         self.melt_ice();
@@ -501,11 +484,6 @@ impl Sim {
     pub(crate) fn go_on_with_heat(&mut self) {
         let weather = self.weather();
         self.heat.blocks.go_on(&self.world, &weather);
-    }
-
-    /// The heat that a fire gives off, per second.
-    pub(crate) fn fire_heat(&self, fire: IVec3) -> f32 {
-        FIRE_HEAT * self.burns(fire) * self.world.at(fire).map_or(0.0, Block::fire)
     }
 
     /// How warm it feels in a place, to any animal, if it's dry there.
@@ -545,7 +523,7 @@ mod tests {
     /// Let heat pass for so many seconds, with these heads and what's warm there.
     fn pass(heat: &mut Heat, sim: &Sim, seconds: usize, heads: &[IVec3], warm: &[Warm]) {
         for _ in 0..seconds {
-            heat.tick(&sim.world, heads, std::iter::empty(), std::iter::empty(), warm, &sim.weather(), 1.0);
+            heat.tick(&sim.world, heads, std::iter::empty(), warm, &sim.weather(), 1.0);
         }
     }
 

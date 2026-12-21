@@ -44,6 +44,8 @@ const UNDER: f32 = 0.8;
 /// How high it is to what it hits, and the same of an engine car, or with someone in it: less than three blocks from the ground.
 const HIGH: f32 = 1.5;
 pub const HIGHEST: f32 = 2.8;
+/// Where the top of an engine car's chimney is.
+pub const CHIMNEY: Vec3 = Vec3::new(0.0, 2.52, -1.38);
 /// How many layers of snow there's room for under its floor.
 const UNDER_FLOOR: u8 = 3;
 const FRONT: usize = 0;
@@ -67,6 +69,13 @@ pub struct Motor {
     pub fuel: f32,
     /// How far around it was a tick ago, and is now, in radians.
     turned: [f32; 2],
+}
+
+impl Sled {
+    /// Where the smoke of its engine comes out, `t` (0 to 1) of the way from the last tick to this one.
+    pub fn chimney(&self, t: f32) -> Point {
+        self.drawn(t).0 + self.turned(t) * CHIMNEY
+    }
 }
 
 impl Motor {
@@ -633,14 +642,6 @@ impl Sim {
             self.block_noise(Sound::Place, Block::Campfire, self.sleds[car].cell());
         }
         true
-    }
-
-    /// The engines in trains that burn: the cell that each is in, the heat that it gives off, per second, and how many
-    /// times as fast as a campfire it burns.
-    pub(crate) fn motor_heat(&self) -> impl Iterator<Item = (IVec3, f32, f32)> {
-        self.sleds
-            .iter()
-            .filter_map(|sled| Some((sled.cell(), sled.motor.filter(Motor::burns)?.heat(), ENGINE.burns())))
     }
 }
 

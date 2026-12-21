@@ -11,6 +11,7 @@ use crate::climate::{Season, season};
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, bear_is_desperate, feast, would_hunt};
 use crate::feeding::TREE;
+use crate::fires::Fire;
 use crate::food::Holder;
 use crate::forage::Plant;
 use crate::geese::Flock;
@@ -23,7 +24,7 @@ use crate::lairs::Lair;
 use crate::lodges::Den;
 use crate::metal::Tool;
 use crate::noise::{hash01, place_hash01};
-use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through, center};
+use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
@@ -1461,14 +1462,9 @@ impl Sim {
         self.is_night() || self.weather().at(p).snowfall > 0.6
     }
 
-    /// The bottoms of the fires and torches that wolves fear. Coals don't count.
+    /// The bottoms of the fires and torches that wolves and bears fear.
     pub(crate) fn burning(&self) -> impl Iterator<Item = Point> {
-        let fires = self.fires.iter().filter(|f| *f.1 > 0.0).map(|(f, _)| center(*f));
-        fires.chain(self.lit_torches())
-    }
-
-    fn nearest_fire(&self, p: Point) -> Option<Point> {
-        self.burning().min_by(|a, b| a.distance(p).total_cmp(&b.distance(p)))
+        self.all_fires().filter(Fire::scares).map(|fire| fire.bottom)
     }
 
     /// What a wolf or a bear runs from, however angry or hungry it is: a fire, or a frost walker.
@@ -1564,6 +1560,7 @@ impl Sim {
         let spiders: PlaceSet<_> = spiders.map(|a| a.middle().floor().as_ivec3()).collect();
         let felling: Vec<_> = noted_as(|a| a.felling.is_some()).filter_map(|a| a.felling).collect();
         let warm = self.draws_walkers();
+        let fires: Vec<_> = self.burning().collect();
         let dragons: Vec<_> = noted_as(|a| a.kind == Kind::IceDragon).map(Rival::of).collect();
         let mut bitten = Vec::new();
         self.forget_dug();
@@ -1604,10 +1601,10 @@ impl Sim {
                     let hits = self.tick_dragon(animal, &feared, &for_dragons, &dragons);
                     bitten.extend(hits.into_iter().map(|(i, hurts)| (i, Biter::of(animal, hurts))));
                 } else if animal.kind == Kind::Bear {
-                    let bites = self.tick_bear(animal, is_hunted_by(animal), &feared, &for_bears);
+                    let bites = self.tick_bear(animal, is_hunted_by(animal), &fires, &feared, &for_bears);
                     bitten.extend(bites.map(|i| (i, Biter::of(animal, BEAR_PREY_BITE))));
                 } else {
-                    let bites = self.tick_wolf(animal, is_hunted_by(animal), &feared, &wolves, &game);
+                    let bites = self.tick_wolf(animal, is_hunted_by(animal), &fires, &feared, &wolves, &game);
                     bitten.extend(bites.map(|i| (i, Biter::of(animal, PREY_BITE))));
                 }
                 if (walked / WOLF_STRIDE).floor() != (animal.walked / WOLF_STRIDE).floor()
@@ -2004,13 +2001,14 @@ impl Sim {
         &mut self,
         wolf: &mut Animal,
         hunting: bool,
+        fires: &[Point],
         others: &[Creature],
         pack: &[Point],
         prey: &[(usize, Point)],
     ) -> Option<usize> {
         let speed = wolf.speed();
         wolf.fear -= TICK;
-        let fire = self.nearest_fire(wolf.pos);
+        let fire = nearest(fires, wolf.pos);
         let scary = self.scared_by(wolf, fire, others);
         // Even by day, or when they're fed, those that were just hurt or cornered fight back.
         let near = |c: &Creature, far: f32| c.pos.distance(wolf.pos) < far && self.notices(wolf, c.seen_at, c.noise);
@@ -2092,10 +2090,13 @@ impl Sim {
     ) -> Option<(usize, Point)> {
         let from = hunter.middle();
         let within = within.min(SMELLS);
+        let mut near: Vec<_> = prey.iter().copied().filter(|p| p.1.distance(from) < within).collect();
         // Those by a fire are safe, but for those under water.
         let swims = hunter.kind.swims();
-        let is_safe = |at: Point| !swims && self.burning().any(|f| f.distance(at) < FEARS_FIRE);
-        let near: Vec<_> = prey.iter().copied().filter(|p| p.1.distance(from) < within && !is_safe(p.1)).collect();
+        if !swims && !near.is_empty() {
+            let fires: Vec<_> = self.burning().collect();
+            near.retain(|p| fires.iter().all(|f| f.distance(p.1) >= FEARS_FIRE));
+        }
         if near.is_empty() {
             return None;
         }
@@ -2135,6 +2136,7 @@ impl Sim {
         &mut self,
         bear: &mut Animal,
         hunting: bool,
+        fires: &[Point],
         others: &[Creature],
         game: &[(usize, Point)],
     ) -> Option<usize> {
@@ -2144,7 +2146,7 @@ impl Sim {
         // At night and in storms, it hunts players that it notices.
         let hunting = hunting && bear.kind.eats(Food::Player);
         let desperate = hunting && !gives_up && bear_is_desperate(bear.food, bear.hibernating, self.time);
-        let fire = self.nearest_fire(bear.pos);
+        let fire = nearest(fires, bear.pos);
         let scary = self.scared_by(bear, fire, others);
         // Fires don't wake it.
         let flees_walker = self.scared_by(bear, None, others).is_some();
@@ -2562,6 +2564,10 @@ impl World {
         let height = self.standing_height(x, y, z);
         natural.then(|| Vec3::new(x as f32 + 0.5, y as f32 + height, z as f32 + 0.5)).map(Point::from)
     }
+}
+
+fn nearest(places: &[Point], to: Point) -> Option<Point> {
+    places.iter().copied().min_by(|a, b| a.distance(to).total_cmp(&b.distance(to)))
 }
 
 /// How fast what's this fast flees, with so many seconds left until it's tired.
