@@ -9,13 +9,9 @@ impl Sim {
     /// is of no use to it or anything else, and there's no sled to tie to it or to take from it.
     pub fn to_name(&self) -> Option<u32> {
         let is_free = self.is_up() && self.sleep.is_none() && self.line.is_none() && !self.hands.takes_aim();
-        let does_else = || {
-            let held = self.inventory.held();
-            held.is_some_and(|item| item.is_used()) || self.to_harness().is_some() || self.to_milk().is_some()
-        };
+        let does_else = || self.click_on_animal().is_some() || self.uses_held();
         let animal = &self.animals.all[self.animal_in_reach().filter(|_| is_free)?];
-        let is_fed = self.inventory.held().is_some_and(|item| animal.kind.likes(item));
-        (self.can_be_named(animal) && !is_fed && !does_else()).then_some(animal.tag)
+        (self.can_be_named(animal) && !does_else()).then_some(animal.tag)
     }
 
     /// Whether the animal with this `tag` is still there to be named.
