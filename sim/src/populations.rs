@@ -709,6 +709,35 @@ mod tests {
     }
 
     #[test]
+    fn one_that_leaves_loaded_land_walks_to_its_edge_before_its_a_number() {
+        let mut regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        regions.count_real();
+        let mut sim = crate::made::sim(1, 3);
+        sim.time = 20.5 * DAY;
+        sim.populations.set(regions, &sim.world.chunks);
+        let x = sim.player.pos.x.raw();
+        go(&mut sim, x);
+        // The last chunk to the east.
+        let ahead = |sim: &Sim, far: i32| (sim.player.pos + glam::Vec3::X * far as f32).xz();
+        let off = (0..200).find(|far| !sim.world.chunks.is_loaded(&chunk_of(ahead(&sim, *far)))).unwrap();
+        let start = sim.world.place_to_stand(ahead(&sim, off - 15).with_y(0.0)).unwrap();
+        let mut hare = Animal::at(Kind::Hare, start);
+        hare.bound = Some(middle_of(chunk_of(ahead(&sim, off))));
+        sim.animals.all = vec![hare];
+        let mut last = start;
+        for _ in 0..240 * crate::TICK_RATE as u32 {
+            sim.vitals = Default::default();
+            // No others are in its way.
+            sim.animals.all.truncate(1);
+            let Some(hare) = sim.animals.all.first() else { break };
+            last = hare.pos;
+            sim.tick(&Input::default());
+        }
+        assert_eq!(sim.animals.ecology.tally.count(Kind::Hare, Why::Left), 1);
+        assert!(last.distance(start) > 3.0, "{last:?} from {start:?}");
+    }
+
+    #[test]
     fn small_animals_use_up_fewer_plants_than_big_ones() {
         let mut regions = Regions::of(Ways::all_land(), vec![[0.3; FOOD]; (CHUNKS * CHUNKS) as usize]);
         let mut populations = Populations::new(crate::made::land(1));
