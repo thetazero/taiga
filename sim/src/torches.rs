@@ -184,25 +184,8 @@ impl Sim {
         Some((pos, block))
     }
 
-    /// Light the torch in a slot at a block, or the block with it. Returns whether they go together.
-    pub(crate) fn use_torch(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
-        let held = self.inventory.slots()[slot].and_then(|s| s.0.torch());
-        let torch = block.torch();
-        let done = match held {
-            Some((_, false)) if block.fire() > 0.0 || torch.is_some_and(|t| t.lit) => {
-                pressed && self.inventory.light_torch(slot)
-            }
-            Some((_, true)) if torch.is_some_and(|t| !t.lit) => pressed && self.set_lit(pos, true),
-            _ => return false,
-        };
-        if done {
-            self.block_noise(Sound::Place, Block::Torch, pos);
-        }
-        true
-    }
-
     /// Light a torch somewhere, or put it out.
-    fn set_lit(&mut self, pos: IVec3, lit: bool) -> bool {
+    pub(crate) fn set_lit(&mut self, pos: IVec3, lit: bool) -> bool {
         let Some(torch) = self.world.at(pos).and_then(Block::torch) else { return false };
         let Some(block) = (Torch { lit, ..torch }).block() else { return false };
         self.world.set(pos, block);
@@ -266,16 +249,15 @@ impl Sim {
         }
     }
 
-    /// Peel the bark off a birch. Returns whether there was any.
-    pub(crate) fn peel(&mut self, p: IVec3) -> bool {
-        let Some(block) = self.world.at(p).filter(|_| self.world.peel(p)) else { return false };
+    /// Peel the bark off a birch, if there's any.
+    pub(crate) fn peel(&mut self, p: IVec3) {
+        let Some(block) = self.world.at(p).filter(|_| self.world.peel(p)) else { return };
         self.block_noise(Sound::Break, block, p);
         if self.inventory.has_room_for(Item::BirchBark) {
             self.inventory.add(Item::BirchBark, BARK);
         } else {
             self.drop_item(Item::BirchBark, Batch { rot: 0.0, count: BARK }, self.player.pos + Vec3::Y * 0.5);
         }
-        true
     }
 
     /// The slots of what's in the player's hands.
