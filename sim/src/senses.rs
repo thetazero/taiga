@@ -127,6 +127,14 @@ impl Animal {
         self.notices(&Creature { noise, ..*other })
     }
 
+    /// Whether a predator notices someone it would hunt. Whom it's `hunted` so far doesn't get away by standing still: it
+    /// notices them as if they walked.
+    pub(crate) fn tracks(&self, other: &Creature, hunted: Option<Who>) -> bool {
+        let is_after = hunted == Some(other.who);
+        let noise = if is_after { other.noise.max(WALK_NOISE) } else { other.noise };
+        self.listens_for(&Creature { noise, ..*other })
+    }
+
     /// The nearest that it notices. It doesn't mind its own kind, nor whoever holds out something for it to eat. Tame ones
     /// don't mind players.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
@@ -199,6 +207,15 @@ mod tests {
         assert!(wolf.listens_for(&deer) && !wolf.notices(&deer));
         wolf.asleep = true;
         assert!(!wolf.listens_for(&deer));
+    }
+
+    #[test]
+    fn standing_still_does_not_shake_off_a_hunter() {
+        let wolf = Animal::at(Kind::Wolf, Point::from(glam::Vec3::ZERO));
+        let still = |far: f32| Creature::animal(0, &Animal::at(Kind::Deer, Point::from(glam::Vec3::X * far)));
+        let deer = still(20.0);
+        assert!(!wolf.tracks(&deer, None) && wolf.tracks(&deer, Some(deer.who)));
+        assert!(!wolf.tracks(&still(30.0), Some(deer.who)), "it's too far off by now");
     }
 
     #[test]

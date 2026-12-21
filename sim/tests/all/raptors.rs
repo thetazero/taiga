@@ -103,6 +103,23 @@ fn a_roof_keeps_prey_safe() {
 }
 
 #[test]
+fn owls_take_what_they_get_at_rather_than_wait_for_what_is_under_a_roof() {
+    let (mut sim, feet) = clearing(NIGHT);
+    add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.5);
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for y in 0..2 {
+            if (x, z) != (0, 0) || y == 1 {
+                sim.world.set(feet + IVec3::new(x - 7, y, z - 5), Block::Planks);
+            }
+        }
+    }
+    add(&mut sim, Kind::Rat, feet, [-7, 0, -5], 0.2);
+    add(&mut sim, Kind::Hare, feet, [9, 0, 7], 0.2);
+    wait(&mut sim, 25);
+    assert!(sim.animals.all.iter().all(|a| a.kind != Kind::Hare));
+}
+
+#[test]
 fn eagles_fish_but_not_under_ice() {
     for ice in [false, true] {
         let (mut sim, feet) = clearing(DAYTIME);

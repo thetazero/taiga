@@ -296,7 +296,7 @@ impl Sim {
             bird.singer.quiet = bird.singer.quiet.max(HUSHES);
         }
         let joins = std::mem::take(&mut bird.singer.joins);
-        let mobs = || sitting.iter().any(|c| c.seen_at.distance(eye) < MOBS && bird.listens_for(c));
+        let mobs = || sitting.iter().any(|c| c.seen_at.distance(eye) < MOBS);
         let can = bird.singer.until_scold <= 0.0 && bird.singer.scolded < SCOLDS - 1.0 && self.world.is_aloft(bird.pos);
         if !can || !(joins || near.is_some() || mobs()) {
             return;
