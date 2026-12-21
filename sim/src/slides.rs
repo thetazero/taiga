@@ -57,8 +57,6 @@ pub(crate) struct Slopes {
     covered: Places<IVec3, Column>,
     /// On which blocks layers were added, and how many.
     added: Places<IVec3, i32>,
-    /// The chunks that some got out of or into.
-    crossed: HashSet<ChunkPos>,
     /// The chunks that some would go on from, once the next has its snow.
     waiting: HashSet<ChunkPos>,
 }
@@ -162,10 +160,6 @@ impl Slopes {
                 self.add(world, p, 1);
                 return layers - 1;
             };
-            let chunks = [p, next].map(|p| ChunkPos::of_block(p.x, p.z));
-            if chunks[0] != chunks[1] {
-                self.crossed.extend(chunks);
-            }
             if self.at(world, next).kind == Kind::Melts {
                 return 0;
             }
@@ -223,10 +217,6 @@ impl Slopes {
             for &p in &leaning {
                 if self.slump(world, p) {
                     slumped.push(p);
-                    let beside = ChunkPos::of_block(p.x, p.z);
-                    if beside != pos {
-                        self.crossed.extend([pos, beside]);
-                    }
                 }
             }
             if slumped.is_empty() {
@@ -326,11 +316,8 @@ impl World {
 
     /// Put the layers that slid where they ended up.
     pub(crate) fn put_slid(&mut self, slopes: Slopes) {
-        let Slopes { added, crossed, waiting, .. } = slopes;
+        let Slopes { added, waiting, .. } = slopes;
         self.unslid.extend(waiting);
-        for pos in crossed {
-            self.keep_changes(pos);
-        }
         // In order, so that it's the same every time.
         let mut added: Vec<_> = added.into_iter().filter(|a| a.1 != 0).collect();
         added.sort_unstable_by_key(|(p, _)| (p.x, p.z, p.y));
@@ -342,7 +329,8 @@ impl World {
             self.pile_on(under, layers);
         }
         // What slid may have held something up.
-        self.disturbed.extend(changed.into_iter().filter(|pos| self.chunks.is_changed(pos)));
+        let built: Vec<_> = changed.into_iter().filter(|pos| self.is_built_on(*pos)).collect();
+        self.disturbed.extend(built);
     }
 
     /// Have snow slide that fell while chunks weren't loaded, where those around them have theirs by now.

@@ -581,7 +581,7 @@ impl World {
         wet.map(|p| (hi.min(p.y as f32 + self.fill(p)) - lo.max(p.y as f32)).max(0.0)).sum()
     }
 
-    /// The y of the topmost water in a column, frozen or not, or where there'd be some as generated.
+    /// The y of the topmost water in a column, frozen or not, or if there's none, where it was.
     pub(crate) fn water_top(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunks.get(&ChunkPos::of_block(x, z)) else { return WATER_LEVEL };
         chunk.water_top(x, z)

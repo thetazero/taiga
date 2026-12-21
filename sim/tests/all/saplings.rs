@@ -194,7 +194,8 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     }
     sim.time = AUTUMN + 0.1 * DAY;
     let mut sim = later(&sim, 0.0);
-    let all = crowns(&sim);
+    // Those of the smallest trees nearby will be elsewhere once those are higher.
+    let all: Vec<_> = crowns(&sim).into_iter().filter(|(q, _)| q.y > p.y + 2).collect();
     let felled = places[0];
     let of_felled = |p: &IVec3| (p.x - felled.x).abs().max((p.z - felled.z).abs()) <= 2;
     for p in (2..40).map(|y| felled + IVec3::Y * y) {
@@ -215,7 +216,6 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     assert!(of > 200 && bare == of, "{bare} of {of} in winter");
     let autumn = later(&winter, 0.6);
     let (bare, of) = gone(&autumn, false);
-    // Some small trees nearby got higher, and have them elsewhere now.
     assert!(bare * 20 <= of, "{bare} of {of} in autumn");
     let (bare, of) = gone(&autumn, true);
     assert!(of > 20 && bare == of, "{bare} of {of} where a tree was felled");

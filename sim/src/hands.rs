@@ -937,8 +937,7 @@ impl Sim {
         let from = pos.as_vec3() + Vec3::new(0.5, f32::from(buried) / 8.0, 0.5);
         self.drop_item(Item::Block(Block::Snow1), Batch { rot: 0.0, count: 1 }, from);
         self.world.bury(pos, buried - 1);
-        // So that it's drawn anew, and saved.
-        self.world.keep_changes(ChunkPos::of_block(pos.x, pos.z));
+        // So that it's drawn anew.
         self.world.log_change(pos, false);
         if self.world.at(pos + IVec3::Y).is_some_and(Block::is_thin_snow) {
             self.world.set(pos + IVec3::Y, Block::Air);
@@ -1625,7 +1624,6 @@ impl Sim {
                 return None;
             }
             self.world.bury(p, self.world.buried(p) + 1);
-            self.world.keep_changes(ChunkPos::of_block(p.x, p.z));
             self.world.log_change(p, false);
             return Some((p, Block::Snow1));
         }

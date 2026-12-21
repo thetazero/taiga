@@ -210,7 +210,7 @@ impl Populations {
         } else if self.job.is_none() {
             let (land, file, seen) = (self.land.clone(), self.file.clone(), Seen::of(chunks));
             // It starts threads of its own.
-            let set_up = move || Regions::on(&land, &file, |ways| seen.change(ways, &land));
+            let set_up = move || Regions::on(&land, &file, |ways| seen.change(ways));
             self.job = Some(crate::background::lead("regions", set_up));
         }
     }
@@ -260,7 +260,7 @@ impl ChunkListener for Populations {
         self.changed.extend(events.iter().filter_map(|event| match event {
             ChunkEvent::Loaded(pos) => Some((*pos, true)),
             ChunkEvent::Evicted { pos, .. } => Some((*pos, false)),
-            ChunkEvent::Generated(_) | ChunkEvent::Noted { .. } => None,
+            ChunkEvent::Generated { .. } | ChunkEvent::Noted { .. } => None,
         }));
     }
 }
@@ -829,9 +829,9 @@ mod tests {
         let mut sim = match env("WORLD") {
             Some(path) => {
                 let path = std::path::PathBuf::from(path);
-                let (save, land) = crate::store::Store::load(&path).unwrap();
-                let mut sim = Sim::load(&save, radius).unwrap();
-                sim.populations.set(Regions::on(&land, &Regions::beside(&path), |_| ()), &sim.world.chunks);
+                let mut sim = crate::worlds::read(&path, radius).unwrap();
+                sim.populations
+                    .set(Regions::on(&sim.world.land.clone(), &Regions::beside(&path), |_| ()), &sim.world.chunks);
                 sim
             }
             None => {

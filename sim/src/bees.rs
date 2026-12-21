@@ -295,7 +295,7 @@ impl Sim {
         new.sort_unstable_by_key(|pos| (chunks_from(&centers, *pos), pos.x, pos.z));
         for pos in new.into_iter().take(CHUNKS) {
             self.searched.insert(pos);
-            for tree in self.world.land.generated_trees(pos) {
+            for tree in self.world.trees_in_chunk(pos) {
                 let random = |salt: u32| place_hash01(self.world.seed() ^ salt, tree.x, tree.z);
                 if random(0xBEE5) >= SHARE || !self.world.stands(&tree) {
                     continue;

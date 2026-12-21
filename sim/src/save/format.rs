@@ -45,7 +45,7 @@ saved! {
         release: String,
     }
 
-    /// Some land as it was generated.
+    /// Some land as it was generated, in older saves.
     SavedLand {
         /// As `land` packs it.
         packed: Vec<u8>,
@@ -65,10 +65,11 @@ saved! {
     /// The snow and ice all over the world, as `cover` has it.
     SavedCover { until: Vec<i64>, numbers: Vec<f32>, }
 
-    /// A chunk that isn't as it was generated. Places in it are by `within`. Numbers are saved
-    /// the same however big their type is, so that one can be made bigger.
+    /// A chunk. Places in it are by `within`. Numbers are saved the same however big their type is, so that one can be made
+    /// bigger.
     Chunk {
-        /// If not, there's only what grows in it.
+        /// In older saves, which had what was generated separately: whether this isn't like that, rather than only having
+        /// trees that grew in it.
         changed: bool,
         names: Vec<Name>,
         /// All of its blocks, by their number in `names`: that, and how many in a row, column by column.
@@ -88,13 +89,20 @@ saved! {
         fills: Vec<(u32, u8)>,
         cut: Vec<(u32, f64)>,
         taken: Vec<u32>,
+        /// What grows back in each of `taken`, by its number in `names`.
+        grows_back: Vec<u16>,
+        /// All trees, and saplings. Older saves only have those that grew.
         growing: Vec<Growing>,
         tended: Option<i64>,
+        /// The ways into caves with their mouth in it.
+        dens: Vec<Vec<IVec3>>,
+        /// The columns where the ground was lower once, and how low.
+        lowest: Vec<(u8, u16)>,
     }
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }
-    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, }
+    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, most: i32, }
 
     /// All but the chunks.
     State {
@@ -123,6 +131,8 @@ saved! {
         grass_age: f64,
         /// How much longer plants have grown in each climate.
         warm_age: Vec<f64>,
+        /// Where new players start.
+        start: Option<IVec2>,
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,

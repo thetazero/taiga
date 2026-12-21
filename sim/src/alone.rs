@@ -9,7 +9,6 @@
 //! - Birds keep their eggs warm, and get to their nests at once. Geese that fly in or off stay up there.
 
 use crate::ecology::STEP;
-use crate::tally::Why;
 use crate::{DAY, Sim, TICK_RATE};
 
 /// Ticks from one step to the next. All that's done every so often has its turn in each.
@@ -60,6 +59,7 @@ mod tests {
     use crate::animals::{Animal, Kind};
     use crate::ecology::DAYS;
     use crate::nests::{Egg, Nest};
+    use crate::tally::Why;
     use crate::young::Life;
 
     #[test]

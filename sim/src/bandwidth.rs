@@ -5,7 +5,7 @@ use crate::animals::{Animal, Kind};
 use crate::client::Client;
 use crate::hash::HashMap;
 use crate::net::{Message, Reader, Writer};
-use crate::news::{News, Question};
+use crate::news::{News, Question, Teller};
 use crate::server::{Heard, Link, Request, Server};
 use crate::{Block, DAY, Input, LOAD_RADIUS, PlayerId, Sim, climate};
 use glam::{IVec3, Vec3};
@@ -309,9 +309,9 @@ fn bandwidth_of_joining() {
     }
     guest.report("Joining a new world");
 
-    let sim = world(DAY / 2.0);
+    let mut sim = world(DAY / 2.0);
     for pos in crate::ChunkPos::new(0, 0).within(40) {
-        sim.world.land.make(pos);
+        sim.world.make_chunk(pos);
     }
     let mut guest = Guest::join(sim);
     guest.play(60.0);
@@ -439,5 +439,36 @@ fn bandwidth_of_waking_up() {
             guest.play(5.0);
             guest.report(&format!("{} s asleep while it snows hard, and waking up", asleep / RATE));
         }
+    }
+}
+
+/// How long the log of what changed gets while a server is left running. Run it with `WORLD=save.taiga HOURS=3`, on a copy
+/// of a save, which isn't changed.
+#[test]
+#[ignore = "it only measures"]
+fn bandwidth_of_a_server_that_was_left_running() {
+    let of = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} isn't set"));
+    let mut sim = crate::worlds::read(of("WORLD").as_ref(), LOAD_RADIUS).unwrap();
+    // Someone is there all the time.
+    let mut teller = Teller::default();
+    println!("minutes  changes in the log, kB  memory of all, MB");
+    for turn in 0..=of("HOURS").parse::<usize>().unwrap() * 4 {
+        if turn > 0 {
+            for _ in 0..RATE * 60 * 15 {
+                (sim.vitals.health, sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0, 100.0);
+                sim.tick(&Input::default());
+                teller.tell(&sim, Vec::new(), usize::MAX);
+            }
+        }
+        let log = sim.world.log();
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let memory = status.lines().find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next());
+        println!(
+            "{:7} {:18} {:5} {:15}",
+            turn * 15,
+            log.len(),
+            size_of_val(log) / 1000,
+            memory.map_or(0, |kb| kb.parse::<usize>().unwrap() / 1000)
+        );
     }
 }

@@ -25,6 +25,7 @@ mod carcasses;
 mod cave_life;
 pub mod caves;
 mod chairs;
+pub mod changes;
 pub mod character;
 pub mod charcoal;
 pub mod chests;
@@ -89,6 +90,7 @@ pub mod nests;
 pub(crate) mod net;
 pub mod news;
 pub mod noise;
+pub mod originals;
 pub mod overview;
 mod paths;
 pub mod places;
@@ -171,6 +173,7 @@ pub use item::{
 pub use land::Land;
 pub use metal::{Metal, Tool};
 pub use milk::Vessel;
+pub use originals::Originals;
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;
@@ -361,7 +364,7 @@ impl Sim {
 
     pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
         let mut world = World::on_land(land, load_radius);
-        let player = Player::at(world.prepare_spawn(IVec2::ZERO));
+        let player = Player::at(world.prepare_spawn());
         Self::empty(world, player)
     }
 
@@ -491,6 +494,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which everyone does what's in their `steps`.
     pub(crate) fn pass(&mut self) {
+        self.world.trim_log();
         self.late_noises = self.noises.split_off(self.heard.min(self.noises.len()));
         (self.noises, self.heard) = (Vec::new(), 0);
         self.each(Self::tick_chest);
@@ -815,7 +819,7 @@ impl Sim {
     pub fn respawn(&mut self) {
         self.take_in_line();
         self.drop_inventory();
-        let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn(IVec2::ZERO));
+        let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn());
         self.player = Player::at(pos);
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;

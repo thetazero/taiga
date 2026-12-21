@@ -68,7 +68,7 @@ fn sleep_a_little(sim: &mut Sim) {
 }
 
 fn beds(sim: &Sim) -> usize {
-    sim.world.changes().filter(|(_, b)| b.bed().is_some()).count()
+    sim.world.find(|b| b.bed().is_some()).len()
 }
 
 /// Until they wake up. Returns for how many hours they slept.

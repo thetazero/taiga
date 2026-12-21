@@ -502,6 +502,7 @@ impl Client {
 mod tests {
     use super::*;
     use crate::boats::{Boat, Fitting, Hull, Section};
+    use crate::changes::LogReader;
     use crate::net::Message;
     use crate::news::{NewsKnown, Teller};
     use crate::server::Host;
@@ -571,9 +572,11 @@ mod tests {
                     assert!(seen.world.chunk(pos).unwrap().runs() == sim.world.chunk(pos).unwrap().runs());
                     assert!(seen.world.chunk(pos).unwrap().levels() == sim.world.chunk(pos).unwrap().levels());
                     assert!(seen.world.buried.shared(&pos) == sim.world.buried.shared(&pos));
-                    let middle = (pos.x * 16 + 8, pos.z * 16 + 8);
-                    let afar =
-                        |sim: &Sim| (sim.world.land.top(middle.0, middle.1), sim.world.land.generated_trees(pos));
+                    let afar = |sim: &Sim| {
+                        let columns =
+                            pos.columns().map(|(x, z)| (sim.world.land.top(x, z), sim.world.land.tree_in(x, z)));
+                        columns.collect::<Vec<_>>()
+                    };
                     assert!(afar(seen) == afar(sim));
                     assert!(seen.world.fills.shared(&pos) == sim.world.fills.shared(&pos));
                     assert_eq!(seen.world.is_snowed(pos), sim.world.is_snowed(pos));
@@ -1232,6 +1235,7 @@ mod tests {
         let mut test = Test::new(sim);
         test.tick(Input::default());
         let known = |test: &Test| test.seen.world.chunks.loaded().copied().collect::<crate::hash::HashSet<_>>();
+        let mut log = LogReader::default();
         let mut go = |by: f32| {
             test.server.sim.player.pos.x += by;
             test.tick(Input::default());
@@ -1239,13 +1243,13 @@ mod tests {
                 test.tick(Input::default());
             }
             (0..5).for_each(|_| test.tick(Input::default()));
-            (known(&test), test.seen.world.log().to_vec())
+            (known(&test), test.seen.world.changes_for(&mut log).to_vec())
         };
         let before = go(0.0).0;
-        let (away, log) = go(96.0);
+        let away = go(96.0).0;
         let (after, now) = go(-96.0);
         let back: Vec<_> = after.iter().filter(|pos| before.contains(pos) && !away.contains(pos)).collect();
-        let is_told = |pos: &&&ChunkPos| now[log.len()..].iter().any(|c| ChunkPos::of_block(c.at.x, c.at.z) == ***pos);
+        let is_told = |pos: &&&ChunkPos| now.iter().any(|c| ChunkPos::of_block(c.at.x, c.at.z) == ***pos);
         assert!(back.len() > 9);
         assert_eq!(back.iter().filter(is_told).count(), back.len());
     }
@@ -1619,14 +1623,15 @@ mod tests {
             party.play(0.5);
             let client = &party.all[who].client;
             let [(at, _)] = client.placing()[..] else { panic!("there's room for one") };
-            let logged = client.world.log().len();
+            let mut log = LogReader::default();
+            client.world.changes_for(&mut log);
             party.all[who].input = Input { use_held: true, ..Input::default() };
             // Two frames, as a step may not be due in the first.
             party.play(2.0 / 60.0);
             party.all[who].input = Input::default();
             let client = &party.all[who].client;
             assert_eq!((client.world.at(at), planks(client)), (Some(Block::Planks), 63), "{delay:?}");
-            assert!(client.world.log()[logged..].iter().any(|change| change.at == at), "it's drawn");
+            assert!(client.world.changes_for(&mut log).iter().any(|change| change.at == at), "it's drawn");
             if late > 0.0 {
                 assert_ne!(party.server.sim.world.at(at), Some(Block::Planks), "{delay:?}: it isn't known yet");
             }
