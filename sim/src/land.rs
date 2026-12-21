@@ -13,7 +13,6 @@ use crate::rock;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
-use crate::world::is_deep;
 use crate::{Block, Flat, Point};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -177,11 +176,13 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
         })
 }
 
-/// The y of the highest ground in a column, but for thin roofs of earth or stone. 0 if there's none. Unlike for
-/// `World::is_ground`, what's beside it doesn't matter, as that can be in chunks that there aren't yet.
+/// The y of the highest ground in a column, but for earth or stone right on top of something built, like a roof on walls.
+/// 0 if there's none. A ledge or the roof of a cave is ground, however thin, unlike for `World::is_ground`: that's for
+/// where to stand, and looks at what's beside it too, which can be in chunks that there aren't yet.
 fn ground_of(column: &[Block]) -> i32 {
-    let deep = |y: &usize| is_deep(|down| column.get(y.checked_sub(down as usize)?).copied());
-    (0..column.len()).rev().find(deep).map_or(0, |y| y as i32)
+    let is_built = |b: &Block| b.is_solid() && !b.is_ground() && !b.is_wild();
+    let on_built = |y: usize| column[y.saturating_sub(2)..y].iter().any(is_built);
+    (0..column.len()).rev().find(|&y| column[y].is_ground() && !on_built(y)).map_or(0, |y| y as i32)
 }
 
 impl Survey {
@@ -801,27 +802,26 @@ mod tests {
 
     #[test]
     fn the_ground_is_what_is_under_buildings() {
-        use Block::{Air, Dirt, Planks, Stone};
+        use Block::{Air, Dirt, LooseDirt, Planks, Stone};
         let ground = |on_it: &[Block]| ground_of(&[&[Stone, Stone, Dirt], on_it].concat());
         assert_eq!(ground(&[]), 2);
         assert_eq!(ground(&[Planks, Air, Planks]), 2);
-        assert_eq!(ground(&[Planks, Air, Dirt]), 2, "a roof of earth");
-        assert_eq!(ground(&[Planks, Planks, Dirt]), 2, "and where it's on a wall");
+        assert_eq!(ground(&[Planks, Planks, Dirt]), 2, "a roof of earth on a wall");
+        assert_eq!(ground(&[Air, Air, Dirt]), 5, "a ledge, or a cave under it");
+        assert_eq!(ground(&[LooseDirt, Dirt]), 4, "over a burrow");
         assert_eq!(ground(&[Dirt]), 3, "it's been raised");
         assert_eq!((ground_of(&[Stone]), ground_of(&[Air])), (0, 0));
     }
 
     #[test]
-    fn hardly_anything_seems_built_on_generated_land() {
+    fn nothing_seems_built_on_generated_land() {
         let surveys = (0..20).map(|i| {
             let pos = ChunkPos::new(i * 51, i * 93);
             let chunk = generated_for_a_test(1, pos);
             Survey::new(pos, &chunk, trees_of(pos, &chunk))
         });
-        let columns: Vec<_> = surveys.flat_map(|s| s.columns).collect();
-        // Only thin ledges do.
-        let built = columns.iter().filter(|c| c.ground != c.y).count();
-        assert!(built * 200 < columns.len(), "{built} of {}", columns.len());
+        let built = surveys.flat_map(|s| s.columns).filter(|c| c.ground != c.y).count();
+        assert_eq!(built, 0);
     }
 
     #[test]

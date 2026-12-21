@@ -232,12 +232,6 @@ fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
     flat && is_grass(0, 0) && open() && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
 }
 
-/// Whether a block is ground with more of it below, rather than a thin roof, going by its column alone. `below` is what's
-/// so many blocks under it, if that's known.
-pub(crate) fn is_deep(below: impl Fn(i32) -> Option<Block>) -> bool {
-    (0..=2).all(|down| below(down).is_none_or(Block::is_ground))
-}
-
 impl World {
     pub fn new(seed: u32, load_radius: i32) -> Self {
         Self::on_land(Arc::new(Land::new(seed)), load_radius)
@@ -344,10 +338,11 @@ impl World {
     pub(crate) fn is_ground(&self, p: IVec3) -> bool {
         let blocks = Lookup::new(self);
         let ground = |p: IVec3| blocks.at(p).is_none_or(Block::is_ground);
+        let deep = || (1..=2).all(|y| blocks.at(p - IVec3::Y * y).is_none_or(Block::is_solid));
         let range = || -WIDE_REACH..=WIDE_REACH;
         let around = || range().flat_map(|x| range().map(move |z| IVec3::new(x, 0, z)));
         let wide = || around().filter(|d| ground(p + *d)).take(WIDE).count() == WIDE;
-        blocks.at(p).is_some() && is_deep(|down| blocks.at(p - IVec3::Y * down)) && wide()
+        blocks.at(p).is_some_and(Block::is_ground) && deep() && wide()
     }
 
     /// The y of the highest ground in a column, if it's loaded.
