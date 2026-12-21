@@ -39,6 +39,7 @@ use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::wood::Wood;
+use crate::world::START;
 use crate::{
     Block, ChunkPos, Inventory, Item, Land, Line, Originals, Person, Player, PlayerId, Rules, Sim, Sown, World, tables,
     young,
@@ -343,7 +344,7 @@ impl Sim {
             chair: self.player.chair,
             grass_age: 0.0,
             warm_age: Vec::new(),
-            start: world.start,
+            start: Some(world.start),
             ecology_time: ecology.time,
             fires: self.fires.iter().map(|(&at, &fuel)| Fire { at, fuel }).collect(),
             engines: self.engines.iter().map(|(&at, e)| Engine { at, way: e.way, fuel: e.fuel }).collect(),
@@ -560,9 +561,6 @@ impl Sim {
         self.lose_missing_beds();
         let p = self.player.pos;
         self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
-        if self.world.start.is_none() {
-            self.world.prepare_spawn();
-        }
         self.world.chunks.pack(usize::MAX);
         self.world.note_saved();
     }
@@ -580,7 +578,7 @@ impl Sim {
         self.time = state.time;
         self.trade(&mut unguest(&state.me(), unclear));
         (self.player.chair, self.player.seated) = (state.chair, state.chair.is_some());
-        self.world.start = state.start;
+        self.world.start = state.start.unwrap_or(START);
         self.away = state.guests.iter().map(|g| unguest(g, unclear)).collect();
         self.fires.extend(state.fires.iter().map(|f| (f.at, f.fuel)));
         self.engines.extend(state.engines.iter().map(|e| (e.at, crate::engines::Engine::new(e.way, e.fuel))));

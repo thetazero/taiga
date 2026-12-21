@@ -277,9 +277,9 @@ fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<
 
 fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
     let (mut sim, saver) = match start {
-        Start::Unsaved(seed) => (Sim::new(seed, load_radius), None),
+        Start::Unsaved(seed) => (Sim::to_play(seed, load_radius), None),
         Start::New(file, seed, rules) => {
-            let mut sim = Sim::new(seed, load_radius);
+            let mut sim = Sim::to_play(seed, load_radius);
             sim.rules = rules;
             // There may be some of another world that was there.
             rules.write(&file)?;

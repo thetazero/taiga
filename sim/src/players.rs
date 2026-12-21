@@ -366,14 +366,10 @@ impl Sim {
         if !self.is_empty && self.someone(id).is_some() {
             return;
         }
-        let mut is_new = false;
         if id != self.id {
             let mut person = match self.away.iter().position(|p| p.id == id) {
                 Some(i) => self.away.swap_remove(i),
-                None => {
-                    is_new = true;
-                    Person::new(id, self.world.prepare_spawn())
-                }
+                None => Person::new(id, self.world.start_point()),
             };
             if self.is_empty {
                 self.trade(&mut person);
@@ -385,7 +381,7 @@ impl Sim {
             }
         }
         self.is_empty = false;
-        self.as_player(id, |sim| sim.arrive(is_new));
+        self.as_player(id, |sim| sim.arrive());
     }
 
     /// For a world that was just loaded or made: only this one is here, and if it was them who was here last, they go on
@@ -398,15 +394,15 @@ impl Sim {
     }
 
     /// The player is here from now on.
-    fn arrive(&mut self, is_new: bool) {
+    pub(crate) fn arrive(&mut self) {
         self.moves += 1;
         let p = self.player.pos.floor().as_ivec3();
         // So that they don't fall through what isn't there yet.
         self.world.prepare(p.x, p.z);
-        // Something may have been built there since.
+        // Something may have been built there since, or a tree stands at the start.
         let is_stuck = |sim: &Self| !sim.player.body().touched(&sim.world).is_empty();
         for _ in 0..HEIGHT {
-            if is_new || !is_stuck(self) {
+            if !is_stuck(self) {
                 break;
             }
             self.player.pos.y = self.player.pos.y.floor() + 1.0 + GAP;
