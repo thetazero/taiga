@@ -1151,6 +1151,7 @@ impl Sim {
     }
 
     /// What the button does with an item that's in either hand, if that's of use by itself here.
+    /// It goes by whether there's a target, never by where that is, as `uses_held` has none to give.
     fn click_with(&self, item: Item, target: Option<Target>, pressed: bool) -> Option<Click> {
         if item.food().is_some() {
             return Some(Click::Eat(item));

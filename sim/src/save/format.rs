@@ -96,8 +96,6 @@ saved! {
         tended: Option<i64>,
         /// The ways into caves with their mouth in it.
         dens: Vec<Vec<IVec3>>,
-        /// The columns where the ground was lower once, and how low.
-        lowest: Vec<(u8, u16)>,
     }
 
     /// For so many columns in a row.

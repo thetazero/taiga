@@ -140,8 +140,8 @@ struct Column {
     /// The y of the highest block, and what that is.
     y: u16,
     top: Block,
-    /// The lowest that has been.
-    lowest: u16,
+    /// The y of the ground, under what's built on it: as `ground_of`.
+    ground: u16,
     /// As `Chunk::level`.
     level: u16,
 }
@@ -176,13 +176,22 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
         })
 }
 
+/// The y of the highest ground in a column, but for earth or stone right on top of something built, like a roof on walls.
+/// 0 if there's none. A ledge or the roof of a cave is ground, however thin, unlike for `World::is_ground`: that's for
+/// where to stand, and looks at what's beside it too, which can be in chunks that there aren't yet.
+fn ground_of(column: &[Block]) -> i32 {
+    let is_built = |b: &Block| b.is_solid() && !b.is_ground() && !b.is_wild();
+    let on_built = |y: usize| column[y.saturating_sub(2)..y].iter().any(is_built);
+    (0..column.len()).rev().find(|&y| column[y].is_ground() && !on_built(y)).map_or(0, |y| y as i32)
+}
+
 impl Survey {
     /// The columns, first a byte of each and then the next, as those are much alike. And the rest.
     fn to_bytes(&self) -> [Vec<u8>; 2] {
         let column = |c: &Column| {
             // Nearly always, that's nothing.
-            let dug = c.y.wrapping_sub(c.lowest);
-            let [[a, b], [c, d], [e, f], [g, h]] = [c.y, dug, c.level, c.top as u16].map(u16::to_le_bytes);
+            let built = c.y.wrapping_sub(c.ground);
+            let [[a, b], [c, d], [e, f], [g, h]] = [c.y, built, c.level, c.top as u16].map(u16::to_le_bytes);
             [a, b, c, d, e, f, g, h]
         };
         let columns: Vec<_> = self.columns.iter().map(column).collect();
@@ -197,8 +206,8 @@ impl Survey {
         }
         let column = |i: usize| {
             let [a, b, c, d, e, f, g, h] = std::array::from_fn(|byte| columns[byte * ALL + i]);
-            let [y, dug, level, top] = [[a, b], [c, d], [e, f], [g, h]].map(u16::from_le_bytes);
-            Some(Column { y, top: *Block::ALL.get(usize::from(top))?, lowest: y.wrapping_sub(dug), level })
+            let [y, built, level, top] = [[a, b], [c, d], [e, f], [g, h]].map(u16::from_le_bytes);
+            Some(Column { y, top: *Block::ALL.get(usize::from(top))?, ground: y.wrapping_sub(built), level })
         };
         let columns = (0..ALL).map(column).collect::<Option<Vec<_>>>()?;
         let (trees, springs) = In(rest).get()?;
@@ -215,22 +224,20 @@ impl Survey {
             // A bed that ran dry isn't wet, whatever it was.
             let dry = !under_sky.iter().skip(y as usize + 1).any(|b| b.is_wet());
             let level = if dry { chunk.level(x, z).min(y) } else { chunk.water_top(x, z) };
-            Column { y: y as u16, top: column[y as usize], lowest: y as u16, level: level as u16 }
+            let ground = ground_of(&column[..=y as usize]);
+            Column { y: y as u16, top: column[y as usize], ground: ground as u16, level: level as u16 }
         })
         .collect()
     }
 
-    /// Of a chunk with these trees, all of which are in the middle of the world. `lowest` is what's known of that already.
-    fn new(pos: ChunkPos, chunk: &Chunk, mut trees: Vec<Tree>, lowest: impl Fn(usize) -> Option<u16>) -> Self {
+    /// Of a chunk with these trees, all of which are in the middle of the world.
+    fn new(pos: ChunkPos, chunk: &Chunk, mut trees: Vec<Tree>) -> Self {
         trees.retain(|t| {
             let column = chunk.column(t.x, t.z);
             t.trunk().all(|p| column.get(p.y as usize).is_some_and(|b| b.is_log()))
         });
         let is_tree = |x: i32, z: i32| trees.iter().any(|t| in_chunk(t.x, t.z) == (x, z));
-        let mut columns = Self::columns(chunk, is_tree);
-        for (i, column) in columns.iter_mut().enumerate() {
-            column.lowest = lowest(i).map_or(column.lowest, |lowest| lowest.min(column.lowest));
-        }
+        let columns = Self::columns(chunk, is_tree);
         // They stay where they came out, whatever's put on them.
         let springs = chunk.filled().filter(|(_, block)| block.is_spring());
         let springs = springs.map(|(i, block)| (Chunk::cell(pos, i), block)).collect();
@@ -431,20 +438,10 @@ impl Land {
         self.kept.read().unwrap().surveys.contains_key(&wrap_chunk(pos))
     }
 
-    /// There's a chunk now, or it was loaded. `lowest` is as in `lowest_in`.
-    /// `as_guessed` is as in `Latest`.
-    fn add(
-        &self,
-        pos: ChunkPos,
-        chunk: &Chunk,
-        trees: Vec<Tree>,
-        dens: Vec<Vec<IVec3>>,
-        lowest: &[(u8, u16)],
-        as_guessed: bool,
-    ) {
+    /// There's a chunk now, or it was loaded. `as_guessed` is as in `Latest`.
+    fn add(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>, dens: Vec<Vec<IVec3>>, as_guessed: bool) {
         let pos = wrap_chunk(pos);
-        let was = |i: usize| lowest.iter().find(|(column, _)| usize::from(*column) == i).map(|(_, y)| *y);
-        let survey = Arc::new(Survey::new(pos, chunk, in_middle(trees), was));
+        let survey = Arc::new(Survey::new(pos, chunk, in_middle(trees)));
         let kept = &mut *self.kept.write().unwrap();
         kept.put(pos, survey, as_guessed);
         if !dens.is_empty() {
@@ -453,20 +450,13 @@ impl Land {
     }
 
     /// The same, for one from a save.
-    pub(crate) fn restore(
-        &self,
-        pos: ChunkPos,
-        chunk: &Chunk,
-        trees: Vec<Tree>,
-        dens: Vec<Vec<IVec3>>,
-        lowest: &[(u8, u16)],
-    ) {
-        self.add(pos, chunk, trees, dens, lowest, false);
+    pub(crate) fn restore(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>, dens: Vec<Vec<IVec3>>) {
+        self.add(pos, chunk, trees, dens, false);
     }
 
     /// The same, for one that was just generated.
     pub(crate) fn add_made(&self, pos: ChunkPos, made: &mut Made) {
-        self.add(pos, &made.chunk, made.trees.clone(), std::mem::take(&mut made.dens), &[], true);
+        self.add(pos, &made.chunk, made.trees.clone(), std::mem::take(&mut made.dens), true);
     }
 
     /// The ways into caves with their mouth in a chunk.
@@ -474,25 +464,17 @@ impl Land {
         self.kept.read().unwrap().dens.get(&wrap_chunk(pos)).cloned().unwrap_or_default()
     }
 
-    /// The columns of a chunk where the ground was lower once than it is now, and how low.
-    pub(crate) fn lowest_in(&self, pos: ChunkPos) -> Vec<(u8, u16)> {
-        let Some(survey) = self.survey(pos) else { return Vec::new() };
-        let columns = (0..=u8::MAX).zip(&survey.columns);
-        columns.filter(|(_, c)| c.lowest < c.y).map(|(i, c)| (i, c.lowest)).collect()
-    }
-
     /// What a chunk is like now, if there is one. What's in it is in the middle of the world.
     fn survey(&self, pos: ChunkPos) -> Option<Arc<Survey>> {
         self.kept.read().unwrap().surveys.get(&wrap_chunk(pos)).map(|latest| latest.survey.clone())
     }
 
-    /// A chunk has changed, and is like this now, with these trees. Returns whether `lowest_in` did, which is saved.
-    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>) -> bool {
-        let Some(before) = self.survey(pos) else { return false };
-        let lowest = self.lowest_in(pos);
-        let now = Survey::new(wrap_chunk(pos), chunk, in_middle(trees), |i| Some(before.columns[i].lowest));
-        self.kept.write().unwrap().put(wrap_chunk(pos), Arc::new(now), false);
-        lowest != self.lowest_in(pos)
+    /// A chunk has changed, and is like this now, with these trees.
+    pub(crate) fn resurvey(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>) {
+        if self.has(pos) {
+            let now = Survey::new(wrap_chunk(pos), chunk, in_middle(trees));
+            self.kept.write().unwrap().put(wrap_chunk(pos), Arc::new(now), false);
+        }
     }
 
     /// What a client doesn't know yet, if this is how much it was told before: these chunks, as it's told of all of them
@@ -569,14 +551,14 @@ impl Land {
         self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.y.into())
     }
 
-    /// The same, but not of what's been built or raised.
-    pub(crate) fn lowest_ground(&self, x: i32, z: i32) -> i32 {
-        self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.lowest.into())
+    /// The same, but not of what's built on it.
+    pub(crate) fn bare_ground(&self, x: i32, z: i32) -> i32 {
+        self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.ground.into())
     }
 
-    /// The rock that's in a column, and the y of the ground there, without what's been built or raised.
+    /// The rock that's in a column, and the y of the ground there, without what's built on it.
     pub fn rock(&self, x: i32, z: i32) -> (i32, rock::Column) {
-        (self.lowest_ground(x, z), rock::Column::new(self.seed, x, z))
+        (self.bare_ground(x, z), rock::Column::new(self.seed, x, z))
     }
 
     /// The y of the highest block of the water in a column, or close by. Where the ground is as high, it's dry.
@@ -810,11 +792,37 @@ mod tests {
     fn what_a_chunk_looks_like_from_afar_is_read_as_it_was_written() {
         let chunk = generated_for_a_test(1, ChunkPos::new(2, 3));
         let trees = trees_of(ChunkPos::new(2, 3), &chunk);
-        let survey = Survey::new(ChunkPos::new(2, 3), &chunk, trees, |i| (i == 5).then_some(7));
-        assert_eq!((survey.columns[5].lowest, survey.trees.is_empty()), (7, false));
+        let mut survey = Survey::new(ChunkPos::new(2, 3), &chunk, trees);
+        survey.columns[5].ground = 7;
+        assert!(!survey.trees.is_empty());
         let [columns, rest] = survey.to_bytes();
         assert!(Survey::of_bytes(&columns, &rest) == Some(survey));
         assert!(Survey::of_bytes(&columns[1..], &rest).is_none());
+    }
+
+    #[test]
+    fn the_ground_is_what_is_under_buildings() {
+        use Block::{Air, Dirt, LooseDirt, Planks, Stone};
+        let ground = |on_it: &[Block]| ground_of(&[&[Stone, Stone, Dirt], on_it].concat());
+        assert_eq!(ground(&[]), 2);
+        assert_eq!(ground(&[Planks, Air, Planks]), 2);
+        assert_eq!(ground(&[Planks, Planks, Dirt]), 2, "a roof of earth on a wall");
+        assert_eq!(ground(&[Air, Air, Dirt]), 5, "a ledge, or a cave under it");
+        assert_eq!(ground(&[LooseDirt, Dirt]), 4, "over a burrow");
+        assert_eq!(ground(&[Dirt]), 3, "it's been raised");
+        assert_eq!((ground_of(&[Stone]), ground_of(&[Air])), (0, 0));
+    }
+
+    #[test]
+    fn nothing_seems_built_on_generated_land() {
+        // The first has a thin ledge.
+        let surveys = [(39, 0), (0, 0), (51, 93)].map(|(x, z)| {
+            let pos = ChunkPos::new(x, z);
+            let chunk = generated_for_a_test(1, pos);
+            Survey::new(pos, &chunk, trees_of(pos, &chunk))
+        });
+        let built = surveys.into_iter().flat_map(|s| s.columns).filter(|c| c.ground != c.y).count();
+        assert_eq!(built, 0);
     }
 
     #[test]
