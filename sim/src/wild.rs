@@ -362,8 +362,10 @@ mod tests {
         world
     }
 
+    /// All there is of something in the chunks where it can grow by now. Those at the edge don't have their snow yet.
     fn all(world: &World, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
-        let columns = ChunkPos::new(0, 0).within(3).into_iter().flat_map(|pos| pos.columns());
+        let grown = ChunkPos::new(0, 0).within(3).into_iter().filter(|pos| world.grown.contains_key(pos));
+        let columns = grown.flat_map(|pos| pos.columns());
         let cells = columns.flat_map(|(x, z)| (1..HEIGHT - 1).map(move |y| IVec3::new(x, y, z)));
         cells.filter(|&p| world.at(p).is_some_and(&is)).collect()
     }
