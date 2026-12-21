@@ -542,6 +542,7 @@ mod tests {
     use crate::Input;
     use crate::ecology::Newborn;
     use crate::nests::{Egg, Nest};
+    use crate::regions::GOOD_LAND;
     use crate::regions::kinds::FOOD;
     use crate::ways::{CHUNKS, Ways};
     use crate::young::Life;
@@ -569,7 +570,7 @@ mod tests {
 
     #[test]
     fn loading_a_world_doesnt_double_its_animals() {
-        let mut regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut regions = GOOD_LAND.clone();
         regions.count_real();
         let mut sim = Sim::new(1, 2);
         sim.player.pos.x = 8.0.into();
@@ -592,7 +593,7 @@ mod tests {
 
     #[test]
     fn going_away_and_back_neither_adds_birds_nor_loses_any() {
-        let regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let regions = GOOD_LAND.clone();
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
         sim.populations.set(regions, &sim.world.chunks);
@@ -649,7 +650,7 @@ mod tests {
 
     #[test]
     fn geese_that_leave_before_theyre_set_up_are_still_counted() {
-        let mut regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut regions = GOOD_LAND.clone();
         regions.count_real();
         let mut sim = Sim::new(1, 2);
         let kind = number(Kind::Goose).unwrap();
@@ -667,7 +668,7 @@ mod tests {
 
     #[test]
     fn those_that_doze_get_to_land_elsewhere_at_once() {
-        let mut regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut regions = GOOD_LAND.clone();
         regions.count_real();
         let mut sim = Sim::new(1, 2);
         sim.player.pos.x = 8.0.into();
@@ -759,7 +760,7 @@ mod tests {
 
     #[test]
     fn what_becomes_of_real_animals_adds_up() {
-        let regions = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let regions = GOOD_LAND.clone();
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
         sim.populations.set(regions, &sim.world.chunks);
