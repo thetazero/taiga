@@ -229,6 +229,7 @@ pub(crate) fn rays(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::heat::lets_air_by;
 
     #[test]
     fn it_gives_more_heat_the_higher_it_is_and_none_at_night() {
@@ -246,6 +247,8 @@ mod tests {
         for &block in Block::ALL {
             assert_eq!(lets_by(block) > 0.0, block.lets_daylight_by(), "{block:?}");
             assert!(pane(block).is_none_or(|pane| pane.lets_by + pane.takes <= 1.0), "{block:?}");
+            // So a ray that gets to one always runs into it, whatever its shape.
+            assert!(pane(block).is_none() || !lets_air_by(block), "{block:?}");
         }
     }
 
