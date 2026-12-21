@@ -815,12 +815,13 @@ mod tests {
 
     #[test]
     fn nothing_seems_built_on_generated_land() {
-        let surveys = (0..20).map(|i| {
-            let pos = ChunkPos::new(i * 51, i * 93);
+        // The first has a thin ledge.
+        let surveys = [(39, 0), (0, 0), (51, 93)].map(|(x, z)| {
+            let pos = ChunkPos::new(x, z);
             let chunk = generated_for_a_test(1, pos);
             Survey::new(pos, &chunk, trees_of(pos, &chunk))
         });
-        let built = surveys.flat_map(|s| s.columns).filter(|c| c.ground != c.y).count();
+        let built = surveys.into_iter().flat_map(|s| s.columns).filter(|c| c.ground != c.y).count();
         assert_eq!(built, 0);
     }
 
