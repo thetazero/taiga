@@ -135,6 +135,23 @@ impl Animal {
         self.listens_for(&Creature { noise, ..*other })
     }
 
+    /// Whom of `game` a predator goes for: the nearest that it notices within `far` blocks and gets at. If something only
+    /// comes between them, it remembers whom it hunted.
+    pub(crate) fn picks<'a>(
+        &mut self,
+        game: impl Iterator<Item = &'a Creature>,
+        far: f32,
+        gets_at: impl Fn(&Creature) -> bool,
+    ) -> Option<&'a Creature> {
+        let distance = |c: &Creature| c.seen_at.distance(self.middle());
+        let noticed: Vec<_> = game.filter(|c| distance(c) < far && self.tracks(c, self.hunts)).collect();
+        let in_reach = noticed.iter().copied().filter(|c| gets_at(c));
+        let nearest = in_reach.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        let hunted = self.hunts.filter(|who| noticed.iter().any(|c| c.who == *who));
+        self.hunts = nearest.map(|c| c.who).or(hunted);
+        nearest
+    }
+
     /// The nearest that it notices. It doesn't mind its own kind, nor whoever holds out something for it to eat. Tame ones
     /// don't mind players.
     pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
@@ -216,6 +233,20 @@ mod tests {
         let deer = still(20.0);
         assert!(!wolf.tracks(&deer, None) && wolf.tracks(&deer, Some(deer.who)));
         assert!(!wolf.tracks(&still(30.0), Some(deer.who)), "it's too far off by now");
+    }
+
+    #[test]
+    fn a_hunter_remembers_whom_it_hunts_while_something_is_in_between() {
+        let mut dragon = Animal::at(Kind::IceDragon, Point::from(glam::Vec3::ZERO));
+        let far = WALK_NOISE * LISTENS * dragon.kind.wary() * 0.9;
+        let mut deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::X * far));
+        let still = [Creature::animal(0, &deer)];
+        deer.velocity.x = 2.0;
+        let walks = [Creature::animal(0, &deer)];
+        let mut picks = |game: &[Creature], clear: bool| dragon.picks(game.iter(), 60.0, |_| clear).is_some();
+        assert!(!picks(&still, true), "it hasn't noticed it yet");
+        assert!(picks(&walks, true) && !picks(&still, false) && picks(&still, true));
+        assert!(!picks(&[], true) && !picks(&still, true), "it's gone");
     }
 
     #[test]

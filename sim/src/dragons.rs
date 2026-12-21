@@ -540,12 +540,9 @@ impl Sim {
 
     /// The closest that it would eat, of what it notices, and gets at from the air. It doesn't wait over a roof.
     fn game_of(&self, dragon: &mut Animal, others: &[Creature], prey: &[Creature]) -> Option<Target> {
-        let far = |c: &Creature| c.seen_at.distance(dragon.middle());
+        let from = dragon.middle();
         let players = others.iter().filter(|c| c.as_player().is_some());
-        let noticed = players.chain(prey).filter(|c| far(c) < HUNTS && dragon.tracks(c, dragon.hunts));
-        let in_reach = noticed.filter(|c| is_clear(&self.world, dragon.middle(), c.seen_at));
-        let nearest = in_reach.min_by(|a, b| far(a).total_cmp(&far(b)));
-        dragon.hunts = nearest.map(|c| c.who);
+        let nearest = dragon.picks(players.chain(prey), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
         nearest.map(Target::of)
     }
 
