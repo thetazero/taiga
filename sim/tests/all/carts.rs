@@ -124,7 +124,7 @@ fn pushed(rails: bool, snow: u8) -> f32 {
     for i in 0..if snow > 0 { 25 } else { 0 } {
         let at = first - IVec3::Z * i;
         // They go around what was there.
-        sim.world.set(at, Block::of_snow(snow, false));
+        sim.world.set(at, Block::of_snow(snow));
         sim.world.set(at, Block::SteelRails);
         assert_eq!(sim.world.buried(at), snow);
     }

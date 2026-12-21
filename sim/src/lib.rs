@@ -37,6 +37,7 @@ mod coal;
 mod cold;
 pub mod copper;
 mod courses;
+pub mod cover;
 pub mod craters;
 pub mod crops;
 pub mod depths;
@@ -108,6 +109,7 @@ pub mod save;
 mod senses;
 pub mod server;
 pub mod shape;
+mod skies;
 pub mod sleds;
 mod sleep;
 mod slides;
@@ -319,8 +321,6 @@ pub struct Sim {
     pub waypoints: Vec<Waypoint>,
     /// Where the player died, along x and z.
     pub deaths: Vec<IVec2>,
-    /// The loose snow under the player's feet.
-    treading: Option<IVec3>,
     /// What the player did since the last tick, what they did in the last of those steps, and what that all comes to for
     /// this tick.
     steps: Vec<players::Step>,
@@ -336,6 +336,8 @@ pub struct Sim {
     moves: u64,
     /// Where those took them, and how fast they were then.
     left_at: Option<(Point, glam::Vec3)>,
+    /// Whether the player's client is still being told what's around them. Until it's done, nothing happens to them.
+    arriving: bool,
     /// What the wind moves.
     moved: wind::Moved,
     /// See `drifted`.
@@ -388,7 +390,6 @@ impl Sim {
             bed,
             waypoints,
             deaths,
-            treading,
             steps,
             uses,
             told_uses,
@@ -397,6 +398,7 @@ impl Sim {
             falling,
             moves,
             left_at,
+            arriving,
             player: _,
             here: _,
         } = Person::new(UNNAMED, player.pos);
@@ -454,7 +456,6 @@ impl Sim {
             bed,
             waypoints,
             deaths,
-            treading,
             steps,
             uses,
             told_uses,
@@ -463,6 +464,7 @@ impl Sim {
             falling,
             moves,
             left_at,
+            arriving,
             moved: wind::Moved::default(),
             drifted: wind::Drifted::default(),
             shafts: Vec::new(),
@@ -508,6 +510,7 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
+        self.world.keep_up_weather();
         self.drift_on(f64::from(TICK));
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
@@ -543,7 +546,6 @@ impl Sim {
         }
         self.drop_sticks();
         self.tick_trees();
-        self.each_up(Self::tread);
         self.each_up(|sim| {
             if sim.sleep.is_none() {
                 sim.use_hands(&sim.doing.clone());
@@ -569,6 +571,7 @@ impl Sim {
         }
         // After all that changes blocks.
         self.drop_broken();
+        self.lose_beds();
         self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
@@ -679,7 +682,7 @@ impl Sim {
     }
 
     pub fn weather(&self) -> Weather {
-        Weather::new(self.world.seed(), self.time).forced(self.forced_weather)
+        self.world.weather_at(self.time).forced(self.forced_weather)
     }
 
     /// How fast the player warms up, per second. Less than 0 is getting colder.
@@ -745,22 +748,10 @@ impl Sim {
 
     /// Hurt the player if they just landed too hard.
     fn land(&mut self) {
-        let damage = vitals::fall_damage(self.player.fell, self.player.snow_depth(&self.world));
+        let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
             self.hurt_player(damage, vitals::FELL);
         }
-    }
-
-    /// Pack the snow that the player walks over, as they step off it.
-    fn tread(&mut self) {
-        let on = self.player.on_ground.then(|| self.player.snow_underfoot(&self.world)).flatten();
-        let on = on.map(|(p, _)| p);
-        if let Some(p) = self.treading
-            && self.treading != on
-        {
-            self.world.pack_snow(p, load::sinks(self.player.load));
-        }
-        self.treading = on;
     }
 
     fn burn(&mut self) {
@@ -834,7 +825,6 @@ impl Sim {
         self.give_up_seat();
         (self.death, self.died_at, self.out_for) = (None, None, 0);
         self.sleep = None;
-        self.treading = None;
     }
 }
 

@@ -143,7 +143,9 @@ fn what_you_carried_drops_where_you_died() {
     sim.tick(&Input::default());
     assert!(sim.death.is_some());
     // It works from the death screen of a save, too.
-    let mut sim = common::load(&sim.save(), 3).unwrap();
+    let mut save = sim.save();
+    save.state.bed = Some(bed + IVec3::Z);
+    let mut sim = common::load(&save, 3).unwrap();
     sim.animals.spawning = false;
     sim.respawn();
     assert!(sim.player.pos.distance(died) > 3.0, "{} to {}", died, sim.player.pos);

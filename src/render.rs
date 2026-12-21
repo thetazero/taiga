@@ -3,7 +3,7 @@
 use crate::bees;
 use crate::boats;
 use crate::cold::Cold;
-use crate::cover::{self, Cover};
+use crate::cover;
 use crate::dragons;
 use crate::far::{self, Far};
 use crate::flames;
@@ -42,7 +42,7 @@ use taiga_sim::news::{Answer, Question};
 use taiga_sim::noise::smoothstep;
 use taiga_sim::torus::{closest, near};
 use taiga_sim::wind::{self, Leaf};
-use taiga_sim::{Animal, Block, ChunkPos, Client, Flat, Land, Point, Sim, TICK, climate};
+use taiga_sim::{Animal, Block, ChunkPos, Client, Flat, Land, Point, Sim, TICK, World, climate};
 use wgpu::util::DeviceExt;
 
 /// How the player's hands are seen, in degrees, whatever the field of view is.
@@ -115,12 +115,31 @@ pub fn open_gpu(
     (adapter, device, queue)
 }
 
+/// What the eye is in, as the shader knows it.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Medium {
+    Air,
+    Water,
+    /// Loose snow, which hides nearly all.
+    Snow,
+}
+
+impl Medium {
+    fn at(world: &World, eye: Vec3) -> Self {
+        match () {
+            _ if world.is_in_water(eye) => Self::Water,
+            _ if world.is_in_loose_snow(eye.into()) => Self::Snow,
+            _ => Self::Air,
+        }
+    }
+}
+
 pub struct Camera {
     /// It goes on past the seam of the world, or patterns that go by where they are, like clouds, would change there.
     pub eye: Vec3,
     raw_eye: Vec3,
     pub direction: Vec3,
-    pub underwater: bool,
+    pub medium: Medium,
     pub sky: Sky,
     /// The color of daylight, or at night, of what there is instead.
     pub daylight: Vec3,
@@ -182,7 +201,7 @@ impl Camera {
         let wider = (field_of_view / 2.0).to_radians().tan() / (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan();
         let seen_from = sim.eye(t);
         let eye = going_on(from, seen_from);
-        let underwater = sim.world.is_in_water(eye);
+        let medium = Medium::at(&sim.world, eye);
         let p = eye.floor().as_ivec3();
         let weather = sim.weather();
         let here = weather.at(climate::under_clouds(sim.player.pos.raw()));
@@ -194,13 +213,14 @@ impl Camera {
             eye,
             raw_eye: seen_from.raw(),
             direction: sim.look_direction(t),
-            underwater,
+            medium,
             daylight: sky.light
                 * (1.0
                     - CLOUDS_DARKEN * clouds
                     - (STORM_DARKENS * here.storm + SEVERITY_DARKENS * here.severity) * under),
             sky,
-            outdoors: lights.at(eye).sky,
+            // In loose snow, it's what comes in from over it.
+            outdoors: lights.at(eye + (sim.world.over_loose_snow(p) - p).as_vec3()).sky,
             veil: veil(&here) * under,
             clouds,
             shelter: Shelter::around(sim, p),
@@ -213,7 +233,7 @@ impl Camera {
             wind: here.way * here.wind,
             gusts: wind::waves(sim.time + f64::from(t * TICK), here.way),
             doors: sim.swung_doors(t),
-            precipitation: Precipitation::around(sim, lights, eye, t, underwater),
+            precipitation: Precipitation::around(sim, lights, eye, t, medium != Medium::Air),
             flames: flames::paint(sim, seen_from, wider, t),
             smoke: smoke::paint(sim, lights, &flow.warm, seen_from, wider, t),
             in_smoke: sim.heat.smoke_at(p),
@@ -247,7 +267,7 @@ impl Camera {
     /// Whether snow or rain hides all of what's in a box.
     fn is_hidden(&self, (min, max): (Vec3, Vec3)) -> bool {
         // Not from the dark, where things show however much it snows outside: see `add_fog` in the shader.
-        if self.outdoors < 0.5 || self.underwater || self.eye.y > climate::CLOUDS.start {
+        if self.outdoors < 0.5 || self.medium != Medium::Air || self.eye.y > climate::CLOUDS.start {
             return false;
         }
         // There's none on the way through what's indoors.
@@ -339,7 +359,7 @@ struct Globals {
     unproject: Mat4,
     eye: Vec3,
     near_distance: f32,
-    underwater: u32,
+    medium: u32,
     far_distance: f32,
     /// Embers, and molten metal in the upper half.
     glowing_layers: u32,
@@ -448,7 +468,6 @@ pub struct Renderer {
     weather: wgpu::Texture,
     ground: wgpu::Texture,
     cover_texture: wgpu::Texture,
-    cover_corner: Vec2,
     /// Where the player is, counted on from where they were, also past the seam of the world.
     here: Vec3,
     pub sight: Sight,
@@ -471,7 +490,7 @@ pub struct Renderer {
     lights: Lights,
     pub settings: Settings,
     far: Far<Option<FarTile>>,
-    cover: Cover,
+    cover: cover::Around,
     /// Where chunks give way to the far view, in blocks from the eye.
     near_distance: f32,
     near_settled: bool,
@@ -525,7 +544,6 @@ impl Renderer {
             weather,
             ground,
             cover_texture,
-            cover_corner: Vec2::ZERO,
             here: Vec3::ZERO,
             sight: Sight::default(),
             thermal,
@@ -544,7 +562,7 @@ impl Renderer {
             lights: Lights::default(),
             settings: Settings::default(),
             far: Far::new(land.clone()),
-            cover: Cover::new(land.seed),
+            cover: cover::Around::default(),
             near_distance: 0.0,
             near_settled: false,
             meshing: HashSet::new(),
@@ -563,7 +581,7 @@ impl Renderer {
         self.chunks.clear();
         self.lights.0.clear();
         self.far = Far::new(land.clone());
-        self.cover = Cover::new(land.seed);
+        self.cover = cover::Around::default();
         self.cartographer = Cartographer::new(land.clone());
         self.near_distance = 0.0;
         self.near_settled = false;
@@ -628,9 +646,8 @@ impl Renderer {
                 self.lights.0.insert(pos, mesh.light.clone());
             }
         }
-        if let Some(map) = self.cover.update(sim.time, self.here) {
-            write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&map.places));
-            self.cover_corner = map.corner();
+        if let Some(spots) = self.cover.update(&sim.world.cover, self.here) {
+            write_map(&self.queue, &self.cover_texture, bytemuck::cast_slice(&spots));
         }
         let Self { device, indices, index_faces, .. } = self;
         let distance = self.settings.view_distance();
@@ -777,7 +794,7 @@ impl Renderer {
     /// Whether every chunk that can be drawn, will be.
     pub fn is_settled(&self) -> bool {
         let near = self.meshing.is_empty() && self.stale.is_empty() && self.near_settled;
-        near && self.far.is_settled() && self.cover.is_settled()
+        near && self.far.is_settled() && self.cover.is_known()
     }
 
     fn upload<V: bytemuck::NoUninit>(&mut self, vertices: &[V]) -> Option<Faces> {
@@ -841,7 +858,7 @@ impl Renderer {
             unproject,
             eye: camera.eye,
             near_distance: self.near_distance,
-            underwater: camera.underwater.into(),
+            medium: camera.medium as u32,
             far_distance: self.settings.view_distance(),
             glowing_layers: u32::from(textures::EMBERS) | u32::from(textures::MOLTEN) << 16,
             outdoors: camera.outdoors,
@@ -863,7 +880,7 @@ impl Renderer {
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
             season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), snows, camera.clouds),
             weather_corner: camera.weather.corner.xz().extend(camera.weather.drift.x).extend(camera.weather.drift.y),
-            cover_corner: self.cover_corner.extend(textures::THIN_ICE.into()).extend(0.0),
+            cover_corner: self.cover.corner().extend(textures::THIN_ICE.into()).extend(0.0),
             sight: match self.sight {
                 Sight::Plain | Sight::Flow => IVec3::ZERO,
                 Sight::Thermal => section(self.thermal.center),

@@ -1,11 +1,6 @@
-//! What changed, for those who catch up with it now and then. Neither of these grows for as long as a world runs.
+//! What changed in the world, for those who catch up with it now and then.
 
-use crate::chunk::ChunkPos;
-use crate::hash::HashMap;
-use crate::torus::wrap_chunk;
 use crate::world::Change;
-use std::collections::BTreeMap;
-use std::ops::Bound::{Excluded, Unbounded};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -65,43 +60,9 @@ impl Log {
     }
 }
 
-/// Chunks that no longer look like they did from afar, the one that changed last at the end. Each is in it once, so there
-/// are never more than have changed. All of them are kept, as whoever joins later has to be told of them.
-#[derive(Default)]
-pub(crate) struct Edits {
-    /// By the number of its last change, where it was said to be.
-    chunks: BTreeMap<u64, ChunkPos>,
-    /// Those numbers, by where chunks are in the middle of the world.
-    numbers: HashMap<ChunkPos, u64>,
-    last: u64,
-}
-
-impl Edits {
-    pub fn push(&mut self, pos: ChunkPos) {
-        self.last += 1;
-        if let Some(before) = self.numbers.insert(wrap_chunk(pos), self.last) {
-            self.chunks.remove(&before);
-        }
-        self.chunks.insert(self.last, pos);
-    }
-
-    /// Those that changed after the change with this number, but no more than `most`. The number becomes that of the last of
-    /// them. It's 0 for who knows of none.
-    pub fn since(&self, known: &mut u64, most: usize) -> Vec<ChunkPos> {
-        let new = self.chunks.range((Excluded(*known), Unbounded)).take(most);
-        new.map(|(&number, &pos)| {
-            *known = number;
-            pos
-        })
-        .collect()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chunk::SIZE;
-    use crate::torus::AROUND;
     use glam::IVec3;
 
     fn change(x: i32) -> Change {
@@ -154,23 +115,5 @@ mod tests {
         assert_eq!(read(&new, &mut reader), [7]);
         old.trim();
         assert!(old.all().is_empty());
-    }
-
-    #[test]
-    fn a_chunk_that_changed_many_times_is_told_of_once() {
-        let (a, b) = (ChunkPos::new(1, 2), ChunkPos::new(3, 4));
-        let (mut edits, mut known) = (Edits::default(), 0);
-        (0..500).for_each(|_| edits.push(a));
-        edits.push(b);
-        assert_eq!(edits.since(&mut 0, usize::MAX), [a, b]);
-        // A few at a time.
-        assert_eq!(edits.since(&mut known, 1), [a]);
-        assert_eq!(edits.since(&mut known, 1), [b]);
-        assert!(edits.since(&mut known, 1).is_empty());
-        // It's news again to who knew it, also if it's said to be a lap around the world.
-        let around = ChunkPos::new(a.x + AROUND / SIZE, a.z);
-        edits.push(around);
-        assert_eq!(edits.since(&mut known, usize::MAX), [around]);
-        assert_eq!(edits.since(&mut 0, usize::MAX), [b, around]);
     }
 }

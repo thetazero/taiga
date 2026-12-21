@@ -58,7 +58,7 @@ pub(crate) struct Hit {
 /// What a ray runs into in a cell that it goes through, if there's anything: what keeps air in, or the snow on the ground.
 pub(crate) fn hit_by(world: &World, step: &Step, block: Block, from: impl Into<Vec3>, direction: Vec3) -> Option<Hit> {
     let from = from.into();
-    let snow = world.snow_at(step.pos).filter(|&(layers, packed)| !packed || layers < 8);
+    let snow = world.snow_at(step.pos).filter(|&(_, packed)| !packed);
     let hits_snow = snow.is_some_and(|(layers, _)| {
         let lowest = from.y + direction.y * if direction.y < 0.0 { step.leaves } else { step.enters };
         lowest - (step.pos.y as f32) < f32::from(layers) / 8.0

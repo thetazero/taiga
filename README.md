@@ -66,7 +66,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | Mouse | Look |
 | W A S D | Walk |
 | Left Shift | Run |
-| Ctrl | Crouch: go slowly, not over edges, and into gaps 1.5 blocks tall |
+| Ctrl | Crouch: go slowly, not over edges, and into gaps 1.5 blocks tall. In water, dive |
 | Space | Jump, or swim up |
 | Left mouse button | Dig or hit, held down. With a spear or a bow, hold to aim and let go |
 | Right mouse button | Use or place what's in hand, or use what you look at. Hold to eat. With nothing in hand to use, name a tame animal |

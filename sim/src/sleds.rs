@@ -8,7 +8,7 @@
 //! `trains` are of engine cars and train cars, which are twice as long and couple. How all of them roll is in there.
 
 use crate::boats::IN_WATER;
-use crate::body::{Body, GAP, columns_between, risen};
+use crate::body::{Body, GAP, InSnow, columns_between, risen};
 use crate::chests::{Chest, OpenChest};
 use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
@@ -397,7 +397,7 @@ impl Sled {
     pub(crate) fn body(&self) -> Body {
         let height = if self.is_high() { RIDDEN_HEIGHT } else { HEIGHT };
         let width = if self.kind.couples() { CAR_WIDTH } else { WIDTH };
-        Body { pos: self.pos, width, height, sinks: 0, fits_flaps: false }
+        Body { pos: self.pos, width, height, in_snow: InSnow::Solid, fits_flaps: false }
     }
 
     /// The same for what's on rails, as it rolls off their end. What's beside those is up to `trains`.
@@ -431,7 +431,7 @@ impl Sled {
             pos: pos + Vec3::Y * (RIDDEN_HEIGHT - HEAD),
             width: HEAD,
             height: HEAD,
-            sinks: 0,
+            in_snow: InSnow::Solid,
             fits_flaps: false,
         };
         head.touched(world).is_empty()

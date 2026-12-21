@@ -425,7 +425,7 @@ impl Sim {
     pub(crate) fn fly_to(&mut self, bird: &mut Animal, to: Point, stays: f32, hurries: bool) -> bool {
         let (start, under_snow) = (bird.pos, self.world.is_buried(bird));
         // Of snow that fell on it.
-        bird.climb_out(&self.world);
+        bird.get_on_top(&self.world);
         bird.flight = bird.plan_flight(&self.world, to);
         if bird.flight.is_none() {
             bird.pos = start;

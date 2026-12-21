@@ -15,7 +15,7 @@ use away::{Forecast, Wilds};
 pub(crate) use away::{Ground, is_lair};
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
-use crate::body::Body;
+use crate::body::{Body, InSnow};
 use crate::ecology::would_hunt;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
@@ -310,7 +310,7 @@ impl Animal {
             pos: self.pos + (self.facing() * ahead + Vec3::Y * up) * size,
             width: width * size,
             height: height * size,
-            sinks: 0,
+            in_snow: InSnow::Wades(0),
             fits_flaps: false,
         };
         let parts = [part(1.25, 0.9, 0.7, 0.9), part(-1.3, 0.4, 0.7, 0.6)];
@@ -922,7 +922,7 @@ impl Sim {
         let last = self.animals.ecology.flew.replace(self.time).unwrap_or(self.time);
         let seconds = (self.time - last).clamp(0.0, DAY);
         let (land, players) = (self.world.land.clone(), self.whereabouts().0);
-        let forecast = Forecast::new(self.world.seed(), self.time);
+        let forecast = Forecast::new(&self.weather(), self.time);
         let Animals { all, random, .. } = &mut self.animals;
         let regions = self.populations.regions_mut();
         let mut wilds = Wilds {
@@ -972,7 +972,7 @@ impl Sim {
             return;
         }
         let players = self.whereabouts().0;
-        let forecast = Forecast::new(self.world.seed(), self.time);
+        let forecast = Forecast::new(&self.weather(), self.time);
         let Animals { all, random, .. } = &mut self.animals;
         let regions = self.populations.regions_mut();
         let wilds = Wilds {

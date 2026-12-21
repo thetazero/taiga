@@ -476,7 +476,7 @@ mod tests {
         for (layers, stays) in [(1, true), (TorchKind::Candle.buried(), false)] {
             let (mut sim, p) = at_table(0);
             assert!(sim.lay_on_table(p, 0, LIT_CANDLE, FRESH, 0));
-            sim.world.set(p + IVec3::Y, Block::of_snow(layers, false));
+            sim.world.set(p + IVec3::Y, Block::of_snow(layers));
             // Under a roof, so that it's only that.
             sim.world.set(p + IVec3::Y * 2, Block::Planks);
             sim.tick_tables(true);

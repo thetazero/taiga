@@ -6,8 +6,8 @@ use crate::chunk::ChunkPos;
 use crate::digging::Dug;
 use crate::ecology::KNOWS_CAVE;
 use crate::hash::HashMap;
-use crate::paths::{self, Aim, Through, center};
-use crate::places::{PlaceSet, Places, same};
+use crate::paths::{Aim, Through, center};
+use crate::places::{Places, same};
 use crate::torus::{near, off};
 use crate::{Block, DAY, FLAT_SIDES, Point, Sim, Sound, TICK, World, heading};
 use glam::{IVec3, Vec3, Vec3Swizzles};
@@ -114,12 +114,7 @@ impl Burrow {
             return near.min_by(|a, b| far(a.1).total_cmp(&far(b.1))).map(|n| n.0);
         }
         let p = cell(pos);
-        // Over it, there's only snow, or it's about to fall in.
-        let is_loose = |p: IVec3| world.at(p).is_some_and(|b| !b.is_solid() || b.is_snow());
-        self.way.iter().position(|w| {
-            let up = p.y - w.y;
-            same(w.xz(), p.xz()) && (0..=UP).contains(&up) && (up <= 1 || (1..=up).all(|y| is_loose(*w + IVec3::Y * y)))
-        })
+        self.way.iter().position(|w| same(w.xz(), p.xz()) && over(world, *w).any(|w| w.y == p.y))
     }
 
     /// The way, as it is from where something is.
@@ -231,9 +226,12 @@ fn cell(pos: Point) -> IVec3 {
     (pos + Vec3::Y * 0.1).floor().as_ivec3()
 }
 
-/// Where an animal has to get to, which may be under snow.
-fn entrance(start: IVec3) -> PlaceSet<IVec3> {
-    paths::columns([start], 0, UP)
+/// The cells of a column where an animal is in a cell of a way, or about to sink into it: that, the one over it, and
+/// those over that where there's only snow.
+fn over(world: &World, w: IVec3) -> impl Iterator<Item = IVec3> {
+    let is_loose = |p: IVec3| world.at(p).is_some_and(|b| !b.is_solid() || b.is_snow());
+    let open = (1..=UP).take_while(move |&y| is_loose(w + IVec3::Y * y)).count() as i32;
+    (0..=open.max(1)).map(move |y| w + IVec3::Y * y)
 }
 
 /// The way an animal has to go to a cell, on level ground.
@@ -468,7 +466,8 @@ impl Sim {
         {
             return Some(cave);
         }
-        let gets_to = |start: IVec3| who.is_none_or(|a| a.could_reach(&self.world, &entrance(start)));
+        let gets_to =
+            |start: IVec3| who.is_none_or(|a| a.could_reach(&self.world, &over(&self.world, start).collect()));
         let room = |b: &Burrow| b.kind == kind && !b.cave && b.residents < kind.family() && b.is_near(pos, FINDS);
         let distance = |i: &usize| pos.distance(self.animals.burrows[*i].way[0].as_vec3());
         let mut there: Vec<_> = (0..self.animals.burrows.len()).filter(|i| room(&self.animals.burrows[*i])).collect();
@@ -480,7 +479,7 @@ impl Sim {
         let animals = &mut self.animals;
         let way = self.world.place_for_burrow(kind, pos, &mut animals.random)?;
         let start = way[0];
-        if !who.is_none_or(|a| a.could_reach(&self.world, &entrance(start))) {
+        if !who.is_none_or(|a| a.could_reach(&self.world, &over(&self.world, start).collect())) {
             return None;
         }
         animals.burrows.push(Burrow { residents: 1, ..Burrow::new(kind, way) });
@@ -561,8 +560,8 @@ impl Sim {
         }
         let Some(at) = self.animals.burrows[i].index(&self.world, animal.pos) else {
             animal.asleep = false;
-            let goals = || entrance(way[0]);
-            if self.finds_way(animal, Aim::Home, (Through::Snow, true), goals) == Some(false) {
+            let goals = || over(&self.world, way[0]).collect();
+            if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) == Some(false) {
                 // It can't get there.
                 animal.shuns_caves |= self.animals.burrows[i].cave;
                 animal.home = None;
@@ -608,8 +607,8 @@ impl Sim {
     fn go_through(&mut self, animal: &mut Animal, burrow: usize, from: IVec3, to: IVec3, speed: f32) -> Vec3 {
         let cave = self.animals.burrows[burrow].cave;
         for p in passage(animal.kind, from, to) {
-            // It walks over what snow blew in.
-            if cave && self.world.snow_at(p).is_some() {
+            // It goes through what snow blew in, and walks over it where it's packed.
+            if self.world.is_loose_snow(p) || cave && self.world.snow_at(p).is_some() {
                 continue;
             }
             match self.burrow_through(animal, burrow, p) {
@@ -632,6 +631,7 @@ impl Sim {
         }
         // The way is known to be good.
         animal.hops = true;
+        animal.level = Some(to.y as f32);
         toward(animal, to).normalize_or_zero() * speed
     }
 

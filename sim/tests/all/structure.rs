@@ -198,7 +198,7 @@ fn whatever_is_solid_stops_what_falls() {
 
 #[test]
 fn what_falls_goes_through_snow() {
-    for snow in [Block::Snow2, Block::Packed6, Block::Snow] {
+    for snow in [Block::Snow2, Block::Snow6, Block::Snow] {
         let (mut sim, middle) = flat(Block::Dirt);
         sim.world.set(middle, snow);
         sim.world.set(middle + IVec3::Y * 9, Block::Stone);

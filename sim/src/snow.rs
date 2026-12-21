@@ -1,5 +1,5 @@
 //! Snow: where it falls, and where it ends up. In the chunks that are loaded, it falls by the weather there, and melts
-//! by how warm it is where it lies. Those that weren't loaded catch up once they are, because weather follows from the time.
+//! by how warm it is where it lies. Those that weren't loaded catch up once they are, because the past year's weather is still known.
 
 use crate::FLAT_SIDES;
 use crate::block::Table;
@@ -9,6 +9,7 @@ use crate::hash::HashSet;
 use crate::heat::Heat;
 use crate::noise::{noise_over, place_hash01};
 use crate::places::{PlaceSet, Places};
+use crate::skies::Skies;
 use crate::slides::Slopes;
 use crate::turns::TURN;
 use crate::{Block, DAY, Point, TICK, TICK_RATE, Weather, World, sun};
@@ -21,11 +22,11 @@ const SNOW_RATE: f32 = 0.6 * 24.0 / DAY as f32;
 const MELT_RATE: f32 = 0.04 * 24.0 / DAY as f32;
 /// How much of the snow settles per second. The deeper it is, the more, so it only gets as deep as what falls
 /// makes up for.
-const SETTLE_RATE: f32 = 0.4 / DAY as f32;
+pub(crate) const SETTLE_RATE: f32 = 0.4 / DAY as f32;
 /// The most that lies on open ground, in layers. It hardly ever gets there. Drifts get deeper.
 pub const MAX_COVER: f32 = 16.0;
 /// Seconds between the times that past weather is looked at.
-const PAST_STEP: f64 = 60.0;
+pub(crate) const PAST_STEP: f64 = 60.0;
 /// How deep snow that slid down can get, in blocks, and more layers than lie anywhere.
 pub(crate) const DEEPEST: i32 = 24;
 const ALL_LAYERS: f32 = (DEEPEST * 8) as f32;
@@ -103,16 +104,21 @@ impl Does {
 }
 
 impl Past {
-    /// The last year, even if the world is younger. Hardly any older snow is left, however much there was.
+    /// That of a world where nothing ever changed it. For tests.
     pub fn new(seed: u32, time: f64) -> Self {
-        Self::since(seed, time - YEAR, time)
+        Self::of(&Skies::Usual(seed), time)
     }
 
-    pub(crate) fn since(seed: u32, from: f64, time: f64) -> Self {
+    /// The last year, even if the world is younger. Hardly any older snow is left, however much there was.
+    pub(crate) fn of(skies: &Skies, time: f64) -> Self {
+        Self::since(skies, time - YEAR, time)
+    }
+
+    pub(crate) fn since(skies: &Skies, from: f64, time: f64) -> Self {
         let from = from.max(time - YEAR);
         let steps = ((time - from) / PAST_STEP).ceil().max(0.0);
         let step = if steps > 0.0 { (time - from) / steps } else { 0.0 };
-        let weather = (0..steps as u32).map(|i| Weather::new(seed, from + (f64::from(i) + 0.5) * step)).collect();
+        let weather = (0..steps as u32).map(|i| Weather::of(skies, from + (f64::from(i) + 0.5) * step)).collect();
         Self { weather, step: step as f32 }
     }
 
@@ -364,6 +370,22 @@ impl World {
         if buried > 0 { Some((buried, false)) } else { self.at(p)?.lying_snow() }
     }
 
+    /// Whether a point is under the top of loose snow.
+    pub fn is_in_loose_snow(&self, at: Point) -> bool {
+        let p = at.floor().as_ivec3();
+        self.snow_at(p).is_some_and(|(layers, packed)| !packed && at.y - at.y.floor() < f32::from(layers) / 8.0)
+    }
+
+    /// The first cell from here up that isn't full of loose snow. What's seen of someone in the snow is lit as it is there.
+    pub fn over_loose_snow(&self, p: IVec3) -> IVec3 {
+        (0..).map(|up| p + IVec3::Y * up).find(|&p| !self.is_full_of_loose_snow(p)).unwrap_or(p)
+    }
+
+    /// Whether whoever wades through the loose snow in a cell can be all the way down in it.
+    pub(crate) fn is_full_of_loose_snow(&self, p: IVec3) -> bool {
+        self.floats_at(p, 0).is_some_and(|height| height >= 1.0)
+    }
+
     fn has_step(&self, p: IVec3) -> bool {
         self.at(p).is_some_and(Block::has_step)
     }
@@ -383,15 +405,6 @@ impl World {
         })
     }
 
-    /// Pack loose snow that was walked on by someone who sinks this many layers deeper than usual.
-    pub(crate) fn pack_snow(&mut self, p: IVec3, sinks: u8) {
-        if let Some((layers, false)) = self.at(p).and_then(Block::snow)
-            && !self.at(p + IVec3::Y).is_some_and(Block::is_snow)
-        {
-            self.set(p, Block::of_snow(crate::block::trodden(layers, sinks), true));
-        }
-    }
-
     /// Press loose snow down by a layer.
     pub(crate) fn press_snow(&mut self, p: IVec3) {
         let buried = self.buried(p);
@@ -400,7 +413,7 @@ impl World {
             self.bury(p, buried - 1);
             self.log_change(p, false);
         } else if let Some((layers, false)) = self.at(p).and_then(Block::lying_snow) {
-            self.set(p, Block::of_snow(layers - 1, false));
+            self.set(p, Block::of_snow(layers - 1));
         }
     }
 
@@ -409,17 +422,17 @@ impl World {
         self.snow_at(p).filter(|_| !self.has_step(p))
     }
 
-    fn set_layers(&mut self, p: IVec3, layers: u8, packed: bool) {
+    fn set_layers(&mut self, p: IVec3, layers: u8) {
         if self.at(p).is_some_and(Block::stands_in_snow) {
             self.bury(p, layers);
         } else {
-            self.set_snow(p, Block::of_snow(layers, packed));
+            self.set_snow(p, Block::of_snow(layers));
         }
     }
 
     /// What's left in a cell when what stands in it is taken away.
     pub(crate) fn left_without(&self, p: IVec3) -> Block {
-        Block::of_snow(self.layers_at(p).filter(|_| self.buried(p) > 0).map_or(0, |s| s.0), false)
+        Block::of_snow(self.layers_at(p).filter(|_| self.buried(p) > 0).map_or(0, |s| s.0))
     }
 
     /// Loose snow on top of something that can't carry it, like a door that was opened, falls past it.
@@ -435,7 +448,7 @@ impl World {
         }
         let layers = self.snow_above(under);
         for p in lying {
-            self.set_layers(p, 0, false);
+            self.set_layers(p, 0);
         }
         self.pile(IVec3::new(x, self.highest(x, z), z), layers);
     }
@@ -591,7 +604,7 @@ impl World {
             Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
             Some(from) => {
                 let middle = under_clouds(self.middle(pos).raw());
-                let since = Past::since(self.seed(), from, self.time);
+                let since = self.past_since(from);
                 let (spells, way) = (since.spells(middle), since.blew(middle));
                 // Turns that differ, so that it isn't always the same columns that get more.
                 let mut turn = self.snow_tick() / TURN;
@@ -940,15 +953,14 @@ impl World {
             }
             match self.snow_at(top) {
                 // What's been built of snow stays.
-                Some((8, true)) if layers < 0 => return,
-                Some((n, packed)) if layers < 0 => {
-                    self.set_layers(top, n - 1, packed);
+                Some((_, true)) if layers < 0 => return,
+                Some((n, _)) if layers < 0 => {
+                    self.set_layers(top, n - 1);
                     top.y -= i32::from(n == 1);
                 }
                 _ if layers < 0 => return,
-                // Fresh snow hides a trail.
                 Some((n, _)) if n < 8 => {
-                    self.set_layers(top, n + 1, false);
+                    self.set_layers(top, n + 1);
                     let above = top + IVec3::Y;
                     if let Some(lying) = self.at(above).filter(|b| b.lies_on_snow()) {
                         self.set_snow(above, Block::Air);
@@ -1036,12 +1048,24 @@ mod tests {
     use super::*;
     use crate::made;
 
+    #[test]
+    fn someone_in_loose_snow_is_lit_as_over_it() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let deep = IVec3::new(3, made::GROUND + 20, 3);
+        for (up, block) in [(0, Block::Snow), (1, Block::Snow), (2, Block::Snow3)] {
+            world.set(deep + IVec3::Y * up, block);
+        }
+        assert_eq!(world.over_loose_snow(deep), deep + IVec3::Y * 2);
+        assert_eq!(world.over_loose_snow(deep + IVec3::Y * 3), deep + IVec3::Y * 3);
+    }
+
     /// Whatever there was at first, also if it got as deep as it can, and settled after that.
     #[test]
     fn spells_come_to_what_the_weather_does_step_by_step() {
         let p = Vec3::new(37.0, 60.0, 21.0);
         for (seed, day) in (0..8).flat_map(|seed| [7.0, 11.0, 14.0, 18.0].map(|day| (seed, day))) {
-            let past = Past::since(seed, day * DAY, (day + 2.0) * DAY);
+            let past = Past::since(&Skies::Usual(seed), day * DAY, (day + 2.0) * DAY);
             for first in [0.0, 8.0, MAX_COVER] {
                 let all = past.changes(p).fold(first, |c, change| (c * past.keep() + change).clamp(0.0, MAX_COVER));
                 let spells = past.spells(p).into_iter();

@@ -4,7 +4,6 @@
 //! This also knows what the land is like now where it isn't loaded, for what looks at it from afar: the map, the far
 //! view, and animals.
 
-use crate::changes::Edits;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
@@ -48,7 +47,8 @@ struct Kept {
     /// The ways into caves.
     dens: Vec<Vec<IVec3>>,
     surveys: HashMap<ChunkPos, Arc<Survey>>,
-    edits: Edits,
+    /// Chunks that no longer look like they did from afar, oldest first. These are where they were said to be.
+    edits: Vec<ChunkPos>,
 }
 
 /// A chunk that was just generated, with all that's kept of it.
@@ -74,15 +74,14 @@ pub(crate) struct LandTold {
     /// How far it got in `Kept::made`, and all chunks that it was told of.
     made: usize,
     all: HashSet<ChunkPos>,
-    /// As for `Edits::since`.
-    edits: u64,
+    edits: usize,
 }
 
 /// Chunks as they were generated, packed, with what they look like from afar if that's known. And what others look like now.
 #[derive(Default)]
 pub(crate) struct LandNews {
-    pub(crate) made: Vec<(ChunkPos, Arc<[u8]>, Option<Arc<Survey>>)>,
-    pub(crate) edited: Vec<(ChunkPos, Arc<Survey>)>,
+    made: Vec<(ChunkPos, Arc<[u8]>, Option<Arc<Survey>>)>,
+    edited: Vec<(ChunkPos, Arc<Survey>)>,
 }
 
 /// What both a server and a client elsewhere know of the land: see `Message`.
@@ -153,7 +152,7 @@ struct Column {
 
 /// What a chunk is like now.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Survey {
+struct Survey {
     columns: Vec<Column>,
     /// The trees that grew there, and whether they still stand.
     trees: Vec<(Tree, bool)>,
@@ -592,8 +591,9 @@ impl Land {
             }
         }
         let made = made.into_iter().map(|pos| (pos, kept.chunks[&pos].clone(), kept.surveys.get(&pos).cloned()));
-        let edited = kept.edits.since(&mut told.edits, most).into_iter();
-        let edited = edited.map(|pos| (pos, kept.surveys[&wrap_chunk(pos)].clone())).collect();
+        let edited = kept.edits[told.edits..].iter().take(most);
+        let edited: Vec<_> = edited.map(|pos| (*pos, kept.surveys[&wrap_chunk(*pos)].clone())).collect();
+        told.edits += edited.len();
         LandNews { made: made.collect(), edited }
     }
 
@@ -622,15 +622,14 @@ impl Land {
         self.kept.read().unwrap().made[known..].to_vec()
     }
 
-    /// Chunks that look different from afar since this was last asked with the same `known`, which starts at 0. Each is in it
-    /// once.
-    pub fn edits(&self, known: &mut u64) -> Vec<ChunkPos> {
-        self.kept.read().unwrap().edits.since(known, usize::MAX)
+    /// Chunks that look different from afar now, without the first so many, which were known already.
+    pub fn edits(&self, known: usize) -> Vec<ChunkPos> {
+        self.kept.read().unwrap().edits[known..].to_vec()
     }
 
     /// The same, but none if another thread is changing the land, so that a frame doesn't wait for it.
-    pub fn edits_unless_busy(&self, known: &mut u64) -> Vec<ChunkPos> {
-        unless_busy(self.kept.try_read()).map_or_else(Vec::new, |kept| kept.edits.since(known, usize::MAX))
+    pub fn edits_unless_busy(&self, known: usize) -> Vec<ChunkPos> {
+        unless_busy(self.kept.try_read()).map_or_else(Vec::new, |kept| kept.edits[known..].to_vec())
     }
 
     fn column(&self, x: i32, z: i32) -> Option<Column> {
@@ -954,7 +953,7 @@ mod tests {
         sim.world.take_away(&tree);
         sim.world.survey(usize::MAX);
         assert_eq!(land.tree(cell.0, cell.1), None);
-        assert!(land.edits(&mut 0).contains(&ChunkPos::of_block(tree.x, tree.z)));
+        assert!(land.edits(0).contains(&ChunkPos::of_block(tree.x, tree.z)));
 
         // Also once it's been loaded.
         let loaded = Sim::load_on(&sim.save(), 2, Some(land.saved_and_loaded()));

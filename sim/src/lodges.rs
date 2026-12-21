@@ -935,7 +935,7 @@ impl Sim {
             _ => 2.0,
         };
         let goals = || paths::columns([surface], 2, 2);
-        if self.finds_way(animal, Aim::Home, (Through::Snow, true), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Home, (Through::Nothing, true), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, speed))
@@ -963,7 +963,7 @@ impl Sim {
             animal.until_fell = UNTIL_NEXT * (0.5 + animal.habit);
             let logs = self.world.logs_to_gnaw(middle, taken);
             let goals = || logs.iter().flat_map(|p| paths::beside(*p)).collect();
-            if self.finds_way(animal, Aim::Tree, (Through::Snow, false), goals) != Some(true) {
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, false), goals) != Some(true) {
                 return None;
             }
             let end = animal.route.as_ref()?.end()?;
@@ -972,7 +972,7 @@ impl Sim {
         let tree = animal.felling?;
         let to = toward(animal, tree);
         if to.length() > GNAWS_FROM {
-            if self.finds_way(animal, Aim::Tree, (Through::Snow, true), || paths::beside(tree)) != Some(true) {
+            if self.finds_way(animal, Aim::Tree, (Through::Nothing, true), || paths::beside(tree)) != Some(true) {
                 animal.felling = None;
                 return None;
             }
@@ -1024,7 +1024,7 @@ impl Sim {
             return None;
         }
         let goals = || self.drops.iter().filter(|d| wanted(d)).map(Drop::cell).collect();
-        if self.finds_way(animal, Aim::Store, (Through::Snow, false), goals) != Some(true) {
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), goals) != Some(true) {
             return None;
         }
         Some(animal.walk(&self.world, 1.5))
@@ -1059,9 +1059,8 @@ mod tests {
             lodges.search_all(&land, 1.5 * DAY, vec![Search::new(pos, false)]);
             lodges.all.len() > before
         };
-        let mut known = 0;
-        land.edits(&mut known);
-        let mut fill = |sim: &mut Sim, lodges: &mut Lodges, block: Block| {
+        let known = land.edits(0).len();
+        let fill = |sim: &mut Sim, lodges: &mut Lodges, block: Block| {
             let middle = pos.floor().as_ivec2();
             for (x, z) in (-60..=60).flat_map(|x| (-60..=60).map(move |z| (middle.x + x, middle.y + z))) {
                 if land.terrain.is_wet(x, z) {
@@ -1069,7 +1068,7 @@ mod tests {
                 }
             }
             sim.world.survey(usize::MAX);
-            land.edits(&mut known).into_iter().for_each(|edit| lodges.notice_edit(&land, edit));
+            land.edits(known).into_iter().for_each(|edit| lodges.notice_edit(&land, edit));
         };
         fill(&mut sim, &mut lodges, Block::Dirt);
         assert!(lodges.home(pos).is_none() && !builds(&mut lodges));

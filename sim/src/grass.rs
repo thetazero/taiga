@@ -63,7 +63,7 @@ impl Block {
     /// Snowy grass among this many layers of snow: none of it is air, and a full block hides the grass.
     pub(crate) fn of_snowy_grass(layers: u8) -> Self {
         match layers {
-            0 | 8.. => Block::of_snow(layers, false),
+            0 | 8.. => Block::of_snow(layers),
             n => Block::SnowyGrass1.plus(n - 1),
         }
     }

@@ -69,6 +69,13 @@ impl Lit {
         Self { shade: if sim.world.sees_sky(cell) { 1.0 } else { 0.8 }, level: lights.at(light_at) }
     }
 
+    /// What someone who's at a point is lit by, who may be in loose snow.
+    pub fn someone(sim: &Sim, lights: &Lights, at: Vec3) -> Self {
+        let cell = at.floor().as_ivec3();
+        let over = sim.world.over_loose_snow(cell);
+        Self::at(sim, lights, over, at + (over - cell).as_vec3())
+    }
+
     pub fn times(self, shade: f32) -> Self {
         Self { shade: self.shade * shade, ..self }
     }
@@ -488,7 +495,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_cut(mesh, blocks, origin, p, block, buried);
     }
     if buried > 0 {
-        add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
+        add_layers(mesh, blocks, origin, p, Block::of_snow(buried));
     }
     if let Some(torch) = block.torch() {
         return add_torch(mesh, blocks, origin, p, torch);
@@ -532,7 +539,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
-            add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
+            add_layers(mesh, blocks, origin, p, Block::of_snow(layers));
         }
         if let Some(litter) = Litter::of(block, blocks.get(p - IVec3::Y), origin + p) {
             let layer = textures::layer(
@@ -618,7 +625,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             None
         };
         let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
-        let hidden = front.is_opaque();
+        // Those who are down in loose snow see what's in it.
+        let hidden = front.is_opaque() && (front != Block::Snow || block == Block::Snow);
         let in_pane = block == Block::Glass && front == Block::Glass;
         if hidden || in_pane || (is_water && front.is_water() && !steps) {
             continue;

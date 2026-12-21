@@ -223,7 +223,7 @@ blocks! {
     /// `Item::Stick`.
     LoneRock = "lone rock",
     LoneStick = "lone stick",
-    /// Less than a full block of snow. In order, as are those of packed snow.
+    /// Less than a full block of snow, in order.
     Snow1 = "snow layer",
     Snow2 = "2 snow layers",
     Snow3 = "3 snow layers",
@@ -231,14 +231,7 @@ blocks! {
     Snow5 = "5 snow layers",
     Snow6 = "6 snow layers",
     Snow7 = "7 snow layers",
-    Packed1 = "1 packed snow layers",
-    Packed2 = "2 packed snow layers",
-    Packed3 = "3 packed snow layers",
-    Packed4 = "4 packed snow layers",
-    Packed5 = "5 packed snow layers",
-    Packed6 = "6 packed snow layers",
-    Packed7 = "7 packed snow layers",
-    /// Trodden, or built with.
+    /// To build with.
     PackedSnow = "packed snow",
     /// Stages of growth, in order. The last two are two blocks high.
     TallGrass1 = "sprouting grass",
@@ -1083,6 +1076,10 @@ impl Block {
         let name = match name {
             "berry bush" => Block::RipeBlueberryBush.name(),
             "bare bush" => Block::BlueberryBush.name(),
+            // From when walking packed snow.
+            _ if let Some(layers) = name.strip_suffix(" packed snow layers") => {
+                return layers.parse().ok().filter(|n| (1..8).contains(n)).map(Block::of_snow);
+            }
             // And of rails.
             "rails" => Block::Rails.name(),
             "rails along x" => Block::RailsX.name(),
@@ -1143,22 +1140,21 @@ impl Block {
         matches!(self, Block::SmallSpring | Block::Spring | Block::LargeSpring | Block::HotSpring)
     }
 
-    /// How many layers of snow it is, 1 to 8, and whether they're packed.
+    /// How many layers of snow it is, 1 to 8, and whether it's packed, which only full blocks are.
     pub fn snow(self) -> Option<(u8, bool)> {
-        if self == Block::Snow {
-            return Some((8, false));
+        match self {
+            Block::Snow => Some((8, false)),
+            Block::PackedSnow => Some((8, true)),
+            _ => Some((self.nth(Block::Snow1, Block::Snow7)? + 1, false)),
         }
-        let loose = self.nth(Block::Snow1, Block::Snow7).map(|n| (n + 1, false));
-        loose.or_else(|| Some((self.nth(Block::Packed1, Block::PackedSnow)? + 1, true)))
     }
 
-    /// The block that's this many layers of snow: none is air.
-    pub fn of_snow(layers: u8, packed: bool) -> Self {
-        let first = if packed { Block::Packed1 } else { Block::Snow1 };
+    /// The block that's this many layers of loose snow: none is air.
+    pub fn of_snow(layers: u8) -> Self {
         match layers {
             0 => Block::Air,
-            8 if !packed => Block::Snow,
-            n => first.plus(n - 1),
+            8 => Block::Snow,
+            n => Block::Snow1.plus(n - 1),
         }
     }
 
@@ -1173,7 +1169,7 @@ impl Block {
 
     /// Less than a full block of it.
     pub fn is_thin_snow(self) -> bool {
-        self.nth(Block::Snow1, Block::Packed7).is_some()
+        self.nth(Block::Snow1, Block::Snow7).is_some()
     }
 
     /// How much of its cell a bed, snow or layers of ice fill, from the bottom, to the eye. For anything else, see
@@ -1195,7 +1191,7 @@ impl Block {
     /// The same, sinking this many more layers into loose snow.
     pub(crate) fn standing_height_with(self, sinks: u8) -> f32 {
         match self.lying_snow() {
-            Some((layers, false)) if layers < 8 => f32::from(trodden(layers, sinks)) / 8.0,
+            Some((layers, false)) if layers < 8 => f32::from(sunk(layers, sinks)) / 8.0,
             Some((8, false)) => f32::from(8 - sinks.min(7)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
@@ -1658,8 +1654,8 @@ impl Block {
     }
 }
 
-/// How many layers are left of loose ones that were walked on by someone who sinks this many deeper than usual.
-pub fn trodden(layers: u8, sinks: u8) -> u8 {
+/// How many layers of loose snow are under the feet of someone who sinks this many deeper than usual.
+pub fn sunk(layers: u8, sinks: u8) -> u8 {
     (layers - (layers / 2).min(3)).saturating_sub(sinks).max(1)
 }
 
@@ -1670,6 +1666,8 @@ mod tests {
     #[test]
     fn planks_from_before_there_were_kinds_are_of_spruce() {
         assert_eq!(Block::named("planks"), Some(Block::Planks));
+        assert_eq!(Block::named("3 packed snow layers"), Some(Block::Snow3));
+        assert_eq!(Block::named("packed snow"), Some(Block::PackedSnow));
     }
 
     #[test]

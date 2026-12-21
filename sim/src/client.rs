@@ -270,6 +270,8 @@ pub struct Client {
     asked: usize,
     not_saved: Option<String>,
     opened: Option<Result<String, String>>,
+    /// How far it is with loading a world elsewhere, of 100, until it's all there.
+    loading: Option<u8>,
 }
 
 impl Deref for Client {
@@ -289,11 +291,39 @@ impl Client {
     }
 
     /// Play a world that's elsewhere, by its address: a friend's that's open, or one on a separate server. Waits until
-    /// it's there, or it's clear that it isn't. `player` is who to be there, so that they find their things again. Without
-    /// the right password, if it has one, it refuses.
+    /// all that's around the player is there, or it's clear that it won't be. `player` is who to be there, so that they
+    /// find their things again. Without the right password, if it has one, it refuses.
     pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<Self, Refusal> {
+        Self::join_telling(address, player, password, |_| true)
+    }
+
+    /// The same. `tell` is told how far it is with loading, of 100, and returns whether to go on.
+    pub fn join_telling(
+        address: &str,
+        player: PlayerId,
+        password: Option<&str>,
+        mut tell: impl FnMut(u8) -> bool,
+    ) -> Result<Self, Refusal> {
         let (link, seed, load_radius) = Link::join(address, player, password)?;
-        Ok(Self::of(link, seed, load_radius)?)
+        let mut client = Self::of(link, seed, load_radius)?;
+        while let Some(part) = client.loading {
+            if !tell(part) {
+                return Err("they didn't wait".to_string().into());
+            }
+            client.load();
+            let news = client.link.wait().ok_or_else(|| LOST.to_string())?;
+            client.learn(news);
+        }
+        Ok(client)
+    }
+
+    /// Say how much was taken in, so that more comes.
+    fn load(&mut self) {
+        self.seen.sim.world.learn_land();
+        if self.told.replace((false, self.count)) != Some((false, self.count)) {
+            self.link.send(Request::Frame { paused: false, seen: self.count });
+            self.link.flush();
+        }
     }
 
     pub(crate) fn of(mut link: Link, seed: u32, load_radius: i32) -> Result<Self, String> {
@@ -310,6 +340,7 @@ impl Client {
             asked: 0,
             not_saved: None,
             opened: None,
+            loading: None,
         };
         client.learn(first);
         Ok(client)
@@ -320,6 +351,7 @@ impl Client {
         self.answers.append(&mut news.answers);
         self.not_saved = news.not_saved.take().or(self.not_saved.take());
         self.opened = news.opened.take().or(self.opened.take());
+        self.loading = news.loading;
         self.seen.learn(news);
         self.count += 1;
     }
@@ -328,6 +360,10 @@ impl Client {
     /// `paused`. `hear` is called after each tick that was taken in, to play what's heard in it.
     pub fn frame(&mut self, input: Input, paused: bool, seconds: f32, mut hear: impl FnMut(&Sim)) {
         self.waiting.extend(self.link.receive());
+        while self.loading.is_some() {
+            let Some(news) = self.waiting.pop_front() else { return self.load() };
+            self.learn(news);
+        }
         for _ in 0..self.pace.pass(seconds, self.waiting.len()) {
             let news = self.waiting.pop_front().expect("there's as much as that");
             self.learn(news);
@@ -587,6 +623,54 @@ mod tests {
                 test.check();
             }
         }
+    }
+
+    /// It's the server's, for everyone, and it's still there once the world is opened again.
+    #[test]
+    fn everyone_sees_weather_that_was_conjured() {
+        let mut sim = made::sim(1, 2);
+        sim.time = climate::WINTER + 300.0;
+        sim.rules.cheats = true;
+        sim.keep_weather();
+        sim.finish_cover();
+        let mut test = Test::new(sim);
+        let is_same = |test: &Test| {
+            let sim = &test.server.sim;
+            let at = |sim: &Sim| format!("{:?}", sim.weather().at(sim.player.pos));
+            [&test.seen, &test.far].iter().all(|seen| at(seen) == at(sim) && seen.world.cover == sim.world.cover)
+        };
+        let first = test.server.sim.world.cover.clone();
+        // The snow of the world comes a bit at a time.
+        (0..130).for_each(|_| test.tick(Input::default()));
+        assert!(is_same(&test) && test.far.world.cover.is_known());
+        test.act(Action::Conjure("clear".into()));
+        (0..500).for_each(|_| test.tick(Input::default()));
+        assert!(is_same(&test) && test.far.weather().at(test.far.player.pos).clouds < 0.1);
+        test.act(Action::Conjure("storm".into()));
+        (0..500).for_each(|_| test.tick(Input::default()));
+        let storms = |sim: &Sim| sim.weather().at(sim.player.pos).storm;
+        assert!(is_same(&test) && storms(&test.far) > 0.5);
+
+        let folder = std::env::temp_dir().join(format!("taiga-weather-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("world.taiga");
+        let sim = &mut test.server.sim;
+        crate::worlds::Saver::new(path.clone(), None).finish(sim).unwrap();
+        let (mut loaded, saver) = crate::worlds::open(&path, 2).unwrap();
+        loaded.keep_weather();
+        assert!(!first.is_same(&sim.world.cover), "it's kept up to date");
+        assert!(loaded.world.cover == sim.world.cover);
+        // Also what's next.
+        for after in [0.0, 60.0, 200.0] {
+            for sim in [&mut *sim, &mut loaded] {
+                sim.time += after;
+                sim.world.time = sim.time;
+                sim.world.keep_up_weather();
+            }
+            assert!(storms(&loaded) > 0.5 && storms(&loaded) == storms(sim));
+        }
+        drop(saver);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -1268,7 +1352,20 @@ mod tests {
             });
         }
 
+        /// Someone joins, and has loaded.
         fn join(&mut self, id: u64, delay: f64, uneven: f64) {
+            self.begin_to_join(id, delay, uneven);
+            let is_loading = |party: &Self| party.all.last().unwrap().client.loading.is_some();
+            for _ in 0..1000 {
+                if !is_loading(self) {
+                    break;
+                }
+                self.play(1.0 / self.rate);
+            }
+            assert!(!is_loading(self));
+        }
+
+        fn begin_to_join(&mut self, id: u64, delay: f64, uneven: f64) {
             let (news, told) = channel();
             self.server.hear(Heard::Joined { client: id, player: PlayerId(id), news });
             self.add(id, told, delay, uneven);
@@ -1335,6 +1432,37 @@ mod tests {
     /// The most that something moved from one frame to the next, along the ground.
     fn fastest(places: &[Point]) -> f32 {
         places.windows(2).map(|w| (w[1] - w[0]).with_y(0.0).length()).fold(0.0, f32::max)
+    }
+
+    /// They only play once they have all that's around them, and until then nothing happens to them.
+    #[test]
+    fn whoever_joins_loads_first() {
+        for delay in [0.0, 0.3] {
+            let mut sim = made::sim(1, 4);
+            sim.time = climate::WINTER;
+            sim.keep_weather();
+            sim.finish_cover();
+            let mut party = Party::new(sim);
+            party.begin_to_join(1, delay, 0.0);
+            let is_up = |party: &Party| party.server.sim.someone(PlayerId(1)).unwrap().is_up;
+            assert!(party.all[1].client.loading.is_some() && !is_up(&party));
+            // All of that at once: it would look bare without.
+            assert!(party.all[1].client.world.cover == party.server.sim.world.cover);
+            party.all[1].input = WALK;
+            let (from, mut parts) = (party.pos(1), vec![0]);
+            while let Some(part) = party.all[1].client.loading {
+                assert!(party.pos(1) == from && part >= *parts.last().unwrap() && parts.len() < 600, "{parts:?}");
+                parts.push(part);
+                party.play(1.0 / 60.0);
+            }
+            let client = &party.all[1].client;
+            let near = ChunkPos::containing(client.player.pos).within(4);
+            assert!(near.iter().all(|pos| client.world.chunk(*pos).is_some()));
+            assert!(is_up(&party) && parts.iter().any(|part| (1..99).contains(part)), "{parts:?}");
+            party.play(2.0 + 2.0 * delay);
+            let went = party.pos(1).distance(from);
+            assert!(went > 0.1, "{went}");
+        }
     }
 
     #[test]

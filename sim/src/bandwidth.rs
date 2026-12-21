@@ -3,13 +3,10 @@
 
 use crate::animals::{Animal, Kind};
 use crate::client::Client;
-use crate::hash::{HashMap, HashSet};
-use crate::land::{LandKnown, LandNews, LandTold};
+use crate::hash::HashMap;
 use crate::net::{Message, Reader, Writer};
 use crate::news::{News, Question, Teller};
 use crate::server::{Heard, Link, Request, Server};
-use crate::torus::wrap_chunk;
-use crate::wire::Out;
 use crate::{Block, DAY, Input, LOAD_RADIUS, PlayerId, Sim, climate};
 use glam::{IVec3, Vec3};
 use std::collections::VecDeque;
@@ -445,16 +442,16 @@ fn bandwidth_of_waking_up() {
     }
 }
 
-/// What a server keeps, and what of the land someone is sent who joins, while it's left running. Run it with
-/// `WORLD=save.taiga HOURS=3`, on a copy of a save, which isn't changed.
+/// How long the log of what changed gets while a server is left running. Run it with `WORLD=save.taiga HOURS=3`, on a copy
+/// of a save, which isn't changed.
 #[test]
 #[ignore = "it only measures"]
-fn bandwidth_of_joining_a_server_that_was_left_running() {
+fn bandwidth_of_a_server_that_was_left_running() {
     let of = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} isn't set"));
     let mut sim = crate::worlds::read(of("WORLD").as_ref(), None, LOAD_RADIUS).unwrap();
     // Someone is there all the time.
     let mut teller = Teller::default();
-    println!("minutes  log: changes, kB  joining: changed chunks, different ones, kB  memory of all, MB");
+    println!("minutes  changes in the log, kB  memory of all, MB");
     for turn in 0..=of("HOURS").parse::<usize>().unwrap() * 4 {
         if turn > 0 {
             for _ in 0..RATE * 60 * 15 {
@@ -463,22 +460,14 @@ fn bandwidth_of_joining_a_server_that_was_left_running() {
                 teller.tell(&sim, Vec::new(), usize::MAX);
             }
         }
-        let mut news = sim.world.land.news(&mut LandTold::default(), std::iter::empty(), usize::MAX);
-        let (edited, mut known, mut out) = (std::mem::take(&mut news.edited), LandKnown::default(), Out::default());
-        news.write(&mut Out::default(), &mut known);
-        let different: HashSet<_> = edited.iter().map(|(pos, _)| wrap_chunk(*pos)).collect();
-        let count = edited.len();
-        LandNews { made: Vec::new(), edited }.write(&mut out, &mut known);
         let log = sim.world.log();
         let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
         let memory = status.lines().find_map(|line| line.strip_prefix("VmRSS:")?.split_whitespace().next());
         println!(
-            "{:7} {:13} {:5} {count:24} {:15} {:5} {:15}",
+            "{:7} {:18} {:5} {:15}",
             turn * 15,
             log.len(),
             size_of_val(log) / 1000,
-            different.len(),
-            out.0.len() / 1000,
             memory.map_or(0, |kb| kb.parse::<usize>().unwrap() / 1000)
         );
     }

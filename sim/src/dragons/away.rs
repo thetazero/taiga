@@ -85,8 +85,9 @@ fn is_cold(from: Flat, ground: &Ground, usual: impl Fn(f32, f32) -> f32) -> bool
 pub(super) struct Forecast(Vec<Weather>);
 
 impl Forecast {
-    pub fn new(seed: u32, time: f64) -> Self {
-        Self((0..24).map(|hour| Weather::new(seed, time + f64::from(hour) * DAY / 24.0)).collect())
+    /// From what it's like now, at this time.
+    pub fn new(now: &Weather, time: f64) -> Self {
+        Self((0..24).map(|hour| now.by(time + f64::from(hour) * DAY / 24.0)).collect())
     }
 
     /// How warm it usually is so many seconds later, by z.
@@ -369,7 +370,7 @@ mod tests {
     #[test]
     fn it_gets_far_south_in_winter_but_not_in_summer() {
         let gets_to_start = |time: f64| {
-            let forecast = Forecast::new(1, time);
+            let forecast = Forecast::new(&Weather::new(1, time), time);
             let ground = Ground { at: at(0.0, 0.0), dense: 1e-3 };
             is_cold(at(0.0, -6000.0), &ground, |after, z| forecast.usual(after, z))
         };
@@ -381,7 +382,7 @@ mod tests {
     fn it_carries_home_what_it_catches_and_eats_it_there() {
         let mut one = dragon(100.0, 0.5, lair(0));
         let prey = Animal::at(Kind::Deer, one.pos + glam::Vec3::X * 1500.0);
-        let forecast = Forecast::new(1, WINTER + 4.0 * DAY);
+        let forecast = Forecast::new(&Weather::new(1, WINTER + 4.0 * DAY), WINTER + 4.0 * DAY);
         let mut real = vec![prey];
         let mut random = Random(1);
         let mut far = 0.0f32;
@@ -490,7 +491,7 @@ mod tests {
                 regions.pass_step(&regions.next_step(time).work_out());
             }
             let days = (TURN / DAY) as f32;
-            let forecast = Forecast::new(1, time);
+            let forecast = Forecast::new(&Weather::new(1, time), time);
             for i in 0..all.len() {
                 let mut wilds = Wilds {
                     regions: Some(&mut regions),
