@@ -12,6 +12,7 @@ use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
 use crate::dragons::Ground;
 use crate::forage::Plant;
+use crate::hash::HashMap;
 use crate::ways::MOST;
 use glam::Vec2;
 use std::f32::consts::PI;
@@ -95,6 +96,39 @@ pub struct Head {
     pub grown: f32,
 }
 
+/// How many of each of `KINDS` are real in each region, as parts of grown ones.
+#[derive(Default)]
+pub(crate) struct Real(pub(super) HashMap<usize, [f32; KINDS.len()]>);
+
+/// See `Regions::flows`.
+#[derive(Default)]
+pub(crate) struct Flows {
+    come: Vec<Comes>,
+    /// By which of `KINDS`, and the region it's in.
+    leave: HashMap<(usize, usize), Leaves>,
+}
+
+/// About how many of a kind come from a region to a loaded chunk, and the region that they get to there.
+struct Comes {
+    kind: usize,
+    from: usize,
+    to: (usize, usize),
+    count: f32,
+}
+
+/// Which share of those in the loaded part of a region leave it, and the chunks beside it that they get to.
+#[derive(Default)]
+struct Leaves {
+    share: f32,
+    to: Vec<usize>,
+}
+
+/// How many more cross one side of a chunk onto loaded land than off it in a step, if it's this crowded where they come
+/// from and where they get to, and they like it there this much.
+fn crosses([from, to]: [f32; 2], likes: f32) -> f32 {
+    (from - to) * likes * CROSSES
+}
+
 /// How many that is, if it's about so many: at least that, and maybe one more.
 fn whole(about: f32, luck: f32) -> f32 {
     (about + luck).floor()
@@ -105,6 +139,17 @@ pub(super) fn swims(kind: usize) -> bool {
 }
 
 impl Regions {
+    /// Where those are that are real. Each is told by its kind, where it is, and how much of a grown one it is.
+    pub(crate) fn real_in(&self, all: impl Iterator<Item = (Kind, Flat, f32)>) -> Real {
+        let mut real = Real::default();
+        for (kind, at, grown) in all {
+            if let Some((kind, region)) = number(kind).and_then(|k| Some((k, self.region_here(k, at)?))) {
+                real.0.entry(region).or_insert([0.0; KINDS.len()])[kind] += grown;
+            }
+        }
+        real
+    }
+
     /// How much a kind likes a chunk that it can be in, of the one that it likes best.
     pub(super) fn likes(&self, kind: usize, i: usize) -> f32 {
         let finds = |food: &(Food, f32)| self.fits[i][food.0 as usize];
@@ -431,32 +476,83 @@ impl Regions {
         self.all[region].set_count(kind, count);
     }
 
-    /// Those that come from other land to the edge of what's loaded in a step of `Regions`: as many as would leave it if
-    /// there were as many there.
-    pub fn arrivals(&mut self, is_it: impl Fn(Kind, ChunkPos) -> bool) -> Vec<Head> {
+    /// How animals flow over the edge of loaded land in a step, given those that are real: from where it's more crowded to
+    /// where it's less, so that loaded land stays as crowded as what's around it.
+    pub(crate) fn flows(&self, real: &Real) -> Flows {
+        let mut loaded: Vec<_> = self.real.iter().copied().collect();
+        // Always in the same order.
+        loaded.sort_unstable();
+        // How much each kind likes the loaded part of each region.
+        let mut room: HashMap<usize, [f32; KINDS.len()]> = HashMap::default();
+        for &i in &loaded {
+            let likes = self.all_likes(i);
+            for swims in [false, true] {
+                let mut regions: Vec<_> =
+                    (0..MOST as u8).map_while(|water| self.region_of(swims, (i, water))).collect();
+                regions.sort_unstable();
+                regions.dedup();
+                for region in regions {
+                    let room = room.entry(region).or_insert([0.0; KINDS.len()]);
+                    room.iter_mut().zip(likes).for_each(|(room, likes)| *room += likes);
+                }
+            }
+        }
+        let mut flows = Flows::default();
+        for &here in &loaded {
+            for there in super::beside(here).into_iter().filter(|there| !self.real.contains(there)) {
+                let crossings = [false, true].map(|swims| self.crossings(swims, there, here));
+                // Herds go together, and nothing goes from one cave to another.
+                for kind in (0..BAT).filter(|k| !herds::is_in_herds(*k)) {
+                    let likes = (self.likes(kind, here) + self.likes(kind, there)) / 2.0;
+                    for &(from, to) in &crossings[usize::from(swims(kind))] {
+                        let count = real.0.get(&to).map_or(0.0, |real| real[kind]);
+                        let crowded = [
+                            self.all[from].count(kind) / self.all[from].room[kind].max(PASSING),
+                            count / room[&to][kind].max(PASSING),
+                        ];
+                        let come = crosses(crowded, likes);
+                        if come > 0.0 {
+                            flows.come.push(Comes { kind, from, to: (here, to), count: come });
+                        } else if come < 0.0 {
+                            let leave = flows.leave.entry((kind, to)).or_default();
+                            leave.share -= come / count;
+                            leave.to.push(there);
+                        }
+                    }
+                }
+            }
+        }
+        flows
+    }
+
+    /// How many of a kind there'd be in some chunks if they were as crowded there as where their regions aren't loaded. A
+    /// region that's all loaded counts as if it had none.
+    #[cfg(test)]
+    pub(crate) fn would_be_in(&self, kind: usize, chunks: impl Iterator<Item = ChunkPos>) -> f32 {
+        let in_chunk = |pos: ChunkPos| {
+            let i = index(pos.x, pos.z);
+            let crowded = |region: usize| match &self.all[region] {
+                all if all.real == all.size => 0.0,
+                part => part.count(kind) / part.room[kind].max(PASSING),
+            };
+            self.likes(kind, i) * self.regions_in(kind, i).into_iter().map(crowded).sum::<f32>()
+        };
+        chunks.map(in_chunk).sum()
+    }
+
+    /// Those that come from other land to the edge of what's loaded in a step of `Regions`.
+    pub(crate) fn arrivals(&mut self, flows: &Flows, is_it: impl Fn(Kind, ChunkPos) -> bool) -> Vec<Head> {
         let mut heads = Vec::new();
         let mut real: Vec<_> = self.real.iter().copied().collect();
         real.sort_unstable();
         self.bring_herds(&real, &is_it, &mut heads);
-        let goes_alone = |k: &usize, i: usize| !herds::is_in_herds(*k) && is_it(REAL[*k], chunk(i));
-        for &i in &real {
-            for from in super::beside(i) {
-                if self.real.contains(&from) {
-                    continue;
-                }
-                let crossings = [false, true].map(|swims| self.crossings(swims, from, i));
-                // Nothing walks from one cave to another.
-                let kinds = (0..KINDS.len()).filter(|k| *k < BAT && goes_alone(k, i));
-                let all = kinds.flat_map(|k| crossings[usize::from(swims(k))].iter().map(move |c| (k, *c)));
-                for (kind, (region, to)) in all {
-                    let share = self.likes(kind, from) / self.all[region].room[kind].max(PASSING);
-                    // How many there are in that chunk, and how many of those cross one side of it.
-                    let about = self.all[region].count(kind) * share.min(1.0) * CROSSES;
-                    let count = whole(about, self.random.next());
-                    self.take(kind, region, (i, to), count, &mut heads);
-                }
+        for &Comes { kind, from, to, count } in &flows.come {
+            if is_it(REAL[kind], chunk(to.0)) {
+                let count = whole(count, self.random.next());
+                self.take(kind, from, to, count, &mut heads);
             }
         }
+        let goes_alone = |k: &usize, i: usize| !herds::is_in_herds(*k) && is_it(REAL[*k], chunk(i));
         // Those that went to a region that's all loaded.
         for &i in &real {
             for kind in (0..KINDS.len()).filter(|k| goes_alone(k, i)) {
@@ -470,19 +566,22 @@ impl Regions {
         heads
     }
 
-    /// Where one goes that wanders off loaded land in a step, if it does: as many do as in `arrivals`, or loaded land would
-    /// fill up.
-    pub(crate) fn wanders_off(&mut self, kind: Kind, at: Flat) -> Option<Flat> {
-        let kind = number(kind).filter(|k| !herds::is_in_herds(*k) && *k < BAT)?;
-        let region = self.region_here(kind, at)?;
-        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-        let i = index(pos.x, pos.z);
-        let sides = if self.real.contains(&i) { super::beside(i).to_vec() } else { Vec::new() };
-        sides.into_iter().find_map(|to| {
-            let crosses =
-                !self.real.contains(&to) && self.crossings(swims(kind), i, to).iter().any(|(from, _)| *from == region);
-            (crosses && self.random.next() < CROSSES).then(|| herds::middle(to))
-        })
+    /// Where one goes that leaves loaded land in a step because that's more crowded, if it does: over the nearest edge.
+    pub(crate) fn makes_room(&mut self, flows: &Flows, kind: Kind, at: Flat) -> Option<Flat> {
+        let kind = number(kind)?;
+        let leave = flows.leave.get(&(kind, self.region_here(kind, at)?))?;
+        if self.random.next() >= leave.share {
+            return None;
+        }
+        let far = |to: &Flat| to.distance(at);
+        leave.to.iter().map(|&i| herds::middle(i)).min_by(|a, b| far(a).total_cmp(&far(b)))
+    }
+
+    /// Whether one that's on its way to land that isn't loaded still has to make room.
+    pub(crate) fn is_crowded_out(&self, flows: &Flows, kind: Kind, at: Flat, to: Flat) -> bool {
+        let region = |kind| Some((kind, self.region_here(kind, at)?));
+        let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
+        !self.is_real(to) && number(kind).and_then(region).is_some_and(|here| flows.leave.contains_key(&here))
     }
 
     /// Real animals ate so much of what grows in a chunk, in kcal.
@@ -509,7 +608,6 @@ mod tests {
     use super::super::SIDE;
     use super::super::kinds::{DEER, HARE, PERCH, WOLF};
     use super::*;
-    use crate::hash::HashMap;
     use crate::ways::Ways;
     use std::sync::LazyLock;
 
@@ -566,28 +664,49 @@ mod tests {
         assert!((world.count(HARE) - 60.7).abs() < 0.01);
     }
 
+    /// Those that come if none are real.
+    fn arrivals(world: &mut Regions, is_it: impl Fn(Kind) -> bool) -> Vec<Head> {
+        let flows = flows(world, &[]);
+        world.arrivals(&flows, |kind, _| is_it(kind))
+    }
+
+    fn flows(world: &Regions, real: &[Head]) -> Flows {
+        world.flows(&world.real_in(real.iter().map(|h| (h.kind, h.at, h.grown))))
+    }
+
     #[test]
-    fn as_many_wander_off_loaded_land_as_onto_it() {
-        let mut world = world(HARE, 400.0);
-        // The west half, so that they cross where it ends.
-        let half: Vec<_> = square().filter(|p| p.x < SIDE / 2).collect();
-        let mut real: Vec<_> = half.iter().flat_map(|p| world.load(*p, |_| true)).collect();
-        // The land around has none that could come.
-        let edge = |at: Flat| (at.x.raw() / SIZE as f32) as i32 == SIDE / 2 - 1;
-        real.retain(|h| edge(h.at));
-        let mut count = [0; 2];
-        for _ in 0..50 {
-            count[0] += real
-                .iter()
-                .filter(|h| world.wanders_off(Kind::Hare, h.at).is_some_and(|to| to.x.raw() > h.at.x.raw()))
-                .count();
-            let come = world.arrivals(|_, _| true);
-            count[1] += come.iter().filter(|h| edge(h.at)).count();
-            come.into_iter()
-                .for_each(|head| world.leave(Head { at: Flat::new((SIDE - 1) as f32 * SIZE as f32, 8.0), ..head }));
+    fn loaded_land_gets_as_crowded_as_the_land_around_it() {
+        assert_eq!(crosses([0.5, 0.5], 1.0), 0.0);
+        assert_eq!(crosses([0.7, 0.2], 1.0), -crosses([0.2, 0.7], 1.0));
+        // Of 400 hares in a square, half of which is loaded, too many or too few are real.
+        for real in [350, 50] {
+            let mut world = world(HARE, 0.0);
+            square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |_| true));
+            // The land around has as many.
+            world.all.iter_mut().filter(|r| !r.swims).for_each(|r| r.set_count(HARE, 400.0));
+            world.at(pos(0, 0), false).unwrap().set_count(HARE, 400.0 - real as f32);
+            let hare = |i: usize| {
+                let at = Flat::new((i % (SIDE / 2) as usize * SIZE as usize) as f32 + 8.0, (i % 320) as f32);
+                Head { kind: Kind::Hare, at, herd: None, grown: 1.0 }
+            };
+            let mut all: Vec<_> = (0..real).map(hare).collect();
+            let before = world.count(HARE) + all.len() as f64;
+            for _ in 0..4 * STEPS {
+                let flows = flows(&world, &all);
+                all.extend(world.arrivals(&flows, |_, _| true));
+                let gone = all.extract_if(.., |h| match world.makes_room(&flows, h.kind, h.at) {
+                    Some(to) => {
+                        assert!(world.is_crowded_out(&flows, h.kind, h.at, to));
+                        h.at = to;
+                        true
+                    }
+                    None => false,
+                });
+                gone.collect::<Vec<_>>().into_iter().for_each(|h| world.leave(h));
+            }
+            assert!((world.count(HARE) + all.len() as f64 - before).abs() < 1.0, "none are lost or made");
+            assert!((150..250).contains(&all.len()), "{real} {}", all.len());
         }
-        let [off, onto] = count.map(|c| c as f32 / 50.0);
-        assert!(off > 5.0 && (off / onto - 1.0).abs() < 0.5, "{off} {onto}");
     }
 
     #[test]
@@ -659,7 +778,7 @@ mod tests {
         square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |k| k != Kind::Deer));
         (world.herds[0].size, world.herds[0].from, world.herds[0].spot) = (100.0, index(18, 5), index(2, 5));
         world.count_herds();
-        let came = world.arrivals(|_, _| true);
+        let came = arrivals(&mut world, |_| true);
         assert_eq!((came.len(), world.count(DEER)), (100, 0.0));
         let from = herds::middle(index(SIDE / 2 - 1, 5));
         assert!(came.iter().all(|h| h.at.distance(from) < 60.0), "at the edge, on that side");
@@ -695,7 +814,7 @@ mod tests {
         let mut world = world(HARE, 100.0);
         square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |_| true));
         let before = world.count(HARE);
-        let came: usize = (0..20).map(|_| world.arrivals(|_, _| true).len()).sum();
+        let came: usize = (0..20).map(|_| arrivals(&mut world, |_| true).len()).sum();
         assert!(came > 0 && (world.count(HARE) + came as f64 - before).abs() < 0.01, "{came}");
         assert!(world.count(HARE) >= 0.0);
     }
@@ -749,7 +868,7 @@ mod tests {
         assert_eq!(sides(&mut world), [0.0, 60.0]);
         // Others don't come through it either.
         let near = world.load(pos(6, 5), |k| k == Kind::Perch).len() as f32;
-        let came: Vec<_> = (0..50).flat_map(|_| world.arrivals(|k, _| k == Kind::Perch)).collect();
+        let came: Vec<_> = (0..50).flat_map(|_| arrivals(&mut world, |k| k == Kind::Perch)).collect();
         assert!(!came.is_empty() && came.iter().all(|f| f.at.x.floor() as i32 > dam as i32));
         assert_eq!(sides(&mut world), [0.0, 60.0 - near - came.len() as f32]);
     }

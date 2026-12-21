@@ -216,7 +216,7 @@ impl Populations {
     }
 
     /// Let time pass on land that isn't loaded. A step only passes once it's worked out, some ticks later, unless it `waits`.
-    fn pass(&mut self, time: f64, all: &[Animal], waits: bool) -> Vec<Head> {
+    fn pass(&mut self, time: f64, animals: &Animals, waits: bool) -> Vec<Head> {
         let Some(regions) = &mut self.regions else { return Vec::new() };
         let last = self.time.get_or_insert(time);
         // As after loading an older save.
@@ -239,11 +239,12 @@ impl Populations {
         // Until now, it's saved as if that hadn't been begun.
         *last += step;
         let mut here = HashMap::default();
-        let real = all.iter().filter(|a| is_wild(a)).map(|a| a.herd).chain(self.waiting.iter().map(|h| h.herd));
+        let real = animals.all.iter().filter(|a| is_wild(a)).map(|a| a.herd).chain(self.waiting.iter().map(|h| h.herd));
         real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
         regions.count_here(&here);
         regions.pass_step(&job.join().expect("it's only sums"));
-        regions.arrivals(|kind, pos| is_number(kind) && !is_away(kind, pos, time))
+        let flows = regions.flows(&regions.real_in(who_is_real(animals, &self.waiting)));
+        regions.arrivals(&flows, |kind, pos| is_number(kind) && !is_away(kind, pos, time))
     }
 }
 
@@ -306,6 +307,14 @@ fn is_wild(animal: &Animal) -> bool {
     is_number(animal.kind) && !animal.life.tame && !animal.is_dead()
 }
 
+/// All that are real, and how much of a grown one each is: eggs and those that wait for room too.
+fn who_is_real(animals: &Animals, waiting: &[Head]) -> impl Iterator<Item = (Kind, Flat, f32)> {
+    let all = animals.all.iter().filter(|a| is_wild(a)).map(Animal::head).chain(waiting.iter().copied());
+    let nests = animals.ecology.nests.iter();
+    let eggs = nests.flat_map(|n| std::iter::repeat_n((n.kind, n.pos, 1.0), n.birds()));
+    all.map(|h| (h.kind, h.at, h.grown)).chain(eggs)
+}
+
 /// Take the wild eggs from land that isn't `here` out of their nests, which are gone then. Returns the birds that they are.
 fn clear_nests(all: &[Animal], ecology: &mut Ecology, is_here: impl Fn(ChunkPos) -> bool) -> Vec<Head> {
     let mut heads = Vec::new();
@@ -340,24 +349,18 @@ impl Sim {
         Some(numbers)
     }
 
-    /// What a step does to those that are real, by the same rules as to numbers: some starve where there's too little, and
-    /// some go to where it's better.
+    /// In a step, some of those that are real go to where it's better, or less crowded.
     fn fare(&mut self) {
-        let Some(regions) = &mut self.populations.regions else { return };
-        let all = self.animals.all.iter().filter(|a| is_wild(a));
-        let nests = self.animals.ecology.nests.iter();
-        let eggs = nests.flat_map(|n| std::iter::repeat_n((n.kind, n.pos, 1.0), n.birds()));
-        let fares = regions.fares(all.map(|a| (a.kind, a.pos.xz(), a.counts())).chain(eggs));
+        let Populations { regions: Some(regions), waiting, .. } = &mut self.populations else { return };
+        let real = regions.real_in(who_is_real(&self.animals, waiting));
+        let (fares, flows) = (regions.fares(&real), regions.flows(&real));
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a)) {
-            let at = animal.pos.xz();
-            let starves = -regions.grows(&fares, animal.kind, at).unwrap_or(0.0) / crate::regions::STEPS as f32;
-            if self.animals.random.next() < starves {
-                (animal.food, animal.health) = (0.0, 0.0);
-                continue;
-            }
+            let (kind, at) = (animal.kind, animal.pos.xz());
+            let goes_on =
+                |to: &Flat| regions.goes_on(&fares, kind, at, *to) || regions.is_crowded_out(&flows, kind, at, *to);
             animal.bound = match animal.bound {
-                Some(to) => Some(to).filter(|to| regions.goes_on(&fares, animal.kind, at, *to)),
-                None => regions.sets_out(&fares, animal.kind, at).or_else(|| regions.wanders_off(animal.kind, at)),
+                Some(to) => Some(to).filter(goes_on),
+                None => regions.sets_out(&fares, kind, at).or_else(|| regions.makes_room(&flows, kind, at)),
             };
         }
         self.populations.fares = fares;
@@ -369,7 +372,7 @@ impl Sim {
         if !self.world.waits && !cfg!(test) {
             self.populations.prepare(&self.world.chunks);
         }
-        let arrived = self.populations.pass(self.time, &self.animals.all, self.world.waits);
+        let arrived = self.populations.pass(self.time, &self.animals, self.world.waits);
         let tally = &mut self.animals.ecology.tally;
         arrived.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
         self.populations.waiting.extend(arrived);
@@ -771,13 +774,15 @@ mod tests {
         sim.animals.all.iter_mut().find(|a| a.kind == Kind::Jay).unwrap().life.age = 1e6;
         for _ in 0..120 {
             sim.vitals = Default::default();
-            sim.time += DAY / 240.0;
+            sim.time += DAY / 120.0;
             sim.tick(&Input::default());
         }
         go(&mut sim, x + 2000.0);
         let tally = &sim.animals.ecology.tally;
         for kind in kinds {
             assert_eq!(tally.adds_up_to(kind), all_real(&sim, kind), "{kind:?} {tally:?}");
+            // There are far too many for what grows there, but they're all still fed.
+            assert_eq!(tally.count(kind, Why::Starved), 0, "{kind:?} {tally:?}");
         }
         let jays = |why| tally.count(Kind::Jay, why);
         assert!([Why::Loaded, Why::Laid, Why::Aged, Why::Unloaded].map(jays).iter().all(|n| *n > 0), "{tally:?}");
@@ -819,38 +824,55 @@ mod tests {
     }
 
     /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a while:
-    /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`.
+    /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
+    /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
+    /// `nobody` was in the world, so that all were only numbers.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
         let env = |name: &str| std::env::var(name).ok();
         let number_of = |name: &str, or: f32| env(name).and_then(|v| v.parse().ok()).unwrap_or(or);
         let (days, radius) = (number_of("DAYS", 2.0), number_of("RADIUS", 10.0) as i32);
-        let mut sim = match env("WORLD") {
+        let is_alone = number_of("ALONE", 0.0) > 0.0;
+        let (mut sim, regions) = match env("WORLD") {
             Some(path) => {
                 let path = std::path::PathBuf::from(path);
-                let mut sim = crate::worlds::read(&path, radius).unwrap();
-                sim.populations
-                    .set(Regions::on(&sim.world.land.clone(), &Regions::beside(&path), |_| ()), &sim.world.chunks);
-                sim
+                let sim = crate::worlds::read(&path, radius).unwrap();
+                let regions = Regions::on(&sim.world.land.clone(), &Regions::beside(&path), |_| ());
+                (sim, regions)
             }
             None => {
-                let mut sim = Sim::new(1, radius);
-                sim.populations.set(Regions::new(&sim.world.land), &sim.world.chunks);
-                sim
+                let mut sim = Sim::new(number_of("SEED", 1.0) as u32, radius);
+                sim.time = env("FROM").map_or(sim.time, |day| day.parse::<f64>().unwrap() * DAY);
+                let regions = Regions::new(&sim.world.land);
+                (sim, regions)
             }
         };
+        let mut nobody = regions.clone();
+        sim.populations.set(regions, &sim.world.chunks);
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
+        let mut last = sim.populations.time;
+        let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
+        let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
+        let would_be = |sim: &Sim, regions: &Regions, kind: Kind| {
+            let chunks = sim.world.chunks.loaded().copied();
+            regions.would_be_in(number(kind).unwrap(), chunks)
+        };
+        let real = |sim: &Sim, kind: Kind| {
+            let all = who_is_real(&sim.animals, &sim.populations.waiting);
+            all.filter(|a| a.0 == kind).map(|a| a.2).sum::<f32>()
+        };
         let start = std::time::Instant::now();
         println!(
-            "{:>5} {:>6} {:>6} {:>6} {:>6} | {:>7} {:>7} {:>7} {:>7} | {:>7}",
-            "day", "real", "young", "hares", "bound", "grass", "of", "berries", "of", "ms/tick"
+            "{:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>7} {:>7} {:>7} {:>7} | {:>7}",
+            "day", "alone", "around", "nobody", "others", "young", "bound", "grass", "of", "berries", "of", "ms/tick"
         );
-        let ticks = (days * DAY as f32 * crate::TICK_RATE as f32) as u32;
-        let every = (DAY as f32 * crate::TICK_RATE as f32 / 4.0) as u32;
-        for tick in 0..=ticks {
-            if tick % every == 0 {
+        // How often it's shown in a day, and how many steps are between.
+        const SHOWN: f32 = 2.0;
+        let every = if is_alone { 16 } else { (DAY as f32 * crate::TICK_RATE as f32 / SHOWN) as u32 };
+        for step in 0..=(days * SHOWN) as u32 * every {
+            if step % every == 0 {
                 let all = || sim.animals.living().filter(|a| is_wild(a));
                 let regions = sim.populations.regions().unwrap();
                 let eaten = |food| {
@@ -859,22 +881,42 @@ mod tests {
                     1.0 - left.iter().sum::<f32>() / left.len() as f32
                 };
                 let gone = |plant| sim.world.forage.gone(plant);
+                let sum = |of: &dyn Fn(Kind) -> f32| kinds.iter().map(|k| of(*k)).sum::<f32>();
                 println!(
-                    "{:>5.2} {:>6} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.2}",
+                    "{:>5.2} {:>6.0} {:>6.0} {:>6.0} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.2}",
                     sim.time / DAY,
-                    all().count(),
+                    sum(&|k| real(&sim, k)),
+                    sum(&|k| would_be(&sim, regions, k)),
+                    sum(&|k| would_be(&sim, &nobody, k)),
+                    all().filter(|a| !roams(&a.kind)).count(),
                     all().filter(|a| a.is_young()).count(),
-                    all().filter(|a| a.kind == Kind::Hare).count(),
                     all().filter(|a| a.bound.is_some()).count(),
                     gone(Plant::Grass),
                     eaten(Food::Grass),
                     gone(Plant::Berries),
                     eaten(Food::Berries),
-                    start.elapsed().as_secs_f32() * 1000.0 / tick.max(1) as f32
+                    start.elapsed().as_secs_f32() * 1000.0 / step.max(1) as f32
                 );
             }
             sim.vitals = Default::default();
-            sim.tick(&Input::default());
+            if is_alone {
+                sim.live_alone(1.0 / 32.0);
+            } else {
+                sim.tick(&Input::default());
+            }
+            if last.is_some() && sim.populations.time != last {
+                nobody.pass_step(&nobody.next_step(sim.time).work_out());
+            }
+            last = sim.populations.time;
+        }
+        let whys = [Why::Arrived, Why::Left, Why::Born, Why::Hatched, Why::Starved, Why::Aged, Why::Eaten, Why::Killed];
+        println!("{:14} {:>6} {:>6} {:>6} {}", "", "now", "around", "nobody", whys.map(|w| format!("{w:?}")).join(" "));
+        for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
+            let regions = sim.populations.regions().unwrap();
+            let (now, around, nobody) =
+                (real(&sim, kind), would_be(&sim, regions, kind), would_be(&sim, &nobody, kind));
+            let counts = whys.map(|why| sim.animals.ecology.tally.count(kind, why).to_string()).join(" ");
+            println!("{:14} {now:>6.0} {around:>6.0} {nobody:>6.0} {counts}", kind.name());
         }
     }
 

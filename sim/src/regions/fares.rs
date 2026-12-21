@@ -1,9 +1,9 @@
-//! How real animals fare by the same rules as numbers: how many are born or starve, and who goes to a better region. For
+//! How real animals fare by the same rules as numbers: how many are born, and who goes to a better region. For
 //! that, those in a region that are real and those that are numbers count alike.
 
 use super::herds::{is_in_herds, middle};
 use super::kinds::{BAT, FOOD, Food, KINDS};
-use super::real::{number, swims};
+use super::real::{Real, number, swims};
 use super::{Region, Regions, SIDE, STEP, index, most};
 use crate::Flat;
 use crate::animals::Kind;
@@ -23,22 +23,15 @@ struct Fare {
 }
 
 impl Regions {
-    /// How those in regions with real animals fare, and in those beside them. Each is told by its kind, where it is, and how
-    /// much of a grown one it is.
-    pub fn fares(&self, real: impl Iterator<Item = (Kind, Flat, f32)>) -> Fares {
-        let mut here: HashMap<usize, [f32; KINDS.len()]> = HashMap::default();
-        for (kind, at, grown) in real {
-            if let Some((kind, region)) = number(kind).and_then(|k| Some((k, self.region_here(k, at)?))) {
-                here.entry(region).or_insert([0.0; KINDS.len()])[kind] += grown;
-            }
-        }
+    /// How those in regions with real animals fare, and in those beside them.
+    pub(crate) fn fares(&self, Real(here): &Real) -> Fares {
         let beside =
             |i: &usize| [&self.all[*i].beside, &self.all[*i].around].into_iter().flatten().map(|b| b.0 as usize);
         let mut all: Vec<usize> = here.keys().flat_map(|i| beside(i).chain([*i])).collect();
         all.sort_unstable();
         all.dedup();
         let fare = |i: usize| {
-            let region = self.whole(i, &here);
+            let region = self.whole(i, here);
             let of = |rate: fn(&Region, usize) -> f32| {
                 std::array::from_fn(|k| if region.suits(k) { rate(&region, k) } else { 0.0 })
             };
@@ -66,7 +59,7 @@ impl Regions {
         region
     }
 
-    /// How much more of a kind there'd be in a day where one is, for each there is: less than 0 if they starve.
+    /// How much more of a kind there'd be in a day where one is, for each there is: less than 0 if there's too little to eat.
     pub(crate) fn grows(&self, fares: &Fares, kind: Kind, at: Flat) -> Option<f32> {
         let kind = number(kind)?;
         let region = self.region_here(kind, at)?;
@@ -135,15 +128,16 @@ mod tests {
         world
     }
 
-    fn hares(count: usize) -> impl Iterator<Item = (Kind, Flat, f32)> {
-        std::iter::repeat_n((Kind::Hare, here(), 1.0), count)
+    fn fares(world: &Regions, hares: usize, wolves: usize) -> Fares {
+        let some = |kind, count| std::iter::repeat_n((kind, here(), 1.0), count);
+        world.fares(&world.real_in(some(Kind::Hare, hares).chain(some(Kind::Wolf, wolves))))
     }
 
     #[test]
-    fn real_ones_starve_where_the_food_is_gone_and_multiply_no_faster_than_numbers() {
+    fn real_ones_multiply_as_fast_as_numbers() {
         let grows = |left: f32| {
             let world = world(left);
-            world.grows(&world.fares(hares(5)), Kind::Hare, here()).unwrap()
+            world.grows(&fares(&world, 5, 0), Kind::Hare, here()).unwrap()
         };
         assert!((grows(1.0) - KINDS[HARE].grows).abs() < 1e-6 && (grows(0.0) + KINDS[HARE].dies).abs() < 1e-6);
     }
@@ -152,7 +146,7 @@ mod tests {
     fn real_ones_set_out_for_better_land_only() {
         let go = |left: f32| {
             let mut world = world(left);
-            let fares = world.fares(hares(5));
+            let fares = fares(&world, 5, 0);
             let to: Vec<_> = (0..20_000).filter_map(|_| world.sets_out(&fares, Kind::Hare, here())).collect();
             assert!(to.iter().all(|to| world.goes_on(&fares, Kind::Hare, here(), *to)));
             to.len()
@@ -164,10 +158,7 @@ mod tests {
     #[test]
     fn hunters_find_real_prey() {
         let world = world(1.0);
-        let grows = |hares: usize| {
-            let real = self::hares(hares).chain([(Kind::Wolf, here(), 1.0)]);
-            world.grows(&world.fares(real), Kind::Wolf, here()).unwrap()
-        };
+        let grows = |hares: usize| world.grows(&fares(&world, hares, 1), Kind::Wolf, here()).unwrap();
         assert!(grows(0) < 0.0 && grows(1000) > 0.0);
     }
 }
