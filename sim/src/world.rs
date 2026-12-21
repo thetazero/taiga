@@ -1,6 +1,7 @@
 use crate::Block;
 use crate::Point;
 use crate::by_chunk::ByChunk;
+use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gone};
 use crate::courses::Courses;
@@ -36,8 +37,8 @@ pub struct World {
     pub(crate) turnover: u64,
     /// Wait for what other threads do, so that what happens doesn't depend on how fast they are. For tests.
     pub waits: bool,
-    /// Everywhere a block was changed, oldest first.
-    log: Vec<Change>,
+    /// Everywhere a block was changed.
+    log: Log,
     /// Layers of loose snow around things that stand in it. Kept for all chunks there are.
     pub(crate) buried: ByChunk<Places<IVec3, u8>>,
     /// How often that changed, by chunk. See `rest`.
@@ -247,7 +248,7 @@ impl World {
             chunks,
             turnover: 0,
             waits: false,
-            log: Vec::new(),
+            log: Log::default(),
             buried: ByChunk::default(),
             stirred: HashMap::default(),
             grown: HashMap::default(),
@@ -566,14 +567,24 @@ impl World {
         all.into_iter().for_each(|pos| self.chunks.note(pos));
     }
 
-    /// Everywhere that a loaded block was changed, oldest first. Only ever grows.
+    /// Everywhere that a loaded block was changed, oldest first. The world lets go of what all have seen who read it, when
+    /// the next tick starts.
     pub fn log(&self) -> &[Change] {
-        &self.log
+        self.log.all()
+    }
+
+    /// What's new in the log since they last asked, from the first time on.
+    pub fn changes_for(&self, reader: &mut LogReader) -> &[Change] {
+        self.log.read(reader)
+    }
+
+    pub(crate) fn trim_log(&mut self) {
+        self.log.trim();
     }
 
     /// Take back what was logged since it was this long, before anyone saw that.
     pub(crate) fn unlog(&mut self, from: usize) -> Vec<Change> {
-        self.log.split_off(from)
+        self.log.take_back(from)
     }
 
     pub(crate) fn log_change(&mut self, at: IVec3, relit: bool) {

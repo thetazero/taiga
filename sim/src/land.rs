@@ -6,7 +6,7 @@
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
-use crate::hash::{HashMap, HashSet};
+use crate::hash::HashMap;
 use crate::lairs::Lair;
 use crate::rivers::{Deep, Meanwhile, Spring};
 use crate::rock;
@@ -29,13 +29,48 @@ pub struct Land {
 #[derive(Default)]
 struct Kept {
     /// Of every chunk that there is.
-    surveys: HashMap<ChunkPos, Arc<Survey>>,
-    /// Those chunks, oldest first.
-    made: Vec<ChunkPos>,
+    surveys: HashMap<ChunkPos, Latest>,
+    /// The highest `Latest::number` there is.
+    last: u64,
     /// The ways into caves with their mouth in them, if there are any.
     dens: HashMap<ChunkPos, Vec<Vec<IVec3>>>,
-    /// Chunks that no longer look like they did from afar, oldest first. These are where they were said to be.
-    edits: Vec<ChunkPos>,
+}
+
+/// What a chunk is like now, and when it became that.
+#[derive(Clone)]
+struct Latest {
+    survey: Arc<Survey>,
+    /// Each time that one is new or has changed, it gets the next number. So what's new to someone is all with a higher
+    /// number than they know.
+    number: u64,
+    /// Whether it was just generated, so that whoever had guessed what's there needn't look again.
+    as_guessed: bool,
+}
+
+impl Kept {
+    /// A chunk is like this now.
+    fn put(&mut self, pos: ChunkPos, survey: Arc<Survey>, as_guessed: bool) {
+        let before = self.surveys.get(&pos);
+        if before.is_some_and(|before| before.survey == survey) {
+            return;
+        }
+        let as_guessed = as_guessed && before.is_none();
+        self.last += 1;
+        self.surveys.insert(pos, Latest { survey, number: self.last, as_guessed });
+    }
+
+    /// Those that are new or have changed since a number, in no order.
+    fn since(&self, number: u64) -> impl Iterator<Item = (&ChunkPos, &Latest)> {
+        // Mostly there are none, and this is asked all the time.
+        let all = (number < self.last).then_some(&self.surveys);
+        all.into_iter().flatten().filter(move |(_, latest)| latest.number > number)
+    }
+
+    /// The same, but only those that don't look as anyone would guess. `known` is then up to date.
+    fn edits(&self, known: &mut u64) -> Vec<ChunkPos> {
+        let edits = self.since(std::mem::replace(known, self.last)).filter(|(_, latest)| !latest.as_guessed);
+        edits.map(|(pos, _)| *pos).collect()
+    }
 }
 
 /// A chunk that was just generated, with what's known of it.
@@ -57,18 +92,16 @@ impl Made {
 /// How much of its land a client was told of.
 #[derive(Default)]
 pub(crate) struct LandTold {
-    /// How far it got in `Kept::made`, and all chunks that it was told of.
-    made: usize,
-    all: HashSet<ChunkPos>,
-    edits: usize,
+    /// The `Latest::number` that each chunk had when it was told of that.
+    chunks: HashMap<ChunkPos, u64>,
+    /// Up to which number it was looked what's new, and what of that is still to be told, the oldest last.
+    looked: u64,
+    left: Vec<ChunkPos>,
 }
 
-/// What chunks look like from afar: those that a client doesn't know of yet, and those that changed since.
+/// What chunks look like from afar that a client doesn't know of yet, or that changed since, and `Latest::as_guessed`.
 #[derive(Default)]
-pub(crate) struct LandNews {
-    made: Vec<(ChunkPos, Arc<Survey>)>,
-    edited: Vec<(ChunkPos, Arc<Survey>)>,
-}
+pub(crate) struct LandNews(Vec<(ChunkPos, Arc<Survey>, bool)>);
 
 /// What both a server and a client elsewhere know of the land: see `Message`.
 #[derive(Default)]
@@ -76,31 +109,28 @@ pub(crate) struct LandKnown(HashMap<ChunkPos, Arc<Survey>>);
 
 impl LandNews {
     pub fn write(&self, out: &mut Out, known: &mut LandKnown) {
-        for all in [&self.made, &self.edited] {
-            out.uint(all.len() as u64);
-            for (pos, survey) in all {
-                out.int(pos.x.into());
-                out.int(pos.z.into());
-                let was = known.0.insert(wrap_chunk(*pos), survey.clone());
-                let (was, now) = (was.map_or_else(Default::default, |was| was.to_bytes()), survey.to_bytes());
-                (0..2).for_each(|i| out.patch(&was[i], &now[i]));
-            }
+        out.uint(self.0.len() as u64);
+        for (pos, survey, as_guessed) in &self.0 {
+            out.int(pos.x.into());
+            out.int(pos.z.into());
+            out.uint((*as_guessed).into());
+            let was = known.0.insert(*pos, survey.clone());
+            let (was, now) = (was.map_or_else(Default::default, |was| was.to_bytes()), survey.to_bytes());
+            (0..2).for_each(|i| out.patch(&was[i], &now[i]));
         }
     }
 
     pub fn read(from: &mut In, known: &mut LandKnown) -> Option<Self> {
-        let mut all = || {
-            let mut all = Vec::new();
-            for _ in 0..from.count()? {
-                let pos = ChunkPos::new(from.int()? as i32, from.int()? as i32);
-                let was = known.0.get(&wrap_chunk(pos)).map_or_else(Default::default, |was| was.to_bytes());
-                let survey = Arc::new(Survey::of_bytes(&from.patch(&was[0])?, &from.patch(&was[1])?)?);
-                known.0.insert(wrap_chunk(pos), survey.clone());
-                all.push((pos, survey));
-            }
-            Some(all)
-        };
-        Some(Self { made: all()?, edited: all()? })
+        let mut all = Vec::new();
+        for _ in 0..from.count()? {
+            let pos = ChunkPos::new(from.int()? as i32, from.int()? as i32);
+            let as_guessed = from.uint()? != 0;
+            let was = known.0.get(&pos).map_or_else(Default::default, |was| was.to_bytes());
+            let survey = Arc::new(Survey::of_bytes(&from.patch(&was[0])?, &from.patch(&was[1])?)?);
+            known.0.insert(pos, survey.clone());
+            all.push((pos, survey, as_guessed));
+        }
+        Some(Self(all))
     }
 }
 
@@ -383,8 +413,7 @@ fn laps_to(p: IVec2, to: Vec2) -> IVec2 {
 
 impl LandNews {
     pub(crate) fn add(&mut self, later: Self) {
-        self.made.extend(later.made);
-        self.edited.extend(later.edited);
+        self.0.extend(later.0);
     }
 }
 
@@ -403,27 +432,27 @@ impl Land {
     }
 
     /// There's a chunk now, or it was loaded. `lowest` is as in `lowest_in`.
-    pub(crate) fn add(
+    /// `as_guessed` is as in `Latest`.
+    fn add(
         &self,
         pos: ChunkPos,
         chunk: &Chunk,
         trees: Vec<Tree>,
         dens: Vec<Vec<IVec3>>,
         lowest: &[(u8, u16)],
+        as_guessed: bool,
     ) {
         let pos = wrap_chunk(pos);
         let was = |i: usize| lowest.iter().find(|(column, _)| usize::from(*column) == i).map(|(_, y)| *y);
         let survey = Arc::new(Survey::new(pos, chunk, in_middle(trees), was));
         let kept = &mut *self.kept.write().unwrap();
-        if kept.surveys.insert(pos, survey).is_none() {
-            kept.made.push(pos);
-        }
+        kept.put(pos, survey, as_guessed);
         if !dens.is_empty() {
             kept.dens.insert(pos, dens);
         }
     }
 
-    /// The same, for one from a save. Whoever only had a guess of it is told that it's an edit.
+    /// The same, for one from a save.
     pub(crate) fn restore(
         &self,
         pos: ChunkPos,
@@ -432,13 +461,12 @@ impl Land {
         dens: Vec<Vec<IVec3>>,
         lowest: &[(u8, u16)],
     ) {
-        self.add(pos, chunk, trees, dens, lowest);
-        self.kept.write().unwrap().edits.push(pos);
+        self.add(pos, chunk, trees, dens, lowest, false);
     }
 
     /// The same, for one that was just generated.
     pub(crate) fn add_made(&self, pos: ChunkPos, made: &mut Made) {
-        self.add(pos, &made.chunk, made.trees.clone(), std::mem::take(&mut made.dens), &[]);
+        self.add(pos, &made.chunk, made.trees.clone(), std::mem::take(&mut made.dens), &[], true);
     }
 
     /// The ways into caves with their mouth in a chunk.
@@ -455,7 +483,7 @@ impl Land {
 
     /// What a chunk is like now, if there is one. What's in it is in the middle of the world.
     fn survey(&self, pos: ChunkPos) -> Option<Arc<Survey>> {
-        self.kept.read().unwrap().surveys.get(&wrap_chunk(pos)).cloned()
+        self.kept.read().unwrap().surveys.get(&wrap_chunk(pos)).map(|latest| latest.survey.clone())
     }
 
     /// A chunk has changed, and is like this now, with these trees. Returns whether `lowest_in` did, which is saved.
@@ -463,60 +491,64 @@ impl Land {
         let Some(before) = self.survey(pos) else { return false };
         let lowest = self.lowest_in(pos);
         let now = Survey::new(wrap_chunk(pos), chunk, in_middle(trees), |i| Some(before.columns[i].lowest));
-        if now != *before {
-            let kept = &mut *self.kept.write().unwrap();
-            kept.surveys.insert(wrap_chunk(pos), Arc::new(now));
-            kept.edits.push(pos);
-        }
+        self.kept.write().unwrap().put(wrap_chunk(pos), Arc::new(now), false);
         lowest != self.lowest_in(pos)
     }
 
     /// What a client doesn't know yet, if this is how much it was told before: these chunks, as it's told of all of them
-    /// now, and no more than `most` others. And as many of those that changed.
+    /// now, and no more than `most` others that are new or have changed.
     pub(crate) fn news(&self, told: &mut LandTold, now: impl Iterator<Item = ChunkPos>, most: usize) -> LandNews {
         let kept = self.kept.read().unwrap();
-        let known = |pos: &ChunkPos| kept.surveys.contains_key(pos);
-        let mut made: Vec<_> = now.map(wrap_chunk).filter(known).filter(|pos| told.all.insert(*pos)).collect();
-        let first = made.len();
-        while made.len() - first < most
-            && let Some(&pos) = kept.made.get(told.made)
-        {
-            told.made += 1;
-            if told.all.insert(pos) {
-                made.push(pos);
+        if told.left.is_empty() {
+            let mut new: Vec<_> = kept.since(told.looked).map(|(pos, latest)| (latest.number, *pos)).collect();
+            new.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
+            told.left = new.into_iter().map(|(_, pos)| pos).collect();
+            told.looked = kept.last;
+        }
+        let mut news = Vec::new();
+        let mut tell = |pos: ChunkPos, latest: &Latest| {
+            let is_new = told.chunks.insert(pos, latest.number) != Some(latest.number);
+            if is_new {
+                news.push((pos, latest.survey.clone(), latest.as_guessed));
+            }
+            is_new
+        };
+        for pos in now.map(wrap_chunk) {
+            if let Some(latest) = kept.surveys.get(&pos) {
+                tell(pos, latest);
             }
         }
-        let made = made.into_iter().map(|pos| (pos, kept.surveys[&pos].clone()));
-        let edited = kept.edits[told.edits..].iter().take(most);
-        let edited: Vec<_> = edited.map(|pos| (*pos, kept.surveys[&wrap_chunk(*pos)].clone())).collect();
-        told.edits += edited.len();
-        LandNews { made: made.collect(), edited }
+        let mut count = 0;
+        while count < most
+            && let Some(pos) = told.left.pop()
+        {
+            // As it is by now.
+            count += usize::from(tell(pos, &kept.surveys[&pos]));
+        }
+        LandNews(news)
     }
 
     /// What a server told, unless another thread is using the land. Then it stays in `news`, to be tried again: a frame
     /// can't wait for threads that only run when there's time left.
     pub(crate) fn learn(&self, news: &mut LandNews) {
-        if news.made.is_empty() && news.edited.is_empty() {
+        if news.0.is_empty() {
             return;
         }
         let Some(mut kept) = unless_busy(self.kept.try_write()) else { return };
-        for (pos, survey) in news.made.drain(..) {
-            kept.surveys.insert(pos, survey);
-        }
-        for (pos, survey) in news.edited.drain(..) {
-            kept.surveys.insert(wrap_chunk(pos), survey);
-            kept.edits.push(pos);
+        for (pos, survey, as_guessed) in news.0.drain(..) {
+            kept.put(pos, survey, as_guessed);
         }
     }
 
-    /// Chunks that look different from afar now, without the first so many, which were known already.
-    pub fn edits(&self, known: usize) -> Vec<ChunkPos> {
-        self.kept.read().unwrap().edits[known..].to_vec()
+    /// Chunks that look different from afar since this was last asked with the same `known`, which is 0 at first. Each is in
+    /// it once, in no order.
+    pub fn edits(&self, known: &mut u64) -> Vec<ChunkPos> {
+        self.kept.read().unwrap().edits(known)
     }
 
     /// The same, but none if another thread is changing the land, so that a frame doesn't wait for it.
-    pub fn edits_unless_busy(&self, known: usize) -> Vec<ChunkPos> {
-        unless_busy(self.kept.try_read()).map_or_else(Vec::new, |kept| kept.edits[known..].to_vec())
+    pub fn edits_unless_busy(&self, known: &mut u64) -> Vec<ChunkPos> {
+        unless_busy(self.kept.try_read()).map_or_else(Vec::new, |kept| kept.edits(known))
     }
 
     fn column(&self, x: i32, z: i32) -> Option<Column> {
@@ -715,12 +747,45 @@ mod tests {
         let mut news = server.news(&mut LandTold::default(), std::iter::empty(), usize::MAX);
         let used = client.kept.read().unwrap();
         client.learn(&mut news);
-        assert!(!used.surveys.contains_key(&pos) && news.made.len() == 1);
+        assert!(!used.surveys.contains_key(&pos) && news.0.len() == 1);
         // What comes meanwhile isn't lost either.
         news.add(LandNews::default());
         drop(used);
         client.learn(&mut news);
-        assert!(client.has(pos) && news.made.is_empty());
+        assert!(client.has(pos) && news.0.is_empty());
+    }
+
+    #[test]
+    fn each_chunk_is_told_of_once_as_it_is_now() {
+        let land = Land::new(1);
+        let mut chunk = generated_for_a_test(1, ChunkPos::new(0, 0));
+        let [a, b, c] = [1, 2, 3].map(|x| ChunkPos::new(x, 0));
+        let mut dig = |pos: ChunkPos| {
+            let y = chunk.top(0, 0);
+            chunk.set(0, y, 0, Block::Air);
+            land.resurvey(pos, &chunk, Vec::new());
+        };
+        for pos in [a, b, c] {
+            land.add_made(pos, &mut Made::new(pos, generated_for_a_test(1, pos), Vec::new()));
+        }
+        let mut seen = 0;
+        assert!(land.edits(&mut seen).is_empty(), "they're as guessed");
+        (0..20).for_each(|_| dig(b));
+        assert_eq!((land.edits(&mut seen), land.edits(&mut seen)), (vec![b], vec![]));
+
+        let mut told = LandTold::default();
+        let mut tell = |now: &[ChunkPos], most: usize| {
+            let news = land.news(&mut told, now.iter().copied(), most).0;
+            news.into_iter().map(|(pos, survey, _)| (pos, survey == land.survey(pos).unwrap())).collect::<Vec<_>>()
+        };
+        // One that's needed at once isn't told of again later. The others are, the one that changed last at the end.
+        assert_eq!(tell(&[c], 1), [(c, true), (a, true)]);
+        // It changes before it's told of, and is told of once.
+        dig(b);
+        assert_eq!(tell(&[], 9), [(b, true)]);
+        assert!(tell(&[], 9).is_empty());
+        dig(a);
+        assert_eq!(tell(&[c], 9), [(a, true)]);
     }
 
     /// Land from when the world was 256 blocks high has more sky now.
@@ -775,7 +840,7 @@ mod tests {
         sim.world.take_away(&tree);
         sim.world.survey(usize::MAX);
         assert_eq!(land.tree(cell.0, cell.1), None);
-        assert!(land.edits(0).contains(&ChunkPos::of_block(tree.x, tree.z)));
+        assert!(land.edits(&mut 0).contains(&ChunkPos::of_block(tree.x, tree.z)));
 
         // Also once it's been loaded.
         let loaded = made::load(&sim.save(), 2);
