@@ -194,7 +194,7 @@ impl World {
 
     /// Fungi may come up on the floor of a cave in a column, or of whatever else is dark and that deep.
     fn come_up_below(&mut self, x: i32, z: i32, seed: u32) -> bool {
-        let deep = self.land.lowest_ground(x, z) - FUNGI_DEPTH;
+        let deep = self.land.bare_ground(x, z) - FUNGI_DEPTH;
         let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return false };
         let column = chunk.under_sky(x, z);
         let is_floor = |b: Block| b.is_stone() || matches!(b, Block::Mud | Block::Gravel);

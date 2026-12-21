@@ -19,6 +19,7 @@
 use crate::animals::{Animal, Animals, EATS_PLANT, Kind, SEES_PREY, is_clear};
 use crate::ecology::HUNGRY;
 use crate::food::Holder;
+use crate::milk::Vessel;
 use crate::nests::{CLUTCH, Egg, Nest};
 use crate::paths::{self, Aim, Through};
 use crate::places::same;
@@ -82,6 +83,15 @@ impl Animal {
     }
 }
 
+/// What a click does with one of `animals.all`, by which it is. See `Sim::click_on_animal`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum AnimalClick {
+    /// Tie a sled to it, or else take its rope back: which one, and whether it's the former.
+    Harness(usize, usize, bool),
+    Feed(usize, Item),
+    Milk(usize, Vessel),
+}
+
 impl Sim {
     /// The deer that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
     /// it's the former.
@@ -100,28 +110,43 @@ impl Sim {
         }
     }
 
-    /// Tie the sled that the player pulls to the deer that's looked at, or take its rope back, unless they have something
-    /// for it to eat, or to milk it into. Returns whether that's what they'd do here.
-    pub(crate) fn harness(&mut self, pressed: bool) -> bool {
-        let Some((i, sled, ties)) = self.to_harness() else { return false };
-        if pressed {
-            self.let_go();
-            self.sleds[sled].pulled = if ties {
-                let Animals { all, ecology, .. } = &mut self.animals;
-                Some(Puller::Animal(ecology.name(&mut all[i].life)))
-            } else {
-                Some(Puller::Player(self.id))
-            };
-            self.hands.swing = Some(0.0);
-        }
-        true
+    /// The animal that's looked at, if it eats what's in hand, and that.
+    fn to_feed(&self) -> Option<(usize, Item)> {
+        let item = self.inventory.held()?;
+        self.animal_in_reach().filter(|&i| self.animals.all[i].kind.likes(item)).map(|i| (i, item))
     }
 
-    /// Feed what's in hand to the animal that's looked at, which makes it tame. It gets more as long as the button
-    /// is held. Returns whether it eats that at all.
-    pub(crate) fn feed(&mut self, pressed: bool) -> bool {
-        let Some(item) = self.inventory.held() else { return false };
-        let Some(i) = self.animal_in_reach().filter(|&i| self.animals.all[i].kind.likes(item)) else { return false };
+    /// What a click does with the animal that's looked at, if anything. The first of these that there is comes first.
+    pub(crate) fn click_on_animal(&self) -> Option<AnimalClick> {
+        let harness = self.to_harness().map(|(i, sled, ties)| AnimalClick::Harness(i, sled, ties));
+        harness
+            .or_else(|| self.to_feed().map(|(i, item)| AnimalClick::Feed(i, item)))
+            .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
+    }
+
+    pub(crate) fn use_animal(&mut self, click: AnimalClick, pressed: bool) {
+        match click {
+            AnimalClick::Feed(i, item) => self.feed(i, item, pressed),
+            _ if !pressed => {}
+            AnimalClick::Harness(i, sled, ties) => self.harness(i, sled, ties),
+            AnimalClick::Milk(i, vessel) => self.milk(i, vessel),
+        }
+    }
+
+    /// Tie a sled that the player pulls to a deer, or take its rope back.
+    fn harness(&mut self, i: usize, sled: usize, ties: bool) {
+        self.let_go();
+        self.sleds[sled].pulled = if ties {
+            let Animals { all, ecology, .. } = &mut self.animals;
+            Some(Puller::Animal(ecology.name(&mut all[i].life)))
+        } else {
+            Some(Puller::Player(self.id))
+        };
+        self.hands.swing = Some(0.0);
+    }
+
+    /// Feed what's in hand to an animal that likes it, which makes it tame. It gets more as long as the button is held.
+    fn feed(&mut self, i: usize, item: Item, pressed: bool) {
         let animal = &self.animals.all[i];
         let fills = animal.kind.filled_by(item.feeds());
         let is_full = animal.life.tame && animal.food + fills > 1.0;
@@ -139,7 +164,6 @@ impl Sim {
             self.make_noise(Sound::Eat, at);
             self.keep_loaded();
         }
-        true
     }
 
     /// Whether what's around an animal is loaded, as it always is around tame ones.

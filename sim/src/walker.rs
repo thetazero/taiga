@@ -111,10 +111,8 @@ impl Sim {
             return Vec::new();
         }
         let middle = |p: IVec3| Point::from(p.as_vec3() + 0.5);
-        let fires = self.fires.keys().map(|&p| (middle(p), self.fire_heat(p)));
         // What's in a burrow is hidden from it.
-        let others = self.warm().filter(|w| !w.in_burrow).map(|w| (middle(w.pos), w.heat));
-        fires.chain(others).filter(|s| s.1 > 0.0).collect()
+        self.warm().filter(|w| !w.in_burrow && w.heat > 0.0).map(|w| (middle(w.pos), w.heat)).collect()
     }
 
     /// How warm a place feels to a walker.

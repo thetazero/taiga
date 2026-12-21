@@ -146,6 +146,8 @@ impl Animal {
     fn swim(&mut self, world: &World, wanted: Vec3) -> bool {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
+        // Also after a leap, or a fall.
+        self.airborne = 0.0;
         // It swims against the current, unless that's too strong.
         let current = world.current(self.middle());
         let strength = wanted.length().max(self.kind.cruises() * HOLDS);
@@ -409,5 +411,26 @@ mod tests {
             assert!(!fish.can_go_over(&world, over), "{y}");
             world.set(p, was);
         }
+    }
+
+    #[test]
+    fn a_salmon_is_in_the_air_only_until_its_back_in_the_water() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let surface = IVec3::Y * (made::GROUND + 20);
+        for (x, y, z) in (-2..8).flat_map(|x| (-4..=0).flat_map(move |y| (-2..=2).map(move |z| (x, y, z)))) {
+            world.set(surface + IVec3::new(x, y, z), if y == -4 { Block::Stone } else { Block::Water });
+        }
+        let mut fish = Animal::at(Kind::Salmon, surface.as_vec3() + Vec3::new(0.5, -1.0, 0.5));
+        fish.heading = heading::yaw(Vec3::X);
+        fish.leap = Some(0.0);
+        let mut flew = false;
+        while let Some(time) = fish.leap {
+            fish.leap(&world, time);
+            flew |= fish.is_in_the_air() && !world.is_wet(fish.middle());
+        }
+        assert!(flew && world.is_wet(fish.middle()));
+        fish.swim(&world, Vec3::ZERO);
+        assert!(!fish.is_in_the_air());
     }
 }

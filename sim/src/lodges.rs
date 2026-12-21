@@ -192,7 +192,7 @@ impl Lodge {
         for y in 1..=3 {
             for (far, aside) in [(6, 2), (7, 2), (6, 3), (7, 3), (5, 3), (8, 2)] {
                 let p = middle + out * far + side * aside;
-                let p = p.with_y(land.lowest_ground(p.x, p.z) + y);
+                let p = p.with_y(land.bare_ground(p.x, p.z) + y);
                 // Under the ice.
                 if p.y <= middle.y - 3 {
                     stack.push(p);
@@ -283,7 +283,7 @@ impl Lodge {
             // Ragged where that doesn't open the room.
             let ragged = place_hash01(land.seed ^ 0x10D6E, x, z) - if squared > 8 { 0.5 } else { 0.0 };
             let top = self.middle.y - 1 + (3.7 - 0.28 * squared as f32 + 0.9 * ragged).floor() as i32;
-            for y in land.lowest_ground(x, z) + 1..=top {
+            for y in land.bare_ground(x, z) + 1..=top {
                 let p = IVec3::new(x, y, z);
                 let d = p - self.middle;
                 let room = d.x.abs() <= 1 && d.z.abs() <= 1 && (0..=1).contains(&d.y);
@@ -1056,8 +1056,9 @@ mod tests {
             lodges.search_all(&land, 1.5 * DAY, vec![Search::new(pos, false)]);
             lodges.all.len() > before
         };
-        let known = land.edits(0).len();
-        let fill = |sim: &mut Sim, lodges: &mut Lodges, block: Block| {
+        let mut known = 0;
+        land.edits(&mut known);
+        let mut fill = |sim: &mut Sim, lodges: &mut Lodges, block: Block| {
             let middle = pos.floor().as_ivec2();
             for (x, z) in (-60..=60).flat_map(|x| (-60..=60).map(move |z| (middle.x + x, middle.y + z))) {
                 if land.terrain.is_wet(x, z) {
@@ -1065,7 +1066,7 @@ mod tests {
                 }
             }
             sim.world.survey(usize::MAX);
-            land.edits(known).into_iter().for_each(|edit| lodges.notice_edit(&land, edit));
+            land.edits(&mut known).into_iter().for_each(|edit| lodges.notice_edit(&land, edit));
         };
         fill(&mut sim, &mut lodges, Block::Dirt);
         assert!(lodges.home(pos).is_none() && !builds(&mut lodges));
@@ -1073,6 +1074,29 @@ mod tests {
         assert!(lodges.home(pos).is_some());
         lodges.all.clear();
         assert!(builds(&mut lodges));
+    }
+
+    #[test]
+    fn a_pile_goes_by_the_ground_as_it_is_now() {
+        let mut sim = made::sim(1, 2);
+        let land = sim.world.land.clone();
+        let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
+        let mut lodges = Lodges::default();
+        lodges.search_all(&land, 1.5 * DAY, vec![Search::new(lake.into(), false)]);
+        let lodge = &mut lodges.all[0];
+        let first = lodge.stack[0];
+        let mut lowest_after = |y: i32, block: Block| {
+            sim.world.make_chunk(ChunkPos::of_block(first.x, first.z));
+            sim.world.set(first.with_y(y), block);
+            sim.world.survey(usize::MAX);
+            lodge.look_around(&land);
+            let column = lodge.stack.iter().filter(|p| (p.x, p.z) == (first.x, first.z));
+            column.map(|p| p.y).min()
+        };
+        let floor = first.y - 1;
+        assert_eq!(lowest_after(floor, Block::Water), Some(floor));
+        assert_eq!(lowest_after(floor, Block::Dirt), Some(first.y), "it was lower once");
+        assert_eq!(lowest_after(first.y + 5, Block::Planks), Some(first.y), "a pier is over it");
     }
 
     #[test]
@@ -1088,7 +1112,7 @@ mod tests {
         }
         world.make_chunk(pos);
         world.survey(usize::MAX);
-        assert!(land.edits(0).contains(&pos) && land.tree_in(tree.x, tree.z).is_none());
+        assert!(land.edits(&mut 0).contains(&pos) && land.tree_in(tree.x, tree.z).is_none());
         assert_eq!(world.known_block(tree.foot()), Some(Block::Stump));
     }
 
