@@ -42,7 +42,7 @@ fn run(sim: &mut Sim, seconds: f32) {
 fn sow(sim: &mut Sim, p: IVec3, growth: f32) {
     sim.world.set(p - IVec3::Y, Block::Soil);
     sim.world.set(p, Block::Barley1);
-    sim.crops.insert(p, Crop { growth, ..Default::default() });
+    sim.crops.insert(p, Crop { growth: Sown::Barley.grown(growth, 0.0), ..Default::default() });
 }
 
 /// A house with a roof of some block, pitched unless it's leaves. Returns where a fire burns in it.
@@ -128,7 +128,7 @@ fn barley_is_sown_ripens_and_becomes_bread() {
 
     let mut seen = vec![Block::Barley1];
     for _ in 0..4 {
-        sim.crops.get_mut(&p).unwrap().growth += Sown::Barley.ripens() / 4.0;
+        sim.crops.get_mut(&p).unwrap().growth.grown += 0.25;
         run(&mut sim, 0.6);
         let block = sim.world.at(p).unwrap();
         if seen.last() != Some(&block) {
@@ -207,8 +207,9 @@ fn barley_in_the_dark_does_not_grow_while_the_player_is_away() {
     sim.animals.spawning = false;
     run(&mut sim, 30.0);
     assert_eq!((sim.world.at(dark), sim.world.at(lit)), (None, None), "they're far away");
-    assert_eq!(sim.crops[&dark].growth, 100.0);
-    let grown = sim.crops[&lit].growth;
+    let seconds = |p: IVec3| sim.crops[&p].growth.grown * Sown::Barley.ripens();
+    assert!((seconds(dark) - 100.0).abs() < 0.1);
+    let grown = seconds(lit);
     assert!((155.0..165.0).contains(&grown), "{grown}");
 }
 
@@ -467,15 +468,18 @@ fn the_worst_storms_can_be_waited_out() {
 }
 
 #[test]
-fn winter_takes_the_berries() {
+fn frost_takes_the_berries() {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
-    sim.time = WINTER - 1.0;
     settle(&mut sim);
     run(&mut sim, 0.5);
     let feet = sim.player.pos.floor().as_ivec3();
     let mut around = (0..96 * 96 * 80).map(|i| feet + IVec3::new(i % 96 - 48, i / 9216 - 40, i / 96 % 96 - 48));
     let p = around.find(|p| sim.world.at(*p).is_some_and(Block::is_ripe_bush)).expect("there are some");
+    // Deep in winter.
+    sim.time = WINTER + 5.0 * DAY;
+    let mut sim = common::load(&sim.save(), 4).unwrap();
+    settle(&mut sim);
     run(&mut sim, 3.0);
     assert!(sim.world.at(p).is_some_and(|b| b.is_bush() && !b.is_ripe_bush()));
 }

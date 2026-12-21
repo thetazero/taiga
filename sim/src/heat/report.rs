@@ -1,10 +1,10 @@
 //! A report on how heat behaves, to see what a change to it does: `taiga heat`.
 
 use super::passing::{AIR_RESISTANCE, material, passes};
-use super::{Heat, Warm};
+use super::{FIRE_HEAT, Heat, Warm};
 use crate::bellows::BLOWN;
 use crate::climate::YEAR;
-use crate::{Block, DAY, Weather, World};
+use crate::{Block, DAY, Point, Weather, World};
 use glam::IVec3;
 use std::fmt::Write;
 
@@ -97,10 +97,14 @@ impl Site {
     }
 
     fn pass(&mut self, seconds: u32, heat: f32) {
-        let warm = [Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false }];
+        let inside = Warm { pos: self.inside(), heat, flame: None, smoke: 0.0, in_burrow: false };
+        let fires = self.fires.iter().map(|&pos| {
+            let flame = Some(Point::from(pos.as_vec3() + 0.5));
+            Warm { pos, heat: FIRE_HEAT * self.burns, flame, smoke: self.burns, in_burrow: false }
+        });
+        let warm: Vec<_> = fires.chain([inside]).collect();
         for _ in 0..seconds {
-            let fires = self.fires.iter().map(|&p| (p, self.burns));
-            self.heat.tick(&self.world, &[self.inside()], std::iter::empty(), fires, &warm, &self.weather, 1.0);
+            self.heat.tick(&self.world, &[self.inside()], std::iter::empty(), &warm, &self.weather, 1.0);
             let head = self.inside();
             let feet = head.as_vec3() + glam::Vec3::new(0.5, -1.0, 0.5);
             self.heat.feel(&self.world, feet.into(), head, &self.weather);

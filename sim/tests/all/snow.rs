@@ -42,11 +42,12 @@ fn flat_in(load_radius: i32) -> (Sim, IVec3) {
     (sim, middle)
 }
 
+/// Of stone, as nothing grows on that when the time is changed.
 fn flatten(sim: &mut Sim, middle: IVec3) {
     for x in -12..=12 {
         for z in -12..=12 {
             for y in -4..24 {
-                let block = if y < 0 { Block::Dirt } else { Block::Air };
+                let block = if y < 0 { Block::Stone } else { Block::Air };
                 sim.world.set(middle + IVec3::new(x, y, z), block);
             }
         }

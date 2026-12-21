@@ -519,8 +519,13 @@ pub(crate) fn floor(seed: u32, x: i32, z: i32, grotto: bool) -> (Block, Option<B
 
 /// Whether fungi grow in a column, in patches.
 fn fungi(seed: u32, x: i32, z: i32) -> bool {
+    place_hash01(seed ^ 0xF07, x, z) < fungi_share(seed, x, z, false)
+}
+
+/// How much of the floor of caves around a column fungi grow on. They like mud.
+pub(crate) fn fungi_share(seed: u32, x: i32, z: i32, mud: bool) -> f32 {
     let in_patch = noise_over(seed ^ 0xF06, x as f32, z as f32, 7.0) > BARE;
-    place_hash01(seed ^ 0xF07, x, z) < FUNGI[usize::from(!in_patch)]
+    if mud { GROTTO[0] } else { FUNGI[usize::from(!in_patch)] }
 }
 
 #[cfg(test)]

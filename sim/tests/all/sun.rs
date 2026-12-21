@@ -76,7 +76,7 @@ fn what_grows_under_glass_is_kept_warm_with_nobody_there() {
     until(&mut sim, day, 13.0);
     let after = sim.heat.room_temperature(crop).expect("it still is");
     assert!(after > before + 3.0, "{before} to {after}");
-    assert!(sim.crops[&crop].lit && sim.crops[&crop].growth > 0.0);
+    assert!(sim.crops[&crop].sky.is_some() && sim.crops[&crop].growth.grown > 0.0);
 }
 
 #[test]

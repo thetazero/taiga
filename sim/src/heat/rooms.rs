@@ -3,7 +3,6 @@
 
 use super::ABSOLUTE_ZERO;
 use super::blocks::{Blocks, MARGIN, SWEEP};
-use super::flames::{FIRE_HEAT, RADIATED};
 use super::passing::{AIR_RESISTANCE, SIDES, lets_air_by, material, passes};
 use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
@@ -54,19 +53,6 @@ pub struct Room {
 }
 
 impl Room {
-    /// Count the fires in it. Those come and go without changing what room it is.
-    fn count_fires(&mut self, world: &World) {
-        let blocks = Lookup::new(world);
-        let fires: Vec<_> =
-            self.cells.iter().filter_map(|&p| Some((p, blocks.at(p)?))).filter(|f| f.1.fire() > 0.0).collect();
-        for (p, block) in fires {
-            self.heat += (1.0 - RADIATED) * FIRE_HEAT * block.fire();
-            if block.has_flames() {
-                self.add_smoke(p, 1.0);
-            }
-        }
-    }
-
     /// Something in it makes this much smoke, next to a campfire.
     pub(super) fn add_smoke(&mut self, from: IVec3, makes: f32) {
         if !self.fires.contains(&from) {
@@ -325,13 +311,11 @@ struct Surveyed {
 }
 
 impl Surveys {
-    /// The room around a block of air, with the fires in it. Its temperature isn't known yet.
+    /// The room around a block of air. What's in it and its temperature aren't known yet.
     pub(super) fn room(&mut self, world: &World, start: IVec3) -> Option<Room> {
         let i = self.known(world, start).unwrap_or_else(|| self.survey(world, start));
         let Surveyed { cells, holes, .. } = &self.all[&i];
-        let mut room = Room { cells: cells.clone(), holes: holes.clone()?, ..Room::default() };
-        room.count_fires(world);
-        Some(room)
+        Some(Room { cells: cells.clone(), holes: holes.clone()?, ..Room::default() })
     }
 
     /// Look at the blocks around there, and remember what it is.
@@ -666,14 +650,14 @@ mod tests {
         let mut ask = |world: &World| {
             surveys.pass();
             let room = surveys.room(world, middle).expect("it's a room");
-            (surveys.last, room.holes.len(), room.fires.len(), room.heat > 0.0)
+            (surveys.last, room.holes.len())
         };
-        assert_eq!([ask(&world), ask(&world)], [(1, 0, 0, false); 2]);
+        assert_eq!([ask(&world), ask(&world)], [(1, 0); 2]);
         world.set(middle - IVec3::Y, Block::LitCampfire);
-        assert_eq!(ask(&world), (1, 0, 1, true), "it's the same room, with a fire");
+        assert_eq!(ask(&world), (1, 0), "it's the same room, with a fire");
         world.set(middle - IVec3::Y, Block::Air);
-        assert_eq!(ask(&world), (1, 0, 0, false));
+        assert_eq!(ask(&world), (1, 0));
         world.set(middle + IVec3::Y * 2, Block::Air);
-        assert_eq!(ask(&world), (2, 1, 0, false));
+        assert_eq!(ask(&world), (2, 1));
     }
 }

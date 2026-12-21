@@ -7,8 +7,7 @@ use crate::turning::UNEVEN;
 use glam::{IVec3, Mat3, Quat, Vec3};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
 use taiga_sim::block::{AXLE, EngineSize};
-use taiga_sim::heat::lets_air_by;
-use taiga_sim::{Block, Sim, World};
+use taiga_sim::{Block, Sim};
 
 /// Instead of a texture: steel that's darker than the rest, for what's around and between that.
 const TRIM: u16 = u16::MAX;
@@ -29,29 +28,13 @@ pub struct State {
     pub chimney: bool,
 }
 
-/// The cell that smoke comes out into, if nothing's in the way there, or else the engine's own.
-pub fn smokes_from(world: &World, at: IVec3, size: EngineSize, way: IVec3) -> IVec3 {
-    let over = at + chimney_over(size, way);
-    if world.at(over).is_some_and(lets_air_by) { over } else { at }
-}
-
-/// Where the cell with the chimney is from the one with the axle.
-fn chimney_over(size: EngineSize, way: IVec3) -> IVec3 {
-    let across = IVec3::Y.cross(way);
-    match size {
-        EngineSize::Small => IVec3::Y,
-        EngineSize::Medium => across + IVec3::Y,
-        EngineSize::Large => across + IVec3::Y * 2,
-    }
-}
-
 pub fn state(sim: &Sim, at: IVec3, size: EngineSize, turned: f32) -> State {
     let Some(engine) = sim.engines.get(&at) else { return State { angle: 0.0, fuel: 0.0, chimney: false } };
     let is_along = engine.way.cmpge(IVec3::ZERO).all();
     State {
         angle: if is_along { turned } else { -turned },
         fuel: engine.fuel / size.holds(),
-        chimney: sim.world.at(at + chimney_over(size, engine.way)).is_some_and(|b| !b.is_solid()),
+        chimney: sim.world.at(at + size.chimney(engine.way)).is_some_and(|b| !b.is_solid()),
     }
 }
 
