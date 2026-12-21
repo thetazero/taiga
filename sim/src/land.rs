@@ -178,8 +178,8 @@ fn shows(chunk: &Chunk, x: i32, y: i32, z: i32, is_tree: bool) -> bool {
 
 /// The y of the highest ground in a column, but for thin roofs of earth or stone. 0 if there's none.
 fn ground_of(column: &[Block]) -> i32 {
-    let deep = |y: usize| column[y.saturating_sub(2)..y].iter().all(|b| b.is_solid());
-    (0..column.len()).rev().find(|&y| column[y].is_ground() && deep(y)).map_or(0, |y| y as i32)
+    let deep = |y: &usize| column[y.saturating_sub(2)..=*y].iter().all(|b| b.is_ground());
+    (0..column.len()).rev().find(deep).map_or(0, |y| y as i32)
 }
 
 impl Survey {
@@ -804,6 +804,7 @@ mod tests {
         assert_eq!(ground(&[]), 2);
         assert_eq!(ground(&[Planks, Air, Planks]), 2);
         assert_eq!(ground(&[Planks, Air, Dirt]), 2, "a roof of earth");
+        assert_eq!(ground(&[Planks, Planks, Dirt]), 2, "and where it's on a wall");
         assert_eq!(ground(&[Dirt]), 3, "it's been raised");
         assert_eq!((ground_of(&[Stone]), ground_of(&[Air])), (0, 0));
     }
