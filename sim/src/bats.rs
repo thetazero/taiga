@@ -1,49 +1,129 @@
-//! How bats near players get from one cave to another: see `regions::caves`. Nobody sees them come or go, and they only do if
-//! there's a way through the air between the cave and the sky.
+//! Bats fly out of their cave when it gets dark, look for gnats around it, and come back. Some fly on to another cave, and
+//! others come from there: which ones is up to `regions::caves`. Where everyone sleeps, those are there at once.
+//!
+//! They only leave and come where there's a way through the air between the cave and the sky.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Kind, TURNS_UP};
+use crate::birds::Flight;
+use crate::body::GAP;
 use crate::chunk::{ChunkPos, SIZE};
-use crate::places::PlaceSet;
-use crate::populations::{chunk_of, is_wild};
+use crate::climate::{daylight, hour};
+use crate::ecology::newcomer;
+use crate::paths::corners;
+use crate::places::Places;
+use crate::populations::{CAVE, chunk_of, is_wild};
 use crate::regions::real::Head;
 use crate::tally::Why;
-use crate::torus::near;
-use crate::{Block, Flat, Sim, World};
-use glam::{IVec3, Vec2};
+use crate::torus::{near, off};
+use crate::{Block, Flat, Point, Sim, TICK, World};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::f32::consts::TAU;
 
+/// How far from its mouth a deep cave reaches, about, in blocks.
+const DEEP: i32 = 200;
 /// How many cells are looked at for a way out, at most.
 const LOOKS: usize = 50_000;
+/// Every how many seconds a bat that hangs flies out: in the first hour of the night, and later. So they pour out at dusk.
+const FLIES_OUT: [f32; 2] = [15.0, 300.0];
+/// How long it stays out, in seconds.
+const STAYS_OUT: (f32, f32) = (30.0, 100.0);
+/// How far from the mouth of its cave it flits about, in blocks, and how high over the ground.
+const ROAMS: (f32, f32) = (4.0, 32.0);
+const HIGH: (f32, f32) = (3.0, 11.0);
+/// How far it flies at a time on its way to another cave, and how far off that it looks for the way in, in blocks.
+const LEGS: [f32; 3] = [20.0, 10.0, 5.0];
+const ENTERS: f32 = 24.0;
+/// How far it goes up where it gets no farther, in blocks.
+const CLIMBS: [f32; 2] = [12.0, 6.0];
+/// How far to a side of straight on it strays, in radians.
+const STRAYS: f32 = 0.5;
+/// How far from where it's going it turns to the next place, so that it doesn't slow down, in blocks.
+const TURNS: f32 = 5.0;
+/// After how many seconds in the air it should be moving, and how far it gets in a tick at most if it isn't, in blocks.
+const STARTS: f32 = 1.0;
+const STANDS: f32 = 0.005;
+/// How many places it looks at to fly to, or to hang from, and how many of those may be closed off.
+const PLACES: usize = 8;
+const CLOSED: usize = 2;
+/// Seconds until it looks again if it found none, and until it tries another cave if it doesn't get into one.
+const LOOKS_AGAIN: f32 = 0.5;
+const TRIES_AGAIN: f64 = 20.0;
+/// How far from the edge of loaded land those turn up that come from beyond it, in blocks.
+const INSIDE: f32 = 12.0;
+
+/// See `Animal::outing`.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Outing {
+    /// The cave that it goes into in the end: the middle of the chunk of its mouth.
+    to: Flat,
+    /// Until when it stays around that first.
+    until: f64,
+    stage: Stage,
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+enum Stage {
+    Leaves,
+    Flies,
+    Enters,
+}
+
+/// Whether bats are out at a time.
+fn is_dark(time: f64) -> bool {
+    let (rises, sets) = daylight(time);
+    !(rises..sets).contains(&hour(time))
+}
+
+/// Every how many seconds one that hangs flies out at a time, if it does.
+fn flies_out_every(time: f64) -> Option<f32> {
+    let since = (hour(time) - daylight(time).1).rem_euclid(24.0);
+    is_dark(time).then(|| FLIES_OUT[usize::from(since >= 1.0)])
+}
 
 impl World {
-    /// Whether a bat gets from a cell to the sky. It looks toward `mouth` first, as that's the quickest.
-    fn flies_out(&self, from: IVec3, mouth: IVec3) -> bool {
+    /// How a bat gets from a cell to the sky, cell by cell, if it does. It looks toward `mouth` first, as that's the quickest.
+    fn way_out(&self, from: IVec3, mouth: IVec3) -> Option<Vec<IVec3>> {
         let far = |p: IVec3| Reverse(p.distance_squared(mouth));
         let is_open = |p: IVec3| !self.stops_birds(p) && !self.at(p).is_some_and(Block::is_wet);
         if !is_open(from) {
-            return false;
+            return None;
         }
-        let mut seen = PlaceSet::from_iter([from]);
+        let mut before = Places::default();
+        before.insert(from, from);
         let mut next = BinaryHeap::from([(far(from), from.to_array())]);
         while let Some((_, cell)) = next.pop() {
             let p = IVec3::from_array(cell);
             // Where nothing is loaded, it's as it was, and all caves are open then.
             if self.sees_sky(p) {
-                return true;
+                let back = |p: &IVec3| before.get(p).copied().filter(|b| b != p);
+                let mut way: Vec<_> = std::iter::successors(Some(p), back).collect();
+                way.reverse();
+                return Some(way);
             }
-            if seen.len() >= LOOKS {
-                return false;
+            if before.len() >= LOOKS {
+                return None;
             }
             for side in [IVec3::X, IVec3::NEG_X, IVec3::Y, IVec3::NEG_Y, IVec3::Z, IVec3::NEG_Z] {
                 let to = p + side;
                 let is_loaded = self.chunks.is_loaded(&ChunkPos::of_block(to.x, to.z));
-                if (!is_loaded || is_open(to)) && seen.insert(to) {
+                if (!is_loaded || is_open(to)) && !before.contains_key(&to) {
+                    before.insert(to, p);
                     next.push((far(to), to.to_array()));
                 }
             }
         }
-        false
+        None
+    }
+
+    /// The chunk of the mouth of the cave that something is in.
+    fn cave_of(&self, at: Point) -> Option<ChunkPos> {
+        let at = at.floor().as_ivec3();
+        let far = |mouth: IVec3| off(mouth.with_y(at.y), at).length_squared();
+        let caves = self.land.terrain.caves(at.x - DEEP, at.z - DEEP, 2 * DEEP);
+        caves.iter().map(|c| c.mouth).min_by_key(|m| far(*m)).map(|m| ChunkPos::of_block(m.x, m.z))
     }
 }
 
@@ -52,14 +132,188 @@ fn mouth_from(at: IVec3, cave: ChunkPos) -> IVec3 {
     near(IVec3::new(cave.x * SIZE + SIZE / 2, at.y, cave.z * SIZE + SIZE / 2), at)
 }
 
+fn center(p: IVec3) -> Point {
+    Point::from(p.as_vec3() + 0.5)
+}
+
+impl Animal {
+    /// Fly until its middle is at the last of these points.
+    fn fly_along(&mut self, path: Vec<Point>) {
+        let Some(&end) = path.last() else { return };
+        let to = end + Vec3::NEG_Y * (GAP + self.size().1 / 2.0);
+        self.flight = Some(Flight::along(to, self.middle(), path, false));
+        (self.asleep, self.until_turn) = (false, 0.0);
+    }
+}
+
 impl Sim {
-    /// In a step of `Regions`, some bats fly from loaded caves to others, and some come from those that aren't loaded.
+    /// What a bat does that's out, or about to be, and isn't flying right now. Returns whether it is.
+    pub(crate) fn is_out(&mut self, bat: &mut Animal) -> bool {
+        if bat.outing.is_none() {
+            bat.outing = self.goes_out(bat);
+        }
+        let Some(outing) = &bat.outing else { return false };
+        if outing.stage == Stage::Enters {
+            // It's there, or something got in its way, and then it looks for somewhere to hang.
+            (bat.outing, bat.bound) = (None, None);
+            return false;
+        }
+        bat.until_turn -= TICK;
+        if bat.until_turn <= 0.0 {
+            bat.until_turn = LOOKS_AGAIN;
+            self.next_leg(bat);
+        }
+        if bat.flight.is_none() && bat.outing.is_some() {
+            bat.step(&self.world, Vec3::ZERO, false);
+        }
+        bat.outing.is_some()
+    }
+
+    /// One that flies about outside goes on before it's all the way where it was going.
+    pub(crate) fn flies_on(&mut self, bat: &mut Animal) {
+        // Something that it can't squeeze by is in its way, so it looks for another from here.
+        if bat.outing.is_some() && bat.airborne > STARTS && bat.pos.distance(bat.previous_pos) < STANDS {
+            bat.flight = None;
+            return;
+        }
+        let flits = bat.outing.as_ref().is_some_and(|o| o.stage == Stage::Flies);
+        let is_near = |f: &Flight| bat.middle_at(f.to).distance(bat.middle()) < TURNS;
+        if flits && bat.flight.as_ref().is_some_and(is_near) {
+            self.next_leg(bat);
+        }
+    }
+
+    /// Whether one that isn't out flies out now. The young stay in, and so do all when it's freezing, as there are no gnats.
+    fn goes_out(&mut self, bat: &Animal) -> Option<Outing> {
+        if !is_wild(bat) || bat.is_young() {
+            return None;
+        }
+        let home = || self.world.cave_of(bat.pos).map(middle);
+        // One that's outside, as in a world that was just loaded, goes home.
+        if self.world.sees_sky(bat.middle().floor().as_ivec3()) {
+            // It isn't looked for in each tick.
+            let looks = self.ticks.wrapping_add(bat.tag).is_multiple_of(20);
+            return looks.then(home)?.map(|to| Outing { to, until: 0.0, stage: Stage::Flies });
+        }
+        let every = flies_out_every(self.time)?;
+        if self.animals.random.next() >= TICK / every || self.weather().outdoors(bat.pos.raw()) <= 0.0 {
+            return None;
+        }
+        let to = home()?;
+        let until = self.time + f64::from(self.animals.random.between(STAYS_OUT.0, STAYS_OUT.1));
+        Some(Outing { to, until, stage: Stage::Leaves })
+    }
+
+    /// Set off to where a bat that's out goes next.
+    fn next_leg(&mut self, bat: &mut Animal) {
+        let Some(Outing { to, until, stage }) = bat.outing.clone() else { return };
+        let at = bat.middle().floor().as_ivec3();
+        if stage == Stage::Leaves && !self.world.sees_sky(at) {
+            let home = self.world.cave_of(bat.pos);
+            let way = home.and_then(|home| self.world.way_out(at, mouth_from(at, home)));
+            let Some(way) = way else {
+                (bat.outing, bat.bound) = (None, None);
+                return;
+            };
+            let way: Vec<_> = way.into_iter().map(center).collect();
+            return bat.fly_along(corners(&self.world, bat.middle(), &way, bat.size()));
+        }
+        let roams = self.time < until && is_dark(self.time);
+        let mut next = Outing { to, until, stage: Stage::Flies };
+        if roams || to.distance(bat.pos.xz()) > ENTERS {
+            if let Some(leg) = self.leg(bat, to, roams) {
+                bat.fly_along(vec![leg]);
+            }
+        } else if let Some(way) = self.way_in(bat, chunk_of(to)) {
+            next.stage = Stage::Enters;
+            bat.fly_along(way);
+        } else {
+            // It's closed, so it goes elsewhere.
+            next.until = self.time + TRIES_AGAIN;
+            if let Some(other) = self.populations.regions_mut().and_then(|r| r.other_cave(to)) {
+                next.to = other;
+                bat.bound = Some(other);
+            }
+        }
+        bat.outing = Some(next);
+    }
+
+    /// Somewhere in the air to fly to from here: around a place, or on the way there. Where the hillside is in its way, it looks
+    /// farther to the sides, and then goes up.
+    fn leg(&mut self, bat: &Animal, to: Flat, roams: bool) -> Option<Point> {
+        let from = bat.middle();
+        let on = (to - from.xz()).to_angle();
+        let is_open = |sim: &Self, end: &Point| sim.world.is_open(from, *end, bat.size());
+        let leg = (0..PLACES).find_map(|i| {
+            let random = &mut self.animals.random;
+            let high = random.between(HIGH.0, HIGH.1);
+            let flat = if roams {
+                to + Vec2::from_angle(random.between(0.0, TAU)) * random.between(ROAMS.0, ROAMS.1)
+            } else {
+                let strays = STRAYS * (1 + i / LEGS.len()) as f32;
+                from.xz() + Vec2::from_angle(on + random.between(-strays, strays)) * LEGS[i % LEGS.len()]
+            };
+            self.over(flat, high).filter(|end| is_open(self, end))
+        });
+        leg.or_else(|| CLIMBS.iter().map(|up| from + Vec3::Y * *up).find(|end| is_open(self, end)))
+    }
+
+    /// So high over what's in a column, if it's loaded.
+    fn over(&self, at: Flat, high: f32) -> Option<Point> {
+        let top = self.world.top(at.x.floor() as i32, at.z.floor() as i32)?;
+        Some(at.with_y(top as f32 + 1.0 + high))
+    }
+
+    /// The way from where a bat is into a cave, to where it hangs then, if it gets in.
+    fn way_in(&mut self, bat: &Animal, cave: ChunkPos) -> Option<Vec<Point>> {
+        let (new, mut way) = self.gets_into(cave)?;
+        way.reverse();
+        let mut path = bat.way_by_air(&self.world, center(way[0]))?;
+        let inside: Vec<_> = way.into_iter().map(center).chain([new.middle()]).collect();
+        path.extend(corners(&self.world, inside[0], &inside[1..], bat.size()));
+        Some(path)
+    }
+
+    /// A bat somewhere in the cave with its mouth in this chunk, or one beside it, and its way out, if there's any. Of a cave
+    /// that's partly loaded, that's in the loaded part.
+    fn gets_into(&mut self, cave: ChunkPos) -> Option<(Animal, Vec<IVec3>)> {
+        let floors = self.world.land.terrain.cave_floors(cave.x * SIZE - CAVE, cave.z * SIZE - CAVE, SIZE + 2 * CAVE);
+        let mut closed = 0;
+        for _ in 0..PLACES {
+            let random = &mut self.animals.random;
+            let floor = floors.get((random.next() * floors.len() as f32) as usize)?.at;
+            let new = newcomer(Kind::Bat, Flat::from(floor.as_vec3().xz() + 0.5), self.time, random);
+            let placed = self.place_in_cave(&new).filter(|bat| self.world.chunks.is_loaded(&chunk_of(bat.pos.xz())));
+            let Some(mut bat) = placed else { continue };
+            (bat.food, bat.health) = (new.food, new.health);
+            let at = bat.middle().floor().as_ivec3();
+            match self.world.way_out(at, mouth_from(at, cave)) {
+                Some(way) => return Some((bat, way)),
+                None => closed += 1,
+            }
+            if closed == CLOSED {
+                break;
+            }
+        }
+        None
+    }
+
+    /// In a step of `Regions` at night, some bats set off from loaded caves to others, and some come from those that aren't
+    /// loaded.
     pub(crate) fn bats_change_caves(&mut self) {
+        if !is_dark(self.time) {
+            return;
+        }
+        let unseen = self.all_sleep() || self.animals.alone;
         let mut all = std::mem::take(&mut self.animals.all);
         all.retain_mut(|bat| {
             let Some(to) = self.leaves_cave(bat) else { return true };
+            if !unseen {
+                (bat.outing, bat.bound) = (Some(Outing { to, until: 0.0, stage: Stage::Leaves }), Some(to));
+                return true;
+            }
             if self.world.chunks.is_loaded(&chunk_of(to)) {
-                if let Some(mut new) = self.gets_into(chunk_of(to)) {
+                if let Some((mut new, _)) = self.gets_into(chunk_of(to)) {
                     (new.life, new.food, new.health) = (bat.life, bat.food, bat.health);
                     *bat = new;
                 }
@@ -73,7 +327,9 @@ impl Sim {
         });
         let come = self.populations.regions_mut().map(|regions| regions.bats_come());
         for (head, to) in come.into_iter().flatten() {
-            if let Some(bat) = self.gets_into(to) {
+            let new = self.gets_into(to).map(|(bat, _)| bat);
+            let new = if unseen { new } else { new.and_then(|bat| self.flies_in(bat, head.at, middle(to))) };
+            if let Some(bat) = new {
                 self.animals.ecology.tally.note(bat.kind, Why::Arrived);
                 all.push(bat);
             } else if let Some(regions) = self.populations.regions_mut() {
@@ -83,27 +339,39 @@ impl Sim {
         self.animals.all = all;
     }
 
-    /// Where the cave is that one leaves for in a step, if it does and can. The young stay.
+    /// The cave that one leaves for in a step, if it does and can.
     fn leaves_cave(&mut self, bat: &Animal) -> Option<Flat> {
-        if bat.kind != Kind::Bat || !is_wild(bat) || bat.is_young() || self.world.is_webbed(&bat.body()) {
+        let stays = !is_wild(bat) || bat.is_young() || bat.outing.is_some() || self.world.is_webbed(&bat.body());
+        if bat.kind != Kind::Bat || stays {
             return None;
         }
         let to = self.populations.regions_mut()?.bat_flies_to(bat.pos.xz())?;
-        let home = self.populations.regions()?.cave_of(bat.pos.xz())?;
-        (!self.would_see(bat.middle()) && self.has_way_out(bat, home)).then_some(to)
-    }
-
-    /// A bat that came to the cave with its mouth in this chunk, or one beside it, if it got in. Of a cave that's partly loaded,
-    /// that's somewhere in the loaded part.
-    fn gets_into(&mut self, cave: ChunkPos) -> Option<Animal> {
-        let corner = Vec2::new((cave.x * SIZE) as f32, (cave.z * SIZE) as f32);
-        self.turn_up_in_cave(Kind::Bat, corner).filter(|bat| self.has_way_out(bat, cave))
-    }
-
-    fn has_way_out(&self, bat: &Animal, cave: ChunkPos) -> bool {
+        let home = self.world.cave_of(bat.pos)?;
         let at = bat.middle().floor().as_ivec3();
-        self.world.flies_out(at, mouth_from(at, cave))
+        self.world.way_out(at, mouth_from(at, home)).map(|_| to)
     }
+
+    /// Have a bat come into sight where loaded land ends, on its way from one place to a cave, unless a player is right there.
+    fn flies_in(&self, mut bat: Animal, from: Flat, to: Flat) -> Option<Animal> {
+        let way = (from - to).normalize_or_zero();
+        let far = (from - to).length();
+        let is_loaded = |on: &f32| self.world.chunks.is_loaded(&chunk_of(to + way * *on));
+        let edge =
+            std::iter::successors(Some(0.0), |on| Some(on + 4.0)).take_while(|on| *on < far && is_loaded(on)).last()?;
+        let at = to + way * (edge - INSIDE).max(0.0);
+        if self.whereabouts().distance(at) < TURNS_UP {
+            return None;
+        }
+        bat.pos = self.over(at, HIGH.1)?;
+        (bat.previous_pos, bat.until_turn) = (bat.pos, 0.0);
+        (bat.outing, bat.bound) = (Some(Outing { to, until: 0.0, stage: Stage::Flies }), Some(to));
+        Some(bat)
+    }
+}
+
+/// The middle of a chunk.
+fn middle(pos: ChunkPos) -> Flat {
+    Flat::from((Vec2::new(pos.x as f32, pos.z as f32) + 0.5) * SIZE as f32)
 }
 
 #[cfg(test)]
@@ -113,16 +381,14 @@ mod tests {
     use crate::regions::kinds::{FOOD, Food};
     use crate::regions::real::number;
     use crate::ways::{CHUNKS, Ways};
-    use crate::{Point, made};
-    use glam::Vec3;
+    use crate::{DAY, Input, made};
 
-    /// By a cave, with another one 160 blocks off, and nothing else that animals live on. The player is out of sight.
+    /// By a cave, with another one 160 blocks off, and nothing else that animals live on. The player stands in front of it.
     fn by_cave() -> (Sim, ChunkPos, ChunkPos) {
         let mouth = made::cave().mouth;
         let mut sim = made::sim(1, 4);
         (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
-        sim.world.prepare(mouth.x, mouth.z);
-        sim.player.pos = Point::from(mouth.as_vec3() + Vec3::new(0.5, 40.0, 0.5));
+        sim.player.pos = sim.world.prepare(mouth.x + 12, mouth.z);
         while !sim.world.is_settled() {
             sim.stream();
         }
@@ -156,22 +422,91 @@ mod tests {
     }
 
     #[test]
-    fn bats_get_into_a_cave_until_its_closed() {
-        let (mut sim, here, there) = by_cave();
-        let gets_in = |sim: &mut Sim, cave| (0..20).any(|_| sim.gets_into(cave).is_some());
-        assert!(gets_in(&mut sim, here) && !gets_in(&mut sim, there), "there's no cave in this world");
-        close(&mut sim);
-        assert!(!gets_in(&mut sim, here));
+    fn they_pour_out_at_dusk_and_none_leave_by_day() {
+        let sets = f64::from(daylight(0.0).1) / 24.0 * DAY;
+        assert_eq!(flies_out_every(sets - 60.0), None);
+        let [dusk, later] = [20.0, 60.0].map(|on| flies_out_every(sets + on).unwrap());
+        assert!(dusk < later);
     }
 
     #[test]
-    fn bats_leave_their_cave_and_others_come_and_none_are_lost() {
-        let (mut sim, _, there) = by_cave();
-        let bat = number(Kind::Bat).unwrap();
+    fn bats_get_into_a_cave_until_its_closed() {
+        let (mut sim, here, there) = by_cave();
+        assert!(sim.gets_into(here).is_some() && sim.gets_into(there).is_none(), "there's no cave in this world");
+        close(&mut sim);
+        assert!(sim.gets_into(here).is_none());
+    }
+
+    /// At midnight, with this many bats in the hall.
+    fn with_bats(count: usize) -> (Sim, ChunkPos, ChunkPos) {
+        let (mut sim, here, there) = by_cave();
+        sim.time = 21.0 * DAY;
         let hall = Point::from(made::cave().hall.as_vec3() + Vec3::new(0.5, 1.0, 0.5));
+        sim.animals.all = (0..count).map(|_| Animal::at(Kind::Bat, hall)).collect();
+        sim.tick_numbers();
+        (sim, here, there)
+    }
+
+    fn is_outside(sim: &Sim, bat: &Animal) -> bool {
+        sim.world.sees_sky(bat.middle().floor().as_ivec3())
+    }
+
+    fn until(sim: &mut Sim, seconds: f32, mut done: impl FnMut(&mut Sim) -> bool) -> bool {
+        (0..(seconds / TICK) as u32).any(|_| {
+            sim.vitals = Default::default();
+            sim.tick(&Input::default());
+            done(sim)
+        })
+    }
+
+    #[test]
+    fn a_bat_flies_out_and_back_in() {
+        let (mut sim, here, _) = with_bats(1);
+        let until_when = sim.time + 20.0;
+        sim.animals.all[0].outing = Some(Outing { to: middle(here), until: until_when, stage: Stage::Leaves });
+        assert!(until(&mut sim, 20.0, |sim| is_outside(sim, &sim.animals.all[0])), "it's still inside");
+        // It's not a jump from one place to another.
+        let mut last = sim.animals.all[0].pos;
+        let back = until(&mut sim, 120.0, |sim| {
+            let bat = &sim.animals.all[0];
+            assert!(bat.pos.distance(last) < 1.5, "{last:?} {:?}", bat.pos);
+            last = bat.pos;
+            bat.outing.is_none() && bat.hangs_upside_down(&sim.world)
+        });
+        assert!(back && !is_outside(&sim, &sim.animals.all[0]), "it's still out");
+        assert!(sim.time > until_when);
+    }
+
+    #[test]
+    fn a_bat_flies_off_to_a_cave_that_isnt_loaded_and_another_comes_from_there() {
+        let (mut sim, here, there) = with_bats(1);
+        let number = number(Kind::Bat).unwrap();
+        // Or none leave loaded land.
+        sim.animals.spawning = true;
+        let far = |sim: &Sim| sim.populations.regions().unwrap().count_all(number);
+        let bat = &mut sim.animals.all[0];
+        (bat.outing, bat.bound) =
+            (Some(Outing { to: middle(there), until: 0.0, stage: Stage::Leaves }), Some(middle(there)));
+        assert!(until(&mut sim, 60.0, |sim| sim.animals.all.is_empty()), "it's still here");
+        assert_eq!(far(&sim), 1.0);
+
+        let new = sim.gets_into(here).unwrap().0;
+        let new = sim.flies_in(new, middle(there), middle(here)).unwrap();
+        assert!(is_outside(&sim, &new) && new.pos.distance(sim.player.pos) > TURNS_UP);
+        sim.animals.all.push(new);
+        let hangs = |sim: &mut Sim| !sim.animals.all.is_empty() && sim.animals.all[0].hangs_upside_down(&sim.world);
+        assert!(until(&mut sim, 90.0, hangs), "it's not in yet");
+        assert!(!is_outside(&sim, &sim.animals.all[0]));
+    }
+
+    #[test]
+    fn none_are_lost_or_made_as_they_change_caves() {
+        let (mut sim, _, there) = with_bats(20);
+        let bat = number(Kind::Bat).unwrap();
+        // As while everyone sleeps.
+        sim.animals.alone = true;
         let count = |sim: &Sim| (sim.animals.all.len(), sim.populations.regions().unwrap().count_all(bat));
-        let steps = |sim: &mut Sim| (0..500).for_each(|_| sim.bats_change_caves());
-        sim.animals.all = (0..20).map(|_| Animal::at(Kind::Bat, hall)).collect();
+        let steps = |sim: &mut Sim| (0..300).for_each(|_| sim.bats_change_caves());
         steps(&mut sim);
         let (left, gone) = count(&sim);
         assert!(gone > 0.0 && left as f64 + gone == 20.0, "{left} {gone}");
@@ -182,7 +517,7 @@ mod tests {
         (0..20).for_each(|_| sim.bats_change_caves());
         let (came, far) = count(&sim);
         assert!(came > 0 && far + came as f64 == 1000.0, "{came} {far}");
-        assert!(sim.animals.all.iter().all(|a| !sim.world.sees_sky(a.middle().floor().as_ivec3())));
+        assert!(sim.animals.all.iter().all(|a| !is_outside(&sim, a)));
 
         close(&mut sim);
         steps(&mut sim);

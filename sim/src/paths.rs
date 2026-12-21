@@ -737,16 +737,7 @@ impl Animal {
             return None;
         }
         ways.push(to);
-        // From corner to corner.
-        let (mut points, mut at, mut i) = (Vec::new(), from, 0);
-        while i < ways.len() {
-            let last = (i + STRAIGHT).min(ways.len() - 1);
-            let next = (i + 1..=last).rev().find(|&j| world.is_open(at, ways[j], size)).unwrap_or(i);
-            at = ways[next];
-            points.push(at);
-            i = next + 1;
-        }
-        Some(points)
+        Some(corners(world, from, &ways, size))
     }
 
     /// Whether it gets to one of these cells, as far as it can tell from here.
@@ -764,6 +755,19 @@ impl Animal {
     pub(crate) fn is_under_way(&self, aim: Aim) -> bool {
         self.next_to(aim).is_some()
     }
+}
+
+/// Where something of this size turns that flies a way through the air from cell to cell: from corner to corner.
+pub(crate) fn corners(world: &World, from: Point, ways: &[Point], size: (f32, f32)) -> Vec<Point> {
+    let (mut points, mut at, mut i) = (Vec::new(), from, 0);
+    while i < ways.len() {
+        let last = (i + STRAIGHT).min(ways.len() - 1);
+        let next = (i + 1..=last).rev().find(|&j| world.is_open(at, ways[j], size)).unwrap_or(i);
+        at = ways[next];
+        points.push(at);
+        i = next + 1;
+    }
+    points
 }
 
 impl Sim {

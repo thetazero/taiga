@@ -33,7 +33,7 @@ const EDGE: f32 = 8.0;
 /// Ticks between looking for room for those that had none.
 const TRIES: u32 = 60;
 /// How far from the mouth of a cave those in it are, in blocks.
-const CAVE: i32 = 44;
+pub(crate) const CAVE: i32 = 44;
 
 /// Whether those of a kind that aren't on loaded land are numbers: all but ice dragons, which come with their lairs, and
 /// frost walkers, which come with the cold.
@@ -356,6 +356,8 @@ impl Sim {
                 continue;
             }
             animal.bound = match animal.bound {
+                // A bat on its way to another cave.
+                Some(to) if animal.outing.is_some() => Some(to),
                 Some(to) => Some(to).filter(|to| regions.goes_on(&fares, animal.kind, at, *to)),
                 None => regions.sets_out(&fares, animal.kind, at).or_else(|| regions.wanders_off(animal.kind, at)),
             };
@@ -489,7 +491,7 @@ impl Sim {
         let corner = Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32);
         let players = self.whereabouts();
         if head.kind.lives_in_caves() {
-            return self.turn_up_in_cave(head.kind, corner);
+            return self.turn_up_in_cave(head, corner);
         }
         for i in 0..SPOTS {
             let random = &mut self.animals.random;
@@ -513,16 +515,15 @@ impl Sim {
         None
     }
 
-    /// The same in a cave that's in a chunk or near it, given the corner of that.
-    pub(crate) fn turn_up_in_cave(&mut self, kind: Kind, corner: Vec2) -> Option<Animal> {
+    fn turn_up_in_cave(&mut self, head: &Head, corner: Vec2) -> Option<Animal> {
         let (x, z) = (corner.x as i32 - CAVE, corner.y as i32 - CAVE);
         let floors = self.world.land.terrain.cave_floors(x, z, SIZE + 2 * CAVE);
         let floors: Vec<_> = floors.iter().map(|f| Flat::from(f.at.as_vec3().xz() + 0.5)).collect();
         for _ in 0..SPOTS {
             let random = &mut self.animals.random;
             let at = *floors.get((random.next() * floors.len() as f32) as usize)?;
-            let new = newcomer(kind, at, self.time, random);
-            let animal = match kind {
+            let new = newcomer(head.kind, at, self.time, random);
+            let animal = match head.kind {
                 Kind::CaveSpider => self.spider_comes(&new),
                 _ => self.cave_comes(&new),
             };

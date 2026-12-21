@@ -12,10 +12,10 @@ use crate::populations::chunk_of;
 
 /// How far off caves are that a bat flies to, in chunks.
 const FLIES: i32 = SIDE;
-/// How likely a bat flies to each of those in a step of `Regions`. Around most caves there are about ten, so one in seven
-/// bats leaves its cave in a day. An empty cave gets 1.6% of the bats of each of those in a day. Far from players, that's
-/// 2% of those in each region beside it, by `Kind::flows`.
-const LEAVES: f32 = 0.002;
+/// How likely a bat flies to each of those in a step of `Regions` at night, which three to five of the eight in a day are.
+/// Around most caves there are about ten, so one in seven bats leaves its cave in a day. An empty cave gets 1.6% of the bats
+/// of each of those in a day. Far from players, that's 2% of those in each region beside it, by `Kind::flows`.
+const LEAVES: f32 = 0.004;
 
 impl Regions {
     /// Whether the mouth of a cave is in a chunk.
@@ -32,9 +32,10 @@ impl Regions {
         caves.into_iter().map(|(_, i)| i).collect()
     }
 
-    /// The chunk of the mouth of the cave that something is in. It may be on the other side of the seam.
-    pub(crate) fn cave_of(&self, at: Flat) -> Option<ChunkPos> {
-        self.caves_around(chunk_of(at)).first().map(|i| chunk(*i))
+    /// Some other cave that's in reach of a bat.
+    pub(crate) fn other_cave(&mut self, at: Flat) -> Option<Flat> {
+        let others = self.caves_around(chunk_of(at)).into_iter().skip(1).collect::<Vec<_>>();
+        others.get((self.random.next() * others.len() as f32) as usize).copied().map(herds::middle)
     }
 
     /// The other cave that a bat flies to in a step, if it does.

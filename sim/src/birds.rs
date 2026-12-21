@@ -292,7 +292,7 @@ impl Animal {
     }
 
     /// Where its middle is when it sits somewhere.
-    fn middle_at(&self, to: Point) -> Point {
+    pub(crate) fn middle_at(&self, to: Point) -> Point {
         to + Vec3::Y * (GAP + self.size().1 / 2.0)
     }
 

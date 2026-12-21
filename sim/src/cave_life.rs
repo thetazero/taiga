@@ -1,5 +1,5 @@
 //! What lives in caves, besides spiders. Fungi grow on the floors all year, from nothing. Giant beetles eat them, and bats
-//! eat the gnats that live on them; and salamanders eat both. Spiders eat all of these: see `spiders`. How many there are is up to `ecology`, as for others.
+//! eat the gnats that live on them, and fly out at night: see `bats`; and salamanders eat both. Spiders eat all of these: see `spiders`. How many there are is up to `ecology`, as for others.
 
 use crate::animals::{Animal, BACK_OFF, Kind, Quarry, Random, SEES_PREY};
 use crate::body::GAP;
@@ -101,7 +101,7 @@ impl Sim {
             if !was_webbed && self.world.is_webbed(&bat.body()) {
                 bat.flight = None;
             }
-            return;
+            return self.flies_on(bat);
         }
         // It can't fly off from whoever comes, until it's loose.
         if was_webbed {
@@ -111,6 +111,9 @@ impl Sim {
                 return;
             }
             (bat.until_flight, bat.until_turn) = (0.0, 0.0);
+        }
+        if self.is_out(bat) {
+            return;
         }
         let hangs = bat.hangs_upside_down(&self.world);
         let tired = bat.is_tired(self.hour());
@@ -188,6 +191,11 @@ impl Sim {
 
     /// One that lives in a cave near the players, if that's loaded, and none of them would see it turn up.
     pub(crate) fn cave_comes(&mut self, like: &Animal) -> Option<Animal> {
+        self.place_in_cave(like).filter(|new| !self.would_see(new.middle()))
+    }
+
+    /// The same, even if they'd see it.
+    pub(crate) fn place_in_cave(&mut self, like: &Animal) -> Option<Animal> {
         let (x, z) = (like.pos.x.floor() as i32 - ABOUT, like.pos.z.floor() as i32 - ABOUT);
         let floors = self.world.land.terrain.cave_floors(x, z, 2 * ABOUT + 1);
         let random = &mut self.animals.random;
@@ -203,7 +211,7 @@ impl Sim {
             new.previous_pos = new.pos;
         }
         let fits = is_open && new.body().touched(&self.world).is_empty();
-        (fits && !self.would_see(new.middle())).then_some(new)
+        fits.then_some(new)
     }
 }
 

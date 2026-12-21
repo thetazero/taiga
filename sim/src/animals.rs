@@ -2,6 +2,7 @@
 //! the player, owls and eagles, pike that hunt perch, and bears that hunt deer and don't like company. `ecology` has those
 //! farther away.
 
+use crate::bats::Outing;
 use crate::birds::{Alarm, Flight, UNTIL_CALL, UNTIL_FLIGHT};
 use crate::body::{Body, GAP, InSnow, WADES, broken_fall, eighths_up, plunges, slowed, step_up};
 use crate::burrows::{Burrows, toward};
@@ -633,6 +634,8 @@ pub struct Animal {
     pub(crate) heading: f32,
     /// Where it's going to live, if it's on its way to a better region.
     pub(crate) bound: Option<Flat>,
+    /// What a bat is up to outside of its cave, if it's out or about to be.
+    pub(crate) outing: Option<Outing>,
     /// Seconds until it goes another way.
     pub(crate) until_turn: f32,
     /// Seconds that it keeps running away, or for a wolf or bear, backs off.
@@ -864,6 +867,7 @@ impl Animal {
             blocked: false,
             heading: 0.0,
             bound: None,
+            outing: None,
             until_turn: 0.0,
             fear: 0.0,
             bites: None,
