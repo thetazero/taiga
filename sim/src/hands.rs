@@ -1732,6 +1732,11 @@ mod tests {
     }
 
     #[test]
+    fn springs_cant_be_broken() {
+        assert!(crate::rivers::Tier::ALL.iter().all(|tier| dig_time(tier.block()) == (f32::INFINITY, None)));
+    }
+
+    #[test]
     fn cave_fungi_give_something_to_eat() {
         let given = drops(Block::CaveFungus, IVec3::ZERO);
         assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
