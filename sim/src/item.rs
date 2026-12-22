@@ -318,12 +318,6 @@ impl Item {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        // From before there were kinds of berries.
-        let name = match name {
-            "berries" => "blueberries",
-            "dried berries" => "dried blueberries",
-            _ => name,
-        };
         // Blocks last: the mushroom that's carried is the food, not the block.
         Self::things().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
     }

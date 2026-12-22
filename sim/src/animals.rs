@@ -269,8 +269,6 @@ impl Kind {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        // When there was only one kind of songbird.
-        let name = if name == "songbird" { Kind::GreatTit.name() } else { name };
         Self::ALL.into_iter().find(|k| k.name() == name)
     }
 

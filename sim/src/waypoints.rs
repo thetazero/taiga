@@ -59,15 +59,6 @@ impl Waypoint {
     pub(crate) fn rename(&mut self, name: &str) {
         self.name = name.chars().take(MAX_NAME).collect();
     }
-
-    /// As in an old save, or from before waypoints had signs and names, just where it is.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        let mut parts = text.splitn(4, ' ');
-        let mut number = || parts.next()?.parse().ok();
-        let at = IVec2::new(number()?, number()?);
-        let sign = parts.next().and_then(Sign::named).unwrap_or_default();
-        Some(Self { at, sign, name: parts.next().unwrap_or_default().trim().into() })
-    }
 }
 
 impl std::fmt::Display for Waypoint {
