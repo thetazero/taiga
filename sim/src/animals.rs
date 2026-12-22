@@ -2497,6 +2497,7 @@ impl Sim {
             let mut young = Animal::at(kind, at);
             // It knows its nest at once, or it would walk out of it.
             young.nest = Some(at.floor().as_ivec3());
+            young.herd = mother.and_then(|m| m.herd);
             young
         } else if let Some(mother) = self.animals.ecology.dragons.iter().find(is_mother) {
             // It hatched where no player is.
