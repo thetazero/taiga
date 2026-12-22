@@ -498,8 +498,8 @@ mod tests {
     }
 
     #[test]
-    fn what_an_animal_is_in_is_a_room_like_any_other() {
-        let (sim, pos) = closed();
+    fn what_an_animal_is_in_is_a_room_like_any_other_and_snow_on_it_keeps_it_warmer() {
+        let (mut sim, pos) = closed();
         for in_burrow in [false, true] {
             let mut heat = Heat::default();
             pass(&mut heat, &sim, 60, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
@@ -509,6 +509,16 @@ mod tests {
                 |p: IVec3| heat.temperature(&sim.world, &sim.weather(), p) - sim.weather().outdoors(p.as_vec3());
             assert!(warmer(pos) > warmer(wall) && warmer(wall) > 0.0, "{} and {}", warmer(pos), warmer(wall));
         }
+        // The sun would warm the roof.
+        sim.time = 0.5 * crate::DAY;
+        let mut warmth = |snow: Block| {
+            cells(-2, 3).filter(|c| c.y == 2).for_each(|c| sim.world.set(pos + c + IVec3::Y, snow));
+            let mut heat = Heat::default();
+            pass(&mut heat, &sim, 1500, &[], &[Warm { pos, heat: 200.0, flame: None, smoke: 0.0, in_burrow: false }]);
+            heat.rooms()[0].temperature
+        };
+        let (bare, snowed) = (warmth(Block::Air), warmth(Block::of_snow(5)));
+        assert!(snowed > bare + 0.1, "{bare} {snowed}");
     }
 
     #[test]
