@@ -15,11 +15,12 @@ fn known<T>(saved: &[Cow<'static, str>], all: &[T], name: impl Fn(&T) -> &'stati
 
 impl Regions {
     pub(crate) fn saved(&self) -> SavedNumbers {
-        let regions = self.all.iter().zip(&self.firsts).map(|(region, &chunk)| SavedRegion {
+        let regions = self.all.iter().zip(&self.firsts).enumerate().map(|(i, (region, &chunk))| SavedRegion {
             chunk,
             swims: region.swims,
             food: (0..FOOD).map(|f| if region.full[f] > 0.0 { region.has[f] / region.full[f] } else { 0.0 }).collect(),
             animals: (0..KINDS.len()).map(|k| region.count(k)).collect(),
+            loaded: self.loaded.get(&i).map_or(Vec::new(), |here| here.shares().to_vec()),
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
             kind: KINDS[herd.kind].name.into(),
@@ -75,7 +76,7 @@ impl Regions {
             foods.iter().flatten().for_each(|food| self.all[*at].has[*food] = 0.0);
             self.all[*at].has[FOOD..].fill(0.0);
         }
-        for (at, saved) in regions {
+        for &(at, saved) in &regions {
             let region = &mut self.all[at];
             for (food, share) in foods.iter().zip(&saved.food).filter_map(|(f, share)| Some(((*f)?, share))) {
                 region.has[food] = region.full[food] * share;
@@ -87,7 +88,17 @@ impl Regions {
         }
         self.real = saved.real.iter().map(|&i| i as usize).filter(|i| *i < self.fits.len()).collect();
         (self.next_tag, self.steps) = (saved.next_tag, saved.steps as usize);
+        let mut real: Vec<_> = std::mem::take(&mut self.real).into_iter().collect();
+        real.sort_unstable();
         self.count_real();
+        real.into_iter().for_each(|i| self.note_loaded(i));
+        for (at, saved) in regions {
+            // An older save has none, and as much is left there as in the rest of the region.
+            let Some(here) = self.loaded.get_mut(&at) else { continue };
+            for (food, share) in foods.iter().zip(&saved.loaded).filter_map(|(f, share)| Some(((*f)?, share))) {
+                here.set_share(food, *share);
+            }
+        }
     }
 }
 
@@ -118,6 +129,11 @@ mod tests {
         assert_eq!((again.herds[0].tag, &again.herds[0].route), (world.herds[0].tag, &vec![7, 8]));
         assert_eq!(again.herds[0].spot, world.herds[0].spot);
         assert!((again.left(pos, Food::Grass).unwrap() - world.left(pos, Food::Grass).unwrap()).abs() < 1e-5);
+        let there = ChunkPos::new(7 * SIDE + 1, 0);
+        assert!(
+            world.left(pos, Food::Grass) < world.left(there, Food::Grass)
+                && again.left(there, Food::Grass) == Some(1.0)
+        );
         assert!(again.is_real(pos) && again.load(pos, |_| true).is_empty(), "they're real already");
     }
 

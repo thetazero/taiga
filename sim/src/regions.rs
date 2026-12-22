@@ -11,6 +11,9 @@
 //! - food sources change by: growth × (1 − how full they are) − what's eaten
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
 //!
+//! Each region is either loaded or not: one that's only partly loaded is two, beside each other. On loaded land, animals are
+//! real, and set out for better regions by the same rule. See `parts`, `real` and `fares`.
+//!
 //! That's the same for all of them, but deer and geese go in herds instead: see `herds`. Only where those go is left to
 //! chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the water that
 //! touches it.
@@ -20,6 +23,7 @@ pub mod herds;
 mod kept;
 pub(crate) mod kinds;
 mod lie;
+mod parts;
 pub mod real;
 pub mod record;
 
@@ -33,6 +37,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// How wide the squares are, in chunks.
@@ -68,7 +73,7 @@ pub struct Region {
     pub swims: bool,
     /// How many chunks it has.
     pub size: u32,
-    /// How much of each food source there can be, in kcal.
+    /// How much of each food source there can be on what isn't loaded of it, in kcal.
     full: [f32; FOOD],
     /// How much there is of each food source, in kcal, and how many of each kind of animal.
     has: [f32; ALL],
@@ -105,6 +110,8 @@ pub struct Regions {
     steps: usize,
     /// The chunks that are loaded: see `real`.
     real: HashSet<usize>,
+    /// The loaded parts of `all`, which has the rest.
+    loaded: BTreeMap<usize, parts::Loaded>,
     /// The first chunk of each of `all`. If its water is only the nth in every chunk it has, that many worlds of chunks are
     /// added to it.
     firsts: Vec<u32>,
@@ -283,6 +290,7 @@ impl Regions {
             day: 0,
             steps: 0,
             real: HashSet::default(),
+            loaded: BTreeMap::new(),
             firsts: Vec::new(),
             tallies: vec![Tally::none(); BANDS],
         }
@@ -364,7 +372,7 @@ impl Regions {
         let squares = CHUNKS / SIDE;
         let mut land = vec![Vec::new(); (squares * squares) as usize];
         for (i, region) in self.all.iter().enumerate().filter(|(_, r)| !r.swims) {
-            land[region.square].push((i as u32, (region.size / SIDE as u32).max(1)));
+            land[region.square].push((i as u32, parts::wide(region.size)));
         }
         for (i, region) in self.all.iter_mut().enumerate().filter(|(_, r)| !r.swims) {
             let (x, z) = (region.square as i32 % squares, region.square as i32 / squares);
@@ -391,6 +399,10 @@ impl Regions {
 
     /// Players changed where animals can go. Those there stay about where they are.
     pub fn change(&mut self, ways: Ways) {
+        // It's split anew after that.
+        let mut real: Vec<_> = self.real.iter().copied().collect();
+        real.sort_unstable();
+        real.iter().for_each(|&i| self.unload(chunk(i), []));
         let was = std::mem::take(&mut self.all);
         let (was_of, was_more) = (std::mem::take(&mut self.of_chunk), std::mem::take(&mut self.more_waters));
         let were = self.ways.clone();
@@ -451,6 +463,7 @@ impl Regions {
         }
         let now: Vec<_> = now.into_iter().map(|n| n.1).collect();
         self.keep_herds(&now);
+        real.into_iter().for_each(|i| self.note_loaded(i));
     }
 
     /// The region that a chunk is part of.
@@ -478,7 +491,7 @@ impl Regions {
     /// What it takes to work out what happens in one of the `STEPS` of a day, up to this time. That takes a while, so it's
     /// done elsewhere, and what becomes of it is for `pass_step`.
     pub(crate) fn next_step(&self, time: f64) -> Step {
-        Step { time, all: self.all.clone(), grows: self.grows.clone() }
+        Step { time, all: self.all_out(), grows: self.grows.clone() }
     }
 
     /// Let that step pass. What real animals did since it was begun counts too.
@@ -486,6 +499,12 @@ impl Regions {
         for (region, more) in self.all.iter_mut().zip(more) {
             // Some that were eaten or left in it may have become real meanwhile.
             region.has.iter_mut().zip(more).for_each(|(has, more)| *has = (*has + more).max(0.0));
+            // Or it loaded.
+            region.has.iter_mut().zip(region.full).for_each(|(has, full)| *has = has.min(full));
+        }
+        let day = (time.rem_euclid(YEAR) / DAY) as usize % YEAR_DAYS;
+        for (&region, here) in &mut self.loaded {
+            here.grow(self.grows[self.all[region].row()][day]);
         }
         self.steps += 1;
         if self.steps.is_multiple_of(STEPS) {
@@ -564,8 +583,8 @@ fn fish_from_land(all: &mut [Region], ate: bool) {
             continue;
         }
         let waters = std::mem::take(&mut all[i].waters);
-        let size = all[i].size as f32;
-        let share = size / (size + waters.iter().map(|&w| all[w as usize].size as f32).sum::<f32>());
+        let size = all[i].out() as f32;
+        let share = size / (size + waters.iter().map(|&w| all[w as usize].out() as f32).sum::<f32>()).max(1.0);
         for fish in (0..KINDS.len()).filter(|k| KINDS[*k].goes == Goes::Swims) {
             let there: f32 = waters.iter().map(|&w| all[w as usize].has[FOOD + fish]).sum();
             if ate {
@@ -647,9 +666,7 @@ impl Region {
             if kind.flows == 0.0 || !self.suits(k) || self.count(k) <= 0.0 {
                 continue;
             }
-            let share = |(to, long): (u32, u32)| {
-                kind.flows * long as f32 / self.size as f32 * (good[to as usize][k] - good[from][k]).max(0.0) * STEP
-            };
+            let share = |(to, long): (u32, u32)| leaves(k, long, self.out(), good[to as usize][k] - good[from][k]);
             // No more leave than there are.
             let most = self.ways(k).iter().map(|b| share(*b)).sum::<f32>().max(1.0);
             let leave = |b: &(u32, u32)| (from, b.0 as usize, FOOD + k, self.count(k) * share(*b) / most);
@@ -697,12 +714,17 @@ impl Region {
 
     /// How much there is of a food source or a kind of animal, per chunk. Less than one animal is none.
     fn per_chunk(&self, what: usize) -> f32 {
-        if what >= FOOD && self.has[what] < 1.0 { 0.0 } else { self.has[what] / self.spread(what) }
+        if what >= FOOD && self.has[what] < 1.0 { 0.0 } else { self.has[what] / self.spread() }
     }
 
-    /// Over how many chunks that is: loaded ones have none of its animals.
-    fn spread(&self, what: usize) -> f32 {
-        if what >= FOOD { (self.size - self.real).max(1) as f32 } else { self.size as f32 }
+    /// How many of its chunks aren't loaded.
+    fn out(&self) -> u32 {
+        self.size.saturating_sub(self.real)
+    }
+
+    /// Over how many chunks what's in it is.
+    fn spread(&self) -> f32 {
+        self.out().max(1) as f32
     }
 
     /// How much one of a kind finds to eat in a day here, in kcal.
@@ -733,7 +755,7 @@ impl Region {
         let before = self.has;
         let appetites: [f32; KINDS.len()] = std::array::from_fn(|k| if self.suits(k) { self.appetite(k) } else { 0.0 });
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
-            self.has[food] += full / GROWS_BACK * grows * (1.0 - before[food] / full) * STEP;
+            self.has[food] += regrown(full, before[food], grows);
         }
         for (k, kind) in KINDS.iter().enumerate() {
             if !self.suits(k) {
@@ -746,8 +768,7 @@ impl Region {
             for (what, well) in kind.meals() {
                 let there = if what >= FOOD && before[what] < 1.0 { 0.0 } else { before[what] };
                 // There's no more than that.
-                let eaten =
-                    (well * there / self.spread(what) * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
+                let eaten = (well * there / self.spread() * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
                 ate += eaten * kcal(what);
                 tally.ate[k][what] += f64::from(eaten * kcal(what));
@@ -757,6 +778,17 @@ impl Region {
             *if more > 0.0 { &mut tally.grew[k] } else { &mut tally.starved[k] } += f64::from(more.abs());
         }
     }
+}
+
+/// How much of a food source grows back in a step, where things grow this well.
+fn regrown(full: f32, has: f32, grows: f32) -> f32 {
+    full / GROWS_BACK * grows * (1.0 - has / full) * STEP
+}
+
+/// Which share of a kind leaves for a region that's better by so much in a step, from one of so many chunks, over a border
+/// that's so many chunks long.
+fn leaves(kind: usize, long: u32, size: u32, better: f32) -> f32 {
+    KINDS[kind].flows * long as f32 / size.max(1) as f32 * better.max(0.0) * STEP
 }
 
 /// How much of a food source there can be in a chunk where it grows best, in kcal.

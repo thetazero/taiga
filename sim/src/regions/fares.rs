@@ -1,10 +1,11 @@
-//! How real animals fare by the same rules as numbers: how many are born, and who goes to a better region. For
-//! that, those in a region that are real and those that are numbers count alike.
+//! How real animals fare by the same rules as numbers: how many are born, and who goes to a better region. The loaded part of
+//! a region is one of its own for that: see `parts`.
 
 use super::herds::{is_in_herds, middle};
-use super::kinds::{BAT, FOOD, Food, KINDS};
-use super::real::{number, swims};
-use super::{Region, Regions, SIDE, STEP, index, most};
+use super::kinds::{BAT, Food, KINDS};
+use super::parts::{Borders, Part};
+use super::real::number;
+use super::{Region, Regions, SIDE, index, leaves, most};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::ChunkPos;
@@ -13,17 +14,27 @@ use crate::hash::HashMap;
 /// How far off a region beside one's own is looked for, in chunks.
 const FAR: i32 = 2 * SIDE;
 
-/// How good some regions are for each kind, and how much more of them there'd be in a day for each there is.
+/// How good some parts of regions are for each kind, and how much more of them there'd be in a day for each there is.
 #[derive(Default)]
-pub struct Fares(HashMap<usize, Fare>);
+pub struct Fares {
+    all: HashMap<Part, Fare>,
+    pub(super) borders: Borders,
+}
 
 struct Fare {
     good: [f32; KINDS.len()],
     feeds: [f32; KINDS.len()],
 }
 
+impl Fares {
+    /// How much better it is for a kind in one part than in another, if that's known.
+    pub(super) fn better(&self, kind: usize, from: Part, to: Part) -> Option<f32> {
+        Some(self.all.get(&to)?.good[kind] - self.all.get(&from)?.good[kind])
+    }
+}
+
 impl Regions {
-    /// How those in regions with real animals fare, and in those beside them. Each is told by its kind, where it is, and how
+    /// How those on loaded land fare, and those in what's beside it. Each real one is told by its kind, where it is, and how
     /// much of a grown one it is.
     pub fn fares(&self, real: impl Iterator<Item = (Kind, Flat, f32)>) -> Fares {
         let mut here: HashMap<usize, [f32; KINDS.len()]> = HashMap::default();
@@ -34,79 +45,68 @@ impl Regions {
         }
         let beside =
             |i: &usize| [&self.all[*i].beside, &self.all[*i].around].into_iter().flatten().map(|b| b.0 as usize);
-        let mut all: Vec<usize> = here.keys().flat_map(|i| beside(i).chain([*i])).collect();
+        let mut all: Vec<usize> = self.loaded.keys().flat_map(|i| beside(i).chain([*i])).collect();
         all.sort_unstable();
         all.dedup();
-        let fare = |i: usize| {
-            let region = self.whole(i, &here);
+        let count = |(region, is_loaded): Part, k: usize| match is_loaded {
+            true => here.get(&region).map_or(0.0, |here| here[k]),
+            false => self.all[region].count(k),
+        };
+        let fare = |part: Part| {
+            let region = self.part(part, count);
             let of = |rate: fn(&Region, usize) -> f32| {
                 std::array::from_fn(|k| if region.suits(k) { rate(&region, k) } else { 0.0 })
             };
-            (i, Fare { good: of(Region::good), feeds: of(Region::feeds) })
+            (part, Fare { good: of(Region::good), feeds: of(Region::feeds) })
         };
-        Fares(all.into_iter().map(fare).collect())
+        let parts = all.into_iter().flat_map(|i| [(i, false), (i, true)]).filter(|part| self.size_of(*part) > 0);
+        Fares { all: parts.map(fare).collect(), borders: self.borders() }
     }
 
-    /// A region as if all in it were numbers.
-    fn whole(&self, i: usize, real: &HashMap<usize, [f32; KINDS.len()]>) -> Region {
-        let count = |i: usize, k: usize| self.all[i].count(k) + real.get(&i).map_or(0.0, |real| real[k]);
-        let mut region = self.all[i].clone();
-        region.real = 0;
-        let waters = region.waters.iter().map(|&w| w as usize);
-        let size = region.size as f32;
-        let share = size / (size + waters.clone().map(|w| self.all[w].size as f32).sum::<f32>());
-        for k in 0..KINDS.len() {
-            region.has[FOOD + k] = match region.suits(k) {
-                true => count(i, k),
-                // As in `fish_from_land`.
-                false if swims(k) => share * waters.clone().map(|w| count(w, k)).sum::<f32>(),
-                false => 0.0,
-            };
-        }
-        region
+    /// The part of a region that one of a kind is in at a place.
+    fn part_here(&self, kind: usize, at: Flat) -> Option<Part> {
+        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
+        Some(self.part_at(self.region_here(kind, at)?, pos))
     }
 
     /// How much more of a kind there'd be in a day where one is, for each there is: less than 0 if there's too little to eat.
     pub(crate) fn grows(&self, fares: &Fares, kind: Kind, at: Flat) -> Option<f32> {
         let kind = number(kind)?;
-        let region = self.region_here(kind, at)?;
-        Some(fares.0.get(&region).map_or_else(|| self.all[region].feeds(kind), |fare| fare.feeds[kind]))
+        let part = self.part_here(kind, at)?;
+        Some(fares.all.get(&part).map_or_else(|| self.part(part, |_, _| 0.0).feeds(kind), |fare| fare.feeds[kind]))
     }
 
-    /// Where one goes that leaves for a better region in a step, if it does: as many do as in `Region::leave`.
+    /// Where one on loaded land goes that leaves for a better region in a step, if it does: as many do as in
+    /// `Region::leave`.
     pub(crate) fn sets_out(&mut self, fares: &Fares, kind: Kind, at: Flat) -> Option<Flat> {
         // Herds go together, and nothing walks from one cave to another.
         let kind = number(kind).filter(|k| !is_in_herds(*k) && *k < BAT)?;
-        let from = self.region_here(kind, at)?;
-        let mut left = self.random.next();
-        let region = &self.all[from];
-        let good = |i: usize| fares.0.get(&i).map_or(f32::NEG_INFINITY, |fare| fare.good[kind]);
-        let share = |long: u32, to: usize| {
-            KINDS[kind].flows * long as f32 / region.size as f32 * (good(to) - good(from)).max(0.0) * STEP
-        };
-        let to = region.ways(kind).iter().map(|b| (b.0 as usize, share(b.1, b.0 as usize)));
-        let to = to.filter(|to| to.1 > 0.0).find(|to| {
-            left -= to.1;
+        let from = self.part_here(kind, at).filter(|part| part.1)?;
+        let (size, mut left) = (self.size_of(from), self.random.next());
+        let ways = self.ways_from(&fares.borders, kind, from.0);
+        let (to, _) = ways.into_iter().find(|(to, long)| {
+            left -= leaves(kind, *long, size, fares.better(kind, from, *to).unwrap_or(0.0));
             left < 0.0
         })?;
-        self.nearest_in(kind, to.0, at)
+        self.place_in(&fares.borders, kind, from.0, to, at)
     }
 
-    /// Whether it's still better there than where one is that's on its way.
-    pub(crate) fn goes_on(&self, fares: &Fares, kind: Kind, at: Flat, to: Flat) -> bool {
-        let region = |at: Flat| number(kind).and_then(|k| self.region_here(k, at).map(|region| (k, region)));
-        let Some(((kind, from), (_, to))) = region(at).zip(region(to)) else { return false };
-        let good = |i: usize| fares.0.get(&i).map(|fare| fare.good[kind]);
-        from != to && good(from).zip(good(to)).is_some_and(|(from, to)| to > from)
+    /// Where one that's on its way goes from here on, if it's still better there. Something may be in its way, so it doesn't
+    /// always go to the same place.
+    pub(crate) fn goes_on(&mut self, fares: &Fares, kind: Kind, at: Flat, to: Flat) -> Option<Flat> {
+        let kind = number(kind)?;
+        let (from, there) = (self.part_here(kind, at)?, self.part_here(kind, to)?);
+        fares.better(kind, from, there).filter(|better| *better > 0.0 && from != there)?;
+        self.place_in(&fares.borders, kind, from.0, there, at)
     }
 
-    /// The middle of the nearest chunk of a region that one can be in the middle of.
-    fn nearest_in(&self, kind: usize, region: usize, at: Flat) -> Option<Flat> {
+    /// The middle of the nearest chunk of a part that one can be in the middle of.
+    pub(super) fn nearest_in(&self, kind: usize, part: Part, at: Flat) -> Option<Flat> {
         let from = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
         let all = (-FAR..=FAR).flat_map(|x| (-FAR..=FAR).map(move |z| (x, z)));
         let mut all: Vec<_> = all.map(|(x, z)| (x * x + z * z, index(from.x + x, from.z + z))).collect();
         all.sort_unstable();
-        all.into_iter().map(|(_, i)| middle(i)).find(|at| self.region_here(kind, *at) == Some(region))
+        all.into_iter().map(|(_, i)| middle(i)).find(|at| self.part_here(kind, *at) == Some(part))
     }
 
     /// How much of a food there can be on all loaded land together, in kcal.
@@ -118,7 +118,8 @@ impl Regions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::kinds::HARE;
+    use super::super::kinds::{FOOD, HARE};
+    use super::super::real::Head;
     use super::*;
     use crate::regions::GOOD_LAND;
 
@@ -126,11 +127,12 @@ mod tests {
         Flat::new(100.0, 100.0)
     }
 
-    /// Good land, with so much of all food left where hares are, and all of it beside that.
+    /// Good land, of which some is loaded where hares are, with so much of all food left there, and all of it elsewhere.
     fn world(left: f32) -> Regions {
         let mut world = GOOD_LAND.clone();
-        let here = world.region_here(HARE, here()).unwrap();
-        world.all[here].has[..FOOD].iter_mut().for_each(|food| *food *= left);
+        (0..10).for_each(|x| (0..10).for_each(|z| _ = world.load(ChunkPos { x, z }, |_| false)));
+        let region = world.region_here(HARE, here()).unwrap();
+        (0..FOOD).for_each(|food| world.loaded.get_mut(&region).unwrap().set_share(food, left));
         world
     }
 
@@ -153,7 +155,7 @@ mod tests {
             let mut world = world(left);
             let fares = world.fares(hares(5));
             let to: Vec<_> = (0..20_000).filter_map(|_| world.sets_out(&fares, Kind::Hare, here())).collect();
-            assert!(to.iter().all(|to| world.goes_on(&fares, Kind::Hare, here(), *to)));
+            assert!(to.iter().all(|to| world.goes_on(&fares, Kind::Hare, here(), *to).is_some()));
             to.len()
         };
         assert_eq!(go(1.0), 0);
@@ -168,5 +170,44 @@ mod tests {
             world.grows(&world.fares(real), Kind::Wolf, here()).unwrap()
         };
         assert!(grows(0) < 0.0 && grows(1000) > 0.0);
+    }
+
+    /// How many hares walk off loaded land in a day, and how many come, with so much food left on it and elsewhere.
+    fn cross(here_left: f32, there_left: f32) -> [usize; 2] {
+        let mut world = world(here_left);
+        world.all[0].has[..FOOD].iter_mut().for_each(|food| *food *= there_left);
+        world.all[0].set_count(HARE, 600.0);
+        let fares = world.fares(hares(200));
+        let mut count = [0; 2];
+        for _ in 0..80 {
+            let off: Vec<_> = (0..200).filter_map(|_| world.sets_out(&fares, Kind::Hare, here())).collect();
+            assert!(off.iter().all(|to| !world.is_real(ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32))));
+            let came: Vec<Head> = world.arrivals(&fares, |_, _| true);
+            (count[0], count[1]) = (count[0] + off.len(), count[1] + came.len());
+            // As many as before are there each time.
+            world.all[0].set_count(HARE, 600.0);
+        }
+        count
+    }
+
+    #[test]
+    fn they_only_cross_the_edge_of_loaded_land_to_where_its_better() {
+        let [off, came] = cross(0.05, 0.6);
+        assert!(off > 20 && came == 0, "it's eaten bare: {off} {came}");
+        let [off, came] = cross(0.6, 0.05);
+        assert!(off == 0 && came > 20, "there's more to eat: {off} {came}");
+    }
+
+    #[test]
+    fn one_in_whose_way_something_is_tries_another_way_off() {
+        let mut world = world(0.0);
+        let fares = world.fares(hares(200));
+        let at = Flat::new(9.5 * 16.0, 5.5 * 16.0);
+        let to = middle(index(10, 5));
+        let tried = (0..40).map(|_| world.goes_on(&fares, Kind::Hare, at, to).unwrap());
+        let mut tried: Vec<_> = tried.map(|to| (to.z.raw() / 16.0) as i32).collect();
+        tried.sort_unstable();
+        tried.dedup();
+        assert_eq!(tried, [4, 5, 6]);
     }
 }

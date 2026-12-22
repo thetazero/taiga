@@ -2,10 +2,11 @@
 //! what lives in its region is real, and once it unloads, those in it are numbers again. So whoever was killed is missing,
 //! and whoever was born is there too.
 //!
-//! What grows on loaded land is still part of its region, and real animals tell what they eat of it.
+//! Real animals tell what they eat of what grows on loaded land.
 
+use super::fares::Fares;
 use super::herds::Herd;
-use super::kinds::{BAT, FOOD, Food, Goes, KINDS};
+use super::kinds::{FOOD, Food, Goes, KINDS};
 use super::{CHUNKS, Regions, SIDE, STEPS, chunk, herds, index};
 use crate::Flat;
 use crate::animals::Kind;
@@ -14,7 +15,6 @@ use crate::dragons::Ground;
 use crate::forage::Plant;
 use crate::ways::MOST;
 use glam::Vec2;
-use std::f32::consts::PI;
 use std::sync::LazyLock;
 
 /// What ice dragons hunt.
@@ -53,11 +53,6 @@ const PASSING: f32 = 0.01;
 const NEAR: i32 = 12;
 /// At how many places a herd comes to loaded land.
 const COMES_AT: usize = 4;
-/// How far animals wander in a step of `Regions`, in blocks, so how many cross the edge of loaded land.
-const WANDERS: f32 = 40.0;
-/// How many of those in a chunk that is that cross one side of it in a step.
-const CROSSES: f32 = WANDERS / PI / SIZE as f32;
-
 /// Which of `KINDS` a kind is. Ice dragons and frost walkers aren't among them.
 pub fn number(kind: Kind) -> Option<usize> {
     REAL.iter().position(|k| *k == kind)
@@ -146,19 +141,6 @@ impl Regions {
         number(kind).is_none_or(|kind| !swims(kind) || self.region_here(kind, a) == self.region_here(kind, b))
     }
 
-    /// The regions that those that walk or swim get from in one chunk to the one beside it, and those they get to there.
-    fn crossings(&self, swims: bool, from: usize, to: usize) -> Vec<(usize, usize)> {
-        let waters = (0..MOST as u8).map_while(|water| Some((self.region_of(swims, (from, water))?, water)));
-        let crossings = waters.flat_map(|(region, water)| {
-            let there = super::spots_beside(&self.ways, swims, (from, water)).filter(|spot| spot.0 == to);
-            there.filter_map(move |spot| Some((region, self.region_of(swims, spot)?)))
-        });
-        let mut crossings: Vec<_> = crossings.collect();
-        crossings.sort_unstable();
-        crossings.dedup();
-        crossings
-    }
-
     /// Whether what's in a chunk is real.
     pub fn is_real(&self, pos: ChunkPos) -> bool {
         self.real.contains(&index(pos.x, pos.z))
@@ -166,14 +148,7 @@ impl Regions {
 
     /// Note that a chunk is part of the numbers, or isn't.
     fn count_chunk(&mut self, i: usize, real: bool, likes: &[f32; KINDS.len()]) {
-        for n in 0..=MOST as u8 {
-            // The land, and then each water.
-            let (swims, water) = (n > 0, n.saturating_sub(1));
-            let Some(region) = self.region_of(swims, (i, water)) else { if swims { break } else { continue } };
-            // Each only once.
-            if (0..water).any(|w| self.region_of(swims, (i, w)) == Some(region)) {
-                continue;
-            }
+        for region in self.all_in(i) {
             for kind in 0..KINDS.len() {
                 if self.all[region].suits(kind) {
                     self.all[region].room[kind] += if real { -likes[kind] } else { likes[kind] };
@@ -181,6 +156,14 @@ impl Regions {
             }
             let chunks = &mut self.all[region].real;
             *chunks = if real { *chunks + 1 } else { chunks.saturating_sub(1) };
+        }
+    }
+
+    /// A chunk is loaded from now on.
+    pub(super) fn note_loaded(&mut self, i: usize) {
+        if self.real.insert(i) {
+            self.count_chunk(i, true, &self.all_likes(i));
+            self.move_food(i, true);
         }
     }
 
@@ -235,8 +218,7 @@ impl Regions {
                 self.take(kind, region, (i, region), count, &mut heads);
             }
         }
-        self.real.insert(i);
-        self.count_chunk(i, true, &self.all_likes(i));
+        self.note_loaded(i);
         heads
     }
 
@@ -263,7 +245,7 @@ impl Regions {
     }
 
     /// Somewhere in the part of a chunk that a region has.
-    fn somewhere_in(&mut self, kind: usize, (i, region): (usize, usize)) -> Flat {
+    pub(super) fn somewhere_in(&mut self, kind: usize, (i, region): (usize, usize)) -> Flat {
         let corner = chunk(i);
         let mut in_it = Vec2::new(self.random.next(), self.random.next()) * SIZE as f32;
         if swims(kind) && self.ways.waters(corner) > 1 {
@@ -407,6 +389,7 @@ impl Regions {
         let i = index(pos.x, pos.z);
         if self.real.remove(&i) {
             self.count_chunk(i, false, &self.all_likes(i));
+            self.move_food(i, false);
         }
         heads.into_iter().for_each(|head| self.leave(head));
     }
@@ -451,29 +434,24 @@ impl Regions {
         chunks.map(in_chunk).sum()
     }
 
-    /// Those that come from other land to the edge of what's loaded in a step of `Regions`: as many as would leave it if
-    /// there were as many there.
-    pub fn arrivals(&mut self, is_it: impl Fn(Kind, ChunkPos) -> bool) -> Vec<Head> {
+    /// Those that come to loaded land in a step of `Regions`: herds, and those that leave for it as it's better there, as
+    /// many as in `Region::leave`.
+    pub(crate) fn arrivals(&mut self, fares: &Fares, is_it: impl Fn(Kind, ChunkPos) -> bool) -> Vec<Head> {
         let mut heads = Vec::new();
         let mut real: Vec<_> = self.real.iter().copied().collect();
         real.sort_unstable();
         self.bring_herds(&real, &is_it, &mut heads);
         let goes_alone = |k: &usize, i: usize| !herds::is_in_herds(*k) && is_it(REAL[*k], chunk(i));
-        for &i in &real {
-            for from in super::beside(i) {
-                if self.real.contains(&from) {
+        for kind in 0..KINDS.len() {
+            for (to, from, long, chunks) in self.ways_in(&fares.borders, kind) {
+                let Some(better) = fares.better(kind, (from, false), (to, true)).filter(|better| *better > 0.0) else {
                     continue;
-                }
-                let crossings = [false, true].map(|swims| self.crossings(swims, from, i));
-                // Nothing walks from one cave to another.
-                let kinds = (0..KINDS.len()).filter(|k| *k < BAT && goes_alone(k, i));
-                let all = kinds.flat_map(|k| crossings[usize::from(swims(k))].iter().map(move |c| (k, *c)));
-                for (kind, (region, to)) in all {
-                    let share = self.likes(kind, from) / self.all[region].room[kind].max(PASSING);
-                    // How many there are in that chunk, and how many of those cross one side of it.
-                    let about = self.all[region].count(kind) * share.min(1.0) * CROSSES;
-                    let count = whole(about, self.random.next());
-                    self.take(kind, region, (i, to), count, &mut heads);
+                };
+                let share = super::leaves(kind, long, self.size_of((from, false)), better).min(1.0);
+                let i = chunks[(self.random.next() * chunks.len() as f32) as usize];
+                let count = whole(self.all[from].count(kind) * share, self.random.next());
+                if goes_alone(&kind, i) {
+                    self.take(kind, from, (i, to), count, &mut heads);
                 }
             }
         }
@@ -490,49 +468,22 @@ impl Regions {
         heads
     }
 
-    /// The chunks beside one that's at the edge of loaded land where it gets off it, and which region it's in there.
-    fn ways_off(&self, kind: usize, at: Flat) -> Vec<(usize, usize)> {
-        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-        let i = index(pos.x, pos.z);
-        let Some(region) = self.region_here(kind, at).filter(|_| self.real.contains(&i)) else { return Vec::new() };
-        let sides = super::beside(i).into_iter().filter(|to| !self.real.contains(to));
-        let way = |to| self.crossings(swims(kind), i, to).into_iter().find(|c| c.0 == region).map(|c| (to, c.1));
-        sides.filter_map(way).collect()
-    }
-
-    /// Where one goes that wanders off loaded land in a step, if it does: as many do as in `arrivals`, or loaded land would
-    /// fill up.
-    pub(crate) fn wanders_off(&mut self, kind: Kind, at: Flat) -> Option<Flat> {
-        let kind = number(kind).filter(|k| !herds::is_in_herds(*k) && *k < BAT)?;
-        let way = self.ways_off(kind, at).into_iter().find(|_| self.random.next() < CROSSES)?;
-        Some(self.somewhere_in(kind, way))
-    }
-
-    /// Where one goes now that was to get off loaded land by now, but is still at its edge. If it turned back, fewer would
-    /// get off than come. But something may be in its way, so it tries elsewhere.
-    pub(crate) fn tries_again(&mut self, kind: Kind, at: Flat, to: Flat) -> Option<Flat> {
-        let kind = number(kind)?;
-        let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
-        let ways = self.ways_off(kind, at);
-        ways.iter().find(|way| way.0 == index(to.x, to.z))?;
-        let way = ways[(self.random.next() * ways.len() as f32) as usize];
-        Some(self.somewhere_in(kind, way))
-    }
-
     /// Real animals ate so much of what grows in a chunk, in kcal.
     pub fn eaten(&mut self, pos: ChunkPos, food: Food, kcal: f32) {
-        if let Some(region) = self.at(pos, super::FOODS[food as usize].2) {
-            region.has[food as usize] = (region.has[food as usize] - kcal).max(0.0);
-        }
+        let i = index(pos.x, pos.z);
+        let Some(region) = self.region_of(super::FOODS[food as usize].2, (i, 0)) else { return };
+        let here = self.loaded.get_mut(&region).filter(|_| self.real.contains(&i));
+        let has = here.map_or(&mut self.all[region].has[food as usize], |here| &mut here.has[food as usize]);
+        *has = (*has - kcal).max(0.0);
     }
 
     /// How much is left of a food where a chunk is, of all that there can be, 0 to 1. It isn't known where none of it is
     /// counted, as in ponds.
     pub fn left(&self, pos: ChunkPos, food: Food) -> Option<f32> {
-        let swims = super::FOODS[food as usize].2;
-        let region = self.all.get(self.of_chunk[usize::from(swims)][index(pos.x, pos.z)] as usize)?;
-        let full = region.full[food as usize];
-        (full > 0.0).then(|| (region.has[food as usize] / full).clamp(0.0, 1.0))
+        let region = self.region_of(super::FOODS[food as usize].2, (index(pos.x, pos.z), 0))?;
+        let part = self.part(self.part_at(region, pos), |_, _| 0.0);
+        let full = part.full[food as usize];
+        (full > 0.0).then(|| (part.has[food as usize] / full).clamp(0.0, 1.0))
     }
 }
 
@@ -595,45 +546,6 @@ mod tests {
         assert!(half().all(|p| world.load(p, |_| true).is_empty()), "they're real already");
         real.into_iter().for_each(|(p, heads)| world.unload(p, heads));
         assert!((world.count(HARE) - 60.7).abs() < 0.01);
-    }
-
-    #[test]
-    fn one_that_didnt_get_off_loaded_land_tries_another_way() {
-        let mut world = GOOD_LAND.clone();
-        world.load(pos(5, 5), |_| false);
-        let at = Flat::new(5.5 * SIZE as f32, 5.5 * SIZE as f32);
-        let to = |x, z| herds::middle(index(x, z));
-        let mut tried: Vec<_> = (0..40).map(|_| world.tries_again(Kind::Hare, at, to(6, 5)).unwrap()).collect();
-        tried.iter_mut().for_each(|p| *p = herds::middle(index((p.x.raw() / 16.0) as i32, (p.z.raw() / 16.0) as i32)));
-        assert!([(6, 5), (4, 5), (5, 6), (5, 4)].iter().all(|(x, z)| tried.contains(&to(*x, *z))));
-        // Not once that's loaded too, or if it was going somewhere else.
-        assert_eq!(world.tries_again(Kind::Hare, at, to(9, 5)), None);
-        world.load(pos(6, 5), |_| false);
-        assert_eq!(world.tries_again(Kind::Hare, at, to(6, 5)), None);
-    }
-
-    #[test]
-    fn as_many_wander_off_loaded_land_as_onto_it() {
-        let mut world = world(HARE, 400.0);
-        // The west half, so that they cross where it ends.
-        let half: Vec<_> = square().filter(|p| p.x < SIDE / 2).collect();
-        let mut real: Vec<_> = half.iter().flat_map(|p| world.load(*p, |_| true)).collect();
-        // The land around has none that could come.
-        let edge = |at: Flat| (at.x.raw() / SIZE as f32) as i32 == SIDE / 2 - 1;
-        real.retain(|h| edge(h.at));
-        let mut count = [0; 2];
-        for _ in 0..50 {
-            count[0] += real
-                .iter()
-                .filter(|h| world.wanders_off(Kind::Hare, h.at).is_some_and(|to| to.x.raw() > h.at.x.raw()))
-                .count();
-            let come = world.arrivals(|_, _| true);
-            count[1] += come.iter().filter(|h| edge(h.at)).count();
-            come.into_iter()
-                .for_each(|head| world.leave(Head { at: Flat::new((SIDE - 1) as f32 * SIZE as f32, 8.0), ..head }));
-        }
-        let [off, onto] = count.map(|c| c as f32 / 50.0);
-        assert!(off > 5.0 && (off / onto - 1.0).abs() < 0.5, "{off} {onto}");
     }
 
     #[test]
@@ -705,7 +617,7 @@ mod tests {
         square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |k| k != Kind::Deer));
         (world.herds[0].size, world.herds[0].from, world.herds[0].spot) = (100.0, index(18, 5), index(2, 5));
         world.count_herds();
-        let came = world.arrivals(|_, _| true);
+        let came = world.arrivals(&Fares::default(), |_, _| true);
         assert_eq!((came.len(), world.count(DEER)), (100, 0.0));
         let from = herds::middle(index(SIDE / 2 - 1, 5));
         assert!(came.iter().all(|h| h.at.distance(from) < 60.0), "at the edge, on that side");
@@ -741,7 +653,13 @@ mod tests {
         let mut world = world(HARE, 100.0);
         square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |_| true));
         let before = world.count(HARE);
-        let came: usize = (0..20).map(|_| world.arrivals(|_, _| true).len()).sum();
+        // Those that are left would find more there, and nobody hunts them.
+        world.at(pos(0, 0), false).unwrap().has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
+        let come = |world: &mut Regions| {
+            let fares = world.fares(std::iter::empty());
+            world.arrivals(&fares, |_, _| true).len()
+        };
+        let came: usize = (0..200).map(|_| come(&mut world)).sum();
         assert!(came > 0 && (world.count(HARE) + came as f64 - before).abs() < 0.01, "{came}");
         assert!(world.count(HARE) >= 0.0);
     }
@@ -772,7 +690,7 @@ mod tests {
         use crate::ways::tests::river;
         let mut ways = Ways::all_land();
         (2..12).for_each(|x| ways.see(pos(x, 5), &river((x == 6).then_some(7))));
-        let new = Regions::of(ways, vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let new = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
         let mut world = new.clone();
         // Only above the dam, and none below.
         world.at(pos(11, 5), true).unwrap().set_count(PERCH, 60.0);
@@ -795,7 +713,10 @@ mod tests {
         assert_eq!(sides(&mut world), [0.0, 60.0]);
         // Others don't come through it either.
         let near = world.load(pos(6, 5), |k| k == Kind::Perch).len() as f32;
-        let came: Vec<_> = (0..50).flat_map(|_| world.arrivals(|k, _| k == Kind::Perch)).collect();
+        let left = world.region_of(true, (index(7, 5), 0)).unwrap();
+        world.all[left].has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
+        let fares = world.fares(std::iter::empty());
+        let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, |k, _| k == Kind::Perch)).collect();
         assert!(!came.is_empty() && came.iter().all(|f| f.at.x.floor() as i32 > dam as i32));
         assert_eq!(sides(&mut world), [0.0, 60.0 - near - came.len() as f32]);
     }

@@ -272,9 +272,9 @@ impl Regions {
 
     /// Which region beside this one is the best for a kind, if there'd be fewer of them each day here and it's better there.
     fn better(&self, kind: usize, here: usize) -> Option<u32> {
-        let good = |r: u32| self.all[r as usize].good(kind);
+        let good = |r: u32| self.whole(r as usize).good(kind);
         let best = self.all[here].ways(kind).iter().map(|b| b.0).max_by(|a, b| good(*a).total_cmp(&good(*b)))?;
-        let here = self.all[here].good(kind);
+        let here = good(here as u32);
         (here < 0.0 && good(best) > here).then_some(best)
     }
 
