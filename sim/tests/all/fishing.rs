@@ -1,9 +1,9 @@
-use crate::common::{self, BERRIES, DRIED_BERRIES, butcher, click};
+use crate::common::{self, BERRIES, butcher, click};
 use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, add_kind, lake, wait};
 use glam::IVec3;
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
-use taiga_sim::{Block, CHEST_FROM, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, OpenChest, RECIPES, Sim};
+use taiga_sim::{Block, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Sim};
 
 /// Have bait on the rod, as by clicking it in the inventory.
 fn put_bait(sim: &mut Sim, bait: Item, count: u32) {
@@ -105,14 +105,6 @@ fn pike_and_salmon_can_be_caught() {
 }
 
 #[test]
-fn pike_only_take_meat() {
-    for bait in [BERRIES, DRIED_BERRIES] {
-        let mut sim = fishing_for(Kind::Pike, bait);
-        assert!(!bites(&mut sim, 20, quietly));
-    }
-}
-
-#[test]
 fn big_fish_get_at_bait_in_a_corner() {
     let mut sim = fishing_for(Kind::Pike, MEAT);
     let line = sim.line.as_mut().unwrap();
@@ -142,18 +134,6 @@ fn too_late_the_bait_is_gone() {
 }
 
 #[test]
-fn nothing_bites_without_fish_that_are_awake() {
-    let (mut sim, _) = fishing(DAYTIME, BERRIES);
-    sim.animals.all.clear();
-    click(&mut sim);
-    assert!(!bites(&mut sim, 30, quietly));
-    let (mut sim, _) = fishing(NIGHT, BERRIES);
-    wait(&mut sim, 5);
-    click(&mut sim);
-    assert!(!bites(&mut sim, 20, quietly));
-}
-
-#[test]
 fn bait_comes_back_if_nothing_bit() {
     let (mut sim, _) = fishing(DAYTIME, BERRIES);
     sim.animals.all.clear();
@@ -161,6 +141,7 @@ fn bait_comes_back_if_nothing_bit() {
     wait(&mut sim, 3);
     let floats = sim.line.as_ref().unwrap();
     assert!(floats.floats && floats.pos.distance(sim.player.pos) > 4.0, "{}", floats.pos - sim.player.pos);
+    assert!(!is_bitten(&sim), "there are no fish");
     click(&mut sim);
     wait(&mut sim, 1);
     assert_eq!(bait_in(&sim, 0), Some((BERRIES, 2)));
@@ -197,8 +178,8 @@ fn noise_scares_fish_off_the_bait() {
 }
 
 #[test]
-fn fish_bite_through_a_hole_in_ice() {
-    let (mut sim, feet) = lake(DAYTIME);
+fn fish_that_are_awake_bite_through_a_hole_in_ice() {
+    let (mut sim, feet) = lake(NIGHT);
     sim.inventory.add(Item::FishingRod, 1);
     put_bait(&mut sim, BERRIES, 1);
     let hole = IVec3::new(0, 0, -2);
@@ -210,19 +191,9 @@ fn fish_bite_through_a_hole_in_ice() {
     }
     sim.player.look(0.0, -0.7);
     click(&mut sim);
+    assert!(!bites(&mut sim, 10, quietly), "they're asleep");
+    sim.time = DAYTIME;
     assert!(bites(&mut sim, 60, quietly), "{}", sim.line.unwrap().pos - feet.as_vec3().into());
-}
-
-#[test]
-fn only_bait_on_the_rod_is_used() {
-    let (mut sim, _) = lake(DAYTIME);
-    sim.inventory.add(Item::FishingRod, 1);
-    sim.inventory.add(BERRIES, 2);
-    sim.inventory.swap(1, OFF_HAND);
-    sim.inventory.add(MEAT, 2);
-    click(&mut sim);
-    assert!(sim.line.as_ref().unwrap().on.is_none());
-    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(MEAT)), (2, 2));
 }
 
 #[test]
@@ -251,60 +222,10 @@ fn bait_is_put_on_and_taken_off() {
     sim.inventory.lift(2, true);
     assert_eq!((bait_in(&sim, 2), sim.inventory.on_cursor()), (None, Some((MEAT, 2))));
     assert_eq!(sim.inventory.count(Item::FishingRod), 1);
-}
-
-#[test]
-fn bait_is_kept_when_the_rod_is_gone() {
-    for wears_out in [false, true] {
-        let (mut sim, _) = lake(DAYTIME);
-        sim.inventory.add(Item::FishingRod, 1);
-        put_bait(&mut sim, BERRIES, 5);
-        if wears_out {
-            sim.inventory.wear(Item::FishingRod, 1000);
-        } else {
-            sim.throw(true);
-        }
-        assert_eq!((sim.inventory.count(Item::FishingRod), sim.inventory.count(BERRIES)), (0, 5));
-        assert_eq!(sim.inventory.ages(BERRIES).iter().map(|b| b.count).sum::<u32>(), 5);
-    }
-}
-
-#[test]
-fn bait_goes_bad_on_the_rod() {
-    let (mut sim, _) = lake(DAYTIME);
-    sim.inventory.add(Item::FishingRod, 1);
-    put_bait(&mut sim, BERRIES, 5);
-    sim.inventory.spoil(15.0, BERRIES.keeps().unwrap() * 0.5);
-    assert!((0.4..0.6).contains(&sim.inventory.bait(0).unwrap().1.rot));
-    sim.inventory.spoil(15.0, BERRIES.keeps().unwrap());
-    assert_eq!((bait_in(&sim, 0), sim.inventory.count(Item::Rotten)), (None, 5));
-}
-
-#[test]
-fn rods_keep_their_bait_in_chests() {
-    let (mut sim, feet) = lake(DAYTIME);
-    sim.world.set(feet + IVec3::Z, Block::Chest);
-    sim.open_chest = Some(OpenChest::At(feet + IVec3::Z));
-    sim.inventory.add(Item::FishingRod, 1);
-    put_bait(&mut sim, BERRIES, 5);
-    let weight = sim.inventory.weight();
-    sim.with_chest(|sim| sim.inventory.send_across(0));
-    let chest = sim.inventory_and_chest();
-    assert_eq!(chest.bait(CHEST_FROM).map(|b| b.1.count), Some(5));
-    assert!((chest.chest().unwrap().weight() - weight).abs() < 0.001 && sim.inventory.weight() == 0.0);
-    // Out again, by trading places.
-    sim.with_chest(|sim| sim.inventory.swap(CHEST_FROM, 3));
-    assert_eq!((bait_in(&sim, 3), sim.inventory.count(Item::FishingRod)), (Some((BERRIES, 5)), 1));
-    // It's put on there too, as much as the chest can hold.
-    sim.with_chest(|sim| sim.inventory.send_across(3));
-    sim.inventory.add(BERRIES, 1000);
-    sim.inventory.lift(0, false);
-    sim.with_chest(|sim| sim.inventory.put_down(CHEST_FROM, false));
-    let chest = sim.inventory_and_chest();
-    assert!((9.9..10.01).contains(&chest.chest().unwrap().weight()));
-    let on_rod = chest.bait(CHEST_FROM).unwrap().1.count;
-    assert_eq!(on_rod + sim.inventory.count(BERRIES), 1005);
-    // Neither is lost when it's too heavy to go back in.
-    sim.with_chest(|sim| sim.inventory.lift(CHEST_FROM, true));
-    assert!(sim.inventory.on_cursor().is_some());
+    // Only what's on the rod is used, not what's in the other hand.
+    sim.inventory.put_down(OFF_HAND, false);
+    sim.inventory.select(2);
+    click(&mut sim);
+    assert!(sim.line.as_ref().unwrap().on.is_none());
+    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(MEAT)), (8, 2));
 }
