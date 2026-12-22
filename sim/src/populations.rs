@@ -1021,17 +1021,20 @@ mod tests {
                 let all = || sim.animals.living().filter(|a| a.kind == kind);
                 let young = all().filter(|a| a.is_young()).count();
                 let eggs = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind).map(Nest::birds).sum::<usize>();
+                // Those without a place for their nest yet count as warm.
+                let nests = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind && n.place.is_none());
+                let hidden = nests.map(Nest::birds).sum::<usize>();
                 let there = |regions: &Regions| regions.count_all(number(kind).unwrap());
                 let numbers = there(sim.populations.regions().unwrap());
                 let more = numbers + (all_real(sim, kind).0 + eggs as i64) as f64 - there(nobody);
                 let (day, grown) = (sim.time / DAY, all().count() - young);
                 println!(
-                    "birds {seed} {day:.2} {what} {} {grown} {young} {eggs} {more:.2}",
+                    "birds {seed} {day:.2} {what} {} {grown} {young} {eggs} {hidden} {more:.2}",
                     kind.name().replace(' ', "_")
                 );
             }
         };
-        println!("birds seed day what kind grown young eggs more");
+        println!("birds seed day what kind grown young eggs hidden more");
         show(&sim, &nobody, "loads");
         // A step may also pass as they go somewhere.
         let mut last = sim.populations.time;
