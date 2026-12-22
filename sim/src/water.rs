@@ -19,7 +19,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{WATER_MASS, loses};
 use crate::places::Places;
-use crate::rivers::Tier;
+use crate::rivers::{STANDS, Tier};
 use crate::torus::near;
 use crate::{Block, Point, TICK, World};
 use glam::{IVec2, IVec3, Vec2, Vec3};
@@ -60,10 +60,13 @@ pub(crate) const FLOODS: f32 = 0.75;
 const SOAKS: f32 = 0.004;
 /// How full the topmost block is of water that nothing has happened to.
 pub const FULL: f32 = 0.875;
-/// And about how full that of a river is, once it flows.
-const USUAL: f32 = 0.5;
 /// From how fast on it's white, and where it's all white, in blocks per second.
 const WHITE: (f32, f32) = (1.1, 2.6);
+/// How much of it gets over each block of an edge that it stands so far above, in blocks per second.
+pub(crate) fn spills(depth: f32) -> f32 {
+    (GRAVITY * depth).sqrt() * depth
+}
+
 /// How much warmer than other water it has to be for that to matter, in degrees.
 const LUKEWARM: f32 = 0.02;
 /// How many chunks water starts to move in at a time.
@@ -950,7 +953,7 @@ impl World {
                 _ => Kind::Free,
             };
             let fill = top.map_or(0.0, |y| self.fill(IVec3::new(column.x, y, column.y)));
-            // Rivers that nothing has happened to are about this full.
+            // Rivers that nothing has happened to are as their beds were carved for.
             let is_usual = top.is_some_and(|y| !self.has_fill(IVec3::new(column.x, y, column.y)));
             // As it went when it last moved here.
             let goes = match (kind, old, top) {
@@ -959,7 +962,7 @@ impl World {
                 }
                 _ => Vec2::ZERO,
             };
-            let seen = (cells - 1).max(0) as f32 + if is_usual { USUAL } else { fill };
+            let seen = (cells - 1).max(0) as f32 + if is_usual { STANDS } else { fill };
             let water = match (kind, old) {
                 (Kind::Lake, _) => (WATER_LEVEL - floor) as f32 + FULL,
                 (Kind::Free, Some(old)) => {

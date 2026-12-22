@@ -18,7 +18,7 @@ use crate::lakes::{self, Basin, basin};
 use crate::noise::{along, hash, hash01, mix, noise_over};
 use crate::overview::share;
 use crate::torus;
-use crate::water::{PART, kept};
+use crate::water::{PART, kept, spills};
 use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
@@ -937,13 +937,16 @@ fn deep(away: f32, half: f32) -> f32 {
     (1.2 - away * 0.6).min(1.2 + half * 0.4).min(4.2)
 }
 
+/// How high rivers stand over the sills in their beds, in blocks. Beds are carved for that, and it's what they start with: with
+/// more, what's too much would run down them in a wave, and over their banks.
+pub(crate) const STANDS: f32 = 0.3;
+
 /// How wide the middle of a sill is cut a block deeper, for a river that's half so wide and has so much water, in blocks.
 /// More would back up behind it otherwise, and get over the banks.
 fn notch(half: f32, flow: f32) -> f32 {
-    /// How much gets over each block of a sill without getting any higher, in blocks per second, and where it's deeper.
-    const OVER: f32 = 0.5;
-    const THROUGH: f32 = 4.5;
-    ((flow * PART - 2.0 * half * OVER) / (THROUGH - OVER)).clamp(0.0, 2.0 * half)
+    // How much gets over each block of a sill, in blocks per second, and where it's deeper.
+    let (over, through) = (spills(STANDS), spills(STANDS + 1.0));
+    ((flow * PART - 2.0 * half * over) / (through - over)).clamp(0.0, 2.0 * half)
 }
 
 /// How far above water a valley may be at most, so far out of it, and how far below what's beside it.
