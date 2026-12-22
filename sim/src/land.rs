@@ -812,7 +812,7 @@ mod tests {
         let tree = trees.find(|t| t.species == Species::Spruce).expect("there's one");
         let cell = (tree.x.div_euclid(TREE_CELL), tree.z.div_euclid(TREE_CELL));
         let land = sim.world.land.clone();
-        sim.world.take_away(&tree);
+        sim.world.take_away(&tree, Block::Air);
         sim.world.survey(usize::MAX);
         assert_eq!(land.tree(cell.0, cell.1), None);
         assert!(land.edits(&mut 0).contains(&ChunkPos::of_block(tree.x, tree.z)));

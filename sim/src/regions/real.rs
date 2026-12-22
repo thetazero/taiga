@@ -96,7 +96,7 @@ pub struct Head {
 }
 
 /// How many that is, if it's about so many: at least that, and maybe one more.
-fn whole(about: f32, luck: f32) -> f32 {
+pub(crate) fn whole(about: f32, luck: f32) -> f32 {
     (about + luck).floor()
 }
 

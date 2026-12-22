@@ -653,7 +653,7 @@ impl Sim {
         let mut trees = self.world.trees_around(x, z, reach);
         trees.extend(self.world.tree_in(x, z).filter(|t| self.world.stands(t)));
         for tree in trees.iter().filter(|t| (t.x - x).pow(2) + (t.z - z).pow(2) <= reach * reach) {
-            self.world.take_away(tree);
+            self.world.take_away(tree, Block::Air);
         }
     }
 
@@ -775,7 +775,7 @@ mod tests {
         let tree = trees.into_iter().find(is_leafy).expect("there are trees");
         let leaves = sim.world.leaves_of(&tree);
         assert!(!leaves.is_empty() && leaves.iter().all(|p| sim.world.at(*p).is_some_and(Block::is_leaves)));
-        sim.world.take_away(&tree);
+        sim.world.take_away(&tree, Block::Air);
         assert_eq!(sim.world.tree_in(tree.x, tree.z), None);
         assert!(sim.world.leaves_in(ChunkPos::of_block(tree.x, tree.z), |p| leaves.contains(&p)).is_empty());
     }

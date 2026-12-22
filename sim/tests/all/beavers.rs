@@ -140,12 +140,17 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
         (0..lodges.len()).filter(at_lake).min_by_key(|&i| lodges[i].middle.length_squared()).expect("there are some");
     let (middle, out) = (lodges[i].middle, lodges[i].out);
     let behind = |far: f32| (middle.x - out.x * far as i32, middle.z - out.z * far as i32);
-    // It's only there once all of its land is loaded.
-    let (x, z) = behind(30.0);
+    // It's only caught up once all the land around it is loaded.
+    let (x, z) = behind(5.0);
     sim.player.pos = sim.world.prepare(x, z);
-    while !sim.world.is_settled() || sim.animals.ecology.lodges.all[i].until.is_none() {
+    let is_caught_up = |sim: &Sim| sim.animals.ecology.lodges.all[i].until.is_some_and(|until| until >= day * DAY);
+    for _ in 0..3000 {
+        if sim.world.is_settled() && is_caught_up(&sim) {
+            break;
+        }
         tick(&mut sim);
     }
+    assert!(is_caught_up(&sim), "its land is never all loaded");
     let (x, z) = behind(far);
     sim.player.pos = sim.world.prepare(x, z);
     common::settle(&mut sim);
@@ -242,6 +247,8 @@ fn beavers_fell_trees_in_autumn() {
     let (mut sim, i) = lodge(day, 45.0);
     clear_pile(&mut sim, i);
     let before = stumps(&sim, i);
+    // Over snowy banks, the way out of the water may be too long to find.
+    sim.world.add_snow(-40.0);
     for _ in 0..600 * 60 {
         sim.time = day * DAY;
         sim.animals.all[0].food = 0.9;

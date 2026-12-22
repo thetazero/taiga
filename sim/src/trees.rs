@@ -3,6 +3,7 @@
 use crate::chunk::{HEIGHT, SIZE};
 use crate::generate::Tree;
 use crate::noise::{hash, place_hash, place_hash01};
+use crate::places::same;
 use crate::players::chunks_from;
 use crate::torus::settle_chunk;
 use crate::{Block, ChunkPos, DAY, Flat, Sim, TICK, TICK_RATE, World};
@@ -93,19 +94,20 @@ impl World {
         tree.trunk().all(|p| self.at(p).is_some_and(Block::is_log))
     }
 
-    /// Have a whole tree be gone.
-    pub(crate) fn take_away(&mut self, tree: &Tree) {
-        let logs = tree.column();
-        let cells: Vec<_> = logs.chain(self.leaves_of(tree)).collect();
-        for p in cells {
-            if self.at(p).is_some_and(|b| b.is_log() || b.is_leaves()) {
-                self.set(p, self.left_without(p));
-                // The snow on its branches.
-                if self.at(p + IVec3::Y).is_some_and(Block::is_snow) {
-                    self.set(p + IVec3::Y, Block::Air);
-                }
+    /// Have a whole tree be gone, but for what's `left` at its foot. The snow that was on it lies there then.
+    pub(crate) fn take_away(&mut self, tree: &Tree, left: Block) {
+        let mut work = Vec::new();
+        for p in tree.column().chain(self.leaves_of(tree)) {
+            if !self.at(p).is_some_and(|b| b.is_log() || b.is_leaves()) {
+                continue;
             }
+            // The snow on its branches.
+            if self.at(p + IVec3::Y).is_some_and(Block::is_snow) {
+                work.push((p + IVec3::Y, Block::Air));
+            }
+            work.push((p, if same(p, tree.foot()) { left } else { Block::Air }));
         }
+        self.rework(&work);
         self.forget_tree(tree.x, tree.z);
     }
 }
