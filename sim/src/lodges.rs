@@ -5,7 +5,7 @@
 //! land isn't loaded, nothing happens to a lodge. Once it is, it's caught up by how many beavers live there: see
 //! `Sim::catch_up_lodge`.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Kind, TURNS_UP};
 use crate::body::GAP;
 use crate::burrows::toward;
 use crate::chunk::SIZE;
@@ -34,6 +34,8 @@ pub(crate) const HOME: f32 = 48.0;
 const APART: f32 = 70.0;
 /// And from a place where none could be built.
 const BESIDE: f32 = 16.0;
+/// For how many seconds after its land is loaded one may still turn up right by a player.
+const SOON: f64 = 5.0;
 /// How far off they look for a place for one.
 const LOOKS: i32 = 48;
 /// How many columns one that looks for a place gets to in a tick. It's slow.
@@ -91,6 +93,8 @@ pub struct Lodge {
     pub until: Option<f64>,
     /// Since when it's been loaded, if it is now.
     here_since: Option<f64>,
+    /// Whether it is, and it's known how many beavers there are.
+    is_here: bool,
     /// And all the land that its beavers go to.
     is_all_here: bool,
     /// Whether its water is gone, so that nobody lives here.
@@ -198,6 +202,7 @@ impl Lodge {
             out,
             until: None,
             here_since: None,
+            is_here: false,
             is_all_here: false,
             dry: false,
             residents: 0,
@@ -275,7 +280,7 @@ impl Lodge {
 
     /// Whether it's there, or will be once its land is caught up, with water to come and go by.
     fn can_be_home(&self) -> bool {
-        !self.dry && (self.until.is_some() || self.here_since.is_none())
+        !self.dry && (self.until.is_some() || !self.is_here)
     }
 
     /// Whether beavers here could live in it.
@@ -489,7 +494,10 @@ impl World {
         }
         work.iter().for_each(|&(p, block)| self.set(p, block));
         for (x, z, layers) in snow {
-            self.pile(IVec3::new(x, self.highest(x, z), z), layers);
+            let top = IVec3::new(x, self.highest(x, z), z);
+            // Some may have been under a tree already.
+            let there = self.snow_above(self.under_snow(top));
+            self.pile(top, (layers - there).max(0));
         }
     }
 
@@ -621,11 +629,15 @@ impl Sim {
     }
 
     /// Build a lodge that there's none of yet, if any beavers live around there, and nobody else built there. They've long
-    /// lived in it then.
+    /// lived in it then. If a player has been by it for a while, it's for the next time that its land loads.
     fn build_lodge(&mut self, i: usize) {
         let lodge = &self.animals.ecology.lodges.all[i];
         let lives_here =
             || self.populations.lives_near(Kind::Beaver, lodge.xz()) || self.beavers().any(|at| lodge.is_home(at));
+        let is_late = lodge.here_since.is_some_and(|since| self.time - since > SOON);
+        if is_late && self.whereabouts().distance(lodge.xz()) < TURNS_UP {
+            return;
+        }
         if lodge.until.is_none() && !lodge.dry && lives_here() && self.world.has_room_for(lodge) {
             let blocks = lodge.blocks(&self.world.land);
             self.world.rework(&blocks);
@@ -666,11 +678,12 @@ impl Sim {
         for i in 0..self.animals.ecology.lodges.all.len() {
             let lodge = &self.animals.ecology.lodges.all[i];
             // The pile is farther out than the lodge.
-            let is_here = !waits && self.world.has_land_of(lodge, 2 * REACH);
+            let is_loaded = self.world.has_land_of(lodge, 2 * REACH);
+            let is_here = is_loaded && !waits;
             // Their beavers and trees may be as far off as that.
             let is_all_here = is_here && self.world.has_land_of(lodge, HOME as i32);
-            let (was_here, was_all_here) = (lodge.here_since.is_some(), lodge.is_all_here);
-            let since = is_here.then(|| lodge.here_since.unwrap_or(self.time));
+            let (was_here, was_all_here) = (lodge.is_here, lodge.is_all_here);
+            let since = is_loaded.then(|| lodge.here_since.unwrap_or(self.time));
             self.animals.ecology.lodges.all[i].here_since = since;
             if (is_here && !was_here) || (is_all_here && !was_all_here) {
                 self.build_lodge(i);
@@ -679,7 +692,7 @@ impl Sim {
                 self.catch_up_lodge(i);
             }
             let lodge = &mut self.animals.ecology.lodges.all[i];
-            lodge.is_all_here = is_all_here;
+            (lodge.is_here, lodge.is_all_here) = (is_here, is_all_here);
             if is_all_here {
                 lodge.until = lodge.until.map(|_| self.time);
             }
@@ -1198,7 +1211,7 @@ mod tests {
         sim.tick_lodges();
         let lodge = &sim.animals.ecology.lodges.all[0];
         // It's there, but what they did in all that time isn't.
-        assert!(lodge.until.is_some_and(|until| until < 0.0) && lodge.here_since.is_some() && !lodge.is_all_here);
+        assert!(lodge.until.is_some_and(|until| until < 0.0) && lodge.is_here && !lodge.is_all_here);
         // What's eaten from now on, they eat for real.
         for _ in 0..3 {
             sim.world.add_branches(&sim.animals.ecology.lodges.all[0]);
@@ -1218,7 +1231,7 @@ mod tests {
         unbuild(&mut sim);
         let land = sim.world.land.clone();
         let lodges = &mut sim.animals.ecology.lodges;
-        lodges.all[0].here_since = Some(0.0);
+        lodges.all[0].is_here = true;
         let at = lodges.all[0].xz();
         lodges.search_all(&land, vec![Search::new(at)]);
         assert!(lodges.all.len() == 2 && lodges.all[1].xz().distance(at) > BESIDE);
@@ -1250,7 +1263,7 @@ mod tests {
         sim.build_lodge(0);
         assert!(roof(&sim) == Some(Block::Air) && sim.animals.ecology.lodges.all[0].until.is_none());
         // Some come with land that loads later.
-        sim.animals.ecology.lodges.all[0].here_since = Some(0.0);
+        sim.animals.ecology.lodges.all[0].is_here = true;
         sim.animals.all.push(Animal::at(Kind::Beaver, Point::from(middle.as_vec3() + Vec3::X * 30.0)));
         sim.build_lodge(0);
         assert_eq!(roof(&sim), Some(Block::Lodge));
@@ -1283,7 +1296,7 @@ mod tests {
         let beaver = || Animal::at(Kind::Beaver, Point::from(middle.as_vec3() + Vec3::new(0.5, 0.1, 0.5)));
         assert!(sim.tick_den(&mut beaver()));
         unbuild(&mut sim);
-        sim.animals.ecology.lodges.all[0].here_since = Some(0.0);
+        sim.animals.ecology.lodges.all[0].is_here = true;
         assert!(!sim.tick_den(&mut beaver()));
     }
 
@@ -1300,6 +1313,19 @@ mod tests {
         assert!(!is_built(&sim));
         sim.populations.restore(None);
         sim.tick_lodges();
+        assert!(is_built(&sim));
+    }
+
+    #[test]
+    fn no_lodge_turns_up_by_a_player_who_has_been_there() {
+        let mut sim = on_day(1.5);
+        unbuild(&mut sim);
+        let is_built = |sim: &Sim| sim.animals.ecology.lodges.all[0].until.is_some();
+        sim.animals.ecology.lodges.all[0].here_since = Some(sim.time - 2.0 * SOON);
+        sim.build_lodge(0);
+        assert!(!is_built(&sim));
+        sim.player.pos = sim.player.pos + Vec3::X * 2.0 * TURNS_UP;
+        sim.build_lodge(0);
         assert!(is_built(&sim));
     }
 
@@ -1350,5 +1376,20 @@ mod tests {
         assert!(sim.world.tree_in(tree.x, tree.z).is_none());
         let (snow, usual) = snow_in(&sim, tree.foot());
         assert!(usual > 2 && (snow - usual).abs() <= 1, "{snow} {usual}");
+    }
+
+    #[test]
+    fn snow_that_blew_in_under_a_branch_counts_once_that_is_gone() {
+        let mut sim = on_day(12.5);
+        sim.clear_trees(8, 8, 12);
+        let ground = sim.world.under_snow(IVec3::new(8, sim.world.highest(8, 8), 8));
+        let branch = ground + IVec3::Y * 5;
+        sim.world.pile_on(ground, 6 - sim.world.snow_above(ground));
+        sim.world.set(branch, Block::SpruceLeaves);
+        sim.world.pile_on(branch, 4);
+        assert_eq!((sim.world.snow_above(ground), sim.world.snow_above(branch)), (6, 4));
+        sim.world.rework(&[(branch, Block::Air)]);
+        let (snow, usual) = snow_in(&sim, ground);
+        assert!(usual > 6 && snow == usual, "{snow} {usual}");
     }
 }

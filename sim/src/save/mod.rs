@@ -86,6 +86,9 @@ impl Save {
             chunk.trees_at = chunk.trees_at.map(|at| at.min(saplings::steps(time)));
         }
         state.melting.iter_mut().for_each(|ice| ice.until = ice.until.min(time));
+        for lodge in &mut state.lodges {
+            lodge.until = lodge.until.map(|at| if at > time { time - YEAR } else { at });
+        }
         state.time = time;
     }
 }
@@ -1361,9 +1364,12 @@ mod tests {
         let mut snowy = Vec::new();
         for time in [WINTER + 5.0 * DAY, 2.0 * DAY] {
             let mut save = sim.save();
+            let until = if time < WINTER { Some(WINTER) } else { Some(0.0) };
+            save.state.lodges = vec![Lodge { middle: IVec3::new(0, 50, 0), out: IVec3::X, until, pile: None }];
             save.set_time(time);
             sim = made::load(&save, 2).unwrap();
             assert_eq!(sim.time, time);
+            assert_eq!(save.state.lodges[0].until, Some(if time < WINTER { time - YEAR } else { 0.0 }));
             snowy.push(!sim.world.find(Block::is_snow).is_empty());
         }
         assert_eq!(snowy, [true, false]);
