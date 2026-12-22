@@ -137,8 +137,8 @@ pub fn flowchart() -> String {
             Some(_) => "#f2a490",
             None => "#f3e3c3",
         };
-        // With a dashed edge if its young are faked, or how many come back in spring.
-        let style = if species.young.eggs == Eggs::Faked || species.migrates { "filled,dashed" } else { "filled" };
+        // With a dashed edge if its young are faked.
+        let style = if species.young.eggs == Eggs::Faked { "filled,dashed" } else { "filled" };
         let _ = writeln!(out, "\"{}\" [shape=box, style=\"{style}\", fillcolor=\"{color}\"];", kind.name());
         for food in species.eats {
             let (from, to) = (food.name(), kind.name());
@@ -164,7 +164,7 @@ pub fn flowchart() -> String {
         }
     }
     let key = "An arrow goes from what's eaten to what eats it. Red: hunted by an animal. Yellow: hunted by you.\\l\
-        Gray and dashed: food that isn't really there. Animals with a dashed edge: young are faked, or they migrate.\\l";
+        Gray and dashed: food that isn't really there. Animals with a dashed edge: young are faked.\\l";
     let _ = writeln!(out, "label=\"{key}\"; labeljust=l; fontname=Helvetica;\n}}");
     out
 }
