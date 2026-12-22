@@ -2638,6 +2638,25 @@ mod tests {
     }
 
     #[test]
+    fn geese_give_meat_and_the_young_little() {
+        let meat =
+            |kind, age| Animal { life: Life { age, ..Life::default() }, ..Animal::at(kind, Vec3::ZERO) }.gives()[0];
+        assert_eq!(meat(Kind::Goose, 40.0), (Item::Meat(Meat::Game, Cure::Raw), 2));
+        for kind in [Kind::Deer, Kind::Wolf, Kind::Bear, Kind::Beaver] {
+            let (young, grown) = (meat(kind, 1.0).1, meat(kind, 40.0).1);
+            assert!(young >= 1 && young * 2 <= grown, "{kind:?} {young} {grown}");
+        }
+    }
+
+    #[test]
+    fn deer_sleep_at_night_and_wolves_by_day_unless_they_are_hungry() {
+        let tired =
+            |kind, food| [12.0, 23.5].map(|hour| Animal { food, ..Animal::at(kind, Vec3::ZERO) }.is_tired(hour));
+        assert_eq!([Kind::Deer, Kind::Wolf].map(|kind| tired(kind, 0.95)), [[false, true], [true, false]]);
+        assert_eq!(tired(Kind::Deer, 0.0), [false; 2]);
+    }
+
+    #[test]
     fn knives_are_bad_weapons_and_two_are_a_bit_less_bad() {
         let hurts = |item| hit_with(item).0;
         let of =
