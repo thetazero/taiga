@@ -240,7 +240,7 @@ const DEER: Species = Species {
     endures: 6.5,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
-    stands: -30.0,
+    stands: -35.0,
     ..USUAL
 };
 

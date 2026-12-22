@@ -45,7 +45,7 @@ const ROAMS_TO_PLAYER: f32 = 400.0;
 /// How many wolves at most come for a player, and how many bears.
 const PACK: usize = 5;
 /// How much of its health a fed animal heals in a day.
-const HEALS: f32 = 0.5;
+pub(crate) const HEALS: f32 = 0.5;
 
 /// A bear hunts when it's this much less fat than it usually is.
 const CRAVES: f32 = 0.1;
