@@ -187,7 +187,8 @@ pub struct Options {
     animals_leap: Option<f32>,
     /// Where a flock of geese is that flies south.
     flock: Option<glam::Vec3>,
-    /// Look at the nest of this kind of bird, after waiting: the one with the most in it.
+    /// Look at the nest of this kind of bird, after waiting: the one with the most in it. If there
+    /// are none before that, some of them come and lay.
     nest: Option<Kind>,
     /// Look at the nearest bees' nest from so many blocks away, after waiting, and for how many seconds its bees are angry.
     hive: Option<(f32, f32)>,
@@ -670,12 +671,12 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
     settle(sim);
 }
 
-/// Let each dragon that's near have laid an egg so many days ago.
-fn lay_dragon_eggs(sim: &mut Sim, days: f32) {
-    for (dragon, id) in sim.animals.all.iter_mut().filter(|a| a.kind == Kind::IceDragon).zip(1 << 30..) {
-        dragon.life.id = id;
-        let mut nest = Nest::new(dragon.kind, id, dragon.pos.xz());
-        nest.eggs.push(Egg::warmed(f64::from(days) * DAY));
+/// Let each of a kind that's near have laid some eggs so many days ago.
+fn lay_eggs(sim: &mut Sim, kind: Kind, eggs: usize, days: f32) {
+    for (mother, id) in sim.animals.all.iter_mut().filter(|a| a.kind == kind).zip(1 << 30..) {
+        mother.life.id = id;
+        let mut nest = Nest::new(kind, id, mother.pos.xz());
+        nest.eggs = vec![Egg::warmed(f64::from(days) * DAY); eggs];
         sim.animals.ecology.nests.push(nest);
     }
 }
@@ -690,11 +691,24 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
     let views = near.filter_map(|(p, eggs)| {
         let at = p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5);
         let sees = |eye: &glam::Vec3| {
-            let clear = |b: Block| b == Block::Air || b.is_nest();
-            (0..=20).all(|i| sim.world.at(at.lerp(*eye, i as f32 / 20.0).floor().as_ivec3()).is_some_and(clear))
+            // Also over the top of snow.
+            let clear = |b: Block, y: f32| {
+                b == Block::Air || b.is_nest() || b.snow().is_some_and(|(layers, _)| f32::from(layers) / 8.0 < y)
+            };
+            // All of it, and not only its middle.
+            let corners = [(0.0, 0.0), (-0.3, -0.3), (-0.3, 0.3), (0.3, -0.3), (0.3, 0.3)];
+            let starts = corners.map(|(x, z)| at + glam::Vec3::new(x, 0.0, z));
+            starts.iter().flat_map(|from| (0..=20).map(|i| from.lerp(*eye, i as f32 / 20.0))).all(|p| {
+                let y = p.y - p.y.floor();
+                sim.world.at(p.floor().as_ivec3()).is_some_and(|b| clear(b, y))
+            })
         };
         let ways = (0..16).map(|i| glam::Vec2::from_angle(i as f32 * std::f32::consts::TAU / 16.0));
-        let eye = ways.map(|way| at + glam::Vec3::new(way.x * 1.5, 0.9, way.y * 1.5)).find(sees)?;
+        // From higher up where it's deep in snow.
+        let mut eyes = [(1.5, 0.9), (1.2, 1.6), (0.7, 2.0)]
+            .into_iter()
+            .flat_map(|(far, up)| ways.clone().map(move |way| at + glam::Vec3::new(way.x * far, up, way.y * far)));
+        let eye = eyes.find(sees)?;
         let birds = sim.animals.all.iter().filter(|a| a.in_nest && a.pos.distance(at) < 1.0).count();
         Some(((birds, eggs), eye, (at - eye).normalize()))
     });
@@ -854,7 +868,16 @@ pub fn take(options: &mut Options) {
         sim.crates.insert(at, stored);
     }
     if let Some(days) = options.dragons_laid {
-        lay_dragon_eggs(&mut sim, days);
+        lay_eggs(&mut sim, Kind::IceDragon, 1, days);
+    }
+    if let Some(kind) = options.nest.filter(|kind| sim.animals.ecology.nests.iter().all(|n| n.kind != *kind)) {
+        // Birds only come once it's known how many live there, which takes long.
+        for (x, z) in [(10, 10), (-10, 10), (0, -14)] {
+            let p = sim.player.pos.floor().as_ivec3();
+            let at = sim.world.prepare(p.x + x, p.z + z);
+            sim.animals.all.push(Animal::at(kind, at));
+        }
+        lay_eggs(&mut sim, kind, 3, 0.0);
     }
     if let Some(seconds) = options.wait {
         sim.collapses = true;

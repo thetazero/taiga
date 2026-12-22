@@ -520,13 +520,14 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Input;
     use crate::ecology::Newborn;
     use crate::nests::{Egg, Nest};
     use crate::regions::GOOD_LAND;
     use crate::regions::kinds::FOOD;
     use crate::ways::{CHUNKS, Ways};
     use crate::young::Life;
+    use crate::{Block, Input};
+    use glam::IVec3;
 
     /// How many of a kind there are in the whole world, as numbers and real.
     fn count(sim: &Sim, kind: Kind) -> (f64, usize) {
@@ -1026,10 +1027,17 @@ mod tests {
         let (seed, days, away) = (number_of("SEED", 1.0) as u32, number_of("DAYS", 3.0), number_of("AWAY", 0.0) > 0.0);
         let mut sim = Sim::new(seed, number_of("RADIUS", 10.0) as i32);
         sim.time = number_of("FROM", 20.0) * DAY;
+        // With the snow there is by then.
+        sim = Sim::load(&sim.save(), number_of("RADIUS", 10.0) as i32).unwrap();
         let mut nobody = Regions::new(&sim.world.land);
         sim.populations.set(nobody.clone(), &sim.world.chunks);
         let home = sim.player.pos.x.raw();
         go(&mut sim, home);
+        let (x, z) = (sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        let near = (-40..40).flat_map(|i| (-40..40).map(move |j| (x + i, z + j)));
+        let grounds: Vec<_> = near.filter_map(|(x, z)| Some(IVec3::new(x, sim.world.ground(x, z)? + 1, z))).collect();
+        let snowy = grounds.iter().filter(|p| sim.world.at(**p).is_some_and(Block::is_snow)).count();
+        println!("snow lies on {}% of the ground", snowy * 100 / grounds.len());
         let kinds = Kind::ALL.into_iter().filter(|k| is_number(*k) && k.nests().is_some());
         let kinds: Vec<_> = kinds.collect();
         let show = |sim: &Sim, nobody: &Regions, what: &str| {
