@@ -153,7 +153,7 @@ impl World {
     fn wild_top(&self, x: i32, z: i32) -> Option<Top> {
         let column = self.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z);
         let is_over = |b: Block| b == Block::Air || b.is_leaves() || b.is_plant() || b.lying_snow().is_some();
-        let y = column.iter().rposition(|&b| !is_over(b) && !b.lets_daylight_by())?;
+        let y = column.iter().rposition(|&b| !is_over(b) && !b.lets_plants_grow_under())?;
         let roofed = column[y + 1..].iter().any(|&b| !is_over(b));
         (y as i32 + 2 < HEIGHT).then_some(Top { p: IVec3::new(x, y as i32, z), roofed })
     }
@@ -194,7 +194,7 @@ impl World {
 
     /// Fungi may come up on the floor of a cave in a column, or of whatever else is dark and that deep.
     fn come_up_below(&mut self, x: i32, z: i32, seed: u32) -> bool {
-        let deep = self.land.lowest_ground(x, z) - FUNGI_DEPTH;
+        let deep = self.land.bare_ground(x, z) - FUNGI_DEPTH;
         let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return false };
         let column = chunk.under_sky(x, z);
         let is_floor = |b: Block| b.is_stone() || matches!(b, Block::Mud | Block::Gravel);
@@ -362,10 +362,10 @@ mod tests {
         world
     }
 
-    /// All there is of something in the chunks where it can grow by now. Those at the edge don't have their snow yet.
+    /// Only where things grow: not at the edge of what's loaded, which waits for its snow.
     fn all(world: &World, is: impl Fn(Block) -> bool) -> Vec<IVec3> {
-        let grown = ChunkPos::new(0, 0).within(3).into_iter().filter(|pos| world.grown.contains_key(pos));
-        let columns = grown.flat_map(|pos| pos.columns());
+        let grows = ChunkPos::new(0, 0).within(3).into_iter().filter(|&pos| world.is_snowed(pos));
+        let columns = grows.flat_map(|pos| pos.columns());
         let cells = columns.flat_map(|(x, z)| (1..HEIGHT - 1).map(move |y| IVec3::new(x, y, z)));
         cells.filter(|&p| world.at(p).is_some_and(&is)).collect()
     }
