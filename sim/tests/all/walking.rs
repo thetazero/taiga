@@ -143,10 +143,11 @@ fn builds_with(low: Block, top: Block, whole: Block) {
     assert_eq!(sim.world.at(p + IVec3::Y * 2), Some(whole));
     assert_eq!(sim.inventory.count(slab), 1);
     let stairs = Block::ALL.iter().copied().find(|b| b.is_stairs() && b.whole() == whole).expect("there are some");
-    sim.inventory.add(Item::Block(stairs), 2);
+    sim.inventory.add(Item::Block(stairs), 3);
     assert!(sim.inventory.take_in_hand(Item::Block(stairs)));
-    for (y, upside_down) in [(1.2, false), (1.8, true)] {
-        place(&mut sim, Vec3::new(3.0, y, 0.5));
+    // Against both halves of the wall, and under the block over that.
+    for (x, y, upside_down) in [(3.0, 1.2, false), (3.0, 1.8, true), (2.5, 2.0, true)] {
+        place(&mut sim, Vec3::new(x, y, 0.5));
         let put = stairs.put_as(Stairs { way: IVec3::X, upside_down });
         assert_eq!(sim.world.at(p + IVec3::Y), Some(put));
         sim.world.set(p + IVec3::Y, Block::Air);
