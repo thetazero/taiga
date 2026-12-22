@@ -58,6 +58,14 @@ const COMES_CLOSE: f32 = 3.5;
 const SWIMS: f32 = 1.0;
 const SWIMS_OFF: f32 = 3.5;
 
+/// Where a flock starts, from the player: as far as they're seen, on the way back from where it lands. Any further off, and
+/// it would land at once.
+fn starts(lands: Vec2, back: Vec2) -> Vec2 {
+    let along = lands.dot(back);
+    let left = along * along - lands.length_squared() + SEEN * SEEN;
+    lands + back * (left.max(0.0).sqrt() - along).max(0.0)
+}
+
 fn square(p: Flat) -> (i32, i32) {
     let p = (p.raw() / TOGETHER).floor().as_ivec2();
     (p.x, p.y)
@@ -340,9 +348,7 @@ impl Sim {
         let back_there = (was - at).normalize_or(Vec2::Y);
         let player = self.whereabouts().nearest(at).unwrap_or(at);
         let aside = self.animals.random.between(-60.0, 60.0);
-        // From out of sight.
-        let far = (player - at).dot(back_there).max(0.0) + SEEN * 0.8;
-        let from = at + back_there * far + back_there.perp() * aside;
+        let from = player + starts(at - player + back_there.perp() * aside, back_there);
         let goal = self.landing_place(at);
         self.add_flock(from.with_y(self.flock_height(from)), back.len(), false, Some(goal));
         let geese = self.animals.flocks.last_mut().into_iter().flat_map(|flock| &mut flock.geese);
@@ -524,6 +530,17 @@ mod tests {
             assert!(flock.heading.y * (north as f32) < -0.7, "{north}: {}", flock.heading);
             assert!(goal.y > sim.world.land.ground(goal.x.floor() as i32, goal.z.floor() as i32) as f32);
         }
+    }
+
+    #[test]
+    fn flocks_start_where_they_are_just_seen_wherever_they_land() {
+        for lands in [Vec2::ZERO, Vec2::new(0.0, -120.0), Vec2::new(0.0, 120.0), Vec2::new(200.0, 60.0)] {
+            let from = starts(lands, Vec2::NEG_Y);
+            assert!((from.length() - SEEN).abs() < 0.1, "{lands}: {from}");
+            assert!(from.y < lands.y && from.x == lands.x, "{lands}: {from}");
+        }
+        // It's already out of sight there.
+        assert_eq!(starts(Vec2::new(0.0, -300.0), Vec2::NEG_Y), Vec2::new(0.0, -300.0));
     }
 
     #[test]
