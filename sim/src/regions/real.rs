@@ -378,16 +378,21 @@ impl Regions {
         real.into_iter().for_each(|pos| self.unload(pos, []));
     }
 
-    /// One left loaded land, so it's a number.
-    pub fn leave(&mut self, head: Head) {
-        let Some(kind) = number(head.kind) else { return };
-        let pos = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
-        // Those by the shore may just be on the wrong side of it, and those in caves under a lake.
+    /// The region that one of a kind is in at a place, or the nearest that it can be in: those by the shore may just be on the
+    /// wrong side of it, and those in caves under a lake.
+    pub(super) fn region_near(&self, kind: usize, at: Flat) -> Option<usize> {
+        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
         let near = |far: i32| {
             let around = (-far..=far).flat_map(|x| (-far..=far).map(move |z| index(pos.x + x, pos.z + z)));
             around.filter_map(|i| self.region_of(swims(kind), (i, 0))).next()
         };
-        let Some(region) = self.region_here(kind, head.at).or_else(|| (0..=NEAR).find_map(near)) else { return };
+        self.region_here(kind, at).or_else(|| (0..=NEAR).find_map(near))
+    }
+
+    /// One left loaded land, so it's a number.
+    pub fn leave(&mut self, head: Head) {
+        let Some(kind) = number(head.kind) else { return };
+        let Some(region) = self.region_near(kind, head.at) else { return };
         // Those of a herd are where it is, which may be elsewhere by now.
         let region = match herds::is_in_herds(kind) {
             true => self.give_to_herd(kind, region, head.herd, head.grown),
