@@ -84,23 +84,27 @@ fn in_rain() -> Sim {
     sim
 }
 
-#[test]
-fn rain_makes_you_colder_unless_there_is_a_roof() {
-    let mut sim = in_rain();
-    wait(&mut sim, 0.1);
-    assert!(sim.heat.here.rained_on > 0.9 && sim.heat.felt() < sim.heat.air() - 5.0);
-    let roof = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
-    sim.world.set(roof, Block::Planks);
-    wait(&mut sim, 0.1);
-    assert_eq!((sim.rain() > 0.9, sim.heat.felt()), (true, sim.heat.air()));
-}
-
+/// But it chills the player and puts out torches, unless there's a roof.
 #[test]
 fn rain_does_not_put_out_fires() {
     let mut sim = in_rain();
     let fire = sim.player.pos.floor().as_ivec3() + IVec3::X;
     light_fire(&mut sim, fire);
     open_above(&mut sim, fire);
+    let feet = fire - IVec3::X;
+    let torch = feet - IVec3::Z;
+    open_above(&mut sim, torch);
+    sim.inventory.add(LIT_TORCH, 1);
+    sim.world.set(torch, Block::LitTorch);
+    sim.torches.insert(torch, Placed { kind: TorchKind::Torch, left: 200.0, lit: true });
+    for (roof, wet) in [(Block::Planks, false), (Block::Air, true)] {
+        [feet, torch].iter().for_each(|p| sim.world.set(p + IVec3::Y * 3, roof));
+        wait(&mut sim, 0.02);
+        let chill = sim.heat.air() + sim.heat.here.radiation - sim.heat.felt();
+        assert!(if wet { chill > 5.0 } else { chill == 0.0 }, "{roof:?}: {chill}");
+        let burn = (sim.held_flame() > 0.0, sim.world.at(torch) == Some(Block::LitTorch));
+        assert_eq!(burn, (!wet, !wet), "{roof:?}");
+    }
     wait(&mut sim, 0.4);
     assert!(sim.rain() > 0.9 && sim.fires.contains_key(&fire));
     assert_eq!(sim.world.at(fire), Some(Block::LitCampfire));

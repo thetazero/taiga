@@ -5,7 +5,7 @@ use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED};
+use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED, vitals};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -590,6 +590,9 @@ fn the_player_stands_in_them() {
     sim.player.yaw = std::f32::consts::FRAC_PI_2;
     row(&mut sim, Vec2::Y, 0.7);
     assert!(sim.heat.here.in_water);
+    let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
+    assert!((sim.heat.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.heat.felt());
+    assert_eq!(sim.warming(), vitals::warming_in_water(sim.heat.felt()));
     sim.player.yaw = -std::f32::consts::FRAC_PI_2;
     let climbs = Input { walk: Vec2::Y, jump: true, ..Default::default() };
     let gets_in = (0..240).any(|_| {
@@ -597,6 +600,8 @@ fn the_player_stands_in_them() {
         sim.player.on_ground && !sim.heat.here.in_water
     });
     assert!(gets_in && height(&sim) > 0.05);
+    // They don't stay wet.
+    assert_eq!(sim.warming(), vitals::warming(sim.heat.felt(), 1.0));
 }
 
 #[test]
