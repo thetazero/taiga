@@ -49,6 +49,16 @@ pub(crate) fn current_at(within: &Within, (x, z): (i32, i32)) -> Vec2 {
     found.map_or(Vec2::ZERO, |i| Vec2::from(within[i].1.map(f32::from)) / PARTS)
 }
 
+/// Whether water goes about the same in a chunk as before. It always changes a bit, which isn't worth saving that for.
+pub(crate) fn goes_about_as(a: &Within, b: &Within) -> bool {
+    /// How much of all that goes that may be, and in sixteenths of a block per second.
+    const PART_OF: f32 = 0.25;
+    const AT_LEAST: f32 = 16.0;
+    let size = |all: &Within| all.iter().map(|c| Vec2::from(c.1.map(f32::from)).length()).sum::<f32>();
+    let apart: f32 = all_columns().map(|c| (current_at(a, c) - current_at(b, c)).length() * PARTS).sum();
+    apart <= size(a).max(size(b)) * PART_OF + AT_LEAST
+}
+
 /// The currents of rivers as they're planned.
 pub(crate) fn planned_within(pos: ChunkPos, runs: &[Run]) -> Within {
     let corner = Vec2::new(pos.x as f32, pos.z as f32) * SIZE as f32;
@@ -225,6 +235,15 @@ mod tests {
             assert!((all.x - 16.0 * PART).abs() < 1.5 && all.y == 0.0, "{all}");
         }
         assert_eq!(current_at(&within, (3, 1)), Vec2::ZERO);
+    }
+
+    #[test]
+    fn currents_are_noted_again_once_they_are_others() {
+        let river = |by: i8| -> Within { (0..64).map(|i| (i, [by, 0])).collect() };
+        assert!(goes_about_as(&river(20), &river(22)));
+        assert!(!goes_about_as(&river(20), &river(2)), "dammed");
+        assert!(!goes_about_as(&river(20), &river(-20)), "the other way");
+        assert!(!goes_about_as(&Within::new(), &river(20)), "led there");
     }
 
     fn at(along: i32, flow: f32) -> Crossing {

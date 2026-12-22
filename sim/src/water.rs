@@ -228,6 +228,8 @@ pub(crate) struct Flow {
     pub(crate) near: HashSet<ChunkPos>,
     /// The step that each of those came near in.
     since: HashMap<ChunkPos, u32>,
+    /// The step in which others stopped being near, until water is steady at their borders again.
+    left: HashMap<ChunkPos, u32>,
     /// What `World::turnover` was when that was last looked at.
     turnover: Option<u64>,
     sources: Vec<Source>,
@@ -677,6 +679,12 @@ impl World {
             // So that it's saved.
             self.note_borders(&flow, |_| true);
         }
+        // The same, but a few chunks at a time, as that looks at every column.
+        let turn =
+            |pos: &&ChunkPos| (pos.x * 7 + pos.z).rem_euclid(SURVEY_STEPS as i32) as u32 == flow.steps % SURVEY_STEPS;
+        for &pos in flow.near.iter().filter(turn) {
+            self.note_currents(&flow, pos);
+        }
         self.flow = flow;
     }
 
@@ -705,11 +713,17 @@ impl World {
         for &pos in &near {
             flow.since.entry(pos).or_insert(flow.steps);
         }
+        let steps = flow.steps;
+        flow.left.retain(|pos, &mut left| !near.contains(pos) && steps.wrapping_sub(left) <= STEADY_STEPS);
+        flow.left.extend(gone.iter().map(|&pos| (pos, steps)));
         let before = std::mem::replace(&mut flow.near, near);
         self.find_sources(flow);
         // Only by those that changed: going over all of the water takes long.
         let changed = gone.iter().chain(flow.near.difference(&before));
-        let changed: HashSet<_> = changed.flat_map(|&pos| (0..4).map(move |s| beside(pos, s)).chain([pos])).collect();
+        // A river that comes in by a corner matters to the chunk past that, too.
+        let around =
+            |&pos: &ChunkPos| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+        let changed: HashSet<_> = changed.flat_map(around).collect();
         let mut changed: Vec<_> = changed.into_iter().collect();
         changed.sort_by_key(|pos| (pos.x, pos.z));
         for pos in changed {
@@ -781,7 +795,13 @@ impl World {
         for &pos in flow.near.iter().filter(|pos| is_known(pos)) {
             for side in 0..4 {
                 let other = beside(pos, side);
-                if (of(pos) || of(other)) && (!flow.near.contains(&other) || (side % 2 == 0 && is_known(&other))) {
+                let is_steady = if flow.near.contains(&other) {
+                    side % 2 == 0 && is_known(&other)
+                } else {
+                    // It takes a while there too, once water no longer moves past it.
+                    flow.left.get(&other).is_none_or(|&s| flow.steps.wrapping_sub(s) > STEADY_STEPS)
+                };
+                if (of(pos) || of(other)) && is_steady {
                     found.insert((pos, side), Vec::new());
                 }
             }
@@ -823,7 +843,10 @@ impl World {
             let pool = pools.max_by_key(|p| p.floor)?;
             currents::current((x, z), pool.velocity * pool.water.clamp(SEEN, DEEP))
         };
-        self.currents.insert(pos, all_columns().filter_map(of).collect());
+        let now = all_columns().filter_map(of).collect();
+        if !self.currents.get(&pos).is_some_and(|known| currents::goes_about_as(known, &now)) {
+            self.currents.insert(pos, now);
+        }
     }
 
     /// Where water comes from: springs, and rivers from where it doesn't move.
@@ -1164,8 +1187,8 @@ mod tests {
         assert_eq!((unusual(0.5, 0.0), unusual(0.5, -0.5), unusual(0.0, 0.5)), (1.0, 1.0, 1.0));
         assert!(unusual(0.5, 0.5) > 0.0, "eddies end");
     }
-    use crate::made;
     use crate::torus::AROUND;
+    use crate::{Input, Point, Sim, TICK_RATE, made};
 
     #[test]
     fn warm_water_mixes_and_cools_slower_the_more_there_is() {
@@ -1176,6 +1199,41 @@ mod tests {
         // A block deep, it's under the air for a second where a block of it goes by each second.
         assert!((kept(100.0, 1.0) - cooled(1.0, false, 100.0)).abs() < 1e-4);
         assert!(kept(100.0, 4.0) > kept(100.0, 1.0));
+    }
+
+    /// The water by a border is only just finding out how it goes again then.
+    #[test]
+    fn a_river_goes_on_as_strong_where_a_player_left_upstream() {
+        let mut sim = made::sim(1, 4);
+        sim.animals.spawning = false;
+        let at = |z: i32| IVec2::new(made::river_x(z), z);
+        let tick = |sim: &mut Sim, z: i32, seconds: u32| {
+            for _ in 0..seconds * TICK_RATE as u32 {
+                (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+                sim.player.pos = Point::from(IVec3::new(at(z).x, 80, z).as_vec3());
+                sim.tick(&Input::default());
+            }
+        };
+        // How much comes into the first chunk past where water moves, down the river.
+        let comes = |sim: &Sim, pos: ChunkPos| -> f32 {
+            sim.world.borders.get(&pos).unwrap().iter().flatten().map(|c| c.flow.max(0.0)).sum()
+        };
+        sim.world.prepare(at(-30).x, -30);
+        tick(&mut sim, -30, 45);
+        let near = sim.world.flow.near.clone();
+        let before: HashMap<_, _> = near.iter().map(|&pos| (pos, comes(&sim, pos))).collect();
+        sim.world.prepare(at(20).x, 20);
+        tick(&mut sim, 20, 8);
+        let left = near.difference(&sim.world.flow.near).copied().filter(|&pos| {
+            let is_near = |side| sim.world.flow.near.contains(&beside(pos, side));
+            (0..4).any(is_near) && before[&pos] > 0.5
+        });
+        let left: Vec<_> = left.collect();
+        assert!(!left.is_empty());
+        for pos in left {
+            let (is, was) = (comes(&sim, pos), before[&pos]);
+            assert!(is > 0.9 * was, "{pos:?}: {is} of {was}");
+        }
     }
 
     #[test]
