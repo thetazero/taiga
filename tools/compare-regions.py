@@ -3,10 +3,12 @@
 # dependencies = ["matplotlib", "numpy"]
 # ///
 """Compare how many of each animal there are over the years before and after a change, from what `taiga regions FOLDER SEED`
-wrote with each. It prints a table for the PR, and draws them all: in the whole world, and only where players start.
+wrote with each. It prints the table that the `ecology-report` skill asks for, of the last day, and tables of whole years, and draws them
+all: in the whole world, and only where players start.
 Usage: tools/compare-regions.py BEFORE AFTER OUT_FOLDER
 
-BEFORE and AFTER are folders, or several with commas between them, as for other seeds. The table is of the first of them."""
+BEFORE and AFTER are folders, or several with commas between them, as for other seeds. The last
+day's table has the change for each seed, and otherwise the tables are of the first."""
 import csv, sys
 from pathlib import Path
 
@@ -34,6 +36,25 @@ def counts(folder, rows=None):
     last = max(max(by_day) for by_day in days.values()) + 1
     daily = {name: np.array([by_day.get(day, 0) for day in range(last)]) for name, by_day in days.items()}
     return {name: c.reshape(-1, YEAR).mean(axis=1) for name, c in daily.items()}
+
+
+def at_end(folder):
+    """How many of each kind there are on the last day."""
+    with open(Path(folder) / "populations.csv") as file:
+        rows = list(csv.DictReader(file))
+    return {r["animal"]: float(r["count"]) for r in rows if r["day"] == rows[-1]["day"]}, int(rows[-1]["day"])
+
+
+def table_at_end(before, after):
+    runs = [(at_end(b), at_end(a)) for b, a in zip(before, after, strict=True)]
+    days = {day for pair in runs for _, day in pair}
+    assert len(days) == 1, f"they end on different days: {days}"
+    print(f"In the whole world on day {days.pop()}\n")
+    print("| | Before | After | Change |" + "".join(f" Change, run {i} |" for i in range(2, len(runs) + 1)))
+    print("|---|---|---|---|" + "---|" * (len(runs) - 1))
+    for name, count in runs[0][0][0].items():
+        changes = (f" {a[name] / b[name] - 1:+.0%} |" if b[name] else " |" for (b, _), (a, _) in runs)
+        print(f"| {name.capitalize()} | {count:,.0f} | {runs[0][1][0][name]:,.0f} |{''.join(changes)}")
 
 
 def draw(before, after, title, file):
@@ -80,6 +101,7 @@ if __name__ == "__main__":
     before, after = (folders.split(",") for folders in sys.argv[1:3])
     out = Path(sys.argv[3])
     out.mkdir(parents=True, exist_ok=True)
+    table_at_end(before, after)
     for title, rows, name in (("In the whole world", None, "world"), ("Where players start", START, "start")):
         runs = [[counts(folder, rows) for folder in folders] for folders in (before, after)]
         draw(*runs, title, out / f"{name}.png")
