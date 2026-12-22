@@ -41,6 +41,7 @@ pub mod craters;
 pub mod crops;
 mod currents;
 pub mod depths;
+mod detours;
 mod digging;
 mod doze;
 pub mod dragons;

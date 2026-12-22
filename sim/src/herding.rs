@@ -1,10 +1,14 @@
 //! How the real ones of a herd stay together. Its spot is where the whole herd is, or goes to: see `regions::herds`. They
-//! keep to a place between them and that, so they walk there together, and off loaded land if it's elsewhere.
+//! keep to a place between them and that, so they walk there together, and off loaded land if it's elsewhere. They only see
+//! the way for a bit, so where they get no nearer, as under a cliff, they go around: see `Headway`.
 
 use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
+use crate::chunk::ChunkPos;
 use crate::hash::HashMap;
 use crate::paths::Aim;
+use crate::regions::GATHERS;
+use crate::species::Food;
 use crate::{Flat, Point, Sim};
 use glam::{Vec2, Vec3};
 
@@ -18,6 +22,17 @@ const WALKS: f32 = 1.6;
 const HURRIES: f32 = 0.5;
 /// The share of a herd that finds nothing to eat for all of it to move on.
 const MOVES_ON: f32 = 0.25;
+/// How many plants there are at least for each of a herd where it moves on to, if that's loaded.
+const PLANTS_EACH: usize = 2;
+/// A herd that got no nearer to where it goes by so many blocks, in so many seconds, goes around.
+const GAINS: f32 = 5.0;
+const HELD_UP: f32 = 40.0;
+/// It goes by every so many of the squares of a way that it found: see `detours`.
+const CORNERS: usize = 3;
+/// How far it goes if it finds none, in blocks: this, and so much more each time, by how many degrees off its way.
+const AROUND: f32 = 60.0;
+const FARTHER: f32 = 20.0;
+const TURNS: [f32; 5] = [90.0, -90.0, 135.0, -135.0, 180.0];
 /// How near the edge of loaded land one leaves it, in blocks, if its herd goes on there.
 const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
@@ -34,14 +49,86 @@ pub(crate) struct Gathering {
     arrived: bool,
 }
 
+/// How a herd gets on that goes to its spot.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Headway {
+    spot: Flat,
+    /// Where it goes first, the next last, as it was held up.
+    around: Vec<Flat>,
+    /// How near it got to where it goes now, and the tick when it did.
+    nearest: f32,
+    since: u32,
+    /// How often it was held up on its way to this spot.
+    times: usize,
+}
+
+impl Headway {
+    fn new(spot: Flat, ticks: u32) -> Self {
+        Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, times: 0 }
+    }
+
+    /// The middle of the herd is here now. While it `rests`, it isn't held up. `finds` tells the way around, if there's any.
+    fn go_on(
+        &mut self,
+        middle: Flat,
+        room: f32,
+        (rests, ticks): (bool, u32),
+        finds: impl FnOnce(Flat) -> Option<Vec<Flat>>,
+    ) {
+        // It cuts corners, but not by as much as it's wide.
+        if self.around.last().is_some_and(|to| to.distance(middle) <= room / 2.0) {
+            self.around.pop();
+            (self.nearest, self.since) = (f32::INFINITY, ticks);
+        }
+        let far = self.goal().distance(middle);
+        if far < self.nearest - GAINS {
+            (self.nearest, self.since) = (far, ticks);
+        }
+        if rests || self.around.is_empty() && far <= room {
+            self.since = ticks;
+        }
+        if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE as f32 {
+            return;
+        }
+        // If the way that it found doesn't help, it goes anywhere else first.
+        let found = if self.times.is_multiple_of(2) { finds(self.spot) } else { None };
+        self.around = match found {
+            Some(way) => way.into_iter().step_by(CORNERS).skip(1).collect(),
+            None => {
+                let turn = Vec2::from_angle(TURNS[self.times % TURNS.len()].to_radians());
+                let way = turn.rotate((self.spot - middle).normalize_or_zero());
+                vec![middle + way * (AROUND + FARTHER * self.times as f32)]
+            }
+        };
+        self.around.reverse();
+        (self.nearest, self.since, self.times) = (f32::INFINITY, ticks, self.times + 1);
+    }
+
+    fn goal(&self) -> Flat {
+        self.around.last().copied().unwrap_or(self.spot)
+    }
+}
+
 impl Gathering {
     /// Of so many around a point, that go to `spot`.
     fn of(count: usize, middle: Point, spot: Option<Flat>) -> Self {
-        let room = ROOM + ROOM_EACH * (count as f32).sqrt();
+        let room = room_for(count);
         let way = spot.map(|spot| spot - middle.xz()).filter(|way| way.length() > room).unwrap_or_default();
         let ahead = way.clamp_length_max(room);
         Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: ahead == Vec2::ZERO }
     }
+
+    /// The same, for those that go around by here. However near that is, they don't stop there.
+    fn by(count: usize, middle: Point, corner: Flat) -> Self {
+        let room = room_for(count);
+        let ahead = (corner - middle.xz()).normalize_or_zero() * room;
+        Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: false }
+    }
+}
+
+/// How far from its middle a herd of so many reaches.
+fn room_for(count: usize) -> f32 {
+    ROOM + ROOM_EACH * (count as f32).sqrt()
 }
 
 impl Gathering {
@@ -72,22 +159,52 @@ impl Animal {
 
 impl Sim {
     /// Where each herd goes from where it is now.
-    pub(crate) fn gather_herds(&self) -> HashMap<u32, Gathering> {
-        let mut herds: HashMap<u32, Vec<Point>> = HashMap::default();
+    pub(crate) fn gather_herds(&mut self) {
+        let mut herds: HashMap<u32, (Vec<Point>, usize)> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
             if let Some(tag) = animal.herd {
-                herds.entry(tag).or_default().push(animal.pos);
+                let (all, rest) = herds.entry(tag).or_default();
+                all.push(animal.pos);
+                *rest += usize::from(animal.asleep || animal.fear > 0.0);
             }
         }
         let spot = |tag| self.populations.regions().and_then(|regions| regions.herd_spot(tag));
-        let gather = |(tag, all): (u32, Vec<Point>)| {
-            let middle = Point::middle_of(all.iter().copied())?;
-            Some((tag, Gathering::of(all.len(), middle, spot(tag))))
-        };
-        herds.into_iter().filter_map(gather).collect()
+        let (mut before, ticks) = (std::mem::take(&mut self.animals.headways), self.ticks);
+        let (mut gathered, mut headways) = (HashMap::default(), HashMap::default());
+        for (tag, (all, rest)) in herds {
+            let Some(middle) = Point::middle_of(all.iter().copied()) else { continue };
+            let headway = spot(tag).map(|spot| {
+                let last = before.remove(&tag).filter(|h| h.spot == spot && h.since <= ticks);
+                let mut headway = last.unwrap_or_else(|| Headway::new(spot, ticks));
+                // The middle itself may be in a cliff.
+                let finds = |to| {
+                    let far = |p: &&Point| p.distance(middle);
+                    let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?;
+                    self.world.way_around(from.xz(), to)
+                };
+                headway.go_on(middle.xz(), room_for(all.len()), (2 * rest > all.len(), ticks), finds);
+                headway
+            });
+            let corner = headway.as_ref().and_then(|h| h.around.last().copied());
+            let gathering = match corner {
+                Some(corner) => Gathering::by(all.len(), middle, corner),
+                None => Gathering::of(all.len(), middle, headway.as_ref().map(|h| h.spot)),
+            };
+            gathered.insert(tag, gathering);
+            headways.extend(headway.map(|h| (tag, h)));
+        }
+        (self.animals.herds, self.animals.headways) = (gathered, headways);
     }
 
-    /// Herds go on from where they are once there's too little left to eat.
+    /// Whether there's enough to eat around a loaded chunk for so many deer.
+    fn feeds_herd(&self, pos: ChunkPos, count: usize) -> bool {
+        let deepest = Kind::Deer.species().digs;
+        let around = pos.within(GATHERS).into_iter();
+        let plants = around.map(|pos| self.world.count_plants(pos, deepest, |p| Kind::Deer.eats(Food::of(p))));
+        plants.sum::<usize>() >= PLANTS_EACH * count
+    }
+
+    /// Herds go on from where they are once there's too little left to eat, to where there's more.
     pub(crate) fn move_herds_on(&mut self) {
         let mut herds: HashMap<u32, (u32, u32)> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
@@ -97,11 +214,15 @@ impl Sim {
             }
         }
         let is_bare = |(all, hungry): (u32, u32)| hungry as f32 > MOVES_ON * all as f32;
-        let mut on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| h.0).collect();
+        let mut on: Vec<_> = herds.into_iter().filter(|h| is_bare(h.1)).map(|h| (h.0, h.1.0)).collect();
         // Always in the same order.
         on.sort_unstable();
-        for tag in on {
-            self.populations.move_on(tag);
+        for (tag, count) in on {
+            let mut random = self.animals.random.clone();
+            let feeds = |pos| self.feeds_herd(pos, count as usize);
+            let to = self.populations.regions().and_then(|r| r.next_spot(tag, &mut random, feeds));
+            self.animals.random = random;
+            self.populations.move_on(tag, to);
             // They look again where they get to.
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
                 (a.finds_nothing, a.looked[Aim::Meal as usize]) = (false, 0);
@@ -135,7 +256,6 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::Input;
-    use crate::chunk::ChunkPos;
     use crate::regions::GOOD_LAND;
 
     #[test]
@@ -145,6 +265,8 @@ mod tests {
         assert_eq!([10.0, 20.0, 500.0].map(|x| to(x).distance(middle)), [0.0, 0.0, 16.0]);
         assert!((to(500.0) - middle).x > 0.0);
         assert!(Gathering::of(100, middle, None).room > Gathering::of(5, middle, None).room);
+        let by = Gathering::by(25, middle, Vec2::new(12.0, 10.0).into());
+        assert!(!by.arrived && by.at.distance(middle) > 15.0, "it goes on past a corner");
     }
 
     #[test]
@@ -154,6 +276,35 @@ mod tests {
         let off = |z: f32| herd.place(middle + Vec3::Z * z) - herd.at;
         assert_eq!([-5.0, 0.0, 5.0].map(|z| off(z).z), [-5.0, 0.0, 5.0]);
         assert!(off(300.0).length() < herd.room, "those that strayed come back");
+    }
+
+    #[test]
+    fn a_herd_thats_held_up_goes_around_and_then_on() {
+        let at = |x: f32, z: f32| Flat::from(Vec2::new(x, z));
+        let late = (HELD_UP * crate::TICK_RATE as f32) as u32;
+        let (spot, room) = (at(500.0, 0.0), 10.0);
+        let mut begun = Headway::new(spot, 0);
+        begun.go_on(at(0.0, 0.0), room, (false, 0), |_| None);
+        // Where it goes once it's here then, if it finds this way.
+        let goes = |x: f32, when, way: Option<Vec<Flat>>| {
+            let mut headway = begun.clone();
+            headway.go_on(at(x, 0.0), room, when, |_| way);
+            headway
+        };
+        assert_eq!(goes(1.0, (false, late - 1), None).goal(), spot);
+        assert_eq!(goes(2.0 * GAINS, (false, late), None).goal(), spot, "it gets nearer");
+        assert_eq!(goes(1.0, (true, late), None).goal(), spot, "it sleeps");
+        let mut anywhere = goes(1.0, (false, late), None);
+        assert!((anywhere.goal().distance(at(1.0, 0.0)) - AROUND).abs() < 0.1);
+        anywhere.go_on(anywhere.goal(), room, (false, late + 1), |_| None);
+        assert_eq!(anywhere.goal(), spot);
+        let way: Vec<_> = (0..=2 * CORNERS).map(|i| at(1.0, 10.0 * i as f32)).collect();
+        let mut around = goes(1.0, (false, late), Some(way.clone()));
+        for to in [way[CORNERS], way[2 * CORNERS]] {
+            assert_eq!(around.goal(), to);
+            around.go_on(to, room, (false, late + 1), |_| None);
+        }
+        assert_eq!(around.goal(), spot);
     }
 
     /// Some deer of a herd in a field, this far apart.
@@ -242,7 +393,7 @@ mod tests {
         let (mut sim, tag) = walk_to(-30.0);
         let spot = |sim: &Sim| sim.populations.regions().unwrap().herd_spot(tag).unwrap();
         let first = spot(&sim);
-        sim.animals.herds = sim.gather_herds();
+        sim.gather_herds();
         sim.animals.all.iter_mut().for_each(|a| a.finds_nothing = false);
         let mut hungry = |count: usize| {
             sim.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).take(count).for_each(|a| a.finds_nothing = true);

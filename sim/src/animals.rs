@@ -16,7 +16,7 @@ use crate::forage::Plant;
 use crate::geese::Flock;
 use crate::hands::march;
 use crate::hash::HashMap;
-use crate::herding::Gathering;
+use crate::herding::{Gathering, Headway};
 use crate::item::{Cure, Item, Meat};
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
@@ -1309,6 +1309,8 @@ pub struct Animals {
     pub(crate) voices: Random,
     /// Where each herd that's here goes, by its tag.
     pub(crate) herds: HashMap<u32, Gathering>,
+    /// And how it gets on.
+    pub(crate) headways: HashMap<u32, Headway>,
     /// The screams of jays, and what herds were warned of, in this tick.
     pub(crate) alarms: Vec<Alarm>,
     /// What songbirds sing right now, and what they just warned of.
@@ -1334,6 +1336,7 @@ impl Animals {
             random: Random(0),
             voices: Random(0),
             herds: HashMap::default(),
+            headways: HashMap::default(),
             alarms: Vec::new(),
             sung: Vec::new(),
             warnings: Vec::new(),
@@ -1546,7 +1549,7 @@ impl Sim {
         self.tick_nests();
         self.animals.looks.set(0);
         self.claim_beds();
-        self.animals.herds = self.gather_herds();
+        self.gather_herds();
         self.move_herds_on();
         self.settle_animals();
         // Whoever is the closest is who they'd hunt.

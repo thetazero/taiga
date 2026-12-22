@@ -317,6 +317,12 @@ impl World {
         self.growth_near(&self.forage.plants, at, (FINDS, FINDS_UP), edible)
     }
 
+    /// How many plants there are in a loaded chunk that an animal eats, and that aren't under more than so many layers of snow.
+    pub(crate) fn count_plants(&self, pos: ChunkPos, deepest: f32, eats: impl Fn(Plant) -> bool) -> usize {
+        let plants = self.forage.plants.get(&pos).into_iter().flatten();
+        plants.filter(|g| eats(Plant::of(g.block)) && self.is_edible(g, deepest)).count()
+    }
+
     /// The trees around here with bark, or just those that beavers like.
     pub(crate) fn bark_near(&self, at: Point, best: bool) -> Vec<IVec3> {
         let liked = |g: &Growth| !best || matches!(g.block, Block::ThinBirchLog | Block::LarchLog);

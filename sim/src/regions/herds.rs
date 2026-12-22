@@ -11,7 +11,8 @@
 use super::kinds::{DEER, Food, GOOSE, Goes};
 use super::{CHUNKS, KINDS, Regions, SIDE, YEAR_DAYS, chunk, index, warmth};
 use crate::Flat;
-use crate::chunk::SIZE;
+use crate::animals::Random;
+use crate::chunk::{ChunkPos, SIZE};
 use crate::hash::HashMap;
 use glam::Vec2;
 
@@ -38,9 +39,11 @@ const ALL_HABITS: [Habits; 2] = [
 /// By how many regions its summer place moves in a year, at most.
 const DRIFTS: usize = 2;
 /// How many chunks from its spot a herd reaches.
-const GATHERS: i32 = 2;
+pub(crate) const GATHERS: i32 = 2;
 /// The best of how many chunks is a herd's next spot.
 const LOOKS: usize = 4;
+/// How many chunks a herd looks at to find that many with enough to eat.
+const LOOKS_AT: usize = 40;
 /// How often it goes to one that's no nearer to where it's headed.
 const ASIDE: f32 = 0.25;
 
@@ -119,15 +122,45 @@ impl Regions {
         self.region_of(KINDS[kind].goes == Goes::Swims, (i, 0))
     }
 
-    /// Where in a region a herd goes: one of the best of some chunks.
-    pub(super) fn find_spot(&mut self, kind: usize, at: usize) -> usize {
+    /// The chunks of the square that a region is in, the first of them at its corner.
+    fn square_around(&self, at: usize) -> impl Iterator<Item = usize> + use<> {
         let (square, across) = (self.all[at].square as i32, CHUNKS / SIDE);
         let corner = (square % across * SIDE, square / across * SIDE);
-        let all = (0..SIDE * SIDE).map(|i| index(corner.0 + i % SIDE, corner.1 + i / SIDE));
-        let all: Vec<_> = all.filter(|&i| self.land_of(kind, i) == Some(at)).map(|i| i as u32).collect();
+        (0..SIDE * SIDE).map(move |i| index(corner.0 + i % SIDE, corner.1 + i / SIDE))
+    }
+
+    /// Where in a region a herd goes: one of the best of some chunks.
+    pub(super) fn find_spot(&mut self, kind: usize, at: usize) -> usize {
+        let all: Vec<_> = self.land_in(kind, at).map(|i| i as u32).collect();
         let some: Vec<_> = (0..LOOKS).filter_map(|_| self.pick(&all)).map(|i| i as usize).collect();
-        let best = some.into_iter().max_by(|a, b| self.likes(kind, *a).total_cmp(&self.likes(kind, *b)));
-        best.unwrap_or(index(corner.0, corner.1))
+        let first = self.square_around(at).next().expect("squares have chunks");
+        self.best_of(kind, some).unwrap_or(first)
+    }
+
+    /// The chunks of a region that a kind can be in.
+    fn land_in(&self, kind: usize, at: usize) -> impl Iterator<Item = usize> {
+        self.square_around(at).filter(move |&i| self.land_of(kind, i) == Some(at))
+    }
+
+    fn best_of(&self, kind: usize, some: Vec<usize>) -> Option<usize> {
+        some.into_iter().max_by(|a, b| self.likes(kind, *a).total_cmp(&self.likes(kind, *b)))
+    }
+
+    /// Where in its region a herd goes that found too little to eat. Of what's loaded, it's only a place that `feeds` it. If
+    /// there's none like that, it leaves loaded land. None is if all of its region is loaded, and none of that feeds it.
+    pub(crate) fn next_spot(
+        &self,
+        tag: u32,
+        random: &mut Random,
+        feeds: impl Fn(ChunkPos) -> bool,
+    ) -> Option<ChunkPos> {
+        let herd = self.herds.iter().find(|h| h.tag == tag)?;
+        let all: Vec<_> = self.land_in(herd.kind, herd.at()).collect();
+        let mut pick = |from: &[usize]| from.get((random.next() * from.len() as f32) as usize).copied();
+        let looks = (0..LOOKS_AT).filter_map(|_| pick(&all));
+        let some = looks.filter(|&i| !self.real.contains(&i) || feeds(chunk(i))).take(LOOKS).collect();
+        let away = || all.iter().copied().filter(|i| !self.real.contains(i)).collect::<Vec<_>>();
+        self.best_of(herd.kind, some).or_else(|| pick(&away())).map(chunk)
     }
 
     /// The chunks that a herd is in, if its kind can be there.
@@ -152,10 +185,11 @@ impl Regions {
         herd.tag
     }
 
-    /// The herd with this tag goes to another spot in its region.
-    pub(crate) fn move_on(&mut self, tag: u32) {
+    /// The herd with this tag goes to another spot in its region: this one, or else any.
+    pub(crate) fn move_on(&mut self, tag: u32, to: Option<ChunkPos>) {
         let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return };
-        let spot = self.find_spot(self.herds[i].kind, self.herds[i].at());
+        let to = to.map(|to| index(to.x, to.z));
+        let spot = to.unwrap_or_else(|| self.find_spot(self.herds[i].kind, self.herds[i].at()));
         self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
     }
 
@@ -414,6 +448,25 @@ mod tests {
         }
         world.step(0, true);
         assert_eq!(world.herds[0].route, [300, 400, 500]);
+    }
+
+    #[test]
+    fn a_hungry_herd_goes_where_theres_enough_or_off_loaded_land() {
+        let mut world = GOOD_LAND.clone();
+        world.add_herd(DEER, 0, 10.0);
+        let tag = world.herds[0].tag;
+        let all: Vec<_> = world.land_in(DEER, 0).collect();
+        // All but a few are loaded.
+        let (loaded, others) = all.split_at(all.len() - 5);
+        world.real.extend(loaded);
+        let goes = |world: &Regions, feeds: &dyn Fn(ChunkPos) -> bool| -> Vec<_> {
+            let mut random = Random(1);
+            (0..20).map(|_| world.next_spot(tag, &mut random, feeds).map(|to| index(to.x, to.z))).collect()
+        };
+        assert!(goes(&world, &|_| false).iter().all(|to| to.is_some_and(|to| others.contains(&to))));
+        assert!(goes(&world, &|_| true).iter().any(|to| to.is_some_and(|to| loaded.contains(&to))));
+        world.real.extend(others);
+        assert!(goes(&world, &|_| false).iter().all(Option::is_none));
     }
 
     #[test]

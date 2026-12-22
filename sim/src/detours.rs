@@ -1,0 +1,128 @@
+//! Which way a herd goes around what's in its way, like a cliff. Animals only see the way for a bit: see `paths`. This
+//! looks over all of the loaded land, but only roughly: from the middle of one square to the next, along the ground. So the
+//! herd still finds its own way between those.
+
+use crate::chunk::ChunkPos;
+use crate::hash::HashMap;
+use crate::{FLAT_SIDES, Flat, World};
+use glam::{IVec2, Vec2, Vec3Swizzles};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// How wide the squares are, in blocks.
+const SQUARE: i32 = 4;
+/// How far up and down deer get at once, in blocks.
+const UP: i32 = 1;
+const DOWN: i32 = 4;
+/// How many blocks of walking each block of swimming is worth.
+const SWIMS: u32 = 4;
+
+/// The ground in a column, or the water over it.
+#[derive(Clone, Copy)]
+struct Top {
+    y: i32,
+    wet: bool,
+}
+
+/// The way from the start to a goal, both as blocks from the start, by the middles of the squares on it. Where nothing is
+/// known of the ground, it ends, as if the rest was straight. None is if there's none.
+fn find(goal: Vec2, top: impl Fn(IVec2) -> Option<Top>) -> Option<Vec<IVec2>> {
+    let left = |at: IVec2| ((at * SQUARE).as_vec2().distance(goal)) as u32;
+    let mut known: HashMap<IVec2, (u32, IVec2)> = HashMap::default();
+    known.insert(IVec2::ZERO, (0, IVec2::ZERO));
+    let mut queue = BinaryHeap::from([(Reverse(left(IVec2::ZERO)), 0, [0, 0])]);
+    while let Some((_, so_far, at)) = queue.pop() {
+        let at = IVec2::from(at);
+        if so_far > known[&at].0 {
+            continue;
+        }
+        let here = top(at * SQUARE);
+        if here.is_none() || left(at) <= SQUARE as u32 {
+            let before = |at: &IVec2| Some(known[at].1).filter(|from| from != at);
+            let mut way: Vec<_> = std::iter::successors(Some(at), before).map(|at| at * SQUARE).collect();
+            way.reverse();
+            return Some(way);
+        }
+        for side in FLAT_SIDES.map(|side| side.xz()) {
+            let Some(cost) = cost(at * SQUARE, side, &top) else { continue };
+            let (to, cost) = (at + side, so_far + cost);
+            if known.get(&to).is_none_or(|k| cost < k.0) {
+                known.insert(to, (cost, at));
+                queue.push((Reverse(cost + left(to)), cost, to.to_array()));
+            }
+        }
+    }
+    None
+}
+
+/// What it takes to get from the middle of a square to the next, if one can.
+fn cost(from: IVec2, side: IVec2, top: impl Fn(IVec2) -> Option<Top>) -> Option<u32> {
+    let mut last = top(from)?;
+    let mut cost = 0;
+    for i in 1..=SQUARE {
+        // It leaves loaded land.
+        let Some(next) = top(from + side * i) else { return Some(SQUARE as u32) };
+        if !(-DOWN..=UP).contains(&(next.y - last.y)) {
+            return None;
+        }
+        cost += if next.wet { SWIMS } else { 1 };
+        last = next;
+    }
+    Some(cost)
+}
+
+impl World {
+    /// The way on foot from one place to another, or to where it leaves loaded land.
+    pub(crate) fn way_around(&self, from: Flat, to: Flat) -> Option<Vec<Flat>> {
+        let corner = Flat::from(from.floor());
+        let top = |off: IVec2| {
+            let at = (corner + off.as_vec2()).floor().as_ivec2();
+            let (x, z) = (at.x, at.y);
+            let column = self.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z);
+            let y = column.iter().rposition(|b| b.is_ground() || b.is_water())?;
+            Some(Top { y: y as i32, wet: column[y].is_water() })
+        };
+        let way = find(to - corner, top)?;
+        Some(way.into_iter().map(|off| corner + (off.as_vec2() + 0.5)).collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Level ground 60 blocks around, with a cliff this high across the way, but for a gap at one end.
+    fn field(cliff: i32) -> impl Fn(IVec2) -> Option<Top> {
+        move |at| {
+            let is_cliff = (18..30).contains(&at.x) && at.y < 40;
+            (at.abs().max_element() < 60).then_some(Top { y: if is_cliff { 50 + cliff } else { 50 }, wet: false })
+        }
+    }
+
+    #[test]
+    fn it_goes_around_a_cliff_but_over_a_step() {
+        let goal = Vec2::new(48.0, 0.0);
+        let farthest = |cliff| find(goal, field(cliff)).unwrap().iter().map(|at| at.y.abs()).max();
+        assert_eq!(farthest(UP), Some(0));
+        assert_eq!(farthest(UP + 1), Some(40));
+    }
+
+    #[test]
+    fn it_ends_where_loaded_land_does() {
+        let way = find(Vec2::new(0.0, -500.0), field(9)).unwrap();
+        assert_eq!(way.last(), Some(&IVec2::new(0, -60)));
+    }
+
+    #[test]
+    fn theres_none_off_a_pillar_too_high_to_jump_from() {
+        let pillar = |at: IVec2| Some(Top { y: if at == IVec2::ZERO { DOWN + 1 } else { 0 }, wet: false });
+        assert!(find(Vec2::new(40.0, 0.0), pillar).is_none());
+    }
+
+    #[test]
+    fn it_only_swims_if_the_way_around_is_long() {
+        let river = |long: i32| move |at: IVec2| Some(Top { y: 0, wet: (8..12).contains(&at.x) && at.y.abs() < long });
+        let swims = |long| find(Vec2::new(20.0, 0.0), river(long)).unwrap().iter().all(|at| at.y == 0);
+        assert_eq!([4, 40].map(swims), [false, true]);
+    }
+}
