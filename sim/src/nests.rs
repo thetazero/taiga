@@ -265,7 +265,9 @@ fn middle(p: IVec3) -> Point {
     Point::from(p.as_vec3() + Vec3::new(0.5, 0.06, 0.5))
 }
 
-fn is_loose_snow(block: Block) -> bool {
+/// Whether there's nothing else in a cell. `World::is_loose_snow` also goes for one where something stands in it, like grass,
+/// and birds don't clear that away.
+fn is_only_loose_snow(block: Block) -> bool {
     block.snow().is_some_and(|(_, packed)| !packed)
 }
 
@@ -276,7 +278,7 @@ impl World {
 
     /// A free place for a nest in a column. Loose snow in it is cleared away when it's built.
     fn nest_site(&self, site: Site, x: i32, z: i32) -> Option<IVec3> {
-        let free = |p: IVec3| self.is(p, |b| b == Block::Air || is_loose_snow(b));
+        let free = |p: IVec3| self.is(p, |b| b == Block::Air || is_only_loose_snow(b));
         let ground = self.ground(x, z)?;
         let p = IVec3::new(x, ground + 1, z);
         // On top of the snow too, where a bird lands before it clears that away.
@@ -340,7 +342,7 @@ impl World {
 
     /// Clear a nest that's there of the loose snow that fell on it.
     fn clear_nest(&mut self, p: IVec3) {
-        self.shovel_out(p + IVec3::Y, is_loose_snow);
+        self.shovel_out(p + IVec3::Y, is_only_loose_snow);
         self.bury(p, 0);
         self.log_change(p, false);
     }
@@ -506,7 +508,7 @@ impl Sim {
             return true;
         };
         let is_lair = nest.kind.nests() == Some(Site::Lair);
-        let is_free = block.holds_eggs() || block.has_room() || is_loose_snow(block) || is_lair && block.is_snow();
+        let is_free = block.holds_eggs() || block.has_room() || is_only_loose_snow(block) || is_lair && block.is_snow();
         if !under.is_solid() || !is_free || (nest.shown && !block.holds_eggs()) {
             if block.holds_eggs() {
                 self.world.show_nest(p, None);
@@ -528,7 +530,7 @@ impl Sim {
         }
         let (eggs, seen) = (nest.looks(), block.eggs());
         if !nest.shown || seen.is_none_or(|seen| eggs < seen || (eggs > seen && done)) {
-            self.world.shovel_out(p, if is_lair { Block::is_snow } else { is_loose_snow });
+            self.world.shovel_out(p, if is_lair { Block::is_snow } else { is_only_loose_snow });
             let in_bed = block.is_small_bed();
             self.world.show_nest(p, Some(if in_bed { Block::SmallBed.plus(eggs) } else { nest.kind.nest_with(eggs) }));
             nest.shown = true;
