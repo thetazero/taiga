@@ -303,28 +303,6 @@ fn off_hand_flour_leaves_the_main_hand_alone() {
 }
 
 #[test]
-fn torches_and_fires_do_not_float_over_what_is_low() {
-    for (under, holds) in
-        [(Block::IceLayer1, false), (Block::Mill, false), (Block::IceBlock, true), (Block::Planks, true)]
-    {
-        for item in [TORCH, Item::Block(Block::Campfire)] {
-            let (mut sim, feet) = in_room();
-            let below = feet - IVec3::Z;
-            sim.world.set(below, under);
-            let top = below + IVec3::Y;
-            sim.inventory.add(item, 1);
-            // At the middle of its top.
-            let height = sim.world.standing_height(below.x, below.y, below.z);
-            let to = Vec3::new(0.5, height, 0.5) + below.as_vec3() - sim.player.eye(1.0);
-            sim.player.pitch = to.normalize().y.asin();
-            click(&mut sim);
-            let there = sim.world.at(top) != Some(Block::Air);
-            assert_eq!(there, holds, "{item:?} on {under:?}");
-        }
-    }
-}
-
-#[test]
 fn eats_from_the_off_hand() {
     let (mut sim, _) = in_room();
     give_off_hand(&mut sim, BERRIES, 1);

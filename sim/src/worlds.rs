@@ -1,7 +1,6 @@
 //! The saved worlds: a file each, named after the world.
 
-use crate::save::old_day;
-use crate::{Originals, Rules, Sim, Snapshot, Store};
+use crate::{Rules, Sim, Snapshot, Store};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
@@ -10,9 +9,6 @@ use std::time::{Duration, SystemTime};
 pub const FOLDER: &str = "saves";
 /// Of the files.
 pub const EXTENSION: &str = "taiga";
-/// Of worlds from when they were saved as text, and of the land of those.
-const OLD: &str = "txt";
-const OLD_LAND: &str = "land";
 /// In that folder: worlds as they were before another release of the game opened them.
 const BEFORE: &str = "before";
 /// Which release this is, like 0.5.0. Builds that aren't one have the last one before them, and a plus: 0.5.0+.
@@ -45,10 +41,6 @@ pub fn release_name(release: Option<&str>) -> String {
     }
 }
 
-fn is(path: &Path, extension: &str) -> bool {
-    path.extension().is_some_and(|e| e == extension)
-}
-
 /// What the world in this file is called.
 pub fn name(path: &Path) -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
@@ -57,17 +49,11 @@ pub fn name(path: &Path) -> String {
 /// Last played first.
 pub fn list(folder: &Path) -> Vec<Saved> {
     let files = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|file| file.path());
-    // Old ones stay when they're loaded, but from then on there's a new one.
-    let is_old = |path: &Path| is(path, OLD) && !path.with_extension(EXTENSION).exists();
     let mut worlds: Vec<_> = files
-        .filter(|path| (is(path, EXTENSION) || is_old(path)) && path.is_file())
+        .filter(|path| path.extension().is_some_and(|e| e == EXTENSION) && path.is_file())
         .map(|path| {
             let name = name(&path);
             let changed = path.metadata().and_then(|m| m.modified()).ok();
-            if is(&path, OLD) {
-                let day = std::fs::read_to_string(&path).ok().and_then(|save| old_day(&save));
-                return Saved { path, name, day, changed, release: None };
-            }
             // It says when it was saved, as looking at it may count as changing the file.
             let summary = Store::summary(&path).ok();
             let saved = summary.as_ref().map(|s| SystemTime::UNIX_EPOCH + Duration::from_secs(s.saved_at));
@@ -80,32 +66,15 @@ pub fn list(folder: &Path) -> Vec<Saved> {
     worlds
 }
 
-/// Copy a world of an earlier version into this folder, unless it's there already and was played since. Another world of
-/// the same name doesn't get lost for that: this one gets a number.
-pub(crate) fn bring(world: &Saved, folder: &Path) -> Result<(), String> {
-    let Saved { path, name, changed, .. } = world;
-    let seed = seed(path)?;
-    let numbered = format!("{name} (");
-    let is_same = |kept: &Saved| {
-        (kept.name == *name || kept.name.starts_with(&numbered))
-            && kept.changed >= *changed
-            && self::seed(&kept.path) == Ok(seed)
-    };
-    if list(folder).iter().any(is_same) {
-        return Ok(());
-    }
-    copy(world, folder, name)
-}
-
 /// Keep a copy of a world as it is, before another release than it was last played on opens it. It isn't listed with the
 /// others.
 pub fn keep(world: &Saved) -> Result<(), String> {
     let folder = world.path.parent().expect("it's in a folder").join(BEFORE);
-    let seed = seed(&world.path)?;
+    let seed = Store::seed(&world.path)?;
     let name = format!("{} ({})", world.name, release_name(world.release.as_deref()));
     // If it couldn't be opened after that, it's there already.
     let is_same = |kept: &Saved| {
-        kept.name.starts_with(&name) && kept.changed == world.changed && self::seed(&kept.path) == Ok(seed)
+        kept.name.starts_with(&name) && kept.changed == world.changed && Store::seed(&kept.path) == Ok(seed)
     };
     if list(&folder).iter().any(is_same) {
         return Ok(());
@@ -116,40 +85,20 @@ pub fn keep(world: &Saved) -> Result<(), String> {
 /// Copy a world, and what's with it, into this folder. If there's one of that name, it gets a number.
 fn copy(world: &Saved, folder: &Path, name: &str) -> Result<(), String> {
     let text = |error: std::io::Error| error.to_string();
-    let Saved { path, changed, .. } = world;
+    let path = &world.path;
     let mut names = std::iter::once(name.to_string()).chain((2..).map(|n| format!("{name} ({n})")));
-    let to = names.find_map(|name| Some(file(folder, &name)).filter(|to| !is_taken(to)));
+    let to = names.find_map(|name| Some(file(folder, &name)).filter(|to| !to.exists()));
     let to = to.expect("there's always another number");
 
     std::fs::create_dir_all(folder).map_err(text)?;
-    for with in [Rules::file(path), path.with_extension(OLD_LAND)] {
-        if with.exists() {
-            std::fs::copy(&with, to.with_extension(with.extension().expect("it has one"))).map_err(text)?;
-        }
+    let rules = Rules::file(path);
+    if rules.exists() {
+        std::fs::copy(rules, Rules::file(&to)).map_err(text)?;
     }
     // It's only there once it's complete.
     let unfinished = to.with_extension("unfinished");
-    if is(path, OLD) {
-        std::fs::copy(path, &unfinished).map_err(text)?;
-        if let Some(changed) = changed {
-            // Nothing else says when it was played.
-            let file = std::fs::File::options().write(true).open(&unfinished).map_err(text)?;
-            file.set_modified(*changed).map_err(text)?;
-        }
-        return std::fs::rename(unfinished, to.with_extension(OLD)).map_err(text);
-    }
     Store::copy(path, &unfinished)?;
     std::fs::rename(unfinished, to).map_err(text)
-}
-
-/// The seed of the world in this file.
-fn seed(path: &Path) -> Result<u32, String> {
-    if !is(path, OLD) {
-        return Store::seed(path);
-    }
-    let save = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let seed = save.lines().find_map(|line| line.strip_prefix("seed ")?.parse().ok());
-    seed.ok_or("it doesn't say its seed".into())
 }
 
 /// A seed for a new world.
@@ -162,7 +111,7 @@ pub fn new_seed() -> u32 {
 /// Where to save a new world: a name that isn't taken.
 pub fn unused(folder: &Path) -> PathBuf {
     let mut paths = (1..).map(|n| file(folder, &format!("World {n}")));
-    paths.find(|path| !is_taken(path)).expect("there's always another number")
+    paths.find(|path| !path.exists()).expect("there's always another number")
 }
 
 /// Where to save a new world of this name, if there can be one.
@@ -171,7 +120,7 @@ pub fn named(folder: &Path, name: &str) -> Result<PathBuf, String> {
     if name.is_empty() || !name.chars().all(fits_name) || is_device(name) {
         return Err(format!("A world can't be called {name}"));
     }
-    if is_taken(&path) {
+    if path.exists() {
         return Err(format!("There's already a world called {name}"));
     }
     Ok(path)
@@ -193,26 +142,11 @@ fn file(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!("{name}.{EXTENSION}"))
 }
 
-fn is_taken(path: &Path) -> bool {
-    path.exists() || path.with_extension(OLD).exists()
-}
-
-/// Load a world, to play it and save it. One that was saved as text is saved anew.
+/// Load a world, to play it and save it.
 pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
-    let mut sim = read_waiting(path, None, load_radius)?;
-    let mut saver = if is(path, OLD) {
-        let path = path.with_extension(EXTENSION);
-        if path.exists() {
-            return Err(format!("it's in {} now", path.display()));
-        }
-        Saver::new(path, None)
-    } else {
-        Saver::new(path.into(), Some(Store::open(path)?))
-    };
+    let mut sim = read_waiting(path, load_radius)?;
+    let saver = Saver::new(path.into(), Some(Store::open(path)?));
     sim.populations.keep_beside(path);
-    if saver.everything {
-        saver.finish(&mut sim)?;
-    }
     if !Rules::file(path).exists() {
         // So that they can be changed there.
         sim.rules.write(path)?;
@@ -222,53 +156,18 @@ pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
 
 /// Load a world without changing it, for tools: also where the player is.
 pub fn read(path: &Path, load_radius: i32) -> Result<Sim, String> {
-    read_on(path, None, load_radius)
-}
-
-/// The same, but if there's `land`, that's how the land of an older save was generated, instead of what it says itself.
-pub fn read_on(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<Sim, String> {
-    let mut sim = read_waiting(path, land, load_radius)?;
+    let mut sim = read_waiting(path, load_radius)?;
     sim.prepare_here();
     Ok(sim)
 }
 
 /// The same, but the player is yet to arrive.
-fn read_waiting(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<Sim, String> {
+fn read_waiting(path: &Path, load_radius: i32) -> Result<Sim, String> {
     let rules = Rules::read(path)?;
-    let mut sim = read_save(path, land, load_radius)?;
+    let (mut sim, unclear) = Sim::load_noting(&Store::load(path)?, load_radius, None)?;
+    unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
     sim.rules = rules.unwrap_or(sim.rules);
     Ok(sim)
-}
-
-fn read_save(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<Sim, String> {
-    if !is(path, OLD) {
-        let (save, own) = Store::load(path)?;
-        let originals = land.unwrap_or(own);
-        let (sim, unclear) = Sim::load_noting(&save, load_radius, None, Some(&originals))?;
-        unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
-        return Ok(sim);
-    }
-    let save = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let is_its = |land: &Originals| save.lines().any(|l| l == format!("seed {}", land.seed));
-    let land = match land {
-        Some(land) => Some(land),
-        None => old_land(path)?.filter(is_its),
-    };
-    let (sim, unclear) = Sim::load_old(&save, load_radius, land.as_ref())?;
-    if !unclear.is_empty() {
-        eprintln!("left out {} lines of the save that don't make sense any more:", unclear.len());
-        unclear.iter().take(20).for_each(|line| eprintln!("  {line}"));
-    }
-    Ok(sim)
-}
-
-/// How the land was generated of a world that was saved as text, if that's there.
-fn old_land(path: &Path) -> Result<Option<Originals>, String> {
-    match std::fs::read(path.with_extension(OLD_LAND)) {
-        Ok(file) => Ok(Some(Originals::load_old(&file).map_err(|error| format!("the land: {error}"))?)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.to_string()),
-    }
 }
 
 /// Saves a world, in the background.
@@ -458,24 +357,6 @@ mod tests {
     }
 
     #[test]
-    fn a_world_is_copied_unless_it_is_there() {
-        let (earlier, kept) = (folder("copied-from"), folder("copied-to"));
-        let path = earlier.join("Home.taiga");
-        let (_, saver) = create(&path, 7);
-        // It's being played.
-        assert!(list(&earlier)[0].day.is_none());
-        drop(saver);
-        for _ in 0..2 {
-            bring(&list(&earlier)[0], &kept).unwrap();
-            let worlds = list(&kept);
-            assert!(worlds.len() == 1 && worlds[0].name == "Home");
-            assert_eq!(seed(&worlds[0].path), Ok(7));
-        }
-        assert!(path.exists());
-        [earlier, kept].iter().for_each(|folder| std::fs::remove_dir_all(folder).unwrap());
-    }
-
-    #[test]
     fn a_world_is_kept_as_it_was() {
         let folder = folder("kept-before");
         let path = folder.join("Home.taiga");
@@ -513,7 +394,7 @@ mod tests {
         let path = folder.join("world.taiga");
         let (mut sim, mut saver) = create(&path, 1);
         let opened = || open(&path, 2).map(|(sim, _)| sim.rules);
-        // One from before there were such files gets one.
+        // One without such a file gets one.
         sim.rules.hardcore = true;
         saver.finish(&mut sim).unwrap();
         drop(saver);
@@ -549,27 +430,20 @@ mod tests {
     }
 
     #[test]
-    fn worlds_that_were_saved_as_text_are_saved_anew() {
-        let folder = folder("old");
+    fn worlds_of_versions_that_are_too_old_say_so_and_stay_as_they_are() {
+        let folder = folder("too-old");
+        let path = folder.join("Home.taiga");
+        let mut sim = Sim::new(1, 1);
+        let mut snapshot = sim.snapshot(true);
+        snapshot.state.version = 3;
         std::fs::create_dir_all(&folder).unwrap();
-        let path = folder.join("World 1.txt");
-        let text = "taiga 1\nseed 5\ntime 1000\nplayer 8 90 8 0 0\nslot 0 3 stick\nblock 3 100 3 planks\nend\n";
-        std::fs::write(&path, text).unwrap();
-        assert_eq!(list(&folder)[0].day, Some(2));
-        // Those are of an older version.
-        assert!(!list(&folder)[0].is_of_this_release());
-        keep(&list(&folder)[0]).unwrap();
-        let kept = folder.join(BEFORE).join("World 1 (an older version).txt");
-        assert_eq!(std::fs::read_to_string(kept).unwrap(), text);
-        drop(open(&path, 2).unwrap());
-        let worlds = list(&folder);
-        assert!(worlds.len() == 1 && is(&worlds[0].path, EXTENSION) && worlds[0].day == Some(2));
-        let sim = read(&worlds[0].path, 2).unwrap();
-        assert!(!sim.world.find(|b| b == Block::Planks).is_empty());
-        assert_eq!(sim.inventory.count(crate::Item::Stick), 3);
-        // It's still there, and doesn't replace what's been played since.
-        assert!(path.exists() && open(&path, 2).is_err());
-        assert!(!unused(&folder).ends_with("World 1.taiga"));
+        drop(Store::create(&path, &snapshot).unwrap());
+        let before = std::fs::read(&path).unwrap();
+        assert!(Store::check(&path).unwrap_err().contains("older version"));
+        assert!(open(&path, 1).err().unwrap().contains("older version"));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        // It's still listed, and nothing was put next to it.
+        assert_eq!((list(&folder).len(), std::fs::read_dir(&folder).unwrap().count()), (1, 1));
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

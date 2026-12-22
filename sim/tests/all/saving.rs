@@ -44,7 +44,7 @@ fn saving_what_changed_saves_everything() {
     (0..5).for_each(|_| sim.tick(&Input::default()));
     store.write(&sim.snapshot(false)).unwrap();
     drop(store);
-    let (saved, _) = Store::load(&path).unwrap();
+    let saved = Store::load(&path).unwrap();
     assert!(saved.chunks.len() > 10 && !saved.state.areas.is_empty());
     let (saved, now) = (saved.lines(), sim.save().lines());
     for (a, b) in saved.iter().zip(&now) {
@@ -61,12 +61,12 @@ fn chunks_that_are_made_while_a_world_is_loaded_are_saved() {
     let mut sim = common::new(1);
     sim.player.pos.x += 1000.0;
     drop(create(&path, &mut sim));
-    let (saved, _) = Store::load(&path).unwrap();
+    let saved = Store::load(&path).unwrap();
     let mut loaded = common::load(&saved, 1).unwrap();
     let mut store = Store::open(&path).unwrap();
     store.write(&loaded.snapshot(false)).unwrap();
     drop(store);
-    let (again, _) = Store::load(&path).unwrap();
+    let again = Store::load(&path).unwrap();
     assert!(again.chunks.len() > saved.chunks.len());
     assert!(loaded.save().chunks.keys().all(|pos| again.chunks.contains_key(pos)));
     std::fs::remove_file(path).unwrap();
@@ -82,7 +82,7 @@ fn a_copy_of_a_world_that_is_open_can_be_loaded() {
     sim.world.set(at, Block::Planks);
     store.write(&sim.snapshot(false)).unwrap();
     std::fs::copy(&path, &copy).unwrap();
-    let (saved, _) = Store::load(&copy).unwrap();
+    let saved = Store::load(&copy).unwrap();
     assert!(saved.lines() == sim.save().lines());
     drop(store);
     [path, copy].iter().for_each(|file| std::fs::remove_file(file).unwrap());
@@ -159,7 +159,7 @@ fn a_crash_at_any_moment_leaves_a_world_that_loads() {
         std::thread::sleep(Duration::from_micros(i * 21_500));
         child.kill().unwrap();
         child.wait().unwrap();
-        let (save, _) = Store::load(&path).unwrap();
+        let save = Store::load(&path).unwrap();
         let state = &save.state;
         let count = |slots: &taiga_sim::save::Slots| slots.slots.iter().map(|s| s.count).sum::<u32>();
         let carried = count(&state.inventory);

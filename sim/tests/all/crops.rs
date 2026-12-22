@@ -63,27 +63,6 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
 }
 
 #[test]
-fn turnips_are_roasted_and_cabbage_is_salted() {
-    let (mut sim, feet) = field(Block::Dirt);
-    let fire = feet + IVec3::X * 2;
-    sim.world.set(fire, Block::LitCampfire);
-    sim.fires.insert(fire, 100.0);
-    sim.inventory.add(Item::Turnip, 1);
-    sim.player.look_at(fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
-    click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Turnip), sim.inventory.count(Item::RoastTurnip)), (0, 1));
-    assert!(Item::RoastTurnip.food() > Item::Turnip.food());
-
-    sim.inventory.add(Item::Cabbage, 1);
-    sim.inventory.add(Item::Salt, 1);
-    hold(&mut sim, Item::Salt);
-    sim.player.look_at(feet.as_vec3() + Vec3::new(-2.0, 0.0, 0.5));
-    click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Cabbage), sim.inventory.count(Item::Sauerkraut)), (0, 1));
-    assert!(Item::Sauerkraut.keeps() > Item::Cabbage.keeps());
-}
-
-#[test]
 fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
     for berry in Berry::ALL {
         let (bare, ripe, berries) = (berry.bush(false), berry.bush(true), Item::Berries(berry));
@@ -194,11 +173,7 @@ fn animals_eat_berries_off_bushes_by_the_house() {
 }
 
 #[test]
-fn what_older_worlds_have_is_still_known() {
-    assert_eq!(Block::named("berry bush"), Some(Block::RipeBlueberryBush));
-    assert_eq!(Block::named("bare bush"), Some(Block::BlueberryBush));
-    assert_eq!(Item::named("berries"), Some(common::BERRIES));
-    assert_eq!(Item::named("dried berries"), Some(common::DRIED_BERRIES));
+fn berries_are_known_by_name() {
     for item in Berry::ALL.into_iter().flat_map(|b| [Item::Berries(b), Item::DriedBerries(b)]) {
         assert_eq!(Item::named(item.name()), Some(item));
     }

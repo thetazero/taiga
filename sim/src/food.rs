@@ -8,7 +8,7 @@ use crate::fires::Fire;
 use crate::milk::Vessel;
 use crate::sleds::SledPart;
 use crate::torus::off;
-use crate::{Berry, Block, Cure, DAY, Heat, Item, Metal, Point, Sim, Weather, World};
+use crate::{Berry, Block, Cure, DAY, Heat, Inventory, Item, Metal, Point, Sim, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -137,6 +137,44 @@ impl Item {
             Item::Cabbage => Some(Item::Sauerkraut),
             _ => None,
         }
+    }
+
+    /// Whether it can be put in a block, or in a crate on a sled or in a boat, if that's none. `is_driven` is whether an axle
+    /// drives that.
+    fn goes_in(self, block: Option<Block>, is_driven: bool) -> bool {
+        match block {
+            Some(Block::Rack) => self.can_hang(),
+            Some(Block::Cast) => self.melts_into().is_some() || self == Item::Charcoal,
+            Some(Block::Pot) => self.chars_into().is_some(),
+            Some(Block::Mill) => self.is_grain() && is_driven,
+            _ => true,
+        }
+    }
+}
+
+impl Inventory {
+    /// Turn one of an item into what it becomes in a fire.
+    pub(crate) fn roast(&mut self, item: Item, roast: Item) {
+        if self.take(item, 1) {
+            self.add(roast, item.roasts_into());
+            if let Some(empty) = item.emptied() {
+                self.add(empty, 1);
+            }
+        }
+    }
+
+    /// Salt a piece of the food that's carried: the first kind that can be, and the oldest of it.
+    /// What has already gone bad of it stays. Returns whether there was any.
+    pub(crate) fn salt_food(&mut self) -> bool {
+        let mut carried = self.slots().iter().flatten();
+        let Some((item, salted)) = carried.find_map(|&(item, _)| Some((item, item.salted()?))) else { return false };
+        if !self.has_room_for(salted) || !self.take(Item::Salt, 1) {
+            return false;
+        }
+        for batch in self.take_food(item, 1) {
+            self.add_food(salted, batch);
+        }
+        true
     }
 }
 
@@ -561,20 +599,6 @@ impl Sim {
         }
     }
 
-    /// Salt a piece of the food that's carried: the first kind that can be, and the oldest of it.
-    /// What has already gone bad of it stays. Returns whether there was any.
-    pub(crate) fn salt_food(&mut self) -> bool {
-        let mut carried = self.inventory.slots().iter().flatten();
-        let Some((item, salted)) = carried.find_map(|&(item, _)| Some((item, item.salted()?))) else { return false };
-        if !self.inventory.has_room_for(salted) || !self.inventory.take(Item::Salt, 1) {
-            return false;
-        }
-        for batch in self.inventory.take_food(item, 1) {
-            self.inventory.add_food(salted, batch);
-        }
-        true
-    }
-
     fn stored_in(&self, holder: Holder) -> Option<&Stored> {
         match holder {
             Holder::Block(p) => self.crates.get(&p),
@@ -633,13 +657,6 @@ impl Sim {
         // Sleds and boats have crates.
         let block = if let Holder::Block(p) = holder { self.world.at(p).map(Block::in_spruce) } else { None };
         let is_driven = matches!(holder, Holder::Block(p) if self.world.driven_from(p).is_some());
-        let fits = match block {
-            Some(Block::Rack) => item.can_hang(),
-            Some(Block::Cast) => item.melts_into().is_some() || item == Item::Charcoal,
-            Some(Block::Pot) => item.chars_into().is_some(),
-            Some(Block::Mill) => item.is_grain() && is_driven,
-            _ => true,
-        };
         let has = self.stored_in(holder);
         if block == Some(Block::Cast) && item == Item::Charcoal && has.is_some_and(Stored::needs_charcoal) {
             self.add_charcoal(holder);
@@ -649,7 +666,7 @@ impl Sim {
             let on_charcoal = block == Some(Block::Cast) && s.item == Item::Charcoal;
             s.item == item || (on_charcoal && item.melts_into().is_some_and(Metal::needs_charcoal))
         };
-        if !fits || !has.is_none_or(joins) {
+        if !item.goes_in(block, is_driven) || !has.is_none_or(joins) {
             return false;
         }
         let mut stored = match self.take_all(holder) {
@@ -929,6 +946,43 @@ mod tests {
         let log = (Item::Block(Block::BirchLog), 4);
         assert_eq!(made(Block::BirchLog, Block::Pot, 300.0), log);
         assert_eq!(made(Block::BirchLog, Block::Crate, 500.0), log);
+    }
+
+    #[test]
+    fn only_what_melts_goes_in_a_cast() {
+        let goes_in = |item: Item| item.goes_in(Some(Block::Cast), false);
+        let [ingot, nugget] = [Item::Ingot(Metal::Copper), Item::Nugget(Metal::Copper)];
+        assert!(goes_in(nugget) && goes_in(Item::Charcoal), "it melts with charcoal");
+        for item in [Item::Rock, ingot, Item::Nugget(Metal::Titanium), Item::Block(Block::SpruceLog)] {
+            assert!(!goes_in(item), "{item:?}");
+        }
+    }
+
+    #[test]
+    fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
+        let (berries, salted) = (Item::Berries(Berry::Blueberry), Item::Meat(Meat::Game, Cure::Salted));
+        let mut inventory = Inventory::default();
+        for (item, count) in [(Item::Salt, 3), (berries, 1), (RAW, 4)] {
+            inventory.add(item, count);
+        }
+        inventory.spoil(WARM, 0.2 * DAY as f32);
+        let rot = inventory.rot(RAW);
+        assert_eq!([(); 4].map(|()| inventory.salt_food()), [true, true, true, false]);
+        assert_eq!([Item::Salt, RAW, salted, berries].map(|i| inventory.count(i)), [0, 1, 3, 1]);
+        assert!(rot > 0.0 && inventory.rot(salted) >= rot, "it's no fresher for it");
+        inventory.spoil(WARM, 2.0 * DAY as f32);
+        assert_eq!([RAW, salted].map(|i| inventory.count(i)), [0, 3]);
+        assert_eq!(Item::named(salted.name()), Some(salted), "it's saved by its name");
+    }
+
+    #[test]
+    fn cabbage_is_salted() {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Cabbage, 1);
+        inventory.add(Item::Salt, 1);
+        assert!(inventory.salt_food());
+        assert_eq!([Item::Cabbage, Item::Salt, Item::Sauerkraut].map(|i| inventory.count(i)), [0, 0, 1]);
+        assert!(Item::Sauerkraut.keeps() > Item::Cabbage.keeps());
     }
 
     #[test]

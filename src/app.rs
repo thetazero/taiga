@@ -25,7 +25,7 @@ use taiga_sim::{
     Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
     UNNAMED,
 };
-use taiga_sim::{kept, worlds};
+use taiga_sim::{Store, kept, worlds};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -49,11 +49,11 @@ const MENU_TURN: f32 = 0.02;
 pub fn run(world: Option<&Path>) {
     // Before it goes to another folder.
     let world = world.map(|file| std::path::absolute(file).expect("it's the name of a file"));
-    let earlier = kept::go_there();
+    kept::go_there();
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
-    let settings = Settings::load(Path::new(settings::FILE), &earlier);
-    let mut app = App::new(settings, Identity::load(&earlier), Audio::new(), Start::Unsaved(SEED), LOAD_RADIUS);
+    let settings = Settings::load(Path::new(settings::FILE));
+    let mut app = App::new(settings, Identity::load(), Audio::new(), Start::Unsaved(SEED), LOAD_RADIUS);
     if let Some(file) = world
         && let Err(error) = app.start(Start::Load(file.clone()))
     {
@@ -419,6 +419,10 @@ impl App {
             menu::Action::LoadAnyway => {
                 let hud::Screen::Menu(menu) = &mut self.mode else { return };
                 let Some(world) = menu.asked.take() else { return };
+                if Store::check(&world.path).is_err() {
+                    // It says why. A copy would be of no use.
+                    return self.load(world.path);
+                }
                 match worlds::keep(&world) {
                     Ok(()) => self.load(world.path),
                     Err(error) => {

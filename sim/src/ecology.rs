@@ -325,11 +325,6 @@ impl Ecology {
         }
     }
 
-    /// Whether a player was near a place, so that who lived there in an older world is known.
-    pub(crate) fn knows(&self, at: Flat) -> bool {
-        self.known.contains(&area_of(at))
-    }
-
     /// Whether `advance` has something to do.
     pub(crate) fn is_due(&self, time: f64) -> bool {
         self.time.is_none_or(|last| time < last || time >= last + STEP)

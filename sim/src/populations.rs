@@ -79,8 +79,6 @@ pub struct Populations {
     passed: Option<f64>,
     /// What a save had, until they're set up.
     saved: Option<SavedNumbers>,
-    /// Whether they're those of a new world, or of an older save, and none are real yet.
-    new: bool,
     /// Whether some land that was loaded when it was saved is yet to load.
     loading: bool,
     /// How those on loaded land fared in the last step.
@@ -102,7 +100,6 @@ impl Populations {
             time: None,
             passed: None,
             saved: None,
-            new: false,
             loading: false,
             fares: Fares::default(),
             standing: Default::default(),
@@ -134,7 +131,6 @@ impl Populations {
         self.changed = chunks.loaded().map(|pos| (*pos, true)).collect();
         // Always in the same order.
         self.changed.sort_unstable_by_key(|c| (c.0.x, c.0.z));
-        self.new = self.saved.is_none();
         if let Some(saved) = self.saved.take() {
             regions.restore(&saved);
             (self.time, self.passed, self.loading) = (saved.time, saved.time, true);
@@ -224,7 +220,7 @@ impl Populations {
         let time = weather.time;
         let Some(regions) = &mut self.regions else { return false };
         let last = self.time.get_or_insert(time);
-        // As after loading an older save.
+        // As after the date was changed.
         if time < *last || time > *last + DAY {
             *last = time;
         }
@@ -294,17 +290,6 @@ impl Animal {
 
     fn chunk(&self) -> ChunkPos {
         chunk_of(self.pos.xz())
-    }
-}
-
-/// Those that were real before there were numbers, as in older saves, are among those that become real now.
-fn count_first(all: &mut [Animal], waiting: &mut Vec<Head>) {
-    for animal in all.iter_mut().filter(|a| is_wild(a)) {
-        let far = |i: usize| waiting[i].at.distance(animal.pos.xz());
-        let same = (0..waiting.len()).filter(|&i| waiting[i].kind == animal.kind);
-        if let Some(i) = same.min_by(|a, b| far(*a).total_cmp(&far(*b))) {
-            animal.herd = waiting.swap_remove(i).herd;
-        }
     }
 }
 
@@ -397,7 +382,7 @@ impl Sim {
             self.fare(passed);
         }
         let weather = self.weather();
-        let Populations { regions, changed, waiting, new, loading, fares, .. } = &mut self.populations;
+        let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return };
         let (chunks, time) = (&self.world.chunks, self.time);
@@ -413,9 +398,6 @@ impl Sim {
             } else if !loaded {
                 regions.unload(pos, []);
             }
-        }
-        if std::mem::take(new) {
-            count_first(&mut self.animals.all, waiting);
         }
         // Only on land that just loaded: others came there, which eggs can't.
         let random = &mut self.animals.random;
@@ -581,12 +563,7 @@ mod tests {
         };
         let (numbers, real) = set(&mut sim);
         assert!(real > 0 && (numbers + real as f64 - 400.0).abs() < 0.01, "{numbers} {real}");
-        let mut save = sim.save();
-        assert_eq!(set(&mut Sim::load(&save, 2).unwrap()), (numbers, real));
-        // As before there were numbers.
-        save.state.numbers = None;
-        let (numbers, real) = set(&mut Sim::load(&save, 2).unwrap());
-        assert!((numbers + real as f64 - 400.0).abs() < 0.01, "{numbers} {real}");
+        assert_eq!(set(&mut Sim::load(&sim.save(), 2).unwrap()), (numbers, real));
     }
 
     #[test]

@@ -218,22 +218,4 @@ mod tests {
             assert!(is_right && other.is_none(), "{made:?} is made of {from:?}");
         }
     }
-
-    #[test]
-    fn what_was_made_before_there_were_kinds_of_it_is_of_spruce() {
-        for (before, now) in [
-            ("stairs", Block::Stairs),
-            ("slab", Block::Slab),
-            ("fence", Block::Fence),
-            ("fence gate", Block::Gate),
-            ("door", Block::Door),
-            ("crate", Block::Crate),
-            ("chest", Block::Chest),
-            ("rawhide window", Block::Window),
-            ("rack", Block::Rack),
-            ("ladder", Block::Ladder),
-        ] {
-            assert_eq!((Block::named(before), Item::named(before)), (Some(now), Some(Item::Block(now))));
-        }
-    }
 }

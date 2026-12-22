@@ -18,7 +18,7 @@ use crate::lakes::{self, Basin, basin};
 use crate::noise::{along, hash, hash01, mix, noise_over};
 use crate::overview::share;
 use crate::torus;
-use crate::water::{PART, kept, spills};
+use crate::water::{PART, kept, spills, tilts};
 use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
@@ -180,6 +180,11 @@ impl Reach {
         (p.distance(a.lerp(b, along)) - mix(self.half, along), mix(self.levels, along).floor())
     }
 
+    /// Half of how wide it is, at the closest to a point.
+    fn half_at(&self, p: Vec2) -> f32 {
+        mix(self.half, along(self.ends, p))
+    }
+
     /// How much warmer its water is than other water, at the closest to a point.
     fn warm_at(&self, p: Vec2) -> f32 {
         mix(self.warm, along(self.ends, p))
@@ -219,6 +224,28 @@ struct Rivers {
 struct Stretch {
     from: Vec2,
     to: Vec2,
+    /// Half of how wide it is at each end.
+    half: [f32; 2],
+}
+
+impl Stretch {
+    /// The squares of `FINE` where nobody can stand in it, if it's wide enough to fill a chunk.
+    fn deep_squares(&self) -> Vec<Cell> {
+        /// How far in from its banks that is, in blocks.
+        const IN: f32 = 2.0;
+        let widest = self.half[0].max(self.half[1]) - IN;
+        if 2.0 * widest < SIZE as f32 {
+            return Vec::new();
+        }
+        let (low, high) = (self.from.min(self.to) - widest, self.from.max(self.to) + widest);
+        let (low, high) = (fine_of(low), fine_of(high));
+        let is_in = |&(x, z): &Cell| {
+            let p = (Vec2::new(x as f32, z as f32) + 0.5) * FINE as f32;
+            let along = along([self.from, self.to], p);
+            p.distance(self.from.lerp(self.to, along)) < mix(self.half, along) - IN
+        };
+        (low.0..=high.0).flat_map(|x| (low.1..=high.1).map(move |z| (x, z))).filter(is_in).collect()
+    }
 }
 
 /// What's to be done for each basin, by the id of it, when all are looked at.
@@ -377,7 +404,13 @@ impl Rivers {
         }
         let whole = (SIZE / FINE).pow(2) as usize;
         deep.some.extend(ponds.iter().filter(|(_, n)| **n >= whole / 4).map(|(pos, _)| *pos));
-        deep.all.extend(ponds.iter().filter(|(_, n)| **n == whole).map(|(pos, _)| *pos));
+        // Wide rivers can fill a chunk, too, also together with a pond.
+        let mut filled: HashMap<ChunkPos, usize> = ponds;
+        let wide = self.stretches.iter().flat_map(Stretch::deep_squares).collect::<HashSet<Cell>>();
+        for (x, z) in wide.into_iter().filter(|c| !self.filled.contains_key(c)) {
+            *filled.entry(of(x, z)).or_default() += 1;
+        }
+        deep.all.extend(filled.iter().filter(|(_, n)| **n == whole).map(|(pos, _)| *pos));
         deep
     }
 
@@ -588,6 +621,65 @@ impl Rivers {
         banks
     }
 
+    /// How much farther out than usual each bank of a river is, by cell. Flowing water gets higher on the way up a river, as
+    /// something has to push it along. So where one is level for long, it's wide, and gets by with less.
+    fn widen(order: &[Cell], places: &HashMap<Cell, Vec2>, wet: &HashMap<Cell, Wet>) -> HashMap<Cell, f32> {
+        let level_down = |cell: &Cell| wet[cell].down.filter(|d| wet[d].level.floor() == wet[cell].level.floor());
+        // How much higher the water would get on the way up to each from where it's no longer level.
+        let mut higher: HashMap<Cell, f32> = HashMap::default();
+        for cell in order.iter().rev() {
+            let up = level_down(cell).map_or(0.0, |down| {
+                let Wet { flow, in_pond, .. } = wet[cell];
+                let far = places[cell].distance(places[&down]) * (1.0 - in_pond);
+                higher[&down] + far * tilts_by(flow as f32, 0.0)
+            });
+            higher.insert(*cell, up);
+        }
+        // For each, that of the highest that comes by it. So brooks that join a long river stay as they are.
+        for cell in order {
+            if let Some(down) = level_down(cell) {
+                let up = higher[cell];
+                higher.entry(down).and_modify(|h| *h = h.max(up));
+            }
+        }
+        let room = Self::find_room(order, places, wet);
+        let widened =
+            |cell: &Cell| wider(wet[cell].flow as f32, higher[cell]).min(room.get(cell).copied().unwrap_or(WIDEST));
+        order.iter().map(|cell| (*cell, widened(cell))).collect()
+    }
+
+    /// How much farther out than usual the banks can be in cells that are close to another river at another level, so that
+    /// there's land left between them.
+    fn find_room(order: &[Cell], places: &HashMap<Cell, Vec2>, wet: &HashMap<Cell, Wet>) -> HashMap<Cell, f32> {
+        /// How many cells apart they can be to be too close.
+        const FAR: i32 = 5;
+        /// How many cells farther down a river is still the same one, with its steps down and what joins it there.
+        const SAME: usize = 4;
+        /// How much land is left between two, in blocks.
+        const BETWEEN: f32 = 1.0 + 2.0 * RAGGED;
+        let course = |cell: Cell| std::iter::successors(Some(cell), |c| wet[c].down).take(SAME + 1);
+        let level = |c: &Cell| wet[c].level.floor();
+        let mut room: HashMap<Cell, f32> = HashMap::default();
+        for &cell in order {
+            let p = places[&cell];
+            for other in around(cell, FAR).filter(|o| wet.contains_key(o) && level(o) != level(&cell)) {
+                if course(cell).any(|c| course(other).any(|o| o == c)) {
+                    continue;
+                }
+                let down = wet[&other].down.unwrap_or(other);
+                let ends = [places[&other], places[&down]];
+                let away = p.distance(ends[0].lerp(ends[1], along(ends, p)));
+                let halves = half(wet[&cell].flow as f32) + half(wet[&other].flow as f32);
+                // Half of it for each.
+                let left = ((away - halves - BETWEEN) / 2.0).max(0.0);
+                for c in [cell, other, down] {
+                    room.entry(c).and_modify(|r| *r = r.min(left)).or_insert(left);
+                }
+            }
+        }
+        room
+    }
+
     /// Find the level of water everywhere, and the ponds.
     fn fill(
         seed: u32,
@@ -708,6 +800,7 @@ impl Rivers {
         order: &[Cell],
         places: &HashMap<Cell, Vec2>,
         ponds: &[Pond],
+        widened: &HashMap<Cell, f32>,
     ) -> HashMap<Cell, [f32; 2]> {
         // How many columns of water there are besides the river, for each cell of it in a pond.
         let mut beside: HashMap<Cell, f32> = HashMap::default();
@@ -722,7 +815,8 @@ impl Rivers {
             let Wet { down, flow, .. } = wet[&cell];
             let spring = springy.get(&cell).map_or(0.0, |t| t.warm() * t.gives() as f32);
             let comes = (heat.get(&cell).copied().unwrap_or(0.0) + spring) / flow.max(1) as f32;
-            let columns = down.map_or(0.0, |d| places[&cell].distance(places[&d]) * 2.0 * half(flow as f32))
+            let wide = |d: Cell| 2.0 * half(flow as f32) + widened[&cell] + widened[&d];
+            let columns = down.map_or(0.0, |d| places[&cell].distance(places[&d]) * wide(d))
                 + beside.get(&cell).copied().unwrap_or(0.0);
             let leaves = comes * kept(columns, flow.max(1) as f32 * PART);
             warm.insert(cell, [comes, leaves]);
@@ -744,7 +838,8 @@ impl Rivers {
     ) -> Self {
         let mut rivers = Self::default();
         let springy: HashMap<Cell, Tier> = springs.iter().copied().collect();
-        let warm = Self::carry_heat(&springy, wet, order, places, ponds);
+        let widened = Self::widen(order, places, wet);
+        let warm = Self::carry_heat(&springy, wet, order, places, ponds, &widened);
         let mut reaches = Vec::new();
         for &cell in order {
             let Wet { down, flow, level, in_pond, .. } = wet[&cell];
@@ -767,16 +862,17 @@ impl Rivers {
             };
             let warm = warm[&cell];
             // As wide as below where others come in.
-            let half = [half(flow as f32), half(flow as f32)];
-            rivers.stretches.push(Stretch { from: at, to: places[&down] });
+            let half = [cell, down].map(|c| half(flow as f32) + widened[&c]);
+            rivers.stretches.push(Stretch { from: at, to: places[&down], half });
             let levels = [level, wet[&down].level];
             let to = places[&down];
             let leaves = at.lerp(to, in_pond);
             let after = Reach { ends: [leaves, to], levels, half, flow, pond: false, warm };
             if in_pond > 0.0 {
-                reaches.push(Reach { ends: [at, leaves], levels: [level; 2], ..after });
+                let there = mix(half, in_pond);
+                reaches.push(Reach { ends: [at, leaves], levels: [level; 2], half: [half[0], there], ..after });
                 // It cools down in the pond.
-                reaches.push(Reach { warm: [warm[1]; 2], ..after });
+                reaches.push(Reach { warm: [warm[1]; 2], half: [there, half[1]], ..after });
             } else {
                 reaches.push(after);
             }
@@ -949,6 +1045,30 @@ fn notch(half: f32, flow: f32) -> f32 {
     ((flow * PART - 2.0 * half * over) / (through - over)).clamp(0.0, 2.0 * half)
 }
 
+/// How much lower the water of a river gets for each block that it runs where it's level, with its banks so much farther out
+/// than usual.
+fn tilts_by(flow: f32, wider: f32) -> f32 {
+    let half = half(flow) + wider;
+    // On average, from one bank to the other.
+    let depth = 0.8 * deep(-half, half);
+    tilts(flow * PART / (2.0 * half), depth)
+}
+
+/// How much farther out the banks of a river can be than usual, in blocks. Land is looked at only so far out, and has to be
+/// higher than the water there.
+const WIDEST: f32 = BANKS - 1.0;
+
+/// How much farther out the banks of a river have to be where it's level, if its water would get so much higher over all of
+/// that with the usual ones.
+fn wider(flow: f32, higher: f32) -> f32 {
+    /// How much higher it may get, in blocks: half of what's left of its banks, which are a block high, over what it stands at
+    /// where it leaves. The rest is for waves, and for what players do.
+    const MOST: f32 = (1.0 - STANDS) / 2.0;
+    let usual = tilts_by(flow, 0.0);
+    let steps = (0..=(WIDEST * 2.0) as i32).map(|i| i as f32 / 2.0);
+    steps.into_iter().find(|&w| higher * tilts_by(flow, w) <= MOST * usual).unwrap_or(WIDEST)
+}
+
 /// How far above water a valley may be at most, so far out of it, and how far below what's beside it.
 fn slopes(away: f32) -> (f32, f32) {
     let beyond = (away - BANKS).max(0.0);
@@ -1029,14 +1149,14 @@ fn wet(
     let (mut within, mut middle) = (0.0_f32, (f32::INFINITY, 0.0));
     for reach in reaches {
         let (mut away, level) = reach.at(p);
-        let from_middle = away + reach.half[0];
+        let half = reach.half_at(p);
+        let from_middle = away + half;
         if reach.pond {
             if away < pond.0 && away < REACH {
                 pond = (away, level);
             }
             continue;
         }
-        let half = reach.half[0];
         if half > 1.5 {
             away += ragged * ragged_by(half);
         }
@@ -1114,6 +1234,8 @@ pub struct Run {
     pub to: Vec2,
     /// In parts.
     pub flow: u32,
+    /// Half of how wide it is at each end.
+    pub half: [f32; 2],
 }
 
 /// The rivers within so many blocks of a column, and some that are farther.
@@ -1131,7 +1253,7 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
             let [from, to] = reach.ends.map(|end| end + laps.as_vec2());
             // It's in all the squares that it's close to.
             if seen.insert([from.x, from.y, to.x, to.y].map(f32::to_bits)) {
-                runs.push(Run { from, to, flow: reach.flow });
+                runs.push(Run { from, to, flow: reach.flow, half: reach.half });
             }
         }
     }
@@ -1279,11 +1401,67 @@ mod tests {
         let order: Vec<Cell> = std::iter::once((4, 1)).chain((0..=end).map(|x| (x, 0))).collect();
         let places = order.iter().map(|&c| (c, corner(c))).collect();
         let springy = HashMap::from_iter([((0, 0), Tier::Hot), ((4, 1), Tier::Medium)]);
-        let warm = Rivers::carry_heat(&springy, &wet, &order, &places, &[]);
+        let warm = Rivers::carry_heat(&springy, &wet, &order, &places, &[], &Rivers::widen(&order, &places, &wet));
         assert_eq!(warm[&(4, 1)], [0.0; 2]);
         assert_eq!(warm[&(0, 0)][0], Tier::Hot.warm());
         assert!((0..end).all(|x| warm[&(x, 0)][1] < warm[&(x, 0)][0]), "the air cools it");
         assert!((warm[&(5, 0)][0] - warm[&(4, 0)][1] / 5.0).abs() < 0.01, "it mixes");
+    }
+
+    #[test]
+    fn rivers_are_wider_where_they_are_level_for_long() {
+        assert_eq!(wider(52.0, 0.3), 0.0);
+        let (long, longer) = (wider(52.0, 0.6), wider(52.0, 0.9));
+        assert!(0.0 < long && long < longer, "{long} {longer}");
+        assert!(0.9 * tilts_by(52.0, longer) <= 0.35 * tilts_by(52.0, 0.0));
+
+        // 800 blocks, of which the upper half falls a block every 40.
+        let mut order: Vec<Cell> = (0..=100).rev().map(|x| (x, 0)).collect();
+        // And a brook that joins it by the end.
+        order.splice(0..0, [(2, 2), (2, 1)]);
+        let places = order.iter().map(|&(x, z)| ((x, z), Vec2::new(x as f32, z as f32) * 8.0)).collect();
+        let of = |&(x, z): &Cell| {
+            let level = 51.0 + ((x - 50).max(0) / 5) as f32;
+            let (down, flow) = if z > 0 { (Some((x, z - 1)), 1) } else { ((x > 0).then_some((x - 1, z)), 52) };
+            ((x, z), Wet { down, flow, level, in_pond: 0.0, order: 0 })
+        };
+        let wet = order.iter().map(of).collect();
+        let widened = Rivers::widen(&order, &places, &wet);
+        assert!(widened[&(10, 0)] > 1.0 && widened[&(40, 0)] == widened[&(10, 0)]);
+        assert_eq!([(2, 2), (2, 1)].map(|c| widened[&c]), [0.0; 2]);
+        assert_eq!(widened[&(80, 0)], 0.0);
+    }
+
+    #[test]
+    fn rivers_side_by_side_leave_land_between_them() {
+        // Both are long and level, and 3 cells apart. Only their levels differ, or not even those.
+        let widened = |other: f32| {
+            let mut wet = HashMap::default();
+            for (z, level) in [(0, 60.0), (3, other)] {
+                for x in 0..200 {
+                    let down = (x > 0).then(|| (x - 1, z));
+                    wet.insert((x, z), Wet { down, flow: 52, level, in_pond: 0.0, order: x as usize });
+                }
+            }
+            let mut order: Vec<Cell> = wet.keys().copied().collect();
+            order.sort_by_key(|c| (Reverse(wet[c].order), *c));
+            let places = order.iter().map(|&c| (c, corner(c))).collect();
+            Rivers::widen(&order, &places, &wet)
+        };
+        let across = |widened: &HashMap<Cell, f32>| 2.0 * half(52.0) + widened[&(100, 0)] + widened[&(100, 3)];
+        let apart = 3.0 * CELL as f32;
+        assert!(across(&widened(60.0)) > apart - 1.0, "{} of {apart}", across(&widened(60.0)));
+        assert!(across(&widened(58.0)) <= apart - 1.0);
+    }
+
+    #[test]
+    fn nobody_walks_through_a_chunk_that_a_wide_river_fills() {
+        let deep = |half: f32| {
+            let stretch = |x: f32| Stretch { from: Vec2::new(x, 8.0), to: Vec2::new(x + 8.0, 8.0), half: [half; 2] };
+            Rivers { stretches: [-8.0, 0.0, 8.0, 16.0].map(stretch).to_vec(), ..Default::default() }.deep()
+        };
+        assert!(deep(12.0).all.contains(&ChunkPos::new(0, 0)));
+        assert!(deep(6.0).all.is_empty());
     }
 
     #[test]
