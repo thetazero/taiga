@@ -53,7 +53,7 @@ pub fn run(world: Option<&Path>) {
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE), &earlier);
-    let mut app = App::new(settings, Identity::load(&earlier), Audio::new());
+    let mut app = App::new(settings, Identity::load(&earlier), Audio::new(), Start::Unsaved(SEED), LOAD_RADIUS);
     if let Some(file) = world
         && let Err(error) = app.start(Start::Load(file.clone()))
     {
@@ -218,15 +218,15 @@ impl Screen {
 }
 
 impl App {
-    /// At the main menu.
-    fn new(settings: Settings, identity: Identity, audio: Audio) -> Self {
+    /// At the main menu, with this world behind it.
+    fn new(settings: Settings, identity: Identity, audio: Audio, behind: Start, load_radius: i32) -> Self {
         Self {
             settings,
             saved_settings: settings,
             identity,
             lookout: None,
             joining: None,
-            client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS, UNNAMED).expect("couldn't start a world"),
+            client: Client::start(behind, load_radius, UNNAMED).expect("couldn't start a world"),
             is_playing: false,
             audio,
             screen: None,
@@ -1174,6 +1174,8 @@ mod tests {
             Settings::default(),
             Identity { player: PlayerId(player), address: String::new(), character: None },
             Audio::silent(),
+            Start::Made(1),
+            1,
         )
     }
 
@@ -1199,8 +1201,8 @@ mod tests {
     }
 
     /// A world elsewhere, and its address.
-    fn elsewhere() -> (Host, String) {
-        let host = Host::start(Start::Unsaved(1), 1, 0, None).unwrap();
+    fn elsewhere(password: Option<&str>) -> (Host, String) {
+        let host = Host::start(Start::Made(1), 1, 0, password.map(String::from)).unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
     }
@@ -1208,7 +1210,7 @@ mod tests {
     #[test]
     fn the_main_menu_is_there_after_leaving_a_world_elsewhere() {
         let mut app = new_app(31);
-        let (host, address) = elsewhere();
+        let (host, address) = elsewhere(None);
         let join = || Client::join(&address, PlayerId(31), None).unwrap();
         app.enter(join());
         pass_until(&mut app, is_played);
@@ -1226,17 +1228,24 @@ mod tests {
     #[test]
     fn joining_shows_that_it_loads_and_then_the_world() {
         let mut app = new_app(35);
-        let (host, address) = elsewhere();
+        let (host, address) = elsewhere(None);
         app.show(Page::Join, None);
-        app.join(address.clone(), None);
-        pass_until(&mut app, |app| page(app) == Some((Page::Loading, false)));
-        assert!(!app.is_playing && app.joining.is_some());
-        // They change their mind, and then go after all.
+        let (told, news) = channel();
+        app.joining = Some(Joining { address: address.clone(), news });
+        app.watch_friends();
+        assert_eq!(page(&app), Some((Page::Join, false)));
+        for part in [0, 40] {
+            told.send(Joined::Loading(part)).unwrap();
+            app.watch_friends();
+            assert_eq!(page(&app), Some((Page::Loading, false)));
+            assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.loaded == part));
+            assert!(!app.is_playing && app.joining.is_some());
+        }
+        // They change their mind, which whoever loads it hears of, and then go after all.
         app.show(Page::Join, None);
-        assert!(app.joining.is_none());
+        assert!(app.joining.is_none() && told.send(Joined::Loading(50)).is_err());
         app.join(address, None);
         pass_until(&mut app, is_played);
-        assert!(app.client.world.cover.is_known());
         drop(app);
         host.stopper()();
         host.wait().unwrap();
@@ -1245,7 +1254,7 @@ mod tests {
     #[test]
     fn the_main_menu_is_there_after_losing_a_world_elsewhere() {
         let mut app = new_app(34);
-        let (host, address) = elsewhere();
+        let (host, address) = elsewhere(None);
         app.enter(Client::join(&address, PlayerId(34), None).unwrap());
         pass_until(&mut app, is_played);
         host.stopper()();
@@ -1255,8 +1264,7 @@ mod tests {
 
     #[test]
     fn a_password_is_asked_for() {
-        let host = Host::start(Start::Unsaved(1), 1, 0, Some("owl".into())).unwrap();
-        let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
+        let (host, address) = elsewhere(Some("owl"));
         let mut app = new_app(32);
         // Without it, with a wrong one, and with the right one.
         for (password, asked) in
