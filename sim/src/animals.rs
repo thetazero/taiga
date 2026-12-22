@@ -33,6 +33,7 @@ use crate::senses::{Creature, Foe, Who};
 use crate::songs::{Singer, Sung, Warning};
 use crate::species::Food;
 use crate::spiders::{self, Crawl};
+use crate::standoff::{self, CUB_CLOSE, LEAVES, Warned};
 use crate::tables::Laid;
 use crate::tally::Why;
 use crate::torus::near;
@@ -61,7 +62,8 @@ const BESIDE: f32 = 0.8;
 /// Below this much health, a wolf gives up, and a bear.
 const WOLF_GIVES_UP: f32 = 18.0;
 const BEAR_GIVES_UP: f32 = 25.0;
-/// A bear that notices someone dangerous this close growls at them, and goes for them when they're even closer, in blocks.
+/// A bear that notices someone dangerous this close warns them, as in `standoff`, and goes for them at once when they're
+/// even closer, in blocks.
 const BEAR_WARNS: f32 = 12.0;
 const BEAR_CHARGES: f32 = 5.0;
 /// The same for a wolf.
@@ -661,6 +663,12 @@ pub struct Animal {
     /// Whom a predator is hunting. See `Animal::tracks`.
     #[serde(skip)]
     pub(crate) hunts: Option<Who>,
+    /// How a bear is warning someone, if it is.
+    #[serde(skip)]
+    warned: Option<Warned>,
+    /// Whom a bear is leaving alone: where they were when it last noticed them, and for how many more seconds it runs.
+    #[serde(skip)]
+    leaves: Option<(Point, f32)>,
     stamina: f32,
     /// What it's about to eat, and whether that's a tree.
     meal: Option<(IVec3, bool)>,
@@ -887,6 +895,8 @@ impl Animal {
             flees_from: pos,
             foe: None,
             hunts: None,
+            warned: None,
+            leaves: None,
             stamina: STAMINA,
             meal: None,
             grazed: 0.0,
@@ -1244,6 +1254,8 @@ struct Others<'a> {
     prey: [Vec<Creature>; HUNTERS.len()],
     /// Where they and their homes are, by who they are.
     mothers: HashMap<u32, (Point, Option<IVec3>)>,
+    /// Where the cubs of bears are, and who their mothers are.
+    cubs: Vec<(u32, Point)>,
     for_spiders: Vec<Creature>,
     for_beetles: Vec<Creature>,
 }
@@ -1500,6 +1512,9 @@ impl Sim {
             if animal.life.id > 0 {
                 around.mothers.insert(animal.life.id, (animal.pos, animal.home));
             }
+            if kind == Kind::Bear && animal.is_young() && animal.life.mother > 0 {
+                around.cubs.push((animal.life.mother, animal.pos));
+            }
             if self.world.spiders_get(animal) {
                 around.for_spiders.push(Creature::animal(i, animal));
             }
@@ -1546,7 +1561,7 @@ impl Sim {
         all.iter_mut().for_each(|a| a.tag_from(tags));
         let players: Vec<_> = self.those_up().map(Creature::player).collect();
         // Going over all of them takes long, so that's done once.
-        let Others { noted, prey, mothers, for_spiders, for_beetles } = self.look_around();
+        let Others { noted, prey, mothers, cubs, for_spiders, for_beetles } = self.look_around();
         let noted_as = |is: fn(&Animal) -> bool| noted.iter().map(|n| n.1).filter(move |a| is(a));
         let wolves: Vec<_> = noted_as(|a| a.kind == Kind::Wolf && a.fights()).map(|a| a.pos).collect();
         let creatures =
@@ -1610,7 +1625,10 @@ impl Sim {
                     let hits = self.tick_dragon(animal, &feared, &for_dragons, &dragons);
                     bitten.extend(hits.into_iter().map(|(i, hurts)| (i, Biter::of(animal, hurts))));
                 } else if animal.kind == Kind::Bear {
-                    let bites = self.tick_bear(animal, is_hunted_by(animal), &fires, &feared, &for_bears);
+                    let is_hers = |c: &(u32, Point)| c.0 == animal.life.id && c.1.distance(animal.pos) < CUB_CLOSE;
+                    let has_cub = cubs.iter().any(is_hers);
+                    let hunting = is_hunted_by(animal);
+                    let bites = self.tick_bear(animal, hunting, has_cub, &fires, &feared, &for_bears);
                     bitten.extend(bites.map(|i| (i, Biter::of(animal, BEAR_PREY_BITE))));
                 } else {
                     let bites = self.tick_wolf(animal, is_hunted_by(animal), &fires, &feared, &wolves, &game);
@@ -2140,12 +2158,15 @@ impl Sim {
         &mut self,
         bear: &mut Animal,
         hunting: bool,
+        has_cub: bool,
         fires: &[Point],
         others: &[Creature],
         game: &[Creature],
     ) -> Option<usize> {
         let speed = bear.speed();
         bear.fear -= TICK;
+        // It starts over once it did anything else.
+        let warned = bear.warned.take();
         let gives_up = bear.health < BEAR_GIVES_UP;
         // At night and in storms, it hunts players that it notices.
         let hunting = hunting && bear.kind.eats(Food::Player);
@@ -2174,13 +2195,18 @@ impl Sim {
                 scary => scary,
             };
             if let Some(from) = flees_from {
-                let leaving = self.turn_out(bear, speed);
-                let wanted = leaving.unwrap_or_else(|| bear.flee(&self.world, from, speed, &mut self.animals.random));
-                bear.step(&self.world, wanted, bear.hops);
+                self.run_from(bear, from, speed);
                 return None;
             }
             if bear.foe.is_some_and(|f| f.at.distance(bear.pos) < SHUNS) {
+                bear.leaves = None;
                 return self.fight(bear, foe, fire, &[]);
+            }
+            if let Some((from, left)) = bear.leaves.take().filter(|l| !desperate && l.1 > 0.0) {
+                let from = close.map_or(from, |c| c.pos);
+                bear.leaves = Some((from, left - TICK));
+                self.run_from(bear, from, speed);
+                return None;
             }
             let tired = bear.is_tired(self.hour());
             let hungry = !bear.hibernating && !gives_up && would_hunt(bear.kind, bear.food, self.time);
@@ -2198,7 +2224,19 @@ impl Sim {
             }
             // When it's starving, it has no time to.
             if let Some(close) = close.filter(|_| !bear.hibernating && bear.food > RESTLESS) {
-                self.speak(bear, close.pos.distance(bear.pos));
+                let far = close.pos.distance(bear.pos);
+                bear.warned = Warned::go_on(warned, far);
+                if bear.warned.is_none() {
+                    if standoff::attacks(has_cub, self.animals.random.next()) {
+                        bear.anger_at(close.who, close.pos, ANGRY);
+                    } else {
+                        bear.leaves = Some((close.pos, LEAVES));
+                    }
+                } else if warned.is_none() {
+                    // It growls right away.
+                    bear.until_voice = 0.0;
+                }
+                self.speak(bear, far);
                 bear.turn_to(close.pos - bear.pos);
                 bear.step(&self.world, Vec3::ZERO, false);
                 return None;
@@ -2211,6 +2249,13 @@ impl Sim {
         bear.fear = 0.0;
         self.tick_prey(bear, &[]);
         None
+    }
+
+    /// Run from a point, out of its den first.
+    fn run_from(&mut self, bear: &mut Animal, from: Point, speed: f32) {
+        let leaving = self.turn_out(bear, speed);
+        let wanted = leaving.unwrap_or_else(|| bear.flee(&self.world, from, speed, &mut self.animals.random));
+        bear.step(&self.world, wanted, bear.hops);
     }
 
     /// Go for someone, whoever it is, around the nearest fire, and bite them. Returns which animal it bit, if it did.
@@ -2513,8 +2558,6 @@ impl Sim {
             _ => pos,
         };
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);
-        // Bears warn right away.
-        let until_voice = if r.kind == Kind::Bear { 0.0 } else { until_voice };
         let Animal { kind, food, health, hibernating, life, .. } = *r;
         let new = Animal::at(kind, pos);
         let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..new };
@@ -2686,6 +2729,27 @@ mod tests {
         assert!(gets_to(&mut sim, bed));
         // And out again.
         assert!(gets_to(&mut sim, paths::center(home)));
+    }
+
+    #[test]
+    fn a_bear_without_a_cub_warns_and_then_leaves() {
+        let mut sim = made::sim(1, 3);
+        (sim.animals.spawning, sim.time) = (false, DAY / 2.0);
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        // One that isn't bold.
+        let is_shy = |n: &u32| !standoff::attacks(false, Random(*n).next());
+        sim.animals.random = Random((0..).find(is_shy).expect("most are"));
+        let at = sim.world.place_to_stand(sim.player.pos + Vec3::X * 9.0).expect("there's room");
+        sim.animals.all.push(Animal { food: 0.6, ..Animal::at(Kind::Bear, at) });
+        let mut far_after = |seconds: u32| {
+            (0..seconds * 60).for_each(|_| sim.tick(&Input::default()));
+            assert_eq!(sim.vitals.health, 100.0);
+            sim.animals.all[0].pos.distance(sim.player.pos)
+        };
+        let (warns, leaves) = (far_after(8), far_after(7));
+        assert!(warns < BEAR_WARNS && leaves > BEAR_WARNS + 5.0, "{warns} {leaves}");
     }
 
     #[test]
