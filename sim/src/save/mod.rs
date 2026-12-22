@@ -562,11 +562,12 @@ impl Sim {
         Ok((sim, unclear))
     }
 
-    /// In older saves, lodges were built wherever there was a chunk, also if a player took them apart since.
+    /// In older saves, lodges were built wherever there were chunks, also if a player took them apart since. Those that
+    /// were only half in such land are built as if they were new.
     fn date_lodges(&mut self, state: &State) {
         let old: Vec<_> = state.lodges.iter().filter(|l| l.pile.is_some()).map(|l| l.middle).collect();
         for lodge in self.animals.ecology.lodges.all.iter_mut().filter(|l| old.contains(&l.middle)) {
-            if self.world.chunks.exists(&ChunkPos::of_block(lodge.middle.x, lodge.middle.z)) {
+            if lodge.chunks().all(|pos| self.world.chunks.exists(&pos)) {
                 lodge.until = lodge.until.or(Some(state.time));
             }
         }
@@ -1344,12 +1345,14 @@ mod tests {
     fn lodges_of_older_saves_were_built_where_there_are_chunks() {
         let mut sim = made::sim(1, 2);
         sim.world.prepare(0, 0);
+        // At the edge of what there is.
+        let edge = (0..100).find(|x| !sim.world.chunks.exists(&ChunkPos::of_block(x * SIZE, 0))).unwrap() * SIZE - 2;
         let mut save = sim.save();
         let old = |x: i32| Lodge { middle: IVec3::new(x, 50, 0), out: IVec3::X, until: None, pile: Some(0.0) };
-        save.state.lodges = vec![old(0), old(3000), Lodge { pile: None, ..old(5) }];
+        save.state.lodges = vec![old(0), old(edge), old(3000), Lodge { pile: None, ..old(5) }];
         let loaded = made::load(&save, 2).unwrap();
         let until: Vec<_> = loaded.animals.ecology.lodges.all.iter().map(|l| l.until).collect();
-        assert_eq!(until, [Some(sim.time), None, None]);
+        assert_eq!(until, [Some(sim.time), None, None, None]);
     }
 
     #[test]
