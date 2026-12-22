@@ -54,13 +54,13 @@ fn add_pack(sim: &mut Sim, feet: IVec3) {
     }
 }
 
-/// Wait, with nothing but animals to die of. Returns whether the player is alive.
+/// Wait, with nothing but animals to die of, and no longer than until that. Returns whether the player is alive.
 fn wait(sim: &mut Sim, seconds: u32) -> bool {
-    for _ in 0..seconds * 60 {
+    (0..seconds * 60).all(|_| {
         (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
         sim.tick(&Input::default());
-    }
-    sim.death.is_none()
+        sim.death.is_none()
+    })
 }
 
 #[test]
@@ -127,22 +127,25 @@ fn soft_walls_are_not_safe_from_bears() {
     }
 }
 
+fn in_a_hut_with_wolves_around(block: Block, safe: bool) {
+    let (mut sim, feet) = flat(NIGHT, Block::Stone);
+    let walls = wall_in(&mut sim, feet, block);
+    add_pack(&mut sim, feet);
+    assert_eq!(wait(&mut sim, 40), safe, "{block:?}");
+    assert_eq!(walls.iter().all(|&p| sim.world.at(p) == Some(block)), safe, "{block:?}");
+    assert!(!safe || sim.vitals.health == 100.0, "{block:?}");
+}
+
 #[test]
-fn wolves_get_into_a_hut_of_earth_but_not_of_wood_or_stone() {
-    for (block, safe) in [
-        (Block::Dirt, false),
-        (Block::Snow, false),
-        (Block::Planks, true),
-        (Block::SpruceLog, true),
-        (Block::Stone, true),
-    ] {
-        let (mut sim, feet) = flat(NIGHT, Block::Stone);
-        let walls = wall_in(&mut sim, feet, block);
-        add_pack(&mut sim, feet);
-        assert_eq!(wait(&mut sim, 40), safe, "{block:?}");
-        assert_eq!(walls.iter().all(|&p| sim.world.at(p) == Some(block)), safe, "{block:?}");
-        assert!(!safe || sim.vitals.health == 100.0, "{block:?}");
-    }
+fn wolves_get_into_a_hut_of_earth() {
+    [Block::Dirt, Block::Snow].into_iter().for_each(|block| in_a_hut_with_wolves_around(block, false));
+}
+
+#[test]
+fn wolves_do_not_get_into_a_hut_of_wood_or_stone() {
+    [Block::Planks, Block::SpruceLog, Block::Stone]
+        .into_iter()
+        .for_each(|block| in_a_hut_with_wolves_around(block, true));
 }
 
 /// Whether hungry wolves get at a hare in a pen with walls of fences, two of them high, on this ground.
@@ -187,20 +190,23 @@ fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, (ground, lid): (Block, Block)
     sim.player.pos.y -= depth as f32;
 }
 
+fn in_a_hole_with_wolves_around(ground: Block, lid: Block, safe: bool) {
+    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+    in_hole(&mut sim, feet, 3, (ground, lid));
+    add_pack(&mut sim, feet);
+    assert_eq!(wait(&mut sim, 60), safe, "{ground:?} {lid:?}");
+    assert!(!safe || sim.vitals.health == 100.0, "{ground:?} {lid:?}");
+}
+
 #[test]
-fn a_hole_is_only_safe_from_wolves_in_stone_with_a_hard_lid() {
-    for (ground, lid, safe) in [
-        (Block::Stone, Block::Air, false),
-        (Block::Stone, Block::Dirt, false),
-        (Block::Stone, Block::Planks, true),
-        (Block::Dirt, Block::Planks, false),
-    ] {
-        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-        in_hole(&mut sim, feet, 3, (ground, lid));
-        add_pack(&mut sim, feet);
-        assert_eq!(wait(&mut sim, 60), safe, "{ground:?} {lid:?}");
-        assert!(!safe || sim.vitals.health == 100.0, "{ground:?} {lid:?}");
-    }
+fn a_hole_in_stone_with_a_hard_lid_is_safe_from_wolves() {
+    in_a_hole_with_wolves_around(Block::Stone, Block::Planks, true);
+}
+
+#[test]
+fn a_hole_is_not_safe_from_wolves_without_a_hard_lid_or_in_soft_ground() {
+    let holes = [(Block::Stone, Block::Air), (Block::Stone, Block::Dirt), (Block::Dirt, Block::Planks)];
+    holes.into_iter().for_each(|(ground, lid)| in_a_hole_with_wolves_around(ground, lid, false));
 }
 
 #[test]
