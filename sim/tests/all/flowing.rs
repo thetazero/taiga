@@ -13,7 +13,7 @@ use taiga_sim::{Animal, Block, Boat, DAY, Input, Item, Sim, UNNAMED};
 
 /// By the river, on a day.
 fn by_river(day: f64) -> Sim {
-    let mut sim = common::new(6);
+    let mut sim = common::new(4);
     sim.time = day * DAY;
     sim.animals.spawning = false;
     sim.animals.all.clear();
@@ -32,6 +32,16 @@ fn run(sim: &mut Sim, seconds: f32) {
     for _ in 0..(seconds * 60.0) as u32 {
         (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
         sim.tick(&Input::default());
+    }
+}
+
+/// Run until something is so, but at most for so many seconds.
+fn run_until(sim: &mut Sim, most: u32, is: impl Fn(&Sim) -> bool) {
+    for _ in 0..most {
+        run(sim, 1.0);
+        if is(sim) {
+            break;
+        }
     }
 }
 
@@ -84,12 +94,13 @@ fn dams_stop_rivers_until_they_overflow_or_break() {
     put(&mut sim, IVec3::new(175, 50, DAM), IVec3::new(225, TOP, DAM), Block::Stone);
     run(&mut sim, 10.0);
     assert!(passes(&sim, BELOW).abs() < 0.1 * before, "dry: {} of {before}", passes(&sim, BELOW));
+    let is_back = |sim: &Sim| (passes(sim, BELOW) - before).abs() < 0.2 * before;
     let filling = level(&sim, above().0, above().1);
     assert!(filling > level_before + 0.2, "from {level_before} to {filling}");
-    run(&mut sim, 180.0);
+    run_until(&mut sim, 180, is_back);
     let full = level(&sim, above().0, above().1);
     assert!(full > TOP as f32 + 1.0 && full < TOP as f32 + 2.0, "over the top of it: {full}");
-    assert!((passes(&sim, BELOW) - before).abs() < 0.2 * before, "back: {} of {before}", passes(&sim, BELOW));
+    assert!(is_back(&sim), "back: {} of {before}", passes(&sim, BELOW));
     // What's flooded, and how full it is, is saved.
     let loaded = common::load(&sim.save(), 9).unwrap();
     let top = IVec3::new(above().0, full as i32, above().1);
@@ -99,10 +110,10 @@ fn dams_stop_rivers_until_they_overflow_or_break() {
     put(&mut sim, IVec3::new(x - 3, 51, DAM), IVec3::new(x + 3, TOP, DAM), Block::Air);
     run(&mut sim, 4.0);
     assert!(passes(&sim, BELOW) > 1.5 * before, "a flood: {} of {before}", passes(&sim, BELOW));
-    run(&mut sim, 240.0);
-    assert!((passes(&sim, BELOW) - before).abs() < 0.2 * before, "over: {} of {before}", passes(&sim, BELOW));
-    let after = level(&sim, above().0, above().1);
-    assert!((after - level_before).abs() < 0.5, "from {level_before} to {after}");
+    let is_low = |sim: &Sim| (level(sim, above().0, above().1) - level_before).abs() < 0.5;
+    run_until(&mut sim, 240, |sim| is_back(sim) && is_low(sim));
+    assert!(is_back(&sim), "over: {} of {before}", passes(&sim, BELOW));
+    assert!(is_low(&sim), "from {level_before} to {}", level(&sim, above().0, above().1));
 }
 
 fn at_after_loading(mut sim: Sim, p: IVec3) -> (Block, f32) {
@@ -284,13 +295,15 @@ fn floods_carry_fish() {
         let alive: Vec<_> = sim.animals.all.iter().filter(|a| !a.is_dead()).collect();
         assert!(alive.len() >= 5 && alive.iter().all(|a| is_covered(sim, a)), "{}", alive.len());
     };
+    let usual = level(&sim, above().0, above().1);
     // It rises.
-    run(&mut sim, 180.0);
+    run_until(&mut sim, 180, |sim| level(sim, above().0, above().1) > TOP as f32 + 1.0);
     swim(&sim);
     let x = river_x(DAM);
     put(&mut sim, IVec3::new(x - 3, 51, DAM), IVec3::new(x + 3, TOP, DAM), Block::Air);
     // And falls.
-    run(&mut sim, 120.0);
+    run_until(&mut sim, 120, |sim| level(sim, above().0, above().1) < usual + 0.5);
+    run(&mut sim, 5.0);
     swim(&sim);
 }
 
