@@ -219,6 +219,7 @@ impl Populations {
     fn pass(&mut self, weather: Weather, animals: &Animals, waits: bool) -> bool {
         let time = weather.time;
         let Some(regions) = &mut self.regions else { return false };
+        regions.note_season(time);
         let last = self.time.get_or_insert(time);
         // As after the date was changed.
         if time < *last || time > *last + DAY {
@@ -629,6 +630,22 @@ mod tests {
                 let sleep = sim.animals.living().filter(|a| a.kind == kind && a.hibernating).count();
                 assert_eq!(sleep > 0, are_real, "{kind:?}");
             }
+        }
+    }
+
+    #[test]
+    fn dragons_find_no_bears_as_soon_as_its_winter() {
+        let mut sim = Sim::new(1, 2);
+        let mut regions = GOOD_LAND.clone();
+        let far = ChunkPos::new(400, 400);
+        regions.at(far, false).unwrap().set_count(number(Kind::Bear).unwrap(), 50.0);
+        sim.populations.set(regions, &sim.world.chunks);
+        // As after the date was changed.
+        for (day, found) in [(20.5, true), (12.5, false), (20.5, true)] {
+            sim.time = day * DAY;
+            sim.populations.pass(sim.weather(), &sim.animals, false);
+            let caught = sim.populations.regions_mut().unwrap().lose_game(middle_of(far));
+            assert_eq!(caught.is_some(), found, "day {day}");
         }
     }
 

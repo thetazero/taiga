@@ -517,7 +517,6 @@ impl Regions {
             // Or it loaded.
             region.has.iter_mut().zip(region.full).for_each(|(has, full)| *has = has.min(full));
         }
-        self.winter = is_winter(*time);
         let day = (time.rem_euclid(YEAR) / DAY) as usize % YEAR_DAYS;
         for (&region, here) in &mut self.loaded {
             here.grow(self.grows[self.all[region].row()][day]);
@@ -534,9 +533,14 @@ impl Regions {
         self.move_herds();
     }
 
+    /// It's this late now, so some may hibernate.
+    pub(crate) fn note_season(&mut self, time: f64) {
+        self.winter = is_winter(time);
+    }
+
     /// What happens in a step in this weather.
     fn live(&mut self, weather: &Weather) {
-        self.winter = is_winter(weather.time);
+        self.note_season(weather.time);
         let tallies = live(&mut self.all, &self.grows, weather);
         tallies.iter().for_each(|some| self.tallies.iter_mut().zip(some).for_each(|(all, some)| all.add(some)));
     }

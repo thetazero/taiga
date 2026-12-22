@@ -4,7 +4,7 @@
 
 use super::herds::{Herd, is_in_herds};
 use super::kinds::{FOOD, FOODS, Goes, KINDS};
-use super::{CHUNKS, Regions, is_winter};
+use super::{CHUNKS, Regions};
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
 
@@ -120,7 +120,6 @@ impl Regions {
         }
         self.real = saved.real.iter().map(|&i| i as usize).filter(|i| *i < self.fits.len()).collect();
         (self.next_tag, self.steps) = (saved.next_tag, saved.steps as usize);
-        self.winter = saved.time.is_some_and(is_winter);
         let mut real: Vec<_> = std::mem::take(&mut self.real).into_iter().collect();
         real.sort_unstable();
         self.count_real();
