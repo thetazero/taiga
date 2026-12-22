@@ -9,7 +9,7 @@ use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
-use crate::rivers::{Deep, Meanwhile, Spring};
+use crate::rivers::{Deep, Meanwhile, STANDS, Spring};
 use crate::rock;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
@@ -631,7 +631,12 @@ impl Land {
     pub(crate) fn planned_rivers(&self, pos: ChunkPos, chunk: &Chunk) -> (Borders, Within) {
         let pos = wrap_chunk(pos);
         let runs = self.terrain.runs_near(pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2, SIZE);
-        (currents::planned(pos, &runs, |x, z| chunk.level(x, z)), currents::planned_within(pos, &runs))
+        let water = |x: i32, z: i32| {
+            let y = chunk.level(x, z);
+            let deep = chunk.column(x, z).iter().take(y as usize + 1).rev().take_while(|b| b.is_wet()).count();
+            (deep > 0).then_some((y, (deep - 1) as f32 + STANDS))
+        };
+        (currents::planned(pos, &runs, water), currents::planned_within(pos, &runs))
     }
 
     /// How much warmer the water in each column of a square usually is than other water, as in `Terrain::warm_in`.

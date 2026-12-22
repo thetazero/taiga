@@ -5,8 +5,11 @@
 //! at one end, as it does in pipes. So it runs downhill, fills hollows, spills over their lowest edge, and comes up at
 //! the far end of a tunnel. What falls gets to the bottom at once.
 //!
-//! Springs give a fixed amount, and big lakes take any, without changing. So do rivers where they leave what's
-//! loaded. Where they come in, they bring as much as when water last moved there: see `currents`.
+//! Springs give a fixed amount, and big lakes take any, without changing.
+//!
+//! Past the edge of where it moves, water is frozen in place: it stands as high as it did, and as much goes over the
+//! border at each of its cells, in or out. Where water on this side gets much higher or lower than that, more goes over to
+//! where it's lower. That changes nothing on the other side, so it never fills up or runs out.
 //!
 //! Water from hot springs takes its heat along. It mixes with what's there, and loses it to the air or to the ice on it.
 //!
@@ -14,7 +17,7 @@
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
-use crate::currents::{self, Crossing, beside, beyond_paused, column_at, is_by_incoming, net, opposite};
+use crate::currents::{self, Crossing, beside, column_at, opposite};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{WATER_MASS, loses};
@@ -106,7 +109,7 @@ pub(crate) enum Kind {
     Free,
     /// It's a big lake.
     Lake,
-    /// It's past what's near, where water only leaves to.
+    /// It's past what's near, and frozen in place.
     Edge,
 }
 
@@ -174,6 +177,8 @@ struct Link {
     flow: f32,
     /// How much does, evened out over time.
     usual: f32,
+    /// How much did when the water at one of its ends was frozen in place, if it is.
+    held: f32,
 }
 
 /// How much of its speed is that of waves, rather than how it always flows there. Beds are ragged, so a bit of any river goes
@@ -194,6 +199,17 @@ fn starts(pools: [&Pool; 2], along_x: bool, (bottom, top): (f32, f32)) -> f32 {
     ((a + b) / 2.0 / depth).clamp(-most, most)
 }
 
+/// How much goes from the first end of a link to the second if the water at one of them is frozen in place, given how much did
+/// then, how high it stands at both, and whether there's any where it's frozen.
+fn past_edge(held: f32, levels: [f32; 2], is_wet: bool) -> f32 {
+    /// How much higher or lower than what's frozen water may get before that matters, in blocks. Rivers always change a bit,
+    /// and new ones settle.
+    const SLACK: f32 = 0.5;
+    let apart = levels[0] - levels[1];
+    let slack = if is_wet { SLACK } else { 0.0 };
+    held + spills((apart.abs() - slack).clamp(0.0, DEEP)) * apart.signum()
+}
+
 /// How warm some water is together with some more, by how much there is of each.
 fn mixed((a, warm_a): (f32, f32), (b, warm_b): (f32, f32)) -> f32 {
     if a + b > 0.0 { (a * warm_a + b * warm_b) / (a + b) } else { 0.0 }
@@ -209,14 +225,6 @@ pub(crate) fn kept(columns: f32, flow: f32) -> f32 {
     (-columns * loses(false) / (flow * WATER_MASS)).exp()
 }
 
-/// Where water comes from, and how much of it.
-enum Source {
-    /// Out of a spring, of some kind.
-    Spring(IVec3, Tier),
-    /// From rivers that come in, and how much warmer that is than other water.
-    River(IVec3, f32, f32),
-}
-
 #[derive(Default)]
 pub(crate) struct Flow {
     /// Those whose `floor` is `i32::MAX` are gone, and so are links whose ends are `NONE`.
@@ -228,11 +236,10 @@ pub(crate) struct Flow {
     pub(crate) near: HashSet<ChunkPos>,
     /// The step that each of those came near in.
     since: HashMap<ChunkPos, u32>,
-    /// The step in which others stopped being near, until water is steady at their borders again.
-    left: HashMap<ChunkPos, u32>,
     /// What `World::turnover` was when that was last looked at.
     turnover: Option<u64>,
-    sources: Vec<Source>,
+    /// Where they are, and of which kinds.
+    springs: Vec<(IVec3, Tier)>,
     steps: u32,
     /// Where something was changed that may let water by, or hold it, and whether water was put there.
     pub touched: Vec<(IVec3, bool)>,
@@ -348,7 +355,7 @@ impl Flow {
                 let (bottom, top) = (bottom as f32, top as f32);
                 let along_x = side.x != 0;
                 let speed = starts([&self.pools[i as usize], there], along_x, (bottom, top));
-                let link = Link { ends, along_x, bottom, top, speed, flow: 0.0, usual: 0.0 };
+                let link = Link { ends, along_x, bottom, top, speed, flow: 0.0, usual: 0.0, held: 0.0 };
                 let id = match self.unused_links.pop() {
                     Some(id) => {
                         self.links[id as usize] = link;
@@ -417,6 +424,14 @@ impl Flow {
         for link in links.iter_mut().filter(|l| l.ends[0] != NONE) {
             let [a, b] = link.ends.map(|i| &pools[i as usize]);
             let levels = [a.level(), b.level()].map(|level| level.max(link.bottom));
+            if let Some(edge) = [a, b].iter().position(|p| p.kind == Kind::Edge) {
+                let flow = past_edge(link.held, levels, levels[edge] > link.bottom);
+                let from = usize::from(flow < 0.0);
+                link.flow = flow;
+                link.speed = flow / (levels[from] - link.bottom).clamp(SEEN, DEEP);
+                pools[link.ends[from] as usize].leaves += flow.abs() * STEP;
+                continue;
+            }
             link.flow = 0.0;
             if levels == [link.bottom; 2] {
                 link.speed = 0.0;
@@ -429,7 +444,7 @@ impl Flow {
             if to.kind == Kind::Free && to.water < FILM {
                 depth = depth.min(from.water - FILM);
             }
-            if depth <= 0.0 || from.kind == Kind::Edge {
+            if depth <= 0.0 {
                 link.speed = 0.0;
                 continue;
             }
@@ -713,17 +728,11 @@ impl World {
         for &pos in &near {
             flow.since.entry(pos).or_insert(flow.steps);
         }
-        let steps = flow.steps;
-        flow.left.retain(|pos, &mut left| !near.contains(pos) && steps.wrapping_sub(left) <= STEADY_STEPS);
-        flow.left.extend(gone.iter().map(|&pos| (pos, steps)));
         let before = std::mem::replace(&mut flow.near, near);
-        self.find_sources(flow);
+        self.find_springs(flow);
         // Only by those that changed: going over all of the water takes long.
         let changed = gone.iter().chain(flow.near.difference(&before));
-        // A river that comes in by a corner matters to the chunk past that, too.
-        let around =
-            |&pos: &ChunkPos| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
-        let changed: HashSet<_> = changed.flat_map(around).collect();
+        let changed: HashSet<_> = changed.flat_map(|&pos| (0..4).map(move |s| beside(pos, s)).chain([pos])).collect();
         let mut changed: Vec<_> = changed.into_iter().collect();
         changed.sort_by_key(|pos| (pos.x, pos.z));
         for pos in changed {
@@ -768,6 +777,7 @@ impl World {
                 }
             }
         }
+        self.open_borders(flow);
     }
 
     fn in_big_lake(&self, column: IVec2) -> bool {
@@ -795,13 +805,8 @@ impl World {
         for &pos in flow.near.iter().filter(|pos| is_known(pos)) {
             for side in 0..4 {
                 let other = beside(pos, side);
-                let is_steady = if flow.near.contains(&other) {
-                    side % 2 == 0 && is_known(&other)
-                } else {
-                    // It takes a while there too, once water no longer moves past it.
-                    flow.left.get(&other).is_none_or(|&s| flow.steps.wrapping_sub(s) > STEADY_STEPS)
-                };
-                if (of(pos) || of(other)) && is_steady {
+                // Only where it moves on both sides. Once one is frozen, that stays as it was.
+                if (of(pos) || of(other)) && side % 2 == 0 && is_known(&other) {
                     found.insert((pos, side), Vec::new());
                 }
             }
@@ -822,11 +827,6 @@ impl World {
             }
         }
         for ((pos, side), mut crossings) in found {
-            crossings = if flow.near.contains(&beside(pos, side)) {
-                net(&crossings)
-            } else {
-                beyond_paused(self.borders.get(&pos).map_or(&[], |b| &b[side]), &crossings)
-            };
             crossings.sort_by_key(|c| (c.along, c.y));
             self.note_border(pos, side, crossings);
         }
@@ -849,28 +849,11 @@ impl World {
         }
     }
 
-    /// Where water comes from: springs, and rivers from where it doesn't move.
-    fn find_sources(&mut self, flow: &mut Flow) {
-        flow.sources.clear();
-        for (p, block) in flow.near.iter().flat_map(|&pos| self.land.springs(pos)) {
-            if let Some(tier) = Tier::of_block(block) {
-                flow.sources.push(Source::Spring(p, tier));
-            }
-        }
-        for &pos in &flow.near {
-            for side in (0..4).filter(|&side| !flow.near.contains(&beside(pos, side))) {
-                let Some(borders) = self.borders.get(&pos) else { continue };
-                for crossing in borders[side].iter().filter(|c| c.flow > 0.0) {
-                    let at = column_at(pos, side, crossing.along);
-                    let warm = self.warm_beyond(at + SIDES[side]);
-                    flow.sources.push(Source::River(IVec3::new(at.x, crossing.y, at.y), crossing.flow, warm));
-                }
-            }
-        }
+    fn find_springs(&self, flow: &mut Flow) {
+        let all = flow.near.iter().flat_map(|&pos| self.land.springs(pos));
+        flow.springs = all.filter_map(|(p, block)| Some((p, Tier::of_block(block)?))).collect();
         // In the same order each time.
-        flow.sources.sort_by_key(|s| match s {
-            Source::Spring(p, _) | Source::River(p, ..) => (p.x, p.z, p.y),
-        });
+        flow.springs.sort_by_key(|(p, _)| (p.x, p.z, p.y));
     }
 
     /// How much warmer the water in a column is than other water, if it isn't moved here, or only will be.
@@ -883,30 +866,25 @@ impl World {
     }
 
     fn spring(&mut self, flow: &mut Flow) {
-        for source in std::mem::take(&mut flow.sources) {
-            let (to, gives, warm) = match source {
-                // Out of its sides, or else its top.
-                Source::Spring(p, tier) if self.at(p).is_some_and(Block::is_spring) => {
-                    let sides = SIDES.map(|s| p + IVec3::new(s.x, 0, s.y));
-                    let mut to: Vec<_> = sides.iter().filter_map(|&side| self.pool_for(flow, side)).collect();
-                    if to.is_empty() {
-                        to.extend(self.pool_for(flow, p + IVec3::Y));
-                    }
-                    // Other water there may be warm itself, in summer.
-                    let others = self.water_in(p + IVec3::X).top;
-                    let warm = tier.heated_to().map_or(0.0, |t| (t - others).max(0.0));
-                    (to, tier.gives() as f32 * PART, warm)
-                }
-                Source::Spring(..) => (Vec::new(), 0.0, 0.0),
-                Source::River(p, gives, warm) => (self.pool_for(flow, p).into_iter().collect(), gives, warm),
-            };
+        for (p, tier) in flow.springs.clone() {
+            if !self.at(p).is_some_and(Block::is_spring) {
+                continue;
+            }
+            // Out of its sides, or else its top.
+            let sides = SIDES.map(|s| p + IVec3::new(s.x, 0, s.y));
+            let mut to: Vec<_> = sides.iter().filter_map(|&side| self.pool_for(flow, side)).collect();
+            if to.is_empty() {
+                to.extend(self.pool_for(flow, p + IVec3::Y));
+            }
+            // Other water there may be warm itself, in summer.
+            let others = self.water_in(p + IVec3::X).top;
+            let warm = tier.heated_to().map_or(0.0, |t| (t - others).max(0.0));
             for &i in &to {
                 let pool = &mut flow.pools[i as usize];
                 if pool.kind == Kind::Free && pool.water < pool.room() {
-                    pool.pour(gives * STEP / to.len() as f32, warm);
+                    pool.pour(tier.gives() as f32 * PART * STEP / to.len() as f32, warm);
                 }
             }
-            flow.sources.push(source);
         }
     }
 
@@ -945,9 +923,6 @@ impl World {
         let pos = chunk_of(column);
         let Some(chunk) = self.chunks.get(&pos) else { return 0.0 };
         let is_near = flow.near.contains(&pos);
-        if !is_near && self.comes_in(flow, column) {
-            return 0.0;
-        }
         let (x, z) = in_chunk(column.x, column.y);
         let blocks = chunk.whole_column(x, z);
         // So that it's known not to have any.
@@ -970,9 +945,10 @@ impl World {
             // Under ice, there may be air.
             let cells = (floor..y).take_while(wet).count() as i32;
             let top = (cells > 0).then_some(floor + cells - 1);
+            let in_lake = chunk.is_lake(x, z) && top.is_some_and(|y| y <= WATER_LEVEL);
             let kind = match () {
                 _ if !is_near => Kind::Edge,
-                _ if chunk.is_lake(x, z) && top.is_some_and(|y| y <= WATER_LEVEL) => Kind::Lake,
+                _ if in_lake => Kind::Lake,
                 _ => Kind::Free,
             };
             let fill = top.map_or(0.0, |y| self.fill(IVec3::new(column.x, y, column.y)));
@@ -987,7 +963,7 @@ impl World {
             };
             let seen = (cells - 1).max(0) as f32 + if is_usual { STANDS } else { fill };
             let water = match (kind, old) {
-                (Kind::Lake, _) => (WATER_LEVEL - floor) as f32 + FULL,
+                (Kind::Lake | Kind::Edge, _) if in_lake => (WATER_LEVEL - floor) as f32 + FULL,
                 (Kind::Free, Some(old)) => {
                     let within = |&(from, to): &(f32, f32)| (to.min(y as f32) - from.max(floor as f32)).max(0.0);
                     let water: f32 = old.iter().map(within).sum();
@@ -1015,27 +991,38 @@ impl World {
                 gathers: 0.0,
             });
             flow.link(i);
+            for id in flow.pools[i as usize].links.clone() {
+                let link = flow.links[id as usize];
+                let ends = link.ends.map(|i| &flow.pools[i as usize]);
+                if ends.iter().any(|p| p.kind == Kind::Edge) {
+                    flow.links[id as usize].held = self.goes_over(ends[0].column, &link);
+                }
+            }
         }
         lost.max(0.0)
     }
 
-    /// Whether a river comes in by a column that's past the edge, so that nothing leaves there.
-    fn comes_in(&self, flow: &Flow, column: IVec2) -> bool {
-        let pos = chunk_of(column);
-        let here = IVec2::from(in_chunk(column.x, column.y));
-        // Its bed may be in several chunks.
-        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(x, z)));
-        let crossings = around.flat_map(|by| {
-            let there = ChunkPos::new(pos.x + by.x, pos.z + by.z);
-            let borders = self.borders.get(&there).filter(|_| flow.near.contains(&there));
-            let past = move |side: &usize| !flow.near.contains(&beside(there, *side));
-            let of = move |side: usize| {
-                let crossings = borders.map_or(&[][..], |b| &b[side]);
-                crossings.iter().map(move |c| (column_at(by, side, c.along) + SIDES[side] - here, c.flow))
-            };
-            (0..4).filter(past).flat_map(of)
-        });
-        is_by_incoming(crossings)
+    /// How much went through a link over a border when water last moved on both sides, given the column of its first end.
+    fn goes_over(&self, column: IVec2, link: &Link) -> f32 {
+        let side = if link.along_x { 0 } else { 2 };
+        let along = if link.along_x { column.y } else { column.x }.rem_euclid(SIZE);
+        let is_there = |c: &&Crossing| c.along == along && (link.bottom..link.top).contains(&(c.y as f32));
+        let border = self.borders.get(&chunk_of(column)).map_or(&[][..], |b| &b[side]);
+        -border.iter().filter(is_there).map(|c| c.flow).sum::<f32>()
+    }
+
+    /// Make room for rivers that come in where it's dry.
+    fn open_borders(&self, flow: &mut Flow) {
+        let mut open = Vec::new();
+        for &pos in &flow.near {
+            for side in (0..4).filter(|&side| !flow.near.contains(&beside(pos, side))) {
+                let crossings = self.borders.get(&pos).map_or(&[][..], |b| &b[side]);
+                let coming = crossings.iter().filter(|c| c.flow > 0.0).map(|c| column_at(pos, side, c.along));
+                open.extend(coming.flat_map(|column| [column, column + SIDES[side]]));
+            }
+        }
+        open.sort_by_key(|c| (c.x, c.y));
+        open.iter().for_each(|&column| self.add_column(flow, column));
     }
 
     /// Catch up with a block that was changed.
@@ -1201,7 +1188,22 @@ mod tests {
         assert!(kept(100.0, 4.0) > kept(100.0, 1.0));
     }
 
-    /// The water by a border is only just finding out how it goes again then.
+    #[test]
+    fn water_past_the_edge_is_frozen_in_place() {
+        // As much goes over as did, in or out, though rivers always change a bit.
+        for held in [2.0, -2.0, 0.0] {
+            assert_eq!(past_edge(held, [50.0, 50.0], true), held);
+            assert_eq!(past_edge(held, [50.0, 50.3], true), held);
+        }
+        // Behind a dam on this side it rises until no more comes in, and then goes back.
+        let behind_dam = [50.5, 51.0, 51.5, 53.0].map(|level| past_edge(1.5, [50.0, level], true));
+        assert!(behind_dam.is_sorted_by(|a, b| a > b), "{behind_dam:?}");
+        assert!(behind_dam[0] == 1.5 && behind_dam[3] < -3.0, "{behind_dam:?}");
+        // It all runs off where there's none.
+        assert!(past_edge(0.0, [50.2, 50.0], false) > 0.0);
+    }
+
+    /// What's known of a border stays as it was once water only moves on one side of it.
     #[test]
     fn a_river_goes_on_as_strong_where_a_player_left_upstream() {
         let mut sim = made::sim(1, 4);
@@ -1223,7 +1225,7 @@ mod tests {
         let near = sim.world.flow.near.clone();
         let before: HashMap<_, _> = near.iter().map(|&pos| (pos, comes(&sim, pos))).collect();
         sim.world.prepare(at(20).x, 20);
-        tick(&mut sim, 20, 8);
+        tick(&mut sim, 20, 20);
         let left = near.difference(&sim.world.flow.near).copied().filter(|&pos| {
             let is_near = |side| sim.world.flow.near.contains(&beside(pos, side));
             (0..4).any(is_near) && before[&pos] > 0.5
