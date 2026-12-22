@@ -18,7 +18,7 @@ use crate::lakes::{self, Basin, basin};
 use crate::noise::{along, hash, hash01, mix, noise_over};
 use crate::overview::share;
 use crate::torus;
-use crate::water::{PART, kept, spills};
+use crate::water::{PART, kept, spills, tilts};
 use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
@@ -178,6 +178,11 @@ impl Reach {
     fn at(&self, p: Vec2) -> (f32, f32) {
         let ([a, b], along) = (self.ends, along(self.ends, p));
         (p.distance(a.lerp(b, along)) - mix(self.half, along), mix(self.levels, along).floor())
+    }
+
+    /// Half of how wide it is, at the closest to a point.
+    fn half_at(&self, p: Vec2) -> f32 {
+        mix(self.half, along(self.ends, p))
     }
 
     /// How much warmer its water is than other water, at the closest to a point.
@@ -588,6 +593,30 @@ impl Rivers {
         banks
     }
 
+    /// How much farther out than usual each bank of a river is, by cell. Flowing water gets higher on the way up a river, as
+    /// something has to push it along. So where one is level for long, it's wide, and gets by with less.
+    fn widen(order: &[Cell], places: &HashMap<Cell, Vec2>, wet: &HashMap<Cell, Wet>) -> HashMap<Cell, f32> {
+        // For all that's level, where that ends, and how much higher the water would get on the way up from there.
+        let mut ends: HashMap<Cell, (Cell, f32)> = HashMap::default();
+        let mut most: HashMap<Cell, f32> = HashMap::default();
+        for &cell in order.iter().rev() {
+            let Wet { down, flow, level, in_pond, .. } = wet[&cell];
+            let (end, higher) = match down.filter(|d| wet[d].level.floor() == level.floor()) {
+                Some(down) => {
+                    let far = places[&cell].distance(places[&down]) * (1.0 - in_pond);
+                    let (end, there) = ends[&down];
+                    (end, there + far * tilts_by(flow as f32, 0.0))
+                }
+                None => (cell, 0.0),
+            };
+            ends.insert(cell, (end, higher));
+            let most = most.entry(end).or_default();
+            *most = most.max(higher);
+        }
+        let of = |&cell: &Cell| (cell, wider(wet[&cell].flow as f32, most[&ends[&cell].0]));
+        order.iter().map(of).collect()
+    }
+
     /// Find the level of water everywhere, and the ponds.
     fn fill(
         seed: u32,
@@ -745,6 +774,7 @@ impl Rivers {
         let mut rivers = Self::default();
         let springy: HashMap<Cell, Tier> = springs.iter().copied().collect();
         let warm = Self::carry_heat(&springy, wet, order, places, ponds);
+        let widened = Self::widen(order, places, wet);
         let mut reaches = Vec::new();
         for &cell in order {
             let Wet { down, flow, level, in_pond, .. } = wet[&cell];
@@ -767,7 +797,7 @@ impl Rivers {
             };
             let warm = warm[&cell];
             // As wide as below where others come in.
-            let half = [half(flow as f32), half(flow as f32)];
+            let half = [cell, down].map(|c| half(flow as f32) + widened[&c]);
             rivers.stretches.push(Stretch { from: at, to: places[&down] });
             let levels = [level, wet[&down].level];
             let to = places[&down];
@@ -949,6 +979,27 @@ fn notch(half: f32, flow: f32) -> f32 {
     ((flow * PART - 2.0 * half * over) / (through - over)).clamp(0.0, 2.0 * half)
 }
 
+/// How much lower the water of a river gets for each block that it runs where it's level, with its banks so much farther out
+/// than usual.
+fn tilts_by(flow: f32, wider: f32) -> f32 {
+    let half = half(flow) + wider;
+    // On average, from one bank to the other.
+    let depth = 0.8 * deep(-half, half);
+    tilts(flow * PART / (2.0 * half), depth)
+}
+
+/// How much farther out the banks of a river have to be where it's level, if its water would get so much higher over all of
+/// that with the usual ones.
+fn wider(flow: f32, higher: f32) -> f32 {
+    /// How much higher it may get, in blocks: it stands at `STANDS` where it leaves, and its banks are a block high.
+    const MOST: f32 = 0.35;
+    /// How much wider it may get. Land is looked at only so far out, and has to be higher than the water there.
+    const WIDEST: f32 = 7.0;
+    let usual = tilts_by(flow, 0.0);
+    let steps = (0..=(WIDEST * 2.0) as i32).map(|i| i as f32 / 2.0);
+    steps.into_iter().find(|&w| higher * tilts_by(flow, w) <= MOST * usual).unwrap_or(WIDEST)
+}
+
 /// How far above water a valley may be at most, so far out of it, and how far below what's beside it.
 fn slopes(away: f32) -> (f32, f32) {
     let beyond = (away - BANKS).max(0.0);
@@ -1029,14 +1080,14 @@ fn wet(
     let (mut within, mut middle) = (0.0_f32, (f32::INFINITY, 0.0));
     for reach in reaches {
         let (mut away, level) = reach.at(p);
-        let from_middle = away + reach.half[0];
+        let half = reach.half_at(p);
+        let from_middle = away + half;
         if reach.pond {
             if away < pond.0 && away < REACH {
                 pond = (away, level);
             }
             continue;
         }
-        let half = reach.half[0];
         if half > 1.5 {
             away += ragged * ragged_by(half);
         }
@@ -1114,6 +1165,8 @@ pub struct Run {
     pub to: Vec2,
     /// In parts.
     pub flow: u32,
+    /// Half of how wide it is at each end.
+    pub half: [f32; 2],
 }
 
 /// The rivers within so many blocks of a column, and some that are farther.
@@ -1131,7 +1184,7 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
             let [from, to] = reach.ends.map(|end| end + laps.as_vec2());
             // It's in all the squares that it's close to.
             if seen.insert([from.x, from.y, to.x, to.y].map(f32::to_bits)) {
-                runs.push(Run { from, to, flow: reach.flow });
+                runs.push(Run { from, to, flow: reach.flow, half: reach.half });
             }
         }
     }
@@ -1284,6 +1337,26 @@ mod tests {
         assert_eq!(warm[&(0, 0)][0], Tier::Hot.warm());
         assert!((0..end).all(|x| warm[&(x, 0)][1] < warm[&(x, 0)][0]), "the air cools it");
         assert!((warm[&(5, 0)][0] - warm[&(4, 0)][1] / 5.0).abs() < 0.01, "it mixes");
+    }
+
+    #[test]
+    fn rivers_are_wider_where_they_are_level_for_long() {
+        assert_eq!(wider(52.0, 0.3), 0.0);
+        let (long, longer) = (wider(52.0, 0.6), wider(52.0, 0.9));
+        assert!(0.0 < long && long < longer, "{long} {longer}");
+        assert!(0.9 * tilts_by(52.0, longer) <= 0.35 * tilts_by(52.0, 0.0));
+
+        // 800 blocks, of which the upper half falls a block every 40.
+        let order: Vec<Cell> = (0..=100).rev().map(|x| (x, 0)).collect();
+        let places = order.iter().map(|&(x, z)| ((x, z), Vec2::new(x as f32 * 8.0, 0.0))).collect();
+        let of = |&(x, z): &Cell| {
+            let level = 51.0 + ((x - 50).max(0) / 5) as f32;
+            ((x, z), Wet { down: (x > 0).then_some((x - 1, z)), flow: 52, level, in_pond: 0.0, order: 0 })
+        };
+        let wet = order.iter().map(of).collect();
+        let widened = Rivers::widen(&order, &places, &wet);
+        assert!(widened[&(10, 0)] > 1.0 && widened[&(40, 0)] == widened[&(10, 0)]);
+        assert_eq!(widened[&(80, 0)], 0.0);
     }
 
     #[test]
