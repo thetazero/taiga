@@ -1763,6 +1763,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_stack_is_taken_from() {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Stick, 8);
+        inventory.lift(0, true);
+        inventory.put_down(20, false);
+        let mut take = |most| {
+            let (item, batches, _) = inventory.take_from(20, most).expect("there are some");
+            (item, batches.iter().map(|b| b.count).sum::<u32>(), inventory.slots()[20], inventory.slots()[0])
+        };
+        let rest = Some((Item::Stick, 4));
+        assert_eq!(take(1), (Item::Stick, 1, Some((Item::Stick, 3)), rest));
+        assert_eq!(take(u32::MAX), (Item::Stick, 3, None, rest));
+    }
+
+    #[test]
     fn each_kind_of_log_gives_its_own_planks() {
         for log in THICK_LOGS.items.iter().chain(THIN_LOGS.items) {
             let mut inventory = Inventory::default();

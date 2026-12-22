@@ -137,8 +137,14 @@ pub(crate) fn is_wet(weather: &Local) -> bool {
 impl World {
     /// Whether a torch can be on what's on a side of it.
     fn holds_torch(&self, p: IVec3, on: IVec3) -> bool {
-        let fits = |b: Block| if on.y < 0 { b.is_level() } else { b.is_wall() || b.is_leaves() };
-        on.y <= 0 && self.at(p + on).is_some_and(fits)
+        on.y <= 0 && self.at(p + on).is_some_and(|b| b.holds_torch(on.y < 0))
+    }
+}
+
+impl Block {
+    /// Whether a torch can be on it: on top, or else on a side.
+    fn holds_torch(self, on_top: bool) -> bool {
+        if on_top { self.is_level() } else { self.is_wall() || self.is_leaves() }
     }
 }
 
@@ -277,6 +283,16 @@ mod tests {
         assert!(f64::from(candle.lasts()) > DAY && candle.lasts() > 5 * torch.lasts());
         assert!(candle.brightness() < torch.brightness() && candle.heat() < torch.heat());
         assert!(Block::LitCandle.glow() > 0.0 && Block::LitCandle.glow() < Block::LitTorch.glow());
+    }
+
+    #[test]
+    fn torches_and_fires_do_not_float_over_what_is_low() {
+        assert!(Block::Campfire.needs_floor(), "which has to be level");
+        for (under, holds) in
+            [(Block::IceLayer1, false), (Block::Mill, false), (Block::IceBlock, true), (Block::Planks, true)]
+        {
+            assert_eq!((under.holds_torch(true), under.is_level()), (holds, holds), "{under:?}");
+        }
     }
 
     #[test]
