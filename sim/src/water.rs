@@ -17,7 +17,7 @@
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
-use crate::currents::{self, Crossing, beside, column_at, opposite};
+use crate::currents::{self, Crossing, beside, column_at};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{WATER_MASS, loses};
@@ -803,10 +803,11 @@ impl World {
         let is_known = |pos: &ChunkPos| flow.since.get(pos).is_some_and(|&s| flow.steps.wrapping_sub(s) > STEADY_STEPS);
         let mut found: HashMap<(ChunkPos, usize), Vec<Crossing>> = HashMap::default();
         for &pos in flow.near.iter().filter(|pos| is_known(pos)) {
-            for side in 0..4 {
+            // Each border is one of these for the chunk on one side of it.
+            for side in [0, 2] {
                 let other = beside(pos, side);
                 // Only where it moves on both sides. Once one is frozen, that stays as it was.
-                if (of(pos) || of(other)) && side % 2 == 0 && is_known(&other) {
+                if (of(pos) || of(other)) && is_known(&other) {
                     found.insert((pos, side), Vec::new());
                 }
             }
@@ -822,8 +823,6 @@ impl World {
             let crossing = Crossing { along, y: link.bottom as i32, flow: -link.usual };
             if let Some(found) = found.get_mut(&(from[0], side)) {
                 found.push(crossing);
-            } else if let Some(found) = found.get_mut(&(from[1], opposite(side))) {
-                found.push(Crossing { flow: link.usual, ..crossing });
             }
         }
         for ((pos, side), mut crossings) in found {

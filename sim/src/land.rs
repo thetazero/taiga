@@ -634,7 +634,7 @@ impl Land {
         let water = |x: i32, z: i32| {
             let y = chunk.level(x, z);
             let deep = chunk.column(x, z).iter().take(y as usize + 1).rev().take_while(|b| b.is_wet()).count();
-            (deep > 0).then_some((y, (deep - 1) as f32 + STANDS))
+            (deep > 0).then(|| (y, (deep - 1) as f32 + STANDS))
         };
         (currents::planned(pos, &runs, water), currents::planned_within(pos, &runs))
     }
