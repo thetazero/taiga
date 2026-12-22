@@ -134,6 +134,8 @@ pub const WARBLER: usize = 10;
 pub const CHAFFINCH: usize = 11;
 pub const ROBIN: usize = 12;
 #[cfg(test)]
+pub const OWL: usize = 13;
+#[cfg(test)]
 pub const EAGLE: usize = 14;
 pub const GOOSE: usize = 15;
 pub const PERCH: usize = 16;
