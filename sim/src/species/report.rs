@@ -35,7 +35,7 @@ impl Food {
             Food::MeatBait => "bait that's meat",
             Food::Tidbits => "seeds and insects",
             Food::Morsels => "small things in water",
-            Food::Plenty => "always fed",
+            Food::ShorePlants => "plants by water",
             Food::Prey { kind, .. } => kind.name(),
             Food::Player => "you",
         }
@@ -100,10 +100,7 @@ fn young(species: &Species) -> String {
 }
 
 fn fakes(species: &Species) -> String {
-    let food = species.eats.iter().filter(|f| f.is_fake()).map(|f| match f {
-        Food::Plenty => "food from nothing".to_string(),
-        _ => format!("{} aren't there", f.name()),
-    });
+    let food = species.eats.iter().filter(|f| f.is_fake()).map(|f| format!("{} aren't there", f.name()));
     let eggs = (species.young.eggs == Eggs::Faked).then(|| "born without eggs".to_string());
     let all: Vec<_> = food.chain(eggs).chain(species.fakes.iter().map(|f| f.to_string())).collect();
     all.join("; ")

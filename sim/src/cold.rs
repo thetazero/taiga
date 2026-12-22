@@ -17,6 +17,11 @@ impl Kind {
     fn shelters(self) -> bool {
         self.sleeps_in_burrow(false) || self == Kind::Grouse
     }
+
+    /// Whether it stays in its shelter when it's this warm outside.
+    pub(crate) fn keeps_in_at(self, outside: f32) -> bool {
+        self.shelters() && outside < self.species().stands
+    }
 }
 
 impl Animal {
@@ -48,7 +53,7 @@ impl Sim {
 
     /// Whether an animal stays in its shelter because of the weather.
     pub(crate) fn is_too_cold_out(&self, kind: Kind, pos: Point) -> bool {
-        kind.shelters() && self.is_colder_out(kind, pos)
+        kind.keeps_in_at(self.weather().outdoors(pos))
     }
 
     /// Whether it's colder outside than such an animal endures.

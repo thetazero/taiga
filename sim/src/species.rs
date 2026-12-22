@@ -40,8 +40,8 @@ pub enum Food {
     Tidbits,
     /// Small things in the water, which aren't really there.
     Morsels,
-    /// It's always fed, from nothing.
-    Plenty,
+    /// What grows by the water, which isn't really there.
+    ShorePlants,
     /// An animal: how likely it gets away when it's found far from the player, and whether only its young are small enough.
     Prey {
         kind: Kind,
@@ -54,7 +54,7 @@ pub enum Food {
 impl Food {
     /// Whether it isn't really in the world.
     pub fn is_fake(self) -> bool {
-        matches!(self, Food::Tidbits | Food::Morsels | Food::Gnats | Food::Plenty)
+        matches!(self, Food::Tidbits | Food::Morsels | Food::Gnats | Food::ShorePlants)
     }
 
     /// Whether an animal goes and eats it itself when it's near the player, and it isn't an animal.
@@ -386,8 +386,7 @@ const SUMMER_SONGBIRD: Species = Species { migrates: true, fakes: RETURN, stands
 const RETURN: &[&str] = &["as many as usual come back in spring, however many left"];
 
 const GOOSE: Species = Species {
-    // Only tame ones need any but the first.
-    eats: &[Food::Plenty, Food::Greens],
+    eats: &[Food::ShorePlants, Food::Greens],
     needs: 3.75,
     young: hatched(Site::Shore, 0.25),
     lives: 12.0,

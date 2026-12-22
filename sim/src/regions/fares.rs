@@ -1,4 +1,4 @@
-//! How real animals fare by the same rules as numbers: how many are born or starve, and who goes to a better region. For
+//! How real animals fare by the same rules as numbers: how many are born, and who goes to a better region. For
 //! that, those in a region that are real and those that are numbers count alike.
 
 use super::herds::{is_in_herds, middle};
@@ -66,7 +66,7 @@ impl Regions {
         region
     }
 
-    /// How much more of a kind there'd be in a day where one is, for each there is: less than 0 if they starve.
+    /// How much more of a kind there'd be in a day where one is, for each there is: less than 0 if there's too little to eat.
     pub(crate) fn grows(&self, fares: &Fares, kind: Kind, at: Flat) -> Option<f32> {
         let kind = number(kind)?;
         let region = self.region_here(kind, at)?;
@@ -118,10 +118,9 @@ impl Regions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::CHUNKS;
     use super::super::kinds::HARE;
     use super::*;
-    use crate::ways::Ways;
+    use crate::regions::GOOD_LAND;
 
     fn here() -> Flat {
         Flat::new(100.0, 100.0)
@@ -129,7 +128,7 @@ mod tests {
 
     /// Good land, with so much of all food left where hares are, and all of it beside that.
     fn world(left: f32) -> Regions {
-        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = GOOD_LAND.clone();
         let here = world.region_here(HARE, here()).unwrap();
         world.all[here].has[..FOOD].iter_mut().for_each(|food| *food *= left);
         world
