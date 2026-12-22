@@ -5,7 +5,7 @@
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::warmth;
-use crate::{DAY, World};
+use crate::{Block, DAY, World};
 use glam::IVec3;
 
 /// How many degrees over where it stops growing a plant grows as fast as it can.
@@ -181,24 +181,33 @@ impl Canopy {
 }
 
 impl World {
-    /// Whether a roof keeps daylight from a plant. Only what's right over it is one: a house beside it doesn't matter, so that crops
-    /// grow in a small greenhouse too.
+    /// Whether a roof keeps daylight from a plant, or the sun from the land. Only what's right over it is one: a house beside it
+    /// doesn't matter, so that crops grow in a small greenhouse too. Loose snow isn't one: it's gone before things grow, though
+    /// it may lie there when a chunk catches up on a summer.
+    pub(crate) fn has_roof(&self, p: IVec3) -> bool {
+        self.is_under(p, |b| !b.lets_daylight_by() && b != Block::Snow)
+    }
+
+    /// Whether it's dark in a place right now, by what's right over it. That may be loose snow, too.
     pub(crate) fn is_in_the_dark(&self, p: IVec3) -> bool {
+        self.is_under(p, |b| !b.lets_daylight_by())
+    }
+
+    fn is_under(&self, p: IVec3, is_it: impl Fn(Block) -> bool) -> bool {
         let column = self.chunk(ChunkPos::of_block(p.x, p.z)).map(|chunk| chunk.under_sky(p.x, p.z));
         let from = (p.y + 1).clamp(0, HEIGHT) as usize;
-        column.is_some_and(|column| column.iter().skip(from).any(|b| !b.lets_daylight_by()))
+        column.is_some_and(|column| column.iter().skip(from).any(|&b| is_it(b)))
     }
 
     /// How much of the sky around a plant isn't behind leaves, 0 to 1. `None` if it's under a roof.
     pub fn open_sky(&self, p: IVec3) -> Option<f32> {
-        (!self.is_in_the_dark(p)).then(|| Canopy::over(self, (p.x, p.z), 1).open(p))
+        (!self.has_roof(p)).then(|| Canopy::over(self, (p.x, p.z), 1).open(p))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Block;
     use crate::climate::YEAR;
 
     const OPEN: Option<f32> = Some(1.0);
@@ -207,6 +216,21 @@ mod tests {
         let mut growth = Growth::default();
         (0..100).for_each(|_| growth.pass(&needs, soil, sky, 1.0, days * DAY as f32 / 100.0));
         growth
+    }
+
+    #[test]
+    fn loose_snow_on_a_tree_is_no_roof_for_what_is_under_it_but_packed_snow_is() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::new(8, 200, 8);
+        world.set(p + IVec3::Y * 3, Block::SpruceLeaves);
+        let mut sky = |snow: Block| {
+            world.set(p + IVec3::Y * 4, snow);
+            (world.open_sky(p), world.is_in_the_dark(p))
+        };
+        let (light, _) = sky(Block::Air);
+        assert!(light.is_some_and(|open| open > 0.9));
+        assert_eq!((sky(Block::Snow), sky(Block::PackedSnow)), ((light, true), (None, true)));
     }
 
     #[test]

@@ -6,8 +6,8 @@
 
 use crate::climate::winteriness;
 use crate::heat::AIR_RESISTANCE;
-use crate::{Block, DAY, Point, Weather, World};
-use glam::{IVec3, Vec3};
+use crate::{DAY, Point, Weather, World};
+use glam::Vec3;
 use std::f32::consts::TAU;
 
 /// How far north this is, and how far north of the equator the sun is in summer, or south in winter, in degrees.
@@ -65,12 +65,6 @@ pub(crate) fn feels_like(heat: f32) -> f32 {
 }
 
 impl World {
-    /// Whether the sun shines on a cell, if it's up. The snow that lies there doesn't count.
-    pub(crate) fn is_open_to_sun(&self, p: IVec3) -> bool {
-        let snow = (1..).take_while(|&up| self.at(p + IVec3::Y * up).is_some_and(Block::is_snow)).count();
-        !self.is_in_the_dark(p + IVec3::Y * snow as i32)
-    }
-
     /// How much warmer a body feels for being in the sun, in degrees.
     pub(crate) fn sun_on_body(&self, weather: &Weather, body: impl Into<Point>) -> f32 {
         let body = body.into();
@@ -86,6 +80,8 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Block;
+    use glam::IVec3;
 
     #[test]
     fn it_gives_more_heat_the_higher_it_is_and_none_at_night() {
@@ -114,16 +110,16 @@ mod tests {
     }
 
     #[test]
-    fn it_shines_through_what_lets_daylight_by_and_on_what_has_snow_on_it() {
+    fn it_shines_through_what_lets_daylight_by_and_loose_snow() {
         let mut world = crate::made::world(1, 1);
         world.prepare(0, 0);
         let p = IVec3::new(8, 200, 8);
         let mut shines = |over: [Block; 2]| {
             (1..).zip(over).for_each(|(y, block)| world.set(p + IVec3::Y * y, block));
-            world.is_open_to_sun(p)
+            !world.has_roof(p)
         };
         assert!(shines([Block::Air, Block::IceBlock]) && shines([Block::Glass, Block::Window]));
-        assert!(shines([Block::PackedSnow, Block::Air]) && shines([Block::Snow, Block::Snow2]));
+        assert!(shines([Block::Snow, Block::Snow2]) && shines([Block::SpruceLeaves, Block::Snow]));
         assert!(!shines([Block::Air, Block::Planks]) && !shines([Block::Air, Block::PackedSnow]));
     }
 }
