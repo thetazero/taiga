@@ -1737,6 +1737,23 @@ mod tests {
         assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
     }
 
+    #[test]
+    fn earth_stays_what_it_is_when_tilled_and_dug_up() {
+        for (ground, tilled, earth) in [
+            (Block::Grass, Some(Block::Soil), Block::Dirt),
+            (Block::LushGrass, Some(Block::DarkSoil), Block::DarkEarth),
+            (Block::DarkEarth, Some(Block::DarkSoil), Block::DarkEarth),
+            (Block::SandyLichen, None, Block::Sand),
+            (Block::Sand, None, Block::Sand),
+        ] {
+            assert_eq!(ground.tilled(), tilled, "{ground:?}");
+            assert!(tilled.is_none_or(Block::is_tilled), "it can be sown on");
+            for dug in tilled.into_iter().chain([ground]) {
+                assert_eq!(drops(dug, IVec3::ZERO), [(Item::Block(earth), 1)], "{dug:?}");
+            }
+        }
+    }
+
     /// What ten of a plant give, each in its own place.
     fn ten_give(block: Block, item: Item) -> u32 {
         let places = (1..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));

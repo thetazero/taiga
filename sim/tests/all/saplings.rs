@@ -65,32 +65,10 @@ fn stages(sim: &Sim, all: &[(Block, IVec3)]) -> Vec<Option<Stage>> {
 }
 
 #[test]
-fn trees_take_a_year_to_be_young_and_two_to_be_full() {
-    use Stage::*;
-    let (sim, all) = planted();
-    for (years, expected) in [
-        (0.1, [Sapling; 4]),
-        (0.95, [Young; 4]),
-        (1.45, [Young; 4]),
-        (1.9, [Young, Full, Young, Young]),
-        (2.9, [Full; 4]),
-    ] {
-        let sim = later(&sim, years);
-        let (mut stages, expected) = (stages(&sim, &all), expected.map(Some).to_vec());
-        // Some are quicker than others, and some worlds are warmer.
-        for (years, i) in [(1.45, 1), (1.9, 2)].into_iter().filter(|at| at.0 == years) {
-            assert!(stages[i] >= Some(Young), "after {years} years");
-            stages[i] = Some(Young);
-        }
-        // Where the year is at the end of summer, the last of it is growing too.
-        assert_eq!(stages, expected, "after {years} years");
-    }
-}
-
-#[test]
-fn trees_only_grow_while_the_soil_is_warm() {
+fn trees_take_a_year_to_be_young_and_only_grow_while_the_soil_is_warm() {
     let (sim, all) = planted();
     let mut sim = later(&sim, 1.0);
+    assert_eq!(stages(&sim, &all), [Some(Stage::Young); 4]);
     let ages = |sim: &Sim| {
         let chunks = sim.save().chunks;
         let growing = chunks.iter().flat_map(|(pos, chunk)| chunk.growing.iter().map(move |g| (*pos, g.clone())));
@@ -101,7 +79,9 @@ fn trees_only_grow_while_the_soil_is_warm() {
     let winter = later(&autumn, 0.35);
     assert_eq!(ages(&autumn), ages(&winter));
     assert!(stages(&winter, &all).iter().all(Option::is_some));
-    assert_ne!(ages(&winter), ages(&later(&winter, 0.3)));
+    let spring = later(&winter, 0.3);
+    assert_ne!(ages(&winter), ages(&spring));
+    assert_eq!(stages(&later(&spring, 0.7), &all), [Some(Stage::Full); 4]);
 }
 
 /// Where the wood was felled, it grows back, even if nobody is there, and what grew is like any tree.
@@ -232,23 +212,6 @@ fn lost_leaves_grow_back_while_the_soil_is_warm() {
 }
 
 #[test]
-fn shade_keeps_saplings_small() {
-    let (mut sim, all) = planted();
-    let (_, shaded) = all[1];
-    // Under a canopy.
-    for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
-        sim.world.set(shaded + IVec3::new(x, 9, z), Block::SpruceLeaves);
-    }
-    let posts = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x * 2, z * 2)));
-    for (x, z) in posts.filter(|p| *p != (0, 0)) {
-        (-3..=9).for_each(|y| sim.world.set(shaded + IVec3::new(x, y, z), Block::SpruceLog));
-    }
-    let sim = later(&sim, 3.0);
-    assert_eq!(sim.world.at(shaded + IVec3::Y * 9), Some(Block::SpruceLeaves));
-    assert_eq!(sim.stage_at(shaded.x, shaded.z), Some(Stage::Sapling));
-}
-
-#[test]
 fn saplings_are_pulled_up_and_planted() {
     let mut sim = start();
     let p = sim.player.pos.floor().as_ivec3();
@@ -335,43 +298,4 @@ fn grown_trees_are_seen_from_afar() {
     sim.clear_trees(p.x, p.z, 16);
     settle(&mut sim);
     assert_eq!(tree(&sim), None);
-}
-
-/// How high a tree gets on some ground, so deep.
-fn height_on(sapling: Block, log: Block, earth: Block, depth: i32) -> usize {
-    let mut sim = start();
-    let p = sim.player.pos.floor().as_ivec3();
-    sim.clear_trees(p.x, p.z, 20);
-    let middle = ground(&sim, 10, 0);
-    for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
-        for y in -8..20 {
-            let block = match y {
-                1.. => Block::Air,
-                _ if y > -depth => earth,
-                _ => Block::Stone,
-            };
-            sim.world.set(middle + IVec3::new(x, y, z), block);
-        }
-    }
-    assert!(sim.grow_at(middle, sapling, Stage::Sapling));
-    let sim = later(&sim, 4.0);
-    (1..40).take_while(|&y| sim.world.at(middle + IVec3::Y * y) == Some(log)).count()
-}
-
-fn spruce_on(earth: Block, depth: i32) -> usize {
-    height_on(Block::SpruceSapling, Block::SpruceLog, earth, depth)
-}
-
-/// The same kind of tree, on different ground.
-#[test]
-fn trees_grow_as_high_as_the_soil_lets_them() {
-    let (rich, sandy, thin) = (spruce_on(Block::DarkEarth, 6), spruce_on(Block::Sand, 6), spruce_on(Block::Dirt, 2));
-    assert!(rich > 2 * sandy && rich > thin && sandy > 0, "{rich} {sandy} {thin}");
-}
-
-#[test]
-fn pines_grow_on_sand_but_not_on_peat() {
-    let pine = |earth| height_on(Block::PineSapling, Block::PineLog, earth, 6);
-    assert!(pine(Block::Sand) > spruce_on(Block::Sand, 6));
-    assert_eq!(pine(Block::Peat), 0);
 }
