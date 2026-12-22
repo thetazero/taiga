@@ -471,9 +471,11 @@ mod tests {
         inventory.put_down(CHEST_FROM, false);
         assert!((9.9..10.01).contains(&inventory.chest().unwrap().weight()));
         assert_eq!(on_rod(&inventory, CHEST_FROM).unwrap() + inventory.count(BERRIES), 1005);
-        // Neither is lost when it's too heavy to go back in.
+        // It comes off again.
+        inventory.put_down(0, false);
         inventory.lift(CHEST_FROM, true);
-        assert!(inventory.on_cursor().is_some());
+        assert!(inventory.bait(CHEST_FROM).is_none());
+        assert_eq!(inventory.on_cursor().unwrap().1 + inventory.slots()[0].unwrap().1, 1005);
     }
 
     #[test]

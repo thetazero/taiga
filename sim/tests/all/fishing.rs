@@ -189,6 +189,8 @@ fn fish_that_are_awake_bite_through_a_hole_in_ice() {
     for i in 0..4 {
         add(&mut sim, feet, [i as f32 - 2.0, -3.0, -5.0]);
     }
+    // They'd see it.
+    sim.animals.all.iter_mut().for_each(|a| a.yaw = PI);
     sim.player.look(0.0, -0.7);
     click(&mut sim);
     assert!(!bites(&mut sim, 10, quietly), "they're asleep");
