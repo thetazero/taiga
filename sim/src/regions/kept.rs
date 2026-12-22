@@ -97,11 +97,12 @@ mod tests {
     use super::super::{SIDE, index};
     use super::*;
     use crate::chunk::ChunkPos;
+    use crate::regions::GOOD_LAND;
     use crate::ways::Ways;
 
     #[test]
     fn numbers_are_the_same_after_saving() {
-        let mut new = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut new = GOOD_LAND.clone();
         new.count_real();
         let mut world = new.clone();
         world.all[7].set_count(HARE, 40.25);

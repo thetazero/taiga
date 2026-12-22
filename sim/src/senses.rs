@@ -1,27 +1,28 @@
-//! What animals notice of each other, and of players, who are just other animals to them.
+//! What animals notice of each other, and of players, who are just other animals to them. All go by how close someone is
+//! and how much noise they make: see `Animal::fears` and `Animal::notices`. What's in between makes
+//! no difference.
 
-use crate::animals::{Animal, Kind, SEES_PREY, is_clear};
+use crate::animals::{Animal, Kind};
 use crate::players::PlayerId;
-use crate::{Block, Item, Point, Sim, Someone, TICK, World};
+use crate::{Item, Point, Sim, Someone, TICK};
 use glam::Vec2;
 use serde::{Deserialize, Serialize};
 
-/// How far off predators smell prey that's in the open, in blocks, and how much less far for each block over it.
-pub(crate) const SMELLS: f32 = 60.0;
-const MUFFLES: f32 = 8.0;
-/// How far off grown predators are heard, in blocks: as far as the player when they walk.
-pub(crate) const HUNTER_NOISE: f32 = 9.0;
-/// How far off players are heard who run, and who stand still, in blocks, and how much less far when they're crouched.
+/// How far off those are heard who walk, who run, and who stand still, in blocks, and how much less far when they're
+/// crouched.
+pub(crate) const WALK_NOISE: f32 = 9.0;
 const RUN_NOISE: f32 = 14.0;
 const STILL_NOISE: f32 = 5.0;
 const SNEAKS: f32 = 0.5;
+/// An animal that's faster than this runs, in blocks per second. Players walk at 4.5.
+const RUNS: f32 = 5.0;
 
-/// How far off a player is heard, in blocks.
-fn player_noise(moves: bool, runs: bool, crouched: bool) -> f32 {
+/// How far off someone is heard, in blocks.
+fn noise(moves: bool, runs: bool, crouched: bool) -> f32 {
     let upright = match (moves, runs) {
         (false, _) => STILL_NOISE,
         (true, true) => RUN_NOISE,
-        (true, false) => HUNTER_NOISE,
+        (true, false) => WALK_NOISE,
     };
     if crouched { upright * SNEAKS } else { upright }
 }
@@ -57,7 +58,7 @@ impl Creature {
         let Someone { id, player, input, .. } = someone;
         let walks = input.walk != Vec2::ZERO;
         let runs = walks && player.runs(&input);
-        let noise = player_noise(walks, runs, player.crouched > 0.5);
+        let noise = noise(walks, runs, player.crouched > 0.5);
         let offers = someone.inventory.held().filter(|_| !runs);
         let (who, seen_at) = (Who::Player(id), player.eye(1.0));
         let moves = walks || input.jump;
@@ -81,8 +82,8 @@ impl Creature {
             index: Some(index),
             pos: animal.pos,
             seen_at: animal.middle(),
-            noise: HUNTER_NOISE,
-            moves: animal.velocity.length() > 0.1,
+            noise: animal.noise(),
+            moves: animal.moves(),
             offers: None,
         }
     }
@@ -99,12 +100,67 @@ pub(crate) struct Foe {
 }
 
 impl Animal {
-    /// The nearest that it hears, if it hears this well, of 1. It doesn't mind its own kind, nor whoever holds out
-    /// something for it to eat. Tame ones don't mind players.
-    pub(crate) fn hears_any(&self, threats: &[Creature], hears: f32) -> Option<Creature> {
+    fn moves(&self) -> bool {
+        self.velocity.length() > 0.1
+    }
+
+    /// How far off it's heard, in blocks.
+    fn noise(&self) -> f32 {
+        // Wings aren't as loud as feet that run, and those of owls make no sound.
+        let flies = self.airborne > 0.0;
+        let silent = self.kind == Kind::Owl && flies;
+        if silent { 0.0 } else { noise(self.moves(), !flies && self.velocity.length() > RUNS, false) }
+    }
+
+    /// Whether someone is close and loud enough to scare it, if it's one to be scared.
+    pub(crate) fn fears(&self, other: &Creature) -> bool {
+        self.hears_from(other, self.kind.wary())
+    }
+
+    /// Whether it notices someone that it would hunt, fight or warn others of. Asleep, it only does what would scare it.
+    pub(crate) fn notices(&self, other: &Creature) -> bool {
+        self.hears_from(other, if self.asleep { self.kind.wary() } else { self.kind.keen() })
+    }
+
+    fn hears_from(&self, other: &Creature, well: f32) -> bool {
+        other.pos.distance(self.pos) < other.noise * self.hears() * well
+    }
+
+    /// The farthest off that it notices anyone, in blocks.
+    pub(crate) fn notices_most(&self) -> f32 {
+        RUN_NOISE * self.kind.keen()
+    }
+
+    /// Whether a predator notices someone it would hunt. Whom it's `hunted` so far doesn't get away by standing still: it
+    /// notices them as if they walked.
+    pub(crate) fn tracks(&self, other: &Creature, hunted: Option<Who>) -> bool {
+        let is_after = hunted == Some(other.who);
+        let noise = if is_after { other.noise.max(WALK_NOISE) } else { other.noise };
+        self.notices(&Creature { noise, ..*other })
+    }
+
+    /// Whom of `game` a predator goes for: the nearest that it notices within `far` blocks and gets at. If something only
+    /// comes between them, it remembers whom it hunted.
+    pub(crate) fn picks<'a>(
+        &mut self,
+        game: impl Iterator<Item = &'a Creature>,
+        far: f32,
+        gets_at: impl Fn(&Creature) -> bool,
+    ) -> Option<&'a Creature> {
+        let distance = |c: &Creature| c.seen_at.distance(self.middle());
+        let noticed: Vec<_> = game.filter(|c| distance(c) < far && self.tracks(c, self.hunts)).collect();
+        let in_reach = noticed.iter().copied().filter(|c| gets_at(c));
+        let nearest = in_reach.min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        let hunted = self.hunts.filter(|who| noticed.iter().any(|c| c.who == *who));
+        self.hunts = nearest.map(|c| c.who).or(hunted);
+        nearest
+    }
+
+    /// The nearest that scares it. It doesn't mind its own kind, nor whoever holds out something for it to eat. Tame ones
+    /// don't mind players.
+    pub(crate) fn hears_any(&self, threats: &[Creature]) -> Option<Creature> {
         let minds = |c: &Creature| !(c.offers_to(self.kind) || (self.life.tame && c.kind.is_none()));
-        let near = |c: &Creature| c.pos.distance(self.pos) < c.noise * hears * self.kind.wary();
-        self.nearest(threats, |c| minds(c) && near(c))
+        self.nearest(threats, |c| minds(c) && self.fears(c))
     }
 
     /// The nearest that's like this, and not of its own kind.
@@ -120,29 +176,7 @@ impl Animal {
     }
 }
 
-impl World {
-    /// How far off something here is smelled, in blocks. What's over it keeps the smell in.
-    pub(crate) fn scent(&self, at: Point) -> f32 {
-        let p = at.floor().as_ivec3();
-        let Some(top) = self.top(p.x, p.z) else { return SMELLS };
-        let covers = |b: Block| b.is_solid() && !b.is_leaves() && !b.is_log();
-        let over = (p.y + 1..=top).filter(|&y| self.at(p.with_y(y)).is_some_and(covers));
-        let most = (SMELLS / MUFFLES).ceil() as usize;
-        (SMELLS - MUFFLES * over.take(most).count() as f32).max(0.0)
-    }
-}
-
 impl Sim {
-    /// Whether a predator notices something that's heard this far: it hears, smells or sees it.
-    pub(crate) fn notices(&self, hunter: &Animal, at: Point, noise: f32) -> bool {
-        let from = hunter.middle();
-        let distance = from.distance(at);
-        let heard = distance < noise * hunter.hears() * hunter.kind.wary();
-        let seen = || distance < SEES_PREY && is_clear(&self.world, from, at);
-        let smelled = || distance < SMELLS && distance < self.world.scent(at);
-        heard || !hunter.asleep && (smelled() || seen())
-    }
-
     /// Keep an eye on whom it's angry at. Returns it if it's noticed.
     pub(crate) fn watch_foe(&self, animal: &mut Animal, others: &[Creature]) -> Option<Creature> {
         let mut foe = animal.foe?;
@@ -152,7 +186,7 @@ impl Sim {
             animal.foe = None;
             return None;
         };
-        let noticed = self.notices(animal, there.seen_at, there.noise);
+        let noticed = animal.notices(&there);
         if noticed {
             foe.at = there.pos;
         }
@@ -168,9 +202,60 @@ mod tests {
 
     #[test]
     fn who_crouches_is_heard_from_half_as_far() {
-        assert_eq!(player_noise(true, false, true), HUNTER_NOISE / 2.0);
-        assert_eq!(player_noise(false, false, true), STILL_NOISE / 2.0);
-        assert_eq!(player_noise(true, true, false), RUN_NOISE);
+        assert_eq!(noise(true, false, true), WALK_NOISE / 2.0);
+        assert_eq!(noise(false, false, true), STILL_NOISE / 2.0);
+        assert_eq!(noise(true, true, false), RUN_NOISE);
+    }
+
+    #[test]
+    fn running_carries_far_and_flying_does_not() {
+        let noise = |kind, speed: f32, airborne: f32| {
+            let mut animal = Animal::at(kind, Point::from(glam::Vec3::ZERO));
+            (animal.velocity.x, animal.airborne) = (speed, airborne);
+            animal.noise()
+        };
+        assert_eq!([0.0, 2.0, 8.0].map(|v| noise(Kind::Deer, v, 0.0)), [STILL_NOISE, WALK_NOISE, RUN_NOISE]);
+        assert_eq!([Kind::Eagle, Kind::Owl].map(|k| noise(k, 8.0, 1.0)), [WALK_NOISE, 0.0]);
+    }
+
+    #[test]
+    fn hunters_notice_others_from_farther_off_than_they_fear_them_unless_they_sleep() {
+        let mut wolf = Animal::at(Kind::Wolf, Point::from(glam::Vec3::ZERO));
+        let mut deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::X * WALK_NOISE * 2.0));
+        assert!(!wolf.notices(&Creature::animal(0, &deer)), "it stands still");
+        deer.velocity.x = 2.0;
+        let deer = Creature::animal(0, &deer);
+        assert!(wolf.notices(&deer) && !wolf.fears(&deer));
+        wolf.asleep = true;
+        assert!(!wolf.notices(&deer));
+    }
+
+    #[test]
+    fn none_fears_from_farther_off_than_it_notices() {
+        assert!(Kind::ALL.iter().all(|k| k.keen() >= k.wary()));
+    }
+
+    #[test]
+    fn standing_still_does_not_shake_off_a_hunter() {
+        let wolf = Animal::at(Kind::Wolf, Point::from(glam::Vec3::ZERO));
+        let still = |far: f32| Creature::animal(0, &Animal::at(Kind::Deer, Point::from(glam::Vec3::X * far)));
+        let deer = still(20.0);
+        assert!(!wolf.tracks(&deer, None) && wolf.tracks(&deer, Some(deer.who)));
+        assert!(!wolf.tracks(&still(30.0), Some(deer.who)), "it's too far off by now");
+    }
+
+    #[test]
+    fn a_hunter_remembers_whom_it_hunts_while_something_is_in_between() {
+        let mut dragon = Animal::at(Kind::IceDragon, Point::from(glam::Vec3::ZERO));
+        let far = WALK_NOISE * dragon.kind.keen() * 0.9;
+        let mut deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::X * far));
+        let still = [Creature::animal(0, &deer)];
+        deer.velocity.x = 2.0;
+        let walks = [Creature::animal(0, &deer)];
+        let mut picks = |game: &[Creature], clear: bool| dragon.picks(game.iter(), 60.0, |_| clear).is_some();
+        assert!(!picks(&still, true), "it hasn't noticed it yet");
+        assert!(picks(&walks, true) && !picks(&still, false) && picks(&still, true));
+        assert!(!picks(&[], true) && !picks(&still, true), "it's gone");
     }
 
     #[test]
@@ -179,11 +264,11 @@ mod tests {
         sim.doing = Input { walk: Vec2::Y, ..Input::default() };
         for kind in [Kind::Deer, Kind::Hare, Kind::Goose, Kind::Grouse] {
             let mut animal = Animal::at(kind, sim.player.pos);
-            animal.pos.x += HUNTER_NOISE * kind.wary() * 0.75;
+            animal.pos.x += WALK_NOISE * kind.wary() * 0.75;
             let mut is_heard = |crouched| {
                 sim.player.crouched = crouched;
                 let players: Vec<_> = sim.everyone().map(Creature::player).collect();
-                animal.hears_any(&players, 1.0).is_some()
+                animal.hears_any(&players).is_some()
             };
             assert_eq!([0.0, 1.0].map(&mut is_heard), [true, false], "{kind:?}");
         }

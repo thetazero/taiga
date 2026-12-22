@@ -7,7 +7,7 @@ use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gon
 use crate::cover::{self, Cover};
 use crate::currents::{Borders, Within};
 use crate::forage::Forage;
-use crate::generate::{Species, TREE_CELL, Tree, WATER_LEVEL};
+use crate::generate::WATER_LEVEL;
 use crate::grass;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
@@ -104,8 +104,8 @@ pub struct World {
     pub(crate) told_current: Vec3,
     /// What a server told of the land that `land` is yet to learn.
     pub(crate) land_news: LandNews,
-    /// The column that new players start in, once it was found: that stays, whatever grows or is built there.
-    pub(crate) start: Option<IVec2>,
+    /// The column that new players start in: `START`, or in older worlds, wherever it was found.
+    pub(crate) start: IVec2,
     /// Its weather. See `keep_weather`.
     pub(crate) skies: Skies,
     /// How much snow and ice there is all over the world, as it's seen from afar.
@@ -210,22 +210,8 @@ const SURVEYS: usize = 2;
 const WIDE: usize = 15;
 const WIDE_REACH: i32 = 3;
 
-/// How high the trees are that a clearing is without, in blocks.
-const SMALLEST: i32 = 3;
-
-/// Whether it's flat around a column, without trees, and most of it is grass.
-fn is_clearing(land: &Land, x: i32, z: i32) -> bool {
-    let is_grass = |dx: i32, dz: i32| land.top(x + dx, z + dz).1.is_grassy();
-    let around = (-2..=2).flat_map(|dx| (-2..=2).map(move |dz| (dx * 5, dz * 5)));
-    let y = land.ground(x, z);
-    let flat = (-4..=4).all(|dx| (-4..=4).all(|dz| (land.ground(x + dx, z + dz) - y).abs() <= 1));
-    let cell = |v: i32| v.div_euclid(TREE_CELL);
-    // What only just grew from a sapling doesn't count, as that didn't.
-    let is_small = |t: &Tree| t.species != Species::Dead && t.height < SMALLEST;
-    let free = |x: i32, z: i32| land.tree(x, z).is_none_or(|t| is_small(&t));
-    let open = || (-3..=3).all(|dx| (-3..=3).all(|dz| free(cell(x) + dx, cell(z) + dz)));
-    flat && is_grass(0, 0) && open() && around.filter(|&(dx, dz)| is_grass(dx, dz)).count() > 14
-}
+/// The column where new players start, in every new world.
+pub(crate) const START: IVec2 = IVec2::ZERO;
 
 impl World {
     pub fn new(seed: u32, load_radius: i32) -> Self {
@@ -285,7 +271,7 @@ impl World {
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             land_news: LandNews::default(),
-            start: None,
+            start: START,
         }
     }
 
@@ -674,64 +660,33 @@ impl World {
         Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5).into()
     }
 
-    /// Where new players start.
-    pub(crate) fn prepare_spawn(&mut self) -> Point {
-        if let Some(IVec2 { x, y: z }) = self.start {
-            return self.prepare(x, z);
-        }
-        let start = self.find_start(IVec2::ZERO);
-        let at = start.floor().as_ivec3();
-        self.start = Some(IVec2::new(at.x, at.z));
-        start
-    }
-
-    /// Find somewhere to start: dry, open ground near a column.
-    fn find_start(&mut self, near: IVec2) -> Point {
-        for i in 0..10000 {
-            // A spiral outwards.
-            let (angle, r) = (i as f32 * 2.4, (i as f32).sqrt() * 8.0);
-            let (x, z) = (near.x + (angle.cos() * r) as i32, near.y + (angle.sin() * r) as i32);
-            let ground = self.land.ground(x, z);
-            let level = self.land.level(x, z);
-            // Not up in the hills, if there's a clearing by a lake.
-            if !(level + 2..WATER_LEVEL + if i < 6000 { 12 } else { 30 }).contains(&ground) {
-                continue;
-            }
-            // In a clearing, if there is one, where there's grass to start with.
-            if i <= 8000 && !is_clearing(&self.land, x, z) {
-                continue;
-            }
-            let spawn = self.prepare(x, z).floor();
-            let mut top = spawn.as_ivec3() - IVec3::Y;
-            while self.at(top).is_some_and(Block::is_snow) {
-                top.y -= 1;
-            }
-            if top.y == ground {
-                return self.prepare(x, z);
-            }
-        }
-        self.prepare(near.x, near.y)
+    /// Where new players start: on the ground, not on the tree that may stand there, or on the water.
+    pub(crate) fn start_point(&self) -> Point {
+        let IVec2 { x, y: z } = self.start;
+        let top = self.land.ground(x, z).max(self.land.level(x, z));
+        Vec3::new(x as f32 + 0.5, top as f32 + 1.0, z as f32 + 0.5).into()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Stage, made};
+    use crate::made;
     use glam::Vec3Swizzles;
 
     #[test]
-    fn the_start_stays_where_it_was_found() {
+    fn new_players_start_on_the_ground_at_the_start() {
+        let sim = made::sim(1, 2);
+        let below = sim.player.pos.floor().as_ivec3() - IVec3::Y;
+        assert_eq!(below.xz(), START);
+        assert_eq!(below.y, sim.world.land.ground(START.x, START.y));
+    }
+
+    #[test]
+    fn a_saved_world_keeps_its_start() {
         let mut sim = made::sim(1, 2);
-        let start = sim.world.start.expect("someone started there");
-        // It wouldn't be found there again: it's no clearing now.
-        for (x, z) in [(-5, -5), (5, -5), (5, 5), (-5, 5)] {
-            let (x, z) = (start.x + x, start.y + z);
-            sim.grow_at(IVec3::new(x, sim.world.land.ground(x, z), z), Block::SpruceSapling, Stage::Full);
-        }
-        assert!(!sim.world.trees_around(start.x, start.y, 8).is_empty());
-        assert_eq!(sim.world.prepare_spawn().floor().as_ivec3().xz(), start);
-        let mut again = made::load(&sim.save().reread().unwrap(), 2).unwrap();
-        assert_eq!(again.world.prepare_spawn().floor().as_ivec3().xz(), start);
+        sim.world.start = IVec2::new(20, -30);
+        let again = made::load(&sim.save().reread().unwrap(), 2).unwrap();
+        assert_eq!(again.world.start, sim.world.start);
     }
 }
