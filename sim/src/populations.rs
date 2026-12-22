@@ -25,6 +25,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
+#[cfg(test)]
+mod watching_accounts;
+
 /// How many spots in a chunk are tried for one that turns up there.
 const SPOTS: usize = 8;
 
