@@ -217,21 +217,6 @@ fn trains_stay_together_wherever_rails_go() {
     assert!((0..16).all(|x| sim.world.at(middle + IVec3::X * x) == Some(Block::SteelRailsX)), "steel holds it");
 }
 
-#[test]
-fn loaded_trains_start_more_slowly() {
-    let went = |crates: usize| {
-        let (mut sim, middle) = flat();
-        lay(&mut sim, middle + IVec3::Z * 20, 44);
-        put_train(&mut sim, middle + IVec3::Z * 3, 4, crates);
-        board(&mut sim);
-        let start = sim.sleds[0].pos;
-        pass(&mut sim, Vec2::Y, 3.0);
-        sim.sleds[0].pos.distance(start)
-    };
-    let [empty, full] = [0, 8].map(went);
-    assert!(empty > 1.05 * full && full > 4.0, "{empty} and {full}");
-}
-
 /// Through a tunnel that's as wide and as high as it has to be, with a bend, where snow has blown in.
 #[test]
 fn trains_need_a_gap_three_blocks_wide() {

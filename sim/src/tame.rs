@@ -34,7 +34,7 @@ pub(crate) const COMES_FROM: f32 = 14.0;
 const COMES_TO: f32 = 2.2;
 const COMES: f32 = 3.2;
 /// How fast a deer in harness does, before the sled slows it: it trots, so it keeps up with players who walk.
-const PULLS: f32 = 6.0;
+pub(crate) const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;

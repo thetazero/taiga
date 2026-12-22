@@ -690,10 +690,15 @@ fn together(a: (f32, f32), b: (f32, f32)) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::food::CRATE_HOLDS;
     use crate::players::PlayerId;
     use crate::sleds::SledKind;
 
     const LEVEL: Ground = Ground { slows: 0.0, resists: 0.01 };
+
+    fn engine_car(at: Vec3) -> Sled {
+        Sled { kind: SledKind::EngineCar, motor: Some(Motor::new(100.0)), ..Sled::at(at, 0.0) }
+    }
 
     /// How fast a train is that was driven for so long.
     fn after(seconds: f32, weight: f32, ground: Ground) -> f32 {
@@ -710,6 +715,19 @@ mod tests {
         assert!(after(10.0, 1000.0, up) <= 0.0);
         assert!((0..600).fold(0.0, |speed, _| driven(speed, 3.0, 1000.0, up)) > 0.0);
         assert_eq!((0..60).fold(0.0, |speed, _| driven(speed, 0.0, 50.0, LEVEL)), 0.0);
+    }
+
+    #[test]
+    fn loaded_trains_start_more_slowly() {
+        // How far one with four cars gets in 3 seconds, with this many full crates on each.
+        let went = |crates: usize| {
+            let car = Sled { kind: SledKind::TrainCar, ..Sled::at(Vec3::ZERO, 0.0) }.weight();
+            let full = CRATE_HOLDS + Item::Block(Block::Crate).weight();
+            let weight = engine_car(Vec3::ZERO).weight() + 4.0 * (car + crates as f32 * full);
+            (0..180).map(|tick| after(tick as f32 * TICK, weight, LEVEL) * TICK).sum::<f32>()
+        };
+        let [empty, full] = [0, 8].map(went);
+        assert!(empty > 1.05 * full && full > 4.0, "{empty} and {full}");
     }
 
     #[test]
@@ -756,11 +774,14 @@ mod tests {
         let mut sim = crate::made::sim(1, 1);
         sim.tick(&crate::Input::default());
         let p = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
-        let car = |at: Vec3| Sled { kind: SledKind::EngineCar, motor: Some(Motor::new(100.0)), ..Sled::at(at, 0.0) };
         sim.world.set(p, Block::Water);
-        sim.sleds = [0.0, 4.0, 500.0].map(|x| car(p.as_vec3() + Vec3::new(x + 0.5, 0.0, 0.5))).into();
+        sim.sleds = [0.0, 4.0, 500.0].map(|z| engine_car(p.as_vec3() + Vec3::new(0.5, 0.0, z + 0.5))).into();
         sim.tick_motors();
         let fuel = [0, 1, 2].map(|i| sim.sleds[i].motor.unwrap().fuel);
         assert!(fuel[0] == 0.0 && (99.0..100.0).contains(&fuel[1]) && fuel[2] == 100.0, "{fuel:?}");
+        // Those that are coupled weigh as much as all of them.
+        sim.sleds[..2].iter_mut().for_each(|car| car.links = [Link::Coupled; 2]);
+        let one = sim.sleds[2].weight();
+        assert_eq!(sim.weights(&sim.trains()), [2.0 * one, 2.0 * one, one]);
     }
 }
