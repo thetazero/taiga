@@ -101,6 +101,11 @@ fn whole(about: f32, luck: f32) -> f32 {
     (about + luck).floor()
 }
 
+/// Whether one of `KINDS` is away for winter.
+pub(super) fn migrates(kind: usize) -> bool {
+    REAL[kind].species().migrates
+}
+
 pub(super) fn swims(kind: usize) -> bool {
     KINDS[kind].goes == Goes::Swims
 }
@@ -224,7 +229,7 @@ impl Regions {
     }
 
     /// Take those out that are away from loaded land for winter: they're still numbers, but what they'd eat there isn't. So
-    /// nothing becomes of them until they're back.
+    /// nothing becomes of them until they're back, and no others come.
     pub(super) fn leave_out_away(&self, all: &mut [Region], time: f64) {
         if geese::share(time) >= 1.0 {
             return;
@@ -232,8 +237,8 @@ impl Regions {
         for &region in self.loaded.keys() {
             let first = self.firsts[region] as usize % (CHUNKS * CHUNKS) as usize;
             if !geese::winters_here(herds::middle(first)) {
-                let migrate = (0..KINDS.len()).filter(|k| REAL[*k].species().migrates);
-                migrate.for_each(|k| all[region].set_count(k, 0.0));
+                all[region].waits = true;
+                (0..KINDS.len()).filter(|k| migrates(*k)).for_each(|k| all[region].set_count(k, 0.0));
             }
         }
     }
@@ -533,7 +538,14 @@ mod tests {
         use super::super::kinds::WARBLER;
         let left_after_a_day = |time: f64| {
             let mut world = world(WARBLER, 100.0);
-            square().for_each(|p| _ = world.load(p, |_| false));
+            // Those around have hardly any food left, and would come if they could.
+            for (beside, _) in world.all[0].around.clone() {
+                let beside = &mut world.all[beside as usize];
+                beside.set_count(WARBLER, 1000.0);
+                beside.has[..FOOD].iter_mut().for_each(|food| *food *= 0.01);
+            }
+            // Some of the food is still there.
+            square().skip(1).for_each(|p| _ = world.load(p, |_| false));
             for _ in 0..STEPS {
                 let step = world.next_step(time);
                 world.pass_step(&step.work_out());

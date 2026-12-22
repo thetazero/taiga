@@ -15,12 +15,20 @@ fn known<T>(saved: &[Cow<'static, str>], all: &[T], name: impl Fn(&T) -> &'stati
 
 impl Regions {
     pub(crate) fn saved(&self) -> SavedNumbers {
-        let regions = self.all.iter().zip(&self.firsts).enumerate().map(|(i, (region, &chunk))| SavedRegion {
-            chunk,
-            swims: region.swims,
-            food: (0..FOOD).map(|f| if region.full[f] > 0.0 { region.has[f] / region.full[f] } else { 0.0 }).collect(),
-            animals: (0..KINDS.len()).map(|k| region.count(k)).collect(),
-            loaded: self.loaded.get(&i).map_or(Vec::new(), |here| here.shares().to_vec()),
+        let regions = self.all.iter().zip(&self.firsts).enumerate().map(|(i, (region, &chunk))| {
+            let loaded = self.loaded.get(&i).map(|here| here.shares());
+            // Where all of it is loaded, that tells it, as it may be part of a bigger one once it's opened again.
+            let share = |f: usize| match region.full[f] > 0.0 {
+                true => region.has[f] / region.full[f],
+                false => loaded.map_or(0.0, |loaded| loaded[f]),
+            };
+            SavedRegion {
+                chunk,
+                swims: region.swims,
+                food: (0..FOOD).map(share).collect(),
+                animals: (0..KINDS.len()).map(|k| region.count(k)).collect(),
+                loaded: loaded.map_or(Vec::new(), |loaded| loaded.to_vec()),
+            }
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
             kind: KINDS[herd.kind].name.into(),
@@ -135,6 +143,16 @@ mod tests {
                 && again.left(there, Food::Grass) == Some(1.0)
         );
         assert!(again.is_real(pos) && again.load(pos, |_| true).is_empty(), "they're real already");
+    }
+
+    #[test]
+    fn a_region_that_is_all_loaded_is_saved_with_its_food() {
+        let mut world = GOOD_LAND.clone();
+        world.count_real();
+        (0..SIDE).for_each(|x| (0..SIDE).for_each(|z| _ = world.load(ChunkPos { x, z }, |_| true)));
+        world.loaded.get_mut(&0).unwrap().set_share(Food::Grass as usize, 0.25);
+        let saved = &world.saved().regions[0];
+        assert_eq!([&saved.food, &saved.loaded].map(|shares| shares[Food::Grass as usize]), [0.25; 2]);
     }
 
     #[test]

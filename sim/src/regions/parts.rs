@@ -188,11 +188,14 @@ impl Regions {
         new
     }
 
-    /// A region with all food in it, loaded or not. Herds don't mind which it is.
+    /// A region with all food in it, loaded or not, and as if there were as many animals everywhere as where it isn't. Herds
+    /// don't mind which it is.
     pub(super) fn whole(&self, region: usize) -> Region {
         let mut whole = self.all[region].clone();
         if let Some(here) = self.loaded.get(&region) {
             whole.real = 0;
+            let more = whole.size as f32 / self.all[region].spread();
+            whole.has[FOOD..].iter_mut().for_each(|count| *count *= more);
             (0..FOOD).for_each(|food| {
                 whole.full[food] += here.full[food];
                 whole.has[food] += here.has[food];
@@ -298,6 +301,18 @@ mod tests {
         assert!(
             (left(&world, here) - 0.75).abs() < 1e-3 && (world.all[0].full[GRASS as usize] / full - 1.0).abs() < 1e-3
         );
+    }
+
+    #[test]
+    fn herds_fear_hunters_as_much_where_some_land_is_loaded() {
+        use super::super::kinds::{DEER, WOLF};
+        let good = |mut world: Regions, wolves: f32| {
+            world.all[0].set_count(WOLF, wolves);
+            world.whole(0).good(DEER)
+        };
+        // Half of them became real with their land.
+        let (all, some) = (good(GOOD_LAND.clone(), 40.0), good(half(), 20.0));
+        assert!((all - some).abs() < 1e-5 && all < good(half(), 0.0), "{all} {some}");
     }
 
     #[test]

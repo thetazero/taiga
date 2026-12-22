@@ -73,6 +73,8 @@ pub struct Region {
     pub swims: bool,
     /// How many chunks it has.
     pub size: u32,
+    /// Whether nothing becomes of the kinds that migrate, and none come, while a step passes: see `leave_out_away`.
+    waits: bool,
     /// How much of each food source there can be on what isn't loaded of it, in kcal.
     full: [f32; FOOD],
     /// How much there is of each food source, in kcal, and how many of each kind of animal.
@@ -606,7 +608,13 @@ fn flow(all: &mut [Region]) {
     let threads = all.len().div_ceil(THREADS).max(1);
     let regions = &*all;
     let good: Vec<[f32; KINDS.len()]> = std::thread::scope(|scope| {
-        let good = |r: &Region| std::array::from_fn(|k| if r.suits(k) { r.good(k) } else { 0.0 });
+        let good = |r: &Region| {
+            std::array::from_fn(|k| match r.suits(k) {
+                true if r.waits && real::migrates(k) => f32::NEG_INFINITY,
+                true => r.good(k),
+                false => 0.0,
+            })
+        };
         let some =
             regions.chunks(threads).map(|some| spawn_in(scope, move || some.iter().map(good).collect::<Vec<_>>()));
         some.collect::<Vec<_>>().into_iter().flat_map(|t| t.join().expect("it's only sums")).collect()
@@ -636,6 +644,7 @@ impl Region {
             square: 0,
             swims,
             size: 0,
+            waits: false,
             full: [0.0; FOOD],
             has: [0.0; ALL],
             was: [0.0; KINDS.len()],
