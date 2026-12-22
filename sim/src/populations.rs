@@ -6,7 +6,7 @@
 use crate::animals::{Animal, Animals, Kind, TURNS_UP};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
-use crate::climate::{self, Season, Weather, season};
+use crate::climate::{self, Season, season};
 use crate::ecology::{Ecology, newcomer, unhatched};
 use crate::forage::{PLANTS, Plant};
 use crate::generate::WATER_LEVEL;
@@ -54,7 +54,7 @@ fn middle_of(pos: ChunkPos) -> Flat {
 }
 
 /// Whether those of a kind stay where they are now, if it's this warm outside: they sleep, keep out of the cold, or live
-/// under the ice. Then none wander off loaded land, and none come to it either, or they'd pile up there.
+/// under the ice. Then none come to loaded land, or they'd pile up there, as none get off it.
 fn stays_in(kind: Kind, time: f64, warmth: f32) -> bool {
     let winter = season(time) == Season::Winter && (kind.hibernates() || kind.has_lodge());
     // Herds go together, by their own rules.
@@ -228,8 +228,9 @@ impl Populations {
     }
 
     /// Let time pass on land that isn't loaded. A step only passes once it's worked out, some ticks later, unless it `waits`.
-    fn pass(&mut self, time: f64, all: &[Animal], weather: &Weather, waits: bool) -> Vec<Head> {
-        let Some(regions) = &mut self.regions else { return Vec::new() };
+    /// Returns whether one did.
+    fn pass(&mut self, time: f64, all: &[Animal], waits: bool) -> bool {
+        let Some(regions) = &mut self.regions else { return false };
         let last = self.time.get_or_insert(time);
         // As after loading an older save.
         if time < *last || time > *last + DAY {
@@ -237,7 +238,7 @@ impl Populations {
         }
         let step = DAY / crate::regions::STEPS as f64;
         if time < *last + step {
-            return Vec::new();
+            return false;
         }
         let job = self.step.take().unwrap_or_else(|| {
             let next = regions.next_step(time);
@@ -246,7 +247,7 @@ impl Populations {
         });
         if !waits && !job.is_finished() {
             self.step = Some(job);
-            return Vec::new();
+            return false;
         }
         // Until now, it's saved as if that hadn't been begun.
         *last += step;
@@ -255,9 +256,7 @@ impl Populations {
         real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
         regions.count_here(&here);
         regions.pass_step(&job.join().expect("it's only sums"));
-        let warmth = |pos: ChunkPos| weather.outdoors(middle_of(pos).with_y(WATER_LEVEL as f32));
-        let comes = |kind, pos| !is_away(kind, pos, time) && !stays_in(kind, time, warmth(pos));
-        regions.arrivals(|kind, pos| is_number(kind) && comes(kind, pos))
+        true
     }
 }
 
@@ -354,30 +353,34 @@ impl Sim {
         Some(numbers)
     }
 
-    /// What a step does to those that are real, by the same rules as to numbers: some go to where it's better. They only
-    /// starve by themselves, once they've no food left.
-    fn fare(&mut self) {
-        let weather = self.weather();
-        let Some(regions) = &mut self.populations.regions else { return };
+    /// What a step does to loaded land, by the same rules as to numbers: some go to where it's better, on it and off it.
+    /// Once a step has `passed` elsewhere, some come from there. Real ones only starve by themselves, once they've no food
+    /// left.
+    fn fare(&mut self, passed: bool) {
+        let (weather, time) = (self.weather(), self.time);
+        let Populations { regions: Some(regions), waiting, .. } = &mut self.populations else { return };
         let all = self.animals.all.iter().filter(|a| is_wild(a));
         let nests = self.animals.ecology.nests.iter();
         let eggs = nests.flat_map(|n| std::iter::repeat_n((n.kind, n.pos, 1.0), n.birds()));
-        let fares = regions.fares(all.map(|a| (a.kind, a.pos.xz(), a.counts())).chain(eggs));
+        let all = all.map(|a| (a.kind, a.pos.xz(), a.counts())).chain(eggs);
+        let fares = regions.fares(all.chain(waiting.iter().map(|head| (head.kind, head.at, head.grown))));
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a)) {
             let at = animal.pos.xz();
             let stays = stays_in(animal.kind, self.time, weather.outdoors(at.with_y(WATER_LEVEL as f32)));
             animal.bound = match animal.bound {
-                // It goes on once it's up.
-                Some(to) if stays => Some(to),
-                Some(to) => {
-                    let on = |to: &Flat| regions.goes_on(&fares, animal.kind, at, *to);
-                    Some(to).filter(on).or_else(|| regions.tries_again(animal.kind, at, to))
-                }
-                None => {
-                    let better = regions.sets_out(&fares, animal.kind, at);
-                    better.or_else(|| if stays { None } else { regions.wanders_off(animal.kind, at) })
-                }
+                // It goes on once it's up. None come to loaded land meanwhile, so none set out either.
+                bound if stays => bound,
+                Some(to) => regions.goes_on(&fares, animal.kind, at, to),
+                None => regions.sets_out(&fares, animal.kind, at),
             };
+        }
+        if passed {
+            let warmth = |pos: ChunkPos| weather.outdoors(middle_of(pos).with_y(WATER_LEVEL as f32));
+            let comes = |kind, pos| !is_away(kind, pos, time) && !stays_in(kind, time, warmth(pos));
+            let arrived = regions.arrivals(&fares, |kind, pos| is_number(kind) && comes(kind, pos));
+            let tally = &mut self.animals.ecology.tally;
+            arrived.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
+            waiting.extend(arrived);
         }
         self.populations.fares = fares;
     }
@@ -388,15 +391,12 @@ impl Sim {
         if !self.world.waits && !cfg!(test) {
             self.populations.prepare(&self.world.chunks);
         }
-        let weather = self.weather();
-        let arrived = self.populations.pass(self.time, &self.animals.all, &weather, self.world.waits);
-        let tally = &mut self.animals.ecology.tally;
-        arrived.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
-        self.populations.waiting.extend(arrived);
-        if self.populations.passed != self.populations.time {
+        let passed = self.populations.pass(self.time, &self.animals.all, self.world.waits);
+        if passed || self.populations.passed != self.populations.time {
             self.populations.passed = self.populations.time;
-            self.fare();
+            self.fare(passed);
         }
+        let weather = self.weather();
         let Populations { regions, changed, left, waiting, new, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return };
@@ -442,8 +442,9 @@ impl Sim {
             let way = a.bound.map(|to| (to - a.pos.xz()).clamp_length_max(EDGE));
             way.is_some_and(|way| !chunks.is_loaded(&chunk_of(a.pos.xz() + way)))
         };
-        // Nobody sees it when those that doze do that, so they're there at once. Others still come meanwhile.
-        let is_off = |a: &Animal| a.dozes && a.bound.is_some_and(|to| !chunks.is_loaded(&chunk_of(to)));
+        // Nobody sees it when those that doze do that, so they're there at once, if they're up. Others still come meanwhile.
+        let is_up = |a: &Animal| !stays_in(a.kind, time, weather.outdoors(a.pos.with_y(WATER_LEVEL as f32)));
+        let is_off = |a: &Animal| a.dozes && a.bound.is_some_and(|to| !chunks.is_loaded(&chunk_of(to))) && is_up(a);
         let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || takes_off(a) || goes_on(a) || is_off(a));
         let hatched = clear_nests(&self.animals.all, &mut self.animals.ecology, is_here);
         let tally = &mut self.animals.ecology.tally;
@@ -700,6 +701,14 @@ mod tests {
         sim.populations.set(regions, &sim.world.chunks);
         go(&mut sim, 8.0);
         let here = sim.player.pos;
+        // Not while they sleep.
+        let day = std::mem::replace(&mut sim.time, 1.0 / 24.0 * DAY);
+        let mut asleep = Animal::at(Kind::Hare, here);
+        (asleep.dozes, asleep.bound) = (true, Some((here + glam::Vec3::X * 1000.0).xz()));
+        sim.animals.all.push(asleep);
+        sim.tick_numbers();
+        assert!(sim.animals.all.pop().is_some_and(|a| a.bound.is_some()));
+        sim.time = day;
         for (dozes, away) in [(true, 1000.0), (true, 5.0), (false, 1000.0)] {
             let mut hare = Animal::at(Kind::Hare, here);
             (hare.dozes, hare.bound) = (dozes, Some((here + glam::Vec3::X * away).xz()));
@@ -712,32 +721,51 @@ mod tests {
         assert!(after.1 == before.1 - 1 && (after.0 - before.0 - 1.0).abs() < 0.01, "{before:?} {after:?}");
     }
 
-    #[test]
-    fn one_that_leaves_loaded_land_walks_to_its_edge_before_its_a_number() {
-        let regions = GOOD_LAND.clone();
+    /// One is bound for land that isn't loaded, east of a place in a made-up world. It has to get to the edge itself.
+    fn gets_off_loaded_land(kind: Kind, from: Flat) {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
-        sim.populations.set(regions, &sim.world.chunks);
-        let x = sim.player.pos.x.raw();
-        go(&mut sim, x);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        sim.player.pos.z = from.z;
+        go(&mut sim, from.x.raw());
         // The last chunk to the east.
         let ahead = |sim: &Sim, far: i32| (sim.player.pos + glam::Vec3::X * far as f32).xz();
         let off = (0..200).find(|far| !sim.world.chunks.is_loaded(&chunk_of(ahead(&sim, *far)))).unwrap();
-        let start = sim.world.place_to_stand(ahead(&sim, off - 15).with_y(0.0)).unwrap();
-        let mut hare = Animal::at(Kind::Hare, start);
-        hare.bound = Some(middle_of(chunk_of(ahead(&sim, off))));
-        sim.animals.all = vec![hare];
+        let start = ahead(&sim, off - 15);
+        let start = match kind.swims() {
+            true => start.with_y(WATER_LEVEL as f32 - 3.0),
+            false => sim.world.place_to_stand(start.with_y(0.0)).unwrap(),
+        };
+        let mut animal = Animal::at(kind, start);
+        animal.bound = Some(middle_of(chunk_of(ahead(&sim, off))));
+        sim.animals.all = vec![animal];
         let mut last = start;
         for _ in 0..240 * crate::TICK_RATE as u32 {
             sim.vitals = Default::default();
             // No others are in its way.
             sim.animals.all.truncate(1);
-            let Some(hare) = sim.animals.all.first() else { break };
-            last = hare.pos;
+            let Some(animal) = sim.animals.all.first() else { break };
+            last = animal.pos;
             sim.tick(&Input::default());
         }
-        assert_eq!(sim.animals.ecology.tally.count(Kind::Hare, Why::Left), 1);
-        assert!(last.distance(start) > 3.0, "{last:?} from {start:?}");
+        assert_eq!(sim.animals.ecology.tally.count(kind, Why::Left), 1, "{kind:?}");
+        assert!(last.distance(start) > 3.0, "{kind:?}: {last:?} from {start:?}");
+    }
+
+    #[test]
+    fn one_that_leaves_loaded_land_walks_to_its_edge_before_its_a_number() {
+        gets_off_loaded_land(Kind::Hare, Flat::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn a_bird_that_leaves_loaded_land_gets_to_its_edge_itself() {
+        gets_off_loaded_land(Kind::Jay, Flat::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn a_fish_that_leaves_loaded_land_swims_to_its_edge() {
+        let lake = crate::made::LAKES as f32 / 2.0;
+        gets_off_loaded_land(Kind::Perch, Flat::new(lake, lake));
     }
 
     #[test]
