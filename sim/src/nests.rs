@@ -276,12 +276,12 @@ impl World {
         self.at(p).is_some_and(what)
     }
 
-    /// A free place for a nest in a column. Loose snow in it is cleared away when it's built.
+    /// A free place for a nest in a column. A bird digs away the loose snow in it before she builds.
     fn nest_site(&self, site: Site, x: i32, z: i32) -> Option<IVec3> {
         let free = |p: IVec3| self.is(p, |b| b == Block::Air || is_only_loose_snow(b));
         let ground = self.ground(x, z)?;
         let p = IVec3::new(x, ground + 1, z);
-        // On top of the snow too, where a bird lands before it clears that away.
+        // On top of the snow too, where a bird lands before it digs that away.
         let lands = |p: IVec3, high: i32| {
             let on = self.way_to_nest(p).floor().as_ivec3();
             (0..high).all(|y| !self.stops_birds(on + IVec3::Y * y))
@@ -328,7 +328,7 @@ impl World {
         places.min_by_key(|p| ((p.y - lair.at.y).abs(), snow(p)))
     }
 
-    /// Where a bird lands to sit in a nest: on the loose snow there, if it has yet to clear that away.
+    /// Where a bird lands to sit in a nest: on the loose snow there, if it has yet to dig that away.
     fn way_to_nest(&self, p: IVec3) -> Point {
         middle(p) + Vec3::Y * (self.loose_snow_from(p) as f32 / 8.0)
     }
@@ -340,25 +340,26 @@ impl World {
         full as u32 * 8 + u32::from(layers(full))
     }
 
-    /// Clear a nest that's there of the loose snow that fell on it.
-    fn clear_nest(&mut self, p: IVec3) {
-        self.shovel_out(p + IVec3::Y, is_only_loose_snow);
-        self.bury(p, 0);
-        self.log_change(p, false);
+    /// The cell with the top layer of that snow, if there's any.
+    fn top_of_loose_snow(&self, p: IVec3) -> Option<IVec3> {
+        let under = self.loose_snow_from(p).checked_sub(1)?;
+        Some(p + IVec3::Y * (under / 8) as i32)
     }
 
-    /// Take away the snow in and over a cell, up to what isn't such snow.
-    fn shovel_out(&mut self, p: IVec3, takes: fn(Block) -> bool) {
-        let deep = (0..).map(|y| p + IVec3::Y * y).take_while(|&p| self.is(p, takes)).count() as i32;
+    /// Take away the snow in and over a cell.
+    fn shovel_out(&mut self, p: IVec3) {
+        let deep = (0..).map(|y| p + IVec3::Y * y).take_while(|&p| self.is(p, Block::is_snow)).count() as i32;
         (0..deep).rev().for_each(|y| self.set_snow(p + IVec3::Y * y, Block::Air));
     }
 
-    /// Put a nest somewhere, or take it away, loaded or not.
+    /// Put a nest somewhere, or take it away, loaded or not. The loose snow there stays around it.
     fn show_nest(&mut self, p: IVec3, nest: Option<Block>) {
         // A bed is someone's, and stays.
         let is_bed = self.at(p).is_some_and(Block::is_small_bed);
         let block = nest.unwrap_or_else(|| if is_bed { Block::SmallBed } else { self.left_without(p) });
+        let snow = self.snow_at(p).filter(|snow| nest.is_some() && !snow.1).map_or(0, |snow| snow.0);
         self.set_snow(p, block);
+        self.bury(p, snow);
         self.log_change(p, false);
     }
 }
@@ -520,23 +521,23 @@ impl Sim {
             }
             return !nest.built;
         }
-        // If its mother is seen, she does it.
+        // If its mother is seen, she does it, once she has dug away the snow: see `digs_out_nest`.
         let mother = self.animals.all.iter().find(|a| a.life.id == nest.mother && !a.is_dead());
-        let is_there = mother.is_some_and(|m| m.is_at_nest(&self.world, p));
-        let done = is_there || mother.is_none_or(|m| m.life.tame);
+        let is_clear = is_lair || self.world.loose_snow_from(p) == 0;
+        let done = mother.is_none_or(|m| m.life.tame || (is_clear && m.is_at_nest(&self.world, p)));
         nest.built |= done;
         if !nest.built {
             return true;
         }
         let (eggs, seen) = (nest.looks(), block.eggs());
         if !nest.shown || seen.is_none_or(|seen| eggs < seen || (eggs > seen && done)) {
-            let from = if block.holds_eggs() { p + IVec3::Y } else { p };
-            self.world.shovel_out(from, if is_lair { Block::is_snow } else { is_only_loose_snow });
+            if is_lair {
+                self.world.shovel_out(p);
+                self.world.bury(p, 0);
+            }
             let in_bed = block.is_small_bed();
             self.world.show_nest(p, Some(if in_bed { Block::SmallBed.plus(eggs) } else { nest.kind.nest_with(eggs) }));
             nest.shown = true;
-        } else if !is_lair && is_there && self.world.loose_snow_from(p) > 0 {
-            self.world.clear_nest(p);
         }
         true
     }
@@ -563,12 +564,24 @@ impl Sim {
         nests.iter_mut().filter(is_there).for_each(|n| tally.note_some(n.kind, Why::Taken, n.take_all()));
     }
 
+    /// A bird that's at its nest digs for a tick at the loose snow in and over it, from the top. Returns whether there was any.
+    fn digs_out_nest(&mut self, bird: &mut Animal, p: IVec3) -> bool {
+        let Some(top) = self.world.top_of_loose_snow(p) else { return false };
+        self.dig_through(bird, top);
+        bird.asleep = false;
+        bird.step(&self.world, Vec3::ZERO, false);
+        true
+    }
+
     /// See to a bird's nest. Returns whether it's busy with that.
     pub(crate) fn tick_nesting(&mut self, bird: &mut Animal, tired: bool) -> bool {
         let Some(p) = bird.nest.filter(|_| !bird.is_chick()) else { return false };
         let at = self.world.way_to_nest(p);
         let distance = bird.pos.distance(at);
         if distance < IN {
+            if self.digs_out_nest(bird, p) {
+                return true;
+            }
             bird.until_flight -= TICK;
             if bird.until_flight > 0.0 || tired {
                 bird.asleep = tired;
@@ -608,7 +621,8 @@ impl Sim {
         let at = middle(p);
         let tired = is_bedtime || goose.is_tired(self.hour());
         goose.until_nest = (goose.until_nest - TICK).min(if tired { TURNS_IN } else { f32::INFINITY });
-        let is_there = goose.pos.distance(at) < IN;
+        // In the snow there, or on top of it.
+        let is_there = [at, self.world.way_to_nest(p)].iter().any(|at| goose.pos.distance(*at) < IN);
         let random = &mut self.animals.random;
         if is_there && goose.until_nest <= 0.0 {
             goose.until_flight = random.between(SITS.0, SITS.1);
@@ -623,6 +637,9 @@ impl Sim {
             return false;
         }
         if sits {
+            if self.digs_out_nest(goose, p) {
+                return true;
+            }
             (goose.asleep, goose.in_nest) = (tired, true);
             goose.step(&self.world, Vec3::ZERO, false);
             return true;
@@ -726,15 +743,15 @@ mod tests {
             if site.is_some() {
                 sim.tick_nest(&mut nest, &[]);
             }
-            (site, [0, 1, 2].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()))
+            (site, sim.world.at(p).unwrap(), sim.world.loose_snow_from(p))
         };
-        assert_eq!(nest_in(Block::Snow, 4), (Some(p), [Block::Nest2, Block::Air, Block::Air]));
+        assert_eq!(nest_in(Block::Snow, 4), (Some(p), Block::Nest2, 16), "nobody was there to dig it out");
         assert_eq!(nest_in(Block::PackedSnow, 4).0, None, "someone may have built that");
         assert_eq!(nest_in(Block::Snow, 2).0, None, "no bird gets onto the snow there");
     }
 
     #[test]
-    fn a_hen_gets_to_a_nest_deep_in_snow_also_once_its_snowed_in_again() {
+    fn a_hen_digs_out_a_nest_deep_in_snow_as_fast_as_she_can_also_once_its_snowed_in_again() {
         let p = IVec3::new(0, 100, 0);
         let mut world = World::new(1, 2);
         ChunkPos::of_block(0, 0).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
@@ -753,21 +770,29 @@ mod tests {
         let eggs = vec![Egg::default(); 2];
         sim.animals.ecology.nests.push(Nest { eggs, place: Some(p), ..Nest::new(Kind::Grouse, 1, middle(p).xz()) });
         let sits = |sim: &mut Sim| {
-            (0..40 * 60).any(|_| {
+            let mut dug = 0;
+            let sits = (0..90 * 60).any(|_| {
                 let mut hen = sim.animals.all.remove(0);
                 if hen.flight.is_some() {
                     hen.fly(&sim.world);
                 } else if !sim.tick_nesting(&mut hen, true) {
                     hen.step(&sim.world, Vec3::ZERO, false);
                 }
+                dug += u32::from(hen.is_digging(sim.ticks));
                 sim.animals.all.push(hen);
                 sim.ticks += 1;
                 sim.time += f64::from(TICK);
                 sim.tick_nests();
                 sim.animals.ecology.nests[0].is_warm(sim.time)
-            })
+            });
+            sits.then_some(dug as f32 * TICK)
         };
-        assert!(sits(&mut sim));
+        let layer = Kind::Grouse.claws().time(Block::Snow1).unwrap();
+        let check = |seconds: Option<f32>, layers: f32| {
+            let seconds = seconds.expect("she gets to sit on them");
+            assert!((seconds / (layers * layer) - 1.0).abs() < 0.1, "{layers} layers in {seconds} s");
+        };
+        check(sits(&mut sim), 11.0);
         assert_eq!((sim.world.at(p), sim.world.loose_snow_from(p)), (Some(Block::Nest2), 0));
         // It's snowed in while she's away, and then she may lay another.
         for (more, nest) in [(0, Block::Nest2), (1, Block::Nest3)] {
@@ -777,7 +802,7 @@ mod tests {
             sim.animals.all[0] = hen();
             sim.animals.ecology.nests[0].warm_at = f64::NEG_INFINITY;
             sim.animals.ecology.nests[0].eggs.extend(vec![Egg::default(); more]);
-            assert!(sits(&mut sim));
+            check(sits(&mut sim), 19.0);
             assert_eq!((sim.world.at(p), sim.world.at(p + IVec3::Y)), (Some(nest), Some(Block::Air)));
             assert_eq!(sim.world.loose_snow_from(p), 0);
         }
