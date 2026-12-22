@@ -65,7 +65,7 @@ fn a_windmill_is_made_and_put_up_and_turns_in_a_storm() {
     sim.world.set(feet + IVec3::Y * 4, Block::Planks);
     sim.world.set(post, Block::Planks);
     sim.player = Player::at((feet + IVec3::Y * 5).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    for (item, count) in [("spruce log", 1), ("planks", 6), ("stick", 8), ("linen", 4), ("iron ingot", 1)] {
+    for (item, count) in [("spruce log", 1), ("spruce planks", 6), ("stick", 8), ("linen", 4), ("iron ingot", 1)] {
         sim.inventory.add(Item::named(item).unwrap(), count);
     }
     let put = |sim: &mut Sim, block: Block, against: IVec3| {
