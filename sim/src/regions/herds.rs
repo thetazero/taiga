@@ -175,8 +175,9 @@ impl Regions {
         some.into_iter().max_by(|a, b| self.likes(kind, *a).total_cmp(&self.likes(kind, *b)))
     }
 
-    /// Where else in its region a herd goes, if it found too little to eat, or no way to its spot. Of what's loaded, it's only a place that `feeds` it. If
-    /// there's none like that, it leaves loaded land. None is if all of its region is loaded, and none of that feeds it.
+    /// Where else in its region a herd goes, if it found too little to eat, or no way to its spot. Of what's loaded, it's
+    /// only a place that `feeds` it. If there's none like that, it leaves loaded land. None is if all of its region is
+    /// loaded, and none of that feeds it.
     pub(crate) fn next_spot(
         &self,
         tag: u32,
