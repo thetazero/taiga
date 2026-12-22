@@ -131,6 +131,8 @@ pub mod sun;
 pub mod tables;
 pub mod tally;
 mod tame;
+#[cfg(test)]
+mod watching_tame;
 mod terrain;
 pub mod torches;
 pub mod torus;
