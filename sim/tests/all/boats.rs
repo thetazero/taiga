@@ -1,7 +1,7 @@
 //! Boats are built piece by piece, carry crates over water, and sink.
 
 use crate::common::{self, click, hold_slot};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
@@ -571,13 +571,16 @@ fn the_player_stands_in_them() {
     // Up, as it still moves.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
     wait(&mut sim, 0.5);
-    let (start, beside) = (sim.boats[0].pos, sim.player.pos - sim.boats[0].pos);
+    // Where they stand in it, however it turns in the current.
+    let stands = |sim: &Sim| Vec2::from_angle(-sim.boats[0].yaw).rotate((sim.player.pos - sim.boats[0].pos).xz());
+    let (start, stood) = (sim.boats[0].pos, stands(&sim));
     wait(&mut sim, 2.0);
     assert!(!sim.player.seated && !sim.heat.here.in_water && sim.player.on_ground);
     assert!((0.05..0.5).contains(&height(&sim)), "{}", height(&sim));
     // It takes them along.
     assert!(sim.boats[0].pos.distance(start) > 0.5, "from {start} to {}", sim.boats[0].pos);
-    assert!((sim.player.pos - sim.boats[0].pos).with_y(0.0).distance(beside.with_y(0.0)) < 0.1);
+    let moved = stands(&sim).distance(stood);
+    assert!(moved < 0.1, "{moved}");
     // Jumping up, they land in it again.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.05);
     assert!(height(&sim) > 0.3);
