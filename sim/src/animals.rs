@@ -27,6 +27,7 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
+use crate::regions::kinds;
 use crate::regions::real::{eats_most, grows_as};
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
@@ -1819,16 +1820,14 @@ impl Sim {
                     let plant = self.world.plant_at(p);
                     let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
                     let food = match animal.kind {
-                        Kind::Beaver => eats_most(Kind::Beaver),
-                        _ => Some(grows_as((!is_tree).then_some(plant))),
+                        Kind::Beaver if is_tree => kinds::Food::Bark,
+                        _ => grows_as((!is_tree).then_some(plant)),
                     };
-                    // A small one leaves most of it.
-                    let uses =
-                        food.filter(|_| !animal.life.tame).map_or(1.0, |f| self.populations.uses(animal.kind, f));
+                    let at = p.as_vec3().xz().into();
+                    let uses = if animal.life.tame { 1.0 } else { self.populations.uses(animal.kind, at, food) };
                     if self.animals.random.next() < uses {
                         self.world.eat(p, is_tree);
                     }
-                    self.populations.eaten(animal.kind, p.as_vec3().into(), food, feeds);
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
                     }
@@ -2471,11 +2470,18 @@ impl Sim {
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
-                self.populations.eaten(kind, at.with_y(0.0), eats_most(kind), feeds);
+                match eats_most(kind).filter(|food| food.is_seen()) {
+                    Some(food) if alone => {
+                        let (uses, random) = (self.populations.uses(kind, at, food), &mut self.animals.random);
+                        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
+                        self.world.graze(pos, food, uses * feeds, || random.next());
+                    }
+                    food => self.populations.eaten(kind, at.with_y(0.0), food, feeds),
+                }
             }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
-            self.populations.weigh(self.world.forage.standing());
+            self.populations.read_plants(&self.world);
             self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
         }
         self.animals.ecology.prepare(&crowd, self.time);

@@ -517,6 +517,9 @@ pub(crate) fn floor(seed: u32, x: i32, z: i32, grotto: bool) -> (Block, Option<B
     (if gravel { Block::Gravel } else { Block::Stone }, lying)
 }
 
+/// How far under the ground fungi grow, in blocks.
+pub(crate) const FUNGI_DEPTH: i32 = 5;
+
 /// Whether fungi grow in a column, in patches.
 fn fungi(seed: u32, x: i32, z: i32) -> bool {
     place_hash01(seed ^ 0xF07, x, z) < fungi_share(seed, x, z, false)

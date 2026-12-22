@@ -13,7 +13,8 @@
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
 //!
 //! Each region is either loaded or not: one that's only partly loaded is two, beside each other. On loaded land, animals are
-//! real, and set out for better regions by the same rule. See `parts`, `real` and `fares`.
+//! real, and set out for better regions by the same rule. See `parts`, `real` and `fares`. What there is on it is told by the
+//! real land, and read as the same numbers: see `reading`.
 //!
 //! That's the same for all of them, but deer and geese go in herds instead: see `herds`. Only where those go is left to
 //! chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the water that
@@ -25,6 +26,7 @@ mod kept;
 pub(crate) mod kinds;
 mod lie;
 mod parts;
+mod reading;
 pub mod real;
 pub mod record;
 
@@ -116,6 +118,8 @@ pub struct Regions {
     real: HashSet<usize>,
     /// The loaded parts of `all`, which has the rest.
     loaded: BTreeMap<usize, parts::Loaded>,
+    /// What's known of the plants in each of `real`.
+    sights: BTreeMap<usize, reading::Sight>,
     /// The first chunk of each of `all`. If its water is only the nth in every chunk it has, that many worlds of chunks are
     /// added to it.
     firsts: Vec<u32>,
@@ -299,6 +303,7 @@ impl Regions {
             steps: 0,
             real: HashSet::default(),
             loaded: BTreeMap::new(),
+            sights: BTreeMap::new(),
             firsts: Vec::new(),
             tallies: vec![Tally::none(); BANDS],
         }

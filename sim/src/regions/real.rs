@@ -73,7 +73,7 @@ pub fn grows_as(plant: Option<Plant>) -> Food {
     }
 }
 
-/// What a kind eats most that isn't an animal. For real ones, some of it isn't really there: see `species::Food::is_fake`.
+/// What a kind eats most that isn't an animal.
 pub fn eats_most(kind: Kind) -> Option<Food> {
     KINDS[number(kind)?].eats.first().map(|e| e.0)
 }
@@ -444,11 +444,14 @@ impl Regions {
         heads
     }
 
-    /// Real animals ate so much of what grows in a chunk, in kcal.
+    /// Real animals ate so much food in a chunk that isn't really there, in kcal. What's gone of real plants is seen there.
     pub fn eaten(&mut self, pos: ChunkPos, food: Food, kcal: f32) {
         let i = index(pos.x, pos.z);
         let Some(region) = self.region_of(super::FOODS[food as usize].2, (i, 0)) else { return };
         let here = self.loaded.get_mut(&region).filter(|_| self.real.contains(&i));
+        if here.is_some() && food.is_seen() {
+            return;
+        }
         let has = here.map_or(&mut self.all[region].has[food as usize], |here| &mut here.has[food as usize]);
         *has = (*has - kcal).max(0.0);
     }
@@ -631,7 +634,7 @@ mod tests {
         // Those that are left would find more there, and nobody hunts them.
         world.at(pos(0, 0), false).unwrap().has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
         let come = |world: &mut Regions| {
-            let fares = world.fares(std::iter::empty());
+            let fares = world.fares();
             world.arrivals(&fares, |_, _| true).len()
         };
         let came: usize = (0..200).map(|_| come(&mut world)).sum();
@@ -690,7 +693,7 @@ mod tests {
         let near = world.load(pos(6, 5), |k| k == Kind::Perch).len() as f32;
         let left = world.region_of(true, (index(7, 5), 0)).unwrap();
         world.all[left].has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
-        let fares = world.fares(std::iter::empty());
+        let fares = world.fares();
         let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, |k, _| k == Kind::Perch)).collect();
         assert!(!came.is_empty() && came.iter().all(|f| f.at.x.floor() as i32 > dam as i32));
         assert_eq!(sides(&mut world), [0.0, 60.0 - near - came.len() as f32]);
