@@ -8,7 +8,7 @@
 use crate::net::{self, Door, Joined, Refusal};
 use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
-use crate::{Action, Noise, PlayerId, Rules, Sim, TICK};
+use crate::{Action, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -85,6 +85,9 @@ pub(crate) enum Heard {
 pub enum Start {
     /// One that isn't saved.
     Unsaved(u32),
+    /// One on `made` land that isn't saved, which starts far sooner: neither the snow nor the animals of the whole world are
+    /// worked out. For tests.
+    Made(u32),
     /// A new one, from this seed.
     New(PathBuf, u32, Rules),
     Load(PathBuf),
@@ -278,6 +281,7 @@ fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<
 fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
     let (mut sim, saver) = match start {
         Start::Unsaved(seed) => (Sim::to_play(seed, load_radius), None),
+        Start::Made(seed) => return Ok((made::sim(seed, load_radius), None)),
         Start::New(file, seed, rules) => {
             let mut sim = Sim::to_play(seed, load_radius);
             sim.rules = rules;
