@@ -19,7 +19,7 @@ use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers};
 use crate::tally::Why;
 use crate::ways::Seen;
-use crate::{DAY, Flat, Land, Point, Sim, geese};
+use crate::{DAY, Flat, Land, Point, Sim};
 use glam::{Vec2, Vec3Swizzles};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -43,12 +43,6 @@ pub(crate) fn is_number(kind: Kind) -> bool {
     number(kind).is_some()
 }
 
-/// Whether those that live in a chunk are away for winter. They don't all come back at once.
-fn is_away(kind: Kind, pos: ChunkPos, time: f64) -> bool {
-    let middle = middle_of(pos);
-    kind.species().migrates && !geese::winters_here(middle) && geese::share(time) <= middle.luck(0x5317)
-}
-
 fn middle_of(pos: ChunkPos) -> Flat {
     (Vec2::new(pos.x as f32 + 0.5, pos.z as f32 + 0.5) * SIZE as f32).into()
 }
@@ -63,7 +57,7 @@ fn stays_in(kind: Kind, time: f64, warmth: f32) -> bool {
 
 /// How late most do everything: see `Kind::sleeps`.
 const USUAL: f32 = 0.5;
-/// How many geese come back together, at most.
+/// How many geese come together, at most.
 const FLOCK: usize = 15;
 
 /// The animals of a whole world that's being played.
@@ -78,8 +72,6 @@ pub struct Populations {
     step: Option<JoinHandle<Passed>>,
     /// The chunks that loaded, or unloaded, since that was last seen to.
     changed: Vec<(ChunkPos, bool)>,
-    /// The loaded chunks that some are still away from: see `is_away`.
-    left: HashSet<ChunkPos>,
     /// Those that are real, but have no room where they'd be yet.
     waiting: Vec<Head>,
     /// Until when they've lived, and those on loaded land.
@@ -104,7 +96,6 @@ impl Populations {
             job: None,
             step: None,
             changed: Vec::new(),
-            left: HashSet::default(),
             waiting: Vec::new(),
             time: None,
             passed: None,
@@ -225,7 +216,7 @@ impl Populations {
 
     /// Let time pass on land that isn't loaded. A step only passes once it's worked out, some ticks later, unless it `waits`.
     /// Returns whether one did.
-    fn pass(&mut self, time: f64, all: &[Animal], waits: bool) -> bool {
+    fn pass(&mut self, time: f64, animals: &Animals, waits: bool) -> bool {
         let Some(regions) = &mut self.regions else { return false };
         let last = self.time.get_or_insert(time);
         // As after the date was changed.
@@ -248,7 +239,9 @@ impl Populations {
         // Until now, it's saved as if that hadn't been begun.
         *last += step;
         let mut here = HashMap::default();
-        let real = all.iter().filter(|a| is_wild(a)).map(|a| a.herd).chain(self.waiting.iter().map(|h| h.herd));
+        let flying = animals.flocks.iter().flat_map(|flock| &flock.geese);
+        let real = animals.all.iter().chain(flying).filter(|a| is_wild(a)).map(|a| a.herd);
+        let real = real.chain(self.waiting.iter().map(|h| h.herd));
         real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
         regions.count_here(&here);
         regions.pass_step(&job.join().expect("it's only sums"));
@@ -361,13 +354,19 @@ impl Sim {
         }
         if passed {
             let warmth = |pos: ChunkPos| weather.outdoors(middle_of(pos).with_y(WATER_LEVEL as f32));
-            let comes = |kind, pos| !is_away(kind, pos, time) && !stays_in(kind, time, warmth(pos));
+            let comes = |kind, pos| !stays_in(kind, time, warmth(pos));
             let arrived = regions.arrivals(&fares, |kind, pos| is_number(kind) && comes(kind, pos));
             let tally = &mut self.animals.ecology.tally;
             arrived.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
-            waiting.extend(arrived);
+            let (geese, others): (Vec<_>, Vec<_>) = arrived.into_iter().partition(|h| h.kind == Kind::Goose);
+            waiting.extend(others);
+            self.populations.fares = fares;
+            for herd in geese.chunk_by(|a, b| a.herd == b.herd) {
+                herd.chunks(FLOCK).for_each(|flock| self.welcome_geese(flock));
+            }
+        } else {
+            self.populations.fares = fares;
         }
-        self.populations.fares = fares;
     }
 
     /// Let animals become real where land loaded, and numbers where it isn't loaded anymore.
@@ -376,13 +375,13 @@ impl Sim {
         if !self.world.waits && !cfg!(test) {
             self.populations.prepare(&self.world.chunks);
         }
-        let passed = self.populations.pass(self.time, &self.animals.all, self.world.waits);
+        let passed = self.populations.pass(self.time, &self.animals, self.world.waits);
         if passed || self.populations.passed != self.populations.time {
             self.populations.passed = self.populations.time;
             self.fare(passed);
         }
         let weather = self.weather();
-        let Populations { regions, changed, left, waiting, loading, fares, .. } = &mut self.populations;
+        let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return };
         let (chunks, time) = (&self.world.chunks, self.time);
@@ -391,13 +390,11 @@ impl Sim {
         let mut fresh = HashSet::default();
         for (pos, loaded) in changed {
             if loaded && chunks.is_loaded(&pos) {
-                let heads = regions.load(pos, |k| !is_away(k, pos, time));
+                let heads = regions.load(pos, |_| true);
                 heads.iter().for_each(|head| tally.note(head.kind, Why::Loaded));
                 waiting.extend(heads);
-                left.insert(pos);
                 fresh.insert(pos);
             } else if !loaded {
-                left.remove(&pos);
                 regions.unload(pos, []);
             }
         }
@@ -450,24 +447,7 @@ impl Sim {
             tally.note(head.kind, Why::Unloaded);
             regions.leave(head);
         }
-        let mut flocks: Vec<Vec<Head>> = Vec::new();
-        if geese::all_left(time) {
-            // Those that were there have left it now.
-            left.extend(chunks.loaded());
-        } else if geese::return_at(time) {
-            let mut back: Vec<_> = left.extract_if(|pos| !is_away(Kind::Goose, *pos, time)).collect();
-            // Always in the same order.
-            back.sort_unstable_by_key(|pos| (pos.x, pos.z));
-            for pos in back {
-                let heads = regions.join(pos, |k| k.species().migrates);
-                heads.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
-                let (geese, others): (Vec<_>, Vec<_>) = heads.into_iter().partition(|h| h.kind == Kind::Goose);
-                flocks.extend(geese.chunks(FLOCK).map(<[Head]>::to_vec));
-                waiting.extend(others);
-            }
-        }
         let waiting = std::mem::take(waiting);
-        flocks.into_iter().for_each(|geese| self.welcome_geese(geese));
         for head in waiting {
             match self.turn_up(&head) {
                 Some(animal) => self.animals.all.push(animal),
@@ -660,6 +640,41 @@ mod tests {
     }
 
     #[test]
+    fn birds_that_are_in_a_region_in_winter_are_there_once_it_loads() {
+        let mut sim = Sim::new(1, 2);
+        sim.time = 12.5 * DAY;
+        sim.player.pos.x = 8.0.into();
+        let here = chunk_of(sim.player.pos.xz());
+        let mut regions = GOOD_LAND.clone();
+        regions.at(here, false).unwrap().set_count(number(Kind::Robin).unwrap(), 4000.0);
+        let tag = regions.add_real_herd(Kind::Goose, here, 0);
+        regions.herds.last_mut().unwrap().size = 40.0;
+        sim.populations.set(regions, &sim.world.chunks);
+        go(&mut sim, 8.0);
+        assert!(count(&sim, Kind::Robin).1 > 0);
+        let geese: Vec<_> = sim.animals.living().filter(|a| a.kind == Kind::Goose).collect();
+        assert!(!geese.is_empty() && geese.iter().all(|a| a.herd == Some(tag)));
+    }
+
+    #[test]
+    fn a_herd_of_geese_that_comes_to_loaded_land_flies_in() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.time = 20.5 * DAY;
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let x = sim.player.pos.x.raw();
+        go(&mut sim, x);
+        let here = chunk_of(sim.player.pos.xz());
+        let regions = sim.populations.regions_mut().unwrap();
+        let tag = regions.add_real_herd(Kind::Goose, here, 0);
+        regions.herds.last_mut().unwrap().size = 20.0;
+        regions.at(here, false).unwrap().set_count(number(Kind::Goose).unwrap(), 20.0);
+        sim.fare(true);
+        let flying: Vec<_> = sim.animals.flocks.iter().map(|f| (f.goal.is_some(), f.geese.len())).collect();
+        assert_eq!(flying, [(true, FLOCK), (true, 20 - FLOCK)]);
+        assert!(sim.animals.flocks.iter().flat_map(|f| &f.geese).all(|g| g.herd == Some(tag)));
+    }
+
+    #[test]
     fn those_that_sleep_or_keep_out_of_the_cold_neither_come_nor_go() {
         let [winter, summer, night] = [12.5, 20.5, 21.0].map(|day| day * DAY);
         for kind in [Kind::Chipmunk, Kind::Bear, Kind::Beaver] {
@@ -824,7 +839,7 @@ mod tests {
         sim.populations.set(regions, &sim.world.chunks);
         let here = chunk_of(sim.player.pos.xz());
         // Far too many hares and wolves for what grows there, and as many jays as can still lay eggs.
-        let all = [(Kind::Jay, 1000.0), (Kind::Hare, 3000.0), (Kind::Wolf, 3000.0)];
+        let all = [(Kind::Jay, 2000.0), (Kind::Hare, 3000.0), (Kind::Wolf, 3000.0)];
         for (kind, count) in all {
             let region = sim.populations.regions_mut().unwrap().at(here, false).unwrap();
             region.set_count(number(kind).unwrap(), count);

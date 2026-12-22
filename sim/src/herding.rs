@@ -207,7 +207,7 @@ mod tests {
         let mut regions = GOOD_LAND.clone();
         let to = sim.player.pos + Vec3::X * east;
         let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
-        let tag = regions.add_real_herd(to, 5);
+        let tag = regions.add_real_herd(Kind::Deer, to, 5);
         sim.animals.all.iter_mut().for_each(|a| a.herd = Some(tag));
         sim.populations.set(regions, &sim.world.chunks);
         // Nobody's there to run from.

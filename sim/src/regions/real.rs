@@ -7,13 +7,12 @@
 use super::fares::Fares;
 use super::herds::Herd;
 use super::kinds::{FOOD, Food, Goes, KINDS};
-use super::{CHUNKS, Region, Regions, SIDE, STEPS, chunk, herds, index};
+use super::{CHUNKS, Regions, SIDE, STEPS, chunk, herds, index};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
 use crate::dragons::Ground;
 use crate::forage::Plant;
-use crate::geese;
 use crate::ways::MOST;
 use glam::Vec2;
 use std::sync::LazyLock;
@@ -223,43 +222,6 @@ impl Regions {
         heads
     }
 
-    /// Take those out that are away from loaded land for winter: they're still numbers, but what they'd eat there isn't. So
-    /// nothing becomes of them until they're back.
-    pub(super) fn leave_out_away(&self, all: &mut [Region], time: f64) {
-        if geese::share(time) >= 1.0 {
-            return;
-        }
-        for &region in self.loaded.keys() {
-            let first = self.firsts[region] as usize % (CHUNKS * CHUNKS) as usize;
-            if !geese::winters_here(herds::middle(first)) {
-                let migrate = (0..KINDS.len()).filter(|k| REAL[*k].species().migrates);
-                migrate.for_each(|k| all[region].set_count(k, 0.0));
-            }
-        }
-    }
-
-    /// More kinds become real in a chunk that's loaded, as those that were away for winter.
-    pub fn join(&mut self, pos: ChunkPos, is_it: impl Fn(Kind) -> bool) -> Vec<Head> {
-        let i = index(pos.x, pos.z);
-        let mut heads = Vec::new();
-        if !self.real.contains(&i) {
-            return heads;
-        }
-        for kind in (0..KINDS.len()).filter(|k| is_it(REAL[*k])) {
-            if herds::is_in_herds(kind) {
-                self.load_herds(kind, i, &mut heads);
-                continue;
-            }
-            for region in self.regions_in(kind, i) {
-                let likes = self.likes(kind, i);
-                let about = self.all[region].count(kind) * likes / (self.all[region].room[kind].max(0.0) + likes);
-                let count = whole(about, self.random.next());
-                self.take(kind, region, (i, region), count, &mut heads);
-            }
-        }
-        heads
-    }
-
     /// Somewhere in the part of a chunk that a region has.
     pub(super) fn somewhere_in(&mut self, kind: usize, (i, region): (usize, usize)) -> Flat {
         let corner = chunk(i);
@@ -416,16 +378,21 @@ impl Regions {
         real.into_iter().for_each(|pos| self.unload(pos, []));
     }
 
-    /// One left loaded land, so it's a number.
-    pub fn leave(&mut self, head: Head) {
-        let Some(kind) = number(head.kind) else { return };
-        let pos = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
-        // Those by the shore may just be on the wrong side of it, and those in caves under a lake.
+    /// The region that one of a kind is in at a place, or the nearest that it can be in: those by the shore may just be on the
+    /// wrong side of it, and those in caves under a lake.
+    pub(super) fn region_near(&self, kind: usize, at: Flat) -> Option<usize> {
+        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
         let near = |far: i32| {
             let around = (-far..=far).flat_map(|x| (-far..=far).map(move |z| index(pos.x + x, pos.z + z)));
             around.filter_map(|i| self.region_of(swims(kind), (i, 0))).next()
         };
-        let Some(region) = self.region_here(kind, head.at).or_else(|| (0..=NEAR).find_map(near)) else { return };
+        self.region_here(kind, at).or_else(|| (0..=NEAR).find_map(near))
+    }
+
+    /// One left loaded land, so it's a number.
+    pub fn leave(&mut self, head: Head) {
+        let Some(kind) = number(head.kind) else { return };
+        let Some(region) = self.region_near(kind, head.at) else { return };
         // Those of a herd are where it is, which may be elsewhere by now.
         let region = match herds::is_in_herds(kind) {
             true => self.give_to_herd(kind, region, head.herd, head.grown),
@@ -526,23 +493,6 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         world.at(pos(0, 0), false).unwrap().set_count(kind, count);
         world
-    }
-
-    #[test]
-    fn birds_away_from_loaded_land_for_winter_are_all_still_there_in_spring() {
-        use super::super::kinds::WARBLER;
-        let left_after_a_day = |time: f64| {
-            let mut world = world(WARBLER, 100.0);
-            square().for_each(|p| _ = world.load(p, |_| false));
-            for _ in 0..STEPS {
-                let step = world.next_step(time);
-                world.pass_step(&step.work_out());
-            }
-            world.all[0].count(WARBLER)
-        };
-        assert_eq!(left_after_a_day(crate::climate::WINTER + crate::DAY), 100.0);
-        // Once all are back, whoever is still a number there has nothing to eat.
-        assert!(left_after_a_day(crate::climate::YEAR) < 99.0);
     }
 
     #[test]
