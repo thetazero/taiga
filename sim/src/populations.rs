@@ -947,6 +947,12 @@ mod tests {
         }
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
+        // Those of a save were there before anything was counted.
+        let since = |sim: &Sim, kind| {
+            let ((now, eggs), (more, laid)) = (all_real(sim, kind), sim.animals.ecology.tally.adds_up_to(kind));
+            (now - more, eggs - laid)
+        };
+        let first = Kind::ALL.map(|kind| since(&sim, kind));
         let mut last = sim.populations.time;
         let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
@@ -1015,7 +1021,8 @@ mod tests {
                 (real(&sim, kind), would_be(&sim, regions, kind), would_be(&sim, &nobody, kind));
             let counts: Vec<_> = whys.iter().map(|why| format!("{:>8}", tally.count(kind, *why))).collect();
             println!("{:14} {now:>6.0} {around:>6.0} {nobody:>6.0} {}", kind.name(), counts.join(" "));
-            assert_eq!(tally.adds_up_to(kind), all_real(&sim, kind), "{kind:?}");
+            let was = Kind::ALL.into_iter().position(|k| k == kind).map(|i| first[i]);
+            assert_eq!(Some(since(&sim, kind)), was, "{kind:?}");
         }
     }
 

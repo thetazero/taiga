@@ -4,7 +4,7 @@
 
 use crate::chunk::ChunkPos;
 use crate::hash::HashMap;
-use crate::{FLAT_SIDES, Flat, World};
+use crate::{Block, FLAT_SIDES, Flat, World};
 use glam::{IVec2, Vec2, Vec3Swizzles};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -24,10 +24,19 @@ struct Top {
     wet: bool,
 }
 
-/// The way from the start to a goal, both as blocks from the start, by the middles of the squares on it. Where nothing is
-/// known of the ground, it ends, as if the rest was straight. None is if there's none.
+impl Top {
+    /// Of a column, given from the bottom up.
+    fn of(column: &[Block]) -> Option<Self> {
+        let y = column.iter().rposition(|b| b.is_ground() || b.is_water() || b.is_ice())?;
+        Some(Self { y: y as i32, wet: column[y].is_water() })
+    }
+}
+
+/// The way from the start to a goal, both as blocks from the start, by the middles of the squares on it. If nothing is
+/// known of the ground at the goal, it ends where that begins, as if the rest was straight. None is if there's none.
 fn find(goal: Vec2, top: impl Fn(IVec2) -> Option<Top>) -> Option<Vec<IVec2>> {
     let left = |at: IVec2| ((at * SQUARE).as_vec2().distance(goal)) as u32;
+    let leaves = top(goal.as_ivec2()).is_none();
     let mut known: HashMap<IVec2, (u32, IVec2)> = HashMap::default();
     known.insert(IVec2::ZERO, (0, IVec2::ZERO));
     let mut queue = BinaryHeap::from([(Reverse(left(IVec2::ZERO)), 0, [0, 0])]);
@@ -36,8 +45,11 @@ fn find(goal: Vec2, top: impl Fn(IVec2) -> Option<Top>) -> Option<Vec<IVec2>> {
         if so_far > known[&at].0 {
             continue;
         }
-        let here = top(at * SQUARE);
-        if here.is_none() || left(at) <= SQUARE as u32 {
+        let is_out = top(at * SQUARE).is_none();
+        if is_out && !leaves {
+            continue;
+        }
+        if is_out || left(at) <= SQUARE as u32 {
             let before = |at: &IVec2| Some(known[at].1).filter(|from| from != at);
             let mut way: Vec<_> = std::iter::successors(Some(at), before).map(|at| at * SQUARE).collect();
             way.reverse();
@@ -78,9 +90,7 @@ impl World {
         let top = |off: IVec2| {
             let at = (corner + off.as_vec2()).floor().as_ivec2();
             let (x, z) = (at.x, at.y);
-            let column = self.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z);
-            let y = column.iter().rposition(|b| b.is_ground() || b.is_water())?;
-            Some(Top { y: y as i32, wet: column[y].is_water() })
+            Top::of(self.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z))
         };
         let way = find(to - corner, top)?;
         Some(way.into_iter().map(|off| corner + (off.as_vec2() + 0.5)).collect())
@@ -111,6 +121,24 @@ mod tests {
     fn it_ends_where_loaded_land_does() {
         let way = find(Vec2::new(0.0, -500.0), field(9)).unwrap();
         assert_eq!(way.last(), Some(&IVec2::new(0, -60)));
+    }
+
+    #[test]
+    fn it_stays_on_loaded_land_if_the_goal_is_there() {
+        // The cliff goes from edge to edge.
+        let across = |at: IVec2| field(0)(at).map(|top| Top { y: if at.x == 20 { 90 } else { 50 }, ..top });
+        assert!(find(Vec2::new(48.0, 0.0), across).is_none());
+        assert!(find(Vec2::new(80.0, 0.0), across).is_some());
+    }
+
+    #[test]
+    fn ice_that_carries_them_is_ground() {
+        let river = |on_top: &[Block]| {
+            let column = [&[Block::Stone, Block::Water, Block::Water], on_top].concat();
+            Top::of(&column).map(|top| (top.y, top.wet))
+        };
+        assert_eq!(river(&[Block::ThickIce, Block::Ice]), Some((4, false)));
+        assert_eq!(river(&[Block::ThinIce]), Some((3, true)));
     }
 
     #[test]

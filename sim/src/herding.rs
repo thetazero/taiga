@@ -85,7 +85,8 @@ impl Headway {
             (self.nearest, self.since) = (far, ticks);
         }
         if rests || self.around.is_empty() && far <= room {
-            self.since = ticks;
+            // It may have fled far from there.
+            (self.nearest, self.since) = (far, ticks);
         }
         if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE {
             return;
@@ -165,15 +166,20 @@ impl Sim {
             if let Some(tag) = animal.herd {
                 let (all, rest) = herds.entry(tag).or_default();
                 all.push(animal.pos);
-                *rest += usize::from(animal.asleep || animal.fear > 0.0);
+                *rest += usize::from(animal.asleep || animal.dozes || animal.fear > 0.0);
             }
         }
         let spot = |tag| self.populations.regions().and_then(|regions| regions.herd_spot(tag));
         let (mut before, ticks) = (std::mem::take(&mut self.animals.headways), self.ticks);
         let (mut gathered, mut headways) = (HashMap::default(), HashMap::default());
+        // Until all are there again, it's as it was.
+        let waits = self.animals.are_aside();
         for (tag, (all, rest)) in herds {
             let Some(middle) = Point::middle_of(all.iter().copied()) else { continue };
             let headway = spot(tag).map(|spot| {
+                if waits {
+                    return before.remove(&tag).unwrap_or_else(|| Headway::new(spot, ticks));
+                }
                 let last = before.remove(&tag).filter(|h| h.spot == spot && h.since <= ticks);
                 let mut headway = last.unwrap_or_else(|| Headway::new(spot, ticks));
                 // The middle itself may be in a cliff.
@@ -192,6 +198,9 @@ impl Sim {
             };
             gathered.insert(tag, gathering);
             headways.extend(headway.map(|h| (tag, h)));
+        }
+        if waits {
+            headways.extend(before);
         }
         (self.animals.herds, self.animals.headways) = (gathered, headways);
     }
@@ -294,6 +303,9 @@ mod tests {
         assert_eq!(goes(1.0, (false, late - 1), None).goal(), spot);
         assert_eq!(goes(2.0 * GAINS, (false, late), None).goal(), spot, "it gets nearer");
         assert_eq!(goes(1.0, (true, late), None).goal(), spot, "it sleeps");
+        let mut fled = goes(-200.0, (true, late), None);
+        fled.go_on(at(-200.0 + 2.0 * GAINS, 0.0), room, (false, 2 * late), |_| None);
+        assert_eq!(fled.goal(), spot, "it comes back");
         let mut anywhere = goes(1.0, (false, late), None);
         assert!((anywhere.goal().distance(at(1.0, 0.0)) - AROUND).abs() < 0.1);
         anywhere.go_on(anywhere.goal(), room, (false, late + 1), |_| None);
