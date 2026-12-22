@@ -491,7 +491,9 @@ impl Regions {
     /// What it takes to work out what happens in one of the `STEPS` of a day, up to this time. That takes a while, so it's
     /// done elsewhere, and what becomes of it is for `pass_step`.
     pub(crate) fn next_step(&self, time: f64) -> Step {
-        Step { time, all: self.all_out(), grows: self.grows.clone() }
+        let mut all = self.all_out();
+        self.leave_out_away(&mut all, time);
+        Step { time, all, grows: self.grows.clone() }
     }
 
     /// Let that step pass. What real animals did since it was begun counts too.

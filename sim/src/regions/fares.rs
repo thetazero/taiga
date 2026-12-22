@@ -73,7 +73,10 @@ impl Regions {
     pub(crate) fn grows(&self, fares: &Fares, kind: Kind, at: Flat) -> Option<f32> {
         let kind = number(kind)?;
         let part = self.part_here(kind, at)?;
-        Some(fares.all.get(&part).map_or_else(|| self.part(part, |_, _| 0.0).feeds(kind), |fare| fare.feeds[kind]))
+        // Land that just loaded has none yet, and is like the rest of its region, if there's any.
+        let like = if self.size_of((part.0, false)) > 0 { (part.0, false) } else { part };
+        let count = |part: Part, k: usize| if part.1 { 0.0 } else { self.all[part.0].count(k) };
+        Some(fares.all.get(&part).map_or_else(|| self.part(like, count).feeds(kind), |fare| fare.feeds[kind]))
     }
 
     /// Where one on loaded land goes that leaves for a better region in a step, if it does: as many do as in
@@ -170,6 +173,16 @@ mod tests {
             world.grows(&world.fares(real), Kind::Wolf, here()).unwrap()
         };
         assert!(grows(0) < 0.0 && grows(1000) > 0.0);
+    }
+
+    #[test]
+    fn hunters_find_the_prey_of_their_region_on_land_that_just_loaded() {
+        use super::super::kinds::{OWL, RAT};
+        let mut world = GOOD_LAND.clone();
+        world.all[0].set_count(RAT, 4000.0);
+        world.load(ChunkPos { x: 6, z: 6 }, |_| true);
+        let grows = world.grows(&Fares::default(), Kind::Owl, here()).unwrap();
+        assert!(grows > -KINDS[OWL].dies, "{grows}");
     }
 
     /// How many hares walk off loaded land in a day, and how many come, with so much food left on it and elsewhere.
