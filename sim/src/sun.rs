@@ -95,17 +95,27 @@ mod tests {
     }
 
     #[test]
-    fn bodies_feel_it_unless_there_is_a_roof_of_snow_right_over_them() {
+    fn bodies_feel_it_by_day_unless_there_is_a_roof_or_snow_right_over_them() {
         let mut world = crate::made::world(1, 1);
         world.prepare(0, 0);
         let p = IVec3::new(8, 200, 8);
         let at = p.as_vec3() + 0.5;
         let hours = (0..24 * 24).map(|h| Weather::new(1, f64::from(h) / 24.0 * DAY));
         let sunny = hours.max_by(|a, b| a.at(at).sun.total_cmp(&b.at(at).sun)).expect("a year has hours");
-        assert!(world.sun_on_body(&sunny, at) > 5.0);
-        for roof in [Block::Snow, Block::PackedSnow] {
+        let open = world.sun_on_body(&sunny, at);
+        assert!(open > 5.0);
+        assert_eq!(world.sun_on_body(&Weather::new(1, sunny.time + DAY / 2.0), at), 0.0, "at night");
+        // To the south.
+        world.set(p + IVec3::Z, Block::Planks);
+        for (roof, feels) in [
+            (Block::Air, open),
+            (Block::Glass, open),
+            (Block::Planks, 0.0),
+            (Block::Snow, 0.0),
+            (Block::PackedSnow, 0.0),
+        ] {
             world.set(p + IVec3::Y, roof);
-            assert_eq!(world.sun_on_body(&sunny, at), 0.0, "{roof:?}");
+            assert_eq!(world.sun_on_body(&sunny, at), feels, "{roof:?}");
         }
     }
 
