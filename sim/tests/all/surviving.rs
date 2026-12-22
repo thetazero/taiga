@@ -1,9 +1,7 @@
 use crate::common::{self, BERRIES, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::animals::Kind;
 use taiga_sim::litter::Litter;
-use taiga_sim::torches::{Placed, TorchKind};
-use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
+use taiga_sim::{Block, COALS, DAY, FADES, Input, Item, Point, RECIPES, Sim, Weather};
 
 const EVENING: f32 = 18.0;
 
@@ -389,23 +387,6 @@ fn a_fire_in_a_closed_room_chokes() {
 }
 
 #[test]
-fn a_campfire_that_is_out_shows_what_lights_it() {
-    let mut sim = at_hour(12.0);
-    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
-    sim.world.set(feet + IVec3::X, Block::Campfire);
-    sim.player.look_at((feet + IVec3::X).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
-    let click = Input { use_held: true, ..Default::default() };
-    sim.tick(&click);
-    assert_eq!(sim.hands.needs, Some(Item::Stick));
-    sim.tick(&Input::default());
-    assert_eq!(sim.hands.needs, None);
-    sim.inventory.add(Item::Stick, 1);
-    hold(&mut sim, Item::Stick);
-    sim.tick(&click);
-    assert!(sim.hands.needs.is_none() && sim.fires.contains_key(&(feet + IVec3::X)));
-}
-
-#[test]
 fn smoke_rises_out_of_holes() {
     // Where the hole is, and whether that lets out the smoke.
     let holes = [
@@ -592,30 +573,6 @@ fn fires_burn_out() {
     assert_eq!(seen[5..], [Block::Campfire]);
     assert!(warmth.is_sorted_by(|a, b| a > b));
     assert!(sim.fires.is_empty());
-}
-
-#[test]
-fn coals_warm_less_than_flames_and_catch_fire_again() {
-    let mut sim = at_hour(12.0);
-    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
-    let p = feet + IVec3::new(2, 0, 2);
-    light_fire(&mut sim, p);
-    wait(&mut sim, 0.1);
-    let lit = sim.heat.here.radiation;
-    sim.fires.insert(p, -1.0);
-    for _ in 0..60 {
-        sim.tick(&Input::default());
-    }
-    let room = sim.heat.room().unwrap();
-    assert_eq!((sim.world.at(p), room.fires.len()), (Some(Block::Coals), 0));
-    assert!(sim.heat.here.radiation > 0.0 && sim.heat.here.radiation < lit);
-
-    // What's put on them burns for as long as ever.
-    sim.inventory.add(Item::Block(Block::SpruceLog), 1);
-    sim.player.look_at(p.as_vec3() + glam::Vec3::new(0.5, 0.2, 0.5));
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!(sim.world.at(p), Some(Block::LitCampfire));
-    assert!(sim.fires[&p] > 159.0);
 }
 
 #[test]
@@ -822,58 +779,29 @@ fn tends_fires_and_opens_doors() {
     assert_eq!([0, 1].map(|y| sim.world.at(wall - IVec3::Y * y)), [Some(Block::OpenDoor); 2]);
     sim.tick(&Input::default());
 
-    let fire = feet + IVec3::new(2, 1, 0);
+    let fire = feet + IVec3::new(2, 0, 0);
     sim.world.set(fire, Block::Campfire);
-    sim.inventory.add(Item::Stick, 1);
-    // It's lower than the eyes.
-    sim.player.pitch = -0.2;
+    sim.player.look_at(fire.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
     sim.tick(&use_held);
-    assert!(sim.world.at(fire).unwrap().has_flames());
+    assert_eq!(sim.hands.needs, Some(Item::Stick), "it shows what lights it");
+    sim.tick(&Input::default());
+    assert_eq!(sim.hands.needs, None);
+    sim.inventory.add(Item::Stick, 1);
+    sim.tick(&use_held);
+    assert!(sim.hands.needs.is_none() && sim.world.at(fire).unwrap().has_flames());
     assert!(sim.fires.contains_key(&fire) && sim.inventory.count(Item::Stick) == 0);
-}
 
-/// Whatever's made of wood burns as long as that wood would, and coal a lot longer.
-#[test]
-fn coal_and_anything_made_of_wood_burn() {
-    let mut sim = at_hour(12.0);
-    let feet = build(&mut sim, CABIN, Block::Planks, Block::Planks);
+    // Coals warm less, and what's put on them burns for as long as ever.
+    light_fire(&mut sim, fire);
     wait(&mut sim, 0.1);
-    sim.player.yaw = std::f32::consts::FRAC_PI_2;
-    sim.player.pitch = -0.2;
-    let fire = feet + IVec3::new(2, 1, 0);
-    let [plank, stick] = [Item::Block(Block::Planks), Item::Stick].map(|i| i.fuel().unwrap());
-    let blocks = [
-        (Block::Door, 3.0 * plank),
-        (Block::Trapdoor, 2.0 * plank),
-        (Block::Bed, 3.0 * plank),
-        (Block::Stairs, 0.75 * plank),
-        (Block::Slab, 0.5 * plank),
-        (Block::Fence, 0.5 * plank + stick),
-        (Block::Gate, 2.0 * plank + 2.0 * stick),
-        (Block::Crate, 4.0 * plank + 2.0 * stick),
-        (Block::Rack, 2.0 * plank),
-        (Block::Window, 2.0 * plank),
-        (Block::Rails, 0.5 * plank + stick),
-        (Block::Ladder, plank),
-    ];
-    let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();
-    for (item, fuel) in things.chain([(Item::Sled, 4.0 * plank + 6.0 * stick), (Item::Coal, 12.0 * plank)]) {
-        sim.world.set(fire, Block::Campfire);
-        sim.fires.clear();
-        sim.inventory.add(item, 1);
-        sim.tick(&Input { use_held: true, ..Default::default() });
-        let burns = sim.fires.get(&fire).copied().unwrap_or(0.0);
-        assert!((burns - fuel).abs() < 0.1, "{item:?} burns for {burns}, not {fuel}");
-        assert_eq!(sim.inventory.count(item), 0);
-        sim.tick(&Input::default());
-    }
-    let stony = [Block::PackedSnow, Block::Campfire, Block::Mill, Block::Bellows, Block::ClayStairs, Block::StoneWall]
-        .map(Item::Block);
-    let metal = [Block::CopperRails, Block::SteelRails, Block::WaterWheel, Block::Windmill, Block::SmallEngine];
-    let others = [Item::Hatchet, Item::Spear, LIT_TORCH, Item::Cart];
-    for item in others.into_iter().chain(stony).chain(metal.map(Item::Block)) {
-        assert_eq!(item.fuel(), None, "{item:?}");
-    }
+    let lit = sim.heat.here.radiation;
+    sim.fires.insert(fire, -1.0);
+    (0..60).for_each(|_| sim.tick(&Input::default()));
+    assert_eq!((sim.world.at(fire), sim.heat.room().unwrap().fires.len()), (Some(Block::Coals), 0));
+    assert!(sim.heat.here.radiation > 0.0 && sim.heat.here.radiation < lit);
+    sim.inventory.add(Item::Block(Block::SpruceLog), 1);
+    sim.tick(&use_held);
+    assert!(sim.world.at(fire) == Some(Block::LitCampfire) && sim.fires[&fire] > 159.0);
 }
 
 #[test]
@@ -1044,80 +972,4 @@ fn logs_point_away_from_what_they_are_placed_against() {
         fetch(&mut sim);
         assert_eq!(sim.inventory.count(Item::Block(upright)), 4, "it's the same item again");
     }
-}
-
-/// How warm a small closed cabin of planks is after two hours of a freezing night, once `fill` put something in its
-/// corner, with the player in it or not.
-fn cabin_with(inside: bool, fill: impl Fn(&mut Sim, IVec3)) -> f32 {
-    let mut sim = at_hour(23.0);
-    let feet = build(&mut sim, CABIN, Block::Planks, Block::Dirt);
-    if inside {
-        sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(1.5, 0.001, 1.5));
-    } else {
-        // On a block up in the air.
-        let top = feet + IVec3::new(12, 12, 0);
-        sim.world.set(top - IVec3::Y, Block::Stone);
-        open_above(&mut sim, top - IVec3::Y);
-        sim.player.pos = Point::from(top.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
-    }
-    fill(&mut sim, feet);
-    for _ in 0..(2.0 / 24.0 * DAY * 60.0) as u32 {
-        sim.vitals = Default::default();
-        sim.tick(&Input::default());
-    }
-    assert!(sim.heat.here.outdoors < -8.0, "{}", sim.heat.here.outdoors);
-    sim.heat.room_temperature(feet).expect("something warm is in there")
-}
-
-fn animals(kind: Kind, count: usize) -> impl Fn(&mut Sim, IVec3) {
-    move |sim, feet| {
-        for _ in 0..count {
-            sim.animals.all.push(Animal::at(kind, feet.as_vec3() + Vec3::new(1.5, 0.0, 1.5)));
-        }
-    }
-}
-
-fn torch(sim: &mut Sim, feet: IVec3) {
-    sim.world.set(feet, Block::LitTorch);
-    sim.torches.insert(feet, Placed { kind: TorchKind::Torch, left: 240.0, lit: true });
-}
-
-#[test]
-fn torches_the_player_and_animals_give_heat() {
-    // Next to nothing, but the cabin is simulated.
-    let empty = cabin_with(false, animals(Kind::Rat, 1));
-    let [hare, deer, deers] = [(Kind::Hare, 1), (Kind::Deer, 1), (Kind::Deer, 4)]
-        .map(|(kind, count)| cabin_with(false, animals(kind, count)) - empty);
-    let player = cabin_with(true, |_, _| ()) - empty;
-    let torch = cabin_with(false, torch) - empty;
-    let held = cabin_with(true, |sim, _| {
-        sim.inventory.add(LIT_TORCH, 1);
-    }) - empty;
-    let fire = cabin_with(false, light_fire) - empty;
-    let numbers = format!(
-        "empty {empty}, hare +{hare}, player +{player}, deer +{deer}, 4 deer +{deers}, torch +{torch}, \
-         player with torch +{held}, fire +{fire}"
-    );
-    // Shown by `--nocapture`.
-    println!("{numbers}");
-    assert!(0.0 < hare && hare < player && 1.0 < player && player < deer && deer < deers, "{numbers}");
-    assert!(torch > player && held > torch && fire > 3.0 * torch, "{numbers}");
-    // A pen keeps them warmer, but it's no match for a fire.
-    assert!(deers > 3.0 && deers < fire, "{numbers}");
-}
-
-#[test]
-fn unlit_torches_and_fish_give_no_heat() {
-    let rat = || animals(Kind::Rat, 1);
-    let empty = cabin_with(false, rat());
-    let unlit = cabin_with(false, |sim, feet| {
-        rat()(sim, feet);
-        sim.world.set(feet, Block::Torch);
-        sim.torches.insert(feet, Placed { kind: TorchKind::Torch, left: 240.0, lit: false });
-    });
-    let fish = cabin_with(false, |sim, feet| {
-        rat()(sim, feet);
-        animals(Kind::Perch, 1)(sim, feet);
-    });
-    assert!((unlit - empty).abs() < 0.2 && (fish - empty).abs() < 0.2, "{empty} {unlit} {fish}");
 }

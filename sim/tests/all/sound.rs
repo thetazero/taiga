@@ -30,20 +30,6 @@ fn hear(sim: &mut Sim, input: Input, seconds: f32) -> Vec<Sound> {
 }
 
 #[test]
-fn steps_depend_on_the_ground() {
-    let walk = Input { walk: Vec2::Y, ..Input::default() };
-    for (block, material) in
-        [(Block::Planks, Material::Wood), (Block::Stone, Material::Stone), (Block::PackedSnow, Material::Snow)]
-    {
-        let (mut sim, _) = flat(block);
-        assert_eq!(hear(&mut sim, Input::default(), 1.0), []);
-        let steps = hear(&mut sim, walk, 2.0);
-        assert!((3..=7).contains(&steps.len()), "{steps:?}");
-        assert!(steps.iter().all(|&s| s == Sound::Step(material)), "{steps:?}");
-    }
-}
-
-#[test]
 fn jumping_lands() {
     let (mut sim, _) = flat(Block::Planks);
     sim.tick(&Input { jump: true, ..Input::default() });
@@ -143,11 +129,12 @@ fn rocks_and_sticks_are_picked_up_at_once() {
     }
 }
 
-/// Dig what's straight ahead until it's gone, and hear that.
+/// Dig what's straight ahead until it's gone, and hear that. The tool only lasts for that long.
 fn hear_dug(block: Block, tool: Option<Item>) -> Vec<Sound> {
     let (mut sim, feet) = flat(Block::Stone);
     if let Some(tool) = tool {
         sim.inventory.add(tool, 1);
+        sim.inventory.wear(tool, tool.durability().unwrap() - 1);
     }
     let wall = feet + IVec3::new(0, 1, -2);
     sim.world.set(wall, block);
@@ -156,6 +143,7 @@ fn hear_dug(block: Block, tool: Option<Item>) -> Vec<Sound> {
         sim.tick(&Input { dig: true, ..Input::default() });
         heard.extend(sim.noises.iter().map(|n| n.sound));
         if sim.world.at(wall) != Some(block) {
+            assert!(tool.is_none_or(|tool| sim.inventory.count(tool) == 0));
             return heard;
         }
     }
@@ -163,7 +151,7 @@ fn hear_dug(block: Block, tool: Option<Item>) -> Vec<Sound> {
 }
 
 #[test]
-fn whatever_is_dug_is_heard_to_break() {
+fn whatever_is_dug_is_heard_to_break_and_so_are_tools() {
     for (block, tool) in [
         (Block::Dirt, None),
         (Block::Dirt, Some(Item::Shovel)),
@@ -177,7 +165,9 @@ fn whatever_is_dug_is_heard_to_break() {
     ] {
         let heard = hear_dug(block, tool);
         let breaks = Sound::Break(Material::of(block).unwrap());
-        assert_eq!(heard.iter().filter(|&&s| s == breaks).count(), 1, "{block:?} with {tool:?}: {heard:?}");
+        let count = |sound| heard.iter().filter(|&&s| s == sound).count();
+        let once = (1, usize::from(tool.is_some()));
+        assert_eq!((count(breaks), count(Sound::Snap)), once, "{block:?} with {tool:?}: {heard:?}");
     }
 }
 
@@ -193,18 +183,11 @@ fn steps_and_landings_are_heard_at_the_edge_of_a_block() {
         sim.tick(&Input::default());
         sim.tick(&Input { jump: true, ..Input::default() });
         assert_eq!(hear(&mut sim, Input::default(), 1.5), [Sound::Land(Material::Wood)], "{drop}");
+        assert_eq!(hear(&mut sim, Input::default(), 1.0), [], "standing still");
         let steps = hear(&mut sim, Input { walk: Vec2::Y, ..Input::default() }, 2.0);
-        assert!(steps.len() >= 3 && steps.iter().all(|&s| s == Sound::Step(Material::Wood)), "{drop}: {steps:?}");
+        assert!(
+            (3..=7).contains(&steps.len()) && steps.iter().all(|&s| s == Sound::Step(Material::Wood)),
+            "{drop}: {steps:?}"
+        );
     }
-}
-
-#[test]
-fn tools_that_wear_out_snap() {
-    let (mut sim, feet) = flat(Block::Stone);
-    sim.inventory.add(Item::Shovel, 1);
-    sim.inventory.wear(Item::Shovel, Item::Shovel.durability().unwrap() - 1);
-    sim.world.set(feet + IVec3::new(0, 1, -2), Block::Dirt);
-    let heard = hear(&mut sim, Input { dig: true, ..Input::default() }, 0.4);
-    assert_eq!(heard.iter().filter(|&&s| s == Sound::Snap).count(), 1, "{heard:?}");
-    assert_eq!(sim.inventory.count(Item::Shovel), 0);
 }

@@ -297,6 +297,7 @@ mod tests {
 
     #[test]
     fn each_goes_on_the_ground_and_on_walls() {
+        assert!(Block::Glass.holds_torch(false), "also of glass");
         for (kind, lit) in TorchKind::ALL.into_iter().flat_map(|kind| [(kind, false), (kind, true)]) {
             for on in [IVec3::NEG_Y, IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X] {
                 let torch = Torch { kind, lit, on };
