@@ -167,13 +167,24 @@ impl Regions {
         self.herds.iter().find(|h| h.tag == tag).map(|h| middle(h.spot))
     }
 
+    /// Where the herd with this tag was before it went to its spot.
+    pub(crate) fn herd_from(&self, tag: u32) -> Option<Flat> {
+        self.herds.iter().find(|h| h.tag == tag).map(|h| middle(h.from))
+    }
+
     /// Where the herd with this tag went, if it left one of its own behind on loaded land: it's in another region, and not
     /// just around the border.
     pub(crate) fn left_behind(&self, tag: u32, at: Flat) -> Option<Flat> {
         let herd = self.herds.iter().find(|h| h.tag == tag)?;
         let spot = middle(herd.spot);
         let is_near = spot.distance(at) < BORDER || self.real.contains(&herd.spot);
-        (!is_near && self.region_here(herd.kind, at) != Some(herd.at())).then_some(spot)
+        (!is_near && self.region_near(herd.kind, at) != Some(herd.at())).then_some(spot)
+    }
+
+    /// The last herd that was added was around this chunk before.
+    #[cfg(test)]
+    pub(crate) fn herd_came_from(&mut self, from: crate::chunk::ChunkPos) {
+        self.herds.last_mut().expect("there's one").from = index(from.x, from.z);
     }
 
     /// Have a herd that's all real, and goes to a chunk.
