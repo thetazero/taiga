@@ -613,6 +613,26 @@ mod tests {
     }
 
     #[test]
+    fn land_that_loads_or_unloads_in_winter_neither_loses_sleepers_nor_adds_any() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.time = 12.5 * DAY;
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let (here, x) = (chunk_of(sim.player.pos.xz()), sim.player.pos.x.raw());
+        let kinds = [Kind::Bear, Kind::Chipmunk];
+        let regions = sim.populations.regions_mut().unwrap();
+        kinds.iter().for_each(|k| regions.at(here, false).unwrap().set_count(number(*k).unwrap(), 400.0));
+        for (to, are_real) in [(x, true), (x + 2000.0, false), (x, true)] {
+            go(&mut sim, to);
+            for kind in kinds {
+                let (numbers, real) = count(&sim, kind);
+                assert!((numbers + real as f64 - 400.0).abs() < 0.01, "{kind:?}: {numbers} {real}");
+                let sleep = sim.animals.living().filter(|a| a.kind == kind && a.hibernating).count();
+                assert_eq!(sleep > 0, are_real, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_new_world_has_no_wild_animals_to_lose_before_theyre_set_up() {
         let mut sim = crate::made::sim(1, 2);
         for _ in 0..200 {

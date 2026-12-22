@@ -17,6 +17,8 @@ FILE = Path(__file__).parent.parent / "sim/src/regions/kinds.rs"
 AT_MOST = 256 * 8 / 13
 # How well things grow over a year, where they do best.
 SUMMER = 0.7
+# Which part of a year is winter, as in `sim/src/climate.rs`.
+WINTER = (19 + 8 / 24 - 9) / 24
 
 # How well each food grows on good land, of how well it does where it's best. For what's in caves, how many there are.
 GOOD = {
@@ -30,6 +32,7 @@ GOOD = {
 # - `eats`: how much of what one needs it gets from each food when there's only `scarce` of all that there can be. It breaks
 #   even there if these add up to 1.
 # - `hunts`: the same, and how many of those there are per chunk then.
+# - `hibernates`: how much of what it needs otherwise it needs in winter, as in `sim/src/species.rs`.
 KINDS = [
     dict(name="deer", goes="Walks", kcal=140000.0, keeps=0.5, dies=0.02, grows=0.03, flows=0,
          starts=130, supports=0.07, scarce=0.65,
@@ -41,7 +44,7 @@ KINDS = [
          starts=0.019,
          hunts={"deer": (0.5, 0.07), "hare": (1, 0.25), "beaver": (0.05, 0.03)}),
     dict(name="bear", goes="Walks", kcal=300000.0, keeps=0.15, dies=0.015, grows=0.03, flows=5,
-         starts=0.042, supports=0.0045,
+         starts=0.042, supports=0.0045, hibernates=0.32,
          eats={"Berries": 0.8, "Honey": 0.2},
          hunts={"salmon": (0.3, 0.1), "deer": (0.1, 0.05)}),
     dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
@@ -51,7 +54,7 @@ KINDS = [
          starts=0.71, supports=0.3,
          eats={"Roots": 0.97, "Berries": 0.03}),
     dict(name="chipmunk", goes="Walks", kcal=130, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=0.75, supports=0.25,
+         starts=0.75, supports=0.25, hibernates=0.06,
          eats={"Nuts": 0.97, "Berries": 0.03}),
     dict(name="grouse", goes="Flies", kcal=800, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.37, supports=0.12,
@@ -116,13 +119,18 @@ def needs(kind):
     return kind["dies"] * kind["kcal"] / kind["keeps"]
 
 
+def needs_all_year(kind):
+    """The same, on average over a year."""
+    return needs(kind) * (1 - WINTER * (1 - kind.get("hibernates", 1)))
+
+
 def grows():
     """How much of each food grows in a year where it's best, in kcal per square meter."""
     most = dict.fromkeys(GOOD, 0)
     for kind in KINDS:
         for food, part in kind.get("eats", {}).items():
             left = 1 - kind.get("scarce", SCARCE)
-            most[food] += part * kind["supports"] * needs(kind) / (256 / 13 * GOOD[food] * SUMMER * left)
+            most[food] += part * kind["supports"] * needs_all_year(kind) / (256 / 13 * GOOD[food] * SUMMER * left)
     return {food: short(kcal) for food, kcal in most.items()}
 
 

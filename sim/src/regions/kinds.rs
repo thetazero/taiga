@@ -63,9 +63,9 @@ pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("bark by water", 80.0, false),
     ("plants by water", 16.0, false),
     ("buds", 3.1, false),
-    ("berries", 61.0, false),
-    ("honey", 15.0, false),
-    ("nuts", 1.1, false),
+    ("berries", 43.0, false),
+    ("honey", 11.0, false),
+    ("nuts", 0.63, false),
     ("acorns", 0.55, false),
     ("small seeds", 0.23, false),
     ("worms", 0.17, false),
@@ -124,6 +124,8 @@ pub const DEER: usize = 0;
 pub const HARE: usize = 1;
 #[cfg(test)]
 pub const WOLF: usize = 2;
+#[cfg(test)]
+pub const BEAR: usize = 3;
 pub const BEAVER: usize = 4;
 pub const RAT: usize = 5;
 pub const CHIPMUNK: usize = 6;
@@ -152,15 +154,15 @@ pub static KINDS: [Kind; 23] = [
         flows: 1.5, starts: 2.1 },
     Kind { name: "wolf", goes: Goes::Walks, kcal: 58000.0, keeps: 0.12, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(DEER, 0.49), (HARE, 11.0), (BEAVER, 0.54)],
         flows: 12.0, starts: 0.019 },
-    Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.15, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 36.0), (Food::Honey, 36.0)], hunts: &[(SALMON, 11.0), (DEER, 0.43)],
+    Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.15, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 51.0), (Food::Honey, 49.0)], hunts: &[(SALMON, 11.0), (DEER, 0.43)],
         flows: 5.0, starts: 0.042 },
     Kind { name: "beaver", goes: Goes::Walks, kcal: 30000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Bark, 3.3), (Food::ShorePlants, 0.68)], hunts: &[],
         flows: 1.5, starts: 0.34 },
-    Kind { name: "rat", goes: Goes::Walks, kcal: 390.0, keeps: 0.5, dies: 0.08, grows: 0.07, eats: &[(Food::Roots, 0.54), (Food::Berries, 0.0028)], hunts: &[],
+    Kind { name: "rat", goes: Goes::Walks, kcal: 390.0, keeps: 0.5, dies: 0.08, grows: 0.07, eats: &[(Food::Roots, 0.54), (Food::Berries, 0.0039)], hunts: &[],
         flows: 1.5, starts: 0.71 },
-    Kind { name: "chipmunk", goes: Goes::Walks, kcal: 130.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Nuts, 0.62), (Food::Berries, 0.0007)], hunts: &[],
+    Kind { name: "chipmunk", goes: Goes::Walks, kcal: 130.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Nuts, 1.1), (Food::Berries, 0.00099)], hunts: &[],
         flows: 1.5, starts: 0.75 },
-    Kind { name: "grouse", goes: Goes::Flies, kcal: 800.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Buds, 1.4), (Food::Berries, 0.0043)], hunts: &[],
+    Kind { name: "grouse", goes: Goes::Flies, kcal: 800.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Buds, 1.4), (Food::Berries, 0.0061)], hunts: &[],
         flows: 1.5, starts: 0.37 },
     Kind { name: "jay", goes: Goes::Flies, kcal: 110.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Acorns, 1.1)], hunts: &[],
         flows: 1.5, starts: 0.6 },

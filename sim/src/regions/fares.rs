@@ -54,8 +54,8 @@ impl Regions {
         };
         let fare = |part: Part| {
             let region = self.part(part, count);
-            let of = |rate: fn(&Region, usize) -> f32| {
-                std::array::from_fn(|k| if region.suits(k) { rate(&region, k) } else { 0.0 })
+            let of = |rate: fn(&Region, usize, bool) -> f32| {
+                std::array::from_fn(|k| if region.suits(k) { rate(&region, k, self.winter) } else { 0.0 })
             };
             (part, Fare { good: of(Region::good), feeds: of(Region::feeds) })
         };
@@ -76,7 +76,8 @@ impl Regions {
         // Land that just loaded has none yet, and is like the rest of its region, if there's any.
         let like = if self.size_of((part.0, false)) > 0 { (part.0, false) } else { part };
         let count = |part: Part, k: usize| if part.1 { 0.0 } else { self.all[part.0].count(k) };
-        Some(fares.all.get(&part).map_or_else(|| self.part(like, count).feeds(kind), |fare| fare.feeds[kind]))
+        let new = || self.part(like, count).feeds(kind, self.winter);
+        Some(fares.all.get(&part).map_or_else(new, |fare| fare.feeds[kind]))
     }
 
     /// Where one on loaded land goes that leaves for a better region in a step, if it does: as many do as in

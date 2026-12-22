@@ -145,10 +145,10 @@ fn write_herds(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
     for herd in &world.herds {
         let region = &world.all[herd.at()];
         let (square, chunks) = (region.square, region.size);
-        let (feeds, good) = (region.feeds(herd.kind), region.good(herd.kind));
+        let (feeds, good) = (region.feeds(herd.kind, world.winter), region.good(herd.kind, world.winter));
         let mut full = region.clone();
         full.has[..FOOD].copy_from_slice(&region.full);
-        let (could, hunted) = (full.feeds(herd.kind), feeds - good);
+        let (could, hunted) = (full.feeds(herd.kind, world.winter), feeds - good);
         let (name, tag, size) = (KINDS[herd.kind].name, herd.tag, herd.size);
         let (x, z) = (square % squares, square / squares);
         let rates = format!("{feeds:.4},{could:.4},{hunted:.4}");

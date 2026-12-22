@@ -11,6 +11,8 @@
 //!   − those that freeze, below the same temperature as real ones: see `cold`
 //! - food sources change by: growth × (1 − how full they are) − what's eaten
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
+//! - in winter, those that hibernate do none of that: they don't eat, aren't eaten, stay where they are, and die more slowly, by
+//!   as much as they need less then
 //!
 //! Each region is either loaded or not: one that's only partly loaded is two, beside each other. On loaded land, animals are
 //! real, and set out for better regions by the same rule. See `parts`, `real` and `fares`.
@@ -33,7 +35,7 @@ pub use kinds::{FOODS, KINDS, Kind};
 use crate::animals::Random;
 use crate::background::spawn_in;
 use crate::chunk::{ChunkPos, SIZE};
-use crate::climate::{Weather, YEAR, day_of_year, latitude_warmth};
+use crate::climate::{Season, Weather, YEAR, day_of_year, latitude_warmth, season};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
@@ -110,6 +112,8 @@ pub struct Regions {
     /// What the weather is by, if it isn't told.
     seed: u32,
     pub day: usize,
+    /// Whether it's winter, so that some hibernate.
+    winter: bool,
     /// How many steps passed while it was played.
     steps: usize,
     /// The chunks that are loaded: see `real`.
@@ -296,6 +300,7 @@ impl Regions {
             random: Random(1),
             seed: 1,
             day: 0,
+            winter: false,
             steps: 0,
             real: HashSet::default(),
             loaded: BTreeMap::new(),
@@ -512,6 +517,7 @@ impl Regions {
             // Or it loaded.
             region.has.iter_mut().zip(region.full).for_each(|(has, full)| *has = has.min(full));
         }
+        self.winter = is_winter(*time);
         let day = (time.rem_euclid(YEAR) / DAY) as usize % YEAR_DAYS;
         for (&region, here) in &mut self.loaded {
             here.grow(self.grows[self.all[region].row()][day]);
@@ -530,6 +536,7 @@ impl Regions {
 
     /// What happens in a step in this weather.
     fn live(&mut self, weather: &Weather) {
+        self.winter = is_winter(weather.time);
         let tallies = live(&mut self.all, &self.grows, weather);
         tallies.iter().for_each(|some| self.tallies.iter_mut().zip(some).for_each(|(all, some)| all.add(some)));
     }
@@ -566,7 +573,7 @@ impl Step {
 /// What happens in all regions in a step in this weather, given how well things grow. What each of some threads tallied is
 /// returned.
 fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], weather: &Weather) -> Vec<Vec<Tally>> {
-    let day = day_of_year(weather.time) as usize % YEAR_DAYS;
+    let (day, winter) = (day_of_year(weather.time) as usize % YEAR_DAYS, is_winter(weather.time));
     fish_from_land(all, false);
     let threads = all.len().div_ceil(THREADS).max(1);
     let tallies: Vec<_> = std::thread::scope(|scope| {
@@ -575,7 +582,7 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], weather: &Weather) -> Ve
                 let mut tallies = vec![Tally::none(); BANDS];
                 for region in some {
                     let tally = &mut tallies[region.row() / BAND];
-                    region.pass(grows[region.row()][day], tally);
+                    region.pass(grows[region.row()][day], winter, tally);
                     region.freeze(weather.outdoors(region.middle().with_y(WATER_LEVEL as f32)), tally);
                 }
                 tallies
@@ -584,7 +591,7 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], weather: &Weather) -> Ve
         some.collect::<Vec<_>>().into_iter().map(|t| t.join().expect("it's only sums")).collect()
     });
     fish_from_land(all, true);
-    flow(all);
+    flow(all, winter);
     tallies
 }
 
@@ -613,11 +620,11 @@ fn fish_from_land(all: &mut [Region], ate: bool) {
 }
 
 /// Some of each kind go to better regions beside theirs.
-fn flow(all: &mut [Region]) {
+fn flow(all: &mut [Region], winter: bool) {
     let threads = all.len().div_ceil(THREADS).max(1);
     let regions = &*all;
     let good: Vec<[f32; KINDS.len()]> = std::thread::scope(|scope| {
-        let good = |r: &Region| std::array::from_fn(|k| if r.suits(k) { r.good(k) } else { 0.0 });
+        let good = |r: &Region| std::array::from_fn(|k| if r.suits(k) { r.good(k, winter) } else { 0.0 });
         let some =
             regions.chunks(threads).map(|some| spawn_in(scope, move || some.iter().map(good).collect::<Vec<_>>()));
         some.collect::<Vec<_>>().into_iter().flat_map(|t| t.join().expect("it's only sums")).collect()
@@ -628,7 +635,7 @@ fn flow(all: &mut [Region]) {
             spawn_in(scope, move || {
                 let some = regions.iter().enumerate().skip(first).take(threads);
                 let mut go = Vec::new();
-                some.for_each(|(from, region)| region.leave(from, good, &mut go));
+                some.for_each(|(from, region)| region.leave(from, good, winter, &mut go));
                 go
             })
         });
@@ -674,9 +681,9 @@ impl Region {
     }
 
     /// Who leaves for better regions in a step, as where from, where to, what and how many, given how good all are.
-    fn leave(&self, from: usize, good: &[[f32; KINDS.len()]], go: &mut Vec<(usize, usize, usize, f32)>) {
+    fn leave(&self, from: usize, good: &[[f32; KINDS.len()]], winter: bool, go: &mut Vec<(usize, usize, usize, f32)>) {
         for (k, kind) in KINDS.iter().enumerate() {
-            if kind.flows == 0.0 || !self.suits(k) || self.count(k) <= 0.0 {
+            if kind.flows == 0.0 || !self.suits(k) || self.count(k) <= 0.0 || hibernates(k, winter) {
                 continue;
             }
             let share = |(to, long): (u32, u32)| leaves(k, long, self.out(), good[to as usize][k] - good[from][k]);
@@ -741,9 +748,11 @@ impl Region {
         prey.max(share * grows * (1.0 - 1.0 / times.max(1.0)))
     }
 
-    /// How much there is of a food source or a kind of animal, per chunk. Less than one animal is none.
-    fn per_chunk(&self, what: usize) -> f32 {
-        if what >= FOOD && self.has[what] < 1.0 { 0.0 } else { self.has[what] / self.spread() }
+    /// How much there is of a food source or a kind of animal, per chunk. Less than one animal is none, and so are
+    /// those that hibernate.
+    fn per_chunk(&self, what: usize, winter: bool) -> f32 {
+        let is_none = what >= FOOD && (self.has[what] < 1.0 || hibernates(what - FOOD, winter));
+        if is_none { 0.0 } else { self.has[what] / self.spread() }
     }
 
     /// How many of its chunks aren't loaded.
@@ -757,32 +766,40 @@ impl Region {
     }
 
     /// How much one of a kind finds to eat in a day here, in kcal.
-    fn finds(&self, kind: usize) -> f32 {
-        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what) * kcal(what)).sum()
+    fn finds(&self, kind: usize, winter: bool) -> f32 {
+        if hibernates(kind, winter) {
+            return 0.0;
+        }
+        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * kcal(what)).sum()
     }
 
     /// How much of that it eats, 0 to 1: no more than it can.
-    fn appetite(&self, kind: usize) -> f32 {
-        (KINDS[kind].eats_at_most() / self.finds(kind).max(f32::MIN_POSITIVE)).min(1.0)
+    fn appetite(&self, kind: usize, winter: bool) -> f32 {
+        (KINDS[kind].eats_at_most() / self.finds(kind, winter).max(f32::MIN_POSITIVE)).min(1.0)
     }
 
     /// How well one of a kind is fed here: how much more of them there'd be in a day for each there is, if none were eaten.
-    fn feeds(&self, kind: usize) -> f32 {
-        let ate = self.finds(kind).min(KINDS[kind].eats_at_most());
-        KINDS[kind].keeps * ate / KINDS[kind].kcal - KINDS[kind].dies
+    fn feeds(&self, kind: usize, winter: bool) -> f32 {
+        let ate = self.finds(kind, winter).min(KINDS[kind].eats_at_most());
+        KINDS[kind].keeps * ate / KINDS[kind].kcal - dies(kind, winter)
     }
 
     /// How good it is here for a kind: how much more of them there'd be in a day for each there is, even if there are none.
-    fn good(&self, kind: usize) -> f32 {
-        let hunted: f32 =
-            HUNTERS[kind].iter().map(|(k, well)| well * self.per_chunk(FOOD + k) * self.appetite(*k)).sum();
-        self.feeds(kind) - hunted
+    fn good(&self, kind: usize, winter: bool) -> f32 {
+        if hibernates(kind, winter) {
+            return self.feeds(kind, winter);
+        }
+        let hunts = |(k, well): &(usize, f32)| well * self.per_chunk(FOOD + k, winter) * self.appetite(*k, winter);
+        self.feeds(kind, winter) - HUNTERS[kind].iter().map(hunts).sum::<f32>()
     }
 
     /// What passes in a step here, where things grow this well. What becomes of animals is added to `tally`.
-    fn pass(&mut self, grows: f32, tally: &mut Tally) {
+    fn pass(&mut self, grows: f32, winter: bool, tally: &mut Tally) {
         let before = self.has;
-        let appetites: [f32; KINDS.len()] = std::array::from_fn(|k| if self.suits(k) { self.appetite(k) } else { 0.0 });
+        let appetites: [f32; KINDS.len()] =
+            std::array::from_fn(|k| if self.suits(k) { self.appetite(k, winter) } else { 0.0 });
+        // Less than one is none, and those that hibernate neither eat nor are eaten.
+        let is_out = |k: usize| before[FOOD + k] >= 1.0 && !hibernates(k, winter);
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
             self.has[food] += regrown(full, before[food], grows);
         }
@@ -791,22 +808,36 @@ impl Region {
                 continue;
             }
             let many = before[FOOD + k];
-            // Less than one is none, so it doesn't eat.
-            let eaters = if many < 1.0 { 0.0 } else { many };
+            let eaters = if is_out(k) { many } else { 0.0 };
             let mut ate = 0.0;
             for (what, well) in kind.meals() {
-                let there = if what >= FOOD && before[what] < 1.0 { 0.0 } else { before[what] };
+                let there = if what >= FOOD && !is_out(what - FOOD) { 0.0 } else { before[what] };
                 // There's no more than that.
                 let eaten = (well * there / self.spread() * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
                 ate += eaten * kcal(what);
                 tally.ate[k][what] += f64::from(eaten * kcal(what));
             }
-            let more = kind.keeps * ate / kind.kcal - many * kind.dies * STEP;
+            let more = kind.keeps * ate / kind.kcal - many * dies(k, winter) * STEP;
             self.has[FOOD + k] += more;
             *if more > 0.0 { &mut tally.grew[k] } else { &mut tally.starved[k] } += f64::from(more.abs());
         }
     }
+}
+
+fn is_winter(time: f64) -> bool {
+    season(time) == Season::Winter
+}
+
+/// Whether a kind hibernates now, if it's `winter`. All of them do: they don't eat, aren't hunted, and stay where they are.
+fn hibernates(kind: usize, winter: bool) -> bool {
+    winter && real::REAL[kind].hibernates()
+}
+
+/// How many of a kind die in a day if they eat nothing, of all: as much less while they hibernate as they need less then.
+fn dies(kind: usize, winter: bool) -> f32 {
+    let hibernation = real::REAL[kind].species().hibernates.as_ref().filter(|_| winter);
+    KINDS[kind].dies * hibernation.map_or(1.0, |h| h.uses)
 }
 
 /// How much of a food source grows back in a step, where things grow this well.
@@ -850,7 +881,7 @@ pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =
 
 #[cfg(test)]
 mod tests {
-    use super::kinds::{DEER, EAGLE, HARE, PERCH, WOLF};
+    use super::kinds::{BEAR, CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, WOLF};
     use super::*;
 
     const GRASS: usize = Food::Grass as usize;
@@ -869,7 +900,7 @@ mod tests {
         here.set_count(DEER, 50.0);
         here.set_count(WOLF, 5.0);
         let before = here.has;
-        here.pass(0.0, &mut Tally::none());
+        here.pass(0.0, false, &mut Tally::none());
         let stay = |kind: usize| before[FOOD + kind] * (1.0 - KINDS[kind].dies * STEP);
         let grew = (here.count(WOLF) - stay(WOLF)) * KINDS[WOLF].kcal;
         let ate: f32 = (0..FOOD).map(|food| before[food] - here.has[food]).sum();
@@ -897,12 +928,42 @@ mod tests {
         here.set_count(WOLF, 5.0);
         let twigs = here.has[Food::Twigs as usize];
         let mut tally = Tally::none();
-        here.pass(0.0, &mut tally);
+        here.pass(0.0, false, &mut tally);
         let gone = f64::from(twigs - here.has[Food::Twigs as usize]);
         assert!(gone > 0.0 && (tally.ate[HARE][Food::Twigs as usize] / gone - 1.0).abs() < 0.05);
         assert!(tally.eaten(HARE) > 0.0 && tally.eaten(DEER) == 0.0);
         let hares = 200.0 + tally.grew[HARE] - tally.starved[HARE] - tally.eaten(HARE);
         assert!((hares - f64::from(here.count(HARE))).abs() < 0.001);
+    }
+
+    #[test]
+    fn in_winter_bears_and_chipmunks_only_slowly_die_off() {
+        for (kind, hunter, uses) in [(BEAR, WOLF, 0.32), (CHIPMUNK, OWL, 0.06)] {
+            let mut here = region(false);
+            here.set_count(kind, 1000.0);
+            here.set_count(hunter, 5.0);
+            let food = here.has[..FOOD].to_vec();
+            (0..STEPS).for_each(|_| here.pass(0.0, true, &mut Tally::none()));
+            assert_eq!(here.has[..FOOD], food, "they don't eat");
+            let died = 1.0 - here.count(kind) / 1000.0;
+            assert!((died / (KINDS[kind].dies * uses) - 1.0).abs() < 0.02, "nothing eats them: {died}");
+            assert_eq!(here.finds(hunter, true), 0.0);
+            assert!(here.good(kind, false) > 0.0 && here.good(kind, true) < 0.0);
+        }
+    }
+
+    #[test]
+    fn those_that_hibernate_dont_go_elsewhere() {
+        for (winter, goes) in [(false, true), (true, false)] {
+            let mut world = Regions::empty(Ways::all_land(), Vec::new());
+            let (mut bare, mut rich) = (region(false), region(false));
+            bare.has[..FOOD].fill(0.0);
+            bare.set_count(BEAR, 50.0);
+            (bare.beside, rich.beside) = (vec![(1, 20)], vec![(0, 20)]);
+            world.all = vec![bare, rich];
+            flow(&mut world.all, winter);
+            assert_eq!(world.all[1].count(BEAR) > 0.0, goes);
+        }
     }
 
     #[test]
@@ -926,8 +987,8 @@ mod tests {
         here.set_count(DEER, 2.0);
         here.has[GRASS] *= 100.0;
         let food = here.has[GRASS];
-        assert!((here.good(DEER) - KINDS[DEER].grows).abs() < 0.001);
-        (0..STEPS).for_each(|_| here.pass(0.0, &mut Tally::none()));
+        assert!((here.good(DEER, false) - KINDS[DEER].grows).abs() < 0.001);
+        (0..STEPS).for_each(|_| here.pass(0.0, false, &mut Tally::none()));
         let grew = here.count(DEER) / 2.0 - 1.0;
         assert!((grew - KINDS[DEER].grows).abs() < 0.001, "{grew}");
         // The rest is still there.
@@ -941,7 +1002,7 @@ mod tests {
             let mut here = region(false);
             here.set_count(DEER, 20.0);
             here.set_count(HARE, hares);
-            (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(0.5, &mut Tally::none()));
+            (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(0.5, false, &mut Tally::none()));
             here.count(DEER)
         };
         assert!(deer(3000.0) < 0.9 * deer(0.0));
@@ -951,10 +1012,10 @@ mod tests {
     fn less_than_one_animal_never_becomes_more() {
         let mut here = region(true);
         here.set_count(PERCH, 0.9);
-        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, &mut Tally::none()));
+        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, false, &mut Tally::none()));
         assert!(here.count(PERCH) < 0.9);
         here.set_count(PERCH, 2.0);
-        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, &mut Tally::none()));
+        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, false, &mut Tally::none()));
         assert!(here.count(PERCH) > 2.0);
     }
 
@@ -966,11 +1027,11 @@ mod tests {
         bare.set_count(HARE, 50.0);
         (bare.beside, rich.beside) = (vec![(1, 20)], vec![(0, 20)]);
         world.all = vec![bare, rich];
-        flow(&mut world.all);
+        flow(&mut world.all, false);
         let there = world.all[1].count(HARE);
         assert!(there > 0.0 && (world.all[0].count(HARE) + there - 50.0).abs() < 0.01);
         // Nobody goes back to where it's worse.
-        flow(&mut world.all);
+        flow(&mut world.all, false);
         assert!(world.all[1].count(HARE) > there);
     }
 
@@ -997,7 +1058,7 @@ mod tests {
         fish_from_land(&mut world.all, false);
         let found = world.at(land, false).unwrap().count(PERCH);
         assert!((found - 100.0 * 395.0 / 400.0).abs() < 0.1, "{found}");
-        world.at(land, false).unwrap().pass(0.0, &mut Tally::none());
+        world.at(land, false).unwrap().pass(0.0, false, &mut Tally::none());
         let ate = found - world.at(land, false).unwrap().count(PERCH);
         fish_from_land(&mut world.all, true);
         let left = world.at(water, true).unwrap().count(PERCH);
