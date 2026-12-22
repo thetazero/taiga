@@ -2653,6 +2653,13 @@ mod tests {
     }
 
     #[test]
+    fn metal_hurts_more_than_stone_and_spears_reach_farther() {
+        let [spear, sword] = [Tool::Spear, Tool::Sword].map(|tool| hit_with(Some(Item::Tool(tool, Metal::Copper))));
+        let stone = hit_with(Some(Item::Spear));
+        assert!(spear.0 > stone.0 && spear.1 == stone.1 && spear.1 > sword.1 + 0.5);
+    }
+
+    #[test]
     fn a_rat_eats_out_of_wooden_chests_and_crates_beside_it_but_not_out_of_stone_ones() {
         let of_wood = [Block::Chest, Block::BirchChest, Block::Crate].map(|block| (block, true));
         let of_stone = [Block::StoneChest, Block::StoneCrate].map(|block| (block, false));

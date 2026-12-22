@@ -395,6 +395,13 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
     }
 }
 
+/// Seconds to dig a block with this in hand, and whether that's the tool that helps.
+fn time_with(block: Block, held: Option<Item>) -> (f32, bool) {
+    let (by_hand, tool) = dig_time(block);
+    let helps = tool.zip(held).filter(|((tool, _), held)| held.tool() == Some(*tool));
+    helps.map_or((by_hand, false), |((_, time), held)| (time / held.speed(), true))
+}
+
 /// Seconds to dig a block with the tool of stone that helps, if any does.
 pub(crate) fn stone_tool_time(block: Block) -> f32 {
     let (by_hand, tool) = dig_time(block);
@@ -917,16 +924,12 @@ impl Sim {
         // What's buried has to be dug out first.
         let buried = self.world.buried(pos);
         let dug = self.world.outermost(pos).unwrap_or(block);
-        let (by_hand, tool) = dig_time(dug);
-        let with = tool.and_then(|(tool, time)| {
-            let held = self.inventory.held().filter(|held| held.tool() == Some(tool))?;
-            Some((held, time))
-        });
+        let (time, helps) = time_with(dug, self.inventory.held());
+        let with = self.inventory.held().filter(|_| helps);
         // Changing tools starts over, or else the last blow with another would save the wear.
-        let tool_in_hand = with.map(|t| t.0);
-        if !self.hands.digging.is_some_and(|p| same(p, pos)) || self.hands.with != tool_in_hand {
+        if !self.hands.digging.is_some_and(|p| same(p, pos)) || self.hands.with != with {
             (self.hands.digging, self.hands.progress) = (Some(pos), 0.0);
-            self.hands.with = tool_in_hand;
+            self.hands.with = with;
         }
         // A full crate is put on a sled or in a boat, or has to be emptied first. So is a chest, but not in a boat,
         // and those of stone are too heavy for either.
@@ -937,13 +940,9 @@ impl Sim {
         // Nor does metal come out of a cast before it has set.
         let is_molten = self.crates.get(&pos).is_some_and(|stored| stored.molten().is_some());
         let stays = (is_full || is_full_chest || is_molten) && sled.is_none() && boat.is_none();
-        let time = match with {
-            _ if stays => f32::INFINITY,
-            Some((held, time)) => time / held.speed(),
-            None => by_hand,
-        };
+        let time = if stays { f32::INFINITY } else { time };
         if time.is_infinite() && !stays {
-            self.hands.needs = tool.and_then(|t| t.0.of_stone());
+            self.hands.needs = dig_time(dug).1.and_then(|t| t.0.of_stone());
         }
         // What's about to break, or does at once, only breaks.
         let left = time * (1.0 - self.hands.progress);
@@ -964,7 +963,7 @@ impl Sim {
                 self.sound_broken(dug, pos);
                 self.dig_out(pos);
             }
-            if let Some((tool, _)) = with.filter(|_| wears_tools(dug)) {
+            if let Some(tool) = with.filter(|_| wears_tools(dug)) {
                 self.wear_tool(tool, 1);
             }
         }
@@ -1732,6 +1731,20 @@ mod tests {
     }
 
     #[test]
+    fn metal_digs_faster_than_stone_but_only_what_it_is_for() {
+        let time = |block, held| time_with(block, held).0;
+        let copper = |tool| Some(Item::Tool(tool, Metal::Copper));
+        let stone = time(Block::Stone, Some(Item::Pick));
+        assert!(time(Block::Stone, copper(Tool::Pick)) < stone);
+        // But those of stone do for everything.
+        for ore in Metal::ALL.into_iter().filter_map(Metal::ore) {
+            assert_eq!(time(ore, Some(Item::Pick)), stone, "{ore:?}");
+        }
+        assert!(time(Block::SpruceLog, copper(Tool::Axe)) < time(Block::SpruceLog, Some(Item::Hatchet)));
+        assert_eq!(time(Block::Dirt, copper(Tool::Sword)), time(Block::Dirt, None));
+    }
+
+    #[test]
     fn cave_fungi_give_something_to_eat() {
         let given = drops(Block::CaveFungus, IVec3::ZERO);
         assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
@@ -1938,7 +1951,8 @@ mod tests {
     fn what_is_looked_at_is_used_before_what_is_in_hand() {
         let (planks, pot, stick) = (Item::Block(Block::Planks), Item::Block(Block::Pot), Item::Stick);
         let places = |click, block| matches!(click, Some(Click::Place(b, _)) if b == block);
-        assert!(places(click_at(Block::Stone, planks, None, true), Block::Planks));
+        let clay = Item::Block(Block::Clay);
+        assert!(places(click_at(Block::Stone, planks, Some(clay), true), Block::Planks), "the main hand comes first");
         assert!(places(click_at(Block::Stone, planks, None, false), Block::Planks), "more of them");
         assert_eq!(click_at(Block::Stone, pot, None, false), Some(Click::Wait), "one for each click");
         assert!(matches!(click_at(Block::Chest, planks, None, true), Some(Click::OpenChest(..))));

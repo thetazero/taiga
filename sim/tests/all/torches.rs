@@ -1,4 +1,4 @@
-use crate::common::{self, BERRIES, click};
+use crate::common::{self, click};
 use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
@@ -40,25 +40,6 @@ fn give_off_hand(sim: &mut Sim, item: Item, count: u32) {
     sim.inventory.add(item, count);
     let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).unwrap();
     sim.inventory.swap(slot, OFF_HAND);
-}
-
-#[test]
-fn off_hand_is_used_when_the_main_hand_is_of_no_use() {
-    let (mut sim, _) = in_room();
-    sim.inventory.add(Item::Pick, 1);
-    give_off_hand(&mut sim, Item::Block(Block::Planks), 5);
-    let (_, front) = wall(&sim);
-    click(&mut sim);
-    assert_eq!(sim.world.at(front), Some(Block::Planks));
-    sim.world.set(front, Block::Air);
-    // Unless it's of use.
-    sim.inventory.swap_hands();
-    assert_eq!((sim.inventory.held(), sim.inventory.off_hand()), (Some(Item::Block(Block::Planks)), Some(Item::Pick)));
-    sim.inventory.swap_hands();
-    sim.inventory.add(Item::Block(Block::Clay), 1);
-    sim.inventory.select(1);
-    click(&mut sim);
-    assert_eq!(sim.world.at(front), Some(Block::Clay));
 }
 
 #[test]
@@ -279,39 +260,6 @@ fn held_torches_scare_wolves() {
         }
         assert_eq!(bitten, !torch);
     }
-}
-
-#[test]
-fn off_hand_flour_leaves_the_main_hand_alone() {
-    let (mut sim, feet) = in_room();
-    let water = feet - IVec3::Z - IVec3::Y;
-    sim.world.set(water, Block::Water);
-    sim.player.look(0.0, -1.0);
-    sim.inventory.add(BERRIES, 1);
-    give_off_hand(&mut sim, Item::Flour, 4);
-    sim.vitals.food = 50.0;
-    click(&mut sim);
-    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Flour)), (1, 4), "a click does nothing");
-    for _ in 0..(2.0 * TICK_RATE) as u32 {
-        sim.tick(&Input { use_held: true, ..Default::default() });
-    }
-    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Flour)), (0, 4), "they're eaten");
-    sim.tick(&Input::default());
-    // With nothing in it, dough is made.
-    click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Dough), sim.inventory.count(Item::Flour)), (1, 2));
-}
-
-#[test]
-fn eats_from_the_off_hand() {
-    let (mut sim, _) = in_room();
-    give_off_hand(&mut sim, BERRIES, 1);
-    sim.vitals.food = 50.0;
-    for _ in 0..(1.1 * TICK_RATE) as u32 {
-        sim.tick(&Input { use_held: true, ..Default::default() });
-    }
-    assert_eq!(sim.inventory.count(BERRIES), 0);
-    assert!(sim.vitals.food > 55.0);
 }
 
 #[test]

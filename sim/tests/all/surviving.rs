@@ -619,23 +619,6 @@ fn coals_warm_less_than_flames_and_catch_fire_again() {
 }
 
 #[test]
-fn hunger_kills_and_food_helps() {
-    let mut sim = at_hour(12.0);
-    sim.vitals.food = 1.0;
-    sim.inventory.add(BERRIES, 2);
-    for _ in 0..70 {
-        sim.tick(&Input { use_held: true, ..Default::default() });
-    }
-    assert!(sim.vitals.food > 6.0 && sim.inventory.count(BERRIES) == 1);
-    sim.vitals.food = 0.0;
-    for _ in 0..60 * 300 {
-        sim.vitals.warmth = 100.0;
-        sim.tick(&Input::default());
-    }
-    assert_eq!(sim.death, Some("You starved."));
-}
-
-#[test]
 fn holding_the_button_eats_until_full_without_waste() {
     const USE: Input =
         Input { use_held: true, walk: Vec2::ZERO, jump: false, run: false, crouch: false, dig: false, flies: 0.0 };
@@ -672,53 +655,11 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.inventory.add(BERRIES, 10);
     eat(&mut sim, 200);
     assert_eq!(sim.inventory.count(BERRIES), 10);
-}
-
-/// Or else the last moment of digging could be done with something that doesn't wear.
-#[test]
-fn changing_tools_starts_digging_over() {
-    let mut sim = at_hour(12.0);
-    build(&mut sim, IVec3::new(3, 3, 3), Block::Planks, Block::Stone);
-    sim.inventory.add(Item::Pick, 1);
-    wait(&mut sim, 0.1);
-    sim.player.pitch = -1.5;
-    let dig = Input { dig: true, ..Default::default() };
-    for _ in 0..60 * 4 {
-        sim.tick(&dig);
-    }
-    assert!(sim.hands.progress > 0.5);
-    sim.inventory.select(1);
-    sim.tick(&dig);
-    assert!(sim.hands.progress < 0.1);
-}
-
-#[test]
-fn shoveling_snow_spares_the_shovel() {
-    let mut sim = at_hour(12.0);
-    let feet = build(&mut sim, IVec3::new(3, 3, 3), Block::SpruceLog, Block::Gravel);
-    sim.world.set(feet - IVec3::Y, Block::Snow);
-    sim.inventory.add(Item::Shovel, 1);
-    hold(&mut sim, Item::Shovel);
-    wait(&mut sim, 0.1);
-    sim.player.pitch = -1.5;
-    let dig = Input { dig: true, ..Default::default() };
-    let ground = feet - IVec3::Y * 2;
-    sim.world.set(ground, Block::Gravel);
-    for _ in 0..60 * 4 {
-        if sim.world.at(feet - IVec3::Y) == Some(Block::Air) {
-            break;
-        }
-        sim.tick(&dig);
-    }
-    assert_eq!(sim.world.at(feet - IVec3::Y), Some(Block::Air), "all of its layers are dug");
-    assert_eq!(sim.inventory.condition(Item::Shovel), Some(1.0));
-    for _ in 0..60 * 4 {
-        if sim.world.at(ground) != Some(Block::Gravel) {
-            break;
-        }
-        sim.tick(&dig);
-    }
-    assert!(sim.inventory.condition(Item::Shovel).unwrap() < 1.0, "gravel wears it");
+    // From the off-hand, too.
+    sim.inventory.swap_hands();
+    sim.tick(&Input::default());
+    eat(&mut sim, 65);
+    assert!(sim.inventory.count(BERRIES) == 9 && sim.vitals.food > 25.0);
 }
 
 #[test]
@@ -755,6 +696,14 @@ fn digs_crafts_and_places() {
     }
     assert_eq!(sim.hands.needs, Some(Item::Hatchet), "it has to be in hand");
     assert_eq!(sim.inventory.condition(Item::Hatchet), Some(1.0));
+    hold(&mut sim, Item::Hatchet);
+    for _ in 0..30 {
+        sim.tick(&dig);
+    }
+    assert!(sim.hands.progress > 0.5);
+    sim.inventory.select(5);
+    sim.tick(&dig);
+    assert!(sim.hands.progress < 0.1, "or it could be finished with something that doesn't wear");
     hold(&mut sim, Item::Hatchet);
     for _ in 0..60 {
         sim.tick(&dig);

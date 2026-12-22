@@ -128,6 +128,15 @@ mod tests {
     }
 
     #[test]
+    fn hunger_kills() {
+        let dies = |food| {
+            let mut vitals = Vitals { food, ..Vitals::default() };
+            (0..60 * 300).find_map(|_| vitals.tick(0.0, false, false, false, 0.0))
+        };
+        assert_eq!((dies(0.0), dies(100.0)), (Some(STARVED), None));
+    }
+
+    #[test]
     fn warmth_comes_and_goes_at_one_rate() {
         for (felt, seconds) in [(-30.0, -70.0), (-15.0, -120.0), (0.0, -420.0), (12.0, 420.0), (24.0, 140.0)] {
             let takes = 100.0 / warming(felt, 1.0);
