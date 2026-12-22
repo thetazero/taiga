@@ -367,8 +367,15 @@ impl Sim {
 
     pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
         let mut sim = Self::unvisited(land, load_radius);
-        sim.arrive();
+        sim.prepare_here();
         sim
+    }
+
+    /// Load where the player is right now: for tools and tests, and whoever starts again after dying. Others wait for it.
+    pub(crate) fn prepare_here(&mut self) {
+        let p = self.player.pos.floor().as_ivec3();
+        self.world.prepare(p.x, p.z);
+        self.stand_here();
     }
 
     /// A new one to be played in, with its weather kept: that comes first, as chunks have their snow from it.
@@ -820,7 +827,7 @@ impl Sim {
             self.player = Player::at(pos);
         } else {
             self.player = Player::at(self.world.start_point());
-            self.arrive();
+            self.prepare_here();
         }
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;

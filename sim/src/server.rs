@@ -382,8 +382,7 @@ impl Connection {
             client,
             player,
             news,
-            // Here, all of it is shared, and shown as it comes.
-            loading: client != HERE,
+            loading: true,
             teller: Teller::default(),
             todo: VecDeque::new(),
             heard: 0,
@@ -436,9 +435,13 @@ impl Connection {
         self.loading && self.unseen() > 0 && (self.unseen() >= LOADS_AHEAD || self.teller.has_all(sim))
     }
 
-    /// How far they are, of 100, if they aren't done with loading. They are once they've taken in everything.
-    fn load(&mut self, sim: &Sim) -> Option<u8> {
-        self.loading &= self.unseen() > 0 || !self.teller.has_all(sim);
+    /// Whether they're yet to take in all that's around them. Here, all of it is shared, and shown as it comes.
+    fn lacks(&self, sim: &Sim) -> bool {
+        self.client != HERE && (self.unseen() > 0 || !self.teller.has_all(sim))
+    }
+
+    /// How far they are, of 100, if they aren't done with loading.
+    fn load(&self, sim: &Sim) -> Option<u8> {
         let (has, all) = self.teller.loaded(sim);
         self.loading.then(|| (99 * has / all.max(1)) as u8)
     }
@@ -612,6 +615,7 @@ impl Server {
                     self.take_out(i);
                 }
                 self.sim.join(player);
+                // Until they have all that's around them, even if it's loaded here.
                 self.sim.as_player(player, |sim| sim.arriving = true);
                 self.connections.push(Connection::new(client, player, news));
                 self.tell_one(self.connections.len() - 1, &[]);
@@ -739,9 +743,11 @@ impl Server {
         let connection = &mut self.connections[i];
         let is_there = self.sim.as_player(connection.player, |sim| {
             sim.count_down();
-            let is_there = connection.tell(sim, noises);
-            sim.arriving = connection.loading;
-            is_there
+            if connection.loading && !connection.lacks(sim) {
+                sim.touch_down();
+                connection.loading = sim.arriving;
+            }
+            connection.tell(sim, noises)
         });
         if is_there != Some(true) {
             self.part(self.connections[i].client);

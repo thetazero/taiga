@@ -499,12 +499,13 @@ impl Sim {
 
     /// The same, where what isn't there yet is like that.
     pub(crate) fn load_on(save: &Save, load_radius: i32, land: Option<Arc<Land>>) -> Result<Self, String> {
-        let (sim, unclear) = Self::load_noting(save, load_radius, land, None)?;
+        let (mut sim, unclear) = Self::load_noting(save, load_radius, land, None)?;
+        sim.prepare_here();
         unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
         Ok(sim)
     }
 
-    /// Also returns what's in it that's no longer in the game, and is left out. Older saves need how their land was
+    /// The player is yet to arrive. Also returns what's in it that's no longer in the game, and is left out. Older saves need how their land was
     /// generated. What isn't in `originals` is generated anew.
     pub fn load_noting(
         save: &Save,
@@ -559,8 +560,7 @@ impl Sim {
         self.world.broken.clear();
         self.world.beds_gone.clear();
         self.lose_missing_beds();
-        let p = self.player.pos;
-        self.world.prepare(p.x.floor() as i32, p.z.floor() as i32);
+        self.arriving = true;
         self.world.chunks.pack(usize::MAX);
         self.world.note_saved();
     }

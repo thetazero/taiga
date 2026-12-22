@@ -393,21 +393,44 @@ impl Sim {
         }
     }
 
-    /// The player is here from now on.
+    /// The player is here from now on. They wait until where they stand is loaded, like any other place.
     pub(crate) fn arrive(&mut self) {
+        self.arriving = true;
+        self.touch_down();
+    }
+
+    /// Whoever arrives does so once where they stand is loaded, and would be told of: they'd fall through what isn't there.
+    pub(crate) fn touch_down(&mut self) {
+        let here = ChunkPos::containing(self.player.pos);
+        if self.arriving && self.world.chunks.is_loaded(&here) && self.world.is_snowed_if_ever(here) {
+            self.stand_here();
+        }
+    }
+
+    /// They're there, and where they stand is loaded.
+    pub(crate) fn stand_here(&mut self) {
+        self.arriving = false;
         self.moves += 1;
-        let p = self.player.pos.floor().as_ivec3();
-        // So that they don't fall through what isn't there yet.
-        self.world.prepare(p.x, p.z);
-        // Something may have been built there since, or a tree stands at the start.
+        // A seat or a bed holds them where they are.
+        if self.walks() {
+            self.get_unstuck();
+        }
+        self.player.previous_pos = self.player.pos;
+    }
+
+    /// Something may have been built where they are since they left, or a tree stands at the start. They duck if that's
+    /// enough, as they may have before, or else they're put on top.
+    fn get_unstuck(&mut self) {
         let is_stuck = |sim: &Self| !sim.player.body().touched(&sim.world).is_empty();
+        if is_stuck(self) {
+            self.player.crouched = 1.0;
+        }
         for _ in 0..HEIGHT {
             if !is_stuck(self) {
                 break;
             }
             self.player.pos.y = self.player.pos.y.floor() + 1.0 + GAP;
         }
-        self.player.previous_pos = self.player.pos;
     }
 
     /// Someone goes. They and their things are kept for when they come back.
@@ -583,6 +606,24 @@ mod tests {
 
     fn ticks(sim: &mut Sim, count: u32) {
         (0..count).for_each(|_| sim.pass());
+    }
+
+    #[test]
+    fn whoever_arrives_waits_until_their_chunk_is_loaded_like_any_other() {
+        let mut sim = Sim::unvisited(made::land(1), 2);
+        sim.world.waits = true;
+        sim.arrive();
+        let (from, here) = (sim.player.pos, ChunkPos::containing(sim.player.pos));
+        assert!(!sim.is_up() && sim.world.chunks.count() == 0);
+        for _ in 0..100 {
+            assert_eq!(sim.player.pos, from);
+            sim.tick(&Input::default());
+            sim.touch_down();
+            if sim.is_up() {
+                break;
+            }
+        }
+        assert!(sim.is_up() && sim.world.is_snowed_if_ever(here));
     }
 
     fn friend<T>(sim: &mut Sim, what: impl FnOnce(&mut Sim) -> T) -> T {
