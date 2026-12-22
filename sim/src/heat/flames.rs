@@ -1,4 +1,4 @@
-//! Heat that radiates from flames and from the sun, to whatever they can see.
+//! Heat that radiates from flames, to whatever they can see, and from the sun, straight down.
 
 use super::Heat;
 use super::blocks::section_of;

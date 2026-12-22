@@ -5,10 +5,10 @@
 //!   Outdoors, that's up to the weather (`climate.rs`), however much heat goes into it.
 //! - Elsewhere, the ground (`ground.rs`) and water (`water.rs`) are simulated in columns, which also pass heat to those
 //!   beside them (`sideways.rs`). That's what heat from rooms goes to.
-//! - Flames and the sun radiate heat (`flames.rs`, `sun.rs`): that doesn't warm the air, but goes straight to whatever they
-//!   can see. None of it is lost: what it runs into gets it, or the air in front of that. Glass lets the sun's through, so a
-//!   room with a glass roof gets warm from what it shines on in there. Frost walkers and the breath of ice dragons are
-//!   like campfires that give off less than no heat, so they take it from the same places.
+//! - Flames radiate heat to whatever they can see (`flames.rs`), and the sun straight down (`sun.rs`): that doesn't warm the
+//!   air on its way. None of it is lost: what it runs into gets it, or the air in front of that. The sun's gets through what
+//!   lets daylight by, so a room with a glass roof gets warm from what it shines on in there. Frost walkers and the breath
+//!   of ice dragons are like campfires that give off less than no heat, so they take it from the same places.
 //!
 //! The rest of the game only needs three things of it:
 //!
