@@ -2470,8 +2470,8 @@ impl Sim {
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
-                match eats_most(kind).filter(|food| food.is_seen()) {
-                    Some(food) if alone => {
+                match eats_most(kind) {
+                    Some(food) if alone && food.is_seen() => {
                         let (uses, random) = (self.populations.uses(kind, at, food), &mut self.animals.random);
                         let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
                         self.world.graze(pos, food, uses * feeds, || random.next());

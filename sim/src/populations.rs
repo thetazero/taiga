@@ -790,6 +790,23 @@ mod tests {
     }
 
     #[test]
+    fn real_animals_use_up_food_that_isnt_really_there() {
+        let mut sim = crate::made::sim(1, 2);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let (at, regions) = (sim.player.pos, sim.populations.regions_mut().unwrap());
+        chunk_of(at.xz()).within(1).into_iter().for_each(|pos| _ = regions.load(pos, |_| false));
+        let left = |sim: &Sim| sim.populations.left(at.xz(), Kind::Chaffinch);
+        let mut hungry = Animal::at(Kind::Chaffinch, at);
+        hungry.food = 0.5;
+        sim.animals.all = vec![hungry; 50];
+        sim.tick_populations();
+        let before = left(&sim);
+        sim.time += crate::ecology::STEP;
+        sim.tick_populations();
+        assert!(left(&sim) < before, "{before}");
+    }
+
+    #[test]
     fn small_animals_use_up_fewer_plants_than_big_ones() {
         let mut regions = Regions::of(Ways::all_land(), vec![[0.3; FOOD]; (CHUNKS * CHUNKS) as usize]);
         let mut populations = Populations::new(crate::made::land(1));

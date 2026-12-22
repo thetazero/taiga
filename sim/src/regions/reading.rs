@@ -42,7 +42,8 @@ struct Plants {
 }
 
 impl Sight {
-    /// How much there is of a food as it unloads, in kcal: what it took along, and what grew there or went since.
+    /// How much there is of a food as it unloads, in kcal: what it took along, and what grew there or went since. That's just
+    /// what it took where the ground bears none of it.
     pub fn gives_back(&self, food: usize) -> f32 {
         let of = |plants: &Plants| {
             let grew = (plants.now[food] - plants.first[food]) / plants.borne[food].max(f32::MIN_POSITIVE);
@@ -90,8 +91,9 @@ impl Regions {
             }
         }
         for here in self.loaded.values_mut() {
-            for food in seen().filter(|food| here.borne[*food] > 0.0) {
-                here.has[food] = here.full[food] * here.stands[food] / here.borne[food];
+            // Where the ground bears none, there's none, whatever the numbers had.
+            for food in seen().filter(|food| here.read[*food] > 0.0) {
+                here.has[food] = here.full[food] * here.stands[food] / here.borne[food].max(f32::MIN_POSITIVE);
             }
         }
     }
@@ -217,6 +219,19 @@ mod tests {
         }
         [POS, BESIDE].iter().for_each(|pos| world.unload(*pos, []));
         assert!((world.all[0].has[GRASS] / before - 1.0).abs() < 1e-3, "nothing that counts was lost");
+    }
+
+    #[test]
+    fn theres_none_where_the_ground_bears_none_but_the_numbers_keep_theirs() {
+        let mut world = world(0.7, &[POS]);
+        let before = world.whole(0).has[GRASS];
+        world.sum_up();
+        assert!((left(&world, POS) - 0.7).abs() < 1e-3, "nobody looked yet");
+        world.read_chunk(POS, [0.0; FOOD], || [0.0; FOOD]);
+        world.sum_up();
+        assert_eq!(left(&world, POS), 0.0);
+        world.unload(POS, []);
+        assert!((world.all[0].has[GRASS] / before - 1.0).abs() < 1e-3);
     }
 
     #[test]
