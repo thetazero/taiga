@@ -8,8 +8,8 @@ use crate::depths::{self, SpiderNest};
 use crate::fish::DEPTH;
 use crate::generate::{self, Tree, WATER_LEVEL};
 use crate::lairs::{self, Lair};
-use crate::rivers::{self, Deep, Meanwhile, Run, Spring, Stretch};
-use crate::{Block, lakes, rock};
+use crate::rivers::{self, Deep, Meanwhile, Run, Spring};
+use crate::{Block, rock};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -54,12 +54,6 @@ pub(crate) trait Terrain: Send + Sync {
     fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest>;
     /// The rivers within so many blocks of a column, and some that are farther.
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run>;
-    /// The id of the basin that a column is in.
-    fn basin(&self, x: i32, z: i32) -> (i32, i32);
-    /// All the rivers of a basin, from the springs down.
-    fn stretches(&self, basin: (i32, i32)) -> Vec<Stretch>;
-    /// Whether a column is in a pond, or the pool of a spring.
-    fn in_pond(&self, basin: (i32, i32), x: i32, z: i32) -> bool;
     /// How much warmer the water in each column of a square is than other water, because of hot springs, along z, then x. It's
     /// empty if none of it is. And which springs those may be.
     fn warm_in(&self, corner: (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>);
@@ -128,18 +122,6 @@ impl Terrain for Generated {
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
         rivers::runs_near(self.0, x, z, far)
-    }
-
-    fn basin(&self, x: i32, z: i32) -> (i32, i32) {
-        lakes::basin(self.0, x as f32, z as f32).id
-    }
-
-    fn stretches(&self, basin: (i32, i32)) -> Vec<Stretch> {
-        rivers::stretches(self.0, basin)
-    }
-
-    fn in_pond(&self, basin: (i32, i32), x: i32, z: i32) -> bool {
-        rivers::in_pond(self.0, basin, x, z)
     }
 
     fn warm_in(&self, corner: (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {

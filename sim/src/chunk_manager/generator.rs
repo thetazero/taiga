@@ -22,7 +22,8 @@ pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     chunk.find_lakes();
     let caves = land.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
     let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
-    Made::new(pos, chunk, here.filter_map(|c| c.den()).collect())
+    let rivers = land.planned_rivers(pos, &chunk);
+    Made::new(pos, chunk, here.filter_map(|c| c.den()).collect(), rivers)
 }
 
 // !!! DO NOT MAKE THIS PUBLIC, AND DO NOT ADD CALLERS !!!

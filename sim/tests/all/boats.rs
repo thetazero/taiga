@@ -1,7 +1,7 @@
 //! Boats are built piece by piece, carry crates over water, and sink.
 
 use crate::common::{self, click, hold_slot};
-use glam::{IVec3, Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
@@ -12,6 +12,11 @@ const CRATE: Item = Item::Block(Block::Crate);
 
 /// Flat ground, with the player on it, looking along -z to a pool that starts right at `middle`.
 fn shore() -> (Sim, IVec3) {
+    shore_with(|_, _| false)
+}
+
+/// The same, but with dirt wherever this is so, given a z and y from `middle`.
+fn shore_with(is_dirt: impl Fn(i32, i32) -> bool) -> (Sim, IVec3) {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
     sim.collapses = false;
@@ -20,6 +25,7 @@ fn shore() -> (Sim, IVec3) {
         for y in -5..12 {
             let is_pool = x.abs() <= 12 && (-32..=0).contains(&z);
             let block = match y {
+                y if is_dirt(z, y) => Block::Dirt,
                 y if y >= 0 => Block::Air,
                 -3..=-1 if is_pool => Block::Water,
                 _ => Block::Dirt,
@@ -565,13 +571,16 @@ fn the_player_stands_in_them() {
     // Up, as it still moves.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.02);
     wait(&mut sim, 0.5);
-    let (start, beside) = (sim.boats[0].pos, sim.player.pos - sim.boats[0].pos);
+    // Where they stand in it, however it turns in the current.
+    let stands = |sim: &Sim| Vec2::from_angle(-sim.boats[0].yaw).rotate((sim.player.pos - sim.boats[0].pos).xz());
+    let (start, stood) = (sim.boats[0].pos, stands(&sim));
     wait(&mut sim, 2.0);
     assert!(!sim.player.seated && !sim.heat.here.in_water && sim.player.on_ground);
     assert!((0.05..0.5).contains(&height(&sim)), "{}", height(&sim));
     // It takes them along.
     assert!(sim.boats[0].pos.distance(start) > 0.5, "from {start} to {}", sim.boats[0].pos);
-    assert!((sim.player.pos - sim.boats[0].pos).with_y(0.0).distance(beside.with_y(0.0)) < 0.1);
+    let moved = stands(&sim).distance(stood);
+    assert!(moved < 0.1, "{moved}");
     // Jumping up, they land in it again.
     run(&mut sim, Input { jump: true, ..Default::default() }, 0.05);
     assert!(height(&sim) > 0.3);
@@ -701,15 +710,15 @@ fn rats_swim_to_food_from_a_bank() {
 /// How far out the boat is, and how high the bank.
 fn rats_swim(out: f32, bank: i32) {
     let grain = crate_of_grain();
-    let (mut sim, middle) = shore();
+    // It's shallow, so that rats could also dig their way under the water.
+    let is_dirt = |z: i32, y: i32| if z > 0 { y < bank } else { z >= -9 && y < -1 };
+    let (mut sim, middle) = shore_with(is_dirt);
     sim.time = 23.0 / 24.0 * DAY;
     let cells = |z: std::ops::RangeInclusive<i32>, y: std::ops::Range<i32>| -> Vec<_> {
         let columns = (-14..=14).flat_map(|x| z.clone().map(move |z| (x, z)));
         columns.flat_map(|(x, z)| y.clone().map(move |y| middle + IVec3::new(x, y, z))).collect()
     };
-    // It's shallow, so that rats could also dig their way under the water.
     let ground = [cells(1..=16, -5..bank), cells(-9..=0, -5..-1)].concat();
-    ground.iter().for_each(|p| sim.world.set(*p, Block::Dirt));
     sim.player = Player::at(middle.as_vec3() + Vec3::new(-11.0, bank as f32, 15.0));
     let mut boat = built(&[1; 5], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, -0.3, -2.0 - out));
     boat.sections[2].room[0].clone_from(&grain);

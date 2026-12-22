@@ -4,8 +4,8 @@ use crate::by_chunk::ByChunk;
 use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gone};
-use crate::courses::Courses;
 use crate::cover::{self, Cover};
+use crate::currents::{Borders, Within};
 use crate::forage::Forage;
 use crate::generate::WATER_LEVEL;
 use crate::grass;
@@ -74,8 +74,10 @@ pub struct World {
     pub(crate) fills: ByChunk<Places<IVec3, u8>>,
     /// The water near the player.
     pub(crate) flow: Flow,
-    /// And what rivers do farther off, where land was changed.
-    pub(crate) courses: Courses,
+    /// How much of it goes over the borders of chunks. Kept like `buried`.
+    pub(crate) borders: ByChunk<Borders>,
+    /// How it goes in them, as of when it last stopped moving there. Kept like `buried`.
+    pub(crate) currents: ByChunk<Within>,
     /// Where something may not be held up anymore, as blocks or snow changed.
     pub(crate) disturbed: HashSet<ChunkPos>,
     /// Ladders whose wall may be gone.
@@ -151,7 +153,8 @@ const _: fn(World) = |world| {
         melting: _,
         air_over_water: _,
         flow: _,
-        courses: _,
+        borders: _,
+        currents: _,
         disturbed: _,
         unhung: _,
         broken: _,
@@ -256,7 +259,8 @@ impl World {
             air_over_water: Places::default(),
             fills: ByChunk::default(),
             flow: Flow::default(),
-            courses: Courses::default(),
+            borders: ByChunk::default(),
+            currents: ByChunk::default(),
             disturbed: HashSet::default(),
             unmade: HashMap::default(),
             growing: ByChunk::default(),
@@ -474,6 +478,8 @@ impl World {
             self.unsurveyed.insert(pos);
         }
         self.add_trees(pos, &made);
+        self.add_borders(pos, made.borders);
+        self.currents.or_insert(pos, made.currents);
         grass::sow(self.seed(), pos, &mut made.chunk);
         self.chunks.add(pos, made.chunk);
     }
@@ -512,7 +518,7 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 15] = [
+        let kept: [&mut dyn ChunkListener; 17] = [
             &mut self.turners,
             &mut self.animal_beds,
             &mut self.windswept,
@@ -523,6 +529,8 @@ impl World {
             &mut self.buried,
             &mut self.stirred,
             &mut self.fills,
+            &mut self.borders,
+            &mut self.currents,
             &mut self.snowed,
             &mut self.waters,
             &mut self.forage,
@@ -633,10 +641,7 @@ impl World {
 
     /// Whether everything within the load radius is loaded, and has its snow and what grew.
     pub fn is_settled(&self) -> bool {
-        self.chunks.has_all()
-            && self.unsurveyed.is_empty()
-            && self.behind().next().is_none()
-            && self.courses.is_settled(&self.flow)
+        self.chunks.has_all() && self.unsurveyed.is_empty() && self.behind().next().is_none()
     }
 
     /// Load the chunks around a column right now, and return where to stand in it.

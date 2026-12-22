@@ -4,6 +4,7 @@
 //! `ChunkManager`'s. Where there's none yet, it's a guess from the seed.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
+use crate::currents::{self, Borders, Within};
 use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
@@ -80,12 +81,15 @@ pub(crate) struct Made {
     pub trees: Vec<Tree>,
     /// The ways into caves.
     dens: Vec<Vec<IVec3>>,
+    /// Where its rivers come from and go to.
+    pub borders: Borders,
+    pub currents: Within,
 }
 
 impl Made {
-    pub fn new(pos: ChunkPos, chunk: Chunk, dens: Vec<Vec<IVec3>>) -> Self {
+    pub fn new(pos: ChunkPos, chunk: Chunk, dens: Vec<Vec<IVec3>>, (borders, currents): (Borders, Within)) -> Self {
         let trees = trees_of(wrap_chunk(pos), &chunk);
-        Self { chunk, trees, dens }
+        Self { chunk, trees, dens, borders, currents }
     }
 }
 
@@ -623,6 +627,13 @@ impl Land {
         self.survey(pos).map_or_else(Vec::new, |s| s.springs.iter().map(moved).collect())
     }
 
+    /// What rivers bring over the borders of a chunk that's just generated, and how they go in it.
+    pub(crate) fn planned_rivers(&self, pos: ChunkPos, chunk: &Chunk) -> (Borders, Within) {
+        let pos = wrap_chunk(pos);
+        let runs = self.terrain.runs_near(pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2, SIZE);
+        (currents::planned(pos, &runs, |x, z| chunk.level(x, z)), currents::planned_within(pos, &runs))
+    }
+
     /// How much warmer the water in each column of a square usually is than other water, as in `Terrain::warm_in`.
     pub(crate) fn warm_in(&self, corner: (i32, i32), width: i32) -> Vec<f32> {
         let (warm, springs) = self.terrain.warm_in(corner, width);
@@ -748,7 +759,7 @@ mod tests {
             land.resurvey(pos, &chunk, Vec::new());
         };
         for pos in [a, b, c] {
-            land.add_made(pos, &mut Made::new(pos, generated_for_a_test(1, pos), Vec::new()));
+            land.add_made(pos, &mut Made::new(pos, generated_for_a_test(1, pos), Vec::new(), Default::default()));
         }
         let mut seen = 0;
         assert!(land.edits(&mut seen).is_empty(), "they're as guessed");
