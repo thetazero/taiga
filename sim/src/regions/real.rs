@@ -481,9 +481,8 @@ impl Regions {
     /// counted, as in ponds.
     pub fn left(&self, pos: ChunkPos, food: Food) -> Option<f32> {
         let region = self.region_of(super::FOODS[food as usize].2, (index(pos.x, pos.z), 0))?;
-        let part = self.part(self.part_at(region, pos), |_, _| 0.0);
-        let full = part.full[food as usize];
-        (full > 0.0).then(|| (part.has[food as usize] / full).clamp(0.0, 1.0))
+        let (full, has) = self.food_of(self.part_at(region, pos), food as usize);
+        (full > 0.0).then(|| (has / full).clamp(0.0, 1.0))
     }
 }
 

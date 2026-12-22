@@ -153,6 +153,16 @@ impl Regions {
         if is_loaded { self.loaded.get(&region).map_or(0, |l| l.size) } else { self.all[region].out() }
     }
 
+    /// How much there can be, and is, of a food source in a part, in kcal.
+    pub(super) fn food_of(&self, (region, is_loaded): Part, food: usize) -> (f32, f32) {
+        let (out, here) = (&self.all[region], self.loaded.get(&region));
+        if is_loaded {
+            here.map_or((0.0, 0.0), |here| (here.full[food], here.has[food]))
+        } else {
+            (out.full[food], out.has[food])
+        }
+    }
+
     /// A part as a region of its own, where `count` tells how many of each kind each part has.
     pub(super) fn part(&self, part: Part, count: impl Fn(Part, usize) -> f32) -> Region {
         let (region, is_loaded) = part;
