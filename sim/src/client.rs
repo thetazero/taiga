@@ -511,12 +511,13 @@ mod tests {
     use super::*;
     use crate::boats::{Boat, Fitting, Hull, Section};
     use crate::changes::LogReader;
+    use crate::cover::Cover;
     use crate::net::Message;
     use crate::news::{NewsKnown, Teller};
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
     use crate::{Block, ChunkPos, Item, Move, Rules, UNNAMED, climate, made};
-    use glam::Vec3;
+    use glam::{Vec2, Vec3};
     use std::sync::mpsc::{Receiver, Sender, channel};
 
     /// A server and a client with nothing between them, and one that's told everything in bytes.
@@ -1452,8 +1453,7 @@ mod tests {
         for delay in [0.0, 0.3] {
             let mut sim = made::sim(1, 4);
             sim.time = climate::WINTER;
-            sim.keep_weather();
-            sim.finish_cover();
+            sim.world.cover = Cover::all_like(1, sim.time, Vec2::ZERO);
             let mut party = Party::new(sim);
             party.begin_to_join(1, delay, 0.0);
             let is_up = |party: &Party| party.server.sim.someone(PlayerId(1)).unwrap().is_up;
@@ -2131,7 +2131,7 @@ mod tests {
     #[test]
     fn a_server_runs_a_world_while_anyone_is_there() {
         let (me, friend) = (PlayerId(21), PlayerId(22));
-        let (host, address) = serve(Start::Unsaved(1));
+        let (host, address) = serve(Start::Made(1));
         let mut a = Client::join(&address, me, None).unwrap();
         let mut b = Client::join(&address, friend, None).unwrap();
         play_all(&mut [&mut a, &mut b], Input::default(), |all| all.iter().all(|c| c.others().count() == 1));
@@ -2175,6 +2175,8 @@ mod tests {
         assert!(Client::start(Start::Load(file.clone()), 2, me).is_err());
         let mut b = Client::join(&address, friend, None).unwrap();
         assert!(b.waypoints.is_empty() && b.is_alone());
+        // Whoever joins has loaded only once it's known how much snow there is all over the world.
+        assert!(b.world.cover.is_known());
         let mut a = Client::join(&address, me, None).unwrap();
         assert_eq!(a.waypoints, [Waypoint::new(IVec2::new(3, 4))]);
         let from = a.player.pos;
