@@ -8,7 +8,7 @@
 //!
 //! - eaten = how well it eats that × how much of that there is per chunk × how many eat it, but no more than they can
 //! - animals change by: how much of it they keep × kcal eaten / kcal in one − how fast they die without food − those that are eaten
-//!   − those that freeze, by the same rule as real ones: see `cold`
+//!   − those that freeze, below the same temperature as real ones: see `cold`
 //! - food sources change by: growth × (1 − how full they are) − what's eaten
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
 //!

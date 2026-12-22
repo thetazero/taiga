@@ -1,6 +1,6 @@
 //! Cold hurts animals, wild and tame: where it's colder than its kind endures, one gets weaker, and dies if it stays
 //! there. It's as cold as the place where they are, so a burrow, deep snow, a shed or a fire help. On land that isn't loaded,
-//! where they're only numbers, some die by the same rule, unless their kind has somewhere to shelter.
+//! where they're only numbers, some die below the same temperature, unless their kind has somewhere to shelter.
 
 use crate::animals::{Animal, Kind, RESTLESS};
 use crate::ecology::HEALS;
@@ -26,7 +26,8 @@ impl Kind {
     }
 
     /// How many of those that are only numbers die of cold in some days where it's this warm, 0 to 1: as much as a real one
-    /// would lose of its health, and not heal meanwhile.
+    /// would lose of its health, and not heal meanwhile. That's only about the same: a real one gets weaker first, and may
+    /// live through a short cold snap in which some of those die.
     pub(crate) fn freezes(self, temperature: f32, days: f32) -> f32 {
         if self.sits_out_cold() { 0.0 } else { (self.loses_to_cold(temperature, days) - HEALS * days).clamp(0.0, 1.0) }
     }
