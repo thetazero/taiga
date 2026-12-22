@@ -6,7 +6,7 @@ use crate::boats::BoatPart;
 use crate::chunk::HEIGHT;
 use crate::engines::Engine;
 use crate::food::{ARMFUL, Batch, HANDFUL, Holder};
-use crate::item::{ICE, Item};
+use crate::item::{ICE, Inventory, Item};
 use crate::litter::Litter;
 use crate::metal::{Metal, Tool};
 use crate::noise::place_hash;
@@ -16,6 +16,7 @@ use crate::shape::Part;
 use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
 use crate::tame::AnimalClick;
+use crate::vitals::Vitals;
 use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -183,6 +184,25 @@ impl Hands {
                 again.then_some(0.0)
             }
         };
+    }
+
+    /// Go on eating what's `in_hand`, which is none if the button isn't held for that. Returns how that sounds, once for each
+    /// piece.
+    fn eat(&mut self, in_hand: Option<Item>, inventory: &mut Inventory, vitals: &mut Vitals) -> Option<Sound> {
+        let (item, was) = self.eating.take().filter(|&(item, _)| in_hand == Some(item))?;
+        let time = was + TICK;
+        // Float sums fall a little short.
+        if time < EAT_TIME - TICK / 2.0 {
+            self.eating = Some((item, time));
+        } else if let Some(food) = item.food().filter(|_| inventory.take(item, 1)) {
+            vitals.food = (vitals.food + food).min(100.0);
+            if let Some(empty) = item.emptied() {
+                inventory.add(empty, 1);
+            }
+            // More, for as long as none of it goes to waste.
+            self.eating = (vitals.food + food <= 100.0).then_some((item, 0.0));
+        }
+        (was < CHEW_FROM && time >= CHEW_FROM).then_some(Sound::Eat)
     }
 
     pub(crate) fn hold_still(&mut self) {
@@ -626,24 +646,9 @@ impl Sim {
     fn eat(&mut self, input: &Input) {
         let off_hand = self.hands.eats_from_off_hand;
         let in_hand = if off_hand { self.inventory.off_hand() } else { self.inventory.held() };
-        let goes_on = input.use_held && !input.dig;
-        let eating = self.hands.eating.take().filter(|&(item, _)| goes_on && in_hand == Some(item));
-        if let Some((item, was)) = eating {
-            let time = was + TICK;
-            if was < CHEW_FROM && time >= CHEW_FROM {
-                self.make_noise(Sound::Eat, self.player.eye(1.0));
-            }
-            // Float sums fall a little short.
-            if time < EAT_TIME - TICK / 2.0 {
-                self.hands.eating = Some((item, time));
-            } else if let Some(food) = item.food().filter(|_| self.inventory.take(item, 1)) {
-                self.vitals.food = (self.vitals.food + food).min(100.0);
-                if let Some(empty) = item.emptied() {
-                    self.inventory.add(empty, 1);
-                }
-                // More, for as long as none of it goes to waste.
-                self.hands.eating = (self.vitals.food + food <= 100.0).then_some((item, 0.0));
-            }
+        let in_hand = in_hand.filter(|_| input.use_held && !input.dig);
+        if let Some(sound) = self.hands.eat(in_hand, &mut self.inventory, &mut self.vitals) {
+            self.make_noise(sound, self.player.eye(1.0));
         }
         let chewed = CHEW_FROM + CHEW_TIME * CHEWS;
         let raises = self.hands.eating.is_some_and(|(_, time)| time < chewed);
@@ -1219,7 +1224,7 @@ impl Sim {
                 }
             }
             Click::Salt => {
-                if self.salt_food() {
+                if self.inventory.salt_food() {
                     self.block_noise(Sound::Place, Block::RockSalt, self.player.eye(1.0).floor().as_ivec3());
                 }
             }
@@ -1316,14 +1321,7 @@ impl Sim {
     fn tend(&mut self, slot: usize, pos: IVec3, block: Block, how: Tending, pressed: bool) {
         let Some((item, _)) = self.inventory.slots()[slot] else { return };
         match how {
-            Tending::Roast(roast) => {
-                if self.inventory.take(item, 1) {
-                    self.inventory.add(roast, item.roasts_into());
-                    if let Some(empty) = item.emptied() {
-                        self.inventory.add(empty, 1);
-                    }
-                }
-            }
+            Tending::Roast(roast) => self.inventory.roast(item, roast),
             Tending::Grind => {
                 if self.world.mill_is_clear(pos) && self.inventory.take(item, 1) {
                     self.inventory.add(Item::Flour, 1);
@@ -1726,6 +1724,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::milk::Vessel;
 
     #[test]
     fn every_wood_takes_as_long_to_break() {
@@ -1736,6 +1735,76 @@ mod tests {
     fn cave_fungi_give_something_to_eat() {
         let given = drops(Block::CaveFungus, IVec3::ZERO);
         assert!(!given.is_empty() && given.iter().all(|(item, count)| item.food().is_some() && *count > 0));
+    }
+
+    /// What ten of a plant give, each in its own place.
+    fn ten_give(block: Block, item: Item) -> u32 {
+        let places = (1..=2).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z)));
+        places.flat_map(|p| drops(block, p)).filter(|d| d.0 == item).map(|d| d.1).sum()
+    }
+
+    #[test]
+    fn many_plants_give_fiber() {
+        for (block, least, most) in [
+            (Block::TallGrass1, 0, 0),
+            (Block::TallGrass2, 1, 9),
+            (Block::TallGrass3, 10, 10),
+            (Block::Fireweed, 10, 10),
+            (Block::Sedge, 10, 10),
+            (Block::Shrub, 10, 10),
+            (Block::WildFlax, 20, 20),
+            (Block::RipeBarley, 20, 20),
+            (Block::Mushroom, 0, 0),
+        ] {
+            let fiber = ten_give(block, Item::Fiber);
+            assert!((least..=most).contains(&fiber), "{block:?} {fiber}");
+            assert!(dig_time(block).0 < 0.1, "{block:?} comes out at once");
+        }
+    }
+
+    #[test]
+    fn wild_crops_give_their_seeds() {
+        for (block, seeds) in [
+            (Block::WildTurnip, Item::TurnipSeeds),
+            (Block::WildCabbage, Item::CabbageSeeds),
+            (Block::WildFlax, Item::FlaxSeeds),
+        ] {
+            assert_eq!(ten_give(block, seeds), 10, "{block:?}");
+            assert!(dig_time(block).0 < 0.1, "{block:?} comes out at once");
+        }
+    }
+
+    #[test]
+    fn a_fire_makes_pots_cheese_and_roast_turnips() {
+        let [pot, bucket] = Vessel::ALL.map(Vessel::empty);
+        let [potful, bucketful] = Vessel::ALL.map(Item::Milk);
+        for (from, makes) in [
+            (Item::UnfiredPot, &[(pot, 1)][..]),
+            (potful, &[(Item::Cheese, 1), (pot, 1)]),
+            (bucketful, &[(Item::Cheese, 2), (bucket, 1)]),
+            (Item::Turnip, &[(Item::RoastTurnip, 1)]),
+        ] {
+            let Some(Tending::Roast(roast)) = Block::LitCampfire.tended_with(from) else { panic!("{from:?}") };
+            let mut inventory = Inventory::default();
+            inventory.add(from, 1);
+            inventory.roast(from, roast);
+            assert_eq!(inventory.count(from), 0, "{from:?}");
+            assert!(makes.iter().all(|&(item, count)| inventory.count(item) == count), "{from:?}");
+        }
+        assert!(Item::RoastTurnip.food() > Item::Turnip.food());
+    }
+
+    #[test]
+    fn eating_is_heard_once_for_each_piece() {
+        let berries = Item::Berries(crate::Berry::Blueberry);
+        let mut hands = Hands { eating: Some((berries, 0.0)), ..Hands::default() };
+        let (mut inventory, mut vitals) = (Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
+        inventory.add(berries, 1);
+        let ticks = (1.5 / TICK) as u32;
+        let heard: Vec<_> =
+            (0..ticks).filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals)).collect();
+        assert_eq!(heard, [Sound::Eat]);
+        assert!(inventory.count(berries) == 0 && vitals.food > 50.0);
     }
 
     #[test]

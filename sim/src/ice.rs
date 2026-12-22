@@ -341,7 +341,7 @@ impl Sim {
             } else {
                 let past = pasts.entry(until.to_bits()).or_insert_with(|| self.world.past_since(until));
                 let air = past.over_water(p.as_vec3());
-                let open = self.world.open_to_sun(p);
+                let open = f32::from(!self.world.has_roof(p));
                 let into = |air, sun| self.heat_into_ice(p, Some((air, sun * open))).max(0.0);
                 air.heat(into)
             };

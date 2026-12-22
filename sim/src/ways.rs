@@ -1,7 +1,7 @@
 //! Where in the whole world animals can go: what's land to those that walk, and water to those that swim.
 //!
 //! It's known by chunk. At first that's a guess from the seed: big lakes and the ocean for each square of 4 by 4 chunks, and
-//! then rivers and the lakes and ponds that they go through. Rivers are too narrow to stop anyone who walks. Chunks that
+//! then rivers and the lakes and ponds that they go through. Only the widest rivers stop those who walk. Chunks that
 //! were generated are looked at instead, and those that were changed are again when they're evicted, so what players build
 //! and dig counts. Loaded ones aren't kept up to date: the animals there are real, and find out for themselves.
 //!

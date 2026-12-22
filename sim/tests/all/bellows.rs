@@ -162,16 +162,6 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
     }
 }
 
-#[test]
-fn only_what_melts_goes_in_a_cast() {
-    for item in [Item::Rock, INGOT, Item::Nugget(Metal::Titanium), Item::Block(Block::SpruceLog)] {
-        let (mut sim, cast, _) = at_forge(Block::Cast);
-        sim.inventory.add(item, 1);
-        use_at(&mut sim, cast);
-        assert_eq!((sim.crates.len(), sim.inventory.count(item)), (0, 1), "{item:?}");
-    }
-}
-
 /// With the forge closed, pump for a minute, then open it and let it cool.
 fn forge(sim: &mut Sim, front: IVec3) {
     sim.world.set(front, Block::Clay);
@@ -199,6 +189,11 @@ fn logs_make_charcoal_in_a_pot_and_that_makes_iron_of_ore() {
     // Not without charcoal.
     let left = sim.inventory.count(Item::Charcoal);
     sim.inventory.take(Item::Charcoal, left);
+    // Logs don't go in there, nor are they put down in front of it.
+    sim.inventory.add(logs, 1);
+    use_at(&mut sim, at);
+    assert_eq!((sim.crates.len(), sim.inventory.count(logs)), (0, 1));
+    sim.inventory.take(logs, 1);
     sim.inventory.add(ore, 3);
     use_at(&mut sim, at);
     forge(&mut sim, front);

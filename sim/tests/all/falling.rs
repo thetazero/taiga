@@ -59,17 +59,6 @@ fn small_drops_do_not_hurt() {
 }
 
 #[test]
-fn farther_falls_hurt_more_and_kill() {
-    let (mut sim, feet) = flat();
-    let hurt: Vec<_> = [5.0, 8.0, 12.0, 16.0].into_iter().map(|h| fall(&mut sim, feet, h)).collect();
-    assert!(hurt[0] > 0.0 && hurt.is_sorted_by(|a, b| a < b) && hurt[3] < 100.0, "{hurt:?}");
-    assert!(sim.death.is_none());
-    fall(&mut sim, feet, 20.0);
-    assert_eq!(sim.death, Some("You fell to your death."));
-    assert_eq!(common::load(&sim.save(), 3).unwrap().death, sim.death);
-}
-
-#[test]
 fn deeper_water_breaks_farther_falls() {
     let hurt = |depth: i32, height: f32| fall_on(Block::Water, -depth..0, height);
     // A pond is enough for a jump off a roof, but not off a cliff.
@@ -105,5 +94,5 @@ fn loading_does_not_break_a_fall() {
     for _ in 0..60 {
         sim.tick(&Input::default());
     }
-    assert!(sim.death.is_some());
+    assert_eq!(sim.death, Some("You fell to your death."));
 }

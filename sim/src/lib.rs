@@ -89,7 +89,6 @@ pub mod nests;
 pub(crate) mod net;
 pub mod news;
 pub mod noise;
-pub mod originals;
 pub mod overview;
 mod paths;
 pub mod places;
@@ -176,7 +175,6 @@ pub use item::{
 pub use land::Land;
 pub use metal::{Metal, Tool};
 pub use milk::Vessel;
-pub use originals::Originals;
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;

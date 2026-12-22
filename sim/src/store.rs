@@ -1,11 +1,15 @@
 //! The file that a saved world is in. It's a database, so that a save is all or nothing: whatever happens while it's
 //! written, what's in the file is all from that save, or all from the one before.
 
-use crate::save::{Chunk, SavedLand, State, Summary, from_bytes, to_bytes};
+use crate::save::{State, Summary, check_version, from_bytes, to_bytes};
 use crate::skies;
 use crate::worlds::RELEASE;
-use crate::{ChunkPos, Originals, Save, Snapshot, day};
-use redb::{Database, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable, TableDefinition, TableError};
+use crate::{Save, Snapshot, day};
+use redb::{
+    AccessGuard, Database, DatabaseError, ReadOnlyDatabase, ReadTransaction, ReadableDatabase, ReadableTable,
+    StorageError, TableDefinition,
+};
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -13,8 +17,6 @@ type Table<K> = TableDefinition<'static, K, &'static [u8]>;
 
 const WORLD: Table<&str> = TableDefinition::new("world");
 const CHUNKS: Table<(i32, i32)> = TableDefinition::new("chunks");
-/// How land was generated, in older saves.
-const LAND: Table<(i32, i32)> = TableDefinition::new("land");
 /// By the step, counted around: each takes the place of the oldest.
 const AIR: Table<u32> = TableDefinition::new("air");
 /// In `WORLD`.
@@ -36,7 +38,7 @@ impl Store {
     pub fn create(path: &Path, snapshot: &Snapshot) -> Result<Self, String> {
         let unfinished = path.with_extension("unfinished");
         match std::fs::remove_file(&unfinished) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(text(error)),
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(text(error)),
             _ => {}
         }
         Self(Database::create(&unfinished).map_err(text)?).write(snapshot)?;
@@ -45,7 +47,13 @@ impl Store {
     }
 
     pub fn open(path: &Path) -> Result<Self, String> {
-        Ok(Self(Database::builder().set_cache_size(CACHE).open(path).map_err(text)?))
+        let file = Database::builder().set_cache_size(CACHE).open(path).map_err(|error| match error {
+            DatabaseError::Storage(StorageError::Io(error)) if error.kind() == ErrorKind::InvalidData => {
+                "it isn't a world that this version of the game can open".into()
+            }
+            error => text(error),
+        });
+        Ok(Self(file?))
     }
 
     /// Returns once it's on the disk, and would be there even after a power cut.
@@ -53,7 +61,7 @@ impl Store {
         let saved_at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |t| t.as_secs());
         let summary = Summary { day: day(snapshot.state.time), saved_at, release: RELEASE.into() };
         let write = self.0.begin_write().map_err(text)?;
-        let had_land = {
+        {
             let mut world = write.open_table(WORLD).map_err(text)?;
             world.insert(STATE, &to_bytes(&snapshot.state)?[..]).map_err(text)?;
             world.insert(SUMMARY, &to_bytes(&summary)?[..]).map_err(text)?;
@@ -78,15 +86,8 @@ impl Store {
                     None => chunks.remove(pos).map_err(text)?,
                 };
             }
-            // Once a world that had it is saved, it's all in the chunks.
-            write.delete_table(LAND).map_err(text)?
-        };
-        write.commit().map_err(text)?;
-        if had_land {
-            // Give back the room that took.
-            self.0.compact().map_err(text)?;
         }
-        Ok(())
+        write.commit().map_err(text)
     }
 
     /// Read what's in a file, without changing it, unless it wasn't closed.
@@ -116,43 +117,33 @@ impl Store {
         Self::read(path, |file| Self::get::<State>(file, STATE)).map(|state| state.seed)
     }
 
+    /// Whether this version of the game can load it.
+    pub fn check(path: &Path) -> Result<(), String> {
+        Self::read(path, |file| check_version(Self::get::<State>(file, STATE)?.version))
+    }
+
     /// Copy a file while nobody can write to it.
     pub fn copy(from: &Path, to: &Path) -> Result<(), String> {
         Self::read(from, |_| std::fs::copy(from, to).map(drop).map_err(text))
     }
 
-    /// Older saves also have how land was generated.
-    pub fn load(path: &Path) -> Result<(Save, Originals), String> {
-        fn all<T: serde::de::DeserializeOwned>(
-            file: &ReadTransaction,
-            table: Table<(i32, i32)>,
-        ) -> Result<Vec<((i32, i32), T)>, String> {
-            let table = match file.open_table(table) {
-                Err(TableError::TableDoesNotExist(_)) => return Ok(Vec::new()),
-                table => table.map_err(text)?,
-            };
-            let each = table.iter().map_err(text)?.map(|entry| {
-                let (pos, bytes) = entry.map_err(text)?;
-                Ok((pos.value(), from_bytes(bytes.value())?))
-            });
-            each.collect()
-        }
+    pub fn load(path: &Path) -> Result<Save, String> {
         Self::read(path, |file| {
             let state: State = Self::get(file, STATE)?;
-            let land = all::<SavedLand>(file, LAND)?.into_iter().map(|((x, z), l)| (ChunkPos::new(x, z), l.packed));
-            let land = Originals::saved(state.seed, land);
-            let chunks = all::<Chunk>(file, CHUNKS)?.into_iter().collect();
-            // Older saves have none of this.
-            let air = match file.open_table(AIR) {
-                Ok(table) => {
-                    let each = table.iter().map_err(text)?.map(|entry| from_bytes(entry.map_err(text)?.1.value()));
-                    each.collect::<Result<_, String>>()?
-                }
-                Err(TableError::TableDoesNotExist(_)) => Vec::new(),
-                Err(error) => return Err(text(error)),
+            // The rest may not even be there.
+            check_version(state.version)?;
+            let each = |entry: Result<_, _>| {
+                let (pos, bytes): (AccessGuard<(i32, i32)>, AccessGuard<&[u8]>) = entry.map_err(text)?;
+                Ok((pos.value(), from_bytes(bytes.value())?))
             };
+            let chunks = file.open_table(CHUNKS).map_err(text)?;
+            let chunks = chunks.iter().map_err(text)?.map(each);
+            let chunks = chunks.collect::<Result<_, String>>()?;
+            let air = file.open_table(AIR).map_err(text)?;
+            let air = air.iter().map_err(text)?.map(|entry| from_bytes(entry.map_err(text)?.1.value()));
+            let air = air.collect::<Result<_, String>>()?;
             let (weather, cover) = (Self::get_any(file, WEATHER)?, Self::get_any(file, COVER)?);
-            Ok((Save { state, chunks, air, weather, cover }, land))
+            Ok(Save { state, chunks, air, weather, cover })
         })
     }
 }

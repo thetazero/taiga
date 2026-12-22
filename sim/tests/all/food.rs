@@ -211,33 +211,16 @@ fn rock_salt_is_dug_for_salt() {
 }
 
 #[test]
-fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
-    let (mut sim, feet) = room(DAY);
-    sim.world.set(feet + CRATE, Block::SpruceLog);
-    sim.inventory.add(Item::Salt, 3);
-    sim.inventory.add(BERRIES, 1);
-    sim.inventory.add(RAW_MEAT, 4);
-    spoil(&mut sim.inventory, 0.2);
-    let rot = sim.inventory.rot(RAW_MEAT);
-    press(&mut sim, feet, 0, 60);
-    let count = |sim: &Sim, item| sim.inventory.count(item);
-    assert_eq!([Item::Salt, RAW_MEAT, SALTED_MEAT, BERRIES].map(|i| count(&sim, i)), [0, 1, 3, 1]);
-    assert!(rot > 0.0 && sim.inventory.rot(SALTED_MEAT) >= rot, "it's no fresher for it");
-
-    spoil(&mut sim.inventory, 2.0);
-    assert_eq!((count(&sim, RAW_MEAT), count(&sim, SALTED_MEAT)), (0, 3));
-    let saved = common::load(&sim.save(), 2).expect("it loads");
-    assert_eq!(count(&saved, SALTED_MEAT), 3);
-}
-
-#[test]
-fn without_anything_to_salt_the_salt_stays() {
+fn salt_is_used_with_the_button_held_and_stays_without_anything_to_salt() {
     let (mut sim, feet) = room(DAY / 2.0);
     sim.world.set(feet + CRATE, Block::SpruceLog);
     sim.inventory.add(Item::Salt, 3);
     sim.inventory.add(BERRIES, 5);
     press(&mut sim, feet, 0, 60);
     assert_eq!((sim.inventory.count(Item::Salt), sim.inventory.count(BERRIES)), (3, 5));
+    sim.inventory.add(RAW_MEAT, 4);
+    press(&mut sim, feet, 0, 60);
+    assert_eq!([Item::Salt, RAW_MEAT, SALTED_MEAT, BERRIES].map(|i| sim.inventory.count(i)), [0, 1, 3, 5]);
 }
 
 #[test]

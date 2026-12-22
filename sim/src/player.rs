@@ -225,10 +225,14 @@ impl Player {
 
     /// Whether they're standing in a lit fire, or right on top of one. Brushing past its edge is fine.
     pub(crate) fn in_fire(&self, world: &World) -> bool {
+        self.burned_from().any(|p| world.block(p.x, p.y, p.z).is_some_and(|b| b.fire() > 0.0))
+    }
+
+    /// The cells that a fire burns them from.
+    fn burned_from(&self) -> impl Iterator<Item = IVec3> {
         let (body, edge) = (self.body(), Vec3::new(FIRE_EDGE, 0.0, FIRE_EDGE));
         let (lo, hi) = body.cells_within(edge - Vec3::Y * 0.1, -edge);
-        let mut columns = columns_between(lo, hi);
-        columns.any(|(x, z)| (lo.y..=hi.y).any(|y| world.block(x, y, z).is_some_and(|b| b.fire() > 0.0)))
+        columns_between(lo, hi).flat_map(move |(x, z)| (lo.y..=hi.y).map(move |y| IVec3::new(x, y, z)))
     }
 
     /// The loose snow under the player's feet, and how many layers it is.
@@ -540,6 +544,15 @@ mod tests {
             world.set(IVec3::new(x, floor - 1, z), Block::Stone);
         }
         (world, Player::at(Vec3::new(0.5, floor as f32, 0.5)), floor as f32)
+    }
+
+    #[test]
+    fn standing_next_to_a_lit_fire_does_not_hurt() {
+        // Where they stand, from the corner of the fire's cell.
+        for (x, burns) in [(0.5, true), (1.15, false), (1.5, false), (-0.15, false)] {
+            let player = Player::at(Vec3::new(x, 0.01, 0.5));
+            assert_eq!(player.burned_from().any(|p| p == IVec3::ZERO), burns, "{x}");
+        }
     }
 
     #[test]

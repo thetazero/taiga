@@ -119,6 +119,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn farther_falls_hurt_more_and_kill() {
+        let hurt = [5.0, 8.0, 12.0, 16.0, 20.0].map(fall_damage);
+        assert!(hurt[0] > 0.0 && hurt.is_sorted_by(|a, b| a < b), "{hurt:?}");
+        let health = Vitals::default().health;
+        assert!(hurt[3] < health && hurt[4] >= health, "{hurt:?}");
+        assert_eq!(death_named(FELL), FELL, "it's saved by its name");
+    }
+
+    #[test]
     fn warmth_comes_and_goes_at_one_rate() {
         for (felt, seconds) in [(-30.0, -70.0), (-15.0, -120.0), (0.0, -420.0), (12.0, 420.0), (24.0, 140.0)] {
             let takes = 100.0 / warming(felt, 1.0);

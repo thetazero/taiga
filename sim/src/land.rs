@@ -9,7 +9,7 @@ use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
-use crate::rivers::{Deep, Meanwhile, Spring};
+use crate::rivers::{Deep, Meanwhile, STANDS, Spring};
 use crate::rock;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
@@ -284,7 +284,7 @@ fn species(log: Block, ground: Block) -> Option<Species> {
 pub(crate) struct Reader<'a>(pub &'a [u8]);
 
 impl<'a> Reader<'a> {
-    pub fn bytes(&mut self, count: usize) -> Option<&'a [u8]> {
+    fn bytes(&mut self, count: usize) -> Option<&'a [u8]> {
         let (bytes, rest) = self.0.split_at_checked(count)?;
         self.0 = rest;
         Some(bytes)
@@ -292,18 +292,6 @@ impl<'a> Reader<'a> {
 
     fn u8(&mut self) -> Option<u8> {
         Some(self.bytes(1)?[0])
-    }
-
-    fn u16(&mut self) -> Option<u16> {
-        Some(u16::from_le_bytes(self.bytes(2)?.try_into().ok()?))
-    }
-
-    pub fn u32(&mut self) -> Option<u32> {
-        Some(u32::from_le_bytes(self.bytes(4)?.try_into().ok()?))
-    }
-
-    pub fn i32(&mut self) -> Option<i32> {
-        Some(self.u32()? as i32)
     }
 
     fn names(&mut self) -> Option<Vec<Block>> {
@@ -315,16 +303,7 @@ impl<'a> Reader<'a> {
         };
         (0..count).map(name).collect()
     }
-
-    pub fn dens(&mut self) -> Option<Vec<Vec<IVec3>>> {
-        (0..self.u8()?)
-            .map(|_| (0..self.u16()?).map(|_| Some(IVec3::new(self.i32()?, self.i32()?, self.i32()?))).collect())
-            .collect()
-    }
 }
-
-/// How high the world used to be.
-const OLD_HEIGHT: usize = 256;
 
 /// So many of the same thing, by its number.
 fn pack_run(number: u8, count: usize, out: &mut Vec<u8>) {
@@ -337,11 +316,10 @@ fn pack_bytes(all: &[u8], out: &mut Vec<u8>) {
     all.chunk_by(|a, b| a == b).for_each(|run| pack_run(run[0], run.len(), out));
 }
 
-/// A chunk in a lot less memory. First how many ways into caves follow, which were kept here once, then the names of the
-/// blocks that are in it, the levels of water, and runs of the same block. Last, if any of the levels doesn't fit a byte,
+/// A chunk in a lot less memory. First the names of the blocks that are in it, then the levels of water, and runs of the same block. Last, if any of the levels doesn't fit a byte,
 /// how often that overflows.
 pub(crate) fn pack(chunk: &Chunk) -> Vec<u8> {
-    let mut out = vec![0];
+    let mut out = Vec::new();
     let mut numbers: HashMap<Block, u8> = HashMap::default();
     let mut names = Vec::new();
     let mut runs = Vec::new();
@@ -369,14 +347,13 @@ pub(crate) fn pack(chunk: &Chunk) -> Vec<u8> {
 /// The blocks that are in a chunk that was packed.
 pub(crate) fn blocks_in(packed: &[u8]) -> Option<Vec<Block>> {
     let mut read = Reader(packed);
-    read.dens()?;
     read.names()
 }
 
 pub(crate) fn unpack(packed: &[u8]) -> Option<Chunk> {
     fn runs<T: Copy>(read: &mut Reader, len: usize, of: impl Fn(u8) -> Option<T>) -> Option<Vec<T>> {
         let mut all = Vec::with_capacity(len);
-        // Land from before the world was higher ends early.
+        // The last of them may be left out.
         while all.len() < len && !read.0.is_empty() {
             let (what, count) = (of(read.u8()?)?, usize::from(read.u8()?) + 1);
             all.extend(std::iter::repeat_n(what, count));
@@ -384,16 +361,11 @@ pub(crate) fn unpack(packed: &[u8]) -> Option<Chunk> {
         (all.len() <= len).then_some(all)
     }
     let mut read = Reader(packed);
-    read.dens()?;
     let names = read.names()?;
     let columns = (SIZE * SIZE) as usize;
     let low = runs(&mut read, columns, Some)?;
-    let mut blocks = runs(&mut read, columns * HEIGHT as usize, |i| names.get(usize::from(i)).copied())?;
+    let blocks = runs(&mut read, columns * HEIGHT as usize, |i| names.get(usize::from(i)).copied())?;
     let mut high = runs(&mut read, columns, Some)?;
-    if blocks.len() == columns * OLD_HEIGHT {
-        let sky = [Block::Air; HEIGHT as usize - OLD_HEIGHT];
-        blocks = blocks.chunks(OLD_HEIGHT).flat_map(|column| [column, &sky]).flatten().copied().collect();
-    }
     if high.is_empty() {
         high = vec![0; columns];
     }
@@ -631,13 +603,18 @@ impl Land {
     pub(crate) fn planned_rivers(&self, pos: ChunkPos, chunk: &Chunk) -> (Borders, Within) {
         let pos = wrap_chunk(pos);
         let runs = self.terrain.runs_near(pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2, SIZE);
-        (currents::planned(pos, &runs, |x, z| chunk.level(x, z)), currents::planned_within(pos, &runs))
+        let water = |x: i32, z: i32| {
+            let y = chunk.level(x, z);
+            let deep = chunk.column(x, z).iter().take(y as usize + 1).rev().take_while(|b| b.is_wet()).count();
+            (deep > 0).then(|| (y, (deep - 1) as f32 + STANDS))
+        };
+        (currents::planned(pos, &runs, water), currents::planned_within(pos, &runs))
     }
 
     /// How much warmer the water in each column of a square usually is than other water, as in `Terrain::warm_in`.
     pub(crate) fn warm_in(&self, corner: (i32, i32), width: i32) -> Vec<f32> {
         let (warm, springs) = self.terrain.warm_in(corner, width);
-        // Land from before there were hot springs has others instead.
+        // The springs may not be there, as when they were dug away.
         let is_cold = |s: &Spring| {
             let pos = ChunkPos::of_block(s.x, s.z);
             let is_it = |(p, block): &(IVec3, Block)| (p.x, p.z) == (s.x, s.z) && *block == s.tier.block();
@@ -690,10 +667,8 @@ impl Land {
 mod tests {
     use super::*;
     use crate::animals::Random;
-    use crate::chunk::all_columns;
     use crate::chunk_manager::generated_for_a_test;
     use crate::fish;
-    use crate::generate::WATER_LEVEL;
     use crate::torus::AROUND;
     use crate::{Point, Sim, World, made};
 
@@ -781,27 +756,15 @@ mod tests {
         assert_eq!(tell(&[c], 9), [(a, true)]);
     }
 
-    /// Land from when the world was 256 blocks high has more sky now.
     #[test]
-    fn old_land_and_high_water_load() {
+    fn chunks_are_the_same_after_packing_with_high_water_too() {
         let mut chunk = generated_for_a_test(1, ChunkPos::new(0, 0));
-        let mut old = vec![0, 2];
-        for name in [Block::Stone.name(), Block::Air.name()] {
-            old.push(name.len() as u8);
-            old.extend(name.as_bytes());
-        }
-        old.extend([WATER_LEVEL as u8, 255]);
-        (0..SIZE * SIZE).for_each(|i| old.extend([0, i as u8 / 2, 1, 254 - i as u8 / 2]));
-        let loaded = unpack(&old).unwrap();
-        for (x, z) in all_columns() {
-            assert_eq!((loaded.top(x, z), loaded.level(x, z)), ((x * SIZE + z) / 2, WATER_LEVEL));
-        }
-        assert!(unpack(&old[..old.len() - 2]).is_none());
-
         chunk.set(3, 400, 5, Block::Water);
         let loaded = unpack(&pack(&chunk)).unwrap();
         assert!(loaded.runs() == chunk.runs() && loaded.levels() == chunk.levels());
         assert_eq!(loaded.level(3, 5), 400);
+        let packed = pack(&chunk);
+        assert!(unpack(&packed[..packed.len() - 1]).is_none());
     }
 
     #[test]
