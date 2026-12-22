@@ -7,7 +7,7 @@
 use super::fares::Fares;
 use super::herds::Herd;
 use super::kinds::{FOOD, Food, Goes, KINDS};
-use super::{CHUNKS, Regions, SIDE, STEPS, chunk, herds, index};
+use super::{CHUNKS, Regions, STEPS, chunk, herds, index};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
@@ -323,15 +323,8 @@ impl Regions {
 
     /// Everywhere that ice dragons find some.
     pub(crate) fn grounds(&self) -> Vec<Ground> {
-        let grounds = (0..self.all.len()).map(|i| Ground { at: self.middle_of(i), dense: self.game(i) });
+        let grounds = (0..self.all.len()).map(|i| Ground { at: self.all[i].middle(), dense: self.game(i) });
         grounds.filter(|g| g.dense > 0.0).collect()
-    }
-
-    /// The middle of the square that a region is in.
-    fn middle_of(&self, region: usize) -> Flat {
-        let (square, squares) = (self.all[region].square as i32, CHUNKS / SIDE);
-        let middle = |v: i32| ((v * SIDE + SIDE / 2) * SIZE) as f32;
-        Flat::new(middle(square % squares), middle(square / squares))
     }
 
     /// The regions with any of it in the square around a place.

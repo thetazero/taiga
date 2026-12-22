@@ -1,7 +1,9 @@
 //! Cold hurts animals, wild and tame: where it's colder than its kind endures, one gets weaker, and dies if it stays
-//! there. It's as cold as the place where they are, so a burrow, deep snow, a shed or a fire help.
+//! there. It's as cold as the place where they are, so a burrow, deep snow, a shed or a fire help. On land that isn't loaded,
+//! where they're only numbers, some die by the same rule, unless their kind has somewhere to shelter.
 
 use crate::animals::{Animal, Kind, RESTLESS};
+use crate::ecology::HEALS;
 use crate::{DAY, Point, Sim, TICK, TICK_RATE};
 
 /// By how many degrees it has to be too cold to kill a healthy animal in a day.
@@ -16,6 +18,17 @@ impl Kind {
     /// Whether it goes somewhere warmer when it's too cold for it.
     fn shelters(self) -> bool {
         self.sleeps_in_burrow(false) || self == Kind::Grouse
+    }
+
+    /// Whether those that are only numbers sit out the cold somewhere: in a burrow, a den, a lodge, snow, or under the ice.
+    fn sits_out_cold(self) -> bool {
+        self.shelters() || self.digs_holes() || self.has_lodge() || self.swims()
+    }
+
+    /// How many of those that are only numbers die of cold in some days where it's this warm, 0 to 1: as much as a real one
+    /// would lose of its health, and not heal meanwhile.
+    pub(crate) fn freezes(self, temperature: f32, days: f32) -> f32 {
+        if self.sits_out_cold() { 0.0 } else { (self.loses_to_cold(temperature, days) - HEALS * days).clamp(0.0, 1.0) }
     }
 
     /// Whether it stays in its shelter when it's this warm outside.
@@ -66,6 +79,19 @@ impl Sim {
 mod tests {
     use super::*;
     use glam::Vec3;
+
+    #[test]
+    fn those_far_away_freeze_below_what_they_stand_unless_they_shelter() {
+        for kind in [Kind::Deer, Kind::Wolf, Kind::Goose, Kind::Robin, Kind::Eagle] {
+            let stands = kind.species().stands;
+            assert_eq!(kind.freezes(stands - HEALS * FREEZES, 1.0), 0.0, "{kind:?} heals as fast");
+            assert!((kind.freezes(stands - FREEZES, 1.0) - (1.0 - HEALS)).abs() < 1e-5, "{kind:?}");
+            assert_eq!(kind.freezes(-200.0, 10.0), 1.0, "{kind:?}");
+        }
+        for kind in [Kind::Hare, Kind::Rat, Kind::Bear, Kind::Beaver, Kind::Grouse, Kind::Perch] {
+            assert_eq!(kind.freezes(-200.0, 10.0), 0.0, "{kind:?}");
+        }
+    }
 
     #[test]
     fn cold_weakens_and_then_kills_wild_and_tame_ones_near_players() {

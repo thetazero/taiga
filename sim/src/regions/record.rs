@@ -60,7 +60,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     println!("{} regions, after {:.1} s", world.all.len(), start.elapsed().as_secs_f32());
     let start = Instant::now();
     let mut populations = table(folder, "populations.csv", "day,animal,count,regions")?;
-    let mut changes = table(folder, "changes.csv", "day,row,animal,count,grew,starved,eaten")?;
+    let mut changes = table(folder, "changes.csv", "day,row,animal,count,grew,starved,eaten,froze")?;
     let mut herds = table(folder, "herds.csv", "day,animal,herd,size,x,z,chunks,feeds,could,hunted")?;
     let mut year = vec![Tally::none(); BANDS];
     let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
@@ -85,9 +85,13 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
         for (band, counts) in counts.iter().enumerate() {
             let today = std::mem::replace(&mut world.tallies[band], Tally::none());
             for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| counts[*k] > 0.0) {
-                let (grew, starved, eaten) = (today.grew[k], today.starved[k], today.eaten(k));
+                let (grew, starved, eaten, froze) = (today.grew[k], today.starved[k], today.eaten(k), today.froze[k]);
                 let row = band * BAND;
-                writeln!(changes, "{day},{row},{},{:.0},{grew:.1},{starved:.1},{eaten:.1}", kind.name, counts[k])?;
+                writeln!(
+                    changes,
+                    "{day},{row},{},{:.0},{grew:.1},{starved:.1},{eaten:.1},{froze:.1}",
+                    kind.name, counts[k]
+                )?;
             }
             year[band].add(&today);
         }

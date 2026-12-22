@@ -8,6 +8,7 @@
 //!
 //! - eaten = how well it eats that × how much of that there is per chunk × how many eat it, but no more than they can
 //! - animals change by: how much of it they keep × kcal eaten / kcal in one − how fast they die without food − those that are eaten
+//!   − those that freeze, by the same rule as real ones: see `cold`
 //! - food sources change by: growth × (1 − how full they are) − what's eaten
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
 //!
@@ -32,10 +33,11 @@ pub use kinds::{FOODS, KINDS, Kind};
 use crate::animals::Random;
 use crate::background::spawn_in;
 use crate::chunk::{ChunkPos, SIZE};
-use crate::climate::{Weather, YEAR, latitude_warmth};
+use crate::climate::{Weather, YEAR, day_of_year, latitude_warmth};
+use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
-use crate::{DAY, Land};
+use crate::{DAY, Flat, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -105,6 +107,8 @@ pub struct Regions {
     pub herds: Vec<herds::Herd>,
     next_tag: u32,
     random: Random,
+    /// What the weather is by, if it isn't told.
+    seed: u32,
     pub day: usize,
     /// How many steps passed while it was played.
     steps: usize,
@@ -128,11 +132,13 @@ struct Tally {
     /// aren't in that.
     grew: [f64; KINDS.len()],
     starved: [f64; KINDS.len()],
+    froze: [f64; KINDS.len()],
 }
 
 impl Tally {
     fn none() -> Self {
-        Self { ate: vec![[0.0; ALL]; KINDS.len()], grew: [0.0; KINDS.len()], starved: [0.0; KINDS.len()] }
+        let none = [0.0; KINDS.len()];
+        Self { ate: vec![[0.0; ALL]; KINDS.len()], grew: none, starved: none, froze: none }
     }
 
     fn add(&mut self, other: &Self) {
@@ -140,6 +146,7 @@ impl Tally {
         self.ate.iter_mut().zip(&other.ate).for_each(|(to, from)| add(to, from));
         add(&mut self.grew, &other.grew);
         add(&mut self.starved, &other.starved);
+        add(&mut self.froze, &other.froze);
     }
 
     /// How many of a kind were eaten.
@@ -248,7 +255,7 @@ impl Regions {
     fn settled(seed: u32, survey: lie::Survey) -> Self {
         let (fits, big) = (lie::fits(&survey), lie::big_waters(&survey));
         let mut regions = Self::of(survey.ways, fits);
-        regions.random = Random(seed.wrapping_mul(0x9E37_79B9));
+        (regions.random, regions.seed) = (Random(seed.wrapping_mul(0x9E37_79B9)), seed);
         let grows: Vec<f32> = regions.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect();
         for region in &mut regions.all {
             region.settle(grows[region.row()]);
@@ -287,6 +294,7 @@ impl Regions {
             herds: Vec::new(),
             next_tag: 0,
             random: Random(1),
+            seed: 1,
             day: 0,
             steps: 0,
             real: HashSet::default(),
@@ -483,15 +491,17 @@ impl Regions {
 
     /// Let a day pass.
     pub fn pass(&mut self) {
-        let day = self.day % YEAR_DAYS;
-        (0..STEPS).for_each(|_| self.live(day));
+        for step in 0..STEPS {
+            let time = (self.day as f64 + step as f64 / STEPS as f64) * DAY;
+            self.live(&Weather::new(self.seed, time));
+        }
         self.end_day();
     }
 
-    /// What it takes to work out what happens in one of the `STEPS` of a day, up to this time. That takes a while, so it's
+    /// What it takes to work out what happens in one of the `STEPS` of a day, in this weather. That takes a while, so it's
     /// done elsewhere, and what becomes of it is for `pass_step`.
-    pub(crate) fn next_step(&self, time: f64) -> Step {
-        Step { time, all: self.all_out(), grows: self.grows.clone() }
+    pub(crate) fn next_step(&self, weather: Weather) -> Step {
+        Step { weather, all: self.all_out(), grows: self.grows.clone() }
     }
 
     /// Let that step pass. What real animals did since it was begun counts too.
@@ -518,16 +528,16 @@ impl Regions {
         self.move_herds();
     }
 
-    /// What happens in a step, on a day of the year.
-    fn live(&mut self, day: usize) {
-        let tallies = live(&mut self.all, &self.grows, day);
+    /// What happens in a step in this weather.
+    fn live(&mut self, weather: &Weather) {
+        let tallies = live(&mut self.all, &self.grows, weather);
         tallies.iter().for_each(|some| self.tallies.iter_mut().zip(some).for_each(|(all, some)| all.add(some)));
     }
 }
 
 /// One of the `STEPS` of a day that's about to pass.
 pub(crate) struct Step {
-    time: f64,
+    weather: Weather,
     /// As they are before it.
     all: Vec<Region>,
     grows: Vec<[f32; YEAR_DAYS]>,
@@ -543,19 +553,20 @@ pub(crate) struct Passed {
 impl Step {
     pub fn work_out(mut self) -> Passed {
         let before: Vec<_> = self.all.iter().map(|r| r.has).collect();
-        live(&mut self.all, &self.grows, (self.time.rem_euclid(YEAR) / DAY) as usize % YEAR_DAYS);
+        live(&mut self.all, &self.grows, &self.weather);
         let more = self.all.iter().zip(&before).map(|(region, before)| {
             // Fish are only noted on land while those there eat them.
             let is_there = |what: usize| what < FOOD || region.suits(what - FOOD);
             std::array::from_fn(|what| if is_there(what) { region.has[what] - before[what] } else { 0.0 })
         });
-        Passed { time: self.time, more: more.collect() }
+        Passed { time: self.weather.time, more: more.collect() }
     }
 }
 
-/// What happens in all regions in a step, on a day of the year, given how well things grow. What each of some threads
-/// tallied is returned.
-fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], day: usize) -> Vec<Vec<Tally>> {
+/// What happens in all regions in a step in this weather, given how well things grow. What each of some threads tallied is
+/// returned.
+fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], weather: &Weather) -> Vec<Vec<Tally>> {
+    let day = day_of_year(weather.time) as usize % YEAR_DAYS;
     fish_from_land(all, false);
     let threads = all.len().div_ceil(THREADS).max(1);
     let tallies: Vec<_> = std::thread::scope(|scope| {
@@ -563,7 +574,9 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], day: usize) -> Vec<Vec<T
             spawn_in(scope, move || {
                 let mut tallies = vec![Tally::none(); BANDS];
                 for region in some {
-                    region.pass(grows[region.row()][day], &mut tallies[region.row() / BAND]);
+                    let tally = &mut tallies[region.row() / BAND];
+                    region.pass(grows[region.row()][day], tally);
+                    region.freeze(weather.outdoors(region.middle().with_y(WATER_LEVEL as f32)), tally);
                 }
                 tallies
             })
@@ -671,6 +684,22 @@ impl Region {
             let most = self.ways(k).iter().map(|b| share(*b)).sum::<f32>().max(1.0);
             let leave = |b: &(u32, u32)| (from, b.0 as usize, FOOD + k, self.count(k) * share(*b) / most);
             go.extend(self.ways(k).iter().map(leave).filter(|x| x.3 > 0.0));
+        }
+    }
+
+    /// The middle of the square that it's in.
+    fn middle(&self) -> Flat {
+        let (square, squares) = (self.square as i32, CHUNKS / SIDE);
+        let middle = |v: i32| ((v * SIDE + SIDE / 2) * SIZE) as f32;
+        Flat::new(middle(square % squares), middle(square / squares))
+    }
+
+    /// Some freeze in a step, if it's this warm here.
+    fn freeze(&mut self, temperature: f32, tally: &mut Tally) {
+        for (k, kind) in real::REAL.iter().enumerate() {
+            let froze = if self.suits(k) { self.count(k) * kind.freezes(temperature, STEP) } else { 0.0 };
+            self.set_count(k, self.count(k) - froze);
+            tally.froze[k] += f64::from(froze);
         }
     }
 
@@ -849,6 +878,19 @@ mod tests {
     }
 
     #[test]
+    fn only_those_without_shelter_freeze_far_away() {
+        let mut here = region(false);
+        [DEER, HARE, WOLF].into_iter().for_each(|kind| here.set_count(kind, 100.0));
+        let mut tally = Tally::none();
+        here.freeze(-20.0, &mut tally);
+        assert_eq!([DEER, HARE, WOLF].map(|kind| here.count(kind)), [100.0; 3]);
+        here.freeze(-47.0, &mut tally);
+        let left = [DEER, HARE, WOLF].map(|kind| here.count(kind));
+        assert!(left[0] < 97.0 && left[1..] == [100.0; 2], "wolves stand more, and hares have burrows: {left:?}");
+        assert!((tally.froze[DEER] - f64::from(100.0 - left[0])).abs() < 1e-3);
+    }
+
+    #[test]
     fn what_became_of_animals_adds_up() {
         let mut here = region(false);
         here.set_count(HARE, 200.0);
@@ -968,8 +1010,9 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         world.all[7].set_count(HARE, 50.0);
         let mut other = world.clone();
-        let passed = world.next_step(DAY).work_out();
-        other.live(1);
+        let weather = Weather::new(1, DAY);
+        let passed = world.next_step(weather.clone()).work_out();
+        other.live(&weather);
         // Without that, it's as if it had been done at once.
         let mut same = world.clone();
         same.pass_step(&passed);

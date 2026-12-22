@@ -21,8 +21,8 @@ from matplotlib.colors import LinearSegmentedColormap, LogNorm
 
 BLUE, ORANGE, INK, DIM, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e4e4e4"
 RAMP = LinearSegmentedColormap.from_list("blue", ["#b6d5f8", "#6aabf1", "#257de0", "#1757ac", "#0a2a58"])
-# More of them, starved and eaten.
-GREW, STARVED, EATEN = "#6aabf1", "#c9ccd1", "#f47230"
+# More of them, starved, eaten and frozen.
+GREW, STARVED, EATEN, FROZE = "#6aabf1", "#c9ccd1", "#f47230", "#0a2a58"
 plt.rcParams.update({"font.family": "DejaVu Sans", "text.color": INK, "axes.labelcolor": DIM, "xtick.color": DIM,
                      "ytick.color": DIM, "axes.edgecolor": GRID, "font.size": 9})
 
@@ -196,7 +196,7 @@ def changes(folder, out, row=None):
     """Why there are more or fewer of each kind, by year."""
     rows = [r for r in table(folder, "changes") if row is None or int(r["row"]) == row]
     years = max(int(r["day"]) for r in rows) // 24 + 1
-    parts = ("grew", "starved", "eaten")
+    parts = ("grew", "starved", "eaten", "froze")
     sums = defaultdict(lambda: {part: np.zeros(years) for part in parts})
     counts = defaultdict(lambda: np.zeros(years * 24))
     for r in rows:
@@ -215,6 +215,7 @@ def changes(folder, out, row=None):
         ax.bar(x, by["grew"], 0.8, color=GREW)
         ax.bar(x, -by["starved"], 0.8, color=STARVED)
         ax.bar(x, -by["eaten"], 0.8, bottom=-by["starved"], color=EATEN)
+        ax.bar(x, -by["froze"], 0.8, bottom=-by["starved"] - by["eaten"], color=FROZE)
         ax.plot(np.arange(years * 24) / 24, count, color=INK, lw=1.2)
         ax.axhline(0, color=INK, lw=0.8)
         ax.set_title(name, loc="left", fontsize=10, weight="bold", pad=14)
@@ -229,8 +230,8 @@ def changes(folder, out, row=None):
         ax.set_xlim(0, years)
     where = "" if row is None else f" Only from {row} to {row + 9} squares south of the start."
     fig.suptitle("Why there are more or fewer, by year. Black line: how many there are." + where, x=0.01, ha="left", fontsize=12)
-    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (GREW, STARVED, EATEN)]
-    fig.legend(handles, ["had enough to eat: this many more", "starved", "eaten"], loc="upper right", ncols=3, frameon=False)
+    handles = [plt.Rectangle((0, 0), 1, 1, color=c) for c in (GREW, STARVED, EATEN, FROZE)]
+    fig.legend(handles, ["had enough to eat: this many more", "starved", "eaten", "froze"], loc="upper right", ncols=4, frameon=False)
     fig.tight_layout(rect=(0, 0, 1, 0.985))
     fig.savefig(out / ("changes.png" if row is None else f"changes-{row}.png"), dpi=110)
     plt.close(fig)

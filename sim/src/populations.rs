@@ -6,7 +6,7 @@
 use crate::animals::{Animal, Animals, Kind, TURNS_UP};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
-use crate::climate::{self, Season, season};
+use crate::climate::{self, Season, Weather, season};
 use crate::ecology::{Ecology, newcomer, unhatched};
 use crate::forage::{PLANTS, Plant};
 use crate::generate::WATER_LEVEL;
@@ -220,7 +220,8 @@ impl Populations {
 
     /// Let time pass on land that isn't loaded. A step only passes once it's worked out, some ticks later, unless it `waits`.
     /// Returns whether one did.
-    fn pass(&mut self, time: f64, animals: &Animals, waits: bool) -> bool {
+    fn pass(&mut self, weather: Weather, animals: &Animals, waits: bool) -> bool {
+        let time = weather.time;
         let Some(regions) = &mut self.regions else { return false };
         let last = self.time.get_or_insert(time);
         // As after loading an older save.
@@ -232,7 +233,7 @@ impl Populations {
             return false;
         }
         let job = self.step.take().unwrap_or_else(|| {
-            let next = regions.next_step(time);
+            let next = regions.next_step(weather);
             // It starts threads of its own.
             crate::background::lead("animals", move || next.work_out())
         });
@@ -390,7 +391,7 @@ impl Sim {
         if !self.world.waits && !cfg!(test) {
             self.populations.prepare(&self.world.chunks);
         }
-        let passed = self.populations.pass(self.time, &self.animals, self.world.waits);
+        let passed = self.populations.pass(self.weather(), &self.animals, self.world.waits);
         if passed || self.populations.passed != self.populations.time {
             self.populations.passed = self.populations.time;
             self.fare(passed);
@@ -1022,7 +1023,7 @@ mod tests {
                 sim.tick(&Input::default());
             }
             if last.is_some() && sim.populations.time != last {
-                nobody.pass_step(&nobody.next_step(sim.time).work_out());
+                nobody.pass_step(&nobody.next_step(sim.weather()).work_out());
             }
             last = sim.populations.time;
         }
@@ -1075,7 +1076,7 @@ mod tests {
         let mut last = sim.populations.time;
         let mut catch_up = |sim: &Sim, nobody: &mut Regions| {
             if last.is_some() && sim.populations.time != last {
-                nobody.pass_step(&nobody.next_step(sim.time).work_out());
+                nobody.pass_step(&nobody.next_step(sim.weather()).work_out());
             }
             last = sim.populations.time;
         };
