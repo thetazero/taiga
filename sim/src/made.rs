@@ -399,12 +399,6 @@ impl Terrain for Made {
         Vec::new()
     }
 
-    fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
-        let mut springs = springs();
-        springs.sort_by_key(|s| (s.x - x).pow(2) + (s.z - z).pow(2));
-        springs
-    }
-
     fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {
         let mut flow = 0;
         let run = |s: Stretch| {
@@ -530,12 +524,6 @@ impl Terrain for Around {
 
     fn nests(&self, _: i32, _: i32, _: i32) -> Vec<SpiderNest> {
         Vec::new()
-    }
-
-    fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
-        let by = laps(x, z);
-        let springs = Made.springs(x - by.x, z - by.y).into_iter();
-        springs.map(|s| s.moved(by)).collect()
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {

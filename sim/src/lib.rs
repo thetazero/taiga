@@ -66,7 +66,6 @@ pub mod hash;
 pub mod heading;
 pub mod heat;
 mod herding;
-pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
@@ -109,6 +108,7 @@ pub mod rock;
 pub mod rules;
 pub mod saplings;
 pub mod save;
+pub mod schematic;
 mod senses;
 pub mod server;
 pub mod shape;
@@ -167,7 +167,6 @@ pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use house::{House, Spot};
 pub use item::{
     ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
     LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
@@ -187,7 +186,7 @@ pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use point::{Flat, Point};
 pub use rules::Rules;
 pub use saplings::Stage;
-pub use save::{Save, Snapshot};
+pub use save::{Save, Schematic, Snapshot};
 pub use sleds::Sled;
 pub use sleep::{Sleep, sleep_eye};
 pub use sound::{Material, Noise, Sound};
@@ -229,7 +228,7 @@ pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
-/// What's somewhere in the world, like fires and crates, has to be moved along with houses in `house.rs`.
+/// What's somewhere in the world, like fires and crates, has to come along with schematics, in `schematic.rs`.
 pub struct Sim {
     pub world: World,
     /// Whose turn it is. What's their own is here: see `players`.

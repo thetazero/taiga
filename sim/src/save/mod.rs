@@ -65,6 +65,23 @@ pub struct Save {
     pub cover: SavedCover,
 }
 
+impl Save {
+    /// Have it be another time, before or after. The weather is that of a new world then, and land gets the snow and ice of
+    /// it once it's loaded: if it's later, as if nobody had been there meanwhile, or else as if a year had gone by.
+    pub fn set_time(&mut self, time: f64) {
+        let state = &mut self.state;
+        (self.air, self.weather, self.cover) = Default::default();
+        let caught_up: HashSet<_> = std::mem::take(&mut state.caught_up).into_iter().collect();
+        for (pos, chunk) in &mut self.chunks {
+            let snowed = if caught_up.contains(pos) { Some(state.caught_up_at) } else { chunk.snowed };
+            chunk.snowed = snowed.map(|at| if at > time { time - YEAR } else { at });
+            chunk.trees_at = chunk.trees_at.map(|at| at.min(saplings::steps(time)));
+        }
+        state.melting.iter_mut().for_each(|ice| ice.until = ice.until.min(time));
+        state.time = time;
+    }
+}
+
 /// What's to be written for a save, as of the moment it was taken. Taking one is quick: all that's slow is left to `write`.
 pub struct Snapshot {
     /// Whether it's all there is, so that nothing else is to be left in the file.
@@ -292,7 +309,7 @@ fn animals(all: &[Animal], names: &BTreeMap<u32, String>) -> Vec<SavedAnimal> {
 
 impl Sim {
     /// All but the chunks.
-    fn state(&self) -> State {
+    pub(crate) fn state(&self) -> State {
         let mut drops = Vec::new();
         let dropped = |item: Item, b: food::Batch, pos: DVec3| Dropped {
             item: item.name().into(),
@@ -503,6 +520,16 @@ impl Sim {
         sim.prepare_here();
         unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
         Ok(sim)
+    }
+
+    /// Have what's in a schematic be here, where it is in that. Returns what's no longer in the game, and is left out.
+    pub(crate) fn load_things(&mut self, things: &State) -> Result<Vec<String>, String> {
+        if things.version > VERSION {
+            return Err("it's of a newer version of the game".into());
+        }
+        let mut unclear = Vec::new();
+        self.load_state(things, &mut unclear);
+        Ok(unclear)
     }
 
     /// The player is yet to arrive. Also returns what's in it that's no longer in the game, and is left out. Older saves need how their land was
@@ -1135,7 +1162,8 @@ mod tests {
         let read: SavedWalker = format::from_bytes(&format::to_bytes(&Old { pos }).unwrap()).unwrap();
         assert_eq!(read.pos, pos.as_dvec3());
     }
-    use crate::made;
+    use crate::climate::WINTER;
+    use crate::{DAY, made};
 
     #[test]
     fn carts_from_before_there_were_trains_are_still_carts() {
@@ -1465,5 +1493,19 @@ mod tests {
 
         let newer = State { version: VERSION + 1, ..everything().0 };
         assert!(Sim::load(&Save { state: newer, ..save }, 1).is_err());
+    }
+
+    #[test]
+    fn the_time_can_be_set_and_the_snow_is_as_it_should_be_then() {
+        let mut sim = made::sim(1, 2);
+        let mut snowy = Vec::new();
+        for time in [WINTER + 5.0 * DAY, 2.0 * DAY] {
+            let mut save = sim.save();
+            save.set_time(time);
+            sim = made::load(&save, 2).unwrap();
+            assert_eq!(sim.time, time);
+            snowy.push(!sim.world.find(Block::is_snow).is_empty());
+        }
+        assert_eq!(snowy, [true, false]);
     }
 }

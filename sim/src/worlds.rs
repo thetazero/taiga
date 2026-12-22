@@ -199,7 +199,7 @@ fn is_taken(path: &Path) -> bool {
 
 /// Load a world, to play it and save it. One that was saved as text is saved anew.
 pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
-    let (mut sim, _) = read_waiting(path, None, load_radius)?;
+    let mut sim = read_waiting(path, None, load_radius)?;
     let mut saver = if is(path, OLD) {
         let path = path.with_extension(EXTENSION);
         if path.exists() {
@@ -222,32 +222,31 @@ pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
 
 /// Load a world without changing it, for tools: also where the player is.
 pub fn read(path: &Path, load_radius: i32) -> Result<Sim, String> {
-    read_on(path, None, load_radius).map(|(sim, _)| sim)
+    read_on(path, None, load_radius)
 }
 
-/// The same, for `house`: with how its land was generated, as far as that's known. An older save may have that. If there's
-/// `land`, it's that instead.
-pub fn read_on(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<(Sim, Originals), String> {
-    let (mut sim, originals) = read_waiting(path, land, load_radius)?;
+/// The same, but if there's `land`, that's how the land of an older save was generated, instead of what it says itself.
+pub fn read_on(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<Sim, String> {
+    let mut sim = read_waiting(path, land, load_radius)?;
     sim.prepare_here();
-    Ok((sim, originals))
+    Ok(sim)
 }
 
 /// The same, but the player is yet to arrive.
-fn read_waiting(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<(Sim, Originals), String> {
+fn read_waiting(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<Sim, String> {
     let rules = Rules::read(path)?;
-    let (mut sim, originals) = read_save(path, land, load_radius)?;
+    let mut sim = read_save(path, land, load_radius)?;
     sim.rules = rules.unwrap_or(sim.rules);
-    Ok((sim, originals))
+    Ok(sim)
 }
 
-fn read_save(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<(Sim, Originals), String> {
+fn read_save(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<Sim, String> {
     if !is(path, OLD) {
         let (save, own) = Store::load(path)?;
         let originals = land.unwrap_or(own);
         let (sim, unclear) = Sim::load_noting(&save, load_radius, None, Some(&originals))?;
         unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
-        return Ok((sim, originals));
+        return Ok(sim);
     }
     let save = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
     let is_its = |land: &Originals| save.lines().any(|l| l == format!("seed {}", land.seed));
@@ -260,8 +259,7 @@ fn read_save(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<(
         eprintln!("left out {} lines of the save that don't make sense any more:", unclear.len());
         unclear.iter().take(20).for_each(|line| eprintln!("  {line}"));
     }
-    let originals = land.unwrap_or_else(|| Originals::new(sim.world.seed()));
-    Ok((sim, originals))
+    Ok(sim)
 }
 
 /// How the land was generated of a world that was saved as text, if that's there.
