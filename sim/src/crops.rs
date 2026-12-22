@@ -40,9 +40,41 @@ impl Berry {
         }
     }
 
-    /// Its bush, with berries or without.
-    pub fn bush(self, ripe: bool) -> Block {
-        Block::ALL[Block::BlueberryBush as usize + 2 * self as usize + usize::from(ripe)]
+    /// Its bush, in some state.
+    pub fn bush(self, bush: Bush) -> Block {
+        Block::ALL[Block::YoungBlueberryBush as usize + Bush::ALL.len() * self as usize + bush as usize]
+    }
+}
+
+/// What a bush is like.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Bush {
+    /// It just came up, or was planted.
+    Young,
+    /// Without berries, as when they're picked or in winter.
+    Bare,
+    Ripe,
+    /// It's in deep shade. It has no berries.
+    Unhealthy,
+    Dead,
+}
+
+impl Bush {
+    pub const ALL: [Self; 5] = [Bush::Young, Bush::Bare, Bush::Ripe, Bush::Unhealthy, Bush::Dead];
+
+    /// What it becomes next, or `None` if it's gone then, and how many warm days that takes on average. `light` is how much
+    /// it gets of what it needs, 0 to 1. Nothing more becomes of one with berries, as long as it has light.
+    pub(crate) fn next(self, light: f32) -> Option<(Option<Bush>, f32)> {
+        let is_dark = light <= 0.0;
+        Some(match self {
+            Bush::Dead => (None, plants::BUSH_ROTS),
+            Bush::Unhealthy if is_dark => (Some(Bush::Dead), plants::BUSH_DIES),
+            _ if is_dark => (Some(Bush::Unhealthy), plants::BUSH_SICKENS),
+            Bush::Unhealthy => (Some(Bush::Bare), plants::BUSH_RECOVERS / light),
+            Bush::Young => (Some(Bush::Bare), plants::BUSH_GROWS / light),
+            Bush::Bare => (Some(Bush::Ripe), plants::BERRIES.days / light),
+            Bush::Ripe => return None,
+        })
     }
 }
 
@@ -178,24 +210,33 @@ impl Block {
         self.crop_state().is_some_and(|c| c.1 == STATES - 1)
     }
 
-    /// Which berries grow on it, and whether there are any now, if it's a bush.
-    pub fn bush(self) -> Option<(Berry, bool)> {
-        let i = (self as usize).checked_sub(Block::BlueberryBush as usize)?;
-        Some((*Berry::ALL.get(i / 2)?, i % 2 == 1))
+    /// Which berries grow on it, and what it's like, if it's a bush.
+    pub fn bush(self) -> Option<(Berry, Bush)> {
+        let i = (self as usize).checked_sub(Block::YoungBlueberryBush as usize)?;
+        Some((*Berry::ALL.get(i / Bush::ALL.len())?, Bush::ALL[i % Bush::ALL.len()]))
     }
 
     pub fn is_bush(self) -> bool {
         self.bush().is_some()
     }
 
+    /// Whether it's a bush or a shrub that's so thick that its leaves are seen from above, too.
+    pub fn is_leafy(self) -> bool {
+        self == Block::Shrub || matches!(self.bush(), Some((_, Bush::Bare | Bush::Ripe)))
+    }
+
     pub fn is_ripe_bush(self) -> bool {
-        self.bush().is_some_and(|b| b.1)
+        self.bush().is_some_and(|b| b.1 == Bush::Ripe)
     }
 
     /// What it gives when it's harvested, or dug up before that, if it's a crop or a bush.
     pub(crate) fn harvest(self) -> Option<Vec<(Item, u32)>> {
-        if let Some((berry, ripe)) = self.bush() {
-            return Some(vec![if ripe { (Item::Berries(berry), 3) } else { (Item::Block(self), 1) }]);
+        if let Some((berry, bush)) = self.bush() {
+            return Some(vec![match bush {
+                Bush::Ripe => (Item::Berries(berry), 3),
+                Bush::Dead => (Item::Stick, 1),
+                _ => (Item::Block(berry.bush(Bush::Young)), 1),
+            }]);
         }
         let sown = self.crop()?;
         Some(if self.is_ripe_crop() { sown.harvest() } else { vec![(sown.seed(), 1)] })

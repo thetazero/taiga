@@ -17,7 +17,7 @@ use crate::noise::{hash, hash01};
 use crate::rivers::{Run, Spring, Tier, half};
 use crate::terrain::Terrain;
 use crate::torus::{laps, wrap, wrap_chunk};
-use crate::{Berry, Block, Save, Sim, World};
+use crate::{Berry, Block, Bush, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, RwLock};
@@ -359,7 +359,7 @@ impl Terrain for Made {
         let on_shore = (0..=2).contains(&(y - self.level(x, z)));
         match ground {
             _ if y < self.level(x, z) => None,
-            _ if chance < self.berries(x, z, ground) => Berry::on(ground).map(|b| b.bush(true)),
+            _ if chance < self.berries(x, z, ground) => Berry::on(ground).map(|b| b.bush(Bush::Ripe)),
             _ if wooded && (0.06..0.07).contains(&chance) => Some(Block::Mushroom),
             Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud if chance > 0.985 => {
