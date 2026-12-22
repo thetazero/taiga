@@ -61,11 +61,13 @@ pub(crate) fn planned_within(pos: ChunkPos, runs: &[Run]) -> Within {
     let corner = Vec2::new(pos.x as f32, pos.z as f32) * SIZE as f32;
     let of = |(x, z): (i32, i32)| {
         let p = corner + Vec2::new(x as f32, z as f32) + 0.5;
-        let away = |run: &&Run| p.distance(run.from.lerp(run.to, along([run.from, run.to], p)));
-        let run = runs.iter().filter(|r| r.from != r.to).min_by(|a, b| away(a).total_cmp(&away(b)))?;
-        let half = mix(run.half, along([run.from, run.to], p));
-        let flow = (run.to - run.from).normalize() * run.flow as f32 * PART / (2.0 * half);
-        current((x, z), flow).filter(|_| away(&run) < half)
+        // How far out of its banks that is, less than 0 in it. A brook's middle may be closer than that of the wide river that
+        // it's really in.
+        let half = |run: &Run| mix(run.half, along([run.from, run.to], p));
+        let out = |run: &Run| p.distance(run.from.lerp(run.to, along([run.from, run.to], p))) - half(run);
+        let run = runs.iter().filter(|r| r.from != r.to).min_by(|a, b| out(a).total_cmp(&out(b)))?;
+        let flow = (run.to - run.from).normalize() * run.flow as f32 * PART / (2.0 * half(run));
+        current((x, z), flow).filter(|_| out(run) < 0.0)
     };
     all_columns().filter_map(of).collect()
 }
@@ -209,6 +211,15 @@ impl World {
 mod tests {
     use super::*;
     use crate::rivers::half;
+
+    #[test]
+    fn a_wide_river_runs_beside_a_brook_that_joins_it() {
+        let river = Run { from: Vec2::new(-20.0, 8.0), to: Vec2::new(40.0, 8.0), flow: 52, half: [9.0; 2] };
+        let brook = Run { from: Vec2::new(8.0, 40.0), to: Vec2::new(8.0, 8.0), flow: 2, half: [2.0; 2] };
+        let within = planned_within(ChunkPos::new(0, 0), &[river, brook]);
+        // Closer to the middle of the brook, but not in it.
+        assert!(current_at(&within, (12, 14)).x > 0.0);
+    }
 
     #[test]
     fn a_planned_river_has_a_current_in_its_bed() {
