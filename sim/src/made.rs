@@ -14,7 +14,7 @@ use crate::hash::HashMap;
 use crate::lairs::Lair;
 use crate::land::Land;
 use crate::noise::{hash, hash01};
-use crate::rivers::{Run, Spring, Tier};
+use crate::rivers::{Run, Spring, Tier, half};
 use crate::terrain::Terrain;
 use crate::torus::{laps, wrap, wrap_chunk};
 use crate::{Berry, Block, Save, Sim, World};
@@ -412,7 +412,7 @@ impl Terrain for Made {
         let run = |(i, &z): (usize, &i32)| {
             let to = starts.get(i + 1).copied().unwrap_or(RIVER_END - 2);
             flow += SPRINGS.iter().filter(|s| (to + 1..=z).contains(&s.0)).map(|s| s.1.gives()).sum::<u32>();
-            Run { from: at(z), to: at(to), flow }
+            Run { from: at(z), to: at(to), flow, half: [half(flow as f32); 2] }
         };
         starts.iter().enumerate().map(run).collect()
     }

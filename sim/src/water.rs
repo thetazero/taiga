@@ -67,6 +67,13 @@ pub(crate) fn spills(depth: f32) -> f32 {
     (GRAVITY * depth).sqrt() * depth
 }
 
+/// How much lower water gets for each block that so much of it runs along a bed so deep, in blocks per second for each block
+/// across: what holds it back takes that much.
+pub(crate) fn tilts(flow: f32, depth: f32) -> f32 {
+    let speed = flow / depth;
+    speed * (THICK + DRAG * speed / depth) / GRAVITY
+}
+
 /// How much warmer than other water it has to be for that to matter, in degrees.
 const LUKEWARM: f32 = 0.02;
 /// How many chunks water starts to move in at a time.
