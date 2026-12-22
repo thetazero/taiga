@@ -176,6 +176,42 @@ impl Inventory {
         }
         true
     }
+
+    /// Put what's in hand with what's `stored` in a block, or in a crate if that's none: of tools, only that one. Returns
+    /// whether it's for that, even if it's full. In a cast, charcoal goes with ore that needs it, whichever is there first.
+    fn store(&mut self, stored: &mut Option<Stored>, block: Option<Block>, is_driven: bool) -> bool {
+        let Some(held) = self.held() else { return false };
+        // It goes out.
+        let item = held.put_out();
+        let is_cast = block == Some(Block::Cast);
+        if let Some(ore) = stored.as_mut().filter(|s| is_cast && item == Item::Charcoal && s.needs_charcoal()) {
+            let count = self.count(item).min(CAST_HOLDS.saturating_sub(ore.charcoal));
+            if self.take(item, count) {
+                ore.charcoal += count;
+            }
+            return true;
+        }
+        let joins = |s: &Stored| {
+            let on_charcoal = is_cast && s.item == Item::Charcoal;
+            s.item == item || (on_charcoal && item.melts_into().is_some_and(Metal::needs_charcoal))
+        };
+        if !item.goes_in(block, is_driven) || !stored.as_ref().is_none_or(joins) {
+            return false;
+        }
+        let mut all = match stored.take() {
+            Some(stored) if stored.item == item => stored,
+            Some(charcoal) => Stored { charcoal: charcoal.pile.count(), room: charcoal.room, ..Stored::new(item) },
+            None => Stored::new(item),
+        };
+        if let Some((_, batches, worn)) = self.take_from(self.selected(), all.room(block)) {
+            for batch in batches {
+                all.add(batch);
+            }
+            all.add_wear(worn);
+        }
+        *stored = Some(all);
+        true
+    }
 }
 
 /// Some food that's about as old.
@@ -405,10 +441,20 @@ impl Stored {
         pile
     }
 
-    /// How many more fit in a crate that holds this weight.
-    fn room(&self, holds: f32) -> u32 {
-        // Not one less for rounding.
-        (((holds - self.weight()) / self.item.weight() + 0.01).max(0.0)) as u32
+    /// How many more fit in a block, or in a crate on a sled or in a boat, if that's none.
+    fn room(&self, block: Option<Block>) -> u32 {
+        let most = match block {
+            Some(Block::Rack) => RACK_HOLDS,
+            Some(Block::Cast) => CAST_HOLDS,
+            Some(Block::Pot) => POT_HOLDS,
+            Some(Block::Mill) => MILL_HOLDS,
+            _ => {
+                let holds = block.map_or(CRATE_HOLDS, Block::capacity);
+                // Not one less for rounding.
+                return (((holds - self.weight()) / self.item.weight() + 0.01).max(0.0)) as u32;
+            }
+        };
+        most.saturating_sub(self.pile.count())
     }
 
     /// Leave it in smoke this thick for a while. It's no fresher for it.
@@ -648,60 +694,17 @@ impl Sim {
         }
     }
 
-    /// Put what's in hand in a crate, a cast, a pot or a mill, or on a rack: of tools, only that one. Returns whether it's for
-    /// that, even if it's full. In a cast, charcoal goes with ore that needs it, whichever is there first.
+    /// Put what's in hand in a crate, a cast, a pot or a mill, or on a rack. Returns whether it's for that, even if it's full.
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
-        let Some(held) = self.inventory.held() else { return false };
-        // It goes out.
-        let item = held.put_out();
         // Sleds and boats have crates.
         let block = if let Holder::Block(p) = holder { self.world.at(p).map(Block::in_spruce) } else { None };
         let is_driven = matches!(holder, Holder::Block(p) if self.world.driven_from(p).is_some());
-        let has = self.stored_in(holder);
-        if block == Some(Block::Cast) && item == Item::Charcoal && has.is_some_and(Stored::needs_charcoal) {
-            self.add_charcoal(holder);
-            return true;
+        let mut stored = self.take_all(holder);
+        let is_for_it = self.inventory.store(&mut stored, block, is_driven);
+        if let Some(stored) = stored {
+            self.put_stored(holder, stored);
         }
-        let joins = |s: &Stored| {
-            let on_charcoal = block == Some(Block::Cast) && s.item == Item::Charcoal;
-            s.item == item || (on_charcoal && item.melts_into().is_some_and(Metal::needs_charcoal))
-        };
-        if !item.goes_in(block, is_driven) || !has.is_none_or(joins) {
-            return false;
-        }
-        let mut stored = match self.take_all(holder) {
-            Some(stored) if stored.item == item => stored,
-            Some(charcoal) => Stored { charcoal: charcoal.pile.count(), room: charcoal.room, ..Stored::new(item) },
-            None => Stored::new(item),
-        };
-        let room = match block {
-            Some(Block::Rack) => RACK_HOLDS.saturating_sub(stored.pile.count()),
-            Some(Block::Cast) => CAST_HOLDS.saturating_sub(stored.pile.count()),
-            Some(Block::Pot) => POT_HOLDS.saturating_sub(stored.pile.count()),
-            Some(Block::Mill) => MILL_HOLDS.saturating_sub(stored.pile.count()),
-            _ => stored.room(block.map_or(CRATE_HOLDS, Block::capacity)),
-        };
-        if room > 0 {
-            let taken = self.inventory.take_from(self.inventory.selected(), room);
-            if let Some((_, batches, worn)) = taken {
-                for batch in batches {
-                    stored.add(batch);
-                }
-                stored.add_wear(worn);
-            }
-        }
-        self.put_stored(holder, stored);
-        true
-    }
-
-    /// Put what's in hand with the ore in a cast.
-    fn add_charcoal(&mut self, holder: Holder) {
-        let Some(mut stored) = self.take_all(holder) else { return };
-        let count = self.inventory.count(Item::Charcoal).min(CAST_HOLDS.saturating_sub(stored.charcoal));
-        if count > 0 && self.inventory.take(Item::Charcoal, count) {
-            stored.charcoal += count;
-        }
-        self.put_stored(holder, stored);
+        is_for_it
     }
 
     /// What's in the crate, the cast, the pot or the mill, or on the rack, that the player is looking at, and which of
@@ -804,7 +807,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Meat;
+    use crate::{LIT_TORCH, Meat, TORCH};
 
     /// On a rack under a roof, where it freezes.
     const HUNG: Around = Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false };
@@ -861,6 +864,8 @@ mod tests {
         let rain = Around { rain: 1.0, open: true, ..HUNG };
         let grain = left(Item::Grain, rain, RUINING + 2.0);
         assert_eq!((grain.pile.rotten(), grain.dried), (5, 0.0));
+        let dry = left(Item::Grain, Around { rain: 0.0, ..rain }, DRYING * 0.5);
+        assert!(dry.pile.rotten() == 0 && dry.dried > 0.3, "{dry:?}");
         let hide = left(Item::Hide, rain, DRYING + 2.0);
         assert_eq!((hide.item, hide.dried, hide.pile.rotten()), (Item::Hide, 0.0, 0));
         assert_eq!(left(Item::Hide, Around { rain: 0.0, ..rain }, DRYING + 2.0).item, Item::Rawhide);
@@ -958,13 +963,37 @@ mod tests {
         }
     }
 
+    /// What's in a block after these are put there one after the other.
+    fn stored(block: Block, items: &[(Item, u32)]) -> (Item, u32) {
+        let mut stored = None;
+        for &(item, count) in items {
+            let mut inventory = Inventory::default();
+            inventory.add(item, count);
+            assert!(inventory.store(&mut stored, Some(block), false));
+        }
+        stored.map(|s| (s.item, s.pile.count())).expect("there's something in it")
+    }
+
+    #[test]
+    fn a_stone_crate_holds_a_fifth_more_than_a_wooden_one_and_a_rack_little() {
+        let planks = Item::Block(Block::Planks);
+        assert_eq!([Block::Crate, Block::StoneCrate].map(|b| stored(b, &[(planks, 100)]).1), [40, 48]);
+        assert_eq!(stored(Block::Rack, &[(RAW, RACK_HOLDS + 3)]), (RAW, RACK_HOLDS));
+    }
+
+    #[test]
+    fn torches_go_out_in_crates() {
+        assert_eq!(stored(Block::Crate, &[(TORCH, 1), (LIT_TORCH, 1)]), (TORCH, 2));
+    }
+
     #[test]
     fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
         let (berries, salted) = (Item::Berries(Berry::Blueberry), Item::Meat(Meat::Game, Cure::Salted));
         let mut inventory = Inventory::default();
-        for (item, count) in [(Item::Salt, 3), (berries, 1), (RAW, 4)] {
-            inventory.add(item, count);
-        }
+        inventory.add(Item::Salt, 3);
+        inventory.add(berries, 1);
+        assert!(!inventory.salt_food() && inventory.count(Item::Salt) == 3, "it stays without anything to salt");
+        inventory.add(RAW, 4);
         inventory.spoil(WARM, 0.2 * DAY as f32);
         let rot = inventory.rot(RAW);
         assert_eq!([(); 4].map(|()| inventory.salt_food()), [true, true, true, false]);

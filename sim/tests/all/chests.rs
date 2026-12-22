@@ -53,19 +53,6 @@ fn nothing_goes_into_a_chest_that_someone_just_broke() {
 }
 
 #[test]
-fn a_stone_chest_holds_a_fifth_more_than_a_wooden_one() {
-    let held = [Block::Chest, Block::StoneChest].map(|block| {
-        let (mut sim, p) = opened();
-        sim.world.set(p, block);
-        sim.inventory.add(PLANKS, 50);
-        send(&mut sim, 0);
-        assert_eq!(sim.inventory_and_chest().chest_filled(), 1.0);
-        in_chest(&sim, p, 0)
-    });
-    assert_eq!(held, [Some((PLANKS, 10)), Some((PLANKS, 12))]);
-}
-
-#[test]
 fn a_chest_holds_many_kinds_up_to_a_weight() {
     let (mut sim, p) = opened();
     for (item, count) in [(Item::Stick, 20), (Item::Rock, 5), (Item::Hatchet, 2), (PLANKS, 50)] {
@@ -86,6 +73,11 @@ fn a_chest_holds_many_kinds_up_to_a_weight() {
     // Back out, and then it's forgotten.
     (0..5).for_each(|i| send(&mut sim, CHEST_FROM + i));
     assert_eq!((sim.chests.len(), sim.inventory.count(PLANKS), sim.inventory.count(Item::Hatchet)), (0, 50, 2));
+    // One of stone holds a fifth more.
+    sim.world.set(p, Block::StoneChest);
+    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == PLANKS)).expect("they're back");
+    send(&mut sim, slot);
+    assert_eq!((in_chest(&sim, p, 0), sim.inventory_and_chest().chest_filled()), (Some((PLANKS, 12)), 1.0));
 }
 
 #[test]

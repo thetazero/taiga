@@ -153,4 +153,12 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     assert_eq!((sim.blown(fire), speed(&sim, wheel)), (0.0, 0.0));
     wait(&mut sim, 2.0);
     assert_eq!((sim.crates[&mill].item, sim.crates[&mill].ground), (Item::Grain, 0.0));
+
+    // Without an axle, it's ground by hand, also when it's dried.
+    sim.world.set(mill - IVec3::X, Block::Air);
+    sim.crates.clear();
+    sim.inventory.add(Item::DriedGrain, 3);
+    assert!(sim.inventory.take_in_hand(Item::DriedGrain));
+    click(&mut sim);
+    assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flour)), (2, 7));
 }

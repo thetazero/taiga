@@ -3,10 +3,8 @@
 use crate::common::{self, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::food::CRATE_HOLDS;
-use taiga_sim::{Block, Input, Item, LIT_TORCH, Point, Sim, TORCH};
+use taiga_sim::{Block, Input, Item, Point, Sim};
 
-const LOG: Item = Item::Block(Block::SpruceLog);
-const PLANKS: Item = Item::Block(Block::Planks);
 const CRATE: IVec3 = IVec3::new(0, 0, -2);
 
 /// On flat ground, by a crate.
@@ -31,12 +29,6 @@ fn press(sim: &mut Sim, ticks: u32) {
     sim.tick(&Input::default());
 }
 
-fn dig(sim: &mut Sim, ticks: u32) {
-    for _ in 0..ticks {
-        sim.tick(&Input { dig: true, ..Default::default() });
-    }
-}
-
 #[test]
 fn a_crate_holds_anything_by_weight() {
     let blocks = [Block::SpruceLog, Block::Stone, Block::Planks, Block::Crate, Block::Bed, Block::Snow1, Block::Torch];
@@ -56,33 +48,6 @@ fn a_crate_holds_anything_by_weight() {
         press(&mut sim, 600);
         assert_eq!((sim.crates.len(), sim.inventory.count(item)), (0, 5000), "{item:?}");
     }
-}
-
-#[test]
-fn a_stone_crate_holds_a_fifth_more_than_a_wooden_one() {
-    let held = [Block::Crate, Block::StoneCrate].map(|block| {
-        let (mut sim, p) = by_crate();
-        sim.world.set(p, block);
-        sim.inventory.add(PLANKS, 100);
-        hold(&mut sim, PLANKS);
-        press(&mut sim, 2);
-        sim.crates[&p].pile.count()
-    });
-    assert_eq!(held, [40, 48]);
-}
-
-#[test]
-fn a_crate_has_to_be_emptied_to_be_taken() {
-    let (mut sim, p) = by_crate();
-    sim.inventory.add(LOG, 3);
-    press(&mut sim, 2);
-    dig(&mut sim, 200);
-    assert_eq!((sim.world.at(p), sim.crates[&p].pile.count()), (Some(Block::Crate), 3));
-    assert_eq!(sim.hands.needs, None);
-    press(&mut sim, 2);
-    assert!(sim.crates.is_empty());
-    dig(&mut sim, 90);
-    assert_eq!(sim.world.at(p), Some(Block::Air));
 }
 
 #[test]
@@ -112,15 +77,4 @@ fn tools_stay_as_worn_as_they_are() {
     assert!(sim.crates.is_empty());
     let left = [0, 1, 2].map(|i| sim.inventory.condition_in(i).map(|c| (c * 90.0).round()));
     assert_eq!(left, [Some(10.0), Some(40.0), Some(90.0)]);
-}
-
-#[test]
-fn torches_go_out_in_crates() {
-    let (mut sim, p) = by_crate();
-    sim.inventory.add(TORCH, 1);
-    press(&mut sim, 2);
-    sim.inventory.add(LIT_TORCH, 1);
-    hold(&mut sim, LIT_TORCH);
-    press(&mut sim, 2);
-    assert_eq!((sim.crates[&p].item, sim.crates[&p].pile.count()), (TORCH, 2));
 }
