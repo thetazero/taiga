@@ -49,7 +49,7 @@ const ALL_HABITS: [Habits; 2] = [
         kind: GOOSE,
         long: 100,
         warm: Some(12.0),
-        a_day: 10,
+        a_day: 16,
         leaves: 5,
         returns: 19,
         splits: 200.0,
@@ -455,6 +455,7 @@ mod tests {
     fn geese_from_the_far_north_get_to_where_its_warm_before_winter_and_back() {
         let mut world = GOOD_LAND.clone();
         let warm = |world: &Regions| warmth(world.all[world.herds[0].at()].row());
+        let winter = (crate::climate::WINTER / crate::DAY) as usize;
         let north = (0..world.all.len()).find(|&i| warmth(world.all[i].row()) < -17.0).unwrap();
         world.add_herd(GOOSE, north as u32, 100.0);
         world.count_herds();
@@ -463,7 +464,7 @@ mod tests {
         }
         for day in habits(GOOSE).leaves + 1..YEAR_DAYS {
             (world.day = day, world.move_herds());
-            if (13..habits(GOOSE).returns).contains(&day) {
+            if (winter..habits(GOOSE).returns).contains(&day) {
                 assert!(warm(&world) >= habits(GOOSE).warm.unwrap(), "{day}: {}", warm(&world));
             }
         }
