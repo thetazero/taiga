@@ -8,7 +8,7 @@
 //! Springs give a fixed amount, and big lakes take any, without changing.
 //!
 //! Past the edge of where it moves, water is frozen in place: it stands as high as it did, and as much goes over the
-//! border at each of its cells, in or out. Where water on this side gets much higher or lower than that, more goes over to
+//! border at each of its cells, in or out. Where water on this side gets over half a block higher or lower, more goes over to
 //! where it's lower. That changes nothing on the other side, so it never fills up or runs out.
 //!
 //! Water from hot springs takes its heat along. It mixes with what's there, and loses it to the air or to the ice on it.
@@ -195,15 +195,16 @@ fn unusual(speed: f32, usual: f32) -> f32 {
     if speed == 0.0 { 1.0 } else { ((speed - usual) / speed).abs().clamp(AT_LEAST, 1.0) }
 }
 
-/// How fast water goes from one pool to the other when it starts to move there, if both have a current.
-fn starts(pools: [&Pool; 2], along_x: bool, (bottom, top): (f32, f32)) -> f32 {
+/// How fast water goes from one pool to the other when it starts to move there, if both have a current, and how much does.
+fn starts(pools: [&Pool; 2], along_x: bool, (bottom, top): (f32, f32)) -> (f32, f32) {
     let [a, b] = pools.map(|p| (if along_x { p.velocity.x } else { p.velocity.y }) * p.water.clamp(SEEN, DEEP));
     let depth = (pools[0].level().max(pools[1].level()).min(top) - bottom).min(DEEP);
     if a * b <= 0.0 || depth <= FILM {
-        return 0.0;
+        return (0.0, 0.0);
     }
     let most = (GRAVITY * depth).sqrt();
-    ((a + b) / 2.0 / depth).clamp(-most, most)
+    let speed = ((a + b) / 2.0 / depth).clamp(-most, most);
+    (speed, speed * depth)
 }
 
 /// How much goes from the first end of a link to the second if the water at one of them is frozen in place, given how much did
@@ -241,8 +242,6 @@ pub(crate) struct Flow {
     unused_links: Vec<u32>,
     columns: Places<IVec2, Vec<u32>>,
     pub(crate) near: HashSet<ChunkPos>,
-    /// The step that each of those came near in.
-    since: HashMap<ChunkPos, u32>,
     /// What `World::turnover` was when that was last looked at.
     turnover: Option<u64>,
     /// Where they are, and of which kinds.
@@ -361,8 +360,8 @@ impl Flow {
                 let ends = if side.x + side.y > 0 { [i, other] } else { [other, i] };
                 let (bottom, top) = (bottom as f32, top as f32);
                 let along_x = side.x != 0;
-                let speed = starts([&self.pools[i as usize], there], along_x, (bottom, top));
-                let link = Link { ends, along_x, bottom, top, speed, flow: 0.0, usual: 0.0, held: 0.0 };
+                let (speed, usual) = starts([&self.pools[i as usize], there], along_x, (bottom, top));
+                let link = Link { ends, along_x, bottom, top, speed, flow: 0.0, usual, held: 0.0 };
                 let id = match self.unused_links.pop() {
                     Some(id) => {
                         self.links[id as usize] = link;
@@ -540,8 +539,6 @@ impl Flow {
 const EVENS: f32 = 0.08;
 /// The same for how much goes over borders, which has to be right for as long as a chunk is paused.
 const STEADIES: f32 = 0.02;
-/// How long water has to have moved in a chunk for that to be known, in steps.
-const STEADY_STEPS: u32 = 600;
 /// What's less isn't noted, in blocks per second.
 const TRICKLE: f32 = 0.002;
 
@@ -731,10 +728,6 @@ impl World {
         let gone: HashSet<_> = flow.near.difference(&near).copied().collect();
         self.note_borders(flow, |pos| gone.contains(&pos));
         gone.iter().for_each(|pos| self.note_currents(flow, *pos));
-        flow.since.retain(|pos, _| near.contains(pos));
-        for &pos in &near {
-            flow.since.entry(pos).or_insert(flow.steps);
-        }
         let before = std::mem::replace(&mut flow.near, near);
         self.find_springs(flow);
         // Only by those that changed: going over all of the water takes long.
@@ -806,15 +799,13 @@ impl World {
 
     /// Note how much goes over the borders of some of the chunks where water moves, for when it doesn't.
     fn note_borders(&mut self, flow: &Flow, of: impl Fn(ChunkPos) -> bool) {
-        // Until a river flows as it should where it only just began to, what was known is better.
-        let is_known = |pos: &ChunkPos| flow.since.get(pos).is_some_and(|&s| flow.steps.wrapping_sub(s) > STEADY_STEPS);
         let mut found: HashMap<(ChunkPos, usize), Vec<Crossing>> = HashMap::default();
-        for &pos in flow.near.iter().filter(|pos| is_known(pos)) {
+        for &pos in &flow.near {
             // Each border is one of these for the chunk on one side of it.
             for side in [0, 2] {
                 let other = beside(pos, side);
                 // Only where it moves on both sides. Once one is frozen, that stays as it was.
-                if (of(pos) || of(other)) && is_known(&other) {
+                if (of(pos) || of(other)) && flow.near.contains(&other) {
                     found.insert((pos, side), Vec::new());
                 }
             }
@@ -840,9 +831,6 @@ impl World {
 
     /// The same for how it goes in one of them.
     fn note_currents(&mut self, flow: &Flow, pos: ChunkPos) {
-        if flow.since.get(&pos).is_none_or(|&s| flow.steps.wrapping_sub(s) <= STEADY_STEPS) {
-            return;
-        }
         let of = |(x, z): (i32, i32)| {
             let pools = flow.pools_in(IVec2::new(pos.x * SIZE + x, pos.z * SIZE + z)).iter();
             let pools = pools.map(|&i| &flow.pools[i as usize]).filter(|p| p.kind == Kind::Free && p.cells > 0);
@@ -1000,8 +988,12 @@ impl World {
             for id in flow.pools[i as usize].links.clone() {
                 let link = flow.links[id as usize];
                 let ends = link.ends.map(|i| &flow.pools[i as usize]);
-                if ends.iter().any(|p| p.kind == Kind::Edge) {
-                    flow.links[id as usize].held = self.goes_over(ends[0].column, &link);
+                let [from, to] = ends.map(|p| chunk_of(p.column));
+                if from != to {
+                    // What's evened out goes on from how it was. From 0, it'd be too low for a while.
+                    let known = self.goes_over(ends[0].column, &link);
+                    let link = &mut flow.links[id as usize];
+                    (link.held, link.usual) = (known, known);
                 }
             }
         }
@@ -1209,39 +1201,61 @@ mod tests {
         assert!(past_edge(0.0, [50.2, 50.0], false) > 0.0);
     }
 
-    /// What's known of a border stays as it was once water only moves on one side of it.
-    #[test]
-    fn a_river_goes_on_as_strong_where_a_player_left_upstream() {
+    /// How much comes into a chunk down a river, as is known once a player who was there for long has left upstream, and once
+    /// they've been back so many times, for so many seconds each. They may dam it right above there as they come.
+    fn left_after(visits: u32, seconds: u32, dams: bool) -> (f32, f32) {
         let mut sim = made::sim(1, 4);
         sim.animals.spawning = false;
-        let at = |z: i32| IVec2::new(made::river_x(z), z);
         let tick = |sim: &mut Sim, z: i32, seconds: u32| {
             for _ in 0..seconds * TICK_RATE as u32 {
                 (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
-                sim.player.pos = Point::from(IVec3::new(at(z).x, 80, z).as_vec3());
+                sim.player.pos = Point::from(IVec3::new(made::river_x(z), 80, z).as_vec3());
                 sim.tick(&Input::default());
             }
         };
-        // How much comes into the first chunk past where water moves, down the river.
-        let comes = |sim: &Sim, pos: ChunkPos| -> f32 {
-            sim.world.borders.get(&pos).unwrap().iter().flatten().map(|c| c.flow.max(0.0)).sum()
+        let row = -64;
+        let below = ChunkPos::of_block(made::river_x(row), row - 1);
+        let comes = |sim: &Sim| -> f32 {
+            // The river winds, so it may be in either of two.
+            let chunks = [-1, 0, 1].map(|x| ChunkPos::new(below.x + x, below.z));
+            chunks.iter().filter_map(|pos| sim.world.borders.get(pos)).flat_map(|b| &b[2]).map(|c| c.flow).sum()
         };
-        sim.world.prepare(at(-30).x, -30);
+        let leave = |sim: &mut Sim| {
+            sim.world.prepare(made::river_x(20), 20);
+            tick(sim, 20, 5);
+            assert!(!sim.world.flow.near.contains(&below), "it's frozen by now");
+            comes(sim)
+        };
+        sim.world.prepare(made::river_x(-30), -30);
         tick(&mut sim, -30, 45);
-        let near = sim.world.flow.near.clone();
-        let before: HashMap<_, _> = near.iter().map(|&pos| (pos, comes(&sim, pos))).collect();
-        sim.world.prepare(at(20).x, 20);
-        tick(&mut sim, 20, 20);
-        let left = near.difference(&sim.world.flow.near).copied().filter(|&pos| {
-            let is_near = |side| sim.world.flow.near.contains(&beside(pos, side));
-            (0..4).any(is_near) && before[&pos] > 0.5
-        });
-        let left: Vec<_> = left.collect();
-        assert!(!left.is_empty());
-        for pos in left {
-            let (is, was) = (comes(&sim, pos), before[&pos]);
-            assert!(is > 0.9 * was, "{pos:?}: {is} of {was}");
+        let before = leave(&mut sim);
+        let mut after = before;
+        for _ in 0..visits {
+            sim.world.prepare(made::river_x(-30), -30);
+            while !sim.world.flow.near.contains(&below) {
+                tick(&mut sim, -30, 1);
+            }
+            if dams {
+                for (x, y) in (180..=220).flat_map(|x| (45..=64).map(move |y| (x, y))) {
+                    sim.world.set(IVec3::new(x, y, row + 1), Block::Stone);
+                }
+            }
+            tick(&mut sim, -30, seconds);
+            after = leave(&mut sim);
         }
+        (before, after)
+    }
+
+    #[test]
+    fn a_river_goes_on_as_it_was_when_a_player_left_upstream() {
+        // Also if they only run by, and it doesn't fade if they do often.
+        for (visits, seconds) in [(1, 1), (12, 5)] {
+            let (before, after) = left_after(visits, seconds, false);
+            let same = before > 1.0 && (after / before - 1.0).abs() < 0.1;
+            assert!(same, "after {visits} times {seconds} s: {after} of {before}");
+        }
+        let (before, after) = left_after(1, 10, true);
+        assert!(after < 0.1 * before, "dammed: {after} of {before}");
     }
 
     #[test]

@@ -164,7 +164,7 @@ pub(crate) fn planned(pos: ChunkPos, runs: &[Run], water: impl Fn(i32, i32) -> O
             // Beds are ragged, so it may be a bit beside that.
             let wet = (0..SIZE).filter(|&along| of(along).is_some()).min_by_key(|a| (a - along).abs());
             let Some(along) = wet.filter(|a| (a - along).abs() <= 4) else { return };
-            let bed = bed(along, half(run.flow as f32), |along| of(along).is_some());
+            let bed = bed(along, run.half[0].max(run.half[1]), |along| of(along).is_some());
             let bed: Vec<_> = bed.into_iter().filter_map(|along| Some((along, of(along)?))).collect();
             let shares = shares(&bed.iter().map(|(_, (_, deep))| *deep).collect::<Vec<_>>());
             let crossing =
