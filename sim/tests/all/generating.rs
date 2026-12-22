@@ -424,13 +424,18 @@ fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
         .filter(|&(x, z)| is_wet(seed, x * STEP, z * STEP))
         .map(|(x, z)| ((x, z), level(seed, x * STEP, z * STEP)))
         .collect();
+    // Rivers can be level with the lakes, and long.
+    let spots = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x * FAR * STEP * 2 / 3, z * FAR * STEP * 2 / 3)));
+    let lakes: HashSet<_> = spots.flat_map(|(x, z)| places(seed, x, z).lakes).collect();
+    let lakes: HashSet<_> = lakes.into_iter().map(|(x, z)| (x.div_euclid(STEP), z.div_euclid(STEP))).collect();
     let (mut seen, mut areas, mut big) = (HashSet::new(), Vec::new(), Vec::new());
     for (&at, &y) in &wet {
-        let (mut next, mut area, mut holds, mut whole) = (vec![at], 0, 0, true);
+        let (mut next, mut area, mut holds, mut whole, mut is_lake) = (vec![at], 0, 0, true, false);
         while let Some((x, z)) = next.pop() {
             whole &= x.abs() < FAR - 1 && z.abs() < FAR - 1;
             if wet.get(&(x, z)) == Some(&y) && seen.insert((x, z)) {
                 area += (STEP * STEP) as usize;
+                is_lake |= lakes.contains(&(x, z));
                 holds += (STEP * STEP * (y - ground(seed, x * STEP, z * STEP))) as usize;
                 next.extend(AROUND.map(|(dx, dz)| (x + dx, z + dz)));
             }
@@ -438,7 +443,7 @@ fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
         if whole && area > 0 {
             areas.push(area);
             // Rivers can be wide where they get to a lake.
-            if y == WATER_LEVEL && area > 10_000 {
+            if y == WATER_LEVEL && area > 8000 && is_lake {
                 big.push(holds);
             }
         }
