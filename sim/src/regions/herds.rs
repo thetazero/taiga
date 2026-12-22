@@ -175,16 +175,16 @@ impl Regions {
         some.into_iter().max_by(|a, b| self.likes(kind, *a).total_cmp(&self.likes(kind, *b)))
     }
 
-    /// Where in its region a herd goes that found too little to eat. Of what's loaded, it's only a place that `feeds` it. If
+    /// Where else in its region a herd goes, if it found too little to eat, or no way to its spot. Of what's loaded, it's only a place that `feeds` it. If
     /// there's none like that, it leaves loaded land. None is if all of its region is loaded, and none of that feeds it.
     pub(crate) fn next_spot(
         &self,
         tag: u32,
         random: &mut Random,
-        feeds: impl Fn(ChunkPos) -> bool,
+        mut feeds: impl FnMut(ChunkPos) -> bool,
     ) -> Option<ChunkPos> {
         let herd = self.herds.iter().find(|h| h.tag == tag)?;
-        let all: Vec<_> = self.land_in(herd.kind, herd.at()).collect();
+        let all: Vec<_> = self.land_in(herd.kind, herd.at()).filter(|&i| i != herd.spot).collect();
         let mut pick = |from: &[usize]| from.get((random.next() * from.len() as f32) as usize).copied();
         let looks = (0..LOOKS_AT).filter_map(|_| pick(&all));
         let some = looks.filter(|&i| !self.real.contains(&i) || feeds(chunk(i))).take(LOOKS).collect();
@@ -241,12 +241,16 @@ impl Regions {
         herd.tag
     }
 
-    /// The herd with this tag goes to another spot in its region: this one, or else any.
-    pub(crate) fn move_on(&mut self, tag: u32, to: Option<ChunkPos>) {
+    /// The herd with this tag goes to another spot in its region: this one, or else any. If it never `was_there`, at the last
+    /// one, it still comes from where it did.
+    pub(crate) fn move_on(&mut self, tag: u32, to: Option<ChunkPos>, was_there: bool) {
         let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return };
         let to = to.map(|to| index(to.x, to.z));
         let spot = to.unwrap_or_else(|| self.find_spot(self.herds[i].kind, self.herds[i].at()));
-        self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
+        let last = std::mem::replace(&mut self.herds[i].spot, spot);
+        if was_there {
+            self.herds[i].from = last;
+        }
     }
 
     /// How many of each herd are real, by its tag.
@@ -557,6 +561,18 @@ mod tests {
         assert!(goes(&world, &|_| true).iter().any(|to| to.is_some_and(|to| loaded.contains(&to))));
         world.real.extend(others);
         assert!(goes(&world, &|_| false).iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn a_herd_comes_from_the_last_spot_that_it_was_at() {
+        let mut world = GOOD_LAND.clone();
+        world.add_herd(DEER, 0, 10.0);
+        let (tag, first) = (world.herds[0].tag, world.herds[0].spot);
+        let mut goes = |to: i32, was_there| {
+            world.move_on(tag, Some(ChunkPos::new(to, 0)), was_there);
+            world.herds[0].from
+        };
+        assert_eq!([goes(1, true), goes(2, false), goes(3, true)], [first, first, index(2, 0)]);
     }
 
     #[test]

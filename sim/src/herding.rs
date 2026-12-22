@@ -1,6 +1,6 @@
 //! How the real ones of a herd stay together. Its spot is where the whole herd is, or goes to: see `regions::herds`. They
 //! keep to a place between them and that, so they walk there together, and off loaded land if it's elsewhere. They only see
-//! the way for a bit, so where they get no nearer, as under a cliff, they go around: see `Headway`.
+//! the way for a bit, so where they get no nearer, as under a cliff, they go around, or elsewhere: see `Headway`.
 
 use crate::animals::{Animal, Kind};
 use crate::birds::Alarm;
@@ -8,7 +8,6 @@ use crate::chunk::ChunkPos;
 use crate::hash::HashMap;
 use crate::paths::Aim;
 use crate::regions::{GATHERS, middle_of};
-use crate::species::Food;
 use crate::{Flat, Point, Sim};
 use glam::{Vec2, Vec3};
 
@@ -22,17 +21,13 @@ const WALKS: f32 = 1.6;
 const HURRIES: f32 = 0.5;
 /// The share of a herd that finds nothing to eat for all of it to move on.
 const MOVES_ON: f32 = 0.25;
-/// How many plants there are at least for each of a herd where it moves on to, if that's loaded.
-const PLANTS_EACH: usize = 2;
+/// How much there is to eat at least for each of a herd where it goes, as far as that's loaded: two plants of grass.
+const FEEDS_EACH: f32 = 6.0;
 /// A herd that got no nearer to where it goes by so many blocks, in so many seconds, goes around.
 const GAINS: f32 = 5.0;
 const HELD_UP: f32 = 40.0;
 /// It goes by every so many of the squares of a way that it found: see `detours`.
 const CORNERS: usize = 3;
-/// How far it goes if it finds none, in blocks: this, and so much more each time, by how many degrees off its way.
-const AROUND: f32 = 60.0;
-const FARTHER: f32 = 20.0;
-const TURNS: [f32; 5] = [90.0, -90.0, 135.0, -135.0, 180.0];
 /// How near the edge of loaded land one leaves it, in blocks, if its herd goes on there.
 const EDGE: f32 = 8.0;
 /// From how far off one hears its herd's warning.
@@ -58,23 +53,24 @@ pub(crate) struct Headway {
     /// How near it got to where it goes now, and the tick when it did.
     nearest: f32,
     since: u32,
-    /// How often it was held up on its way to this spot.
-    times: usize,
+    /// Whether it was held up already on its way to this spot.
+    went_around: bool,
 }
 
 impl Headway {
     fn new(spot: Flat, ticks: u32) -> Self {
-        Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, times: 0 }
+        Self { spot, around: Vec::new(), nearest: f32::INFINITY, since: ticks, went_around: false }
     }
 
     /// The middle of the herd is here now. While it `rests`, it isn't held up. `finds` tells the way around, if there's any.
+    /// Returns whether it gives up on its spot: there's none, or that didn't help.
     fn go_on(
         &mut self,
         middle: Flat,
         room: f32,
         (rests, ticks): (bool, u32),
         finds: impl FnOnce(Flat) -> Option<Vec<Flat>>,
-    ) {
+    ) -> bool {
         // It cuts corners, but not by as much as it's wide.
         if self.around.last().is_some_and(|to| to.distance(middle) <= room / 2.0) {
             self.around.pop();
@@ -89,20 +85,15 @@ impl Headway {
             (self.nearest, self.since) = (far, ticks);
         }
         if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE {
-            return;
+            return false;
         }
-        // If the way that it found doesn't help, it goes anywhere else first.
-        let found = if self.times.is_multiple_of(2) { finds(self.spot) } else { None };
-        self.around = match found {
-            Some(way) => way.into_iter().step_by(CORNERS).skip(1).collect(),
-            None => {
-                let turn = Vec2::from_angle(TURNS[self.times % TURNS.len()].to_radians());
-                let way = turn.rotate((self.spot - middle).normalize_or_zero());
-                vec![middle + way * (AROUND + FARTHER * self.times as f32)]
-            }
-        };
-        self.around.reverse();
-        (self.nearest, self.since, self.times) = (f32::INFINITY, ticks, self.times + 1);
+        let found = if self.went_around { None } else { finds(self.spot) };
+        // Without where it is already. The last is always one of them.
+        let around = found.map(|way| way.into_iter().skip(1).rev().step_by(CORNERS).collect());
+        let gives_up = around.is_none();
+        self.around = around.unwrap_or_default();
+        (self.nearest, self.since, self.went_around) = (f32::INFINITY, ticks, true);
+        gives_up
     }
 
     fn goal(&self) -> Flat {
@@ -130,6 +121,14 @@ impl Gathering {
 /// How far from its middle a herd of so many reaches.
 fn room_for(count: usize) -> f32 {
     ROOM + ROOM_EACH * (count as f32).sqrt()
+}
+
+/// Whether so many deer find enough in some chunks, given how much there is in each. What isn't loaded is like the rest.
+fn is_enough(chunks: impl Iterator<Item = Option<f32>>, count: usize) -> bool {
+    let all: Vec<_> = chunks.collect();
+    let food: f32 = all.iter().flatten().sum();
+    let share = all.iter().flatten().count() as f32 / all.len() as f32;
+    food >= FEEDS_EACH * count as f32 * share
 }
 
 impl Gathering {
@@ -174,6 +173,7 @@ impl Sim {
         let (mut gathered, mut headways) = (HashMap::default(), HashMap::default());
         // Until all are there again, it's as it was.
         let waits = self.animals.are_aside();
+        let mut lost = Vec::new();
         for (tag, (all, rest)) in herds {
             let Some(middle) = Point::middle_of(all.iter().copied()) else { continue };
             let headway = spot(tag).map(|spot| {
@@ -183,12 +183,15 @@ impl Sim {
                 let last = before.remove(&tag).filter(|h| h.spot == spot && h.since <= ticks);
                 let mut headway = last.unwrap_or_else(|| Headway::new(spot, ticks));
                 // The middle itself may be in a cliff.
+                let room = room_for(all.len());
                 let finds = |to| {
                     let far = |p: &&Point| p.distance(middle);
                     let from = all.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?;
-                    self.world.way_around(from.xz(), to)
+                    self.world.way_around(from.xz(), to, room)
                 };
-                headway.go_on(middle.xz(), room_for(all.len()), (2 * rest > all.len(), ticks), finds);
+                if headway.go_on(middle.xz(), room, (2 * rest > all.len(), ticks), finds) {
+                    lost.push((tag, all.len()));
+                }
                 headway
             });
             let corner = headway.as_ref().and_then(|h| h.around.last().copied());
@@ -203,20 +206,24 @@ impl Sim {
             headways.extend(before);
         }
         (self.animals.herds, self.animals.headways) = (gathered, headways);
+        // Always in the same order.
+        lost.sort_unstable();
+        for (tag, count) in lost {
+            let to = self.next_spot(tag, count);
+            self.populations.move_on(tag, to, false);
+        }
     }
 
-    /// Whether there's enough to eat around a loaded chunk for so many deer.
-    fn feeds_herd(&self, pos: ChunkPos, count: usize) -> bool {
-        let deepest = Kind::Deer.species().digs;
-        let around = pos.within(GATHERS).into_iter();
-        let plants = around.map(|pos| self.world.count_plants(pos, deepest, |p| Kind::Deer.eats(Food::of(p))));
-        plants.sum::<usize>() >= PLANTS_EACH * count
+    /// Whether there's enough to eat around a chunk for so many deer, given how much there is in those that were looked at.
+    fn feeds_herd(&self, pos: ChunkPos, count: usize, known: &mut HashMap<ChunkPos, Option<f32>>) -> bool {
+        let look = |pos| *known.entry(pos).or_insert_with(|| self.world.food_for(Kind::Deer, pos));
+        is_enough(pos.within(GATHERS).into_iter().map(look), count)
     }
 
-    /// Where a herd of so many goes in its region, if there's anywhere with enough to eat, or off loaded land.
+    /// Where else a herd of so many goes in its region, if there's anywhere with enough to eat, or off loaded land.
     fn next_spot(&mut self, tag: u32, count: usize) -> Option<ChunkPos> {
-        let mut random = self.animals.random.clone();
-        let feeds = |pos| self.feeds_herd(pos, count);
+        let (mut random, mut known) = (self.animals.random.clone(), HashMap::default());
+        let feeds = |pos| self.feeds_herd(pos, count, &mut known);
         let to = self.populations.regions().and_then(|r| r.next_spot(tag, &mut random, feeds));
         self.animals.random = random;
         to
@@ -228,11 +235,11 @@ impl Sim {
         let Some(regions) = self.populations.regions() else { return };
         for (tag, spot, count) in regions.deer_that_come() {
             let goes_there = self.animals.headways.get(&tag).is_some_and(|h| h.spot == middle_of(spot));
-            if goes_there || self.feeds_herd(spot, count) {
+            if goes_there || self.feeds_herd(spot, count, &mut HashMap::default()) {
                 continue;
             }
             if let Some(to) = self.next_spot(tag, count) {
-                self.populations.move_on(tag, Some(to));
+                self.populations.move_on(tag, Some(to), false);
             }
         }
     }
@@ -252,7 +259,7 @@ impl Sim {
         on.sort_unstable();
         for (tag, count) in on {
             let to = self.next_spot(tag, count as usize);
-            self.populations.move_on(tag, to);
+            self.populations.move_on(tag, to, true);
             // They look again where they get to.
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
                 (a.finds_nothing, a.looked[Aim::Meal as usize]) = (false, 0);
@@ -327,10 +334,6 @@ mod tests {
         let mut fled = goes(-200.0, (true, late), None);
         fled.go_on(at(-200.0 + 2.0 * GAINS, 0.0), room, (false, 2 * late), |_| None);
         assert_eq!(fled.goal(), spot, "it comes back");
-        let mut anywhere = goes(1.0, (false, late), None);
-        assert!((anywhere.goal().distance(at(1.0, 0.0)) - AROUND).abs() < 0.1);
-        anywhere.go_on(anywhere.goal(), room, (false, late + 1), |_| None);
-        assert_eq!(anywhere.goal(), spot);
         let way: Vec<_> = (0..=2 * CORNERS).map(|i| at(1.0, 10.0 * i as f32)).collect();
         let mut around = goes(1.0, (false, late), Some(way.clone()));
         for to in [way[CORNERS], way[2 * CORNERS]] {
@@ -338,6 +341,27 @@ mod tests {
             around.go_on(to, room, (false, late + 1), |_| None);
         }
         assert_eq!(around.goal(), spot);
+    }
+
+    #[test]
+    fn a_herd_gives_up_on_a_spot_if_theres_no_way_or_that_doesnt_help() {
+        let at = |x: f32| Flat::from(Vec2::new(x, 0.0));
+        let late = (HELD_UP * crate::TICK_RATE) as u32;
+        let held_up = |way: Option<Vec<Flat>>| {
+            let mut headway = Headway::new(at(500.0), 0);
+            [0, late, late + 1, 2 * late + 1].map(|ticks| headway.go_on(at(0.0), 10.0, (false, ticks), |_| way.clone()))
+        };
+        assert_eq!(held_up(None), [false, true, false, true]);
+        assert_eq!(held_up(Some((0..9).map(|i| at(10.0 * i as f32)).collect())), [false, false, false, true]);
+    }
+
+    #[test]
+    fn what_isnt_loaded_isnt_taken_for_bare() {
+        let enough = 10.0 * FEEDS_EACH;
+        assert!(is_enough([Some(enough), Some(0.0)].into_iter(), 10));
+        assert!(!is_enough([Some(enough / 3.0), Some(0.0)].into_iter(), 10));
+        assert!(is_enough([Some(enough / 3.0), None, None, None].into_iter(), 10));
+        assert!(is_enough([None, None].into_iter(), 10));
     }
 
     /// Some deer of a herd in a field, this far apart.
@@ -447,7 +471,7 @@ mod tests {
         };
         let there = std::mem::take(&mut sim.animals.headways);
         assert!(stays(&mut sim), "there's enough");
-        sim.world.forage = Default::default();
+        sim.world.forage.clear_all();
         sim.animals.headways = there;
         assert!(stays(&mut sim), "it's there already");
         sim.animals.headways.clear();

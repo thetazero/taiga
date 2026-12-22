@@ -1,5 +1,6 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees. How that grows is up to `wild`.
 
+use crate::animals::Kind;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
@@ -9,6 +10,7 @@ use crate::hash::HashMap;
 use crate::noise::place_hash01;
 use crate::paths::center;
 use crate::places::{PlaceSet, same};
+use crate::species::Food;
 use crate::torus::near;
 use crate::{Block, Point, World};
 use glam::IVec3;
@@ -123,6 +125,12 @@ impl Forage {
     #[cfg(test)]
     pub fn grows_in(&self, pos: ChunkPos) -> bool {
         self.plants.contains_key(&pos) || self.trees.contains_key(&pos)
+    }
+
+    /// There's nothing left to eat on loaded land.
+    #[cfg(test)]
+    pub fn clear_all(&mut self) {
+        self.plants.values_mut().chain(self.trees.values_mut()).for_each(Vec::clear);
     }
 
     fn is_stripped(&self, p: IVec3) -> bool {
@@ -317,16 +325,25 @@ impl World {
         self.growth_near(&self.forage.plants, at, (FINDS, FINDS_UP), edible)
     }
 
-    /// How many plants there are in a loaded chunk that an animal eats, and that aren't under more than so many layers of snow.
-    pub(crate) fn count_plants(&self, pos: ChunkPos, deepest: f32, eats: impl Fn(Plant) -> bool) -> usize {
-        let plants = self.forage.plants.get(&pos).into_iter().flatten();
-        plants.filter(|g| eats(Plant::of(g.block)) && self.is_edible(g, deepest)).count()
+    /// How much there is to eat for a kind in a chunk, as in `feeding`. None is if that isn't loaded.
+    pub(crate) fn food_for(&self, kind: Kind, pos: ChunkPos) -> Option<f32> {
+        let deepest = kind.species().digs;
+        let plants = self.forage.plants.get(&pos)?.iter();
+        let plants = plants.filter(|g| kind.eats(Food::of(Plant::of(g.block))) && self.is_edible(g, deepest));
+        let eats_bark = kind.wants_bark(0.0);
+        let trees = self.forage.trees.get(&pos).into_iter().flatten().filter(|g| eats_bark && self.is_bark(g));
+        Some(plants.map(|g| g.block.worth()).sum::<f32>() + trees.count() as f32 * TREE)
+    }
+
+    /// Whether a tree stands there that still has bark.
+    fn is_bark(&self, tree: &Growth) -> bool {
+        !self.forage.is_stripped(tree.p) && self.at(tree.p) == Some(tree.block)
     }
 
     /// The trees around here with bark, or just those that beavers like.
     pub(crate) fn bark_near(&self, at: Point, best: bool) -> Vec<IVec3> {
         let liked = |g: &Growth| !best || matches!(g.block, Block::ThinBirchLog | Block::LarchLog);
-        let is_bark = |g: &Growth| liked(g) && !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
+        let is_bark = |g: &Growth| liked(g) && self.is_bark(g);
         self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), is_bark)
     }
 

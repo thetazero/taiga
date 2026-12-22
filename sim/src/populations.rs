@@ -111,10 +111,10 @@ impl Populations {
         self.file = Regions::beside(world);
     }
 
-    /// A herd goes to another spot: this one, if it's given.
-    pub(crate) fn move_on(&mut self, tag: u32, to: Option<ChunkPos>) {
+    /// A herd goes to another spot: see `Regions::move_on`.
+    pub(crate) fn move_on(&mut self, tag: u32, to: Option<ChunkPos>, was_there: bool) {
         if let Some(regions) = &mut self.regions {
-            regions.move_on(tag, to);
+            regions.move_on(tag, to, was_there);
         }
     }
 
