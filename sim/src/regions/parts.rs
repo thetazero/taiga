@@ -20,7 +20,7 @@ pub(super) struct Loaded {
     /// How many chunks it has.
     size: u32,
     /// How much of each food source there can be, and is, in kcal.
-    full: [f32; FOOD],
+    pub(super) full: [f32; FOOD],
     pub(super) has: [f32; FOOD],
 }
 

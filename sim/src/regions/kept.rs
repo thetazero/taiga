@@ -31,12 +31,22 @@ fn sizes(saved: &SavedRegion) -> (u32, u32) {
     (u32::from(!is_loaded || saved.food.iter().any(|share| *share > 0.0)), u32::from(is_loaded))
 }
 
+/// Which foods can't be in a part of a region, a bit for each, from how much of each there can be in it and in all of the
+/// region. What rounding leaves, once all of it is in the other part, is none.
+fn barren(part: &[f32; FOOD], whole: &[f32; FOOD]) -> u32 {
+    (0..FOOD).filter(|&f| part[f] <= whole[f] * 1e-4).map(|f| 1 << f).sum()
+}
+
 /// How much there is of a food source, by its number in the save, on what isn't loaded of regions that are one now, and on
-/// what is.
+/// what is. Those that it can't be in don't count.
 fn left(saved: &[(usize, &SavedRegion)], food: usize) -> (Option<f32>, Option<f32>) {
-    let out = mean(saved.iter().filter_map(|(_, r)| Some((*r.food.get(food)?, sizes(r).0))));
-    let loaded = mean(saved.iter().filter_map(|(_, r)| Some((*r.loaded.get(food)?, sizes(r).1))));
-    (out, loaded)
+    let grows = |barren: u32| barren >> food & 1 == 0;
+    let out = saved.iter().filter(|(_, r)| grows(r.barren));
+    let loaded = saved.iter().filter(|(_, r)| grows(r.loaded_barren));
+    (
+        mean(out.filter_map(|(_, r)| Some((*r.food.get(food)?, sizes(r).0)))),
+        mean(loaded.filter_map(|(_, r)| Some((*r.loaded.get(food)?, sizes(r).1)))),
+    )
 }
 
 impl Regions {
@@ -49,6 +59,8 @@ impl Regions {
             loaded: self.loaded.get(&i).map_or(Vec::new(), |here| here.shares().to_vec()),
             size: self.size_of((i, false)),
             loaded_size: self.size_of((i, true)),
+            barren: barren(&region.full, &self.whole(i).full),
+            loaded_barren: self.loaded.get(&i).map_or(0, |here| barren(&here.full, &self.whole(i).full)),
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
             kind: KINDS[herd.kind].name.into(),
@@ -217,6 +229,28 @@ mod tests {
         // What it's joined to wasn't in any region.
         saved.regions.retain(|region| region.loaded_size > 0);
         check(&saved, [0.5, 0.5]);
+    }
+
+    #[test]
+    fn land_where_a_food_cant_grow_takes_none_of_it_from_what_its_joined_to() {
+        let fungi = Food::Fungi as usize;
+        let full = |fungus: f32| std::array::from_fn(|f| if f == fungi { fungus } else { 1.0 });
+        // The last has a little that rounding left.
+        let [caves, none, rest] = [1.0, 0.0, 1e-6].map(|fungus| barren(&full(fungus), &full(1.0)));
+        assert_eq!((caves, none, rest), (0, 1 << fungi, 1 << fungi));
+        let region = |share: f32, barren: u32| SavedRegion {
+            food: vec![share; FOOD],
+            loaded: vec![share; FOOD],
+            size: 100,
+            loaded_size: 100,
+            barren,
+            loaded_barren: barren,
+            ..SavedRegion::default()
+        };
+        let (with, without) = (region(1.0, caves), region(0.0, none));
+        let both = [(0, &with), (0, &without)];
+        assert_eq!(left(&both, fungi), (Some(1.0), Some(1.0)));
+        assert_eq!(left(&both, Food::Grass as usize), (Some(0.5), Some(0.5)));
     }
 
     #[test]
