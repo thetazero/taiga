@@ -464,9 +464,11 @@ fn gives_way(here: Block, work: Block) -> bool {
 }
 
 impl World {
-    /// Change blocks of loaded chunks while nobody sees it. The snow on top of them is on what's there then, with at least
-    /// so many layers.
-    fn rework(&mut self, work: &[(IVec3, Block)], least: i32) {
+    /// Change blocks of loaded chunks while nobody sees it. The snow on top of them is on what's there then, and at least
+    /// as much as if that had always been there: there was none on open water, or under a tree.
+    fn rework(&mut self, work: &[(IVec3, Block)]) {
+        let Some(&(at, _)) = work.first() else { return };
+        let least = self.past().cover(under_clouds(at.as_vec3())).round() as i32;
         let columns: HashSet<_> = work.iter().map(|(p, _)| (p.x, p.z)).collect();
         let mut snow = Vec::new();
         for (x, z) in columns {
@@ -485,9 +487,7 @@ impl World {
     fn build_lodge(&mut self, lodge: &Lodge) {
         let mut work = lodge.blocks(&self.land);
         work.retain(|&(p, block)| self.at(p).is_some_and(|here| gives_way(here, block)));
-        // As much as if it had always been there. There's none on open water.
-        let snow = self.past().cover(under_clouds(lodge.middle.as_vec3().into()));
-        self.rework(&work, snow.round() as i32);
+        self.rework(&work);
     }
 
     /// Leave only a stump of a tree.
@@ -495,7 +495,7 @@ impl World {
         let cells = tree.trunk().chain(self.leaves_of(tree));
         let there = cells.filter(|&p| self.at(p).is_some_and(|b| b.is_log() || b.is_leaves()));
         let work: Vec<_> = there.map(|p| (p, if same(p, tree.foot()) { Block::Stump } else { Block::Air })).collect();
-        self.rework(&work, 0);
+        self.rework(&work);
         self.forget_tree(tree.x, tree.z);
     }
 
@@ -1150,13 +1150,19 @@ mod tests {
         assert_eq!(pile(&sim), 0);
     }
 
+    /// How many layers of snow are on what's in a column, and how many are usual.
+    fn snow_in(sim: &Sim, p: IVec3) -> (i32, i32) {
+        let top = p.with_y(sim.world.highest(p.x, p.z));
+        let usual = sim.world.past().cover(under_clouds(p.as_vec3()));
+        (sim.world.snow_above(sim.world.under_snow(top)), usual.round() as i32)
+    }
+
     #[test]
     fn a_new_lodge_is_as_snowed_in_as_the_land() {
         let sim = on_day(12.5);
         let middle = sim.animals.ecology.lodges.all[0].middle;
-        let top = IVec3::new(middle.x, sim.world.highest(middle.x, middle.z), middle.z);
-        let snow = sim.world.past().cover(under_clouds(middle.as_vec3().into()));
-        assert!(snow > 2.0 && (sim.world.snow_above(sim.world.under_snow(top)) as f32 - snow).abs() < 1.0, "{snow}");
+        let (snow, usual) = snow_in(&sim, middle);
+        assert!(usual > 2 && (snow - usual).abs() <= 1, "{snow} {usual}");
     }
 
     #[test]
@@ -1198,7 +1204,11 @@ mod tests {
     #[test]
     fn snow_is_on_the_ground_where_a_tree_was_felled() {
         let mut sim = on_day(12.5);
-        let tree = sim.world.trees_to_fell(&sim.animals.ecology.lodges.all[0])[0];
+        let trees = sim.world.trees_to_fell(&sim.animals.ecology.lodges.all[0]);
+        // Snow falls past birches in winter.
+        let holds_snow = |t: &&Tree| sim.world.highest(t.x, t.z) > t.y + 2;
+        let tree = *trees.iter().find(holds_snow).expect("one does");
+        sim.world.prepare(tree.x, tree.z);
         let cells: Vec<_> = tree.trunk().chain(sim.world.leaves_of(&tree)).collect();
         sim.world.fell(&tree);
         sim.world.settle_snow();
@@ -1209,5 +1219,7 @@ mod tests {
             assert!(same(p, tree.foot()) || block == Block::Air || (block.is_snow() && on_ground()), "{p} {block:?}");
         }
         assert!(sim.world.tree_in(tree.x, tree.z).is_none());
+        let (snow, usual) = snow_in(&sim, tree.foot());
+        assert!(usual > 2 && (snow - usual).abs() <= 1, "{snow} {usual}");
     }
 }
