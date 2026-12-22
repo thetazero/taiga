@@ -105,7 +105,7 @@ impl World {
     }
 
     /// The cells of a bed, and the middle of its floor.
-    fn animal_bed(&self, p: IVec3) -> (PlaceSet<IVec3>, Point) {
+    pub(crate) fn animal_bed(&self, p: IVec3) -> (PlaceSet<IVec3>, Point) {
         let to_other = self.at(p).and_then(Block::large_bed).unwrap_or(IVec3::ZERO);
         let cells = paths::columns([p, p + to_other], 0, SNOWED_IN);
         (cells, paths::center(p) + to_other.as_vec3() / 2.0)

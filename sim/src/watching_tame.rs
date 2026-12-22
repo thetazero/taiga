@@ -218,6 +218,16 @@ fn keep(kind: Kind) {
                 started.elapsed().as_secs_f64() * 1000.0 / f64::from((second + 1) * TICK_RATE as u32),
                 shares.join(", ")
             );
+            // Whether snow keeps the first out of its bed.
+            if let Some((a, bed)) = tame.first().and_then(|a| Some((a, a.bed?))) {
+                let over: Vec<_> = (0..4).map(|y| sim.world.at(bed + IVec3::Y * y).unwrap()).collect();
+                let cells = sim.world.animal_bed(bed).0;
+                println!(
+                    "      its bed: {:.0} away, over it {over:?}, gets there {}",
+                    a.pos.distance(crate::paths::center(bed)),
+                    a.could_reach(&sim.world, &cells)
+                );
+            }
             (spent, seconds, farthest, starts, used, lowest) = (BTreeMap::new(), 0, 0.0, 0, 0, 1.0);
         }
     }
