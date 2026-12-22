@@ -186,7 +186,7 @@ impl World {
     pub(crate) fn is_in_the_dark(&self, p: IVec3) -> bool {
         let column = self.chunk(ChunkPos::of_block(p.x, p.z)).map(|chunk| chunk.under_sky(p.x, p.z));
         let from = (p.y + 1).clamp(0, HEIGHT) as usize;
-        column.is_some_and(|column| column.iter().skip(from).any(|b| !b.lets_plants_grow_under()))
+        column.is_some_and(|column| column.iter().skip(from).any(|b| !b.lets_daylight_by()))
     }
 
     /// How much of the sky around a plant isn't behind leaves, 0 to 1. `None` if it's under a roof.

@@ -26,7 +26,7 @@ mod rooms;
 mod sideways;
 mod water;
 
-pub(crate) use flames::{FIRE_HEAT, Hit, PLAYER_HEAT, TORCH_HEAT, hit_by};
+pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, TORCH_HEAT};
 pub(crate) use ground::{Far, Ground};
 pub use passing::lets_air_by;
 pub(crate) use passing::{AIR_RESISTANCE, SIDES, WATER_MASS};
@@ -129,9 +129,6 @@ pub struct Heat {
     sweeps: u32,
     /// The heat that blocks, ice and snow got from that, per second.
     caught: Places<IVec3, f32>,
-    /// What the sun's rays hit in the last few sweeps, on average, where blocks are simulated. What that does to water, ice
-    /// and snow isn't up to this.
-    sunlit: Hits,
     /// Where something grows in a room: those are simulated even if nothing in them gives off heat.
     sheltered: Vec<IVec3>,
     /// Seconds since the last sweep.
@@ -153,7 +150,6 @@ impl Default for Heat {
             hits: HashMap::default(),
             sweeps: 0,
             caught: Places::default(),
-            sunlit: HashMap::default(),
             sheltered: Vec::new(),
             unswept: 0.0,
             surveys: Surveys::default(),
@@ -506,7 +502,7 @@ mod tests {
         let (sim, pos) = closed();
         for in_burrow in [false, true] {
             let mut heat = Heat::default();
-            pass(&mut heat, &sim, 5, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
+            pass(&mut heat, &sim, 60, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
             assert_eq!(heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), [5.0]);
             let wall = pos + IVec3::X * 2;
             let warmer =

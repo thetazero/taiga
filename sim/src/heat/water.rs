@@ -212,7 +212,7 @@ impl World {
             let above = p + IVec3::Y;
             let room = world.air_over_water.get(&above).copied();
             let air = room.or_else(|| world.air_underground(above)).unwrap_or(here.temperature);
-            let sun = if here.sun > 0.0 { here.sun * world.open_to_sun(p) } else { 0.0 };
+            let sun = if here.sun > 0.0 && world.is_open_to_sun(p) { here.sun } else { 0.0 };
             water.pass(air, sun, depth, snow, seconds);
             water.soak(heat.caught(p) * seconds);
             water
@@ -224,7 +224,9 @@ impl World {
         let over = self.over_water(pos);
         if let Some(from) = from.filter(|_| self.waters.contains_key(&pos)) {
             let air = self.past_since(from).over_water(over);
-            self.change_water(pos, |world, p, depth, water, snow| air.over(water, depth, snow, world.open_to_sun(p)).0);
+            self.change_water(pos, |world, p, depth, water, snow| {
+                air.over(water, depth, snow, f32::from(world.is_open_to_sun(p))).0
+            });
         } else {
             let air = past.over_water(over);
             let by_depth: Vec<_> = (1..=DEEPEST).map(|depth| air.over(Water::default(), depth, 0.0, 1.0).0).collect();
@@ -299,7 +301,7 @@ impl Sim {
     pub(crate) fn heat_into_ice(&self, p: IVec3, then: Option<(f32, f32)>) -> f32 {
         let outdoors = then.map(|t| t.0);
         let inside = 0.5 / ICE_CONDUCTIVITY;
-        let sun_now = || self.weather().at(p.as_vec3()).sun * self.world.open_to_sun(p);
+        let sun_now = || self.weather().at(p.as_vec3()).sun * f32::from(self.world.is_open_to_sun(p));
         let from = |side: &IVec3| {
             let q = p + side;
             let Some(block) = self.world.at(q) else { return 0.0 };
@@ -317,7 +319,7 @@ impl Sim {
                 let snow = block.lying_snow().map_or(0.0, |s| f32::from(s.0));
                 let sun = if *side == IVec3::Y { then.map_or_else(sun_now, |t| t.1) } else { 0.0 };
                 let over = air + sun::feels_like(sun * if snow > 0.0 { sun::SNOW_TAKES } else { sun::ICE_TAKES });
-                let thaws = !indoors && over > 0.0 && *side == IVec3::Y && self.world.open_to_sun(p) > 0.0;
+                let thaws = !indoors && over > 0.0 && *side == IVec3::Y && self.world.is_open_to_sun(p);
                 over * passes(inside, if thaws { thawing(snow) } else { under_snow(snow) })
             } else {
                 now() * passes(inside, TOUCHING)
