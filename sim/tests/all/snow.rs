@@ -72,13 +72,15 @@ fn on(sim: &Sim, p: IVec3) -> u32 {
     u32::from(sim.world.buried(p).saturating_sub(4)) + depth(sim, p + IVec3::Y)
 }
 
-/// Roofs just under and just over the clouds, also both in one chunk.
+/// Roofs just under and just over the clouds, one of each in a chunk. None is over what lies at z < 0 from the middle.
 fn roofs_by_clouds(sim: &mut Sim, middle: IVec3) -> Vec<IVec3> {
     let clouds = CLOUDS.start as i32;
-    let corners = [(-10, clouds - 1), (-10, clouds + 9), (8, clouds - 9), (8, clouds)].into_iter().zip([-8, 4, -8, 4]);
+    let corners = [(-10, clouds - 1), (-10, clouds + 9), (8, clouds - 9), (8, clouds)].into_iter().zip([1, 6, 1, 6]);
     let roofs: Vec<_> = corners
         .flat_map(|((x, y), z)| (0..16).map(move |i| (middle + IVec3::new(x + i % 4, 0, z + i / 4)).with_y(y)))
         .collect();
+    let chunk = |i: usize| ChunkPos::of_block(roofs[i].x, roofs[i].z);
+    assert!(chunk(0) == chunk(31) && chunk(32) == chunk(63));
     roofs.iter().for_each(|&p| sim.world.set(p, Block::Planks));
     roofs
 }
