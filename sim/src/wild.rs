@@ -152,7 +152,9 @@ impl World {
 
     fn wild_top(&self, x: i32, z: i32) -> Option<Top> {
         let column = self.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z);
-        let is_over = |b: Block| b == Block::Air || b.is_leaves() || b.is_plant() || b.lying_snow().is_some();
+        // Loose snow is gone when things grow, though it may lie there when a chunk catches up. What's packed is a roof.
+        let is_loose_snow = |b: Block| b.lying_snow().is_some_and(|(_, packed)| !packed);
+        let is_over = |b: Block| b == Block::Air || b.is_leaves() || b.is_plant() || is_loose_snow(b);
         let y = column.iter().rposition(|&b| !is_over(b) && !b.lets_daylight_by())?;
         let roofed = column[y + 1..].iter().any(|&b| !is_over(b));
         (y as i32 + 2 < HEIGHT).then_some(Top { p: IVec3::new(x, y as i32, z), roofed })
@@ -410,6 +412,21 @@ mod tests {
         let now = all(&world, Block::is_tall_grass);
         assert!(now.len() * 2 > grass.len(), "{} {}", now.len(), grass.len());
         assert!(now.iter().any(|p| !grass.contains(p)) && grass.iter().any(|p| !now.contains(p)));
+    }
+
+    #[test]
+    fn nothing_comes_up_under_a_roof_of_packed_snow() {
+        let mut world = settled();
+        let grass = all(&world, Block::is_tall_grass);
+        grass.iter().for_each(|&p| world.set(p, Block::Air));
+        for (x, z) in ChunkPos::new(0, 0).columns() {
+            world.set(IVec3::new(x, HEIGHT - 3, z), Block::PackedSnow);
+        }
+        world.let_grow(12.0);
+        let (under, beside): (Vec<_>, Vec<_>) = all(&world, Block::is_tall_grass)
+            .into_iter()
+            .partition(|p| ChunkPos::of_block(p.x, p.z) == ChunkPos::new(0, 0));
+        assert!(under.is_empty() && beside.len() > 100, "{} {}", under.len(), beside.len());
     }
 
     #[test]

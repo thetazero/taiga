@@ -74,7 +74,8 @@ impl World {
     /// How much warmer a body feels for being in the sun, in degrees.
     pub(crate) fn sun_on_body(&self, weather: &Weather, body: impl Into<Point>) -> f32 {
         let body = body.into();
-        if !self.is_open_to_sun(body.floor().as_ivec3()) {
+        // Snow over it is a roof, as it doesn't lie on it.
+        if self.is_in_the_dark(body.floor().as_ivec3()) {
             return 0.0;
         }
         // It only faces it with a quarter of its surface, as balls do.
@@ -95,6 +96,21 @@ mod tests {
         assert!(heat(1.0, 13.0) > heat(1.0, 9.0) && heat(1.0, 9.0) > 0.0);
         assert!(heat(1.0, 13.0) > 2.0 * heat(14.0, 13.0) && heat(14.0, 13.0) > 0.0);
         assert_eq!((heat(1.0, 0.0), heat(14.0, 7.0)), (0.0, 0.0));
+    }
+
+    #[test]
+    fn bodies_feel_it_unless_there_is_a_roof_of_snow_right_over_them() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::new(8, 200, 8);
+        let at = p.as_vec3() + 0.5;
+        let hours = (0..24 * 24).map(|h| Weather::new(1, f64::from(h) / 24.0 * DAY));
+        let sunny = hours.max_by(|a, b| a.at(at).sun.total_cmp(&b.at(at).sun)).expect("a year has hours");
+        assert!(world.sun_on_body(&sunny, at) > 5.0);
+        for roof in [Block::Snow, Block::PackedSnow] {
+            world.set(p + IVec3::Y, roof);
+            assert_eq!(world.sun_on_body(&sunny, at), 0.0, "{roof:?}");
+        }
     }
 
     #[test]
