@@ -110,9 +110,10 @@ pub(crate) fn bear_is_desperate(food: f32, hibernating: bool, time: f64) -> bool
     season(time) == Season::Winter && !hibernating && food < HUNGRY
 }
 
-/// Share what predators of some kind caught, which feeds this much. The first get theirs first.
-pub(crate) fn feast<'a>(hunter: Kind, feeds: f32, eaters: impl Iterator<Item = &'a mut f32>) {
-    let mut left = hunter.filled_by(feeds);
+/// Share what predators of some kind caught, which is worth this many kcal. The first get theirs first, and what they
+/// can't eat is lost.
+pub(crate) fn feast<'a>(hunter: Kind, kcal: f32, eaters: impl Iterator<Item = &'a mut f32>) {
+    let mut left = hunter.filled_by_catch(kcal);
     for food in eaters {
         let eats = left.min(1.0 - *food);
         *food += eats;

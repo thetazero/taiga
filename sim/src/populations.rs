@@ -280,12 +280,7 @@ impl Head {
 
 impl Animal {
     fn head(&self) -> Head {
-        Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown: self.counts() }
-    }
-
-    /// How many of its kind it is. Birds were one already as an egg.
-    fn counts(&self) -> f32 {
-        if self.kind.nests().is_some() { 1.0 } else { self.life.grown_up() }
+        Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown: self.kind.counts(&self.life) }
     }
 
     fn chunk(&self) -> ChunkPos {
@@ -341,7 +336,7 @@ impl Sim {
         let all = self.animals.all.iter().filter(|a| is_wild(a));
         let nests = self.animals.ecology.nests.iter();
         let eggs = nests.flat_map(|n| std::iter::repeat_n((n.kind, n.pos, 1.0), n.birds()));
-        let all = all.map(|a| (a.kind, a.pos.xz(), a.counts())).chain(eggs);
+        let all = all.map(|a| (a.kind, a.pos.xz(), a.kind.counts(&a.life))).chain(eggs);
         let fares = regions.fares(all.chain(waiting.iter().map(|head| (head.kind, head.at, head.grown))));
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a)) {
             let at = animal.pos.xz();
@@ -796,7 +791,7 @@ mod tests {
         let mut killed = vec![0.0; kinds.len()];
         sim.animals.all.retain(|a| {
             let Some(k) = kinds.iter().position(|k| *k == a.kind).filter(|k| killed[*k] < 10.0) else { return true };
-            killed[k] += f64::from(a.counts());
+            killed[k] += f64::from(a.kind.counts(&a.life));
             false
         });
         let real = |sim: &Sim| all(sim).into_iter().map(|c| c.1).collect::<Vec<_>>();
