@@ -1,6 +1,7 @@
 use crate::common::{self, BERRIES, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
+use taiga_sim::food::{Batch, Stored};
 use taiga_sim::litter::Litter;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{Animal, Block, COALS, DAY, FADES, Input, Item, LIT_TORCH, Point, RECIPES, Sim, Weather};
@@ -96,14 +97,27 @@ fn rain_makes_you_colder_unless_there_is_a_roof() {
 }
 
 #[test]
-fn rain_does_not_put_out_fires() {
+fn rain_ruins_food_that_hangs_in_the_open_but_does_not_put_out_fires() {
     let mut sim = in_rain();
-    let fire = sim.player.pos.floor().as_ivec3() + IVec3::X;
+    let feet = sim.player.pos.floor().as_ivec3();
+    let fire = feet + IVec3::X;
+    let racks = [feet - IVec3::X * 2, feet + IVec3::Z * 2];
+    for p in racks {
+        open_above(&mut sim, p);
+        sim.world.set(p, Block::Rack);
+        let mut grain = Stored::new(Item::Grain);
+        grain.pile.add(Batch { rot: 0.0, count: 5 });
+        sim.crates.insert(p, grain);
+    }
+    sim.world.set(racks[1] + IVec3::Y * 2, Block::Planks);
     light_fire(&mut sim, fire);
     open_above(&mut sim, fire);
     wait(&mut sim, 0.4);
     assert!(sim.rain() > 0.9 && sim.fires.contains_key(&fire));
     assert_eq!(sim.world.at(fire), Some(Block::LitCampfire));
+    let [open, roofed] = racks.map(|p| &sim.crates[&p]);
+    assert!(open.pile.rot() > 0.2 && open.dried == 0.0, "{open:?}");
+    assert!(roofed.pile.rot() < 0.1 && roofed.dried > 0.0, "{roofed:?}");
 }
 
 #[test]

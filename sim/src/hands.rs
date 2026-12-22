@@ -1725,6 +1725,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::milk::Vessel;
+    use crate::{Cure, Meat};
 
     #[test]
     fn every_wood_takes_as_long_to_break() {
@@ -1775,7 +1776,8 @@ mod tests {
     }
 
     #[test]
-    fn a_fire_makes_pots_cheese_and_roast_turnips() {
+    fn a_fire_makes_pots_cheese_and_roasts() {
+        const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
         let [pot, bucket] = Vessel::ALL.map(Vessel::empty);
         let [potful, bucketful] = Vessel::ALL.map(Item::Milk);
         for (from, makes) in [
@@ -1783,6 +1785,8 @@ mod tests {
             (potful, &[(Item::Cheese, 1), (pot, 1)]),
             (bucketful, &[(Item::Cheese, 2), (bucket, 1)]),
             (Item::Turnip, &[(Item::RoastTurnip, 1)]),
+            (Item::Meat(Meat::Game, Cure::Raw), &[(ROAST_MEAT, 1)]),
+            (Item::Meat(Meat::Game, Cure::Dried), &[(ROAST_MEAT, 1)]),
         ] {
             let Some(Tending::Roast(roast)) = Block::LitCampfire.tended_with(from) else { panic!("{from:?}") };
             let mut inventory = Inventory::default();
@@ -1795,16 +1799,18 @@ mod tests {
     }
 
     #[test]
-    fn eating_is_heard_once_for_each_piece() {
-        let berries = Item::Berries(crate::Berry::Blueberry);
-        let mut hands = Hands { eating: Some((berries, 0.0)), ..Hands::default() };
-        let (mut inventory, mut vitals) = (Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
-        inventory.add(berries, 1);
-        let ticks = (1.5 / TICK) as u32;
-        let heard: Vec<_> =
-            (0..ticks).filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals)).collect();
-        assert_eq!(heard, [Sound::Eat]);
-        assert!(inventory.count(berries) == 0 && vitals.food > 50.0);
+    fn eating_is_heard_once_for_each_piece_and_the_pot_of_milk_stays() {
+        let (berries, milk) = (Item::Berries(crate::Berry::Blueberry), Item::Milk(Vessel::Pot));
+        for (item, feeds, left) in [(berries, 0.0, None), (milk, 14.0, Some(Vessel::Pot.empty()))] {
+            let mut hands = Hands { eating: Some((item, 0.0)), ..Hands::default() };
+            let (mut inventory, mut vitals) = (Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
+            inventory.add(item, 1);
+            let ticks = (1.5 / TICK) as u32;
+            let heard: Vec<_> =
+                (0..ticks).filter_map(|_| hands.eat(inventory.held(), &mut inventory, &mut vitals)).collect();
+            assert_eq!((heard, inventory.held()), (vec![Sound::Eat], left));
+            assert!(inventory.count(item) == 0 && vitals.food > 50.0 + feeds);
+        }
     }
 
     #[test]
