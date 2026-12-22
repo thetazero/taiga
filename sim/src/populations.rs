@@ -629,9 +629,9 @@ mod tests {
         sim.populations.read_plants(&sim.world);
         assert!(left(&sim) < 0.1 * before, "{}", left(&sim));
         go(&mut sim, x + 2000.0);
-        // It's a small part of its region.
-        let after = left(&sim);
-        assert!(!sim.world.chunks.is_loaded(&here) && (0.5..0.99).contains(&after), "{after}");
+        // That was 4 of the 400 chunks of its region.
+        let missing = (1.0 - left(&sim)) * 400.0;
+        assert!(!sim.world.chunks.is_loaded(&here) && (3.0..=4.0).contains(&missing), "{missing}");
     }
 
     #[test]
