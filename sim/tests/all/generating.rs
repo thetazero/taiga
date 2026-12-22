@@ -532,7 +532,8 @@ fn stays_as_it_is(from: (i32, i32)) {
             sim.tick(&Input::default());
         }
     };
-    run(&mut sim, 30);
+    // It starts a bit lower than it stays.
+    run(&mut sim, 60);
     let before: Vec<_> = sim.world.surfaces().map(|s| (s.x, s.y, s.z)).collect();
     let generated = |&&(x, y, z): &&(i32, i32, i32)| {
         let usual = level(1, x, z);

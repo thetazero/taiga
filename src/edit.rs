@@ -121,8 +121,8 @@ impl Paste {
     /// `X,Y,Z FILE [turns N] [skip BLOCK, BLOCK]`
     fn parse(s: &str) -> Result<Self, String> {
         let (at, rest) = word(s);
-        let (file, mut rest) = word(rest);
-        let mut paste = Self { at: place(at)?, file: path(file)?, turns: 0, skip: Vec::new() };
+        let (file, mut rest) = path(rest)?;
+        let mut paste = Self { at: place(at)?, file, turns: 0, skip: Vec::new() };
         if let ("turns", after) = word(rest) {
             let (turns, after) = word(after);
             paste.turns = turns.parse().ok().filter(|t| *t < 4).ok_or("it takes 0 to 3 turns")?;
@@ -139,9 +139,14 @@ impl Paste {
     }
 }
 
-/// From the folder that this was started in, which the game leaves later.
-fn path(s: &str) -> Result<PathBuf, String> {
-    std::path::absolute(s).map_err(|_| "it needs a file".into())
+/// A file, in quotes if there are spaces in it, and what's after it. It's from the folder that this was started in, which
+/// the game leaves later.
+fn path(s: &str) -> Result<(PathBuf, &str), String> {
+    let (file, rest) = match s.trim().strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').ok_or("there's no quote at the end of the file")?,
+        None => word(s),
+    };
+    Ok((std::path::absolute(file).map_err(|_| "it needs a file")?, rest.trim()))
 }
 
 fn player_id(s: &str) -> Result<PlayerId, String> {
@@ -261,15 +266,21 @@ impl Command {
             "find" => Self::Find(rest.into()),
             "who" => Self::Who,
             "players" => Self::Players,
-            "export" => area(rest).and_then(|(area, file)| Ok(Self::Export(area, path(file)?)))?,
+            "export" => {
+                let (area, rest) = area(rest)?;
+                match path(rest)? {
+                    (file, "") => Self::Export(area, file),
+                    _ => return Err("a file with spaces in it has to be in quotes".into()),
+                }
+            }
             "paste" => Self::Paste(Paste::parse(rest)?),
             "bring-player" => {
                 let (id, rest) = word(rest);
-                let (file, rest) = word(rest);
+                let (file, rest) = path(rest)?;
                 let (at, look) = word(rest);
                 let look = (!look.is_empty()).then(|| numbers::<f32, 2>(look)).transpose()?;
                 let at = numbers::<f32, 3>(at)?.into();
-                Self::BringPlayer(player_id(id)?, path(file)?, at, look.map(|[yaw, pitch]| (yaw, pitch)))
+                Self::BringPlayer(player_id(id)?, file, at, look.map(|[yaw, pitch]| (yaw, pitch)))
             }
             "own-bed" => {
                 let (id, at) = word(rest);
@@ -432,11 +443,8 @@ fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String
         }
         Command::Copy(area, to) => {
             let from = area.at(o);
-            sim.world.prepare_all(from.0, from.1);
-            let blocks: Vec<_> = from.cells().map(|p| (p - from.0, sim.world.at(p))).collect();
-            for (d, block) in blocks {
-                put(sim, o + to + d, block.unwrap_or(Block::Air));
-            }
+            let all = sim.export(from.0, from.1);
+            sim.paste(&all, o + to, 0, &[])?;
         }
         Command::ClearTrees(x, z, radius) => sim.clear_trees(o.x + x, o.z + z, radius),
         Command::Bed(foot, way) => {
@@ -569,6 +577,13 @@ pub fn run(args: &[String]) -> Option<Result<(), String>> {
     Options::parse(args).map(|options| edit(&options))
 }
 
+/// Whoever is in a save from before players had ids is the one who plays now, or they'd be gone once someone joins.
+fn name_player(sim: &mut Sim, player: PlayerId) {
+    if sim.id == taiga_sim::UNNAMED && sim.known().all(|(id, ..)| id != player) {
+        sim.id = player;
+    }
+}
+
 fn edit(options: &Options) -> Result<(), String> {
     if let Some(out) = &options.out {
         if out.extension().is_none_or(|e| e != taiga_sim::worlds::EXTENSION) {
@@ -597,6 +612,7 @@ fn edit(options: &Options) -> Result<(), String> {
             identity.player
         }
     };
+    name_player(&mut sim, player);
     sim.start_as(player);
     let mut origin = IVec3::ZERO;
     for (n, command) in commands {
@@ -631,14 +647,35 @@ mod tests {
         assert_eq!(line("chest 0,0,0 2 coal, bow"), Command::Chest(Block::Chest, IVec3::ZERO, items));
         assert_eq!(line("stone-chest 0,0,0"), Command::Chest(Block::StoneChest, IVec3::ZERO, vec![]));
         let skip = vec![Block::Air, Block::Snow];
-        let paste = Paste { at: IVec3::new(1, -1, 2), file: path("hut").unwrap(), turns: 3, skip };
+        let paste = Paste { at: IVec3::new(1, -1, 2), file: path("hut").unwrap().0, turns: 3, skip };
         assert_eq!(line("paste 1,-1,2 hut turns 3 skip air, snow"), Command::Paste(paste.clone()));
         let whole = Paste { turns: 0, skip: vec![], ..paste };
         assert_eq!(line("paste 1,-1,2 hut"), Command::Paste(whole));
-        let bring = Command::BringPlayer(PlayerId(0x1f), path("old.taiga").unwrap(), Vec3::new(0.5, 1.0, 2.0), None);
-        assert_eq!(line("bring-player 1f old.taiga 0.5,1,2"), bring);
+        let bring =
+            Command::BringPlayer(PlayerId(0x1f), path("\"World 1.taiga\"").unwrap().0, Vec3::new(0.5, 1.0, 2.0), None);
+        assert_eq!(line("bring-player 1f \"World 1.taiga\" 0.5,1,2"), bring);
         assert_eq!(line("date 1,20 8.5"), Command::Date(1, 20, Some(8.5)));
         assert_eq!(Command::parse("  # nothing"), Ok(None));
+    }
+
+    #[test]
+    fn files_with_spaces_are_in_quotes() {
+        let (file, rest) = path("\"World 1.taiga\" 4,1,4").unwrap();
+        assert_eq!((file.file_name().unwrap().to_str(), rest), (Some("World 1.taiga"), "4,1,4"));
+        for wrong in ["export 0,0,0 1,1,1 my hut", "export 0,0,0 1,1,1", "paste 0,0,0 \"my hut"] {
+            assert!(Command::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn whoever_is_in_an_old_save_is_the_one_who_plays() {
+        let mut sim = Sim::new(1, 1);
+        sim.inventory.add(Item::Hatchet, 1);
+        name_player(&mut sim, PlayerId(5));
+        sim.start_as(PlayerId(5));
+        assert_eq!((sim.id, sim.inventory.count(Item::Hatchet)), (PlayerId(5), 1));
+        name_player(&mut sim, PlayerId(6));
+        assert_eq!(sim.id, PlayerId(5), "they have a name");
     }
 
     #[test]

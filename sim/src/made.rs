@@ -14,7 +14,7 @@ use crate::hash::HashMap;
 use crate::lairs::Lair;
 use crate::land::Land;
 use crate::noise::{hash, hash01};
-use crate::rivers::{Run, Spring, Stretch, Tier};
+use crate::rivers::{Run, Spring, Tier};
 use crate::terrain::Terrain;
 use crate::torus::{laps, wrap, wrap_chunk};
 use crate::{Berry, Block, Save, Sim, World};
@@ -400,40 +400,15 @@ impl Terrain for Made {
     }
 
     fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {
-        let mut flow = 0;
-        let run = |s: Stretch| {
-            flow += s.gives;
-            Run { from: s.from, to: s.to, of: [s.from, s.to], flow }
-        };
-        self.stretches((0, 0)).into_iter().map(run).collect()
-    }
-
-    fn basin(&self, _: i32, _: i32) -> (i32, i32) {
-        (0, 0)
-    }
-
-    fn stretches(&self, _: (i32, i32)) -> Vec<Stretch> {
         let at = |z: i32| Vec2::new(river_x(z) as f32 + 0.5, z as f32 + 0.5);
         let starts: Vec<i32> = (RIVER_END..SPRINGS[0].0 + 1).rev().step_by(STRETCH).collect();
-        let last = starts.len() - 1;
-        let stretch = |(i, &z): (usize, &i32)| {
+        let mut flow = 0;
+        let run = |(i, &z): (usize, &i32)| {
             let to = starts.get(i + 1).copied().unwrap_or(RIVER_END - 2);
-            let here = SPRINGS.iter().filter(|s| (to + 1..=z).contains(&s.0));
-            Stretch {
-                from: at(z),
-                to: at(to),
-                level: river_level(z),
-                half: RIVER_HALF as f32 + 0.5,
-                gives: here.map(|s| s.1.gives()).sum(),
-                down: (i < last).then_some(i + 1),
-            }
+            flow += SPRINGS.iter().filter(|s| (to + 1..=z).contains(&s.0)).map(|s| s.1.gives()).sum::<u32>();
+            Run { from: at(z), to: at(to), flow }
         };
-        starts.iter().enumerate().map(stretch).collect()
-    }
-
-    fn in_pond(&self, _: (i32, i32), x: i32, z: i32) -> bool {
-        let pool = |s: &(i32, Tier)| away(x, z, IVec2::new(river_x(s.0), s.0)) < s.1.pool() + 1.0;
-        away(x, z, POND) < POND_REACH + 1.0 || SPRINGS.iter().any(pool)
+        starts.iter().enumerate().map(run).collect()
     }
 
     fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
@@ -529,22 +504,7 @@ impl Terrain for Around {
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
         let by = laps(x, z).as_vec2();
         let runs = Made.runs_near(x, z, far).into_iter();
-        runs.map(|r| Run { from: r.from + by, to: r.to + by, of: r.of.map(|end| end + by), ..r }).collect()
-    }
-
-    /// There's one, which is known by how far around the world it's seen from.
-    fn basin(&self, x: i32, z: i32) -> (i32, i32) {
-        laps(x, z).into()
-    }
-
-    fn stretches(&self, basin: (i32, i32)) -> Vec<Stretch> {
-        let by = IVec2::from(basin).as_vec2();
-        let all = Made.stretches(basin).into_iter();
-        all.map(|s| Stretch { from: s.from + by, to: s.to + by, ..s }).collect()
-    }
-
-    fn in_pond(&self, basin: (i32, i32), x: i32, z: i32) -> bool {
-        Made.in_pond(basin, wrap(x), wrap(z))
+        runs.map(|r| Run { from: r.from + by, to: r.to + by, ..r }).collect()
     }
 
     fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {

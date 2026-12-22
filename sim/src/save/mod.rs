@@ -22,6 +22,7 @@ use crate::chests::CHEST_SLOTS;
 use crate::chunk::{HEIGHT, SIZE, in_chunk};
 use crate::climate::{Forced, YEAR};
 use crate::cover;
+use crate::currents;
 use crate::ecology::AreaPos;
 use crate::food::{self, Hung};
 use crate::generate::Species;
@@ -118,6 +119,8 @@ struct Parts {
     waters: Option<Arc<Vec<heat::Water>>>,
     buried: Option<Arc<Places<IVec3, u8>>>,
     fills: Option<Arc<Places<IVec3, u8>>>,
+    borders: Option<Arc<currents::Borders>>,
+    currents: Option<Arc<currents::Within>>,
     stripped: Option<Arc<PlaceSet<IVec3>>>,
     growing: Option<Arc<Vec<saplings::Growing>>>,
     tended: Option<i64>,
@@ -170,6 +173,12 @@ impl Parts {
         }
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
+        chunk.currents = self.currents.as_deref().cloned().unwrap_or_default();
+        let borders = (0..).zip(self.borders.iter().flat_map(|b| b.iter()));
+        let numbered = borders.flat_map(|(side, all)| all.iter().map(move |c| (side, c)));
+        let saved =
+            |(side, c): (u8, &currents::Crossing)| Crossing { side, along: c.along as u8, y: c.y, flow: c.flow };
+        chunk.borders = numbered.map(saved).collect();
         chunk.stripped = self.stripped.iter().flat_map(|s| s.iter()).map(|p| within(*p)).collect();
         chunk.stripped.sort_unstable();
         let growing = self.growing.iter().flat_map(|g| g.iter()).map(|g| Growing {
@@ -197,6 +206,8 @@ impl World {
             waters: self.waters.shared(&pos),
             buried: self.buried.shared(&pos),
             fills: self.fills.shared(&pos),
+            borders: self.borders.shared(&pos),
+            currents: self.currents.shared(&pos),
             stripped: self.forage.stripped.shared(&pos),
             growing: self.growing.shared(&pos),
             tended: self.tended.get(&pos).copied(),
@@ -211,6 +222,8 @@ impl World {
         dirty.extend(self.waters.take_dirty());
         dirty.extend(self.buried.take_dirty());
         dirty.extend(self.fills.take_dirty());
+        dirty.extend(self.borders.take_dirty());
+        dirty.extend(self.currents.take_dirty());
         dirty.extend(self.forage.stripped.take_dirty());
         dirty.extend(self.growing.take_dirty());
         dirty.extend(self.tended.take_dirty());
@@ -469,7 +482,6 @@ impl Sim {
                 .collect(),
             bitten: Vec::new(),
             melting: world.melting.iter().map(|(&at, m)| Ice { at, heat: m.heat, until: m.until }).collect(),
-            altered: world.courses.altered.iter().copied().collect(),
             caught_up,
             caught_up_at: world.time,
             guests,
@@ -854,6 +866,14 @@ impl Sim {
             if let Some(snowed) = snowed.or((is_old && chunk.changed).then_some(self.time - YEAR)) {
                 world.snowed.insert(pos, snowed);
             }
+            let mut borders = currents::Borders::default();
+            for c in chunk.borders.iter().filter(|c| c.side < 4 && i32::from(c.along) < SIZE) {
+                borders[c.side as usize].push(currents::Crossing { along: c.along.into(), y: c.y, flow: c.flow });
+            }
+            world.borders.insert(pos, borders);
+            let mut within = chunk.currents.clone();
+            within.sort_unstable();
+            world.currents.insert(pos, within);
             let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
             let runs = chunk.waters.iter().map(|w| (w.columns, water(w)));
             let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
@@ -876,9 +896,6 @@ impl Sim {
         for (pos, chunk) in chunks(save) {
             chunk.buried.iter().for_each(|&(at, layers)| world.bury(out_of(pos, at), layers.min(8)));
             chunk.fills.iter().for_each(|&(at, fill)| world.set_fill(out_of(pos, at), Some(fill.min(16))));
-        }
-        for &p in &save.state.altered {
-            world.courses.alter(p, self.time);
         }
     }
 }
@@ -1246,7 +1263,6 @@ mod tests {
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             bitten: vec![Bitten { at, is_tree: false, age: 3.0 }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
-            altered: vec![],
             walkers: vec![],
             all_dragons: false,
             caught_up: vec![(0, 0)],

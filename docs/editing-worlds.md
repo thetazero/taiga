@@ -25,7 +25,7 @@ One command per line, and `#` for comments. `A` and `B` are opposite corners, li
 | `fill A B BLOCK` | Also for one block, with the same corner twice, and to dig, with `air` |
 | `walls A B BLOCK` | Only the four sides |
 | `replace A B BLOCK -> BLOCK` | |
-| `copy A B TO` | To where its lowest corner goes. What's in chests isn't copied |
+| `copy A B TO` | To where its lowest corner goes. As with a schematic, all that's in it is copied too |
 | `clear-trees X,Z,RADIUS` | |
 | `bed X,Y,Z WAY` | Its foot, and where its head is: `north`, `east`, `south` or `west` |
 | `door X,Y,Z` | Its bottom |
@@ -62,5 +62,6 @@ A schematic has all blocks between two corners, also air, ground and snow, and:
 It doesn't have players, wild animals, or how warm it is. Trees come as logs and leaves that no longer grow, but saplings do grow.
 
 - Exporting works without `--out`, also after commands that change something, like `clear-trees`. The world stays as it is, and the schematic is as if it had changed.
+- A file with spaces in its name has to be in quotes, like `"World 1.taiga"`.
 - To skip `snow` skips all loose snow, however deep.
 - To bring only a tame animal, export the one block it stands in, and skip that when pasting.

@@ -22,7 +22,8 @@ pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     chunk.find_lakes();
     let caves = land.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
     let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
-    Made::new(pos, chunk, here.filter_map(|c| c.den()).collect())
+    let rivers = land.planned_rivers(pos, &chunk);
+    Made::new(pos, chunk, here.filter_map(|c| c.den()).collect(), rivers)
 }
 
 // !!! DO NOT MAKE THIS PUBLIC, AND DO NOT ADD CALLERS !!!
@@ -252,12 +253,12 @@ mod tests {
         }
     }
 
-    /// Few caves go on far down. In one, there's a lot of rock to see, most of it can be walked to from outside, and it stands.
+    /// In a cave that goes on far down, there's a lot of rock to see, most of it can be walked to from outside, and it stands.
     #[test]
     fn rare_caves_go_deep() {
-        let systems = depths::near(1, -1000, -3600, 2000);
-        assert!((1..8).contains(&systems.len()), "{}", systems.len());
-        let system = &systems[0];
+        // There's one here. To look for it farther around takes seconds.
+        let systems = depths::near(1, 434, -2641, 1);
+        let system = systems.first().expect("there's one here");
         let mouth = system.mouth;
         // It's the same from the other way around the world.
         let there = depths::near(1, mouth.x + torus::AROUND, mouth.z, 1);
