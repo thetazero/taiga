@@ -279,7 +279,12 @@ impl World {
         let free = |p: IVec3| self.is(p, |b| b == Block::Air || is_loose_snow(b));
         let ground = self.ground(x, z)?;
         let p = IVec3::new(x, ground + 1, z);
-        let on_ground = || free(p) && free(p + IVec3::Y) && self.is(p - IVec3::Y, Block::is_soft_ground);
+        // On top of the snow too, where a bird lands before it clears that away.
+        let lands = |p: IVec3, high: i32| {
+            let on = self.way_to_nest(p).floor().as_ivec3();
+            (0..high).all(|y| !self.stops_birds(on + IVec3::Y * y))
+        };
+        let on_ground = || free(p) && free(p + IVec3::Y) && lands(p, 2) && self.is(p - IVec3::Y, Block::is_soft_ground);
         let in_tree = |p: IVec3| self.is(p, |b| b.is_leaves() || b.is_log());
         match site {
             Site::Ground => {
@@ -296,7 +301,7 @@ impl World {
             Site::Branch => (ground + ON_BRANCH.0..=ground + ON_BRANCH.1).map(|y| p.with_y(y)).find(|&p| {
                 let branch = p - IVec3::Y;
                 let sturdy = self.is(branch, |b| b.is_leaves() && !b.is_shed()) && in_tree(branch);
-                free(p) && sturdy && FLAT_SIDES.iter().any(|&side| in_tree(p + side))
+                free(p) && lands(p, 1) && sturdy && FLAT_SIDES.iter().any(|&side| in_tree(p + side))
             }),
             Site::Treetop => {
                 let top = self.treetop(Vec2::new(x as f32 + 0.5, z as f32 + 0.5).into())?.floor().as_ivec3();
@@ -323,9 +328,21 @@ impl World {
 
     /// Where a bird lands to sit in a nest: on the loose snow there, if it has yet to clear that away.
     fn way_to_nest(&self, p: IVec3) -> Point {
-        let layers = |y: i32| self.at(p + IVec3::Y * y).filter(|b| is_loose_snow(*b)).and_then(Block::snow);
-        let deep: u32 = (0..).map_while(layers).map(|(layers, _)| u32::from(layers)).sum();
-        middle(p) + Vec3::Y * (deep as f32 / 8.0)
+        middle(p) + Vec3::Y * (self.loose_snow_from(p) as f32 / 8.0)
+    }
+
+    /// How many layers of loose snow there are in a cell, also around what stands in it, and right on top of that.
+    fn loose_snow_from(&self, p: IVec3) -> u32 {
+        let layers = |y: i32| self.snow_at(p + IVec3::Y * y).filter(|snow| !snow.1).map_or(0, |snow| snow.0);
+        let full = (0..).take_while(|&y| layers(y) == 8).count() as i32;
+        full as u32 * 8 + u32::from(layers(full))
+    }
+
+    /// Clear a nest that's there of the loose snow that fell on it.
+    fn clear_nest(&mut self, p: IVec3) {
+        self.shovel_out(p + IVec3::Y, is_loose_snow);
+        self.bury(p, 0);
+        self.log_change(p, false);
     }
 
     /// Take away the snow in and over a cell, up to what isn't such snow.
@@ -503,7 +520,8 @@ impl Sim {
         }
         // If its mother is seen, she does it.
         let mother = self.animals.all.iter().find(|a| a.life.id == nest.mother && !a.is_dead());
-        let done = mother.is_none_or(|m| m.life.tame || m.is_at_nest(&self.world, p));
+        let is_there = mother.is_some_and(|m| m.is_at_nest(&self.world, p));
+        let done = is_there || mother.is_none_or(|m| m.life.tame);
         nest.built |= done;
         if !nest.built {
             return true;
@@ -514,6 +532,8 @@ impl Sim {
             let in_bed = block.is_small_bed();
             self.world.show_nest(p, Some(if in_bed { Block::SmallBed.plus(eggs) } else { nest.kind.nest_with(eggs) }));
             nest.shown = true;
+        } else if !is_lair && is_there && self.world.loose_snow_from(p) > 0 {
+            self.world.clear_nest(p);
         }
         true
     }
@@ -684,9 +704,9 @@ mod tests {
     }
 
     #[test]
-    fn birds_nest_on_the_ground_under_loose_snow_but_not_in_packed_snow() {
+    fn birds_nest_on_the_ground_under_loose_snow_but_not_in_or_right_under_packed_snow() {
         let p = IVec3::new(0, 100, 0);
-        let nest_in = |snow: Block| {
+        let nest_in = |snow: Block, roof: i32| {
             let mut world = World::new(1, 2);
             ChunkPos::of_block(0, 0).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
             for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
@@ -695,7 +715,7 @@ mod tests {
             world.set(p + IVec3::X, Block::SpruceLog);
             world.set(p, snow);
             world.set(p + IVec3::Y, Block::Snow);
-            world.set(p + IVec3::Y * 2, Block::PackedSnow);
+            world.set(p + IVec3::Y * roof, Block::PackedSnow);
             let site = world.nest_site(Site::Ground, p.x, p.z);
             let mut sim = Sim::empty(world, Player::at(middle(p + IVec3::X * 60)));
             let eggs = vec![Egg::default(); 2];
@@ -705,12 +725,13 @@ mod tests {
             }
             (site, [0, 1, 2].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()))
         };
-        assert_eq!(nest_in(Block::Snow), (Some(p), [Block::Nest2, Block::Air, Block::PackedSnow]));
-        assert_eq!(nest_in(Block::PackedSnow).0, None, "someone may have built that");
+        assert_eq!(nest_in(Block::Snow, 4), (Some(p), [Block::Nest2, Block::Air, Block::Air]));
+        assert_eq!(nest_in(Block::PackedSnow, 4).0, None, "someone may have built that");
+        assert_eq!(nest_in(Block::Snow, 2).0, None, "no bird gets onto the snow there");
     }
 
     #[test]
-    fn a_hen_gets_to_a_nest_deep_in_snow_and_keeps_its_eggs_warm() {
+    fn a_hen_gets_to_a_nest_deep_in_snow_also_once_its_snowed_in_again() {
         let p = IVec3::new(0, 100, 0);
         let mut world = World::new(1, 2);
         ChunkPos::of_block(0, 0).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
@@ -720,29 +741,39 @@ mod tests {
             world.set(p + IVec3::new(x, 1, z), Block::of_snow(3));
         }
         let mut sim = Sim::empty(world, Player::at(middle(p + IVec3::X * 60)));
-        let mut hen = Animal::at(Kind::Grouse, (p + IVec3::new(5, 2, 5)).as_vec3());
-        (hen.life.id, hen.nest) = (1, Some(p));
-        sim.animals.all.push(hen);
+        let hen = || {
+            let mut hen = Animal::at(Kind::Grouse, (p + IVec3::new(5, 3, 5)).as_vec3());
+            (hen.life.id, hen.nest) = (1, Some(p));
+            hen
+        };
+        sim.animals.all.push(hen());
         let eggs = vec![Egg::default(); 2];
         sim.animals.ecology.nests.push(Nest { eggs, place: Some(p), ..Nest::new(Kind::Grouse, 1, middle(p).xz()) });
-        for _ in 0..40 * 60 {
-            let mut hen = sim.animals.all.remove(0);
-            if hen.flight.is_some() {
-                hen.fly(&sim.world);
-            } else if !sim.tick_nesting(&mut hen, true) {
-                hen.step(&sim.world, Vec3::ZERO, false);
-            }
-            sim.animals.all.push(hen);
-            sim.ticks += 1;
-            sim.time += f64::from(TICK);
-            sim.tick_nests();
-            if sim.animals.ecology.nests[0].is_warm(sim.time) {
-                break;
-            }
-        }
-        let nest = &sim.animals.ecology.nests[0];
-        assert!(nest.built && nest.is_warm(sim.time));
-        assert_eq!(sim.world.at(p), Some(Block::Nest2));
+        let sits = |sim: &mut Sim| {
+            (0..40 * 60).any(|_| {
+                let mut hen = sim.animals.all.remove(0);
+                if hen.flight.is_some() {
+                    hen.fly(&sim.world);
+                } else if !sim.tick_nesting(&mut hen, true) {
+                    hen.step(&sim.world, Vec3::ZERO, false);
+                }
+                sim.animals.all.push(hen);
+                sim.ticks += 1;
+                sim.time += f64::from(TICK);
+                sim.tick_nests();
+                sim.animals.ecology.nests[0].is_warm(sim.time)
+            })
+        };
+        assert!(sits(&mut sim));
+        assert_eq!((sim.world.at(p), sim.world.loose_snow_from(p)), (Some(Block::Nest2), 0));
+        // It's snowed in while she's away.
+        sim.world.bury(p, 8);
+        sim.world.set(p + IVec3::Y, Block::Snow);
+        sim.world.set(p + IVec3::Y * 2, Block::of_snow(3));
+        sim.animals.all[0] = hen();
+        sim.animals.ecology.nests[0].warm_at = f64::NEG_INFINITY;
+        assert!(sits(&mut sim));
+        assert_eq!((sim.world.at(p), sim.world.loose_snow_from(p)), (Some(Block::Nest2), 0));
     }
 
     #[test]
