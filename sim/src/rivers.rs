@@ -596,25 +596,25 @@ impl Rivers {
     /// How much farther out than usual each bank of a river is, by cell. Flowing water gets higher on the way up a river, as
     /// something has to push it along. So where one is level for long, it's wide, and gets by with less.
     fn widen(order: &[Cell], places: &HashMap<Cell, Vec2>, wet: &HashMap<Cell, Wet>) -> HashMap<Cell, f32> {
-        // For all that's level, where that ends, and how much higher the water would get on the way up from there.
-        let mut ends: HashMap<Cell, (Cell, f32)> = HashMap::default();
-        let mut most: HashMap<Cell, f32> = HashMap::default();
-        for &cell in order.iter().rev() {
-            let Wet { down, flow, level, in_pond, .. } = wet[&cell];
-            let (end, higher) = match down.filter(|d| wet[d].level.floor() == level.floor()) {
-                Some(down) => {
-                    let far = places[&cell].distance(places[&down]) * (1.0 - in_pond);
-                    let (end, there) = ends[&down];
-                    (end, there + far * tilts_by(flow as f32, 0.0))
-                }
-                None => (cell, 0.0),
-            };
-            ends.insert(cell, (end, higher));
-            let most = most.entry(end).or_default();
-            *most = most.max(higher);
+        let level_down = |cell: &Cell| wet[cell].down.filter(|d| wet[d].level.floor() == wet[cell].level.floor());
+        // How much higher the water would get on the way up to each from where it's no longer level.
+        let mut higher: HashMap<Cell, f32> = HashMap::default();
+        for cell in order.iter().rev() {
+            let up = level_down(cell).map_or(0.0, |down| {
+                let Wet { flow, in_pond, .. } = wet[cell];
+                let far = places[cell].distance(places[&down]) * (1.0 - in_pond);
+                higher[&down] + far * tilts_by(flow as f32, 0.0)
+            });
+            higher.insert(*cell, up);
         }
-        let of = |&cell: &Cell| (cell, wider(wet[&cell].flow as f32, most[&ends[&cell].0]));
-        order.iter().map(of).collect()
+        // For each, that of the highest that comes by it. So brooks that join a long river stay as they are.
+        for cell in order {
+            if let Some(down) = level_down(cell) {
+                let up = higher[cell];
+                higher.entry(down).and_modify(|h| *h = h.max(up));
+            }
+        }
+        order.iter().map(|&cell| (cell, wider(wet[&cell].flow as f32, higher[&cell]))).collect()
     }
 
     /// Find the level of water everywhere, and the ponds.
@@ -737,6 +737,7 @@ impl Rivers {
         order: &[Cell],
         places: &HashMap<Cell, Vec2>,
         ponds: &[Pond],
+        widened: &HashMap<Cell, f32>,
     ) -> HashMap<Cell, [f32; 2]> {
         // How many columns of water there are besides the river, for each cell of it in a pond.
         let mut beside: HashMap<Cell, f32> = HashMap::default();
@@ -751,7 +752,8 @@ impl Rivers {
             let Wet { down, flow, .. } = wet[&cell];
             let spring = springy.get(&cell).map_or(0.0, |t| t.warm() * t.gives() as f32);
             let comes = (heat.get(&cell).copied().unwrap_or(0.0) + spring) / flow.max(1) as f32;
-            let columns = down.map_or(0.0, |d| places[&cell].distance(places[&d]) * 2.0 * half(flow as f32))
+            let wide = |d: Cell| 2.0 * half(flow as f32) + widened[&cell] + widened[&d];
+            let columns = down.map_or(0.0, |d| places[&cell].distance(places[&d]) * wide(d))
                 + beside.get(&cell).copied().unwrap_or(0.0);
             let leaves = comes * kept(columns, flow.max(1) as f32 * PART);
             warm.insert(cell, [comes, leaves]);
@@ -773,8 +775,8 @@ impl Rivers {
     ) -> Self {
         let mut rivers = Self::default();
         let springy: HashMap<Cell, Tier> = springs.iter().copied().collect();
-        let warm = Self::carry_heat(&springy, wet, order, places, ponds);
         let widened = Self::widen(order, places, wet);
+        let warm = Self::carry_heat(&springy, wet, order, places, ponds, &widened);
         let mut reaches = Vec::new();
         for &cell in order {
             let Wet { down, flow, level, in_pond, .. } = wet[&cell];
@@ -804,9 +806,10 @@ impl Rivers {
             let leaves = at.lerp(to, in_pond);
             let after = Reach { ends: [leaves, to], levels, half, flow, pond: false, warm };
             if in_pond > 0.0 {
-                reaches.push(Reach { ends: [at, leaves], levels: [level; 2], ..after });
+                let there = mix(half, in_pond);
+                reaches.push(Reach { ends: [at, leaves], levels: [level; 2], half: [half[0], there], ..after });
                 // It cools down in the pond.
-                reaches.push(Reach { warm: [warm[1]; 2], ..after });
+                reaches.push(Reach { warm: [warm[1]; 2], half: [there, half[1]], ..after });
             } else {
                 reaches.push(after);
             }
@@ -1332,7 +1335,7 @@ mod tests {
         let order: Vec<Cell> = std::iter::once((4, 1)).chain((0..=end).map(|x| (x, 0))).collect();
         let places = order.iter().map(|&c| (c, corner(c))).collect();
         let springy = HashMap::from_iter([((0, 0), Tier::Hot), ((4, 1), Tier::Medium)]);
-        let warm = Rivers::carry_heat(&springy, &wet, &order, &places, &[]);
+        let warm = Rivers::carry_heat(&springy, &wet, &order, &places, &[], &Rivers::widen(&order, &places, &wet));
         assert_eq!(warm[&(4, 1)], [0.0; 2]);
         assert_eq!(warm[&(0, 0)][0], Tier::Hot.warm());
         assert!((0..end).all(|x| warm[&(x, 0)][1] < warm[&(x, 0)][0]), "the air cools it");
@@ -1347,15 +1350,19 @@ mod tests {
         assert!(0.9 * tilts_by(52.0, longer) <= 0.35 * tilts_by(52.0, 0.0));
 
         // 800 blocks, of which the upper half falls a block every 40.
-        let order: Vec<Cell> = (0..=100).rev().map(|x| (x, 0)).collect();
-        let places = order.iter().map(|&(x, z)| ((x, z), Vec2::new(x as f32 * 8.0, 0.0))).collect();
+        let mut order: Vec<Cell> = (0..=100).rev().map(|x| (x, 0)).collect();
+        // And a brook that joins it by the end.
+        order.splice(0..0, [(2, 2), (2, 1)]);
+        let places = order.iter().map(|&(x, z)| ((x, z), Vec2::new(x as f32, z as f32) * 8.0)).collect();
         let of = |&(x, z): &Cell| {
             let level = 51.0 + ((x - 50).max(0) / 5) as f32;
-            ((x, z), Wet { down: (x > 0).then_some((x - 1, z)), flow: 52, level, in_pond: 0.0, order: 0 })
+            let (down, flow) = if z > 0 { (Some((x, z - 1)), 1) } else { ((x > 0).then_some((x - 1, z)), 52) };
+            ((x, z), Wet { down, flow, level, in_pond: 0.0, order: 0 })
         };
         let wet = order.iter().map(of).collect();
         let widened = Rivers::widen(&order, &places, &wet);
         assert!(widened[&(10, 0)] > 1.0 && widened[&(40, 0)] == widened[&(10, 0)]);
+        assert_eq!([(2, 2), (2, 1)].map(|c| widened[&c]), [0.0; 2]);
         assert_eq!(widened[&(80, 0)], 0.0);
     }
 
