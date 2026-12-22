@@ -1,5 +1,6 @@
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
+use taiga_sim::block::Stairs;
 use taiga_sim::made;
 use taiga_sim::noise::hash01;
 use taiga_sim::{Action, Block, Input, Item, Player, Sim};
@@ -86,9 +87,10 @@ fn walks_up_and_down_stairs() {
     }
 }
 
-/// Slabs go in either half of a cell, two make a whole block, and they're walked onto, and under, without jumping.
+/// Slabs go in either half of a cell, two make a whole block, and they're walked onto, and under, without jumping. Stairs
+/// of the same are upside down where slabs would go in the upper half.
 #[test]
-fn builds_with_slabs() {
+fn builds_with_slabs_and_stairs() {
     for (low, top, whole) in [
         (Block::Slab, Block::TopSlab, Block::Planks),
         (Block::ClaySlab, Block::ClayTopSlab, Block::ClayBricks),
@@ -140,6 +142,15 @@ fn builds_with(low: Block, top: Block, whole: Block) {
     place(&mut sim, Vec3::new(2.5, 2.5, 0.5));
     assert_eq!(sim.world.at(p + IVec3::Y * 2), Some(whole));
     assert_eq!(sim.inventory.count(slab), 1);
+    let stairs = Block::ALL.iter().copied().find(|b| b.is_stairs() && b.whole() == whole).expect("there are some");
+    sim.inventory.add(Item::Block(stairs), 2);
+    assert!(sim.inventory.take_in_hand(Item::Block(stairs)));
+    for (y, upside_down) in [(1.2, false), (1.8, true)] {
+        place(&mut sim, Vec3::new(3.0, y, 0.5));
+        let put = stairs.put_as(Stairs { way: IVec3::X, upside_down });
+        assert_eq!(sim.world.at(p + IVec3::Y), Some(put));
+        sim.world.set(p + IVec3::Y, Block::Air);
+    }
 
     // Over a slab and under one, there's two blocks of room.
     (0..3).for_each(|y| sim.world.set(wall + IVec3::Y * y, Block::Air));

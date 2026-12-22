@@ -1854,6 +1854,63 @@ mod tests {
     }
 
     #[test]
+    fn coal_and_anything_made_of_wood_burn() {
+        let burns = |item| match Block::Campfire.tended_with(item) {
+            Some(Tending::Fuel(seconds)) => seconds,
+            _ => 0.0,
+        };
+        let [plank, stick] = [Item::Block(Block::Planks), Item::Stick].map(burns);
+        assert!(plank > 0.0 && stick > 0.0);
+        let blocks = [
+            (Block::Door, 3.0 * plank),
+            (Block::Trapdoor, 2.0 * plank),
+            (Block::Bed, 3.0 * plank),
+            (Block::Stairs, 0.75 * plank),
+            (Block::Slab, 0.5 * plank),
+            (Block::Fence, 0.5 * plank + stick),
+            (Block::Gate, 2.0 * plank + 2.0 * stick),
+            (Block::Crate, 4.0 * plank + 2.0 * stick),
+            (Block::Rack, 2.0 * plank),
+            (Block::Window, 2.0 * plank),
+            (Block::Rails, 0.5 * plank + stick),
+            (Block::Ladder, plank),
+        ];
+        let things = blocks.map(|(block, fuel)| (Item::Block(block), fuel)).into_iter();
+        for (item, fuel) in things.chain([(Item::Sled, 4.0 * plank + 6.0 * stick), (Item::Coal, 12.0 * plank)]) {
+            assert!((burns(item) - fuel).abs() < 0.1, "{item:?} burns for {}, not {fuel}", burns(item));
+        }
+        use Block::*;
+        let stony = [PackedSnow, Campfire, Mill, Bellows, ClayStairs, StoneWall];
+        let metal = [CopperRails, SteelRails, WaterWheel, Windmill, SmallEngine];
+        let others = [Item::Hatchet, Item::Spear, crate::LIT_TORCH, Item::Cart];
+        for item in others.into_iter().chain(stony.into_iter().chain(metal).map(Item::Block)) {
+            assert_eq!(item.fuel(), None, "{item:?}");
+        }
+    }
+
+    /// Stairs, slabs and walls are made of bricks, hold like them, and come back as they were when they're dug.
+    #[test]
+    fn bricks_come_in_shapes() {
+        use Block::*;
+        for (whole, shapes) in
+            [(ClayBricks, [ClayStairs, ClaySlab, ClayWall]), (StoneBricks, [StoneStairs, StoneSlab, StoneWall])]
+        {
+            for shape in shapes {
+                let item = Item::Block(shape);
+                let recipe = crate::RECIPES.iter().find(|r| r.makes.0 == item).expect("it can be made");
+                assert!(recipe.needs.iter().all(|need| need.0 == crate::Need::One(Item::Block(whole))), "{shape:?}");
+                assert!(shape.is_bricks() && shape.whole() == whole && dig_time(shape) == dig_time(whole));
+            }
+            for block in Block::ALL.iter().copied().filter(|b| b.whole() == whole && *b != whole) {
+                let given = drops(block, IVec3::ZERO);
+                assert!(given.len() == 1 && shapes.map(|s| (Item::Block(s), 1)).contains(&given[0]), "{block:?}");
+                assert_eq!(block.is_stairs(), given[0].0 == Item::Block(shapes[0]), "{block:?}");
+            }
+        }
+        assert_eq!(drops(UpsideDownStairsEast, IVec3::ZERO), [(Item::Block(Stairs), 1)]);
+    }
+
+    #[test]
     fn a_full_chest_or_crate_is_lifted_onto_a_sled_unless_it_is_of_stone() {
         let of_wood = [(Block::Chest, true), (Block::Crate, true)];
         for (block, lifted) in of_wood.into_iter().chain([(Block::StoneChest, false), (Block::StoneCrate, false)]) {
@@ -1944,6 +2001,7 @@ mod tests {
         assert!(matches!(click_at(Block::Chest, planks, None, true), Some(Click::OpenChest(..))));
         let burns = click_at(Block::Campfire, planks, None, true);
         assert!(matches!(burns, Some(Click::Tend(.., Tending::Fuel(_)))), "{burns:?}");
+        assert!(matches!(click_at(Block::Bellows, planks, None, true), Some(Click::Pump(_))));
         // A tool is of no use by itself, but what's eaten is, even by who isn't hungry.
         assert!(places(click_at(Block::Stone, Item::Hatchet, Some(stick), true), Block::LoneStick));
         assert_eq!(click_at(Block::Stone, Item::Turnip, Some(stick), true), Some(Click::Eat(Item::Turnip)));
