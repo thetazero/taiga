@@ -93,7 +93,7 @@ pub fn needs(kind: Kind) -> f32 {
 }
 
 /// How many kcal something is that feeds a kind this much, counted like `Item::feeds`. What it needs in a day is as much in
-/// both.
+/// both. Not for those that only hunt.
 pub fn kcal(kind: Kind, feeds: f32) -> f32 {
     feeds / kind.species().needs * needs(kind)
 }
@@ -513,7 +513,7 @@ mod tests {
     #[test]
     fn a_day_of_food_is_as_much_for_real_ones_as_for_numbers() {
         for (kind, real) in KINDS.iter().zip(REAL) {
-            let needs = kcal(real, real.species().needs);
+            let needs = needs(real);
             assert!(needs > 0.0 && needs < kind.eats_at_most(), "{real:?} {needs}");
             // All that it's kept alive by goes into as much as dies in a day.
             assert!((needs * kind.keeps / kind.kcal - kind.dies).abs() < 1e-6);

@@ -461,21 +461,21 @@ impl Ecology {
             _ => 1.0,
         };
         let needs = species.needs * DAYS;
-        let mut eaten = 0.0;
+        // How much it eats, of what it needs.
+        let mut gains = 0.0;
         let lodge = if winter && kind.eats(Food::Branches) { self.lodges.home(at) } else { None };
         if let Some(i) = lodge {
             // Under the ice.
-            eaten = self.lodges.eat(i, if animal.food < 1.0 { needs * STORED_FEAST } else { needs });
+            gains = self.lodges.eat(i, if animal.food < 1.0 { needs * STORED_FEAST } else { needs }) / needs;
         } else if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
-            let wanted = needs * (room + uses).clamp(0.0, FEAST);
+            let wanted = (room + uses).clamp(0.0, FEAST);
             if around.alone || species.eats.iter().any(|f| f.is_fake()) {
-                eaten = wanted * finds((around.left)(at, kind));
-                self.ate.push((kind, at, eaten));
+                gains = wanted * finds((around.left)(at, kind));
+                self.ate.push((kind, at, gains * needs));
             }
         }
-        let gains = if needs > 0.0 { eaten / needs } else { 0.0 };
         animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);
         animal.grazed = (animal.grazed - needs).max(0.0);
         heal(animal);
