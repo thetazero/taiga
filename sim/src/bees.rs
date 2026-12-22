@@ -426,3 +426,20 @@ impl Sim {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bees_only_move_into_a_hive_with_enough_flowers() {
+        let mut sim = crate::made::sim(1, 1);
+        (sim.time, sim.forced_weather) = (1.5 * DAY, crate::Forced::named("clear"));
+        for (flowers, moves) in [(ENOUGH - 1.0, false), (ENOUGH, true)] {
+            let mut hive = Hive { flowers, ..Hive::built(sim.player.pos.floor().as_ivec3()) };
+            // For so long that they surely would.
+            sim.move_in(&mut hive, &sim.weather(), 2.0 * MOVE_IN);
+            assert_eq!(hive.bees, moves, "{flowers}");
+        }
+    }
+}

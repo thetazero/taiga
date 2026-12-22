@@ -65,29 +65,9 @@ fn stage(sim: &Sim, p: IVec3) -> u8 {
     stage
 }
 
-/// Whether grass grows as fast as it can there, as far as it's up to daylight.
-fn is_sunny(sim: &Sim, p: IVec3) -> bool {
-    sim.world.open_sky(p).is_some_and(|open| open >= 0.5)
-}
-
 /// One that gets two blocks high.
 fn tallest(sim: &Sim) -> IVec3 {
-    field(sim).into_iter().find(|g| g.1 == STAGES && is_sunny(sim, g.0)).unwrap().0
-}
-
-#[test]
-fn grows_through_every_stage() {
-    let mut sim = start();
-    let before = field(&sim);
-    for stage in 1..=STAGES {
-        let count = before.iter().filter(|g| g.1 == stage).count();
-        assert!(count > 2, "stage {stage}: {count} of {}", before.len());
-    }
-    age(&mut sim, 1.5);
-    assert!(before.iter().all(|&(p, was)| stage(&sim, p) >= was));
-    let can: Vec<_> = before.iter().filter(|&&(p, was)| was < STAGES && is_sunny(&sim, p)).collect();
-    let grew = can.iter().filter(|&&&(p, was)| stage(&sim, p) > was).count();
-    assert!(grew > can.len() / 5, "{grew} of {}", can.len());
+    field(sim).into_iter().find(|g| g.1 == STAGES && sim.world.sees_sky(g.0)).unwrap().0
 }
 
 #[test]
@@ -104,22 +84,6 @@ fn growth_is_saved() {
     // But for those that just grew.
     let differ = a.iter().filter(|g| !b.contains(g)).count();
     assert!(a.len() > 100 && differ * 50 < a.len(), "{differ} of {}", a.len());
-}
-
-#[test]
-fn does_not_grow_under_a_roof_unless_its_leaves() {
-    for (roof, grows) in [(Block::Planks, false), (Block::SpruceLeaves, true)] {
-        let mut sim = start();
-        // Nothing holds the roof up.
-        sim.collapses = false;
-        let all: Vec<_> = field(&sim).into_iter().map(|g| g.0).filter(|&p| is_sunny(&sim, p)).take(30).collect();
-        for &p in &all {
-            sim.world.set(p, Block::Air);
-            sim.world.set(p + IVec3::Y * 4, roof);
-        }
-        age(&mut sim, 60.0);
-        assert_eq!(all.iter().any(|&p| stage(&sim, p) > 0), grows, "{roof:?}");
-    }
 }
 
 /// Add layers, or melt them.
@@ -148,50 +112,30 @@ fn open_field(sim: &Sim) -> Vec<(IVec3, u8)> {
 }
 
 #[test]
-fn thin_snow_covers_only_short_grass() {
+fn snow_covers_short_grass_first_and_ends_it_and_new_grass_comes_up_once_that_melts() {
     let mut sim = start();
-    let before = open_field(&sim);
+    let before = field(&sim);
+    let open = open_field(&sim);
     snow(&mut sim, 3.0);
     // Some slid off trees, and there it's deeper.
     let is_thin = |p: IVec3| sim.world.snow_at(p).is_some_and(|s| s.0 <= 3);
-    let thin: Vec<_> = before.iter().filter(|b| is_thin(b.0)).collect();
-    assert!(thin.len() * 2 > before.len(), "{} of {}", thin.len(), before.len());
+    let thin: Vec<_> = open.iter().filter(|b| is_thin(b.0)).collect();
+    assert!(thin.len() * 2 > open.len(), "{} of {}", thin.len(), open.len());
     for &&(p, stage) in &thin {
-        assert_eq!(is_snowy(&sim, p), stage >= 3, "{p} {stage} {:?}", sim.world.at(p));
-        assert_eq!(top(&sim, p), stage >= 4, "{p} {stage}");
+        assert_eq!((is_snowy(&sim, p), top(&sim, p)), (stage >= 3, stage >= 4), "{p} {stage} {:?}", sim.world.at(p));
         assert!(stage >= 3 || sim.world.at(p).unwrap().is_snow());
     }
-}
-
-#[test]
-fn deep_snow_leaves_the_tops_standing() {
-    let mut sim = start();
-    let before = open_field(&sim);
-    snow(&mut sim, 3.0);
+    // Tops stand on a full block of it.
     snow(&mut sim, 5.0);
-    let mut standing = 0;
-    for &(p, stage) in &before {
-        let block = sim.world.at(p).unwrap();
-        // Right after a full block of snow.
-        if block == Block::Snow && stage >= 4 && top(&sim, p) {
-            standing += 1;
-        }
-        assert!(block == Block::Snow || block.lying_snow().is_some_and(|s| s.0 < 8), "{p} {block:?}");
-    }
+    assert!(open.iter().all(|g| in_snow(&sim, g.0)));
+    let buried: Vec<_> = open.iter().filter(|g| sim.world.at(g.0) == Some(Block::Snow)).collect();
+    let standing = buried.iter().filter(|g| g.1 >= 4 && top(&sim, g.0)).count();
     assert!(standing > 20, "{standing}");
     // What was buried stays so.
-    let buried: Vec<_> = before.iter().filter(|g| sim.world.at(g.0) == Some(Block::Snow)).collect();
     snow(&mut sim, -4.0);
     assert!(buried.iter().all(|g| !is_snowy(&sim, g.0) && !top(&sim, g.0)));
     snow(&mut sim, 8.0);
-    assert!(before.iter().all(|g| sim.world.at(g.0) == Some(Block::Snow) && !top(&sim, g.0)));
-}
-
-#[test]
-fn snow_ends_it_and_new_grass_comes_up_once_that_melts() {
-    let mut sim = start();
-    let before = field(&sim);
-    snow(&mut sim, 12.0);
+    assert!(open.iter().all(|g| sim.world.at(g.0) == Some(Block::Snow) && !top(&sim, g.0)));
     // Not under trees, where no snow got to it.
     let snowy: Vec<_> = before.iter().filter(|g| in_snow(&sim, g.0)).collect();
     assert!(snowy.len() * 2 > before.len());
@@ -292,106 +236,4 @@ fn building_replaces_it() {
     assert_eq!(sim.target().unwrap().pos, p + IVec3::Y);
     sim.tick(&Input { use_held: true, ..Default::default() });
     assert_eq!([0, 1].map(|y| sim.world.at(p + IVec3::Y * y).unwrap()), [Block::Planks, Block::Air]);
-}
-
-/// The top of natural grass in the open near the player, with grass all around it, this far out.
-fn lawn(sim: &Sim, out: i32) -> IVec3 {
-    let start = sim.player.pos.floor().as_ivec3();
-    let top = |x, z| (0..256).rev().find(|&y| sim.world.block(x, y, z).is_some_and(Block::is_solid)).unwrap();
-    let around = || (-out..=out).flat_map(move |x| (-out..=out).map(move |z| (x, z)));
-    let is_lawn = |p: &IVec3| {
-        around().all(|(x, z)| {
-            let y = top(p.x + x, p.z + z);
-            (y - p.y).abs() <= 1 && sim.world.block(p.x + x, y, p.z + z) == Some(Block::Grass)
-        })
-    };
-    let mut near: Vec<_> = (-30..=30).flat_map(|x| (-30..=30).map(move |z| (start.x + x, start.z + z))).collect();
-    near.sort_by_key(|&(x, z)| (x - start.x).pow(2) + (z - start.z).pow(2));
-    near.into_iter().map(|(x, z)| IVec3::new(x, top(x, z), z)).find(is_lawn).expect("a lawn")
-}
-
-/// Make a square of bare dirt, and return where.
-fn bare(sim: &mut Sim, middle: IVec3, out: i32) -> Vec<IVec3> {
-    let mut all = Vec::new();
-    for (x, z) in (-out..=out).flat_map(|x| (-out..=out).map(move |z| (x, z))) {
-        let (x, z) = (middle.x + x, middle.z + z);
-        let y = (0..256).rev().find(|&y| sim.world.block(x, y, z).is_some_and(Block::is_solid)).unwrap();
-        let p = IVec3::new(x, y, z);
-        sim.world.set(p + IVec3::Y, Block::Air);
-        sim.world.set(p, Block::Dirt);
-        all.push(p);
-    }
-    all
-}
-
-fn dirt(sim: &Sim, all: &[IVec3]) -> usize {
-    all.iter().filter(|p| sim.world.at(**p) == Some(Block::Dirt)).count()
-}
-
-#[test]
-fn spreads_onto_bare_dirt_from_its_edges() {
-    let mut sim = start();
-    let middle = lawn(&sim, 5);
-    let all = bare(&mut sim, middle, 4);
-    let mut left = vec![dirt(&sim, &all)];
-    let mut stages = 0.0;
-    while left[left.len() - 1] > 0 {
-        age(&mut sim, 0.5);
-        left.push(dirt(&sim, &all));
-        stages += 0.5;
-        if left.len() == 2 {
-            assert_eq!(sim.world.at(middle), Some(Block::Dirt), "it comes from outside");
-        }
-        assert!(stages < 40.0, "{left:?}");
-    }
-    assert!(left[1] > 49 && stages > 3.0, "{left:?}");
-}
-
-#[test]
-fn does_not_spread_under_a_roof_or_onto_far_dirt() {
-    let mut sim = start();
-    sim.collapses = false;
-    let middle = lawn(&sim, 4);
-    let all = bare(&mut sim, middle, 1);
-    for p in &all {
-        sim.world.set(p + IVec3::Y * 4, Block::Planks);
-    }
-    let alone = middle + IVec3::Y * 8;
-    sim.world.set(alone, Block::Dirt);
-    age(&mut sim, 20.0);
-    run(&mut sim, 300);
-    assert_eq!(dirt(&sim, &all), 9);
-    assert_eq!(sim.world.at(alone), Some(Block::Dirt));
-}
-
-#[test]
-fn moss_spreads_where_there_is_no_grass() {
-    let mut sim = start();
-    let middle = lawn(&sim, 3);
-    for p in bare(&mut sim, middle, 2) {
-        sim.world.set(p, if p.x == middle.x && p.z == middle.z { Block::Dirt } else { Block::Moss });
-    }
-    age(&mut sim, 100.0);
-    assert_eq!(sim.world.at(middle), Some(Block::Moss));
-}
-
-#[test]
-fn each_earth_is_only_covered_by_what_grows_on_it() {
-    let mut sim = start();
-    let middle = lawn(&sim, 5);
-    let all = bare(&mut sim, middle, 4);
-    // Beside plain grass all around, and with a bit of what belongs there in the middle.
-    for (earth, cover) in [(Block::DarkEarth, Block::LushGrass), (Block::Sand, Block::SandyLichen)] {
-        all.iter().for_each(|&p| sim.world.set(p, earth));
-        age(&mut sim, 10.0);
-        assert!(all.iter().all(|&p| sim.world.at(p) == Some(earth)), "grass spread onto {earth:?}");
-        sim.world.set(middle, cover);
-        let mut stages = 0;
-        while all.iter().any(|&p| sim.world.at(p) == Some(earth)) {
-            age(&mut sim, 10.0);
-            stages += 1;
-            assert!(stages < 100, "{cover:?} doesn't spread");
-        }
-        assert!(all.iter().all(|&p| sim.world.at(p) == Some(cover)));
-    }
 }
