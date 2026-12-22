@@ -1,10 +1,12 @@
 //! The sun: where it is, and the heat it radiates. Clouds keep that out, and so does the air, more so the lower the sun
-//! is. Whatever it shines on gets warmer than the air. Glass, ice and windows let a part of it through, but none of what flames
+//! is. Whatever it shines on gets warmer than the air. Glass, ice, windows and leaves let a part of it through, but none of what flames
 //! radiate, which isn't light.
 //!
 //! What's simulated block by block gets it by rays, see `heat.rs`. The rest, like the snow, ice, water and ground all over the
-//! land, is taken to be in the sun unless there's a roof over it: shadows aren't known for when nobody was there.
+//! land, is only kept from it by what's right over it: shadows aren't known for when nobody was there. How much each block lets
+//! through is the same for both, see `pane`.
 
+use crate::block::Table;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::winteriness;
 use crate::hands::march;
@@ -14,6 +16,7 @@ use crate::world::Lookup;
 use crate::{Block, DAY, Point, Weather, World};
 use glam::{IVec3, Vec3};
 use std::f32::consts::TAU;
+use std::sync::LazyLock;
 
 /// How far north this is, and how far north of the equator the sun is in summer, or south in winter, in degrees.
 /// In winter, it's never higher than 17 degrees, and up from about 8:30 to 17:30; in summer, 39, and 5:30 to 20:30.
@@ -32,17 +35,22 @@ const LOWEST: f32 = 0.1;
 /// How much of it snow takes in. It reflects the rest.
 pub(crate) const SNOW_TAKES: f32 = 0.2;
 
-/// How much of it something that's clear lets through and takes in. The rest is reflected.
+/// How much of it a block lets through and takes in. The rest is reflected.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Pane {
     lets_by: f32,
     pub takes: f32,
 }
 
+const OPEN: Pane = Pane { lets_by: 1.0, takes: 0.0 };
+const SOLID: Pane = Pane { lets_by: 0.0, takes: 1.0 };
+const SNOW: Pane = Pane { lets_by: 0.0, takes: SNOW_TAKES };
 const GLASS: Pane = Pane { lets_by: 0.8, takes: 0.0 };
 pub(crate) const ICE: Pane = Pane { lets_by: 0.4, takes: 0.5 };
 /// Of rawhide.
 const WINDOW: Pane = Pane { lets_by: 0.5, takes: 0.2 };
+/// All of a tree's that are in the way, not each block of them.
+const LEAVES: Pane = Pane { lets_by: 0.5, takes: 0.5 };
 
 /// How much higher than something what keeps the sun off it can be, in blocks, and how far away.
 const SHADE_HEIGHT: f32 = 40.0;
@@ -85,19 +93,26 @@ pub(crate) fn feels_like(heat: f32) -> f32 {
     heat * AIR_RESISTANCE
 }
 
-/// What a block that lets only a part of the sun's heat through is. Those next to each other are one piece.
-fn pane(block: Block) -> Option<Pane> {
-    match block {
-        _ if block.is_any_ice() => Some(ICE),
-        _ if block.in_spruce() == Block::Window => Some(WINDOW),
-        Block::Glass => Some(GLASS),
-        _ => None,
-    }
+/// What a block does with the sun's heat. Those next to each other that do the same are one piece.
+#[inline]
+fn pane(block: Block) -> Pane {
+    // It's asked all the time.
+    static PANES: LazyLock<Table<Pane>> = LazyLock::new(|| Block::table(find_pane));
+    PANES[block as usize]
 }
 
-/// How much of the sun's heat gets through a block.
-fn lets_by(block: Block) -> f32 {
-    pane(block).map_or(if block.lets_daylight_by() { 1.0 } else { 0.0 }, |pane| pane.lets_by)
+fn find_pane(block: Block) -> Pane {
+    match block {
+        _ if block.is_snow() => SNOW,
+        // Light gets into it, but the heat stays there.
+        _ if block.is_water() => SOLID,
+        _ if block.is_any_ice() => ICE,
+        _ if block.is_leaves() => LEAVES,
+        _ if block.in_spruce() == Block::Window => WINDOW,
+        Block::Glass => GLASS,
+        _ if block.lets_daylight_by() => OPEN,
+        _ => SOLID,
+    }
 }
 
 /// How far back towards the sun there could be something that keeps it out.
@@ -115,42 +130,61 @@ pub(crate) fn shines_on(
     mut catch: impl FnMut(Hit, f32),
 ) -> f32 {
     let from = from.into();
-    let (mut left, mut within) = (1.0, None);
+    let (mut left, mut within) = (1.0, OPEN);
     let blocks = Lookup::new(world);
     for step in march(from, direction, reach) {
         // Most of it is air.
         let block = blocks.at(step.pos).unwrap_or(Block::Air);
-        let pane = pane(block);
-        let before = std::mem::replace(&mut within, pane);
+        let before = std::mem::replace(&mut within, pane(block));
         if block == Block::Air {
             continue;
         }
-        let Some(hit) = hit_by(world, &step, block, from, direction) else { continue };
-        let Some(clear) = pane.filter(|_| !hit.snow) else {
-            let takes = if hit.snow || block.is_snow() { SNOW_TAKES } else { 1.0 };
-            catch(hit, left * takes);
-            return 0.0;
+        let hit = match hit_by(world, &step, block, from, direction) {
+            Some(hit) => hit,
+            // It goes over the snow in there.
+            None if block.is_snow() => {
+                within = OPEN;
+                continue;
+            }
+            // Air gets through a pile of branches, but no light.
+            None if within != OPEN => Hit { pos: step.pos, front: step.front, snow: false },
+            None => continue,
         };
-        if pane != before {
-            catch(hit, left * clear.takes);
-            left *= clear.lets_by;
+        if hit.snow {
+            within = SNOW;
+        }
+        if within != before {
+            catch(hit, left * within.takes);
+            left *= within.lets_by;
+        }
+        if left == 0.0 {
+            break;
         }
     }
     left
 }
 
 impl World {
-    /// How much of the sun's heat gets to what's under a cell from right above, 0 to 1: through leaves, as they let some by
-    /// at any angle, but not through a roof. The snow that lies on it doesn't count.
+    /// How much of the sun's heat gets to what's under a cell from right above, 0 to 1. The snow that lies on it doesn't count.
     pub(crate) fn open_to_sun(&self, p: IVec3) -> f32 {
         let Some(chunk) = self.chunk(ChunkPos::of_block(p.x, p.z)) else { return 1.0 };
-        let column = chunk.under_sky(p.x, p.z);
-        let over = column.iter().skip((p.y + 1).max(0) as usize).skip_while(|b| b.is_snow());
-        let (mut open, mut within) = (1.0, None);
-        for &block in over {
-            let pane = pane(block);
-            if pane.is_none() || pane != within {
-                open *= lets_by(block);
+        let from = (p.y + 1).max(0);
+        let (mut open, mut within, mut in_own_snow) = (1.0, OPEN, true);
+        for (y, &block) in (from..).zip(chunk.under_sky(p.x, p.z).iter().skip(from as usize)) {
+            if block == Block::Air {
+                (within, in_own_snow) = (OPEN, false);
+                continue;
+            }
+            // Also among what stands there, like a fence.
+            let is_snowy = block.is_snow() || self.snow_at(IVec3::new(p.x, y, p.z)).is_some();
+            in_own_snow &= is_snowy;
+            let pane = match () {
+                _ if in_own_snow && block.is_snow() => OPEN,
+                _ if is_snowy && !in_own_snow => SNOW,
+                _ => pane(block),
+            };
+            if pane != within {
+                open *= pane.lets_by;
             }
             if open == 0.0 {
                 return 0.0;
@@ -243,13 +277,52 @@ mod tests {
     }
 
     #[test]
-    fn no_block_makes_more_of_the_heat_and_only_what_lets_daylight_by_lets_it_through() {
+    fn heat_gets_through_only_with_daylight_and_rays_run_into_all_that_isnt_open() {
         for &block in Block::ALL {
-            assert_eq!(lets_by(block) > 0.0, block.lets_daylight_by(), "{block:?}");
-            assert!(pane(block).is_none_or(|pane| pane.lets_by + pane.takes <= 1.0), "{block:?}");
-            // So a ray that gets to one always runs into it, whatever its shape.
-            assert!(pane(block).is_none() || !lets_air_by(block), "{block:?}");
+            let Pane { lets_by, takes } = pane(block);
+            assert!(lets_by + takes <= 1.0, "{block:?}");
+            // Snow and water are bright, but keep the heat.
+            let keeps_heat = block.is_snow() || block.is_water();
+            assert_eq!(lets_by > 0.0, block.lets_daylight_by() && !keeps_heat, "{block:?}");
+            // Rays run into all but what's open.
+            assert!(pane(block) != OPEN || lets_air_by(block), "{block:?}");
         }
+    }
+
+    #[test]
+    fn rays_and_what_is_right_above_agree() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::new(8, 200, 8);
+        let stacks: [&[Block]; 8] = [
+            &[Block::SpruceLeaves],
+            &[Block::SpruceLeaves, Block::SpruceLeaves],
+            &[Block::SpruceLeaves, Block::Snow2],
+            &[Block::Glass, Block::Snow1],
+            &[Block::Window, Block::SpruceLeaves],
+            &[Block::Fence],
+            &[Block::Branches],
+            &[Block::Planks],
+        ];
+        for stack in stacks {
+            (2..6).for_each(|y| world.set(p + IVec3::Y * y, Block::Air));
+            (2..).zip(stack).for_each(|(y, &block)| world.set(p + IVec3::Y * y, block));
+            let from = p.as_vec3() + Vec3::new(0.5, 10.0, 0.5);
+            assert_eq!(shines_on(&world, from, Vec3::NEG_Y, 9.5, |_, _| {}), world.open_to_sun(p), "{stack:?}");
+        }
+    }
+
+    #[test]
+    fn rays_that_go_over_thin_snow_still_run_into_what_is_next() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let p = IVec3::new(8, 200, 8);
+        (0..2).for_each(|x| world.set(p + IVec3::X * x, Block::Snow2));
+        // It's over the first one's snow, and gets into the second's.
+        let (from, down) = (p.as_vec3() + Vec3::new(0.1, 0.6, 0.5), Vec3::new(1.0, -0.3, 0.0).normalize());
+        let mut hits = vec![];
+        let left = shines_on(&world, from, down, 1.8, |hit, taken| hits.push((hit.pos, taken)));
+        assert_eq!((left, hits), (0.0, vec![(p + IVec3::X, SNOW_TAKES)]));
     }
 
     #[test]
@@ -266,6 +339,7 @@ mod tests {
         assert_eq!(under(&[Block::Glass, Block::Glass]), GLASS.lets_by);
         assert_eq!(under(&[Block::Glass, Block::Air, Block::Glass]), GLASS.lets_by * GLASS.lets_by);
         assert_eq!(under(&[Block::IceBlock, Block::Window]), ICE.lets_by * WINDOW.lets_by);
+        assert_eq!(under(&[Block::SpruceLeaves, Block::SpruceLeaves]), LEAVES.lets_by);
         assert_eq!(under(&[Block::PackedSnow]), 1.0);
         assert_eq!(under(&[Block::Air, Block::PackedSnow]), 0.0);
     }

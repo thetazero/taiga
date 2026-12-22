@@ -1621,8 +1621,8 @@ impl Block {
             || self.glow() != other.glow()
     }
 
-    /// Whether daylight gets through from above: to the eye, to plants, and as the sun's heat, which `sun::lets_by` says how
-    /// much of. It does through leaves, but not through a whole block of snow.
+    /// Whether daylight gets through from above, to the eye and to plants. It does through leaves, but not through a whole block
+    /// of snow. `sun::pane` says how much of the sun's heat gets through what this lets by.
     #[inline]
     pub fn lets_daylight_by(self) -> bool {
         // It's asked all the time.

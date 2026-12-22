@@ -109,7 +109,11 @@ fn fade(hits: &mut Hits) {
 
 /// How much of the heat that a block's face gets goes into it. The rest goes to the air in front.
 fn goes_into(world: &World, p: IVec3, snow: bool) -> f32 {
-    goes_into_of(world.at(p).and_then(material).filter(|_| !snow))
+    match world.at(p).and_then(material) {
+        // What air gets through doesn't hold any.
+        None if !snow => 0.0,
+        material => goes_into_of(material.filter(|_| !snow)),
+    }
 }
 
 fn goes_into_of(material: Option<Material>) -> f32 {
