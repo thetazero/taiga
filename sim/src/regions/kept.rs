@@ -138,6 +138,22 @@ mod tests {
     }
 
     #[test]
+    fn as_much_is_left_on_loaded_land_as_beside_it_in_an_older_save() {
+        let mut new = GOOD_LAND.clone();
+        new.count_real();
+        let pos = ChunkPos::new(7 * SIDE, 0);
+        let mut world = new.clone();
+        world.eaten(pos, Food::Grass, world.all[7].full[Food::Grass as usize] / 2.0);
+        world.load(pos, |_| true);
+        let mut saved = world.saved();
+        // It didn't say, and it was all told as one.
+        saved.regions.iter_mut().for_each(|region| region.loaded.clear());
+        new.restore(&saved);
+        let left = [pos, ChunkPos::new(7 * SIDE + 1, 0)].map(|pos| new.left(pos, Food::Grass).unwrap());
+        assert!(new.is_real(pos) && left.iter().all(|left| (left - 0.5).abs() < 1e-3), "{left:?}");
+    }
+
+    #[test]
     fn salmon_saved_in_a_herd_are_still_there_and_find_food() {
         let mut ways = Ways::all_land();
         ways.set(ChunkPos { x: 5, z: 5 }, false, true);
