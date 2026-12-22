@@ -411,6 +411,72 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Berry, Cure, Meat};
+
+    const BERRIES: Item = Item::Berries(Berry::Blueberry);
+
+    /// With five berries on a rod, in the first slot.
+    fn with_bait() -> Inventory {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::FishingRod, 1);
+        inventory.set_bait(0, Some((BERRIES, Batch { rot: 0.0, count: 5 })));
+        inventory
+    }
+
+    #[test]
+    fn pike_only_take_meat() {
+        let baits = [Item::Meat(Meat::Game, Cure::Raw), BERRIES, Item::DriedBerries(Berry::Blueberry)];
+        assert_eq!(baits.map(|bait| Kind::Pike.takes(bait)), [true, false, false]);
+    }
+
+    #[test]
+    fn bait_is_kept_when_the_rod_is_gone() {
+        let wear_out = |i: &mut Inventory| i.wear(Item::FishingRod, 1000);
+        let throw = |i: &mut Inventory| assert!(i.take_from(0, 1).is_some());
+        for lose in [wear_out, throw] {
+            let mut inventory = with_bait();
+            lose(&mut inventory);
+            assert_eq!((inventory.count(Item::FishingRod), inventory.count(BERRIES)), (0, 5));
+            assert_eq!(inventory.ages(BERRIES).iter().map(|b| b.count).sum::<u32>(), 5);
+        }
+    }
+
+    #[test]
+    fn bait_goes_bad_on_the_rod() {
+        let (mut inventory, keeps) = (with_bait(), BERRIES.keeps().unwrap());
+        inventory.spoil(15.0, keeps * 0.5);
+        assert!((0.4..0.6).contains(&inventory.bait(0).unwrap().1.rot));
+        inventory.spoil(15.0, keeps);
+        assert!(inventory.bait(0).is_none() && inventory.count(Item::Rotten) == 5);
+    }
+
+    #[test]
+    fn rods_keep_their_bait_in_chests() {
+        let mut inventory = with_bait();
+        let weight = inventory.weight();
+        let mut chest = Inventory::of_chest();
+        chest.holds = 10.0;
+        inventory.chest = Some(Box::new(chest));
+        let on_rod = |i: &Inventory, slot| i.bait(slot).map(|b| b.1.count);
+        inventory.send_across(0);
+        assert_eq!(on_rod(&inventory, CHEST_FROM), Some(5));
+        assert!((inventory.chest().unwrap().weight() - weight).abs() < 0.001 && inventory.weight() == 0.0);
+        // Out again, by trading places.
+        inventory.swap(CHEST_FROM, 3);
+        assert_eq!((on_rod(&inventory, 3), inventory.count(Item::FishingRod)), (Some(5), 1));
+        // It's put on there too, as much as the chest can hold.
+        inventory.send_across(3);
+        inventory.add(BERRIES, 1000);
+        inventory.lift(0, false);
+        inventory.put_down(CHEST_FROM, false);
+        assert!((9.9..10.01).contains(&inventory.chest().unwrap().weight()));
+        assert_eq!(on_rod(&inventory, CHEST_FROM).unwrap() + inventory.count(BERRIES), 1005);
+        // It comes off again.
+        inventory.put_down(0, false);
+        inventory.lift(CHEST_FROM, true);
+        assert!(inventory.bait(CHEST_FROM).is_none());
+        assert_eq!(inventory.on_cursor().unwrap().1 + inventory.slots()[0].unwrap().1, 1005);
+    }
 
     #[test]
     fn floats_scare_fish_but_leaping_salmon_dont() {
