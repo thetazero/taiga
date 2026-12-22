@@ -530,7 +530,8 @@ impl Sim {
         }
         let (eggs, seen) = (nest.looks(), block.eggs());
         if !nest.shown || seen.is_none_or(|seen| eggs < seen || (eggs > seen && done)) {
-            self.world.shovel_out(p, if is_lair { Block::is_snow } else { is_only_loose_snow });
+            let from = if block.holds_eggs() { p + IVec3::Y } else { p };
+            self.world.shovel_out(from, if is_lair { Block::is_snow } else { is_only_loose_snow });
             let in_bed = block.is_small_bed();
             self.world.show_nest(p, Some(if in_bed { Block::SmallBed.plus(eggs) } else { nest.kind.nest_with(eggs) }));
             nest.shown = true;
@@ -768,14 +769,18 @@ mod tests {
         };
         assert!(sits(&mut sim));
         assert_eq!((sim.world.at(p), sim.world.loose_snow_from(p)), (Some(Block::Nest2), 0));
-        // It's snowed in while she's away.
-        sim.world.bury(p, 8);
-        sim.world.set(p + IVec3::Y, Block::Snow);
-        sim.world.set(p + IVec3::Y * 2, Block::of_snow(3));
-        sim.animals.all[0] = hen();
-        sim.animals.ecology.nests[0].warm_at = f64::NEG_INFINITY;
-        assert!(sits(&mut sim));
-        assert_eq!((sim.world.at(p), sim.world.loose_snow_from(p)), (Some(Block::Nest2), 0));
+        // It's snowed in while she's away, and then she may lay another.
+        for (more, nest) in [(0, Block::Nest2), (1, Block::Nest3)] {
+            sim.world.bury(p, 8);
+            sim.world.set(p + IVec3::Y, Block::Snow);
+            sim.world.set(p + IVec3::Y * 2, Block::of_snow(3));
+            sim.animals.all[0] = hen();
+            sim.animals.ecology.nests[0].warm_at = f64::NEG_INFINITY;
+            sim.animals.ecology.nests[0].eggs.extend(vec![Egg::default(); more]);
+            assert!(sits(&mut sim));
+            assert_eq!((sim.world.at(p), sim.world.at(p + IVec3::Y)), (Some(nest), Some(Block::Air)));
+            assert_eq!(sim.world.loose_snow_from(p), 0);
+        }
     }
 
     #[test]
