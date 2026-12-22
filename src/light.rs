@@ -462,6 +462,17 @@ mod tests {
     }
 
     #[test]
+    fn rooms_look_lit_under_the_roofs_that_plants_and_heat_get_sun_through() {
+        for roof in [Block::Glass, Block::Window, Block::IceBlock, Block::Fence, Block::Planks, Block::PackedSnow] {
+            let light = light(|c| {
+                room(c, Block::Planks);
+                (5..10).for_each(|x| (5..10).for_each(|z| c.set(x, GROUND + 4, z, roof)));
+            });
+            assert_eq!(light.get(above_ground(7, 1, 7)).sky > 0.5, roof.lets_daylight_by(), "{roof:?}");
+        }
+    }
+
+    #[test]
     fn firelight_stays_in_unless_theres_a_way_out() {
         let house = |open: bool| {
             light(move |c| {

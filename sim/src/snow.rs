@@ -556,7 +556,7 @@ impl World {
         let sunny = by_height(pos, heights, |p| sun::feels_like(weather.at(p).sun * sun::SNOW_TAKES));
         let melts = |world: &Self, p: IVec3| {
             let sun = sunny.at(p.y);
-            let sun = if sun > 0.0 { sun * world.open_to_sun(p) } else { 0.0 };
+            let sun = if sun > 0.0 && !world.has_roof(p) { sun } else { 0.0 };
             let warmth = heat.temperature_by(world, || outdoors.at(p.y), p) + heat.radiation_on_snow(world, p) + sun;
             warmth.max(0.0) * MELT_RATE * seconds
         };

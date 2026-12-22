@@ -5,10 +5,10 @@
 //!   Outdoors, that's up to the weather (`climate.rs`), however much heat goes into it.
 //! - Elsewhere, the ground (`ground.rs`) and water (`water.rs`) are simulated in columns, which also pass heat to those
 //!   beside them (`sideways.rs`). That's what heat from rooms goes to.
-//! - Flames and the sun radiate heat (`flames.rs`, `sun.rs`): that doesn't warm the air, but goes straight to whatever they
-//!   can see. None of it is lost: what it runs into gets it, or the air in front of that. Glass lets the sun's through, so a
-//!   room with a glass roof gets warm from what it shines on in there. Frost walkers and the breath of ice dragons are
-//!   like campfires that give off less than no heat, so they take it from the same places.
+//! - Flames radiate heat to whatever they can see (`flames.rs`), and the sun straight down (`sun.rs`): that doesn't warm the
+//!   air on its way. None of it is lost: what it runs into gets it, or the air in front of that. The sun's gets through what
+//!   lets daylight by, so a room with a glass roof gets warm from what it shines on in there. Frost walkers and the breath
+//!   of ice dragons are like campfires that give off less than no heat, so they take it from the same places.
 //!
 //! The rest of the game only needs three things of it:
 //!
@@ -26,7 +26,7 @@ mod rooms;
 mod sideways;
 mod water;
 
-pub(crate) use flames::{FIRE_HEAT, Hit, PLAYER_HEAT, TORCH_HEAT, hit_by};
+pub(crate) use flames::{FIRE_HEAT, PLAYER_HEAT, TORCH_HEAT};
 pub(crate) use ground::{Far, Ground};
 pub use passing::lets_air_by;
 pub(crate) use passing::{AIR_RESISTANCE, SIDES, WATER_MASS};
@@ -129,9 +129,6 @@ pub struct Heat {
     sweeps: u32,
     /// The heat that blocks, ice and snow got from that, per second.
     caught: Places<IVec3, f32>,
-    /// What the sun's rays hit in the last few sweeps, on average, where blocks are simulated. What that does to water, ice
-    /// and snow isn't up to this.
-    sunlit: Hits,
     /// Where something grows in a room: those are simulated even if nothing in them gives off heat.
     sheltered: Vec<IVec3>,
     /// Seconds since the last sweep.
@@ -153,7 +150,6 @@ impl Default for Heat {
             hits: HashMap::default(),
             sweeps: 0,
             caught: Places::default(),
-            sunlit: HashMap::default(),
             sheltered: Vec::new(),
             unswept: 0.0,
             surveys: Surveys::default(),
@@ -506,7 +502,7 @@ mod tests {
         let (sim, pos) = closed();
         for in_burrow in [false, true] {
             let mut heat = Heat::default();
-            pass(&mut heat, &sim, 5, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
+            pass(&mut heat, &sim, 60, &[], &[Warm { pos, heat: 5.0, flame: None, smoke: 0.0, in_burrow }]);
             assert_eq!(heat.rooms().iter().map(|r| r.heat).collect::<Vec<_>>(), [5.0]);
             let wall = pos + IVec3::X * 2;
             let warmer =
