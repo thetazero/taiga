@@ -488,7 +488,7 @@ mod tests {
         for turn in 0..33 * turns {
             time += TURN;
             if turn % 4 == 0 {
-                regions.pass_step(&regions.next_step(time).work_out());
+                regions.pass_step(&regions.next_step(Weather::new(1, time)).work_out());
             }
             let days = (TURN / DAY) as f32;
             let forecast = Forecast::new(&Weather::new(1, time), time);
@@ -529,18 +529,12 @@ mod tests {
                 }
             }
             all.retain(|d| !d.is_dead());
-            let day = crate::climate::day_of_year(time);
             let young = &Kind::IceDragon.species().young;
             for i in 0..all.len() {
                 let id = all[i].life.id;
                 let busy = eggs.iter().any(|e| e.1 == id) || all.iter().any(|d| d.life.mother == id);
                 let may = all[i].life.may_breed(Kind::IceDragon) && which(&lairs, &all[i].lair.unwrap()).is_some();
-                if (day > 19.8 || day < 4.5)
-                    && may
-                    && !busy
-                    && all[i].food > young.fat
-                    && random.next() < young.a_day * days
-                {
+                if may && !busy && all[i].food > young.fat && random.next() < young.a_day * days {
                     all[i].food -= young.costs;
                     eggs.push((time + young.hatches, id));
                 }

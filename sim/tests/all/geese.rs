@@ -2,7 +2,7 @@ use crate::common::{self, butcher};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::nests::Nest;
-use taiga_sim::{Animal, Block, Cure, DAY, Flat, Input, Item, Meat, Player, Point, Sim, Sound};
+use taiga_sim::{Animal, Block, Cure, DAY, Flat, Input, Item, Meat, Player, Point, Sim};
 
 const NOON: f64 = 0.5 * DAY;
 /// How far from the middle of the pond the player is.
@@ -118,30 +118,6 @@ fn geese_give_meat() {
     tick(&mut sim, 3 * 60);
     butcher(&mut sim);
     assert_eq!(sim.inventory.count(Item::Meat(Meat::Game, Cure::Raw)), 2);
-}
-
-#[test]
-fn geese_fly_south_in_autumn() {
-    let (mut sim, middle) = pond();
-    for i in 0..5 {
-        add(&mut sim, middle.xz() + Vec2::from_angle(i as f32) * 4.0);
-    }
-    // When all of them have to be gone, and none fly by.
-    sim.time = 9.0 * DAY;
-    sim.animals.spawning = true;
-    let mut honked = false;
-    for _ in 0..8 * 60 {
-        tick(&mut sim, 1);
-        honked |= sim.noises.iter().any(|n| n.sound == Sound::Honk);
-    }
-    assert!(honked);
-    assert_eq!(geese(&sim).count(), 0);
-    let flying: Vec<_> = sim.animals.flocks.iter().flat_map(|f| &f.geese).collect();
-    assert_eq!(flying.len(), 5);
-    for goose in flying {
-        assert!(goose.velocity.z > 0.0 && goose.pos.z - middle.z > 10.0, "{middle} {}", goose.pos);
-        assert!(goose.pos.y > middle.y + 5.0, "{middle} {}", goose.pos);
-    }
 }
 
 #[test]

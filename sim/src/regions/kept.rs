@@ -13,6 +13,28 @@ fn known<T>(saved: &[Cow<'static, str>], all: &[T], name: impl Fn(&T) -> &'stati
     saved.iter().map(|saved| all.iter().position(|a| name(a) == saved)).collect()
 }
 
+/// How much is left of a food source where several regions are one now, 0 to 1, from how much is left in each and how much
+/// there can be. So there's as much in all as before, as in `Regions::change`. `None` if there can't be any.
+fn joined(shares: impl Iterator<Item = (f32, f32)>) -> Option<f32> {
+    let (has, full) = shares.fold((0.0, 0.0), |(has, sum), (share, full)| (has + share * full, sum + full));
+    (full > 0.0).then(|| has / full)
+}
+
+/// How much is left of a food source, by its number in the save, on what isn't loaded of regions that are one now, and on
+/// what is.
+fn left(saved: &[(usize, &SavedRegion)], food: usize) -> (Option<f32>, Option<f32>) {
+    // An older save doesn't tell how much there can be, so there it's the same for all, but a part without any food is one that
+    // there's nothing of, as all of the region was loaded.
+    let part = |shares: &[f32], full: &[f32], is_there: bool| {
+        Some((*shares.get(food)?, full.get(food).copied().unwrap_or(f32::from(is_there))))
+    };
+    let has_some = |r: &SavedRegion| r.food.iter().any(|share| *share > 0.0);
+    (
+        joined(saved.iter().filter_map(|(_, r)| part(&r.food, &r.full, has_some(r)))),
+        joined(saved.iter().filter_map(|(_, r)| part(&r.loaded, &r.loaded_full, true))),
+    )
+}
+
 impl Regions {
     pub(crate) fn saved(&self) -> SavedNumbers {
         let regions = self.all.iter().zip(&self.firsts).enumerate().map(|(i, (region, &chunk))| SavedRegion {
@@ -21,6 +43,8 @@ impl Regions {
             food: (0..FOOD).map(|f| if region.full[f] > 0.0 { region.has[f] / region.full[f] } else { 0.0 }).collect(),
             animals: (0..KINDS.len()).map(|k| region.count(k)).collect(),
             loaded: self.loaded.get(&i).map_or(Vec::new(), |here| here.shares().to_vec()),
+            full: region.full.to_vec(),
+            loaded_full: self.loaded.get(&i).map_or(Vec::new(), |here| here.full.to_vec()),
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
             kind: KINDS[herd.kind].name.into(),
@@ -52,7 +76,10 @@ impl Regions {
             let all = (CHUNKS * CHUNKS) as u32;
             Some(self.region_of(swims, ((chunk % all) as usize, (chunk / all) as u8))? as u32)
         };
-        let regions: Vec<_> = saved.regions.iter().filter_map(|r| Some((of(r.swims, r.chunk)? as usize, r))).collect();
+        let mut regions: Vec<_> =
+            saved.regions.iter().filter_map(|r| Some((of(r.swims, r.chunk)? as usize, r))).collect();
+        // Several can be one now.
+        regions.sort_by_key(|(at, _)| *at);
         let herds = saved.herds.iter().filter_map(|herd| {
             // Salmon used to be in herds. They're also counted where they are.
             let kind = KINDS.iter().position(|k| k.name == herd.kind).filter(|k| is_in_herds(*k))?;
@@ -76,11 +103,16 @@ impl Regions {
             foods.iter().flatten().for_each(|food| self.all[*at].has[*food] = 0.0);
             self.all[*at].has[FOOD..].fill(0.0);
         }
+        for saved in regions.chunk_by(|a, b| a.0 == b.0) {
+            let region = &mut self.all[saved[0].0];
+            for (i, food) in foods.iter().enumerate().filter_map(|(i, food)| Some((i, (*food)?))) {
+                // If all of it was loaded, what's joined to it now has as much.
+                let (out, loaded) = left(saved, i);
+                region.has[food] = region.full[food] * out.or(loaded).unwrap_or(0.0);
+            }
+        }
         for &(at, saved) in &regions {
             let region = &mut self.all[at];
-            for (food, share) in foods.iter().zip(&saved.food).filter_map(|(f, share)| Some(((*f)?, share))) {
-                region.has[food] = region.full[food] * share;
-            }
             for (kind, count) in kinds.iter().zip(&saved.animals).filter_map(|(k, count)| Some(((*k)?, count))) {
                 let all = region.count(kind) + count;
                 region.set_count(kind, all);
@@ -92,11 +124,13 @@ impl Regions {
         real.sort_unstable();
         self.count_real();
         real.into_iter().for_each(|i| self.note_loaded(i));
-        for (at, saved) in regions {
-            // Where it has none, as much is left there as in the rest of the region.
-            let Some(here) = self.loaded.get_mut(&at) else { continue };
-            for (food, share) in foods.iter().zip(&saved.loaded).filter_map(|(f, share)| Some(((*f)?, share))) {
-                here.set_share(food, *share);
+        for saved in regions.chunk_by(|a, b| a.0 == b.0) {
+            let Some(here) = self.loaded.get_mut(&saved[0].0) else { continue };
+            for (i, food) in foods.iter().enumerate().filter_map(|(i, food)| Some((i, (*food)?))) {
+                // Where the save has none, as much is left there as in the rest of the region.
+                if let Some(share) = left(saved, i).1 {
+                    here.set_share(food, share);
+                }
             }
         }
     }
@@ -151,6 +185,52 @@ mod tests {
         new.restore(&saved);
         let left = [pos, ChunkPos::new(7 * SIDE + 1, 0)].map(|pos| new.left(pos, Food::Grass).unwrap());
         assert!(new.is_real(pos) && left.iter().all(|left| (left - 0.5).abs() < 1e-3), "{left:?}");
+    }
+
+    #[test]
+    fn as_much_food_is_left_where_a_loaded_region_became_part_of_a_bigger_one() {
+        // A river cuts off some of the first square, and all of that is loaded.
+        const RIVER: i32 = 14;
+        let mut ways = Ways::all_land();
+        (0..SIDE).for_each(|x| ways.set(ChunkPos { x, z: RIVER }, false, true));
+        let mut world = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let (here, there) = (ChunkPos { x: 3, z: RIVER + 1 }, ChunkPos { x: 3, z: 3 });
+        let grass = world.at(here, false).unwrap().full[Food::Grass as usize];
+        (RIVER + 1..SIDE).for_each(|z| (0..SIDE).for_each(|x| _ = world.load(ChunkPos { x, z }, |_| false)));
+        world.eaten(here, Food::Grass, grass / 2.0);
+        let check = |saved: &SavedNumbers, expected: [f32; 2]| {
+            // The river is gone.
+            let mut again = GOOD_LAND.clone();
+            again.restore(saved);
+            let left = [here, there].map(|pos| again.left(pos, Food::Grass).unwrap());
+            assert!(left.iter().zip(expected).all(|(left, share)| (left - share).abs() < 1e-3), "{left:?}");
+        };
+        let mut saved = world.saved();
+        check(&saved, [0.5, 1.0]);
+        let mut older = saved.clone();
+        older.regions.iter_mut().for_each(|region| (region.full, region.loaded_full) = Default::default());
+        check(&older, [0.5, 1.0]);
+        // What it's joined to wasn't in any region.
+        saved.regions.retain(|region| !region.loaded.is_empty());
+        check(&saved, [0.5, 0.5]);
+    }
+
+    #[test]
+    fn food_that_was_all_eaten_is_still_gone_after_an_older_save() {
+        let (grass, twigs) = (Food::Grass as usize, Food::Twigs as usize);
+        let mut region = SavedRegion { food: vec![0.8; FOOD], loaded: vec![0.8; FOOD], ..SavedRegion::default() };
+        (region.loaded[grass], region.food[twigs]) = (0.0, 0.0);
+        assert_eq!(left(&[(0, &region)], grass), (Some(0.8), Some(0.0)));
+        assert_eq!(left(&[(0, &region)], twigs), (Some(0.0), Some(0.8)));
+    }
+
+    #[test]
+    fn regions_that_are_one_now_have_as_much_food_as_before_in_all() {
+        // 100 of 1000 kcal.
+        assert_eq!(joined([(1.0, 100.0), (0.0, 900.0)].into_iter()), Some(0.1));
+        // None of it can be in the second one.
+        assert_eq!(joined([(1.0, 100.0), (0.0, 0.0)].into_iter()), Some(1.0));
+        assert_eq!(joined([(0.0, 0.0)].into_iter()), None);
     }
 
     #[test]

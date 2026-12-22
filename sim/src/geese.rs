@@ -1,9 +1,9 @@
-//! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring. Most songbirds leave and
-//! come back as they do, but at night, and not in a V that's heard from afar.
+//! Geese: they live on open water, fly off south in flocks in autumn, and come back in spring. When and
+//! where to is up to their herd: see `regions::herds`. Those that are real go after it.
 
 use crate::animals::{Animal, Kind};
-use crate::climate::{YEAR, day_of_year, latitude};
-use crate::noise::place_hash01;
+use crate::climate::day_of_year;
+use crate::hash::HashSet;
 use crate::paths::Aim;
 use crate::regions::real::Head;
 use crate::senses::Creature;
@@ -14,26 +14,20 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
-/// From which day of the year to which they leave, and come back, when lakes have thawed.
-const LEAVE: (f64, f64) = (6.0, 8.0);
-const RETURN: (f64, f64) = (20.9, 22.5);
-/// The same for those that live elsewhere, and are only seen flying by.
+/// From which day of the year to which those that live elsewhere fly by to the south, and to the north.
 const PASS_SOUTH: (f64, f64) = (6.3, 8.8);
 const PASS_NORTH: (f64, f64) = (20.2, 22.5);
-/// When in the day flocks leave, of 1.
-const SETS_OFF: (f64, f64) = (0.35, 0.7);
-/// The same for songbirds.
-const SETS_OFF_LATE: (f64, f64) = (0.86, 0.99);
 /// Those in a square this wide leave together, in blocks.
 const TOGETHER: f32 = 128.0;
-/// From this `latitude` on, they stay for the winter.
-const WARM: f32 = 0.65;
 /// About how many seconds it is from one that flies by to the next, and how many geese those have.
 const PASSES: f32 = 130.0;
 const PASSING: (f32, f32) = (7.0, 15.0);
 /// How far to a side of the player they do, in blocks.
 const ASIDE: f32 = 70.0;
 
+/// How far from the middle of their herd's spot flocks land, in blocks each way, and how many places they look at.
+const APART: f32 = 32.0;
+const LOOKS: usize = 12;
 /// How far from the player flocks fly, in blocks; how high over the ground; and how fast, and how fast they climb.
 pub(crate) const SEEN: f32 = 260.0;
 const HIGH: f32 = 42.0;
@@ -64,46 +58,17 @@ const COMES_CLOSE: f32 = 3.5;
 const SWIMS: f32 = 1.0;
 const SWIMS_OFF: f32 = 3.5;
 
-/// How many of those that live here in summer are here, 0 to 1.
-pub(crate) fn share(time: f64) -> f32 {
-    let day = day_of_year(time);
-    let along = |(from, to): (f64, f64)| ((day - from) / (to - from)).clamp(0.0, 1.0);
-    (1.0 - along(LEAVE) + along(RETURN)) as f32
-}
-
-/// Whether some may be on their way back.
-pub(crate) fn return_at(time: f64) -> bool {
-    day_of_year(time) >= RETURN.0
+/// Where a flock starts, from the player: as far as they're seen, on the way back from where it lands. Any further off, and
+/// it would land at once.
+fn starts(lands: Vec2, back: Vec2) -> Vec2 {
+    let along = lands.dot(back);
+    let left = along * along - lands.length_squared() + SEEN * SEEN;
+    lands + back * (left.max(0.0).sqrt() - along).max(0.0)
 }
 
 fn square(p: Flat) -> (i32, i32) {
     let p = (p.raw() / TOGETHER).floor().as_ivec2();
     (p.x, p.y)
-}
-
-/// Whether those that live here stay all year: that's where others fly to.
-pub(crate) fn winters_here(p: Flat) -> bool {
-    latitude(p.z.raw()) > WARM
-}
-
-/// Whether those that live here have left.
-pub(crate) fn have_left(seed: u32, kind: Kind, p: Flat, time: f64) -> bool {
-    if winters_here(p) {
-        return false;
-    }
-    let (x, z) = square(p);
-    let year = time.div_euclid(YEAR) as u32;
-    let when =
-        f64::from(place_hash01(seed ^ 0x6005E ^ year ^ kind.seed() << 16, x * TOGETHER as i32, z * TOGETHER as i32));
-    let when = LEAVE.0 + when * (LEAVE.1 - LEAVE.0);
-    let (from, to) = if kind.is_songbird() { SETS_OFF_LATE } else { SETS_OFF };
-    let when = when.floor() + from + when.fract() * (to - from);
-    (when..RETURN.0).contains(&day_of_year(time))
-}
-
-/// Whether all have.
-pub(crate) fn all_left(time: f64) -> bool {
-    (LEAVE.1..RETURN.0).contains(&day_of_year(time))
 }
 
 /// Whether those from elsewhere fly by to the south, or to the north, if they do.
@@ -113,7 +78,7 @@ fn pass_south(time: f64) -> Option<bool> {
     if within(PASS_SOUTH) { Some(true) } else { within(PASS_NORTH).then_some(false) }
 }
 
-/// Geese that fly together, high up, or songbirds.
+/// Geese that fly together, high up.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Flock {
     /// The first one leads.
@@ -290,8 +255,7 @@ impl Sim {
             }
             flock.tick();
             flock.until_call -= TICK;
-            let honks = flock.geese.first().is_some_and(|g| g.kind == Kind::Goose);
-            if honks && flock.until_call <= 0.0 {
+            if flock.until_call <= 0.0 && !flock.geese.is_empty() {
                 let voices = &mut self.animals.voices;
                 flock.until_call = voices.between(FLOCK_CALLS.0, FLOCK_CALLS.1);
                 let i = (voices.next() * flock.geese.len() as f32) as usize;
@@ -299,6 +263,8 @@ impl Sim {
                 self.make_noise(Sound::Honk, at);
             }
         }
+        // All of one may have been shot.
+        flocks.retain(|flock| !flock.geese.is_empty());
         for flock in std::mem::take(&mut flocks) {
             let off = players.distance(flock.lead.xz()) > SEEN * 1.2;
             match flock.goal {
@@ -332,7 +298,7 @@ impl Sim {
                     self.animals.all.push(goose);
                 }
                 None => {
-                    goose.pos = goal;
+                    goose.pos = (0..8).find_map(|_| spot()).unwrap_or(goal);
                     self.animals.all.push(goose);
                 }
             }
@@ -362,37 +328,77 @@ impl Sim {
         self.world.land.ground(x, z).max(self.world.land.level(x, z)) as f32 + HIGH
     }
 
-    /// Let some fly in that come back to where they live, if a player could see that.
-    pub(crate) fn welcome_geese(&mut self, back: Vec<Head>) {
-        let Some(at) = back.first().map(|head| head.at) else { return };
+    /// Where a flock lands about a place: on water, or else on land. Each has its own, or a big herd would be in a heap.
+    fn landing_place(&mut self, about: Flat) -> Point {
+        let random = &mut self.animals.random;
+        let mut near = || about + Vec2::new(random.between(-APART, APART), random.between(-APART, APART));
+        let places: Vec<Flat> = (0..LOOKS).map(|_| near()).collect();
+        let float = places.iter().find_map(|at| self.world.place_to_float(*at));
+        let stand = || places.iter().find_map(|at| self.world.place_to_stand(at.with_y(0.0)));
+        let above = || places[0].with_y(self.flock_height(places[0]) - HIGH + 1.0).into();
+        float.or_else(stand).unwrap_or_else(above)
+    }
+
+    /// Let some of a herd fly in to where it is now.
+    pub(crate) fn welcome_geese(&mut self, back: &[Head]) {
+        let Some(first) = back.first() else { return };
+        let herd = first.herd.zip(self.populations.regions());
+        let at = herd.and_then(|(tag, regions)| regions.herd_spot(tag)).unwrap_or(first.at);
+        let was = herd.and_then(|(tag, regions)| regions.herd_from(tag)).unwrap_or(at);
+        let back_there = (was - at).normalize_or(Vec2::Y);
         let player = self.whereabouts().nearest(at).unwrap_or(at);
         let aside = self.animals.random.between(-60.0, 60.0);
-        // From out of sight.
-        let from = at + Vec2::new(aside, (player.z - at.z).max(0.0) + SEEN * 0.8);
-        let level = self.world.land.level(at.x.floor() as i32, at.z.floor() as i32);
-        let goal = at.with_y(level as f32 + 1.0);
-        self.add_flock(from.with_y(self.flock_height(from)), back.len(), false, Some(goal.into()));
+        let from = player + starts(at - player + back_there.perp() * aside, back_there);
+        let goal = self.landing_place(at);
+        self.add_flock(from.with_y(self.flock_height(from)), back.len(), false, Some(goal));
         let geese = self.animals.flocks.last_mut().into_iter().flat_map(|flock| &mut flock.geese);
         geese.zip(back).for_each(|(goose, head)| goose.herd = head.herd);
     }
 
-    /// Let those near players leave, when it's time.
+    /// Those without a herd join that of the nearest goose that has.
+    fn join_herds(&mut self) {
+        let all = &self.animals.all;
+        let is_wild = |a: &&Animal| a.kind == Kind::Goose && !a.life.tame && !a.is_dead();
+        let others: Vec<_> = all.iter().filter(is_wild).filter_map(|a| Some((a.pos, a.herd?))).collect();
+        for goose in self.animals.all.iter_mut().filter(|a| is_wild(&&**a) && a.herd.is_none()) {
+            let near = others.iter().map(|(pos, herd)| (pos.distance(goose.pos), herd)).filter(|o| o.0 < TOGETHER);
+            goose.herd = near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|o| *o.1);
+        }
+    }
+
+    /// Let those near players go after their herd, once that's in another region. Chicks can't fly yet, and those with eggs
+    /// or chicks wait for them.
     fn send_off(&mut self) {
-        let (seed, time) = (self.world.seed(), self.time);
-        let (night, late) = (self.is_night(), all_left(time));
-        let leaves = |kind: Kind, p: Vec2, tame: bool| {
-            let now = late || night == kind.is_songbird();
-            kind.species().migrates && now && !tame && have_left(seed, kind, p.into(), time)
+        if self.is_night() {
+            return;
+        }
+        self.join_herds();
+        let Some(regions) = self.populations.regions() else { return };
+        let nests = self.animals.ecology.nests.iter().filter(|n| !n.eggs.is_empty()).map(|n| n.mother);
+        let chicks = self.animals.living().filter(|a| a.is_chick()).map(|a| a.life.mother);
+        let busy: HashSet<u32> = nests.chain(chicks).filter(|id| *id > 0).collect();
+        let goes_to = |a: &Animal| {
+            let is_goose = a.kind == Kind::Goose && !a.life.tame && !a.is_dead();
+            let leaves = is_goose && !a.is_chick() && !busy.contains(&a.life.id);
+            regions.left_behind(a.herd.filter(|_| leaves)?, a.pos.xz())
         };
-        let mut flocks: BTreeMap<_, Vec<Animal>> = BTreeMap::new();
-        let near = self.animals.all.extract_if(.., |a| !a.is_dead() && leaves(a.kind, a.pos.xz().raw(), a.life.tame));
-        near.for_each(|goose| flocks.entry((goose.kind as u32, square(goose.pos.xz()))).or_default().push(goose));
-        for geese in flocks.into_values() {
-            let Some(middle) = Point::middle_of(geese.iter().map(|g| g.pos)) else { continue };
-            if geese[0].kind == Kind::Goose {
-                self.make_noise(Sound::Wings, middle);
+        let mut flocks: BTreeMap<_, (Flat, Vec<Animal>)> = BTreeMap::new();
+        let mut stay = Vec::new();
+        for animal in std::mem::take(&mut self.animals.all) {
+            match goes_to(&animal) {
+                Some(to) => {
+                    let together = (animal.herd, square(animal.pos.xz()));
+                    flocks.entry(together).or_insert((to, Vec::new())).1.push(animal);
+                }
+                None => stay.push(animal),
             }
-            let flock = Flock::new(geese, middle, Vec2::Y, START, None);
+        }
+        self.animals.all = stay;
+        for (to, geese) in flocks.into_values() {
+            let Some(middle) = Point::middle_of(geese.iter().map(|g| g.pos)) else { continue };
+            self.make_noise(Sound::Wings, middle);
+            let heading = (to - middle.xz()).normalize_or(Vec2::Y);
+            let flock = Flock::new(geese, middle, heading, START, None);
             self.animals.flocks.push(Flock { lives_here: true, ..flock });
         }
     }
@@ -419,7 +425,10 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::climate::{AUTUMN, SPRING, WINTER};
+    use crate::chunk::ChunkPos;
+    use crate::climate::YEAR;
+    use crate::nests::{Egg, Nest};
+    use crate::regions::GOOD_LAND;
     use crate::{Block, DAY, Material};
 
     /// A scared goose that's inside of something, so many blocks high.
@@ -459,11 +468,101 @@ mod tests {
         assert_eq!([1.0, 7.5, 14.0, 21.0].map(day), [None, Some(true), None, Some(false)]);
     }
 
+    /// Geese on water in winter, whose herd is this many chunks to the south. Returns how many take off, and how many stay.
+    fn sent_off(south: i32) -> (usize, usize) {
+        let mut sim = crate::made::sim(1, 2);
+        sim.time = 9.5 * DAY;
+        let mut regions = GOOD_LAND.clone();
+        let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        let tag = regions.add_real_herd(Kind::Goose, ChunkPos::new(here.x, here.z + south), 3);
+        sim.populations.set(regions, &sim.world.chunks);
+        let mut of_herd = Animal::at(Kind::Goose, sim.player.pos);
+        of_herd.herd = Some(tag);
+        let mut tame = of_herd.clone();
+        tame.life.tame = true;
+        sim.animals.all = vec![of_herd.clone(), of_herd, tame, Animal::at(Kind::Robin, sim.player.pos)];
+        sim.send_off();
+        assert!(sim.animals.flocks.iter().all(|f| f.lives_here && f.heading.y > 0.9));
+        (sim.animals.flocks.iter().map(|f| f.geese.len()).sum(), sim.animals.all.len())
+    }
+
     #[test]
-    fn they_are_here_but_in_winter() {
-        let year = |time: f64| YEAR + time;
-        assert_eq!([0.0, WINTER, SPRING, YEAR - 1.0].map(|t| share(year(t))), [1.0, 0.0, 0.0, 1.0]);
-        assert!((0.0..1.0).contains(&share(year((AUTUMN + WINTER) / 2.0))));
-        assert_eq!([0.0, WINTER, SPRING, YEAR - 1.0].map(|t| return_at(year(t))), [false, false, false, true]);
+    fn they_go_after_their_herd_whatever_the_date() {
+        assert_eq!(sent_off(100), (2, 2));
+        assert_eq!(sent_off(1), (0, 4));
+    }
+
+    #[test]
+    fn those_with_chicks_or_eggs_wait_and_those_without_a_herd_go_along() {
+        let mut sim = crate::made::sim(1, 2);
+        sim.time = 9.5 * DAY;
+        let mut regions = GOOD_LAND.clone();
+        let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        let tag = regions.add_real_herd(Kind::Goose, ChunkPos::new(here.x, here.z + 100), 5);
+        sim.populations.set(regions, &sim.world.chunks);
+        let goose = |id: u32, herd: Option<u32>| {
+            let mut goose = Animal::at(Kind::Goose, sim.player.pos);
+            (goose.life.id, goose.herd) = (id, herd);
+            goose
+        };
+        let mut chick = goose(0, Some(tag));
+        (chick.life.age, chick.life.mother) = (0.0, 1);
+        sim.animals.all = vec![goose(1, Some(tag)), chick, goose(2, Some(tag)), goose(3, Some(tag)), goose(4, None)];
+        let nest = Nest { eggs: vec![Egg::of(false)], ..Nest::new(Kind::Goose, 2, sim.player.pos.xz()) };
+        sim.animals.ecology.nests = vec![nest];
+        sim.send_off();
+        let gone: Vec<_> = sim.animals.flocks.iter().flat_map(|f| &f.geese).map(|g| (g.life.id, g.herd)).collect();
+        assert_eq!(gone, [(3, Some(tag)), (4, Some(tag))]);
+    }
+
+    #[test]
+    fn a_herd_flies_in_from_where_it_was_and_lands_above_ground() {
+        for north in [-1, 1] {
+            let mut sim = crate::made::sim(1, 2);
+            let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+            let mut regions = GOOD_LAND.clone();
+            let tag = regions.add_real_herd(Kind::Goose, here, 0);
+            regions.herd_came_from(ChunkPos::new(here.x, here.z + 60 * north));
+            sim.populations.set(regions, &sim.world.chunks);
+            sim.welcome_geese(&[Head { kind: Kind::Goose, at: sim.player.pos.xz(), herd: Some(tag), grown: 1.0 }]);
+            let flock = &sim.animals.flocks[0];
+            let goal = flock.goal.unwrap();
+            assert!(flock.heading.y * (north as f32) < -0.7, "{north}: {}", flock.heading);
+            assert!(goal.y > sim.world.land.ground(goal.x.floor() as i32, goal.z.floor() as i32) as f32);
+        }
+    }
+
+    #[test]
+    fn flocks_start_where_they_are_just_seen_wherever_they_land() {
+        for lands in [Vec2::ZERO, Vec2::new(0.0, -120.0), Vec2::new(0.0, 120.0), Vec2::new(200.0, 60.0)] {
+            let from = starts(lands, Vec2::NEG_Y);
+            assert!((from.length() - SEEN).abs() < 0.1, "{lands}: {from}");
+            assert!(from.y < lands.y && from.x == lands.x, "{lands}: {from}");
+        }
+        // It's already out of sight there.
+        assert_eq!(starts(Vec2::new(0.0, -300.0), Vec2::NEG_Y), Vec2::new(0.0, -300.0));
+    }
+
+    #[test]
+    fn flocks_of_a_big_herd_land_apart() {
+        let mut sim = crate::made::sim(1, 2);
+        let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        let mut regions = GOOD_LAND.clone();
+        let tag = regions.add_real_herd(Kind::Goose, here, 0);
+        sim.populations.set(regions, &sim.world.chunks);
+        let head = Head { kind: Kind::Goose, at: sim.player.pos.xz(), herd: Some(tag), grown: 1.0 };
+        (0..8).for_each(|_| sim.welcome_geese(std::slice::from_ref(&head)));
+        let goals: Vec<Point> = sim.animals.flocks.iter().filter_map(|f| f.goal).collect();
+        let far = goals.iter().map(|g| g.distance(goals[0])).fold(0.0, f32::max);
+        assert!(goals.len() == 8 && far > 14.0, "{far}");
+    }
+
+    #[test]
+    fn a_flock_that_was_all_shot_is_gone() {
+        let mut sim = crate::made::sim(1, 1);
+        sim.add_flock(sim.player.pos, 1, true, None);
+        sim.animals.flocks[0].geese.clear();
+        sim.tick_flocks();
+        assert!(sim.animals.flocks.is_empty() && sim.noises.is_empty());
     }
 }

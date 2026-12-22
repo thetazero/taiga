@@ -87,7 +87,7 @@ impl Headway {
         if rests || self.around.is_empty() && far <= room {
             self.since = ticks;
         }
-        if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE as f32 {
+        if ((ticks - self.since) as f32) < HELD_UP * crate::TICK_RATE {
             return;
         }
         // If the way that it found doesn't help, it goes anywhere else first.
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn a_herd_thats_held_up_goes_around_and_then_on() {
         let at = |x: f32, z: f32| Flat::from(Vec2::new(x, z));
-        let late = (HELD_UP * crate::TICK_RATE as f32) as u32;
+        let late = (HELD_UP * crate::TICK_RATE) as u32;
         let (spot, room) = (at(500.0, 0.0), 10.0);
         let mut begun = Headway::new(spot, 0);
         begun.go_on(at(0.0, 0.0), room, (false, 0), |_| None);
@@ -358,7 +358,7 @@ mod tests {
         let mut regions = GOOD_LAND.clone();
         let to = sim.player.pos + Vec3::X * east;
         let to = ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32);
-        let tag = regions.add_real_herd(to, 5);
+        let tag = regions.add_real_herd(Kind::Deer, to, 5);
         sim.animals.all.iter_mut().for_each(|a| a.herd = Some(tag));
         sim.populations.set(regions, &sim.world.chunks);
         // Nobody's there to run from.

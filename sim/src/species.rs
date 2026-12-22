@@ -120,8 +120,6 @@ pub struct Young {
     /// How fat it must be, and how much of that being born takes.
     pub fat: f32,
     pub costs: f32,
-    /// Whether it has them in spring only, and not in summer too.
-    pub spring_only: bool,
     pub eggs: Eggs,
     /// How many seconds those take to hatch.
     pub hatches: f64,
@@ -159,8 +157,6 @@ pub struct Species {
     /// How many years it gets to live, at most.
     pub lives: f32,
     pub hibernates: Option<Hibernation>,
-    /// Whether it's only here in the warm part of the year.
-    pub migrates: bool,
     /// What else about it is faked.
     pub fakes: &'static [&'static str],
 }
@@ -172,7 +168,7 @@ impl Species {
     }
 }
 
-const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, eggs: Eggs::None, hatches: HATCHES };
+const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, eggs: Eggs::None, hatches: HATCHES };
 const SPAWNED: Young = Young { eggs: Eggs::Faked, ..BORN };
 
 const fn hatched(site: Site, a_day: f32) -> Young {
@@ -198,7 +194,6 @@ const USUAL: Species = Species {
     young: BORN,
     lives: 6.0,
     hibernates: None,
-    migrates: false,
     fakes: &[],
 };
 
@@ -243,7 +238,7 @@ const DEER: Species = Species {
     endures: 6.5,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
-    stands: -30.0,
+    stands: -35.0,
     ..USUAL
 };
 
@@ -253,7 +248,7 @@ const WOLF: Species = Species {
     needs: 5.6,
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::All, pack: true }),
-    young: Young { a_day: 0.15, spring_only: true, ..BORN },
+    young: Young { a_day: 0.15, ..BORN },
     lives: 12.0,
     stands: -40.0,
     ..USUAL
@@ -377,22 +372,15 @@ const EAGLE: Species = Species {
     ..USUAL
 };
 
-const GREAT_TIT: Species =
+/// What's different about them is where they live, and their songs: see `birds`.
+const SONGBIRD: Species =
     Species { eats: &[Food::Tidbits], needs: 3.75, stands: -35.0, young: hatched(Site::Branch, 0.7), ..USUAL };
-
-/// Willow warblers, chaffinches and robins. What's different about them is where they live, and their songs: see `birds`.
-const SUMMER_SONGBIRD: Species = Species { migrates: true, fakes: RETURN, stands: -15.0, ..GREAT_TIT };
-
-const RETURN: &[&str] = &["as many as usual come back in spring, however many left"];
 
 const GOOSE: Species = Species {
     eats: &[Food::ShorePlants, Food::Greens],
     needs: 3.75,
     young: hatched(Site::Shore, 0.25),
     lives: 12.0,
-    migrates: true,
-    fakes: RETURN,
-    stands: -15.0,
     ..USUAL
 };
 
@@ -423,7 +411,7 @@ const ICE_DRAGON: Species = Species {
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // Every few years, as long as none of its young live with it.
-    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.02) },
+    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.007) },
     lives: dragons::LIVES,
     stands: -120.0,
     claws: digs_at(1.0),
@@ -488,11 +476,10 @@ impl Kind {
             Kind::Beaver => &BEAVER,
             Kind::Owl => &OWL,
             Kind::Eagle => &EAGLE,
-            Kind::GreatTit => &GREAT_TIT,
             Kind::Goose => &GOOSE,
             Kind::Pike => &PIKE,
             Kind::Salmon => &SALMON,
-            Kind::Warbler | Kind::Chaffinch | Kind::Robin => &SUMMER_SONGBIRD,
+            Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => &SONGBIRD,
             Kind::IceDragon => &ICE_DRAGON,
             Kind::CaveSpider => &CAVE_SPIDER,
             Kind::Bat => &BAT,
