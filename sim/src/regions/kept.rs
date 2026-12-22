@@ -13,39 +13,22 @@ fn known<T>(saved: &[Cow<'static, str>], all: &[T], name: impl Fn(&T) -> &'stati
     saved.iter().map(|saved| all.iter().position(|a| name(a) == saved)).collect()
 }
 
-/// How much there is of a food source where several regions are one now, from how much each has and how many chunks it's in.
-/// `None` if it's in none.
-fn mean(shares: impl Iterator<Item = (f32, u32)>) -> Option<f32> {
-    let (all, chunks) =
-        shares.fold((0.0, 0), |(all, sum), (share, chunks)| (all + share * chunks as f32, sum + chunks));
-    (chunks > 0).then(|| all / chunks as f32)
+/// How much is left of a food source where several regions are one now, 0 to 1, from how much is left in each and how much
+/// there can be. So there's as much in all as before, as in `Regions::change`. `None` if there can't be any.
+fn joined(shares: impl Iterator<Item = (f32, f32)>) -> Option<f32> {
+    let (has, full) = shares.fold((0.0, 0.0), |(has, sum), (share, full)| (has + share * full, sum + full));
+    (full > 0.0).then(|| has / full)
 }
 
-/// How many chunks of a saved region weren't loaded, and how many were. An older save doesn't tell, so there each counts as
-/// one, but if it has no food at all outside, all of it was loaded.
-fn sizes(saved: &SavedRegion) -> (u32, u32) {
-    if saved.size + saved.loaded_size > 0 {
-        return (saved.size, saved.loaded_size);
-    }
-    let is_loaded = !saved.loaded.is_empty();
-    (u32::from(!is_loaded || saved.food.iter().any(|share| *share > 0.0)), u32::from(is_loaded))
-}
-
-/// Which foods can't be in a part of a region, a bit for each, from how much of each there can be in it and in all of the
-/// region. What rounding leaves, once all of it is in the other part, is none.
-fn barren(part: &[f32; FOOD], whole: &[f32; FOOD]) -> u32 {
-    (0..FOOD).filter(|&f| part[f] <= whole[f] * 1e-4).map(|f| 1 << f).sum()
-}
-
-/// How much there is of a food source, by its number in the save, on what isn't loaded of regions that are one now, and on
-/// what is. Those that it can't be in don't count.
+/// How much is left of a food source, by its number in the save, on what isn't loaded of regions that are one now, and on
+/// what is.
 fn left(saved: &[(usize, &SavedRegion)], food: usize) -> (Option<f32>, Option<f32>) {
-    let grows = |barren: u32| barren >> food & 1 == 0;
-    let out = saved.iter().filter(|(_, r)| grows(r.barren));
-    let loaded = saved.iter().filter(|(_, r)| grows(r.loaded_barren));
+    // An older save doesn't tell how much there can be, so there it's the same for all that have some.
+    let full = |full: &[f32], share: f32| full.get(food).copied().unwrap_or(f32::from(share > 0.0));
+    let part = |shares: &[f32], most: &[f32]| shares.get(food).map(|&share| (share, full(most, share)));
     (
-        mean(out.filter_map(|(_, r)| Some((*r.food.get(food)?, sizes(r).0)))),
-        mean(loaded.filter_map(|(_, r)| Some((*r.loaded.get(food)?, sizes(r).1)))),
+        joined(saved.iter().filter_map(|(_, r)| part(&r.food, &r.full))),
+        joined(saved.iter().filter_map(|(_, r)| part(&r.loaded, &r.loaded_full))),
     )
 }
 
@@ -57,10 +40,8 @@ impl Regions {
             food: (0..FOOD).map(|f| if region.full[f] > 0.0 { region.has[f] / region.full[f] } else { 0.0 }).collect(),
             animals: (0..KINDS.len()).map(|k| region.count(k)).collect(),
             loaded: self.loaded.get(&i).map_or(Vec::new(), |here| here.shares().to_vec()),
-            size: self.size_of((i, false)),
-            loaded_size: self.size_of((i, true)),
-            barren: barren(&region.full, &self.whole(i).full),
-            loaded_barren: self.loaded.get(&i).map_or(0, |here| barren(&here.full, &self.whole(i).full)),
+            full: region.full.to_vec(),
+            loaded_full: self.loaded.get(&i).map_or(Vec::new(), |here| here.full.to_vec()),
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
             kind: KINDS[herd.kind].name.into(),
@@ -224,39 +205,20 @@ mod tests {
         let mut saved = world.saved();
         check(&saved, [0.5, 1.0]);
         let mut older = saved.clone();
-        older.regions.iter_mut().for_each(|region| (region.size, region.loaded_size) = (0, 0));
+        older.regions.iter_mut().for_each(|region| (region.full, region.loaded_full) = Default::default());
         check(&older, [0.5, 1.0]);
         // What it's joined to wasn't in any region.
-        saved.regions.retain(|region| region.loaded_size > 0);
+        saved.regions.retain(|region| !region.loaded.is_empty());
         check(&saved, [0.5, 0.5]);
     }
 
     #[test]
-    fn land_where_a_food_cant_grow_takes_none_of_it_from_what_its_joined_to() {
-        let fungi = Food::Fungi as usize;
-        let full = |fungus: f32| std::array::from_fn(|f| if f == fungi { fungus } else { 1.0 });
-        // The last has a little that rounding left.
-        let [caves, none, rest] = [1.0, 0.0, 1e-6].map(|fungus| barren(&full(fungus), &full(1.0)));
-        assert_eq!((caves, none, rest), (0, 1 << fungi, 1 << fungi));
-        let region = |share: f32, barren: u32| SavedRegion {
-            food: vec![share; FOOD],
-            loaded: vec![share; FOOD],
-            size: 100,
-            loaded_size: 100,
-            barren,
-            loaded_barren: barren,
-            ..SavedRegion::default()
-        };
-        let (with, without) = (region(1.0, caves), region(0.0, none));
-        let both = [(0, &with), (0, &without)];
-        assert_eq!(left(&both, fungi), (Some(1.0), Some(1.0)));
-        assert_eq!(left(&both, Food::Grass as usize), (Some(0.5), Some(0.5)));
-    }
-
-    #[test]
     fn regions_that_are_one_now_have_as_much_food_as_before_in_all() {
-        assert_eq!(mean([(1.0, 30), (0.2, 10), (0.0, 0)].into_iter()), Some(0.8));
-        assert_eq!(mean([(0.0, 0)].into_iter()), None);
+        // 100 of 1000 kcal.
+        assert_eq!(joined([(1.0, 100.0), (0.0, 900.0)].into_iter()), Some(0.1));
+        // None of it can be in the second one.
+        assert_eq!(joined([(1.0, 100.0), (0.0, 0.0)].into_iter()), Some(1.0));
+        assert_eq!(joined([(0.0, 0.0)].into_iter()), None);
     }
 
     #[test]

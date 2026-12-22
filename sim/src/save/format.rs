@@ -291,19 +291,16 @@ saved! {
         time: Option<f64>,
     }
     /// How much there is of each food, of all that there can be, and how many animals, in the region with this chunk. `loaded`
-    /// is how much food there is on the loaded part of it, if there's one, and the others are what the rest has. The sizes are
-    /// how many chunks those two have, and `barren` and `loaded_barren` which foods can't be there: a bit for each, the first
-    /// one lowest.
+    /// is how much food there is on the loaded part of it, if there's one, and the others are what the rest has. `full` and
+    /// `loaded_full` are how much of each there can be in those two, in kcal.
     SavedRegion {
         chunk: u32,
         swims: bool,
         food: Vec<f32>,
         animals: Vec<f32>,
         loaded: Vec<f32>,
-        size: u32,
-        loaded_size: u32,
-        barren: u32,
-        loaded_barren: u32,
+        full: Vec<f32>,
+        loaded_full: Vec<f32>,
     }
     /// It goes through the regions with these chunks, and is around `spot`.
     SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, spot: Option<u32>, }
