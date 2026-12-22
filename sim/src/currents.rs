@@ -8,8 +8,8 @@
 
 use crate::World;
 use crate::chunk::{ChunkPos, SIZE, all_columns};
-use crate::noise::along;
-use crate::rivers::{Run, half};
+use crate::noise::{along, mix};
+use crate::rivers::Run;
 use crate::water::{PART, SIDES};
 use glam::{IVec2, Vec2};
 
@@ -63,7 +63,7 @@ pub(crate) fn planned_within(pos: ChunkPos, runs: &[Run]) -> Within {
         let p = corner + Vec2::new(x as f32, z as f32) + 0.5;
         let away = |run: &&Run| p.distance(run.from.lerp(run.to, along([run.from, run.to], p)));
         let run = runs.iter().filter(|r| r.from != r.to).min_by(|a, b| away(a).total_cmp(&away(b)))?;
-        let half = half(run.flow as f32);
+        let half = mix(run.half, along([run.from, run.to], p));
         let flow = (run.to - run.from).normalize() * run.flow as f32 * PART / (2.0 * half);
         current((x, z), flow).filter(|_| away(&run) < half)
     };
@@ -208,10 +208,11 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rivers::half;
 
     #[test]
     fn a_planned_river_has_a_current_in_its_bed() {
-        let run = Run { from: Vec2::new(-5.0, 8.0), to: Vec2::new(20.0, 8.0), flow: 16 };
+        let run = Run { from: Vec2::new(-5.0, 8.0), to: Vec2::new(20.0, 8.0), flow: 16, half: [half(16.0); 2] };
         let within = planned_within(ChunkPos::new(0, 0), &[run]);
         assert!(within.is_sorted());
         // All of it goes by each line across.
@@ -237,7 +238,7 @@ mod tests {
 
     #[test]
     fn planned_rivers_come_in_and_leave_as_much() {
-        let run = |from: Vec2, to: Vec2| Run { from, to, flow: 4 };
+        let run = |from: Vec2, to: Vec2| Run { from, to, flow: 4, half: [half(4.0); 2] };
         // Over a corner of the chunk beside it, and on.
         let runs =
             [run(Vec2::new(12.5, 14.2), Vec2::new(17.5, 17.5)), run(Vec2::new(17.5, 17.5), Vec2::new(40.0, 20.0))];

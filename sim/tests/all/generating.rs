@@ -353,7 +353,9 @@ fn dig_through_bank(deeper: i32) -> (usize, usize) {
     let (seed, x, z) = HOLLOW;
     let is_bank = |&(x, z): &(i32, i32)| {
         let y = level(seed, x, z);
-        is_wet(seed, x, z) && y > WATER_LEVEL + 1 && (1..=LONG + 4).all(|i| !is_wet(seed, x + i, z))
+        // Nor is there another river beside it, which may be lower.
+        let is_dry = |i: i32| (-i.min(4)..=i.min(4)).all(|j| !is_wet(seed, x + i, z + j));
+        is_wet(seed, x, z) && y > WATER_LEVEL + 1 && (1..=LONG + 4).all(is_dry)
     };
     let (x, z) = closest((x, z), 200, is_bank);
     let y = level(seed, x, z) - deeper;
@@ -435,7 +437,8 @@ fn waters(seed: u32) -> (Vec<usize>, Vec<usize>) {
         }
         if whole && area > 0 {
             areas.push(area);
-            if y == WATER_LEVEL && area > 8000 {
+            // Rivers can be wide where they get to a lake.
+            if y == WATER_LEVEL && area > 10_000 {
                 big.push(holds);
             }
         }
