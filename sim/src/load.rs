@@ -155,6 +155,13 @@ mod tests {
     }
 
     #[test]
+    fn only_what_is_noticed_makes_hungry() {
+        assert_eq!([0, 2].map(|logs| effort(load(logs))), [0.0; 2]);
+        // Living takes 1 by itself, so hauling this makes more than 3 times as hungry.
+        assert!(effort(load(60)) > 2.0);
+    }
+
+    #[test]
     fn heavy_loads_sink_deeper_into_loose_snow() {
         for snow in [Block::Snow6, Block::Snow] {
             let [light, heavy] = [0, 60].map(|logs| snow.standing_height_with(sinks(load(logs))));

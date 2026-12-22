@@ -220,6 +220,11 @@ impl Train {
         self.0.len() == 1
     }
 
+    /// Of all its cars, with what's on them.
+    fn weight(&self, sleds: &[Sled]) -> f32 {
+        self.cars().map(|i| sleds[i].weight()).sum()
+    }
+
     /// Which way a car goes when the train goes on towards its head. One by itself has none, and goes either way.
     fn ahead(&self, sleds: &[Sled], car: usize) -> Vec3 {
         let is_forwards = self.0.iter().any(|&(i, forwards)| i == car && forwards);
@@ -285,7 +290,7 @@ impl Train {
                 _ => self.ahead(sleds, i),
             }
         };
-        let (mut weight, mut moves) = (0.0, 0.0);
+        let (weight, mut moves) = (self.weight(sleds), 0.0);
         let mut ground = Ground { slows: 0.0, resists: 0.0 };
         let mut ways = Vec::new();
         for i in self.cars() {
@@ -295,7 +300,6 @@ impl Train {
             let car = &mut sleds[i];
             (car.pos, car.falling, car.on_ground) = (spot.pos(), 0.0, true);
             let weighs = car.weight();
-            weight += weighs;
             moves += weighs * car.rolling.dot(way);
             ground.slows += weighs * slows(slope);
             ground.resists += weighs * world.rails_resist(spot.cell);
@@ -690,9 +694,9 @@ fn together(a: (f32, f32), b: (f32, f32)) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::food::CRATE_HOLDS;
+    use crate::food::{Batch, CRATE_HOLDS, Stored};
     use crate::players::PlayerId;
-    use crate::sleds::SledKind;
+    use crate::sleds::{Loaded, SledKind};
 
     const LEVEL: Ground = Ground { slows: 0.0, resists: 0.01 };
 
@@ -721,9 +725,12 @@ mod tests {
     fn loaded_trains_start_more_slowly() {
         // How far one with four cars gets in 3 seconds, with this many full crates on each.
         let went = |crates: usize| {
-            let car = Sled { kind: SledKind::TrainCar, ..Sled::at(Vec3::ZERO, 0.0) }.weight();
-            let full = CRATE_HOLDS + Item::Block(Block::Crate).weight();
-            let weight = engine_car(Vec3::ZERO).weight() + 4.0 * (car + crates as f32 * full);
+            let mut stored = Stored::new(Item::Rock);
+            stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / Item::Rock.weight()) as u32 });
+            let mut car = Sled { kind: SledKind::TrainCar, ..Sled::at(Vec3::ZERO, 0.0) };
+            car.crates[..crates].fill(Some(Loaded { stored: Some(stored), ..Default::default() }));
+            let sleds = [vec![engine_car(Vec3::ZERO)], vec![car; 4]].concat();
+            let weight = Train((0..5).map(|i| (i, true)).collect()).weight(&sleds);
             (0..180).map(|tick| after(tick as f32 * TICK, weight, LEVEL) * TICK).sum::<f32>()
         };
         let [empty, full] = [0, 8].map(went);
@@ -775,13 +782,9 @@ mod tests {
         sim.tick(&crate::Input::default());
         let p = sim.player.pos.floor().as_ivec3() + IVec3::Y * 3;
         sim.world.set(p, Block::Water);
-        sim.sleds = [0.0, 4.0, 500.0].map(|z| engine_car(p.as_vec3() + Vec3::new(0.5, 0.0, z + 0.5))).into();
+        sim.sleds = [0.0, 4.0, 500.0].map(|x| engine_car(p.as_vec3() + Vec3::new(x + 0.5, 0.0, 0.5))).into();
         sim.tick_motors();
         let fuel = [0, 1, 2].map(|i| sim.sleds[i].motor.unwrap().fuel);
         assert!(fuel[0] == 0.0 && (99.0..100.0).contains(&fuel[1]) && fuel[2] == 100.0, "{fuel:?}");
-        // Those that are coupled weigh as much as all of them.
-        sim.sleds[..2].iter_mut().for_each(|car| car.links = [Link::Coupled; 2]);
-        let one = sim.sleds[2].weight();
-        assert_eq!(sim.weights(&sim.trains()), [2.0 * one, 2.0 * one, one]);
     }
 }
