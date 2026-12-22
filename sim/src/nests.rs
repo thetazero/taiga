@@ -265,14 +265,18 @@ fn middle(p: IVec3) -> Point {
     Point::from(p.as_vec3() + Vec3::new(0.5, 0.06, 0.5))
 }
 
+fn is_loose_snow(block: Block) -> bool {
+    block.snow().is_some_and(|(_, packed)| !packed)
+}
+
 impl World {
     fn is(&self, p: IVec3, what: impl Fn(Block) -> bool) -> bool {
         self.at(p).is_some_and(what)
     }
 
-    /// A free place for a nest in a column.
+    /// A free place for a nest in a column. Loose snow in it is cleared away when it's built.
     fn nest_site(&self, site: Site, x: i32, z: i32) -> Option<IVec3> {
-        let free = |p: IVec3| self.is(p, |b| b == Block::Air);
+        let free = |p: IVec3| self.is(p, |b| b == Block::Air || is_loose_snow(b));
         let ground = self.ground(x, z)?;
         let p = IVec3::new(x, ground + 1, z);
         let on_ground = || free(p) && free(p + IVec3::Y) && self.is(p - IVec3::Y, Block::is_soft_ground);
@@ -296,7 +300,7 @@ impl World {
             }),
             Site::Treetop => {
                 let top = self.treetop(Vec2::new(x as f32 + 0.5, z as f32 + 0.5).into())?.floor().as_ivec3();
-                (free(top) && self.is(top - IVec3::Y, |b| b.is_solid() && !b.is_shed())).then_some(top)
+                (free(top) && self.is(top - IVec3::Y, |b| b.is_solid() && !b.is_shed() && !b.is_snow())).then_some(top)
             }
             // See `lair_site`.
             Site::Lair => None,
@@ -478,7 +482,7 @@ impl Sim {
             return true;
         };
         let is_lair = nest.kind.nests() == Some(Site::Lair);
-        let is_free = block.holds_eggs() || block.has_room() || is_lair && block.is_snow();
+        let is_free = block.holds_eggs() || block.has_room() || is_loose_snow(block) || is_lair && block.is_snow();
         if !under.is_solid() || !is_free || (nest.shown && !block.holds_eggs()) {
             if block.holds_eggs() {
                 self.world.show_nest(p, None);
@@ -499,9 +503,7 @@ impl Sim {
         }
         let (eggs, seen) = (nest.looks(), block.eggs());
         if !nest.shown || seen.is_none_or(|seen| eggs < seen || (eggs > seen && done)) {
-            if is_lair {
-                self.world.shovel_out(p);
-            }
+            self.world.shovel_out(p);
             let in_bed = block.is_small_bed();
             self.world.show_nest(p, Some(if in_bed { Block::SmallBed.plus(eggs) } else { nest.kind.nest_with(eggs) }));
             nest.shown = true;
@@ -672,6 +674,31 @@ mod tests {
         sim.animals.ecology.nests.push(nest);
         assert_eq!(sim.take_eggs(p), (1, 0));
         assert_eq!((sim.world.at(p), &sim.animals.ecology.nests[0].eggs[..]), (Some(Block::DragonNest), &[][..]));
+    }
+
+    #[test]
+    fn birds_nest_on_the_ground_under_loose_snow_but_not_in_packed_snow() {
+        let p = IVec3::new(0, 100, 0);
+        let nest_in = |snow: Block| {
+            let mut world = World::new(1, 2);
+            ChunkPos::of_block(0, 0).within(2).into_iter().for_each(|pos| world.chunks.load(pos, Arc::default()));
+            for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+                (1..=3).for_each(|y| world.set(p + IVec3::new(x, -y, z), Block::Dirt));
+            }
+            world.set(p + IVec3::X, Block::SpruceLog);
+            world.set(p, snow);
+            world.set(p + IVec3::Y, Block::of_snow(3));
+            let site = world.nest_site(Site::Ground, p.x, p.z);
+            let mut sim = Sim::empty(world, Player::at(middle(p + IVec3::X * 60)));
+            let eggs = vec![Egg::default(); 2];
+            let mut nest = Nest { eggs, place: site, ..Nest::new(Kind::Grouse, 1, middle(p).xz()) };
+            if site.is_some() {
+                sim.tick_nest(&mut nest, &[]);
+            }
+            (site, sim.world.at(p), sim.world.at(p + IVec3::Y))
+        };
+        assert_eq!(nest_in(Block::Snow), (Some(p), Some(Block::Nest2), Some(Block::Air)));
+        assert_eq!(nest_in(Block::PackedSnow).0, None, "someone may have built that");
     }
 
     #[test]
