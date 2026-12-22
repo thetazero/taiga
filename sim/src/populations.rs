@@ -405,7 +405,7 @@ impl Sim {
         let random = &mut self.animals.random;
         let is_egg = |h: &mut Head| {
             let grows = || regions.grows(fares, h.kind, h.at).unwrap_or(0.0);
-            fresh.contains(&chunk_of(h.at)) && random.next() < unhatched(h.kind, grows(), time)
+            fresh.contains(&chunk_of(h.at)) && random.next() < unhatched(h.kind, grows())
         };
         let eggs: Vec<_> = waiting.extract_if(.., is_egg).collect();
         if *loading && self.world.is_settled() {
@@ -508,7 +508,7 @@ impl Sim {
             if let Some(mut animal) = self.give_place(&new, at) {
                 animal.herd = head.herd;
                 let Animals { all, ecology, .. } = &mut self.animals;
-                ecology.give_nest(&mut animal, all, self.time);
+                ecology.give_nest(&mut animal, all);
                 return Some(animal);
             }
         }
@@ -999,7 +999,7 @@ mod tests {
         }
     }
 
-    /// How many birds and eggs there are over some days of the breeding season, with a player who stays, or with `AWAY=1` is
+    /// How many birds and eggs there are over some days, with a player who stays, or with `AWAY=1` is
     /// 2 km off for half of each day. With `ALONE=1` it's far quicker: see `alone`. All numbers in it are to be compared: `more` is how many more there are in the whole
     /// world than if nobody was in it, and all were only numbers. It takes a while:
     /// `DAYS=3 cargo test --release report_birds -- --ignored --nocapture`.

@@ -120,8 +120,6 @@ pub struct Young {
     /// How fat it must be, and how much of that being born takes.
     pub fat: f32,
     pub costs: f32,
-    /// Whether it has them in spring only, and not in summer too.
-    pub spring_only: bool,
     pub eggs: Eggs,
     /// How many seconds those take to hatch.
     pub hatches: f64,
@@ -172,7 +170,7 @@ impl Species {
     }
 }
 
-const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, spring_only: false, eggs: Eggs::None, hatches: HATCHES };
+const BORN: Young = Young { a_day: 0.0, fat: 0.7, costs: 0.35, eggs: Eggs::None, hatches: HATCHES };
 const SPAWNED: Young = Young { eggs: Eggs::Faked, ..BORN };
 
 const fn hatched(site: Site, a_day: f32) -> Young {
@@ -253,7 +251,7 @@ const WOLF: Species = Species {
     needs: 5.6,
     endures: 5.0,
     hunts: Some(Hunt { hours: Hours::All, pack: true }),
-    young: Young { a_day: 0.15, spring_only: true, ..BORN },
+    young: Young { a_day: 0.15, ..BORN },
     lives: 12.0,
     stands: -40.0,
     ..USUAL
@@ -423,7 +421,7 @@ const ICE_DRAGON: Species = Species {
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // Every few years, as long as none of its young live with it.
-    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.02) },
+    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.007) },
     lives: dragons::LIVES,
     stands: -120.0,
     claws: digs_at(1.0),

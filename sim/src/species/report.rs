@@ -82,7 +82,6 @@ fn young(species: &Species) -> String {
     if y.a_day == 0.0 {
         return "none".into();
     }
-    let when = if y.spring_only { "spring" } else { "spring and summer" };
     let what = match y.eggs {
         Eggs::Nest(_) => "eggs ",
         Eggs::None | Eggs::Faked => "",
@@ -96,7 +95,7 @@ fn young(species: &Species) -> String {
         Eggs::None | Eggs::Faked => "",
     };
     let (fat, costs) = (y.fat * 100.0, y.costs * 100.0);
-    format!("{} {what}a day in {when}, if {fat:.0}% fat; each costs {costs:.0}%{nest}", y.a_day)
+    format!("{} {what}a day, if {fat:.0}% fat; each costs {costs:.0}%{nest}", y.a_day)
 }
 
 fn fakes(species: &Species) -> String {
