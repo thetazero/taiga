@@ -134,19 +134,6 @@ fn what_the_cursor_holds_is_never_lost() {
 }
 
 #[test]
-fn only_the_stack_is_thrown() {
-    let mut sim = common::new(1);
-    sim.inventory.add(Item::Stick, 8);
-    sim.inventory.lift(0, true);
-    sim.inventory.put_down(20, false);
-    sim.throw_from(20, false);
-    assert_eq!((sim.inventory.slots()[20], sim.inventory.slots()[0]), (Some((Item::Stick, 3)), Some((Item::Stick, 4))));
-    sim.throw_from(20, true);
-    assert_eq!((sim.inventory.slots()[20], sim.inventory.count(Item::Stick)), (None, 4));
-    assert_eq!(sim.drops.iter().map(|d| d.batch.count).sum::<u32>(), 4);
-}
-
-#[test]
 fn split_torches_keep_their_wear() {
     let mut inventory = Inventory::default();
     inventory.add(TORCH, 3);

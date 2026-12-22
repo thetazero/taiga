@@ -443,17 +443,3 @@ fn deer_are_milked_in_harness() {
     assert!(sim.inventory.slots().iter().flatten().any(|s| s.0 == Item::Milk(Vessel::Pot)));
     assert!(matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))));
 }
-
-#[test]
-fn only_tame_grown_deer_are_harnessed() {
-    for (kind, tame, age) in [(Kind::Deer, false, 1000.0), (Kind::Deer, true, 1.0), (Kind::Goose, true, 1000.0)] {
-        let (mut sim, _) = flat(None);
-        place(&mut sim);
-        take_rope(&mut sim);
-        let mut animal = Animal::at(kind, sim.sleds[0].pos + Vec3::X * 2.0);
-        (animal.life.tame, animal.life.age) = (tame, age);
-        sim.animals.all = vec![animal];
-        press_deer(&mut sim);
-        assert!(!matches!(sim.sleds[0].pulled, Some(Puller::Animal(_))), "{kind:?}, tame: {tame}, {age} days old");
-    }
-}

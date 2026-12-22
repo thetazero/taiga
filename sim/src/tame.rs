@@ -77,6 +77,11 @@ impl Animal {
         self.life.tame && self.food < GOES_BACK && !self.is_dead()
     }
 
+    /// Whether it can be harnessed to a sled.
+    fn can_pull(&self) -> bool {
+        self.kind == Kind::Deer && self.life.tame && !self.is_young()
+    }
+
     /// How likely a tame goose is to lay an egg within this many days, which are few. It has to be as fat as a wild one.
     fn lays(&self, days: f32) -> f32 {
         if self.is_young() || self.food < self.kind.species().young.fat { 0.0 } else { days / EGGS }
@@ -96,8 +101,7 @@ impl Sim {
     /// The deer that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
     /// it's the former.
     pub(crate) fn to_harness(&self) -> Option<(usize, usize, bool)> {
-        let is_ready = |a: &Animal| a.kind == Kind::Deer && a.life.tame && !a.is_young();
-        let i = self.animal_in_reach().filter(|&i| is_ready(&self.animals.all[i]))?;
+        let i = self.animal_in_reach().filter(|&i| self.animals.all[i].can_pull())?;
         let rope = Some(Puller::Player(self.id));
         let id = self.animals.all[i].life.id;
         let pulls = self.sleds.iter().position(|s| s.pulled == Some(Puller::Animal(id)));
@@ -345,6 +349,20 @@ mod tests {
         let mut animal = Animal::at(kind, sim.player.pos);
         (animal.life.tame, animal.food) = (true, food);
         (sim, animal)
+    }
+
+    #[test]
+    fn only_tame_grown_deer_are_harnessed() {
+        for (kind, tame, age, can_pull) in [
+            (Kind::Deer, true, 1000.0, true),
+            (Kind::Deer, false, 1000.0, false),
+            (Kind::Deer, true, 1.0, false),
+            (Kind::Goose, true, 1000.0, false),
+        ] {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            (animal.life.tame, animal.life.age) = (tame, age);
+            assert_eq!(animal.can_pull(), can_pull, "{kind:?}, tame: {tame}, {age} days old");
+        }
     }
 
     #[test]

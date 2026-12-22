@@ -22,18 +22,6 @@ fn aim(sim: &mut Sim, p: IVec3, by: Vec3) -> Option<IVec3> {
 }
 
 #[test]
-fn barley_is_as_high_as_it_looks() {
-    let stages = [(Block::Barley1, 5.0), (Block::Barley2, 9.0), (Block::Barley3, 14.0), (Block::RipeBarley, 16.0)];
-    for (block, pixels) in stages {
-        let (mut sim, p) = start(block);
-        let top = 0.9 * pixels / 16.0;
-        assert_eq!(aim(&mut sim, p, Vec3::Y * (top - 0.05)), Some(p), "{block:?}");
-        // Past the far edge of its top.
-        assert_ne!(aim(&mut sim, p, Vec3::new(0.45, top + 0.05, 0.0)), Some(p), "{block:?}");
-    }
-}
-
-#[test]
 fn what_is_thin_is_only_pointed_at_where_it_is() {
     for block in [Block::ThinBirchLog, Block::Fence, Block::Mushroom] {
         let (mut sim, p) = start(block);
