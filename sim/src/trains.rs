@@ -673,10 +673,8 @@ fn bump(sleds: &mut [Sled], world: &World, pair: [(usize, &Train); 2], pushes: b
     if over > made_way {
         train.roll(sleds, world, (i, -way), over - made_way, 0.0);
     }
-    let [a, b] = [(train, i, way), (other, j, other_way)].map(|(train, i, way)| {
-        let weight = train.cars().map(|i| sleds[i].weight()).sum::<f32>();
-        (weight, sleds[i].rolling.dot(way))
-    });
+    let [a, b] = [(train, i, way), (other, j, other_way)]
+        .map(|(train, i, way)| (train.weight(sleds), sleds[i].rolling.dot(way)));
     if a.1 > b.1 {
         let speed = if made_way < over - 0.01 { 0.0 } else { together(a, b) };
         train.go_on(sleds, world, (i, way), speed);
