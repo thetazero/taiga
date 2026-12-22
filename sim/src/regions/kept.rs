@@ -23,12 +23,15 @@ fn joined(shares: impl Iterator<Item = (f32, f32)>) -> Option<f32> {
 /// How much is left of a food source, by its number in the save, on what isn't loaded of regions that are one now, and on
 /// what is.
 fn left(saved: &[(usize, &SavedRegion)], food: usize) -> (Option<f32>, Option<f32>) {
-    // An older save doesn't tell how much there can be, so there it's the same for all that have some.
-    let full = |full: &[f32], share: f32| full.get(food).copied().unwrap_or(f32::from(share > 0.0));
-    let part = |shares: &[f32], most: &[f32]| shares.get(food).map(|&share| (share, full(most, share)));
+    // An older save doesn't tell how much there can be, so there it's the same for all, but a part without any food is one that
+    // there's nothing of, as all of the region was loaded.
+    let part = |shares: &[f32], full: &[f32], is_there: bool| {
+        Some((*shares.get(food)?, full.get(food).copied().unwrap_or(f32::from(is_there))))
+    };
+    let has_some = |r: &SavedRegion| r.food.iter().any(|share| *share > 0.0);
     (
-        joined(saved.iter().filter_map(|(_, r)| part(&r.food, &r.full))),
-        joined(saved.iter().filter_map(|(_, r)| part(&r.loaded, &r.loaded_full))),
+        joined(saved.iter().filter_map(|(_, r)| part(&r.food, &r.full, has_some(r)))),
+        joined(saved.iter().filter_map(|(_, r)| part(&r.loaded, &r.loaded_full, true))),
     )
 }
 
@@ -210,6 +213,15 @@ mod tests {
         // What it's joined to wasn't in any region.
         saved.regions.retain(|region| !region.loaded.is_empty());
         check(&saved, [0.5, 0.5]);
+    }
+
+    #[test]
+    fn food_that_was_all_eaten_is_still_gone_after_an_older_save() {
+        let (grass, twigs) = (Food::Grass as usize, Food::Twigs as usize);
+        let mut region = SavedRegion { food: vec![0.8; FOOD], loaded: vec![0.8; FOOD], ..SavedRegion::default() };
+        (region.loaded[grass], region.food[twigs]) = (0.0, 0.0);
+        assert_eq!(left(&[(0, &region)], grass), (Some(0.8), Some(0.0)));
+        assert_eq!(left(&[(0, &region)], twigs), (Some(0.0), Some(0.8)));
     }
 
     #[test]
