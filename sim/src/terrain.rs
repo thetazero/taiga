@@ -52,8 +52,6 @@ pub(crate) trait Terrain: Send + Sync {
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>>;
     /// Where cave spiders live in a square, given its lowest corner and its width.
     fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest>;
-    /// The springs in the basins around a column, the nearest first.
-    fn springs(&self, x: i32, z: i32) -> Vec<Spring>;
     /// The rivers within so many blocks of a column, and some that are farther.
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run>;
     /// How much warmer the water in each column of a square is than other water, because of hot springs, along z, then x. It's
@@ -120,10 +118,6 @@ impl Terrain for Generated {
     fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest> {
         let is_in = |n: &SpiderNest| (x..x + width).contains(&n.at.x) && (z..z + width).contains(&n.at.z);
         depths::near(self.0, x, z, width).iter().flat_map(|s| s.nests.iter().copied()).filter(is_in).collect()
-    }
-
-    fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
-        rivers::places(self.0, x, z).springs
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {

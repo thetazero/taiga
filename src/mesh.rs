@@ -1893,7 +1893,8 @@ mod tests {
             let others = [Block::Stone, Block::Fence, Block::Gate, Block::Snow3, block];
             let across = block.stairs().map(|s| block.up_to(s.way.cross(IVec3::Y)));
             for other in others.into_iter().chain(across).filter(|b| b.to_other_half().is_none()) {
-                for places in places {
+                // By itself, it's the same whatever else there is.
+                for places in places.into_iter().filter(|places| !places.is_empty() || other == Block::Stone) {
                     let most = if block.stands_in_snow() { 8 } else { 0 };
                     // Not all that there are, which would take long.
                     for layers in [0, 1, 3, 4, 8].into_iter().filter(|&n| n <= most) {

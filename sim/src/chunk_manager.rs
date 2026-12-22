@@ -538,13 +538,6 @@ impl ChunkManager {
     }
 }
 
-/// What there would be before anything happened there, as this version of the game generates it. Nothing keeps that, and
-/// nothing may ask for it but `house`: it finds what a player built that way, to move that to another world. See
-/// `generator`.
-pub(crate) fn generate_again_to_move_a_house(land: &Land, pos: ChunkPos) -> Chunk {
-    generator::again(land, pos)
-}
-
 /// What's generated in new land, for tests of that.
 #[cfg(test)]
 pub(crate) fn generated_for_a_test(seed: u32, pos: ChunkPos) -> Chunk {

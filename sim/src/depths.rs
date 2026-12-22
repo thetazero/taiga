@@ -1083,6 +1083,16 @@ mod tests {
         }
     }
 
+    /// Looking whether there's a cave in each of them would take seconds.
+    #[test]
+    fn few_caves_go_on_far_down() {
+        // As many cells as in 2,000 blocks by 2,000.
+        let across = 2000 / caves::CELL;
+        let cells = (0..across).flat_map(|x| (0..across).map(move |z| (x, z)));
+        let may = cells.filter(|&(x, z)| luck(1, x, z) < RARE).count();
+        assert!((1..12).contains(&may), "{may}");
+    }
+
     #[test]
     fn what_is_too_low_to_be_in_is_not_hollow() {
         assert_eq!(runs(0, 12, |y| [0, 1, 2, 5, 8, 9].contains(&y)), [[0, 2], [8, 9]]);

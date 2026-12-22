@@ -487,3 +487,23 @@ impl Sim {
         Some(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_worlds_are_on_their_own_land() {
+        let column = "60*stone,1*no such block\n";
+        let land = format!("land 1\nchunk 0 0\n{}", column.repeat((SIZE * SIZE) as usize));
+        let land = Originals::parse(&land).unwrap();
+        assert_eq!(land.unknown.len(), 1);
+        let save = "taiga 1\nseed 1\nplayer 0 70 0 0 0\nblock 3 61 3 planks\nblock 4 61 3 plonks\nend\n";
+        let (mut sim, unclear) = Sim::load_old(save, 2, Some(&land)).unwrap();
+        assert_eq!(unclear, ["block 4 61 3 plonks"]);
+        sim.world.prepare(0, 0);
+        assert_eq!([60, 61].map(|y| sim.world.block(3, y, 3)), [Block::Dirt, Block::Planks].map(Some));
+        assert!(Sim::load_old("taiga 1\nseed 2\nend\n", 2, Some(&land)).is_err());
+        assert!(Sim::load_old("taiga 1\nseed 1\n", 2, Some(&land)).is_err(), "it's incomplete");
+    }
+}

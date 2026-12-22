@@ -1,14 +1,13 @@
 //! Land as it was generated, which the game doesn't keep: a chunk is generated once, and then it's what it is. See
 //! `chunk_manager::generator`.
 //!
-//! There are two uses for it. Saves from before that had it, and only how chunks differed: that's put together once, when
-//! they're loaded. And `house` finds what players built by it, to move that to another world.
+//! Saves from before that had it, and only how chunks differed: that's put together once, when they're loaded.
 
+use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::hash::HashMap;
 use crate::land::{Reader, pack, unpack};
 use crate::torus::wrap_chunk;
-use crate::{Block, Land, chunk_manager};
 use glam::IVec3;
 use std::collections::BTreeSet;
 
@@ -92,12 +91,6 @@ impl Originals {
         let mut chunk = unpack(packed)?;
         chunk.find_lakes();
         Some((chunk, Reader(packed).dens()?))
-    }
-
-    /// One that's known, or else as it'd be generated now, to find what was built there.
-    pub(crate) fn before_building(&self, land: &Land, pos: ChunkPos) -> Chunk {
-        let known = self.known(pos).map(|(chunk, _)| chunk);
-        known.unwrap_or_else(|| chunk_manager::generate_again_to_move_a_house(land, pos))
     }
 }
 

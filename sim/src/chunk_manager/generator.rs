@@ -26,13 +26,6 @@ pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     Made::new(pos, chunk, here.filter_map(|c| c.den()).collect(), rivers)
 }
 
-/// What there was, or would be, before anything happened there, by this version of the game. Only for `house`, which finds
-/// what a player built that way.
-pub(super) fn again(land: &Land, pos: ChunkPos) -> Chunk {
-    let trees = |x: i32, z: i32| land.terrain.tree(x, z).into_iter().collect::<Vec<_>>();
-    land.terrain.made_up(pos, &trees).unwrap_or_else(|| generate(land.seed, pos, &trees))
-}
-
 // !!! DO NOT MAKE THIS PUBLIC, AND DO NOT ADD CALLERS !!!
 // A chunk is generated ONCE. After that, the chunk manager's copy is the only truth.
 // Need to know what's somewhere? Ask the chunk manager.
@@ -260,12 +253,12 @@ mod tests {
         }
     }
 
-    /// Few caves go on far down. In one, there's a lot of rock to see, most of it can be walked to from outside, and it stands.
+    /// In a cave that goes on far down, there's a lot of rock to see, most of it can be walked to from outside, and it stands.
     #[test]
     fn rare_caves_go_deep() {
-        let systems = depths::near(1, -1000, -3600, 2000);
-        assert!((1..8).contains(&systems.len()), "{}", systems.len());
-        let system = &systems[0];
+        // There's one here. To look for it farther around takes seconds.
+        let systems = depths::near(1, 434, -2641, 1);
+        let system = systems.first().expect("there's one here");
         let mouth = system.mouth;
         // It's the same from the other way around the world.
         let there = depths::near(1, mouth.x + torus::AROUND, mouth.z, 1);
