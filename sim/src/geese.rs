@@ -25,6 +25,9 @@ const PASSING: (f32, f32) = (7.0, 15.0);
 /// How far to a side of the player they do, in blocks.
 const ASIDE: f32 = 70.0;
 
+/// How far from the middle of their herd's spot flocks land, in blocks each way, and how many places they look at.
+const APART: f32 = 32.0;
+const LOOKS: usize = 12;
 /// How far from the player flocks fly, in blocks; how high over the ground; and how fast, and how fast they climb.
 pub(crate) const SEEN: f32 = 260.0;
 const HIGH: f32 = 42.0;
@@ -287,7 +290,7 @@ impl Sim {
                     self.animals.all.push(goose);
                 }
                 None => {
-                    goose.pos = goal;
+                    goose.pos = (0..8).find_map(|_| spot()).unwrap_or(goal);
                     self.animals.all.push(goose);
                 }
             }
@@ -317,6 +320,17 @@ impl Sim {
         self.world.land.ground(x, z).max(self.world.land.level(x, z)) as f32 + HIGH
     }
 
+    /// Where a flock lands about a place: on water, or else on land. Each has its own, or a big herd would be in a heap.
+    fn landing_place(&mut self, about: Flat) -> Point {
+        let random = &mut self.animals.random;
+        let mut near = || about + Vec2::new(random.between(-APART, APART), random.between(-APART, APART));
+        let places: Vec<Flat> = (0..LOOKS).map(|_| near()).collect();
+        let float = places.iter().find_map(|at| self.world.place_to_float(*at));
+        let stand = || places.iter().find_map(|at| self.world.place_to_stand(at.with_y(0.0)));
+        let above = || places[0].with_y(self.flock_height(places[0]) - HIGH + 1.0).into();
+        float.or_else(stand).unwrap_or_else(above)
+    }
+
     /// Let some of a herd fly in to where it is now.
     pub(crate) fn welcome_geese(&mut self, back: &[Head]) {
         let Some(first) = back.first() else { return };
@@ -329,13 +343,13 @@ impl Sim {
         // From out of sight.
         let far = (player - at).dot(back_there).max(0.0) + SEEN * 0.8;
         let from = at + back_there * far + back_there.perp() * aside;
-        let goal = at.with_y(self.flock_height(at) - HIGH + 1.0);
-        self.add_flock(from.with_y(self.flock_height(from)), back.len(), false, Some(goal.into()));
+        let goal = self.landing_place(at);
+        self.add_flock(from.with_y(self.flock_height(from)), back.len(), false, Some(goal));
         let geese = self.animals.flocks.last_mut().into_iter().flat_map(|flock| &mut flock.geese);
         geese.zip(back).for_each(|(goose, head)| goose.herd = head.herd);
     }
 
-    /// Those that lost their herd, or never had one, join that of the nearest goose that has.
+    /// Those without a herd join that of the nearest goose that has.
     fn join_herds(&mut self) {
         let all = &self.animals.all;
         let is_wild = |a: &&Animal| a.kind == Kind::Goose && !a.life.tame && !a.is_dead();
@@ -510,6 +524,20 @@ mod tests {
             assert!(flock.heading.y * (north as f32) < -0.7, "{north}: {}", flock.heading);
             assert!(goal.y > sim.world.land.ground(goal.x.floor() as i32, goal.z.floor() as i32) as f32);
         }
+    }
+
+    #[test]
+    fn flocks_of_a_big_herd_land_apart() {
+        let mut sim = crate::made::sim(1, 2);
+        let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+        let mut regions = GOOD_LAND.clone();
+        let tag = regions.add_real_herd(Kind::Goose, here, 0);
+        sim.populations.set(regions, &sim.world.chunks);
+        let head = Head { kind: Kind::Goose, at: sim.player.pos.xz(), herd: Some(tag), grown: 1.0 };
+        (0..8).for_each(|_| sim.welcome_geese(std::slice::from_ref(&head)));
+        let goals: Vec<Point> = sim.animals.flocks.iter().filter_map(|f| f.goal).collect();
+        let far = goals.iter().map(|g| g.distance(goals[0])).fold(0.0, f32::max);
+        assert!(goals.len() == 8 && far > 14.0, "{far}");
     }
 
     #[test]
