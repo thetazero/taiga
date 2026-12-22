@@ -216,7 +216,7 @@ impl Sim {
         if goose.life.tame {
             return self.tick_tame_goose(goose, threats);
         }
-        let threat = goose.hears_any(threats, goose.hears());
+        let threat = goose.hears_any(threats);
         if let Some(threat) = threat {
             goose.flees_from = threat.pos;
             goose.fear = goose.fear.max(2.0);

@@ -782,6 +782,11 @@ fn growing(warmer: f32) -> [f32; YEAR_DAYS] {
     })
 }
 
+/// Good land everywhere, without animals. Tests share it, as it takes a while to split into regions.
+#[cfg(test)]
+pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =
+    std::sync::LazyLock::new(|| Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]));
+
 #[cfg(test)]
 mod tests {
     use super::kinds::{DEER, EAGLE, HARE, PERCH, WOLF};
@@ -897,7 +902,7 @@ mod tests {
 
     #[test]
     fn a_change_leaves_as_much_food_as_there_was() {
-        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = GOOD_LAND.clone();
         world.all.iter_mut().for_each(|r| r.has[GRASS] *= 0.25);
         let grass = |world: &Regions| world.all.iter().map(|r| f64::from(r.has[GRASS])).sum::<f64>();
         let before = grass(&world);
@@ -928,7 +933,7 @@ mod tests {
 
     #[test]
     fn what_real_animals_did_while_a_step_was_worked_out_still_counts() {
-        let mut world = Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = GOOD_LAND.clone();
         world.all[7].set_count(HARE, 50.0);
         let mut other = world.clone();
         let passed = world.next_step(DAY).work_out();

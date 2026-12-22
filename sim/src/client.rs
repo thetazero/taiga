@@ -270,7 +270,7 @@ pub struct Client {
     asked: usize,
     not_saved: Option<String>,
     opened: Option<Result<String, String>>,
-    /// How far it is with loading a world elsewhere, of 100, until it's all there.
+    /// How far it is with loading, of 100, until the player is there.
     loading: Option<u8>,
 }
 
@@ -287,7 +287,9 @@ impl Client {
     /// they find their things again, wherever the world is run.
     pub fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<Self, String> {
         let (link, seed) = server::start(start, load_radius, player)?;
-        Self::of(link, seed, load_radius)
+        let mut client = Self::of(link, seed, load_radius)?;
+        client.wait(|_| true)?;
+        Ok(client)
     }
 
     /// Play a world that's elsewhere, by its address: a friend's that's open, or one on a separate server. Waits until
@@ -302,19 +304,25 @@ impl Client {
         address: &str,
         player: PlayerId,
         password: Option<&str>,
-        mut tell: impl FnMut(u8) -> bool,
+        tell: impl FnMut(u8) -> bool,
     ) -> Result<Self, Refusal> {
         let (link, seed, load_radius) = Link::join(address, player, password)?;
         let mut client = Self::of(link, seed, load_radius)?;
-        while let Some(part) = client.loading {
-            if !tell(part) {
-                return Err("they didn't wait".to_string().into());
-            }
-            client.load();
-            let news = client.link.wait().ok_or_else(|| LOST.to_string())?;
-            client.learn(news);
-        }
+        client.wait(tell)?;
         Ok(client)
+    }
+
+    /// Wait until it's done with loading. `tell` is as for `join_telling`.
+    fn wait(&mut self, mut tell: impl FnMut(u8) -> bool) -> Result<(), String> {
+        while let Some(part) = self.loading {
+            if !tell(part) {
+                return Err("they didn't wait".into());
+            }
+            self.load();
+            let news = self.link.wait().ok_or(LOST)?;
+            self.learn(news);
+        }
+        Ok(())
     }
 
     /// Say how much was taken in, so that more comes.
@@ -953,7 +961,9 @@ mod tests {
     #[test]
     fn the_world_waits_for_a_client_that_stalls() {
         let mut client = Client::start(Start::Unsaved(1), 1, UNNAMED).unwrap();
-        client.link.send(Request::Frame { paused: false, seen: 1 });
+        // It's only there once it has what the player stands on.
+        assert!(client.world.at(client.player.pos.floor().as_ivec3()).is_some());
+        client.link.send(Request::Frame { paused: false, seen: client.count });
         for _ in 0..MAX_BEHIND {
             let news = client.link.wait().unwrap();
             client.learn(news);

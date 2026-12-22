@@ -4,7 +4,7 @@
 //! It goes wherever it finds something to eat the soonest, counting the way there and back. So it hunts close to home, and
 //! farther and farther only once there's too little left there. It never goes where it'd get too warm for it.
 
-use super::{FLIES, SEES, WARMEST, fits_in, melts, size};
+use super::{FLIES, HUNTS, WARMEST, fits_in, melts, size};
 use crate::animals::{Animal, Kind, Random};
 use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
 use crate::ecology::{feast, newcomer, would_hunt};
@@ -55,7 +55,7 @@ pub(crate) struct Ground {
 
 /// How long it takes to find one of so many in a square block, in seconds.
 fn search_time(dense: f32) -> f32 {
-    1.0 / (dense * 2.0 * SEES * FLIES * FINDS)
+    1.0 / (dense * 2.0 * HUNTS * FLIES * FINDS)
 }
 
 /// How long it takes to get something from there.

@@ -164,6 +164,8 @@ fn bears_dig_a_den_only_for_the_winter() {
     assert!(is_open(&sim, bed) && is_open(&sim, bed + IVec3::Y));
     sim.animals.all[0].hibernating = false;
     sim.time = NOON;
+    // Or it would stay and growl at the player.
+    sim.player.pos.x -= 10.0;
     wait(&mut sim, 60);
     assert!(sim.animals.all[0].pos.y > bed.y as f32 + 0.9, "it's still in there");
 }
