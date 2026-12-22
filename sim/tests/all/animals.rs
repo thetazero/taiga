@@ -4,6 +4,7 @@ use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
+use taiga_sim::young::Life;
 use taiga_sim::{ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, Point, RECIPES, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
@@ -832,28 +833,36 @@ fn screams_alarm_others() {
 
 #[test]
 fn bears_go_for_who_comes_close() {
-    for (distance, alive) in [(4.0, false), (9.0, true)] {
-        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
-        add(&mut sim, Kind::Bear, feet, 0.0, distance);
-        assert_eq!(wait(&mut sim, 20), alive, "{distance}");
-        if !alive {
-            assert_eq!(sim.death, Some("A bear killed you."));
-            assert_eq!(common::load(&sim.save(), 3).unwrap().death, sim.death);
-        }
-    }
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    add(&mut sim, Kind::Bear, feet, 0.0, 4.0);
+    assert!(!wait(&mut sim, 20));
+    assert_eq!(sim.death, Some("A bear killed you."));
+    assert_eq!(common::load(&sim.save(), 3).unwrap().death, sim.death);
 }
 
 #[test]
-fn bears_only_stand_and_warn_until_they_starve() {
-    for (food, stays) in [(0.6, true), (0.1, false)] {
-        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
-        add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
-        sim.animals.all[0].food = food;
-        let from = sim.animals.all[0].pos;
-        wait(&mut sim, 20);
-        let moved = sim.animals.all[0].pos.distance(from);
-        assert_eq!(moved < 0.5, stays, "{food}: {moved}");
-    }
+fn bears_warn_and_then_attack_for_their_cub() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
+    add(&mut sim, Kind::Bear, feet, 0.0, 11.0);
+    (sim.animals.all[0].food, sim.animals.all[0].life.id) = (0.6, 1);
+    sim.animals.all[1].life = Life { age: 1.0, mother: 1, ..Life::default() };
+    let from = sim.animals.all[0].pos;
+    wait(&mut sim, 8);
+    assert!(sim.animals.all[0].pos.distance(from) < 0.5, "it only warns");
+    assert_eq!(sim.vitals.health, 100.0);
+    wait(&mut sim, 6);
+    assert!(sim.vitals.health < 100.0);
+}
+
+#[test]
+fn starving_bears_have_no_time_to_warn() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
+    sim.animals.all[0].food = 0.1;
+    let from = sim.animals.all[0].pos;
+    wait(&mut sim, 8);
+    assert!(sim.animals.all[0].pos.distance(from) > 0.5);
 }
 
 #[test]

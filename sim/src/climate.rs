@@ -81,11 +81,17 @@ pub enum Season {
     Spring,
 }
 
+pub const DAYS_IN_YEAR: u32 = (YEAR / DAY) as u32;
+
 /// The year, starting from 0, and the day in it, starting from 1, of a day counted from the start of the world, also from 1.
 pub fn year_and_day(day: u32) -> (u32, u32) {
-    const DAYS: u32 = (YEAR / DAY) as u32;
     let before = day.saturating_sub(1);
-    (before / DAYS, before % DAYS + 1)
+    (before / DAYS_IN_YEAR, before % DAYS_IN_YEAR + 1)
+}
+
+/// The `Sim::time` at some hour of a day, from what `year_and_day` tells.
+pub fn time_of(year: u32, day: u32, hour: f64) -> f64 {
+    f64::from(year) * YEAR + (f64::from(day) - 1.0 + hour / 24.0) * DAY
 }
 
 /// A kind of weather: for a screenshot, it's the same everywhere and doesn't change. In a world, it can be conjured somewhere,
@@ -413,6 +419,10 @@ mod tests {
     #[test]
     fn days_start_over_each_year() {
         let dates = [1, 14, 24, 25, 34, 48, 49].map(year_and_day);
+        assert!([1, 24, 25, 49].iter().all(|&day| {
+            let (year, of_year) = year_and_day(day);
+            crate::day(time_of(year, of_year, 12.0)) == day
+        }));
         assert_eq!(dates, [(0, 1), (0, 14), (0, 24), (1, 1), (1, 10), (1, 24), (2, 1)]);
     }
 

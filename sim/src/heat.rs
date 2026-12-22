@@ -42,7 +42,7 @@ use crate::hash::HashMap;
 use crate::places::{PlaceSet, Places};
 use crate::snow::Past;
 use crate::{BODY, Block, ChunkPos, Point, Sim, Weather, World};
-use blocks::{Blocks, CELLS, SWEEP, Section, cells, pack, section_of, settled};
+use blocks::{Blocks, CELLS, SWEEP, Section, cells, section_of, settled};
 use flames::{Flame, Hits, RADIATED};
 use glam::IVec3;
 use passing::material;
@@ -411,32 +411,6 @@ impl Heat {
         let cells = PlaceSet::from_iter(cells.iter().copied());
         if smoke > 0.0 && smoke <= cells.len() as f32 {
             self.away.push(Room { cells, smoky: smoky.iter().copied().collect(), smoke, ..Room::default() });
-        }
-    }
-
-    /// Bring along what another world's `heat` has in the sections that a place is in. `to` is where a cell goes in
-    /// this `world`.
-    pub(crate) fn bring(
-        &mut self,
-        heat: &Heat,
-        is_near: impl Fn(IVec3) -> bool,
-        to: impl Fn(IVec3) -> IVec3,
-        world: &World,
-        weather: &Weather,
-    ) {
-        for (&s, section) in heat.blocks.sections.iter().filter(|(s, _)| is_near(**s * SIZE + SIZE / 2)) {
-            for (c, &temperature) in cells(0, SIZE).zip(&section.temperatures) {
-                let p = to(s * SIZE + c);
-                let s = section_of(p);
-                if !(0..HEIGHT / SIZE).contains(&s.y) {
-                    continue;
-                }
-                let new = self.blocks.sections.entry(s).or_insert_with(|| Section {
-                    temperatures: cells(0, SIZE).map(|c| pack(world.unheated(weather, s * SIZE + c))).collect(),
-                    unused: 0,
-                });
-                new.temperatures[blocks::index(p)] = temperature;
-            }
         }
     }
 

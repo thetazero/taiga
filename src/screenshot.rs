@@ -762,7 +762,7 @@ pub fn take(options: &mut Options) {
         return take_globe(&options.file, menu, (width, height), seed, options.look, options.globe_far);
     }
     let mut sim = match &options.save {
-        Some(file) => crate::house::open(file, options.land.as_deref()).expect("couldn't load the save").0,
+        Some(file) => crate::edit::open(file, options.land.as_deref()).expect("couldn't load the save"),
         None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
     };
     if let Some([x, z, reach]) = options.clear {
@@ -866,7 +866,7 @@ pub fn take(options: &mut Options) {
         viewer.settle(&sim);
     }
     if let Some(file) = &options.write {
-        return crate::house::write(&mut sim, file);
+        return crate::edit::write(&mut sim, file);
     }
     if let Some(kind) = options.nest {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");

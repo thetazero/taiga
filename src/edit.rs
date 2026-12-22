@@ -1,19 +1,27 @@
-//! Commands to build things in a world, and to equip its player, from a script. See `docs/editing-worlds.md`.
+//! Commands to look around in a world, change it, and bring things and players from others, from a script. See
+//! `docs/editing-worlds.md`.
 
-use crate::house;
 use crate::screenshot;
 use crate::settings::Identity;
 use glam::{IVec3, Vec3};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
-use taiga_sim::{Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Player, PlayerId, Rules, Sim, Vitals, kept};
+use std::path::{Path, PathBuf};
+use taiga_sim::climate::{DAYS_IN_YEAR, time_of, year_and_day};
+use taiga_sim::save::Schematic;
+use taiga_sim::torus::near;
+use taiga_sim::{
+    Block, Chest, DAY, Inventory, Item, LOAD_RADIUS, Originals, Player, PlayerId, Point, Rules, Sim, Vitals, kept,
+    worlds,
+};
 
 pub const USAGE: &str = "\
-       taiga edit (--save FILE | --seed SEED) [--out FILE] [--player ID] --script FILE
-       (builds things in a world and equips its player, as a script says: see docs/editing-worlds.md)";
+       taiga edit (--save FILE [--land FILE] | --seed SEED) [--out FILE] [--player ID] --script FILE
+       (looks around in a world and changes it, as a script says: see docs/editing-worlds.md)";
 
 /// More than this at once is likely a typo.
 const MOST: i64 = 2_000_000;
+/// How many places of each block are told.
+const MOST_TOLD: usize = 40;
 /// How long the fire of a script burns if it doesn't say, in hours.
 const FIRE_HOURS: f32 = 10.0;
 const WAYS: [&str; 4] = ["north", "east", "south", "west"];
@@ -44,6 +52,17 @@ impl Area {
     fn at(self, origin: IVec3) -> Self {
         Self(self.0 + origin, self.1 + origin)
     }
+
+    /// `p` may be on the other side of the seam.
+    fn contains(self, p: IVec3) -> bool {
+        let p = near(p, self.0);
+        p.cmpge(self.0).all() && p.cmple(self.1).all()
+    }
+
+    fn contains_point(self, p: Point) -> bool {
+        // What stands on a block may be a bit lower than its top.
+        self.contains((p + Vec3::Y * 0.01).floor().as_ivec3())
+    }
 }
 
 /// A line of a script. Places are from its origin.
@@ -72,7 +91,62 @@ enum Command {
     Cheats(bool),
     Wait(f32),
     Show(Area),
+    /// What's in and on the blocks, what lies there, and tame animals.
+    List(Area),
+    /// Blocks with this in their name.
+    Find(String),
     Who,
+    Players,
+    Export(Area, PathBuf),
+    Paste(Paste),
+    /// Who, from which world, to where, and which way they look, in degrees.
+    BringPlayer(PlayerId, PathBuf, Vec3, Option<(f32, f32)>),
+    OwnBed(PlayerId, IVec3),
+    /// The year and the day in it, as the game shows them, and the hour, if that's to change too.
+    Date(u32, u32, Option<f64>),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+struct Paste {
+    /// Where its lowest corner goes, once it's turned.
+    at: IVec3,
+    file: PathBuf,
+    /// Quarter turns to the right, seen from above.
+    turns: u8,
+    /// Blocks in it that are left out.
+    skip: Vec<Block>,
+}
+
+impl Paste {
+    /// `X,Y,Z FILE [turns N] [skip BLOCK, BLOCK]`
+    fn parse(s: &str) -> Result<Self, String> {
+        let (at, rest) = word(s);
+        let (file, mut rest) = word(rest);
+        let mut paste = Self { at: place(at)?, file: path(file)?, turns: 0, skip: Vec::new() };
+        if let ("turns", after) = word(rest) {
+            let (turns, after) = word(after);
+            paste.turns = turns.parse().ok().filter(|t| *t < 4).ok_or("it takes 0 to 3 turns")?;
+            rest = after;
+        }
+        match word(rest) {
+            ("", _) => {}
+            ("skip", names) => {
+                paste.skip = names.split(',').map(|name| block(name.trim())).collect::<Result<_, _>>()?
+            }
+            _ => return Err("paste takes X,Y,Z FILE, then turns N, then skip BLOCK, BLOCK".into()),
+        }
+        Ok(paste)
+    }
+}
+
+/// From the folder that this was started in, which the game leaves later.
+fn path(s: &str) -> Result<PathBuf, String> {
+    std::path::absolute(s).map_err(|_| "it needs a file".into())
+}
+
+fn player_id(s: &str) -> Result<PlayerId, String> {
+    let id = u64::from_str_radix(s, 16).map_err(|_| format!("{s:?} isn't a player: `players` lists them"))?;
+    Ok(PlayerId(id))
 }
 
 fn numbers<T: std::str::FromStr, const N: usize>(s: &str) -> Result<[T; N], String> {
@@ -90,6 +164,10 @@ fn block(name: &str) -> Result<Block, String> {
 
 fn item(name: &str) -> Result<Item, String> {
     Item::named(name).ok_or_else(|| format!("there's no item called {name:?}"))
+}
+
+fn hour(s: &str) -> Result<f64, String> {
+    s.parse().ok().filter(|h| (0.0..24.0).contains(h)).ok_or_else(|| "an hour is from 0 to 24".into())
 }
 
 /// Like `12 arrow`, or `arrow` for one.
@@ -170,7 +248,7 @@ impl Command {
             "wear" => Self::Wear(item(rest)?),
             "empty" => Self::Empty,
             "heal" => Self::Heal,
-            "hour" => Self::Hour(rest.parse().ok().filter(|h| (0.0..24.0).contains(h)).ok_or("hour takes 0 to 24")?),
+            "hour" => Self::Hour(hour(rest)?),
             "cheats" => match rest {
                 "on" => Self::Cheats(true),
                 "off" => Self::Cheats(false),
@@ -178,7 +256,33 @@ impl Command {
             },
             "wait" => Self::Wait(rest.parse().map_err(|_| "wait takes seconds")?),
             "show" => Self::Show(area(rest)?.0),
+            "list" => Self::List(area(rest)?.0),
+            "find" if rest.is_empty() => return Err("find takes what's in the name of a block".into()),
+            "find" => Self::Find(rest.into()),
             "who" => Self::Who,
+            "players" => Self::Players,
+            "export" => area(rest).and_then(|(area, file)| Ok(Self::Export(area, path(file)?)))?,
+            "paste" => Self::Paste(Paste::parse(rest)?),
+            "bring-player" => {
+                let (id, rest) = word(rest);
+                let (file, rest) = word(rest);
+                let (at, look) = word(rest);
+                let look = (!look.is_empty()).then(|| numbers::<f32, 2>(look)).transpose()?;
+                let at = numbers::<f32, 3>(at)?.into();
+                Self::BringPlayer(player_id(id)?, path(file)?, at, look.map(|[yaw, pitch]| (yaw, pitch)))
+            }
+            "own-bed" => {
+                let (id, at) = word(rest);
+                Self::OwnBed(player_id(id)?, place(at)?)
+            }
+            "date" => {
+                let (date, at) = word(rest);
+                let [year, day] = numbers(date)?;
+                if day == 0 || day > DAYS_IN_YEAR {
+                    return Err(format!("a year has {DAYS_IN_YEAR} days, from 1"));
+                }
+                Self::Date(year, day, (!at.is_empty()).then(|| hour(at)).transpose()?)
+            }
             _ => return Err(format!("there's no command called {name:?}")),
         };
         Ok(Some(command))
@@ -197,22 +301,9 @@ fn parse(script: &str) -> Result<Vec<(usize, Command)>, String> {
     if wrong.is_empty() { Ok(commands) } else { Err(wrong.join("\n")) }
 }
 
-/// Load what's there, so that it can be told.
-fn load(sim: &mut Sim, Area(a, b): Area) {
-    for x in (a.x..=b.x).step_by(16).chain([b.x]) {
-        for z in (a.z..=b.z).step_by(16).chain([b.z]) {
-            sim.world.prepare(x, z);
-        }
-    }
-}
-
 /// Put a block there, with what it needs to work. What was in the one before is gone.
 fn put(sim: &mut Sim, p: IVec3, block: Block) {
-    sim.fires.remove(&p);
-    sim.torches.remove(&p);
-    sim.chests.remove(&p);
-    sim.crates.remove(&p);
-    sim.tables.remove(&p);
+    sim.forget_things(p);
     screenshot::put(sim, &[(block, p, p)]);
 }
 
@@ -227,8 +318,8 @@ fn add(inventory: &mut Inventory, item: Item, count: u32) -> Result<(), String> 
 /// Each layer from the top, as letters, and what those are. North is up.
 fn show(sim: &mut Sim, area: Area) {
     const LETTERS: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    load(sim, area);
     let Area(a, b) = area;
+    sim.world.prepare_all(a, b);
     let mut names = BTreeMap::<&str, char>::new();
     for y in (a.y..=b.y).rev() {
         println!("height {y}, from {},{}:", a.x, a.z);
@@ -246,11 +337,77 @@ fn show(sim: &mut Sim, area: Area) {
     names.iter().for_each(|(name, letter)| println!("{letter} {name}"));
 }
 
-fn who(sim: &Sim) {
-    println!("player {:016x} at {}, with {:.1} in all:", sim.id.0, sim.player.pos, sim.inventory.weight());
-    for (item, count) in sim.inventory.slots().iter().flatten() {
-        println!("  {count} {}{}", item.name(), if sim.inventory.wears(*item) { ", worn" } else { "" });
+fn tell_player(id: PlayerId, pos: Point, inventory: &Inventory) {
+    println!("player {:016x} at {pos}, with {:.1} in all:", id.0, inventory.weight().max(0.0));
+    for (item, count) in inventory.slots().iter().flatten() {
+        println!("  {count} {}{}", item.name(), if inventory.wears(*item) { ", worn" } else { "" });
     }
+}
+
+fn list(sim: &Sim, area: Area) {
+    let tell = |p: &IVec3, what: String| println!("at {},{},{}: {what}", p.x, p.y, p.z);
+    for (p, food) in sim.crates.iter().filter(|(p, _)| area.contains(**p)) {
+        tell(p, format!("{} {}", food.pile.count(), food.item.name()));
+    }
+    for (p, chest) in sim.chests.iter().filter(|(p, _)| area.contains(**p)) {
+        chest.items.slots().iter().flatten().for_each(|(item, count)| tell(p, format!("{count} {}", item.name())));
+    }
+    for (p, laid) in sim.tables.iter().filter(|(p, _)| area.contains(**p)) {
+        laid.0.iter().flatten().for_each(|thing| tell(p, thing.item().name().into()));
+    }
+    for (p, fuel) in sim.fires.iter().filter(|(p, _)| area.contains(**p)) {
+        tell(p, format!("a fire that burns for {fuel:.0} more seconds"));
+    }
+    for drop in sim.drops.iter().filter(|d| area.contains_point(d.pos)) {
+        println!("lying at {}: {} {}", drop.pos, drop.batch.count, drop.item.name());
+    }
+    for sled in sim.sleds.iter().filter(|s| area.contains_point(s.pos)) {
+        println!("at {}: {}, with {} crates", sled.pos, sled.item().name(), sled.crates.iter().flatten().count());
+    }
+    for boat in sim.boats.iter().filter(|b| area.contains_point(b.pos)) {
+        println!("at {}: a boat of {} sections", boat.pos, boat.sections.len());
+    }
+    let is_tame = |a: &&taiga_sim::Animal| a.life.tame && !a.is_dead() && area.contains_point(a.pos);
+    for animal in sim.animals.all.iter().filter(is_tame) {
+        println!("at {}: a tame {} {}", animal.pos, animal.kind.name(), sim.name_of(animal).unwrap_or_default());
+    }
+}
+
+/// Everywhere in the world that there are blocks with this in their name, so that those of any wood are found.
+fn find(sim: &Sim, part: &str) {
+    let mut found: Vec<_> = sim.world.find(|b| b.name().contains(part)).into_iter().map(|(p, b)| (b, p)).collect();
+    found.sort_unstable_by_key(|(block, p)| (block.name(), p.to_array()));
+    println!("{} blocks with {part:?} in their name", found.len());
+    for of_kind in found.chunk_by(|a, b| a.0 == b.0) {
+        println!("{} {}", of_kind.len(), of_kind[0].0.name());
+        of_kind.iter().take(MOST_TOLD).for_each(|(_, p)| println!("  at {},{},{}", p.x, p.y, p.z));
+        if of_kind.len() > MOST_TOLD {
+            println!("  and more");
+        }
+    }
+}
+
+fn export(sim: &mut Sim, area: Area, file: &Path) -> Result<(), String> {
+    let text = |error: std::io::Error| format!("{}: {error}", file.display());
+    let bytes = sim.export(area.0, area.1).to_bytes()?;
+    let mut new = std::fs::File::create_new(file).map_err(text)?;
+    std::io::Write::write_all(&mut new, &bytes).map_err(text)?;
+    let size = area.1 - area.0 + 1;
+    println!("exported {},{},{} blocks to {}", size.x, size.y, size.z, file.display());
+    Ok(())
+}
+
+fn paste(sim: &mut Sim, origin: IVec3, paste: &Paste) -> Result<(), String> {
+    let file = paste.file.display();
+    let bytes = std::fs::read(&paste.file).map_err(|error| format!("{file}: {error}"))?;
+    let schematic = Schematic::from_bytes(&bytes).map_err(|error| format!("{file}: {error}"))?;
+    let from = origin + paste.at;
+    let to = from + schematic.size(paste.turns) - 1;
+    for what in sim.paste(&schematic, from, paste.turns, &paste.skip)? {
+        println!("left out, as it isn't in the game any more: {what}");
+    }
+    println!("pasted from {},{},{} to {},{},{}", from.x, from.y, from.z, to.x, to.y, to.z);
+    Ok(())
 }
 
 fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String> {
@@ -268,14 +425,14 @@ fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String
         Command::Fill(area, block) => area.at(o).cells().for_each(|p| put(sim, p, block)),
         Command::Walls(area, block) => area.at(o).walls().for_each(|p| put(sim, p, block)),
         Command::Replace(area, from, to) => {
-            load(sim, area.at(o));
+            sim.world.prepare_all(area.at(o).0, area.at(o).1);
             let found: Vec<_> = area.at(o).cells().filter(|&p| sim.world.at(p) == Some(from)).collect();
             found.iter().for_each(|&p| put(sim, p, to));
             println!("replaced {} {}", found.len(), from.name());
         }
         Command::Copy(area, to) => {
             let from = area.at(o);
-            load(sim, from);
+            sim.world.prepare_all(from.0, from.1);
             let blocks: Vec<_> = from.cells().map(|p| (p - from.0, sim.world.at(p))).collect();
             for (d, block) in blocks {
                 put(sim, o + to + d, block.unwrap_or(Block::Air));
@@ -329,7 +486,27 @@ fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String
         Command::Cheats(are_on) => sim.rules.cheats = are_on,
         Command::Wait(seconds) => screenshot::pass(sim, seconds),
         Command::Show(area) => show(sim, area.at(o)),
-        Command::Who => who(sim),
+        Command::List(area) => list(sim, area.at(o)),
+        Command::Find(part) => find(sim, &part),
+        Command::Who => {
+            let (year, day) = year_and_day(sim.day());
+            println!("seed {}, year {year}, day {day}, {:.1} o'clock", sim.world.seed(), sim.hour());
+            tell_player(sim.id, sim.player.pos, &sim.inventory);
+        }
+        Command::Players => sim.known().for_each(|(id, pos, inventory)| tell_player(id, pos, inventory)),
+        Command::Export(area, file) => export(sim, area.at(o), &file)?,
+        Command::Paste(what) => paste(sim, o, &what)?,
+        Command::BringPlayer(id, file, at, look) => {
+            let from = open(&file.to_string_lossy(), None)?;
+            let look = look.map(|(yaw, pitch)| (yaw.to_radians(), pitch.to_radians()));
+            sim.bring_player(&from, id, o.as_vec3() + at, look)?;
+        }
+        Command::OwnBed(id, p) => sim.give_bed(id, o + p)?,
+        Command::Date(year, day, hour) => {
+            let mut save = sim.save();
+            save.set_time(time_of(year, day, hour.unwrap_or(sim.hour().into())));
+            *sim = Sim::load(&save, LOAD_RADIUS)?;
+        }
     }
     Ok(())
 }
@@ -337,6 +514,7 @@ fn act(sim: &mut Sim, origin: &mut IVec3, command: Command) -> Result<(), String
 #[derive(Default)]
 struct Options {
     save: Option<PathBuf>,
+    land: Option<PathBuf>,
     seed: Option<u32>,
     out: Option<PathBuf>,
     player: Option<PlayerId>,
@@ -351,6 +529,7 @@ impl Options {
             let [name, value] = arg else { return None };
             match name.as_str() {
                 "--save" => options.save = Some(path(value)?),
+                "--land" => options.land = Some(path(value)?),
                 "--seed" => options.seed = Some(value.parse().ok()?),
                 "--out" => options.out = Some(path(value)?),
                 "--player" => options.player = Some(PlayerId(u64::from_str_radix(value, 16).ok()?)),
@@ -360,6 +539,29 @@ impl Options {
         }
         (options.save.is_some() != options.seed.is_some() && options.script.file_name().is_some()).then_some(options)
     }
+}
+
+/// Load a save. If it's an old one, `land` may be how its land was generated by the version of the game that it's from.
+pub fn open(save: &str, land: Option<&str>) -> Result<Sim, String> {
+    let read = |file: &str| std::fs::read_to_string(file).map_err(|error| format!("{file}: {error}"));
+    let land = match land {
+        Some(file) => {
+            let land = Originals::parse(&read(file)?).ok_or_else(|| format!("{file} isn't land"))?;
+            if !land.unknown.is_empty() {
+                eprintln!("the land has blocks that are no longer in the game, shown as dirt: {:?}", land.unknown);
+            }
+            Some(land)
+        }
+        None => None,
+    };
+    worlds::read_on(Path::new(save), land, LOAD_RADIUS).map_err(|error| format!("{save}: {error}"))
+}
+
+/// Save a world to a new file.
+pub fn write(sim: &mut Sim, file: &str) {
+    let path = Path::new(file);
+    assert!(!path.exists(), "{file} already exists");
+    worlds::Saver::new(path.into(), None).finish(sim).expect("couldn't save the world");
 }
 
 /// Returns `None` if the arguments don't make sense.
@@ -380,7 +582,10 @@ fn edit(options: &Options) -> Result<(), String> {
     let commands = std::fs::read_to_string(&options.script).map_err(|error| format!("{script}: {error}"))?;
     let commands = parse(&commands).map_err(|error| format!("{script}:\n{error}"))?;
     let mut sim = match (&options.save, options.seed) {
-        (Some(save), _) => house::open(&save.to_string_lossy(), None)?.0,
+        (Some(save), _) => {
+            let land = options.land.as_ref().map(|land| land.to_string_lossy());
+            open(&save.to_string_lossy(), land.as_deref())?
+        }
         (None, seed) => Sim::new(seed.expect("it was checked"), LOAD_RADIUS),
     };
     let player = match options.player {
@@ -399,7 +604,7 @@ fn edit(options: &Options) -> Result<(), String> {
     }
     if let Some(out) = &options.out {
         Rules::write(&sim.rules, out)?;
-        house::write(&mut sim, &out.to_string_lossy());
+        write(&mut sim, &out.to_string_lossy());
         println!("wrote {}", out.display());
     }
     Ok(())
@@ -425,15 +630,23 @@ mod tests {
         let items = vec![(2, Item::Coal), (1, Item::Bow)];
         assert_eq!(line("chest 0,0,0 2 coal, bow"), Command::Chest(Block::Chest, IVec3::ZERO, items));
         assert_eq!(line("stone-chest 0,0,0"), Command::Chest(Block::StoneChest, IVec3::ZERO, vec![]));
+        let skip = vec![Block::Air, Block::Snow];
+        let paste = Paste { at: IVec3::new(1, -1, 2), file: path("hut").unwrap(), turns: 3, skip };
+        assert_eq!(line("paste 1,-1,2 hut turns 3 skip air, snow"), Command::Paste(paste.clone()));
+        let whole = Paste { turns: 0, skip: vec![], ..paste };
+        assert_eq!(line("paste 1,-1,2 hut"), Command::Paste(whole));
+        let bring = Command::BringPlayer(PlayerId(0x1f), path("old.taiga").unwrap(), Vec3::new(0.5, 1.0, 2.0), None);
+        assert_eq!(line("bring-player 1f old.taiga 0.5,1,2"), bring);
+        assert_eq!(line("date 1,20 8.5"), Command::Date(1, 20, Some(8.5)));
         assert_eq!(Command::parse("  # nothing"), Ok(None));
     }
 
     #[test]
     fn all_that_is_wrong_is_told_with_its_line() {
-        let wrong = "heal\nfill 1,2,3 4,5,6 cheese\n\nfly\nhour 25\nfill 0,0,0 9999,200,9999 stone";
+        let wrong = "heal\nfill 1,2,3 4,5,6 cheese\n\nfly\nhour 25\ndate 0,99\npaste 0,0,0 hut turns 4\nfill 0,0,0 9999,200,9999 stone";
         let error = parse(wrong).unwrap_err();
         let lines: Vec<_> = error.lines().map(|l| l.split(':').next().unwrap()).collect();
-        assert_eq!(lines, ["line 2", "line 4", "line 5", "line 6"], "{error}");
+        assert_eq!(lines, ["line 2", "line 4", "line 5", "line 6", "line 7", "line 8"], "{error}");
     }
 
     #[test]

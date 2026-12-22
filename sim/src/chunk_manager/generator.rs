@@ -25,13 +25,6 @@ pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     Made::new(pos, chunk, here.filter_map(|c| c.den()).collect())
 }
 
-/// What there was, or would be, before anything happened there, by this version of the game. Only for `house`, which finds
-/// what a player built that way.
-pub(super) fn again(land: &Land, pos: ChunkPos) -> Chunk {
-    let trees = |x: i32, z: i32| land.terrain.tree(x, z).into_iter().collect::<Vec<_>>();
-    land.terrain.made_up(pos, &trees).unwrap_or_else(|| generate(land.seed, pos, &trees))
-}
-
 // !!! DO NOT MAKE THIS PUBLIC, AND DO NOT ADD CALLERS !!!
 // A chunk is generated ONCE. After that, the chunk manager's copy is the only truth.
 // Need to know what's somewhere? Ask the chunk manager.

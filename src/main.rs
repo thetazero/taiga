@@ -32,7 +32,6 @@ mod friends;
 mod globe;
 mod hand;
 mod held;
-mod house;
 mod hud;
 mod light;
 mod locomotive;
@@ -182,15 +181,6 @@ fn main() {
         bench::run(&options);
         return;
     }
-    if args[0] == "house"
-        && let Some(result) = house::run(&args[1..])
-    {
-        if let Err(error) = result {
-            eprintln!("{error}");
-            std::process::exit(1);
-        }
-        return;
-    }
     if args[0] == "edit"
         && let Some(result) = edit::run(&args[1..])
     {
@@ -212,7 +202,7 @@ fn main() {
     match screenshot::Options::parse(&args) {
         Some(mut options) => screenshot::take(&mut options),
         None => {
-            let more = [donut::USAGE, scout::USAGE, house::USAGE, edit::USAGE, depths::USAGE].join("\n       ");
+            let more = [donut::USAGE, scout::USAGE, edit::USAGE, depths::USAGE].join("\n       ");
             eprintln!("{USAGE}\n       {more}");
             std::process::exit(2);
         }
