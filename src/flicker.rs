@@ -14,6 +14,16 @@ fn normal(face: &Face) -> Vec3 {
     (face[2] - face[0]).cross(face[3] - face[1]).normalize_or_zero()
 }
 
+/// The lowest and highest corner of what's around a face, with room for what's just close enough to it.
+fn bounds(face: &Face) -> (Vec3, Vec3) {
+    let (low, high) = face.iter().fold((face[0], face[0]), |(low, high), &p| (low.min(p), high.max(p)));
+    (low - 2.0 * GAP, high + 2.0 * GAP)
+}
+
+fn touch(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
+    a.0.cmple(b.1).all() && b.0.cmple(a.1).all()
+}
+
 /// A box: a corner, and its sides.
 pub struct Solid(Vec3, [Vec3; 3]);
 
@@ -44,6 +54,14 @@ impl Solid {
         let radius = half.length();
         let fits = faces.iter().flatten().all(|p| (p.distance(middle) - radius).abs() < 1e-4);
         fits.then_some(Self(middle - half, [a, b, c]))
+    }
+
+    fn bounds(&self) -> (Vec3, Vec3) {
+        let far = self
+            .1
+            .iter()
+            .fold((self.0, self.0), |(low, high), &side| (low + side.min(Vec3::ZERO), high + side.max(Vec3::ZERO)));
+        (far.0 - GAP, far.1 + GAP)
     }
 
     fn contains(&self, p: Vec3) -> bool {
@@ -86,10 +104,16 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
         i += if solid.is_some() { 6 } else { 1 };
         solids.extend(solid);
     }
+    let bounds: Vec<_> = faces.iter().map(bounds).collect();
+    let mut by_x: Vec<_> = (0..faces.len()).collect();
+    by_x.sort_by(|&i, &j| bounds[i].0.x.total_cmp(&bounds[j].0.x));
     let mut found = Vec::new();
-    for (i, a) in faces.iter().enumerate() {
-        for (j, b) in faces.iter().enumerate().skip(i + 1) {
-            let n = normals[i];
+    for (nth, &first) in by_x.iter().enumerate() {
+        // Hardly any are close to each other, so this is much quicker than to compare all.
+        let near = by_x[nth + 1..].iter().take_while(|&&j| bounds[j].0.x <= bounds[first].1.x);
+        for &second in near.filter(|&&j| touch(bounds[first], bounds[j])) {
+            let (i, j) = (first.min(second), first.max(second));
+            let (a, b, n) = (&faces[i], &faces[j], normals[i]);
             // Backs aren't drawn.
             if n.dot(normals[j]) < 0.999 {
                 continue;
@@ -105,6 +129,7 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
                 continue;
             }
             // Where any of it is seen.
+            let hiding: Vec<_> = solids.iter().filter(|solid| touch(bounds[i], solid.bounds())).collect();
             const STEPS: usize = 8;
             let (mut area, mut seen) = (0.0, None);
             for k in 1..shared.len() - 1 {
@@ -113,7 +138,7 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
                 for (s, t) in (0..STEPS).flat_map(|s| (0..STEPS - s).map(move |t| (s, t))) {
                     let at = |v: usize| (v as f32 + 0.33) / STEPS as f32;
                     let point = p + (q - p) * at(s) + (r - p) * at(t);
-                    if !solids.iter().any(|solid| solid.contains(point + n * GAP * 1.5)) {
+                    if !hiding.iter().any(|solid| solid.contains(point + n * GAP * 1.5)) {
                         area += each * 2.0;
                         seen = Some(point);
                     }
@@ -130,4 +155,29 @@ pub fn find(vertices: &[Vertex], mut solids: Vec<Solid>) -> Vec<(Vec3, Vec3, [u1
 /// The same, for what's never seen from below.
 pub fn find_from_above(vertices: &[Vertex]) -> Vec<(Vec3, Vec3, [u16; 2])> {
     find(vertices, vec![]).into_iter().filter(|found| found.1.y > -0.9).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::light::Level;
+    use crate::mesh::{Lit, add_box};
+
+    #[test]
+    fn faces_in_the_same_place_are_found_unless_something_hides_them() {
+        let lit = Lit { shade: 1.0, level: Level::OUTDOORS };
+        let two = |up: f32| {
+            let mut out = Vec::new();
+            for low in [Vec3::ZERO, Vec3::new(0.5, up, 0.5)] {
+                add_box(&mut out, low, low + 1.0, 0, lit, |p| p);
+            }
+            out
+        };
+        // Their tops, as what's below is hidden from above.
+        let on_top = |found: &[(Vec3, Vec3, [u16; 2])]| found.iter().filter(|f| f.1.y > 0.9).count();
+        assert_eq!(on_top(&find(&two(0.0005), vec![])), 1);
+        assert_eq!(find(&two(0.01), vec![]), []);
+        let lid = Solid::new(Vec3::new(-1.0, 0.9, -1.0), Vec3::new(2.0, 1.1, 2.0));
+        assert_eq!(on_top(&find(&two(0.0005), vec![lid])), 0);
+    }
 }
