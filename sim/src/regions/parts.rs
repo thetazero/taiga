@@ -305,6 +305,16 @@ impl Regions {
 }
 
 #[cfg(test)]
+impl Regions {
+    /// How much of a food is left where the regions of loaded land aren't loaded, 0 to 1.
+    pub(crate) fn left_beside(&self, food: Food) -> f32 {
+        let beside = self.loaded.keys().map(|region| self.food_of((*region, false), food as usize));
+        let (full, has) = beside.fold((0.0, 0.0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
+        has / f32::max(full, 1.0)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::CHUNKS;
     use super::super::kinds::Food;

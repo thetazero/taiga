@@ -66,9 +66,12 @@ impl Regions {
     /// This stands in a loaded chunk now, in what it feeds. `borne` is only asked for what the ground bears at first.
     pub(crate) fn read_chunk(&mut self, pos: ChunkPos, now: Foods, borne: impl FnOnce() -> Foods) {
         let Some(sight) = self.sights.get_mut(&index(pos.x, pos.z)) else { return };
+        let borne = sight.plants.as_ref().map_or_else(borne, |plants| plants.borne);
+        // Plants in excess aren't food for the numbers, or losing them would count as less food on land that's still full.
+        let now = std::array::from_fn(|food| now[food].min(borne[food]));
         match &mut sight.plants {
             Some(plants) => plants.now = now,
-            none => *none = Some(Plants { borne: borne(), first: now, now }),
+            none => *none = Some(Plants { borne, first: now, now }),
         }
     }
 
@@ -88,7 +91,7 @@ impl Regions {
         }
         for here in self.loaded.values_mut() {
             for food in seen().filter(|food| here.borne[*food] > 0.0) {
-                here.has[food] = here.full[food] * (here.stands[food] / here.borne[food]).min(1.0);
+                here.has[food] = here.full[food] * here.stands[food] / here.borne[food];
             }
         }
     }
@@ -168,7 +171,7 @@ mod tests {
         world.loaded.values_mut().for_each(|here| here.grow(1.0));
         assert!((left(&world, POS) - 0.3).abs() < 1e-3);
         see(&mut world, POS, 500.0);
-        assert_eq!(left(&world, POS), 1.0, "never more than there can be");
+        assert!((left(&world, POS) - 0.6).abs() < 1e-3, "never more than its ground bears");
     }
 
     #[test]
@@ -201,6 +204,19 @@ mod tests {
         assert!((gives(20.0) + 0.4).abs() < 0.01, "that much was cut");
         assert!((gives(80.0) - 0.2).abs() < 0.01, "that much grew");
         assert!((gives(0.0) + 0.6).abs() < 0.01 && (gives(200.0) - 0.3).abs() < 0.01, "there's no more than all of it");
+    }
+
+    #[test]
+    fn plants_in_excess_dont_count() {
+        let mut world = world(0.7, &[POS, BESIDE]);
+        let before = world.whole(0).has[GRASS];
+        see(&mut world, BESIDE, 60.0);
+        for stands in [140.0, 100.0] {
+            see(&mut world, POS, stands);
+            assert!((left(&world, POS) - 0.8).abs() < 1e-3, "nor make up for what's missing beside it");
+        }
+        [POS, BESIDE].iter().for_each(|pos| world.unload(*pos, []));
+        assert!((world.all[0].has[GRASS] / before - 1.0).abs() < 1e-3, "nothing that counts was lost");
     }
 
     #[test]
@@ -242,12 +258,14 @@ mod tests {
         let (mut stands, mut borne) = ([0.0; FOOD], [0.0; FOOD]);
         for (pos, chunk) in chunks.loaded().map(|pos| (*pos, &chunks[pos])) {
             let add = |all: &mut Foods, some: Foods| all.iter_mut().zip(some).for_each(|(all, some)| *all += some);
-            add(&mut stands, world.standing_in(pos, chunk));
-            add(&mut borne, world.borne_in(pos, chunk));
+            let most = world.borne_in(pos, chunk);
+            let some = world.standing_in(pos, chunk);
+            add(&mut stands, std::array::from_fn(|food| some[food].min(most[food])));
+            add(&mut borne, most);
         }
         let shares = seen().filter(|food| borne[*food] > 0.0).map(|food| (Food::ALL[food], stands[food] / borne[food]));
         let shares: Vec<_> = shares.collect();
-        assert!(shares.len() > 1 && shares.iter().all(|(_, share)| (0.6..1.4).contains(share)), "{shares:?}");
+        assert!(shares.len() > 1 && shares.iter().all(|(_, share)| *share > 0.6), "{shares:?}");
     }
 
     /// How much of what the ground bears stands on new land all over a real world, and what looking at it takes:

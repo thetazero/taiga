@@ -245,6 +245,8 @@ impl Populations {
         let real = real.chain(self.waiting.iter().map(|h| h.herd));
         real.flatten().for_each(|tag| *here.entry(tag).or_default() += 1);
         regions.count_here(&here);
+        // Some left since they were last read, and herds would count those twice.
+        regions.read_animals(who_is_real(animals, &self.waiting));
         regions.pass_step(&job.join().expect("it's only sums"));
         true
     }
@@ -313,6 +315,14 @@ fn clear_nests(all: &[Animal], ecology: &mut Ecology, is_here: impl Fn(ChunkPos)
     heads
 }
 
+/// All that are real, and how much of a grown one each is: eggs and those that wait for room too.
+fn who_is_real(animals: &Animals, waiting: &[Head]) -> impl Iterator<Item = (Kind, Flat, f32)> {
+    let all = animals.all.iter().filter(|a| is_wild(a)).map(Animal::head).chain(waiting.iter().copied());
+    let nests = animals.ecology.nests.iter();
+    let eggs = nests.flat_map(|n| std::iter::repeat_n((n.kind, n.pos, 1.0), n.birds()));
+    all.map(|h| (h.kind, h.at, h.grown)).chain(eggs)
+}
+
 impl Sim {
     /// The numbers, to save. Those that wait for room, or are flying off, are among them once they're loaded. A new world
     /// has none until they're set up, and nothing is lost by that: nobody has met any of its animals yet.
@@ -333,11 +343,7 @@ impl Sim {
     fn fare(&mut self, passed: bool) {
         let (weather, time) = (self.weather(), self.time);
         let Populations { regions: Some(regions), waiting, .. } = &mut self.populations else { return };
-        let all = self.animals.all.iter().filter(|a| is_wild(a));
-        let nests = self.animals.ecology.nests.iter();
-        let eggs = nests.flat_map(|n| std::iter::repeat_n((n.kind, n.pos, 1.0), n.birds()));
-        let all = all.map(|a| (a.kind, a.pos.xz(), a.counts())).chain(eggs);
-        regions.read_animals(all.chain(waiting.iter().map(|head| (head.kind, head.at, head.grown))));
+        regions.read_animals(who_is_real(&self.animals, waiting));
         let fares = regions.fares();
         for animal in self.animals.all.iter_mut().filter(|a| is_wild(a)) {
             let at = animal.pos.xz();
@@ -922,19 +928,11 @@ mod tests {
         }
     }
 
-    /// All that are real, and how much of a grown one each is: eggs and those that wait for room too.
-    fn who_is_real(animals: &Animals, waiting: &[Head]) -> impl Iterator<Item = (Kind, Flat, f32)> {
-        let all = animals.all.iter().filter(|a| is_wild(a)).map(Animal::head).chain(waiting.iter().copied());
-        let nests = animals.ecology.nests.iter();
-        let eggs = nests.flat_map(|n| std::iter::repeat_n((n.kind, n.pos, 1.0), n.birds()));
-        all.map(|h| (h.kind, h.at, h.grown)).chain(eggs)
-    }
-
     /// What becomes of the animals and plants on land that stays loaded, in a new world or in `WORLD`, which takes a while:
     /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
     /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
-    /// much is `really` there of what the ground bears. With `CAVE=1` it's around the nearest cave.
+    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -984,7 +982,7 @@ mod tests {
         };
         let start = std::time::Instant::now();
         println!(
-            "{:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} | {:>7}",
+            "{:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} | {:>7}",
             "day",
             "alone",
             "around",
@@ -994,10 +992,13 @@ mod tests {
             "bound",
             "grass",
             "really",
+            "beside",
             "twigs",
             "really",
+            "beside",
             "berries",
             "really",
+            "beside",
             "ms/tick"
         );
         // How often it's shown in a day, and how many steps are between.
@@ -1024,7 +1025,7 @@ mod tests {
                 };
                 let sum = |of: &dyn Fn(Kind) -> f32| kinds.iter().map(|k| of(*k)).sum::<f32>();
                 println!(
-                    "{:>5.2} {:>6.0} {:>6.0} {:>6.0} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.2}",
+                    "{:>5.2} {:>6.0} {:>6.0} {:>6.0} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.2}",
                     sim.time / DAY,
                     sum(&|k| real(&sim, k)),
                     sum(&|k| would_be(&sim, regions, k)),
@@ -1034,10 +1035,13 @@ mod tests {
                     all().filter(|a| a.bound.is_some()).count(),
                     left(Food::Grass),
                     really(Food::Grass),
+                    regions.left_beside(Food::Grass),
                     left(Food::Twigs),
                     really(Food::Twigs),
+                    regions.left_beside(Food::Twigs),
                     left(Food::Berries),
                     really(Food::Berries),
+                    regions.left_beside(Food::Berries),
                     start.elapsed().as_secs_f32() * 1000.0 / step.max(1) as f32
                 );
             }
