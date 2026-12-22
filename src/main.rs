@@ -33,6 +33,7 @@ mod globe;
 mod hand;
 mod held;
 mod hud;
+mod keys;
 mod light;
 mod locomotive;
 mod map;
