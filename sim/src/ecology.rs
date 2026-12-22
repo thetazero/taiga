@@ -453,18 +453,21 @@ impl Ecology {
         }
         let (kind, at) = (animal.kind, animal.pos.xz());
         let species = kind.species();
+        // It uses up more the colder it is where it is.
+        let burns = kind.burns(animal.feels);
         let uses = match &species.hibernates {
             Some(hibernation) if animal.hibernating => hibernation.uses,
             Some(_) if autumn => HOARD,
             _ if kind.swims() && winter => SLUGGISH,
             _ => 1.0,
-        };
+        } * burns;
         let needs = species.needs * DAYS;
         let mut eaten = 0.0;
         let lodge = if winter && kind.eats(Food::Branches) { self.lodges.home(at) } else { None };
         if let Some(i) = lodge {
             // Under the ice.
-            eaten = self.lodges.eat(i, if animal.food < 1.0 { needs * STORED_FEAST } else { needs });
+            let wanted = needs * burns;
+            eaten = self.lodges.eat(i, if animal.food < 1.0 { wanted * STORED_FEAST } else { wanted });
         } else if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
@@ -476,7 +479,7 @@ impl Ecology {
         }
         let gains = if needs > 0.0 { eaten / needs } else { 0.0 };
         animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);
-        animal.grazed = (animal.grazed - needs).max(0.0);
+        animal.grazed = (animal.grazed - needs * burns).max(0.0);
         heal(animal);
     }
 
@@ -786,6 +789,21 @@ mod tests {
             (0..(days / DAYS) as u32).for_each(|_| drop(pass(&mut e, &mut all, AUTUMN, left)));
             assert_eq!(all[0].is_dead(), starves, "{kind:?} {left}");
         }
+    }
+
+    #[test]
+    fn wild_and_tame_ones_get_hungry_faster_in_the_cold() {
+        let left = |tame: bool, feels: f32| {
+            let mut e = Ecology::on(made::land(1));
+            let mut all = vec![one(Kind::Deer, 0.6, Life { tame, ..Life::default() })];
+            all[0].feels = feels;
+            (0..32).for_each(|_| drop(pass(&mut e, &mut all, WINTER, 0.0)));
+            all[0].food
+        };
+        let used = [10.0, -20.0, -35.0].map(|feels| 0.6 - left(false, feels));
+        assert!((used[0] * Kind::Deer.species().endures - 1.0).abs() < 0.01, "{used:?}");
+        assert!(used[0] < used[1] && (used[2] / used[0] - 1.5).abs() < 0.01, "{used:?}");
+        assert_eq!(left(true, -20.0), left(false, -20.0));
     }
 
     #[test]
