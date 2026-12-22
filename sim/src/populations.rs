@@ -165,6 +165,11 @@ impl Populations {
         self.regions.as_ref().and_then(left).unwrap_or(1.0)
     }
 
+    /// Whether there are numbers in the save that aren't set up yet.
+    pub(crate) fn are_to_be_restored(&self) -> bool {
+        self.regions.is_none() && self.saved.is_some()
+    }
+
     /// Whether any of a kind live in the region where this is, as numbers.
     pub(crate) fn lives_near(&self, kind: Kind, at: Flat) -> bool {
         self.regions.as_ref().is_none_or(|regions| regions.lives_near(kind, at))

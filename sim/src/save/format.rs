@@ -315,8 +315,8 @@ saved! {
     Dug { at: IVec3, was: Name, }
     /// Whose lodges are known.
     Area { at: (i32, i32), }
-    /// `until` when its land was loaded, if it was built.
-    Lodge { middle: IVec3, out: IVec3, until: Option<f64>, }
+    /// `until` when its land was loaded, if it was built. Only older saves have a `pile`, and none of the former.
+    Lodge { middle: IVec3, out: IVec3, until: Option<f64>, pile: Option<f32>, }
     Nest {
         kind: Name,
         mother: u32,
