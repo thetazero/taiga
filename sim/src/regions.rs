@@ -136,12 +136,15 @@ struct Tally {
     grew: [f64; KINDS.len()],
     starved: [f64; KINDS.len()],
     froze: [f64; KINDS.len()],
+    /// How many there were in each step, summed up, and the same times how much more food they used in the cold.
+    lived: [f64; KINDS.len()],
+    burnt: [f64; KINDS.len()],
 }
 
 impl Tally {
     fn none() -> Self {
         let none = [0.0; KINDS.len()];
-        Self { ate: vec![[0.0; ALL]; KINDS.len()], grew: none, starved: none, froze: none }
+        Self { ate: vec![[0.0; ALL]; KINDS.len()], grew: none, starved: none, froze: none, lived: none, burnt: none }
     }
 
     fn add(&mut self, other: &Self) {
@@ -150,6 +153,8 @@ impl Tally {
         add(&mut self.grew, &other.grew);
         add(&mut self.starved, &other.starved);
         add(&mut self.froze, &other.froze);
+        add(&mut self.lived, &other.lived);
+        add(&mut self.burnt, &other.burnt);
     }
 
     /// How many of a kind were eaten.
@@ -584,6 +589,11 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], weather: &Weather) -> Ve
                     let tally = &mut tallies[region.row() / BAND];
                     let outdoors = weather.outdoors(region.middle().with_y(WATER_LEVEL as f32));
                     region.burns = std::array::from_fn(|k| real::REAL[k].burns(real::REAL[k].feels_away(outdoors)));
+                    for (k, burns) in region.burns.iter().enumerate() {
+                        let count = f64::from(region.count(k));
+                        tally.lived[k] += count;
+                        tally.burnt[k] += count * f64::from(*burns);
+                    }
                     region.pass(grows[region.row()][day], tally);
                     region.freeze(outdoors, tally);
                 }

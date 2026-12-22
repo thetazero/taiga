@@ -43,9 +43,9 @@ const BOTHERS: f32 = 40.0;
 const ENOUGH_TREES: usize = 6;
 /// How far off a player could see a lodge turn up, or the trees by it fall: as far as land is loaded.
 const SEEN: f32 = ((LOAD_RADIUS + 1) * SIZE + FELLS) as f32;
-/// How many blocks of branches a beaver stores for the winter, how many a log makes, how many a tree that nobody sees
+/// How many blocks of branches a beaver stores for the winter, which is enough if its lodge is as cold as outdoors; how many a log makes, how many a tree that nobody sees
 /// them fell does, the twigs they gather in a step, and how much one feeds.
-const STORES: f32 = 1.6;
+const STORES: f32 = 2.3;
 const LOG_GIVES: f32 = 0.75;
 const TREE_GIVES: f32 = 8.0 * LOG_GIVES;
 const TWIGS: f32 = 0.03;
@@ -1072,6 +1072,15 @@ mod tests {
         assert!(lodges.home(pos).is_some());
         lodges.all.clear();
         assert!(builds(&mut lodges));
+    }
+
+    #[test]
+    fn stores_last_a_beaver_through_a_winter() {
+        let days = ((SPRING - WINTER) / DAY) as f32;
+        let needs = Kind::Beaver.species().needs * Kind::Beaver.burns(crate::cold::USUAL_WINTER) * days;
+        let stores = STORES * BRANCHES_FEED;
+        assert!((needs..needs * 1.1).contains(&stores), "{stores} for {needs}");
+        assert!(4.0 * STORES < BIGGEST_PILE as f32);
     }
 
     #[test]

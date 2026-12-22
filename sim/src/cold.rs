@@ -14,6 +14,9 @@ const FREEZES: f32 = 15.0;
 /// How much more food an animal uses up in the worst cold that its kind stands, of what it does where it's warm: as much
 /// more as a player who's cold.
 const SHIVERS: f32 = 0.5;
+/// How warm it is outdoors where players start, on average over a winter.
+#[cfg(test)]
+pub(crate) const USUAL_WINTER: f32 = -19.4;
 
 impl Kind {
     /// How much of its health an animal loses in some days where it's this warm.
@@ -21,12 +24,8 @@ impl Kind {
         ((self.species().stands - temperature) / FREEZES).max(0.0) * days
     }
 
-    /// How many times as much food as where it's warm an animal uses up where it feels this warm. Ice dragons are made of
-    /// ice, so cold is nothing to them.
+    /// How many times as much food as where it's warm an animal uses up where it feels this warm.
     pub(crate) fn burns(self, feels: f32) -> f32 {
-        if self == Kind::IceDragon {
-            return 1.0;
-        }
         1.0 + SHIVERS * ((COMFORTABLE - feels) / (COMFORTABLE - self.species().stands)).max(0.0)
     }
 

@@ -295,8 +295,8 @@ const BEAR: Species = Species {
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     young: Young { a_day: 0.04, fat: 0.6, costs: 0.1, ..BORN },
     lives: 25.0,
-    // It comes out thin.
-    hibernates: Some(Hibernation { fat: 0.75, uses: 0.32 }),
+    // It comes out thin. That's enough for a whole winter, even out in the open.
+    hibernates: Some(Hibernation { fat: 0.85, uses: 0.32 }),
     stands: -40.0,
     ..USUAL
 };
@@ -413,7 +413,8 @@ const ICE_DRAGON: Species = Species {
     // Every few years, as long as none of its young live with it.
     young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 0.007) },
     lives: dragons::LIVES,
-    stands: -120.0,
+    // It's made of ice.
+    stands: f32::NEG_INFINITY,
     claws: digs_at(1.0),
     ..USUAL
 };

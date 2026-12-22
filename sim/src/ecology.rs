@@ -57,6 +57,8 @@ pub(crate) const KNOWS_CAVE: f32 = 100.0;
 /// How well fed others usually are, and how much more or less some of them are.
 const USUALLY_FED: f32 = 0.8;
 const MORE_OR_LESS: f32 = 0.2;
+/// The same of those that hibernate: thinner ones wouldn't have.
+const SLEEPERS_DIFFER: f32 = 0.1;
 /// Animals that hibernate do if they're fat enough as winter starts, which takes this many days; and how many of them do
 /// that turn up in winter.
 const TURNS_IN: f64 = 1.0;
@@ -177,7 +179,8 @@ pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> 
         _ => USUALLY_FED,
     };
     let mut new = Animal::at(kind, at.with_y(0.0));
-    new.food = (food + random.between(-MORE_OR_LESS, MORE_OR_LESS)).clamp(0.1, 1.0);
+    let differs = if hibernating { SLEEPERS_DIFFER } else { MORE_OR_LESS };
+    new.food = (food + random.between(-differs, differs)).clamp(0.1, 1.0);
     (new.hibernating, new.life) = (hibernating, Life::grown(kind, at));
     new
 }
@@ -823,6 +826,16 @@ mod tests {
         let mut deer = one(Kind::Deer, 1.0, Life::default());
         hibernate(&mut deer, WINTER + 100.0);
         assert!(!deer.hibernating);
+    }
+
+    #[test]
+    fn those_just_fat_enough_to_hibernate_last_a_cold_winter() {
+        for kind in [Kind::Chipmunk, Kind::Bear] {
+            let hibernation = kind.species().hibernates.as_ref().unwrap();
+            let days = ((SPRING - WINTER) / DAY) as f32;
+            let uses = hibernation.uses * kind.burns(crate::cold::USUAL_WINTER) * days / kind.species().endures;
+            assert!(hibernation.fat - uses > EMPTY, "{kind:?} {uses}");
+        }
     }
 
     #[test]
