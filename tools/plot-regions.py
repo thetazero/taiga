@@ -17,6 +17,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.animation import FuncAnimation, PillowWriter
 from matplotlib.colors import LinearSegmentedColormap, LogNorm
 
 BLUE, ORANGE, INK, DIM, GRID = "#257de0", "#f47230", "#191919", "#666666", "#e4e4e4"
@@ -192,6 +193,48 @@ def places(folder, out):
     fig.savefig(out / "places.png", dpi=100)
 
 
+def year(folder, out):
+    """The same on each day of the last year, as an animation. What lives in caves isn't in it."""
+    days, squares, hidden = 24, 100, ("bat", "beetle", "salamander", "cave spider")
+    kinds = [k for k in dict.fromkeys(r["animal"] for r in table(folder, "populations")) if k not in hidden]
+    grids = {k: np.zeros((days, squares, squares)) for k in kinds}
+    for r in table(folder, "year"):
+        if r["animal"] in grids:
+            grids[r["animal"]][int(r["day"]), int(r["z"]), int(r["x"])] += float(r["count"])
+    ground = np.zeros((squares, squares))
+    for r in table(folder, "land"):
+        ground[int(r["z"]), int(r["x"])] = float(r["land"])
+    # The start in the middle, and the north on top.
+    ground = np.roll(ground, squares // 2, axis=0)
+    fig, axes = plt.subplots(-(-len(kinds) // 7), 7, figsize=(17, 2.75 * -(-len(kinds) // 7) + 0.6))
+    for ax in axes.flat:
+        ax.axis("off")
+    maps = []
+    for ax, k in zip(axes.flat, kinds):
+        g = np.roll(grids[k], squares // 2, axis=1)
+        ax.axis("on")
+        ax.imshow(np.where(ground > 0.5, 0.95, 0.8), cmap="gray", vmin=0, vmax=1, interpolation="nearest")
+        shown = ax.imshow(np.ma.masked_equal(g[0], 0), cmap=RAMP, norm=LogNorm(0.9, max(g.max(), 2)), interpolation="nearest")
+        ax.set(xticks=[], yticks=[squares * 0.25, squares * 0.5, squares * 0.75])
+        ax.set_yticklabels(["N", "0", "S"], fontsize=8)
+        ax.tick_params(length=0)
+        maps.append((ax, k, g, shown))
+    title = fig.suptitle("", x=0.01, ha="left", fontsize=13)
+    fig.text(0.99, 0.985, "Darker: more of them, by powers of ten. Dark gray: sea. N: coldest, 0: where players start, S: warmest.",
+             ha="right", va="top", fontsize=9, color=DIM)
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+
+    def show(day):
+        season = "summer" if day < 5 else "autumn" if day < 9 else "winter" if day < 19 else "spring"
+        title.set_text(f"Day {day + 1} of {days}: {season}")
+        for ax, k, g, shown in maps:
+            shown.set_data(np.ma.masked_equal(g[day], 0))
+            ax.set_title(f"{k}: {g[day].sum():,.0f}", loc="left", fontsize=9)
+
+    FuncAnimation(fig, show, frames=days).save(out / "year.gif", writer=PillowWriter(fps=2), dpi=75)
+    plt.close(fig)
+
+
 def changes(folder, out, row=None):
     """Why there are more or fewer of each kind, by year."""
     rows = [r for r in table(folder, "changes") if row is None or int(r["row"]) == row]
@@ -312,7 +355,7 @@ if __name__ == "__main__":
     folder = Path(sys.argv[1])
     out = Path(sys.argv[2]) if len(sys.argv) > 2 else folder
     out.mkdir(parents=True, exist_ok=True)
-    for draw in (populations, changes, eaten, places, herds, refill):
+    for draw in (populations, changes, eaten, places, year, herds, refill):
         draw(folder, out)
     if len(sys.argv) > 3:
         changes(folder, out, int(sys.argv[3]))
