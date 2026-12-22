@@ -87,8 +87,8 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
-        /// Where water goes over its borders. Older saves have none.
-        borders: Option<Vec<Crossing>>,
+        /// Where water goes over its borders.
+        borders: Vec<Crossing>,
         /// As `currents::Within`.
         currents: Vec<(u8, [i8; 2])>,
         /// Trees without bark.

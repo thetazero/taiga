@@ -13,8 +13,8 @@ use crate::rivers::{Run, half};
 use crate::water::{PART, SIDES};
 use glam::{IVec2, Vec2};
 
-/// How far along a border water is of a river that crosses it, in blocks.
-const WIDEST: f32 = 24.0;
+/// How far from where a river crosses a border water is of that river, in blocks.
+const WIDEST: i32 = 24;
 
 /// Where water goes over the border of a chunk.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -89,23 +89,57 @@ pub(crate) fn column_at(pos: ChunkPos, side: usize, along: i32) -> IVec2 {
         }
 }
 
-/// Whether it's a river coming in that's closest to somewhere along a border, rather than one that leaves.
-pub(crate) fn comes_in(crossings: &[Crossing], along: i32) -> bool {
-    let close = crossings.iter().filter(|c| ((c.along - along).abs() as f32) < WIDEST);
-    close.map(|c| c.flow / (1.0 + ((c.along - along) as f32).powi(2))).sum::<f32>() > 0.0
+/// Whether more comes in than leaves close to somewhere along a border.
+fn comes_in(crossings: &[Crossing], along: i32) -> bool {
+    crossings.iter().map(|c| c.flow / (1.0 + ((c.along - along) as f32).powi(2))).sum::<f32>() > 0.0
 }
 
-/// How much comes in at each crossing, in blocks per second. Where a river comes in, some of it may go back over the border
-/// in eddies: that's taken off.
-pub(crate) fn incoming(crossings: &[Crossing]) -> Vec<(Crossing, f32)> {
-    let sum = |sign: f32| -> f32 {
-        let there = crossings.iter().filter(|c| c.flow * sign > 0.0 && comes_in(crossings, c.along));
-        there.map(|c| c.flow.abs()).sum()
+/// Whether it's a river coming in that's closest, rather than one that leaves, given how far away each crossing is and how
+/// much comes in there.
+pub(crate) fn is_by_incoming(crossings: impl Iterator<Item = (IVec2, f32)>) -> bool {
+    let close = crossings.map(|(away, flow)| (away.length_squared(), flow > 0.0)).filter(|c| c.0 < WIDEST * WIDEST);
+    // Where one only just leaves and comes back, it has to be able to leave.
+    close.min().is_some_and(|(_, comes)| comes)
+}
+
+/// What goes over a border without eddies, where some of a river goes the other way: that's taken off the rest of it.
+/// Doing that again changes nothing.
+pub(crate) fn net(crossings: &[Crossing]) -> Vec<Crossing> {
+    let all: Vec<_> = crossings.iter().map(|c| (c, comes_in(crossings, c.along))).collect();
+    let is_eddy = |c: &Crossing, comes: bool| (c.flow > 0.0) != comes;
+    let share = [false, true].map(|way| {
+        let sum = |eddies: bool| -> f32 {
+            let these = all.iter().filter(|&&(c, comes)| comes == way && is_eddy(c, comes) == eddies);
+            these.map(|(c, _)| c.flow.abs()).sum()
+        };
+        let river = sum(false);
+        if river > 0.0 { (1.0 - sum(true) / river).max(0.0) } else { 0.0 }
+    });
+    let rivers = all.iter().filter(|&&(c, comes)| !is_eddy(c, comes));
+    rivers.map(|&(c, comes)| Crossing { flow: c.flow * share[usize::from(comes)], ..*c }).collect()
+}
+
+/// What's known of a border where water has stopped moving on the other side, given what it was and what crosses it now:
+/// as much still comes in, and only what leaves is as it is now.
+pub(crate) fn beyond_paused(known: &[Crossing], now: &[Crossing]) -> Vec<Crossing> {
+    let coming = known.iter().filter(|c| c.flow > 0.0);
+    let leaving = now.iter().filter(|c| c.flow < 0.0 && !comes_in(known, c.along));
+    coming.chain(leaving).copied().collect()
+}
+
+/// Whether two that were noted of the same border are about the same. How much goes over it always changes a bit, which isn't
+/// worth saving a chunk for.
+fn is_about(a: &[Crossing], b: &[Crossing]) -> bool {
+    /// How much of all that goes over it that may be, and in blocks per second.
+    const PART_OF: f32 = 0.05;
+    const AT_LEAST: f32 = 0.02;
+    let size = |all: &[Crossing]| all.iter().map(|c| c.flow.abs()).sum::<f32>();
+    let close = size(a).max(size(b)) * PART_OF + AT_LEAST;
+    let at = |all: &[Crossing], c: &Crossing| -> f32 {
+        all.iter().filter(|o| (o.along, o.y) == (c.along, c.y)).map(|o| o.flow).sum()
     };
-    let (comes, leaves) = (sum(1.0), sum(-1.0));
-    let share = if comes > 0.0 { (1.0 - leaves / comes).max(0.0) } else { 0.0 };
-    let coming = crossings.iter().filter(|c| c.flow > 0.0);
-    coming.map(|c| (*c, c.flow * if comes_in(crossings, c.along) { share } else { 1.0 })).collect()
+    let all = |all: &[Crossing]| all.iter().map(|c| c.flow).sum::<f32>();
+    (all(a) - all(b)).abs() <= close && a.iter().chain(b).all(|c| (at(a, c) - at(b, c)).abs() <= close)
 }
 
 /// The columns on the way from one point to another, each right beside the last.
@@ -169,7 +203,7 @@ impl World {
     pub(crate) fn note_border(&mut self, pos: ChunkPos, side: usize, crossings: Vec<Crossing>) {
         let other = beside(pos, side);
         for (pos, side, crossings) in [(other, opposite(side), turned(&crossings)), (pos, side, crossings)] {
-            if self.borders.get(&pos).is_some_and(|b| b[side] != crossings) {
+            if self.borders.get(&pos).is_some_and(|b| !is_about(&b[side], &crossings)) {
                 self.borders.or_default(pos)[side] = crossings;
             }
         }
@@ -224,7 +258,37 @@ mod tests {
         assert!([11, 12, 15].iter().all(|&along| !comes_in(&river, along)));
         assert!(!comes_in(&[], 3));
         // As much as really does.
-        let all: f32 = incoming(&river).iter().map(|i| i.1).sum();
+        let all: f32 = net(&river).iter().filter(|c| c.flow > 0.0).map(|c| c.flow).sum();
         assert!((all - 2.4).abs() < 1e-5, "{all}");
+        // The same from the other side, and if it's done again.
+        assert_eq!(net(&turned(&river)), turned(&net(&river)));
+        assert_eq!(net(&net(&river)), net(&river));
+    }
+
+    #[test]
+    fn as_much_comes_from_a_paused_chunk_however_often_it_is_noted() {
+        let mut known = vec![at(4, 10.0), at(14, -3.0)];
+        for _ in 0..100 {
+            known = beyond_paused(&known, &[at(3, -0.1), at(14, -2.0)]);
+        }
+        assert_eq!(known, [at(4, 10.0), at(14, -2.0)]);
+    }
+
+    #[test]
+    fn a_river_is_one_across_the_corner_of_a_chunk() {
+        let river = |x, z| [(IVec2::new(x, z), 5.0), (IVec2::new(x + 9, z), -5.0)].into_iter();
+        assert!(is_by_incoming(river(3, 0)) && is_by_incoming(river(-3, 2)));
+        assert!(!is_by_incoming(river(-8, 0)), "the other is closer");
+        assert!(!is_by_incoming(river(30, 0)), "it's far away");
+    }
+
+    #[test]
+    fn only_real_changes_are_noted() {
+        let river = [at(3, 10.0), at(4, 10.0)];
+        assert!(is_about(&river, &[at(3, 10.3), at(4, 9.8)]));
+        assert!(!is_about(&river, &[at(3, 5.0), at(4, 15.0)]), "elsewhere");
+        assert!(!is_about(&river, &[at(3, 9.0), at(4, 9.0)]), "less");
+        assert!(!is_about(&river, &[Crossing { y: 50, ..at(3, 10.0) }, at(4, 10.0)]), "lower");
+        assert!(!is_about(&[at(3, PART)], &[]), "a small spring");
     }
 }

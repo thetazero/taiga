@@ -14,7 +14,7 @@
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
 
 use crate::chunk::{ChunkPos, HEIGHT, SIZE, all_columns, in_chunk};
-use crate::currents::{self, Crossing, beside, column_at, incoming, opposite};
+use crate::currents::{self, Crossing, beside, beyond_paused, column_at, is_by_incoming, net, opposite};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{WATER_MASS, loses};
@@ -62,9 +62,6 @@ const SOAKS: f32 = 0.004;
 pub const FULL: f32 = 0.875;
 /// And about how full that of a river is, once it flows.
 const USUAL: f32 = 0.5;
-/// That where a new one flows, when it starts to: it fills up from there. With more, what's too much would run down it in a
-/// wave, and over its banks.
-const LOW: f32 = 0.35;
 /// From how fast on it's white, and where it's all white, in blocks per second.
 const WHITE: (f32, f32) = (1.1, 2.6);
 /// How much warmer than other water it has to be for that to matter, in degrees.
@@ -802,12 +799,11 @@ impl World {
             }
         }
         for ((pos, side), mut crossings) in found {
-            if !flow.near.contains(&beside(pos, side)) {
-                // What comes from one where water doesn't move stays as it was.
-                let known = self.borders.get(&pos).map_or(&[][..], |b| &b[side]);
-                let coming = incoming(known).into_iter().filter(|c| c.1 > 0.0);
-                crossings.extend(coming.map(|(c, flow)| Crossing { flow, ..c }));
-            }
+            crossings = if flow.near.contains(&beside(pos, side)) {
+                net(&crossings)
+            } else {
+                beyond_paused(self.borders.get(&pos).map_or(&[], |b| &b[side]), &crossings)
+            };
             crossings.sort_by_key(|c| (c.along, c.y));
             self.note_border(pos, side, crossings);
         }
@@ -836,13 +832,12 @@ impl World {
             }
         }
         for &pos in &flow.near {
-            self.plan_borders(pos);
             for side in (0..4).filter(|&side| !flow.near.contains(&beside(pos, side))) {
                 let Some(borders) = self.borders.get(&pos) else { continue };
-                for (crossing, comes) in incoming(&borders[side]).into_iter().filter(|c| c.1 > 0.0) {
+                for crossing in borders[side].iter().filter(|c| c.flow > 0.0) {
                     let at = column_at(pos, side, crossing.along);
                     let warm = self.warm_beyond(at + SIDES[side]);
-                    flow.sources.push(Source::River(IVec3::new(at.x, crossing.y, at.y), comes, warm));
+                    flow.sources.push(Source::River(IVec3::new(at.x, crossing.y, at.y), crossing.flow, warm));
                 }
             }
         }
@@ -850,17 +845,6 @@ impl World {
         flow.sources.sort_by_key(|s| match s {
             Source::Spring(p, _) | Source::River(p, ..) => (p.x, p.z, p.y),
         });
-    }
-
-    /// Chunks from before that was kept get it from the plan, once.
-    fn plan_borders(&mut self, pos: ChunkPos) {
-        if !self.borders.contains_key(&pos)
-            && let Some(chunk) = self.chunks.get(&pos)
-        {
-            let (borders, within) = self.land.planned_rivers(pos, chunk);
-            self.add_borders(pos, borders);
-            self.currents.or_insert(pos, within);
-        }
     }
 
     /// How much warmer the water in a column is than other water, if it isn't moved here, or only will be.
@@ -975,12 +959,7 @@ impl World {
                 }
                 _ => Vec2::ZERO,
             };
-            let seen = (cells - 1).max(0) as f32
-                + match () {
-                    _ if is_usual && goes != Vec2::ZERO => LOW,
-                    _ if is_usual => USUAL,
-                    _ => fill,
-                };
+            let seen = (cells - 1).max(0) as f32 + if is_usual { USUAL } else { fill };
             let water = match (kind, old) {
                 (Kind::Lake, _) => (WATER_LEVEL - floor) as f32 + FULL,
                 (Kind::Free, Some(old)) => {
@@ -1016,12 +995,21 @@ impl World {
 
     /// Whether a river comes in by a column that's past the edge, so that nothing leaves there.
     fn comes_in(&self, flow: &Flow, column: IVec2) -> bool {
-        (0..4).any(|side| {
-            let here = column + SIDES[side];
-            let (pos, side) = (chunk_of(here), opposite(side));
-            let along = if side < 2 { here.y } else { here.x }.rem_euclid(SIZE);
-            flow.near.contains(&pos) && self.borders.get(&pos).is_some_and(|b| currents::comes_in(&b[side], along))
-        })
+        let pos = chunk_of(column);
+        let here = IVec2::from(in_chunk(column.x, column.y));
+        // Its bed may be in several chunks.
+        let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(x, z)));
+        let crossings = around.flat_map(|by| {
+            let there = ChunkPos::new(pos.x + by.x, pos.z + by.z);
+            let borders = self.borders.get(&there).filter(|_| flow.near.contains(&there));
+            let past = move |side: &usize| !flow.near.contains(&beside(there, *side));
+            let of = move |side: usize| {
+                let crossings = borders.map_or(&[][..], |b| &b[side]);
+                crossings.iter().map(move |c| (column_at(by, side, c.along) + SIDES[side] - here, c.flow))
+            };
+            (0..4).filter(past).flat_map(of)
+        });
+        is_by_incoming(crossings)
     }
 
     /// Catch up with a block that was changed.

@@ -127,7 +127,7 @@ impl Sim {
                 let (x, z) = rest.split_once(' ')?;
                 self.deaths.push(IVec2::new(x.parse().ok()?, z.parse().ok()?));
             }
-            // Where rivers were changed: they're as their water is now.
+            // Where rivers were changed, which isn't kept anymore.
             "altered" => {}
             "dead" => {
                 self.vitals.health = 0.0;

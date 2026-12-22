@@ -15,7 +15,6 @@ impl World {
             return;
         }
         if let Some((chunk, dens)) = originals.known(pos) {
-            // Its rivers are planned once water moves there.
             let mut made = Made::new(pos, chunk, dens, Default::default());
             self.land.add_made(pos, &mut made);
             self.add_trees(pos, &made);

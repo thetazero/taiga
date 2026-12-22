@@ -156,10 +156,11 @@ impl Parts {
         chunk.buried = sorted(&self.buried);
         chunk.fills = sorted(&self.fills);
         chunk.currents = self.currents.as_deref().cloned().unwrap_or_default();
-        chunk.borders = self.borders.as_ref().map(|borders| {
-            let numbered = (0..).zip(borders.iter()).flat_map(|(side, all)| all.iter().map(move |c| (side, c)));
-            numbered.map(|(side, c)| Crossing { side, along: c.along as u8, y: c.y, flow: c.flow }).collect()
-        });
+        let borders = (0..).zip(self.borders.iter().flat_map(|b| b.iter()));
+        let numbered = borders.flat_map(|(side, all)| all.iter().map(move |c| (side, c)));
+        let saved =
+            |(side, c): (u8, &currents::Crossing)| Crossing { side, along: c.along as u8, y: c.y, flow: c.flow };
+        chunk.borders = numbered.map(saved).collect();
         chunk.stripped = self.stripped.iter().flat_map(|s| s.iter()).map(|p| within(*p)).collect();
         chunk.stripped.sort_unstable();
         let growing = self.growing.iter().flat_map(|g| g.iter()).map(|g| Growing {
@@ -840,16 +841,14 @@ impl Sim {
             if let Some(snowed) = snowed.or((is_old && chunk.changed).then_some(self.time - YEAR)) {
                 world.snowed.insert(pos, snowed);
             }
-            if let Some(crossings) = &chunk.borders {
-                let mut borders = currents::Borders::default();
-                for c in crossings.iter().filter(|c| c.side < 4 && i32::from(c.along) < SIZE) {
-                    borders[c.side as usize].push(currents::Crossing { along: c.along.into(), y: c.y, flow: c.flow });
-                }
-                world.borders.insert(pos, borders);
-                let mut within = chunk.currents.clone();
-                within.sort_unstable();
-                world.currents.insert(pos, within);
+            let mut borders = currents::Borders::default();
+            for c in chunk.borders.iter().filter(|c| c.side < 4 && i32::from(c.along) < SIZE) {
+                borders[c.side as usize].push(currents::Crossing { along: c.along.into(), y: c.y, flow: c.flow });
             }
+            world.borders.insert(pos, borders);
+            let mut within = chunk.currents.clone();
+            within.sort_unstable();
+            world.currents.insert(pos, within);
             let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
             let runs = chunk.waters.iter().map(|w| (w.columns, water(w)));
             let waters: Vec<_> = runs.flat_map(|(n, water)| std::iter::repeat_n(water, n.into())).collect();
