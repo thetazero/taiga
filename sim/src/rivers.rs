@@ -226,10 +226,8 @@ struct Stretch {
     to: Vec2,
     /// Half of how wide it is at each end.
     half: [f32; 2],
-    /// As in a `Reach`.
-    levels: [f32; 2],
-    /// As in a `Wet`: it's level until there.
-    in_pond: f32,
+    /// The part of it where it may step down, after any pond.
+    sinks: Reach,
 }
 
 impl Stretch {
@@ -238,10 +236,7 @@ impl Stretch {
         /// How far from a step they are, in blocks.
         const BY: f32 = 2.0;
         let by = BY / self.from.distance(self.to).max(BY);
-        let level = |along: f32| {
-            let sinks = (along.clamp(0.0, 1.0) - self.in_pond) / (1.0 - self.in_pond).max(0.01);
-            mix(self.levels, sinks.clamp(0.0, 1.0)).floor()
-        };
+        let level = |along: f32| self.sinks.at(self.from.lerp(self.to, along)).1;
         if level(0.0) == level(1.0) {
             return Vec::new();
         }
@@ -895,10 +890,10 @@ impl Rivers {
             // As wide as below where others come in.
             let half = [cell, down].map(|c| half(flow as f32) + widened[&c]);
             let levels = [level, wet[&down].level];
-            rivers.stretches.push(Stretch { from: at, to: places[&down], half, levels, in_pond });
             let to = places[&down];
             let leaves = at.lerp(to, in_pond);
             let after = Reach { ends: [leaves, to], levels, half, flow, pond: false, warm };
+            rivers.stretches.push(Stretch { from: at, to, half, sinks: after });
             if in_pond > 0.0 {
                 let there = mix(half, in_pond);
                 reaches.push(Reach { ends: [at, leaves], levels: [level; 2], half: [half[0], there], ..after });
@@ -1507,12 +1502,12 @@ mod tests {
     fn nobody_walks_through_a_chunk_that_a_wide_river_fills() {
         // It may step down at 8.
         let deep = |half: f32, below: f32| {
-            let stretch = |x: f32| Stretch {
-                from: Vec2::new(x, 8.0),
-                to: Vec2::new(x + 8.0, 8.0),
-                half: [half; 2],
-                levels: [x, x + 8.0].map(|x| if x > 8.0 { below } else { 60.5 }),
-                in_pond: 0.0,
+            let stretch = |x: f32| {
+                let ends = [Vec2::new(x, 8.0), Vec2::new(x + 8.0, 8.0)];
+                let levels = [x, x + 8.0].map(|x| if x > 8.0 { below } else { 60.5 });
+                let half = [half; 2];
+                let sinks = Reach { ends, levels, half, flow: 1, pond: false, warm: [0.0; 2] };
+                Stretch { from: ends[0], to: ends[1], half, sinks }
             };
             Rivers { stretches: [-8.0, 0.0, 8.0, 16.0].map(stretch).to_vec(), ..Default::default() }.deep()
         };
