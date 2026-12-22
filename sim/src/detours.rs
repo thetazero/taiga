@@ -2,8 +2,10 @@
 //! looks over all of the loaded land, but only roughly: from the middle of one square to the next, along the ground. So the
 //! herd still finds its own way between those.
 
+use crate::animals::Kind;
 use crate::chunk::ChunkPos;
 use crate::hash::HashMap;
+use crate::paths::{DOWN, WET};
 use crate::{Block, FLAT_SIDES, Flat, World};
 use glam::{IVec2, Vec2, Vec3Swizzles};
 use std::cmp::Reverse;
@@ -11,11 +13,13 @@ use std::collections::BinaryHeap;
 
 /// How wide the squares are, in blocks.
 const SQUARE: i32 = 4;
-/// How far up and down deer get at once, in blocks.
-const UP: i32 = 1;
-const DOWN: i32 = 4;
 /// How many blocks of walking each block of swimming is worth.
-const SWIMS: u32 = 4;
+const SWIMS: u32 = 1 + WET / 10;
+
+/// How far up deer get at once, in whole blocks.
+fn up() -> i32 {
+    Kind::Deer.leaps() as i32
+}
 
 /// The ground in a column, or the water over it.
 #[derive(Clone, Copy)]
@@ -74,7 +78,7 @@ fn cost(from: IVec2, side: IVec2, top: impl Fn(IVec2) -> Option<Top>) -> Option<
     for i in 1..=SQUARE {
         // It leaves loaded land.
         let Some(next) = top(from + side * i) else { return Some(SQUARE as u32) };
-        if !(-DOWN..=UP).contains(&(next.y - last.y)) {
+        if !(-DOWN..=up()).contains(&(next.y - last.y)) {
             return None;
         }
         cost += if next.wet { SWIMS } else { 1 };
@@ -113,8 +117,8 @@ mod tests {
     fn it_goes_around_a_cliff_but_over_a_step() {
         let goal = Vec2::new(48.0, 0.0);
         let farthest = |cliff| find(goal, field(cliff)).unwrap().iter().map(|at| at.y.abs()).max();
-        assert_eq!(farthest(UP), Some(0));
-        assert_eq!(farthest(UP + 1), Some(40));
+        assert_eq!(farthest(up()), Some(0));
+        assert_eq!(farthest(up() + 1), Some(40));
     }
 
     #[test]

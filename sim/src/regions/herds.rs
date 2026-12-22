@@ -107,7 +107,10 @@ impl Herd {
 
 /// The middle of a chunk.
 pub(super) fn middle(i: usize) -> Flat {
-    let pos = chunk(i);
+    middle_of(chunk(i))
+}
+
+pub(crate) fn middle_of(pos: ChunkPos) -> Flat {
     (Vec2::new(pos.x as f32 + 0.5, pos.z as f32 + 0.5) * SIZE as f32).into()
 }
 
@@ -193,6 +196,12 @@ impl Regions {
     pub(super) fn gathers_in(&self, herd: &Herd) -> Vec<usize> {
         let around = chunk(herd.spot).within(GATHERS).into_iter().map(|pos| index(pos.x, pos.z));
         around.filter(|&i| self.land_of(herd.kind, i).is_some()).collect()
+    }
+
+    /// The herds of deer whose spot is on loaded land: their tag, that spot, and how many there are of each.
+    pub(crate) fn deer_that_come(&self) -> Vec<(u32, ChunkPos, usize)> {
+        let come = self.herds.iter().filter(|h| h.kind == DEER && self.real.contains(&h.spot));
+        come.map(|h| (h.tag, chunk(h.spot), h.size as usize + h.here as usize)).collect()
     }
 
     /// The middle of where the herd with this tag is, or is going.

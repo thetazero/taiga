@@ -379,6 +379,7 @@ impl Sim {
         let passed = self.populations.pass(self.weather(), &self.animals, self.world.waits);
         if passed || self.populations.passed != self.populations.time {
             self.populations.passed = self.populations.time;
+            self.skip_bare_spots();
             self.fare(passed);
         }
         let weather = self.weather();

@@ -7,7 +7,7 @@ use crate::birds::Alarm;
 use crate::chunk::ChunkPos;
 use crate::hash::HashMap;
 use crate::paths::Aim;
-use crate::regions::GATHERS;
+use crate::regions::{GATHERS, middle_of};
 use crate::species::Food;
 use crate::{Flat, Point, Sim};
 use glam::{Vec2, Vec3};
@@ -213,6 +213,30 @@ impl Sim {
         plants.sum::<usize>() >= PLANTS_EACH * count
     }
 
+    /// Where a herd of so many goes in its region, if there's anywhere with enough to eat, or off loaded land.
+    fn next_spot(&mut self, tag: u32, count: usize) -> Option<ChunkPos> {
+        let mut random = self.animals.random.clone();
+        let feeds = |pos| self.feeds_herd(pos, count);
+        let to = self.populations.regions().and_then(|r| r.next_spot(tag, &mut random, feeds));
+        self.animals.random = random;
+        to
+    }
+
+    /// Each day herds get another spot, which goes by what can grow there. If that's on loaded land without enough to eat,
+    /// they go elsewhere. Those that go to their spot already, or are there, only move on once they find nothing.
+    pub(crate) fn skip_bare_spots(&mut self) {
+        let Some(regions) = self.populations.regions() else { return };
+        for (tag, spot, count) in regions.deer_that_come() {
+            let goes_there = self.animals.headways.get(&tag).is_some_and(|h| h.spot == middle_of(spot));
+            if goes_there || self.feeds_herd(spot, count) {
+                continue;
+            }
+            if let Some(to) = self.next_spot(tag, count) {
+                self.populations.move_on(tag, Some(to));
+            }
+        }
+    }
+
     /// Herds go on from where they are once there's too little left to eat, to where there's more.
     pub(crate) fn move_herds_on(&mut self) {
         let mut herds: HashMap<u32, (u32, u32)> = HashMap::default();
@@ -227,10 +251,7 @@ impl Sim {
         // Always in the same order.
         on.sort_unstable();
         for (tag, count) in on {
-            let mut random = self.animals.random.clone();
-            let feeds = |pos| self.feeds_herd(pos, count as usize);
-            let to = self.populations.regions().and_then(|r| r.next_spot(tag, &mut random, feeds));
-            self.animals.random = random;
+            let to = self.next_spot(tag, count as usize);
             self.populations.move_on(tag, to);
             // They look again where they get to.
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
@@ -413,6 +434,24 @@ mod tests {
             spot(&sim) != first
         };
         assert_eq!([1, 3].map(&mut hungry), [false, true]);
+    }
+
+    #[test]
+    fn a_herd_doesnt_set_out_for_a_bare_spot() {
+        let (mut sim, tag) = walk_to(-30.0);
+        let spot = |sim: &Sim| sim.populations.regions().unwrap().herd_spot(tag).unwrap();
+        let first = spot(&sim);
+        let stays = |sim: &mut Sim| {
+            sim.skip_bare_spots();
+            spot(sim) == first
+        };
+        let there = std::mem::take(&mut sim.animals.headways);
+        assert!(stays(&mut sim), "there's enough");
+        sim.world.forage = Default::default();
+        sim.animals.headways = there;
+        assert!(stays(&mut sim), "it's there already");
+        sim.animals.headways.clear();
+        assert!(!stays(&mut sim));
     }
 
     #[test]

@@ -28,7 +28,7 @@ mod parts;
 pub mod real;
 pub mod record;
 
-pub(crate) use herds::GATHERS;
+pub(crate) use herds::{GATHERS, middle_of};
 pub use kinds::{FOODS, KINDS, Kind};
 
 use crate::animals::Random;
