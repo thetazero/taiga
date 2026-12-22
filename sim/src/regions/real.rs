@@ -382,6 +382,12 @@ impl Regions {
         self.region_here(kind, at).or_else(|| (0..=NEAR).find_map(near))
     }
 
+    /// Whether at least one of a kind lives in the region where this is, of those that are numbers.
+    pub(crate) fn lives_near(&self, kind: Kind, at: Flat) -> bool {
+        let count = |kind: usize| Some(self.all[self.region_near(kind, at)?].count(kind));
+        number(kind).and_then(count).is_some_and(|count| count >= 1.0)
+    }
+
     /// One left loaded land, so it's a number.
     pub fn leave(&mut self, head: Head) {
         let Some(kind) = number(head.kind) else { return };

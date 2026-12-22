@@ -318,7 +318,6 @@ const BEAVER: Species = Species {
     full: 0.85,
     young: Young { a_day: 0.5, ..BORN },
     lives: 12.0,
-    fakes: &["stores twigs from nowhere once no trees are left"],
     claws: Claws { gnaws: true, ..digs_at(0.1) },
     ..USUAL
 };

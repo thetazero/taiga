@@ -2478,7 +2478,7 @@ impl Sim {
             self.populations.weigh(self.world.forage.standing());
             self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
         }
-        self.animals.ecology.prepare(&crowd, self.time);
+        self.animals.ecology.prepare(&crowd);
         if self.ticks.is_multiple_of(COMES_TICKS) {
             self.tick_lodges();
             self.tick_dragons(&crowd);

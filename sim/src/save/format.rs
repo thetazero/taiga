@@ -315,7 +315,8 @@ saved! {
     Dug { at: IVec3, was: Name, }
     /// Whose lodges are known.
     Area { at: (i32, i32), }
-    Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>, }
+    /// `until` when its land was loaded, if it was built.
+    Lodge { middle: IVec3, out: IVec3, until: Option<f64>, }
     Nest {
         kind: Name,
         mother: u32,

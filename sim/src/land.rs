@@ -585,13 +585,6 @@ impl Land {
         trees.into_iter().find(|t| t.is_at(x, z))
     }
 
-    /// Those that stand in tree cells up to so far from that of a column.
-    pub(crate) fn trees_near(&self, x: i32, z: i32, cells: i32) -> impl Iterator<Item = Tree> {
-        let (cx, cz) = (x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL));
-        let around = (-cells..=cells).flat_map(move |dx| (-cells..=cells).map(move |dz| (cx + dx, cz + dz)));
-        around.flat_map(move |(x, z)| self.trees_in_cell(x, z))
-    }
-
     /// Where springs are in a chunk, if there is one.
     pub(crate) fn springs(&self, pos: ChunkPos) -> Vec<(IVec3, Block)> {
         let laps = laps(pos.x * SIZE, pos.z * SIZE);

@@ -8,6 +8,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::climate::{self, Season, Weather, season};
 use crate::ecology::{Ecology, newcomer, unhatched};
+use crate::food::Batch;
 use crate::forage::{PLANTS, Plant};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
@@ -19,7 +20,7 @@ use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers};
 use crate::tally::Why;
 use crate::ways::Seen;
-use crate::{DAY, Flat, Land, Point, Sim};
+use crate::{DAY, Flat, Item, Land, Point, Sim};
 use glam::{Vec2, Vec3Swizzles};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -162,6 +163,16 @@ impl Populations {
     pub(crate) fn left(&self, at: Flat, kind: Kind) -> f32 {
         let left = |regions: &Regions| regions.left(chunk_of(at), eats_most(kind)?);
         self.regions.as_ref().and_then(left).unwrap_or(1.0)
+    }
+
+    /// Whether any of a kind live in the region where this is, as numbers.
+    pub(crate) fn lives_near(&self, kind: Kind, at: Flat) -> bool {
+        self.regions.as_ref().is_none_or(|regions| regions.lives_near(kind, at))
+    }
+
+    /// Where those of a kind are that are real, but have no room yet.
+    pub(crate) fn waiting_for_room(&self, kind: Kind) -> impl Iterator<Item = Flat> {
+        self.waiting.iter().filter(move |head| head.kind == kind).map(|head| head.at)
     }
 
     /// A real animal ate something, that feeds this much.
@@ -432,15 +443,18 @@ impl Sim {
         let why = |a: &Animal| if is_here(a.chunk()) { Why::Left } else { Why::Unloaded };
         let gone: Vec<_> = gone.inspect(|a| tally.note(a.kind, why(a))).collect();
         hatched.into_iter().for_each(|head| regions.leave(head));
-        for animal in gone {
+        let mut logs = Vec::new();
+        for mut animal in gone {
             let head = animal.head();
             regions.leave(Head { at: animal.bound.unwrap_or(head.at), ..head });
-            // Nobody sees its log get to its pile.
-            let lodges = &mut self.animals.ecology.lodges;
-            if let Some(home) = lodges.home(animal.pos.xz()).filter(|_| animal.carries.is_some()) {
-                lodges.store_log(home);
-            }
+            // Its log stays where it was.
+            logs.extend(animal.carries.take().map(|log| (log, animal.middle())));
         }
+        for (log, at) in logs {
+            self.drop_item(Item::Block(log), Batch { rot: 0.0, count: 1 }, at);
+        }
+        let Populations { regions: Some(regions), waiting, .. } = &mut self.populations else { return };
+        let (chunks, tally) = (&self.world.chunks, &mut self.animals.ecology.tally);
         if !tries {
             return;
         }
