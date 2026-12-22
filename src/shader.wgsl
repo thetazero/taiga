@@ -1698,8 +1698,9 @@ fn cold_fragment(@builtin(position) clip: vec4f) -> @location(0) vec4f {
     var color = vec3f(1.0, 0.42, 0.1);
     var alpha = glow * 0.14 * pow(max(1.0 - inward / 0.35, 0.0), 2.0);
     if frost > 0.0 {
-        let age = frost * 1.02 + min(frost, 0.15) - frost_time(p, inward);
-        let ice = clamp(floor(age * 6.0 + 1.0) / 5.0, 0.0, 1.0) * 0.8;
+        // Even at its strongest, it stays near the edges, and what's behind it shows through.
+        let age = frost * 0.55 + min(frost, 0.15) - frost_time(p, inward);
+        let ice = clamp(floor(age * 6.0 + 1.0) / 5.0, 0.0, 1.0) * 0.5;
         let white = mix(vec3f(0.5, 0.74, 1.0), vec3f(0.85, 0.94, 1.0), ice) * light;
         // Over the glow, which tints it.
         let tinted = mix(white, vec3f(1.0, 0.55, 0.22) * max(light, 0.45), glow * 0.25);

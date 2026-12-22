@@ -1316,4 +1316,50 @@ mod tests {
             assert!(reach(-way) < 0.5, "{side}");
         }
     }
+
+    /// How many quarters of a cell with stairs are as high as a block, after checking that half of it is whole, the right
+    /// way up. Also whether the quarter that's this way from the middle is.
+    fn high(steps: Steps, towards: IVec3) -> (usize, bool) {
+        let filled: [bool; 8] = std::array::from_fn(|i| {
+            let at = Vec3::new((i / 2 % 2) as f32, (i / 4) as f32, (i % 2) as f32) / 2.0 + 0.25;
+            steps.parts().into_iter().flatten().any(|part| at.cmpgt(part.min).all() && at.cmplt(part.max).all())
+        });
+        let (lower, upper) = filled.split_at(4);
+        let (whole, rest) = if steps.stairs.upside_down { (upper, lower) } else { (lower, upper) };
+        assert_eq!(whole, [true; 4]);
+        let quarter = usize::from(towards.x > 0) * 2 + usize::from(towards.z > 0);
+        (rest.iter().filter(|&&is| is).count(), rest[quarter])
+    }
+
+    /// They wrap around both kinds of corners, whatever they're made of, as long as they're the same way up.
+    #[test]
+    fn stairs_turn_corners() {
+        const WAYS: [IVec3; 4] = [IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X];
+        const KINDS: [Block; 3] = [Block::Stairs, Block::ClayStairs, Block::StoneStairs];
+        let kinds = || KINDS.into_iter().flat_map(|a| KINDS.map(|b| (a, b)));
+        for (i, upside_down, (kind, other)) in
+            (0..4).flat_map(|i| [false, true].into_iter().flat_map(move |u| kinds().map(move |k| (i, u, k))))
+        {
+            for (way, side) in [(WAYS[i], WAYS[(i + 1) % 4]), (WAYS[i], WAYS[(i + 3) % 4])] {
+                let stairs = Stairs { way, upside_down };
+                let own = kind.put_as(stairs);
+                let across = other.put_as(Stairs { way: side, upside_down });
+                let flipped = other.put_as(Stairs { way: side, upside_down: !upside_down });
+                let looks = |beside: &[(IVec3, Block)], towards| {
+                    let next = |to| beside.iter().find(|b| b.0 == to).map_or(Block::Air, |b| b.1);
+                    high(Steps::new(stairs, next), towards)
+                };
+                // Alone, where they go on past the end of the others, and by those that are the other way up.
+                for beside in
+                    [&[][..], &[(way, across), (-side, own)], &[(-way, across), (side, own)], &[(way, flipped)]]
+                {
+                    assert_eq!(looks(beside, way + side), (2, true), "{own:?} {beside:?}");
+                    assert_eq!(looks(beside, side - way), (2, false), "{own:?} {beside:?}");
+                }
+                assert_eq!(looks(&[(way, across)], way + side), (1, true), "outer: {own:?} {across:?}");
+                assert_eq!(looks(&[(-way, across)], side - way), (3, true), "inner: {own:?} {across:?}");
+                assert_eq!(looks(&[(-way, across)], -side - way), (3, false));
+            }
+        }
+    }
 }

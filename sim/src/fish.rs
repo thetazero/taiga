@@ -432,4 +432,35 @@ mod tests {
         fish.swim(&world, Vec3::ZERO);
         assert!(!fish.is_in_the_air());
     }
+
+    #[test]
+    fn fish_look_for_deeper_water_when_it_drains() {
+        for left in [Block::Water, Block::Air] {
+            let mut sim = made::sim(1, 1);
+            sim.world.prepare(0, 0);
+            // What's left in a bed of stone, with a pit at one end.
+            let bed = IVec3::Y * (made::GROUND + 20);
+            for (x, y, z) in (-6i32..=6).flat_map(|x| (-4..=2).flat_map(move |y| (-3i32..=3).map(move |z| (x, y, z)))) {
+                let block = match y {
+                    _ if x.abs() == 6 || z.abs() == 3 || y == -4 => Block::Stone,
+                    1.. => Block::Air,
+                    0 => left,
+                    _ if x < 2 => Block::Stone,
+                    _ => Block::Water,
+                };
+                sim.world.set(bed + IVec3::new(x, y, z), block);
+            }
+            for x in -5..=5 {
+                (-2..=2).for_each(|z| sim.world.set_fill(bed + IVec3::new(x, 0, z), Some(9)));
+            }
+            let mut fish = Animal::at(Kind::Perch, bed.as_vec3() + Vec3::new(-1.5, 0.0, 0.5));
+            // It was on its way elsewhere, and doesn't come by as it turns around.
+            (fish.heading, fish.until_turn) = (heading::yaw(Vec3::NEG_X), 100.0);
+            let gets_there = (0..6 * 60).any(|_| {
+                sim.tick_fish(&mut fish, &[], &[], &[]);
+                fish.pos.x - 2 > 0.0 && sim.world.is_wet(fish.middle())
+            });
+            assert!(gets_there && !fish.is_dead(), "{left:?}: {}", fish.pos);
+        }
+    }
 }

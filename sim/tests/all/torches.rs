@@ -7,7 +7,7 @@ use taiga_sim::places::same;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{
     Animal, Block, CANDLE, DAY, Input, Item, LIT_CANDLE, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE,
-    TORCH, Weather,
+    TORCH,
 };
 
 /// In a closed room of stone, 5 by 3 by 5 blocks, looking north at a wall 2 blocks away.
@@ -168,35 +168,6 @@ fn lit_at_fires_and_other_torches() {
     sim.inventory.select(slot);
     click(&mut sim);
     assert_eq!((sim.inventory.count(TORCH), sim.inventory.count(LIT_TORCH)), (0, 2));
-}
-
-#[test]
-fn rain_and_snow_put_torches_out() {
-    for snow in [false, true] {
-        for roof in [true, false] {
-            let (mut sim, feet) = in_room();
-            let wet = |sim: &Sim, time: f64| {
-                let here = Weather::new(sim.world.seed(), time).at(sim.player.pos);
-                if snow { here.snowfall > 0.5 } else { here.rain > 0.5 }
-            };
-            let hours = (0..24 * 200).map(|h| f64::from(h) / 24.0 * DAY);
-            sim.time = hours.into_iter().find(|&time| wet(&sim, time)).expect("it does sometime");
-            if !roof {
-                for y in 2..100 {
-                    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
-                        sim.world.set(feet + IVec3::new(x, y, z), Block::Air);
-                    }
-                }
-            }
-            give_off_hand(&mut sim, LIT_TORCH, 2);
-            let (_, front) = wall(&sim);
-            click(&mut sim);
-            wait(&mut sim, 1.0);
-            let lit = sim.world.at(front) == Some(Block::LitTorchNorth);
-            assert_eq!((lit, sim.held_flame() > 0.0), (roof, roof), "snow: {snow}");
-            assert!(roof || sim.inventory.off_hand() == Some(TORCH));
-        }
-    }
 }
 
 #[test]

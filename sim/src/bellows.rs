@@ -59,3 +59,16 @@ impl Sim {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fires_settle_back_bit_by_bit() {
+        let speed = |left: f32| burns(&Places::from_iter([(IVec3::ZERO, left)]), IVec3::ZERO);
+        assert_eq!([SETTLES + STROKE, SETTLES, 0.0].map(speed), [BLOWN, BLOWN, 1.0]);
+        assert!((1.1..BLOWN - 0.1).contains(&speed(SETTLES / 2.0)));
+        assert_eq!(burns(&Places::default(), IVec3::ZERO), 1.0);
+    }
+}

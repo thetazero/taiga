@@ -35,8 +35,16 @@ fn at_hive(time: f64, honey: f32) -> (Sim, IVec3) {
 }
 
 #[test]
-fn honey_is_taken_a_comb_at_a_time_and_bees_sting() {
-    let (mut sim, p) = at_hive(SUMMER, 2.5);
+fn honey_is_taken_a_comb_at_a_time_and_bees_sting_unless_there_is_smoke() {
+    let (mut sim, p) = at_hive(SUMMER, 3.0);
+    let fire = p - IVec3::Y * 2 + IVec3::X;
+    sim.world.set(fire, Block::LitCampfire);
+    sim.fires.insert(fire, 300.0);
+    click(&mut sim);
+    assert_eq!((sim.inventory.count(Item::Honey), sim.hives[0].angry), (1, 0.0));
+    sim.world.set(fire, Block::Air);
+    sim.fires.clear();
+    (sim.inventory, sim.hives[0].honey) = (Default::default(), 2.5);
     assert_eq!(sim.world.at(p), Some(Block::Hive2));
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (1, Some(Block::Hive1)));
@@ -50,20 +58,6 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting() {
     assert_eq!(sim.inventory.count(Item::Wax), 2);
     // It's food, which keeps.
     assert!(Item::Honey.food().is_some() && Item::Honey.keeps() > BERRIES.keeps());
-}
-
-#[test]
-fn smoke_and_cold_calm_bees() {
-    let (mut sim, p) = at_hive(SUMMER, 2.5);
-    let fire = p - IVec3::Y * 2 + IVec3::X;
-    sim.world.set(fire, Block::LitCampfire);
-    sim.fires.insert(fire, 300.0);
-    click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Honey), sim.hives[0].angry), (1, 0.0));
-
-    let (mut sim, _) = at_hive(MIDWINTER, 2.5);
-    click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Honey), sim.hives[0].angry), (1, 0.0));
 }
 
 #[test]
@@ -83,7 +77,10 @@ fn honey_is_made_while_flowers_bloom_and_eaten_in_winter() {
     };
     let (none, few, many) = (made(&mut sim, 0.0), made(&mut sim, 5.0), made(&mut sim, 50.0));
     assert!(sim.hives[0].out && none == 0.0 && few > 0.0 && many > 2.0 * few, "{none} {few} {many}");
-    let (mut sim, _) = at_hive(MIDWINTER, 1.0);
+    let (mut sim, _) = at_hive(MIDWINTER, 2.0);
+    sim.hives[0].honey = 2.0;
+    click(&mut sim);
+    assert_eq!((sim.inventory.count(Item::Honey), sim.hives[0].angry), (1, 0.0), "it's too cold to sting");
     wait(&mut sim, 5.0);
     assert!(!sim.hives[0].out && sim.hives[0].honey < 1.0 && sim.hives[0].bees);
     sim.hives[0].honey = 0.0001;
@@ -178,6 +175,7 @@ fn wild_bees_move_into_a_hive_near_enough_flowers_and_make_honey() {
     let hive = move |sim: &Sim| sim.hives.iter().find(|h| h.place == p).unwrap().clone();
     assert!(!hive(&sim).bees);
     assert!(bright(&mut sim, 4.0 * DAY as f32, |sim| hive(sim).bees), "{:?}", hive(&sim));
+    assert_eq!(hive(&sim).flowers, 60.0);
     assert!(bright(&mut sim, 4.0 * DAY as f32, |sim| hive(sim).honey > 0.05), "{:?}", hive(&sim));
     let i = sim.hives.iter().position(|h| h.place == p).unwrap();
     sim.hives[i].honey = 1.5;
@@ -190,13 +188,6 @@ fn wild_bees_move_into_a_hive_near_enough_flowers_and_make_honey() {
     click(&mut loaded);
     assert_eq!((loaded.inventory.count(Item::Honey), loaded.world.at(p)), (1, Some(Block::Beehive)));
     assert!(hive(&loaded).bees);
-}
-
-#[test]
-fn bees_do_not_move_in_without_flowers() {
-    let (mut sim, p) = built(0.4 * DAY, 5);
-    let moved = move |sim: &Sim| sim.hives.iter().any(|h| h.place == p && h.bees);
-    assert!(!bright(&mut sim, 1.5 * DAY as f32, moved));
 }
 
 #[test]

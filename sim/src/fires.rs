@@ -158,11 +158,14 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::Kind;
+    use crate::bellows::{BLOWN, SETTLES};
     use crate::block::EngineSize;
+    use crate::heat::{PLAYER_HEAT, TORCH_HEAT};
     use crate::sleds::SledKind;
     use crate::torches::Placed;
     use crate::trains::Motor;
-    use crate::{COALS, Sled, made};
+    use crate::{Animal, COALS, Sled, made};
 
     /// High up, where there's only air.
     const AT: IVec3 = IVec3::new(4, 300, 4);
@@ -234,6 +237,8 @@ mod tests {
             sim.world.set(AT, Block::Air);
             assert_eq!(is_there(sim), [false]);
         }
+        torch.torches.get_mut(&AT).unwrap().lit = false;
+        assert_eq!(torch.all_fires().count(), 0);
     }
 
     #[test]
@@ -247,6 +252,25 @@ mod tests {
             assert_eq!(fire.smoke_to(fire.pos + IVec3::Y), None);
             sim.inventory.douse_torches();
             assert_eq!(sim.all_fires().count(), 0);
+            sim.animals.all = [Kind::Deer, Kind::Perch].map(|kind| Animal::at(kind, AT.as_vec3())).into();
+            let warm: Vec<_> = sim.warm().map(|warm| warm.heat).collect();
+            assert_eq!(warm, [PLAYER_HEAT, Kind::Deer.heat()], "but no fish");
         }
+    }
+
+    #[test]
+    fn fires_warm_more_than_torches_and_those_more_than_bodies() {
+        let [hare, deer] = [Kind::Hare, Kind::Deer].map(Kind::heat);
+        assert!([0.0, hare, PLAYER_HEAT, deer, 4.0 * deer, FIRE_HEAT].is_sorted_by(|a, b| a < b));
+        assert!(TORCH_HEAT > PLAYER_HEAT && FIRE_HEAT > 3.0 * TORCH_HEAT);
+    }
+
+    #[test]
+    fn bellows_make_a_campfire_that_much_hotter() {
+        let mut sim = with_campfire(100.0);
+        let heat = |sim: &Sim| sim.all_fires().next().unwrap().heat;
+        let before = heat(&sim);
+        sim.blown.insert(AT, SETTLES);
+        assert_eq!(heat(&sim), BLOWN * before);
     }
 }
