@@ -18,7 +18,7 @@ use crate::lakes::{self, Basin, basin};
 use crate::noise::{along, hash, hash01, mix, noise_over};
 use crate::overview::share;
 use crate::torus;
-use crate::water::{PART, kept};
+use crate::water::{PART, kept, spills};
 use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
@@ -161,8 +161,6 @@ impl Spring {
 #[derive(Clone, Copy)]
 struct Reach {
     ends: [Vec2; 2],
-    /// The ends of the `Stretch` that it's a part of.
-    of: [Vec2; 2],
     /// The y of the highest water block, before it's rounded down.
     levels: [f32; 2],
     /// Half of how wide it is.
@@ -188,13 +186,6 @@ impl Reach {
     }
 }
 
-impl Stretch {
-    /// How far a point is from the middle of the river.
-    pub(crate) fn away(&self, p: Vec2) -> f32 {
-        p.distance(self.from.lerp(self.to, along([self.from, self.to], p)))
-    }
-}
-
 /// What rivers make of a column.
 #[derive(Clone, Copy)]
 pub(crate) struct Shaped {
@@ -204,6 +195,8 @@ pub(crate) struct Shaped {
     /// How far that is, less than 0 if it's here.
     pub away: f32,
     pub spring: Option<Tier>,
+    /// Whether it's where the sill of a step down is cut deeper: see `notch`.
+    notched: bool,
 }
 
 /// The rivers in a basin.
@@ -223,43 +216,9 @@ struct Rivers {
 
 /// Part of a river, from one cell of the grid to the next.
 #[derive(Clone, Copy)]
-pub(crate) struct Stretch {
-    pub from: Vec2,
-    pub to: Vec2,
-    /// The y of the highest water block at the start.
-    pub level: i32,
-    /// Half of how wide it is.
-    pub half: f32,
-    /// What a spring at the start of it gives, in parts.
-    pub gives: u32,
-    /// The next one. If there's none, it's the lake.
-    pub down: Option<usize>,
-}
-
-/// All the rivers of a basin, from the springs down.
-pub(crate) fn stretches(seed: u32, id: (i32, i32)) -> Vec<Stretch> {
-    with_stretches(seed, id, <[_]>::to_vec)
-}
-
-/// The same, without copying them.
-pub(crate) fn with_stretches<T>(seed: u32, id: (i32, i32), look: impl FnOnce(&[Stretch]) -> T) -> T {
-    let (rivers, laps) = rivers(seed, id);
-    if laps == IVec2::ZERO {
-        return look(&rivers.stretches);
-    }
-    let by = laps.as_vec2();
-    let moved = |s: &Stretch| Stretch { from: s.from + by, to: s.to + by, ..*s };
-    look(&rivers.stretches.iter().map(moved).collect::<Vec<_>>())
-}
-
-/// Whether a column is in a pond, or the pool of a spring.
-pub(crate) fn in_pond(seed: u32, id: (i32, i32), x: i32, z: i32) -> bool {
-    let (rivers, laps) = rivers(seed, id);
-    let (x, z) = (x - laps.x, z - laps.y);
-    let reaches = rivers.squares.get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE)));
-    let p = Vec2::new(x as f32, z as f32) + 0.5;
-    let mut pools = reaches.into_iter().flatten().filter(|r| r.flow == 0 && !r.pond);
-    rivers.filled.contains_key(&fine_of(p)) || pools.any(|r| r.at(p).0 < 1.0)
+struct Stretch {
+    from: Vec2,
+    to: Vec2,
 }
 
 /// What's to be done for each basin, by the id of it, when all are looked at.
@@ -787,15 +746,12 @@ impl Rivers {
         let springy: HashMap<Cell, Tier> = springs.iter().copied().collect();
         let warm = Self::carry_heat(&springy, wet, order, places, ponds);
         let mut reaches = Vec::new();
-        let running = order.iter().filter(|c| wet[c].down.is_some());
-        let numbers: HashMap<Cell, usize> = running.enumerate().map(|(i, c)| (*c, i)).collect();
         for &cell in order {
             let Wet { down, flow, level, in_pond, .. } = wet[&cell];
             let at = places[&cell];
             if let Some(tier) = springy.get(&cell) {
                 reaches.push(Reach {
                     ends: [at; 2],
-                    of: [at; 2],
                     levels: [level; 2],
                     half: [tier.pool(); 2],
                     flow: 0,
@@ -812,18 +768,11 @@ impl Rivers {
             let warm = warm[&cell];
             // As wide as below where others come in.
             let half = [half(flow as f32), half(flow as f32)];
-            rivers.stretches.push(Stretch {
-                from: at,
-                to: places[&down],
-                level: level.floor() as i32,
-                half: half[0],
-                gives: springy.get(&cell).map_or(0, |t| t.gives()),
-                down: numbers.get(&down).copied(),
-            });
+            rivers.stretches.push(Stretch { from: at, to: places[&down] });
             let levels = [level, wet[&down].level];
-            let of = [at, places[&down]];
-            let leaves = at.lerp(of[1], in_pond);
-            let after = Reach { ends: [leaves, of[1]], of, levels, half, flow, pond: false, warm };
+            let to = places[&down];
+            let leaves = at.lerp(to, in_pond);
+            let after = Reach { ends: [leaves, to], levels, half, flow, pond: false, warm };
             if in_pond > 0.0 {
                 reaches.push(Reach { ends: [at, leaves], levels: [level; 2], ..after });
                 // It cools down in the pond.
@@ -849,7 +798,6 @@ impl Rivers {
                     if cells.contains(&to) {
                         reaches.push(Reach {
                             ends: [at, corner(to)],
-                            of: [at, corner(to)],
                             levels: [*level; 2],
                             half: [4.6; 2],
                             flow: 0,
@@ -983,6 +931,24 @@ impl Hollow {
     }
 }
 
+/// How far below its water the bed of a river is, so far out of it, less than 0 in it, if it's half so wide. Big ones have
+/// to be deep: where it's flat, water would have to stand much higher farther up to get through otherwise.
+fn deep(away: f32, half: f32) -> f32 {
+    (1.2 - away * 0.6).min(1.2 + half * 0.4).min(4.2)
+}
+
+/// How high rivers stand over the sills in their beds, in blocks. Beds are carved for that, and it's what they start with: with
+/// more, what's too much would run down them in a wave, and over their banks.
+pub(crate) const STANDS: f32 = 0.3;
+
+/// How wide the middle of a sill is cut a block deeper, for a river that's half so wide and has so much water, in blocks.
+/// More would back up behind it otherwise, and get over the banks.
+fn notch(half: f32, flow: f32) -> f32 {
+    // How much gets over each block of a sill, in blocks per second, and where it's deeper.
+    let (over, through) = (spills(STANDS), spills(STANDS + 1.0));
+    ((flow * PART - 2.0 * half * over) / (through - over)).clamp(0.0, 2.0 * half)
+}
+
 /// How far above water a valley may be at most, so far out of it, and how far below what's beside it.
 fn slopes(away: f32) -> (f32, f32) {
     let beyond = (away - BANKS).max(0.0);
@@ -1005,7 +971,7 @@ pub(crate) fn shape(
     let is_lake = |x: i32, z: i32| is_lake(x + laps.x, z + laps.y);
     let lie = |x: i32, z: i32| lie(x + laps.x, z + laps.y);
     let (lake, height) = (is_lake(x, z), lie(x, z));
-    let dry = Shaped { height, level: None, away: f32::INFINITY, spring: None };
+    let dry = Shaped { height, level: None, away: f32::INFINITY, spring: None, notched: false };
     let Some(reaches) = rivers.squares.get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))) else { return dry };
     let here = wet(&rivers, reaches, seed, (x, z), || height, lake);
     const SIDES: [Cell; 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -1024,7 +990,14 @@ pub(crate) fn shape(
                 || (level > WATER_LEVEL && level < WATER_LEVEL + 5 && is_lake(x, z))
         };
         let sill = SIDES.into_iter().any(is_lower);
-        return Shaped { height: if sill { here.height.max(level as f32 - 0.9) } else { here.height }, ..here };
+        return Shaped {
+            height: if sill {
+                here.height.max(level as f32 - if here.notched { 1.9 } else { 0.9 })
+            } else {
+                here.height
+            },
+            ..here
+        };
     }
     // Water never stands higher than a bank.
     let beside = SIDES.into_iter().filter_map(|(dx, dz)| {
@@ -1052,8 +1025,11 @@ fn wet(
     let mut near = (f32::INFINITY, 0.0);
     let mut pond = near;
     let mut wide: f32 = 0.0;
+    // How far in the bed it is, which may be that of another than the lowest, and the same from the middle.
+    let (mut within, mut middle) = (0.0_f32, (f32::INFINITY, 0.0));
     for reach in reaches {
         let (mut away, level) = reach.at(p);
+        let from_middle = away + reach.half[0];
         if reach.pond {
             if away < pond.0 && away < REACH {
                 pond = (away, level);
@@ -1071,6 +1047,10 @@ fn wet(
         let better = if away < 0.0 && near.0 < 0.0 { level < near.1 } else { away < near.0 };
         if away < 0.0 {
             wide = wide.max(half);
+            within = within.min(away);
+            if from_middle < middle.0 {
+                middle = (from_middle, notch(half, reach.flow as f32));
+            }
         }
         if better {
             near = (away, level);
@@ -1079,27 +1059,28 @@ fn wet(
     let (mut away, mut level) = near;
     let height = height();
     if away == f32::INFINITY && pond.0 == f32::INFINITY {
-        return Shaped { height, level: None, away, spring: None };
+        return Shaped { height, level: None, away, spring: None, notched: false };
     }
     if let Some(spring) = spring {
-        return Shaped { height: level, level: Some(level as i32), away, spring: Some(spring.tier) };
+        return Shaped { height: level, level: Some(level as i32), away, spring: Some(spring.tier), notched: false };
     }
-    let deep = (1.2 - away * 0.6).min(1.2 + wide * 0.4).min(4.2);
+    let deep = deep(within, wide);
+    let notched = middle.0 < middle.1 / 2.0;
     let filled = rivers.filled.get(&fine_of(p)).filter(|&&l| height < l.floor() && !lake);
     // Where a river leaves one, it's the river's.
     if let Some(&filled) = filled.filter(|&&l| away >= 0.0 || level >= l.floor()) {
         // Rivers go on along the bottom.
         let height = if away < 0.0 { height.min(filled - deep) } else { height };
-        return Shaped { height, level: Some(filled as i32), away: -0.5, spring: None };
+        return Shaped { height, level: Some(filled as i32), away: -0.5, spring: None, notched };
     }
     if away < 0.0 {
         if lake {
             // It's the lake's by now.
-            return Shaped { height, level: None, away: f32::INFINITY, spring: None };
+            return Shaped { height, level: None, away: f32::INFINITY, spring: None, notched: false };
         }
         // Hollows can be deeper.
         let height = (level - deep).min(height.max(level - 9.0));
-        return Shaped { height, level: Some(level as i32), away, spring: None };
+        return Shaped { height, level: Some(level as i32), away, spring: None, notched };
     }
     // Valleys don't let out the water of what's beside them.
     let mut lowest = if lake { 0.0 } else { level + 0.1 + slopes(away).1 };
@@ -1117,7 +1098,7 @@ fn wet(
         height = height.max(WATER_LEVEL as f32 + 0.1);
     }
     let level = Some(level as i32).filter(|&l| away < 5.0 && height >= l as f32);
-    Shaped { height, level, away, spring: None }
+    Shaped { height, level, away, spring: None, notched }
 }
 
 /// The springs within so many blocks of a column. Not those of other basins: none is close to the edge of its own.
@@ -1131,8 +1112,6 @@ pub(crate) fn springs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Spring> {
 pub struct Run {
     pub from: Vec2,
     pub to: Vec2,
-    /// The ends of the `Stretch` that it's a part of.
-    pub of: [Vec2; 2],
     /// In parts.
     pub flow: u32,
 }
@@ -1150,10 +1129,9 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
         let mut seen = HashSet::default();
         for reach in squares.iter().filter_map(|s| rivers.squares.get(&square(s))).flatten().filter(|r| r.flow > 0) {
             let [from, to] = reach.ends.map(|end| end + laps.as_vec2());
-            let of = reach.of.map(|end| end + laps.as_vec2());
             // It's in all the squares that it's close to.
             if seen.insert([from.x, from.y, to.x, to.y].map(f32::to_bits)) {
-                runs.push(Run { from, to, of, flow: reach.flow });
+                runs.push(Run { from, to, flow: reach.flow });
             }
         }
     }
@@ -1319,7 +1297,6 @@ mod tests {
         let rivers = Rivers::lay(1, &[((0, 0), Tier::Hot)], &wet, &order, &places, &[]);
         let stretch = &rivers.stretches[0];
         let parts = || rivers.squares.values().flatten().filter(|r| r.flow > 0);
-        assert!(parts().all(|r| r.of == [stretch.from, stretch.to]));
         let part = |from: Vec2| parts().find(|r| r.ends[0] == from).expect("it's there");
         let (before, after) = (part(stretch.from), part(stretch.from.lerp(stretch.to, 0.5)));
         assert!(before.warm[0] > before.warm[1] && after.warm == [before.warm[1]; 2]);
@@ -1335,14 +1312,16 @@ mod tests {
         ways.add(&rivers.deep());
         let lake = of(corner(rivers.through_lake.last().expect("a river gets there").1));
         let from_lake = reached(&ways, lake);
-        let mut springs = rivers.stretches.iter().filter(|s| s.gives > 0);
-        assert!(springs.clone().count() > 5 && springs.all(|s| from_lake.contains(&of(s.from))));
+        let mut springs = rivers.springs.values();
+        assert!(springs.len() > 5 && springs.all(|s| from_lake.contains(&ChunkPos::of_block(s.x, s.z))));
         // And where it was, along the thinnest.
-        let thin =
-            rivers.stretches.iter().filter(|s| s.gives == 1).min_by_key(|s| s.level).expect("there's a small one");
+        let small = rivers.springs.values().filter(|s| s.tier == Tier::Small).min_by_key(|s| (s.y, s.x, s.z));
+        let small = small.expect("there's a small one");
+        let is_at = |s: &&Stretch| (s.from.x.floor() as i32, s.from.y.floor() as i32) == (small.x, small.z);
+        let thin = rivers.stretches.iter().find(is_at).expect("it runs from there");
         let mut course = vec![thin];
-        while let Some(down) = course[course.len() - 1].down {
-            course.push(&rivers.stretches[down]);
+        while let Some(down) = rivers.stretches.iter().find(|s| s.from == course[course.len() - 1].to) {
+            course.push(down);
         }
         let mut deep = Deep::default();
         course.iter().for_each(|s| deep.go_along(s.from, s.to));

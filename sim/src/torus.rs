@@ -169,11 +169,11 @@ mod tests {
             }
             let caves = caves::near(1, at.x - 600, at.y - 600, 1200);
             assert!(caves.iter().all(|c| near(IVec2::new(c.mouth.x, c.mouth.z), at)));
-            let id = land.terrain.basin(at.x, at.y);
-            assert!(near(IVec2::from(id), at));
-            assert!(land.terrain.stretches(id).iter().all(|s| near(s.from.as_ivec2(), at)));
+            let runs = land.terrain.runs_near(at.x, at.y, 400);
+            assert!(runs.iter().all(|r| near(r.from.as_ivec2(), at)) && !runs.is_empty());
             // It's a basin that's kept once, wherever it's seen from.
-            let around = land.terrain.basin(at.x + AROUND, at.y);
+            let [id, around] = [0, AROUND].map(|by| crate::lakes::basin(1, (at.x + by) as f32, at.y as f32).id);
+            assert!(near(IVec2::from(id), at));
             assert_eq!(around, (id.0 + AROUND, id.1));
         }
         // Once there's a chunk too.

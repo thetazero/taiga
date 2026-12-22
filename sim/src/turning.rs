@@ -22,7 +22,7 @@ pub const PADDLES: f32 = 1.45;
 pub const SAILS: f32 = 3.4;
 /// How hard a cell full of water pushes for each block per second that it's faster than the paddle in it. That of wind on
 /// sails is for how far they are behind it, in radians per second.
-const WATER_PUSH: f32 = 1.0;
+const WATER_PUSH: f32 = 1.6;
 const WIND_PUSH: f32 = 10.0;
 /// How fast wind of 1 that blows along the axis turns sails that nothing holds back, in radians per second.
 const SAIL_SPEED: f32 = 1.2;
