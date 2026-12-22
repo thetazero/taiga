@@ -253,6 +253,8 @@ impl Sim {
             }
             self.forget_things(spot.cell(cell));
             self.world.set(spot.cell(cell), block.spun(turns));
+            // Snow that was there isn't around it now.
+            self.world.bury(spot.cell(cell), 0);
         }
         self.put_things(things, &spot, |p| !skipped.contains(&p));
         Ok(unclear)
@@ -505,6 +507,19 @@ mod tests {
         // Over a chest, what was in it is gone.
         sim.paste(&all, from + IVec3::X * 3, 0, &[]).unwrap();
         assert!(!sim.chests.contains_key(&(from + IVec3::X * 3)));
+    }
+
+    #[test]
+    fn snow_that_was_there_is_not_around_what_is_pasted() {
+        let mut sim = made::sim(1, 2);
+        let (from, to) = (IVec3::new(4, made::GROUND + 20, 4), IVec3::new(4, made::GROUND + 30, 4));
+        sim.world.prepare_all(from, to);
+        sim.world.set(from, Block::Rack);
+        let all = sim.export(from, from);
+        sim.world.set(to - IVec3::Y, Block::Planks);
+        sim.world.set(to, Block::Snow3);
+        sim.paste(&all, to, 0, &[]).unwrap();
+        assert_eq!((sim.world.at(to), sim.world.buried(to)), (Some(Block::Rack), 0));
     }
 
     #[test]
