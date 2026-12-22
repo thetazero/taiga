@@ -199,7 +199,7 @@ fn is_taken(path: &Path) -> bool {
 
 /// Load a world, to play it and save it. One that was saved as text is saved anew.
 pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
-    let mut sim = read(path, load_radius)?;
+    let (mut sim, _) = read_waiting(path, None, load_radius)?;
     let mut saver = if is(path, OLD) {
         let path = path.with_extension(EXTENSION);
         if path.exists() {
@@ -220,7 +220,7 @@ pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
     Ok((sim, saver))
 }
 
-/// Load a world without changing it.
+/// Load a world without changing it, for tools: also where the player is.
 pub fn read(path: &Path, load_radius: i32) -> Result<Sim, String> {
     read_on(path, None, load_radius).map(|(sim, _)| sim)
 }
@@ -228,6 +228,13 @@ pub fn read(path: &Path, load_radius: i32) -> Result<Sim, String> {
 /// The same, for `house`: with how its land was generated, as far as that's known. An older save may have that. If there's
 /// `land`, it's that instead.
 pub fn read_on(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<(Sim, Originals), String> {
+    let (mut sim, originals) = read_waiting(path, land, load_radius)?;
+    sim.prepare_here();
+    Ok((sim, originals))
+}
+
+/// The same, but the player is yet to arrive.
+fn read_waiting(path: &Path, land: Option<Originals>, load_radius: i32) -> Result<(Sim, Originals), String> {
     let rules = Rules::read(path)?;
     let (mut sim, originals) = read_save(path, land, load_radius)?;
     sim.rules = rules.unwrap_or(sim.rules);
