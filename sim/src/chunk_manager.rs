@@ -331,13 +331,6 @@ impl ChunkManager {
         std::mem::take(&mut self.dirty)
     }
 
-    /// Something changed that's saved with a chunk.
-    pub(crate) fn note_unsaved(&mut self, pos: ChunkPos) {
-        if self.exists(&pos) && !self.is_told {
-            self.dirty.insert(pos);
-        }
-    }
-
     /// One that's loaded or not, to change it.
     pub fn edit(&mut self, pos: &ChunkPos) -> Option<&mut Chunk> {
         let chunk = match self.loaded.get_mut(pos) {

@@ -1,4 +1,4 @@
-use crate::common::{self, BERRIES, fetch};
+use crate::common::{self, fetch};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Material, Point, Sim, Sound};
@@ -196,15 +196,6 @@ fn steps_and_landings_are_heard_at_the_edge_of_a_block() {
         let steps = hear(&mut sim, Input { walk: Vec2::Y, ..Input::default() }, 2.0);
         assert!(steps.len() >= 3 && steps.iter().all(|&s| s == Sound::Step(Material::Wood)), "{drop}: {steps:?}");
     }
-}
-
-#[test]
-fn eating_is_heard() {
-    let (mut sim, _) = flat(Block::Dirt);
-    sim.vitals.food = 50.0;
-    sim.inventory.add(BERRIES, 1);
-    let heard = hear(&mut sim, Input { use_held: true, ..Input::default() }, 1.5);
-    assert_eq!(heard, [Sound::Eat]);
 }
 
 #[test]

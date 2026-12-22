@@ -104,7 +104,7 @@ pub struct World {
     pub(crate) told_current: Vec3,
     /// What a server told of the land that `land` is yet to learn.
     pub(crate) land_news: LandNews,
-    /// The column that new players start in: `START`, or in older worlds, wherever it was found.
+    /// The column that new players start in: `START`, unless the save says another.
     pub(crate) start: IVec2,
     /// Its weather. See `keep_weather`.
     pub(crate) skies: Skies,

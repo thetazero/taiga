@@ -1072,31 +1072,6 @@ impl Block {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        // From before there were kinds of berries.
-        let name = match name {
-            "berry bush" => Block::RipeBlueberryBush.name(),
-            "bare bush" => Block::BlueberryBush.name(),
-            // From when walking packed snow.
-            _ if let Some(layers) = name.strip_suffix(" packed snow layers") => {
-                return layers.parse().ok().filter(|n| (1..8).contains(n)).map(Block::of_snow);
-            }
-            // And of rails.
-            "rails" => Block::Rails.name(),
-            "rails along x" => Block::RailsX.name(),
-            // And of planks, and what's made of them.
-            "planks" => Block::Planks.name(),
-            "stairs" => Block::Stairs.name(),
-            "slab" => Block::Slab.name(),
-            "fence" => Block::Fence.name(),
-            "fence gate" => Block::Gate.name(),
-            "door" => Block::Door.name(),
-            "crate" => Block::Crate.name(),
-            "chest" => Block::Chest.name(),
-            "rawhide window" => Block::Window.name(),
-            "rack" => Block::Rack.name(),
-            "ladder" => Block::Ladder.name(),
-            _ => name,
-        };
         Self::ALL.iter().copied().find(|b| b.name() == name)
     }
 
@@ -1621,14 +1596,14 @@ impl Block {
             || self.glow() != other.glow()
     }
 
-    /// Whether enough daylight gets through for crops: through leaves and snow, but not through a roof.
-    pub(crate) fn lets_daylight_by(self) -> bool {
-        !(self.is_opaque() || self.is_cut() || self.is_shut_trapdoor()) || self.is_snow()
-    }
-
-    /// The same for plants. Windows of rawhide and ice let light through as well.
-    pub(crate) fn lets_plants_grow_under(self) -> bool {
-        self.lets_daylight_by() || self.is_any_ice() || self.in_spruce() == Block::Window
+    /// Whether daylight gets through from above, for plants and the sun's heat, and how it looks. It does through leaves, but not
+    /// through a whole block of snow.
+    #[inline]
+    pub fn lets_daylight_by(self) -> bool {
+        // It's asked all the time.
+        static LETS: LazyLock<Table<bool>> =
+            LazyLock::new(|| Block::table(|b| !b.blocks_light() || b.is_leaves() || b.in_spruce() == Block::Window));
+        LETS[self as usize]
     }
 
     /// Whether it's made of bricks, in any shape.
@@ -1691,10 +1666,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn planks_from_before_there_were_kinds_are_of_spruce() {
-        assert_eq!(Block::named("planks"), Some(Block::Planks));
-        assert_eq!(Block::named("3 packed snow layers"), Some(Block::Snow3));
-        assert_eq!(Block::named("packed snow"), Some(Block::PackedSnow));
+    fn daylight_gets_by_what_is_clear_or_thin_and_not_through_roofs() {
+        let clear = [Block::Glass, Block::Window, Block::Ice, Block::IceBlock, Block::SpruceLeaves, Block::Snow7];
+        let thin = [Block::Air, Block::Fence, Block::Crate, Block::OpenTrapdoor];
+        assert!(clear.iter().chain(&thin).all(|b| b.lets_daylight_by()));
+        let roofs = [Block::Planks, Block::Thatch, Block::Snow, Block::PackedSnow];
+        assert!(!roofs.iter().any(|b| b.lets_daylight_by()));
+        assert!(!Block::ALL.iter().any(|b| (b.is_cut() || b.is_shut_trapdoor()) && b.lets_daylight_by()));
     }
 
     #[test]

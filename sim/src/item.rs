@@ -318,12 +318,6 @@ impl Item {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        // From before there were kinds of berries.
-        let name = match name {
-            "berries" => "blueberries",
-            "dried berries" => "dried blueberries",
-            _ => name,
-        };
         // Blocks last: the mushroom that's carried is the food, not the block.
         Self::things().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
     }
@@ -1761,6 +1755,21 @@ const SIMPLE: &[Recipe] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_stack_is_taken_from() {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Stick, 8);
+        inventory.lift(0, true);
+        inventory.put_down(20, false);
+        let mut take = |most| {
+            let (item, batches, _) = inventory.take_from(20, most).expect("there are some");
+            (item, batches.iter().map(|b| b.count).sum::<u32>(), inventory.slots()[20], inventory.slots()[0])
+        };
+        let rest = Some((Item::Stick, 4));
+        assert_eq!(take(1), (Item::Stick, 1, Some((Item::Stick, 3)), rest));
+        assert_eq!(take(u32::MAX), (Item::Stick, 3, None, rest));
+    }
 
     #[test]
     fn each_kind_of_log_gives_its_own_planks() {

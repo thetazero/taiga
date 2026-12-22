@@ -93,7 +93,7 @@ impl Regions {
         self.count_real();
         real.into_iter().for_each(|i| self.note_loaded(i));
         for (at, saved) in regions {
-            // An older save has none, and as much is left there as in the rest of the region.
+            // Where it has none, as much is left there as in the rest of the region.
             let Some(here) = self.loaded.get_mut(&at) else { continue };
             for (food, share) in foods.iter().zip(&saved.loaded).filter_map(|(f, share)| Some(((*f)?, share))) {
                 here.set_share(food, *share);

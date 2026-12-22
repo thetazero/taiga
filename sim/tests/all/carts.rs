@@ -66,7 +66,7 @@ fn put_cart(sim: &mut Sim, on: IVec3, full: bool) {
 #[test]
 fn carts_are_made_loaded_pushed_and_saved() {
     let (mut sim, first) = flat();
-    for (item, count) in [("planks", 9), ("stick", 8), ("copper ingot", 2)] {
+    for (item, count) in [("spruce planks", 9), ("stick", 8), ("copper ingot", 2)] {
         sim.inventory.add(Item::named(item).unwrap(), count);
     }
     sim.inventory.add(Item::Block(Block::Planks), 1);

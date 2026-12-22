@@ -1259,6 +1259,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn barley_is_as_high_as_it_looks() {
+        let stages = [(Block::Barley1, 5.0), (Block::Barley2, 9.0), (Block::Barley3, 14.0), (Block::RipeBarley, 16.0)];
+        for (block, pixels) in stages {
+            let part = parts(block, IVec3::ZERO, |_| Block::Air)[0];
+            let top = 0.9 * pixels / 16.0;
+            assert!(part.min.y == 0.0 && (part.max.y - top).abs() < 0.05, "{block:?}: {part:?}");
+        }
+    }
+
+    #[test]
     fn what_turns_lies_along_its_axis() {
         let size = |block| {
             let part = parts(block, IVec3::ZERO, |_| Block::Air)[0];
