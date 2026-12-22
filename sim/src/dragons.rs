@@ -902,7 +902,7 @@ impl Sim {
         }
     }
 
-    /// In a new world, there's one in each lair. In an older one, those where players were are known already.
+    /// In a new world, there's one in each lair.
     fn settle_dragons(&mut self) {
         // Finding the lairs takes a while, and by then they're known.
         if self.animals.ecology.has_dragons || self.populations.regions().is_none() {
@@ -911,8 +911,8 @@ impl Sim {
         self.animals.ecology.has_dragons = true;
         let (land, time) = (self.world.land.clone(), self.time);
         let Animals { ecology, random, .. } = &mut self.animals;
-        let new = land.lairs().iter().filter(|l| !ecology.knows(l.middle().xz())).copied().collect::<Vec<_>>();
-        ecology.dragons.extend(new.iter().map(|lair| away::dragon_of(lair, random.between(0.6, 1.0), time)));
+        let lairs = land.lairs();
+        ecology.dragons.extend(lairs.iter().map(|lair| away::dragon_of(lair, random.between(0.6, 1.0), time)));
     }
 
     /// Let time pass for those that no player could see, and let others think about where to hunt.
@@ -934,7 +934,7 @@ impl Sim {
         };
         for i in 0..away.len() {
             if away[i].lair.is_none() {
-                // As from an older world.
+                // It hasn't found one yet.
                 let at = away[i].pos.xz();
                 away[i].lair = Some(
                     land.lair_near(at, 2.0 * RANGE)

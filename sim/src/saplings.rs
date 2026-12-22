@@ -183,17 +183,6 @@ impl Growing {
         Self { ground, species, stage: Stage::Sapling, age: 0.0, height: 0, most: 0 }
     }
 
-    /// With the height that one from an old save has, which didn't always say so.
-    pub(crate) fn measured(self, seed: u32) -> Self {
-        let height = match self.stage {
-            Stage::Sapling => 0,
-            _ if self.height > 0 => self.height,
-            Stage::Young => self.young_height(seed),
-            Stage::Full => self.highest(seed),
-        };
-        Self { height, ..self }
-    }
-
     /// The tree that it is, unless it's a sapling.
     fn tree(&self) -> Option<Tree> {
         if self.stage == Stage::Sapling {

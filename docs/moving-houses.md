@@ -4,18 +4,6 @@ A world is a `.taiga` file, which keeps its land when world generation changes. 
 
 `taiga` below is `cargo run --release --`.
 
-## Older saves
-
-A `.txt` file with a `.land` file next to it has its land too: copy both. One without is only a seed and what the player changed, so the land moves under their house if world generation has changed since. Also if the save is from before there were `.land` files, and was opened since: that file has land of then, so leave it out of the copy.
-
-For those, generate the land with the last version it was played on. World generation is what's in `sim/src/chunk_manager/generator.rs`, `sim/src/generate.rs` and the modules it uses, like `rivers.rs`, `noise.rs` and `caves.rs`: look at when the file was changed, and at `git log` for those files.
-
-```
-tools/old-land.sh COMMIT SAVE land.txt
-```
-
-Then save the world anew, with an empty script, and go on with that: `taiga edit --save SAVE --land land.txt --script empty.txt --out old.taiga`. If the house floats or is buried in screenshots of it, that's the wrong land, so try another commit.
-
 ## 1. Look
 
 `players` lists everyone who ever played there, where they are, and what they have. `find crate`, `find chest`, `find door` or `find bed` tell where houses are. `who` tells the seed and the date.

@@ -57,8 +57,6 @@ pub struct Options {
     eye: Option<glam::Vec3>,
     /// The game to load.
     save: Option<String>,
-    /// The land that it's on, if it's from an older version: what `tools/old-land.sh` wrote.
-    land: Option<String>,
     hour: Option<f32>,
     /// Seconds to let pass first.
     wait: Option<f32>,
@@ -258,7 +256,6 @@ impl Options {
                 "--up" => options.up = Some(value.parse().ok()?),
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
-                "--land" => options.land = Some(value.clone()),
                 "--eye" => options.eye = Some(numbers::<f32, 3>(value)?.into()),
                 "--flock" => options.flock = Some(numbers::<f32, 3>(value)?.into()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
@@ -762,7 +759,7 @@ pub fn take(options: &mut Options) {
         return take_globe(&options.file, menu, (width, height), seed, options.look, options.globe_far);
     }
     let mut sim = match &options.save {
-        Some(file) => crate::edit::open(file, options.land.as_deref()).expect("couldn't load the save"),
+        Some(file) => crate::edit::open(file).expect("couldn't load the save"),
         None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
     };
     if let Some([x, z, reach]) = options.clear {

@@ -173,11 +173,7 @@ fn animals_eat_berries_off_bushes_by_the_house() {
 }
 
 #[test]
-fn what_older_worlds_have_is_still_known() {
-    assert_eq!(Block::named("berry bush"), Some(Block::RipeBlueberryBush));
-    assert_eq!(Block::named("bare bush"), Some(Block::BlueberryBush));
-    assert_eq!(Item::named("berries"), Some(common::BERRIES));
-    assert_eq!(Item::named("dried berries"), Some(common::DRIED_BERRIES));
+fn berries_are_known_by_name() {
     for item in Berry::ALL.into_iter().flat_map(|b| [Item::Berries(b), Item::DriedBerries(b)]) {
         assert_eq!(Item::named(item.name()), Some(item));
     }

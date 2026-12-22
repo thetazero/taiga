@@ -166,7 +166,7 @@ fn woods_hold_themselves_in_check() {
     sim.time += 3.0 * YEAR;
     let mut save = sim.save();
     for pos in chunks {
-        save.chunks.entry((pos.x, pos.z)).or_default().tended = Some(0);
+        save.chunks.entry((pos.x, pos.z)).or_default().trees_at = Some(0);
     }
     let mut sim = common::load(&save, 5).unwrap();
     sim.animals.spawning = false;

@@ -1072,31 +1072,6 @@ impl Block {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        // From before there were kinds of berries.
-        let name = match name {
-            "berry bush" => Block::RipeBlueberryBush.name(),
-            "bare bush" => Block::BlueberryBush.name(),
-            // From when walking packed snow.
-            _ if let Some(layers) = name.strip_suffix(" packed snow layers") => {
-                return layers.parse().ok().filter(|n| (1..8).contains(n)).map(Block::of_snow);
-            }
-            // And of rails.
-            "rails" => Block::Rails.name(),
-            "rails along x" => Block::RailsX.name(),
-            // And of planks, and what's made of them.
-            "planks" => Block::Planks.name(),
-            "stairs" => Block::Stairs.name(),
-            "slab" => Block::Slab.name(),
-            "fence" => Block::Fence.name(),
-            "fence gate" => Block::Gate.name(),
-            "door" => Block::Door.name(),
-            "crate" => Block::Crate.name(),
-            "chest" => Block::Chest.name(),
-            "rawhide window" => Block::Window.name(),
-            "rack" => Block::Rack.name(),
-            "ladder" => Block::Ladder.name(),
-            _ => name,
-        };
         Self::ALL.iter().copied().find(|b| b.name() == name)
     }
 
@@ -1689,13 +1664,6 @@ impl Block {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn planks_from_before_there_were_kinds_are_of_spruce() {
-        assert_eq!(Block::named("planks"), Some(Block::Planks));
-        assert_eq!(Block::named("3 packed snow layers"), Some(Block::Snow3));
-        assert_eq!(Block::named("packed snow"), Some(Block::PackedSnow));
-    }
 
     #[test]
     fn daylight_gets_by_what_is_clear_or_thin_and_not_through_roofs() {

@@ -713,15 +713,14 @@ impl Sim {
         }
     }
 
-    /// Once a world is loaded: what goes in chunks that there aren't yet, or that don't have it yet as they're from an old
-    /// save.
-    pub(crate) fn show_lodges_loaded(&mut self, old: &HashSet<ChunkPos>) {
+    /// Once a world is loaded: what goes in chunks that there aren't yet.
+    pub(crate) fn show_lodges_loaded(&mut self) {
         let lodges = &mut self.animals.ecology.lodges;
         lodges.dirty.clear();
         let felled = lodges.felled();
         for lodge in &mut lodges.all {
             lodge.shown = None;
-            self.world.show_lodge(lodge, &felled, |world, pos| old.contains(&pos) || !world.chunks.exists(&pos));
+            self.world.show_lodge(lodge, &felled, |world, pos| !world.chunks.exists(&pos));
         }
     }
 

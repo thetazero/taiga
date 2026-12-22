@@ -3,14 +3,13 @@
 To try something out, like a bridge to walk on or a cabin to spend the night in, to see what's in a world, or to bring things from one to another, write a script, and don't change any code for it. `taiga` below is `cargo run --release --`, or `target/release/taiga` if that's built.
 
 ```
-taiga edit (--save FILE [--land FILE] | --seed SEED) --script FILE [--out NEW] [--player ID]
+taiga edit (--save FILE | --seed SEED) --script FILE [--out NEW] [--player ID]
 taiga play NEW
 ```
 
 - `--save` is the world to start from, which isn't changed. `--seed` is for a new one.
 - `NEW` mustn't exist yet, and ends in `.taiga`. Without `--out`, nothing is saved: that's for looking around.
 - The player is whoever plays on this computer. For someone else, give their `--player`, which `players` lists.
-- `--land` is only for old `.txt` saves: see `docs/moving-houses.md`.
 - If anything in the script is wrong, it says which lines are, and saves nothing.
 
 Don't write to the folder that the game has its own worlds in, unless the user asks for that.
