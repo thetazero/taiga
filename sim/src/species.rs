@@ -383,7 +383,6 @@ const GOOSE: Species = Species {
     needs: 3.75,
     young: hatched(Site::Shore, 0.25),
     lives: 12.0,
-    stands: -15.0,
     ..USUAL
 };
 

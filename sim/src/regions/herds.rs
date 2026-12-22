@@ -1,6 +1,6 @@
 //! Deer and geese live in herds. A herd is a size and a yearly route: it goes out along it in autumn, and back later. They
-//! go south until spring, geese farther and over water. Where a herd is on a day, it counts as that region's deer, so it
-//! eats and is hunted there. Its size stays with it.
+//! go south until spring. Geese also go over water, and as far as it takes to where it's warm enough for them. Where a herd
+//! is on a day, it counts as that region's deer, so it eats and is hunted there. Its size stays with it.
 //! Where it stays, it moves on once there's too little left to live on, or too many hunters.
 //!
 //! In its region, a herd is around one chunk, its spot, and goes to another each day. That's where those of it that load are,
@@ -18,9 +18,11 @@ use glam::Vec2;
 /// How a kind goes in herds.
 struct Habits {
     kind: usize,
-    /// How many regions from its summer place a herd goes, how many it goes in a day, and on which days of the year it
+    /// How many regions from its summer place a herd goes at most, how much warmer than at the start of the world it has to
+    /// be for it to stop before that, in degrees, how many regions it goes in a day, and on which days of the year it
     /// leaves.
     long: usize,
+    warm: Option<f32>,
     a_day: usize,
     leaves: usize,
     returns: usize,
@@ -32,8 +34,28 @@ struct Habits {
 }
 
 const ALL_HABITS: [Habits; 2] = [
-    Habits { kind: DEER, long: 10, a_day: 2, leaves: 5, returns: 19, splits: 300.0, merges: 50.0, room: 5100 },
-    Habits { kind: GOOSE, long: 20, a_day: 5, leaves: 5, returns: 19, splits: 200.0, merges: 30.0, room: 4100 },
+    Habits {
+        kind: DEER,
+        long: 10,
+        warm: None,
+        a_day: 2,
+        leaves: 5,
+        returns: 19,
+        splits: 300.0,
+        merges: 50.0,
+        room: 5100,
+    },
+    Habits {
+        kind: GOOSE,
+        long: 100,
+        warm: Some(12.0),
+        a_day: 16,
+        leaves: 5,
+        returns: 19,
+        splits: 200.0,
+        merges: 30.0,
+        room: 4100,
+    },
 ];
 /// By how many regions its summer place moves in a year, at most.
 const DRIFTS: usize = 2;
@@ -43,6 +65,8 @@ const GATHERS: i32 = 2;
 const BORDER: f32 = ((GATHERS + 1) * SIZE * 2) as f32;
 /// The best of how many chunks is a herd's next spot.
 const LOOKS: usize = 4;
+/// How likely a herd stays in each region that's warm enough for it. Others go on, or all would be at the edge of those.
+const STAYS: f32 = 0.2;
 /// How often it goes to one that's no nearer to where it's headed.
 const ASIDE: f32 = 0.25;
 
@@ -223,11 +247,20 @@ impl Regions {
         warm(to) - warm(from)
     }
 
+    /// Whether herds of a kind go on from a region in autumn because it isn't warm enough there. Those that go only so far
+    /// always do.
+    fn is_cold(&self, kind: usize, region: u32) -> bool {
+        habits(kind).warm.is_none_or(|warm| warmth(self.all[region as usize].row()) < warm)
+    }
+
     /// A way to where a kind goes in autumn from a region, at random.
     fn find_route(&mut self, kind: usize, from: u32) -> Vec<u32> {
         let mut route = vec![from];
         while route.len() <= habits(kind).long {
             let here = route[route.len() - 1];
+            if !self.is_cold(kind, here) && self.random.next() < STAYS {
+                break;
+            }
             let new = self.all[here as usize].ways(kind).iter().map(|b| b.0).filter(|to| !route.contains(to));
             let (on, others): (Vec<_>, Vec<_>) = new.partition(|&to| self.nearer(to, here) > 0.0);
             let aside: Vec<_> = others.into_iter().filter(|&to| self.nearer(to, here) == 0.0).collect();
@@ -284,7 +317,7 @@ impl Regions {
             self.herds[i].along += 1;
         } else if !out && herd.along > 0 {
             self.herds[i].along -= 1;
-        } else if let Some(to) = self.better(herd.kind, herd.at()) {
+        } else if let Some(to) = self.better(herd.kind, herd.at(), out) {
             let herd = &mut self.herds[i];
             // In summer that's where it leaves from. In winter it has to find its way back, but not in circles.
             herd.route.truncate(if out { herd.route.iter().position(|r| *r == to).unwrap_or(last + 1) } else { 0 });
@@ -294,9 +327,13 @@ impl Regions {
     }
 
     /// Which region beside this one is the best for a kind, if there'd be fewer of them each day here and it's better there.
-    fn better(&self, kind: usize, here: usize) -> Option<u32> {
+    /// In `winter`, those that went to where it's warm stay where it is.
+    fn better(&self, kind: usize, here: usize, winter: bool) -> Option<u32> {
         let good = |r: u32| self.whole(r as usize).good(kind);
-        let best = self.all[here].ways(kind).iter().map(|b| b.0).max_by(|a, b| good(*a).total_cmp(&good(*b)))?;
+        let stays_warm = winter && !self.is_cold(kind, here as u32);
+        let near = self.all[here].ways(kind).iter().map(|b| b.0);
+        let near = near.filter(|to| !(stays_warm && self.is_cold(kind, *to)));
+        let best = near.max_by(|a, b| good(*a).total_cmp(&good(*b)))?;
         let here = good(here as u32);
         (here < 0.0 && good(best) > here).then_some(best)
     }
@@ -415,20 +452,41 @@ mod tests {
     }
 
     #[test]
+    fn geese_from_the_far_north_get_to_where_its_warm_before_winter_and_back() {
+        let mut world = GOOD_LAND.clone();
+        let warm = |world: &Regions| warmth(world.all[world.herds[0].at()].row());
+        let winter = (crate::climate::WINTER / crate::DAY) as usize;
+        let north = (0..world.all.len()).find(|&i| warmth(world.all[i].row()) < -17.0).unwrap();
+        world.add_herd(GOOSE, north as u32, 100.0);
+        world.count_herds();
+        for day in 0..=habits(GOOSE).leaves {
+            (world.day = day, world.move_herds());
+        }
+        for day in habits(GOOSE).leaves + 1..YEAR_DAYS {
+            (world.day = day, world.move_herds());
+            if (winter..habits(GOOSE).returns).contains(&day) {
+                assert!(warm(&world) >= habits(GOOSE).warm.unwrap(), "{day}: {}", warm(&world));
+            }
+        }
+        (world.day = 0, world.move_herds());
+        assert!(warm(&world) < -15.0);
+    }
+
+    #[test]
     fn a_herd_moves_on_from_where_theres_too_little_to_eat_or_too_many_wolves() {
         let mut world = strip(10.0);
-        assert_eq!(world.better(DEER, 500), None);
+        assert_eq!(world.better(DEER, 500, true), None);
         world.all[500].has[GRASS] = 0.0;
         world.all[500].has[TWIGS] = 0.0;
         world.all[400].has[GRASS] *= 0.8;
-        assert_eq!(world.better(DEER, 500), Some(600));
+        assert_eq!(world.better(DEER, 500, true), Some(600));
         (world.herds[0].route, world.herds[0].along) = (vec![300, 400, 500], 2);
         world.step(0, true);
         assert_eq!(world.herds[0].route, [300, 400, 500, 600]);
         world.all[300].set_count(WOLF, 1000.0);
-        assert!(world.better(DEER, 300).is_some());
+        assert!(world.better(DEER, 300, true).is_some());
         world.all[300].set_count(WOLF, 0.0);
-        assert!(world.better(DEER, 300).is_none());
+        assert!(world.better(DEER, 300, true).is_none());
         // It doesn't go in circles.
         for food in [GRASS, TWIGS] {
             world.all[600].has[food] = 0.0;
