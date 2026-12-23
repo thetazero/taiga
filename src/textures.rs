@@ -395,7 +395,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         block if block.ice_layers().is_some() => ThickIce,
         Block::Stone | Block::Mill | Block::StoneChest | Block::StoneCrate => Stone,
         Block::Granite => Granite,
-        Block::Slate => Slate,
+        Block::Slate | Block::Trap | Block::SetTrap => Slate,
         Block::Limestone => Limestone,
         Block::Gravel => Gravel,
         Block::Dirt | Block::Mound | Block::LooseDirt => Dirt,
@@ -1013,6 +1013,10 @@ const ICONS: &[(Item, [&str; 8])] = &[
     (Item::Cabbage, ["  YYYY  ", " YCCCCY ", "YCCYCCCY", "YCYCCYCY", "YCCCYCCY", "YYCCCCYY", " YYYYYY ", ""]),
     (Item::Sauerkraut, ["", "", "", "   cC   ", "  cCcWc ", " CccCcCc", "cCWccCcc", " cCccCc "]),
     (Item::UnfiredPot, ["", "  9999  ", "   88   ", "  8888  ", " 888889 ", " 888889 ", "  8899  ", ""]),
+    (
+        Item::Block(Block::Trap),
+        ["", "      SS", "    SSSs", "  SSSsM ", "SSSss M ", "sss r M ", "   rR M ", "   r  M "],
+    ),
     (Item::Block(Block::Pot), ["", "  HkkH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (Item::Milk(Vessel::Pot), ["", "  HWWH  ", "   HH   ", "  HHHh  ", " HMHHHh ", " HHHHhh ", "  HHhh  ", ""]),
     (

@@ -39,6 +39,8 @@ pub fn paint(sim: &Sim, lights: &Lights, eye: Point) -> Vec<Vertex> {
             fill_cast(&mut out, stored, p, lit(p));
         } else if sim.world.at(p) == Some(Block::Pot) {
             // Its lid is on.
+        } else if sim.world.at(p).is_some_and(Block::is_trap) {
+            bait(&mut out, stored, p, lit(p));
         } else if sim.world.at(p) == Some(Block::Mill) {
             strew(&mut out, stored, p, lit(p));
         } else if sim.world.at(above) == Some(Block::Air) {
@@ -125,6 +127,16 @@ fn hang(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, along_x: bool, lit: Li
         let (half, top) = (Vec3::new(0.012, 0.0, 0.012), Vec3::Y * BAR);
         add_box(out, Vec3::Y * HUNG_AT - half, top + half, textures::STRAW, lit, |v| at + v);
     }
+}
+
+/// The piece of food that lies under the stone of a trap.
+fn bait(out: &mut Vec<Vertex>, stored: &Stored, p: IVec3, lit: Lit) {
+    let item = if stored.pile.rotten() > 0 { stored.item.gone_bad() } else { stored.item };
+    let model = Model::of(item);
+    let turn = Mat3::from_rotation_y(hash01(0xBA17, p.x * 31 + p.y, p.z) * TAU) * Mat3::from_rotation_x(-FRAC_PI_2);
+    let scale = Vec3::new(0.34, 0.34, 0.07 / model.size.z);
+    let at = p.as_vec3() + Vec3::new(0.5, 0.04, 0.5);
+    model.paint(out, lit, |v| at + turn * (v * scale));
 }
 
 /// Grain on the lower stone of a mill, around the upper one, and the flour it becomes.

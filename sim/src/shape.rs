@@ -1,15 +1,15 @@
 //! How much of its cell each block fills, to the eye: what's drawn, outlined and pointed at.
 
 use crate::FLAT_SIDES;
-use crate::block::{AXLE, Bed, Stairs, Torch, Turner};
+use crate::block::{AXLE, Bed, Stairs, Torch, Turner, WAYS};
 use crate::chairs::SEAT;
 use crate::driving::driven_from;
-use crate::noise::place_hash01;
+use crate::noise::{place_hash, place_hash01};
 use crate::rails::{RAIL, Route, Track};
 use crate::torches::TorchKind;
 use crate::{Berry, Block, Bush, World};
 use glam::{IVec3, Mat3, Vec2, Vec3};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_PI_2, TAU};
 
 /// A box, from corner to corner. From the corner of its cell, unless it says otherwise.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -148,6 +148,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
+        _ if block.is_trap() => vec![around_trap(&trap(block == Block::SetTrap, at, next))],
         _ if let Some(axis) = block.rails() => rails(&Track::new(axis, next)),
         Block::Rug => rug(next),
         _ if block.is_animal_bed() => {
@@ -1224,6 +1225,58 @@ pub fn fire_pieces(at: IVec3) -> Vec<FirePiece> {
         }
     });
     stones.chain(logs).collect()
+}
+
+/// How long the stone of a trap is, how wide and how thick, and how far its end is up while it's set, in radians.
+const TRAP_STONE: Vec3 = Vec3::new(0.76, 0.1, 0.7);
+const TRAP_OPENS: f32 = 0.6;
+/// How thick its stick is.
+const TRAP_STICK: f32 = 0.05;
+
+/// The stone of a trap, and its stick: under the end that's up while it's set, or else beside it. It opens to a side where
+/// nothing is in the way, if there's one.
+pub fn trap(is_set: bool, at: IVec3, next: impl Fn(IVec3) -> Block) -> [Beam; 2] {
+    let first = place_hash(0x72A9, at.x, at.z) as usize;
+    let sides = (0..WAYS.len()).map(|i| WAYS[(first + i) % WAYS.len()]);
+    let open = sides.clone().find(|&way| !next(way).is_solid()).unwrap_or(WAYS[first % WAYS.len()]).as_vec3();
+    // Its x is towards the open side.
+    let turn = Mat3::from_cols(open, Vec3::Y, open.cross(Vec3::Y));
+    let from_middle = |v: Vec3| Vec3::new(0.5, 0.0, 0.5) + turn * v;
+    let stone = TRAP_STONE / 2.0;
+    let stick = |length: f32| Vec3::new(TRAP_STICK, length, TRAP_STICK) / 2.0;
+    let beam = |middle: Vec3, half: Vec3, tilt: Mat3| Beam { middle, half, turn: turn * tilt, is_rail: false };
+    if !is_set {
+        // Not at the edge, where the sides of snow are.
+        let lies = from_middle(Vec3::new(0.0, TRAP_STICK / 2.0, 0.42));
+        return [
+            beam(from_middle(Vec3::Y * stone.y), stone, Mat3::IDENTITY),
+            beam(lies, stick(0.5), Mat3::from_rotation_z(FRAC_PI_2)),
+        ];
+    }
+    let tilt = Mat3::from_rotation_z(TRAP_OPENS);
+    // It stands on its lower edge.
+    let hinge = Vec3::new(-stone.x, 0.0, 0.0);
+    let middle = hinge + tilt * Vec3::new(stone.x, stone.y, 0.0);
+    let out = 0.62;
+    let foot = hinge + Vec3::X * out * TRAP_OPENS.cos();
+    let high = out * TRAP_OPENS.sin();
+    [
+        beam(from_middle(middle), stone, tilt),
+        beam(from_middle(foot + Vec3::Y * high / 2.0), stick(high), Mat3::IDENTITY),
+    ]
+}
+
+/// All of it.
+fn around_trap(beams: &[Beam]) -> Part {
+    let corners = beams.iter().flat_map(|beam| {
+        let corner = |i: usize| {
+            let side = |bit: usize| if i & bit > 0 { 1.0 } else { -1.0 };
+            beam.middle + beam.turn * (beam.half * Vec3::new(side(1), side(2), side(4)))
+        };
+        (0..8).map(corner)
+    });
+    let (min, max) = corners.fold((Vec3::MAX, Vec3::MIN), |(min, max), p| (min.min(p), max.max(p)));
+    Part::new(min.max(Vec3::ZERO), max)
 }
 
 /// The ring, and what sticks out of it.

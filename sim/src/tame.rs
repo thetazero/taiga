@@ -211,7 +211,9 @@ impl Sim {
             return Some(Vec3::ZERO);
         }
         let middle = |p: IVec3| p.as_vec3() + 0.5;
-        let holds = |p: &IVec3| self.crates.get(p).is_some_and(|s| kind.likes(s.item));
+        // Not out of a trap, where only small ones fit.
+        let is_trap = |p: &IVec3| self.world.at(*p).is_some_and(Block::is_trap);
+        let holds = |p: &IVec3| self.crates.get(p).is_some_and(|s| kind.likes(s.item)) && !is_trap(p);
         let stores = || self.crates.keys().copied().filter(holds);
         let nearest = stores().filter(|p| in_reach(middle(*p).into()));
         let nearest = nearest.min_by(|a, b| far(middle(*a).into()).total_cmp(&far(middle(*b).into())));

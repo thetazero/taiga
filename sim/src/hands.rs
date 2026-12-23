@@ -401,6 +401,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         _ if block.rails().is_some() || block.is_ladder() || block == Block::Rug || block.is_animal_bed() => {
             (0.4, None)
         }
+        _ if block.is_trap() => (0.4, None),
         _ if block.is_plant() || block.torch().is_some() => (0.05, None),
         _ => (0.8, Some((Tool::Shovel, 0.25))),
     }
@@ -993,6 +994,9 @@ impl Sim {
                 if on_it.is_small_bed() {
                     self.lose_eggs(above);
                 }
+                if on_it.is_trap() {
+                    self.spill(above);
+                }
                 self.world.set(above, Block::Air);
                 self.fires.remove(&above);
             }
@@ -1398,7 +1402,7 @@ impl Sim {
             return if self.is_occupied(p, whole) { Vec::new() } else { vec![(p, whole)] };
         }
         let in_water = self.world.at(pos).is_some_and(Block::is_water);
-        let on_floor = || !in_water && self.world.at(pos - IVec3::Y).is_some_and(Block::is_level);
+        let on_floor = || !in_water && self.world.at(pos - IVec3::Y).is_some_and(|under| block.lies_on(under));
         match block {
             _ if block.is_ladder() => return self.placed_ladder(block, target, pos).into_iter().collect(),
             _ if !self.has_room(pos) => return Vec::new(),

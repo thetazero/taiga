@@ -162,6 +162,12 @@ impl Sown {
 }
 
 impl Item {
+    /// Whether it's food that comes from a crop, also dried.
+    pub(crate) fn is_from_crop(self) -> bool {
+        let is_harvested = Sown::FIELD.into_iter().any(|s| s.harvest().iter().any(|(item, _)| *item == self));
+        self.keeps().is_some() && (is_harvested || self.sows().is_some())
+    }
+
     /// What grows if it's sown on tilled soil.
     pub fn sows(self) -> Option<Sown> {
         match self {

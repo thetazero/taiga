@@ -1572,6 +1572,11 @@ const SIMPLE: &[Recipe] = &[
     Recipe { group: Group::Tools, makes: (Item::Rock, 1), needs: &[(One(Item::Block(Block::Gravel)), 1)] },
     Recipe {
         group: Group::Tools,
+        makes: (Item::Block(Block::Trap), 1),
+        needs: &[(Any(&STONES), 1), (One(Item::Stick), 2)],
+    },
+    Recipe {
+        group: Group::Tools,
         makes: (Item::Hatchet, 1),
         needs: &[(One(Item::Stick), 2), (One(Item::Fiber), 3), (One(Item::Rock), 2)],
     },

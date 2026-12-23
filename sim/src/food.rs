@@ -27,6 +27,8 @@ pub(crate) const ARMFUL: u32 = 8;
 pub const MILL_HOLDS: u32 = 20;
 /// How many ingots a cast makes at a time.
 pub const CAST_HOLDS: u32 = 4;
+/// How many pieces of bait go in a trap.
+const TRAP_HOLDS: u32 = 1;
 /// How warm what's put in one is, in degrees, and about how many seconds it takes to get as warm as the air.
 const COLD: f32 = 0.0;
 const WARMS: f32 = 10.0;
@@ -147,6 +149,7 @@ impl Item {
             Some(Block::Cast) => self.melts_into().is_some() || self == Item::Charcoal,
             Some(Block::Pot) => self.chars_into().is_some(),
             Some(Block::Mill) => self.is_grain() && is_driven,
+            Some(block) if block.is_trap() => self.baits_traps(),
             _ => true,
         }
     }
@@ -318,7 +321,7 @@ impl Pile {
     }
 }
 
-/// What's in a crate, a cast, a pot or a mill, or on a rack: one kind of thing, but for charcoal.
+/// What's in a crate, a cast, a pot, a mill or a trap, or on a rack: one kind of thing, but for charcoal.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Stored {
     pub item: Item,
@@ -346,7 +349,7 @@ pub struct Stored {
 /// What things are stored in.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub(crate) enum Holder {
-    /// A crate, a rack, a cast, a pot or a mill.
+    /// A crate, a rack, a cast, a pot, a mill or a trap.
     Block(IVec3),
     /// Which crate on which sled.
     Sled(usize, usize),
@@ -448,6 +451,7 @@ impl Stored {
             Some(Block::Cast) => CAST_HOLDS,
             Some(Block::Pot) => POT_HOLDS,
             Some(Block::Mill) => MILL_HOLDS,
+            Some(block) if block.is_trap() => TRAP_HOLDS,
             _ => {
                 let holds = block.map_or(CRATE_HOLDS, Block::capacity);
                 // Not one less for rounding.
@@ -594,6 +598,8 @@ pub(crate) fn temperature(
 
 impl Sim {
     pub(crate) fn spoil_food(&mut self, dt: f32) {
+        // What was in something that just broke isn't lost.
+        self.drop_broken();
         self.spoil_chests(dt);
         self.each(|sim| sim.inventory.spoil(sim.heat.air(), dt));
         let weather = self.weather();
@@ -694,7 +700,8 @@ impl Sim {
         }
     }
 
-    /// Put what's in hand in a crate, a cast, a pot or a mill, or on a rack. Returns whether it's for that, even if it's full.
+    /// Put what's in hand in a crate, a cast, a pot, a mill or a trap, or on a rack. Returns whether it's for that, even if
+    /// it's full.
     pub(crate) fn store(&mut self, holder: Holder) -> bool {
         // Sleds and boats have crates.
         let block = if let Holder::Block(p) = holder { self.world.at(p).map(Block::in_spruce) } else { None };
@@ -704,6 +711,7 @@ impl Sim {
         if let Some(stored) = stored {
             self.put_stored(holder, stored);
         }
+        self.set_trap(holder);
         is_for_it
     }
 
@@ -733,10 +741,10 @@ impl Sim {
         }
     }
 
-    /// Some food in a crate or on a rack that rats can get at.
+    /// Some food in a crate or on a rack that rats can get at. What's in a trap isn't: see `traps`.
     pub(crate) fn stored_feeds_rats(&self, p: IVec3) -> Option<Item> {
         let food = self.crates.get(&p).map(|s| s.item).filter(|item| item.keeps().is_some())?;
-        (!self.world.at(p).is_some_and(Block::is_stone_store)).then_some(food)
+        (!self.world.at(p).is_some_and(|b| b.is_stone_store() || b.is_trap())).then_some(food)
     }
 
     /// Remove a piece of what's in a crate or on a rack, the oldest.
@@ -749,6 +757,7 @@ impl Sim {
         if let Some(mut stored) = self.take_all(holder) {
             stored.pile.take(1);
             self.put_stored(holder, stored);
+            self.set_trap(holder);
         }
     }
 
@@ -764,6 +773,7 @@ impl Sim {
         let taken = stored.pile.take(stored.pile.rotten().saturating_add(count));
         let (item, worn) = (stored.item, stored.take_wear());
         self.put_stored(holder, stored);
+        self.set_trap(holder);
         for batch in taken {
             let becomes = if item.keeps().is_some() && batch.rot >= 1.0 { item.gone_bad() } else { item };
             if !self.inventory.pick_up(becomes, batch, worn) {

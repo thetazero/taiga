@@ -56,6 +56,7 @@ mod swinging;
 mod tame;
 mod torches;
 mod trains;
+mod traps;
 mod trees;
 mod turning;
 mod waiting;

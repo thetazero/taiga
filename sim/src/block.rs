@@ -718,6 +718,9 @@ blocks! {
     StoneChest = "stone chest",
     /// The same, for a crate.
     StoneCrate = "stone crate",
+    /// For small animals. What's in it is in `Sim::crates`, and while there's something, it's a `SetTrap`: see `traps`.
+    Trap = "trap",
+    SetTrap = "set trap",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1055,6 +1058,7 @@ impl Block {
                 Torch { lit: false, on: IVec3::NEG_Y, ..torch }.block().unwrap_or(self)
             }
             None if self.is_beehive() => Block::Beehive,
+            None if self.is_trap() => Block::Trap,
             None => self,
         }
     }
@@ -1114,6 +1118,7 @@ impl Block {
             || self.rails().is_some()
             || self == Block::Rug
             || self.is_animal_bed()
+            || self.is_trap()
             || self.is_ladder()
             || self.is_plant()
             || self.is_thin_snow())
@@ -1347,7 +1352,7 @@ impl Block {
     /// Whether things can be put in or on it: in a mill, only while an axle drives it.
     pub fn holds_things(self) -> bool {
         use Block::*;
-        matches!(self.in_spruce(), Rack | Cast | Pot | Mill) || self.is_crate() || self.is_chest()
+        matches!(self.in_spruce(), Rack | Cast | Pot | Mill) || self.is_crate() || self.is_chest() || self.is_trap()
     }
 
     /// Whether it holds a lot of one kind of thing, which is in `Sim::crates`.
@@ -1444,7 +1449,13 @@ impl Block {
 
     /// Whether it only lies on a floor, which has to be level, and comes off when that's gone.
     pub(crate) fn needs_floor(self) -> bool {
-        self.is_campfire() || self.rails().is_some() || self == Block::Rug || self.is_animal_bed()
+        self.is_campfire() || self.rails().is_some() || self == Block::Rug || self.is_animal_bed() || self.is_trap()
+    }
+
+    /// Whether something that needs a floor can be put on this one. A trap can't on loose snow, which gets lower: nothing
+    /// would get to the bait anymore.
+    pub(crate) fn lies_on(self, floor: Block) -> bool {
+        floor.is_level() && !(self.is_trap() && floor == Block::Snow)
     }
 
     /// Whether it's made by cave spiders.
@@ -1570,6 +1581,7 @@ impl Block {
             || self.rails().is_some()
             || self == Block::Rug
             || self.is_animal_bed()
+            || self.is_trap()
             || self.turner().is_some()
             || self.is_ladder()
             || self.shelf().is_some()
