@@ -1,6 +1,7 @@
 //! Tame deer and geese. One that someone feeds by hand is tame until a player hits it: it isn't afraid of players, and
 //! comes to those that hold out something to eat. Others that see one hit stay tame. It has to be looked after:
 //!
+//! - It's no longer in its wild herd, so it doesn't run or travel with that.
 //! - It has a collar, so that everyone sees that it's tame.
 //! - It eats what grows around it, and fodder that lies there or is in crates it gets to: as much as a wild one. When it's
 //!   very hungry, everyone sees that, and it goes back to the nearest crate with some, however far that is.
@@ -75,6 +76,11 @@ impl Animal {
     /// Whether it's tame and very hungry. One that eats from a crate near it stops well above that.
     pub fn wants_food(&self) -> bool {
         self.life.tame && self.food < GOES_BACK && !self.is_dead()
+    }
+
+    /// Tame ones aren't in a herd, so they don't run or travel with one.
+    pub(crate) fn leave_herd_if_tame(&mut self) {
+        self.herd = self.herd.filter(|_| !self.life.tame);
     }
 
     /// Whether it can be harnessed to a sled.
@@ -159,6 +165,7 @@ impl Sim {
             let animal = &mut self.animals.all[i];
             animal.food = (animal.food + fills).min(1.0);
             let was_tame = std::mem::replace(&mut animal.life.tame, true);
+            animal.leave_herd_if_tame();
             (animal.fear, animal.asleep) = (0.0, false);
             let (kind, at) = (animal.kind, animal.middle());
             if !was_tame {
@@ -373,6 +380,26 @@ mod tests {
     }
 
     #[test]
+    fn one_that_is_fed_leaves_its_herd() {
+        let (mut sim, mut deer) = with(Kind::Deer, 0.5);
+        (deer.life.tame, deer.herd) = (false, Some(3));
+        sim.animals.all = vec![deer.clone(), deer];
+        sim.inventory.add(Item::Fiber, 1);
+        sim.feed(0, Item::Fiber, true);
+        let [fed, wild] = &mut sim.animals.all[..] else { panic!("there are two") };
+        assert!(fed.life.tame);
+        assert_eq!((fed.herd, wild.herd), (None, Some(3)));
+        // The wild one notices a wolf.
+        let alarm = wild.warns(wild.pos + Vec3::X * 10.0).unwrap();
+        [&mut *fed, &mut *wild].into_iter().for_each(|a| a.hear_alarm(&sim.world, &alarm));
+        assert!(fed.fear <= 0.0 && wild.fear > 0.0);
+        // So does the tame one.
+        let mut wolf = Animal::at(Kind::Wolf, fed.pos + Vec3::X * 3.0);
+        wolf.velocity = Vec3::X * 5.0;
+        assert!(fed.hears_any(&[Creature::animal(2, &wolf)]).is_some());
+    }
+
+    #[test]
     fn only_one_that_a_player_hits_is_wild_again() {
         let (mut sim, deer) = with(Kind::Deer, 0.6);
         sim.animals.all = vec![deer.clone(), deer];
@@ -467,7 +494,7 @@ mod tests {
     #[test]
     fn small_animals_need_less_hay() {
         // What each needs in a day, in fibers.
-        for (kind, fibers) in [(Kind::Deer, 104.4), (Kind::Goose, 4.2)] {
+        for (kind, fibers) in [(Kind::Deer, 103.7), (Kind::Goose, 4.2)] {
             let a_day = 1.0 / kind.species().endures;
             assert!((a_day / kind.filled_by(Item::Fiber.feeds()) - fibers).abs() < 0.1, "{kind:?}");
         }

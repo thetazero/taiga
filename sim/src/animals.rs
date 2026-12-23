@@ -2470,14 +2470,14 @@ impl Sim {
                 Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, grows: &grows, alone };
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
-            for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
+            for (kind, at, kcal) in std::mem::take(&mut ecology.ate) {
                 match eats_most(kind) {
                     Some(food) if alone && food.is_seen() => {
                         let random = &mut self.animals.random;
                         let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-                        self.world.graze(pos, food, kind.uses_up() * feeds, || random.next());
+                        self.world.graze(pos, food, kind.uses_up() * kcal, || random.next());
                     }
-                    food => self.populations.eaten(kind, at.with_y(0.0), food, feeds),
+                    food => self.populations.eaten(kind, at.with_y(0.0), food, kcal),
                 }
             }
             born.iter().for_each(|new| self.bear(new));
@@ -2531,6 +2531,7 @@ impl Sim {
         };
         young.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
         (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
+        young.leave_herd_if_tame();
         if !life.tame {
             let why = if kind.nests().is_some() { Why::Hatched } else { Why::Born };
             self.animals.ecology.tally.note(kind, why);
