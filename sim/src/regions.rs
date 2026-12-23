@@ -7,7 +7,8 @@
 //! What's in a region works like springs. There's one number for each food source, in kcal, and one for each kind of animal:
 //!
 //! - eaten = how well it eats that × how much of that there is per chunk × how many eat it, but no more than they can
-//! - animals change by: how much of it they keep × kcal eaten / kcal in one − how fast they die without food − those that are eaten
+//! - animals change by: how much of it they keep × kcal eaten / kcal in one − how fast they die without food, which is faster
+//!   the colder it is, by as much as real ones use up more food: see `cold` − those that are eaten
 //!   − those that freeze, below the same temperature as real ones: see `cold`
 //! - food sources change by: growth × (1 − how full they are) − what's eaten
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
@@ -88,6 +89,8 @@ pub struct Region {
     waters: Vec<u32>,
     /// How many of its chunks are loaded, so that what's in them is real and none of these numbers: see `real`.
     real: u32,
+    /// How many times as much food each kind uses up as where it's warm: see `cold`.
+    burns: [f32; KINDS.len()],
     /// How much each kind likes all others together.
     room: [f32; KINDS.len()],
 }
@@ -133,12 +136,15 @@ struct Tally {
     grew: [f64; KINDS.len()],
     starved: [f64; KINDS.len()],
     froze: [f64; KINDS.len()],
+    /// How many there were in each step, summed up, and the same times how much more food they used in the cold.
+    lived: [f64; KINDS.len()],
+    burnt: [f64; KINDS.len()],
 }
 
 impl Tally {
     fn none() -> Self {
         let none = [0.0; KINDS.len()];
-        Self { ate: vec![[0.0; ALL]; KINDS.len()], grew: none, starved: none, froze: none }
+        Self { ate: vec![[0.0; ALL]; KINDS.len()], grew: none, starved: none, froze: none, lived: none, burnt: none }
     }
 
     fn add(&mut self, other: &Self) {
@@ -147,6 +153,8 @@ impl Tally {
         add(&mut self.grew, &other.grew);
         add(&mut self.starved, &other.starved);
         add(&mut self.froze, &other.froze);
+        add(&mut self.lived, &other.lived);
+        add(&mut self.burnt, &other.burnt);
     }
 
     /// How many of a kind were eaten.
@@ -505,8 +513,9 @@ impl Regions {
     }
 
     /// Let that step pass. What real animals did since it was begun counts too.
-    pub(crate) fn pass_step(&mut self, Passed { time, more }: &Passed) {
-        for (region, more) in self.all.iter_mut().zip(more) {
+    pub(crate) fn pass_step(&mut self, Passed { time, more, burns }: &Passed) {
+        for ((region, more), burns) in self.all.iter_mut().zip(more).zip(burns) {
+            region.burns = *burns;
             // Some that were eaten or left in it may have become real meanwhile.
             region.has.iter_mut().zip(more).for_each(|(has, more)| *has = (*has + more).max(0.0));
             // Or it loaded.
@@ -548,6 +557,8 @@ pub(crate) struct Passed {
     time: f64,
     /// How much more there is of each food source and kind in each region.
     more: Vec<[f32; ALL]>,
+    /// How cold it was, as in `Region`.
+    burns: Vec<[f32; KINDS.len()]>,
 }
 
 impl Step {
@@ -559,7 +570,8 @@ impl Step {
             let is_there = |what: usize| what < FOOD || region.suits(what - FOOD);
             std::array::from_fn(|what| if is_there(what) { region.has[what] - before[what] } else { 0.0 })
         });
-        Passed { time: self.weather.time, more: more.collect() }
+        let burns = self.all.iter().map(|r| r.burns).collect();
+        Passed { time: self.weather.time, more: more.collect(), burns }
     }
 }
 
@@ -575,8 +587,15 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], weather: &Weather) -> Ve
                 let mut tallies = vec![Tally::none(); BANDS];
                 for region in some {
                     let tally = &mut tallies[region.row() / BAND];
+                    let outdoors = weather.outdoors(region.middle().with_y(WATER_LEVEL as f32));
+                    region.burns = std::array::from_fn(|k| real::REAL[k].burns(real::REAL[k].feels_away(outdoors)));
+                    for (k, burns) in region.burns.iter().enumerate() {
+                        let count = f64::from(region.count(k));
+                        tally.lived[k] += count;
+                        tally.burnt[k] += count * f64::from(*burns);
+                    }
                     region.pass(grows[region.row()][day], tally);
-                    region.freeze(weather.outdoors(region.middle().with_y(WATER_LEVEL as f32)), tally);
+                    region.freeze(outdoors, tally);
                 }
                 tallies
             })
@@ -654,6 +673,7 @@ impl Region {
             around: Vec::new(),
             waters: Vec::new(),
             real: 0,
+            burns: [1.0; KINDS.len()],
             room: [0.0; KINDS.len()],
         }
     }
@@ -761,15 +781,20 @@ impl Region {
         KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what) * kcal(what)).sum()
     }
 
+    /// How many of a kind die in a day here if there's no food, of all.
+    fn dies(&self, kind: usize) -> f32 {
+        KINDS[kind].dies * self.burns[kind]
+    }
+
     /// How much of that it eats, 0 to 1: no more than it can.
     fn appetite(&self, kind: usize) -> f32 {
-        (KINDS[kind].eats_at_most() / self.finds(kind).max(f32::MIN_POSITIVE)).min(1.0)
+        (KINDS[kind].eats_at_most(self.burns[kind]) / self.finds(kind).max(f32::MIN_POSITIVE)).min(1.0)
     }
 
     /// How well one of a kind is fed here: how much more of them there'd be in a day for each there is, if none were eaten.
     fn feeds(&self, kind: usize) -> f32 {
-        let ate = self.finds(kind).min(KINDS[kind].eats_at_most());
-        KINDS[kind].keeps * ate / KINDS[kind].kcal - KINDS[kind].dies
+        let ate = self.finds(kind).min(KINDS[kind].eats_at_most(self.burns[kind]));
+        KINDS[kind].keeps * ate / KINDS[kind].kcal - self.dies(kind)
     }
 
     /// How good it is here for a kind: how much more of them there'd be in a day for each there is, even if there are none.
@@ -802,7 +827,7 @@ impl Region {
                 ate += eaten * kcal(what);
                 tally.ate[k][what] += f64::from(eaten * kcal(what));
             }
-            let more = kind.keeps * ate / kind.kcal - many * kind.dies * STEP;
+            let more = kind.keeps * ate / kind.kcal - many * self.dies(k) * STEP;
             self.has[FOOD + k] += more;
             *if more > 0.0 { &mut tally.grew[k] } else { &mut tally.starved[k] } += f64::from(more.abs());
         }
@@ -891,6 +916,23 @@ mod tests {
     }
 
     #[test]
+    fn far_away_they_need_more_food_in_the_cold_too() {
+        let day = |burns: f32, food: f32| {
+            let mut here = region(false);
+            here.burns = [burns; KINDS.len()];
+            here.set_count(DEER, 50.0);
+            here.has[..FOOD].iter_mut().for_each(|has| *has *= food);
+            let before: f32 = here.has[..FOOD].iter().sum();
+            (0..STEPS).for_each(|_| here.pass(0.0, &mut Tally::none()));
+            (here.count(DEER) / 50.0 - 1.0, before - here.has[..FOOD].iter().sum::<f32>())
+        };
+        let (warm, cold) = (day(1.0, 0.0).0, day(1.5, 0.0).0);
+        assert!((cold / warm - 1.5).abs() < 0.02, "without food: {warm} {cold}");
+        let (warm, cold) = (day(1.0, 100.0), day(1.5, 100.0));
+        assert!((warm.0 - cold.0).abs() < 1e-3 && cold.1 > 1.1 * warm.1, "with more than enough: {warm:?} {cold:?}");
+    }
+
+    #[test]
     fn what_became_of_animals_adds_up() {
         let mut here = region(false);
         here.set_count(HARE, 200.0);
@@ -932,7 +974,7 @@ mod tests {
         assert!((grew - KINDS[DEER].grows).abs() < 0.001, "{grew}");
         // The rest is still there.
         let ate = food - here.has[GRASS];
-        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(), "{ate}");
+        assert!(ate > 0.0 && ate < 2.1 * KINDS[DEER].eats_at_most(1.0), "{ate}");
     }
 
     #[test]

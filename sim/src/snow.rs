@@ -1154,7 +1154,7 @@ mod tests {
     }
 
     #[test]
-    fn all_that_changed_since_snow_was_last_logged_is() {
+    fn all_that_changed_since_snow_was_last_logged_is_also_at_edges() {
         let mut world = made::world(1, 2);
         let p = world.prepare(0, 0).floor().as_ivec3();
         let pos = ChunkPos::of_block(p.x, p.z);
@@ -1165,6 +1165,16 @@ mod tests {
         world.note_before_snow(pos);
         world.log_snow();
         assert_eq!(world.log().len(), known + 1);
+        // At the edge of a chunk, it changes how the next one looks too.
+        let edge = p.with_x(pos.x * SIZE + SIZE - 1);
+        world.note_before_snow(pos);
+        world.bury(edge, 2);
+        world.log_snow();
+        assert_eq!(world.log()[known + 1..].iter().map(|c| c.at.x).collect::<Vec<_>>(), [edge.x]);
+        // Not if nothing changes.
+        world.note_before_snow(pos);
+        world.log_snow();
+        assert_eq!(world.log().len(), known + 2);
     }
 
     #[test]

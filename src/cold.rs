@@ -4,7 +4,7 @@
 use taiga_sim::{DAY, Sim, TICK};
 
 /// The player has no frost on them while they're warmer than this.
-const FROSTLESS: f32 = 92.0;
+const FROSTLESS: f32 = 60.0;
 /// Warming up shows only while they're colder than this, so that a little rain doesn't make the screen glow.
 const CHILLED: f32 = 70.0;
 /// Seconds from one breath, or heartbeat, to the next.
@@ -57,8 +57,13 @@ mod tests {
     }
 
     #[test]
+    fn a_slight_chill_brings_no_frost() {
+        assert_eq!(cold(65.0, -5.0, 0.0).frost, 0.0);
+    }
+
+    #[test]
     fn frost_grows_with_the_cold() {
-        let frost: Vec<_> = [90.0, 60.0, 30.0, 1.0, 0.0].map(|w| cold(w, -5.0, 0.0).frost).into();
+        let frost: Vec<_> = [59.0, 40.0, 20.0, 1.0, 0.0].map(|w| cold(w, -5.0, 0.0).frost).into();
         assert!(frost[0] > 0.0 && frost.is_sorted_by(|a, b| a < b), "{frost:?}");
     }
 

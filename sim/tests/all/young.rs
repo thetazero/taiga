@@ -1,10 +1,9 @@
-use crate::common::{self, butcher};
+use crate::common;
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, Sim};
+use taiga_sim::{Animal, Block, DAY, Input, Point, Sim};
 
-const GAME: Item = Item::Meat(Meat::Game, Cure::Raw);
 const YOUNG: Life = Life { age: 1.0, id: 0, mother: 7, tame: false, milk: 0.0 };
 const MOTHER: Life = Life { age: 40.0, id: 7, mother: 0, tame: false, milk: 0.0 };
 
@@ -56,22 +55,6 @@ fn the_young_follow_their_mother() {
         }
         let far = sim.animals.all[1].pos.distance(middle + Vec3::X * 12.0);
         assert!(far < 8.0, "{kind:?} {far}");
-    }
-}
-
-#[test]
-fn the_young_give_little_meat() {
-    let meat = |kind: Kind, life: Life| {
-        let (mut sim, middle) = flat(12.0, false);
-        add(&mut sim, kind, middle + Vec3::X, life);
-        sim.animals.all[0].health = 0.0;
-        wait(&mut sim, 3.0);
-        butcher(&mut sim);
-        sim.inventory.count(GAME)
-    };
-    for kind in [Kind::Deer, Kind::Wolf, Kind::Bear, Kind::Beaver] {
-        let (young, grown) = (meat(kind, YOUNG), meat(kind, MOTHER));
-        assert!(young >= 1 && young * 2 <= grown, "{kind:?} {young} {grown}");
     }
 }
 

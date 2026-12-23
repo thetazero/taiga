@@ -119,15 +119,11 @@ impl Link {
     /// Join a friend's world. Also returns its seed, and how far around players it's loaded.
     pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<(Self, u32, i32), Refusal> {
         let Joined { seed, load_radius, requests, news, thread } = net::join(address, player, password)?;
-        let link = Self {
-            to: Some(To::Far(requests)),
-            is_far: true,
-            unsent: Vec::new(),
-            news,
-            thread: Some(thread),
-            is_lost: false,
-        };
-        Ok((link, seed, load_radius))
+        Ok((Self::of(To::Far(requests), news, Some(thread)), seed, load_radius))
+    }
+
+    fn of(to: To, news: Receiver<News>, thread: Option<JoinHandle<()>>) -> Self {
+        Self { is_far: matches!(to, To::Far(_)), to: Some(to), unsent: Vec::new(), news, thread, is_lost: false }
     }
 
     pub fn is_far(&self) -> bool {
@@ -220,7 +216,7 @@ impl Link {
     pub fn new(is_far: bool) -> (Self, Receiver<Vec<Request>>, Receiver<Heard>, Sender<News>) {
         let ((requests, asked), (here, heard), (told, news)) = (channel(), channel(), channel());
         let to = if is_far { To::Far(requests) } else { To::Here(here) };
-        (Self { to: Some(to), is_far, unsent: Vec::new(), news, thread: None, is_lost: false }, asked, heard, told)
+        (Self::of(to, news, None), asked, heard, told)
     }
 }
 
@@ -259,14 +255,7 @@ pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<
         }
     };
     let thread = spawn(run)?;
-    let mut link = Link {
-        to: Some(To::Here(requests)),
-        is_far: false,
-        unsent: Vec::new(),
-        news,
-        thread: Some(thread),
-        is_lost: false,
-    };
+    let mut link = Link::of(To::Here(requests), news, Some(thread));
     match opening.recv() {
         Ok(seed) => Ok((link, seed?)),
         Err(_) => link.fail(),

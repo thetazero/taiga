@@ -6,13 +6,14 @@ use crate::book::Book;
 use crate::clicks::Button;
 use crate::command::Command;
 use crate::hud;
+use crate::keys;
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
 use crate::render::Renderer;
 use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
 use glam::Vec2;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -31,6 +32,7 @@ use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// Radians per unit of mouse movement, unless it's set to more or less.
@@ -119,7 +121,8 @@ struct App {
     is_playing: bool,
     audio: Audio,
     screen: Option<Screen>,
-    keys: HashSet<KeyCode>,
+    /// What's held down, and what each was when it was pressed: the keyboard's layout may change before it's released.
+    keys: HashMap<PhysicalKey, KeyCode>,
     buttons: HashSet<MouseButton>,
     /// Whether shift and so on are down, also if they were pressed before the inventory was opened.
     modifiers: ModifiersState,
@@ -230,7 +233,7 @@ impl App {
             is_playing: false,
             audio,
             screen: None,
-            keys: HashSet::new(),
+            keys: HashMap::new(),
             buttons: HashSet::new(),
             modifiers: ModifiersState::empty(),
             mouse_captured: false,
@@ -908,13 +911,12 @@ impl App {
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }
-        let axis = |negative, positive| {
-            f32::from(u8::from(self.keys.contains(&positive))) - f32::from(u8::from(self.keys.contains(&negative)))
-        };
+        let is_down = |key| self.keys.values().any(|&k| k == key);
+        let axis = |negative, positive| f32::from(u8::from(is_down(positive))) - f32::from(u8::from(is_down(negative)));
         Input {
             walk: Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyS, KeyCode::KeyW)),
-            jump: self.keys.contains(&KeyCode::Space),
-            run: self.keys.contains(&KeyCode::ShiftLeft),
+            jump: is_down(KeyCode::Space),
+            run: is_down(KeyCode::ShiftLeft),
             crouch,
             dig: self.buttons.contains(&MouseButton::Left),
             use_held: self.buttons.contains(&MouseButton::Right),
@@ -975,16 +977,19 @@ impl App {
         }
     }
 
-    fn key(&mut self, key: KeyCode, pressed: bool, repeat: bool, event_loop: &ActiveEventLoop) {
-        if !pressed {
-            self.keys.remove(&key);
+    fn key(&mut self, event: &KeyEvent, event_loop: &ActiveEventLoop) {
+        if !event.state.is_pressed() {
+            self.keys.remove(&event.physical_key);
             return;
         }
+        let Some(key) = keys::meaning(&event.key_without_modifiers(), event.location, event.physical_key) else {
+            return;
+        };
         use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, KeyA, KeyD, KeyS, KeyW};
         let moves = [KeyW, KeyA, KeyS, KeyD, ArrowUp, ArrowLeft, ArrowDown, ArrowRight].contains(&key)
             && matches!(self.mode, hud::Screen::Menu(_));
         // But to keep throwing, or moving through a menu.
-        if repeat && key != KeyCode::KeyQ && !moves {
+        if event.repeat && key != KeyCode::KeyQ && !moves {
             return;
         }
         if key == KeyCode::F11 {
@@ -1064,7 +1069,7 @@ impl App {
                 self.digit(i);
             }
             _ => {
-                self.keys.insert(key);
+                self.keys.insert(event.physical_key, key);
             }
         }
     }
@@ -1107,10 +1112,8 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if !self.type_key(&event)
-                    && let PhysicalKey::Code(key) = event.physical_key
-                {
-                    self.key(key, event.state.is_pressed(), event.repeat, event_loop);
+                if !self.type_key(&event) {
+                    self.key(&event, event_loop);
                 }
             }
             WindowEvent::RedrawRequested => self.frame(),

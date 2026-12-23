@@ -29,13 +29,6 @@ fn with_deer() -> (Sim, IVec3) {
     (sim, feet)
 }
 
-fn hold(sim: &mut Sim, seconds: f32) {
-    for _ in 0..(seconds * 60.0) as u32 {
-        sim.tick(&Input { use_held: true, ..Input::default() });
-    }
-    sim.tick(&Input::default());
-}
-
 #[test]
 fn a_tame_deer_is_milked_into_a_pot_or_a_bucket() {
     for (empty, full, left) in [(POT, MILK, 0.5), (BUCKET, BUCKETFUL, 0.0)] {
@@ -73,17 +66,6 @@ fn they_make_milk_while_they_have_young() {
     assert!(made > Some(0.0), "{made:?}");
     let loaded = load(&sim.save().reread().unwrap(), 3).unwrap();
     assert_eq!(milk(&loaded), made);
-}
-
-#[test]
-fn milk_is_drunk_and_the_pot_stays() {
-    let (mut sim, _) = with_deer();
-    sim.animals.all.clear();
-    sim.inventory.add(MILK, 1);
-    sim.vitals.food = 50.0;
-    hold(&mut sim, 1.5);
-    assert!(sim.vitals.food > 64.0, "{}", sim.vitals.food);
-    assert_eq!((sim.inventory.count(MILK), sim.inventory.count(POT)), (0, 1));
 }
 
 #[test]

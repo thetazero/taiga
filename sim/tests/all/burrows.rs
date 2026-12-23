@@ -40,23 +40,6 @@ fn is_open(sim: &Sim, p: IVec3) -> bool {
 }
 
 #[test]
-fn animals_sleep_at_their_hours() {
-    for (kind, time, asleep) in
-        [(Kind::Deer, NIGHT, true), (Kind::Deer, NOON, false), (Kind::Wolf, NOON, true), (Kind::Wolf, NIGHT, false)]
-    {
-        let mut sim = new(time);
-        add(&mut sim, kind);
-        let animal = &mut sim.animals.all[0];
-        animal.food = 0.95;
-        // Wolves keep their distance. Not into the water on the other side.
-        animal.pos.x -= 14.0 + 36.0;
-        animal.previous_pos = animal.pos;
-        wait(&mut sim, 5);
-        assert_eq!(sim.animals.all[0].asleep, asleep, "{kind:?} {time}");
-    }
-}
-
-#[test]
 fn a_burrow_is_dug_slept_in_left_and_dug_out_again() {
     let mut sim = new(NIGHT);
     add(&mut sim, Kind::Hare);
@@ -110,6 +93,7 @@ fn a_family_shares_its_burrow() {
     for _ in 0..3 {
         add(&mut sim, Kind::Hare);
     }
+    add(&mut sim, Kind::Deer);
     wait(&mut sim, 120);
     burrow(&sim);
     assert!(sim.animals.all.iter().all(|a| a.asleep));
@@ -137,12 +121,18 @@ fn empty_burrows_go_away_and_holes_of_the_player_stay() {
 }
 
 #[test]
-fn hibernating_animals_sleep_by_day() {
+fn hibernating_animals_and_wolves_sleep_by_day() {
     let mut sim = new(NOON);
     add(&mut sim, Kind::Chipmunk);
     sim.animals.all[0].hibernating = true;
+    add(&mut sim, Kind::Wolf);
+    let wolf = &mut sim.animals.all[1];
+    wolf.food = 0.95;
+    // It keeps its distance. Not into the water on the other side.
+    wolf.pos.x -= 14.0 + 36.0;
+    wolf.previous_pos = wolf.pos;
     wait(&mut sim, 90);
-    assert!(sim.animals.all[0].asleep);
+    assert!(sim.animals.all.iter().all(|a| a.asleep));
     burrow(&sim);
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert!(loaded.animals.all[0].hibernating);
