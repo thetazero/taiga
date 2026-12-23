@@ -37,6 +37,7 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 ///   many more there were where they had enough to eat, how many fewer where they hadn't, and how many were eaten. `row` is
 ///   the first of those. What's missing went to other bands.
 /// - `populations.csv`: how many of each kind there are on each day, and in how many regions there are any.
+/// - `food.csv`: how much there is of each food source on each day, in kcal, and how much there could be, for each band.
 /// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band.
 /// - `burns.csv`: how many times as much food as where it's warm each kind used in each year, on average over all of them.
 ///   `tools/region-numbers.py` needs those.
@@ -67,6 +68,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let mut herds = table(folder, "herds.csv", "day,animal,herd,size,x,z,chunks,feeds,could,hunted")?;
     let mut year = vec![Tally::none(); BANDS];
     let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
+    let mut food = table(folder, "food.csv", "day,row,food,kcal,full")?;
     let mut burns = table(folder, "burns.csv", "year,animal,burns")?;
     write_land(folder, &world)?;
     let mut last_year = table(folder, "year.csv", "day,animal,x,z,count")?;
@@ -75,6 +77,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
             let regions = world.all.iter().filter(|r| r.has_any(k)).count();
             writeln!(populations, "{day},{},{:.0},{regions}", kind.name, world.count(k))?;
         }
+        write_food(&mut food, day, &world)?;
         if day % YEAR_DAYS == HOME {
             write_herds(&mut herds, day, &world)?;
         }
@@ -132,6 +135,22 @@ fn write_places(table: &mut Table, first: &str, world: &Regions) -> Result<()> {
         for region in world.all.iter().filter(|r| r.has_any(k)) {
             let (x, z) = (region.square % squares, region.square / squares);
             writeln!(table, "{first}{},{x},{z},{:.0}", kind.name, region.count(k))?;
+        }
+    }
+    Ok(())
+}
+
+fn write_food(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
+    let mut bands = vec![[[0.0f64; 2]; FOOD]; BANDS];
+    for region in &world.all {
+        for (food, sum) in bands[region.row() / BAND].iter_mut().enumerate() {
+            sum[0] += f64::from(region.has[food]);
+            sum[1] += f64::from(region.full[food]);
+        }
+    }
+    for (band, foods) in bands.iter().enumerate() {
+        for ((name, ..), [has, full]) in FOODS.iter().zip(foods) {
+            writeln!(table, "{day},{},{name},{has:.0},{full:.0}", band * BAND)?;
         }
     }
     Ok(())
