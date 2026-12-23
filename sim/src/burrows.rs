@@ -543,6 +543,8 @@ impl Sim {
         if looks && (!animal.asleep || animal.hibernating) {
             animal.until_home = LOOKS;
             animal.home = self.find_burrow(animal.kind, animal.pos, !animal.shuns_caves, Some(animal));
+            // That it couldn't get home was about the old one.
+            animal.looked[Aim::Home as usize] = 0;
         }
         let Some(home) = animal.home else {
             // Where it is, once it's out of the water.
@@ -801,6 +803,13 @@ mod tests {
         assert_eq!(sim.find_burrow(Kind::Hare, hare.pos, false, Some(&hare)), Some(way[0]));
         sim.world.set(way[0], Block::Planks);
         assert_ne!(sim.find_burrow(Kind::Hare, hare.pos, false, Some(&hare)), Some(way[0]));
+        // Also when it's the one it was going to.
+        hare.home = Some(way[0]);
+        for _ in 0..10 {
+            sim.turn_in(&mut hare);
+            sim.ticks += 1;
+        }
+        assert!(!hare.asleep && hare.home.is_some_and(|home| !same(home, way[0])), "it goes to another");
         let far = way[0] + IVec3::X * 1000;
         assert!(sim.world.at(far).is_none() && over(&sim.world, far).count() > 0);
     }
