@@ -2,6 +2,7 @@
 //! there's a `Growing` for each that stands. They get higher by a block at a time, and leaves they lost grow back.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::forage::stumps_in;
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
 use crate::land::Made;
 use crate::noise::{place_hash, place_hash01};
@@ -19,7 +20,7 @@ const SEEDS: i32 = 4;
 /// How far from a full-grown tree its seeds fall, in blocks.
 const SEED_REACH: i32 = 8;
 /// Saplings don't sprout this close to other trees, and full-grown trees don't grow this close to each other.
-pub(crate) const SPROUT_APART: i32 = 3;
+const SPROUT_APART: i32 = 3;
 const APART: i32 = 2;
 /// How much open sky there has to be around a sapling for it to sprout.
 const SPROUTS: f32 = 0.6;
@@ -31,6 +32,9 @@ const BY_LEAVES: f32 = 2.5;
 /// How likely a leaf that's gone is to grow back in a `STEP`, once there's something for it to grow on. Few are still
 /// gone by autumn, however long the branch was.
 const MENDS: f32 = 0.4;
+
+/// After how many days that are as warm as trees need it a stump is gone, on average: about half a summer.
+const ROTS: f32 = 6.0;
 
 /// For how much of the time it takes to be as high as a generated young tree one is still a sapling.
 const IS_SAPLING: f64 = 0.5;
@@ -58,6 +62,11 @@ pub(crate) struct Growing {
     pub height: i32,
     /// How high it'll be where it has all it needs. 0 if that's just as usual.
     pub most: i32,
+}
+
+/// How likely a stump is to be gone after a `STEP` in which it was this warm, of as warm as trees need it.
+fn rots(warmth: f32) -> f32 {
+    1.0 - (-warmth * (STEP / DAY) as f32 / ROTS).exp()
 }
 
 /// How many `STEP`s there have been by then.
@@ -358,7 +367,7 @@ impl World {
         }
     }
 
-    /// Let a chunk's trees catch up with how long they could have been growing.
+    /// Let a chunk's trees catch up with how long they could have been growing, and its stumps rot.
     pub(crate) fn tend(&mut self, pos: ChunkPos) {
         let now = steps(self.time);
         // Where nothing ever was, it starts now.
@@ -368,11 +377,17 @@ impl World {
         }
         let mut springlike = Vec::new();
         let needs = TREE.at(self.ground_height(pos).as_ivec3());
+        let mut stumps: Vec<_> =
+            self.chunk(pos).filter(|_| from < now).into_iter().flat_map(|c| stumps_in(pos, c)).collect();
         for step in from + 1..=now {
             let soils = self.soils.get(&pos);
             let warmth = soils.map_or(0.0, |soils| soils.warmth((step - 1) as f64 * STEP, STEP, &needs));
             if warmth <= 0.0 {
                 continue;
+            }
+            let seed = self.step_seed(step) ^ 0x5707;
+            for p in stumps.extract_if(.., |p| place_hash01(seed, p.x, p.z) < rots(warmth)) {
+                self.rot(p, place_hash(seed ^ 1, p.x, p.z) as usize);
             }
             if warmth >= SPRINGLIKE {
                 springlike.push(step);
@@ -455,7 +470,7 @@ impl World {
     }
 
     /// What's random in a step of growing.
-    fn step_seed(&self, step: i64) -> u32 {
+    pub(crate) fn step_seed(&self, step: i64) -> u32 {
         self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1)
     }
 
@@ -476,10 +491,7 @@ impl World {
             let is_over = |b: &Block| b.has_room() || b.is_leaves();
             let Some(y) = column.iter().rposition(|b| !is_over(b)) else { continue };
             let foot = IVec3::new(x, y as i32 + 1, z);
-            if !self.can_root(foot) || !self.at(foot).is_some_and(Block::has_room) {
-                continue;
-            }
-            if self.open_sky(foot + IVec3::Y * 2).is_none_or(|sky| sky < SPROUTS) {
+            if !self.at(foot).is_some_and(Block::has_room) || !self.can_sprout(foot) {
                 continue;
             }
             let crowded = square(SPROUT_APART).any(|(dx, dz)| {
@@ -497,18 +509,40 @@ impl World {
                 let grown = self.growing_in(tree.x, tree.z).is_some_and(|g| g.stage == Stage::Full);
                 saplings.extend(tree.species.sapling().filter(|_| grown));
             }
-            // Not where they wouldn't grow.
-            let ground = foot - IVec3::Y;
-            saplings.retain(|&s| {
-                let species = self.at(ground).and_then(|on| Species::of_sapling(s, on));
-                species.is_some_and(|species| self.fit(species, ground, self.seed()) >= BARELY)
-            });
-            if saplings.is_empty() {
-                continue;
-            }
-            let sapling = saplings[random(0x5EEF) as usize % saplings.len()];
+            self.sprout_one_of(saplings, foot, random(0x5EEF) as usize);
+        }
+    }
+
+    /// Whether there's soil and light for a new tree.
+    fn can_sprout(&self, foot: IVec3) -> bool {
+        self.can_root(foot) && self.open_sky(foot + IVec3::Y * 2).is_some_and(|sky| sky >= SPROUTS)
+    }
+
+    /// One of these comes up, by what's `random`, but none where it wouldn't grow.
+    fn sprout_one_of(&mut self, mut saplings: Vec<Block>, foot: IVec3, random: usize) {
+        let ground = foot - IVec3::Y;
+        saplings.retain(|&s| {
+            let species = self.at(ground).and_then(|on| Species::of_sapling(s, on));
+            species.is_some_and(|species| self.fit(species, ground, self.seed()) >= BARELY)
+        });
+        if !saplings.is_empty() {
+            let sapling = saplings[random % saplings.len()];
             self.grow_block(foot, sapling);
             self.plant(foot, sapling);
+        }
+    }
+
+    /// A stump is gone, and another tree comes up from its roots if it's light, however close others are: there was room for
+    /// the last one. It's any but a spruce. Beavers don't eat those, so they'd take over.
+    fn rot(&mut self, foot: IVec3, random: usize) {
+        let layers = self.buried(foot);
+        self.set(foot, self.left_without(foot));
+        if self.can_sprout(foot) {
+            let on_bog = self.at(foot - IVec3::Y).is_some_and(|on| matches!(on, Block::BogMoss | Block::Peat));
+            let bog = on_bog.then_some(Block::SpruceSapling);
+            let saplings = [Block::BirchSapling, Block::PineSapling, Block::LarchSapling].into_iter().chain(bog);
+            self.sprout_one_of(saplings.collect(), foot, random);
+            self.set_layers(foot, layers);
         }
     }
 
@@ -742,6 +776,34 @@ mod tests {
                 assert!(heights[at(Stage::Young)] >= tree.young_height(SEED) - 1, "{species:?} {heights:?}");
                 assert!(heights.len() <= at(Stage::Full) + 3, "{species:?} {heights:?}");
             }
+        }
+    }
+
+    #[test]
+    fn stumps_rot_within_a_summer_or_so_and_not_in_the_cold() {
+        let left = |days: f64| (1.0 - rots(1.0)).powf((days * DAY / STEP) as f32);
+        assert!((left(f64::from(ROTS)) - 1.0 / (1f32).exp()).abs() < 0.01 && left(13.0) < 0.15);
+        assert!(rots(0.0) == 0.0 && rots(0.5) < rots(1.0));
+    }
+
+    #[test]
+    fn a_young_tree_that_beavers_eat_comes_up_where_a_stump_rots_also_in_snow() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let foot = IVec3::new(8, 201, 8);
+        for layers in [0, 5, 8] {
+            for y in -8..20 {
+                let block = if y < 0 { Block::Dirt } else { Block::Air };
+                square(4).for_each(|(x, z)| world.set(foot + IVec3::new(x, y, z), block));
+            }
+            world.set(foot, Block::Stump);
+            world.set_layers(foot, layers);
+            world.rot(foot, 0);
+            let now = world.at(foot).unwrap();
+            assert!(now.is_sapling() && now != Block::SpruceSapling, "{now:?}");
+            assert_eq!(world.buried(foot), layers);
+            assert!(world.growing_in(foot.x, foot.z).is_some());
+            world.forget_tree(foot.x, foot.z);
         }
     }
 
