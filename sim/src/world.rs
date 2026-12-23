@@ -37,8 +37,7 @@ pub struct World {
     pub(crate) unsurveyed: HashSet<ChunkPos>,
     /// Chunks that are being written to the world's file. Until that's done, it doesn't have them as they are.
     pub(crate) saving: HashSet<ChunkPos>,
-    /// How many chunks were let go of since their memory was last given back to the system.
-    left: usize,
+    left: Left,
     pub(crate) chunks: ChunkManager,
     /// How often it changed which chunks are loaded, which of those have their grass and snow, or where the players are.
     pub(crate) turnover: u64,
@@ -225,9 +224,26 @@ const WIDE_REACH: i32 = 3;
 /// The column where new players start, in every new world.
 pub(crate) const START: IVec2 = IVec2::ZERO;
 
-/// When this many were let go of, their memory is given back to the system. That's more than when someone walks on:
-/// then others take it right away.
+/// When this many were let go of in one go, as after someone went far away, their memory is given back to the system. Not when
+/// someone walks on: others take it then, and those who hold on to memory may have to wait while it's given back.
 const MANY_CHUNKS: usize = 20_000;
+/// It's still the same go as long as at least this many are let go of in each tick.
+const AT_ONCE: usize = 100;
+
+/// How many chunks were let go of in one go.
+#[derive(Default)]
+struct Left(usize);
+
+impl Left {
+    /// So many more were in this tick. Returns whether that was the end of a lot of them.
+    fn add(&mut self, count: usize) -> bool {
+        if count >= AT_ONCE {
+            self.0 += count;
+            return false;
+        }
+        std::mem::take(&mut self.0) >= MANY_CHUNKS
+    }
+}
 
 /// A chunk from a save, with all that's kept by chunk, ready to be put where it is. Several can be made at once.
 pub(crate) struct Restored {
@@ -268,7 +284,7 @@ impl World {
             land,
             unsurveyed: HashSet::default(),
             saving: HashSet::default(),
-            left: 0,
+            left: Left::default(),
             chunks,
             turnover: 0,
             waits: false,
@@ -595,10 +611,7 @@ impl World {
         some.retain(|pos| !self.is_only_here(pos));
         let count = self.chunks.let_go(centers, &some);
         self.tell_of_chunks();
-        self.left += count;
-        // Once there's a pause.
-        if count == 0 && self.left >= MANY_CHUNKS {
-            self.left = 0;
+        if self.left.add(count) {
             // Those who hold on to memory would wait for it if it gave way.
             background::lead("memory", background::give_back_memory);
         }
@@ -812,6 +825,17 @@ mod tests {
     use super::*;
     use crate::made;
     use glam::Vec3Swizzles;
+
+    #[test]
+    fn memory_is_given_back_after_many_chunks_go_at_once_but_not_for_walking() {
+        let mut left = Left::default();
+        assert!((0..100).all(|_| !left.add(256)));
+        assert!(left.add(3) && !left.add(3));
+        // At each border of a chunk, a row of them goes, and few in between.
+        assert!((0..1000).all(|_| !left.add(256) && !left.add(4)));
+        // All of them right now.
+        assert!(!left.add(MANY_CHUNKS) && left.add(0));
+    }
 
     #[test]
     fn new_players_start_on_the_ground_at_the_start() {
