@@ -13,7 +13,7 @@ pub const EYE_HEIGHT: f32 = 1.62;
 const CROUCHES: f32 = 0.35;
 const CROUCHING: f32 = 0.12;
 
-const WALK_SPEED: f32 = 4.5;
+pub(crate) const WALK_SPEED: f32 = 4.5;
 const RUN_SPEED: f32 = 7.0;
 const CROUCH_SPEED: f32 = 1.5;
 const SWIM_SPEED: f32 = 1.5;
@@ -576,6 +576,14 @@ mod tests {
         let stands = player.pos.y;
         (0..30).for_each(|_| player.tick(&world, &Input::default()));
         assert_eq!(player.pos.y, stands);
+        // Deeper in it with a heavy load, but not stuck, until that's put down.
+        let start = north(&player);
+        player.load = 200.0;
+        (0..60).for_each(|_| player.tick(&world, &Input { walk: Vec2::NEG_Y, ..Input::default() }));
+        assert!(start - north(&player) > 0.1 && player.pos.y < stands - 0.1, "{}", player.pos);
+        player.load = 0.0;
+        (0..60).for_each(|_| player.tick(&world, &Input::default()));
+        assert!((player.pos.y - stands).abs() < 0.02, "{}", player.pos);
 
         let crouch = Input { crouch: true, ..Input::default() };
         (0..60).for_each(|_| player.tick(&world, &crouch));
@@ -645,6 +653,10 @@ mod tests {
         let (world, mut player, floor) = before_a_drift(Block::PackedSnow);
         (0..150).for_each(|_| player.tick(&world, &Input { walk: Vec2::Y, jump: true, ..Input::default() }));
         assert!(north(&player) < 1.0 && player.pos.y < floor + 2.0, "{}", player.pos);
+        // They don't sink into it either, however much they carry.
+        let mut player = Player { load: 200.0, ..Player::at(Vec3::new(0.5, floor + 3.0, -4.5)) };
+        (0..60).for_each(|_| player.tick(&world, &Input::default()));
+        assert!((player.pos.y - floor - 3.0).abs() < 0.02, "{}", player.pos);
     }
 
     #[test]

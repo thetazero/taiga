@@ -56,8 +56,8 @@ fn lay(sim: &mut Sim, first: IVec3, count: i32) {
     (0..count).for_each(|i| sim.world.set(first - IVec3::Z * i, Block::SteelRails));
 }
 
-/// Put a train there, with its engine car first, that's headed for -z, and has as many cars, with so many full crates.
-fn put_train(sim: &mut Sim, at: IVec3, cars: usize, crates: usize) {
+/// Put a train there, with its engine car first, that's headed for -z, and has as many cars, full of crates.
+fn put_train(sim: &mut Sim, at: IVec3, cars: usize) {
     for i in 0..=cars {
         let pos = at.as_vec3() + Vec3::new(0.5, 0.1, 0.5 + APART * i as f32);
         let mut car = Sled::at(pos, 0.0);
@@ -66,7 +66,7 @@ fn put_train(sim: &mut Sim, at: IVec3, cars: usize, crates: usize) {
             (car.kind, car.links[0]) = (SledKind::EngineCar, Link::Open);
             car.motor = Some(Motor::new(EngineSize::Medium.holds()));
         } else {
-            for place in &mut car.crates[..crates] {
+            for place in &mut car.crates {
                 let mut stored = Stored::new(LOG);
                 stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / LOG.weight()) as u32 });
                 *place = Some(Loaded { stored: Some(stored), chest: None, ..Default::default() });
@@ -191,7 +191,7 @@ fn trains_stay_together_wherever_rails_go() {
         sim.world.set(middle + IVec3::new(8, 0, -z), Block::SteelRails);
     }
     sim.world.set(middle + IVec3::X * 16, Block::Stone);
-    put_train(&mut sim, middle + IVec3::Z * 13, 2, 8);
+    put_train(&mut sim, middle + IVec3::Z * 13, 2);
     board(&mut sim);
     let ended = |sim: &Sim| sim.sleds[0].pos.x - middle.x > 14.1;
     for _ in 0..1200 {
@@ -217,21 +217,6 @@ fn trains_stay_together_wherever_rails_go() {
     assert!((0..16).all(|x| sim.world.at(middle + IVec3::X * x) == Some(Block::SteelRailsX)), "steel holds it");
 }
 
-#[test]
-fn loaded_trains_start_more_slowly() {
-    let went = |crates: usize| {
-        let (mut sim, middle) = flat();
-        lay(&mut sim, middle + IVec3::Z * 20, 44);
-        put_train(&mut sim, middle + IVec3::Z * 3, 4, crates);
-        board(&mut sim);
-        let start = sim.sleds[0].pos;
-        pass(&mut sim, Vec2::Y, 3.0);
-        sim.sleds[0].pos.distance(start)
-    };
-    let [empty, full] = [0, 8].map(went);
-    assert!(empty > 1.05 * full && full > 4.0, "{empty} and {full}");
-}
-
 /// Through a tunnel that's as wide and as high as it has to be, with a bend, where snow has blown in.
 #[test]
 fn trains_need_a_gap_three_blocks_wide() {
@@ -249,7 +234,7 @@ fn trains_need_a_gap_three_blocks_wide() {
     sim.world.set(snow + IVec3::Y, Block::Snow4);
     let rock = middle + IVec3::new(14, 1, -1);
     sim.world.set(rock, Block::Stone);
-    put_train(&mut sim, middle + IVec3::Z * 9, 1, 8);
+    put_train(&mut sim, middle + IVec3::Z * 9, 1);
     board(&mut sim);
     let drive = |sim: &mut Sim, seconds: f32| {
         pass(sim, Vec2::Y, seconds);

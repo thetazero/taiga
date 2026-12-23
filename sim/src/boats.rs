@@ -1512,6 +1512,85 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::food::CRATE_HOLDS;
+
+    /// One that's finished, afloat.
+    fn built(widths: &[usize], hull: Hull) -> Boat {
+        let section = |&width: &usize| Section { width, hull: Some(hull), ..Section::default() };
+        Boat { sections: widths.iter().map(section).collect(), afloat: true, ..Boat::at(Vec3::ZERO, 0.0) }
+    }
+
+    fn full_crate() -> Option<Fitting> {
+        let log = Item::Block(Block::SpruceLog);
+        let mut stored = Stored::new(log);
+        stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / log.weight()) as u32 });
+        Some(Fitting::Crate(Loaded { stored: Some(stored), ..Default::default() }))
+    }
+
+    #[test]
+    fn long_narrow_light_ones_are_fastest() {
+        // With someone in it who carries this much.
+        let fast = |widths: &[usize], carries: f32| {
+            let mut boat = built(widths, Hull::Wood);
+            boat.bears_players = vec![(boat.room_at(widths.len() - 2, 0), 20.0 + carries)];
+            boat.top_speed()
+        };
+        let canoe = fast(&[1; 8], 0.0);
+        assert!(canoe > 10.0, "{canoe}");
+        for slower in [fast(&[1; 4], 0.0), fast(&[1, 2, 3, 4, 4, 3, 2, 1], 0.0), fast(&[1; 8], 60.0)] {
+            assert!(slower < canoe, "{slower} and {canoe}");
+        }
+    }
+
+    #[test]
+    fn uneven_loads_lean_and_only_tip_if_its_overdone() {
+        let load = |crates: std::ops::RangeInclusive<usize>| {
+            let mut boat = built(&[1, 2, 2, 2, 2, 2, 1], Hull::Wood);
+            crates.for_each(|i| boat.sections[i].room[1] = full_crate());
+            (boat.leans_to().x, boat.tips())
+        };
+        let (leans, tips) = load(2..=2);
+        assert!(leans > 0.02 && !tips, "{leans}");
+        assert_eq!(load(1..=5), (TIPPED, true));
+    }
+
+    #[test]
+    fn heavier_ones_are_dragged_slower() {
+        let dragged = |hull, crates: usize| {
+            let mut boat = built(&[1; 5], hull);
+            (1..=crates).for_each(|i| boat.sections[i].room[0] = full_crate());
+            crate::load::speed(boat.weight() * ON_GROUND)
+        };
+        let fast = [dragged(Hull::Hide, 0), dragged(Hull::Wood, 0), dragged(Hull::Wood, 1), dragged(Hull::Wood, 3)];
+        assert!(fast.is_sorted_by(|a, b| *a > *b + 0.01) && fast[3] > 0.05, "{fast:?}");
+    }
+
+    #[test]
+    fn only_frames_that_fit_together_are_joined() {
+        let frame = |len| Boat { sections: vec![Section::default(); len], ..Boat::at(Vec3::ZERO, 0.0) };
+        // Whether a frame of this many pieces meets another right behind it.
+        let meets = |len: usize, mut other: Boat| {
+            let frame = frame(len);
+            other.pos = frame.next(false) + Vec3::Z * (other.len() as f32 - 1.0) / 2.0;
+            frame.meets(&other, false)
+        };
+        assert!(meets(5, frame(5)) && !meets(6, frame(5)), "longer than a boat can be");
+        assert!(meets(4, frame(3)) && !meets(4, built(&[1; 3], Hull::Wood)), "it's finished");
+    }
+
+    #[test]
+    fn it_says_why_ribs_cannot_be_wider() {
+        for (widths, i, why) in [
+            ([1; 7], 3, None),
+            ([1; 7], 0, Some("the ends can't be wider")),
+            ([1, 1, 1, 2, 1, 1, 1], 3, Some("widen the ribs beside it first")),
+            ([1, 2, 3, 4, 3, 2, 1], 3, Some("already as wide as can be")),
+            ([0, 3, 3, 3, 3, 2, 1], 0, Some("the ribs beside it are too wide")),
+            ([1, 1, 0, 4, 3, 2, 1], 2, Some("the ribs beside it are too uneven")),
+        ] {
+            assert_eq!(built(&widths, Hull::Wood).narrow_because(i), why, "{widths:?}");
+        }
+    }
 
     #[test]
     fn keels_take_the_place_of_junk_but_not_of_what_is_worth_having() {
@@ -1543,10 +1622,8 @@ mod tests {
             }
         }
         let top = p.y as f32 - 1.0 + sim.world.fill(p - IVec3::Y);
-        let mut boat = Boat::at(Vec3::new(0.5, top - 0.3, 0.5), 0.0);
-        let section = |&width: &usize| Section { width, hull: Some(Hull::Wood), ..Section::default() };
-        boat.sections = widths.iter().map(section).collect();
-        boat.bears_players = loads.to_vec();
+        let pos = Vec3::new(0.5, top - 0.3, 0.5).into();
+        let mut boat = Boat { pos, bears_players: loads.to_vec(), ..built(widths, Hull::Wood) };
         let mut lowest = f32::MAX;
         for _ in 0..30 * TICK_RATE as u32 {
             boat.tick(&sim.world, &Input::default());
@@ -1596,9 +1673,8 @@ mod tests {
             sim.world.set(p + IVec3::new(x, 0, z), Block::Water);
             sim.world.set_fill(p + IVec3::new(x, 0, z), Some(5));
         }
-        let mut boat = Boat::at(p.as_vec3() + Vec3::new(0.5, 0.1, 0.5), 0.0);
-        boat.sections = vec![Section { width: 1, hull: Some(Hull::Wood), ..Section::default() }; 3];
-        boat.bears_players = vec![(Vec3::ZERO, 200.0)];
+        let pos = (p.as_vec3() + Vec3::new(0.5, 0.1, 0.5)).into();
+        let mut boat = Boat { pos, bears_players: vec![(Vec3::ZERO, 200.0)], ..built(&[1; 3], Hull::Wood) };
         (0..20 * TICK_RATE as u32).for_each(|_| _ = boat.tick(&sim.world, &Input::default()));
         assert!(boat.burden() > 1.0 && boat.on_ground);
         assert_eq!(boat.water, 0.0);
@@ -1606,11 +1682,7 @@ mod tests {
 
     #[test]
     fn a_patch_gives_no_more_panels_than_it_took() {
-        let panels = |width: usize, hull: Hull| {
-            let mut boat = Boat::at(Vec3::ZERO, 0.0);
-            boat.sections = vec![Section { width, hull: Some(hull), ..Section::default() }];
-            boat.removable(0).map(|(_, count)| count)
-        };
+        let panels = |width: usize, hull: Hull| built(&[width], hull).removable(0).map(|(_, count)| count);
         for width in 1..=4 {
             assert_eq!(panels(width, Hull::Torn).map(|n| n + 1), panels(width, Hull::Hide));
         }
