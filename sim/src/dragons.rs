@@ -941,8 +941,8 @@ impl Sim {
                         .unwrap_or_else(|| away::place_to_stay(&land, &land.lairs(), at, wilds.random)),
                 );
             }
-            if let Some(feeds) = away::live(&mut away[i], seconds, &mut wilds) {
-                away::bring(away, i, feeds);
+            if let Some(kcal) = away::live(&mut away[i], seconds, &mut wilds) {
+                away::bring(away, i, kcal);
             }
         }
     }

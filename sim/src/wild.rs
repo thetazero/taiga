@@ -5,7 +5,7 @@
 //!
 //! What's random goes by the place and the time. So it's the same whether someone stays, or comes back later.
 
-use crate::caves;
+use crate::caves::{self, FUNGI_DEPTH};
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::YEAR;
 use crate::generate::{MUSHROOM_SHARE, reed_share, sedge_share, shrub_share};
@@ -31,8 +31,6 @@ const BUSH_REACH: i32 = 3;
 /// stops those.
 const BUSH_SHARE: f32 = 0.03;
 const LONE_BUSH_SHARE: f32 = 0.0002;
-/// How far under the ground fungi grow, in blocks.
-const FUNGI_DEPTH: i32 = 5;
 
 /// What spreads onto bare ground beside it: the first of these that can. Grass is quicker than the others.
 const SPREADING: [Block; 6] =
@@ -109,6 +107,14 @@ impl World {
         for (pos, last) in due {
             self.grow_wild(pos, last, self.time);
         }
+    }
+
+    /// Let all loaded chunks grow until now.
+    pub(crate) fn grow_all(&mut self) {
+        let mut all: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, *last)).collect();
+        all.retain(|(pos, _)| self.is_snowed(*pos));
+        all.sort_unstable_by_key(|(pos, _)| (pos.x, pos.z));
+        all.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last, self.time));
     }
 
     /// Let what's wild in a chunk grow, as it has between two times.

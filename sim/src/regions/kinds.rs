@@ -53,6 +53,12 @@ impl Food {
         Food::WaterLife,
         Food::Shrimp,
     ];
+
+    /// Whether plants of it are really there on loaded land, so that those tell how much there is: see `reading`. All of
+    /// those are on land.
+    pub fn is_seen(self) -> bool {
+        matches!(self, Food::Grass | Food::Twigs | Food::Bark | Food::Berries | Food::Fungi)
+    }
 }
 
 /// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in

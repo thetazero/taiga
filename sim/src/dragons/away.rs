@@ -149,7 +149,7 @@ impl Wilds<'_> {
     }
 }
 
-/// What a dragon does for some time. Returns how much it feeds what it brought home, if it did.
+/// What a dragon does for some time. Returns how many kcal what it brought home is worth, if it did.
 pub(super) fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Option<f32> {
     let home = dragon.lair?.middle().xz();
     let mut left = seconds;
@@ -184,7 +184,7 @@ pub(super) fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Opti
                 None => (dragon.hunts_at, dragon.until_meal) = (None, 0.0),
             }
         } else if let Some(carcass) = dragon.carcass.take() {
-            *brought.get_or_insert(0.0) += carcass.kind.worth(&carcass.life, carcass.food);
+            *brought.get_or_insert(0.0) += carcass.kind.worth(&carcass.life);
         }
     }
     brought
@@ -328,12 +328,12 @@ pub(super) fn dragon_of(lair: &Lair, food: f32, time: f64) -> Animal {
     dragon
 }
 
-/// One brought home something that feeds this much: its young eat too.
-pub(super) fn bring(all: &mut [Animal], i: usize, feeds: f32) {
+/// One brought home something worth this many kcal: its young eat too.
+pub(super) fn bring(all: &mut [Animal], i: usize, kcal: f32) {
     let life = all[i].life;
     let mut eat: Vec<_> = all.iter_mut().filter(|a| a.kind.shares(&life, &a.life)).collect();
     eat.sort_by(|a, b| a.food.total_cmp(&b.food));
-    feast(Kind::IceDragon, feeds, eat.into_iter().map(|a| &mut a.food));
+    feast(Kind::IceDragon, kcal, eat.into_iter().map(|a| &mut a.food));
 }
 
 #[cfg(test)]
@@ -400,7 +400,7 @@ mod tests {
             far = far.max(one.pos.distance(lair(0).middle()));
             brought
         });
-        assert!(brought.is_some_and(|feeds| feeds > 0.0) && real.is_empty() && far > 1200.0, "{far}");
+        assert!(brought.is_some_and(|kcal| kcal > 0.0) && real.is_empty() && far > 1200.0, "{far}");
         assert!(one.pos.distance(lair(0).middle()) < 2.0 * THERE && one.carcass.is_none());
     }
 
@@ -512,9 +512,9 @@ mod tests {
                     lost[0] += 1;
                 }
                 south = south.max(latitude(all[i].pos.z.raw()));
-                if let Some(feeds) = brought {
+                if let Some(kcal) = brought {
                     meals += 1;
-                    bring(&mut all, i, feeds);
+                    bring(&mut all, i, kcal);
                 }
             }
             for d in &mut all {
