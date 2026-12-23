@@ -32,6 +32,8 @@ Look at every image yourself before it goes in the PR. Is a kind dying out, boom
 
 ## Put it in the PR's description
 
+If the tables of the runs far away are the same before and after, say so in one sentence, with the seed, the years and both commits. Leave out 2 to 5, and commit no images for them. Likewise, only show what changed near players.
+
 1. In a sentence or two, what changed for the animals, and whether any kind dies out.
 2. A table of all kinds at the end: before, after, and the change in percent. Give the seed, the years and both commits. The counts are in `populations.csv`: compare the same day of the year.
 3. `populations.png`, before and after.

@@ -2,10 +2,10 @@
 //! a region is one of its own for that: see `parts`.
 
 use super::herds::{is_in_herds, middle};
-use super::kinds::{BAT, Food, KINDS};
+use super::kinds::{BAT, KINDS};
 use super::parts::{Borders, Part};
 use super::real::number;
-use super::{Region, Regions, SIDE, index, leaves, most};
+use super::{Region, Regions, SIDE, index, leaves};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::ChunkPos;
@@ -34,26 +34,15 @@ impl Fares {
 }
 
 impl Regions {
-    /// How those on loaded land fare, and those in what's beside it. Each real one is told by its kind, where it is, and how
-    /// much of a grown one it is.
-    pub fn fares(&self, real: impl Iterator<Item = (Kind, Flat, f32)>) -> Fares {
-        let mut here: HashMap<usize, [f32; KINDS.len()]> = HashMap::default();
-        for (kind, at, grown) in real {
-            if let Some((kind, region)) = number(kind).and_then(|k| Some((k, self.region_here(k, at)?))) {
-                here.entry(region).or_insert([0.0; KINDS.len()])[kind] += grown;
-            }
-        }
+    /// How those on loaded land fare, as it was last read, and those in what's beside it.
+    pub(crate) fn fares(&self) -> Fares {
         let beside =
             |i: &usize| [&self.all[*i].beside, &self.all[*i].around].into_iter().flatten().map(|b| b.0 as usize);
         let mut all: Vec<usize> = self.loaded.keys().flat_map(|i| beside(i).chain([*i])).collect();
         all.sort_unstable();
         all.dedup();
-        let count = |(region, is_loaded): Part, k: usize| match is_loaded {
-            true => here.get(&region).map_or(0.0, |here| here[k]),
-            false => self.all[region].count(k),
-        };
         let fare = |part: Part| {
-            let region = self.part(part, count);
+            let region = self.part(part);
             let of = |rate: fn(&Region, usize, bool) -> f32| {
                 std::array::from_fn(|k| if region.suits(k) { rate(&region, k, self.winter) } else { 0.0 })
             };
@@ -73,10 +62,9 @@ impl Regions {
     pub(crate) fn grows(&self, fares: &Fares, kind: Kind, at: Flat) -> Option<f32> {
         let kind = number(kind)?;
         let part = self.part_here(kind, at)?;
-        // Land that just loaded has none yet, and is like the rest of its region, if there's any.
+        // Animals on land that just loaded aren't read yet, and it's like the rest of its region, if there's any.
         let like = if self.size_of((part.0, false)) > 0 { (part.0, false) } else { part };
-        let count = |part: Part, k: usize| if part.1 { 0.0 } else { self.all[part.0].count(k) };
-        let new = || self.part(like, count).feeds(kind, self.winter);
+        let new = || self.part(like).feeds(kind, self.winter);
         Some(fares.all.get(&part).map_or_else(new, |fare| fare.feeds[kind]))
     }
 
@@ -112,12 +100,6 @@ impl Regions {
         all.sort_unstable();
         all.into_iter().map(|(_, i)| middle(i)).find(|at| self.part_here(kind, *at) == Some(part))
     }
-
-    /// How much of a food there can be on all loaded land together, in kcal.
-    pub(crate) fn full_here(&self, food: Food) -> f32 {
-        let land = self.real.iter().filter(|&&i| self.region_of(false, (i, 0)).is_some());
-        land.map(|&i| self.fits[i][food as usize] * most(food as usize)).sum()
-    }
 }
 
 #[cfg(test)]
@@ -136,7 +118,7 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         (0..10).for_each(|x| (0..10).for_each(|z| _ = world.load(ChunkPos { x, z }, |_| false)));
         let region = world.region_here(HARE, here()).unwrap();
-        (0..FOOD).for_each(|food| world.loaded.get_mut(&region).unwrap().set_share(food, left));
+        (0..FOOD).for_each(|food| world.set_share(region, food, left));
         world
     }
 
@@ -147,8 +129,9 @@ mod tests {
     #[test]
     fn real_ones_starve_where_the_food_is_gone_and_multiply_no_faster_than_numbers() {
         let grows = |left: f32| {
-            let world = world(left);
-            world.grows(&world.fares(hares(5)), Kind::Hare, here()).unwrap()
+            let mut world = world(left);
+            world.read_animals(hares(5));
+            world.grows(&world.fares(), Kind::Hare, here()).unwrap()
         };
         assert!((grows(1.0) - KINDS[HARE].grows).abs() < 1e-6 && (grows(0.0) + KINDS[HARE].dies).abs() < 1e-6);
     }
@@ -157,7 +140,8 @@ mod tests {
     fn real_ones_set_out_for_better_land_only() {
         let go = |left: f32| {
             let mut world = world(left);
-            let fares = world.fares(hares(5));
+            world.read_animals(hares(5));
+            let fares = world.fares();
             let to: Vec<_> = (0..20_000).filter_map(|_| world.sets_out(&fares, Kind::Hare, here())).collect();
             assert!(to.iter().all(|to| world.goes_on(&fares, Kind::Hare, here(), *to).is_some()));
             to.len()
@@ -168,10 +152,10 @@ mod tests {
 
     #[test]
     fn hunters_find_real_prey() {
-        let world = world(1.0);
-        let grows = |hares: usize| {
-            let real = self::hares(hares).chain([(Kind::Wolf, here(), 1.0)]);
-            world.grows(&world.fares(real), Kind::Wolf, here()).unwrap()
+        let mut world = world(1.0);
+        let mut grows = |hares: usize| {
+            world.read_animals(self::hares(hares).chain([(Kind::Wolf, here(), 1.0)]));
+            world.grows(&world.fares(), Kind::Wolf, here()).unwrap()
         };
         assert!(grows(0) < 0.0 && grows(1000) > 0.0);
     }
@@ -191,7 +175,8 @@ mod tests {
         let mut world = world(here_left);
         world.all[0].has[..FOOD].iter_mut().for_each(|food| *food *= there_left);
         world.all[0].set_count(HARE, 600.0);
-        let fares = world.fares(hares(200));
+        world.read_animals(hares(200));
+        let fares = world.fares();
         let mut count = [0; 2];
         for _ in 0..80 {
             let off: Vec<_> = (0..200).filter_map(|_| world.sets_out(&fares, Kind::Hare, here())).collect();
@@ -215,7 +200,8 @@ mod tests {
     #[test]
     fn one_in_whose_way_something_is_tries_another_way_off() {
         let mut world = world(0.0);
-        let fares = world.fares(hares(200));
+        world.read_animals(hares(200));
+        let fares = world.fares();
         let at = Flat::new(9.5 * 16.0, 5.5 * 16.0);
         let to = middle(index(10, 5));
         let tried = (0..40).map(|_| world.goes_on(&fares, Kind::Hare, at, to).unwrap());

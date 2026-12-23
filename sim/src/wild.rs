@@ -5,7 +5,7 @@
 //!
 //! What's random goes by the place and the time. So it's the same whether someone stays, or comes back later.
 
-use crate::caves;
+use crate::caves::{self, FUNGI_DEPTH};
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::YEAR;
 use crate::generate::{MUSHROOM_SHARE, reed_share, sedge_share, shrub_share};
@@ -26,15 +26,11 @@ const CHUNKS_PER_STEP: usize = 4;
 const ROOFED_INTERVAL: f64 = DAY / 24.0;
 /// How far from a bush others come up, in blocks.
 const BUSH_REACH: i32 = 3;
-/// How far around it a bush needs room for its roots, in blocks, and how many others may be there when it comes up.
-const BUSH_ROOM: i32 = 12;
-const BUSHES: usize = 4;
 /// How likely a spot in the sun would have a young bush, if it had long enough and nothing else came up: near a bush, and
-/// elsewhere, where birds drop seeds.
-const BUSH_SHARE: f32 = 0.012;
+/// elsewhere, where birds drop seeds. However many are there already, so they grow in clusters. Only the shade of trees
+/// stops those.
+const BUSH_SHARE: f32 = 0.06;
 const LONE_BUSH_SHARE: f32 = 0.0002;
-/// How far under the ground fungi grow, in blocks.
-const FUNGI_DEPTH: i32 = 5;
 
 /// What spreads onto bare ground beside it: the first of these that can. Grass is quicker than the others.
 const SPREADING: [Block; 6] =
@@ -60,15 +56,6 @@ fn by(time: f32, days: f32) -> f32 {
 /// Whether that happens in a part of a turn. `chance` is random for the turn.
 fn happens(chance: f32, (before, after): (f32, f32), days: f32) -> bool {
     before < after && (by(before, days)..by(after, days)).contains(&chance)
-}
-
-/// How likely a spot in the sun would have a young bush, given how many others are around, and whether one is near.
-fn bush_share(others: usize, near: bool) -> f32 {
-    match (others, near) {
-        (BUSHES.., _) => 0.0,
-        (_, true) => BUSH_SHARE,
-        (_, false) => LONE_BUSH_SHARE,
-    }
 }
 
 /// The top of the ground in a column, under trees and whatever else lets daylight through.
@@ -120,6 +107,14 @@ impl World {
         for (pos, last) in due {
             self.grow_wild(pos, last, self.time);
         }
+    }
+
+    /// Let all loaded chunks grow until now.
+    pub(crate) fn grow_all(&mut self) {
+        let mut all: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, *last)).collect();
+        all.retain(|(pos, _)| self.is_snowed(*pos));
+        all.sort_unstable_by_key(|(pos, _)| (pos.x, pos.z));
+        all.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last, self.time));
     }
 
     /// Let what's wild in a chunk grow, as it has between two times.
@@ -248,24 +243,26 @@ impl World {
         true
     }
 
-    /// Which bush comes up in a free spot, if one does: mostly of the kind that's beside, and not where there are many already.
+    /// Which bush comes up in a free spot, if one does: mostly near another, and of its kind.
     fn new_bush(&self, p: IVec3, on: Block, chance: f32, sky: Option<f32>) -> Option<Berry> {
         let usual = Berry::on(on)?;
         let light = plants::BUSH.light.of(sky) * plants::GRASS.days / plants::BUSH.days;
         // It takes a while to look around.
-        if chance >= bush_share(0, true) * light {
+        if chance >= BUSH_SHARE * light {
             return None;
         }
-        let around = (-BUSH_ROOM..=BUSH_ROOM).flat_map(|x| (-BUSH_ROOM..=BUSH_ROOM).map(move |z| (x, z)));
-        let around = around.filter(|(x, z)| x * x + z * z <= BUSH_ROOM * BUSH_ROOM);
-        let cells = around.flat_map(|(x, z)| (-BUSH_REACH..=BUSH_REACH).map(move |y| IVec3::new(x, y, z)));
+        let reach = -BUSH_REACH..=BUSH_REACH;
+        let around = reach.clone().flat_map(|x| reach.clone().map(move |z| (x, z)));
+        let around = around.filter(|(x, z)| x * x + z * z <= BUSH_REACH * BUSH_REACH);
+        let cells = around.flat_map(|(x, z)| reach.clone().map(move |y| IVec3::new(x, y, z)));
         let bushes = cells.filter_map(|by| match self.at(p + by)?.bush()? {
             (_, Bush::Dead) => None,
             (berry, _) => Some((by.x * by.x + by.z * by.z, berry)),
         });
-        let bushes: Vec<_> = bushes.collect();
-        let beside = bushes.iter().filter(|b| b.0 <= BUSH_REACH * BUSH_REACH).min_by_key(|b| b.0);
-        (chance < bush_share(bushes.len(), beside.is_some()) * light).then_some(beside.map_or(usual, |b| b.1))
+        match bushes.min_by_key(|b| b.0) {
+            Some((_, berry)) => Some(berry),
+            None => (chance < LONE_BUSH_SHARE * light).then_some(usual),
+        }
     }
 
     /// Fungi may come up on the floor of a cave in a column, or of whatever else is dark and that deep.
@@ -705,17 +702,19 @@ mod tests {
     }
 
     #[test]
-    fn young_bushes_come_up_in_the_sun_by_others_until_there_are_enough() {
+    fn young_bushes_come_up_in_the_sun_by_others_and_grow_into_a_big_cluster() {
         let one = [(8, 8, Bush::Bare)];
         let sunny = bushes_after(300.0, &one, |_, _| false);
-        assert!((3..=2 * BUSHES).contains(&sunny.len()), "{}", sunny.len());
+        let near =
+            |p: IVec3| sunny.iter().filter(|b| (b.0 - p).length_squared() <= BUSH_REACH * BUSH_REACH).count() - 1;
+        let most = sunny.iter().map(|b| near(b.0)).max();
+        assert!(sunny.len() > 20 && most > Some(6), "{} with up to {most:?} around one", sunny.len());
         let shady = bushes_after(300.0, &one, |x, z| (x + z) % 2 == 0);
         // It's lighter at the edge.
         assert!(!shady.iter().any(|b| b.0.x != 8 && (3..13).contains(&b.0.x) && (3..13).contains(&b.0.z)), "{shady:?}");
-        assert!(bush_share(1, true) > 10.0 * bush_share(1, false) && bush_share(BUSHES, true) == 0.0);
     }
 
-    /// How many bushes there are on real land after years, with trees as they are: `YEARS=40 cargo test --release
+    /// How many bushes there are on real land after years, while trees grow, too. 40 years take a minute: `YEARS=40 cargo test --release
     /// report_bushes -- --ignored --nocapture`.
     #[test]
     #[ignore = "a report"]
@@ -747,12 +746,11 @@ mod tests {
                         }
                     }
                     out += &format!("\n{year} {counts:?}");
-                    if year == 0 {
-                        out += &format!(" light of the ground they grow on, in tenths: {light:?}");
-                    }
+                    out += &format!(" light of the ground they grow on, in tenths: {light:?}");
                 }
-                world.let_freeze();
-                world.let_grow(12.0);
+                land.iter().for_each(|&pos| world.fall_behind(pos));
+                world.time += YEAR;
+                world.catch_up(&land);
             }
             println!("{out}");
         };
