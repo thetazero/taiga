@@ -4,7 +4,8 @@
 //! Where it stays, it moves on once there's too little left to live on, or too many hunters.
 //!
 //! In its region, a herd is around one chunk, its spot, and goes to another each day. That's where those of it that load are,
-//! and where the real ones walk to: see `herding`.
+//! and where the real ones walk to: see `herding`. It goes by how much is left to eat there, whether that's loaded or not. The
+//! real ones also look for another as soon as they find too little.
 //!
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
@@ -145,15 +146,30 @@ impl Regions {
         self.region_of(KINDS[kind].goes == Goes::Swims, (i, 0))
     }
 
-    /// Where in a region a herd goes: one of the best of some chunks.
+    /// Where in a region a herd goes: where the most is left to eat, of some chunks.
     pub(super) fn find_spot(&mut self, kind: usize, at: usize) -> usize {
+        let (square, across) = (self.all[at].square as i32, CHUNKS / SIDE);
+        let corner = index(square % across * SIDE, square / across * SIDE);
+        self.other_spot(kind, at, None).unwrap_or(corner)
+    }
+
+    /// The same, but for one chunk, if there's any other.
+    fn other_spot(&mut self, kind: usize, at: usize, but: Option<usize>) -> Option<usize> {
         let (square, across) = (self.all[at].square as i32, CHUNKS / SIDE);
         let corner = (square % across * SIDE, square / across * SIDE);
         let all = (0..SIDE * SIDE).map(|i| index(corner.0 + i % SIDE, corner.1 + i / SIDE));
-        let all: Vec<_> = all.filter(|&i| self.land_of(kind, i) == Some(at)).map(|i| i as u32).collect();
+        let all = all.filter(|&i| self.land_of(kind, i) == Some(at) && Some(i) != but);
+        let all: Vec<_> = all.map(|i| i as u32).collect();
         let some: Vec<_> = (0..LOOKS).filter_map(|_| self.pick(&all)).map(|i| i as usize).collect();
-        let best = some.into_iter().max_by(|a, b| self.likes(kind, *a).total_cmp(&self.likes(kind, *b)));
-        best.unwrap_or(index(corner.0, corner.1))
+        let finds = some.into_iter().map(|i| (i, self.finds_around(kind, i)));
+        finds.max_by(|a, b| a.1.total_cmp(&b.1)).map(|best| best.0)
+    }
+
+    /// How much there is to eat for a herd around a chunk, loaded or not, in kcal × how well it eats that.
+    fn finds_around(&self, kind: usize, i: usize) -> f32 {
+        let around = chunk(i).within(GATHERS).into_iter().map(|pos| index(pos.x, pos.z));
+        let finds = |i: usize| KINDS[kind].eats.iter().map(|(food, well)| well * self.left_in(i, *food)).sum::<f32>();
+        around.map(finds).sum()
     }
 
     /// The chunks that a herd is in, if its kind can be there.
@@ -199,11 +215,16 @@ impl Regions {
         herd.tag
     }
 
-    /// The herd with this tag goes to another spot in its region.
-    pub(crate) fn move_on(&mut self, tag: u32) {
+    /// The herd with this tag goes to another spot in its region, if there's any. If it never `was_there`, at the last one, it
+    /// still comes from where it did.
+    pub(crate) fn move_on(&mut self, tag: u32, was_there: bool) {
         let Some(i) = self.herds.iter().position(|h| h.tag == tag) else { return };
-        let spot = self.find_spot(self.herds[i].kind, self.herds[i].at());
-        self.herds[i].from = std::mem::replace(&mut self.herds[i].spot, spot);
+        let (kind, at, last) = (self.herds[i].kind, self.herds[i].at(), self.herds[i].spot);
+        let Some(spot) = self.other_spot(kind, at, Some(last)) else { return };
+        self.herds[i].spot = spot;
+        if was_there {
+            self.herds[i].from = last;
+        }
     }
 
     /// How many of each herd are real, by its tag.
@@ -422,6 +443,8 @@ mod tests {
     fn strip(size: f32) -> Regions {
         let mut world = GOOD_LAND.clone();
         world.all.truncate(20 * (CHUNKS / SIDE) as usize);
+        let is_gone = |region: &&mut u32| **region >= world.all.len() as u32;
+        world.of_chunk[0].iter_mut().filter(is_gone).for_each(|region| *region = super::super::NONE);
         for (i, region) in world.all.iter_mut().enumerate() {
             region.beside = [i.checked_sub(100), Some(i + 100).filter(|i| *i < 2000)]
                 .into_iter()
@@ -495,6 +518,51 @@ mod tests {
         }
         world.step(0, true);
         assert_eq!(world.herds[0].route, [300, 400, 500]);
+    }
+
+    /// The first square, the west half of which is loaded, with so much left to eat there and in the other.
+    fn half(here: f32, there: f32) -> Regions {
+        let mut world = GOOD_LAND.clone();
+        for pos in (0..SIDE / 2).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })) {
+            world.load(pos, |_| false);
+            world.read_chunk(pos, [here; FOOD], || [1.0; FOOD]);
+        }
+        world.sum_up();
+        world.all[0].has[..FOOD].iter_mut().for_each(|has| *has *= there);
+        world
+    }
+
+    #[test]
+    fn herds_go_where_the_most_is_left_loaded_or_not() {
+        let goes_here = |here, there| {
+            let mut world = half(here, there);
+            (0..200).filter(|_| chunk(world.find_spot(DEER, 0)).x < SIDE / 2).count()
+        };
+        let (bare_here, alike, bare_there) = (goes_here(0.0, 0.7), goes_here(0.7, 0.7), goes_here(0.7, 0.0));
+        assert!(bare_here < 40 && (60..140).contains(&alike) && bare_there > 160, "{bare_here} {alike} {bare_there}");
+    }
+
+    #[test]
+    fn a_herd_leaves_a_region_thats_eaten_bare_whether_its_loaded_or_not() {
+        let leaves = |here, there| half(here, there).better(DEER, 0, false).is_some();
+        let shares = [(1.0, 1.0), (0.0, 1.0), (1.0, 0.0), (0.0, 0.0)];
+        assert_eq!(shares.map(|(here, there)| leaves(here, there)), [false, false, false, true]);
+    }
+
+    #[test]
+    fn a_herd_comes_from_the_last_spot_that_it_was_at() {
+        let mut world = GOOD_LAND.clone();
+        world.add_herd(DEER, 0, 10.0);
+        let (tag, first) = (world.herds[0].tag, world.herds[0].spot);
+        let mut goes = |was_there| {
+            let last = world.herds[0].spot;
+            world.move_on(tag, was_there);
+            assert_ne!(world.herds[0].spot, last);
+            (world.herds[0].from, last)
+        };
+        assert_eq!([goes(true).0, goes(false).0], [first; 2]);
+        let (from, last) = goes(true);
+        assert_eq!(from, last);
     }
 
     #[test]

@@ -108,10 +108,10 @@ impl Populations {
         self.file = Regions::beside(world);
     }
 
-    /// A herd goes to another spot.
-    pub(crate) fn move_on(&mut self, tag: u32) {
+    /// A herd goes to another spot: see `Regions::move_on`.
+    pub(crate) fn move_on(&mut self, tag: u32, was_there: bool) {
         if let Some(regions) = &mut self.regions {
-            regions.move_on(tag);
+            regions.move_on(tag, was_there);
         }
     }
 
@@ -982,6 +982,12 @@ mod tests {
         }
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
+        // Those of a save were there before anything was counted.
+        let since = |sim: &Sim, kind| {
+            let ((now, eggs), (more, laid)) = (all_real(sim, kind), sim.animals.ecology.tally.adds_up_to(kind));
+            (now - more, eggs - laid)
+        };
+        let first = Kind::ALL.map(|kind| since(&sim, kind));
         let mut last = sim.populations.time;
         let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
@@ -1069,14 +1075,19 @@ mod tests {
             }
             last = sim.populations.time;
         }
-        let whys = [Why::Arrived, Why::Left, Why::Born, Why::Hatched, Why::Starved, Why::Aged, Why::Eaten, Why::Killed];
-        println!("{:14} {:>6} {:>6} {:>6} {}", "", "now", "around", "nobody", whys.map(|w| format!("{w:?}")).join(" "));
+        let tally = &sim.animals.ecology.tally;
+        let happened = |why: &Why| Kind::ALL.into_iter().any(|kind| tally.count(kind, *why) > 0);
+        let whys: Vec<_> = Why::ALL.into_iter().filter(happened).collect();
+        let heads: Vec<_> = whys.iter().map(|why| format!("{:>8}", format!("{why:?}"))).collect();
+        println!("{:14} {:>6} {:>6} {:>6} {}", "", "now", "around", "nobody", heads.join(" "));
         for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
             let regions = sim.populations.regions().unwrap();
             let (now, around, nobody) =
                 (real(&sim, kind), would_be(&sim, regions, kind), would_be(&sim, &nobody, kind));
-            let counts = whys.map(|why| sim.animals.ecology.tally.count(kind, why).to_string()).join(" ");
-            println!("{:14} {now:>6.0} {around:>6.0} {nobody:>6.0} {counts}", kind.name());
+            let counts: Vec<_> = whys.iter().map(|why| format!("{:>8}", tally.count(kind, *why))).collect();
+            println!("{:14} {now:>6.0} {around:>6.0} {nobody:>6.0} {}", kind.name(), counts.join(" "));
+            let was = Kind::ALL.into_iter().position(|k| k == kind).map(|i| first[i]);
+            assert_eq!(Some(since(&sim, kind)), was, "{kind:?}");
         }
     }
 

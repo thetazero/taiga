@@ -1,5 +1,6 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees. How that grows is up to `wild`.
 
+use crate::animals::Kind;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
@@ -412,10 +413,15 @@ impl World {
         self.growth_near(&self.forage.plants, at, (FINDS, FINDS_UP), edible)
     }
 
+    /// Whether a tree stands there that still has bark.
+    fn is_bark(&self, tree: &Growth) -> bool {
+        !self.forage.is_stripped(tree.p) && self.at(tree.p) == Some(tree.block)
+    }
+
     /// The trees around here with bark, or just those that beavers like.
     pub(crate) fn bark_near(&self, at: Point, best: bool) -> Vec<IVec3> {
         let liked = |g: &Growth| !best || matches!(g.block, Block::ThinBirchLog | Block::LarchLog);
-        let is_bark = |g: &Growth| liked(g) && !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
+        let is_bark = |g: &Growth| liked(g) && self.is_bark(g);
         self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), is_bark)
     }
 
