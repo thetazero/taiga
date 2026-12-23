@@ -40,6 +40,7 @@ pub mod cover;
 pub mod craters;
 pub mod crops;
 mod currents;
+mod damage;
 pub mod depths;
 mod digging;
 mod doze;
@@ -198,6 +199,7 @@ pub use vitals::Vitals;
 pub use waypoints::{MAX_NAME, Sign, Waypoint};
 pub use world::World;
 
+use crate::damage::Damage;
 use crate::hash::HashSet;
 use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
@@ -638,9 +640,6 @@ impl Sim {
         let burning = self.player.in_fire(&self.world);
         // Those in a bed or a boat are where that has them.
         let smothered = self.walks() && self.player.is_smothered(&self.world);
-        if burning || smoke || smothered {
-            self.since_hurt = 0.0;
-        }
         // They last as long as they're of use.
         if wears && self.heat.felt() < vitals::COMFORTABLE {
             let tore = self.inventory.wear_clothes();
@@ -653,11 +652,12 @@ impl Sim {
             _ if self.is_carried() => 0.0,
             _ => load::effort(self.player.load + self.player.pull) + if self.is_running() { 0.8 } else { 0.0 },
         };
-        self.death = if self.vitals.health <= 0.0 {
-            Some(self.hurt_by)
-        } else {
-            self.vitals.tick(self.warming(), burning, smoke, smothered, exertion)
-        };
+        if self.vitals.health > 0.0 {
+            for (hurts, by) in self.vitals.tick(self.warming(), burning, smoke, smothered, exertion) {
+                self.damage_player(Damage::Pure, hurts, by);
+            }
+        }
+        self.death = (self.vitals.health <= 0.0).then_some(self.hurt_by);
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
@@ -682,21 +682,6 @@ impl Sim {
             && !self.heat.here.in_water
             && !self.player.hangs(&self.world)
             && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
-    }
-
-    /// Hurt the player. If that's too much for them, this is what they died of.
-    pub(crate) fn hurt_player(&mut self, damage: f32, by: &'static str) {
-        self.vitals.health = (self.vitals.health - damage).max(0.0);
-        (self.hurt_by, self.since_hurt) = (by, 0.0);
-    }
-
-    /// The same for what hits them from outside, which armor helps against.
-    pub(crate) fn hit_player(&mut self, damage: f32, by: &'static str) {
-        let (hurts, broke) = self.inventory.take_hit(damage);
-        if broke {
-            self.make_noise(Sound::Snap, self.player.pos + glam::Vec3::Y);
-        }
-        self.hurt_player(hurts, by);
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
@@ -783,7 +768,7 @@ impl Sim {
     fn land(&mut self) {
         let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
-            self.hurt_player(damage, vitals::FELL);
+            self.damage_player(Damage::Pure, damage, vitals::FELL);
         }
     }
 
