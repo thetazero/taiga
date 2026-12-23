@@ -33,7 +33,7 @@ An open world where you build because you need to. You survive winter in a huge 
 - **Herds:** some animals live in herds, which stay together and travel with the seasons.
 - **Ice dragons:** at the top of what eats what, and animals, not evil. They melt above 0°C, so they keep away from warmth. They hunt as far from home as they need to. Their number is limited by how they defend territory, and by how slowly they breed. They mostly avoid each other, and fight a little.
 - **Digging:** animals break blocks in one way, as the player does: as fast as their strength allows, and what's dug drops its item. Most get through soft things: snow, leaves, thin ice and earth. Cave spiders get through all that's softer than stone. Small ones that fit within a block burrow. Only beavers fell trees.
-- **Food:** scarce, and it spoils. Getting through winter means storing it. All of it is counted in calories, and nothing else: each food has one number for how many it has, for players and all animals, wherever they get it. Kinds of animals may differ in how efficiently they use them.
+- **Food:** scarce, and it spoils. Getting through winter means storing it. Each food has one number for how much it feeds, for players and all animals, wherever they get it.
 - **Dangers:** the strongest creatures live where you choose to go, like dragons in the far north, and what lives in rare, deep caves.
 - **Progress:** stone, then metals.
 - **Worlds:** in a hardcore one, dying keeps you out for a while. Cheats, like spectating, are off unless a world allows them.
