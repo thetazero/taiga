@@ -26,6 +26,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Be proactive: if something's wrong, in the game or in CI, tests and tools, put up a PR that fixes it, whether or not you caused it. A PR that gets closed costs little.
 - Make the gameplay choices that come up, and say in the PR what you chose.
 - Seems off but needs discussion? File an issue labelled `claude`. Nobody works on it until the user says so.
+- Each tab has its own limits: 4 GB of memory, past which its biggest process is killed, and 6 cores. Keep what you run at once within that. No slots or locks shared between tabs.
 - Talk to the other tabs over the ether, so that two of you don't fix the same thing.
 - If the tests go over CI's time limit, make them faster, never raise the limit.
 - Only the user decides what merges.
