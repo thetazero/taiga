@@ -167,3 +167,18 @@ impl Sim {
         Some(animal.walk(&self.world, speed))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn those_that_turn_up_are_not_all_about_to_have_young() {
+        for kind in [Kind::Hare, Kind::Deer, Kind::IceDragon] {
+            let every = kind.species().young.every;
+            let rested = (0..1000).map(|i| Life::grown(kind, Flat::new(i as f32 * 7.0, 3.0)).rested / every);
+            let soon = rested.inspect(|r| assert!((0.0..1.0).contains(r))).filter(|r| *r > 0.9).count();
+            assert!((60..140).contains(&soon), "{kind:?}: {soon}");
+        }
+    }
+}
