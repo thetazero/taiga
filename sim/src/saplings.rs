@@ -735,6 +735,7 @@ mod tests {
                 assert!(heights.windows(2).all(|h| (h[0]..=h[0] + 1).contains(&h[1])), "{species:?} {heights:?}");
                 assert_eq!(heights.last(), Some(&highest));
                 let at = |stage| (tree.age_at(SEED, stage) / STEP).ceil() as usize;
+                assert_eq!(heights[at(Stage::Young) * 2 / 5], 0, "{species:?} is still a sapling");
                 assert!(heights[at(Stage::Young)] >= tree.young_height(SEED) - 1, "{species:?} {heights:?}");
                 assert!(heights.len() <= at(Stage::Full) + 3, "{species:?} {heights:?}");
             }
@@ -764,6 +765,44 @@ mod tests {
         assert_eq!((young.species, young.stage), (Species::Spruce, Stage::Young));
         assert_eq!(young.tree(), Some(tree(Species::YoungSpruce, 4)));
         assert!(grow(young, 12).ends_with(&[12]), "it still grows");
+    }
+
+    /// How high one gets in some years on so much earth over stone, in the open or under a canopy.
+    fn height_on(world: &mut World, sapling: Block, earth: Block, depth: i32, canopy: Block) -> i32 {
+        let ground = IVec3::new(8, 200, 8);
+        for (x, z) in ChunkPos::new(0, 0).columns() {
+            for y in -8..40 {
+                let block = match y {
+                    9 => canopy,
+                    1.. => Block::Air,
+                    _ if y > -depth => earth,
+                    _ => Block::Stone,
+                };
+                world.set(IVec3::new(x, ground.y + y, z), block);
+            }
+        }
+        world.grow_block(ground + IVec3::Y, sapling);
+        world.plant(ground + IVec3::Y, sapling);
+        for _ in 0..200 {
+            let growing = *world.growing_in(ground.x, ground.z).expect("it stands");
+            world.grow_tree(growing, 1.0);
+        }
+        world.growing_in(ground.x, ground.z).expect("it stands").height
+    }
+
+    #[test]
+    fn trees_grow_as_high_as_the_soil_lets_them_and_not_in_the_shade() {
+        let mut world = crate::made::world(1, 1);
+        world.prepare(0, 0);
+        let mut height = |sapling, earth, depth| height_on(&mut world, sapling, earth, depth, Block::Air);
+        let mut spruce = |earth, depth| height(Block::SpruceSapling, earth, depth);
+        let (rich, sandy, thin) = (spruce(Block::DarkEarth, 6), spruce(Block::Sand, 6), spruce(Block::Dirt, 2));
+        assert!(rich > 2 * sandy && rich > thin && sandy > 0, "{rich} {sandy} {thin}");
+        let pine = [Block::Sand, Block::Peat].map(|earth| height(Block::PineSapling, earth, 6));
+        assert!(pine[0] > sandy && pine[1] == 0, "{pine:?} {sandy}");
+        let birch =
+            [Block::Air, Block::SpruceLeaves].map(|c| height_on(&mut world, Block::BirchSapling, Block::Dirt, 6, c));
+        assert!(birch[0] > 0 && birch[1] == 0, "{birch:?}");
     }
 
     #[test]

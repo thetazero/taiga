@@ -219,6 +219,14 @@ mod tests {
     }
 
     #[test]
+    fn wild_deer_only_let_those_near_who_hold_out_food() {
+        let deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::ZERO));
+        let near = Creature::animal(0, &Animal::at(Kind::Deer, Point::from(glam::Vec3::X * 4.0)));
+        let fears = |item| deer.hears_any(&[Creature { kind: None, offers: Some(item), ..near }]).is_some();
+        assert!(fears(Item::Rock) && !fears(Item::Berries(crate::Berry::Blueberry)));
+    }
+
+    #[test]
     fn hunters_notice_others_from_farther_off_than_they_fear_them_unless_they_sleep() {
         let mut wolf = Animal::at(Kind::Wolf, Point::from(glam::Vec3::ZERO));
         let mut deer = Animal::at(Kind::Deer, Point::from(glam::Vec3::X * WALK_NOISE * 2.0));

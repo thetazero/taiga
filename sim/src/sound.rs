@@ -325,3 +325,14 @@ impl Sim {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_ground_sounds_like_itself() {
+        let grounds = [Block::Planks, Block::Stone, Block::PackedSnow].map(Material::of);
+        assert_eq!(grounds, [Material::Wood, Material::Stone, Material::Snow].map(Some));
+    }
+}

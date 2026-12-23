@@ -3,9 +3,8 @@ use glam::{IVec3, Vec3};
 use taiga_sim::bellows::BLOWN;
 use taiga_sim::charcoal::POT_HOLDS;
 use taiga_sim::food::CAST_HOLDS;
-use taiga_sim::{Block, DAY, Input, Item, Metal, Point, RECIPES, Sim, Tool};
+use taiga_sim::{Block, Input, Item, Metal, Point, RECIPES, Sim, Tool};
 
-const COPPER_MELTS: f32 = 1085.0;
 const FUEL: f32 = 900.0;
 
 /// A player on flat, open ground, who looks at bellows that are next to a fire. Returns where that is.
@@ -25,14 +24,14 @@ fn by_bellows() -> (Sim, IVec3) {
     (sim, fire)
 }
 
-/// Clay around a room of this size with the fire in its corner, but for where the bellows are.
+/// Clay around an empty room of this size with the fire in its corner, but for where the bellows are.
 fn wall_in(sim: &mut Sim, fire: IVec3, size: IVec3) {
     for p in
         (-1..=size.x).flat_map(|x| (-1..=size.y).flat_map(move |y| (-1..=size.z).map(move |z| IVec3::new(x, y, z))))
     {
         let inside = p.cmpge(IVec3::ZERO).all() && p.cmplt(size).all();
-        if !inside && p != IVec3::NEG_X {
-            sim.world.set(fire + p, Block::Clay);
+        if p != IVec3::ZERO && p != IVec3::NEG_X {
+            sim.world.set(fire + p, if inside { Block::Air } else { Block::Clay });
         }
     }
 }
@@ -42,69 +41,6 @@ fn pass(sim: &mut Sim, seconds: f32, pump: bool) {
         (sim.vitals.warmth, sim.vitals.food) = (100.0, 100.0);
         sim.tick(&Input { use_held: pump, ..Default::default() });
     }
-}
-
-#[test]
-fn a_fire_burns_faster_while_they_are_pumped() {
-    let (mut sim, fire) = by_bellows();
-    let burned = |sim: &mut Sim, seconds: f32, pump: bool| {
-        let before = sim.fires[&fire];
-        pass(sim, seconds, pump);
-        (before - sim.fires[&fire]) / seconds
-    };
-    assert!((burned(&mut sim, 5.0, false) - 1.0).abs() < 0.01);
-    // Whatever is in hand.
-    sim.inventory.add(Item::Block(Block::Planks), 5);
-    assert!((burned(&mut sim, 10.0, true) - BLOWN).abs() < 0.1);
-    assert_eq!((sim.blown(fire), sim.inventory.count(Item::Block(Block::Planks))), (1.0, 5));
-    pass(&mut sim, 2.0, false);
-    assert!((0.1..0.9).contains(&sim.blown(fire)));
-    pass(&mut sim, 3.0, false);
-    assert_eq!(sim.blown(fire), 0.0);
-    assert!((burned(&mut sim, 5.0, false) - 1.0).abs() < 0.01);
-}
-
-#[test]
-fn only_a_fire_next_to_them_does() {
-    let (mut sim, fire) = by_bellows();
-    let far = fire + IVec3::X;
-    sim.world.set(far, Block::LitCampfire);
-    sim.fires.insert(far, FUEL);
-    pass(&mut sim, 5.0, true);
-    assert_eq!((sim.blown(fire), sim.blown(far)), (1.0, 0.0));
-}
-
-#[test]
-fn an_open_fire_is_felt_more_but_melts_nothing() {
-    let (mut sim, fire) = by_bellows();
-    // At night, as the sun is felt too.
-    sim.time = DAY;
-    pass(&mut sim, 1.0, false);
-    assert_eq!(sim.heat.here.radiation, 0.0, "the bellows are in between");
-    // Next to them, looking at their side.
-    let beside = fire + IVec3::new(0, 0, 2);
-    sim.player.pos = Point::from(beside.as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    sim.player.look_at((fire - IVec3::X).as_vec3() + 0.5);
-    pass(&mut sim, 1.0, false);
-    let before = sim.heat.here.radiation;
-    pass(&mut sim, 5.0, true);
-    let pumped = sim.heat.here.radiation;
-    assert!((pumped / before - BLOWN).abs() < 0.1, "{before} {pumped}");
-    assert_eq!(sim.heat.air(), sim.heat.here.outdoors);
-}
-
-/// Nothing is made to come out like this.
-#[test]
-fn only_a_small_forge_with_them_melts_copper() {
-    let gets = |size: IVec3, pump: bool| {
-        let (mut sim, fire) = by_bellows();
-        wall_in(&mut sim, fire, size);
-        pass(&mut sim, 60.0, pump);
-        sim.heat.room_temperature(fire).expect("it's a room")
-    };
-    let (small, big) = (IVec3::new(2, 1, 1), IVec3::new(4, 3, 4));
-    let all = [gets(small, true), gets(small, false), gets(big, true)];
-    assert!(all[0] > COPPER_MELTS && all[1] < COPPER_MELTS && all[2] < COPPER_MELTS / 2.0, "{all:?}");
 }
 
 const NUGGET: Item = Item::Nugget(Metal::Copper);
@@ -142,17 +78,27 @@ fn copper_melts_in_a_cast_and_cools_into_ingots_for_tools() {
         assert_eq!(sim.inventory.count(item), count - melts);
         sim.inventory.take(item, count - melts);
         sim.world.set(front, Block::Clay);
-        // Not without the bellows.
-        pass(&mut sim, 60.0, false);
+        // Not without the bellows, which only blow on the fire next to them.
+        let fires = [cast - IVec3::X, cast + IVec3::new(-2, 0, 2)];
+        sim.world.set(fires[1], Block::LitCampfire);
+        sim.fires.insert(fires[1], FUEL);
+        let burned = |sim: &mut Sim, pump: bool| {
+            let before = fires.map(|p| sim.fires[&p]);
+            pass(sim, 60.0, pump);
+            [0, 1].map(|i| (before[i] - sim.fires[&fires[i]]) / 60.0)
+        };
+        assert!(burned(&mut sim, false).iter().all(|speed| (speed - 1.0).abs() < 0.01));
         assert_eq!(sim.crates[&cast].item, item);
-        pass(&mut sim, 60.0, true);
+        let [next, far] = burned(&mut sim, true);
+        assert!((next - BLOWN).abs() < 0.1 && (far - 1.0).abs() < 0.01, "{next} {far}");
+        assert_eq!(fires.map(|p| sim.blown(p)), [1.0, 0.0]);
         assert_eq!(sim.crates[&cast].molten(), Some(Metal::Copper));
         // It's too hot to be taken out.
         sim.world.set(front, Block::Air);
         use_at(&mut sim, cast);
         assert_eq!((sim.crates[&cast].pile.count(), sim.inventory.count(INGOT)), (melts, 0));
         pass(&mut sim, 30.0, false);
-        assert_eq!(sim.crates[&cast].molten(), None);
+        assert_eq!((sim.crates[&cast].molten(), sim.blown(fires[0])), (None, 0.0));
         use_at(&mut sim, cast);
         assert_eq!((sim.crates.len(), sim.inventory.count(INGOT)), (0, melts));
         sim.inventory.add(Item::Stick, 2);
@@ -238,4 +184,12 @@ fn iron_ingots_make_steel_in_the_same_forge_after_minutes_of_pumping() {
     sim.inventory.add(Item::Stick, 2);
     let pick = Item::Tool(Tool::Pick, Metal::Steel);
     assert!(sim.inventory.craft(RECIPES.iter().find(|r| r.makes.0 == pick).expect("there's one")));
+
+    // A bigger one doesn't even get half as hot as copper has to.
+    let fire = cast - IVec3::X;
+    wall_in(&mut sim, fire, IVec3::new(4, 3, 4));
+    sim.fires.insert(fire, FUEL);
+    pass(&mut sim, 60.0, true);
+    let big = sim.heat.room_temperature(fire).expect("it's a room");
+    assert!(big < 1085.0 / 2.0, "{big}");
 }

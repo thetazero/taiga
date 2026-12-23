@@ -5,7 +5,7 @@ use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
 use taiga_sim::animals::{Animal, Kind};
 use taiga_sim::boats::{Fitting, Hull, Section};
 use taiga_sim::sleds::Loaded;
-use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED};
+use taiga_sim::{Block, Boat, DAY, Input, Item, Player, Sim, Sound, UNNAMED, vitals};
 
 const LOG: Item = Item::Block(Block::SpruceLog);
 const CRATE: Item = Item::Block(Block::Crate);
@@ -330,12 +330,22 @@ fn long_narrow_light_ones_are_fastest() {
 }
 
 #[test]
-fn they_steer_and_stay_in_the_water() {
+fn they_steer_and_stay_in_the_water_unless_ice_holds_them() {
     let mut sim = afloat(&[1; 5], Hull::Wood);
-    let yaw = sim.player.yaw;
+    let start = sim.boats[0].pos;
+    let around = (-3..=3).flat_map(|x| (-5..=5).map(move |z| start.floor().as_ivec3() + IVec3::new(x, 0, z)));
+    let wet: Vec<_> = around.filter(|&p| sim.world.at(p) == Some(Block::Water)).collect();
+    wet.iter().for_each(|&p| sim.world.set(p, Block::Ice));
+    wait(&mut sim, 0.1);
+    let start = sim.boats[0].pos;
+    row(&mut sim, Vec2::new(1.0, 1.0), 2.0);
+    assert_eq!(sim.boats[0].pos, start);
+    wet.iter().for_each(|&p| sim.world.set(p, Block::Water));
+    wait(&mut sim, 1.0);
+    let yaw = sim.player.yaw - sim.boats[0].yaw;
     row(&mut sim, Vec2::X, 1.5);
     assert!(sim.boats[0].yaw > 0.4 && sim.boats[0].yaw < 3.0, "{}", sim.boats[0].yaw);
-    assert!((sim.player.yaw - yaw - sim.boats[0].yaw).abs() < 0.1, "they turn with it");
+    assert!((sim.player.yaw - yaw - sim.boats[0].yaw).cos() > 0.995, "they turn with it");
     row(&mut sim, Vec2::Y, 15.0);
     let boat = &sim.boats[0];
     assert_eq!(boat.water, 0.0);
@@ -438,19 +448,6 @@ fn they_lean_to_where_the_player_stands_but_dont_tip() {
     stand(&[1; 3], 0.45, 6, false);
     stand(&[1, 2, 1], 0.95, 6, false);
     stand(&[1, 2, 2, 1], 0.95, 6, true);
-}
-
-#[test]
-fn ice_holds_them() {
-    let mut sim = afloat(&[1; 5], Hull::Wood);
-    let boat = sim.boats[0].pos.floor().as_ivec3();
-    for (x, z) in (-3..=3).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
-        sim.world.set(IVec3::new(boat.x + x, boat.y, boat.z + z), Block::Ice);
-    }
-    wait(&mut sim, 0.1);
-    let start = sim.boats[0].pos;
-    row(&mut sim, Vec2::new(1.0, 1.0), 2.0);
-    assert_eq!(sim.boats[0].pos, start);
 }
 
 #[test]
@@ -590,6 +587,9 @@ fn the_player_stands_in_them() {
     sim.player.yaw = std::f32::consts::FRAC_PI_2;
     row(&mut sim, Vec2::Y, 0.7);
     assert!(sim.heat.here.in_water);
+    let water = sim.temperature((sim.player.pos + Vec3::Y * 0.4).floor().as_ivec3());
+    assert!((sim.heat.felt() - water).abs() < 0.1 && water >= 0.0, "{} {water}", sim.heat.felt());
+    assert_eq!(sim.warming(), vitals::warming_in_water(sim.heat.felt()));
     sim.player.yaw = -std::f32::consts::FRAC_PI_2;
     let climbs = Input { walk: Vec2::Y, jump: true, ..Default::default() };
     let gets_in = (0..240).any(|_| {
@@ -597,13 +597,23 @@ fn the_player_stands_in_them() {
         sim.player.on_ground && !sim.heat.here.in_water
     });
     assert!(gets_in && height(&sim) > 0.05);
+    // They don't stay wet.
+    assert_eq!(sim.warming(), vitals::warming(sim.heat.felt(), 1.0));
 }
 
 #[test]
-fn the_player_gets_into_them_on_land() {
+fn they_come_out_of_deep_snow_and_the_player_gets_into_them_on_land() {
     let (mut sim, middle) = shore();
     sim.boats.push(built(&[1; 4], Hull::Hide, middle.as_vec3() + Vec3::new(0.5, 0.01, 5.0)));
     wait(&mut sim, 0.5);
+    for (snow, over) in [(Block::Snow, 2.5..3.5), (Block::Air, 0.0..0.1)] {
+        for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (2..=7).map(move |z| (x, y, z)))) {
+            sim.world.set(middle + IVec3::new(x, y, z), snow);
+        }
+        wait(&mut sim, 1.0);
+        let y = sim.boats[0].pos.y - middle.y as f32;
+        assert!(over.contains(&y), "{snow:?}: {y}");
+    }
     // From above.
     sim.player.pos = sim.boats[0].pos + Vec3::new(0.0, 2.0, 0.5);
     wait(&mut sim, 1.0);
@@ -649,19 +659,6 @@ fn boats_that_carry_the_player_along_make_no_steps() {
         walked += sim.noises.iter().filter(|n| matches!(n.sound, Sound::Step(_))).count();
     }
     assert!(walked > 0);
-}
-
-#[test]
-fn they_come_out_of_deep_snow() {
-    let (mut sim, middle) = shore();
-    sim.boats.push(built(&[1, 1, 1], Hull::Wood, middle.as_vec3() + Vec3::new(0.5, 0.01, 4.5)));
-    wait(&mut sim, 0.5);
-    for (x, y, z) in (-1..=1).flat_map(|x| (0..3).flat_map(move |y| (2..=6).map(move |z| (x, y, z)))) {
-        sim.world.set(middle + IVec3::new(x, y, z), Block::Snow);
-    }
-    wait(&mut sim, 0.5);
-    let y = sim.boats[0].pos.y;
-    assert!(y > middle.y as f32 + 2.5, "{y} of {}", middle.y);
 }
 
 #[test]
