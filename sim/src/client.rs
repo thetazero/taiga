@@ -254,6 +254,8 @@ pub struct Client {
     link: Link,
     waiting: VecDeque<News>,
     pace: Pace,
+    /// Whether no time passed in the last news, as while it's paused.
+    is_still: bool,
     /// Seconds since the player's last step.
     since_step: f32,
     /// How much news was taken in.
@@ -341,6 +343,7 @@ impl Client {
             link,
             waiting: VecDeque::new(),
             pace: Pace::default(),
+            is_still: false,
             since_step: 0.0,
             count: 0,
             told: None,
@@ -360,7 +363,9 @@ impl Client {
         self.not_saved = news.not_saved.take().or(self.not_saved.take());
         self.opened = news.opened.take().or(self.opened.take());
         self.loading = news.loading;
+        let before = self.seen.time;
         self.seen.learn(news);
+        self.is_still = self.seen.time == before;
         self.count += 1;
     }
 
@@ -395,8 +400,8 @@ impl Client {
             }
             // If one is still due, it can't be taken yet, so the player stands still at the end of the last.
             self.since_step = self.since_step.min(TICK);
-            self.seen.show(self.since_step / TICK, self.between());
         }
+        self.seen.show(self.since_step / TICK, self.between());
         self.tell(stands);
         if !waits {
             self.link.flush();
@@ -433,9 +438,10 @@ impl Client {
         self.opened.take_if(|opened| opened.is_err())?.err()
     }
 
-    /// How far it is from the tick before to the one that was taken in last, 0 to 1, for drawing in between.
+    /// How far it is from the tick before to the one that was taken in last, 0 to 1, for drawing in between. While no time
+    /// passes, news still comes, and everything stays at the end of the last tick, which is where the next one starts.
     pub fn between(&self) -> f32 {
-        (self.pace.since / TICK).min(1.0)
+        if self.is_still { 1.0 } else { (self.pace.since / TICK).min(1.0) }
     }
 
     pub fn act(&mut self, action: Action) {
@@ -1185,6 +1191,36 @@ mod tests {
         // They only slide to a halt.
         let moved = party.pos(0).distance(before);
         assert!(moved < 3.0 * speed * TICK, "{moved} blocks");
+    }
+
+    #[test]
+    fn whats_drawn_stands_still_while_paused_and_goes_on_from_there() {
+        let mut party = Party::new(made::sim(1, 2));
+        party.all[0].input = WALK;
+        let mut times = Vec::new();
+        // The time that rain and snow are drawn at, too.
+        let mut frames = |party: &mut Party, count: usize, paused: bool| {
+            party.all[0].paused = paused;
+            for _ in 0..count {
+                party.frame(1.0 / 144.0);
+                let client = &party.all[0].client;
+                times.push(client.time + f64::from(client.between() * TICK));
+            }
+        };
+        frames(&mut party, 300, false);
+        frames(&mut party, 100, true);
+        frames(&mut party, 100, false);
+        let drawn = &party.all[0].drawn;
+        // It takes a moment until the server knows.
+        let still = 310..400;
+        assert!(times[still.clone()].iter().all(|&time| time == times[310]));
+        assert!(drawn[still].iter().all(|&at| at == drawn[310]));
+        assert!(times[499] > times[399] + 0.5);
+        for i in 290..499 {
+            let (passed, went) = (times[i + 1] - times[i], drawn[i].z - drawn[i + 1].z);
+            assert!((-1e-6..1.5 * f64::from(TICK)).contains(&passed), "{passed} s at frame {i}");
+            assert!((-1e-3..0.15).contains(&went), "{went} blocks at frame {i}");
+        }
     }
 
     /// A friend, or the one whose world it is, whose connection takes this long each way, and up to that much longer.
