@@ -105,7 +105,7 @@ mod tests {
             assert_eq!(berry.bush(Bush::Ripe).worth(), Plant::Berries.feeds());
         }
         for block in [Block::Mushroom, Block::CaveFungus, Block::Shrub, Block::Sedge, Block::TallGrass4] {
-            let cut = all_drops(block, IVec3::ZERO);
+            let cut = all_drops(block, IVec3::ZERO, 0);
             let cut: f32 = cut.iter().map(|(item, count)| item.feeds() * *count as f32).sum();
             assert_eq!(block.worth(), cut, "{block:?}");
         }
