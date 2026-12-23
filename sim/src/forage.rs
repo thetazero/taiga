@@ -172,7 +172,7 @@ fn is_there(growth: &Growth, now: Block) -> bool {
     if growth.block.is_tall_grass() { now.is_tall_grass() || now.snowy_grass().is_some() } else { now == growth.block }
 }
 
-/// So many trees that aren't spruces: that's food for beavers, and those that have their bark are for others.
+/// So many trees, all but full-grown spruces: that's food for beavers, and those that have their bark are for others.
 fn add_trees(all: &mut [f32; FOOD], trees: f32, with_bark: f32) {
     all[Food::Trees as usize] += trees * TREE;
     all[Food::Twigs as usize] += with_bark * TREE;
