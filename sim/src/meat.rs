@@ -102,7 +102,9 @@ impl Meat {
 
     /// How many kcal a player gets from it.
     pub(crate) fn food(self, cure: Cure) -> f32 {
-        self.piece().kcal() * if cure == Cure::Roast { 1.0 } else { UNROASTED }
+        let share = if cure == Cure::Roast { 1.0 } else { UNROASTED };
+        // Whole, as it's shown.
+        (self.piece().kcal() * share).round()
     }
 
     /// Smoked and dried, it has lost its water.
@@ -169,6 +171,7 @@ mod tests {
         for meat in Meat::ALL {
             assert!(Cure::ALL.iter().all(|&cure| meat.food(cure) <= meat.food(Cure::Roast)));
             assert!(meat.food(Cure::Raw) < meat.food(Cure::Roast));
+            assert_eq!(meat.food(Cure::Raw).fract(), 0.0, "{meat:?}");
         }
     }
 }
