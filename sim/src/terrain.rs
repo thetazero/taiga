@@ -8,7 +8,7 @@ use crate::depths::{self, SpiderNest};
 use crate::fish::DEPTH;
 use crate::generate::{self, Tree, WATER_LEVEL};
 use crate::lairs::{self, Lair};
-use crate::rivers::{self, Deep, Meanwhile, Run, Spring};
+use crate::rivers::{self, Deep, Meanwhile, Run};
 use crate::{Block, rock};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -54,9 +54,6 @@ pub(crate) trait Terrain: Send + Sync {
     fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest>;
     /// The rivers within so many blocks of a column, and some that are farther.
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run>;
-    /// How much warmer the water in each column of a square is than other water, because of hot springs, along z, then x. It's
-    /// empty if none of it is. And which springs those may be.
-    fn warm_in(&self, corner: (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>);
 }
 
 /// From a seed.
@@ -122,9 +119,5 @@ impl Terrain for Generated {
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
         rivers::runs_near(self.0, x, z, far)
-    }
-
-    fn warm_in(&self, corner: (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
-        rivers::warm_in(self.0, corner, width)
     }
 }

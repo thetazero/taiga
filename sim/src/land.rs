@@ -9,7 +9,7 @@ use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
-use crate::rivers::{Deep, Meanwhile, STANDS, Spring};
+use crate::rivers::{Deep, Meanwhile, STANDS};
 use crate::rock;
 use crate::terrain::{Generated, Terrain};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
@@ -609,18 +609,6 @@ impl Land {
             (deep > 0).then(|| (y, (deep - 1) as f32 + STANDS))
         };
         (currents::planned(pos, &runs, water), currents::planned_within(pos, &runs))
-    }
-
-    /// How much warmer the water in each column of a square usually is than other water, as in `Terrain::warm_in`.
-    pub(crate) fn warm_in(&self, corner: (i32, i32), width: i32) -> Vec<f32> {
-        let (warm, springs) = self.terrain.warm_in(corner, width);
-        // The springs may not be there, as when they were dug away.
-        let is_cold = |s: &Spring| {
-            let pos = ChunkPos::of_block(s.x, s.z);
-            let is_it = |(p, block): &(IVec3, Block)| (p.x, p.z) == (s.x, s.z) && *block == s.tier.block();
-            self.has(pos) && !self.springs(pos).iter().any(is_it)
-        };
-        if springs.iter().all(is_cold) { Vec::new() } else { warm }
     }
 
     /// All places where dragons live. Finding out takes a while the first time.
