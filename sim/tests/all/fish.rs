@@ -2,11 +2,13 @@ use crate::common::{self, butcher};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Point, Sim};
 
 pub const DAYTIME: f64 = 12.0 / 24.0 * DAY;
 pub const NIGHT: f64 = 23.0 / 24.0 * DAY;
-pub const RAW_FISH: Item = Item::Meat(Meat::Fish, Cure::Raw);
+pub const fn raw_fish(piece: Piece) -> Item {
+    Item::Meat(Meat::Fish(piece), Cure::Raw)
+}
 
 /// The middle of a lake, with the player on a post in it, and where they stand.
 pub fn lake(time: f64) -> (Sim, IVec3) {
@@ -67,7 +69,9 @@ fn fish_stay_in_the_water() {
 
 #[test]
 fn fish_can_be_speared_and_eaten() {
-    for (kind, meat) in [(Kind::Perch, 1), (Kind::Salmon, 2), (Kind::Pike, 4)] {
+    for (kind, meat) in
+        [(Kind::Perch, (Piece::Small, 4)), (Kind::Salmon, (Piece::Medium, 8)), (Kind::Pike, (Piece::Large, 1))]
+    {
         let (mut sim, feet) = lake(DAYTIME);
         sim.inventory.add(Item::Spear, 1);
         add_kind(&mut sim, kind, feet, [0.0, -0.8, -2.0]);
@@ -77,7 +81,7 @@ fn fish_can_be_speared_and_eaten() {
         sim.tick(&Input { dig: true, ..Default::default() });
         wait(&mut sim, 4);
         butcher(&mut sim);
-        assert_eq!(sim.inventory.count(RAW_FISH), meat, "{kind:?}");
+        assert_eq!(sim.inventory.count(raw_fish(meat.0)), meat.1, "{kind:?}");
     }
 }
 

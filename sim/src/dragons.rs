@@ -225,8 +225,8 @@ pub(crate) fn toughness(size: f32) -> f32 {
     size.powf(1.5)
 }
 
-/// How many of something the carcass of one this big gives, if one that has just hatched gives so many: what fills it, like
-/// meat, goes by its volume, in 3 dimensions, and its hide by its surface, in 2.
+/// How many of something the carcass of one this big gives, if one that has just hatched gives so many: what fills it goes
+/// by its volume, in 3 dimensions, and its hide by its surface, in 2.
 pub(crate) fn yields(hatched: u32, size: f32, dimensions: i32) -> u32 {
     (hatched as f32 * size.powi(dimensions)).round() as u32
 }

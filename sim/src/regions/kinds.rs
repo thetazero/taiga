@@ -197,7 +197,7 @@ pub static KINDS: [Kind; 23] = [
         flows: 1.5, starts: 4.5 },
     Kind { name: "salamander", goes: Goes::Walks, kcal: 1500.0, keeps: 0.4, dies: 0.002, grows: 0.02, eats: &[], hunts: &[(BEETLE, 0.13), (BAT, 0.47)],
         flows: 1.5, starts: 2.0 },
-    Kind { name: "cave spider", goes: Goes::Walks, kcal: 6000.0, keeps: 0.4, dies: 0.0008, grows: 0.01, eats: &[], hunts: &[(BEETLE, 0.067), (BAT, 3.0), (SALAMANDER, 0.02)],
+    Kind { name: "cave spider", goes: Goes::Walks, kcal: 6000.0, keeps: 0.4, dies: 0.0008, grows: 0.01, eats: &[], hunts: &[(BEETLE, 0.067), (BAT, 5.3), (SALAMANDER, 0.02)],
         flows: 1.5, starts: 1.0 },
 ];
 
