@@ -127,6 +127,8 @@ pub struct Options {
     /// How many more frames to draw, one after another at 60 per second, each to its own file, and how fast the player goes
     /// ahead meanwhile, in blocks per second.
     frames: Option<(f32, f32)>,
+    /// Whether nobody notices who's looking, as when spectating.
+    unnoticed: bool,
     /// The inventory's recipe book, and where the cursor is, in pixels.
     book: Book,
     cursor: (f32, f32),
@@ -459,6 +461,7 @@ impl Options {
                 "--cursor" => options.cursor = pair(value)?,
                 "--view-distance" => options.settings.set(Setting::ViewDistance, value.parse().ok()?),
                 "--time" => options.time = value.parse().ok()?,
+                "--unnoticed" => options.unnoticed = value.parse().ok()?,
                 "--frames" => options.frames = Some(pair(value)?),
                 "--low-graphics" => {
                     options.settings.set(Setting::LowGraphics, f32::from(u8::from(value.parse::<bool>().ok()?)))
@@ -1143,6 +1146,10 @@ pub fn take(options: &mut Options) {
         assert!(within.is_none(), "--eye {eye} is inside a block: {within:?}");
         sim.player.pos = (eye - glam::Vec3::Y * EYE_HEIGHT).into();
         sim.player.previous_pos = sim.player.pos;
+    }
+    if options.unnoticed {
+        sim.rules.cheats = true;
+        sim.act(&Action::Spectate);
     }
     // They're somewhere else now than where what draws this had them.
     sim.notice_move();

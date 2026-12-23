@@ -43,8 +43,8 @@ impl Regions {
         all.dedup();
         let fare = |part: Part| {
             let region = self.part(part);
-            let of = |rate: fn(&Region, usize) -> f32| {
-                std::array::from_fn(|k| if region.suits(k) { rate(&region, k) } else { 0.0 })
+            let of = |rate: fn(&Region, usize, bool) -> f32| {
+                std::array::from_fn(|k| if region.suits(k) { rate(&region, k, self.winter) } else { 0.0 })
             };
             (part, Fare { good: of(Region::good), feeds: of(Region::feeds) })
         };
@@ -64,7 +64,8 @@ impl Regions {
         let part = self.part_here(kind, at)?;
         // Animals on land that just loaded aren't read yet, and it's like the rest of its region, if there's any.
         let like = if self.size_of((part.0, false)) > 0 { (part.0, false) } else { part };
-        Some(fares.all.get(&part).map_or_else(|| self.part(like).feeds(kind), |fare| fare.feeds[kind]))
+        let new = || self.part(like).feeds(kind, self.winter);
+        Some(fares.all.get(&part).map_or_else(new, |fare| fare.feeds[kind]))
     }
 
     /// Where one on loaded land goes that leaves for a better region in a step, if it does: as many do as in

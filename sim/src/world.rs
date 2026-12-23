@@ -536,6 +536,7 @@ impl World {
     /// Have a chunk in memory, if there is one: it may only be in the world's file. Returns whether there is.
     pub(crate) fn fetch(&mut self, pos: ChunkPos) -> bool {
         if !self.chunks.has(&pos)
+            && !self.chunks.is_absent(&pos)
             && let Some(shelf) = self.land.shelf()
             && let Some(restored) = shelf.restored(pos, true).unwrap_or_else(|error| panic!("{error}"))
         {
