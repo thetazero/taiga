@@ -718,6 +718,9 @@ blocks! {
     StoneChest = "stone chest",
     /// The same, for a crate.
     StoneCrate = "stone crate",
+    /// What the leaves of birches and larches are in winter: see `twigs`.
+    BirchTwigs = "birch twigs",
+    LarchTwigs = "larch twigs",
 }
 
 /// What's built in several shapes of the same thing.
@@ -1191,13 +1194,14 @@ impl Block {
         }
     }
 
+    /// Whether it's the leaves of a tree, or the twigs that they are in winter.
     pub fn is_leaves(self) -> bool {
-        matches!(self, Block::SpruceLeaves | Block::BirchLeaves | Block::PineLeaves | Block::LarchLeaves)
+        matches!(self.in_leaf(), Block::SpruceLeaves | Block::BirchLeaves | Block::PineLeaves | Block::LarchLeaves)
     }
 
-    /// Leaves that are gone in winter, but for the twigs.
-    pub fn is_shed(self) -> bool {
-        matches!(self, Block::BirchLeaves | Block::LarchLeaves)
+    /// Whether rain lands on it, rather than on what's below.
+    pub fn stops_rain(self) -> bool {
+        self.is_solid() && !self.is_twigs()
     }
 
     /// Whether it's planks, of any wood.

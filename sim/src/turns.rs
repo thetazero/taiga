@@ -43,6 +43,8 @@ impl World {
                 self.fall_behind(pos);
                 continue;
             }
+            // Before it snows on them.
+            self.turn_leaves(pos);
             let seconds = TURN as f32 * TICK;
             self.pass_heat(pos, weather, heat, seconds);
             self.pass_snow(pos, weather, heat, seconds, tick / TURN);
@@ -76,6 +78,7 @@ impl World {
             let anew = self.has_new_snow(pos, from);
             let grew = if anew { self.grow_in_snow(pos, grew, &past) } else { grew };
             self.grow_wild(pos, grew, bare.max(grew));
+            self.turn_leaves(pos);
             // First, so that snow falls on it.
             self.catch_up_heat(pos, &past, from);
             self.catch_up_snow(pos, &past, from, anew);

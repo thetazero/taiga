@@ -241,7 +241,8 @@ fn lies_around_what_stands_in_it() {
         Block::FrozenBarley,
         Block::Mushroom,
     ];
-    let at = |i: usize| middle + IVec3::new(i as i32 * 2 - 8, 0, 8);
+    // In rows, so that none is under the trees around.
+    let at = |i: usize| middle + IVec3::new(i as i32 % 10 * 2 - 8, 0, 8 - i as i32 / 10 * 3);
     for (i, block) in things.into_iter().enumerate() {
         sim.world.set(at(i), block);
     }
