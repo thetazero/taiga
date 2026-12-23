@@ -49,9 +49,9 @@ const BOTHERS: f32 = 40.0;
 const ENOUGH_TREES: usize = 6;
 /// How far off a player could see a lodge turn up, or the trees by it fall: as far as land is loaded.
 const SEEN: f32 = ((LOAD_RADIUS + 1) * SIZE + FELLS) as f32;
-/// How many blocks of branches a beaver stores for the winter, how many a tree that nobody sees them fell makes, and how
-/// much one feeds. A log makes one.
-const STORES: f32 = 1.6;
+/// How many blocks of branches a beaver stores for the winter, which is enough if its lodge is as cold as outdoors; how
+/// many a tree that nobody sees them fell makes, and how much one feeds. A log makes one.
+const STORES: f32 = 2.3;
 const TREE_GIVES: f32 = 8.0;
 const BRANCHES_FEED: f32 = 122.0;
 /// How many beavers live in a lodge, as long as it isn't known how many there are in the world.
@@ -174,16 +174,18 @@ fn rots(time: f64) -> bool {
 }
 
 /// How many blocks of branches are in a pile that had this many some time ago, if so many beavers lived by it, and how many
-/// they gathered since. They fill it over autumn, if there are trees, and eat it over winter.
-fn pile_after(mut pile: f32, from: f64, now: f64, beavers: usize, has_trees: bool) -> (f32, f32) {
+/// they gathered since. They fill it over autumn, if they can: up to what they need or there's `room` for. They eat it over
+/// winter.
+fn pile_after(mut pile: f32, from: f64, now: f64, beavers: usize, room: usize) -> (f32, f32) {
     let full = beavers as f32 * STORES;
+    let goal = full.min(room as f32);
     let mut time = from.max(now - LIVED);
     let mut gathered = 0.0;
     while time < now {
         let step = PILE_STEP.min(now - time);
         match season(time) {
-            Season::Autumn if has_trees => {
-                let more = (full * (step / (WINTER - AUTUMN)) as f32).min(full - pile).max(0.0);
+            Season::Autumn => {
+                let more = (goal * (step / (WINTER - AUTUMN)) as f32).min(goal - pile).max(0.0);
                 (pile, gathered) = (pile + more, gathered + more);
             }
             Season::Winter => pile = (pile - full * (step / (SPRING - WINTER)) as f32).max(0.0),
@@ -675,7 +677,9 @@ impl Sim {
             let trees = self.world.trees_to_fell(lodge);
             let before = self.world.pile_of(lodge);
             let to = lodge.here_since.unwrap_or(time);
-            let (pile, gathered) = pile_after(before as f32, from.min(to), to, beavers, !trees.is_empty());
+            // Without trees, they can't add to it.
+            let room = if trees.is_empty() { 0 } else { before + self.world.room_on_pile(lodge).count() };
+            let (pile, gathered) = pile_after(before as f32, from.min(to), to, beavers, room);
             let mut about = |amount: f32| whole(amount, self.animals.random.next()) as usize;
             let (pile, felled) = (about(pile), about(gathered / TREE_GIVES));
             // Some are left.
@@ -1064,6 +1068,15 @@ mod tests {
     }
 
     #[test]
+    fn stores_last_a_beaver_through_a_winter() {
+        let days = ((SPRING - WINTER) / DAY) as f32;
+        let needs = Kind::Beaver.species().needs * Kind::Beaver.burns(crate::cold::USUAL_WINTER) * days;
+        let stores = STORES * BRANCHES_FEED;
+        assert!((needs..needs * 1.1).contains(&stores), "{stores} for {needs}");
+        assert!(4.0 * STORES < BIGGEST_PILE as f32);
+    }
+
+    #[test]
     fn a_pile_goes_by_the_ground_as_it_is_now() {
         let mut sim = made::sim(1, 2);
         let land = sim.world.land.clone();
@@ -1170,8 +1183,9 @@ mod tests {
 
     #[test]
     fn a_pile_is_filled_in_autumn_and_eaten_in_winter() {
-        let after =
-            |pile: f32, from: f64, to: f64, beavers: usize| pile_after(pile, from * DAY, to * DAY, beavers, true);
+        let after = |pile: f32, from: f64, to: f64, beavers: usize| {
+            pile_after(pile, from * DAY, to * DAY, beavers, BIGGEST_PILE)
+        };
         let full = 2.0 * STORES;
         let near = |(pile, gathered): (f32, f32), wanted: (f32, f32)| {
             assert!(
@@ -1189,8 +1203,11 @@ mod tests {
         // However long ago it was, it's not more than ten years' worth.
         near(after(0.0, -500.0, 9.0, 2), (full, 10.0 * full));
         // Without trees, they still eat.
-        near(pile_after(full, 5.0 * DAY, 9.0 * DAY, 2, false), (full, 0.0));
-        near(pile_after(full, 9.0 * DAY, 19.3 * DAY, 2, false), (0.0, 0.0));
+        near(pile_after(full, 5.0 * DAY, 9.0 * DAY, 2, 0), (full, 0.0));
+        near(pile_after(full, 9.0 * DAY, 19.3 * DAY, 2, 0), (0.0, 0.0));
+        // Where there's room for less, it's gone sooner.
+        near(pile_after(0.0, 5.0 * DAY, 9.0 * DAY, 2, 2), (2.0, 2.0));
+        near(pile_after(2.0, 9.0 * DAY, 14.2 * DAY, 2, 2), (0.0, 0.0));
     }
 
     fn stumps(sim: &Sim) -> usize {
@@ -1208,7 +1225,7 @@ mod tests {
         assert_eq!((pile(&sim), stumps(&sim)), (0, before));
         sim.time = 9.0 * DAY;
         sim.catch_up_lodge(0);
-        assert!((3..=4).contains(&pile(&sim)) && (before..=before + 1).contains(&stumps(&sim)));
+        assert!((4..=5).contains(&pile(&sim)) && (before..=before + 1).contains(&stumps(&sim)));
         // What players take is gone.
         while sim.world.take_branches(&sim.animals.ecology.lodges.all[0]) {}
         sim.catch_up_lodge(0);
@@ -1385,7 +1402,7 @@ mod tests {
     fn beavers_stop_once_their_pile_has_no_room() {
         let lodge = Lodge::new(IVec3::ZERO, IVec3::X);
         let lacks = |pile, room, day: f64| lodge.lacks_branches(pile, room, day * DAY);
-        assert!(lacks(0, 3, 6.0) && lacks(1, 3, 6.0) && !lacks(2, 3, 6.0));
+        assert!(lacks(0, 3, 6.0) && lacks(2, 3, 6.0) && !lacks(3, 3, 6.0));
         assert!(!lacks(1, 0, 6.0) && !lacks(0, 3, 12.0));
     }
 

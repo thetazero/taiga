@@ -57,6 +57,8 @@ pub(crate) const KNOWS_CAVE: f32 = 100.0;
 /// How well fed others usually are, and how much more or less some of them are.
 const USUALLY_FED: f32 = 0.8;
 const MORE_OR_LESS: f32 = 0.2;
+/// The same of those that hibernate, or soon will: thinner ones wouldn't.
+const SLEEPERS_DIFFER: f32 = 0.1;
 /// Animals that hibernate do if they're fat enough as winter starts, which takes this many days; and how many of them do
 /// that turn up in winter.
 const TURNS_IN: f64 = 1.0;
@@ -171,7 +173,9 @@ pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> 
         _ => USUALLY_FED,
     };
     let mut new = Animal::at(kind, at.with_y(0.0));
-    new.food = (food + random.between(-MORE_OR_LESS, MORE_OR_LESS)).clamp(0.1, 1.0);
+    let soon = kind.hibernates() && season(time) == Season::Autumn;
+    let differs = if hibernating || soon { SLEEPERS_DIFFER } else { MORE_OR_LESS };
+    new.food = (food + random.between(-differs, differs)).clamp(0.1, 1.0);
     (new.hibernating, new.life) = (hibernating, Life::grown(kind, at));
     new
 }
@@ -441,12 +445,14 @@ impl Ecology {
         }
         let (kind, at) = (animal.kind, animal.pos.xz());
         let species = kind.species();
+        // It uses up more the colder it is where it is.
+        let burns = kind.burns(animal.feels);
         let uses = match &species.hibernates {
             Some(hibernation) if animal.hibernating => hibernation.uses,
             Some(_) if autumn => HOARD,
             _ if kind.swims() && winter => SLUGGISH,
             _ => 1.0,
-        };
+        } * burns;
         let needs = species.needs * DAYS;
         let mut eaten = 0.0;
         if !animal.hibernating && !animal.life.tame {
@@ -460,7 +466,7 @@ impl Ecology {
         }
         let gains = if needs > 0.0 { eaten / needs } else { 0.0 };
         animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);
-        animal.grazed = (animal.grazed - needs).max(0.0);
+        animal.grazed = (animal.grazed - needs * burns).max(0.0);
         heal(animal);
     }
 
@@ -773,6 +779,21 @@ mod tests {
     }
 
     #[test]
+    fn wild_and_tame_ones_get_hungry_faster_in_the_cold() {
+        let left = |tame: bool, feels: f32| {
+            let mut e = Ecology::on(made::land(1));
+            let mut all = vec![one(Kind::Deer, 0.6, Life { tame, ..Life::default() })];
+            all[0].feels = feels;
+            (0..32).for_each(|_| drop(pass(&mut e, &mut all, WINTER, 0.0)));
+            all[0].food
+        };
+        let used = [10.0, -20.0, -35.0].map(|feels| 0.6 - left(false, feels));
+        assert!((used[0] * Kind::Deer.species().endures - 1.0).abs() < 0.01, "{used:?}");
+        assert!(used[0] < used[1] && (used[2] / used[0] - 1.5).abs() < 0.01, "{used:?}");
+        assert_eq!(left(true, -20.0), left(false, -20.0));
+    }
+
+    #[test]
     fn chipmunks_and_bears_hibernate_if_they_are_fat() {
         for kind in [Kind::Chipmunk, Kind::Bear] {
             for (food, sleeps) in [(0.95, true), (0.4, false)] {
@@ -789,6 +810,26 @@ mod tests {
         let mut deer = one(Kind::Deer, 1.0, Life::default());
         hibernate(&mut deer, WINTER + 100.0);
         assert!(!deer.hibernating);
+    }
+
+    #[test]
+    fn those_just_fat_enough_to_hibernate_last_a_cold_winter() {
+        for kind in [Kind::Chipmunk, Kind::Bear] {
+            let hibernation = kind.species().hibernates.as_ref().unwrap();
+            let days = ((SPRING - WINTER) / DAY) as f32;
+            let uses = hibernation.uses * kind.burns(crate::cold::USUAL_WINTER) * days / kind.species().endures;
+            assert!(hibernation.fat - uses > EMPTY, "{kind:?} {uses}");
+        }
+    }
+
+    #[test]
+    fn those_that_turn_up_late_in_autumn_are_fat_enough_to_hibernate() {
+        let mut random = Random(1);
+        for kind in [Kind::Chipmunk, Kind::Bear] {
+            let fat = kind.species().hibernates.as_ref().unwrap().fat;
+            let mut turns_up = || newcomer(kind, Vec2::ZERO.into(), WINTER - 0.1 * DAY, &mut random).food;
+            assert!((0..200).all(|_| turns_up() >= fat), "{kind:?}");
+        }
     }
 
     #[test]
