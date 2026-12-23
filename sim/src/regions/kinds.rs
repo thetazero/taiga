@@ -159,7 +159,7 @@ pub static KINDS: [Kind; 23] = [
         flows: 1.5, starts: 2.1 },
     Kind { name: "wolf", goes: Goes::Walks, kcal: 58000.0, keeps: 0.12, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(DEER, 0.54), (HARE, 12.0), (BEAVER, 0.59)],
         flows: 12.0, starts: 0.019 },
-    Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.15, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 35.0), (Food::Honey, 35.0)], hunts: &[(SALMON, 12.0), (DEER, 0.47)],
+    Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.45, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 130.0), (Food::Honey, 11.0), (Food::Grass, 0.36)], hunts: &[(DEER, 0.35), (SALMON, 4.1)],
         flows: 5.0, starts: 0.042 },
     Kind { name: "beaver", goes: Goes::Walks, kcal: 30000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Bark, 3.3), (Food::ShorePlants, 0.68)], hunts: &[],
         flows: 1.5, starts: 0.34 },
