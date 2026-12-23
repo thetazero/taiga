@@ -79,7 +79,9 @@ pub enum Sound {
     Grunt,
     /// A deer calls in autumn.
     Bellow,
-    /// A beaver that's scared slaps the water with its tail.
+    /// A beaver goes into the water.
+    Splash,
+    /// One that's scared slaps the water with its tail.
     Slap,
     /// A bird takes off.
     Wings,

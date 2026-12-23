@@ -695,6 +695,9 @@ pub struct Animal {
     /// The tree that it's felling, and seconds until it looks for one.
     pub(crate) felling: Option<IVec3>,
     pub(crate) until_fell: f32,
+    /// Seconds since a beaver was in the water, up to `DRIES`. In the water, it goes back down.
+    #[serde(skip)]
+    pub(crate) dry: f32,
     /// The log that a beaver has in its mouth, on the way to its pile.
     pub carries: Option<Block>,
     /// Seconds until a wolf howls or growls, or a bird calls.
@@ -913,6 +916,7 @@ impl Animal {
             den: None,
             felling: None,
             until_fell: 0.0,
+            dry: 0.0,
             carries: None,
             // Birds don't all call at once.
             until_voice: if kind.flies() { UNTIL_CALL * pos.xz().luck(0xCA11) } else { 0.0 },

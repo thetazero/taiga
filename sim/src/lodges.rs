@@ -58,6 +58,12 @@ const OUTSIDE: i32 = 6;
 /// How fast beavers swim through it, and when they're scared.
 const SWIMS: f32 = 1.8;
 const DARTS: f32 = 4.0;
+/// After how many seconds on land a beaver splashes as it goes into the water, and for how many it swims out then before it
+/// slaps.
+const DRIES: f32 = 1.0;
+/// As fast as this, in blocks per second, it splashes as loudly as it can. And how loud it is at least, of that.
+const SPLASHES: f32 = 6.5;
+const SLIPS_IN: f32 = 0.4;
 /// And how fast they move with a log.
 const CARRIES: f32 = 1.5;
 /// Seconds that they stay by the pile, and in between, in winter: the least and the most.
@@ -859,10 +865,16 @@ impl Sim {
         }
         if self.tick_den(animal) {
             animal.felling = None;
+            animal.dry = 0.0;
             return;
         }
         let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
-        self.alarm(animal, Sound::Slap, swims);
+        let splashes;
+        (animal.dry, splashes) = dries(animal.dry, swims);
+        if splashes {
+            self.make_noise_as_loud(Sound::Splash, animal.pos, splash_loudness(animal.velocity.length()));
+        }
+        self.alarm(animal, Sound::Slap, swims && animal.dry <= 0.0);
         let home = self.animals.ecology.lodges.home(animal.pos.xz());
         if let Some(i) = home
             && let Some(wanted) = self.go_home(animal, i)
@@ -1035,11 +1047,43 @@ impl Kind {
     }
 }
 
+/// How dry a beaver is a tick later, and whether it splashes: not each time that it bobs up at the shore.
+fn dries(dry: f32, swims: bool) -> (f32, bool) {
+    let by = if swims { -TICK } else { TICK };
+    ((dry + by).clamp(0.0, DRIES), swims && dry >= DRIES)
+}
+
+/// How loud a beaver is that goes into the water this fast, up to 1.
+fn splash_loudness(speed: f32) -> f32 {
+    (speed / SPLASHES).clamp(SLIPS_IN, 1.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::made;
     use glam::Vec2;
+
+    #[test]
+    fn a_beaver_splashes_once_as_it_goes_in_and_slaps_only_farther_out() {
+        let ticks = |mut dry: f32, swims: bool, count: usize| {
+            let mut splashes = 0;
+            for _ in 0..count {
+                let splashed;
+                (dry, splashed) = dries(dry, swims);
+                splashes += usize::from(splashed);
+            }
+            (dry, splashes)
+        };
+        let second = (DRIES / TICK) as usize;
+        assert_eq!(ticks(0.0, false, second * 2), (DRIES, 0));
+        let (dry, splashes) = ticks(DRIES, true, second / 2);
+        assert!(dry > 0.0 && splashes == 1);
+        assert_eq!(ticks(dry, true, second), (0.0, 0));
+        // It only bobbed up.
+        assert_eq!(ticks(ticks(0.0, false, second / 4).0, true, second).1, 0);
+        assert!(splash_loudness(0.5) < splash_loudness(3.0) && splash_loudness(9.0) == 1.0);
+    }
 
     #[test]
     fn beavers_live_where_there_is_water_now() {
