@@ -519,9 +519,9 @@ impl Teller {
     }
 }
 
-/// How exact a client elsewhere knows how long flames last, a part of a second, and how the player is, of 100.
 /// How many summaries of chunks to tell of in the time of a whole chunk: they're a lot shorter.
 const SUMMARIES: usize = 4;
+/// How exact a client elsewhere knows how long flames last, a part of a second, and how the player is, of 100.
 const FLAME_STEPS: f32 = 8.0;
 const VITALS_STEPS: f32 = 32.0;
 /// The same for how much fuel is in an engine, in seconds.

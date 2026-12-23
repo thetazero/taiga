@@ -125,6 +125,8 @@ pub(crate) struct LandTold {
 
 /// How far the player has to go for what's nearest to be worked out again, in chunks.
 const FAR_FROM_CENTER: i32 = 8;
+/// With more that's new than this, all of what's left to tell is sorted again.
+const FEW_NEW: usize = 64;
 
 /// What chunks look like from afar that a client doesn't know of yet, or that changed since.
 #[derive(Default)]
@@ -561,11 +563,21 @@ impl Land {
         most: usize,
     ) -> LandNews {
         let kept = self.kept.read().unwrap();
+        let new: Vec<_> = kept.since(told.looked).map(|(pos, _)| *pos).collect();
+        told.looked = kept.last;
         let is_off = told.center.is_none_or(|was| !was.is_within(center, FAR_FROM_CENTER));
-        if told.left.is_empty() || is_off {
-            told.left.extend(kept.since(told.looked).map(|(pos, _)| *pos));
-            told.left.sort_by_cached_key(|pos| (std::cmp::Reverse(pos.distance_squared(center)), pos.x, pos.z));
-            (told.looked, told.center) = (kept.last, Some(center));
+        let from = if is_off { center } else { told.center.unwrap_or(center) };
+        let order = |pos: &ChunkPos| (std::cmp::Reverse(pos.distance_squared(from)), pos.x, pos.z);
+        if is_off || new.len() > FEW_NEW {
+            told.left.extend(new);
+            told.left.sort_by_cached_key(order);
+            told.center = Some(from);
+        } else {
+            // What's near doesn't wait for all that's far, and there may be a lot of that.
+            for pos in new {
+                let at = told.left.partition_point(|left| order(left) < order(&pos));
+                told.left.insert(at, pos);
+            }
         }
         let mut news = Vec::new();
         let mut tell = |pos: ChunkPos, latest: &Latest| {
@@ -880,6 +892,11 @@ mod tests {
         let mut told = LandTold::default();
         let mut next = |x: i32| land.news(&mut told, std::iter::empty(), ChunkPos::new(x, 0), 1).0[0].0.x;
         assert_eq!([next(0), next(0), next(29), next(29)], [0, 1, 29, 28]);
+        // What changes near them comes before all that's left.
+        let mut changed = chunk.copy();
+        changed.set(0, 400, 0, Block::Stone);
+        land.resurvey(ChunkPos::new(29, 0), &changed, Vec::new());
+        assert_eq!([next(29), next(29)], [29, 27]);
     }
 
     #[test]
