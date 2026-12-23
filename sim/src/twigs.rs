@@ -94,6 +94,23 @@ mod tests {
     }
 
     #[test]
+    fn snow_that_falls_through_twigs_gets_past_the_leaves_right_under_them() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let ground = IVec3::new(5, world.highest(5, 5), 5);
+        let twigs = ground + IVec3::Y * 10;
+        world.set(twigs, Block::BirchTwigs);
+        [1, 2].into_iter().for_each(|down| world.set(twigs - IVec3::Y * down, Block::BirchLeaves));
+        assert_eq!(world.highest(5, 5), ground.y);
+        world.put(twigs + IVec3::Y, Block::Snow3);
+        world.drop_snow(twigs);
+        assert_eq!((world.at(twigs + IVec3::Y), world.snow_on(ground)), (Some(Block::Air), 3));
+        // On leaves with room over them, it stays.
+        world.set(ground + IVec3::Y * 5, Block::BirchLeaves);
+        assert_eq!(world.highest(5, 5), ground.y + 5);
+    }
+
+    #[test]
     fn leaves_turn_into_twigs_and_back_but_not_where_a_branch_was_cut_off() {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);

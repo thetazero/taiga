@@ -247,6 +247,12 @@ fn find_lets_snow_by(block: Block) -> bool {
         && !block.has_step()
 }
 
+/// Whether snow that gets to a block through the one above falls on. It does past leaves right under twigs or other leaves, as
+/// there's no room for it to lie on them.
+fn falls_past(block: Block, above: Option<Block>) -> bool {
+    lets_snow_by(block) || (block.is_leaves() && above.is_some_and(Block::is_leaves))
+}
+
 /// Something that depends on how high it is in a chunk. It's only worked out every few blocks of height.
 struct ByHeight {
     low: i32,
@@ -489,12 +495,14 @@ impl World {
     /// The highest y in a column that isn't air, or anything else that snow falls past or buries.
     pub(crate) fn highest(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return 0 };
+        let column = chunk.under_sky(x, z);
         let stops = |(y, &block): (usize, &Block)| {
             // Most of it is air.
             block != Block::Air
-                && (!lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
+                && (!falls_past(block, column.get(y + 1).copied())
+                    || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
         };
-        let mut down = chunk.under_sky(x, z).iter().enumerate().rev();
+        let mut down = column.iter().enumerate().rev();
         down.find(|&at| stops(at)).map_or(0, |(y, _)| y as i32)
     }
 
@@ -1029,10 +1037,15 @@ impl World {
         }
     }
 
+    /// Whether snow that gets to a cell from above falls on.
+    pub(crate) fn lets_fall_past(&self, p: IVec3) -> bool {
+        self.at(p).is_some_and(|block| falls_past(block, self.at(p + IVec3::Y)))
+    }
+
     /// What's below a cell, past what snow falls past.
     pub(crate) fn floor_below(&self, p: IVec3) -> IVec3 {
         let mut floor = p - IVec3::Y;
-        while floor.y > 0 && self.snow_at(floor).is_none() && self.at(floor).is_some_and(lets_snow_by) {
+        while floor.y > 0 && self.snow_at(floor).is_none() && self.lets_fall_past(floor) {
             floor.y -= 1;
         }
         floor
