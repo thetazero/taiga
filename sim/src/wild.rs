@@ -166,7 +166,38 @@ impl World {
             changed |= may_grow && self.go_on_growing(x, z, grows, warm, canopy);
             changed |= comes_up && !is_first && self.come_up(x, z, seed, canopy);
         }
+        // Under a roof, they go by how warm it is there: see `Sim::tick_roofed`.
+        for p in self.bushes_in(pos).into_iter().filter(|&p| !self.is_under_any_roof(p)).collect::<Vec<_>>() {
+            changed |= self.grow_bush(p, seed, warm, canopy.open(p));
+        }
         changed
+    }
+
+    /// The bushes in a chunk, but only the highest in each column.
+    pub(crate) fn bushes_in(&self, pos: ChunkPos) -> Vec<IVec3> {
+        let Some(chunk) = self.chunk(pos) else { return Vec::new() };
+        let highest = |(x, z)| Some(IVec3::new(x, chunk.under_sky(x, z).iter().rposition(|b| b.is_bush())? as i32, z));
+        pos.columns().filter_map(highest).collect()
+    }
+
+    /// Something may become of a bush in the open.
+    fn grow_bush(&mut self, p: IVec3, seed: u32, warm: (f32, f32), sky: f32) -> bool {
+        let Some((berry, bush)) = self.at(p).and_then(Block::bush) else { return false };
+        // Another chance for each state, or it would go through several right after each other.
+        let chance = place_hash01(seed ^ (0xB05 + bush as u32), p.x, p.z);
+        let next = bush.next(plants::BERRIES.light.of(Some(sky)));
+        let Some((next, _)) = next.filter(|(_, days)| happens(chance, warm, *days)) else { return false };
+        self.turn_bush(p, berry, next);
+        true
+    }
+
+    /// A bush is in another state from now on, or gone.
+    fn turn_bush(&mut self, p: IVec3, berry: Berry, next: Option<Bush>) {
+        match next {
+            Some(next) => self.put(p, berry.bush(next)),
+            // The snow around it stays.
+            None => self.set_snow(p, self.left_without(p)),
+        }
     }
 
     fn wild_top(&self, x: i32, z: i32) -> Option<Top> {
@@ -259,7 +290,7 @@ impl World {
 
     /// What's in a column may get higher or ripe, or something spreads onto it from beside.
     fn go_on_growing(&mut self, x: i32, z: i32, chance: f32, warm: (f32, f32), canopy: &Canopy) -> bool {
-        let Some(Top { p: ground, roofed }) = self.wild_top(x, z) else { return false };
+        let Some(Top { p: ground, .. }) = self.wild_top(x, z) else { return false };
         let p = ground + IVec3::Y;
         let (Some(on), Some(here)) = (self.at(ground), self.at(p)) else { return false };
         // How light it is takes a while to tell, and is only needed if it would grow in the best light.
@@ -278,15 +309,6 @@ impl World {
                 }
                 return true;
             }
-        }
-        // Under a roof, it goes by how warm it is there: see `Sim::tick_roofed`.
-        if let Some((berry, bush)) = here.bush().filter(|_| !roofed)
-            && chance < by(warm.1, plants::BERRIES.days)
-            && let Some((next, days)) = bush.next(plants::BERRIES.light.of(Some(canopy.open(p))))
-            && happens(chance, warm, days)
-        {
-            self.put(p, next.map_or(Block::Air, |next| berry.bush(next)));
-            return true;
         }
         // Nothing spreads quicker than grass.
         if chance >= by(warm.1, grass::STAGE_DAYS) {
@@ -387,16 +409,16 @@ impl Sim {
             let soil = self.heat.temperature(&self.world, &weather, p - IVec3::Y);
             let warm = (ROOFED_INTERVAL / DAY) as f32 * needs.warmth(soil);
             let chance = place_hash01(seed ^ 0x600F, p.x, p.z);
-            let block = if bush == Bush::Ripe && needs.is_frost(soil) {
-                berry.bush(Bush::Bare)
+            let next = if bush == Bush::Ripe && needs.is_frost(soil) {
+                Some(Bush::Bare)
             } else if let Some((next, days)) = bush.next(needs.light.of(self.world.open_sky(p)))
                 && happens(chance, (0.0, warm), days)
             {
-                next.map_or(Block::Air, |next| berry.bush(next))
+                next
             } else {
                 continue;
             };
-            self.world.put(p, block);
+            self.world.turn_bush(p, berry, next);
             self.world.log_change(p, false);
         }
     }
@@ -644,11 +666,42 @@ mod tests {
         let some: Vec<_> = (0..64).map(|i| (4 + i % 8, 4 + i / 8, Bush::Ripe)).collect();
         let count = |days: f32, is: Bush| bushes_after(days, &some, |_, _| true).iter().filter(|b| b.1 == is).count();
         assert!(count(3.0, Bush::Unhealthy) > 10 && count(3.0, Bush::Dead) < 10);
-        assert!(count(18.0, Bush::Dead) > 10);
+        assert!(count(18.0, Bush::Dead) > 4, "about a fifth");
         assert!(bushes_after(100.0, &some, |_, _| true).is_empty());
         let ill = [(8, 8, Bush::Unhealthy)];
         let lit = bushes_after(40.0, &ill, |_, _| false);
         assert!(lit.iter().any(|b| (b.0.x, b.0.z) == (8, 8) && b.1 == Bush::Ripe), "{lit:?}");
+    }
+
+    #[test]
+    fn a_bush_is_unhealthy_for_as_long_however_often_someone_looks() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        bare(&mut world, Block::Moss, Block::Moss, 0);
+        let bushes: Vec<_> = ChunkPos::new(0, 0).columns().map(|(x, z)| IVec3::new(x, 201, z)).collect();
+        bushes.iter().for_each(|&p| world.set(p, Berry::Blueberry.bush(Bush::Bare)));
+        for step in 0..12 * 40 {
+            let (turn, part) = (step / 40, (step % 40) as f32);
+            let warm = (part / 160.0, (part + 1.0) / 160.0);
+            for &p in &bushes {
+                world.grow_bush(p, (turn as u32).wrapping_mul(0x9E37_79B1), warm, 0.0);
+            }
+        }
+        let count = |is: Bush| bushes.iter().filter(|&&p| world.at(p) == Some(Berry::Blueberry.bush(is))).count();
+        // After 3 days.
+        let (unhealthy, dead) = (count(Bush::Unhealthy), count(Bush::Dead));
+        assert!(unhealthy > 60 && dead * 4 < unhealthy, "{unhealthy} {dead}");
+    }
+
+    #[test]
+    fn a_dead_bush_leaves_the_snow_around_it() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let p = bare(&mut world, Block::Moss, Block::Moss, 0)[0] + IVec3::Y;
+        world.set(p, Berry::Blueberry.bush(Bush::Dead));
+        world.bury(p, 3);
+        world.turn_bush(p, Berry::Blueberry, None);
+        assert_eq!((world.at(p), world.buried(p)), (Some(Block::Snow3), 0));
     }
 
     #[test]

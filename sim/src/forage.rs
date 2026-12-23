@@ -197,11 +197,7 @@ impl World {
     pub(crate) fn find_plants(&mut self, pos: ChunkPos) {
         let Some(chunk) = self.chunk(pos) else { return };
         let plants = plants_in(self.seed(), pos, chunk);
-        let bushes = pos.columns().filter_map(|(x, z)| {
-            let y = chunk.under_sky(x, z).iter().rposition(|b| b.is_bush())?;
-            Some(IVec3::new(x, y as i32, z))
-        });
-        let roofed = bushes.filter(|&p| self.is_under_any_roof(p)).collect();
+        let roofed = self.bushes_in(pos).into_iter().filter(|&p| self.is_under_any_roof(p)).collect();
         self.forage.roofed.insert(pos, roofed);
         self.forage.plants.insert(pos, plants);
     }
