@@ -31,11 +31,12 @@ use serde::{Deserialize, Serialize};
 
 /// The most combs of honey in a hive that someone built, and how many steps nests and hives look fuller in.
 pub const COMBS: u8 = 3;
-/// The most in a nest of wild bees. Nests are rare, and bears all over the world live off them.
-const NEST_COMBS: f32 = 34.0;
+/// The most in a nest of wild bees. Nests are rare, and bears all over the world live off them: how many bears there are far
+/// away goes by this.
+const NEST_COMBS: f32 = 26.0;
 /// How many days of good weather it would take to fill an empty one if they always made as much as at first, with enough
 /// flowers. The fuller it is, the less they make, as far away: see `regrown`.
-const NEST_TAKES: f32 = 2.5;
+const NEST_TAKES: f32 = 2.1;
 /// How many seconds of good weather a comb takes in one that was built, with enough flowers.
 const COMB_TAKES: f32 = 0.6 * DAY as f32;
 /// How many flowers that is, and how far off they can be, in blocks.
@@ -668,8 +669,7 @@ mod tests {
                 made += hive.honey / NEST_COMBS;
             }
             let far = crate::regions::regrows_in_a_year(z);
-            println!("{z}: {made} near, {far} far");
-            assert!((made / far - 1.0).abs() < 0.3, "{z}: {made} near, {far} far");
+            assert!((made / far - 1.0).abs() < 0.2, "{z}: {made} near, {far} far");
         }
     }
 

@@ -710,7 +710,7 @@ mod tests {
         regions.eaten(here, Food::Honey, 0.75 * there);
         sim.populations.set(regions, &sim.world.chunks);
         let nest = IVec3::new(here.x * SIZE + 3, 70, here.z * SIZE + 3);
-        sim.hives = vec![Hive::new(nest, IVec3::X, 30.0)];
+        sim.hives = vec![Hive::new(nest, IVec3::X, 20.0)];
         let read = |sim: &mut Sim| {
             sim.rob_nests();
             sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
@@ -718,7 +718,7 @@ mod tests {
         go(&mut sim, x);
         read(&mut sim);
         let honey = sim.hives[0].honey;
-        assert!(honey > 7.0 && honey < 10.0, "about a quarter is left in the nest, too: {honey}");
+        assert!(honey > 5.0 && honey < 8.0, "about a quarter is left in the nest, too: {honey}");
         // The numbers know what's really there after that.
         go(&mut sim, x + 2000.0);
         let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Honey);
@@ -1069,7 +1069,7 @@ mod tests {
             (now - more, eggs - laid)
         };
         let first = Kind::ALL.map(|kind| since(&sim, kind));
-        let mut last = sim.populations.time;
+        let (mut last, mut longest) = (sim.populations.time, std::time::Duration::ZERO);
         let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
         let would_be = |sim: &Sim, regions: &Regions, kind: Kind| {
@@ -1149,13 +1149,18 @@ mod tests {
             if is_alone {
                 sim.live_alone(1.0 / 32.0);
             } else {
+                let start = std::time::Instant::now();
                 sim.tick(&Input::default());
+                longest = longest.max(start.elapsed());
             }
             if last.is_some() && sim.populations.time != last {
                 nobody.pass_step(&nobody.next_step(sim.weather()).work_out());
             }
             last = sim.populations.time;
         }
+        println!("the longest tick took {:.1} ms", longest.as_secs_f32() * 1000.0);
+        let nests: Vec<_> = sim.hives.iter().filter(|h| !h.gone).map(|h| format!("{:.1}", h.honey)).collect();
+        println!("combs in each bees' nest: {}", nests.join(" "));
         let tally = &sim.animals.ecology.tally;
         let happened = |why: &Why| Kind::ALL.into_iter().any(|kind| tally.count(kind, *why) > 0);
         let whys: Vec<_> = Why::ALL.into_iter().filter(happened).collect();
