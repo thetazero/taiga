@@ -283,6 +283,13 @@ impl Lodge {
         !self.dry && (self.until.is_some() || !self.is_here)
     }
 
+    /// `until`, once what beavers did for real since the lodge was loaded is done, though it wasn't caught up: that time
+    /// isn't to be caught up anymore.
+    pub(crate) fn lived_until(&self, now: f64) -> Option<f64> {
+        let real = |until: f64| self.here_since.map_or(0.0, |since| (now - since.max(until)).max(0.0));
+        self.until.map(|until| until + real(until))
+    }
+
     /// Whether beavers here could live in it.
     pub(crate) fn is_home(&self, pos: Flat) -> bool {
         self.xz().distance(pos) < HOME
@@ -510,6 +517,17 @@ impl World {
         lodge.blocks(&self.land).into_iter().all(|(p, _)| is_wild(p))
     }
 
+    /// Build a lodge, and have the trees be gone that stand where it goes.
+    fn put_lodge(&mut self, lodge: &Lodge) {
+        let blocks = lodge.blocks(&self.land);
+        for (p, _) in &blocks {
+            if let Some(tree) = self.tree_at(*p) {
+                self.take_away(&tree, Block::Air);
+            }
+        }
+        self.rework(&blocks);
+    }
+
     /// The trees around a lodge that beavers would fell, best first, of those that are loaded and stand.
     fn trees_to_fell(&self, lodge: &Lodge) -> Vec<Tree> {
         let trees = trees_around(&self.land, lodge.middle, false).into_iter();
@@ -639,8 +657,7 @@ impl Sim {
             return;
         }
         if lodge.until.is_none() && !lodge.dry && lives_here() && self.world.has_room_for(lodge) {
-            let blocks = lodge.blocks(&self.world.land);
-            self.world.rework(&blocks);
+            self.world.put_lodge(lodge);
             self.animals.ecology.lodges.all[i].until = Some(self.time - LIVED);
         }
     }
@@ -684,7 +701,9 @@ impl Sim {
             let is_all_here = is_here && self.world.has_land_of(lodge, HOME as i32);
             let (was_here, was_all_here) = (lodge.is_here, lodge.is_all_here);
             let since = is_loaded.then(|| lodge.here_since.unwrap_or(self.time));
-            self.animals.ecology.lodges.all[i].here_since = since;
+            let until = if is_loaded { lodge.until } else { lodge.lived_until(self.time) };
+            let lodge = &mut self.animals.ecology.lodges.all[i];
+            (lodge.here_since, lodge.until) = (since, until);
             if (is_here && !was_here) || (is_all_here && !was_all_here) {
                 self.build_lodge(i);
             }
@@ -1226,6 +1245,26 @@ mod tests {
     }
 
     #[test]
+    fn what_beavers_did_for_real_is_not_caught_up() {
+        let mut sim = on_day(9.0);
+        let lodge = &mut sim.animals.ecology.lodges.all[0];
+        // Nobody was there for two days, and then someone was, but not close enough to load all of its land.
+        (lodge.until, lodge.here_since) = (Some(7.0), Some(9.0));
+        assert_eq!([8.0, 9.0, 12.0].map(|now| lodge.lived_until(now)), [Some(7.0), Some(7.0), Some(10.0)]);
+        // All of it was there until a while ago.
+        lodge.until = Some(11.0);
+        assert_eq!(lodge.lived_until(12.0), Some(12.0));
+        // That's kept once it's unloaded.
+        (lodge.until, lodge.here_since) = (Some(7.0 * DAY), Some(9.0 * DAY));
+        sim.time = 12.0 * DAY;
+        sim.world.caught_up.clear();
+        for _ in 0..2 {
+            sim.tick_lodges();
+            assert_eq!(sim.animals.ecology.lodges.all[0].until, Some(10.0 * DAY));
+        }
+    }
+
+    #[test]
     fn beavers_look_elsewhere_if_no_lodge_could_be_built() {
         let mut sim = on_day(1.5);
         unbuild(&mut sim);
@@ -1287,6 +1326,19 @@ mod tests {
         sim.world.set(middle, Block::Air);
         sim.build_lodge(0);
         assert!(sim.animals.ecology.lodges.all[0].until.is_some());
+    }
+
+    #[test]
+    fn a_tree_is_gone_where_a_lodge_is_built() {
+        let mut sim = on_day(1.5);
+        let tree = sim.world.trees_to_fell(&sim.animals.ecology.lodges.all[0])[0];
+        let mut lodge = Lodge::new(tree.foot() - IVec3::X * 3, IVec3::Z);
+        lodge.middle.y += 1;
+        assert!(lodge.blocks(&sim.world.land).iter().any(|(p, _)| sim.world.tree_at(*p).is_some()));
+        let cells: Vec<_> = tree.trunk().chain(sim.world.leaves_of(&tree)).collect();
+        sim.world.put_lodge(&lodge);
+        let is_left = |p: &IVec3| sim.world.at(*p).is_some_and(|b| b.is_log() || b.is_leaves());
+        assert!(!cells.iter().any(is_left) && sim.world.tree_in(tree.x, tree.z).is_none());
     }
 
     #[test]

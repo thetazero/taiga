@@ -194,7 +194,8 @@ fn lodges_are_dry_inside_with_a_way_in_from_underwater() {
 
         let loaded = common::load(&sim.save(), 5).unwrap();
         let again = &loaded.animals.ecology.lodges.all[i];
-        assert_eq!((again.middle, again.until), (l.middle, l.until));
+        // What they did for real until now isn't caught up.
+        assert_eq!((again.middle, again.until), (l.middle, Some(sim.time)));
         assert_eq!(loaded.world.at(l.middle + IVec3::Y * 2), sim.world.at(l.middle + IVec3::Y * 2));
     }
 }

@@ -457,7 +457,7 @@ impl Sim {
                 .lodges
                 .all
                 .iter()
-                .map(|l| Lodge { middle: l.middle, out: l.out, until: l.until, pile: None })
+                .map(|l| Lodge { middle: l.middle, out: l.out, until: l.lived_until(self.time), pile: None })
                 .collect(),
             nests: ecology
                 .nests
