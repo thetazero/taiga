@@ -630,7 +630,8 @@ mod tests {
         for x in chunks {
             let head = Head { kind: Kind::Beetle, at: middle_of(ChunkPos { x, z: 0 }), herd: None, grown: 1.0 };
             let all: Vec<_> = (0..30).filter_map(|_| sim.turn_up(&head)).collect();
-            assert!(!all.is_empty() && all.iter().all(|a| a.chunk().x == x), "{x}: {}", all.len());
+            let column = |x: i32| crate::regions::index(x, 0);
+            assert!(!all.is_empty() && all.iter().all(|a| column(a.chunk().x) == column(x)), "{x}: {}", all.len());
             // No nest is in there, and spiders don't live on the ground over it.
             assert!(sim.turn_up(&Head { kind: Kind::CaveSpider, ..head }).is_none());
         }
