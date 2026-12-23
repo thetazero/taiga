@@ -415,14 +415,18 @@ impl Seen {
         // They come in order by x, so only the last few aren't done yet, and those that are beside the first.
         let mut first = None;
         let is_in_memory = |pos: ChunkPos| self.0.contains_key(&pos);
-        let looked = shelf.look_at_all(is_in_memory, |pos, chunk| (pos, Look::at(&chunk)), |some| {
-            let Some(&(last, _)) = some.last() else { return };
-            let first = *first.get_or_insert(some[0].0.x);
-            some.into_iter().for_each(|(pos, look)| ways.put(pos, look));
-            // How far they've got since the first, around the world.
-            let far = |x: i32| (x - first).rem_euclid(CHUNKS);
-            ways.thin(|pos| (1..far(last.x) - 1).contains(&far(pos.x)));
-        });
+        let looked = shelf.look_at_all(
+            is_in_memory,
+            |pos, chunk| (pos, Look::at(&chunk)),
+            |some| {
+                let Some(&(last, _)) = some.last() else { return };
+                let first = *first.get_or_insert(some[0].0.x);
+                some.into_iter().for_each(|(pos, look)| ways.put(pos, look));
+                // How far they've got since the first, around the world.
+                let far = |x: i32| (x - first).rem_euclid(CHUNKS);
+                ways.thin(|pos| (1..far(last.x) - 1).contains(&far(pos.x)));
+            },
+        );
         looked.unwrap_or_else(|error| panic!("{error}"));
         ways.thin(|_| true);
     }

@@ -39,12 +39,12 @@ use crate::saplings::{self, Stage};
 use crate::skies::{self, Skies};
 use crate::sleds::{Puller, SledKind};
 use crate::snow::has_work;
+use crate::store::{Shelf, tell_left_out};
 use crate::torches::{Placed, TorchKind};
 use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::wood::Wood;
-use crate::store::{Shelf, tell_left_out};
 use crate::world::{Restored, START};
 use crate::{
     Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,

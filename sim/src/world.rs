@@ -1,5 +1,6 @@
 use crate::Block;
 use crate::Point;
+use crate::background;
 use crate::by_chunk::ByChunk;
 use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
@@ -218,6 +219,10 @@ const WIDE_REACH: i32 = 3;
 /// The column where new players start, in every new world.
 pub(crate) const START: IVec2 = IVec2::ZERO;
 
+/// When this many are let go of at once, their memory is given back to the system. That's more than when someone walks on:
+/// then others take it right away.
+const MANY_CHUNKS: usize = 20_000;
+
 /// A chunk from a save, with all that's kept by chunk, ready to be put where it is. Several can be made at once.
 pub(crate) struct Restored {
     pub blocks: Stored,
@@ -372,9 +377,13 @@ impl World {
                 let there = chunk.filled().filter(|(_, b)| is(*b));
                 there.map(|(i, b)| (Chunk::cell(pos, i), b)).collect::<Vec<_>>()
             };
-            let looked = shelf.look_at_all(|pos| self.chunks.has(&pos), of, |some| {
-                found.extend(some.into_iter().flatten());
-            });
+            let looked = shelf.look_at_all(
+                |pos| self.chunks.has(&pos),
+                of,
+                |some| {
+                    found.extend(some.into_iter().flatten());
+                },
+            );
             looked.unwrap_or_else(|error| panic!("{error}"));
         }
         found
@@ -570,8 +579,12 @@ impl World {
     pub(crate) fn let_go(&mut self, centers: &[ChunkPos]) {
         let mut busy = self.dirty();
         busy.extend(&self.unsurveyed);
-        self.chunks.let_go(centers, &busy);
+        let count = self.chunks.let_go(centers, &busy);
         self.tell_of_chunks();
+        if count >= MANY_CHUNKS {
+            // Those who hold on to memory would wait for it if it gave way.
+            background::lead("memory", background::give_back_memory);
+        }
     }
 
     /// Load a chunk that there is.

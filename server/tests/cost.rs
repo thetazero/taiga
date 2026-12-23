@@ -9,12 +9,15 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 use taiga_sim::news::Question;
 use taiga_sim::worlds::Saver;
 use taiga_sim::{Client, DAY, FAR_VIEW, Input, LOAD_RADIUS, MORNING, PlayerId, Sim, climate};
 
-const PORT: u16 = 24_599;
+/// `TAIGA_PORT` is another, to measure two at a time.
+static PORT: LazyLock<u16> =
+    LazyLock::new(|| std::env::var("TAIGA_PORT").map_or(24_599, |port| port.parse().expect("it's a number")));
 const FRAME: Duration = Duration::from_micros(16_667);
 /// How far apart the players are, in blocks, so that nothing is loaded for two of them.
 const APART: i32 = 900;
@@ -53,7 +56,7 @@ impl Server {
     fn start(file: &Path) -> Self {
         let server = std::env::var("TAIGA_SERVER").unwrap_or_else(|_| env!("CARGO_BIN_EXE_taiga-server").into());
         let mut command = Command::new(server);
-        command.arg(file).args(["--port", &PORT.to_string()]).stderr(Stdio::null());
+        command.arg(file).args(["--port", &PORT.to_string()]).stdout(Stdio::null());
         Self(command.spawn().unwrap())
     }
 
@@ -102,7 +105,7 @@ fn play(clients: &mut [Client], seconds: f64, walks: bool) {
 
 /// They join a server once it lets them in.
 fn join(players: i32) -> Vec<Client> {
-    let address = format!("127.0.0.1:{PORT}");
+    let address = format!("127.0.0.1:{}", *PORT);
     (0..players)
         .map(|n| {
             let join = || Client::join(&address, PlayerId(n as u64 + 1), None).ok();
@@ -152,7 +155,8 @@ fn explore(file: &Path, places: i32) {
 #[test]
 #[ignore = "it only measures"]
 fn cost_of_land() {
-    let kept = std::env::var("TAIGA_EXPLORED").map_or_else(|_| std::env::temp_dir().join("taiga-explored"), PathBuf::from);
+    let kept =
+        std::env::var("TAIGA_EXPLORED").map_or_else(|_| std::env::temp_dir().join("taiga-explored"), PathBuf::from);
     std::fs::create_dir_all(&kept).unwrap();
     for places in [1, 2, 4] {
         let made = kept.join(format!("{places}.taiga"));
@@ -160,6 +164,16 @@ fn cost_of_land() {
             explore(&made, places);
         }
         let file = kept.join("played.taiga");
+        // A server first looks at the whole world, once, which takes a lot more. That's the same however much was explored.
+        let survey = file.with_extension("survey");
+        if !survey.exists() {
+            std::fs::copy(&made, &file).unwrap();
+            let server = Server::start(&file);
+            let mut clients = join(1);
+            (0..300).take_while(|_| !survey.exists()).for_each(|_| play(&mut clients, 1.0, false));
+            assert!(survey.exists());
+            println!("the world was surveyed with {:.0} MB at most", server.memory()[1]);
+        }
         std::fs::copy(&made, &file).unwrap();
         let start = Instant::now();
         let server = Server::start(&file);

@@ -449,8 +449,8 @@ impl ChunkManager {
     }
 
     /// Have no chunks in memory that nobody in these sees, but for those that are loaded, or `busy`. All others have to be in
-    /// the world's file as they are now.
-    pub(crate) fn let_go(&mut self, centers: &[ChunkPos], busy: &HashSet<ChunkPos>) {
+    /// the world's file as they are now. Returns how many it let go of.
+    pub(crate) fn let_go(&mut self, centers: &[ChunkPos], busy: &HashSet<ChunkPos>) -> usize {
         // One that's on its way may be from before what was saved.
         let stays = |pos: &ChunkPos| {
             busy.contains(pos)
@@ -467,6 +467,7 @@ impl ChunkManager {
         self.land.let_go(&gone);
         // What's missing is looked for again.
         self.far.next = 0;
+        gone.len()
     }
 
     /// Pack this many of those that aren't loaded.
@@ -785,7 +786,8 @@ mod tests {
         let p = IVec3::new(8, made::GROUND + 30, 8);
         sim.world.set(p, Block::Planks);
         sim.world.survey(usize::MAX);
-        let before: Vec<_> = sim.world.chunks.in_memory().map(|&pos| (pos, sim.world.known_chunk(pos).unwrap())).collect();
+        let before: Vec<_> =
+            sim.world.chunks.in_memory().map(|&pos| (pos, sim.world.known_chunk(pos).unwrap())).collect();
         // A version of the game that makes other land.
         let other = Arc::new(Land::new(1));
         assert_ne!(other.top(8, 8), sim.world.land.top(8, 8));
