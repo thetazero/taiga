@@ -67,6 +67,11 @@ impl Kind {
         kcal / (self.must_eat() * self.species().endures)
     }
 
+    /// How much of food with so many kcal one that's this full eats, 0 to 1: a rat leaves most of a big piece.
+    pub(crate) fn eats_of(self, kcal: f32, full: f32) -> f32 {
+        ((1.0 - full) / self.filled_by(kcal)).clamp(0.0, 1.0)
+    }
+
     /// How likely a plant is gone once one ate from it: as much goes missing as it eats. A small one leaves most of it.
     pub(crate) fn uses_up(self) -> f32 {
         self.species().efficiency.min(1.0)
@@ -94,6 +99,14 @@ mod tests {
     use crate::Sown;
     use crate::hands::all_drops;
     use glam::IVec3;
+
+    #[test]
+    fn small_animals_eat_only_some_of_a_big_piece() {
+        let rat = 1.0 / Kind::Rat.filled_by(1.0);
+        assert!((Kind::Rat.eats_of(10_000.0, 0.0) - rat / 10_000.0).abs() < 1e-5 && rat < 1000.0);
+        assert!((Kind::Rat.eats_of(rat, 0.5) - 0.5).abs() < 1e-5);
+        assert_eq!([(10.0, 0.0), (rat, 1.0)].map(|(kcal, full)| Kind::Rat.eats_of(kcal, full)), [1.0, 0.0]);
+    }
 
     #[test]
     fn a_plant_feeds_as_much_as_what_is_harvested_from_it() {

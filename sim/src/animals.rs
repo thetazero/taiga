@@ -2105,9 +2105,11 @@ impl Sim {
         Some(rat.walk(&self.world, RAIDS))
     }
 
-    /// Whether a rat that's eating is done with a piece of food, which then feeds it.
+    /// Whether a piece of food is gone now that a rat eats it, which feeds the rat. Of one that's too big, it's as likely gone as
+    /// much of it was eaten.
     fn finishes_piece(&mut self, rat: &mut Animal, item: Item) -> bool {
-        self.finishes(rat, EATS_FOOD, item)
+        let eaten = rat.kind.eats_of(item.feeds(), rat.food);
+        self.finishes(rat, EATS_FOOD, item) && self.animals.random.next() < eaten
     }
 
     /// Whether an animal is done with a piece of food that takes it about so many seconds to eat, which then feeds it.
