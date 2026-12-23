@@ -1,5 +1,5 @@
 //! The view beyond the loaded chunks: the same landscape in coarser cells the
-//! farther away it is.
+//! farther away it is. It's drawn from what the server told of it. Where that's nothing yet, there's nothing.
 
 use crate::mesh::FACES;
 use crate::textures;
@@ -7,14 +7,16 @@ use crate::workers::Workers;
 use glam::{IVec3, Vec2, Vec3};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use taiga_sim::block::THIN_LOG;
 use taiga_sim::chunk::HEIGHT;
 use taiga_sim::generate::{Species, TREE_CELL};
-use taiga_sim::torus::AROUND;
-use taiga_sim::{Block, ChunkPos, Land};
+use taiga_sim::land::{Afar, Rock};
+use taiga_sim::torus::wrap_cell;
+use taiga_sim::{Block, ChunkPos, FAR_VIEW, Land};
 
 /// How far you can see at most, in blocks.
-pub const MAX_DISTANCE: f32 = 4096.0;
+pub const MAX_DISTANCE: f32 = FAR_VIEW as f32;
 /// Cells along the side of a tile: few enough that little of what's drawn is out of sight.
 const CELLS: i32 = 32;
 /// Width of the cells of the finest tiles, in blocks: as wide as a tree's, so each can show its tree.
@@ -48,6 +50,8 @@ const THREADS: usize = 4;
 const MAX_PENDING: usize = 16;
 /// Uploading a lot at once would be felt.
 const UPLOADS_PER_FRAME: usize = 4;
+/// A tile is drawn anew at most this often: while land is generated, more of it is known in every frame.
+const REDRAW: Duration = Duration::from_millis(700);
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -113,11 +117,15 @@ impl TilePos {
         (min.as_vec3(), (min + IVec3::new(self.width(), HEIGHT, self.width())).as_vec3())
     }
 
-    fn contains(self, chunk: ChunkPos) -> bool {
-        // From whichever way around the chunk is known.
-        let is_in =
-            |v: i32, tile: i32| (v * taiga_sim::chunk::SIZE - tile * self.width()).rem_euclid(AROUND) < self.width();
-        is_in(chunk.x, self.x) && is_in(chunk.z, self.z)
+    /// The tiles that a chunk is in, of each level, the way around the world that's the closest to another.
+    fn over(chunk: ChunkPos, center: ChunkPos) -> impl Iterator<Item = Self> {
+        let size = taiga_sim::chunk::SIZE;
+        let near = |v: i32, to: i32| (to + wrap_cell(v - to, size)) * size;
+        let (x, z) = (near(chunk.x, center.x), near(chunk.z, center.z));
+        (0..=COARSEST_LEVEL).map(move |level| {
+            let width = Self { level, x: 0, z: 0 }.width();
+            Self { level, x: x.div_euclid(width), z: z.div_euclid(width) }
+        })
     }
 
     fn distance(self, from: Vec2) -> f32 {
@@ -153,6 +161,8 @@ impl TilePos {
 pub struct Far<T> {
     tiles: HashMap<TilePos, T>,
     pending: HashSet<TilePos>,
+    /// When those that there are were last asked for.
+    asked: HashMap<TilePos, Instant>,
     land: Arc<Land>,
     /// Which of the land's edits are known, and the tiles that don't show them yet.
     edits: u64,
@@ -176,6 +186,7 @@ impl<T> Far<T> {
         Self {
             tiles: HashMap::new(),
             pending: HashSet::new(),
+            asked: HashMap::new(),
             land,
             edits: 0,
             stale: HashSet::new(),
@@ -211,16 +222,18 @@ impl<T> Far<T> {
         }
         let edits = self.land.edits_unless_busy(&mut self.edits);
         for chunk in edits {
-            let made = self.tiles.keys().chain(&self.pending);
-            self.stale.extend(made.filter(|tile| tile.contains(chunk)));
+            let made = |tile: &TilePos| self.tiles.contains_key(tile) || self.pending.contains(tile);
+            self.stale.extend(TilePos::over(chunk, center).filter(made));
         }
         for &pos in &self.wanted {
             if self.pending.len() >= MAX_PENDING {
                 break;
             }
-            let missing = !self.tiles.contains_key(&pos) || self.stale.contains(&pos);
+            let is_due = || self.asked.get(&pos).is_none_or(|at| at.elapsed() >= REDRAW);
+            let missing = !self.tiles.contains_key(&pos) || (self.stale.contains(&pos) && is_due());
             if missing && self.pending.insert(pos) {
                 self.stale.remove(&pos);
+                self.asked.insert(pos, Instant::now());
                 self.meshes.ask(pos);
             }
         }
@@ -236,6 +249,7 @@ impl<T> Far<T> {
             self.shown = shown;
             let keep: HashSet<_> = self.wanted.iter().chain(&self.shown).copied().collect();
             self.tiles.retain(|pos, _| keep.contains(pos));
+            self.asked.retain(|pos, _| keep.contains(pos) || self.pending.contains(pos));
             self.stale.retain(|pos| keep.contains(pos) || self.pending.contains(pos));
         }
     }
@@ -284,8 +298,9 @@ struct Cell {
 }
 
 impl Cell {
-    /// What's in the middle of a square, given its lowest corner. Trees fill it, unless they're drawn by themselves.
-    fn new(land: &Land, x: i32, z: i32, width: i32, trees: bool) -> Self {
+    /// What's in the middle of a square, given its lowest corner, if that's known. Trees fill it, unless they're drawn by
+    /// themselves.
+    fn new(land: &Land, x: i32, z: i32, width: i32, trees: bool) -> Option<Self> {
         let (x, z) = (x + width / 2, z + width / 2);
         if trees
             && let Some(tree) = land.tree(x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL))
@@ -294,13 +309,12 @@ impl Cell {
         {
             let ground = (tree.y + 1) as f32;
             // Not its full height, because it fills the cell.
-            return Self { top: ground + tree.height as f32 * 0.75, color, ground };
+            return Some(Self { top: ground + tree.height as f32 * 0.75, color, ground });
         }
-        let (y, block) = land.top(x, z);
-        let level = land.level(x, z);
+        let Afar { y, top: block, level } = land.seen(x, z)?;
         let (top, color) =
             if y < level { (level as f32 + 0.875, water(level - y, block)) } else { ((y + 1) as f32, color(block)) };
-        Self { top, color, ground: top }
+        Some(Self { top, color, ground: top })
     }
 
     /// With land only as high as whole blocks that are this wide, so that there are fewer steps, and none are thin.
@@ -322,9 +336,9 @@ fn is_steep(ground: f32, beside: f32, width: i32) -> bool {
 
 /// A tile's cells, with one more on each side, to know how far down the edges go.
 struct Cells {
-    whole: Vec<Cell>,
+    whole: Vec<Option<Cell>>,
     /// Those that are steep, in parts.
-    split: Vec<Option<[Cell; (PARTS * PARTS) as usize]>>,
+    split: Vec<Option<[Option<Cell>; (PARTS * PARTS) as usize]>>,
 }
 
 impl Cells {
@@ -339,14 +353,17 @@ impl Cells {
         let mut cells = Self { whole: all().map(sample).collect(), split: Vec::new() };
         let part = width / PARTS;
         let split = |(x, z)| {
-            let ground = cells.whole(x, z).ground;
+            let ground = cells.whole(x, z)?.ground;
             let mut beside = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().map(|(dx, dz)| (x + dx, z + dz));
-            let is_split = beside.any(|(x, z)| is_inside(x, z, 1) && is_steep(ground, cells.whole(x, z).ground, width));
+            let is_split = beside.any(|(x, z)| {
+                is_inside(x, z, 1) && cells.whole(x, z).is_some_and(|beside| is_steep(ground, beside.ground, width))
+            });
             let (x, z) = corner(x, z);
             is_split.then(|| {
                 std::array::from_fn(|i| {
                     let i = i as i32;
-                    Cell::new(land, x + i / PARTS * part, z + i % PARTS * part, part, trees).snapped(part)
+                    Cell::new(land, x + i / PARTS * part, z + i % PARTS * part, part, trees)
+                        .map(|cell| cell.snapped(part))
                 })
             })
         };
@@ -358,7 +375,7 @@ impl Cells {
         ((x + 1) * (CELLS + 2) + z + 1) as usize
     }
 
-    fn whole(&self, x: i32, z: i32) -> Cell {
+    fn whole(&self, x: i32, z: i32) -> Option<Cell> {
         self.whole[Self::index(x, z)]
     }
 
@@ -367,7 +384,7 @@ impl Cells {
     }
 
     /// What's at a part, counted from the tile's corner.
-    fn part(&self, x: i32, z: i32) -> Cell {
+    fn part(&self, x: i32, z: i32) -> Option<Cell> {
         let index = Self::index(x.div_euclid(PARTS), z.div_euclid(PARTS));
         let part = x.rem_euclid(PARTS) * PARTS + z.rem_euclid(PARTS);
         self.split[index].as_ref().map_or(self.whole[index], |parts| parts[part as usize])
@@ -424,17 +441,19 @@ fn mesh(land: &Land, tile: TilePos) -> Mesh {
     let mut out = Mesh::default();
     for x in 0..CELLS {
         // Tops: cells in a row that look the same are one face.
-        for (start, end) in runs(CELLS, |z| (!cells.is_split(x, z)).then(|| cells.whole(x, z))) {
-            let this = cells.whole(x, start);
+        let whole = |z: i32| cells.whole(x, z).filter(|_| !cells.is_split(x, z));
+        for (start, end) in runs(CELLS, whole) {
+            let Some(this) = whole(start) else { continue };
             let (min, max) =
                 (corner(x * PARTS, start * PARTS, this.top), corner((x + 1) * PARTS, end * PARTS, this.top));
             add_face(&mut out, 0, min, max, this.color);
         }
     }
     for x in 0..CELLS * PARTS {
-        let split = |z: i32| cells.is_split(x.div_euclid(PARTS), z.div_euclid(PARTS)).then(|| cells.part(x, z));
+        let is_split = |z: i32| cells.is_split(x.div_euclid(PARTS), z.div_euclid(PARTS));
+        let split = |z: i32| cells.part(x, z).filter(|_| is_split(z));
         for (start, end) in runs(CELLS * PARTS, split) {
-            let this = cells.part(x, start);
+            let Some(this) = split(start) else { continue };
             add_face(&mut out, 0, corner(x, start, this.top), corner(x + 1, end, this.top), this.color);
         }
     }
@@ -544,7 +563,7 @@ fn add_sides(
         if !is_split && !is_outermost {
             return None;
         }
-        let (this, beside) = (cells.part(x, z), cells.part(x + dir.x, z + dir.z).top);
+        let (this, beside) = (cells.part(x, z)?, cells.part(x + dir.x, z + dir.z)?.top);
         if beside.min(this.top) - deeper >= this.top {
             return None;
         }
@@ -560,17 +579,12 @@ fn add_sides(
         let mut add = |from: f32, to: f32, color: [u8; 4]| {
             add_face(out, face, corner(x0, z0, from), corner(x1 + 1, z1 + 1, to), color);
         };
-        let (ground, rock) = match cliff {
-            Some(_) => {
-                let middle = corner(x0, z0, 0.0).as_ivec3() + (thick / 2.0) as i32;
-                land.rock(middle.x, middle.z)
-            }
-            None => {
-                add(bottom, top, color);
-                continue;
-            }
+        let middle = corner(x0, z0, 0.0).as_ivec3() + (thick / 2.0) as i32;
+        let Some((ground, rock)) = cliff.and_then(|_| land.rock(middle.x, middle.z)) else {
+            add(bottom, top, color);
+            continue;
         };
-        let layers = layers(top.min((ground + 1) as f32) - thick, beside, thick, |y| rock.at(y));
+        let layers = layers(top.min((ground + 1) as f32) - thick, beside, thick, &rock);
         add(layers.first().map_or(bottom, |layer| layer.1), top, color);
         for (from, to, block) in layers {
             let [r, g, b, _] = color_of_side(block);
@@ -580,13 +594,13 @@ fn add_sides(
 }
 
 /// The layers of rock that show on a cliff, from the top down, in steps this thick: from where to where, and of what.
-fn layers(top: f32, bottom: f32, thick: f32, rock: impl Fn(i32) -> Block) -> Vec<(f32, f32, Block)> {
+fn layers(top: f32, bottom: f32, thick: f32, rock: &Rock) -> Vec<(f32, f32, Block)> {
     let mut layers = Vec::new();
     let mut to = top;
     while to > bottom {
-        let block = rock(to as i32 - 1);
+        let Some(block) = rock.at(to as i32 - 1) else { break };
         let mut from = to - thick;
-        while from > bottom && rock(from as i32 - 1) == block {
+        while from > bottom && rock.at(from as i32 - 1) == Some(block) {
             from -= thick;
         }
         layers.push((from.max(bottom), to, block));
@@ -630,15 +644,22 @@ fn add_face(out: &mut Mesh, face: usize, min: Vec3, max: Vec3, color: [u8; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use taiga_sim::made;
+    use taiga_sim::torus::AROUND;
 
     #[test]
     fn tiles_contain_chunks_from_any_way_around() {
         for level in 0..=COARSEST_LEVEL {
             let at = |x: i32| TilePos { level, x: x.div_euclid(CELLS * (FINEST << level)), z: 0 };
             for x in [-15_900, 16_100, 40, -40] {
-                let is_in = |lap: i32| at(x).contains(ChunkPos::of_block(x + lap * AROUND, 8));
-                assert!(is_in(-1) && is_in(0) && is_in(1), "{level} {x}");
-                assert!(!at(x).contains(ChunkPos::of_block(x + at(x).width(), 8)), "{level} {x}");
+                let over = |x: i32, by: i32| {
+                    let mut over = TilePos::over(ChunkPos::of_block(x, 8), ChunkPos::of_block(by, 8));
+                    over.find(|tile| tile.level == level).unwrap()
+                };
+                for lap in [-1, 0, 1] {
+                    assert_eq!(over(x + lap * AROUND, x + 100), at(x), "{level} {x}");
+                }
+                assert_ne!(over(x + at(x).width(), x), at(x), "{level} {x}");
             }
         }
     }
@@ -647,7 +668,7 @@ mod tests {
     /// once something has been drawn somewhere, there's never a hole there.
     #[test]
     fn covers_everything_once() {
-        let mut far = Far::<()>::new(taiga_sim::made::land(1));
+        let mut far = Far::<()>::new(made::land(1));
         let area = |tile: &TilePos| i64::from(tile.width()).pow(2);
         for step in 0..60 {
             let center = ChunkPos::new(step * 7, step * 3);
@@ -680,12 +701,12 @@ mod tests {
 
     #[test]
     fn cliffs_show_their_layers() {
-        let rock = |y: i32| if y < 90 { Block::Slate } else { Block::Limestone };
-        let shown = layers(99.0, 81.0, 1.0, rock);
+        let rock = Rock::from_layers(&[(90, Block::Limestone), (0, Block::Slate)]);
+        let shown = layers(99.0, 81.0, 1.0, &rock);
         assert_eq!(shown, [(90.0, 99.0, Block::Limestone), (81.0, 90.0, Block::Slate)]);
         // Thick steps don't go on past the bottom.
-        assert_eq!(layers(99.0, 92.0, 4.0, rock), [(92.0, 99.0, Block::Limestone)]);
-        assert_eq!(layers(80.0, 81.0, 1.0, rock), []);
+        assert_eq!(layers(99.0, 92.0, 4.0, &rock), [(92.0, 99.0, Block::Limestone)]);
+        assert_eq!(layers(80.0, 81.0, 1.0, &rock), []);
     }
 
     #[test]
@@ -704,11 +725,15 @@ mod tests {
     }
 
     #[test]
-    fn stays_in_bounds() {
-        let tile = TilePos { level: 1, x: -1, z: 2 };
+    fn stays_in_bounds_and_shows_only_what_is_known() {
+        let tile = TilePos { level: 0, x: -1, z: 0 };
         let (min, max) = tile.bounds();
-        let vertices = mesh(&taiga_sim::made::land(1), tile).vertices();
+        assert!(mesh(&made::land(1), tile).vertices().is_empty(), "there are no chunks");
+        let sim = made::sim(1, 2);
+        let vertices = mesh(&sim.world.land, tile).vertices();
         assert!(!vertices.is_empty() && vertices.len().is_multiple_of(4));
+        // Only those around where the player starts are there.
+        assert!(vertices.iter().all(|v| v.pos[0] > min.x + 40.0));
         for v in vertices {
             assert!((min.x..=max.x).contains(&v.pos[0]) && (min.z..=max.z).contains(&v.pos[2]));
             assert!(v.pos[1] <= max.y);

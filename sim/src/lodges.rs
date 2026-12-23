@@ -282,7 +282,7 @@ impl Lodge {
             }
             let (x, z) = (self.middle.x + dx, self.middle.z + dz);
             // Ragged where that doesn't open the room.
-            let ragged = place_hash01(land.seed ^ 0x10D6E, x, z) - if squared > 8 { 0.5 } else { 0.0 };
+            let ragged = place_hash01(land.seed() ^ 0x10D6E, x, z) - if squared > 8 { 0.5 } else { 0.0 };
             let top = self.middle.y - 1 + (3.7 - 0.28 * squared as f32 + 0.9 * ragged).floor() as i32;
             for y in land.bare_ground(x, z) + 1..=top {
                 let p = IVec3::new(x, y, z);
@@ -464,7 +464,7 @@ impl Lodges {
     fn build(&mut self, land: &Land, time: f64, mut lodge: Lodge, old: bool) {
         let mut count = 2;
         if old {
-            count = 3 + (place_hash01(land.seed ^ 0xBEA, lodge.middle.x, lodge.middle.z) * 6.0) as usize;
+            count = 3 + (place_hash01(land.seed() ^ 0xBEA, lodge.middle.x, lodge.middle.z) * 6.0) as usize;
             // Some are left.
             count = count.min(lodge.trees.len() / 2);
         }

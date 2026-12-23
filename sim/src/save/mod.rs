@@ -15,6 +15,7 @@ pub use format::*;
 
 use crate::air::{self, Frame};
 use crate::animals::{Animal, Kind};
+use crate::background;
 use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::{HEIGHT, SIZE, in_chunk};
@@ -39,7 +40,7 @@ use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::wood::Wood;
-use crate::world::START;
+use crate::world::{Restored, START};
 use crate::{
     Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,
 };
@@ -545,7 +546,7 @@ impl Sim {
     pub fn load_noting(save: &Save, load_radius: i32, land: Option<Arc<Land>>) -> Result<(Self, Vec<String>), String> {
         let state = &save.state;
         check_version(state.version)?;
-        if land.as_ref().is_some_and(|l| l.seed != state.seed) {
+        if land.as_ref().is_some_and(|l| l.seed() != state.seed) {
             return Err("the land has another seed".into());
         }
         let land = land.unwrap_or_else(|| Arc::new(Land::new(state.seed)));
@@ -755,18 +756,30 @@ impl Sim {
     /// The blocks and the trees of all chunks.
     fn load_blocks(&mut self, save: &Save, unclear: &mut Vec<String>) {
         let world = &mut self.world;
-        for (pos, chunk) in chunks(save) {
-            let blocks = named(chunk, unclear);
+        // There are a lot of them, with all that's seen from afar.
+        let all = background::each(&chunks(save).collect::<Vec<_>>(), |&(pos, chunk)| {
+            let mut unclear = Vec::new();
+            let blocks = named(chunk, &mut unclear);
             let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
             let Some(whole) = whole(chunk, block) else {
                 unclear.push(format!("the chunk at {}, {}", pos.x, pos.z));
-                continue;
+                return (pos, None, unclear);
             };
-            let trees: Vec<_> = growing(pos, chunk, unclear).collect();
+            let trees: Vec<_> = growing(pos, chunk, &mut unclear).collect();
+            let restored = Restored::new(pos, &whole, &trees, chunk.dens.clone());
+            (pos, Some((trees, restored)), unclear)
+        });
+        for (pos, there, left_out) in all {
+            for what in left_out {
+                if !unclear.contains(&what) {
+                    unclear.push(what);
+                }
+            }
+            let Some((trees, restored)) = there else { continue };
             if !trees.is_empty() {
                 world.growing.insert(pos, trees);
             }
-            world.restore(pos, whole, chunk.dens.clone());
+            world.restore(pos, restored);
         }
     }
 

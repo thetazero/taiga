@@ -208,7 +208,7 @@ impl Camera {
         // Over the clouds, it's always clear.
         let under = sky::under_clouds(eye.y);
         let clouds = here.clouds * under;
-        let sky = Sky::at(sim.world.seed(), sim.time + f64::from(t * TICK), clouds);
+        let sky = Sky::at(sim.world.aurora(), sim.time + f64::from(t * TICK), clouds);
         Self {
             eye,
             raw_eye: seen_from.raw(),

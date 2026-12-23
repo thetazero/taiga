@@ -1,5 +1,5 @@
 //! What land is like where there are no chunks yet, as far as can be told without making them: from the seed, or as it was
-//! made up for tests. Where there's a chunk, that's not to be used: `Land` and `World` know what's there.
+//! made up for tests, or nothing at all for a client. Where there's a chunk, that's not to be used: `Land` and `World` know what's there.
 
 use crate::caves::{self, Cave, Floor};
 use crate::chunk::{Chunk, ChunkPos};
@@ -126,5 +126,62 @@ impl Terrain for Generated {
 
     fn warm_in(&self, corner: (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
         rivers::warm_in(self.0, corner, width)
+    }
+}
+
+/// What a client knows of it: nothing. What needs more of it has to be told by the server, or is only for that.
+pub(crate) struct Unknown;
+
+impl Terrain for Unknown {
+    fn top(&self, _: i32, _: i32) -> (i32, Block) {
+        (0, Block::Air)
+    }
+
+    fn ground(&self, _: i32, _: i32) -> i32 {
+        0
+    }
+
+    fn level(&self, _: i32, _: i32) -> i32 {
+        0
+    }
+
+    fn is_wet(&self, _: i32, _: i32) -> bool {
+        false
+    }
+
+    fn tree(&self, _: i32, _: i32) -> Option<Tree> {
+        None
+    }
+
+    fn plant(&self, _: i32, _: i32, _: (Block, i32), _: bool) -> Option<Block> {
+        None
+    }
+
+    fn berries(&self, _: i32, _: i32, _: Block) -> f32 {
+        0.0
+    }
+
+    fn caves(&self, _: i32, _: i32, _: i32) -> Vec<Rc<Cave>> {
+        Vec::new()
+    }
+
+    fn cave_floors(&self, _: i32, _: i32, _: i32) -> Vec<Floor> {
+        Vec::new()
+    }
+
+    fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
+        Arc::default()
+    }
+
+    fn nests(&self, _: i32, _: i32, _: i32) -> Vec<SpiderNest> {
+        Vec::new()
+    }
+
+    fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {
+        Vec::new()
+    }
+
+    fn warm_in(&self, _: (i32, i32), _: i32) -> (Vec<f32>, Vec<Spring>) {
+        Default::default()
     }
 }

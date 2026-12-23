@@ -246,7 +246,7 @@ fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Ve
 impl Regions {
     /// Those of a new world.
     pub fn new(land: &Land) -> Self {
-        Self::on(land, &Self::unsaved(land.seed), |_| ())
+        Self::on(land, &Self::unsaved(land.seed()), |_| ())
     }
 
     /// Where what's found out about the land of a world that isn't saved is kept.
@@ -263,7 +263,7 @@ impl Regions {
     pub fn on(land: &Land, file: &Path, see: impl FnOnce(&mut Ways)) -> Self {
         let mut survey = lie::Survey::kept(land, file, |_| ());
         see(&mut survey.ways);
-        Self::settled(land.seed, survey)
+        Self::settled(land.seed(), survey)
     }
 
     /// Those of a new world that's like this.

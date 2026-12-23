@@ -1,7 +1,8 @@
 //! What the land of a world is like, seen from afar: for the map, the far view, and animals where nothing is loaded.
 //!
 //! Where there's a chunk, that's by a short summary of it as it is now, which is kept with it. The chunks themselves are
-//! `ChunkManager`'s. Where there's none yet, it's a guess from the seed.
+//! `ChunkManager`'s. Where there's none yet, a server guesses from the seed. A client isn't told the seed, and doesn't
+//! guess: it knows the summaries that it was sent, and nothing of the rest.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::currents::{self, Borders, Within};
@@ -10,17 +11,18 @@ use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
 use crate::rivers::{Deep, Meanwhile, STANDS, Spring};
-use crate::rock;
-use crate::terrain::{Generated, Terrain};
+use crate::terrain::{Generated, Terrain, Unknown};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
 use crate::{Block, Flat, Point};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock, TryLockError, TryLockResult};
 
 pub struct Land {
-    pub seed: u32,
+    /// Unless a client was told of it.
+    seed: Option<u32>,
     /// What it's like where there's no chunk yet.
     pub(crate) terrain: Box<dyn Terrain>,
     kept: RwLock<Kept>,
@@ -33,6 +35,8 @@ struct Kept {
     surveys: HashMap<ChunkPos, Latest>,
     /// The highest `Latest::number` there is.
     last: u64,
+    /// Where each of those is.
+    by_number: BTreeMap<u64, ChunkPos>,
     /// The ways into caves with their mouth in them, if there are any.
     dens: HashMap<ChunkPos, Vec<Vec<IVec3>>>,
 }
@@ -56,21 +60,35 @@ impl Kept {
             return;
         }
         let as_guessed = as_guessed && before.is_none();
+        if let Some(before) = before {
+            self.by_number.remove(&before.number);
+        }
         self.last += 1;
+        self.by_number.insert(self.last, pos);
         self.surveys.insert(pos, Latest { survey, number: self.last, as_guessed });
     }
 
-    /// Those that are new or have changed since a number, in no order.
+    /// Those that are new or have changed since a number, the oldest first.
     fn since(&self, number: u64) -> impl Iterator<Item = (&ChunkPos, &Latest)> {
-        // Mostly there are none, and this is asked all the time.
-        let all = (number < self.last).then_some(&self.surveys);
-        all.into_iter().flatten().filter(move |(_, latest)| latest.number > number)
+        self.by_number.range(number + 1..).map(|(_, pos)| (pos, &self.surveys[pos]))
     }
 
     /// The same, but only those that don't look as anyone would guess. `known` is then up to date.
     fn edits(&self, known: &mut u64) -> Vec<ChunkPos> {
         let edits = self.since(std::mem::replace(known, self.last)).filter(|(_, latest)| !latest.as_guessed);
         edits.map(|(pos, _)| *pos).collect()
+    }
+}
+
+/// What `Land` keeps of a chunk.
+pub(crate) struct Surveyed {
+    survey: Arc<Survey>,
+    dens: Vec<Vec<IVec3>>,
+}
+
+impl Surveyed {
+    pub fn new(pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>, dens: Vec<Vec<IVec3>>) -> Self {
+        Self { survey: Arc::new(Survey::new(wrap_chunk(pos), chunk, in_middle(trees))), dens }
     }
 }
 
@@ -98,14 +116,19 @@ impl Made {
 pub(crate) struct LandTold {
     /// The `Latest::number` that each chunk had when it was told of that.
     chunks: HashMap<ChunkPos, u64>,
-    /// Up to which number it was looked what's new, and what of that is still to be told, the oldest last.
+    /// Up to which number it was looked what's new, and what of that is still to be told, the nearest last.
     looked: u64,
     left: Vec<ChunkPos>,
+    /// What those are the nearest to.
+    center: Option<ChunkPos>,
 }
 
-/// What chunks look like from afar that a client doesn't know of yet, or that changed since, and `Latest::as_guessed`.
+/// How far the player has to go for what's nearest to be worked out again, in chunks.
+const FAR_FROM_CENTER: i32 = 8;
+
+/// What chunks look like from afar that a client doesn't know of yet, or that changed since.
 #[derive(Default)]
-pub(crate) struct LandNews(Vec<(ChunkPos, Arc<Survey>, bool)>);
+pub(crate) struct LandNews(Vec<(ChunkPos, Arc<Survey>)>);
 
 /// What both a server and a client elsewhere know of the land: see `Message`.
 #[derive(Default)]
@@ -114,10 +137,9 @@ pub(crate) struct LandKnown(HashMap<ChunkPos, Arc<Survey>>);
 impl LandNews {
     pub fn write(&self, out: &mut Out, known: &mut LandKnown) {
         out.uint(self.0.len() as u64);
-        for (pos, survey, as_guessed) in &self.0 {
+        for (pos, survey) in &self.0 {
             out.int(pos.x.into());
             out.int(pos.z.into());
-            out.uint((*as_guessed).into());
             let was = known.0.insert(*pos, survey.clone());
             let (was, now) = (was.map_or_else(Default::default, |was| was.to_bytes()), survey.to_bytes());
             (0..2).for_each(|i| out.patch(&was[i], &now[i]));
@@ -128,11 +150,10 @@ impl LandNews {
         let mut all = Vec::new();
         for _ in 0..from.count()? {
             let pos = ChunkPos::new(from.int()? as i32, from.int()? as i32);
-            let as_guessed = from.uint()? != 0;
             let was = known.0.get(&pos).map_or_else(Default::default, |was| was.to_bytes());
             let survey = Arc::new(Survey::of_bytes(&from.patch(&was[0])?, &from.patch(&was[1])?)?);
             known.0.insert(pos, survey.clone());
-            all.push((pos, survey, as_guessed));
+            all.push((pos, survey));
         }
         Some(Self(all))
     }
@@ -158,6 +179,54 @@ struct Survey {
     trees: Vec<Tree>,
     /// Where springs are.
     springs: Vec<(IVec3, Block)>,
+    /// The rock that shows on cliffs, where there are any: of the middle of each `ROCK` by `ROCK` square, along z, then x.
+    rock: Vec<Rock>,
+}
+
+/// How wide the squares are that the rock is known for. Layers hardly rise or fall within one.
+const ROCK: i32 = 4;
+/// Where no ground in a chunk is this much higher than any other, it has no cliffs.
+const CLIFF: i32 = 4;
+
+/// The layers of rock in a column, from the top down: the lowest y of each, and what it is.
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Rock(Vec<(u16, Block)>);
+
+impl Rock {
+    /// From one y down to another. What's not rock is like what's over it.
+    fn of(column: &[Block], from: i32, to: i32) -> Self {
+        let mut layers: Vec<(u16, Block)> = Vec::new();
+        for y in (to..=from).rev() {
+            let block = column.get(y as usize).copied().unwrap_or(Block::Air);
+            match layers.last_mut() {
+                Some((low, last)) if *last == block || !block.is_stone() => *low = y as u16,
+                None if !block.is_stone() => {}
+                _ => layers.push((y as u16, block)),
+            }
+        }
+        Self(layers)
+    }
+
+    /// The lowest y of each layer, from the top down, and what it is. For tests.
+    pub fn from_layers(layers: &[(u16, Block)]) -> Self {
+        Self(layers.to_vec())
+    }
+
+    /// What's at a y, or closest to it, if anything is known.
+    pub fn at(&self, y: i32) -> Option<Block> {
+        let layer = self.0.iter().find(|(low, _)| i32::from(*low) <= y).or(self.0.last());
+        layer.map(|(_, block)| *block)
+    }
+}
+
+/// What's known of a column from afar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Afar {
+    /// The y and the block of the top of the land, or of what's built on it.
+    pub y: i32,
+    pub top: Block,
+    /// As `Land::level`.
+    pub level: i32,
 }
 
 /// Whether a block shows from afar as land, or as something that stands on it.
@@ -199,7 +268,7 @@ impl Survey {
             [a, b, c, d, e, f, g, h]
         };
         let columns: Vec<_> = self.columns.iter().map(column).collect();
-        let rest = wire::to_bytes(&(&self.trees, &self.springs));
+        let rest = wire::to_bytes(&(&self.trees, &self.springs, &self.rock));
         [(0..8).flat_map(|i| columns.iter().map(move |c| c[i])).collect(), rest]
     }
 
@@ -214,8 +283,8 @@ impl Survey {
             Some(Column { y, top: *Block::ALL.get(usize::from(top))?, ground: y.wrapping_sub(built), level })
         };
         let columns = (0..ALL).map(column).collect::<Option<Vec<_>>>()?;
-        let (trees, springs) = In(rest).get()?;
-        Some(Self { columns, trees, springs })
+        let (trees, springs, rock) = In(rest).get()?;
+        Some(Self { columns, trees, springs, rock })
     }
 
     fn columns(chunk: &Chunk, is_tree: impl Fn(i32, i32) -> bool) -> Vec<Column> {
@@ -245,7 +314,21 @@ impl Survey {
         // They stay where they came out, whatever's put on them.
         let springs = chunk.filled().filter(|(_, block)| block.is_spring());
         let springs = springs.map(|(i, block)| (Chunk::cell(pos, i), block)).collect();
-        Self { columns, trees, springs }
+        let rock = Self::rock(chunk, &columns);
+        Self { columns, trees, springs, rock }
+    }
+
+    /// As far down as cliffs may go. One can go on past the edge of the chunk, about as far as within it.
+    fn rock(chunk: &Chunk, columns: &[Column]) -> Vec<Rock> {
+        let ground = || columns.iter().map(|c| i32::from(c.ground));
+        let (low, high) = (ground().min().unwrap_or(0), ground().max().unwrap_or(0));
+        if high - low < CLIFF {
+            return Vec::new();
+        }
+        let bottom = (low - (high - low)).max(0);
+        let squares = (0..SIZE / ROCK).flat_map(|x| (0..SIZE / ROCK).map(move |z| (x, z)));
+        let middles = squares.map(|(x, z)| (x * ROCK + ROCK / 2, z * ROCK + ROCK / 2));
+        middles.map(|(x, z)| Rock::of(chunk.column(x, z), columns[nth_column(x, z)].ground.into(), bottom)).collect()
     }
 
     fn column(&self, x: i32, z: i32) -> Column {
@@ -405,8 +488,23 @@ impl Land {
         Self::on(seed, Box::new(Generated(seed)))
     }
 
+    /// What a client knows before it's told anything.
+    pub(crate) fn told() -> Self {
+        Self { seed: None, terrain: Box::new(Unknown), kept: RwLock::default() }
+    }
+
     pub(crate) fn on(seed: u32, terrain: Box<dyn Terrain>) -> Self {
-        Self { seed, terrain, kept: RwLock::default() }
+        Self { seed: Some(seed), terrain, kept: RwLock::default() }
+    }
+
+    /// The same for what's random. A client has the parts of a world that need this too, but doesn't run them.
+    pub(crate) fn seed_if_known(&self) -> u32 {
+        self.seed.unwrap_or(0)
+    }
+
+    /// Only for a server: what depends on it has to be told to clients.
+    pub fn seed(&self) -> u32 {
+        self.seed.expect("clients aren't told the seed")
     }
 
     /// Whether there's a chunk.
@@ -415,9 +513,8 @@ impl Land {
     }
 
     /// There's a chunk now, or it was loaded. `as_guessed` is as in `Latest`.
-    fn add(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>, dens: Vec<Vec<IVec3>>, as_guessed: bool) {
+    fn add(&self, pos: ChunkPos, Surveyed { survey, dens }: Surveyed, as_guessed: bool) {
         let pos = wrap_chunk(pos);
-        let survey = Arc::new(Survey::new(pos, chunk, in_middle(trees)));
         let kept = &mut *self.kept.write().unwrap();
         kept.put(pos, survey, as_guessed);
         if !dens.is_empty() {
@@ -426,13 +523,14 @@ impl Land {
     }
 
     /// The same, for one from a save.
-    pub(crate) fn restore(&self, pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>, dens: Vec<Vec<IVec3>>) {
-        self.add(pos, chunk, trees, dens, false);
+    pub(crate) fn restore(&self, pos: ChunkPos, surveyed: Surveyed) {
+        self.add(pos, surveyed, false);
     }
 
     /// The same, for one that was just generated.
     pub(crate) fn add_made(&self, pos: ChunkPos, made: &mut Made) {
-        self.add(pos, &made.chunk, made.trees.clone(), std::mem::take(&mut made.dens), true);
+        let surveyed = Surveyed::new(pos, &made.chunk, made.trees.clone(), std::mem::take(&mut made.dens));
+        self.add(pos, surveyed, true);
     }
 
     /// The ways into caves with their mouth in a chunk.
@@ -454,20 +552,26 @@ impl Land {
     }
 
     /// What a client doesn't know yet, if this is how much it was told before: these chunks, as it's told of all of them
-    /// now, and no more than `most` others that are new or have changed.
-    pub(crate) fn news(&self, told: &mut LandTold, now: impl Iterator<Item = ChunkPos>, most: usize) -> LandNews {
+    /// now, and no more than `most` others that are new or have changed, the nearest to where its player is first.
+    pub(crate) fn news(
+        &self,
+        told: &mut LandTold,
+        now: impl Iterator<Item = ChunkPos>,
+        center: ChunkPos,
+        most: usize,
+    ) -> LandNews {
         let kept = self.kept.read().unwrap();
-        if told.left.is_empty() {
-            let mut new: Vec<_> = kept.since(told.looked).map(|(pos, latest)| (latest.number, *pos)).collect();
-            new.sort_unstable_by_key(|(number, _)| std::cmp::Reverse(*number));
-            told.left = new.into_iter().map(|(_, pos)| pos).collect();
-            told.looked = kept.last;
+        let is_off = told.center.is_none_or(|was| !was.is_within(center, FAR_FROM_CENTER));
+        if told.left.is_empty() || is_off {
+            told.left.extend(kept.since(told.looked).map(|(pos, _)| *pos));
+            told.left.sort_by_cached_key(|pos| (std::cmp::Reverse(pos.distance_squared(center)), pos.x, pos.z));
+            (told.looked, told.center) = (kept.last, Some(center));
         }
         let mut news = Vec::new();
         let mut tell = |pos: ChunkPos, latest: &Latest| {
             let is_new = told.chunks.insert(pos, latest.number) != Some(latest.number);
             if is_new {
-                news.push((pos, latest.survey.clone(), latest.as_guessed));
+                news.push((pos, latest.survey.clone()));
             }
             is_new
         };
@@ -493,8 +597,8 @@ impl Land {
             return;
         }
         let Some(mut kept) = unless_busy(self.kept.try_write()) else { return };
-        for (pos, survey, as_guessed) in news.0.drain(..) {
-            kept.put(pos, survey, as_guessed);
+        for (pos, survey) in news.0.drain(..) {
+            kept.put(pos, survey, false);
         }
     }
 
@@ -515,7 +619,12 @@ impl Land {
 
     /// What the shapes of trees go by.
     pub(crate) fn tree_seed(&self) -> u32 {
-        self.terrain.tree_seed(self.seed)
+        self.terrain.tree_seed(self.seed())
+    }
+
+    /// What's in a column, seen from afar, if there's a chunk.
+    pub fn seen(&self, x: i32, z: i32) -> Option<Afar> {
+        self.column(x, z).map(|c| Afar { y: c.y.into(), top: c.top, level: c.level.into() })
     }
 
     /// The y and the block of the top of the land in a column, or of what's built on it.
@@ -537,9 +646,12 @@ impl Land {
         self.column(x, z).map_or_else(|| self.terrain.ground(x, z), |c| c.ground.into())
     }
 
-    /// The rock that's in a column, and the y of the ground there, without what's built on it.
-    pub fn rock(&self, x: i32, z: i32) -> (i32, rock::Column) {
-        (self.bare_ground(x, z), rock::Column::new(self.seed, x, z))
+    /// The y of the ground in a column, without what's built on it, and the rock under it, where there are cliffs.
+    pub fn rock(&self, x: i32, z: i32) -> Option<(i32, Rock)> {
+        let survey = self.survey(ChunkPos::of_block(x, z))?;
+        let (cx, cz) = in_chunk(x, z);
+        let rock = survey.rock.get((cx / ROCK * (SIZE / ROCK) + cz / ROCK) as usize)?;
+        Some((survey.column(x, z).ground.into(), rock.clone()))
     }
 
     /// The y of the highest block of the water in a column, or close by. Where the ground is as high, it's dry.
@@ -667,6 +779,7 @@ impl Land {
 mod tests {
     use super::*;
     use crate::animals::Random;
+    use crate::chunk::all_columns;
     use crate::chunk_manager::generated_for_a_test;
     use crate::fish;
     use crate::torus::AROUND;
@@ -708,11 +821,11 @@ mod tests {
 
     #[test]
     fn clients_learn_of_land_once_it_is_not_in_use() {
-        let (mut world, client) = (World::new(1, 1), Land::new(1));
+        let (mut world, client) = (World::new(1, 1), Land::told());
         let pos = ChunkPos::new(3, 4);
         world.make_chunk(pos);
         let server = &world.land;
-        let mut news = server.news(&mut LandTold::default(), std::iter::empty(), usize::MAX);
+        let mut news = server.news(&mut LandTold::default(), std::iter::empty(), pos, usize::MAX);
         let used = client.kept.read().unwrap();
         client.learn(&mut news);
         assert!(!used.surveys.contains_key(&pos) && news.0.len() == 1);
@@ -743,10 +856,10 @@ mod tests {
 
         let mut told = LandTold::default();
         let mut tell = |now: &[ChunkPos], most: usize| {
-            let news = land.news(&mut told, now.iter().copied(), most).0;
-            news.into_iter().map(|(pos, survey, _)| (pos, survey == land.survey(pos).unwrap())).collect::<Vec<_>>()
+            let news = land.news(&mut told, now.iter().copied(), ChunkPos::new(0, 0), most).0;
+            news.into_iter().map(|(pos, survey)| (pos, survey == land.survey(pos).unwrap())).collect::<Vec<_>>()
         };
-        // One that's needed at once isn't told of again later. The others are, the one that changed last at the end.
+        // One that's needed at once isn't told of again later. The others are, the nearest first.
         assert_eq!(tell(&[c], 1), [(c, true), (a, true)]);
         // It changes before it's told of, and is told of once.
         dig(b);
@@ -754,6 +867,43 @@ mod tests {
         assert!(tell(&[], 9).is_empty());
         dig(a);
         assert_eq!(tell(&[c], 9), [(a, true)]);
+    }
+
+    #[test]
+    fn whoever_moved_is_told_of_what_is_near_them_now() {
+        let land = Land::new(1);
+        let chunk = generated_for_a_test(1, ChunkPos::new(0, 0));
+        (0..30).for_each(|x| {
+            let pos = ChunkPos::new(x, 0);
+            land.restore(pos, Surveyed::new(pos, &chunk, Vec::new(), Vec::new()));
+        });
+        let mut told = LandTold::default();
+        let mut next = |x: i32| land.news(&mut told, std::iter::empty(), ChunkPos::new(x, 0), 1).0[0].0.x;
+        assert_eq!([next(0), next(0), next(29), next(29)], [0, 1, 29, 28]);
+    }
+
+    #[test]
+    fn clients_know_nothing_of_land_that_they_were_not_told_of() {
+        let client = Land::told();
+        assert!(client.seen(3, 4).is_none() && client.rock(3, 4).is_none() && client.tree(3, 4).is_none());
+    }
+
+    #[test]
+    fn rock_shows_where_there_are_cliffs() {
+        use Block::{Dirt, Granite, Slate, Stone};
+        let rock = Rock::of(&[Stone, Stone, Granite, Slate, Block::Air, Slate, Dirt], 6, 1);
+        assert_eq!(rock, Rock(vec![(3, Slate), (2, Granite), (1, Stone)]));
+        // What's under the lowest is taken for the same.
+        assert_eq!([6, 4, 3, 2, 0].map(|y| rock.at(y)), [Slate, Slate, Slate, Granite, Stone].map(Some));
+        assert_eq!(Rock::default().at(3), None);
+
+        let mut chunk = Chunk::default();
+        all_columns().for_each(|(x, z)| (0..20).for_each(|y| chunk.set(x, y, z, Stone)));
+        let survey = |chunk: &Chunk| Survey::new(ChunkPos::new(0, 0), chunk, Vec::new());
+        assert!(survey(&chunk).rock.is_empty(), "it's flat");
+        (20..30).for_each(|y| chunk.set(6, y, 2, Slate));
+        let rock = survey(&chunk).rock;
+        assert_eq!((rock.len(), rock[4].at(29), rock[4].at(19)), (16, Some(Slate), Some(Stone)));
     }
 
     #[test]

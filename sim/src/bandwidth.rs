@@ -121,7 +121,7 @@ impl Guest {
         while !sim.world.is_settled() {
             sim.tick(&Input::default());
         }
-        let (world, (here, _)) = ((sim.world.seed(), sim.world.load_radius()), channel());
+        let (load_radius, (here, _)) = (sim.world.load_radius(), channel());
         let mut server = Server::of(sim, None, here);
         let (telling, told) = channel();
         server.hear(Heard::Joined { client: 1, player: GUEST, news: telling });
@@ -129,7 +129,7 @@ impl Guest {
         let mut down = Way::new();
         let (first, _, bytes) = down.pass(&told.recv().unwrap());
         news.send(first).unwrap();
-        let client = Client::of(link, world.0, world.1).unwrap();
+        let client = Client::of(link, load_radius).unwrap();
         let mut guest = Self {
             server,
             client,

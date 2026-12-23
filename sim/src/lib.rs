@@ -178,6 +178,8 @@ pub use milk::Vessel;
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;
+/// How far players can see, in blocks. There's land that far around them, and clients are told what it looks like.
+pub const FAR_VIEW: i32 = 2048;
 
 pub use nearby::{Lookout, Nearby};
 pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
@@ -359,6 +361,14 @@ fn day(time: f64) -> u32 {
 }
 
 impl Sim {
+    /// Wait until there's land as far as the players see, without time passing: for tools.
+    pub fn finish_far_view(&mut self) {
+        while !self.world.chunks.has_far() {
+            self.stream();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     pub fn new(seed: u32, load_radius: i32) -> Self {
         Self::on_land(Arc::new(Land::new(seed)), load_radius)
     }

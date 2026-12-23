@@ -19,7 +19,7 @@ An open world where you build because you need to. You survive winter in a huge 
 
 ## Systems
 
-- **World:** a torus. The north is cold, and the south is a warm ocean with scattered islands. Climate decides what lives and grows where. How it's generated: `docs/worldgen.md`.
+- **World:** a torus. The north is cold, and the south is a warm ocean with scattered islands. Climate decides what lives and grows where. How it's generated: `docs/worldgen.md`. Only the server generates it. It sends clients a summary of each chunk, out to the far view, and they draw the far view and the map only from those: where there's none yet, nothing. They never get the seed.
 - **Weather:** storms are the main threat, and you can see them coming. The server works out the weather and all that comes of it, like how much snow and ice there is all over the world. Clients only draw what they're told.
 - **Heat:** really simulated, block by block. Shelter, fires, clothes and forges all follow from it.
 - **Water:** really flows, from springs to rivers to lakes, and freezes by temperature. It only moves in loaded chunks. Past their edge it's frozen in place, and loaded water runs against it as if it were real water that never changes. What flows into it is gone, and it never runs out. When a chunk loads, its water goes on from how it was frozen. So a river that's dammed runs on farther down until someone follows it from the dam: that's accepted, to keep the model simple. Generated rivers don't flood, because their beds are right, not because the water code hides it. Players can flood a valley. Big lakes and oceans keep their level, whatever flows in or out.

@@ -88,7 +88,7 @@ pub struct Populations {
 impl Populations {
     pub fn new(land: Arc<Land>) -> Self {
         Self {
-            file: Regions::unsaved(land.seed),
+            file: Regions::unsaved(land.seed_if_known()),
             land,
             regions: None,
             job: None,

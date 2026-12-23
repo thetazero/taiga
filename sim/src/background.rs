@@ -32,3 +32,33 @@ fn give_way<T>(work: impl FnOnce() -> T) -> T {
     let _ = set_current_thread_priority(ThreadPriority::Min);
     work()
 }
+
+/// What becomes of each of a lot of things, in the same order, worked out by several threads at once. Waits for it.
+pub(crate) fn each<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    // Fewer aren't worth starting threads for.
+    const FEW: usize = 64;
+    const THREADS: usize = 8;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(THREADS).min(all.len() / FEW);
+    if threads <= 1 {
+        return all.iter().map(work).collect();
+    }
+    let work = &work;
+    std::thread::scope(|scope| {
+        let parts = all.chunks(all.len().div_ceil(threads));
+        let parts: Vec<_> = parts.map(|part| scope.spawn(move || part.iter().map(work).collect::<Vec<_>>())).collect();
+        parts.into_iter().flat_map(|part| part.join().expect("it can be worked out")).collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_threads_work_out_together_is_in_order() {
+        for count in [0, 1, 63, 1000, 1001] {
+            let all: Vec<_> = (0..count).collect();
+            assert_eq!(each(&all, |i| i * 2), all.iter().map(|i| i * 2).collect::<Vec<_>>());
+        }
+    }
+}
