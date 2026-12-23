@@ -10,11 +10,13 @@ use crate::climate::{self, Season, WINTER, withers};
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
 use crate::food::Batch;
+use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
 use crate::noise::{hash01, place_hash01};
+use crate::paths::center;
 use crate::places::same;
 use crate::players::chunks_from;
-use crate::torus::off;
+use crate::torus::{near, off};
 use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, TICK_RATE, Weather, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
@@ -403,6 +405,17 @@ impl Sim {
         }
     }
 
+    /// The nests and hives around here with honey in them, which bears go far for.
+    pub(crate) fn combs_near(&self, at: Point) -> Vec<IVec3> {
+        let here = at.floor().as_ivec3();
+        let places = self.hives.iter().filter(|h| !h.gone).map(|h| near(h.place, here));
+        let is_near = |p: &IVec3| {
+            let to = center(*p) - at;
+            to.with_y(0.0).length() < FINDS_BERRIES && to.y.abs() < FINDS_BERRIES_UP
+        };
+        places.filter(|p| is_near(p) && self.world.at(*p).and_then(Block::combs).is_some_and(|n| n > 0)).collect()
+    }
+
     /// Take a comb of honey out of a nest, which stays. Returns how many were taken.
     pub(crate) fn take_comb(&mut self, p: IVec3) -> u32 {
         let block = self.world.at(p).unwrap_or_default();
@@ -430,6 +443,49 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animals::{Animal, Kind, Meal};
+    use crate::made;
+
+    /// A hive with honey in it, and a bear a few blocks from below it.
+    fn bear_by_a_hive(up: i32, honey: f32) -> (Sim, Animal, IVec3) {
+        let mut sim = made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let p = top + IVec3::new(5, up, 0);
+        sim.world.set(p, Block::Beehive.with_combs(honey as u8));
+        sim.hives.push(Hive { honey, bees: true, ..Hive::built(p) });
+        let mut bear = Animal::at(Kind::Bear, center(top));
+        bear.food = 0.5;
+        (sim, bear, p)
+    }
+
+    #[test]
+    fn bears_go_for_honey_that_they_can_reach() {
+        for (up, honey, goes) in [(0, 2.0, true), (3, 1.0, true), (4, 2.0, false), (0, 0.5, false)] {
+            let (sim, mut bear, p) = bear_by_a_hive(up, honey);
+            assert_eq!(sim.find_meal(&mut bear) == Some((p, Meal::Nest)), goes, "{up} up, {honey} combs");
+        }
+        let (sim, bear, _) = bear_by_a_hive(0, 2.0);
+        let mut deer = Animal::at(Kind::Deer, bear.pos);
+        assert_ne!(sim.find_meal(&mut deer).map(|m| m.1), Some(Meal::Nest));
+    }
+
+    #[test]
+    fn a_bear_eats_the_combs_of_a_hive_and_leaves_the_bees() {
+        let (mut sim, mut bear, p) = bear_by_a_hive(3, 2.0);
+        for _ in 0..60 * TICK_RATE as u32 {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.tick_prey(&mut bear, &[]);
+            if sim.world.at(p) == Some(Block::Beehive) {
+                break;
+            }
+        }
+        assert_eq!(sim.world.at(p), Some(Block::Beehive));
+        assert!(sim.hives[0].bees && sim.hives[0].honey == 0.0 && sim.hives[0].angry > 0.0);
+        let fed = 0.5 + 2.0 * Kind::Bear.filled_by(Item::Honey.feeds());
+        assert!((bear.food - fed).abs() < 1e-4, "{}", bear.food);
+    }
 
     #[test]
     fn bees_only_move_into_a_hive_with_enough_flowers() {

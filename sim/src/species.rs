@@ -17,6 +17,8 @@ pub enum Food {
     /// Grass, shrubs and mushrooms: see `Plant`.
     Greens,
     Berries,
+    /// What's in the nests of bees, and in hives that players built.
+    Honey,
     Moss,
     /// Those in caves.
     Fungi,
@@ -59,7 +61,7 @@ impl Food {
 
     /// Whether an animal goes and eats it itself when it's near the player, and it isn't an animal.
     fn is_foraged(self) -> bool {
-        self.plants().next().is_some() || matches!(self, Food::Bark { .. })
+        self.plants().next().is_some() || matches!(self, Food::Bark { .. } | Food::Honey)
     }
 
     /// Which plants it is, if it's any.
@@ -286,7 +288,7 @@ const JAY: Species = Species {
 
 const BEAR: Species = Species {
     // It doesn't bother with hares. Salmon it only gets at in shallow water.
-    eats: &[Food::Berries, prey(Kind::Salmon), prey(Kind::Deer), Food::Greens, Food::Crops, Food::Player],
+    eats: &[Food::Berries, Food::Honey, prey(Kind::Salmon), prey(Kind::Deer), Food::Greens, Food::Crops, Food::Player],
     needs: 56.0,
     endures: 6.0,
     claws: digs_at(0.1),

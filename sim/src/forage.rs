@@ -75,9 +75,9 @@ pub(crate) fn has_bark(tree: &Tree) -> bool {
 /// How far off animals find something to eat, in blocks, and up or down.
 const FINDS: f32 = 8.0;
 const FINDS_UP: f32 = 2.5;
-/// The same for berries and those that like them best.
-const FINDS_BERRIES: f32 = 22.0;
-const FINDS_BERRIES_UP: f32 = 5.0;
+/// The same for berries and those that like them best, and for honey.
+pub(crate) const FINDS_BERRIES: f32 = 22.0;
+pub(crate) const FINDS_BERRIES_UP: f32 = 5.0;
 /// A plant or a tree that animals eat.
 #[derive(Clone, Copy)]
 struct Growth {
@@ -506,7 +506,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Kind;
+    use crate::animals::{Kind, Meal};
     use crate::{Animal, Berry, Input, Sim, made};
     use glam::Vec3;
 
@@ -621,12 +621,12 @@ mod tests {
         };
         sim.world.bury(near, 6);
         sim.world.bury(far, 3);
-        assert_eq!(meal(&sim, 0.9), Some((far, false)), "what's under less snow comes first");
+        assert_eq!(meal(&sim, 0.9), Some((far, Meal::Plant)), "what's under less snow comes first");
         sim.world.bury(far, 7);
-        assert_eq!(meal(&sim, 0.3), Some((near, false)));
+        assert_eq!(meal(&sim, 0.3), Some((near, Meal::Plant)));
         sim.world.set(tree, Block::ThinBirchLog);
-        assert_eq!(meal(&sim, 0.3), Some((tree, true)));
-        assert_eq!(meal(&sim, 0.9), Some((near, false)), "only hungry ones eat bark");
+        assert_eq!(meal(&sim, 0.3), Some((tree, Meal::Tree)));
+        assert_eq!(meal(&sim, 0.9), Some((near, Meal::Plant)), "only hungry ones eat bark");
         sim.world.bury(near, 7);
         assert_eq!(meal(&sim, 0.9), None);
     }

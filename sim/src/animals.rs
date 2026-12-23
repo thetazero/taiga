@@ -42,7 +42,8 @@ use crate::walker;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
 use crate::{
-    Block, Boat, ChunkPos, Drop, Flat, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish, heading, load,
+    Block, Boat, ChunkPos, Drop, FLAT_SIDES, Flat, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish,
+    heading, load,
 };
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,10 @@ const EATS_CROP: f32 = 4.0;
 /// About how long it takes to eat a plant that's under no snow, and the bark of a tree, in seconds.
 pub(crate) const EATS_PLANT: f32 = 2.5;
 const EATS_BARK: f32 = 8.0;
+/// The same for a comb of honey.
+const EATS_COMB: f32 = 5.0;
+/// How far over where it stands a bear gets at bees' nests, on its hind legs, in blocks.
+const REACHES_NESTS: i32 = 3;
 /// Through how much of the snow that it can dig through it goes for plants before bark, which is less work than those
 /// deeper down.
 const DIGS_GLADLY: f32 = 0.5;
@@ -672,8 +677,8 @@ pub struct Animal {
     #[serde(skip)]
     leaves: Option<(Point, f32)>,
     stamina: f32,
-    /// What it's about to eat, and whether that's a tree.
-    meal: Option<(IVec3, bool)>,
+    /// What it's about to eat.
+    meal: Option<(IVec3, Meal)>,
     /// How much more of what doesn't make it fat it ate than it has used up since.
     pub(crate) grazed: f32,
     /// Seconds until a bird of prey hunts again.
@@ -736,6 +741,16 @@ const STRAYS: f32 = 0.7;
 pub(crate) const ANIMAL: usize = 38;
 const STEPS: f32 = 256.0;
 const TIME_STEPS: f32 = 960.0;
+
+/// What an animal goes to eat.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub(crate) enum Meal {
+    Plant,
+    /// The bark and twigs of one.
+    Tree,
+    /// The honey in a nest of bees or a beehive.
+    Nest,
+}
 
 impl Animal {
     /// Only what's seen of it, and no more exactly than that, for those to whom each byte takes a while. As a row, as in
@@ -1807,30 +1822,28 @@ impl Sim {
                 }
                 Vec3::ZERO
             }
-        } else if let Some((p, is_tree)) = meal {
+        } else if let Some((p, meal)) = meal {
             animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
             let to = toward(animal, p);
-            let (reach, time) = if is_tree {
-                (1.4, EATS_BARK)
-            } else {
-                // Snow may have fallen since it was found.
-                let finds = animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p)));
-                (0.8, EATS_PLANT / finds)
+            let (reach, time) = match meal {
+                Meal::Tree => (1.4, EATS_BARK),
+                Meal::Nest => (1.4, EATS_COMB),
+                Meal::Plant => {
+                    // Snow may have fallen since it was found.
+                    let finds = animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p)));
+                    (0.8, EATS_PLANT / finds)
+                }
             };
             if to.length() > reach {
                 animal.walk(&self.world, 1.2)
             } else {
                 animal.turn_to(to);
                 if random.next() < TICK / time {
-                    let plant = self.world.plant_at(p);
-                    let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
-                    let uses = if animal.life.tame { 1.0 } else { animal.kind.uses_up() };
-                    if self.animals.random.next() < uses {
-                        self.world.eat(p, is_tree);
-                    }
-                    if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
-                        animal.grazed += feeds;
-                    }
+                    let feeds = if meal == Meal::Nest {
+                        self.take_comb(p) as f32 * Item::Honey.feeds()
+                    } else {
+                        self.eat_growth(animal, p, meal == Meal::Tree)
+                    };
                     animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
                     animal.meal = None;
                     animal.looked[Aim::Meal as usize] = self.ticks + SWALLOWS;
@@ -1845,6 +1858,20 @@ impl Sim {
         animal.step(&self.world, wanted, animal.hops);
     }
 
+    /// An animal eats a plant, or the bark of a tree. Returns how much that feeds.
+    fn eat_growth(&mut self, animal: &mut Animal, p: IVec3, is_tree: bool) -> f32 {
+        let plant = self.world.plant_at(p);
+        let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
+        let uses = if animal.life.tame { 1.0 } else { animal.kind.uses_up() };
+        if self.animals.random.next() < uses {
+            self.world.eat(p, is_tree);
+        }
+        if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
+            animal.grazed += feeds;
+        }
+        feeds
+    }
+
     /// The crop that an animal goes to eat, if it gets to any.
     fn find_crop(&self, animal: &mut Animal) -> Option<IVec3> {
         let at = animal.pos;
@@ -1856,8 +1883,8 @@ impl Sim {
         self.crops_near(at, SMELLS_CROPS).find(|p| p.xz() == end.xz() && (end.y - p.y).abs() <= 1)
     }
 
-    /// What an animal goes to eat, if it gets to anything, and whether that's a tree.
-    pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, bool)> {
+    /// What an animal goes to eat, if it gets to anything.
+    pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, Meal)> {
         let on_it = animal.route.as_ref().is_some_and(|r| r.aim == Aim::Meal && self.ticks < r.until);
         if on_it && animal.meal.is_some() {
             return animal.meal;
@@ -1880,28 +1907,36 @@ impl Sim {
         let berries = || world.berries_near(pos, deepest);
         let bark = || world.bark_near(pos, false);
         let best_bark = || world.bark_near(pos, true);
+        let nests = || self.combs_near(pos);
         type Search<'a> = &'a dyn Fn() -> Vec<IVec3>;
         // What it likes best comes first.
-        let choices: [(bool, bool, Search); 5] = [
-            (kind.prefers_berries(), false, &berries),
-            (kind.prefers_bark() && wants_bark, true, &best_bark),
-            (true, false, &plants),
-            (wants_bark, true, &bark),
-            (true, false, &deep_plants),
+        let choices: [(bool, Meal, Search); 6] = [
+            (kind.eats(Food::Honey), Meal::Nest, &nests),
+            (kind.prefers_berries(), Meal::Plant, &berries),
+            (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
+            (true, Meal::Plant, &plants),
+            (wants_bark, Meal::Tree, &bark),
+            (true, Meal::Plant, &deep_plants),
         ];
-        for (_, is_tree, find) in choices.into_iter().filter(|c| c.0) {
+        for (_, meal, find) in choices.into_iter().filter(|c| c.0) {
             let found: Vec<_> = find().into_iter().filter(by_water).collect();
             animal.looked[Aim::Meal as usize] = 0;
-            let goals = || match is_tree {
-                true => found.iter().flat_map(|p| paths::beside(*p)).collect(),
-                false => paths::columns(found.iter().copied(), 1, 1),
+            // How far to the side of it an animal eats it, and how far below.
+            let (aside, below) = match meal {
+                Meal::Plant => (0, 1),
+                Meal::Tree => (1, 1),
+                Meal::Nest => (1, REACHES_NESTS),
+            };
+            let goals = || match aside {
+                0 => paths::columns(found.iter().copied(), below, 1),
+                _ => paths::columns(found.iter().flat_map(|p| FLAT_SIDES.map(|side| *p + side)), below, 1),
             };
             if self.finds_way(animal, Aim::Meal, (Through::Nothing, false), goals)? {
                 let end = animal.route.as_ref()?.end()?;
-                let reach = i32::from(is_tree);
-                let is_there =
-                    |p: &&IVec3| (p.xz() - end.xz()).abs().element_sum() == reach && (p.y - end.y).abs() <= 1;
-                animal.meal = found.iter().find(is_there).map(|p| (*p, is_tree));
+                let is_there = |p: &&IVec3| {
+                    (p.xz() - end.xz()).abs().element_sum() == aside && (-1..=below).contains(&(p.y - end.y))
+                };
+                animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
                 animal.finds_nothing = false;
                 return animal.meal;
             }
