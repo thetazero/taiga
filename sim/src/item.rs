@@ -373,24 +373,24 @@ impl Item {
         }
     }
 
-    /// How much hunger it stills, out of 100.
+    /// How many kcal a player gets from it.
     pub fn food(self) -> Option<f32> {
         match self {
-            Item::Berries(_) | Item::DriedBerries(_) => Some(1.5),
-            Item::Turnip => Some(7.0),
-            Item::RoastTurnip => Some(14.0),
-            Item::Cabbage | Item::Sauerkraut => Some(18.0),
-            Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(9.0),
+            Item::Berries(_) | Item::DriedBerries(_) => Some(90.0),
+            Item::Turnip => Some(420.0),
+            Item::RoastTurnip => Some(840.0),
+            Item::Cabbage | Item::Sauerkraut => Some(1080.0),
+            Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(540.0),
             Item::Meat(meat, Cure::Roast) => Some(meat.roast_food()),
             Item::Meat(meat, _) => Some(meat.food()),
-            Item::Flatbread => Some(15.0),
-            Item::Egg => Some(5.0),
-            Item::RoastEgg => Some(12.0),
-            Item::DragonEgg => Some(35.0),
-            Item::RoastDragonEgg => Some(70.0),
-            Item::Honey => Some(20.0),
+            Item::Flatbread => Some(900.0),
+            Item::Egg => Some(300.0),
+            Item::RoastEgg => Some(720.0),
+            Item::DragonEgg => Some(2100.0),
+            Item::RoastDragonEgg => Some(4200.0),
+            Item::Honey => Some(1200.0),
             Item::Milk(vessel) => Some(vessel.feeds()),
-            Item::Cheese => Some(15.0),
+            Item::Cheese => Some(900.0),
             _ => None,
         }
     }
@@ -436,8 +436,8 @@ impl Cure {
     pub const ALL: [Self; 5] = [Cure::Raw, Cure::Roast, Cure::Smoked, Cure::Dried, Cure::Salted];
 }
 
-/// Each kind of meat: what it's called raw, and otherwise, as in "roast rat", and how much hunger it stills, out of
-/// 100, and roast.
+/// Each kind of meat: what it's called raw, and otherwise, as in "roast rat", and how many kcal are in
+/// it, and in it roast.
 macro_rules! meats {
     ($($(#[$doc:meta])* $meat:ident: $raw:literal, $name:literal, $food:literal, $roast:literal;)*) => {
         /// What meat is of.
@@ -478,11 +478,11 @@ macro_rules! meats {
 
 meats! {
     /// Of all animals but fish, rats, chipmunks and bats.
-    Game: "raw meat", "meat", 8.0, 25.0;
-    Fish: "raw fish", "fish", 6.0, 18.0;
-    Rat: "rat meat", "rat", 3.0, 8.0;
-    Chipmunk: "chipmunk meat", "chipmunk", 3.0, 8.0;
-    Bat: "bat meat", "bat", 3.0, 8.0;
+    Game: "raw meat", "meat", 480.0, 1500.0;
+    Fish: "raw fish", "fish", 360.0, 1080.0;
+    Rat: "rat meat", "rat", 180.0, 480.0;
+    Chipmunk: "chipmunk meat", "chipmunk", 180.0, 480.0;
+    Bat: "bat meat", "bat", 180.0, 480.0;
 }
 
 /// How many slots are at hand, on the keys 1 to 0.

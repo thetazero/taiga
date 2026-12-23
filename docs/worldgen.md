@@ -2,7 +2,9 @@
 
 How the land comes to be, roughly. The code is the truth: start at `sim/src/generate.rs`.
 
-Everything follows from the seed and the place. Land is made when someone first gets near it, and saved as it was made, so changes to world gen only show in land that nobody has been to.
+Everything follows from the seed and the place. Land is made when someone could first see it, 2048 blocks away, and saved as it was made, so changes to world gen only show in land that nobody has seen.
+
+Only the server does it. It sends clients a summary of each chunk, and they draw the far view and the map from those. They don't know the seed.
 
 ## The whole world
 
@@ -16,7 +18,7 @@ Everything follows from the seed and the place. Land is made when someone first 
 
 - **Lakes** are scattered in clumps, and the bigger, the rarer. Each big one is the middle of a basin, and the land rises from it to the basin's edge.
 - **Rivers** run from springs in the hills down to their basin's lake, filling hollows into ponds and smaller lakes on the way.
-- **Hot springs** are about 1 in 100 of those springs. Most are in clusters, where heat from deep in the ground peaks: see `sim/src/geothermal.rs`, and `taiga geothermal FILE SEED` draws where. Their water comes out hot, and cools on the way down, so it steams and stays open in winter.
+- **Hot springs** are about 1 in 100 of those springs. Most are in clusters, where heat from deep in the ground peaks: see `sim/src/geothermal.rs`, and `taiga geothermal FILE SEED` draws where. Their water comes out hot, and cools on the way down, so it steams and stays open in winter. Worldgen only places the spring: farther down, it's cold until the heat has really flowed there.
 - **Mountains** come in ranges, with cliffs, ledges, towers of rock, and clefts with bridges over them. It's colder higher up, so trees stop, then meadows, then it's bare rock.
 - **Bogs** are in flat lowland near lakes, where water doesn't drain away.
 - **Caves** are in steep, rocky hillsides. Their walls are uneven, with benches of rock by them, but the middle of each room is level, and so is the way in, so bears and young dragons fit. See `sim/src/caves.rs`.

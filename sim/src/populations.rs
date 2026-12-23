@@ -14,7 +14,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::players::Crowd;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::Food;
-use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, kcal, number};
+use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, number};
 use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers};
 use crate::tally::Why;
@@ -88,7 +88,7 @@ pub struct Populations {
 impl Populations {
     pub fn new(land: Arc<Land>) -> Self {
         Self {
-            file: Regions::unsaved(land.seed),
+            file: Regions::unsaved(land.seed_if_known()),
             land,
             regions: None,
             job: None,
@@ -161,10 +161,10 @@ impl Populations {
         self.regions.as_ref().and_then(left).unwrap_or(1.0)
     }
 
-    /// A real animal ate something, that feeds this much.
-    pub(crate) fn eaten(&mut self, kind: Kind, at: Point, food: Option<Food>, feeds: f32) {
+    /// A real animal ate food with so many kcal. What's gone is what it got from that.
+    pub(crate) fn eaten(&mut self, kind: Kind, at: Point, food: Option<Food>, kcal: f32) {
         if let (Some(regions), Some(food)) = (&mut self.regions, food) {
-            regions.eaten(chunk_of(at.xz()), food, kcal(kind, feeds));
+            regions.eaten(chunk_of(at.xz()), food, kcal * kind.species().efficiency);
         }
     }
 
@@ -624,8 +624,8 @@ mod tests {
         // What stands on the land of its region.
         let grass = |sim: &Sim| {
             let its = sim.world.chunks.loaded().filter(|p| sim.world.is_snowed(**p) && p.x >= 0 && p.z >= 0);
-            let feeds = its.map(|pos| sim.world.standing_in(*pos, &sim.world.chunks[pos])[Food::Grass as usize]);
-            crate::feeding::plant_kcal(feeds.sum())
+            let kcal = its.map(|pos| sim.world.standing_in(*pos, &sim.world.chunks[pos])[Food::Grass as usize]);
+            kcal.sum::<f32>()
         };
         let stood = grass(&sim);
         for pos in here.within(3) {

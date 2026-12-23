@@ -48,7 +48,11 @@ pub(crate) fn fall_damage(fell: f32) -> f32 {
     (fell - SAFE_FALL).max(0.0) * FALL_HURTS
 }
 
-/// Each 0 to 100.
+/// How many kcal a player who's full has, and how many just living takes, per second: that's 5760 in a day.
+const FULL: f32 = 6000.0;
+const LIVING: f32 = 6.0;
+
+/// Each 0 to 100, in percent. Food is how full they are, of `FULL`.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Vitals {
     pub health: f32,
@@ -74,7 +78,12 @@ pub fn warming_in_water(water: f32) -> f32 {
 }
 
 impl Vitals {
-    /// `warming` is how fast warmth changes, per second, and `exertion` is how much food moving takes, compared to just
+    /// How much fuller so many kcal make a player, in percent.
+    pub(crate) fn filled_by(kcal: f32) -> f32 {
+        kcal / FULL * 100.0
+    }
+
+    /// `warming` is how fast warmth changes, per second, and `exertion` is how many calories moving takes, compared to just
     /// living. Returns what the player died of, if they did.
     pub(crate) fn tick(
         &mut self,
@@ -87,7 +96,7 @@ impl Vitals {
         self.warmth = (self.warmth + warming * TICK).clamp(0.0, 100.0);
         // Moving and being cold take energy.
         let effort = 1.0 + exertion + 0.5 * f32::from(u8::from(self.warmth < 50.0));
-        self.food = (self.food - 0.1 * effort * TICK).max(0.0);
+        self.food = (self.food - Self::filled_by(LIVING) * effort * TICK).max(0.0);
 
         let harms = [
             (burning, BURNING_HURTS, BURNED),
@@ -134,6 +143,15 @@ mod tests {
             (0..60 * 300).find_map(|_| vitals.tick(0.0, false, false, false, 0.0))
         };
         assert_eq!((dies(0.0), dies(100.0)), (Some(STARVED), None));
+    }
+
+    #[test]
+    fn a_full_player_lives_for_as_long_as_their_kcal_last() {
+        let mut vitals = Vitals::default();
+        (0..60 * 100).for_each(|_| _ = vitals.tick(0.0, false, false, false, 0.0));
+        let used = (100.0 - vitals.food) / Vitals::filled_by(1.0);
+        assert!((used / (6000.0 * TICK * LIVING) - 1.0).abs() < 0.01, "{used}");
+        assert_eq!(Vitals::filled_by(FULL), 100.0);
     }
 
     #[test]

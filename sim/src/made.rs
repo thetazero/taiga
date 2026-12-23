@@ -410,16 +410,6 @@ impl Terrain for Made {
         };
         starts.iter().enumerate().map(run).collect()
     }
-
-    fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
-        let columns = || (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
-        let is_warm = |(x, z)| from_lake(x, z) >= 0.0 && hot_stream(x, z).is_some();
-        if !columns().any(is_warm) {
-            return Default::default();
-        }
-        let warm = columns().map(|c| if is_warm(c) { Tier::Hot.warm() } else { 0.0 }).collect();
-        (warm, springs().into_iter().filter(|s| s.tier == Tier::Hot).collect())
-    }
 }
 
 /// The same from all the way around the world, as what's generated is.
@@ -505,11 +495,5 @@ impl Terrain for Around {
         let by = laps(x, z).as_vec2();
         let runs = Made.runs_near(x, z, far).into_iter();
         runs.map(|r| Run { from: r.from + by, to: r.to + by, ..r }).collect()
-    }
-
-    fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
-        let by = laps(x, z);
-        let (warm, springs) = Made.warm_in((x - by.x, z - by.y), width);
-        (warm, springs.into_iter().map(|s| s.moved(by)).collect())
     }
 }

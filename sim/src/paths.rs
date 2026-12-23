@@ -753,6 +753,9 @@ impl Animal {
 
     /// Whether it gets to one of these cells, as far as it can tell from here.
     pub(crate) fn could_reach(&self, world: &World, goals: &PlaceSet<IVec3>) -> bool {
+        if goals.is_empty() {
+            return false;
+        }
         let reach = Reach::look(world, &self.gait(), (self.pos, self.size().0), goals, MOST);
         reach.is_some_and(|r| r.found.is_some() || r.seen.len() >= MOST)
     }
