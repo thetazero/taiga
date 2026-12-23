@@ -3,7 +3,7 @@
 //! A wild egg counts as a bird from when it's laid until it dies or is taken. Numbers have no eggs: those on land that
 //! unloads become birds, and some of the birds on land that loads are eggs, while they lay any.
 
-use crate::animals::{Animal, Animals, Kind, TURNS_UP};
+use crate::animals::{Animal, Animals, Kind, Random, TURNS_UP};
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::climate::{self, Season, Weather, season};
@@ -20,7 +20,7 @@ use crate::save::{SavedHead, SavedNumbers};
 use crate::tally::Why;
 use crate::ways::Seen;
 use crate::{DAY, Flat, Land, Point, Sim, World};
-use glam::{Vec2, Vec3Swizzles};
+use glam::{IVec3, Vec2, Vec3Swizzles};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -451,9 +451,13 @@ impl Sim {
             }
         }
         // Once those are there that could have laid them.
+        let up = self.positions_up();
+        let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
+            self.world.place_for_nest(kind, at, others, &up, random)
+        };
         for head in eggs {
             let Animals { all, ecology, .. } = &mut self.animals;
-            if ecology.lay_among(all, head.kind, head.at) {
+            if ecology.lay_among(all, head.kind, head.at, &nest_place) {
                 ecology.tally.note(head.kind, Why::Found);
             } else {
                 self.populations.waiting.push(head);
@@ -934,7 +938,9 @@ mod tests {
     /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
     /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
-    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave.
+    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With
+    /// `CAVE=1` it's around the nearest cave. `FROM` is the day it starts on. Lines with `count` are how many of a kind there
+    /// are then, and eggs.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -951,7 +957,11 @@ mod tests {
             }
             None => {
                 let mut sim = Sim::new(number_of("SEED", 1.0) as u32, radius);
-                sim.time = env("FROM").map_or(sim.time, |day| day.parse::<f64>().unwrap() * DAY);
+                if let Some(day) = env("FROM") {
+                    sim.time = day.parse::<f64>().unwrap() * DAY;
+                    // With the snow there is by then.
+                    sim = Sim::load(&sim.save(), radius).unwrap();
+                }
                 let regions = Regions::new(&sim.world.land);
                 (sim, regions)
             }
@@ -1047,6 +1057,12 @@ mod tests {
                     start.elapsed().as_secs_f32() * 1000.0 / step.max(1) as f32
                 );
             }
+            if step % every == 0 {
+                for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
+                    let (now, eggs) = all_real(&sim, kind);
+                    println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));
+                }
+            }
             sim.vitals = Default::default();
             if is_alone {
                 sim.live_alone(1.0 / 32.0);
@@ -1059,12 +1075,17 @@ mod tests {
             last = sim.populations.time;
         }
         let whys = [Why::Arrived, Why::Left, Why::Born, Why::Hatched, Why::Starved, Why::Aged, Why::Eaten, Why::Killed];
-        println!("{:14} {:>6} {:>6} {:>6} {}", "", "now", "around", "nobody", whys.map(|w| format!("{w:?}")).join(" "));
+        let whys = whys.into_iter().chain([Why::Found, Why::Laid, Why::Spoiled, Why::Taken]);
+        let whys: Vec<_> = whys.collect();
+        let names: Vec<_> = whys.iter().map(|w| format!("{w:?}")).collect();
+        println!("{:14} {:>6} {:>6} {:>6} {}", "", "now", "around", "nobody", names.join(" "));
         for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
             let regions = sim.populations.regions().unwrap();
             let (now, around, nobody) =
                 (real(&sim, kind), would_be(&sim, regions, kind), would_be(&sim, &nobody, kind));
-            let counts = whys.map(|why| sim.animals.ecology.tally.count(kind, why).to_string()).join(" ");
+            let counts: Vec<_> =
+                whys.iter().map(|why| sim.animals.ecology.tally.count(kind, *why).to_string()).collect();
+            let counts = counts.join(" ");
             println!("{:14} {now:>6.0} {around:>6.0} {nobody:>6.0} {counts}", kind.name());
         }
     }
