@@ -16,7 +16,7 @@
 
 use super::kinds::{FOOD, Food};
 use super::real::number;
-use super::{Regions, SIDE, index, most, square_of};
+use super::{Regions, SIDE, chunk, index, most, square_of};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::ChunkPos;
@@ -112,6 +112,15 @@ impl Regions {
                 here.full[food] += full;
                 here.has[food] += has;
             }
+        }
+    }
+
+    /// How much there is of a food on the land of a chunk, in kcal: what really stands there if it's loaded, or else its share
+    /// of what's left in its region.
+    pub(super) fn left_in(&self, i: usize, food: Food) -> f32 {
+        match self.sights.get(&i).filter(|_| food.is_seen()) {
+            Some(sight) => sight.there(food as usize).1,
+            None => self.fits[i][food as usize] * most(food as usize) * self.left(chunk(i), food).unwrap_or(0.0),
         }
     }
 
@@ -335,6 +344,19 @@ mod tests {
             assert_eq!(world.food_of((0, true), BARK).1 > 0.0, by_water > 0.0);
             assert!(world.food_of((0, true), GRASS).1 > 0.0);
         }
+    }
+
+    #[test]
+    fn whats_left_in_a_chunk_is_what_stands_there_or_its_share_of_the_numbers() {
+        let mut world = world(0.5, &[POS, BESIDE]);
+        let left = |world: &Regions, pos: ChunkPos| world.left_in(index(pos.x, pos.z), Food::Grass) / most(GRASS);
+        let there = ChunkPos::new(SIDE - 1, 0);
+        assert!([POS, there].iter().all(|pos| (left(&world, *pos) - 0.5).abs() < 1e-3), "nobody looked yet");
+        see(&mut world, POS, 20.0);
+        see(&mut world, BESIDE, 90.0);
+        assert!(
+            [(POS, 0.2), (BESIDE, 0.9), (there, 0.5)].iter().all(|(pos, is)| (left(&world, *pos) - is).abs() < 1e-3)
+        );
     }
 
     #[test]

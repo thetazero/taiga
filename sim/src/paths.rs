@@ -27,7 +27,9 @@ pub(crate) const LOOKS_QUICKLY: u32 = 20;
 /// And until the young that can't get to their mother look again: many can't for long, and finding that out takes the most.
 const LOOKS_FOR_MOTHER: u32 = 5 * LOOKS;
 /// How far down they go at once, in blocks.
-const DOWN: i32 = 4;
+pub(crate) const DOWN: i32 = 4;
+/// How much worse than land most find water, in tenths of blocks.
+pub(crate) const WET: u32 = 30;
 /// How many cells of a column matter to one who's in it or next to it, from right under how far down it goes.
 const SPAN: usize = DOWN as usize + 8;
 /// What a second of digging is worth in tenths of blocks of walking, and getting closer to what it flees from.
@@ -662,7 +664,7 @@ impl Animal {
             Kind::Chipmunk if self.on_ground => None,
             // Only as much as it's slower.
             Kind::Rat => Some((10.0 / SWIMS) as u32 - 10),
-            _ => Some(30),
+            _ => Some(WET),
         };
         // Nor do rats go in where they would be. Those that are in it already get out wherever they can.
         let stems = (self.kind == Kind::Rat && self.on_ground).then_some(RAIDS * SWIMS);
