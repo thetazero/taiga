@@ -10,7 +10,8 @@
 //! - animals change by: how much of it they keep × kcal eaten / kcal in one − how fast they die without food, which is faster
 //!   the colder it is, by as much as real ones use up more food: see `cold` − those that are eaten
 //!   − those that freeze, below the same temperature as real ones: see `cold`
-//! - food sources change by: growth × (1 − how full they are) − what's eaten − berries that freeze: see `frost`
+//! - food sources change by: growth × (1 − how full they are) − what's eaten − berries that freeze − tall grass that does, or
+//!   that snow takes: see `frost`
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
 //!
 //! Each region is either loaded or not: one that's only partly loaded is two, beside each other. On loaded land, animals are
