@@ -150,7 +150,7 @@ impl Sim {
         let mother = mother?;
         let kind = animal.kind;
         let beside = || self.beside_mother(kind, mother);
-        if self.finds_way(animal, Aim::Mother, (Through::Snow, true), beside) != Some(true) {
+        if self.finds_way(animal, Aim::Mother, (Through::Nothing, true), beside) != Some(true) {
             return None;
         }
         let far = mother.xz().distance(animal.pos.xz()) > STAYS_CLOSE + LAGS;
