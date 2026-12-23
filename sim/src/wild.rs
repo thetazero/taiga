@@ -165,12 +165,14 @@ impl World {
         grew
     }
 
-    /// Snow that was this deep at most takes the tall grass that it lay around.
+    /// Snow that was this deep at most in the open takes the tall grass that it lay around.
     fn lose_grass(&mut self, pos: ChunkPos, most: f32, melted: bool) {
+        let reaches = self.snow_reaches(pos);
         for (x, z) in pos.columns() {
-            let Some(Top { p, roofed: false }) = self.wild_top(x, z) else { continue };
-            let p = p + IVec3::Y;
-            let layers = (most + self.snow_patch(x, z, 0)) as u8;
+            let Some(Top { p: ground, .. }) = self.wild_top(x, z) else { continue };
+            let Some(share) = reaches.get(&ground) else { continue };
+            let p = ground + IVec3::Y;
+            let layers = (most * share + self.snow_patch(x, z, 0)) as u8;
             let goes = goes_in_snow(0, layers) || (melted && goes_in_snow(layers, 0));
             if goes && self.at(p).is_some_and(|b| b.is_tall_grass() || b.is_flower()) {
                 self.put(p, Block::Air);
@@ -843,7 +845,27 @@ mod tests {
         world.lose_grass(pos, 0.5, true);
         assert!((1..before).contains(&grass(&world)), "{} of {before}", grass(&world));
         world.lose_grass(pos, 8.0, false);
-        assert_eq!(grass(&world), 0);
+        assert!(grass(&world) * 20 < before, "{} of {before}", grass(&world));
+    }
+
+    #[test]
+    fn snow_that_never_got_under_a_tree_took_no_grass_there() {
+        let mut world = settled();
+        let pos = ChunkPos::new(0, 0);
+        let under = |x: i32, z: i32| (x - 8).abs().max((z - 8).abs());
+        for (x, z) in pos.columns() {
+            (200..HEIGHT).for_each(|y| world.set(IVec3::new(x, y, z), Block::Air));
+            world.set(IVec3::new(x, 200, z), Block::Grass);
+            world.put(IVec3::new(x, 201, z), Block::TallGrass3);
+            if under(x, z) <= 6 {
+                world.set(IVec3::new(x, 206, z), Block::SpruceLeaves);
+            }
+        }
+        world.lose_grass(pos, 3.0, true);
+        let left = |x: i32, z: i32| world.at(IVec3::new(x, 201, z)) == Some(Block::TallGrass3);
+        assert!(pos.columns().all(|(x, z)| under(x, z) <= 6 || !left(x, z)), "in the open");
+        assert!(pos.columns().all(|(x, z)| under(x, z) > 3 || left(x, z)), "deep under it");
+        assert!(!left(2, 8), "some blows in");
     }
 
     #[test]

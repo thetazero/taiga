@@ -663,6 +663,14 @@ impl World {
         (patch + turn as f32 * 0.618_034).rem_euclid(1.0)
     }
 
+    /// How much of the snow that falls gets to the ground in each column of a chunk, 0 to 1, by where that is: all in the open,
+    /// and some near it under a roof or a tree. Where it isn't, none does.
+    pub(crate) fn snow_reaches(&self, pos: ChunkPos) -> Places<IVec3, f32> {
+        let (insides, _) = self.openings(pos, &Heights::new(self, pos));
+        let open = pos.columns().map(|(x, z)| (IVec3::new(x, self.highest(x, z), z), 1.0));
+        open.chain(insides.into_iter().map(|inside| (inside.floor, inside.share))).collect()
+    }
+
     /// Snow that fell and melted in a chunk since some time, or in all of the past, is there. `anew` is as in `has_new_snow`.
     pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>, anew: bool) {
         // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
