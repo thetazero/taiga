@@ -752,7 +752,8 @@ impl Region {
         }
     }
 
-    /// How well a kind can live here, where things grow this well on average, 0 to about 1.
+    /// How well a kind can live here, where things grow this well on average: 0 to about 1, or more where more plants grow than
+    /// `most`.
     fn thrives(&self, kind: usize, grows: f32) -> f32 {
         let kind = &KINDS[kind];
         // Hunters live where their prey does.
