@@ -115,7 +115,7 @@ fn whole(about: f32, luck: f32) -> f32 {
 }
 
 /// How much a food matters to a kind where all grow best, of the one that it eats most of: up to 1.
-fn matters(kind: usize, food: &(Food, f32)) -> f32 {
+pub(super) fn matters(kind: usize, food: &(Food, f32)) -> f32 {
     let eats = |(food, finds): &(Food, f32)| finds * most(*food as usize);
     eats(food) / KINDS[kind].eats.iter().map(eats).fold(f32::MIN_POSITIVE, f32::max)
 }
