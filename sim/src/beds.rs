@@ -193,10 +193,17 @@ impl Sim {
     pub(crate) fn beds_for_young(&self) -> ForYoung {
         let mut beds = ForYoung::default();
         let mut promised = Vec::new();
-        // One without a bed takes the next for itself.
-        let bears = |a: &&Animal| a.life.tame && a.bed.is_some() && a.kind.nests().is_none() && a.may_have_young();
+        // Each looks for itself, however far others did, or those that find none would keep the rest from it.
+        let looked = self.animals.looks.get();
+        let find = |animal: &Animal, promised: &[IVec3]| {
+            self.animals.looks.set(0);
+            self.free_bed(animal, promised)
+        };
+        // One without a bed takes the next for itself. Those that just loaded can't be told apart yet.
+        let bears =
+            |a: &&Animal| a.tag > 0 && a.life.tame && a.bed.is_some() && a.kind.nests().is_none() && a.may_have_young();
         for mother in self.animals.living().filter(bears) {
-            if let Some(bed) = self.free_bed(mother, &promised) {
+            if let Some(bed) = find(mother, &promised) {
                 promised.push(bed);
                 beds.mothers.insert(mother.tag, bed);
             }
@@ -207,11 +214,12 @@ impl Sim {
             for _ in nest.eggs.iter().filter(hatches) {
                 let mut chick = Animal::at(nest.kind, paths::center(p));
                 chick.life = Life::born(nest.mother, true);
-                let Some(bed) = self.free_bed(&chick, &promised) else { break };
+                let Some(bed) = find(&chick, &promised) else { break };
                 promised.push(bed);
                 beds.nests.entry(p).or_default().push(bed);
             }
         }
+        self.animals.looks.set(looked);
         beds
     }
 
@@ -418,7 +426,8 @@ mod tests {
         let mut other = deer.clone();
         other.tag = 2;
         let free = |sim: &Sim| {
-            sim.animals.looks.set(0);
+            // As if others looked for much already.
+            sim.animals.looks.set(usize::MAX / 2);
             let beds = sim.beds_for_young();
             sim.animals.all.iter().filter_map(|a| beds.of_mother(a)).collect::<Vec<_>>()
         };
@@ -428,6 +437,9 @@ mod tests {
         assert_eq!(free(&sim), []);
         put_large(&mut sim, near);
         assert_eq!(free(&sim), [near]);
+        sim.animals.all[0].tag = 0;
+        assert_eq!(free(&sim), [], "it can't be told from others yet");
+        sim.animals.all[0].tag = 1;
         // Not both of them.
         other.bed = Some(p + IVec3::X * 40);
         sim.animals.all.push(other);

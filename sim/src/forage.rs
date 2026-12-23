@@ -269,9 +269,10 @@ impl World {
     }
 
     /// Something ate so much of a food in a chunk, in what that feeds, without going to any of it. Which plants that takes
-    /// goes by their ranks, and for less than one, by `luck`. Returns how much it didn't find there.
-    pub(crate) fn graze(&mut self, pos: ChunkPos, food: Food, mut feeds: f32, mut luck: impl FnMut() -> f32) -> f32 {
-        let Some(chunk) = self.chunk(pos) else { return feeds };
+    /// goes by their ranks, and for less than one, by `luck`.
+    #[cfg(test)]
+    pub(crate) fn graze(&mut self, pos: ChunkPos, food: Food, mut feeds: f32, mut luck: impl FnMut() -> f32) {
+        let Some(chunk) = self.chunk(pos) else { return };
         let its = |g: &&Growth| grows_as(Some(Plant::of(g.block))) == food && is_there(g, chunk.at(g.p));
         let plants = self.forage.plants.get(&pos).into_iter().flatten().filter(its);
         let mut all: Vec<_> = plants.map(|g| (g.rank, g.p, g.block.worth(), false)).collect();
@@ -290,7 +291,6 @@ impl World {
             }
             feeds -= worth;
         }
-        feeds.max(0.0)
     }
 
     /// Know what grows in a chunk now.

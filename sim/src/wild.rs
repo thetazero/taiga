@@ -109,14 +109,6 @@ impl World {
         }
     }
 
-    /// Let all loaded chunks grow until now.
-    pub(crate) fn grow_all(&mut self) {
-        let mut all: Vec<_> = self.grown.iter().map(|(pos, last)| (*pos, *last)).collect();
-        all.retain(|(pos, _)| self.is_snowed(*pos));
-        all.sort_unstable_by_key(|(pos, _)| (pos.x, pos.z));
-        all.into_iter().for_each(|(pos, last)| self.grow_wild(pos, last, self.time));
-    }
-
     /// Let what's wild in a chunk grow, as it has between two times.
     pub(crate) fn grow_wild(&mut self, pos: ChunkPos, from: f64, to: f64) {
         self.grown.insert(pos, to);

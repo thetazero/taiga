@@ -1308,8 +1308,6 @@ pub struct Animals {
     pub all: Vec<Animal>,
     /// Those that aren't in there for most of the ticks while everyone sleeps: see `doze`.
     pub(crate) aside: Vec<Animal>,
-    /// Whether nothing but them goes on, so that they can't walk to what they eat: see `alone`.
-    pub(crate) alone: bool,
     /// Whether there are others than these, and they live as populations.
     pub spawning: bool,
     pub ecology: Ecology,
@@ -1339,7 +1337,6 @@ impl Animals {
         Self {
             all: Vec::new(),
             aside: Vec::new(),
-            alone: false,
             spawning: true,
             ecology: Ecology::on(land),
             burrows: Burrows::default(),
@@ -2478,31 +2475,11 @@ impl Sim {
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let left = |p: Flat, kind: Kind| self.populations.left(p, kind);
             let beds = self.beds_for_young();
-            let alone = self.animals.alone;
-            let around =
-                Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, beds: &beds, alone };
+            let around = Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, beds: &beds };
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
-                match eats_most(kind) {
-                    Some(food) if alone && food.is_seen() => {
-                        let (uses, random) = (self.populations.uses(kind, at, food), &mut self.animals.random);
-                        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-                        let mut left = self.world.graze(pos, food, uses * feeds, || random.next());
-                        // It walks on once there's nothing left.
-                        for _ in 0..crate::alone::WALKS_ON {
-                            if left <= 0.0 {
-                                break;
-                            }
-                            let far = self.world.load_radius() as f32;
-                            let mut off = || random.between(-far, far) as i32;
-                            left = self
-                                .world
-                                .graze(ChunkPos::new(pos.x + off(), pos.z + off()), food, left, || random.next());
-                        }
-                    }
-                    food => self.populations.eaten(kind, at.with_y(0.0), food, feeds),
-                }
+                self.populations.eaten(kind, at.with_y(0.0), eats_most(kind), feeds);
             }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);

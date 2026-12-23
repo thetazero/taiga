@@ -224,8 +224,6 @@ pub(crate) struct Around<'a> {
     pub left: &'a dyn Fn(Flat, Kind) -> f32,
     /// For the young of tame ones.
     pub beds: &'a ForYoung,
-    /// Whether they get all that they eat here, as nothing walks to it: see `alone`.
-    pub alone: bool,
 }
 
 pub struct Ecology {
@@ -456,7 +454,7 @@ impl Ecology {
     /// Let one use up food, and eat what isn't really there. It goes and eats the rest by itself.
     fn feed(&mut self, animal: &mut Animal, around: &Around, time: f64) {
         let (autumn, winter) = (season(time) == Season::Autumn, season(time) == Season::Winter);
-        if !around.alone && animal.misses_meals(climate::hour(time)) {
+        if animal.misses_meals(climate::hour(time)) {
             return heal(animal);
         }
         let (kind, at) = (animal.kind, animal.pos.xz());
@@ -481,7 +479,7 @@ impl Ecology {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
             let wanted = (room + uses).clamp(0.0, FEAST);
-            if around.alone || species.eats.iter().any(|f| f.is_fake()) {
+            if species.eats.iter().any(|f| f.is_fake()) {
                 gains = wanted * finds((around.left)(at, kind));
                 self.ate.push((kind, at, gains * needs));
             }
@@ -702,7 +700,6 @@ mod tests {
             is_loaded: &|_| true,
             left: &|_, _| left,
             beds: &ForYoung::default(),
-            alone: false,
         };
         e.step(all, &around, time)
     }
@@ -793,14 +790,8 @@ mod tests {
             e.nests.push(Nest { eggs: vec![egg; 2], place: Some(IVec3::ZERO), warm_at, ..nest });
             let nobody = Crowd::default();
             let beds = ForYoung::in_nests([(IVec3::ZERO, vec![IVec3::X; beds])]);
-            let around = Around {
-                players: &nobody,
-                hunted: &nobody,
-                is_loaded: &|_| is_loaded,
-                left: &|_, _| 1.0,
-                beds: &beds,
-                alone: false,
-            };
+            let around =
+                Around { players: &nobody, hunted: &nobody, is_loaded: &|_| is_loaded, left: &|_, _| 1.0, beds: &beds };
             let born = e.hatch(&mut all.iter_mut().collect::<Vec<_>>(), &around, WINTER);
             assert!(born.iter().all(|new| new.life.tame && new.bed == Some(IVec3::X)));
             born.iter().map(|new| new.life.mother).collect::<Vec<_>>()
