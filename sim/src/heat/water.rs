@@ -367,4 +367,14 @@ mod tests {
         assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
         assert!(frozen(come_back(7.0 + passed / DAY + 1.0).0.ice).is_ice());
     }
+
+    #[test]
+    fn a_block_of_ice_thaws_within_a_summers_day() {
+        let mut water = Water { top: 0.0, ice: 1.0, ..Water::default() };
+        for second in 0..900 {
+            let here = Weather::new(1, 1.5 * DAY + f64::from(second)).at(Vec3::new(0.0, WATER_LEVEL as f32, 0.0));
+            water.pass(here.temperature, here.sun, 3, 0.0, 1.0);
+        }
+        assert_eq!(frozen(water.ice), Block::Water, "{water:?}");
+    }
 }

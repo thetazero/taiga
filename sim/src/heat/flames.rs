@@ -329,7 +329,9 @@ mod tests {
         let at = |world: &World, x: f32| heat.radiation_at(world, fire.as_vec3() + 0.5 + Vec3::X * x);
         let (near, far) = (at(&world, 2.0), at(&world, 4.0));
         assert!(near > 0.0 && (near / far - 4.0).abs() < 0.01, "{near} {far}");
-        world.set(fire + IVec3::X * 3, Block::Planks);
-        assert_eq!((at(&world, 2.0), at(&world, 4.0), at(&world, -4.0)), (near, 0.0, far));
+        for wall in [Block::Planks, Block::Bellows] {
+            world.set(fire + IVec3::X * 3, wall);
+            assert_eq!((at(&world, 2.0), at(&world, 4.0), at(&world, -4.0)), (near, 0.0, far), "{wall:?}");
+        }
     }
 }

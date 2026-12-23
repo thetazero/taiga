@@ -82,7 +82,7 @@ pub(crate) fn days_to_next(stage: u8) -> f32 {
 }
 
 /// How much of the grass grows right under leaves in new land.
-const UNDER_LEAVES: f32 = 0.5;
+pub(crate) const UNDER_LEAVES: f32 = 0.5;
 
 /// A chunk that was just generated gets tall grass, some of every stage, and flowers.
 pub(crate) fn sow(seed: u32, pos: ChunkPos, chunk: &mut Chunk) {

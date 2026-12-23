@@ -352,6 +352,13 @@ mod tests {
     }
 
     #[test]
+    fn only_deer_and_geese_are_fed() {
+        let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
+        let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
+        assert_eq!(fed, [Kind::Deer, Kind::Goose]);
+    }
+
+    #[test]
     fn only_tame_grown_deer_are_harnessed() {
         for (kind, tame, age, can_pull) in [
             (Kind::Deer, true, 1000.0, true),

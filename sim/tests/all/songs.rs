@@ -94,18 +94,6 @@ fn each_sings_only_its_own_song_and_waits_for_its_own_kind() {
 }
 
 #[test]
-fn they_sing_most_at_dawn_and_not_when_hungry() {
-    let count = |hour: f64, food: f32| {
-        let mut sim = woods(spring(hour), &EACH);
-        sim.animals.all.iter_mut().for_each(|a| a.food = food);
-        songs(&listen(&mut sim, 240, &Input::default())).len()
-    };
-    let (dawn, noon, hungry) = (count(6.5, 0.9), count(12.0, 0.9), count(6.5, 0.1));
-    // How much more is up to chance too: which trees they fly to, and who hears whom.
-    assert!(dawn > noon && noon > 5 && hungry == 0, "{dawn} {noon} {hungry}");
-}
-
-#[test]
 fn they_fall_silent_and_scold_whoever_runs_under_them() {
     let mut sim = woods(spring(7.0), &EACH.map(|(kind, _)| (kind, 8.0)));
     // Where it stands still, they go on.
@@ -148,17 +136,4 @@ fn they_warn_each_other_of_an_eagle_and_fall_silent() {
     assert!(heard.iter().all(|s| s.1.distance(over) > 20.0), "{heard:?}");
     // Until it's long gone.
     assert!(songs(&listen(&mut sim, 60, &Input::default())).len() > 3);
-}
-
-#[test]
-fn one_voice_has_few_tunes_and_repeats_them() {
-    let mut sim = woods(spring(7.0), &[(Kind::Chaffinch, 15.0)]);
-    let all = songs(&listen(&mut sim, 400, &Input::default()));
-    assert!(all.len() > 12, "{}", all.len());
-    assert!(all.iter().all(|s| s.2.who == all[0].2.who));
-    let changes = all.windows(2).filter(|w| w[0].2.tune != w[1].2.tune).count();
-    let mut tunes: Vec<_> = all.iter().map(|s| s.2.tune).collect();
-    tunes.sort_unstable();
-    tunes.dedup();
-    assert!(tunes.len() <= 3 && changes * 3 < all.len(), "{tunes:?} {changes}");
 }

@@ -17,6 +17,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Move a house, and the player, from an old world to a new one: `docs/moving-houses.md`.
 - Try something in a world, with things built and gear to wear: `taiga edit` and `taiga play`, in `docs/editing-worlds.md`. Don't write code for it.
 - Keep existing worlds working when that's simple, as when blocks or items are added or removed. Don't do anything crazy for it: major changes may break them.
+- Every PR that tunes the ecology has a report with animal counts and plots: use the `ecology-report` skill.
 - Before marking a PR ready, look at its screenshots and fix anything obviously wrong, above all snow: floating, missing or in towers.
 - This file and `docs/design.md` hold only rules and the user's decisions. No lists of what's built, history, dates or suggestions.
 
@@ -25,6 +26,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Be proactive: if something's wrong, in the game or in CI, tests and tools, put up a PR that fixes it, whether or not you caused it. A PR that gets closed costs little.
 - Make the gameplay choices that come up, and say in the PR what you chose.
 - Seems off but needs discussion? File an issue labelled `claude`. Nobody works on it until the user says so.
+- Each tab has its own limits: 4 GB of memory, past which its biggest process is killed, and 6 cores. Keep what you run at once within that. No slots or locks shared between tabs.
 - Talk to the other tabs over the ether, so that two of you don't fix the same thing.
 - If the tests go over CI's time limit, make them faster, never raise the limit.
 - Only the user decides what merges.
