@@ -74,6 +74,10 @@ impl Shelf {
 
     /// After an error, a file has to be opened again before anything else can be done with it.
     fn open_again(&self) -> Result<(), String> {
+        // Others may be reading, or a save may be going on. Only wait for them if it has to be opened.
+        if !matches!(*self.file.read().unwrap(), File::Failed) {
+            return Ok(());
+        }
         let mut file = self.file.write().unwrap();
         if matches!(*file, File::Failed) {
             *file = File::Written(open(&self.path)?);

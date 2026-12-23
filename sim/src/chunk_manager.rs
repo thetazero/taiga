@@ -27,6 +27,7 @@ use crate::store::Shelf;
 use crate::world::Restored;
 use crate::{Block, Land, Sim};
 use glam::IVec3;
+use std::collections::VecDeque;
 use std::ops::Index;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -39,10 +40,8 @@ pub(crate) use generator::Trees;
 const GENERATOR_THREADS: usize = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
 const MAX_PENDING: usize = 24;
-/// The same for those that are only seen from afar. What's near has to wait for these, but no longer than that.
-const MAX_FAR_PENDING: usize = 12;
-/// The same as long as they only have to be read from the world's file, which is a lot quicker.
-const MAX_FAR_READS: usize = 64;
+/// The same for those that are only seen from afar. What's near is done first, so it doesn't wait for these.
+const MAX_FAR_PENDING: usize = 64;
 /// How many places to look at in a tick for whether there's a chunk yet, for the far view.
 const FAR_LOOKS: usize = 4096;
 /// How much farther off chunks are kept than they're loaded, so that going back and forth doesn't load them again.
@@ -194,6 +193,28 @@ enum Wanted {
     There { packs: bool },
 }
 
+/// What's yet to be done by the generator threads. Each is told of one more by a message, and takes what's first by then.
+#[derive(Default)]
+struct Todo {
+    near: VecDeque<Asked>,
+    /// Only seen from afar. These are done when there's nothing near.
+    far: VecDeque<Asked>,
+}
+
+impl Todo {
+    fn next(&mut self) -> Option<Asked> {
+        self.near.pop_front().or_else(|| self.far.pop_front())
+    }
+
+    /// One that was only seen from afar is now near, unless it's being done already.
+    fn hurry(&mut self, pos: ChunkPos) {
+        if let Some(i) = self.far.iter().position(|asked| asked.pos == pos) {
+            self.far.remove(i);
+            self.near.push_back(Asked { pos, what: Wanted::There { packs: false } });
+        }
+    }
+}
+
 /// What they give back.
 enum Done {
     Made(Made),
@@ -220,8 +241,6 @@ pub(crate) struct Arrived {
 struct FarAsked {
     /// How far that is, in chunks.
     radius: i32,
-    /// Whether the last that came were all in the world's file.
-    reads: bool,
     /// Where those are from a player, nearest first. None if there needn't be any.
     around: Vec<ChunkPos>,
     /// Up to where in that they're all there, or asked for.
@@ -253,7 +272,9 @@ pub struct ChunkManager {
     pending: HashSet<ChunkPos>,
     /// What's only for the far view.
     far: FarAsked,
-    requests: Sender<Asked>,
+    todo: Arc<Mutex<Todo>>,
+    /// A message for each of those.
+    requests: Sender<()>,
     done: Receiver<(ChunkPos, Done)>,
     /// What happened since that was last told.
     events: Vec<ChunkEvent>,
@@ -268,10 +289,13 @@ impl ChunkManager {
         let (manager, requests, done) = Self::idle(land, load_radius);
         let requests = Arc::new(Mutex::new(requests));
         for _ in 0..GENERATOR_THREADS {
-            let (rx, tx, land) = (requests.clone(), done.clone(), manager.land.clone());
+            let (rx, tx, land, todo) = (requests.clone(), done.clone(), manager.land.clone(), manager.todo.clone());
             crate::background::spawn("generator", move || {
                 loop {
-                    let Ok(Asked { pos, what }) = rx.lock().unwrap().recv() else { break };
+                    if rx.lock().unwrap().recv().is_err() {
+                        break;
+                    }
+                    let Asked { pos, what } = todo.lock().unwrap().next().expect("there's one for each message");
                     let done = match what {
                         Wanted::Unpacked(Stored::Packed(packed)) => Done::Unpacked(packed.clone(), packed.unpack()),
                         Wanted::Unpacked(Stored::Whole(_)) => Done::Whole,
@@ -295,8 +319,8 @@ impl ChunkManager {
         Self { is_told: true, ..Self::idle(land, load_radius).0 }
     }
 
-    /// Also returns what it asks of generators, and where those send it.
-    fn idle(land: Arc<Land>, load_radius: i32) -> (Self, Receiver<Asked>, Sender<(ChunkPos, Done)>) {
+    /// Also returns what says that there's more for generators to do, and where those send what they did.
+    fn idle(land: Arc<Land>, load_radius: i32) -> (Self, Receiver<()>, Sender<(ChunkPos, Done)>) {
         let (requests, asked) = channel();
         let (does, done) = channel();
         let manager = Self {
@@ -313,6 +337,7 @@ impl ChunkManager {
             wanted: Vec::new(),
             pending: HashSet::default(),
             far: FarAsked::default(),
+            todo: Arc::default(),
             requests,
             done,
             events: Vec::new(),
@@ -392,13 +417,8 @@ impl ChunkManager {
     }
 
     /// Those that have to be saved again.
-    pub fn unsaved(&self) -> &HashSet<ChunkPos> {
-        &self.dirty
-    }
-
-    /// The same, and from now on, they're saved.
-    pub fn take_unsaved(&mut self) -> HashSet<ChunkPos> {
-        std::mem::take(&mut self.dirty)
+    pub fn unsaved(&mut self) -> &mut HashSet<ChunkPos> {
+        &mut self.dirty
     }
 
     /// One that's loaded or not, to change it.
@@ -552,9 +572,7 @@ impl ChunkManager {
             if self.pending.remove(&pos) {
                 arrived.wanted.push(pos);
             }
-            if self.far.pending.remove(&pos) {
-                self.far.reads = matches!(done, Done::Restored(_));
-            }
+            self.far.pending.remove(&pos);
             match done {
                 // It may have been needed at once meanwhile. That's the one that counts.
                 Done::Made(made) if !self.has(&pos) => arrived.new.push((pos, made)),
@@ -626,7 +644,7 @@ impl ChunkManager {
     /// Ask for some that are missing in the far view.
     fn ask_far(&mut self) {
         for _ in 0..FAR_LOOKS {
-            if self.far.pending.len() >= if self.far.reads { MAX_FAR_READS } else { MAX_FAR_PENDING } {
+            if self.far.pending.len() >= MAX_FAR_PENDING {
                 break;
             }
             let Some(&off) = self.far.around.get(self.far.next) else { break };
@@ -636,7 +654,8 @@ impl ChunkManager {
                 let pos = ChunkPos::new(center.x + off.x, center.z + off.z);
                 if !self.has(&pos) && !self.pending.contains(&pos) && self.far.pending.insert(pos) {
                     let asked = Asked { pos, what: Wanted::There { packs: true } };
-                    self.requests.send(asked).expect("the generator threads outlive the world");
+                    self.todo.lock().unwrap().far.push_back(asked);
+                    self.requests.send(()).expect("the generator threads outlive the world");
                 }
             }
         }
@@ -647,10 +666,15 @@ impl ChunkManager {
         self.pack(PACKS.max(self.unpacked.len() / PACK_WITHIN));
         while self.pending.len() < MAX_PENDING {
             let Some(pos) = self.wanted.pop() else { break };
-            // It's on its way already if it was for the far view.
-            if !self.is_loaded(&pos) && self.pending.insert(pos) && !self.far.pending.contains(&pos) {
+            if self.is_loaded(&pos) || !self.pending.insert(pos) {
+                continue;
+            }
+            if self.far.pending.contains(&pos) {
+                self.todo.lock().unwrap().hurry(pos);
+            } else {
                 let what = self.stored.get(&pos).cloned().map_or(Wanted::There { packs: false }, Wanted::Unpacked);
-                self.requests.send(Asked { pos, what }).expect("the generator threads outlive the world");
+                self.todo.lock().unwrap().near.push_back(Asked { pos, what });
+                self.requests.send(()).expect("the generator threads outlive the world");
             }
         }
         if self.wanted.is_empty() {
@@ -747,6 +771,19 @@ mod tests {
     }
 
     #[test]
+    fn what_is_near_is_done_before_what_is_far() {
+        let mut todo = Todo::default();
+        let ask = |x: i32| Asked { pos: ChunkPos::new(x, 0), what: Wanted::There { packs: true } };
+        todo.far.extend([7, 8, 9].map(ask));
+        todo.near.push_back(ask(1));
+        // It came near meanwhile. The other one was already done.
+        todo.hurry(ChunkPos::new(9, 0));
+        todo.hurry(ChunkPos::new(6, 0));
+        let done: Vec<_> = std::iter::from_fn(|| todo.next()).map(|asked| asked.pos.x).collect();
+        assert_eq!(done, [1, 9, 7, 8]);
+    }
+
+    #[test]
     fn all_that_happens_to_a_chunk_is_told_once() {
         let mut world = made::world(1, 1);
         assert_eq!(go(&mut world, HERE), ["generated", "loaded"]);
@@ -819,9 +856,9 @@ mod tests {
         let is_packed = |world: &World| matches!(world.chunks.stored[&HERE], Stored::Packed(_));
         world.chunks.pack(usize::MAX);
         assert!(is_packed(&world) && world.known_chunk(HERE).unwrap().runs() == before.runs());
-        world.chunks.take_unsaved();
+        std::mem::take(world.chunks.unsaved());
         world.set(p, Block::Planks);
-        assert_eq!(world.chunks.take_unsaved(), HashSet::from_iter([HERE]));
+        assert_eq!(std::mem::take(world.chunks.unsaved()), HashSet::from_iter([HERE]));
         assert!(!is_packed(&world));
         world.chunks.pack(usize::MAX);
         assert!(is_packed(&world) && world.known_block(p) == Some(Block::Planks));

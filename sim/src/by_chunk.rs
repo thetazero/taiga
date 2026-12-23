@@ -84,13 +84,8 @@ impl<V: Clone> ByChunk<V> {
         self.all.remove(pos);
     }
 
-    /// Which chunks this changed for since `take_dirty`.
-    pub fn dirty(&self) -> &HashSet<ChunkPos> {
-        &self.dirty
-    }
-
-    /// The same, and from now on, those are saved.
-    pub fn take_dirty(&mut self) -> HashSet<ChunkPos> {
-        std::mem::take(&mut self.dirty)
+    /// Which chunks this changed for since they were last saved.
+    pub fn dirty(&mut self) -> &mut HashSet<ChunkPos> {
+        &mut self.dirty
     }
 }

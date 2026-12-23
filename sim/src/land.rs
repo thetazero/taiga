@@ -35,8 +35,8 @@ pub struct Land {
 
 /// How many of those are remembered. When there are more, it starts again.
 const AFAR: usize = 2048;
-/// How many of the last chunks that were let go of are known, for whoever is yet to hear of that. That's more than what one
-/// player can see.
+/// How many of the last chunks that were let go of are known, for whoever is yet to hear of that, besides all that were let go
+/// of at once the last time. That's more than what one player can see.
 const GONE: usize = 1 << 17;
 
 /// All of it by where it is in the middle of the world: see `torus`.
@@ -50,6 +50,8 @@ struct Kept {
     by_number: BTreeMap<u64, ChunkPos>,
     /// The same for chunks that aren't in memory any more. They may be back since.
     gone: BTreeMap<u64, ChunkPos>,
+    /// The highest number of those that were too many to know. Whoever heard of less can't go by `gone`.
+    forgotten: u64,
     /// The ways into caves with their mouth in them, if there are any.
     dens: HashMap<ChunkPos, Vec<Vec<IVec3>>>,
 }
@@ -86,15 +88,18 @@ impl Kept {
         self.by_number.range(number + 1..).map(|(_, pos)| (pos, &self.surveys[pos]))
     }
 
-    /// A chunk isn't in memory any more.
-    fn let_go(&mut self, pos: ChunkPos) {
-        self.dens.remove(&pos);
-        let Some(latest) = self.surveys.remove(&pos) else { return };
-        self.by_number.remove(&latest.number);
-        self.last += 1;
-        self.gone.insert(self.last, pos);
-        if self.gone.len() > GONE {
-            self.gone.pop_first();
+    /// These chunks aren't in memory any more.
+    fn let_go(&mut self, gone: impl IntoIterator<Item = ChunkPos>) {
+        // Not those of now, however many: what's drawn has yet to hear of them.
+        while self.gone.len() > GONE {
+            self.forgotten = self.gone.pop_first().expect("there are some").0;
+        }
+        for pos in gone {
+            self.dens.remove(&pos);
+            let Some(latest) = self.surveys.remove(&pos) else { continue };
+            self.by_number.remove(&latest.number);
+            self.last += 1;
+            self.gone.insert(self.last, pos);
         }
     }
 
@@ -102,6 +107,16 @@ impl Kept {
     fn gone_since(&self, number: u64) -> HashSet<ChunkPos> {
         let gone = self.gone.range(number + 1..).map(|(_, pos)| *pos);
         gone.filter(|pos| !self.surveys.contains_key(pos)).collect()
+    }
+
+    /// Those that a client was told of that aren't in memory any more. It then doesn't know of them.
+    fn gone_for(&self, told: &mut LandTold) -> Vec<ChunkPos> {
+        if told.looked >= self.forgotten {
+            return self.gone_since(told.looked).into_iter().filter(|pos| told.chunks.remove(pos).is_some()).collect();
+        }
+        let gone: Vec<_> = told.chunks.keys().copied().filter(|pos| !self.surveys.contains_key(pos)).collect();
+        gone.iter().for_each(|pos| _ = told.chunks.remove(pos));
+        gone
     }
 
     /// Those that are new or have changed, but only if they don't look as anyone would guess. `known` is then up to date.
@@ -564,11 +579,9 @@ impl Land {
             return;
         }
         let (mut kept, mut afar) = (self.kept.write().unwrap(), self.afar.lock().unwrap());
-        for pos in gone.iter().copied().map(wrap_chunk) {
-            // It may have been read before it was changed.
-            afar.remove(&pos);
-            kept.let_go(pos);
-        }
+        // They may have been read before they were changed.
+        gone.iter().for_each(|pos| drop(afar.remove(&wrap_chunk(*pos))));
+        kept.let_go(gone.iter().copied().map(wrap_chunk));
     }
 
     /// The same for what's random. A client has the parts of a world that need this too, but doesn't run them.
@@ -653,7 +666,7 @@ impl Land {
         most: usize,
     ) -> LandNews {
         let kept = self.kept.read().unwrap();
-        let gone = kept.gone_since(told.looked).into_iter().filter(|pos| told.chunks.remove(pos).is_some()).collect();
+        let gone = kept.gone_for(told);
         let new: Vec<_> = kept.since(told.looked).map(|(pos, _)| *pos).collect();
         told.looked = kept.last;
         let is_off = told.center.is_none_or(|was| !was.is_within(center, FAR_FROM_CENTER));
@@ -700,7 +713,7 @@ impl Land {
             return;
         }
         let Some(mut kept) = unless_busy(self.kept.try_write()) else { return };
-        news.gone.drain(..).for_each(|pos| kept.let_go(pos));
+        kept.let_go(news.gone.drain(..));
         for (pos, survey) in news.new.drain(..) {
             kept.put(pos, survey, false);
         }
@@ -991,6 +1004,34 @@ mod tests {
         add(b);
         assert_eq!(tell(9), (vec![], [true, true, false]));
         assert_eq!(client.edits_unless_busy(&mut drawn), [b]);
+    }
+
+    #[test]
+    fn however_many_chunks_go_at_once_all_are_told_of() {
+        let (land, client) = (Land::new(1), Land::told());
+        let of = ChunkPos::new(0, 0);
+        let survey = Surveyed::new(of, &generated_for_a_test(1, of), Vec::new(), Vec::new()).survey;
+        let all: Vec<_> = (0..GONE as i32 + 100).map(|i| ChunkPos::new(i % 400, i / 400)).collect();
+        let far = ChunkPos::new(0, 900);
+        let add = |all: &[ChunkPos]| {
+            let mut kept = land.kept.write().unwrap();
+            all.iter().for_each(|pos| kept.put(*pos, survey.clone(), false));
+        };
+        add(&all);
+        add(&[far]);
+        let (mut told, mut drawn) = (LandTold::default(), 0);
+        let mut tell = || {
+            let mut news = land.news(&mut told, std::iter::empty(), far, usize::MAX);
+            client.learn(&mut news);
+            client.edits_unless_busy(&mut drawn).len()
+        };
+        assert_eq!(tell(), all.len() + 1);
+        // They don't hear of it in between, and some are too long ago then.
+        land.let_go(&all);
+        land.let_go(&[far]);
+        assert!(land.kept.read().unwrap().forgotten > 0);
+        assert_eq!(tell(), all.len() + 1);
+        assert!(client.kept.read().unwrap().surveys.is_empty() && tell() == 0);
     }
 
     #[test]

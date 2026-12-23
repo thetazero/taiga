@@ -231,24 +231,9 @@ impl World {
         })
     }
 
-    /// The chunks that changed since this was last asked.
-    fn take_dirty(&mut self) -> HashSet<ChunkPos> {
-        let mut dirty = self.chunks.take_unsaved();
-        dirty.extend(self.snowed.take_dirty());
-        dirty.extend(self.waters.take_dirty());
-        dirty.extend(self.buried.take_dirty());
-        dirty.extend(self.fills.take_dirty());
-        dirty.extend(self.borders.take_dirty());
-        dirty.extend(self.currents.take_dirty());
-        dirty.extend(self.forage.stripped.take_dirty());
-        dirty.extend(self.growing.take_dirty());
-        dirty.extend(self.tended.take_dirty());
-        dirty
-    }
-
-    /// The same, but they're still to be saved.
-    pub(crate) fn dirty(&self) -> HashSet<ChunkPos> {
-        let all = [
+    /// The chunks that are to be saved, by what changed there.
+    fn unsaved(&mut self) -> [&mut HashSet<ChunkPos>; 10] {
+        [
             self.chunks.unsaved(),
             self.snowed.dirty(),
             self.waters.dirty(),
@@ -259,8 +244,17 @@ impl World {
             self.forage.stripped.dirty(),
             self.growing.dirty(),
             self.tended.dirty(),
-        ];
-        all.into_iter().flatten().copied().collect()
+        ]
+    }
+
+    /// All of those. From now on, they're saved.
+    fn take_dirty(&mut self) -> HashSet<ChunkPos> {
+        self.unsaved().into_iter().flat_map(std::mem::take).collect()
+    }
+
+    /// The same, but they're still to be saved.
+    pub(crate) fn dirty(&mut self) -> HashSet<ChunkPos> {
+        self.unsaved().into_iter().flat_map(|some| some.iter().copied()).collect()
     }
 }
 
