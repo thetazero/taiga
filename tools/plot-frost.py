@@ -33,8 +33,8 @@ def with_animals(folder, band, food):
 
 BANDS = {0: "from the start to the south", 10: "the south", 50: "from the north to the start"}
 places = sorted(rows)
-columns = max(len(places), len(BANDS))
-fig, axes = plt.subplots(4, columns, figsize=(3.1 * columns, 10), sharey=True, squeeze=False)
+columns = max(len(places), 2 * len(BANDS))
+fig, axes = plt.subplots(3, columns, figsize=(3.1 * columns, 7.8), sharey=True, squeeze=False)
 for ax in axes.flat:
     ax.set_visible(False)
 
@@ -60,11 +60,11 @@ for i, food in enumerate(["berries", "grass"]):
         # Grass far away is as it was.
         far = [(days, [n[2] for n in r], FAR, "far away now")] if food == "berries" else []
         draw(ax, f"{food}, {warmer:+d} °C", [before_frost, *far, near])
-    for ax, (band, name) in zip(axes[2 + i], BANDS.items()):
+    for ax, (band, name) in zip(axes[2, i * len(BANDS):], BANDS.items()):
         lines = [(range(25), with_animals(folder, band, food), color, label)
                  for folder, color, label in [(before, BEFORE, "far away before"), (after, FAR, "far away now")]]
         draw(ax, f"{food}, {name}", lines)
-axes[0, 0].legend(frameon=False, fontsize=8, loc="lower left")
+fig.legend(*axes[0, 0].get_legend_handles_labels(), frameon=False, fontsize=10, loc="upper right", ncols=3)
 fig.suptitle("How much is left of what there could be, by the day of the year. Winter is shaded.\n"
              "Top: if nothing eats any, by how much warmer it is than at the start. Bottom: with animals, in the last year.",
              x=0.01, ha="left", fontsize=11, color=INK)
