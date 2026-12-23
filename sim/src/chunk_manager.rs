@@ -11,8 +11,10 @@
 //!
 //! Those that are only seen from afar are generated too, once there's nothing nearer to do: see `see_far`. They aren't loaded.
 //!
-//! Those that nobody can see at all are let go of once they're in the world's file, and read from there when they're needed
-//! again: see `let_go`. So how much memory a world takes goes by where its players are, not by how much of it there is.
+//! What's in memory is a cache of the world's file. A chunk that's there as it is now can be let go of at any time, and is read
+//! again when it's needed. One that has changed since, or that's still being written, can't: see `World::is_only_here`. Each
+//! tick, a few of those that nobody can see at all go: see `Unseen`. So how much memory a world takes goes by where its
+//! players are, not by how much of it there is.
 //!
 //! What else is known by chunk, like its snow, is in `World`. That's told first, as soon as chunks were loaded or evicted, by
 //! `World::tell_of_chunks`: what's among those there is let go of along with the chunks.
@@ -249,6 +251,39 @@ struct FarAsked {
     pending: HashSet<ChunkPos>,
 }
 
+/// How many chunks are looked at in a tick for whether someone can still see them, and how many can be let go of. So a whole
+/// far view is gone within a few seconds, and no tick has much to do for it.
+const UNSEEN_LOOKS: usize = 512;
+const LEAVES: usize = 256;
+/// How many that nobody sees are kept, so that going back and forth doesn't read them again. That's some 50 MB.
+const SPARE: usize = 4096;
+
+/// The chunks in memory that nobody can see. They're let go of in about the order in which they went out of sight.
+#[derive(Default)]
+struct Unseen {
+    /// Those that are yet to be looked at, before it starts again with all there are.
+    looks: Vec<ChunkPos>,
+    /// Those that were out of sight, the longest ago first. They may have come back into sight since.
+    queue: VecDeque<ChunkPos>,
+    queued: HashSet<ChunkPos>,
+}
+
+impl Unseen {
+    fn add(&mut self, pos: ChunkPos) {
+        if self.queued.insert(pos) {
+            self.queue.push_back(pos);
+        }
+    }
+
+    /// The next few to let go of, if there are more than are kept.
+    fn next(&mut self) -> Vec<ChunkPos> {
+        let count = self.queue.len().saturating_sub(SPARE).min(LEAVES);
+        let next: Vec<_> = self.queue.drain(..count).collect();
+        next.iter().for_each(|pos| _ = self.queued.remove(pos));
+        next
+    }
+}
+
 pub struct ChunkManager {
     land: Arc<Land>,
     load_radius: i32,
@@ -272,6 +307,7 @@ pub struct ChunkManager {
     pending: HashSet<ChunkPos>,
     /// What's only for the far view.
     far: FarAsked,
+    unseen: Unseen,
     todo: Arc<Mutex<Todo>>,
     /// A message for each of those.
     requests: Sender<()>,
@@ -337,6 +373,7 @@ impl ChunkManager {
             wanted: Vec::new(),
             pending: HashSet::default(),
             far: FarAsked::default(),
+            unseen: Unseen::default(),
             todo: Arc::default(),
             requests,
             done,
@@ -468,26 +505,45 @@ impl ChunkManager {
         chunks_from(centers, pos) <= radius.pow(2) || !self.kept.is_empty() && is_by_kept()
     }
 
-    /// Have no chunks in memory that nobody in these sees, but for those that are loaded, or `busy`. All others have to be in
-    /// the world's file as they are now. Returns how many it let go of.
-    pub(crate) fn let_go(&mut self, centers: &[ChunkPos], busy: &HashSet<ChunkPos>) -> usize {
+    /// Look at a few chunks for whether someone in these can still see them. Returns some that nobody could for the longest,
+    /// to be `let_go` of.
+    pub(crate) fn find_unseen(&mut self, centers: &[ChunkPos]) -> Vec<ChunkPos> {
+        if self.unseen.looks.is_empty() {
+            self.unseen.looks.extend(self.stored.keys());
+        }
+        let from = self.unseen.looks.len().saturating_sub(UNSEEN_LOOKS);
+        for pos in self.unseen.looks.split_off(from) {
+            if self.stored.contains_key(&pos) && !self.is_seen(centers, pos) {
+                self.unseen.add(pos);
+            }
+        }
+        self.unseen.next()
+    }
+
+    /// Those that aren't loaded.
+    pub(crate) fn stored(&self) -> Vec<ChunkPos> {
+        self.stored.keys().copied().collect()
+    }
+
+    /// Have none of these in memory that nobody in `centers` sees, but for those that are loaded. All of them have to be in the
+    /// world's file as they are now. Returns how many it let go of.
+    pub(crate) fn let_go(&mut self, centers: &[ChunkPos], some: &[ChunkPos]) -> usize {
         // One that's on its way may be from before what was saved.
-        let stays = |pos: &ChunkPos| {
-            busy.contains(pos)
-                || self.pending.contains(pos)
-                || self.far.pending.contains(pos)
-                || self.is_seen(centers, *pos)
-        };
-        let gone: Vec<_> = self.stored.keys().copied().filter(|pos| !stays(pos)).collect();
+        let is_on_way = |pos: &ChunkPos| self.pending.contains(pos) || self.far.pending.contains(pos);
+        let goes = |pos: &ChunkPos| self.stored.contains_key(pos) && !is_on_way(pos) && !self.is_seen(centers, *pos);
+        let gone: Vec<_> = some.iter().copied().filter(goes).collect();
         for pos in &gone {
             self.stored.remove(pos);
             self.noted.remove(pos);
             self.events.push(ChunkEvent::Noted { pos: *pos, kept: false });
         }
         self.land.let_go(&gone);
-        // What's missing is looked for again.
-        self.far.next = 0;
         gone.len()
+    }
+
+    /// Look for what's missing in the far view again, as chunks may be gone though nobody moved.
+    pub(crate) fn look_far_again(&mut self) {
+        self.far.next = 0;
     }
 
     /// Pack this many of those that aren't loaded.
@@ -723,10 +779,11 @@ impl Sim {
         self.tell_of_chunks();
     }
 
-    /// Have nothing in memory that nobody sees, now that the world is saved. If nobody's there, that's all that isn't loaded.
+    /// Have nothing in memory that nobody sees, right now: for when nobody plays on, as otherwise it goes bit by bit. If
+    /// nobody's there, that's all that isn't loaded.
     pub(crate) fn let_go_of_chunks(&mut self) {
         let centers = if self.is_empty { Vec::new() } else { self.centers() };
-        self.world.let_go(&centers);
+        self.world.let_go_of_all(&centers);
     }
 
     /// Tell all who listen what happened to chunks.
@@ -768,6 +825,19 @@ mod tests {
             _ => None,
         };
         world.chunks.take_events().into_iter().filter_map(name).collect()
+    }
+
+    #[test]
+    fn what_was_out_of_sight_the_longest_goes_first_and_only_a_few_at_a_time() {
+        let mut unseen = Unseen::default();
+        let at = |i: usize| ChunkPos::new(i as i32 % 100, i as i32 / 100);
+        (0..SPARE).for_each(|i| unseen.add(at(i)));
+        assert!(unseen.next().is_empty(), "so many are kept");
+        // Those that it has already stay where they are.
+        (0..SPARE + LEAVES + 2).for_each(|i| unseen.add(at(i)));
+        assert_eq!(unseen.next(), (0..LEAVES).map(at).collect::<Vec<_>>());
+        assert_eq!(unseen.next(), [at(LEAVES), at(LEAVES + 1)]);
+        assert!(unseen.next().is_empty());
     }
 
     #[test]

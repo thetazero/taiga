@@ -232,7 +232,7 @@ impl World {
     }
 
     /// The chunks that are to be saved, by what changed there.
-    fn unsaved(&mut self) -> [&mut HashSet<ChunkPos>; 10] {
+    pub(crate) fn unsaved(&mut self) -> [&mut HashSet<ChunkPos>; 10] {
         [
             self.chunks.unsaved(),
             self.snowed.dirty(),
@@ -247,14 +247,9 @@ impl World {
         ]
     }
 
-    /// All of those. From now on, they're saved.
+    /// All of those, as they're about to be saved.
     fn take_dirty(&mut self) -> HashSet<ChunkPos> {
         self.unsaved().into_iter().flat_map(std::mem::take).collect()
-    }
-
-    /// The same, but they're still to be saved.
-    pub(crate) fn dirty(&mut self) -> HashSet<ChunkPos> {
-        self.unsaved().into_iter().flat_map(|some| some.iter().copied()).collect()
     }
 }
 
@@ -537,6 +532,7 @@ impl Sim {
         if everything {
             dirty.extend(self.world.chunks.in_memory());
         }
+        self.world.saving.extend(&dirty);
         let air = self.world.skies.kept_mut().map(|kept| kept.take_unsaved(everything)).unwrap_or_default();
         let cover = self.world.covering.as_mut().and_then(|covering| covering.take_unsaved(everything));
         let cover = cover.map(|(until, numbers)| SavedCover { until, numbers });

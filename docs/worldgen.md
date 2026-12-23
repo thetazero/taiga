@@ -6,7 +6,7 @@ Everything follows from the seed and the place. Land is made when someone could 
 
 Only the server does it. It sends clients a summary of each chunk, and they draw the far view and the map from those. They don't know the seed.
 
-It only has the land in memory that someone can see. The rest is in the world's file, and clients no longer know of it, so it isn't on the map either.
+It only has the land in memory that someone can see, or could until a moment ago. The rest is in the world's file, and clients no longer know of it, so it isn't on the map either.
 
 ## The whole world
 

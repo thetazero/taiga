@@ -259,14 +259,24 @@ impl Saver {
         self.again = false;
         self.start(sim);
         let saved = self.wait();
-        self.finished(saved, sim)
+        self.finished(saved, sim)?;
+        // Nobody may play on, and then no ticks do that.
+        if self.is_of(sim) {
+            sim.let_go_of_chunks();
+        }
+        Ok(())
     }
 
     fn wait(&self) -> Result<Arc<Shelf>, String> {
         self.done.recv().unwrap_or_else(|_| Err(GONE.into()))
     }
 
-    /// Once a world is saved, it needn't have what nobody sees in memory.
+    /// Whether this is the file that a world's chunks are read from. A copy of the world may be saved elsewhere.
+    fn is_of(&self, sim: &Sim) -> bool {
+        self.shelf.as_ref().is_some_and(|shelf| sim.world.land.shelf().is_some_and(|of| Arc::ptr_eq(of, shelf)))
+    }
+
+    /// Once chunks are in the world's file, they needn't be in memory any more.
     fn finished(&mut self, saved: Result<Arc<Shelf>, String>, sim: &mut Sim) -> Result<(), String> {
         self.busy = false;
         self.everything |= saved.is_err();
@@ -275,11 +285,10 @@ impl Saver {
         if land.shelf().is_none() {
             land.keep_on(shelf.clone());
         }
-        // Not if it's a copy of a world that's still read from another file.
-        if land.shelf().is_some_and(|of| Arc::ptr_eq(of, &shelf)) {
-            sim.let_go_of_chunks();
-        }
         self.shelf = Some(shelf);
+        if self.is_of(sim) {
+            sim.world.saving.clear();
+        }
         Ok(())
     }
 }
@@ -487,6 +496,35 @@ mod tests {
         assert!(!sim.world.chunks.has(&far));
         sim.world.prepare(at.x, at.z);
         assert_eq!([at, up].map(|p| sim.world.at(p)), [Some(Block::Planks), Some(Block::Stone)]);
+        drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_chunk_is_only_here_until_it_is_written_as_it_is_now() {
+        let folder = folder("only-here");
+        let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
+        let (pos, at) = (ChunkPos::of_block(0, 0), glam::IVec3::new(3, 100, 3));
+        let wait = |saver: &mut Saver, sim: &mut Sim| {
+            while saver.poll(sim).is_none() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        assert!(!sim.world.is_only_here(&pos));
+        sim.world.set(at, Block::Planks);
+        sim.world.survey(usize::MAX);
+        assert!(sim.world.is_only_here(&pos));
+        saver.start(&mut sim);
+        assert!(sim.world.is_only_here(&pos), "that isn't done yet");
+        wait(&mut saver, &mut sim);
+        assert!(!sim.world.is_only_here(&pos));
+        // It changes again while it's being written.
+        sim.world.set(at, Block::Stone);
+        saver.start(&mut sim);
+        sim.world.set(at, Block::Planks);
+        sim.world.survey(usize::MAX);
+        wait(&mut saver, &mut sim);
+        assert!(sim.world.is_only_here(&pos));
         drop((sim, saver));
         std::fs::remove_dir_all(folder).unwrap();
     }
