@@ -7,7 +7,7 @@ use crate::driving::driven_from;
 use crate::noise::place_hash01;
 use crate::rails::{RAIL, Route, Track};
 use crate::torches::TorchKind;
-use crate::{Block, World};
+use crate::{Berry, Block, Bush, World};
 use glam::{IVec3, Mat3, Vec2, Vec3};
 use std::f32::consts::TAU;
 
@@ -482,9 +482,12 @@ pub fn plant_height(block: Block) -> f32 {
 fn plant(block: Block, at: IVec3, above: Block) -> Part {
     // How far from its middle, and how high, its picture is filled, of 8 and 16 pixels.
     let (wide, high) = match block {
-        Block::LingonberryBush | Block::RipeLingonberryBush => (8.0, 8.0),
-        Block::RaspberryBush | Block::RipeRaspberryBush => (8.0, 14.0),
-        _ if block.is_bush() => (8.0, 10.0),
+        _ if let Some((berry, bush)) = block.bush() => match (berry, bush) {
+            (_, Bush::Young) => (4.0, 6.0),
+            (Berry::Blueberry, _) | (Berry::Lingonberry, Bush::Dead) => (8.0, 10.0),
+            (Berry::Lingonberry, _) => (8.0, 8.0),
+            (Berry::Raspberry, _) => (8.0, 14.0),
+        },
         Block::Mushroom => (6.0, 10.0),
         Block::CaveFungus => (8.0, 12.0),
         Block::Shrub => (8.0, 6.0),
@@ -515,7 +518,7 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
     };
     let wide = match block {
         // The flat pictures that are seen from above.
-        _ if block.is_bush() || block == Block::Shrub => 0.5,
+        _ if block.is_leafy() => 0.5,
         _ => CROSS * wide / 8.0,
     };
     let high = plant_height(block) * high / 16.0;

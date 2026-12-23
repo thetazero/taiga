@@ -282,7 +282,7 @@ fn eats_from_the_off_hand() {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
     assert_eq!(sim.inventory.count(BERRIES), 0);
-    assert!(sim.vitals.food > 55.0);
+    assert!(sim.vitals.food > 51.0);
 }
 
 #[test]

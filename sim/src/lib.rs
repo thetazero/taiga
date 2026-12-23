@@ -162,7 +162,7 @@ pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
 pub use climate::{Forced, Season, Weather};
-pub use crops::{Berry, Crop, Sown};
+pub use crops::{Berry, Bush, Crop, Sown};
 pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
