@@ -1626,7 +1626,9 @@ fn hud_fragment(in: HudVertex) -> @location(0) vec4f {
     if in.textured == HUD_MAP {
         let size = vec2f(textureDimensions(map));
         let texel = clamp(in.uv * size, vec2f(0.0), size - 1.0);
-        return vec4f(pow(textureLoad(map, vec2u(texel), 0).rgb, vec3f(2.2)), 1.0);
+        // Where the land isn't known, there's nothing.
+        let land = textureLoad(map, vec2u(texel), 0);
+        return vec4f(pow(land.rgb, vec3f(2.2)), land.a);
     }
     // An outline, behind something. What it's around is just as near.
     if in.textured == HUD_OUTLINE && textureLoad(depths, vec2i(in.clip.xy), 0) > in.depth * 1.01 {

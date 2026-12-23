@@ -2,7 +2,9 @@
 
 How the land comes to be, roughly. The code is the truth: start at `sim/src/generate.rs`.
 
-Everything follows from the seed and the place. Land is made when someone first gets near it, and saved as it was made, so changes to world gen only show in land that nobody has been to.
+Everything follows from the seed and the place. Land is made when someone could first see it, 2048 blocks away, and saved as it was made, so changes to world gen only show in land that nobody has seen.
+
+Only the server does it. It sends clients a summary of each chunk, and they draw the far view and the map from those. They don't know the seed.
 
 ## The whole world
 

@@ -5,10 +5,11 @@
 //! so. Meanwhile, nothing happens to their player. Once they have everything, they're told that too, and play from then on:
 //! only then does the client show the world. See `Connection::load`.
 
+use crate::chunk::SIZE;
 use crate::net::{self, Door, Joined, Refusal};
 use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
-use crate::{Action, Noise, PlayerId, Rules, Sim, TICK, made};
+use crate::{Action, FAR_VIEW, LOAD_RADIUS, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -116,10 +117,10 @@ enum To {
 }
 
 impl Link {
-    /// Join a friend's world. Also returns its seed, and how far around players it's loaded.
-    pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<(Self, u32, i32), Refusal> {
-        let Joined { seed, load_radius, requests, news, thread } = net::join(address, player, password)?;
-        Ok((Self::of(To::Far(requests), news, Some(thread)), seed, load_radius))
+    /// Join a friend's world. Also returns how far around players it's loaded.
+    pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<(Self, i32), Refusal> {
+        let Joined { load_radius, requests, news, thread } = net::join(address, player, password)?;
+        Ok((Self::of(To::Far(requests), news, Some(thread)), load_radius))
     }
 
     fn of(to: To, news: Receiver<News>, thread: Option<JoinHandle<()>>) -> Self {
@@ -233,9 +234,9 @@ impl Drop for Link {
     }
 }
 
-/// Run a world from now on. Waits until it's there, and returns its seed. The first news is all that's known of it.
+/// Run a world from now on. Waits until it's there. The first news is all that's known of it.
 /// `player` is who plays it.
-pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<(Link, u32), String> {
+pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<Link, String> {
     let (requests, heard) = channel();
     let (told, news) = channel();
     let (opened, opening) = channel();
@@ -246,7 +247,7 @@ pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<
             let mut server = Server::of(sim, saver, told);
             server.heard = Some(door);
             server.tell(&[]);
-            let _ = opened.send(Ok(server.sim.world.seed()));
+            let _ = opened.send(Ok(()));
             // Saving it was up to the client.
             let _ = server.run(&heard);
         }
@@ -257,7 +258,7 @@ pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<
     let thread = spawn(run)?;
     let mut link = Link::of(To::Here(requests), news, Some(thread));
     match opening.recv() {
-        Ok(seed) => Ok((link, seed?)),
+        Ok(opened) => opened.map(|()| link),
         Err(_) => link.fail(),
     }
 }
@@ -267,6 +268,7 @@ fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<
     thread.map_err(|error| error.to_string())
 }
 
+/// If less of it is to be loaded than usual, as in tests, there's no far view either.
 fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
     let (mut sim, saver) = match start {
         Start::Unsaved(seed) => (Sim::to_play(seed, load_radius), None),
@@ -282,6 +284,9 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
         Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
     };
     sim.keep_weather();
+    if load_radius >= LOAD_RADIUS {
+        sim.world.see_far(FAR_VIEW / SIZE);
+    }
     Ok((sim, saver))
 }
 
@@ -554,10 +559,9 @@ impl Server {
         if self.door.is_none()
             && let Some(heard) = &self.heard
         {
-            let world = (self.sim.world.seed(), self.sim.world.load_radius());
             let name = self.saver.as_ref().map_or("", |saver| &saver.name);
             let inside = self.here().map(|c| c.player);
-            self.door = Some(Door::open(port, name, world, inside, password, heard.clone())?);
+            self.door = Some(Door::open(port, name, self.sim.world.load_radius(), inside, password, heard.clone())?);
         }
         Ok(())
     }

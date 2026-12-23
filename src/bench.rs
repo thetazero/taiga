@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use taiga_sim::server::Start;
 use taiga_sim::worlds::{self, Saver};
-use taiga_sim::{Action, Client, DAY, Input, LOAD_RADIUS, Sim, UNNAMED};
+use taiga_sim::{Action, Client, DAY, FAR_VIEW, Input, LOAD_RADIUS, Sim, UNNAMED};
 
 const FRAME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 /// How many frames can be on their way to the screen.
@@ -32,6 +32,8 @@ pub struct Options {
     storm: bool,
     /// The same for heavy rain.
     rain: bool,
+    /// Whether the land is there from the start as far as can be seen, as where someone has been for a while.
+    known: bool,
 }
 
 impl Options {
@@ -47,6 +49,7 @@ impl Options {
             hour: None,
             storm: false,
             rain: false,
+            known: false,
         };
         for pair in args.chunks(2) {
             let [name, value] = pair else { return None };
@@ -67,6 +70,7 @@ impl Options {
                 "--hour" => options.hour = Some(value.parse().ok()?),
                 "--storm" => options.storm = value.parse().ok()?,
                 "--rain" => options.rain = value.parse().ok()?,
+                "--known" => options.known = value.parse().ok()?,
                 "--walk" => options.walks = value.parse().ok()?,
                 _ => return None,
             }
@@ -92,6 +96,7 @@ pub fn run(options: &Options) {
     prepare(options, &file);
     let opened = Instant::now();
     let mut client = Client::start(Start::Load(file.clone()), LOAD_RADIUS, UNNAMED).expect("couldn't start the world");
+    println!("loaded in {:.1} s", opened.elapsed().as_secs_f32());
     let (adapter, device, queue) = open_gpu(&wgpu::Instance::default(), None);
     let (width, height) = options.size;
     let mut renderer = Renderer::new(device.clone(), queue, &client.world.land, screenshot::FORMAT, width, height);
@@ -186,7 +191,7 @@ pub fn run(options: &Options) {
     report(&frames, options.seconds);
     report_worst(&frames);
     println!("everything was there after {settled:.1?} s; the player went {went:.0} blocks");
-    println!("memory: {} at most", status("VmHWM"));
+    println!("memory: {} now, {} at most", status("VmRSS"), status("VmHWM"));
     let mut threads: Vec<_> = busy_threads()
         .into_iter()
         .map(|(id, (name, ticks))| (ticks - busy.get(&id).map_or(0, |b: &(String, u64)| b.1), name))
@@ -217,7 +222,14 @@ fn prepare(options: &Options, file: &Path) {
             sim.time += DAY / 96.0;
         }
     }
+    if options.known {
+        sim.world.see_far(FAR_VIEW / taiga_sim::chunk::SIZE);
+        sim.finish_far_view();
+    }
+    let begun = Instant::now();
     Saver::new(file.into(), None).finish(&mut sim).expect("couldn't save the world");
+    let size = std::fs::metadata(file).map_or(0, |file| file.len() >> 20);
+    println!("saved in {:.1} s, as {size} MB", begun.elapsed().as_secs_f32());
 }
 
 fn report(frames: &[Took], seconds: f32) {

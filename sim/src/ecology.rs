@@ -267,7 +267,7 @@ impl Ecology {
     }
 
     pub fn on(land: Arc<Land>) -> Self {
-        let random = Random(land.seed.wrapping_mul(0x9E37_79B1));
+        let random = Random(land.seed_if_known().wrapping_mul(0x9E37_79B1));
         Self {
             land,
             edits: 0,

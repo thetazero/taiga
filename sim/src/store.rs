@@ -1,6 +1,7 @@
 //! The file that a saved world is in. It's a database, so that a save is all or nothing: whatever happens while it's
 //! written, what's in the file is all from that save, or all from the one before.
 
+use crate::overview::share;
 use crate::save::{State, Summary, check_version, from_bytes, to_bytes};
 use crate::skies;
 use crate::worlds::RELEASE;
@@ -11,6 +12,7 @@ use redb::{
 };
 use std::io::ErrorKind;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
 type Table<K> = TableDefinition<'static, K, &'static [u8]>;
@@ -134,11 +136,14 @@ impl Store {
             check_version(state.version)?;
             let each = |entry: Result<_, _>| {
                 let (pos, bytes): (AccessGuard<(i32, i32)>, AccessGuard<&[u8]>) = entry.map_err(text)?;
-                Ok((pos.value(), from_bytes(bytes.value())?))
+                Ok((pos.value(), bytes.value().to_vec()))
             };
             let chunks = file.open_table(CHUNKS).map_err(text)?;
             let chunks = chunks.iter().map_err(text)?.map(each);
-            let chunks = chunks.collect::<Result<_, String>>()?;
+            let chunks = chunks.collect::<Result<Vec<_>, String>>()?;
+            let read = |i: usize| Ok((chunks[i].0, from_bytes(&chunks[i].1)?));
+            let chunks = share(chunks.len(), &AtomicBool::new(false), read).expect("nobody cancels it");
+            let chunks = chunks.into_iter().collect::<Result<_, String>>()?;
             let air = file.open_table(AIR).map_err(text)?;
             let air = air.iter().map_err(text)?.map(|entry| from_bytes(entry.map_err(text)?.1.value()));
             let air = air.collect::<Result<_, String>>()?;

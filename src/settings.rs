@@ -1,6 +1,5 @@
 //! What the player can set in the menu. It's the same for all worlds.
 
-use crate::far;
 use std::hash::{BuildHasher, RandomState};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -53,7 +52,7 @@ impl Setting {
             Self::Volume => range(0, 100, 5, 100),
             Self::Mouse => range(10, 300, 10, 100),
             // Blocks.
-            Self::ViewDistance => range(512, far::MAX_DISTANCE as i32, 256, far::MAX_DISTANCE as i32),
+            Self::ViewDistance => range(512, taiga_sim::FAR_VIEW, 256, taiga_sim::FAR_VIEW),
             // Degrees, up and down.
             Self::FieldOfView => range(50, 110, 5, 70),
             Self::LowGraphics => range(0, 1, 1, 0),

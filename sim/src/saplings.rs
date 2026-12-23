@@ -184,7 +184,7 @@ impl Growing {
     }
 
     /// The tree that it is, unless it's a sapling.
-    fn tree(&self) -> Option<Tree> {
+    pub(crate) fn tree(&self) -> Option<Tree> {
         if self.stage == Stage::Sapling {
             return None;
         }
