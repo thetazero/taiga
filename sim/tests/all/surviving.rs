@@ -601,7 +601,7 @@ fn hunger_kills_and_food_helps() {
     for _ in 0..70 {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
-    assert!(sim.vitals.food > 6.0 && sim.inventory.count(BERRIES) == 1);
+    assert!(sim.vitals.food > 2.0 && sim.inventory.count(BERRIES) == 1);
     sim.vitals.food = 0.0;
     for _ in 0..60 * 300 {
         sim.vitals.warmth = 100.0;
@@ -622,7 +622,7 @@ fn holding_the_button_eats_until_full_without_waste() {
     };
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
-    sim.vitals.food = 80.0;
+    sim.vitals.food = 95.0;
     sim.inventory.add(BERRIES, 10);
     for (left, ticks) in [(10, 59), (9, 2), (9, 58), (8, 2), (7, 300)] {
         eat(&mut sim, ticks);

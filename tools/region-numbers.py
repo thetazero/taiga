@@ -25,6 +25,9 @@ GOOD = {
     "Fungi": 0.0075, "Gnats": 0.0075, "WaterLife": 1, "Shrimp": 1,
 }
 
+# How much of what those that eat it would need it feeds, for food that's poorer than that. They find it just as easily.
+FEEDS = {"Berries": 0.25}
+
 # - `goes`, `kcal`, `keeps`, `dies`, `grows`, `flows` and `starts` are as in `Kind`.
 # - `supports`: how many should live on good land, per chunk, if nothing hunts them. The food grows to be enough for that.
 # - `eats`: how much of what one needs it gets from each food when there's only `scarce` of all that there can be. It breaks
@@ -133,7 +136,7 @@ def grows():
         for food, part in kind.get("eats", {}).items():
             left = 1 - kind.get("scarce", SCARCE)
             most[food] += part * kind["supports"] * needs(kind) / (256 / 13 * GOOD[food] * SUMMER * left)
-    return {food: short(kcal) for food, kcal in most.items()}
+    return {food: short(kcal * FEEDS.get(food, 1)) for food, kcal in most.items()}
 
 
 def row(kind, foods):
@@ -141,7 +144,7 @@ def row(kind, foods):
     kcal = {k["name"]: k["kcal"] for k in KINDS}
     eats, hunts = [], []
     for food, part in kind.get("eats", {}).items():
-        there = foods[food] * AT_MOST * GOOD[food] * kind.get("scarce", SCARCE)
+        there = foods[food] / FEEDS.get(food, 1) * AT_MOST * GOOD[food] * kind.get("scarce", SCARCE)
         eats.append(f"(Food::{food}, {short(part * needs(kind) / there)})")
     for prey, (part, there) in kind.get("hunts", {}).items():
         hunts.append(f"({prey.upper().replace(' ', '_')}, {short(part * needs(kind) / (there * kcal[prey]))})")

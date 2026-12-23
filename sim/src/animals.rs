@@ -27,6 +27,7 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
+use crate::regions::kinds;
 use crate::regions::real::{eats_most, grows_as};
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
@@ -1395,8 +1396,9 @@ impl Animals {
     }
 }
 
-/// Let a hunter eat what it caught somewhere, which feeds this much, and those that it shares with.
-pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), feeds: f32, pos: Point) {
+/// Let a hunter eat what it caught somewhere, which is worth this many kcal, and those that it shares
+/// with.
+pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), kcal: f32, pos: Point) {
     let pack = |a: &&mut Animal| {
         let close = a.pos.distance(pos) < SHARES;
         // Others than packs take it to their young.
@@ -1406,7 +1408,7 @@ pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), fee
     let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
     // Those who need it most first.
     pack.sort_by(|a, b| a.food.total_cmp(&b.food));
-    feast(hunter, feeds, pack.into_iter().map(|a| &mut a.food));
+    feast(hunter, kcal, pack.into_iter().map(|a| &mut a.food));
 }
 
 /// Whether nothing solid is between two points.
@@ -1705,7 +1707,7 @@ impl Sim {
         // Dragons eat at home.
         prey.eaten = caught_it && hunter != Kind::IceDragon;
         let (caught, pos, eaten) = (prey.kind, prey.middle(), prey.eaten);
-        let feeds = caught.worth(&prey.life, prey.food);
+        let kcal = caught.worth(&prey.life);
         let kill = (caught_it && !eaten).then(|| Kill::of(prey));
         // Spiders don't mind it from each other, or each meal would rouse them.
         self.make_noise(if hunter == Kind::CaveSpider { Sound::Eat } else { Sound::Bite }, pos);
@@ -1715,7 +1717,7 @@ impl Sim {
             dragon.kill = kill;
         }
         if eaten {
-            share_catch(all, (hunter, &life), feeds, pos);
+            share_catch(all, (hunter, &life), kcal, pos);
         }
     }
 
@@ -1824,16 +1826,14 @@ impl Sim {
                     let plant = self.world.plant_at(p);
                     let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
                     let food = match animal.kind {
-                        Kind::Beaver => eats_most(Kind::Beaver),
-                        _ => Some(grows_as((!is_tree).then_some(plant))),
+                        Kind::Beaver if is_tree => kinds::Food::Bark,
+                        _ => grows_as((!is_tree).then_some(plant)),
                     };
-                    // A small one leaves most of it.
-                    let uses =
-                        food.filter(|_| !animal.life.tame).map_or(1.0, |f| self.populations.uses(animal.kind, f));
+                    let at = p.as_vec3().xz().into();
+                    let uses = if animal.life.tame { 1.0 } else { self.populations.uses(animal.kind, at, food) };
                     if self.animals.random.next() < uses {
                         self.world.eat(p, is_tree);
                     }
-                    self.populations.eaten(animal.kind, p.as_vec3().into(), food, feeds);
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
                     }
@@ -2476,11 +2476,18 @@ impl Sim {
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
-                self.populations.eaten(kind, at.with_y(0.0), eats_most(kind), feeds);
+                match eats_most(kind) {
+                    Some(food) if alone && food.is_seen() => {
+                        let (uses, random) = (self.populations.uses(kind, at, food), &mut self.animals.random);
+                        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
+                        self.world.graze(pos, food, uses * feeds, || random.next());
+                    }
+                    food => self.populations.eaten(kind, at.with_y(0.0), food, feeds),
+                }
             }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
-            self.populations.weigh(self.world.forage.standing());
+            self.populations.read_plants(&self.world);
             self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
         }
         self.animals.ecology.prepare(&crowd);

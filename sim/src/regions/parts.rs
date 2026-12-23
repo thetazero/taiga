@@ -1,9 +1,10 @@
 //! Each region has a part that's loaded and one that isn't, which are like two regions beside each other: each has its own
 //! food, and its own animals, which are real in the one that's loaded. `Regions::all` has what isn't loaded.
 
-use super::kinds::{BAT, FOOD, FOODS, Goes, KINDS};
+use super::kinds::{BAT, FOOD, FOODS, Food, Goes, KINDS};
+use super::reading::Sight;
 use super::real::swims;
-use super::{Region, Regions, SIDE, beside, herds, most, regrown, spots, spots_beside};
+use super::{ALL, Region, Regions, SIDE, beside, herds, most, regrown, spots, spots_beside};
 use crate::Flat;
 use crate::chunk::ChunkPos;
 use std::collections::BTreeMap;
@@ -14,14 +15,26 @@ pub(super) type Part = (usize, bool);
 /// How many of the nearest places at the edge of loaded land one picks from to leave it. Something may be in its way.
 const NEAREST: usize = 3;
 
-/// The loaded part of a region. Its animals are real, so they aren't here.
-#[derive(Clone, Default)]
+/// The loaded part of a region. What's really there is only read from the land: see `reading`.
+#[derive(Clone)]
 pub(super) struct Loaded {
     /// How many chunks it has.
     size: u32,
-    /// How much of each food source there can be, and is, in kcal.
+    /// How much of each food source there can be, and like `Region::has`, how much there is, and how many animals.
     pub(super) full: [f32; FOOD],
-    pub(super) has: [f32; FOOD],
+    pub(super) has: [f32; ALL],
+    /// In the chunks whose plants were looked at: how much stands there and how much the ground bears, in what it feeds, and
+    /// how much there can be, in kcal.
+    pub(super) stands: [f32; FOOD],
+    pub(super) borne: [f32; FOOD],
+    pub(super) read: [f32; FOOD],
+}
+
+impl Default for Loaded {
+    fn default() -> Self {
+        let none = [0.0; FOOD];
+        Self { size: 0, full: none, has: [0.0; ALL], stands: none, borne: none, read: none }
+    }
 }
 
 impl Loaded {
@@ -30,13 +43,11 @@ impl Loaded {
         std::array::from_fn(|food| if self.full[food] > 0.0 { self.has[food] / self.full[food] } else { 0.0 })
     }
 
-    pub(super) fn set_share(&mut self, food: usize, share: f32) {
-        self.has[food] = self.full[food] * share;
-    }
-
-    /// Some of all food sources grow back in a step, where things grow this well.
+    /// Some of the food that isn't really there grows back in a step, where things grow this well. Plants grow by themselves.
     pub(super) fn grow(&mut self, grows: f32) {
-        for (has, full) in self.has.iter_mut().zip(self.full).filter(|(_, full)| *full > 0.0) {
+        let unseen = Food::ALL.into_iter().filter(|food| !food.is_seen()).map(|food| food as usize);
+        for food in unseen.filter(|food| self.full[*food] > 0.0) {
+            let (has, full) = (&mut self.has[food], self.full[food]);
             *has = (*has + regrown(full, *has, grows)).min(full);
         }
     }
@@ -58,6 +69,10 @@ pub(super) fn wide(size: u32) -> u32 {
     if size == 0 { 0 } else { (size / SIDE as u32).max(1) }
 }
 
+fn is_seen(food: usize) -> bool {
+    Food::ALL[food].is_seen()
+}
+
 impl Regions {
     /// The regions that a chunk has some of.
     pub(super) fn all_in(&self, i: usize) -> Vec<usize> {
@@ -77,16 +92,27 @@ impl Regions {
         std::array::from_fn(|f| if FOODS[f].2 == swims { self.fits[i][f] * most(f) * share } else { 0.0 })
     }
 
-    /// Food in a chunk that loads, or unloads, is part of what's loaded, or isn't anymore. As much is left of it as before.
+    /// So much is left of a food in the loaded part of a region, 0 to 1, as if all of it had just loaded like that.
+    pub(super) fn set_share(&mut self, region: usize, food: usize, share: f32) {
+        let Some(here) = self.loaded.get_mut(&region) else { return };
+        here.has[food] = here.full[food] * share;
+        let its = self.sights.iter_mut().filter(|(i, _)| self.of_chunk[0][**i] as usize == region);
+        its.for_each(|(_, sight)| sight.taken[food] = sight.full[food] * share);
+    }
+
+    /// Food in a chunk that loads, or unloads, is part of what's loaded, or isn't anymore. As much is left of it as before,
+    /// but for what became of real plants: see `reading`.
     pub(super) fn move_food(&mut self, i: usize, loads: bool) {
+        let mut sight = if loads { Sight::default() } else { self.sights.remove(&i).unwrap_or_default() };
         for region in self.all_in(i) {
             let grows = self.grows_in(region, i);
+            let is_land = !self.all[region].swims;
             let out = &mut self.all[region];
             let here = self.loaded.entry(region).or_default();
             let Region { full, has, size, .. } = out;
             let ((from, from_has), (to, to_has)) = match loads {
-                true => ((full, &mut has[..FOOD]), (&mut here.full, &mut here.has[..])),
-                false => ((&mut here.full, &mut here.has[..]), (full, &mut has[..FOOD])),
+                true => ((full, &mut has[..FOOD]), (&mut here.full, &mut here.has[..FOOD])),
+                false => ((&mut here.full, &mut here.has[..FOOD]), (full, &mut has[..FOOD])),
             };
             // The last chunk has all that's left.
             let is_last = if loads { here.size + 1 >= *size } else { here.size <= 1 };
@@ -94,12 +120,20 @@ impl Regions {
                 let share = if is_last { 1.0 } else { (grows[food] / from[food].max(f32::MIN_POSITIVE)).min(1.0) };
                 let (all, left) = (from[food] * share, from_has[food] * share);
                 (from[food], to[food]) = (from[food] - all, to[food] + all);
-                (from_has[food], to_has[food]) = (from_has[food] - left, to_has[food] + left);
+                from_has[food] -= left;
+                // The land may have more or less by now than it brought along.
+                to_has[food] += if is_land && !loads && is_seen(food) { sight.gives_back(food) } else { left };
+                if is_land && loads && is_seen(food) {
+                    (sight.full[food], sight.taken[food]) = (all, left);
+                }
             }
             here.size = if loads { here.size + 1 } else { here.size.saturating_sub(1) };
             if here.size == 0 {
                 self.loaded.remove(&region);
             }
+        }
+        if loads {
+            self.sights.insert(i, sight);
         }
     }
 
@@ -163,15 +197,24 @@ impl Regions {
         }
     }
 
-    /// A part as a region of its own, where `count` tells how many of each kind each part has.
-    pub(super) fn part(&self, part: Part, count: impl Fn(Part, usize) -> f32) -> Region {
+    /// How many of a kind there are in a part.
+    fn count_in(&self, (region, is_loaded): Part, kind: usize) -> f32 {
+        if is_loaded {
+            self.loaded.get(&region).map_or(0.0, |here| here.has[FOOD + kind])
+        } else {
+            self.all[region].count(kind)
+        }
+    }
+
+    /// A part as a region of its own.
+    pub(super) fn part(&self, part: Part) -> Region {
         let (region, is_loaded) = part;
         let mut new = self.all[region].clone();
         (new.size, new.real) = (self.size_of(part), 0);
         if is_loaded {
             let here = self.loaded.get(&region).cloned().unwrap_or_default();
             new.full = here.full;
-            new.has[..FOOD].copy_from_slice(&here.has);
+            new.has = here.has;
         }
         let waters: Vec<Part> = new.waters.iter().map(|&w| (w as usize, is_loaded)).collect();
         let around = new.size + waters.iter().map(|w| self.size_of(*w)).sum::<u32>();
@@ -179,8 +222,8 @@ impl Regions {
         let share = new.size as f32 / around.max(1) as f32;
         for kind in 0..KINDS.len() {
             let there = match new.suits(kind) {
-                true => count(part, kind),
-                false if swims(kind) => share * waters.iter().map(|w| count(*w, kind)).sum::<f32>(),
+                true => self.count_in(part, kind),
+                false if swims(kind) => share * waters.iter().map(|w| self.count_in(*w, kind)).sum::<f32>(),
                 false => 0.0,
             };
             new.set_count(kind, there);
@@ -188,15 +231,13 @@ impl Regions {
         new
     }
 
-    /// A region with all food in it, loaded or not. Herds don't mind which it is.
+    /// A region with all that's in it, loaded or not. Herds don't mind which it is.
     pub(super) fn whole(&self, region: usize) -> Region {
         let mut whole = self.all[region].clone();
         if let Some(here) = self.loaded.get(&region) {
             whole.real = 0;
-            (0..FOOD).for_each(|food| {
-                whole.full[food] += here.full[food];
-                whole.has[food] += here.has[food];
-            });
+            whole.full.iter_mut().zip(here.full).for_each(|(all, here)| *all += here);
+            whole.has.iter_mut().zip(here.has).for_each(|(all, here)| *all += here);
         }
         whole
     }
@@ -264,6 +305,16 @@ impl Regions {
 }
 
 #[cfg(test)]
+impl Regions {
+    /// How much of a food is left where the regions of loaded land aren't loaded, 0 to 1.
+    pub(crate) fn left_beside(&self, food: Food) -> f32 {
+        let beside = self.loaded.keys().map(|region| self.food_of((*region, false), food as usize));
+        let (full, has) = beside.fold((0.0, 0.0), |sum, one| (sum.0 + one.0, sum.1 + one.1));
+        has / f32::max(full, 1.0)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::CHUNKS;
     use super::super::kinds::Food;
@@ -272,7 +323,8 @@ mod tests {
     use crate::regions::index;
     use crate::ways::Ways;
 
-    const GRASS: Food = Food::Grass;
+    /// It isn't really there, so it's a number on loaded land too.
+    const SEEDS: Food = Food::SmallSeeds;
 
     fn pos(x: i32, z: i32) -> ChunkPos {
         ChunkPos { x, z }
@@ -289,14 +341,14 @@ mod tests {
     fn what_is_eaten_on_loaded_land_is_only_missing_there_until_it_unloads() {
         let mut world = half();
         let (here, there) = (pos(3, 3), pos(15, 3));
-        let full = world.whole(0).full[GRASS as usize];
-        world.eaten(here, GRASS, full / 4.0);
-        let left = |world: &Regions, at| world.left(at, GRASS).unwrap();
+        let full = world.whole(0).full[SEEDS as usize];
+        world.eaten(here, SEEDS, full / 4.0);
+        let left = |world: &Regions, at| world.left(at, SEEDS).unwrap();
         assert!((left(&world, here) - 0.5).abs() < 1e-3 && (left(&world, there) - 1.0).abs() < 1e-3);
         (0..SIDE / 2).for_each(|x| (0..SIDE).for_each(|z| world.unload(pos(x, z), [])));
         assert!(world.loaded.is_empty());
         assert!(
-            (left(&world, here) - 0.75).abs() < 1e-3 && (world.all[0].full[GRASS as usize] / full - 1.0).abs() < 1e-3
+            (left(&world, here) - 0.75).abs() < 1e-3 && (world.all[0].full[SEEDS as usize] / full - 1.0).abs() < 1e-3
         );
     }
 
@@ -321,15 +373,15 @@ mod tests {
     }
 
     #[test]
-    fn food_grows_back_on_loaded_land() {
+    fn food_that_isnt_really_there_grows_back_on_loaded_land() {
         let mut world = half();
+        world.set_share(0, SEEDS as usize, 0.5);
         let here = world.loaded.get_mut(&0).unwrap();
-        here.set_share(GRASS as usize, 0.5);
         (0..8).for_each(|_| here.grow(1.0));
-        let left = here.shares()[GRASS as usize];
+        let left = here.shares()[SEEDS as usize];
         assert!(left > 0.51 && left < 0.7, "{left}");
         (0..10_000).for_each(|_| here.grow(1.0));
-        assert!((here.shares()[GRASS as usize] - 1.0).abs() < 1e-3);
+        assert!((here.shares()[SEEDS as usize] - 1.0).abs() < 1e-3);
     }
 
     #[test]

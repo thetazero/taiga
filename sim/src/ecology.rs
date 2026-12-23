@@ -106,9 +106,10 @@ pub(crate) fn bear_is_desperate(food: f32, hibernating: bool, time: f64) -> bool
     season(time) == Season::Winter && !hibernating && food < HUNGRY
 }
 
-/// Share what predators of some kind caught, which feeds this much. The first get theirs first.
-pub(crate) fn feast<'a>(hunter: Kind, feeds: f32, eaters: impl Iterator<Item = &'a mut f32>) {
-    let mut left = hunter.filled_by(feeds);
+/// Share what predators of some kind caught, which is worth this many kcal. The first get theirs first, and what they
+/// can't eat is lost.
+pub(crate) fn feast<'a>(hunter: Kind, kcal: f32, eaters: impl Iterator<Item = &'a mut f32>) {
+    let mut left = hunter.filled_by_catch(kcal);
     for food in eaters {
         let eats = left.min(1.0 - *food);
         *food += eats;
@@ -454,17 +455,17 @@ impl Ecology {
             _ => 1.0,
         } * burns;
         let needs = species.needs * DAYS;
-        let mut eaten = 0.0;
+        // How much it eats, of what it needs.
+        let mut gains = 0.0;
         if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
-            let wanted = needs * (room + uses).clamp(0.0, FEAST);
+            let wanted = (room + uses).clamp(0.0, FEAST);
             if around.alone || species.eats.iter().any(|f| f.is_fake()) {
-                eaten = wanted * finds((around.left)(at, kind));
-                self.ate.push((kind, at, eaten));
+                gains = wanted * finds((around.left)(at, kind));
+                self.ate.push((kind, at, gains * needs));
             }
         }
-        let gains = if needs > 0.0 { eaten / needs } else { 0.0 };
         animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);
         animal.grazed = (animal.grazed - needs * burns).max(0.0);
         heal(animal);

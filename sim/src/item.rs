@@ -376,7 +376,7 @@ impl Item {
     /// How much hunger it stills, out of 100.
     pub fn food(self) -> Option<f32> {
         match self {
-            Item::Berries(_) | Item::DriedBerries(_) => Some(6.0),
+            Item::Berries(_) | Item::DriedBerries(_) => Some(1.5),
             Item::Turnip => Some(7.0),
             Item::RoastTurnip => Some(14.0),
             Item::Cabbage | Item::Sauerkraut => Some(18.0),
