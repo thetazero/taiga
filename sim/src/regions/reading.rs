@@ -119,8 +119,8 @@ impl Regions {
     }
 
     /// How much animals left of a food for a chunk that loads at a time, or is about to, 0 to 1. That's what they ate while it
-    /// wasn't loaded, so if its plants were already looked at, it's all. What frost took is gone anyway once the chunk has
-    /// caught up with the weather.
+    /// wasn't loaded, so if its plants were already looked at, it's all. What frost and snow took is gone anyway once the
+    /// chunk has caught up with the weather.
     pub(crate) fn left_as_it_loads(&self, pos: ChunkPos, food: Food, time: f64) -> f32 {
         let food_at = food as usize;
         let left = match self.sights.get(&index(pos.x, pos.z)) {

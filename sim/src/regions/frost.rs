@@ -183,6 +183,12 @@ mod tests {
         let fate = fate(&[once(80)], 0.3, &grows());
         assert!((fate.uneaten[81] - 0.7).abs() < 1e-4, "{}", fate.uneaten[81]);
         assert!(fate.uneaten[79] > 0.9);
+        let mut fates = [const { None }; FOOD];
+        fates[Food::Grass as usize] = Some(fate);
+        let frost = Frost(vec![fates]);
+        let left = |left: f32| frost.left_by_animals(0, 15.0 * DAY, Food::Grass, left);
+        assert_eq!(left(0.701), 1.0, "snow took the rest");
+        assert!((left(0.35) - 0.5).abs() < 1e-3, "animals ate half of what it left");
     }
 
     #[test]
