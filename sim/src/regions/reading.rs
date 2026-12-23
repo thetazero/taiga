@@ -44,10 +44,11 @@ struct Plants {
 }
 
 impl Sight {
-    /// How much there is of a food as it unloads, in kcal: what it took along, and what grew there or went since.
+    /// How much there is of a food as it unloads, in kcal: what it took along, and what grew there or went since. The land may
+    /// be richer than the numbers have it, so more may be gone than it took along. That's missing from the rest of its region
+    /// then, so this can be less than none, or more than `full`.
     pub fn gives_back(&self, food: usize) -> f32 {
-        let grew = self.plants.as_ref().map_or(0.0, |plants| plants.now[food] - plants.first[food]);
-        (self.taken[food] + grew).clamp(0.0, self.full[food].max(self.taken[food]))
+        self.taken[food] + self.plants.as_ref().map_or(0.0, |plants| plants.now[food] - plants.first[food])
     }
 
     /// How much there can be of a food whose plants are really there, and is, in kcal. Until they're looked at, that's what the
@@ -71,9 +72,11 @@ impl Regions {
 
     /// This stands in a loaded chunk now, in what it feeds. `borne` is only asked for what the ground bears at first.
     pub(crate) fn read_chunk(&mut self, pos: ChunkPos, now: Foods, borne: impl FnOnce() -> Foods) {
-        let Some(sight) = self.sights.get_mut(&index(pos.x, pos.z)) else { return };
-        // Nothing that lives on bark gets to trees that aren't by water.
-        let is_out_of_reach = |food: usize| food == Food::Bark as usize && sight.full[food] == 0.0;
+        let i = index(pos.x, pos.z);
+        let Some(sight) = self.sights.get_mut(&i) else { return };
+        // Nothing that lives on bark gets to trees that aren't by water. By water, the numbers may have no trees and be wrong.
+        let by_water = self.fits[i][Food::ShorePlants as usize] > 0.0;
+        let is_out_of_reach = |food: usize| food == Food::Bark as usize && !by_water;
         let kcal = |feeds: Foods| {
             std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { plant_kcal(feeds[food]) })
         };
@@ -208,7 +211,19 @@ mod tests {
         };
         assert!((gives(20.0) + 0.4).abs() < 0.01, "that much was cut");
         assert!((gives(80.0) - 0.2).abs() < 0.01, "that much grew");
-        assert!((gives(0.0) + 0.6).abs() < 0.01 && (gives(200.0) - 0.3).abs() < 0.01, "there's no more than all of it");
+        assert!((gives(0.0) + 0.6).abs() < 0.01 && (gives(200.0) - 0.4).abs() < 0.01, "it bears no more than 100");
+    }
+
+    #[test]
+    fn all_thats_eaten_is_gone_where_land_is_richer_than_the_numbers_have_it() {
+        let mut world = world(0.7, &[POS]);
+        let before = world.whole(0).has[GRASS];
+        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks / plant_kcal(1.0));
+        for stands in [5.0, 2.0] {
+            world.read_chunk(POS, all(stands), || all(5.0));
+        }
+        world.unload(POS, []);
+        assert!(((before - world.all[0].has[GRASS]) / most(GRASS) - 3.0).abs() < 0.01);
     }
 
     #[test]
@@ -261,12 +276,16 @@ mod tests {
     #[test]
     fn bark_only_counts_by_water() {
         const BARK: usize = Food::Bark as usize;
-        let mut dry = [1.0; FOOD];
-        dry[BARK] = 0.0;
-        let mut world = Regions::of(Ways::all_land(), vec![dry; (CHUNKS * CHUNKS) as usize]);
-        world.load(POS, |_| false);
-        see(&mut world, POS, 100.0);
-        assert!(world.food_of((0, true), BARK) == (0.0, 0.0) && world.food_of((0, true), GRASS).1 > 0.0);
+        for by_water in [0.0, 1.0] {
+            // The numbers have no trees there either way.
+            let mut fits = [1.0; FOOD];
+            (fits[BARK], fits[Food::ShorePlants as usize]) = (0.0, by_water);
+            let mut world = Regions::of(Ways::all_land(), vec![fits; (CHUNKS * CHUNKS) as usize]);
+            world.load(POS, |_| false);
+            see(&mut world, POS, 100.0);
+            assert_eq!(world.food_of((0, true), BARK).1 > 0.0, by_water > 0.0);
+            assert!(world.food_of((0, true), GRASS).1 > 0.0);
+        }
     }
 
     #[test]

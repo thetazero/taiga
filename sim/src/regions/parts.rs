@@ -116,7 +116,7 @@ impl Regions {
                     let (all, left) = sight.there(food);
                     (from[food], from_has[food]) = ((from[food] - all).max(0.0), (from_has[food] - left).max(0.0));
                     to[food] += sight.full[food];
-                    to_has[food] += sight.gives_back(food);
+                    to_has[food] = (to_has[food] + sight.gives_back(food)).clamp(0.0, to[food]);
                     continue;
                 }
                 let share = if is_last { 1.0 } else { (grows[food] / from[food].max(f32::MIN_POSITIVE)).min(1.0) };

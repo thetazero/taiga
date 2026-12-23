@@ -38,6 +38,7 @@ fn left(saved: &[(usize, &SavedRegion)], food: usize) -> (Option<f32>, Option<f3
 
 impl Regions {
     /// How much of each food is left in the loaded part of a region if it unloads now, 0 to 1. If there's none, that's empty.
+    /// For real plants, it can be less than 0 or over 1: see `Sight::gives_back`.
     pub(super) fn shares_to_save(&self, region: usize) -> Vec<f32> {
         let Some(here) = self.loaded.get(&region) else { return Vec::new() };
         let mut shares = here.shares();

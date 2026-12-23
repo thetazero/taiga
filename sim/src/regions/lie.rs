@@ -6,7 +6,7 @@
 
 use super::kinds::{FOOD, Food};
 use super::{beside, chunk, most, pieces};
-use crate::chunk::SIZE;
+use crate::chunk::{ChunkPos, SIZE};
 use crate::feeding::plant_kcal;
 use crate::forage::{Plant, borne_on_new_land};
 use crate::hash::HashMap;
@@ -29,6 +29,8 @@ const SEA: usize = 5000;
 const EVERY: i32 = 4;
 /// In how many columns, each way, it's looked at which plants grow there.
 const LOOKS: i32 = 4;
+/// The same where all of those are in water, though something can walk there: it's a small island, or a bit of shore.
+const LOOKS_CLOSER: i32 = 16;
 /// Those plants, which are all that are seen but for those in caves.
 const GROW: [Food; 4] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries];
 /// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
@@ -71,7 +73,7 @@ impl Survey {
         let n = (CHUNKS / EVERY) as usize;
         let look = |p: glam::IVec2| {
             let lie = generate::glimpse(land.seed, p.x, p.y);
-            let plants = plants_around(land.seed, p);
+            let plants = plants_around(land.seed, p, &ways);
             Spot { height: lie.height, wooded: lie.wooded, grassy: lie.top.is_grassy(), wet: lie.is_wet(), plants }
         };
         let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
@@ -113,17 +115,28 @@ impl Survey {
 
 /// How much of each of `GROW` there is per chunk on the land in the square around a place that stands for it. Where some of that
 /// is water, the rest is like the land.
-fn plants_around(seed: u32, middle: glam::IVec2) -> [f32; GROW.len()] {
+fn plants_around(seed: u32, middle: glam::IVec2, ways: &Ways) -> [f32; GROW.len()] {
+    let has_land = || {
+        let at = |i: i32| (2 * i + 1 - EVERY) * SIZE / 2;
+        let mut chunks = (0..EVERY).flat_map(|x| (0..EVERY).map(move |z| (at(x), at(z))));
+        chunks.any(|(x, z)| ways.can_walk(ChunkPos::of_block(middle.x + x, middle.y + z)))
+    };
+    let look = |looks| plants_seen(seed, middle, looks);
+    look(LOOKS).or_else(|| has_land().then(|| look(LOOKS_CLOSER)).flatten()).unwrap_or_default()
+}
+
+/// The same from so many columns each way. It's `None` if all of them are in water.
+fn plants_seen(seed: u32, middle: glam::IVec2, looks: i32) -> Option<[f32; GROW.len()]> {
     let wide = EVERY * SIZE;
-    let at = |i: i32| (2 * i + 1 - LOOKS) * wide / LOOKS / 2;
-    let columns = (0..LOOKS).flat_map(|x| (0..LOOKS).map(move |z| (at(x), at(z))));
+    let at = |i: i32| (2 * i + 1 - looks) * wide / looks / 2;
+    let columns = (0..looks).flat_map(|x| (0..looks).map(move |z| (at(x), at(z))));
     let some = columns.filter_map(|(x, z)| borne_on_new_land(seed, middle.x + x, middle.y + z));
     let (mut all, mut count) = ([0.0; GROW.len()], 0.0);
     for column in some {
         all.iter_mut().zip(GROW).for_each(|(sum, food)| *sum += column[food as usize]);
         count += 1.0;
     }
-    all.map(|sum| sum * (SIZE * SIZE) as f32 / f32::max(count, 1.0))
+    (count > 0.0).then(|| all.map(|sum| sum * (SIZE * SIZE) as f32 / count))
 }
 
 /// What a few places are like, to know if land is still generated in the same way.
@@ -292,6 +305,23 @@ mod tests {
             assert!((kcal(7, food) / plant_kcal(feeds) - 1.0).abs() < 1e-3, "{food:?}");
         }
         assert!(kcal(7, Food::Bark) == 0.0 && kcal(8, Food::Fungi) == 0.0, "there's no water, nor another cave");
+    }
+
+    #[test]
+    fn plants_on_small_islands_are_found_where_something_can_walk() {
+        let wide = EVERY * SIZE;
+        let mut squares = (0..3000).map(|i| glam::IVec2::new(i % 60 - 30, i / 60 - 25) * wide);
+        let island = squares.find_map(|at| {
+            let some = plants_seen(1, at, LOOKS).is_none().then(|| plants_seen(1, at, LOOKS_CLOSER)).flatten()?;
+            (some[0] > 0.0).then_some((at, some))
+        });
+        let (at, plants) = island.expect("there's one");
+        let mut ways = Ways::all_land();
+        assert_eq!(plants_around(1, at, &ways), plants);
+        for (x, z) in (-EVERY..EVERY).flat_map(|x| (-EVERY..EVERY).map(move |z| (x, z))) {
+            ways.set(ChunkPos::of_block(at.x + x * SIZE, at.y + z * SIZE), false, true);
+        }
+        assert_eq!(plants_around(1, at, &ways), [0.0; GROW.len()]);
     }
 
     #[test]
