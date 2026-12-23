@@ -1195,25 +1195,29 @@ mod tests {
 
     #[test]
     fn whats_drawn_stands_still_while_paused_and_goes_on_from_there() {
-        let mut played = Played::new(0.0);
+        let mut party = Party::new(made::sim(1, 2));
+        party.all[0].input = WALK;
         let mut times = Vec::new();
         // The time that rain and snow are drawn at, too.
-        let mut frames = |played: &mut Played, count: usize, paused: bool| {
+        let mut frames = |party: &mut Party, count: usize, paused: bool| {
+            party.all[0].paused = paused;
             for _ in 0..count {
-                played.frame(1.0 / 144.0, WALK, paused);
-                times.push(played.client.time + f64::from(played.client.between() * TICK));
+                party.frame(1.0 / 144.0);
+                let client = &party.all[0].client;
+                times.push(client.time + f64::from(client.between() * TICK));
             }
         };
-        frames(&mut played, 300, false);
-        frames(&mut played, 100, true);
-        frames(&mut played, 100, false);
+        frames(&mut party, 300, false);
+        frames(&mut party, 100, true);
+        frames(&mut party, 100, false);
+        let drawn = &party.all[0].drawn;
         // It takes a moment until the server knows.
         let still = 310..400;
         assert!(times[still.clone()].iter().all(|&time| time == times[310]));
-        assert!(played.drawn[still].iter().all(|drawn| drawn.1 == played.drawn[310].1));
+        assert!(drawn[still].iter().all(|&at| at == drawn[310]));
         assert!(times[499] > times[399] + 0.5);
         for i in 290..499 {
-            let (passed, went) = (times[i + 1] - times[i], played.drawn[i + 1].1 - played.drawn[i].1);
+            let (passed, went) = (times[i + 1] - times[i], drawn[i].z - drawn[i + 1].z);
             assert!((-1e-6..1.5 * f64::from(TICK)).contains(&passed), "{passed} s at frame {i}");
             assert!((-1e-3..0.15).contains(&went), "{went} blocks at frame {i}");
         }
