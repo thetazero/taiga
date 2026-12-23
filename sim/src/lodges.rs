@@ -58,9 +58,10 @@ const OUTSIDE: i32 = 6;
 /// How fast beavers swim through it, and when they're scared.
 const SWIMS: f32 = 1.8;
 const DARTS: f32 = 4.0;
-/// After how many seconds on land a beaver splashes as it goes into the water, and for how many it swims out then before it
-/// slaps.
+/// After how many seconds on land a beaver splashes as it goes into the water.
 const DRIES: f32 = 1.0;
+/// For how many it swims then before it slaps.
+const SWIMS_OUT: f32 = 1.0;
 /// As fast as this, in blocks per second, it splashes as loudly as it can. And how loud it is at least, of that.
 const SPLASHES: f32 = 6.5;
 const SLIPS_IN: f32 = 0.4;
@@ -865,16 +866,14 @@ impl Sim {
         }
         if self.tick_den(animal) {
             animal.felling = None;
-            animal.dry = 0.0;
+            animal.dip = Dip { ashore: 0.0, swum: SWIMS_OUT };
             return;
         }
         let swims = self.world.at((animal.pos + Vec3::Y * 0.3).floor().as_ivec3()).is_some_and(Block::is_water);
-        let splashes;
-        (animal.dry, splashes) = dries(animal.dry, swims);
-        if splashes {
+        if animal.dip.tick(swims) {
             self.make_noise_as_loud(Sound::Splash, animal.pos, splash_loudness(animal.velocity.length()));
         }
-        self.alarm(animal, Sound::Slap, swims && animal.dry <= 0.0);
+        self.alarm(animal, Sound::Slap, swims && animal.dip.swum >= SWIMS_OUT);
         let home = self.animals.ecology.lodges.home(animal.pos.xz());
         if let Some(i) = home
             && let Some(wanted) = self.go_home(animal, i)
@@ -1047,10 +1046,27 @@ impl Kind {
     }
 }
 
-/// How dry a beaver is a tick later, and whether it splashes: not each time that it bobs up at the shore.
-fn dries(dry: f32, swims: bool) -> (f32, bool) {
-    let by = if swims { -TICK } else { TICK };
-    ((dry + by).clamp(0.0, DRIES), swims && dry >= DRIES)
+/// How long a beaver has been in or out of the water.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct Dip {
+    /// Seconds on land since it last swam.
+    ashore: f32,
+    /// Seconds that it swam since it last splashed.
+    swum: f32,
+}
+
+impl Dip {
+    /// Returns whether it splashes: not each time that it bobs up at the shore.
+    fn tick(&mut self, swims: bool) -> bool {
+        if !swims {
+            self.ashore += TICK;
+            return false;
+        }
+        let splashes = self.ashore >= DRIES;
+        self.swum = if splashes { 0.0 } else { self.swum + TICK };
+        self.ashore = 0.0;
+        splashes
+    }
 }
 
 /// How loud a beaver is that goes into the water this fast, up to 1.
@@ -1066,22 +1082,22 @@ mod tests {
 
     #[test]
     fn a_beaver_splashes_once_as_it_goes_in_and_slaps_only_farther_out() {
-        let ticks = |mut dry: f32, swims: bool, count: usize| {
-            let mut splashes = 0;
-            for _ in 0..count {
-                let splashed;
-                (dry, splashed) = dries(dry, swims);
-                splashes += usize::from(splashed);
-            }
-            (dry, splashes)
+        let mut dip = Dip::default();
+        let mut splashes = |swims: bool, ticks: usize| {
+            let count = (0..ticks).filter(|_| dip.tick(swims)).count();
+            (count, dip.swum >= SWIMS_OUT)
         };
-        let second = (DRIES / TICK) as usize;
-        assert_eq!(ticks(0.0, false, second * 2), (DRIES, 0));
-        let (dry, splashes) = ticks(DRIES, true, second / 2);
-        assert!(dry > 0.0 && splashes == 1);
-        assert_eq!(ticks(dry, true, second), (0.0, 0));
-        // It only bobbed up.
-        assert_eq!(ticks(ticks(0.0, false, second / 4).0, true, second).1, 0);
+        let second = (1.0 / TICK).ceil() as usize + 1;
+        assert_eq!(splashes(false, second).0, 0);
+        assert_eq!(splashes(true, 1), (1, false));
+        // It only bobs up, right after it splashed too.
+        for _ in 0..5 {
+            assert_eq!(splashes(false, 1).0 + splashes(true, 1).0, 0);
+        }
+        assert_eq!(splashes(false, second / 2).0 + splashes(true, 1).0, 0);
+        assert_eq!(splashes(true, second), (0, true));
+        assert_eq!(splashes(false, second).0, 0);
+        assert_eq!(splashes(true, 1), (1, false));
         assert!(splash_loudness(0.5) < splash_loudness(3.0) && splash_loudness(9.0) == 1.0);
     }
 
