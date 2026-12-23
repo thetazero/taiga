@@ -115,8 +115,6 @@ pub(crate) struct Forage {
     pub stripped: ByChunk<PlaceSet<IVec3>>,
     /// Bushes under roofs.
     pub roofed: HashMap<ChunkPos, Vec<IVec3>>,
-    /// Chunks that caught up, whose bees' nests have yet to: see `Sim::rob_nests`.
-    pub fresh: Vec<ChunkPos>,
 }
 
 impl Forage {
@@ -136,7 +134,6 @@ impl ChunkListener for Forage {
         if gone(events).next().is_none() {
             return;
         }
-        self.fresh.retain(|pos| gone(events).all(|(gone, _)| gone != *pos));
         let kept: [&mut dyn ChunkListener; 4] =
             [&mut self.plants, &mut self.trees, &mut self.stripped, &mut self.roofed];
         kept.into_iter().for_each(|kept| kept.hear(events));
@@ -367,7 +364,6 @@ impl World {
     /// What animals ate far away is missing in a chunk that was just loaded. The same plants go each time, so those that are
     /// missing already count.
     pub(crate) fn eat_shares(&mut self, pos: ChunkPos) {
-        self.forage.fresh.push(pos);
         let Some(&(plants, trees)) = self.forage.shares.get(&pos) else { return };
         // Moss is only found once what stood on it is gone.
         for _ in 0..2 {

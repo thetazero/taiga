@@ -205,7 +205,7 @@ impl Populations {
         near.map(|pos| (pos, (Plant::ALL.map(|p| eaten(pos, Some(p))), eaten(pos, None)))).collect()
     }
 
-    /// How much animals left of the honey in the nests of a chunk that just loaded, 0 to 1.
+    /// How much animals left of the honey in the nests of a chunk where none were found yet, 0 to 1.
     pub(crate) fn honey_left(&self, pos: ChunkPos) -> f32 {
         let time = self.time.unwrap_or(0.0);
         self.regions.as_ref().map_or(1.0, |regions| regions.left_as_it_loads(pos, Food::Honey, time))
@@ -391,6 +391,9 @@ impl Sim {
             self.populations.passed = self.populations.time;
             self.fare(passed);
         }
+        if passed {
+            self.rob_nests();
+        }
         let weather = self.weather();
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
@@ -561,7 +564,7 @@ mod tests {
             }
         }
         // Land is only read once nests were looked for.
-        (0..3).for_each(|_| sim.find_hives());
+        while sim.find_hives() {}
         sim.tick_numbers();
     }
 
@@ -699,36 +702,42 @@ mod tests {
     }
 
     #[test]
-    fn honey_that_was_eaten_is_gone_both_from_nests_and_from_the_numbers() {
+    fn honey_is_only_missing_from_a_nest_and_the_numbers_if_someone_ate_it() {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 1.5 * DAY;
         let x = sim.player.pos.x.raw();
         let here = chunk_of(sim.player.pos.xz());
         let mut regions = GOOD_LAND.clone();
-        let there = regions.food_at(here, Food::Honey);
-        // Bears far away ate most of it.
-        regions.eaten(here, Food::Honey, 0.75 * there);
+        regions.at(here, false).unwrap().set_count(number(Kind::Bear).unwrap(), 5000.0);
         sim.populations.set(regions, &sim.world.chunks);
+        // Fuller than the numbers have it.
         let nest = IVec3::new(here.x * SIZE + 3, 70, here.z * SIZE + 3);
-        sim.hives = vec![Hive::new(nest, IVec3::X, 20.0)];
-        let read = |sim: &mut Sim| {
+        sim.hives = vec![Hive::new(nest, IVec3::X, 25.0)];
+        let read = |sim: &mut Sim| sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
+        let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Honey);
+        let bears_eat = |sim: &mut Sim| {
+            let regions = sim.populations.regions_mut().unwrap();
+            let passed = regions.next_step(Weather::new(1, 1.5 * DAY)).work_out();
+            regions.pass_step(&passed);
             sim.rob_nests();
-            sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
         };
         go(&mut sim, x);
         read(&mut sim);
-        let honey = sim.hives[0].honey;
-        assert!(honey > 5.0 && honey < 8.0, "about a quarter is left in the nest, too: {honey}");
-        // The numbers know what's really there after that.
+        bears_eat(&mut sim);
+        assert_eq!(sim.hives[0].honey, 25.0, "those are far away, and it's loaded");
         go(&mut sim, x + 2000.0);
-        let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Honey);
         let before = has(&sim);
         go(&mut sim, x);
         read(&mut sim);
+        assert_eq!(sim.hives[0].honey, 25.0, "nobody took any");
         sim.hives[0].honey -= 5.0;
+        read(&mut sim);
         go(&mut sim, x + 2000.0);
         let missing = (before - has(&sim)) / crate::Item::Honey.feeds();
         assert!((missing - 5.0).abs() < 0.1, "5 combs: {missing}");
+        bears_eat(&mut sim);
+        let (left, robbed) = (sim.hives[0].honey / 20.0, sim.populations.regions().unwrap().robbed(here));
+        assert!(robbed > 0.001 && (1.0 - robbed - left).abs() < 1e-3, "{robbed} was eaten, and {left} is left");
     }
 
     #[test]
