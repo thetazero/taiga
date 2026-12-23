@@ -443,11 +443,7 @@ impl Sim {
                 .animals
                 .burrows
                 .iter()
-                .map(|b| Burrow {
-                    kind: b.kind.name().into(),
-                    way: b.way.clone(),
-                    dug: b.dug.iter().map(|(at, was)| Dug { at: *at, was: was.name().into() }).collect(),
-                })
+                .map(|b| Burrow { kind: b.kind.name().into(), way: b.way.clone(), cave: Some(b.cave) })
                 .collect(),
             areas: ecology.known.iter().map(|pos| Area { at: pos.saved() }).collect(),
             lodges: ecology
@@ -714,10 +710,10 @@ impl Sim {
             }
             self.animals.ecology.dragons.push(animal);
         }
-        for b in &state.burrows {
+        for b in state.burrows.iter().filter(|b| !b.way.is_empty()) {
             let Some(kind) = known(Kind::named(&b.kind), &b.kind, unclear) else { continue };
             let mut burrow = crate::burrows::Burrow::new(kind, b.way.clone());
-            burrow.dug.extend(b.dug.iter().filter_map(|d| Some((d.at, known(Block::named(&d.was), &d.was, unclear)?))));
+            burrow.cave = b.cave.unwrap_or(kind == Kind::Bear);
             self.animals.burrows.push(burrow);
         }
         let ecology = &mut self.animals.ecology;
@@ -1151,7 +1147,7 @@ mod tests {
             // `regions::kept` tests them.
             numbers: None,
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
-            burrows: vec![Burrow { kind: n("rat"), way: vec![at], dug: vec![Dug { at, was: n("dirt") }] }],
+            burrows: vec![Burrow { kind: n("rat"), way: vec![at], cave: Some(false) }],
             areas: vec![Area { at: (0, 0) }],
             lodges: vec![Lodge { middle: at + IVec3::X * 500, out, pile: 2.0, felled: vec![at.truncate()] }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
