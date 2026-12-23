@@ -168,11 +168,6 @@ impl Populations {
         }
     }
 
-    /// How many more of a kind there'd be in a day somewhere for each there is, once that's known.
-    pub(crate) fn grows(&self, at: Flat, kind: Kind) -> Option<f32> {
-        self.regions.as_ref()?.grows(&self.fares, kind, at)
-    }
-
     /// Look at what grows on loaded land: see `regions::reading`.
     pub(crate) fn read_plants(&mut self, world: &World) {
         let Some(regions) = &mut self.regions else { return };
@@ -594,7 +589,7 @@ mod tests {
         sim.animals.ecology.nests.extend(nests);
         let hatching = sim.animals.ecology.nests.iter_mut().find(|n| n.birds() > 0).unwrap();
         hatching.eggs.pop();
-        let new = Newborn { kind: Kind::Jay, pos: hatching.pos, life: Life { age: 0.0, ..Life::default() } };
+        let new = Newborn { kind: Kind::Jay, pos: hatching.pos, life: Life::born(0, false), bed: None };
         sim.bear(&new);
         assert!((all(&sim) - 3000.0).abs() < 0.01, "{}", all(&sim));
 
@@ -944,14 +939,15 @@ mod tests {
     /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
     /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
-    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave.
+    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With `EACH=1`
+    /// it also has a line for each kind: the day, how many there are, and how many `around`. With `CAVE=1` it's around the nearest cave.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
         let env = |name: &str| std::env::var(name).ok();
         let number_of = |name: &str, or: f32| env(name).and_then(|v| v.parse().ok()).unwrap_or(or);
         let (days, radius) = (number_of("DAYS", 2.0), number_of("RADIUS", 10.0) as i32);
-        let is_alone = number_of("ALONE", 0.0) > 0.0;
+        let (is_alone, each) = (number_of("ALONE", 0.0) > 0.0, number_of("EACH", 0.0) > 0.0);
         let (mut sim, regions) = match env("WORLD") {
             Some(path) => {
                 let path = std::path::PathBuf::from(path);
@@ -1056,6 +1052,10 @@ mod tests {
                     regions.left_beside(Food::Berries),
                     start.elapsed().as_secs_f32() * 1000.0 / step.max(1) as f32
                 );
+                for kind in Kind::ALL.into_iter().filter(|k| each && is_number(*k)) {
+                    let around = would_be(&sim, regions, kind);
+                    println!("each {:.2},{},{:.1},{around:.1}", sim.time / DAY, kind.name(), real(&sim, kind));
+                }
             }
             sim.vitals = Default::default();
             if is_alone {

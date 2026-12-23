@@ -811,7 +811,15 @@ impl Animal {
             dead_for: time(*dead_for),
             health: fine(*health),
             food: fine(*food),
-            life: Life { age: fine(*age), id: *id as u32, mother: *mother as u32, tame: is(3), milk: fine(*milk) },
+            life: Life {
+                age: fine(*age),
+                id: *id as u32,
+                mother: *mother as u32,
+                tame: is(3),
+                milk: fine(*milk),
+                // Only the server needs it.
+                rested: 0.0,
+            },
             asleep: is(0),
             hibernating: is(1),
             in_nest: is(2),
@@ -2469,10 +2477,10 @@ impl Sim {
             let chunks = &self.world.chunks;
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let left = |p: Flat, kind: Kind| self.populations.left(p, kind);
-            let grows = |p: Flat, kind: Kind| self.populations.grows(p, kind);
+            let beds = self.beds_for_young();
             let alone = self.animals.alone;
             let around =
-                Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, grows: &grows, alone };
+                Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, beds: &beds, alone };
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
@@ -2500,7 +2508,7 @@ impl Sim {
 
     /// Put one that was just born into its nest, or by its mother.
     pub(crate) fn bear(&mut self, new: &Newborn) {
-        let Newborn { kind, pos, life } = *new;
+        let Newborn { kind, pos, life, bed } = *new;
         let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == life.mother && !a.is_dead();
         let mother = self.animals.all.iter().find(is_mother);
         let mut young = if let Some(at) = self.in_nest(new) {
@@ -2534,7 +2542,7 @@ impl Sim {
             };
             Animal::at(kind, at)
         };
-        young.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
+        (young.yaw, young.bed) = (self.animals.random.between(0.0, std::f32::consts::TAU), bed);
         (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
         if !life.tame {
             let why = if kind.nests().is_some() { Why::Hatched } else { Why::Born };

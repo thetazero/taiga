@@ -79,12 +79,12 @@ fn eats(species: &Species) -> String {
 
 fn young(species: &Species) -> String {
     let y = &species.young;
-    if y.a_day == 0.0 {
+    if y.every == 0.0 {
         return "none".into();
     }
     let what = match y.eggs {
-        Eggs::Nest(_) => "eggs ",
-        Eggs::None | Eggs::Faked => "",
+        Eggs::Nest(_) => "an egg",
+        Eggs::None | Eggs::Faked => "one",
     };
     let nest = match y.eggs {
         Eggs::Nest(Site::Ground) => "; nests on the ground",
@@ -95,7 +95,7 @@ fn young(species: &Species) -> String {
         Eggs::None | Eggs::Faked => "",
     };
     let (fat, costs) = (y.fat * 100.0, y.costs * 100.0);
-    format!("{} {what}a day, if {fat:.0}% fat; each costs {costs:.0}%{nest}", y.a_day)
+    format!("{what} every {} days, if {fat:.0}% fat; each costs {costs:.0}%{nest}", y.every)
 }
 
 fn fakes(species: &Species) -> String {

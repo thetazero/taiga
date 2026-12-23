@@ -35,20 +35,27 @@ pub struct Life {
     pub tame: bool,
     /// How much milk it has to give, of the most it can: see `milk`.
     pub milk: f32,
+    /// For how many days it hasn't had young.
+    pub rested: f32,
 }
 
 impl Default for Life {
     fn default() -> Self {
-        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0 }
+        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0, rested: 0.0 }
     }
 }
 
 impl Life {
-    /// Of a grown animal that turned up here. They aren't all the same age.
+    /// Of a grown animal that turned up here. They aren't all the same age, nor all about to have young.
     pub(crate) fn grown(kind: Kind, at: Flat) -> Self {
         let share = at.luck(0xA6E);
         let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * share;
-        Self { age, ..Self::default() }
+        Self { age, rested: at.luck(0x4E57) * kind.species().young.every, ..Self::default() }
+    }
+
+    /// Of one that was just born, or hatched.
+    pub(crate) fn born(mother: u32, tame: bool) -> Self {
+        Self { age: 0.0, mother, tame, ..Self::default() }
     }
 
     pub fn is_young(&self) -> bool {
@@ -94,6 +101,19 @@ impl Life {
 }
 
 impl Animal {
+    /// Whether it has young now, or lays an egg: if it's fat enough, and hasn't for a while.
+    pub(crate) fn may_have_young(&self) -> bool {
+        let young = &self.kind.species().young;
+        let is_ready = self.food >= young.fat && self.life.rested >= young.every;
+        is_ready && self.life.may_breed(self.kind) && !self.hibernating && !self.is_dead()
+    }
+
+    /// It just had one.
+    pub(crate) fn had_young(&mut self) {
+        self.food = (self.food - self.kind.species().young.costs).max(0.0);
+        self.life.rested = 0.0;
+    }
+
     pub fn is_young(&self) -> bool {
         self.life.is_young()
     }

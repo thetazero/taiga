@@ -162,8 +162,8 @@ fn winters(
             .all
             .push(Animal::at(kind, at + Vec3::new((i % 3) as f32 * 0.4 - 0.4, 0.0, (i / 3 % 3) as f32 * 0.4)));
         tame(&mut sim.animals.all[i]);
-        // Hungry, but fat enough to lay.
-        sim.animals.all[i].food = 0.72;
+        // Hungry, but fat enough to lay, and it hasn't for long.
+        (sim.animals.all[i].food, sim.animals.all[i].life.rested) = (0.72, 100.0);
     }
     sim.animals.spawning = true;
     sim.player.pos += Vec3::new(0.0, 0.0, 10.0);
@@ -184,11 +184,10 @@ fn winters(
 
 #[test]
 fn geese_stay_in_a_warm_shed_and_give_eggs_and_feathers() {
-    // Each lays about an egg a day, so with this many, it doesn't take long.
     let (lives, left, sim, feet) =
-        winters(Kind::Goose, true, 27, 1.0, |sim, feet| nest(sim, feet).is_some() && fodder(sim) < 60);
+        winters(Kind::Goose, true, 3, 1.0, |sim, feet| nest(sim, feet).is_some() && fodder(sim) < 60);
     assert!(lives && left < 60, "{left}");
-    assert_eq!(sim.animals.all.iter().filter(|a| a.life.tame).count(), 27);
+    assert_eq!(sim.animals.all.iter().filter(|a| a.life.tame).count(), 3);
     let (nest, eggs) = nest(&sim, feet).expect("there's an egg");
     // From right above it, which is in the shed.
     let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();
@@ -206,10 +205,14 @@ fn a_tame_goose_sits_on_eggs_that_nobody_takes_until_they_hatch() {
     let (mut sim, feet) = with(Kind::Goose, MIDWINTER, 0.0);
     shelter(&mut sim, feet, Item::Fiber);
     let goose = &mut sim.animals.all[0];
-    goose.pos = Point::from(feet.as_vec3() + Vec3::new(1.5, 0.01, -0.5));
+    goose.pos = Point::from(feet.as_vec3() + Vec3::new(-0.5, 0.01, 0.5));
     tame(goose);
     goose.life.id = 900_000;
     let place = feet - IVec3::X;
+    // Its own bed, and two for the goslings.
+    for bed in [place, place - IVec3::Z, feet - IVec3::Z] {
+        sim.world.set(bed, Block::SmallBed);
+    }
     let mut nest = Nest::new(Kind::Goose, 0, (place.as_vec3().xz() + 0.5).into());
     // It takes longer than it's warm for without her.
     let egg = Egg { tame: true, ..Egg::warmed(HATCHES - 180.0) };

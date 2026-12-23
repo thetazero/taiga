@@ -1,6 +1,7 @@
 //! Birds' nests, and the chicks in them. Nests and eggs are part of the populations in `ecology`: a bird that's fat
 //! enough lays an egg, and if it's kept warm and nobody takes it, it hatches. A bird of its kind that sits on it keeps it
-//! warm, whichever that is, and so does a warm room. One that got too cold never hatches, and goes bad.
+//! warm, whichever that is, and so does a warm room. One that got too cold never hatches, and goes bad. One that a tame goose
+//! laid only hatches once there's a free bed near for the gosling: see `beds`.
 //!
 //! Until a nest has its place, nobody is seen to sit in it: its eggs are warm if any of their kind live around them.
 //!

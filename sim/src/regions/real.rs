@@ -92,6 +92,12 @@ pub fn needs(kind: Kind) -> f32 {
     number(kind).map_or(if kind == Kind::IceDragon { DRAGON_NEEDS } else { 0.0 }, of)
 }
 
+/// By how much a kind grows in a day at most, for each there is.
+#[cfg(test)]
+pub(crate) fn grows_at_most(kind: Kind) -> f32 {
+    number(kind).map_or(0.0, |k| KINDS[k].grows)
+}
+
 /// How many kcal something is that feeds a kind this much, counted like `Item::feeds`. What it needs in a day is as much in
 /// both. Not for those that only hunt.
 pub fn kcal(kind: Kind, feeds: f32) -> f32 {

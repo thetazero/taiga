@@ -6,8 +6,9 @@
 //!   very hungry, everyone sees that, and it goes back to the nearest crate with some, however far that is.
 //! - It doesn't know where to shelter from the cold, but for the bed that it has, if someone made one: see `beds`.
 //! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter. Each
-//!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones: see
-//!   `nests`.
+//!   takes as much out of it as out of a wild one, and it lays no more often. It sits on them, and those that nobody takes
+//!   hatch into tame ones, once there's a free bed for each: see `nests`.
+//! - A deer has young like a wild one, but only if there's a free bed for it near.
 //! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
 //!   and otherwise stands and waits with it.
 //! - A deer that's fed gives milk while it has young: see `milk`.
@@ -26,7 +27,7 @@ use crate::places::same;
 use crate::senses::Creature;
 use crate::sleds::Puller;
 use crate::tally::Why;
-use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK, TICK_RATE};
+use crate::{Block, Flat, Item, Point, Sim, Sound, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
 /// Someone who holds out something to eat is followed from this near, until this near, and how fast, in blocks.
@@ -43,8 +44,6 @@ const EATS_FROM: f32 = 1.5;
 const GOES_BACK: f32 = 0.5;
 /// For how many ticks it eats what grows where it is after it can't get any closer to that.
 const GIVES_UP: u32 = 30 * TICK_RATE as u32;
-/// About how many days it is from one egg of a goose that's fed to the next.
-const EGGS: f32 = 1.0;
 /// It makes another nest once it's this far from the one it has, in blocks.
 pub(crate) const NEST_LEFT: f32 = 16.0;
 /// How many seconds it is between its calls.
@@ -80,11 +79,6 @@ impl Animal {
     /// Whether it can be harnessed to a sled.
     fn can_pull(&self) -> bool {
         self.kind == Kind::Deer && self.life.tame && !self.is_young()
-    }
-
-    /// How likely a tame goose is to lay an egg within this many days, which are few. It has to be as fat as a wild one.
-    fn lays(&self, days: f32) -> f32 {
-        if self.is_young() || self.food < self.kind.species().young.fat { 0.0 } else { days / EGGS }
     }
 }
 
@@ -248,8 +242,7 @@ impl Sim {
 
     /// Tame geese stay on land, and for the winter, and lay all year.
     pub(crate) fn tick_tame_goose(&mut self, goose: &mut Animal, threats: &[Creature]) {
-        let chance = goose.lays(TICK / DAY as f32);
-        if chance > 0.0 && self.animals.random.next() < chance && self.is_home_loaded(goose) {
+        if goose.may_have_young() && self.is_home_loaded(goose) {
             self.lay(goose);
         }
         if !goose.asleep && !goose.is_tired(self.hour()) {
@@ -271,7 +264,7 @@ impl Sim {
             None => self.lay_in_nest(goose),
         };
         if laid {
-            goose.food = (goose.food - goose.kind.species().young.costs).max(0.0);
+            goose.had_young();
         }
     }
 
@@ -306,8 +299,10 @@ impl Sim {
     /// Returns whether it did.
     fn lay_in_nest(&mut self, goose: &mut Animal) -> bool {
         let p = (goose.pos + Vec3::Y * 0.1).floor().as_ivec3();
-        let fits = self.world.at(p) == Some(Block::Air) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level);
+        let is_free = self.world.at(p) == Some(Block::Air) && self.world.at(p - IVec3::Y).is_some_and(Block::is_level);
         let ecology = &mut self.animals.ecology;
+        // Another's may be there already that isn't shown yet.
+        let fits = is_free && !ecology.nests.iter().any(|n| n.place.is_some_and(|place| same(place, p)));
         ecology.name(&mut goose.life);
         let old = ecology.nests.iter().position(|n| n.mother == goose.life.id);
         let is_near = |n: &Nest| n.place.is_some_and(|p| goose.pos.distance(p.as_vec3() + 0.5) < NEST_LEFT);
@@ -399,13 +394,16 @@ mod tests {
     }
 
     #[test]
-    fn grown_geese_that_are_fed_lay_an_egg_a_day() {
-        let (_, mut goose) = with(Kind::Goose, 0.75);
-        assert_eq!(goose.lays(0.01), 0.01);
-        goose.food = 0.65;
-        assert_eq!(goose.lays(0.01), 0.0, "it's hungry");
-        (goose.food, goose.life.age) = (0.75, 0.0);
-        assert_eq!(goose.lays(0.01), 0.0, "it's young");
+    fn grown_geese_that_are_fed_lay_now_and_then() {
+        let every = Kind::Goose.species().young.every;
+        let old = Life::default().age;
+        for (food, age, rested, lays) in
+            [(0.75, old, every, true), (0.65, old, every, false), (0.75, 0.0, every, false), (0.75, old, 0.0, false)]
+        {
+            let (_, mut goose) = with(Kind::Goose, food);
+            (goose.life.age, goose.life.rested) = (age, rested);
+            assert_eq!(goose.may_have_young(), lays, "{food} {age} {rested}");
+        }
     }
 
     #[test]
@@ -422,6 +420,16 @@ mod tests {
         goose.food = 0.8;
         sim.lay(&mut goose);
         assert_eq!((eggs(&sim), goose.food), (vec![usize::from(CLUTCH)], 0.8), "it's full");
+    }
+
+    #[test]
+    fn two_geese_dont_make_their_nests_in_the_same_place() {
+        let (mut sim, mut goose) = with(Kind::Goose, 0.8);
+        sim.animals.ecology.nests.clear();
+        let mut other = goose.clone();
+        sim.lay(&mut goose);
+        sim.lay(&mut other);
+        assert_eq!((sim.animals.ecology.nests.len(), other.food), (1, 0.8));
     }
 
     #[test]
@@ -457,7 +465,7 @@ mod tests {
         // She has gone off a bit since.
         goose.pos.x += 5.0;
         let life = Life { age: 0.0, id: 0, mother: goose.life.id, ..goose.life };
-        let chick = Newborn { kind: goose.kind, pos: goose.pos.xz(), life };
+        let chick = Newborn { kind: goose.kind, pos: goose.pos.xz(), life, bed: None };
         sim.animals.all = vec![goose];
         sim.bear(&chick);
         let chick = &sim.animals.all[1];
