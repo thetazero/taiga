@@ -598,6 +598,8 @@ pub(crate) fn temperature(
 
 impl Sim {
     pub(crate) fn spoil_food(&mut self, dt: f32) {
+        // What was in something that just broke isn't lost.
+        self.drop_broken();
         self.spoil_chests(dt);
         self.each(|sim| sim.inventory.spoil(sim.heat.air(), dt));
         let weather = self.weather();

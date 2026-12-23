@@ -1452,6 +1452,12 @@ impl Block {
         self.is_campfire() || self.rails().is_some() || self == Block::Rug || self.is_animal_bed() || self.is_trap()
     }
 
+    /// Whether something that needs a floor can be put on this one. A trap can't on loose snow, which gets lower: nothing
+    /// would get to the bait anymore.
+    pub(crate) fn lies_on(self, floor: Block) -> bool {
+        floor.is_level() && !(self.is_trap() && floor == Block::Snow)
+    }
+
     /// Whether it's made by cave spiders.
     pub fn is_spun(self) -> bool {
         matches!(self, Block::Web | Block::SpiderEggs)

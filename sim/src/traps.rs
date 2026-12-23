@@ -187,6 +187,34 @@ mod tests {
     }
 
     #[test]
+    fn bait_is_not_lost_with_the_trap() {
+        let dug: fn(&mut Sim, IVec3) = |sim, p| drop(sim.gather(p - IVec3::Y, Block::Dirt));
+        let washed_away: fn(&mut Sim, IVec3) = |sim, p| sim.world.set(p, Block::Water);
+        let loosened: fn(&mut Sim, IVec3) = |sim, p| sim.world.loosen(p);
+        for (how, goes) in [("dug", dug), ("washed away", washed_away), ("loosened", loosened)] {
+            let (mut sim, _, p) = by_trap(Kind::Rat, Item::Turnip);
+            goes(&mut sim, p);
+            sim.spoil_food(1.0);
+            sim.drop_broken();
+            assert!(!sim.world.at(p).is_some_and(Block::is_trap), "{how}");
+            for item in [Item::Turnip, Item::Block(Block::Trap)] {
+                let count: u32 = sim.drops.iter().filter(|d| d.item == item).map(|d| d.batch.count).sum();
+                assert_eq!(count, 1, "{item:?} {how}");
+            }
+        }
+    }
+
+    #[test]
+    fn traps_are_not_put_on_loose_snow() {
+        for (floor, holds) in
+            [(Block::Dirt, true), (Block::PackedSnow, true), (Block::Snow, false), (Block::Snow3, false)]
+        {
+            assert_eq!(Block::Trap.lies_on(floor), holds, "{floor:?}");
+        }
+        assert!(Block::Rug.lies_on(Block::Snow));
+    }
+
+    #[test]
     fn deep_snow_keeps_a_trap_from_falling() {
         let (mut sim, _, p) = by_trap(Kind::Rat, Item::Turnip);
         for (layers, tempts) in [(0, true), (SNOWED_IN - 1, true), (SNOWED_IN, false)] {
