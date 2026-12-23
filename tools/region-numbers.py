@@ -114,8 +114,8 @@ SCARCE = 0.35
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and
-# since then it's up to 0.02 more, as others live elsewhere: that little doesn't matter. Bears and
-# chipmunks hibernate, and use less then.
+# since then it's up to 0.02 more, as others live elsewhere: that little doesn't matter. Bears and chipmunks are so
+# low as they hibernate.
 BURNS = {
     "deer": 1.11, "hare": 1.18, "wolf": 1.1, "bear": 0.76, "beaver": 1.06, "rat": 1.22, "chipmunk": 0.68, "grouse": 1.18,
     "jay": 1.14, "great tit": 1.14, "warbler": 1.14, "chaffinch": 1.12, "robin": 1.12, "owl": 1.09, "eagle": 1.1,
