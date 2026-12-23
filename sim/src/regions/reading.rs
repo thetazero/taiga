@@ -76,7 +76,7 @@ impl Regions {
         let i = index(pos.x, pos.z);
         let Some(sight) = self.sights.get_mut(&i) else { return };
         // Nothing that lives on bark gets to trees that aren't by water. By water, the numbers may have no trees and be wrong.
-        let by_water = self.fits[i][Food::ShorePlants as usize] > 0.0;
+        let by_water = self.fits.at(i)[Food::ShorePlants as usize] > 0.0;
         let is_out_of_reach = |food: usize| food == Food::Bark as usize && !by_water;
         let in_reach = |all: Foods| std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { all[food] });
         let borne: Foods = sight.plants.as_ref().map_or_else(|| in_reach(borne()), |plants| plants.borne);
@@ -87,12 +87,14 @@ impl Regions {
             Some(plants) => plants.now = now,
             none => {
                 *none = Some(Plants { borne, first: now, now });
+                let mut fits = self.fits.at(i);
                 for food in seen() {
                     let share = if sight.full[food] > 0.0 { Some(sight.taken[food] / sight.full[food]) } else { None };
                     sight.taken[food] = share.map_or(now[food], |share| share * borne[food]);
                     sight.full[food] = borne[food];
-                    self.fits[i][food] = borne[food] / most(food);
+                    fits[food] = borne[food] / most(food);
                 }
+                self.fits.learn(i, fits);
             }
         }
     }
@@ -115,12 +117,13 @@ impl Regions {
         }
     }
 
-    /// How much there is of a food on the land of a chunk, in kcal: what really stands there if it's loaded, or else its share
+    /// How much there is of each food on the land of a chunk, in kcal: what really stands there if it's loaded, or else its share
     /// of what's left in its region.
-    pub(super) fn left_in(&self, i: usize, food: Food) -> f32 {
-        match self.sights.get(&i).filter(|_| food.is_seen()) {
+    pub(super) fn left_in(&self, i: usize) -> impl Fn(Food) -> f32 {
+        let (sight, fits) = (self.sights.get(&i), self.fits.at(i));
+        move |food| match sight.filter(|_| food.is_seen()) {
             Some(sight) => sight.there(food as usize).1,
-            None => self.fits[i][food as usize] * most(food as usize) * self.left(chunk(i), food).unwrap_or(0.0),
+            None => fits[food as usize] * most(food as usize) * self.left(chunk(i), food).unwrap_or(0.0),
         }
     }
 
@@ -158,6 +161,7 @@ mod tests {
     use super::*;
     use crate::chunk_manager::ChunkManager;
     use crate::regions::GOOD_LAND;
+    use crate::regions::lie::Fits;
     use crate::ways::Ways;
 
     const GRASS: usize = Food::Grass as usize;
@@ -293,7 +297,7 @@ mod tests {
     fn a_plant_is_worth_the_same_wherever_it_grows() {
         // However much the numbers have there.
         for fits in [0.1, 1.0] {
-            let mut world = Regions::of(Ways::all_land(), vec![[fits; FOOD]; (CHUNKS * CHUNKS) as usize]);
+            let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| [fits; FOOD]));
             world.load(POS, |_| false);
             let eats = |stands: f32, world: &mut Regions| {
                 world.read_chunk(POS, [stands; FOOD], || [6000.0; FOOD]);
@@ -338,7 +342,7 @@ mod tests {
             // The numbers have no trees there either way.
             let mut fits = [1.0; FOOD];
             (fits[BARK], fits[Food::ShorePlants as usize]) = (0.0, by_water);
-            let mut world = Regions::of(Ways::all_land(), vec![fits; (CHUNKS * CHUNKS) as usize]);
+            let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| fits));
             world.load(POS, |_| false);
             see(&mut world, POS, 100.0);
             assert_eq!(world.food_of((0, true), BARK).1 > 0.0, by_water > 0.0);
@@ -349,7 +353,7 @@ mod tests {
     #[test]
     fn whats_left_in_a_chunk_is_what_stands_there_or_its_share_of_the_numbers() {
         let mut world = world(0.5, &[POS, BESIDE]);
-        let left = |world: &Regions, pos: ChunkPos| world.left_in(index(pos.x, pos.z), Food::Grass) / most(GRASS);
+        let left = |world: &Regions, pos: ChunkPos| world.left_in(index(pos.x, pos.z))(Food::Grass) / most(GRASS);
         let there = ChunkPos::new(SIDE - 1, 0);
         assert!([POS, there].iter().all(|pos| (left(&world, *pos) - 0.5).abs() < 1e-3), "nobody looked yet");
         see(&mut world, POS, 20.0);
