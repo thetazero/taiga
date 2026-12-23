@@ -269,7 +269,7 @@ impl World {
             // What's over water is what counts there.
             if is_wet(p) {
                 return (
-                    Column { top: p.y, layers: found.wet.map(|t| t + self.usually_warm(p + IVec3::Y)) },
+                    Column { top: p.y, layers: found.wet.map(|t| t + self.warm_at(p + IVec3::Y)) },
                     through(TOUCHING),
                 );
             }

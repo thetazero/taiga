@@ -253,7 +253,7 @@ mod tests {
                     for y in 48..160 {
                         match chunk.get(x, y, z) {
                             block if block.is_ripe_bush() => food += block.worth(),
-                            Block::Mushroom => food += 9.0,
+                            Block::Mushroom => food += crate::Item::Mushroom.feeds(),
                             Block::Pebbles => rocks += 2,
                             Block::Sticks => sticks += 2,
                             _ => {}
@@ -262,8 +262,8 @@ mod tests {
                 }
             }
             assert!(
-                food > 300.0 && rocks > 60 && sticks > 200,
-                "seed {seed}: {food} food, {rocks} rocks, {sticks} sticks"
+                food > 18_000.0 && rocks > 60 && sticks > 200,
+                "seed {seed}: {food} kcal, {rocks} rocks, {sticks} sticks"
             );
         }
     }
