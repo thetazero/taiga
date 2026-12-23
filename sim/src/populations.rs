@@ -184,12 +184,6 @@ impl Populations {
         regions.sum_up();
     }
 
-    /// How likely a plant is gone once one ate from it: as much goes missing as it eats. A small one leaves most of it.
-    pub(crate) fn uses(&self, kind: Kind, at: Flat, food: Food) -> f32 {
-        let plant = self.regions.as_ref().and_then(|regions| regions.plant_kcal(chunk_of(at), food, 1.0));
-        plant.map_or(1.0, |plant| (kcal(kind, 1.0) / plant).min(1.0))
-    }
-
     /// How much of each kind of plant, and of the trees, was eaten in the chunks around players, 0 to 1.
     pub(crate) fn shares(&self, players: &Crowd, radius: i32) -> HashMap<ChunkPos, ([f32; PLANTS], f32)> {
         let Some(regions) = &self.regions else { return HashMap::default() };
@@ -524,8 +518,6 @@ mod tests {
     use crate::ecology::Newborn;
     use crate::nests::{Egg, Nest};
     use crate::regions::GOOD_LAND;
-    use crate::regions::kinds::FOOD;
-    use crate::ways::{CHUNKS, Ways};
     use crate::young::Life;
 
     /// How many of a kind there are in the whole world, as numbers and real.
@@ -620,19 +612,25 @@ mod tests {
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let here = chunk_of(sim.player.pos.xz());
-        let left = |sim: &Sim| sim.populations.regions().unwrap().left(here, Food::Grass).unwrap();
+        let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Grass);
         sim.populations.read_plants(&sim.world);
-        let before = left(&sim);
-        assert!(before > 0.6, "{before}");
+        let before = has(&sim);
+        // What stands on the land of its region.
+        let grass = |sim: &Sim| {
+            let its = sim.world.chunks.loaded().filter(|p| sim.world.is_snowed(**p) && p.x >= 0 && p.z >= 0);
+            let feeds = its.map(|pos| sim.world.standing_in(*pos, &sim.world.chunks[pos])[Food::Grass as usize]);
+            crate::feeding::plant_kcal(feeds.sum())
+        };
+        let stood = grass(&sim);
         for pos in here.within(3) {
             sim.world.graze(pos, Food::Grass, f32::INFINITY, || 0.0);
         }
         sim.populations.read_plants(&sim.world);
-        assert!(left(&sim) < 0.1 * before, "{}", left(&sim));
+        let cut = stood - grass(&sim);
+        assert!(cut > 1000.0 && ((before - has(&sim)) / cut - 1.0).abs() < 0.1, "{cut} {before} {}", has(&sim));
         go(&mut sim, x + 2000.0);
-        // That was 4 of the 400 chunks of its region.
-        let missing = (1.0 - left(&sim)) * 400.0;
-        assert!(!sim.world.chunks.is_loaded(&here) && (3.0..=4.0).contains(&missing), "{missing}");
+        let missing = GOOD_LAND.food_at(here, Food::Grass) - has(&sim);
+        assert!(!sim.world.chunks.is_loaded(&here) && (missing / cut - 1.0).abs() < 0.1, "{cut} {missing}");
     }
 
     #[test]
@@ -799,20 +797,6 @@ mod tests {
         sim.time += crate::ecology::STEP;
         sim.tick_populations();
         assert!(left(&sim) < before, "{before}");
-    }
-
-    #[test]
-    fn small_animals_use_up_fewer_plants_than_big_ones() {
-        let mut regions = Regions::of(Ways::all_land(), vec![[0.3; FOOD]; (CHUNKS * CHUNKS) as usize]);
-        let mut populations = Populations::new(crate::made::land(1));
-        let (pos, at) = (ChunkPos::new(0, 0), Flat::new(8.0, 8.0));
-        assert_eq!(populations.uses(Kind::Jay, at, Food::Berries), 1.0, "nothing was looked at yet");
-        regions.load(pos, |_| false);
-        regions.read_chunk(pos, [1.0; FOOD], || [5.0; FOOD]);
-        regions.sum_up();
-        populations.regions = Some(regions);
-        let uses = [Kind::Jay, Kind::Rat, Kind::Bear].map(|kind| populations.uses(kind, at, Food::Berries));
-        assert!(0.0 < uses[0] && uses.is_sorted() && uses[1] < 0.2 && uses[2] > 0.5, "{uses:?}");
     }
 
     /// In a real world, with real regions, which takes a while:

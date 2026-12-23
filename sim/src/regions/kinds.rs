@@ -62,7 +62,8 @@ impl Food {
 }
 
 /// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in
-/// water. What's in caves is per cave.
+/// water. What's in caves is per cave. Of food whose plants are really there, see `Food::is_seen`, there's as much as those are
+/// worth: see `lie`. For that, the number here only tells how much animals like a place, and how many a new world has there.
 pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("grass", 280.0, false),
     ("twigs", 110.0, false),

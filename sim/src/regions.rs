@@ -100,7 +100,7 @@ pub struct Region {
 #[derive(Clone)]
 pub struct Regions {
     pub ways: Ways,
-    /// How well each food source grows in each chunk, 0 to 1.
+    /// How much of each food source there can be in each chunk, of `most`: see `lie`.
     fits: Vec<[f32; FOOD]>,
     pub all: Vec<Region>,
     /// Which region each chunk is part of for those that walk, and for those that swim.
@@ -287,7 +287,7 @@ impl Regions {
         self.all.iter_mut().zip(has).filter(|(_, has)| !has).for_each(|(region, _)| region.set_count(SALMON, 0.0));
     }
 
-    /// Without any animals, where each food grows this well in each chunk.
+    /// Without any animals, where there can be this much of each food in each chunk, of `most`.
     pub(crate) fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
         let mut regions = Self::empty(ways.clone(), fits);
         regions.split(ways);
@@ -850,7 +850,8 @@ fn leaves(kind: usize, long: u32, size: u32, better: f32) -> f32 {
     KINDS[kind].flows * long as f32 / size.max(1) as f32 * better.max(0.0) * STEP
 }
 
-/// How much of a food source there can be in a chunk where it grows best, in kcal.
+/// How much of a food source there can be in a chunk where it grows best, in kcal. Of plants that are counted, that's only
+/// what `fits` is a part of, and they may be more.
 fn most(food: usize) -> f32 {
     FOODS[food].1 * (SIZE * SIZE) as f32 * GROWS_BACK / SUMMER
 }

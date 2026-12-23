@@ -475,7 +475,9 @@ impl Regions {
     pub fn left(&self, pos: ChunkPos, food: Food) -> Option<f32> {
         let region = self.region_of(super::FOODS[food as usize].2, (index(pos.x, pos.z), 0))?;
         let (full, has) = self.food_of(self.part_at(region, pos), food as usize);
-        (full > 0.0).then(|| (has / full).clamp(0.0, 1.0))
+        // Where the ground was looked at and bears none, there's none.
+        let none = (food.is_seen() && self.is_read(pos)).then_some(0.0);
+        if full > 0.0 { Some((has / full).clamp(0.0, 1.0)) } else { none }
     }
 }
 

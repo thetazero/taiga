@@ -23,17 +23,11 @@ pub(super) struct Loaded {
     /// How much of each food source there can be, and like `Region::has`, how much there is, and how many animals.
     pub(super) full: [f32; FOOD],
     pub(super) has: [f32; ALL],
-    /// In the chunks whose plants were looked at: how much stands there and how much the ground bears, in what it feeds, and
-    /// how much there can be, in kcal.
-    pub(super) stands: [f32; FOOD],
-    pub(super) borne: [f32; FOOD],
-    pub(super) read: [f32; FOOD],
 }
 
 impl Default for Loaded {
     fn default() -> Self {
-        let none = [0.0; FOOD];
-        Self { size: 0, full: none, has: [0.0; ALL], stands: none, borne: none, read: none }
+        Self { size: 0, full: [0.0; FOOD], has: [0.0; ALL] }
     }
 }
 
@@ -117,13 +111,20 @@ impl Regions {
             // The last chunk has all that's left.
             let is_last = if loads { here.size + 1 >= *size } else { here.size <= 1 };
             for food in 0..FOOD {
+                if is_land && !loads && is_seen(food) {
+                    // The land may have more or less by now than it brought along.
+                    let (all, left) = sight.there(food);
+                    (from[food], from_has[food]) = ((from[food] - all).max(0.0), (from_has[food] - left).max(0.0));
+                    to[food] += sight.full[food];
+                    to_has[food] += sight.gives_back(food);
+                    continue;
+                }
                 let share = if is_last { 1.0 } else { (grows[food] / from[food].max(f32::MIN_POSITIVE)).min(1.0) };
                 let (all, left) = (from[food] * share, from_has[food] * share);
                 (from[food], to[food]) = (from[food] - all, to[food] + all);
                 from_has[food] -= left;
-                // The land may have more or less by now than it brought along.
-                to_has[food] += if is_land && !loads && is_seen(food) { sight.gives_back(food) } else { left };
-                if is_land && loads && is_seen(food) {
+                to_has[food] += left;
+                if is_land && is_seen(food) {
                     (sight.full[food], sight.taken[food]) = (all, left);
                 }
             }
@@ -306,6 +307,12 @@ impl Regions {
 
 #[cfg(test)]
 impl Regions {
+    /// How much of a food there is in the part of a region that a chunk of land is in, in kcal.
+    pub(crate) fn food_at(&self, pos: ChunkPos, food: Food) -> f32 {
+        let region = self.region_of(false, (super::index(pos.x, pos.z), 0)).expect("it's land");
+        self.food_of(self.part_at(region, pos), food as usize).1
+    }
+
     /// How much of a food is left where the regions of loaded land aren't loaded, 0 to 1.
     pub(crate) fn left_beside(&self, food: Food) -> f32 {
         let beside = self.loaded.keys().map(|region| self.food_of((*region, false), food as usize));

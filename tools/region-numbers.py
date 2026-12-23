@@ -6,7 +6,8 @@ Change the numbers here, never those there. To see what a change does: run this,
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
 `keeps`, and more in the cold: see `BURNS`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
-animals should live on it.
+animals should live on it. Only for food that isn't really there, though: of grass, twigs, bark, berries and fungi, there's
+as much as the plants are worth that world generation puts there, see `sim/src/regions/lie.rs`.
 """
 import re
 from pathlib import Path
