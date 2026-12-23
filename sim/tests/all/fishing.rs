@@ -73,7 +73,7 @@ fn a_click_in_time_catches_a_fish() {
         let fish = sim.animals.all.iter().find(|a| a.is_dead()).unwrap();
         assert!(fish.pos.distance(sim.player.pos) < 1.0, "{}", fish.pos);
         butcher(&mut sim);
-        assert_eq!((sim.inventory.count(raw_fish(Piece::Small)), bait_in(&sim, 0)), (4, Some((bait, 1))));
+        assert_eq!((sim.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (1, Some((bait, 1))));
         assert_eq!(sim.animals.all.len(), 3);
         assert!(sim.inventory.condition(Item::FishingRod).unwrap() < 1.0);
     }
@@ -132,7 +132,7 @@ fn too_late_the_bait_is_gone() {
     assert!(!bites(&mut sim, 20, quietly));
     click(&mut sim);
     wait(&mut sim, 1);
-    assert_eq!((sim.inventory.count(raw_fish(Piece::Small)), bait_in(&sim, 0)), (0, Some((BERRIES, 1))));
+    assert_eq!((sim.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (0, Some((BERRIES, 1))));
     assert_eq!(sim.animals.all.len(), 4);
 }
 

@@ -3,8 +3,10 @@
 use crate::Item;
 use serde::{Deserialize, Serialize};
 
-/// How much of the calories in meat a player gets if it isn't roast.
-const UNROASTED: f32 = 0.3;
+/// How much of its kcal a player gets from raw meat, and from what's smoked, dried or salted, which keeps. Roast, it's all of
+/// them.
+const RAW: f32 = 0.3;
+const KEPT: f32 = 0.6;
 
 /// What a piece of meat is of, and how big it is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
@@ -102,7 +104,11 @@ impl Meat {
 
     /// How many kcal a player gets from it.
     pub(crate) fn food(self, cure: Cure) -> f32 {
-        let share = if cure == Cure::Roast { 1.0 } else { UNROASTED };
+        let share = match cure {
+            Cure::Roast => 1.0,
+            Cure::Raw => RAW,
+            Cure::Smoked | Cure::Dried | Cure::Salted => KEPT,
+        };
         // Whole, as it's shown.
         (self.piece().kcal() * share).round()
     }
@@ -157,6 +163,12 @@ mod tests {
     }
 
     #[test]
+    fn no_piece_is_more_than_a_player_can_eat() {
+        let most = Meat::Game(Piece::Large).food(Cure::Roast);
+        assert!(crate::Vitals::filled_by(most) < 60.0);
+    }
+
+    #[test]
     fn meat_of_older_worlds_becomes_pieces() {
         let now = |name| once_named(name).map(Item::name);
         assert_eq!(now("raw meat"), Some("medium raw meat"));
@@ -170,7 +182,7 @@ mod tests {
     fn roasting_gets_more_out_of_meat() {
         for meat in Meat::ALL {
             assert!(Cure::ALL.iter().all(|&cure| meat.food(cure) <= meat.food(Cure::Roast)));
-            assert!(meat.food(Cure::Raw) < meat.food(Cure::Roast));
+            assert!(meat.food(Cure::Raw) < meat.food(Cure::Smoked), "keeping it is worth the work");
             assert_eq!(meat.food(Cure::Raw).fract(), 0.0, "{meat:?}");
         }
     }

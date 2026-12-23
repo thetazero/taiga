@@ -48,9 +48,10 @@ pub(crate) fn fall_damage(fell: f32) -> f32 {
     (fell - SAFE_FALL).max(0.0) * FALL_HURTS
 }
 
-/// How many kcal a player who's full has, and how many just living takes, per second: that's 5760 in a day.
-const FULL: f32 = 6000.0;
-const LIVING: f32 = 6.0;
+/// How many kcal a player who's full has, and how many just living takes, per second: that's 17,280 in a day. A
+/// year has only 24 days, so in each they eat for more than a week.
+const FULL: f32 = 18_000.0;
+const LIVING: f32 = 18.0;
 
 /// Each 0 to 100, in percent. Food is how full they are, of `FULL`.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

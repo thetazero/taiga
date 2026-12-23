@@ -267,7 +267,7 @@ const CHIPMUNK: Species = Species {
 
 const GROUSE: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
-    efficiency: 0.29,
+    efficiency: 0.36,
     young: hatched(Site::Ground, 0.7),
     ..USUAL
 };
@@ -302,7 +302,7 @@ const BEAR: Species = Species {
 
 const PERCH: Species = Species {
     eats: &[Food::Bait, Food::Morsels],
-    efficiency: 0.35,
+    efficiency: 0.9,
     young: Young { a_day: 0.7, ..SPAWNED },
     lives: 8.0,
     ..USUAL
@@ -374,7 +374,7 @@ const SONGBIRD: Species = Species { eats: &[Food::Tidbits], stands: -35.0, young
 
 const GOOSE: Species = Species {
     eats: &[Food::ShorePlants, Food::Greens],
-    efficiency: 1.64,
+    efficiency: 1.78,
     young: hatched(Site::Shore, 0.25),
     lives: 12.0,
     ..USUAL

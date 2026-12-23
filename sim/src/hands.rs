@@ -50,6 +50,8 @@ const GRIND_INTERVAL: f32 = SWING;
 /// Seconds that the button is held to eat a piece of food, after how many of them it's chewed, and how long that takes each
 /// time, as it sounds.
 const EAT_TIME: f32 = 1.0;
+/// How many kcal of small things, like berries, are eaten at once, and how many of them at most.
+const MOUTHFUL: (f32, f32) = (500.0, 5.0);
 const CHEW_FROM: f32 = 0.25;
 const CHEW_TIME: f32 = 0.2;
 const CHEWS: f32 = 3.0;
@@ -103,6 +105,11 @@ pub struct Hands {
     pub(crate) swing: Option<f32>,
     /// Whether the other arm swings along, to hit with a knife in each hand.
     pub(crate) both_swing: bool,
+}
+
+/// How many of something with so many kcal are eaten at once.
+fn mouthful(kcal: f32) -> u32 {
+    (MOUTHFUL.0 / kcal).clamp(1.0, MOUTHFUL.1) as u32
 }
 
 impl Hands {
@@ -211,11 +218,15 @@ impl Hands {
         // Float sums fall a little short.
         if time < EAT_TIME - TICK / 2.0 {
             self.eating = Some((item, time));
-        } else if let Some(kcal) = item.food().filter(|_| inventory.take(item, 1)) {
-            let fills = Vitals::filled_by(kcal);
+        } else if let Some(kcal) = item.food() {
+            let count = mouthful(kcal).min(inventory.count(item));
+            if count == 0 || !inventory.take(item, count) {
+                return None;
+            }
+            let fills = Vitals::filled_by(kcal * count as f32);
             vitals.food = (vitals.food + fills).min(100.0);
             if let Some(empty) = item.emptied() {
-                inventory.add(empty, 1);
+                inventory.add(empty, count);
             }
             // More, for as long as none of it goes to waste.
             self.eating = (vitals.food + fills <= 100.0).then_some((item, 0.0));
@@ -1612,6 +1623,20 @@ mod tests {
     #[test]
     fn every_wood_takes_as_long_to_break() {
         assert!(Block::ALL.iter().all(|&b| dig_time(b) == dig_time(b.in_spruce())));
+    }
+
+    #[test]
+    fn small_things_are_eaten_by_the_handful() {
+        let small = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
+        let few = [Item::Berries(crate::Berry::Blueberry), small, Item::Turnip, Item::Honey];
+        assert_eq!(few.map(|item| mouthful(item.food().unwrap())), [5, 5, 1, 1]);
+        let (mut hands, mut inventory, mut vitals) =
+            (Hands::default(), Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
+        inventory.add(small, 7);
+        hands.eating = Some((small, EAT_TIME));
+        hands.eat(Some(small), &mut inventory, &mut vitals);
+        assert_eq!(inventory.count(small), 2);
+        assert_eq!(vitals.food, 50.0 + Vitals::filled_by(5.0 * small.food().unwrap()));
     }
 
     #[test]

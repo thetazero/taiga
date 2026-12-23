@@ -70,7 +70,7 @@ fn fish_stay_in_the_water() {
 #[test]
 fn fish_can_be_speared_and_eaten() {
     for (kind, meat) in
-        [(Kind::Perch, (Piece::Small, 4)), (Kind::Salmon, (Piece::Medium, 8)), (Kind::Pike, (Piece::Large, 1))]
+        [(Kind::Perch, (Piece::Medium, 1)), (Kind::Salmon, (Piece::Medium, 8)), (Kind::Pike, (Piece::Large, 1))]
     {
         let (mut sim, feet) = lake(DAYTIME);
         sim.inventory.add(Item::Spear, 1);

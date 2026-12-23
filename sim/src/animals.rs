@@ -287,7 +287,7 @@ impl Kind {
             Kind::Eagle => (0.6, 0.9),
             Kind::Goose => (0.6, 0.9),
             Kind::Perch => (0.4, 0.4),
-            Kind::Salmon => (0.5, 0.4),
+            Kind::Salmon => (0.7, 0.5),
             Kind::Pike => (0.8, 0.5),
             Kind::Deer => (0.8, 1.5),
             Kind::Wolf => (0.6, 0.9),
@@ -2614,8 +2614,8 @@ mod tests {
         let game = |piece, count| (Item::Meat(Meat::Game(piece), Cure::Raw), count);
         assert_eq!([Kind::Robin, Kind::Bat].map(gives), [game(Piece::Tiny, 3), game(Piece::Tiny, 4)]);
         assert_eq!([Kind::Jay, Kind::Rat].map(gives), [game(Piece::Small, 1), game(Piece::Small, 4)]);
-        assert_eq!([Kind::Beetle, Kind::Hare].map(gives), [game(Piece::Medium, 4); 2]);
-        assert_eq!([Kind::Deer, Kind::Bear].map(gives), [game(Piece::Large, 14), game(Piece::Large, 30)]);
+        assert_eq!([Kind::Salamander, Kind::Hare].map(gives), [game(Piece::Medium, 4); 2]);
+        assert_eq!([Kind::Beetle, Kind::Deer].map(gives), [game(Piece::Large, 1), game(Piece::Large, 14)]);
         assert_eq!(gives(Kind::Salmon), (Item::Meat(Meat::Fish(Piece::Medium), Cure::Raw), 8));
         assert!(Kind::ALL.into_iter().all(|kind| kind.has_meat() != (kind == Kind::FrostWalker)));
     }

@@ -12,6 +12,7 @@ use taiga_sim::{
 const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Large), Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game(Piece::Large), Cure::Roast);
 const SMALL_MEAT: Item = Item::Meat(Meat::Game(Piece::Small), Cure::Raw);
+const MEDIUM_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 const SMALL_ROAST: Item = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
 
 const NIGHT: f64 = 23.0 / 24.0 * DAY;
@@ -752,7 +753,7 @@ fn a_grouse_can_be_speared() {
     sim.tick(&Input { dig: true, ..Default::default() });
     assert!(wait(&mut sim, 4));
     butcher(&mut sim);
-    assert_eq!((sim.inventory.count(SMALL_MEAT), sim.inventory.count(Item::Feather)), (8, 3));
+    assert_eq!((sim.inventory.count(MEDIUM_MEAT), sim.inventory.count(Item::Feather)), (1, 3));
 }
 
 /// How often a sound is heard in some time.
