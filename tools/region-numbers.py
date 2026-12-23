@@ -46,8 +46,10 @@ KINDS = [
          starts=0.019,
          hunts={"deer": (0.5, 0.07), "hare": (1, 0.25), "beaver": (0.05, 0.03)}),
     # Like brown bears in Sweden, which get about 45% of their energy from berries, 14-30% from moose, mostly calves and
-    # carcasses, 14-22% from insects and 12-18% from greens (Dahle et al. 1998). Honey stands for insects, too. One needs
-    # about 10,000 kcal a day. It lives mostly on plants, so it keeps nearly as much of what it eats as those that only do.
+    # carcasses, 14-22% from insects and 12-18% from greens (Dahle et al. 1998), but with salmon, as in Alaska. Honey stands
+    # for insects, too. They find less of each than these parts say, so those add up to over 1: `taiga regions` tells what
+    # they eat in the end. One needs 10,000 kcal a day. It lives mostly on plants, so it keeps nearly as much of what it eats
+    # as those that only do.
     dict(name="bear", goes="Walks", kcal=300000.0, keeps=0.45, dies=0.015, grows=0.03, flows=5,
          starts=0.042, supports=0.015,
          eats={"Berries": (0.45, 37), "Honey": 0.12, "Grass": 0.06},
