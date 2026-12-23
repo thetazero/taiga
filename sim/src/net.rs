@@ -47,8 +47,8 @@ struct Hello {
 /// What a server says to that. Other versions of the game have to understand the first two.
 #[derive(Serialize, Deserialize)]
 enum Welcome {
-    /// The seed of its world, and how far around players it's loaded.
-    In(u32, i32),
+    /// How far around players its world is loaded.
+    In(i32),
     Refused(String),
     /// It has a password, and wants `proof` of it, with this, which is never the same.
     Prove([u8; 32]),
@@ -232,12 +232,12 @@ pub(crate) struct Door {
 }
 
 impl Door {
-    /// For a world that's called this, with this seed, and loaded this far around players. `inside` is who's in it by the
+    /// For a world that's called this, and loaded this far around players. `inside` is who's in it by the
     /// game it's part of. With a password, only those who know it are let in.
     pub fn open(
         port: u16,
         name: &str,
-        world: (u32, i32),
+        load_radius: i32,
         inside: Option<PlayerId>,
         password: Option<&str>,
         heard: Sender<Heard>,
@@ -260,8 +260,9 @@ impl Door {
                     Ok((stream, _)) => {
                         let (heard, password) = (heard.clone(), password.clone());
                         // It's fine if they leave again at once.
-                        let _ =
-                            spawn("friend", move || drop(let_in(stream, world, inside, password.as_deref(), &heard)));
+                        let _ = spawn("friend", move || {
+                            drop(let_in(stream, load_radius, inside, password.as_deref(), &heard))
+                        });
                     }
                     Err(_) => std::thread::sleep(LOOKS),
                 }
@@ -307,7 +308,7 @@ fn here() -> Ipv4Addr {
 /// Pass on what a client says to the server, until it's gone.
 fn let_in(
     stream: TcpStream,
-    world: (u32, i32),
+    load_radius: i32,
     inside: Option<PlayerId>,
     password: Option<&str>,
     heard: &Sender<Heard>,
@@ -333,7 +334,7 @@ fn let_in(
     if hello.player == crate::UNNAMED || Some(hello.player) == inside {
         return writer.send(&Welcome::Refused("you're in that world already".into()));
     }
-    writer.send(&Welcome::In(world.0, world.1))?;
+    writer.send(&Welcome::In(load_radius))?;
     stream.set_read_timeout(Some(SILENCE))?;
     let client = CLIENTS.fetch_add(1, Ordering::Relaxed);
     let (news, told) = std::sync::mpsc::channel::<News>();
@@ -352,7 +353,6 @@ fn let_in(
 
 /// A connection to a server somewhere else.
 pub(crate) struct Joined {
-    pub seed: u32,
     pub load_radius: i32,
     /// What's sent at once goes together. Once it's dropped, the server is told the rest, and then that this client is gone.
     pub requests: Sender<Vec<Request>>,
@@ -387,8 +387,8 @@ pub(crate) fn join(address: &str, player: PlayerId, password: Option<&str>) -> R
         Ok((writer, reader, welcome))
     };
     let (writer, reader, welcome) = greet().map_err(|_| "there's no world there".to_string())?;
-    let (seed, load_radius) = match welcome {
-        Welcome::In(seed, load_radius) => (seed, load_radius),
+    let load_radius = match welcome {
+        Welcome::In(load_radius) => load_radius,
         Welcome::Refused(why) => return Err(Refusal::Other(why)),
         Welcome::Prove(_) => return Err(Refusal::Password { is_wrong: false }),
         Welcome::Wrong => return Err(Refusal::Password { is_wrong: true }),
@@ -398,7 +398,7 @@ pub(crate) fn join(address: &str, player: PlayerId, password: Option<&str>) -> R
     let thread = spawn("requests", move || writer.run(&asked)).map_err(|error| error.to_string())?;
     let listen = move || drop(reader.run(|news: News| told.send(news).is_ok()));
     spawn("news", listen).map_err(|error| error.to_string())?;
-    Ok(Joined { seed, load_radius, requests, news, thread })
+    Ok(Joined { load_radius, requests, news, thread })
 }
 
 #[cfg(test)]

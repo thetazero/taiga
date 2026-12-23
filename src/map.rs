@@ -1,4 +1,5 @@
-//! The map: the land, with the season's snow and ice, the player's marks on it, and where everyone is. North is up.
+//! The map: the land, as far as the server told of it, with the season's snow and ice, the player's marks on it, and where
+//! everyone is. North is up.
 
 use crate::far;
 use crate::friends;
@@ -13,6 +14,7 @@ use taiga_sim::changes::LogReader;
 use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
+use taiga_sim::land::Afar;
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
 use taiga_sim::ways::{CHUNKS, Ways};
 use taiga_sim::{
@@ -753,7 +755,9 @@ impl Cartographer {
 
     fn notice_changes(&mut self, sim: &Sim) {
         let edits = self.land.edits_unless_busy(&mut self.edits);
-        self.changed.extend(edits);
+        // How steep land is, and so how light, also goes by what's north of it.
+        let south = |pos: ChunkPos| ChunkPos::new(pos.x, pos.z + 1);
+        self.changed.extend(edits.into_iter().flat_map(|pos| [pos, south(pos)]));
         // The land doesn't tell what's frozen. That's also news where a chunk has just been loaded, which is logged at its
         // bottom.
         let is_wet = |p: IVec3| sim.world.at(p).is_some_and(Block::is_wet);
@@ -808,19 +812,23 @@ fn draw_part(land: &Land, request: &Request, part: Part) -> Vec<[u8; 4]> {
     let mut pixels = vec![[0; 4]; width * height];
     let start = area.corner + part.from * texel;
     let block = |x: i32, z: i32| start + IVec2::new(x, z) * texel + texel / 2;
-    let mut heights: Vec<i32> = (0..width as i32).map(|x| land.ground(block(x, -1).x, block(x, -1).y)).collect();
+    let seen = |p: IVec2| land.seen(p.x, p.y);
+    let mut heights: Vec<_> = (0..width as i32).map(|x| seen(block(x, -1)).map(|seen| seen.y)).collect();
     for (z, row) in pixels.chunks_exact_mut(width).enumerate() {
         for (x, pixel) in row.iter_mut().enumerate() {
             let p = block(x as i32, z as i32);
-            let (y, top) = land.top(p.x, p.y);
+            // Nothing, where that isn't known.
+            let Some(Afar { y, top, level }) = seen(p) else {
+                heights[x] = None;
+                continue;
+            };
             // Salt and coal are for finding.
             let top = match top {
                 Block::RockSalt => Block::Moss,
                 Block::CoalSeam => Block::BogMoss,
                 _ => top,
             };
-            let north = std::mem::replace(&mut heights[x], y);
-            let level = land.level(p.x, p.y);
+            let north = heights[x].replace(y).unwrap_or(y);
             let color = if y < level {
                 let water = far::water(level - y, top);
                 water_color(water, loaded.ice(p).unwrap_or_else(|| Ice::usual(water, p, snow)))
@@ -856,7 +864,7 @@ fn draw_part(land: &Land, request: &Request, part: Part) -> Vec<[u8; 4]> {
 /// The whole world, from the north, as a square this many pixels wide. Where the player starts is in the middle.
 pub fn draw_world(land: &Land, time: f64, width: usize) -> Vec<[u8; 4]> {
     let texel = AROUND / width as i32;
-    let snow = Cover::usual(land.seed, time);
+    let snow = Cover::usual(land.seed(), time);
     let pixel = |x: usize, z: usize| {
         let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
         let (y, top) = land.top(p.x, p.y);
@@ -927,7 +935,7 @@ pub fn draw_geothermal(land: &Land, hot: &[IVec2], width: usize) -> Vec<[u8; 4]>
     let mut pixels = each_pixel(width, |x, z| {
         let p = IVec2::new(x as i32, z as i32) * texel + texel / 2 - AROUND / 2;
         let ground = if land.is_wet(p.x, p.y) { Vec3::new(22.0, 34.0, 62.0) } else { Vec3::splat(58.0) };
-        let heat = geothermal::strength(land.seed, p.x, p.y).sqrt();
+        let heat = geothermal::strength(land.seed(), p.x, p.y).sqrt();
         let glow = Vec3::new(225.0, 45.0, 20.0).lerp(Vec3::new(255.0, 215.0, 60.0), heat);
         ground.lerp(glow, (heat * 2.5).min(1.0))
     });
@@ -1225,7 +1233,7 @@ mod tests {
             }
         };
         run(&mut sim, 2);
-        let (mut teller, mut client) = (Default::default(), taiga_sim::client::Seen::new(1, 4));
+        let (mut teller, mut client) = (Default::default(), taiga_sim::client::Seen::new(4));
         tell(&mut teller, &mut client, &sim);
         let mut sheet = Sheet::new(&client);
 

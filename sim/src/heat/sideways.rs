@@ -200,7 +200,7 @@ impl World {
             true => self.water_in(p),
             false => usual,
         };
-        let warm = self.usually_warm(p);
+        let warm = self.warm_at(p);
         Some(Wet { y, top: top + warm, bottom: bottom + warm, iced: ice > 0.0 })
     }
 

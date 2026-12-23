@@ -7,7 +7,7 @@
 use super::fares::Fares;
 use super::herds::Herd;
 use super::kinds::{FOOD, Food, Goes, KINDS};
-use super::{CHUNKS, Regions, STEPS, chunk, herds, index, most};
+use super::{CHUNKS, Regions, STEPS, chunk, herds, hibernates, index, most};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
@@ -90,12 +90,6 @@ pub fn kcal_in(kind: Kind) -> f32 {
 pub fn needs(kind: Kind) -> f32 {
     let of = |k: usize| KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps;
     number(kind).map_or(if kind == Kind::IceDragon { DRAGON_NEEDS } else { 0.0 }, of)
-}
-
-/// How many kcal something is that feeds a kind this much, counted like `Item::feeds`. What it needs in a day is as much in
-/// both. Not for those that only hunt.
-pub fn kcal(kind: Kind, feeds: f32) -> f32 {
-    feeds / kind.species().needs * needs(kind)
 }
 
 /// An animal, as it goes from being a number to being real, and back.
@@ -334,10 +328,10 @@ impl Regions {
         Some(herd)
     }
 
-    /// The large animals that ice dragons hunt here, per square block of what isn't loaded.
+    /// The large animals that ice dragons hunt here, but for those that hibernate, per square block of what isn't loaded.
     fn game(&self, region: usize) -> f32 {
         let region = &self.all[region];
-        let each = GAME.iter().filter(|k| region.suits(**k)).map(|k| region.per_chunk(super::FOOD + k));
+        let each = GAME.iter().filter(|k| region.suits(**k)).map(|k| region.per_chunk(super::FOOD + k, self.winter));
         each.sum::<f32>() / (SIZE * SIZE) as f32
     }
 
@@ -363,7 +357,8 @@ impl Regions {
     pub(crate) fn lose_game(&mut self, at: Flat) -> Option<Kind> {
         let mut all = Vec::new();
         for i in self.with_game(at) {
-            all.extend(GAME.iter().filter(|k| self.all[i].has_any(**k)).map(|&k| (i, k, self.all[i].count(k))));
+            let here = GAME.iter().filter(|k| self.all[i].has_any(**k) && !hibernates(**k, self.winter));
+            all.extend(here.map(|&k| (i, k, self.all[i].count(k))));
         }
         let mut left = self.random.next() * all.iter().map(|a| a.2).sum::<f32>();
         let last = all.len().checked_sub(1)?;
@@ -665,7 +660,7 @@ mod tests {
     fn hunters_find_as_much_on_what_isnt_loaded_as_before() {
         let mut world = world(HARE, 400.0);
         world.at(pos(0, 0), false).unwrap().set_count(WOLF, 4.0);
-        let finds = |world: &mut Regions| world.at(pos(0, 0), false).unwrap().finds(WOLF);
+        let finds = |world: &mut Regions| world.at(pos(0, 0), false).unwrap().finds(WOLF, false);
         let before = finds(&mut world);
         square().take(200).for_each(|p| _ = world.load(p, |_| true));
         let now = finds(&mut world);

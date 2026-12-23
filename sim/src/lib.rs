@@ -40,7 +40,9 @@ pub mod cover;
 pub mod craters;
 pub mod crops;
 mod currents;
+mod damage;
 pub mod depths;
+mod detours;
 mod digging;
 mod doze;
 pub mod dragons;
@@ -139,6 +141,7 @@ pub mod trapdoors;
 mod trees;
 pub mod turning;
 mod turns;
+mod twigs;
 mod veins;
 pub mod vitals;
 pub mod walker;
@@ -178,6 +181,8 @@ pub use milk::Vessel;
 pub use player::{Input, Player};
 /// How far around players the game loads the world, in chunks.
 pub const LOAD_RADIUS: i32 = 16;
+/// How far players can see, in blocks. There's land that far around them, and clients are told what it looks like.
+pub const FAR_VIEW: i32 = 2048;
 
 pub use nearby::{Lookout, Nearby};
 pub use net::{LONGEST_PASSWORD, PORT, Refusal, fits_password};
@@ -195,6 +200,7 @@ pub use vitals::Vitals;
 pub use waypoints::{MAX_NAME, Sign, Waypoint};
 pub use world::World;
 
+use crate::damage::Damage;
 use crate::hash::HashSet;
 use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
@@ -359,6 +365,14 @@ fn day(time: f64) -> u32 {
 }
 
 impl Sim {
+    /// Wait until there's land as far as the players see, without time passing: for tools.
+    pub fn finish_far_view(&mut self) {
+        while !self.world.chunks.has_far() {
+            self.stream();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
     pub fn new(seed: u32, load_radius: i32) -> Self {
         Self::on_land(Arc::new(Land::new(seed)), load_radius)
     }
@@ -627,9 +641,6 @@ impl Sim {
         let burning = self.player.in_fire(&self.world);
         // Those in a bed or a boat are where that has them.
         let smothered = self.walks() && self.player.is_smothered(&self.world);
-        if burning || smoke || smothered {
-            self.since_hurt = 0.0;
-        }
         // They last as long as they're of use.
         if wears && self.heat.felt() < vitals::COMFORTABLE {
             let tore = self.inventory.wear_clothes();
@@ -642,11 +653,12 @@ impl Sim {
             _ if self.is_carried() => 0.0,
             _ => load::effort(self.player.load + self.player.pull) + if self.is_running() { 0.8 } else { 0.0 },
         };
-        self.death = if self.vitals.health <= 0.0 {
-            Some(self.hurt_by)
-        } else {
-            self.vitals.tick(self.warming(), burning, smoke, smothered, exertion)
-        };
+        if self.vitals.health > 0.0 {
+            for (hurts, by) in self.vitals.tick(self.warming(), burning, smoke, smothered, exertion) {
+                self.damage_player(Damage::Pure, hurts, by);
+            }
+        }
+        self.death = (self.vitals.health <= 0.0).then_some(self.hurt_by);
         if self.death.is_some() {
             let p = self.player.pos.floor().as_ivec3();
             self.deaths.push(IVec2::new(p.x, p.z));
@@ -671,21 +683,6 @@ impl Sim {
             && !self.heat.here.in_water
             && !self.player.hangs(&self.world)
             && !self.sleds.iter().any(|sled| sled.rider == Some(self.id))
-    }
-
-    /// Hurt the player. If that's too much for them, this is what they died of.
-    pub(crate) fn hurt_player(&mut self, damage: f32, by: &'static str) {
-        self.vitals.health = (self.vitals.health - damage).max(0.0);
-        (self.hurt_by, self.since_hurt) = (by, 0.0);
-    }
-
-    /// The same for what hits them from outside, which armor helps against.
-    pub(crate) fn hit_player(&mut self, damage: f32, by: &'static str) {
-        let (hurts, broke) = self.inventory.take_hit(damage);
-        if broke {
-            self.make_noise(Sound::Snap, self.player.pos + glam::Vec3::Y);
-        }
-        self.hurt_player(hurts, by);
     }
 
     /// All of a tick that a client does too, before it's told: move the player. Call it only if `walks`.
@@ -765,14 +762,14 @@ impl Sim {
 
     /// Whether something over a cell keeps rain out of it.
     fn is_covered(&self, p: IVec3) -> bool {
-        self.world.top(p.x, p.z).is_some_and(|top| top > p.y)
+        self.world.is_covered(p)
     }
 
     /// Hurt the player if they just landed too hard.
     fn land(&mut self) {
         let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
-            self.hurt_player(damage, vitals::FELL);
+            self.damage_player(Damage::Pure, damage, vitals::FELL);
         }
     }
 
@@ -800,7 +797,8 @@ impl Sim {
             let (pos, heat) = (p.player.head(), heat::PLAYER_HEAT);
             Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false }
         });
-        let burrows: PlaceSet<IVec3> = self.animals.burrows.iter().flat_map(|b| b.way.iter().copied()).collect();
+        let burrows: PlaceSet<IVec3> =
+            self.animals.burrows.iter().filter(|b| !b.tunnel).flat_map(|b| b.way.iter().copied()).collect();
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);

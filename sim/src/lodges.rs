@@ -44,13 +44,13 @@ const ENOUGH_TREES: usize = 6;
 /// How far off a player could see a lodge turn up, or the trees by it fall: as far as land is loaded.
 const SEEN: f32 = ((LOAD_RADIUS + 1) * SIZE + FELLS) as f32;
 /// How many blocks of branches a beaver stores for the winter, which is enough if its lodge is as cold as outdoors; how
-/// many a log makes, how many a tree that nobody sees them fell does, the twigs they gather in a step, and how much one
-/// feeds.
+/// many a log makes, how many a tree that nobody sees them fell does, the twigs they gather in a step, and how many kcal
+/// are in one.
 const STORES: f32 = 2.3;
 const LOG_GIVES: f32 = 0.75;
 const TREE_GIVES: f32 = 8.0 * LOG_GIVES;
 const TWIGS: f32 = 0.03;
-const BRANCHES_FEED: f32 = 122.0;
+const BRANCHES_FEED: f32 = 7300.0;
 /// The most blocks that a pile is.
 const BIGGEST_PILE: usize = 14;
 /// How far out the way into a lodge starts.
@@ -289,7 +289,7 @@ impl Lodge {
             }
             let (x, z) = (self.middle.x + dx, self.middle.z + dz);
             // Ragged where that doesn't open the room.
-            let ragged = place_hash01(land.seed ^ 0x10D6E, x, z) - if squared > 8 { 0.5 } else { 0.0 };
+            let ragged = place_hash01(land.seed() ^ 0x10D6E, x, z) - if squared > 8 { 0.5 } else { 0.0 };
             let top = self.middle.y - 1 + (3.7 - 0.28 * squared as f32 + 0.9 * ragged).floor() as i32;
             for y in land.bare_ground(x, z) + 1..=top {
                 let p = IVec3::new(x, y, z);
@@ -471,7 +471,7 @@ impl Lodges {
     fn build(&mut self, land: &Land, time: f64, mut lodge: Lodge, old: bool) {
         let mut count = 2;
         if old {
-            count = 3 + (place_hash01(land.seed ^ 0xBEA, lodge.middle.x, lodge.middle.z) * 6.0) as usize;
+            count = 3 + (place_hash01(land.seed() ^ 0xBEA, lodge.middle.x, lodge.middle.z) * 6.0) as usize;
             // Some are left.
             count = count.min(lodge.trees.len() / 2);
         }
@@ -1139,7 +1139,7 @@ mod tests {
     #[test]
     fn stores_last_a_beaver_through_a_winter() {
         let days = ((SPRING - WINTER) / DAY) as f32;
-        let needs = Kind::Beaver.species().needs * Kind::Beaver.burns(crate::cold::USUAL_WINTER) * days;
+        let needs = Kind::Beaver.must_eat() * Kind::Beaver.burns(crate::cold::USUAL_WINTER) * days;
         let stores = STORES * BRANCHES_FEED;
         assert!((needs..needs * 1.1).contains(&stores), "{stores} for {needs}");
         assert!(4.0 * STORES < BIGGEST_PILE as f32);

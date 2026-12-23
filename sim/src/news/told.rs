@@ -25,6 +25,7 @@ pub(crate) struct NewsKnown {
     rooms: Vec<u8>,
     here: Vec<u8>,
     current: Vec<u8>,
+    aurora: Vec<u8>,
     centers: Vec<u8>,
     others: Vec<Vec<u8>>,
     animals: Rows<ANIMAL>,
@@ -49,6 +50,7 @@ impl Default for NewsKnown {
             rooms: Vec::new(),
             here: Vec::new(),
             current: Vec::new(),
+            aurora: Vec::new(),
             centers: Vec::new(),
             others: Vec::new(),
             animals: Animal::rows(),
@@ -259,6 +261,7 @@ impl Message for News {
             rooms,
             here,
             current,
+            aurora,
             animals,
             flocks,
             noises,
@@ -280,6 +283,7 @@ impl Message for News {
         known.heard = *heard;
         out.put(&(not_saved, finished, opened, loading));
         out.news(current, &mut known.current);
+        out.news(aurora, &mut known.aurora);
         out.news(centers, &mut known.centers);
         write_new(&mut out, death.as_ref().map(|d| &d.0), &mut known.death);
         out.put(swung);
@@ -346,7 +350,8 @@ impl Message for News {
         known.heard = known.heard.wrapping_add(from.int()? as u64);
         let heard = known.heard;
         let (not_saved, finished, opened, loading) = from.get()?;
-        let (current, centers) = (from.news(&mut known.current)?, from.news(&mut known.centers)?);
+        let (current, aurora) = (from.news(&mut known.current)?, from.news(&mut known.aurora)?);
+        let centers = from.news(&mut known.centers)?;
         let death = read_new::<Option<String>>(from, &mut known.death)?;
         let death = death.map(|(death,)| (death.map(|death| vitals::death_named(&death)),));
         let (swung, noises) = (from.get()?, from.get()?);
@@ -402,6 +407,7 @@ impl Message for News {
             rooms,
             here,
             current,
+            aurora,
             animals,
             flocks,
             noises,
@@ -421,6 +427,7 @@ impl Message for News {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::client::Seen;
     use crate::news::{Question, Teller};
     use crate::{Input, made};
 
@@ -450,6 +457,27 @@ mod tests {
             most = most.max(real.iter().filter(|s| s.velocity.length() > 0.1).count());
         }
         assert!(most > 3, "{most} columns flow");
+    }
+
+    #[test]
+    fn land_far_away_is_told_of_as_it_is() {
+        let mut sim = made::sim(1, 1);
+        sim.world.see_far(4);
+        sim.finish_far_view();
+        // More than what's loaded, and it isn't there yet.
+        let far = ChunkPos::containing(sim.player.pos).within(4);
+        let far = || far.iter().filter(|pos| !sim.world.chunks.is_loaded(pos)).flat_map(|pos| pos.columns());
+        assert!(far().count() > 0);
+        let (mut to, mut from) = <(NewsKnown, NewsKnown)>::default();
+        let mut client = Seen::new(1);
+        assert!(far().all(|(x, z)| client.world.land.seen(x, z).is_none()));
+        let news = Teller::default().tell(&sim, Vec::new(), usize::MAX);
+        client.learn(News::read(&news.write(&mut to), &mut from).unwrap());
+        for (x, z) in far() {
+            let (told, real) = (&client.world.land, &sim.world.land);
+            assert_eq!((told.seen(x, z), told.rock(x, z)), (real.seen(x, z), real.rock(x, z)));
+            assert_eq!(told.tree_in(x, z), real.tree_in(x, z));
+        }
     }
 
     #[test]
