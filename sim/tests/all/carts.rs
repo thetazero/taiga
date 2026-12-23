@@ -191,7 +191,7 @@ fn carts_roll_down_and_around() {
 }
 
 #[test]
-fn rails_fall_off_what_is_dug_away() {
+fn rails_fall_off_what_is_dug_away_and_break_under_what_is_too_heavy() {
     let (mut sim, first) = flat();
     lay(&mut sim, first, 2, Block::Rails);
     sim.inventory.add(Item::Shovel, 1);
@@ -208,31 +208,22 @@ fn rails_fall_off_what_is_dug_away() {
     }
     let left = [first - IVec3::Y, first].map(|p| sim.world.at(p));
     assert_eq!(left, [Some(Block::Air); 2]);
-    let dropped = sim.drops.iter().filter(|d| d.item == RAILS).count() as u32;
-    assert_eq!(dropped + sim.inventory.count(RAILS), 1);
-}
+    let dropped = |sim: &Sim| {
+        let lying: u32 = sim.drops.iter().filter(|d| d.item == RAILS).map(|d| d.batch.count).sum();
+        lying + sim.inventory.count(RAILS)
+    };
+    assert_eq!(dropped(&sim), 1);
 
-#[test]
-fn rails_break_under_what_is_too_heavy() {
-    let (mut sim, first) = flat();
-    lay(&mut sim, first, 2, Block::SteelRails);
-    (2..6).for_each(|i| sim.world.set(first - IVec3::Z * i, Block::Rails));
-    put_cart(&mut sim, first - IVec3::Z, true);
-    sim.player.yaw = 0.0;
-    walk(&mut sim, Vec2::ZERO, 0.5);
-    assert!((0..6).all(|i| sim.world.at(first - IVec3::Z * i).unwrap().rails().is_some()), "steel holds it");
-    for _ in 0..40 {
-        walk(&mut sim, Vec2::Y, 0.1);
-        if sim.world.at(first - IVec3::Z * 2) == Some(Block::Air) {
-            break;
-        }
+    // Under a full cart, steel ones hold, and wooden ones don't.
+    for (z, rails) in [(4, Block::SteelRails), (8, Block::Rails)] {
+        lay(&mut sim, first - IVec3::Z * z, 2, rails);
+        put_cart(&mut sim, first - IVec3::Z * z, true);
     }
     walk(&mut sim, Vec2::ZERO, 0.5);
-    let left = [1, 2, 3].map(|i| sim.world.at(first - IVec3::Z * i).unwrap());
+    let left = [4, 8, 9].map(|z| sim.world.at(first - IVec3::Z * z).unwrap());
     assert_eq!(left, [Block::SteelRails, Block::Air, Block::Rails]);
-    assert!(sim.sleds[0].pos.y - (first.y as f32) < 0.05, "it stands on the ground");
-    let dropped: u32 = sim.drops.iter().filter(|d| d.item == RAILS).map(|d| d.batch.count).sum();
-    assert_eq!(dropped + sim.inventory.count(RAILS), 1);
+    assert!(sim.sleds[1].pos.y - (first.y as f32) < 0.05, "it stands on the ground");
+    assert_eq!(dropped(&sim), 2);
 }
 
 /// Getting in, along a bend, to the side at a junction, under what's too low, and out again.
