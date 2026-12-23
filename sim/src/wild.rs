@@ -29,7 +29,7 @@ const BUSH_REACH: i32 = 3;
 /// How likely a spot in the sun would have a young bush, if it had long enough and nothing else came up: near a bush, and
 /// elsewhere, where birds drop seeds. However many are there already, so they grow in clusters. Only the shade of trees
 /// stops those.
-const BUSH_SHARE: f32 = 0.03;
+const BUSH_SHARE: f32 = 0.06;
 const LONE_BUSH_SHARE: f32 = 0.0002;
 
 /// What spreads onto bare ground beside it: the first of these that can. Grass is quicker than the others.
