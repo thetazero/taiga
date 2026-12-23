@@ -1151,14 +1151,17 @@ mod tests {
             } else {
                 let start = std::time::Instant::now();
                 sim.tick(&Input::default());
-                longest = longest.max(start.elapsed());
+                // The world is still being set up at first.
+                if step > crate::TICK_RATE as u32 * 10 {
+                    longest = longest.max(start.elapsed());
+                }
             }
             if last.is_some() && sim.populations.time != last {
                 nobody.pass_step(&nobody.next_step(sim.weather()).work_out());
             }
             last = sim.populations.time;
         }
-        println!("the longest tick took {:.1} ms", longest.as_secs_f32() * 1000.0);
+        println!("the longest tick took {:.1} ms, but for the first 10 seconds", longest.as_secs_f32() * 1000.0);
         let nests: Vec<_> = sim.hives.iter().filter(|h| !h.gone).map(|h| format!("{:.1}", h.honey)).collect();
         println!("combs in each bees' nest: {}", nests.join(" "));
         let tally = &sim.animals.ecology.tally;
