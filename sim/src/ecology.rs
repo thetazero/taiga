@@ -565,7 +565,8 @@ impl Ecology {
     }
 
     /// Eggs hatch once they were kept warm for long enough: see `nests`. On land that isn't loaded, nothing becomes of
-    /// those that are still there. Those of tame ones wait in the egg until there's a bed for them. What's left of empty nests is gone after winter, if their birds are.
+    /// those that are still there. Those of tame ones wait in the egg until there's a bed for them. What's left of empty
+    /// nests is gone after winter, if their birds are.
     fn hatch(&mut self, all: &mut [&mut Animal], around: &Around, time: f64) -> Vec<Newborn> {
         let mothers: HashSet<u32> = all.iter().map(|a| a.life.id).filter(|&id| id > 0).collect();
         let mut born = Vec::new();
@@ -731,7 +732,7 @@ mod tests {
         }
     }
 
-    /// How many young one has in so many days if it's always fat enough.
+    /// After how many days one has young, of so many, if it's always fat enough.
     fn has_young(kind: Kind, days: f32) -> Vec<f32> {
         let mut e = Ecology::on(made::land(1));
         let mut all = vec![one(kind, 0.9, Life::default())];
