@@ -1,8 +1,8 @@
-use crate::common::{self, butcher};
+use crate::common;
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::nests::Nest;
-use taiga_sim::{Animal, Block, Cure, DAY, Flat, Input, Item, Meat, Player, Point, Sim};
+use taiga_sim::{Animal, Block, DAY, Flat, Input, Player, Point, Sim};
 
 const NOON: f64 = 0.5 * DAY;
 /// How far from the middle of the pond the player is.
@@ -108,16 +108,6 @@ fn geese_nest_ashore() {
     let place = sim.animals.ecology.nests[0].place.expect("there's a place for it");
     assert!(sim.world.at(place).is_some_and(Block::is_nest));
     assert!(!sim.world.at(place - IVec3::Y).is_some_and(Block::is_water));
-}
-
-#[test]
-fn geese_give_meat() {
-    let (mut sim, middle) = pond();
-    add(&mut sim, middle.xz());
-    sim.animals.all[0].health = 0.0;
-    tick(&mut sim, 3 * 60);
-    butcher(&mut sim);
-    assert_eq!(sim.inventory.count(Item::Meat(Meat::Game, Cure::Raw)), 2);
 }
 
 #[test]

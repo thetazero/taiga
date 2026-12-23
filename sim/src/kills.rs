@@ -183,9 +183,9 @@ impl Sim {
                 // Nothing is left of it, and it's gone in a moment.
                 (carcass.eaten, carcass.dead_for) = (true, EATEN / 2.0);
                 let (eater, pos) = ((dragon.kind, dragon.life), carcass.pos);
-                let feeds = carcass.kind.worth(&carcass.life, carcass.food);
+                let kcal = carcass.kind.worth(&carcass.life);
                 // Its young get some too.
-                share_catch(all, (eater.0, &eater.1), feeds, pos);
+                share_catch(all, (eater.0, &eater.1), kcal, pos);
             }
         }
     }

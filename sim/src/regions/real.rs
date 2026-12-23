@@ -7,7 +7,7 @@
 use super::fares::Fares;
 use super::herds::Herd;
 use super::kinds::{FOOD, Food, Goes, KINDS};
-use super::{CHUNKS, Regions, STEPS, chunk, herds, index};
+use super::{CHUNKS, Regions, STEPS, chunk, herds, index, most};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
@@ -73,15 +73,29 @@ pub fn grows_as(plant: Option<Plant>) -> Food {
     }
 }
 
-/// What a kind eats most that isn't an animal. For real ones, some of it isn't really there: see `species::Food::is_fake`.
+/// What a kind eats most that isn't an animal.
 pub fn eats_most(kind: Kind) -> Option<Food> {
     KINDS[number(kind)?].eats.first().map(|e| e.0)
 }
 
+/// How much an ice dragon needs in a day, in kcal: a deer lasts it for over two days, and a bear for five.
+const DRAGON_NEEDS: f32 = 60_000.0;
+
+/// How many kcal are in one of a kind, to whatever catches it.
+pub fn kcal_in(kind: Kind) -> f32 {
+    number(kind).map_or(0.0, |k| KINDS[k].kcal)
+}
+
+/// How many kcal one of a kind needs in a day.
+pub fn needs(kind: Kind) -> f32 {
+    let of = |k: usize| KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps;
+    number(kind).map_or(if kind == Kind::IceDragon { DRAGON_NEEDS } else { 0.0 }, of)
+}
+
 /// How many kcal something is that feeds a kind this much, counted like `Item::feeds`. What it needs in a day is as much in
-/// both.
+/// both. Not for those that only hunt.
 pub fn kcal(kind: Kind, feeds: f32) -> f32 {
-    number(kind).map_or(0.0, |k| feeds / kind.species().needs * KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps)
+    feeds / kind.species().needs * needs(kind)
 }
 
 /// An animal, as it goes from being a number to being real, and back.
@@ -100,6 +114,12 @@ fn whole(about: f32, luck: f32) -> f32 {
     (about + luck).floor()
 }
 
+/// How much a food matters to a kind where all grow best, of the one that it eats most of: up to 1.
+pub(super) fn matters(kind: usize, food: &(Food, f32)) -> f32 {
+    let eats = |(food, finds): &(Food, f32)| finds * most(*food as usize);
+    eats(food) / KINDS[kind].eats.iter().map(eats).fold(f32::MIN_POSITIVE, f32::max)
+}
+
 pub(super) fn swims(kind: usize) -> bool {
     KINDS[kind].goes == Goes::Swims
 }
@@ -107,8 +127,8 @@ pub(super) fn swims(kind: usize) -> bool {
 impl Regions {
     /// How much a kind likes a chunk that it can be in, of the one that it likes best.
     pub(super) fn likes(&self, kind: usize, i: usize) -> f32 {
-        let finds = |food: &(Food, f32)| self.fits[i][food.0 as usize];
-        let eats = KINDS[kind].eats.iter().map(finds).fold(0.0, f32::max);
+        let eats = KINDS[kind].eats.iter().map(|food| self.fits[i][food.0 as usize] * matters(kind, food));
+        let eats = eats.fold(0.0, f32::max);
         // Hunters are where their prey is. Fish are wherever there's water.
         let prey =
             KINDS[kind].hunts.iter().filter(|h| (KINDS[h.0].goes == Goes::Swims) == (KINDS[kind].goes == Goes::Swims));
@@ -444,11 +464,14 @@ impl Regions {
         heads
     }
 
-    /// Real animals ate so much of what grows in a chunk, in kcal.
+    /// Real animals ate so much food in a chunk that isn't really there, in kcal. What's gone of real plants is seen there.
     pub fn eaten(&mut self, pos: ChunkPos, food: Food, kcal: f32) {
         let i = index(pos.x, pos.z);
         let Some(region) = self.region_of(super::FOODS[food as usize].2, (i, 0)) else { return };
         let here = self.loaded.get_mut(&region).filter(|_| self.real.contains(&i));
+        if here.is_some() && food.is_seen() {
+            return;
+        }
         let has = here.map_or(&mut self.all[region].has[food as usize], |here| &mut here.has[food as usize]);
         *has = (*has - kcal).max(0.0);
     }
@@ -458,7 +481,9 @@ impl Regions {
     pub fn left(&self, pos: ChunkPos, food: Food) -> Option<f32> {
         let region = self.region_of(super::FOODS[food as usize].2, (index(pos.x, pos.z), 0))?;
         let (full, has) = self.food_of(self.part_at(region, pos), food as usize);
-        (full > 0.0).then(|| (has / full).clamp(0.0, 1.0))
+        // Where the ground was looked at and bears none, there's none.
+        let none = (food.is_seen() && self.is_read(pos)).then_some(0.0);
+        if full > 0.0 { Some((has / full).clamp(0.0, 1.0)) } else { none }
     }
 }
 
@@ -467,11 +492,12 @@ const _: () = assert!(STEPS == 8 && FOOD == 18);
 #[cfg(test)]
 mod tests {
     use super::super::SIDE;
-    use super::super::kinds::{DEER, HARE, PERCH, WOLF};
+    use super::super::kinds::{DEER, HARE, PERCH, RAT, WOLF};
     use super::*;
     use crate::hash::HashMap;
     use crate::regions::GOOD_LAND;
     use crate::ways::Ways;
+    use crate::young::Life;
 
     fn pos(x: i32, z: i32) -> ChunkPos {
         ChunkPos { x, z }
@@ -496,14 +522,37 @@ mod tests {
     }
 
     #[test]
+    fn animals_dont_crowd_where_theres_much_of_what_they_hardly_eat() {
+        let mut fits = vec![[0.25; FOOD]; (CHUNKS * CHUNKS) as usize];
+        (fits[1][Food::Berries as usize], fits[2][Food::Roots as usize]) = (2.0, 0.5);
+        let world = Regions::of(crate::ways::Ways::all_land(), fits);
+        let likes = |i: usize| world.likes(RAT, i) / world.likes(RAT, 0);
+        assert!(likes(1) < 1.1 && (likes(2) - 2.0).abs() < 0.01, "{} {}", likes(1), likes(2));
+    }
+
+    #[test]
     fn a_day_of_food_is_as_much_for_real_ones_as_for_numbers() {
         for (kind, real) in KINDS.iter().zip(REAL) {
-            let needs = kcal(real, real.species().needs);
-            assert!(needs > 0.0 && needs < kind.eats_at_most(), "{real:?} {needs}");
+            let needs = needs(real);
+            assert!(needs > 0.0 && needs < kind.eats_at_most(1.0), "{real:?} {needs}");
             // All that it's kept alive by goes into as much as dies in a day.
             assert!((needs * kind.keeps / kind.kcal - kind.dies).abs() < 1e-6);
             let fakes = real.species().eats.iter().any(|f| f.is_fake());
             assert!(!fakes || eats_most(real).is_some(), "{real:?}");
+        }
+    }
+
+    #[test]
+    fn prey_is_worth_the_same_near_players_and_far_away() {
+        for (k, prey) in KINDS.iter().enumerate() {
+            for &(what, _) in prey.hunts {
+                let caught = &KINDS[what];
+                let (hunter, real) = (REAL[k], REAL[what]);
+                // How long one lives on it far away, in days, where that's how many it keeps alive for a day.
+                let far = caught.kcal * prey.keeps / (prey.kcal * prey.dies);
+                let near = hunter.filled_by_catch(real.worth(&Life::default())) * hunter.species().endures;
+                assert!((near / far - 1.0).abs() < 1e-4, "{hunter:?} {real:?}: {near} {far}");
+            }
         }
     }
 
@@ -631,7 +680,7 @@ mod tests {
         // Those that are left would find more there, and nobody hunts them.
         world.at(pos(0, 0), false).unwrap().has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
         let come = |world: &mut Regions| {
-            let fares = world.fares(std::iter::empty());
+            let fares = world.fares();
             world.arrivals(&fares, |_, _| true).len()
         };
         let came: usize = (0..200).map(|_| come(&mut world)).sum();
@@ -690,7 +739,7 @@ mod tests {
         let near = world.load(pos(6, 5), |k| k == Kind::Perch).len() as f32;
         let left = world.region_of(true, (index(7, 5), 0)).unwrap();
         world.all[left].has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
-        let fares = world.fares(std::iter::empty());
+        let fares = world.fares();
         let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, |k, _| k == Kind::Perch)).collect();
         assert!(!came.is_empty() && came.iter().all(|f| f.at.x.floor() as i32 > dam as i32));
         assert_eq!(sides(&mut world), [0.0, 60.0 - near - came.len() as f32]);

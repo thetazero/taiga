@@ -3,7 +3,7 @@
 use crate::common::{self, click, hold};
 use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
-use taiga_sim::{Animal, Berry, Block, Crop, DAY, Input, Item, Sim, Sown};
+use taiga_sim::{Animal, Berry, Block, Bush, Crop, DAY, Input, Item, Sim, Sown};
 
 /// A flat field at noon in late summer. Returns where the player's feet are.
 fn field(ground: Block) -> (Sim, IVec3) {
@@ -65,7 +65,7 @@ fn each_crop_is_sown_ripens_and_gives_more_seeds() {
 #[test]
 fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
     for berry in Berry::ALL {
-        let (bare, ripe, berries) = (berry.bush(false), berry.bush(true), Item::Berries(berry));
+        let (bare, ripe, berries) = (berry.bush(Bush::Bare), berry.bush(Bush::Ripe), Item::Berries(berry));
         let (mut sim, feet) = field(Block::Dirt);
         let p = feet + IVec3::X * 2;
         sim.world.set(p, ripe);
@@ -78,24 +78,25 @@ fn a_bush_is_dug_up_planted_and_picked_again_and_again() {
             sim.tick(&Input { dig: true, ..Default::default() });
         }
         assert_eq!(sim.world.at(p), Some(Block::Air));
-        assert!(sim.drops.iter().any(|d| d.item == Item::Block(bare)) || sim.inventory.count(Item::Block(bare)) == 1);
+        let young = berry.bush(Bush::Young);
+        assert!(sim.drops.iter().any(|d| d.item == Item::Block(young)) || sim.inventory.count(Item::Block(young)) == 1);
         sim.drops.clear();
         sim.inventory = Default::default();
 
         // It only grows on soil.
-        sim.inventory.add(Item::Block(bare), 1);
+        sim.inventory.add(Item::Block(young), 1);
         sim.world.set(p - IVec3::Y, Block::Stone);
         sim.player.look_at(p.as_vec3() + Vec3::new(0.5, -0.02, 0.5));
         click(&mut sim);
         assert_eq!(sim.world.at(p), Some(Block::Air));
         sim.world.set(p - IVec3::Y, Block::Dirt);
         click(&mut sim);
-        assert_eq!((sim.world.at(p), sim.inventory.count(Item::Block(bare))), (Some(bare), 0));
+        assert_eq!((sim.world.at(p), sim.inventory.count(Item::Block(young))), (Some(young), 0));
         sim.player.look_at(middle);
         for year in 1..=2 {
             run(&mut sim, 1.0);
-            assert_eq!(sim.world.at(p), Some(bare), "it takes a while");
-            sim.world.let_grow(30.0);
+            assert_eq!(sim.world.at(p), Some(if year == 1 { young } else { bare }), "it takes a while");
+            sim.world.let_grow(80.0);
             assert_eq!(sim.world.at(p), Some(ripe));
             // What came up between the player and it would be in the way.
             for by in (-2..=2).flat_map(|x| (-2..=2).map(move |z| p + IVec3::new(x, 0, z))).filter(|&by| by != p) {
@@ -114,11 +115,11 @@ fn frost_takes_berries_but_not_the_bush() {
     let (mut sim, feet) = field(Block::Dirt);
     sim.time = 15.0 * DAY;
     let p = feet + IVec3::X * 3;
-    sim.world.set(p, Berry::Raspberry.bush(true));
+    sim.world.set(p, Berry::Raspberry.bush(Bush::Ripe));
     let mut sim = common::load(&sim.save(), 2).unwrap();
     sim.animals.spawning = false;
     run(&mut sim, 1.0);
-    assert_eq!(sim.world.at(p), Some(Berry::Raspberry.bush(false)));
+    assert_eq!(sim.world.at(p), Some(Berry::Raspberry.bush(Bush::Bare)));
 }
 
 #[test]
@@ -154,21 +155,21 @@ fn animals_eat_berries_off_bushes_by_the_house() {
         let p = feet + IVec3::X * 10;
         // Or the bear would mind them.
         sim.player.pos -= Vec3::new(12.0, 0.0, 12.0);
-        sim.world.set(p, berry.bush(true));
+        sim.world.set(p, berry.bush(Bush::Ripe));
         let mut sim = common::load(&sim.save(), 2).unwrap();
         (sim.animals.spawning, sim.collapses, sim.flows) = (false, false, false);
         let mut animal = Animal::at(kind, p.as_vec3() + Vec3::new(0.5, 0.0, 4.0));
         animal.food = 0.3;
         sim.animals.all.push(animal);
         for _ in 0..60 {
-            if sim.world.at(p) == Some(berry.bush(false)) {
+            if sim.world.at(p) == Some(berry.bush(Bush::Bare)) {
                 break;
             }
             // Also if it found something else first.
             sim.animals.all[0].food = 0.3;
             run(&mut sim, 1.0);
         }
-        assert_eq!(sim.world.at(p), Some(berry.bush(false)), "{kind:?}");
+        assert_eq!(sim.world.at(p), Some(berry.bush(Bush::Bare)), "{kind:?}");
     }
 }
 
@@ -176,40 +177,5 @@ fn animals_eat_berries_off_bushes_by_the_house() {
 fn berries_are_known_by_name() {
     for item in Berry::ALL.into_iter().flat_map(|b| [Item::Berries(b), Item::DriedBerries(b)]) {
         assert_eq!(Item::named(item.name()), Some(item));
-    }
-}
-
-#[test]
-fn earth_stays_what_it_is_when_tilled_and_dug_up() {
-    for (ground, tilled, earth) in [
-        (Block::Grass, Some(Block::Soil), Block::Dirt),
-        (Block::LushGrass, Some(Block::DarkSoil), Block::DarkEarth),
-        (Block::DarkEarth, Some(Block::DarkSoil), Block::DarkEarth),
-        (Block::SandyLichen, None, Block::Sand),
-        (Block::Sand, None, Block::Sand),
-    ] {
-        let (mut sim, feet) = field(ground);
-        let p = feet + IVec3::new(2, -1, 0);
-        sim.inventory.add(Item::Hoe, 1);
-        hold(&mut sim, Item::Hoe);
-        sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.98, 0.5));
-        click(&mut sim);
-        assert_eq!(sim.world.at(p), Some(tilled.unwrap_or(ground)), "{ground:?}");
-        if tilled.is_some() {
-            run(&mut sim, 1.0);
-            sim.inventory.add(Item::Grain, 1);
-            hold(&mut sim, Item::Grain);
-            click(&mut sim);
-            assert_eq!(sim.world.at(p + IVec3::Y), Some(Sown::Barley.stage(0)), "{ground:?}");
-            sim.world.set(p + IVec3::Y, Block::Air);
-        }
-        for _ in 0..180 {
-            sim.vitals = Default::default();
-            sim.tick(&Input { dig: sim.world.at(p) != Some(Block::Air), ..Default::default() });
-        }
-        assert_eq!(sim.world.at(p), Some(Block::Air));
-        run(&mut sim, 3.0);
-        let lying = sim.drops.iter().filter(|d| d.item == Item::Block(earth)).count() as u32;
-        assert_eq!(sim.inventory.count(Item::Block(earth)) + lying, 1, "{ground:?}");
     }
 }

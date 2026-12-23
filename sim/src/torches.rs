@@ -275,6 +275,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Weather;
 
     #[test]
     fn candles_are_dimmer_and_last_longer() {
@@ -283,6 +284,13 @@ mod tests {
         assert!(f64::from(candle.lasts()) > DAY && candle.lasts() > 5 * torch.lasts());
         assert!(candle.brightness() < torch.brightness() && candle.heat() < torch.heat());
         assert!(Block::LitCandle.glow() > 0.0 && Block::LitCandle.glow() < Block::LitTorch.glow());
+    }
+
+    #[test]
+    fn rain_and_snow_put_them_out_but_not_clouds() {
+        let dry = Local { rain: 0.0, snowfall: 0.0, clouds: 1.0, ..Weather::new(1, 0.0).at(Vec3::ZERO) };
+        let wet = [dry, Local { rain: 0.5, ..dry }, Local { snowfall: 0.5, ..dry }].map(|here| is_wet(&here));
+        assert_eq!(wet, [false, true, true]);
     }
 
     #[test]
@@ -297,6 +305,7 @@ mod tests {
 
     #[test]
     fn each_goes_on_the_ground_and_on_walls() {
+        assert!(Block::Glass.holds_torch(false), "also of glass");
         for (kind, lit) in TorchKind::ALL.into_iter().flat_map(|kind| [(kind, false), (kind, true)]) {
             for on in [IVec3::NEG_Y, IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X] {
                 let torch = Torch { kind, lit, on };

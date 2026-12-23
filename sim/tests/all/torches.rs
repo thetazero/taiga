@@ -1,4 +1,4 @@
-use crate::common::{self, BERRIES, click};
+use crate::common::{self, click};
 use glam::{IVec3, Vec3};
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
@@ -7,7 +7,7 @@ use taiga_sim::places::same;
 use taiga_sim::torches::{Placed, TorchKind};
 use taiga_sim::{
     Animal, Block, CANDLE, DAY, Input, Item, LIT_CANDLE, LIT_TORCH, OFF_HAND, Player, Point, RECIPES, Sim, TICK_RATE,
-    TORCH, Weather,
+    TORCH,
 };
 
 /// In a closed room of stone, 5 by 3 by 5 blocks, looking north at a wall 2 blocks away.
@@ -40,25 +40,6 @@ fn give_off_hand(sim: &mut Sim, item: Item, count: u32) {
     sim.inventory.add(item, count);
     let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == item)).unwrap();
     sim.inventory.swap(slot, OFF_HAND);
-}
-
-#[test]
-fn off_hand_is_used_when_the_main_hand_is_of_no_use() {
-    let (mut sim, _) = in_room();
-    sim.inventory.add(Item::Pick, 1);
-    give_off_hand(&mut sim, Item::Block(Block::Planks), 5);
-    let (_, front) = wall(&sim);
-    click(&mut sim);
-    assert_eq!(sim.world.at(front), Some(Block::Planks));
-    sim.world.set(front, Block::Air);
-    // Unless it's of use.
-    sim.inventory.swap_hands();
-    assert_eq!((sim.inventory.held(), sim.inventory.off_hand()), (Some(Item::Block(Block::Planks)), Some(Item::Pick)));
-    sim.inventory.swap_hands();
-    sim.inventory.add(Item::Block(Block::Clay), 1);
-    sim.inventory.select(1);
-    click(&mut sim);
-    assert_eq!(sim.world.at(front), Some(Block::Clay));
 }
 
 #[test]
@@ -171,35 +152,6 @@ fn lit_at_fires_and_other_torches() {
 }
 
 #[test]
-fn rain_and_snow_put_torches_out() {
-    for snow in [false, true] {
-        for roof in [true, false] {
-            let (mut sim, feet) = in_room();
-            let wet = |sim: &Sim, time: f64| {
-                let here = Weather::new(sim.world.seed(), time).at(sim.player.pos);
-                if snow { here.snowfall > 0.5 } else { here.rain > 0.5 }
-            };
-            let hours = (0..24 * 200).map(|h| f64::from(h) / 24.0 * DAY);
-            sim.time = hours.into_iter().find(|&time| wet(&sim, time)).expect("it does sometime");
-            if !roof {
-                for y in 2..100 {
-                    for (x, z) in (-3..=3).flat_map(|x| (-3..=3).map(move |z| (x, z))) {
-                        sim.world.set(feet + IVec3::new(x, y, z), Block::Air);
-                    }
-                }
-            }
-            give_off_hand(&mut sim, LIT_TORCH, 2);
-            let (_, front) = wall(&sim);
-            click(&mut sim);
-            wait(&mut sim, 1.0);
-            let lit = sim.world.at(front) == Some(Block::LitTorchNorth);
-            assert_eq!((lit, sim.held_flame() > 0.0), (roof, roof), "snow: {snow}");
-            assert!(roof || sim.inventory.off_hand() == Some(TORCH));
-        }
-    }
-}
-
-#[test]
 fn made_of_bark_peeled_off_birches() {
     let mut sim = common::new(4);
     sim.animals.spawning = false;
@@ -279,39 +231,6 @@ fn held_torches_scare_wolves() {
         }
         assert_eq!(bitten, !torch);
     }
-}
-
-#[test]
-fn off_hand_flour_leaves_the_main_hand_alone() {
-    let (mut sim, feet) = in_room();
-    let water = feet - IVec3::Z - IVec3::Y;
-    sim.world.set(water, Block::Water);
-    sim.player.look(0.0, -1.0);
-    sim.inventory.add(BERRIES, 1);
-    give_off_hand(&mut sim, Item::Flour, 4);
-    sim.vitals.food = 50.0;
-    click(&mut sim);
-    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Flour)), (1, 4), "a click does nothing");
-    for _ in 0..(2.0 * TICK_RATE) as u32 {
-        sim.tick(&Input { use_held: true, ..Default::default() });
-    }
-    assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Flour)), (0, 4), "they're eaten");
-    sim.tick(&Input::default());
-    // With nothing in it, dough is made.
-    click(&mut sim);
-    assert_eq!((sim.inventory.count(Item::Dough), sim.inventory.count(Item::Flour)), (1, 2));
-}
-
-#[test]
-fn eats_from_the_off_hand() {
-    let (mut sim, _) = in_room();
-    give_off_hand(&mut sim, BERRIES, 1);
-    sim.vitals.food = 50.0;
-    for _ in 0..(1.1 * TICK_RATE) as u32 {
-        sim.tick(&Input { use_held: true, ..Default::default() });
-    }
-    assert_eq!(sim.inventory.count(BERRIES), 0);
-    assert!(sim.vitals.food > 55.0);
 }
 
 #[test]

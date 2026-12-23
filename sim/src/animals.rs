@@ -27,7 +27,7 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
-use crate::regions::real::{eats_most, grows_as};
+use crate::regions::real::eats_most;
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
 use crate::songs::{Singer, Sung, Warning};
@@ -37,6 +37,7 @@ use crate::standoff::{self, CUB_CLOSE, LEAVES, Warned};
 use crate::tables::Laid;
 use crate::tally::Why;
 use crate::torus::near;
+use crate::vitals::COMFORTABLE;
 use crate::walker;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
@@ -614,6 +615,9 @@ pub struct Animal {
     pub(crate) habit: f32,
     /// Whether it's too cold outside for it, and it has somewhere to go.
     pub(crate) keeps_in: bool,
+    /// How warm it feels where it is: see `cold`.
+    #[serde(skip)]
+    pub(crate) feels: f32,
     /// The bed that a tame one sleeps in: see `beds`. A client only knows whether there's one.
     pub(crate) bed: Option<IVec3>,
     /// The tick that it last dug in.
@@ -867,6 +871,7 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
+            feels: COMFORTABLE,
             bed: None,
             habit: pos.xz().luck(0x51EE),
             dug_at: None,
@@ -1390,8 +1395,9 @@ impl Animals {
     }
 }
 
-/// Let a hunter eat what it caught somewhere, which feeds this much, and those that it shares with.
-pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), feeds: f32, pos: Point) {
+/// Let a hunter eat what it caught somewhere, which is worth this many kcal, and those that it shares
+/// with.
+pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), kcal: f32, pos: Point) {
     let pack = |a: &&mut Animal| {
         let close = a.pos.distance(pos) < SHARES;
         // Others than packs take it to their young.
@@ -1401,7 +1407,7 @@ pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), fee
     let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
     // Those who need it most first.
     pack.sort_by(|a, b| a.food.total_cmp(&b.food));
-    feast(hunter, feeds, pack.into_iter().map(|a| &mut a.food));
+    feast(hunter, kcal, pack.into_iter().map(|a| &mut a.food));
 }
 
 /// Whether nothing solid is between two points.
@@ -1700,7 +1706,7 @@ impl Sim {
         // Dragons eat at home.
         prey.eaten = caught_it && hunter != Kind::IceDragon;
         let (caught, pos, eaten) = (prey.kind, prey.middle(), prey.eaten);
-        let feeds = caught.worth(&prey.life, prey.food);
+        let kcal = caught.worth(&prey.life);
         let kill = (caught_it && !eaten).then(|| Kill::of(prey));
         // Spiders don't mind it from each other, or each meal would rouse them.
         self.make_noise(if hunter == Kind::CaveSpider { Sound::Eat } else { Sound::Bite }, pos);
@@ -1710,7 +1716,7 @@ impl Sim {
             dragon.kill = kill;
         }
         if eaten {
-            share_catch(all, (hunter, &life), feeds, pos);
+            share_catch(all, (hunter, &life), kcal, pos);
         }
     }
 
@@ -1818,17 +1824,10 @@ impl Sim {
                 if random.next() < TICK / time {
                     let plant = self.world.plant_at(p);
                     let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
-                    let food = match animal.kind {
-                        Kind::Beaver => eats_most(Kind::Beaver),
-                        _ => Some(grows_as((!is_tree).then_some(plant))),
-                    };
-                    // A small one leaves most of it.
-                    let uses =
-                        food.filter(|_| !animal.life.tame).map_or(1.0, |f| self.populations.uses(animal.kind, f));
+                    let uses = if animal.life.tame { 1.0 } else { animal.kind.uses_up() };
                     if self.animals.random.next() < uses {
                         self.world.eat(p, is_tree);
                     }
-                    self.populations.eaten(animal.kind, p.as_vec3().into(), food, feeds);
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
                     }
@@ -2471,11 +2470,18 @@ impl Sim {
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
-                self.populations.eaten(kind, at.with_y(0.0), eats_most(kind), feeds);
+                match eats_most(kind) {
+                    Some(food) if alone && food.is_seen() => {
+                        let random = &mut self.animals.random;
+                        let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
+                        self.world.graze(pos, food, kind.uses_up() * feeds, || random.next());
+                    }
+                    food => self.populations.eaten(kind, at.with_y(0.0), food, feeds),
+                }
             }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
-            self.populations.weigh(self.world.forage.standing());
+            self.populations.read_plants(&self.world);
             self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
         }
         self.animals.ecology.prepare(&crowd, self.time);
@@ -2638,6 +2644,25 @@ mod tests {
     }
 
     #[test]
+    fn geese_give_meat_and_the_young_little() {
+        let meat =
+            |kind, age| Animal { life: Life { age, ..Life::default() }, ..Animal::at(kind, Vec3::ZERO) }.gives()[0];
+        assert_eq!(meat(Kind::Goose, 40.0), (Item::Meat(Meat::Game, Cure::Raw), 2));
+        for kind in [Kind::Deer, Kind::Wolf, Kind::Bear, Kind::Beaver] {
+            let (young, grown) = (meat(kind, 1.0).1, meat(kind, 40.0).1);
+            assert!(young >= 1 && young * 2 <= grown, "{kind:?} {young} {grown}");
+        }
+    }
+
+    #[test]
+    fn deer_sleep_at_night_and_wolves_by_day_unless_they_are_hungry() {
+        let tired =
+            |kind, food| [12.0, 23.5].map(|hour| Animal { food, ..Animal::at(kind, Vec3::ZERO) }.is_tired(hour));
+        assert_eq!([Kind::Deer, Kind::Wolf].map(|kind| tired(kind, 0.95)), [[false, true], [true, false]]);
+        assert_eq!(tired(Kind::Deer, 0.0), [false; 2]);
+    }
+
+    #[test]
     fn knives_are_bad_weapons_and_two_are_a_bit_less_bad() {
         let hurts = |item| hit_with(item).0;
         let of =
@@ -2650,6 +2675,13 @@ mod tests {
                 assert!(two < hurts(Some(weapon)), "{knife:?}, {weapon:?}");
             }
         }
+    }
+
+    #[test]
+    fn metal_hurts_more_than_stone_and_spears_reach_farther() {
+        let [spear, sword] = [Tool::Spear, Tool::Sword].map(|tool| hit_with(Some(Item::Tool(tool, Metal::Copper))));
+        let stone = hit_with(Some(Item::Spear));
+        assert!(spear.0 > stone.0 && spear.1 == stone.1 && spear.1 > sword.1 + 0.5);
     }
 
     #[test]

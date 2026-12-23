@@ -352,6 +352,13 @@ mod tests {
     }
 
     #[test]
+    fn only_deer_and_geese_are_fed() {
+        let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
+        let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
+        assert_eq!(fed, [Kind::Deer, Kind::Goose]);
+    }
+
+    #[test]
     fn only_tame_grown_deer_are_harnessed() {
         for (kind, tame, age, can_pull) in [
             (Kind::Deer, true, 1000.0, true),
@@ -460,7 +467,7 @@ mod tests {
     #[test]
     fn small_animals_need_less_hay() {
         // What each needs in a day, in fibers.
-        for (kind, fibers) in [(Kind::Deer, 62.7), (Kind::Goose, 2.5)] {
+        for (kind, fibers) in [(Kind::Deer, 104.4), (Kind::Goose, 4.2)] {
             let a_day = 1.0 / kind.species().endures;
             assert!((a_day / kind.filled_by(Item::Fiber.feeds()) - fibers).abs() < 0.1, "{kind:?}");
         }

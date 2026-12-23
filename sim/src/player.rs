@@ -526,6 +526,7 @@ impl Player {
 mod tests {
     use super::*;
     use crate::made;
+    use crate::vitals::fall_damage;
 
     /// How far north of the middle someone got.
     fn north(player: &Player) -> f32 {
@@ -544,6 +545,16 @@ mod tests {
             world.set(IVec3::new(x, floor - 1, z), Block::Stone);
         }
         (world, Player::at(Vec3::new(0.5, floor as f32, 0.5)), floor as f32)
+    }
+
+    /// How much health it takes to fall onto a place from so far above it.
+    fn hurt_by_fall(world: &World, onto: Vec3, height: f32) -> f32 {
+        let mut player = Player::at(onto + Vec3::Y * height);
+        let hurts = (0..240).map(|_| {
+            player.tick(world, &Input::default());
+            fall_damage(player.fell)
+        });
+        hurts.fold(0.0, f32::max)
     }
 
     #[test]
@@ -585,8 +596,8 @@ mod tests {
     }
 
     #[test]
-    fn they_plunge_into_loose_snow_the_deeper_the_faster_they_fall() {
-        let (world, player, floor) = before_a_drift(Block::Snow);
+    fn they_plunge_into_loose_snow_the_deeper_the_faster_they_fall_and_it_hurts_less() {
+        let (mut world, player, floor) = before_a_drift(Block::Snow);
         let depth = |from: f32| {
             let mut player = Player { pos: Point::from(Vec3::new(0.5, floor + 3.0 + from, -4.5)), ..player.clone() };
             let heights = (0..240).map(|_| {
@@ -599,6 +610,18 @@ mod tests {
         };
         let depths = [0.1, 1.0, 3.0, 8.0].map(depth);
         assert!(depths[0] < 0.25 && depths.is_sorted_by(|a, b| a < b), "{depths:?}");
+
+        let (bare, on_snow) = (Vec3::new(0.5, floor, 2.5), Vec3::new(0.5, floor + 3.0, -4.5));
+        let hard = hurt_by_fall(&world, bare, 12.0);
+        // Not from as far as it gets.
+        assert!(hurt_by_fall(&world, on_snow, 60.0) >= 100.0);
+        world.set(bare.floor().as_ivec3(), Block::Snow4);
+        let thin = hurt_by_fall(&world, bare + Vec3::Y * 0.5, 11.5);
+        world.set(on_snow.floor().as_ivec3() - IVec3::Y * 3, Block::Stone);
+        let deep = hurt_by_fall(&world, on_snow, 12.0);
+        assert!(0.0 < deep && deep < thin && thin < hard, "{deep} {thin} {hard}");
+        world.set(on_snow.floor().as_ivec3() - IVec3::Y, Block::PackedSnow);
+        assert_eq!(hurt_by_fall(&world, on_snow, 12.0), hard);
     }
 
     #[test]
@@ -647,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn swimmers_sink_faster_while_they_crouch() {
+    fn swimmers_sink_faster_while_they_crouch_and_deeper_water_breaks_farther_falls() {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);
         let floor = made::GROUND + 1;
@@ -663,6 +686,19 @@ mod tests {
         let speeds = [false, true, false].map(&mut sinks);
         let wanted = [SINK_SPEED, DIVE_SPEED, SINK_SPEED];
         assert!(speeds.iter().zip(wanted).all(|(speed, wanted)| (speed - wanted).abs() < 0.05), "{speeds:?}");
+
+        let mut hurt = |depth: i32, height: f32| {
+            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                let block = |y| if y < depth { Block::Water } else { Block::Air };
+                (0..20).for_each(|y| world.set(IVec3::new(x, floor + y, z), block(y)));
+            }
+            hurt_by_fall(&world, Vec3::new(0.5, (floor + depth) as f32, 0.5), height)
+        };
+        // A pond is enough for a jump off a roof, but not off a cliff.
+        assert_eq!([(1, 5.0), (2, 12.0), (5, 60.0)].map(|(depth, height)| hurt(depth, height)), [0.0; 3]);
+        let cliff = [1, 2, 3, 4].map(|depth| hurt(depth, 25.0));
+        assert!(cliff.is_sorted_by(|a, b| a > b || *b == 0.0) && cliff[0] > 20.0 && cliff[3] == 0.0, "{cliff:?}");
+        assert!(hurt(1, 12.0) < hurt(0, 12.0) && hurt(1, 12.0) < hurt(1, 16.0));
     }
 
     /// Whether a swimmer who holds forward and jump gets out of a pool. `up` is how many blocks its banks are above the
