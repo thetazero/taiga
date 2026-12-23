@@ -614,6 +614,11 @@ mod tests {
         let here = chunk_of(sim.player.pos.xz());
         let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Grass);
         sim.populations.read_plants(&sim.world);
+        // The numbers know what the land bears after that.
+        go(&mut sim, x + 2000.0);
+        let uncut = has(&sim);
+        go(&mut sim, x);
+        sim.populations.read_plants(&sim.world);
         let before = has(&sim);
         // What stands on the land of its region.
         let grass = |sim: &Sim| {
@@ -629,7 +634,7 @@ mod tests {
         let cut = stood - grass(&sim);
         assert!(cut > 1000.0 && ((before - has(&sim)) / cut - 1.0).abs() < 0.1, "{cut} {before} {}", has(&sim));
         go(&mut sim, x + 2000.0);
-        let missing = GOOD_LAND.food_at(here, Food::Grass) - has(&sim);
+        let missing = uncut - has(&sim);
         assert!(!sim.world.chunks.is_loaded(&here) && (missing / cut - 1.0).abs() < 0.1, "{cut} {missing}");
     }
 

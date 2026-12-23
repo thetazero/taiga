@@ -6,16 +6,17 @@
 //! `feeding::plant_kcal`. What the ground bears is only looked at once, as the chunk loads. So where someone cuts the trees
 //! down or digs up the bushes after that, there's less.
 //!
-//! What can be on land that isn't loaded is only worked out roughly: see `lie`. So a chunk takes its share of the food of its
-//! region along as it loads. As it unloads, that goes back, with what became of the plants meanwhile. So going back and forth
-//! neither makes food nor loses any, however well the land and the numbers agreed.
+//! What can be on land that nobody was on is only worked out roughly: see `lie`. Once a chunk was looked at, the numbers have
+//! what its ground really bears, with as big a share of it left as they had before. A chunk takes that along as it loads, and
+//! gives it back as it unloads, with what became of the plants meanwhile. So going back and forth neither makes food nor loses
+//! any, also if not all that its ground bears stands there.
 //!
 //! Food that isn't really there, like insects, has no plants to look at, so it's a number on loaded land too. How hungry
 //! animals are isn't read.
 
 use super::kinds::{FOOD, Food};
 use super::real::number;
-use super::{Regions, index};
+use super::{Regions, index, most};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::ChunkPos;
@@ -44,9 +45,9 @@ struct Plants {
 }
 
 impl Sight {
-    /// How much there is of a food as it unloads, in kcal: what it took along, and what grew there or went since. The land may
-    /// be richer than the numbers have it, so more may be gone than it took along. That's missing from the rest of its region
-    /// then, so this can be less than none, or more than `full`.
+    /// How much there is of a food as it unloads, in kcal: what it took along, and what grew there or went since. More may have
+    /// stood there than it took along, or less. If that's gone or grew, it's up to the rest of its region, so this can be less
+    /// than none, or more than `full`.
     pub fn gives_back(&self, food: usize) -> f32 {
         self.taken[food] + self.plants.as_ref().map_or(0.0, |plants| plants.now[food] - plants.first[food])
     }
@@ -86,7 +87,15 @@ impl Regions {
         let now = std::array::from_fn(|food| now[food].min(borne[food]));
         match &mut sight.plants {
             Some(plants) => plants.now = now,
-            none => *none = Some(Plants { borne, first: now, now }),
+            none => {
+                *none = Some(Plants { borne, first: now, now });
+                for food in seen() {
+                    let share = if sight.full[food] > 0.0 { Some(sight.taken[food] / sight.full[food]) } else { None };
+                    sight.taken[food] = share.map_or(now[food], |share| share * borne[food]);
+                    sight.full[food] = borne[food];
+                    self.fits[i][food] = borne[food] / most(food);
+                }
+            }
         }
     }
 
@@ -140,7 +149,7 @@ mod tests {
     use super::super::kinds::{DEER, HARE};
     use super::*;
     use crate::chunk_manager::ChunkManager;
-    use crate::regions::{GOOD_LAND, most};
+    use crate::regions::GOOD_LAND;
     use crate::ways::{CHUNKS, Ways};
 
     const GRASS: usize = Food::Grass as usize;
@@ -216,14 +225,32 @@ mod tests {
 
     #[test]
     fn all_thats_eaten_is_gone_where_land_is_richer_than_the_numbers_have_it() {
-        let mut world = world(0.7, &[POS]);
-        let before = world.whole(0).has[GRASS];
         let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks / plant_kcal(1.0));
-        for stands in [5.0, 2.0] {
-            world.read_chunk(POS, all(stands), || all(5.0));
+        let has = |stands: f32| {
+            let mut world = world(0.7, &[POS]);
+            [3.5, stands].iter().for_each(|stands| world.read_chunk(POS, all(*stands), || all(5.0)));
+            world.unload(POS, []);
+            world.all[0].has[GRASS] / most(GRASS)
+        };
+        assert!((has(3.5) - has(0.5) - 3.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn as_much_is_left_when_one_comes_back_to_rich_land() {
+        let square: Vec<_> = (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })).collect();
+        let mut world = world(1.0, &square);
+        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks / plant_kcal(1.0));
+        for _ in 0..3 {
+            for pos in &square {
+                [5.0, 4.0].iter().for_each(|stands| world.read_chunk(*pos, all(*stands), || all(5.0)));
+            }
+            square.iter().for_each(|pos| world.unload(*pos, []));
+            assert!((left(&world, POS) - 0.8).abs() < 0.01, "{}", left(&world, POS));
+            let full = world.all[0].full[GRASS] / most(GRASS) / square.len() as f32;
+            assert!((full - 5.0).abs() < 0.01, "it's only learned once: {full}");
+            world.all[0].has[GRASS] = world.all[0].full[GRASS];
+            square.iter().for_each(|pos| _ = world.load(*pos, |_| false));
         }
-        world.unload(POS, []);
-        assert!(((before - world.all[0].has[GRASS]) / most(GRASS) - 3.0).abs() < 0.01);
     }
 
     #[test]
@@ -240,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn theres_none_where_the_ground_bears_none_but_the_numbers_keep_theirs() {
+    fn theres_none_where_the_ground_bears_none_and_the_rest_keeps_its_share() {
         let mut world = world(0.7, &[POS]);
         let before = world.whole(0).has[GRASS];
         world.sum_up();
@@ -249,7 +276,9 @@ mod tests {
         world.sum_up();
         assert_eq!(left(&world, POS), 0.0);
         world.unload(POS, []);
-        assert!((world.all[0].has[GRASS] / before - 1.0).abs() < 1e-3);
+        assert!((left(&world, POS) - 0.7).abs() < 1e-3);
+        let lost = (before - world.all[0].has[GRASS]) / most(GRASS);
+        assert!((lost - 0.7).abs() < 0.01, "only that chunk's: {lost}");
     }
 
     #[test]
@@ -265,10 +294,13 @@ mod tests {
             };
             let (full, has) = eats(40.0, &mut world);
             assert!((full - plant_kcal(100.0)).abs() < 1.0 && (has - plant_kcal(40.0)).abs() < 1.0, "{full} {has}");
-            let before = world.whole(0).has[GRASS] - has;
-            eats(39.0, &mut world);
-            world.unload(POS, []);
-            let one = before + most(GRASS) * fits - world.all[0].has[GRASS];
+            let once_unloaded = |stands: f32| {
+                let mut world = world.clone();
+                eats(stands, &mut world);
+                world.unload(POS, []);
+                world.all[0].has[GRASS]
+            };
+            let one = once_unloaded(40.0) - once_unloaded(39.0);
             assert!((one / plant_kcal(1.0) - 1.0).abs() < 0.2, "it's as much less there once that unloads: {one}");
         }
     }
@@ -279,14 +311,14 @@ mod tests {
         let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks / plant_kcal(1.0));
         let left = |first: ChunkPos| {
             let mut world = world(0.7, &square);
-            for stands in [15.0, 5.0] {
+            for stands in [15.0, 0.5] {
                 world.read_chunk(POS, all(stands), || all(15.0));
             }
             let rest = square.iter().filter(|pos| **pos != first);
             [&first].into_iter().chain(rest).for_each(|pos| world.unload(*pos, []));
             world.all[0].has[GRASS] / most(GRASS)
         };
-        let expected = 0.7 * square.len() as f32 - 10.0;
+        let expected = 0.7 * (square.len() - 1) as f32 + 10.5 - 14.5;
         let last = square[square.len() - 1];
         assert!([POS, BESIDE, last].iter().all(|first| (left(*first) - expected).abs() < 0.1), "{}", left(POS));
     }
