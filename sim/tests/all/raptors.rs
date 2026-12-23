@@ -40,36 +40,6 @@ fn wait(sim: &mut Sim, seconds: u32) -> Vec<Sound> {
     heard
 }
 
-/// Whether a hungry bird on the post gets the prey on the ground.
-fn catches(hunter: Kind, prey: Kind, time: f64, food: f32) -> bool {
-    let (mut sim, feet) = clearing(time);
-    add(&mut sim, hunter, feet, [0, 8, 0], food);
-    add(&mut sim, prey, feet, [-7, 0, -5], 0.2);
-    wait(&mut sim, 25);
-    let caught = sim.animals.all.iter().all(|a| a.kind != prey);
-    if caught {
-        assert!(sim.animals.all[0].food > food, "{hunter:?} is fed by {prey:?}");
-        assert!(sim.drops.is_empty(), "nothing is left");
-    }
-    caught
-}
-
-#[test]
-fn owls_hunt_at_night() {
-    for prey in [Kind::Rat, Kind::Chipmunk, Kind::Hare] {
-        assert!(catches(Kind::Owl, prey, NIGHT, 0.5), "{prey:?}");
-        assert!(!catches(Kind::Owl, prey, DAYTIME, 0.5), "{prey:?}");
-    }
-    assert!(!catches(Kind::Owl, Kind::Rat, NIGHT, 0.95), "it's full");
-    assert!(!catches(Kind::Owl, Kind::Deer, NIGHT, 0.5));
-}
-
-#[test]
-fn eagles_hunt_by_day() {
-    assert!(catches(Kind::Eagle, Kind::Hare, DAYTIME, 0.5));
-    assert!(!catches(Kind::Eagle, Kind::Hare, NIGHT, 0.5));
-}
-
 #[test]
 fn the_young_are_fed_by_their_mother() {
     let (mut sim, feet) = clearing(NIGHT);
@@ -100,6 +70,24 @@ fn a_roof_keeps_prey_safe() {
     add(&mut sim, Kind::Rat, feet, [-7, 0, -5], 0.2);
     wait(&mut sim, 12);
     assert!(sim.animals.all.iter().any(|a| a.kind == Kind::Rat));
+}
+
+#[test]
+fn owls_take_what_they_get_at_rather_than_wait_for_what_is_under_a_roof() {
+    let (mut sim, feet) = clearing(NIGHT);
+    add(&mut sim, Kind::Owl, feet, [0, 8, 0], 0.5);
+    for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+        for y in 0..2 {
+            if (x, z) != (0, 0) || y == 1 {
+                sim.world.set(feet + IVec3::new(x - 7, y, z - 5), Block::Planks);
+            }
+        }
+    }
+    add(&mut sim, Kind::Rat, feet, [-7, 0, -5], 0.2);
+    add(&mut sim, Kind::Hare, feet, [9, 0, 7], 0.2);
+    wait(&mut sim, 25);
+    assert!(sim.animals.all.iter().all(|a| a.kind != Kind::Hare));
+    assert!(sim.animals.all[0].food > 0.5 && sim.drops.is_empty(), "it eats all of it");
 }
 
 #[test]

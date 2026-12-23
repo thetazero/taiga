@@ -4,14 +4,16 @@ use crate::SEED;
 use crate::audio::Audio;
 use crate::book::Book;
 use crate::clicks::Button;
+use crate::command::Command;
 use crate::hud;
+use crate::keys;
 use crate::map::Map;
 use crate::menu::{self, Menu, Page};
 use crate::render::Renderer;
 use crate::settings::{self, Identity, Settings};
 use crate::sight::Sight;
 use glam::Vec2;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -24,12 +26,13 @@ use taiga_sim::{
     Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
     UNNAMED,
 };
-use taiga_sim::{kept, worlds};
+use taiga_sim::{Store, kept, worlds};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 /// Radians per unit of mouse movement, unless it's set to more or less.
@@ -48,11 +51,11 @@ const MENU_TURN: f32 = 0.02;
 pub fn run(world: Option<&Path>) {
     // Before it goes to another folder.
     let world = world.map(|file| std::path::absolute(file).expect("it's the name of a file"));
-    let earlier = kept::go_there();
+    kept::go_there();
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
-    let settings = Settings::load(Path::new(settings::FILE), &earlier);
-    let mut app = App::new(settings, Identity::load(&earlier), Audio::new());
+    let settings = Settings::load(Path::new(settings::FILE));
+    let mut app = App::new(settings, Identity::load(), Audio::new(), Start::Unsaved(SEED), LOAD_RADIUS);
     if let Some(file) = world
         && let Err(error) = app.start(Start::Load(file.clone()))
     {
@@ -93,8 +96,14 @@ struct Screen {
 /// On the way to a world elsewhere.
 struct Joining {
     address: String,
-    /// How that went, once it's known.
-    client: Receiver<Result<Client, Refusal>>,
+    news: Receiver<Joined>,
+}
+
+/// How that goes.
+enum Joined {
+    /// They're let in, and this much of what they need is there, of 100.
+    Loading(u8),
+    Done(Result<Client, Refusal>),
 }
 
 struct App {
@@ -112,7 +121,8 @@ struct App {
     is_playing: bool,
     audio: Audio,
     screen: Option<Screen>,
-    keys: HashSet<KeyCode>,
+    /// What's held down, and what each was when it was pressed: the keyboard's layout may change before it's released.
+    keys: HashMap<PhysicalKey, KeyCode>,
     buttons: HashSet<MouseButton>,
     /// Whether shift and so on are down, also if they were pressed before the inventory was opened.
     modifiers: ModifiersState,
@@ -211,19 +221,19 @@ impl Screen {
 }
 
 impl App {
-    /// At the main menu.
-    fn new(settings: Settings, identity: Identity, audio: Audio) -> Self {
+    /// At the main menu, with this world behind it.
+    fn new(settings: Settings, identity: Identity, audio: Audio, behind: Start, load_radius: i32) -> Self {
         Self {
             settings,
             saved_settings: settings,
             identity,
             lookout: None,
             joining: None,
-            client: Client::start(Start::Unsaved(SEED), LOAD_RADIUS, UNNAMED).expect("couldn't start a world"),
+            client: Client::start(behind, load_radius, UNNAMED).expect("couldn't start a world"),
             is_playing: false,
             audio,
             screen: None,
-            keys: HashSet::new(),
+            keys: HashMap::new(),
             buttons: HashSet::new(),
             modifiers: ModifiersState::empty(),
             mouse_captured: false,
@@ -243,8 +253,8 @@ impl App {
     }
 
     fn set_mode(&mut self, mode: hud::Screen) {
-        // A name is only typed.
-        self.capture_mouse(matches!(mode, hud::Screen::Playing | hud::Screen::Naming(_)));
+        // A name or a command is only typed.
+        self.capture_mouse(matches!(mode, hud::Screen::Playing | hud::Screen::Naming(_) | hud::Screen::Command(_)));
         if let hud::Screen::Inventory(open) = std::mem::replace(&mut self.mode, mode) {
             self.book = open.book;
             self.book.close();
@@ -277,7 +287,8 @@ impl App {
                 new
             });
         }
-        self.joining = None;
+        // Going anywhere else gives up on it.
+        self.joining = self.joining.take().filter(|_| page == Page::Loading);
         self.lookout = self.lookout.take().filter(|_| page == Page::Join);
         if page == Page::Join && self.lookout.is_none() {
             // Without it, they can still type an address.
@@ -411,6 +422,10 @@ impl App {
             menu::Action::LoadAnyway => {
                 let hud::Screen::Menu(menu) = &mut self.mode else { return };
                 let Some(world) = menu.asked.take() else { return };
+                if Store::check(&world.path).is_err() {
+                    // It says why. A copy would be of no use.
+                    return self.load(world.path);
+                }
                 match worlds::keep(&world) {
                     Ok(()) => self.load(world.path),
                     Err(error) => {
@@ -485,23 +500,40 @@ impl App {
         let (joined, joining) = channel();
         let player = self.identity.player;
         let to = address.clone();
-        std::thread::spawn(move || drop(joined.send(Client::join(&to, player, password.as_deref()))));
-        self.joining = Some(Joining { address, client: joining });
+        std::thread::spawn(move || {
+            // Once nobody listens, they've given up.
+            let tell = |part| joined.send(Joined::Loading(part)).is_ok();
+            let client = Client::join_telling(&to, player, password.as_deref(), tell);
+            let _ = joined.send(Joined::Done(client));
+        });
+        self.joining = Some(Joining { address, news: joining });
     }
 
     /// See how that's going, and whether whoever's world it is is still there.
     fn watch_friends(&mut self) {
-        match self.joining.as_ref().map(|joining| joining.client.try_recv()) {
-            None | Some(Err(TryRecvError::Empty)) => {}
-            Some(Ok(Ok(client))) => self.enter(client),
-            Some(Ok(Err(Refusal::Password { is_wrong }))) => {
+        let mut news = self.joining.as_ref().map(|joining| joining.news.try_recv());
+        while let Some(Ok(Joined::Loading(part))) = news {
+            if !matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == Page::Loading) {
+                self.show(Page::Loading, None);
+            }
+            if let hud::Screen::Menu(menu) = &mut self.mode {
+                menu.loaded = part;
+            }
+            news = self.joining.as_ref().map(|joining| joining.news.try_recv());
+        }
+        match news {
+            None | Some(Err(TryRecvError::Empty) | Ok(Joined::Loading(_))) => {}
+            Some(Ok(Joined::Done(Ok(client)))) => self.enter(client),
+            Some(Ok(Joined::Done(Err(Refusal::Password { is_wrong })))) => {
                 let address = self.joining.take().map(|joining| joining.address);
                 self.show(Page::Password, is_wrong.then(|| "Wrong password".into()));
                 if let (hud::Screen::Menu(menu), Some(address)) = (&mut self.mode, address) {
                     menu.address = address;
                 }
             }
-            Some(Ok(Err(Refusal::Other(error)))) => self.show(Page::Join, Some(format!("Couldn't join: {error}"))),
+            Some(Ok(Joined::Done(Err(Refusal::Other(error))))) => {
+                self.show(Page::Join, Some(format!("Couldn't join: {error}")))
+            }
             Some(Err(TryRecvError::Disconnected)) => self.show(Page::Join, Some("Couldn't join".into())),
         }
         if self.is_playing && self.client.is_lost() {
@@ -583,6 +615,44 @@ impl App {
         self.play();
     }
 
+    /// Type a command, if the key that was pressed is for that. Returns whether it is.
+    fn open_command(&mut self, event: &KeyEvent) -> bool {
+        let is_up = self.client.death.is_none() && !self.client.won && self.client.sleep.is_none();
+        let opens = event.state.is_pressed()
+            && event.text.as_deref() == Some("/")
+            && matches!(self.mode, hud::Screen::Playing)
+            && self.is_playing
+            && self.client.rules.cheats
+            && is_up;
+        if opens {
+            self.let_go();
+            self.set_mode(hud::Screen::Command(Command::default()));
+        }
+        opens
+    }
+
+    /// Type more of it, or do it.
+    fn type_command(&mut self, event: &KeyEvent) {
+        let hud::Screen::Command(command) = &mut self.mode else { return };
+        match &event.logical_key {
+            Key::Named(NamedKey::Backspace) => {
+                if !command.erase() {
+                    self.play();
+                }
+            }
+            Key::Named(NamedKey::Tab) => command.complete(),
+            Key::Named(NamedKey::Escape) => self.play(),
+            Key::Named(NamedKey::Enter) => {
+                // Or it stays, to be corrected.
+                if let Some(action) = command.action() {
+                    self.client.act(action);
+                    self.play();
+                }
+            }
+            _ => event.text.iter().for_each(|text| command.type_in(text)),
+        }
+    }
+
     fn layout(&self) -> Option<hud::Layout> {
         let layout = self.screen.as_ref().map(|s| hud::Layout::new((s.config.width, s.config.height)))?;
         Some(hud::Layout { chest: self.client.open_chest.is_some(), ..layout })
@@ -635,12 +705,21 @@ impl App {
                 self.flies = (self.flies * FASTER.powi(-by)).clamp(SLOWEST_FLIGHT, FASTEST_FLIGHT);
             }
             hud::Screen::Playing => self.client.act(Action::Move(Move::Scroll(by))),
-            hud::Screen::Naming(_) => {}
+            hud::Screen::Naming(_) | hud::Screen::Command(_) => {}
         }
     }
 
-    /// Returns whether the key was for the recipe book's search bar, a name, or what's typed in the menu.
+    /// Returns whether the key was for the recipe book's search bar, a name, a command, or what's typed in the menu.
     fn type_key(&mut self, event: &KeyEvent) -> bool {
+        if self.open_command(event) {
+            return true;
+        }
+        if matches!(self.mode, hud::Screen::Command(_)) {
+            if event.state.is_pressed() {
+                self.type_command(event);
+            }
+            return event.state.is_pressed();
+        }
         if let hud::Screen::Naming(naming) = &mut self.mode {
             if !event.state.is_pressed() {
                 return false;
@@ -832,13 +911,12 @@ impl App {
         if !matches!(self.mode, hud::Screen::Playing) {
             return Input { crouch, ..Default::default() };
         }
-        let axis = |negative, positive| {
-            f32::from(u8::from(self.keys.contains(&positive))) - f32::from(u8::from(self.keys.contains(&negative)))
-        };
+        let is_down = |key| self.keys.values().any(|&k| k == key);
+        let axis = |negative, positive| f32::from(u8::from(is_down(positive))) - f32::from(u8::from(is_down(negative)));
         Input {
             walk: Vec2::new(axis(KeyCode::KeyA, KeyCode::KeyD), axis(KeyCode::KeyS, KeyCode::KeyW)),
-            jump: self.keys.contains(&KeyCode::Space),
-            run: self.keys.contains(&KeyCode::ShiftLeft),
+            jump: is_down(KeyCode::Space),
+            run: is_down(KeyCode::ShiftLeft),
             crouch,
             dig: self.buttons.contains(&MouseButton::Left),
             use_held: self.buttons.contains(&MouseButton::Right),
@@ -848,7 +926,10 @@ impl App {
 
     fn frame(&mut self) {
         let in_menu = matches!(self.mode, hud::Screen::Menu(_));
-        let is_open = matches!(self.mode, hud::Screen::Inventory(_) | hud::Screen::Map(_) | hud::Screen::Naming(_));
+        let is_open = matches!(
+            self.mode,
+            hud::Screen::Inventory(_) | hud::Screen::Map(_) | hud::Screen::Naming(_) | hud::Screen::Command(_)
+        );
         let is_gone = matches!(&self.mode, hud::Screen::Naming(naming) if !self.client.is_nameable(naming.animal));
         if ((self.client.death.is_some() || self.client.won) && is_open) || is_gone {
             self.play();
@@ -896,16 +977,19 @@ impl App {
         }
     }
 
-    fn key(&mut self, key: KeyCode, pressed: bool, repeat: bool, event_loop: &ActiveEventLoop) {
-        if !pressed {
-            self.keys.remove(&key);
+    fn key(&mut self, event: &KeyEvent, event_loop: &ActiveEventLoop) {
+        if !event.state.is_pressed() {
+            self.keys.remove(&event.physical_key);
             return;
         }
+        let Some(key) = keys::meaning(&event.key_without_modifiers(), event.location, event.physical_key) else {
+            return;
+        };
         use KeyCode::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp, KeyA, KeyD, KeyS, KeyW};
         let moves = [KeyW, KeyA, KeyS, KeyD, ArrowUp, ArrowLeft, ArrowDown, ArrowRight].contains(&key)
             && matches!(self.mode, hud::Screen::Menu(_));
         // But to keep throwing, or moving through a menu.
-        if repeat && key != KeyCode::KeyQ && !moves {
+        if event.repeat && key != KeyCode::KeyQ && !moves {
             return;
         }
         if key == KeyCode::F11 {
@@ -985,7 +1069,7 @@ impl App {
                 self.digit(i);
             }
             _ => {
-                self.keys.insert(key);
+                self.keys.insert(event.physical_key, key);
             }
         }
     }
@@ -1028,10 +1112,8 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
-                if !self.type_key(&event)
-                    && let PhysicalKey::Code(key) = event.physical_key
-                {
-                    self.key(key, event.state.is_pressed(), event.repeat, event_loop);
+                if !self.type_key(&event) {
+                    self.key(&event, event_loop);
                 }
             }
             WindowEvent::RedrawRequested => self.frame(),
@@ -1069,14 +1151,18 @@ mod tests {
     use taiga_sim::server::Host;
     use taiga_sim::{PlayerId, Rules};
 
-    /// Draw frames until something is so, and then some more, in which it has to stay like that.
+    /// Draw frames until something is so, and then some more, in which it has to stay like that. It waits for long, as worlds load
+    /// slowly beside many other tests. Whether a test is too slow is up to `tools/time-tests.py`.
     fn pass_until(app: &mut App, is_so: impl Fn(&App) -> bool) {
         let mut frame = || {
             app.frame();
             std::thread::sleep(Duration::from_millis(16));
             is_so(app)
         };
-        assert!((0..600).any(|_| frame()), "it never happened");
+        let began = Instant::now();
+        while !frame() {
+            assert!(began.elapsed() < Duration::from_secs(60), "it never happened");
+        }
         assert!((0..5).all(|_| frame()), "it didn't stay like that");
     }
 
@@ -1095,6 +1181,8 @@ mod tests {
             Settings::default(),
             Identity { player: PlayerId(player), address: String::new(), character: None },
             Audio::silent(),
+            Start::Made(1),
+            1,
         )
     }
 
@@ -1120,8 +1208,8 @@ mod tests {
     }
 
     /// A world elsewhere, and its address.
-    fn elsewhere() -> (Host, String) {
-        let host = Host::start(Start::Unsaved(1), 1, 0, None).unwrap();
+    fn elsewhere(password: Option<&str>) -> (Host, String) {
+        let host = Host::start(Start::Made(1), 1, 0, password.map(String::from)).unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
     }
@@ -1129,7 +1217,7 @@ mod tests {
     #[test]
     fn the_main_menu_is_there_after_leaving_a_world_elsewhere() {
         let mut app = new_app(31);
-        let (host, address) = elsewhere();
+        let (host, address) = elsewhere(None);
         let join = || Client::join(&address, PlayerId(31), None).unwrap();
         app.enter(join());
         pass_until(&mut app, is_played);
@@ -1145,31 +1233,53 @@ mod tests {
     }
 
     #[test]
+    fn joining_shows_that_it_loads_and_then_the_world() {
+        let mut app = new_app(35);
+        let (host, address) = elsewhere(None);
+        app.show(Page::Join, None);
+        let (told, news) = channel();
+        app.joining = Some(Joining { address: address.clone(), news });
+        app.watch_friends();
+        assert_eq!(page(&app), Some((Page::Join, false)));
+        for part in [0, 40] {
+            told.send(Joined::Loading(part)).unwrap();
+            app.watch_friends();
+            assert_eq!(page(&app), Some((Page::Loading, false)));
+            assert!(matches!(&app.mode, hud::Screen::Menu(menu) if menu.loaded == part));
+            assert!(!app.is_playing && app.joining.is_some());
+        }
+        // They change their mind, which whoever loads it hears of, and then go after all.
+        app.show(Page::Join, None);
+        assert!(app.joining.is_none() && told.send(Joined::Loading(50)).is_err());
+        app.join(address, None);
+        pass_until(&mut app, is_played);
+        drop(app);
+        host.stopper()();
+        host.wait().unwrap();
+    }
+
+    #[test]
     fn the_main_menu_is_there_after_losing_a_world_elsewhere() {
         let mut app = new_app(34);
-        let (host, address) = elsewhere();
+        let (host, address) = elsewhere(None);
         app.enter(Client::join(&address, PlayerId(34), None).unwrap());
         pass_until(&mut app, is_played);
         host.stopper()();
         host.wait().unwrap();
         pass_until(&mut app, |app| page(app) == Some((Page::Main, true)));
-
-        app.enter(start(Start::Unsaved(1)));
-        pass_until(&mut app, is_played);
     }
 
     #[test]
     fn a_password_is_asked_for() {
-        let host = Host::start(Start::Unsaved(1), 1, 0, Some("owl".into())).unwrap();
-        let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
+        let (host, address) = elsewhere(Some("owl"));
         let mut app = new_app(32);
         // Without it, with a wrong one, and with the right one.
         for (password, asked) in
             [(None, Some((Page::Password, false))), (Some("cat"), Some((Page::Password, true))), (Some("owl"), None)]
         {
             let (told, client) = channel();
-            let _ = told.send(Client::join(&address, PlayerId(32), password));
-            app.joining = Some(Joining { address: address.clone(), client });
+            let _ = told.send(Joined::Done(Client::join(&address, PlayerId(32), password)));
+            app.joining = Some(Joining { address: address.clone(), news: client });
             app.watch_friends();
             assert_eq!(page(&app), asked);
             if let hud::Screen::Menu(menu) = &app.mode {

@@ -7,8 +7,7 @@ use crate::climate::Local;
 use crate::food::Batch;
 use crate::heat::TORCH_HEAT;
 use crate::item::{CANDLE, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, OFF_HAND, TALLOW_CANDLE, TORCH};
-use crate::paths::center;
-use crate::{Block, DAY, Inventory, Item, Point, Sim, Sound, TICK, TICK_RATE, Target, World};
+use crate::{Block, DAY, Inventory, Item, Sim, Sound, TICK, TICK_RATE, Target, World};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +67,7 @@ impl TorchKind {
     }
 
     /// The heat one gives off, per second.
-    fn heat(self) -> f32 {
+    pub(crate) fn heat(self) -> f32 {
         match self {
             TorchKind::Torch => TORCH_HEAT,
             TorchKind::Candle | TorchKind::Tallow => TORCH_HEAT / 10.0,
@@ -82,11 +81,6 @@ impl TorchKind {
             TorchKind::Torch | TorchKind::Candle => 0.0,
             TorchKind::Tallow => 0.05,
         }
-    }
-
-    /// Whether wolves fear it. The flame of a candle is too small.
-    fn scares(self) -> bool {
-        self == TorchKind::Torch
     }
 
     /// How many layers of snow around one put it out.
@@ -130,15 +124,6 @@ impl Placed {
     pub fn flame(self) -> f32 {
         if self.lit { flame(self.left) } else { 0.0 }
     }
-
-    pub(crate) fn heat(self) -> f32 {
-        self.kind.heat() * self.flame()
-    }
-
-    /// How much smoke it makes, next to a campfire.
-    pub(crate) fn smoke(self) -> f32 {
-        self.kind.smoke() * self.flame()
-    }
 }
 
 fn flame(left: f32) -> f32 {
@@ -152,8 +137,14 @@ pub(crate) fn is_wet(weather: &Local) -> bool {
 impl World {
     /// Whether a torch can be on what's on a side of it.
     fn holds_torch(&self, p: IVec3, on: IVec3) -> bool {
-        let fits = |b: Block| if on.y < 0 { b.is_level() } else { b.is_wall() || b.is_leaves() };
-        on.y <= 0 && self.at(p + on).is_some_and(fits)
+        on.y <= 0 && self.at(p + on).is_some_and(|b| b.holds_torch(on.y < 0))
+    }
+}
+
+impl Block {
+    /// Whether a torch can be on it: on top, or else on a side.
+    fn holds_torch(self, on_top: bool) -> bool {
+        if on_top { self.is_level() } else { self.is_wall() || self.is_leaves() }
     }
 }
 
@@ -167,16 +158,6 @@ impl Inventory {
     /// How bright the brightest that's in hand is, 0 to 1.
     pub fn torchlight(&self) -> f32 {
         TorchKind::ALL.into_iter().map(|kind| kind.brightness() * self.flame(kind)).fold(0.0, f32::max)
-    }
-
-    /// The heat that the hottest in hand gives off, per second.
-    pub(crate) fn torch_heat(&self) -> f32 {
-        TorchKind::ALL.into_iter().map(|kind| kind.heat() * self.flame(kind)).fold(0.0, f32::max)
-    }
-
-    /// How much smoke those in hand make, next to a campfire.
-    pub(crate) fn torch_smoke(&self) -> f32 {
-        TorchKind::ALL.into_iter().map(|kind| kind.smoke() * self.flame(kind)).sum()
     }
 }
 
@@ -209,25 +190,8 @@ impl Sim {
         Some((pos, block))
     }
 
-    /// Light the torch in a slot at a block, or the block with it. Returns whether they go together.
-    pub(crate) fn use_torch(&mut self, slot: usize, pos: IVec3, block: Block, pressed: bool) -> bool {
-        let held = self.inventory.slots()[slot].and_then(|s| s.0.torch());
-        let torch = block.torch();
-        let done = match held {
-            Some((_, false)) if block.fire() > 0.0 || torch.is_some_and(|t| t.lit) => {
-                pressed && self.inventory.light_torch(slot)
-            }
-            Some((_, true)) if torch.is_some_and(|t| !t.lit) => pressed && self.set_lit(pos, true),
-            _ => return false,
-        };
-        if done {
-            self.block_noise(Sound::Place, Block::Torch, pos);
-        }
-        true
-    }
-
     /// Light a torch somewhere, or put it out.
-    fn set_lit(&mut self, pos: IVec3, lit: bool) -> bool {
+    pub(crate) fn set_lit(&mut self, pos: IVec3, lit: bool) -> bool {
         let Some(torch) = self.world.at(pos).and_then(Block::torch) else { return false };
         let Some(block) = (Torch { lit, ..torch }).block() else { return false };
         self.world.set(pos, block);
@@ -291,23 +255,15 @@ impl Sim {
         }
     }
 
-    /// Where torches scare wolves.
-    pub(crate) fn lit_torches(&self) -> impl Iterator<Item = Point> {
-        let placed = self.torches.iter().filter(|t| t.1.lit && t.1.kind.scares()).map(|(p, _)| center(*p));
-        let holds = |p: &Inventory| TorchKind::ALL.into_iter().any(|kind| kind.scares() && p.holds(kind.item(true)));
-        placed.chain(self.those_up().filter(move |p| holds(p.inventory)).map(|p| p.player.pos))
-    }
-
-    /// Peel the bark off a birch. Returns whether there was any.
-    pub(crate) fn peel(&mut self, p: IVec3) -> bool {
-        let Some(block) = self.world.at(p).filter(|_| self.world.peel(p)) else { return false };
+    /// Peel the bark off a birch, if there's any.
+    pub(crate) fn peel(&mut self, p: IVec3) {
+        let Some(block) = self.world.at(p).filter(|_| self.world.peel(p)) else { return };
         self.block_noise(Sound::Break, block, p);
         if self.inventory.has_room_for(Item::BirchBark) {
             self.inventory.add(Item::BirchBark, BARK);
         } else {
             self.drop_item(Item::BirchBark, Batch { rot: 0.0, count: BARK }, self.player.pos + Vec3::Y * 0.5);
         }
-        true
     }
 
     /// The slots of what's in the player's hands.
@@ -319,6 +275,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Weather;
 
     #[test]
     fn candles_are_dimmer_and_last_longer() {
@@ -330,7 +287,25 @@ mod tests {
     }
 
     #[test]
+    fn rain_and_snow_put_them_out_but_not_clouds() {
+        let dry = Local { rain: 0.0, snowfall: 0.0, clouds: 1.0, ..Weather::new(1, 0.0).at(Vec3::ZERO) };
+        let wet = [dry, Local { rain: 0.5, ..dry }, Local { snowfall: 0.5, ..dry }].map(|here| is_wet(&here));
+        assert_eq!(wet, [false, true, true]);
+    }
+
+    #[test]
+    fn torches_and_fires_do_not_float_over_what_is_low() {
+        assert!(Block::Campfire.needs_floor(), "which has to be level");
+        for (under, holds) in
+            [(Block::IceLayer1, false), (Block::Mill, false), (Block::IceBlock, true), (Block::Planks, true)]
+        {
+            assert_eq!((under.holds_torch(true), under.is_level()), (holds, holds), "{under:?}");
+        }
+    }
+
+    #[test]
     fn each_goes_on_the_ground_and_on_walls() {
+        assert!(Block::Glass.holds_torch(false), "also of glass");
         for (kind, lit) in TorchKind::ALL.into_iter().flat_map(|kind| [(kind, false), (kind, true)]) {
             for on in [IVec3::NEG_Y, IVec3::NEG_Z, IVec3::X, IVec3::Z, IVec3::NEG_X] {
                 let torch = Torch { kind, lit, on };
@@ -342,17 +317,6 @@ mod tests {
         }
         assert_eq!(Block::LitCandleWest.name(), "lit candle on a wall to the west");
         assert_eq!(Block::LitTallowCandleSouth.glow(), Block::LitTallowCandle.glow());
-    }
-
-    #[test]
-    fn only_tallow_that_burns_smokes() {
-        let smokes = |kind, lit| Placed { kind, left: 100.0, lit }.smoke() > 0.0;
-        assert_eq!(TorchKind::ALL.map(|kind| smokes(kind, true)), [false, false, true]);
-        assert!(!smokes(TorchKind::Tallow, false));
-        let mut inventory = Inventory::default();
-        inventory.add(TALLOW_CANDLE, 1);
-        assert_eq!(inventory.torch_smoke(), 0.0);
-        assert!(inventory.light_torch(0) && inventory.torch_smoke() > 0.0);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 use crate::mesh::{self, Vertex};
 use crate::sight::Nearby;
 use glam::{IVec3, Vec3};
+use taiga_sim::changes::LogReader;
 use taiga_sim::chunk::{ChunkPos, HEIGHT, SIZE, in_chunk};
 use taiga_sim::hash::HashSet;
 use taiga_sim::news::{Answer, Question};
@@ -23,13 +24,15 @@ pub struct Stress {
     pub center: IVec3,
     /// What's about to be placed.
     pub ghost: Vec<Vertex>,
-    /// That, and how much of the world's log there was then.
+    /// That, and how many `changes` there were then.
     ghost_of: (Vec<(IVec3, Block)>, usize),
     ghost_age: u32,
     pub nearby: Nearby<ChunkPos>,
     /// Something changed in or near these.
     stale: HashSet<ChunkPos>,
-    log_seen: usize,
+    log: LogReader,
+    /// How many changes it has seen.
+    changes: usize,
     /// How many times it has asked.
     times: usize,
 }
@@ -52,27 +55,28 @@ impl Stress {
             ghost_age: 0,
             nearby: Nearby::new(device, parts, cells, wgpu::TextureFormat::R8Unorm),
             stale: HashSet::default(),
-            log_seen: 0,
+            log: LogReader::default(),
+            changes: 0,
             times: 0,
         }
     }
 
     /// While it's off. It's all out of date when it's next turned on.
-    pub fn forget(&mut self, queue: &wgpu::Queue, sim: &Sim) {
+    pub fn forget(&mut self, queue: &wgpu::Queue) {
         self.nearby.keep(queue, |_| false);
         self.stale.clear();
         self.ghost.clear();
         self.ghost_of = Default::default();
-        self.log_seen = sim.world.log().len();
+        self.log = LogReader::default();
     }
 
     /// Returns what to ask to catch up with the simulation.
     pub fn ask(&mut self, queue: &wgpu::Queue, sim: &Sim) -> Option<Question> {
-        let log = sim.world.log();
-        for change in &log[self.log_seen.min(log.len())..] {
+        let changes = sim.world.changes_for(&mut self.log);
+        for change in changes {
             self.stale.extend(in_reach(change.at));
         }
-        self.log_seen = log.len();
+        self.changes += changes.len();
 
         let here = ChunkPos::containing(sim.player.pos);
         self.center = IVec3::new(here.x, 0, here.z);
@@ -108,7 +112,7 @@ impl Stress {
 
     /// Whether something is about to be placed whose stress may have changed. If nothing is, what was shown goes away.
     fn is_ghost_outdated(&mut self, sim: &Sim) -> bool {
-        let of = (sim.placing(), sim.world.log().len());
+        let of = (sim.placing(), self.changes);
         self.ghost_age += 1;
         if of == self.ghost_of && self.ghost_age < GHOST_TIMES {
             return false;

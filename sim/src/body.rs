@@ -14,13 +14,46 @@ const NEAR: f32 = 0.01;
 /// What's walked up without jumping, like snow.
 pub(crate) const STEP: f32 = 0.51;
 
+/// How fast whoever wades gets up through loose snow, or down, in blocks per second.
+pub(crate) const WADES: f32 = 1.5;
+/// How much slower whoever falls into it gets for each block of it that they go through, in blocks per second. After a jump,
+/// their head stays out.
+const BREAKS_FALLS: f32 = 5.0;
+/// How much of their speed those have who are all in it.
+const DEEP: f32 = 0.2;
+
+/// What loose snow is to a body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum InSnow {
+    /// As solid as anything else: to things, which lie on it.
+    Solid,
+    /// Like thick water: it goes through, and floats this many layers deeper than usual.
+    Wades(u8),
+    /// The same, but it's on its way down.
+    Dives,
+}
+
+/// How fast someone goes in loose snow who'd go this fast on top of it, when so much of them is under where they float.
+pub(crate) fn slowed(on_top: f32, under: f32) -> f32 {
+    on_top + (DEEP - on_top).min(0.0) * under.clamp(0.0, 1.0)
+}
+
+/// Whether someone who moves up at this speed goes on down through loose snow: faster than it lifts them.
+pub(crate) fn plunges(speed: f32) -> bool {
+    speed < -WADES
+}
+
+/// How fast someone still falls who got this much deeper into loose snow.
+pub(crate) fn broken_fall(speed: f32, deeper: f32) -> f32 {
+    (speed + BREAKS_FALLS * deeper.max(0.0)).min(0.0)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Body {
     pub pos: Point,
     pub width: f32,
     pub height: f32,
-    /// How many more layers it sinks into loose snow than usual.
-    pub sinks: u8,
+    pub in_snow: InSnow,
     /// Whether it gets through animal flaps: see `flaps`.
     pub fits_flaps: bool,
 }
@@ -46,15 +79,56 @@ fn always_stops(block: Block) -> Option<Option<Part>> {
 }
 
 impl World {
-    /// What stops bodies in a cell with this block, whose corner is at `at` for whoever asks, if they sink like this one into
-    /// loose snow, and fit through as much.
-    fn obstacles(&self, block: Option<Block>, p: IVec3, at: Vec3, body: &Body) -> impl Iterator<Item = Part> + use<> {
+    /// What stops a body like this one in a cell with this block, whose corner is at `at` for whoever asks. Loose snow
+    /// only `holds` up those who wade, and doesn't stop them otherwise.
+    fn obstacles(
+        &self,
+        block: Option<Block>,
+        p: IVec3,
+        at: Vec3,
+        body: &Body,
+        holds: bool,
+    ) -> impl Iterator<Item = Part> + use<> {
         // Every animal asks this about all that's around it, in every tick.
-        let parts = match block.filter(|_| p.y >= 0).and_then(always_stops) {
-            Some(part) => [part, None, None],
-            None => self.find_obstacles(p, body),
+        let (parts, snow) = match (block.filter(|_| p.y >= 0).and_then(always_stops), body.in_snow) {
+            (Some(part), _) => ([part, None, None], None),
+            (None, InSnow::Solid) => (self.find_obstacles(p, body), None),
+            (None, InSnow::Wades(sinks)) if holds => (self.all_but_loose_snow(p, body), self.floats_at(p, sinks)),
+            (None, _) => (self.all_but_loose_snow(p, body), None),
         };
-        parts.into_iter().flatten().map(move |part| part.moved(at))
+        let snow = snow.map(|height| Part { min: Vec3::ZERO, max: Vec3::ONE.with_y(height), capped: false });
+        parts.into_iter().chain([snow]).flatten().map(move |part| part.moved(at))
+    }
+
+    /// How high in a cell those float who wade through the loose snow in it, if there's any.
+    pub(crate) fn floats_at(&self, p: IVec3, sinks: u8) -> Option<f32> {
+        let (layers, packed) = self.snow_at(p)?;
+        // Feet get through the snow on a step, unless it fills the cell.
+        if packed || layers < 8 && self.at(p).is_some_and(Block::has_step) {
+            return None;
+        }
+        // Only into the topmost.
+        let sinks = if sinks > 0 && self.snow_at(p + IVec3::Y).is_some() { 0 } else { sinks };
+        Some(Block::of_snow(layers).standing_height_with(sinks))
+    }
+
+    /// What of a cell stops those who wade through loose snow.
+    fn all_but_loose_snow(&self, p: IVec3, body: &Body) -> [Option<Part>; 3] {
+        let Some(block) = self.at(p).filter(|_| p.y >= 0) else {
+            return [Some(Part { min: Vec3::ZERO, max: Vec3::ONE, capped: false }), None, None];
+        };
+        match self.steps(p) {
+            _ if body.fits_flaps && block.is_flap() => [None; 3],
+            _ if block.lying_snow().is_some_and(|(_, packed)| !packed) => [None; 3],
+            Some(steps) => steps.parts(),
+            _ if block.is_slab() => [Some(shape::slab(block)), None, None],
+            _ if let Some(lid) = block.trapdoor().filter(|t| !t.open) => [Some(lid.part()), None, None],
+            _ => {
+                let (height, inset) = (block.standing_height(), block.inset().with_y(0.0));
+                let part = Part { min: inset, max: (1.0 - inset).with_y(height), capped: false };
+                [(height > 0.0).then_some(part), None, None]
+            }
+        }
     }
 
     /// The same from the corner of the cell, for any block.
@@ -69,7 +143,7 @@ impl World {
                 [Some(lid.part()), None, None]
             }
             _ => {
-                let height = self.standing_height_with(p, body.sinks);
+                let height = self.standing_height(p.x, p.y, p.z);
                 let inset = self.inset(p).with_y(0.0);
                 let part = Part { min: inset, max: (1.0 - inset).with_y(height), capped: false };
                 [(height > 0.0).then_some(part), None, None]
@@ -191,7 +265,13 @@ impl Body {
             for y in lo.y - 1..=hi.y {
                 for z in lo.z..=hi.z {
                     let cell = IVec3::new(x, y, z);
-                    let parts = world.obstacles(blocks.at(base + cell), base + cell, cell.as_vec3(), self);
+                    let parts = world.obstacles(
+                        blocks.at(base + cell),
+                        base + cell,
+                        cell.as_vec3(),
+                        self,
+                        axis == 1 && distance < 0.0,
+                    );
                     for part in parts.filter(|p| overlap(swept_min, swept_max, p)) {
                         // Never push backwards out of a block.
                         if distance < 0.0 {
@@ -214,7 +294,7 @@ impl Body {
         // From one lower, because fences are higher than their block.
         for (x, y) in (lo.x..=hi.x).flat_map(|x| (lo.y - 1..=min.y.floor() as i32).map(move |y| (x, y))) {
             for cell in (lo.z..=hi.z).map(|z| IVec3::new(x, y, z)) {
-                let parts = world.obstacles(blocks.at(base + cell), base + cell, cell.as_vec3(), self);
+                let parts = world.obstacles(blocks.at(base + cell), base + cell, cell.as_vec3(), self, true);
                 let under = |part: &Part| part.min.y < min.y && part.max.y > min.y - NEAR;
                 let over = |part: Part| (max.min(part.max) - min.max(part.min)).with_y(0.0).max(Vec3::ZERO);
                 let area: f32 = parts.filter(under).map(over).map(|over| over.x * over.z).sum();
@@ -226,6 +306,26 @@ impl Body {
         found
     }
 
+    /// How far it is under where it floats in the loose snow that its feet are in.
+    pub fn under_snow(&self, world: &World) -> f32 {
+        let sinks = if let InSnow::Wades(sinks) = self.in_snow { sinks } else { 0 };
+        let feet = self.pos.y;
+        let (lo, hi) = self.cells();
+        let floats = columns_between(lo, hi).filter_map(|(x, z)| {
+            let mut top = None;
+            // No deeper than matters.
+            for y in lo.y..=hi.y + 1 {
+                let Some(height) = world.floats_at(IVec3::new(x, y, z), sinks) else { break };
+                top = Some(y as f32 + height);
+                if height < 1.0 {
+                    break;
+                }
+            }
+            top
+        });
+        floats.map(|top| top + GAP - feet).fold(0.0, f32::max)
+    }
+
     /// The cells with something solid in them that it's inside of.
     pub fn touched(&self, world: &World) -> Vec<IVec3> {
         let (base, min, max) = self.local();
@@ -234,7 +334,7 @@ impl Body {
         let cells = cells.flat_map(|(x, y)| (lo.z..=hi.z).map(move |z| IVec3::new(x, y, z)));
         let blocks = Lookup::new(world);
         let solid = |p: &IVec3| {
-            let mut parts = world.obstacles(blocks.at(base + p), base + p, p.as_vec3(), self);
+            let mut parts = world.obstacles(blocks.at(base + p), base + p, p.as_vec3(), self, false);
             parts.any(|part| overlap(min, max, &part))
         };
         cells.filter(solid).map(|p| base + p).collect()
@@ -281,9 +381,11 @@ mod tests {
             if world.at(top) != Some(block) {
                 continue;
             }
-            for sinks in [0, 5] {
-                let body = Body { pos: top.as_vec3().into(), width: 0.8, height: 1.5, sinks, fits_flaps: sinks > 0 };
-                assert_eq!(world.find_obstacles(top, &body), [always, None, None], "{block:?}");
+            for fits_flaps in [false, true] {
+                let body =
+                    Body { pos: top.as_vec3().into(), width: 0.8, height: 1.5, in_snow: InSnow::Solid, fits_flaps };
+                let stops = [world.find_obstacles(top, &body), world.all_but_loose_snow(top, &body)];
+                assert_eq!(stops, [[always, None, None]; 2], "{block:?}");
             }
             known += 1;
         }
@@ -294,8 +396,13 @@ mod tests {
     #[test]
     fn it_is_in_both_cells_across_the_seam() {
         for x in [0.1, AROUND as f32 / 2.0 + 0.1] {
-            let body =
-                Body { pos: Vec3::new(x, 60.0, 5.5).into(), width: 0.8, height: 1.5, sinks: 0, fits_flaps: false };
+            let body = Body {
+                pos: Vec3::new(x, 60.0, 5.5).into(),
+                width: 0.8,
+                height: 1.5,
+                in_snow: InSnow::Solid,
+                fits_flaps: false,
+            };
             let (lo, hi) = body.cells();
             assert_eq!(hi - lo, IVec3::new(1, 1, 0), "at {x}");
             assert!((lo.x..=hi.x).all(|x| body.overlaps(IVec3::new(x, 60, 5))) && !body.overlaps(hi + IVec3::X));

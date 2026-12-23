@@ -65,7 +65,7 @@ fn a_windmill_is_made_and_put_up_and_turns_in_a_storm() {
     sim.world.set(feet + IVec3::Y * 4, Block::Planks);
     sim.world.set(post, Block::Planks);
     sim.player = Player::at((feet + IVec3::Y * 5).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-    for (item, count) in [("spruce log", 1), ("planks", 6), ("stick", 8), ("linen", 4), ("iron ingot", 1)] {
+    for (item, count) in [("spruce log", 1), ("spruce planks", 6), ("stick", 8), ("linen", 4), ("iron ingot", 1)] {
         sim.inventory.add(Item::named(item).unwrap(), count);
     }
     let put = |sim: &mut Sim, block: Block, against: IVec3| {
@@ -135,7 +135,8 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Flour)), (0, 0));
     assert_eq!(sim.crates[&mill].pile.count(), 6);
-    wait(&mut sim, 40.0);
+    // The river takes a while to get as high as it stays.
+    wait(&mut sim, 60.0);
     let turns = speed(&sim, mill - IVec3::X);
     assert_eq!((sim.crates[&mill].item, sim.blown(fire)), (Item::Flour, 1.0), "at {turns}");
     click(&mut sim);
@@ -152,4 +153,12 @@ fn a_water_wheel_grinds_grain_and_blows_on_a_fire_until_it_stops() {
     assert_eq!((sim.blown(fire), speed(&sim, wheel)), (0.0, 0.0));
     wait(&mut sim, 2.0);
     assert_eq!((sim.crates[&mill].item, sim.crates[&mill].ground), (Item::Grain, 0.0));
+
+    // Without an axle, it's ground by hand, also when it's dried.
+    sim.world.set(mill - IVec3::X, Block::Air);
+    sim.crates.clear();
+    sim.inventory.add(Item::DriedGrain, 3);
+    assert!(sim.inventory.take_in_hand(Item::DriedGrain));
+    click(&mut sim);
+    assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flour)), (2, 7));
 }

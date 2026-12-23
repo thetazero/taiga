@@ -15,8 +15,8 @@ const ROOSTS: i32 = 32;
 /// How far an eagle flies, and how far if there's nowhere to sit that near, as over a lake.
 const FLIES: [(f32, f32); 2] = [(15.0, 45.0), (30.0, 80.0)];
 const PLACES: u32 = 60;
-/// How far off they see prey, in blocks, how far from the player it is at least, and from how far they strike.
-const SEES: f32 = 40.0;
+/// How far off they hunt, in blocks, how far from the player it is at least, and from how far they strike.
+const HUNTS: f32 = 40.0;
 const SHUNS_PLAYER: f32 = 8.0;
 const STRIKES: f32 = 1.3;
 /// How deep under the surface an eagle gets at fish, in blocks.
@@ -64,23 +64,19 @@ impl World {
 }
 
 impl Sim {
-    /// The nearest prey that a bird of prey sees, unless a player is close to it.
-    fn quarry(&self, bird: &Animal, prey: &[(usize, Point)]) -> Option<(usize, Point)> {
+    /// The nearest prey that a bird of prey notices and gets straight at, unless a player is close to it.
+    fn quarry(&self, bird: &mut Animal, prey: &[Creature]) -> Option<(usize, Point)> {
         let from = bird.middle();
         let players = self.positions_up();
         let is_shunned = |at: Point| players.iter().any(|p| p.distance(at) <= SHUNS_PLAYER);
-        let near = prey.iter().filter(|p| p.1.distance(from) < SEES && !is_shunned(p.1));
-        let seen = near.filter(|p| self.world.bird_sees(from, p.1));
-        seen.min_by(|a, b| a.1.distance(from).total_cmp(&b.1.distance(from))).copied()
+        let game = prey.iter().filter(|p| !is_shunned(p.seen_at));
+        // Or it would wait for what's behind a wall or under the ground.
+        let nearest = bird.picks(game, HUNTS, |p| self.world.is_open(from, p.seen_at, (0.0, 0.0)))?;
+        Some((nearest.index?, nearest.seen_at))
     }
 
     /// Returns which prey it struck, if it did.
-    pub(crate) fn tick_raptor(
-        &mut self,
-        bird: &mut Animal,
-        feared: &[Creature],
-        prey: &[(usize, Point)],
-    ) -> Option<usize> {
+    pub(crate) fn tick_raptor(&mut self, bird: &mut Animal, feared: &[Creature], prey: &[Creature]) -> Option<usize> {
         bird.until_meal -= TICK;
         // The young are fed by their mother.
         let hungry = would_hunt(bird.kind, bird.food, self.time) && !bird.is_young();
@@ -113,7 +109,7 @@ impl Sim {
         let to = prey + Vec3::Y * bird.size().1 / 2.0;
         // Not of the leaves that it flies through.
         if bird.airborne == 0.0 {
-            bird.climb_out(&self.world);
+            bird.get_on_top(&self.world);
         }
         let straight = self.world.is_open(bird.middle(), to, bird.size());
         if !straight && let Some(flight) = bird.flight.take_if(|f| f.hunts && f.time < CHECKS) {
@@ -124,5 +120,22 @@ impl Sim {
             return None;
         };
         Some(Flight::along(to, bird.middle(), path, true))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DAY;
+    use crate::young::Life;
+
+    #[test]
+    fn owls_hunt_small_animals_at_night_and_eagles_hares_by_day() {
+        let hunts = |kind, food| [0.5, 23.0 / 24.0].map(|day| would_hunt(kind, food, day * DAY));
+        assert_eq!([Kind::Owl, Kind::Eagle].map(|kind| hunts(kind, 0.5)), [[false, true], [true, false]]);
+        assert_eq!(hunts(Kind::Owl, 0.95), [false; 2], "it's full");
+        let eats = |kind: Kind, prey| kind.preys_on(prey, &Life::default()).is_some();
+        assert!([Kind::Rat, Kind::Chipmunk, Kind::Hare].into_iter().all(|prey| eats(Kind::Owl, prey)));
+        assert!(eats(Kind::Eagle, Kind::Hare) && !eats(Kind::Owl, Kind::Deer));
     }
 }

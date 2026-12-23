@@ -15,7 +15,7 @@ use away::{Forecast, Wilds};
 pub(crate) use away::{Ground, is_lair};
 
 use crate::animals::{Animal, Animals, Biter, Kind, is_clear};
-use crate::body::Body;
+use crate::body::{Body, InSnow};
 use crate::ecology::would_hunt;
 use crate::hands::march;
 use crate::heat::{FIRE_HEAT, Warm, lets_air_by};
@@ -43,9 +43,9 @@ const GROWS: f32 = 30.0;
 /// Smaller ones than this fit in caves.
 pub(crate) const ROOMY: f32 = 1.5;
 
-/// How far from its lair one hunts, in blocks, and how far from a place it sees prey.
+/// How far from its lair one hunts, in blocks, and how far off it goes for prey.
 pub(crate) const RANGE: f32 = 600.0;
-const SEES: f32 = 60.0;
+const HUNTS: f32 = 60.0;
 /// Who comes this close to its lair is attacked, and who comes this close is roared at, in blocks.
 const GUARDS: f32 = 26.0;
 const WARNS: f32 = 42.0;
@@ -310,7 +310,7 @@ impl Animal {
             pos: self.pos + (self.facing() * ahead + Vec3::Y * up) * size,
             width: width * size,
             height: height * size,
-            sinks: 0,
+            in_snow: InSnow::Wades(0),
             fits_flaps: false,
         };
         let parts = [part(1.25, 0.9, 0.7, 0.9), part(-1.3, 0.4, 0.7, 0.6)];
@@ -442,7 +442,7 @@ impl Sim {
         &mut self,
         dragon: &mut Animal,
         others: &[Creature],
-        prey: &[(usize, Point)],
+        prey: &[Creature],
         rivals: &[Rival],
     ) -> Vec<(usize, f32)> {
         let lair = self.lair_of(dragon);
@@ -466,8 +466,8 @@ impl Sim {
                 && rivals.iter().any(|r| r.at == c.pos && (r.life == dragon.life || r.is_family(&dragon.life)))
         };
         let minds = |c: &Creature, far: f32| {
-            let is_near = c.pos.distance(home) < far && c.pos.distance(dragon.pos) < far + SEES;
-            is_near && !is_family(c) && self.notices(dragon, c.seen_at, c.noise)
+            let is_near = c.pos.distance(home) < far && c.pos.distance(dragon.pos) < far + HUNTS;
+            is_near && !is_family(c) && dragon.notices(c)
         };
         let intruder = dragon.nearest(others, |c| minds(c, GUARDS));
         let comer = if dragon.asleep { None } else { dragon.nearest(others, |c| minds(c, WARNS)) };
@@ -538,14 +538,12 @@ impl Sim {
         Vec::new()
     }
 
-    /// The closest that it would eat, of what it sees. It doesn't wait for anyone who hides.
-    fn game_of(&self, dragon: &Animal, others: &[Creature], prey: &[(usize, Point)]) -> Option<Target> {
+    /// The closest that it would eat, of what it notices, and gets at from the air. It doesn't wait over a roof.
+    fn game_of(&self, dragon: &mut Animal, others: &[Creature], prey: &[Creature]) -> Option<Target> {
         let from = dragon.middle();
-        let players = others.iter().filter(|c| c.as_player().is_some()).map(Target::of);
-        let animals = prey.iter().map(|&(i, at)| Target { who: Who::Animal(0), index: Some(i), at, lost: false });
-        let near = players.chain(animals).filter(|t| t.at.distance(from) < SEES && self.notices(dragon, t.at, 0.0));
-        let near = near.filter(|t| is_clear(&self.world, from, t.at));
-        near.min_by(|a, b| a.at.distance(from).total_cmp(&b.at.distance(from)))
+        let players = others.iter().filter(|c| c.as_player().is_some());
+        let nearest = dragon.picks(players.chain(prey), HUNTS, |c| is_clear(&self.world, from, c.seen_at));
+        nearest.map(Target::of)
     }
 
     /// Get somewhere, out of its cave first, or back into it.
@@ -904,7 +902,7 @@ impl Sim {
         }
     }
 
-    /// In a new world, there's one in each lair. In an older one, those where players were are known already.
+    /// In a new world, there's one in each lair.
     fn settle_dragons(&mut self) {
         // Finding the lairs takes a while, and by then they're known.
         if self.animals.ecology.has_dragons || self.populations.regions().is_none() {
@@ -913,8 +911,8 @@ impl Sim {
         self.animals.ecology.has_dragons = true;
         let (land, time) = (self.world.land.clone(), self.time);
         let Animals { ecology, random, .. } = &mut self.animals;
-        let new = land.lairs().iter().filter(|l| !ecology.knows(l.middle().xz())).copied().collect::<Vec<_>>();
-        ecology.dragons.extend(new.iter().map(|lair| away::dragon_of(lair, random.between(0.6, 1.0), time)));
+        let lairs = land.lairs();
+        ecology.dragons.extend(lairs.iter().map(|lair| away::dragon_of(lair, random.between(0.6, 1.0), time)));
     }
 
     /// Let time pass for those that no player could see, and let others think about where to hunt.
@@ -922,7 +920,7 @@ impl Sim {
         let last = self.animals.ecology.flew.replace(self.time).unwrap_or(self.time);
         let seconds = (self.time - last).clamp(0.0, DAY);
         let (land, players) = (self.world.land.clone(), self.whereabouts().0);
-        let forecast = Forecast::new(self.world.seed(), self.time);
+        let forecast = Forecast::new(&self.weather(), self.time);
         let Animals { all, random, .. } = &mut self.animals;
         let regions = self.populations.regions_mut();
         let mut wilds = Wilds {
@@ -936,15 +934,15 @@ impl Sim {
         };
         for i in 0..away.len() {
             if away[i].lair.is_none() {
-                // As from an older world.
+                // It hasn't found one yet.
                 let at = away[i].pos.xz();
                 away[i].lair = Some(
                     land.lair_near(at, 2.0 * RANGE)
                         .unwrap_or_else(|| away::place_to_stay(&land, &land.lairs(), at, wilds.random)),
                 );
             }
-            if let Some(feeds) = away::live(&mut away[i], seconds, &mut wilds) {
-                away::bring(away, i, feeds);
+            if let Some(kcal) = away::live(&mut away[i], seconds, &mut wilds) {
+                away::bring(away, i, kcal);
             }
         }
     }
@@ -972,7 +970,7 @@ impl Sim {
             return;
         }
         let players = self.whereabouts().0;
-        let forecast = Forecast::new(self.world.seed(), self.time);
+        let forecast = Forecast::new(&self.weather(), self.time);
         let Animals { all, random, .. } = &mut self.animals;
         let regions = self.populations.regions_mut();
         let wilds = Wilds {
@@ -1062,7 +1060,9 @@ mod tests {
         let mut sim = crate::made::sim(1, 3);
         sim.animals.spawning = true;
         let mut dragon = Animal::at(Kind::IceDragon, sim.player.pos + Vec3::X * 20.0);
-        (dragon.food, dragon.life) = (0.7, Life::aged(LIVES / 2.0));
+        (dragon.food, dragon.life) = (1.0, Life::aged(LIVES / 2.0));
+        // It stays at home, as it's fed.
+        dragon.lair = Some(Lair { at: dragon.pos.floor().as_ivec3(), mouth: None, age: 0.0 });
         sim.animals.ecology.dragons = vec![dragon];
         let wait = |sim: &mut Sim| {
             (0..240).for_each(|_| sim.tick(&crate::Input::default()));

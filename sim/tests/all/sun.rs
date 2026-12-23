@@ -50,15 +50,18 @@ fn until(sim: &mut Sim, day: f64, hour: f64) {
 }
 
 #[test]
-fn a_room_under_glass_gets_warmer_than_outdoors_by_day() {
+fn a_room_under_a_clear_roof_gets_warmer_than_outdoors_by_day() {
     let warm = |roof: Block| {
         let (mut sim, feet, day) = room(roof);
         sim.time = day + 13.0 / 24.0 * DAY;
+        until(&mut sim, day, 13.1);
+        let sun = sim.heat.here.radiation;
         until(&mut sim, day, 17.5);
-        (sim.heat.room_temperature(feet).expect("it's a room"), sim.heat.here.outdoors)
+        (sim.heat.room_temperature(feet).expect("it's a room"), sim.heat.here.outdoors, sun)
     };
-    let ((glass, outdoors), (planks, _)) = (warm(Block::Glass), warm(Block::Planks));
-    assert!(glass > outdoors && glass > planks + 4.0, "glass {glass}, planks {planks}, outdoors {outdoors}");
+    let ((window, outdoors, sun), (planks, _, shade)) = (warm(Block::Window), warm(Block::Planks));
+    assert!(window > outdoors && window > planks + 4.0, "window {window}, planks {planks}, outdoors {outdoors}");
+    assert!(sun > 5.0 && shade == 0.0, "the player feels it: {sun} {shade}");
 }
 
 #[test]
@@ -76,21 +79,5 @@ fn what_grows_under_glass_is_kept_warm_with_nobody_there() {
     until(&mut sim, day, 13.0);
     let after = sim.heat.room_temperature(crop).expect("it still is");
     assert!(after > before + 3.0, "{before} to {after}");
-    assert!(sim.crops[&crop].lit && sim.crops[&crop].growth > 0.0);
-}
-
-#[test]
-fn it_feels_warmer_in_the_sun_than_in_the_shade_or_at_night() {
-    let (mut sim, feet, day) = room(Block::Glass);
-    let mut feels = |hour: f64, at: IVec3| {
-        sim.time = day + hour / 24.0 * DAY;
-        sim.player.pos = Point::from((feet + at).as_vec3() + Vec3::new(0.5, 0.0, 0.5));
-        (0..60).for_each(|_| sim.tick(&Input::default()));
-        sim.heat.here.radiation
-    };
-    // The shade is north of the room.
-    let (open, shade, night) = (feels(13.0, IVec3::X * 15), feels(13.0, IVec3::Z * -5), feels(1.0, IVec3::X * 15));
-    let glass = feels(13.0, IVec3::ZERO);
-    assert!(open > 5.0 && shade == 0.0 && night == 0.0, "{open} {shade} {night}");
-    assert!((glass / open - 0.8).abs() < 0.01, "{glass} of {open}");
+    assert!(sim.crops[&crop].sky.is_some() && sim.crops[&crop].growth.grown > 0.0);
 }

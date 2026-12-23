@@ -38,7 +38,7 @@ const UNEVEN: f32 = 0.35;
 const RISES: f32 = 1.9;
 
 /// How likely fungi grow on a block of the floor, in the patches where they do and elsewhere.
-const FUNGI: [f32; 2] = [0.16, 0.012];
+const FUNGI: [f32; 2] = [0.042, 0.003];
 /// The same for where they're everywhere, on mud and on rock.
 const GROTTO: [f32; 2] = [0.4, 0.06];
 /// How much of it those patches leave out, from -1 to 1.
@@ -128,6 +128,11 @@ impl Cave {
         };
         let roofed = self.hollows.iter().filter(is_in);
         roofed.map(move |(&(x, z), h)| Floor { at: IVec3::new(x, h.floor, z), fungi: fungi(seed, x, z) })
+    }
+
+    /// How many fungi grow in it in a new world, on average.
+    pub(crate) fn fungi_in(&self, seed: u32) -> f32 {
+        self.hollows.iter().filter(|(_, h)| !h.open).map(|(&(x, z), _)| fungi_share(seed, x, z, false)).sum()
     }
 
     /// The same one, as seen from elsewhere around the world.
@@ -517,10 +522,18 @@ pub(crate) fn floor(seed: u32, x: i32, z: i32, grotto: bool) -> (Block, Option<B
     (if gravel { Block::Gravel } else { Block::Stone }, lying)
 }
 
+/// How far under the ground fungi grow, in blocks.
+pub(crate) const FUNGI_DEPTH: i32 = 5;
+
 /// Whether fungi grow in a column, in patches.
 fn fungi(seed: u32, x: i32, z: i32) -> bool {
+    place_hash01(seed ^ 0xF07, x, z) < fungi_share(seed, x, z, false)
+}
+
+/// How much of the floor of caves around a column fungi grow on. They like mud.
+pub(crate) fn fungi_share(seed: u32, x: i32, z: i32, mud: bool) -> f32 {
     let in_patch = noise_over(seed ^ 0xF06, x as f32, z as f32, 7.0) > BARE;
-    place_hash01(seed ^ 0xF07, x, z) < FUNGI[usize::from(!in_patch)]
+    if mud { GROTTO[0] } else { FUNGI[usize::from(!in_patch)] }
 }
 
 #[cfg(test)]
@@ -577,7 +590,7 @@ mod tests {
         let all: Vec<_> = (0..200).flat_map(|x| (0..200).map(move |z| (x, z))).collect();
         let grow: Vec<_> = all.iter().filter(|(x, z)| fungi(1, *x, *z)).collect();
         let share = grow.len() as f32 / all.len() as f32;
-        assert!((0.02..0.1).contains(&share), "{share}");
+        assert!((0.005..0.03).contains(&share), "{share}");
         let beside = grow.iter().filter(|(x, z)| AROUND.iter().any(|(dx, dz)| fungi(1, x + dx, z + dz))).count();
         assert!(beside as f32 / grow.len() as f32 > 5.0 * share, "{beside} of {}", grow.len());
     }

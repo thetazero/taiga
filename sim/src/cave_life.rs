@@ -1,7 +1,7 @@
 //! What lives in caves, besides spiders. Fungi grow on the floors all year, from nothing. Giant beetles eat them, and bats
 //! eat the gnats that live on them; and salamanders eat both. Spiders eat all of these: see `spiders`. How many there are is up to `ecology`, as for others.
 
-use crate::animals::{Animal, BACK_OFF, Kind, Quarry, Random, SEES_PREY};
+use crate::animals::{Animal, BACK_OFF, Kind, Quarry, Random};
 use crate::body::GAP;
 use crate::ecology::would_hunt;
 use crate::hands::march;
@@ -115,7 +115,7 @@ impl Sim {
         let hangs = bat.hangs_upside_down(&self.world);
         let tired = bat.is_tired(self.hour());
         bat.asleep = hangs && tired && bat.fear <= 0.0;
-        let danger = bat.hears_any(threats, bat.hears()).map(|c| c.pos);
+        let danger = bat.hears_any(threats).map(|c| c.pos);
         let danger = danger.or((bat.fear > 0.0).then_some(bat.flees_from));
         bat.until_flight -= TICK;
         bat.fear -= TICK;
@@ -160,17 +160,17 @@ impl Sim {
         &mut self,
         salamander: &mut Animal,
         threats: &[Creature],
-        prey: &[(usize, Point)],
+        prey: &[Creature],
     ) -> Option<usize> {
         salamander.until_attack -= TICK;
-        let is_calm = salamander.fear <= 0.0 && salamander.hears_any(threats, salamander.hears()).is_none();
+        let is_calm = salamander.fear <= 0.0 && salamander.hears_any(threats).is_none();
         if is_calm && !salamander.is_young() && would_hunt(salamander.kind, salamander.food, self.time) {
             // Those on a high ceiling it can't get at.
             let low = |at: Point| {
                 (1..=2).any(|y| self.world.at(at.floor().as_ivec3() - IVec3::Y * y).is_some_and(Block::is_solid))
             };
-            let prey: Vec<_> = prey.iter().copied().filter(|p| low(p.1)).collect();
-            if let Some((i, at)) = self.prey_in_reach(salamander, &prey, SEES_PREY) {
+            let prey: Vec<_> = prey.iter().copied().filter(|p| low(p.seen_at)).collect();
+            if let Some((i, at)) = self.prey_in_reach(salamander, &prey, f32::INFINITY) {
                 if salamander.until_attack > 0.0 {
                     salamander.step(&self.world, Vec3::ZERO, false);
                     return None;
@@ -333,11 +333,14 @@ mod tests {
         beetle.food = 0.3;
         sim.animals.all.push(beetle);
         assert_eq!(sim.world.at(at), Some(Block::CaveFungus));
-        assert!(until(&mut sim, 60.0, |sim| sim.world.at(at) == Some(Block::Air)));
-        assert!(sim.animals.all[0].food > 0.3);
+        assert!(until(&mut sim, 60.0, |sim| sim.animals.all[0].food > 0.35));
         sim.animals.all.clear();
-        sim.world.time += 4.0 * DAY;
-        (0..1000).for_each(|_| sim.world.tick_forage());
-        assert_eq!(sim.world.at(at), Some(Block::CaveFungus));
+        // It's so small that it leaves most of one.
+        sim.world.eat(at, false);
+        assert_eq!(sim.world.at(at), Some(Block::Air));
+        sim.world.let_grow(4.0);
+        let others =
+            (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-8..8).map(move |y| at + IVec3::new(x, y, z))));
+        assert!(others.filter(|&p| sim.world.at(p) == Some(Block::CaveFungus)).count() > 0, "there are others");
     }
 }

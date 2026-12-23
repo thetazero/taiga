@@ -8,7 +8,7 @@
 //! `trains` are of engine cars and train cars, which are twice as long and couple. How all of them roll is in there.
 
 use crate::boats::IN_WATER;
-use crate::body::{Body, GAP, columns_between, risen};
+use crate::body::{Body, GAP, InSnow, columns_between, risen};
 use crate::chests::{Chest, OpenChest};
 use crate::food::{Batch, Holder, Stored};
 use crate::heading::{self, angle};
@@ -397,7 +397,7 @@ impl Sled {
     pub(crate) fn body(&self) -> Body {
         let height = if self.is_high() { RIDDEN_HEIGHT } else { HEIGHT };
         let width = if self.kind.couples() { CAR_WIDTH } else { WIDTH };
-        Body { pos: self.pos, width, height, sinks: 0, fits_flaps: false }
+        Body { pos: self.pos, width, height, in_snow: InSnow::Solid, fits_flaps: false }
     }
 
     /// The same for what's on rails, as it rolls off their end. What's beside those is up to `trains`.
@@ -431,7 +431,7 @@ impl Sled {
             pos: pos + Vec3::Y * (RIDDEN_HEIGHT - HEAD),
             width: HEAD,
             height: HEAD,
-            sinks: 0,
+            in_snow: InSnow::Solid,
             fits_flaps: false,
         };
         head.touched(world).is_empty()
@@ -1101,7 +1101,39 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::Metal;
+    use crate::food::CRATE_HOLDS;
+    use crate::player::WALK_SPEED;
     use crate::rails::resists;
+    use crate::tame::PULLS;
+
+    const LOG: Item = Item::Block(Block::SpruceLog);
+
+    /// One with as many full crates of logs as fit, and the weight of those logs.
+    fn full() -> (Sled, f32) {
+        let mut sled = Sled::at(Vec3::ZERO, 0.0);
+        let mut stored = Stored::new(LOG);
+        stored.pile.add(Batch { rot: 0.0, count: (CRATE_HOLDS / LOG.weight()) as u32 });
+        let logs = sled.kind.holds() as f32 * stored.weight();
+        sled.crates[..4].fill(Some(Loaded { stored: Some(stored), ..Default::default() }));
+        (sled, logs)
+    }
+
+    #[test]
+    fn loaded_sleds_are_easier_than_carrying_but_not_in_summer() {
+        let (sled, logs) = full();
+        let carries = load::speed(logs);
+        let pulls = |friction: f32| load::speed(sled.weight() * friction);
+        assert!(pulls(ON_LOOSE).min(pulls(ON_PACKED)) > 1.5 * carries && pulls(ON_GROUND) < carries);
+    }
+
+    #[test]
+    fn deer_haul_faster_than_players() {
+        let weight = full().0.weight();
+        for (friction, times) in [(ON_PACKED, 1.1), (ON_LOOSE, 1.1), (ON_GROUND, 2.5)] {
+            let felt = weight * friction;
+            assert!(PULLS * load::deer_speed(felt) > times * WALK_SPEED * load::speed(felt), "{friction}");
+        }
+    }
 
     #[test]
     fn a_full_crate_lands_near_the_player_and_not_against_the_sled() {
@@ -1124,13 +1156,18 @@ mod tests {
     }
 
     #[test]
-    fn they_are_light_afloat_but_not_once_they_sink() {
+    fn they_are_light_on_snow_and_afloat_but_not_once_they_sink() {
         let mut world = crate::made::world(1, 1);
         world.prepare(0, 0);
         let p = IVec3::Y * (crate::made::GROUND + 5);
         world.set(p - IVec3::Y, Block::Stone);
         let mut sled = Sled::at(p.as_vec3() + Vec3::new(0.5, GAP, 0.5), 0.0);
         assert_eq!(sled.friction(&world), ON_GROUND);
+        for (snow, friction) in [(Block::of_snow(3), ON_LOOSE), (Block::PackedSnow, ON_PACKED)] {
+            world.set(p - IVec3::Y, snow);
+            assert_eq!(sled.friction(&world), friction, "{snow:?}");
+        }
+        world.set(p - IVec3::Y, Block::Stone);
         world.set(p, Block::Water);
         assert_eq!(sled.friction(&world), IN_WATER);
         let mut stones = Stored::new(Item::Block(Block::Stone));

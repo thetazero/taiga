@@ -202,7 +202,7 @@ pub fn run(options: &Options) {
 /// Save the world to play, so that nothing is played that's kept, and it saves itself like any other.
 fn prepare(options: &Options, file: &Path) {
     let mut sim = match &options.save {
-        Some(save) => worlds::read(save, None, LOAD_RADIUS).expect("couldn't load the world"),
+        Some(save) => worlds::read(save, LOAD_RADIUS).expect("couldn't load the world"),
         None => Sim::new(options.seed, LOAD_RADIUS),
     };
     if let Some(hour) = options.hour {

@@ -32,7 +32,17 @@ fn the_bed_is_known_while_it_is_there() {
     let foot = sim.player.pos.floor().as_ivec3() + IVec3::X * 2;
     sim.world.set(foot, Block::BedSouth);
     sim.world.set(foot + IVec3::Z, Block::BedHeadSouth);
+    sim.tick(&Input::default());
+    assert_eq!(sim.bed(), None, "nobody has slept in it");
+    let mut save = sim.save();
+    save.state.bed = Some(foot + IVec3::Z);
+    let mut sim = common::load(&save, 3).unwrap();
     assert_eq!(sim.bed(), Some(foot + IVec3::Z));
     sim.world.set(foot + IVec3::Z, Block::Air);
+    sim.tick(&Input::default());
     assert_eq!(sim.bed(), None);
+    // It was gone before that was noticed.
+    save = sim.save();
+    save.state.bed = Some(foot + IVec3::Z);
+    assert_eq!(common::load(&save, 3).unwrap().bed(), None);
 }

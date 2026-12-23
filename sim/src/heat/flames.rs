@@ -1,4 +1,4 @@
-//! Heat that radiates from flames and from the sun, to whatever they can see.
+//! Heat that radiates from flames, to whatever they can see, and from the sun, straight down.
 
 use super::Heat;
 use super::blocks::section_of;
@@ -8,7 +8,7 @@ use crate::hands::{Step, march};
 use crate::hash::HashMap;
 use crate::places::{Places, same};
 use crate::snow::DEEPEST;
-use crate::sun::{self, feels_like};
+use crate::sun::feels_like;
 use crate::world::Lookup;
 use crate::{Block, ChunkPos, Point, Weather, World};
 use glam::{IVec3, Vec3};
@@ -30,8 +30,6 @@ const MOST_RAYS: f32 = RADIATED * FIRE_HEAT / RAY;
 const AVERAGED: f32 = 20.0;
 /// Heat that's too little to keep track of, per second.
 const NEGLIGIBLE: f32 = 0.001;
-/// How far apart the sun's rays are in each sweep, in blocks along the ground. Like those of flames, they go elsewhere each time.
-const SUN_RAYS_APART: f32 = 2.0;
 /// The closest that something can be to a flame, in blocks.
 const CLOSEST: f32 = 0.5;
 
@@ -47,7 +45,7 @@ pub(super) struct Flame {
 pub(super) type Hits = HashMap<(IVec3, IVec3, bool), f32>;
 
 /// What radiation ran into.
-pub(crate) struct Hit {
+struct Hit {
     pub pos: IVec3,
     /// Where it came from.
     pub front: IVec3,
@@ -56,9 +54,9 @@ pub(crate) struct Hit {
 }
 
 /// What a ray runs into in a cell that it goes through, if there's anything: what keeps air in, or the snow on the ground.
-pub(crate) fn hit_by(world: &World, step: &Step, block: Block, from: impl Into<Vec3>, direction: Vec3) -> Option<Hit> {
+fn hit_by(world: &World, step: &Step, block: Block, from: impl Into<Vec3>, direction: Vec3) -> Option<Hit> {
     let from = from.into();
-    let snow = world.snow_at(step.pos).filter(|&(layers, packed)| !packed || layers < 8);
+    let snow = world.snow_at(step.pos).filter(|&(_, packed)| !packed);
     let hits_snow = snow.is_some_and(|(layers, _)| {
         let lowest = from.y + direction.y * if direction.y < 0.0 { step.leaves } else { step.enters };
         lowest - (step.pos.y as f32) < f32::from(layers) / 8.0
@@ -189,32 +187,27 @@ impl Heat {
         airs
     }
 
-    /// Let the sun shine on what's simulated. Returns the heat that each block gets, per second, and that the air gets, by
-    /// cell, as in `shine`.
-    pub(super) fn shine_sun(&mut self, world: &World, weather: &Weather) -> [Places<IVec3, f32>; 2] {
-        fade(&mut self.sunlit);
-        let sun = weather.sun();
-        let beam = sun::beam(sun);
-        if beam > 0.0 {
-            let turn = |by: f64| (f64::from(self.sweeps) * by).fract() as f32;
-            let moved = [turn(0.754_877_666), turn(0.569_840_291)];
-            let sections = || self.blocks.sections.keys().filter(|s| world.chunk(ChunkPos::new(s.x, s.z)).is_some());
-            // It's about as cloudy everywhere in one.
-            let sunshine = |s: IVec3| weather.at((s * SIZE + SIZE / 2).as_vec3()).sunshine;
-            let sunshine: HashMap<_, _> = sections().map(|&s| (s, sunshine(s))).filter(|s| s.1 > 0.0).collect();
-            let heat = beam * sun.y * SUN_RAYS_APART.powi(2) / AVERAGED;
-            for (from, reach) in sun::rays(sunshine.keys().copied(), sun, SUN_RAYS_APART, moved) {
-                let (Some(hit), left) = sun::shines_on(world, from, -sun, reach) else { continue };
-                let Some(sunshine) = sunshine.get(&section_of(hit.pos)).filter(|_| !hit.snow) else { continue };
-                let takes = world.at(hit.pos).map_or(1.0, sun::takes);
-                *self.sunlit.entry((hit.pos, hit.front, false)).or_default() += heat * left * sunshine * takes;
-            }
-        }
+    /// Let the sun shine on what's simulated: on the first in each column that daylight doesn't get through, or water. Returns the
+    /// heat that each block gets, per second, and that the air over it gets. What has snow on it gets none: that takes it.
+    pub(super) fn shine_sun(&self, world: &World, weather: &Weather) -> [Places<IVec3, f32>; 2] {
         let [mut blocks, mut airs] = [Places::default(), Places::default()];
-        for (&(p, front, snow), &heat) in &self.sunlit {
-            let into = goes_into(world, p, snow);
-            *blocks.entry(p).or_default() += heat * into;
-            *airs.entry(front).or_default() += heat * (1.0 - into);
+        for &section in self.blocks.sections.keys() {
+            // It's about as cloudy everywhere in one.
+            let heat = weather.at((section * SIZE + SIZE / 2).as_vec3()).sun;
+            let pos = ChunkPos::new(section.x, section.z);
+            let Some(chunk) = world.chunk(pos).filter(|_| heat > 0.0) else { continue };
+            for (x, z) in pos.columns() {
+                let stops = |b: &Block| !b.lets_daylight_by() || b.is_water();
+                let Some(y) = chunk.under_sky(x, z).iter().rposition(stops) else { continue };
+                let p = IVec3::new(x, y as i32, z);
+                let over = p + IVec3::Y;
+                if section_of(p) != section || [p, over].iter().any(|&p| world.snow_at(p).is_some()) {
+                    continue;
+                }
+                let into = goes_into(world, p, false);
+                *blocks.entry(p).or_default() += heat * into;
+                *airs.entry(over).or_default() += heat * (1.0 - into);
+            }
         }
         [blocks, airs]
     }
@@ -291,7 +284,7 @@ mod tests {
         assert!(heat.caught.is_empty());
     }
 
-    /// Level ground, 9 blocks high in the air, with a roof of some block over it, and what the sun does to each in a sweep.
+    /// Level ground, 9 blocks high in the air, with a roof of some block over it, and the heat that the sun gives each.
     fn sunlit(roof: Block, weather: &Weather) -> [f32; 2] {
         let mut world = made::world(1, 3);
         let p = world.prepare(0, 0).floor().as_ivec3();
@@ -302,12 +295,7 @@ mod tests {
         }
         let mut heat = Heat::default();
         heat.blocks.cover(&world, &[], &[p + IVec3::Y * 10], weather);
-        let mut all = [Places::default(), Places::default()];
-        for _ in 0..200 {
-            heat.sweeps += 1;
-            all = heat.shine_sun(&world, weather);
-        }
-        let [blocks, _] = all;
+        let [blocks, _] = heat.shine_sun(&world, weather);
         let mean = |y: i32| {
             let near = (-4..=4).flat_map(|x| (-4..=4).map(move |z| p + IVec3::new(x, y, z)));
             near.map(|p| blocks.get(&p).copied().unwrap_or(0.0)).sum::<f32>() / 81.0
@@ -316,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn the_sun_shines_through_glass_and_not_at_night_or_through_clouds() {
+    fn the_sun_shines_through_what_is_clear_and_not_at_night_or_through_clouds() {
         let at = |t: f64| (Weather::new(1, t), Weather::new(1, t).at(Vec3::Y * 80.0));
         let hours = || (0..24 * 24).map(|h| at(f64::from(h) / 24.0 * crate::DAY));
         let best =
@@ -327,8 +315,9 @@ mod tests {
         let into = |block: Block| goes_into_of(material(block)) * here.sun;
         let [ground, _] = sunlit(Block::Air, &sunny);
         assert!((ground / into(Block::Dirt) - 1.0).abs() < 0.1, "all of it, once: {ground} of {}", here.sun);
-        let [under_glass, glass] = sunlit(Block::Glass, &sunny);
-        assert!((under_glass / ground - 0.8).abs() < 0.05 && glass == 0.0, "{under_glass} of {ground}");
+        for clear in [Block::Glass, Block::Window, Block::IceBlock, Block::SpruceLeaves] {
+            assert_eq!(sunlit(clear, &sunny), [ground, 0.0], "{clear:?}");
+        }
         let [under_planks, planks] = sunlit(Block::Planks, &sunny);
         assert!(under_planks == 0.0 && (planks / into(Block::Planks) - 1.0).abs() < 0.1, "{under_planks} {planks}");
         assert_eq!((sunlit(Block::Glass, &night), sunlit(Block::Glass, &cloudy)), ([0.0; 2], [0.0; 2]));
@@ -340,7 +329,9 @@ mod tests {
         let at = |world: &World, x: f32| heat.radiation_at(world, fire.as_vec3() + 0.5 + Vec3::X * x);
         let (near, far) = (at(&world, 2.0), at(&world, 4.0));
         assert!(near > 0.0 && (near / far - 4.0).abs() < 0.01, "{near} {far}");
-        world.set(fire + IVec3::X * 3, Block::Planks);
-        assert_eq!((at(&world, 2.0), at(&world, 4.0), at(&world, -4.0)), (near, 0.0, far));
+        for wall in [Block::Planks, Block::Bellows] {
+            world.set(fire + IVec3::X * 3, wall);
+            assert_eq!((at(&world, 2.0), at(&world, 4.0), at(&world, -4.0)), (near, 0.0, far), "{wall:?}");
+        }
     }
 }

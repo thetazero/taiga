@@ -230,7 +230,7 @@ impl World {
 
     fn runs_in(&self, x: i32, z: i32) -> Option<(IVec3, f32)> {
         let start = IVec3::new(x, 0, z) * SQUARE;
-        let top = |p: IVec3| p.with_y(self.level(p.x, p.z));
+        let top = |p: IVec3| p.with_y(self.water_top(p.x, p.z));
         let columns = (0..SQUARE * SQUARE).map(|i| top(start + IVec3::new(i / SQUARE, 0, i % SQUARE)));
         // Lakes lie still.
         let is_wet = |p: &IVec3| p.y > WATER_LEVEL && self.at(*p).is_some_and(|b| b.is_water() || b.is_spring());
@@ -323,5 +323,16 @@ impl Sim {
             self.stride = 0.0;
             self.make_noise(Sound::Step(material), at);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_ground_sounds_like_itself() {
+        let grounds = [Block::Planks, Block::Stone, Block::PackedSnow].map(Material::of);
+        assert_eq!(grounds, [Material::Wood, Material::Stone, Material::Snow].map(Some));
     }
 }

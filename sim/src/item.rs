@@ -318,12 +318,6 @@ impl Item {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        // From before there were kinds of berries.
-        let name = match name {
-            "berries" => "blueberries",
-            "dried berries" => "dried blueberries",
-            _ => name,
-        };
         // Blocks last: the mushroom that's carried is the food, not the block.
         Self::things().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
     }
@@ -382,7 +376,7 @@ impl Item {
     /// How much hunger it stills, out of 100.
     pub fn food(self) -> Option<f32> {
         match self {
-            Item::Berries(_) | Item::DriedBerries(_) => Some(6.0),
+            Item::Berries(_) | Item::DriedBerries(_) => Some(1.5),
             Item::Turnip => Some(7.0),
             Item::RoastTurnip => Some(14.0),
             Item::Cabbage | Item::Sauerkraut => Some(18.0),
@@ -1766,6 +1760,46 @@ const SIMPLE: &[Recipe] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_stack_is_taken_from() {
+        let mut inventory = Inventory::default();
+        inventory.add(Item::Stick, 8);
+        inventory.lift(0, true);
+        inventory.put_down(20, false);
+        let mut take = |most| {
+            let (item, batches, _) = inventory.take_from(20, most).expect("there are some");
+            (item, batches.iter().map(|b| b.count).sum::<u32>(), inventory.slots()[20], inventory.slots()[0])
+        };
+        let rest = Some((Item::Stick, 4));
+        assert_eq!(take(1), (Item::Stick, 1, Some((Item::Stick, 3)), rest));
+        assert_eq!(take(u32::MAX), (Item::Stick, 3, None, rest));
+    }
+
+    #[test]
+    fn a_chest_holds_many_kinds_up_to_a_weight() {
+        let planks = Item::Block(Block::Planks);
+        let mut inventory = Inventory { chest: Some(Box::new(Inventory::of_chest())), ..Inventory::default() };
+        for (item, count) in [(Item::Stick, 20), (Item::Rock, 5), (Item::Hatchet, 2), (planks, 50)] {
+            inventory.add(item, count);
+        }
+        (0..5).for_each(|slot| inventory.send_across(slot));
+        let hatchet = Some((Item::Hatchet, 1));
+        // Sticks, rocks and hatchets weigh 3.96.
+        let held = [Some((Item::Stick, 20)), Some((Item::Rock, 5)), hatchet, hatchet, Some((planks, 6))];
+        assert_eq!([0, 1, 2, 3, 4].map(|i| inventory.at(CHEST_FROM + i)), held);
+        assert!(inventory.count(planks) == 44 && inventory.chest().unwrap().weight() <= CHEST_HOLDS);
+        // Nor by swapping, but that's fine for something lighter.
+        inventory.swap(4, CHEST_FROM);
+        assert_eq!(inventory.at(CHEST_FROM), held[0]);
+        inventory.add(Item::Salt, 3);
+        inventory.swap(0, CHEST_FROM);
+        assert_eq!((inventory.at(CHEST_FROM), inventory.at(0)), (Some((Item::Salt, 3)), held[0]));
+        // Back out.
+        (0..5).for_each(|i| inventory.send_across(CHEST_FROM + i));
+        assert!((0..CHEST_SLOTS).all(|i| inventory.at(CHEST_FROM + i).is_none()));
+        assert_eq!((inventory.count(planks), inventory.count(Item::Hatchet)), (50, 2));
+    }
 
     #[test]
     fn each_kind_of_log_gives_its_own_planks() {

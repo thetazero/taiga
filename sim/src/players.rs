@@ -130,7 +130,6 @@ own! {
     bed: Option<IVec3> = None,
     waypoints: Vec<Waypoint> = Vec::new(),
     deaths: Vec<IVec2> = Vec::new(),
-    treading: Option<IVec3> = None,
     steps: Vec<Step> = Vec::new(),
     /// What of those was placed, and from where.
     uses: Vec<(Use, Motion)> = Vec::new(),
@@ -141,6 +140,8 @@ own! {
     falling: f32 = 0.0,
     moves: u64 = 0,
     left_at: Option<(Point, Vec3)> = None,
+    /// Whether their client is still being told what's around them. Until it's done, nothing happens to them.
+    arriving: bool = false,
 }
 
 /// What of a player matters to others.
@@ -159,16 +160,16 @@ pub struct Someone<'a> {
     pub(crate) input: &'a Input,
 }
 
-/// Whether someone is alive, and neither looking at the end of the winter nor only around.
-fn is_up(is_dead: bool, won: bool, player: &Player) -> bool {
-    !is_dead && !won && !player.is_spectating()
+/// Whether someone is alive and has arrived, and is neither looking at the end of the winter nor only around.
+fn is_up(is_dead: bool, won: bool, arriving: bool, player: &Player) -> bool {
+    !is_dead && !won && !arriving && !player.is_spectating()
 }
 
 impl Person {
     fn seen(&self) -> Someone<'_> {
         let Self { id, character, player, inventory, hands, line, sleep, doing, .. } = self;
         let (is_dead, line, sleep) = (self.death.is_some(), line.as_ref(), sleep.as_ref());
-        let is_up = is_up(is_dead, self.won, player);
+        let is_up = is_up(is_dead, self.won, self.arriving, player);
         Someone { id: *id, character, player, inventory, hands, line, sleep, is_up, is_dead, input: doing }
     }
 }
@@ -226,7 +227,7 @@ impl Sim {
 
     /// Whether the player is alive, and neither looking at the end of the winter nor only around.
     pub fn is_up(&self) -> bool {
-        is_up(self.death.is_some(), self.won, &self.player)
+        is_up(self.death.is_some(), self.won, self.arriving, &self.player)
     }
 
     /// The one whose turn it is.
@@ -365,14 +366,10 @@ impl Sim {
         if !self.is_empty && self.someone(id).is_some() {
             return;
         }
-        let mut is_new = false;
         if id != self.id {
             let mut person = match self.away.iter().position(|p| p.id == id) {
                 Some(i) => self.away.swap_remove(i),
-                None => {
-                    is_new = true;
-                    Person::new(id, self.world.prepare_spawn(IVec2::ZERO))
-                }
+                None => Person::new(id, self.world.start_point()),
             };
             if self.is_empty {
                 self.trade(&mut person);
@@ -384,7 +381,7 @@ impl Sim {
             }
         }
         self.is_empty = false;
-        self.as_player(id, |sim| sim.arrive(is_new));
+        self.as_player(id, |sim| sim.arrive());
     }
 
     /// For a world that was just loaded or made: only this one is here, and if it was them who was here last, they go on
@@ -396,21 +393,44 @@ impl Sim {
         }
     }
 
-    /// The player is here from now on.
-    fn arrive(&mut self, is_new: bool) {
+    /// The player is here from now on. They wait until where they stand is loaded, like any other place.
+    pub(crate) fn arrive(&mut self) {
+        self.arriving = true;
+        self.touch_down();
+    }
+
+    /// Whoever arrives does so once where they stand is loaded, and would be told of: they'd fall through what isn't there.
+    pub(crate) fn touch_down(&mut self) {
+        let here = ChunkPos::containing(self.player.pos);
+        if self.arriving && self.world.chunks.is_loaded(&here) && self.world.is_snowed_if_ever(here) {
+            self.stand_here();
+        }
+    }
+
+    /// They're there, and where they stand is loaded.
+    pub(crate) fn stand_here(&mut self) {
+        self.arriving = false;
         self.moves += 1;
-        let p = self.player.pos.floor().as_ivec3();
-        // So that they don't fall through what isn't there yet.
-        self.world.prepare(p.x, p.z);
-        // Something may have been built there since.
+        // A seat or a bed holds them where they are.
+        if self.walks() {
+            self.get_unstuck();
+        }
+        self.player.previous_pos = self.player.pos;
+    }
+
+    /// Something may have been built where they are since they left, or a tree stands at the start. They duck if that's
+    /// enough, as they may have before, or else they're put on top.
+    fn get_unstuck(&mut self) {
         let is_stuck = |sim: &Self| !sim.player.body().touched(&sim.world).is_empty();
+        if is_stuck(self) {
+            self.player.crouched = 1.0;
+        }
         for _ in 0..HEIGHT {
-            if is_new || !is_stuck(self) {
+            if !is_stuck(self) {
                 break;
             }
             self.player.pos.y = self.player.pos.y.floor() + 1.0 + GAP;
         }
-        self.player.previous_pos = self.player.pos;
     }
 
     /// Someone goes. They and their things are kept for when they come back.
@@ -450,6 +470,7 @@ impl Sim {
         self.hands = Hands::default();
         (self.held, self.doing) = Default::default();
         self.steps.clear();
+        self.arriving = false;
         self.player.velocity = Vec3::new(0.0, self.player.velocity.y.min(0.0), 0.0);
         self.player.previous_pos = self.player.pos;
     }
@@ -587,6 +608,24 @@ mod tests {
         (0..count).for_each(|_| sim.pass());
     }
 
+    #[test]
+    fn whoever_arrives_waits_until_their_chunk_is_loaded_like_any_other() {
+        let mut sim = Sim::unvisited(made::land(1), 2);
+        sim.world.waits = true;
+        sim.arrive();
+        let (from, here) = (sim.player.pos, ChunkPos::containing(sim.player.pos));
+        assert!(!sim.is_up() && sim.world.chunks.count() == 0);
+        for _ in 0..100 {
+            assert_eq!(sim.player.pos, from);
+            sim.tick(&Input::default());
+            sim.touch_down();
+            if sim.is_up() {
+                break;
+            }
+        }
+        assert!(sim.is_up() && sim.world.is_snowed_if_ever(here));
+    }
+
     fn friend<T>(sim: &mut Sim, what: impl FnOnce(&mut Sim) -> T) -> T {
         sim.as_player(FRIEND, what).expect("they're here")
     }
@@ -650,6 +689,25 @@ mod tests {
     }
 
     #[test]
+    fn a_bed_that_is_destroyed_is_nobodys() {
+        let mut sim = two(6.0);
+        let (bed, other) = (IVec3::new(4, 70, 9), IVec3::new(8, 70, 9));
+        [bed, other].into_iter().for_each(|p| sim.world.set(p, Block::BedHead));
+        // Two share one, and one of them isn't here.
+        sim.bed = Some(bed);
+        friend(&mut sim, |sim| sim.bed = Some(other));
+        let mut left = Person::new(PlayerId(77), sim.player.pos);
+        left.bed = Some(bed);
+        sim.away.push(left);
+        ticks(&mut sim, 1);
+        assert_eq!((sim.bed, sim.away[0].bed), (Some(bed), Some(bed)));
+        sim.world.set(bed, Block::Air);
+        ticks(&mut sim, 1);
+        assert_eq!((sim.bed, sim.away[0].bed), (None, None));
+        assert_eq!(friend(&mut sim, |sim| sim.bed), Some(other));
+    }
+
+    #[test]
     fn wolves_go_for_whoever_is_closest() {
         let mut sim = two(16.0);
         while !sim.is_night() {
@@ -677,6 +735,7 @@ mod tests {
     fn friends_are_saved_and_come_back() {
         let mut sim = two(4.0);
         let bed = IVec3::new(4, 70, 9);
+        sim.world.set(bed, Block::BedHead);
         friend(&mut sim, |sim| {
             sim.inventory.add(Item::Berries(crate::Berry::Blueberry), 2);
             (sim.vitals.food, sim.bed, sim.winters) = (30.0, Some(bed), 2);

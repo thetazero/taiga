@@ -90,7 +90,8 @@ fn hunt(food: f32, kind: Kind, young: bool) -> (usize, f32) {
         add_kind(&mut sim, kind, feet, [x, -2.0, 20.0]);
         let fish = sim.animals.all.last_mut().unwrap();
         if young {
-            fish.life.age = 0.0;
+            // One that was just born is worth nothing yet.
+            fish.life.age /= 4.0;
             fish.health = fish.life.health(kind);
         }
     }

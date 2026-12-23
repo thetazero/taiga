@@ -4,6 +4,7 @@
 use crate::air::{self, Air};
 use crate::generate::WATER_LEVEL;
 use crate::noise::smoothstep;
+use crate::skies::Skies;
 use crate::torus::AROUND;
 use crate::{DAY, Point};
 use glam::{Vec2, Vec3};
@@ -80,14 +81,21 @@ pub enum Season {
     Spring,
 }
 
+pub const DAYS_IN_YEAR: u32 = (YEAR / DAY) as u32;
+
 /// The year, starting from 0, and the day in it, starting from 1, of a day counted from the start of the world, also from 1.
 pub fn year_and_day(day: u32) -> (u32, u32) {
-    const DAYS: u32 = (YEAR / DAY) as u32;
     let before = day.saturating_sub(1);
-    (before / DAYS, before % DAYS + 1)
+    (before / DAYS_IN_YEAR, before % DAYS_IN_YEAR + 1)
 }
 
-/// Weather that's the same everywhere and doesn't change, like for a screenshot.
+/// The `Sim::time` at some hour of a day, from what `year_and_day` tells.
+pub fn time_of(year: u32, day: u32, hour: f64) -> f64 {
+    f64::from(year) * YEAR + (f64::from(day) - 1.0 + hour / 24.0) * DAY
+}
+
+/// A kind of weather: for a screenshot, it's the same everywhere and doesn't change. In a world, it can be conjured somewhere,
+/// see `skies.rs`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Forced {
     wet: f32,
@@ -101,6 +109,20 @@ impl Forced {
     /// What they're called, from the driest to the worst.
     pub const NAMES: [&str; 9] =
         ["clear", "cloudy", "overcast", "drizzle", "rain", "light snow", "snow", "storm", "blizzard"];
+
+    /// Air like that at a place along x and z, some time, from the air that's there. It blows the way it did. How warm it is
+    /// goes by low land, however high up whoever wants it is: it's colder than that on mountains, as always.
+    pub(crate) fn of_air(&self, is: Air, time: f64, p: Vec2) -> Air {
+        let (mean, swing) = normal(day_of_year(time) as f32);
+        let clouds = smoothstep(CLEAR, OVERCAST, self.wet);
+        let others = still(mean, swing, time, clouds);
+        let [least, most] = self.temperature;
+        // Storms need it to be cold for there.
+        let most = if most <= STORM_COLD[1] { most + latitude_warmth(p.y).min(0.0) } else { most };
+        let warmth = (others + is.warmth).clamp(least, most) - others;
+        let way = is.wind.try_normalize().unwrap_or(Vec2::X);
+        Air { wind: way * air::SPEED * self.wind.sqrt(), warmth, wet: self.wet }
+    }
 
     pub fn named(name: &str) -> Option<Self> {
         const ANY: [f32; 2] = [-100.0, 100.0];
@@ -247,12 +269,46 @@ impl Local {
     }
 }
 
+/// The weather over a place.
+pub(crate) struct Column<'a> {
+    weather: &'a Weather,
+    air: Air,
+    /// How much warmer it usually is at that latitude.
+    latitude: f32,
+}
+
+impl Column<'_> {
+    pub fn at(&self, y: f32) -> Local {
+        let Self { weather, air, latitude } = *self;
+        let here = weather.with(Air { warmth: air.warmth - latitude - altitude_chill(y), ..air }, latitude);
+        if y > CLOUDS.start {
+            Local { precipitation: 0.0, snowfall: 0.0, rain: 0.0, sunshine: 1.0, sun: weather.sun_heat, ..here }
+        } else {
+            here
+        }
+    }
+}
+
 impl Weather {
+    /// What it is in a world where nothing ever changed it. In one that's played, `Sim::weather` is what it's really like.
     pub fn new(seed: u32, time: f64) -> Self {
+        Self::of(&Skies::Usual(seed), time)
+    }
+
+    pub(crate) fn of(skies: &Skies, time: f64) -> Self {
+        Self::with_air(skies.now(time), time)
+    }
+
+    fn with_air(air: air::Now, time: f64) -> Self {
         let (mean, swing) = normal(day_of_year(time) as f32);
         let sun = crate::sun::sun(time);
         let sun_heat = crate::sun::beam(sun) * sun.y.max(0.0);
-        Self { time, mean, swing, air: air::Now::new(seed, time), sun, sun_heat, forced: None }
+        Self { time, mean, swing, air, sun, sun_heat, forced: None }
+    }
+
+    /// At another time, for what's `typical` then. The air isn't known yet, so it's still that of now.
+    pub(crate) fn by(&self, time: f64) -> Self {
+        Self::with_air(self.air.clone(), time)
     }
 
     /// The same time, but with other weather, if there is any.
@@ -262,13 +318,12 @@ impl Weather {
 
     pub fn at(&self, p: impl Into<Vec3>) -> Local {
         let p = p.into();
-        let (air, latitude) = (self.air.at(p.x, p.z), latitude_warmth(p.z));
-        let here = self.with(Air { warmth: air.warmth - latitude - altitude_chill(p.y), ..air }, latitude);
-        if p.y > CLOUDS.start {
-            Local { precipitation: 0.0, snowfall: 0.0, rain: 0.0, sunshine: 1.0, sun: self.sun_heat, ..here }
-        } else {
-            here
-        }
+        self.column(p.x, p.z).at(p.y)
+    }
+
+    /// To look at several heights in a place.
+    pub(crate) fn column(&self, x: f32, z: f32) -> Column<'_> {
+        Column { weather: self, air: self.air.at(x, z), latitude: latitude_warmth(z) }
     }
 
     /// Which way the sun is.
@@ -292,11 +347,9 @@ impl Weather {
         let wet = self.forced.map_or(air.wet, |f| f.wet);
         let way = air.wind.try_normalize().filter(|_| self.forced.is_none()).unwrap_or(Vec2::X);
         let wind = self.forced.map_or_else(|| push(air.wind.length()), |f| f.wind);
-        // From -1 at 3:00 to 1 at 15:00.
-        let sun = ((self.time.rem_euclid(DAY) / DAY - 15.0 / 24.0) as f32 * std::f32::consts::TAU).cos();
         // Clouds keep out the sun, and keep in the warmth.
         let clouds = smoothstep(CLEAR, OVERCAST, wet);
-        let still = self.mean + self.swing * sun * (1.0 - (1.0 - OVERCAST_SWING) * clouds) + air.warmth;
+        let still = still(self.mean, self.swing, self.time, clouds) + air.warmth;
         let (still, latitude) = match self.forced {
             Some(Forced { temperature: [least, most], .. }) => ((still + latitude).clamp(least, most), 0.0),
             None => (still, latitude),
@@ -336,6 +389,14 @@ pub fn under_clouds(p: Vec3) -> Vec3 {
     p.with_y(p.y.min(CLOUDS.start))
 }
 
+/// How warm it is at some time of a day that's this warm on average, and this much warmer in the afternoon, if it's not
+/// cloudy.
+fn still(mean: f32, swing: f32, time: f64, clouds: f32) -> f32 {
+    // From -1 at 3:00 to 1 at 15:00.
+    let sun = ((time.rem_euclid(DAY) / DAY - 15.0 / 24.0) as f32 * std::f32::consts::TAU).cos();
+    mean + swing * sun * (1.0 - (1.0 - OVERCAST_SWING) * clouds)
+}
+
 /// How hard wind blows that goes this many blocks per second: what it does to things goes by the square of that.
 fn push(speed: f32) -> f32 {
     (speed / air::SPEED).powi(2).min(STRONGEST_WIND)
@@ -358,6 +419,10 @@ mod tests {
     #[test]
     fn days_start_over_each_year() {
         let dates = [1, 14, 24, 25, 34, 48, 49].map(year_and_day);
+        assert!([1, 24, 25, 49].iter().all(|&day| {
+            let (year, of_year) = year_and_day(day);
+            crate::day(time_of(year, of_year, 12.0)) == day
+        }));
         assert_eq!(dates, [(0, 1), (0, 14), (0, 24), (1, 1), (1, 10), (1, 24), (2, 1)]);
     }
 

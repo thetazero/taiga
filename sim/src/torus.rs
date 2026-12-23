@@ -100,6 +100,7 @@ pub fn off_flat(to: IVec2, from: IVec2) -> IVec2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chunk_manager::generated_for_a_test;
     use crate::generate::{self, TREE_CELL};
     use crate::{Block, Chest, Input, Item, Land, Point, Sim, Weather, caves, made, rivers};
     use glam::Vec3;
@@ -121,7 +122,7 @@ mod tests {
             let pos = ChunkPos::of_block(x, z);
             for (dx, dz) in [(1, 0), (0, -1), (2, 3)] {
                 let around = ChunkPos::new(pos.x + dx * AROUND / SIZE, pos.z + dz * AROUND / SIZE);
-                let (a, b) = (generate::generate(1, pos), generate::generate(1, around));
+                let (a, b) = (generated_for_a_test(1, pos), generated_for_a_test(1, around));
                 assert!(a.runs() == b.runs() && a.levels() == b.levels());
             }
         }
@@ -168,18 +169,19 @@ mod tests {
             }
             let caves = caves::near(1, at.x - 600, at.y - 600, 1200);
             assert!(caves.iter().all(|c| near(IVec2::new(c.mouth.x, c.mouth.z), at)));
-            let id = land.terrain.basin(at.x, at.y);
-            assert!(near(IVec2::from(id), at));
-            assert!(land.terrain.stretches(id).iter().all(|s| near(s.from.as_ivec2(), at)));
+            let runs = land.terrain.runs_near(at.x, at.y, 400);
+            assert!(runs.iter().all(|r| near(r.from.as_ivec2(), at)) && !runs.is_empty());
             // It's a basin that's kept once, wherever it's seen from.
-            let around = land.terrain.basin(at.x + AROUND, at.y);
+            let [id, around] = [0, AROUND].map(|by| crate::lakes::basin(1, (at.x + by) as f32, at.y as f32).id);
+            assert!(near(IVec2::from(id), at));
             assert_eq!(around, (id.0 + AROUND, id.1));
         }
-        // Once it's been made too.
-        let pos = ChunkPos::of_block(HALF + 3, 10);
-        land.make(pos);
-        assert!(land.has(wrap_chunk(pos)) && land.take_unsaved(true).len() == 1);
-        assert!(land.generated_trees(pos).iter().all(|t| ChunkPos::of_block(t.x, t.z) == pos));
+        // Once there's a chunk too.
+        let mut world = crate::World::new(1, 1);
+        let (pos, land) = (ChunkPos::of_block(HALF + 3, 10), world.land.clone());
+        world.make_chunk(pos);
+        assert!(land.has(wrap_chunk(pos)) && world.chunks.all().count() == 1);
+        assert!(world.trees_in_chunk(pos).iter().all(|t| ChunkPos::of_block(t.x, t.z) == pos));
         assert_eq!(land.top(HALF + 5, 12), land.top(5 - HALF, 12));
     }
 

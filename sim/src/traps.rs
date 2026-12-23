@@ -3,7 +3,7 @@
 //! for its other food, and knocks the stick over. It's left there dead, and the bait is gone, so the trap has to be set
 //! again.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Kind, SMELLS_FOOD};
 use crate::food::Holder;
 use crate::paths::{Aim, Through, center};
 use crate::places::PlaceSet;
@@ -16,8 +16,9 @@ use glam::{IVec3, Vec3};
 const FITS: (f32, f32) = (0.4, 0.6);
 /// How far from the middle of a trap its bait is taken, in blocks.
 const TAKES_FROM: f32 = 0.55;
-/// How far off bait is smelled, in blocks, and how fast animals go to it, in blocks per second.
-const SMELLS_BAIT: f32 = 20.0;
+/// How far above or below that it can be, in blocks.
+const TAKES_WITHIN: f32 = 1.0;
+/// How fast animals go to bait, in blocks per second.
 const GOES: f32 = 1.5;
 /// This many layers of snow keep the stone from falling, and hide the bait.
 const SNOWED_IN: u8 = 5;
@@ -28,7 +29,7 @@ impl Food {
         match self {
             Food::Greens => matches!(item, Item::Fiber | Item::Mushroom | Item::DriedMushroom),
             Food::Berries => matches!(item, Item::Berries(_) | Item::DriedBerries(_)),
-            Food::Crops => matches!(item, Item::Grain | Item::DriedGrain | Item::Turnip | Item::Cabbage),
+            Food::Crops => item.is_from_crop(),
             Food::Bark { .. } => item == Item::BirchBark,
             // Nothing that's in a pot, or runs.
             Food::Stores => item.keeps().is_some() && item.can_hang(),
@@ -71,14 +72,14 @@ impl Sim {
     /// The traps around an animal that it would go into.
     pub(crate) fn traps_near(&self, kind: Kind, at: Point) -> PlaceSet<IVec3> {
         let here = at.floor().as_ivec3();
-        let is_near = |p: &IVec3| at.distance(p.as_vec3() + 0.5) < SMELLS_BAIT;
+        let is_near = |p: &IVec3| at.distance(p.as_vec3() + 0.5) < SMELLS_FOOD;
         self.crates.keys().copied().filter(|p| is_near(p) && self.tempts(*p, kind)).map(|p| near(p, here)).collect()
     }
 
     /// Get to a trap, if there's a way to one that it would go into: how an animal moves.
     pub(crate) fn go_for_bait(&mut self, animal: &mut Animal) -> Option<Vec3> {
         let (kind, at) = (animal.kind, animal.pos);
-        if self.finds_way(animal, Aim::Store, (Through::Snow, false), || self.traps_near(kind, at)) != Some(true) {
+        if self.finds_way(animal, Aim::Store, (Through::Nothing, false), || self.traps_near(kind, at)) != Some(true) {
             return None;
         }
         if self.is_trapped(animal) { Some(Vec3::ZERO) } else { Some(animal.walk(&self.world, GOES)) }
@@ -88,7 +89,7 @@ impl Sim {
     pub(crate) fn is_trapped(&mut self, animal: &mut Animal) -> bool {
         let Some(p) = animal.route.as_ref().filter(|r| r.aim == Aim::Store).and_then(|r| r.end()) else { return false };
         let to = center(p) - animal.pos;
-        if to.with_y(0.0).length() > TAKES_FROM || to.y.abs() > 1.0 || !self.tempts(p, animal.kind) {
+        if to.with_y(0.0).length() > TAKES_FROM || to.y.abs() > TAKES_WITHIN || !self.tempts(p, animal.kind) {
             return false;
         }
         animal.turn_to(to.with_y(0.0));
@@ -139,6 +140,15 @@ mod tests {
             sim.tick_prey(animal, &[]);
             animal.is_dead()
         })
+    }
+
+    #[test]
+    fn food_from_crops_is_bait_for_what_eats_crops() {
+        let baits: Vec<_> = Item::all().filter(|item| Food::Crops.is_bait_of(*item)).collect();
+        assert_eq!(baits.len(), 4, "{baits:?}");
+        for item in [Item::Grain, Item::DriedGrain, Item::Turnip, Item::Cabbage] {
+            assert!(baits.contains(&item), "{item:?}");
+        }
     }
 
     #[test]

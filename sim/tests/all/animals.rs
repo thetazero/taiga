@@ -4,7 +4,8 @@ use taiga_sim::Weather;
 use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
-use taiga_sim::{ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, Point, RECIPES, Sim, Sound};
+use taiga_sim::young::Life;
+use taiga_sim::{ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, OFF_HAND, Point, RECIPES, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
@@ -53,13 +54,13 @@ fn add_pack(sim: &mut Sim, feet: IVec3) {
     }
 }
 
-/// Wait, with nothing but animals to die of. Returns whether the player is alive.
+/// Wait, with nothing but animals to die of, and no longer than until that. Returns whether the player is alive.
 fn wait(sim: &mut Sim, seconds: u32) -> bool {
-    for _ in 0..seconds * 60 {
+    (0..seconds * 60).all(|_| {
         (sim.vitals.food, sim.vitals.warmth) = (100.0, 100.0);
         sim.tick(&Input::default());
-    }
-    sim.death.is_none()
+        sim.death.is_none()
+    })
 }
 
 #[test]
@@ -126,22 +127,25 @@ fn soft_walls_are_not_safe_from_bears() {
     }
 }
 
+fn in_a_hut_with_wolves_around(block: Block, safe: bool) {
+    let (mut sim, feet) = flat(NIGHT, Block::Stone);
+    let walls = wall_in(&mut sim, feet, block);
+    add_pack(&mut sim, feet);
+    assert_eq!(wait(&mut sim, 40), safe, "{block:?}");
+    assert_eq!(walls.iter().all(|&p| sim.world.at(p) == Some(block)), safe, "{block:?}");
+    assert!(!safe || sim.vitals.health == 100.0, "{block:?}");
+}
+
 #[test]
-fn wolves_get_into_a_hut_of_earth_but_not_of_wood_or_stone() {
-    for (block, safe) in [
-        (Block::Dirt, false),
-        (Block::Snow, false),
-        (Block::Planks, true),
-        (Block::SpruceLog, true),
-        (Block::Stone, true),
-    ] {
-        let (mut sim, feet) = flat(NIGHT, Block::Stone);
-        let walls = wall_in(&mut sim, feet, block);
-        add_pack(&mut sim, feet);
-        assert_eq!(wait(&mut sim, 40), safe, "{block:?}");
-        assert_eq!(walls.iter().all(|&p| sim.world.at(p) == Some(block)), safe, "{block:?}");
-        assert!(!safe || sim.vitals.health == 100.0, "{block:?}");
-    }
+fn wolves_get_into_a_hut_of_earth() {
+    [Block::Dirt, Block::Snow].into_iter().for_each(|block| in_a_hut_with_wolves_around(block, false));
+}
+
+#[test]
+fn wolves_do_not_get_into_a_hut_of_wood_or_stone() {
+    [Block::Planks, Block::SpruceLog, Block::Stone]
+        .into_iter()
+        .for_each(|block| in_a_hut_with_wolves_around(block, true));
 }
 
 /// Whether hungry wolves get at a hare in a pen with walls of fences, two of them high, on this ground.
@@ -186,20 +190,23 @@ fn in_hole(sim: &mut Sim, feet: IVec3, depth: i32, (ground, lid): (Block, Block)
     sim.player.pos.y -= depth as f32;
 }
 
+fn in_a_hole_with_wolves_around(ground: Block, lid: Block, safe: bool) {
+    let (mut sim, feet) = flat(NIGHT, Block::Dirt);
+    in_hole(&mut sim, feet, 3, (ground, lid));
+    add_pack(&mut sim, feet);
+    assert_eq!(wait(&mut sim, 60), safe, "{ground:?} {lid:?}");
+    assert!(!safe || sim.vitals.health == 100.0, "{ground:?} {lid:?}");
+}
+
 #[test]
-fn a_hole_is_only_safe_from_wolves_in_stone_with_a_hard_lid() {
-    for (ground, lid, safe) in [
-        (Block::Stone, Block::Air, false),
-        (Block::Stone, Block::Dirt, false),
-        (Block::Stone, Block::Planks, true),
-        (Block::Dirt, Block::Planks, false),
-    ] {
-        let (mut sim, feet) = flat(NIGHT, Block::Dirt);
-        in_hole(&mut sim, feet, 3, (ground, lid));
-        add_pack(&mut sim, feet);
-        assert_eq!(wait(&mut sim, 60), safe, "{ground:?} {lid:?}");
-        assert!(!safe || sim.vitals.health == 100.0, "{ground:?} {lid:?}");
-    }
+fn a_hole_in_stone_with_a_hard_lid_is_safe_from_wolves() {
+    in_a_hole_with_wolves_around(Block::Stone, Block::Planks, true);
+}
+
+#[test]
+fn a_hole_is_not_safe_from_wolves_without_a_hard_lid_or_in_soft_ground() {
+    let holes = [(Block::Stone, Block::Air), (Block::Stone, Block::Dirt), (Block::Dirt, Block::Planks)];
+    holes.into_iter().for_each(|(ground, lid)| in_a_hole_with_wolves_around(ground, lid, false));
 }
 
 #[test]
@@ -403,25 +410,42 @@ fn a_chipmunk_is_less_food_than_a_hare() {
 }
 
 #[test]
-fn a_spear_only_works_in_hand() {
+fn a_spear_only_works_in_hand_and_a_knife_in_each() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     add(&mut sim, Kind::Deer, feet, 0.0, -2.0);
     sim.inventory.add(Item::Spear, 1);
-    let hit = |sim: &mut Sim| {
-        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
-        sim.player.pitch = -0.4;
-        let before = sim.animals.all[0].health;
+    // How much it hurts from this far, and whether the other arm swings along.
+    let hit = |sim: &mut Sim, far: f32| {
+        let at = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5 - far));
+        (sim.animals.all[0].pos, sim.animals.all[0].health) = (at, 100.0);
+        sim.player.look_at(at + Vec3::Y * 0.8);
         sim.tick(&Input { dig: true, ..Default::default() });
+        let mut both = false;
         for _ in 0..40 {
             sim.tick(&Input::default());
+            both |= sim.hands.off_hand_swing(1.0) > 0.0;
         }
-        before - sim.animals.all[0].health
+        (100.0 - sim.animals.all[0].health, both)
     };
     sim.inventory.select(1);
-    let by_hand = hit(&mut sim);
+    let (by_hand, _) = hit(&mut sim, 2.0);
     assert!(by_hand > 0.0 && sim.inventory.condition(Item::Spear) == Some(1.0));
+    assert_eq!(hit(&mut sim, 4.0).0, 0.0, "out of reach");
     sim.inventory.select(0);
-    assert!(hit(&mut sim) > by_hand && sim.inventory.condition(Item::Spear) < Some(1.0));
+    assert!(hit(&mut sim, 4.0).0 > by_hand && sim.inventory.condition(Item::Spear) < Some(1.0));
+
+    // Both knives hurt, and wear.
+    sim.inventory.select(1);
+    sim.inventory.add(Item::Knife, 1);
+    let (one, swings) = hit(&mut sim, 2.0);
+    assert!(one > by_hand && !swings);
+    sim.inventory.swap_hands();
+    sim.inventory.add(Item::Knife, 1);
+    let (two, swings) = hit(&mut sim, 2.0);
+    assert!(two > one && swings);
+    // The first has now hit twice.
+    let worn = |uses: f32| Some(1.0 - uses / Item::Knife.durability().unwrap() as f32);
+    assert_eq!([1, OFF_HAND].map(|slot| sim.inventory.condition_in(slot)), [worn(1.0), worn(2.0)]);
 }
 
 #[test]
@@ -669,11 +693,11 @@ fn grouse_sleep_under_deep_snow_on_cold_nights() {
     let loaded = on_cold_night(&sim);
     assert_eq!(under_snow(&loaded), before);
 
-    // Those that the player gets close to burst out.
+    // Those that the player runs over burst out.
     let i = sim.animals.all.iter().position(|a| sim.world.is_under_snow(a)).unwrap();
     let bed = sim.animals.all[i].pos;
-    sim.player.pos = bed + Vec3::new(2.5, 2.0, 0.0);
-    assert!(wait(&mut sim, 1));
+    sim.player.pos = bed + Vec3::new(1.5, 1.5, 0.0);
+    (0..60).for_each(|_| sim.tick(&Input { walk: Vec2::Y, run: true, ..Input::default() }));
     assert!(!sim.world.is_under_snow(&sim.animals.all[i]));
     assert!(sim.animals.all[i].pos.y > bed.y + 0.5);
 
@@ -784,9 +808,9 @@ fn jays_scream_at_danger() {
                 sim.world.set(feet + IVec3::new(x, y, z), block);
             }
         }
-        add(&mut sim, Kind::Jay, feet, -10.0, 0.0);
+        add(&mut sim, Kind::Jay, feet, -12.0, 0.0);
         if let Some(kind) = danger {
-            add(&mut sim, kind, feet, -10.0, 12.0);
+            add(&mut sim, kind, feet, -12.0, 8.0);
         }
         assert_eq!(count(&mut sim, Sound::JayScream, 1) > 0, screams, "{danger:?}");
     }
@@ -795,7 +819,7 @@ fn jays_scream_at_danger() {
 #[test]
 fn jays_get_used_to_the_player() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    add(&mut sim, Kind::Jay, feet, 0.0, 12.0);
+    add(&mut sim, Kind::Jay, feet, 0.0, 8.0);
     assert_eq!(count(&mut sim, Sound::JayScream, 1), 1);
     assert_eq!(count(&mut sim, Sound::JayScream, 20), 0);
 }
@@ -818,7 +842,7 @@ fn screams_alarm_others() {
             add(&mut sim, kind, feet, x, 10.0);
         }
         if jay {
-            add(&mut sim, Kind::Jay, feet, -12.0, 8.0);
+            add(&mut sim, Kind::Jay, feet, -7.0, 6.0);
         }
         let player = sim.player.pos;
         let before: Vec<_> = sim.animals.all[..2].iter().map(|a| a.pos.distance(player)).collect();
@@ -832,28 +856,36 @@ fn screams_alarm_others() {
 
 #[test]
 fn bears_go_for_who_comes_close() {
-    for (distance, alive) in [(4.0, false), (9.0, true)] {
-        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
-        add(&mut sim, Kind::Bear, feet, 0.0, distance);
-        assert_eq!(wait(&mut sim, 20), alive, "{distance}");
-        if !alive {
-            assert_eq!(sim.death, Some("A bear killed you."));
-            assert_eq!(common::load(&sim.save(), 3).unwrap().death, sim.death);
-        }
-    }
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    add(&mut sim, Kind::Bear, feet, 0.0, 4.0);
+    assert!(!wait(&mut sim, 20));
+    assert_eq!(sim.death, Some("A bear killed you."));
+    assert_eq!(common::load(&sim.save(), 3).unwrap().death, sim.death);
 }
 
 #[test]
-fn bears_only_stand_and_warn_until_they_starve() {
-    for (food, stays) in [(0.6, true), (0.1, false)] {
-        let (mut sim, feet) = flat(DAYTIME, Block::Stone);
-        add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
-        sim.animals.all[0].food = food;
-        let from = sim.animals.all[0].pos;
-        wait(&mut sim, 20);
-        let moved = sim.animals.all[0].pos.distance(from);
-        assert_eq!(moved < 0.5, stays, "{food}: {moved}");
-    }
+fn bears_warn_and_then_attack_for_their_cub() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
+    add(&mut sim, Kind::Bear, feet, 0.0, 11.0);
+    (sim.animals.all[0].food, sim.animals.all[0].life.id) = (0.6, 1);
+    sim.animals.all[1].life = Life { age: 1.0, mother: 1, ..Life::default() };
+    let from = sim.animals.all[0].pos;
+    wait(&mut sim, 8);
+    assert!(sim.animals.all[0].pos.distance(from) < 0.5, "it only warns");
+    assert_eq!(sim.vitals.health, 100.0);
+    wait(&mut sim, 6);
+    assert!(sim.vitals.health < 100.0);
+}
+
+#[test]
+fn starving_bears_have_no_time_to_warn() {
+    let (mut sim, feet) = flat(DAYTIME, Block::Stone);
+    add(&mut sim, Kind::Bear, feet, 0.0, 9.0);
+    sim.animals.all[0].food = 0.1;
+    let from = sim.animals.all[0].pos;
+    wait(&mut sim, 8);
+    assert!(sim.animals.all[0].pos.distance(from) > 0.5);
 }
 
 #[test]

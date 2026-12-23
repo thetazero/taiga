@@ -109,7 +109,9 @@ fn an_unheated_shed_keeps_food_in_winter_and_a_warm_house_does_not() {
             wait(&mut sim, 0.05, warm.then_some(feet + IVec3::new(0, 0, 2)));
         }
         assert_eq!(sim.crates[&(feet + CRATE)].pile.rotten(), rotten);
-        press(&mut sim, feet, 5, 60);
+        // What's taken ends up in the empty hand, and doesn't go back in while the button is held.
+        press(&mut sim, feet, 0, 60);
+        assert_eq!(sim.inventory.held(), Some(if warm { Item::Rotten } else { RAW_MEAT }));
         assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(Item::Rotten)), (8 - rotten, rotten));
         assert!(sim.crates.is_empty());
     }
@@ -121,16 +123,28 @@ fn a_crate_holds_one_kind_and_only_so_much() {
     let full = (CRATE_HOLDS / BERRIES.weight()).round() as u32;
     sim.inventory.add(BERRIES, full + 5);
     sim.inventory.add(Item::Grain, 3);
+    sim.player.look_at((feet + CRATE).as_vec3() + 0.5);
+    assert_eq!(sim.stored_in_reach(), None);
     click(&mut sim, feet, 0);
     assert_eq!(sim.inventory.count(BERRIES), 5);
     click(&mut sim, feet, 0);
     assert_eq!(sim.inventory.count(BERRIES), 5);
+    // It's seen by looking at it.
+    let (block, stored) = sim.stored_in_reach().unwrap();
+    assert_eq!((block, stored.item, stored.pile.count()), (Block::Crate, BERRIES, full));
+    sim.player.yaw += std::f32::consts::PI;
+    assert_eq!(sim.stored_in_reach(), None);
+    // A click takes a handful.
+    click(&mut sim, feet, 1);
+    assert_eq!((sim.inventory.count(BERRIES), sim.crates[&(feet + CRATE)].pile.count()), (5 + HANDFUL, full - HANDFUL));
+    // It has to be emptied to be taken.
+    let dig = |sim: &mut Sim| (0..90).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
+    dig(&mut sim);
+    assert_eq!((sim.world.at(feet + CRATE), sim.hands.needs), (Some(Block::Crate), None));
     press(&mut sim, feet, 1, 600);
     assert_eq!((sim.inventory.count(BERRIES), sim.inventory.count(Item::Grain)), (full + 5, 3));
     assert!(sim.crates.is_empty());
-    for _ in 0..90 {
-        sim.tick(&Input { dig: true, ..Default::default() });
-    }
+    dig(&mut sim);
     assert_eq!(sim.world.at(feet + CRATE), Some(Block::Air));
     fetch(&mut sim);
     assert_eq!((sim.inventory.count(Item::Grain), sim.inventory.count(Item::Block(Block::Crate))), (3, 1));
@@ -138,46 +152,16 @@ fn a_crate_holds_one_kind_and_only_so_much() {
 }
 
 #[test]
-fn a_click_takes_a_handful_and_holding_takes_the_rest() {
-    let (mut sim, feet) = room(DAY / 2.0);
-    sim.inventory.add(BERRIES, 30);
-    click(&mut sim, feet, 0);
-    // The hand is empty, so what's taken ends up in it.
-    click(&mut sim, feet, 0);
-    assert_eq!(sim.inventory.held(), Some(BERRIES));
-    assert_eq!((sim.inventory.count(BERRIES), sim.crates[&(feet + CRATE)].pile.count()), (HANDFUL, 30 - HANDFUL));
-    click(&mut sim, feet, 0);
-    assert_eq!((sim.inventory.count(BERRIES), sim.crates[&(feet + CRATE)].pile.count()), (0, 30));
-    press(&mut sim, feet, 0, 180);
-    assert_eq!(sim.inventory.count(BERRIES), 30);
-    assert!(sim.crates.is_empty());
-}
-
-#[test]
-fn what_is_in_a_crate_is_seen_by_looking_at_it() {
-    let (mut sim, feet) = room(DAY / 2.0);
-    sim.inventory.add(BERRIES, 3);
-    // It's looked at, but empty.
-    click(&mut sim, feet, 1);
-    assert_eq!(sim.stored_in_reach(), None);
-    click(&mut sim, feet, 0);
-    let (block, stored) = sim.stored_in_reach().unwrap();
-    assert_eq!((block, stored.item, stored.pile.count()), (Block::Crate, BERRIES, 3));
-    sim.player.yaw += std::f32::consts::PI;
-    assert_eq!(sim.stored_in_reach(), None);
-}
-
-#[test]
 fn the_oldest_is_eaten_first_and_goes_bad_first() {
-    let (mut sim, _) = room(DAY / 2.0);
-    sim.inventory.add(Item::Mushroom, 2);
-    wait(&mut sim, 0.2, None);
-    let old = sim.inventory.rot(Item::Mushroom);
+    let mut inventory = Inventory::default();
+    inventory.add(Item::Mushroom, 2);
+    spoil(&mut inventory, 0.2);
+    let old = inventory.rot(Item::Mushroom);
     assert!(old > 0.05, "{old}");
-    sim.inventory.add(Item::Mushroom, 3);
-    assert_eq!(sim.inventory.rot(Item::Mushroom), old);
-    sim.inventory.take(Item::Mushroom, 2);
-    assert_eq!(sim.inventory.rot(Item::Mushroom), 0.0);
+    inventory.add(Item::Mushroom, 3);
+    assert_eq!(inventory.rot(Item::Mushroom), old);
+    inventory.take(Item::Mushroom, 2);
+    assert_eq!(inventory.rot(Item::Mushroom), 0.0);
 }
 
 #[test]
@@ -187,6 +171,7 @@ fn saving_keeps_how_old_food_is() {
     sim.inventory.add(BERRIES, 9);
     click(&mut sim, feet, 1);
     wait(&mut sim, 0.2, None);
+    assert!(sim.inventory.rot(Item::Mushroom) > 0.05, "it goes bad while it's carried");
     sim.inventory.add(Item::Mushroom, 3);
     let mut loaded = common::load(&sim.save(), 2).unwrap();
     assert_eq!(loaded.crates, sim.crates);
@@ -196,7 +181,7 @@ fn saving_keeps_how_old_food_is() {
 }
 
 #[test]
-fn rock_salt_is_dug_for_salt() {
+fn rock_salt_is_dug_for_salt_which_is_used_with_the_button_held() {
     let (mut sim, feet) = room(DAY / 2.0);
     sim.inventory.add(Item::Pick, 1);
     sim.world.set(feet + CRATE, Block::RockSalt);
@@ -208,40 +193,13 @@ fn rock_salt_is_dug_for_salt() {
     }
     fetch(&mut sim);
     assert_eq!(sim.inventory.count(Item::Salt), 2);
+    sim.inventory.add(RAW_MEAT, 3);
+    press(&mut sim, feet, 1, 60);
+    assert_eq!([Item::Salt, RAW_MEAT, SALTED_MEAT].map(|i| sim.inventory.count(i)), [0, 1, 2]);
 }
 
 #[test]
-fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
-    let (mut sim, feet) = room(DAY);
-    sim.world.set(feet + CRATE, Block::SpruceLog);
-    sim.inventory.add(Item::Salt, 3);
-    sim.inventory.add(BERRIES, 1);
-    sim.inventory.add(RAW_MEAT, 4);
-    spoil(&mut sim.inventory, 0.2);
-    let rot = sim.inventory.rot(RAW_MEAT);
-    press(&mut sim, feet, 0, 60);
-    let count = |sim: &Sim, item| sim.inventory.count(item);
-    assert_eq!([Item::Salt, RAW_MEAT, SALTED_MEAT, BERRIES].map(|i| count(&sim, i)), [0, 1, 3, 1]);
-    assert!(rot > 0.0 && sim.inventory.rot(SALTED_MEAT) >= rot, "it's no fresher for it");
-
-    spoil(&mut sim.inventory, 2.0);
-    assert_eq!((count(&sim, RAW_MEAT), count(&sim, SALTED_MEAT)), (0, 3));
-    let saved = common::load(&sim.save(), 2).expect("it loads");
-    assert_eq!(count(&saved, SALTED_MEAT), 3);
-}
-
-#[test]
-fn without_anything_to_salt_the_salt_stays() {
-    let (mut sim, feet) = room(DAY / 2.0);
-    sim.world.set(feet + CRATE, Block::SpruceLog);
-    sim.inventory.add(Item::Salt, 3);
-    sim.inventory.add(BERRIES, 5);
-    press(&mut sim, feet, 0, 60);
-    assert_eq!((sim.inventory.count(Item::Salt), sim.inventory.count(BERRIES)), (3, 5));
-}
-
-#[test]
-fn meat_in_a_smoky_room_is_smoked() {
+fn meat_is_smoked_in_a_smoky_room_dries_far_away_and_is_roasted_with_the_button_held() {
     let (mut sim, feet) = room(DAY);
     sim.world.set(feet + CRATE, Block::Rack);
     let fire = Some(feet + IVec3::new(0, 0, 2));
@@ -253,14 +211,41 @@ fn meat_in_a_smoky_room_is_smoked() {
     let loaded = common::load(&sim.save(), 2).expect("it loads");
     assert_eq!(loaded.crates, sim.crates);
 
-    // More of it sets it back.
+    // Far away, what's nearly dry gets there.
+    let away = feet + IVec3::X * 500;
+    let mut nearly = sim.crates[&(feet + CRATE)].clone();
+    nearly.dried = 0.95;
+    sim.crates.insert(away, nearly);
+
+    // More of it sets it back, but only so much fits.
     let before = smoked(&sim);
-    sim.inventory.add(RAW_MEAT, 5);
+    sim.inventory.add(RAW_MEAT, RACK_HOLDS - 5 + 3);
     click(&mut sim, feet, 0);
+    assert!(sim.inventory.count(RAW_MEAT) == 3 && sim.inventory.take(RAW_MEAT, 3));
     assert!(smoked(&sim) < before * 0.6);
 
     wait(&mut sim, 0.25, fire);
     assert_eq!(sim.crates[&(feet + CRATE)].item, SMOKED_MEAT);
+    assert_eq!((sim.world.at(away), sim.crates[&away].item), (None, DRIED_MEAT));
+
+    // The rack gives it back, of which some has gone bad by the fire.
+    sim.inventory.select(5);
+    for _ in 0..90 {
+        sim.tick(&Input { dig: true, ..Default::default() });
+    }
+    fetch(&mut sim);
+    let count = |sim: &Sim, item| sim.inventory.count(item);
+    assert_eq!(count(&sim, SMOKED_MEAT) + count(&sim, Item::Rotten), RACK_HOLDS);
+    assert_eq!(count(&sim, Item::Block(Block::Rack)), 1);
+    assert!(!sim.crates.contains_key(&(feet + CRATE)));
+
+    sim.inventory.add(RAW_MEAT, 3);
+    common::hold(&mut sim, RAW_MEAT);
+    look_at(&mut sim, feet + IVec3::new(0, 0, 2));
+    for _ in 0..60 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
+    assert_eq!(count(&sim, ROAST_MEAT), 3);
 }
 
 #[test]
@@ -291,74 +276,6 @@ fn smoke_rises_past_racks_outdoors_unless_something_is_in_the_way() {
 }
 
 #[test]
-fn a_rack_holds_only_so_much_and_gives_it_back() {
-    let (mut sim, feet) = room(DAY / 2.0);
-    sim.world.set(feet + CRATE, Block::Rack);
-    sim.inventory.add(RAW_MEAT, RACK_HOLDS + 3);
-    click(&mut sim, feet, 0);
-    assert_eq!((sim.inventory.count(RAW_MEAT), sim.crates[&(feet + CRATE)].pile.count()), (3, RACK_HOLDS));
-    sim.inventory.select(5);
-    for _ in 0..90 {
-        sim.tick(&Input { dig: true, ..Default::default() });
-    }
-    fetch(&mut sim);
-    let count = |item| sim.inventory.count(item);
-    assert_eq!((count(RAW_MEAT), count(Item::Block(Block::Rack))), (RACK_HOLDS + 3, 1));
-    assert!(sim.crates.is_empty());
-}
-
-/// A room with a rack of fresh food in it.
-fn rack(time: f64, item: Item) -> (Sim, IVec3) {
-    let (mut sim, feet) = room(time);
-    sim.world.set(feet + CRATE, Block::Rack);
-    sim.inventory.add(item, 5);
-    click(&mut sim, feet, 0);
-    (sim, feet)
-}
-
-/// A time in late summer from which it rains, or doesn't, for a while.
-fn when(rainy: bool) -> f64 {
-    let (sim, _) = room(0.0);
-    let rain = |time: f64| taiga_sim::Weather::new(sim.world.seed(), time).at(sim.player.pos).rain;
-    let fits = |time: f64| if rainy { rain(time) > 0.5 } else { rain(time) == 0.0 };
-    let summer = |time: f64| taiga_sim::climate::season(time) == taiga_sim::Season::LateSummer;
-    let mut times = (0..40_000).map(|i| f64::from(i) * 40.0);
-    times.find(|&t| summer(t) && (0..24).all(|i| fits(t + f64::from(i) * 10.0))).expect("there's such weather")
-}
-
-#[test]
-fn rain_ruins_only_food_hung_in_the_open() {
-    for (rainy, roof, ruined) in [(true, false, true), (true, true, false), (false, false, false)] {
-        let (mut sim, feet) = rack(when(rainy), Item::Grain);
-        let above = feet + CRATE + IVec3::Y;
-        // Nothing over it, unless there's a roof.
-        for y in above.y..255 {
-            sim.world.set(above.with_y(y), Block::Air);
-        }
-        if roof {
-            sim.world.set(above + IVec3::Y, Block::Planks);
-        }
-        wait(&mut sim, 0.25, None);
-        let stored = &sim.crates[&(feet + CRATE)];
-        let expected = if ruined { 5 } else { 0 };
-        assert_eq!(stored.pile.rotten(), expected, "rainy: {rainy}, roof: {roof}");
-        assert_eq!(stored.dried > 0.3, !ruined);
-    }
-}
-
-#[test]
-fn food_dries_while_the_player_is_away() {
-    let (mut sim, feet) = rack(WINTER + DAY, RAW_MEAT);
-    wait(&mut sim, 0.01, None);
-    // It's nearly done.
-    sim.crates.get_mut(&(feet + CRATE)).expect("it's on the rack").dried = 0.95;
-    sim.player = taiga_sim::Player::at(sim.world.prepare(feet.x + 500, feet.z));
-    wait(&mut sim, 0.04, None);
-    assert_eq!(sim.world.at(feet + CRATE), None);
-    assert_eq!(sim.crates[&(feet + CRATE)].item, DRIED_MEAT);
-}
-
-#[test]
 fn rawhide_makes_windows() {
     let mut inventory = Inventory::default();
     inventory.add(Item::Rawhide, 1);
@@ -369,72 +286,37 @@ fn rawhide_makes_windows() {
     assert_eq!(inventory.count(window), 1);
 }
 
-#[test]
-fn dried_grain_is_ground() {
-    let (mut sim, feet) = room(DAY / 2.0);
-    sim.world.set(feet + CRATE, Block::Mill);
-    sim.inventory.add(Item::DriedGrain, 3);
-    sim.inventory.select(0);
-    sim.player.look_at((feet + CRATE).as_vec3() + Vec3::new(0.5, 0.1, 0.5));
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!((sim.inventory.count(Item::DriedGrain), sim.inventory.count(Item::Flour)), (2, 1));
-}
-
-/// In a closed room with a row of something to pick.
-fn row(block: Block) -> (Sim, [IVec3; 3]) {
-    let (mut sim, feet) = room(DAY / 2.0);
-    let cells = [0, 1, 2].map(|x| feet + IVec3::new(x, 0, 2));
-    for p in cells {
-        sim.world.set(p, block);
-    }
-    sim.world.set(feet + CRATE, Block::Air);
-    (sim, cells)
-}
-
 fn look_at(sim: &mut Sim, p: IVec3) {
     sim.player.look_at(p.as_vec3() + Vec3::new(0.5, 0.2, 0.5));
 }
 
 #[test]
-fn picking_berries_does_not_build_over_the_bush() {
-    let (mut sim, [p, ..]) = row(Block::RipeBlueberryBush);
+fn berries_and_barley_are_picked_with_the_button_held_and_nothing_is_built_over_them() {
+    let (mut sim, feet) = room(DAY / 2.0);
+    let [p, barley @ ..] = [0, 1, 2].map(|x| feet + IVec3::new(x, 0, 2));
+    sim.world.set(feet + CRATE, Block::Air);
+    sim.world.set(p, Block::RipeBlueberryBush);
+    for p in barley {
+        sim.world.set(p, Block::RipeBarley);
+    }
     sim.inventory.add(Item::Block(Block::Dirt), 5);
     look_at(&mut sim, p);
     for _ in 0..30 {
         sim.tick(&Input { use_held: true, ..Default::default() });
     }
     assert_eq!((sim.world.at(p), sim.inventory.count(BERRIES)), (Some(Block::BlueberryBush), 3));
-    // Nor does the next click.
-    sim.tick(&Input::default());
-    sim.tick(&Input { use_held: true, ..Default::default() });
-    let dirt = sim.inventory.count(Item::Block(Block::Dirt));
-    assert_eq!((sim.world.at(p), dirt), (Some(Block::BlueberryBush), 5));
-}
-
-#[test]
-fn barley_is_harvested_with_the_button_held() {
-    let (mut sim, cells) = row(Block::RipeBarley);
-    for p in cells {
+    for p in barley {
         look_at(&mut sim, p);
         for _ in 0..20 {
             sim.tick(&Input { use_held: true, ..Default::default() });
         }
     }
-    assert_eq!(sim.inventory.count(Item::Grain), 9);
-}
-
-#[test]
-fn meat_is_roasted_with_the_button_held() {
-    for meat in [RAW_MEAT, DRIED_MEAT] {
-        let (mut sim, feet) = room(DAY / 2.0);
-        let fire = feet + CRATE;
-        sim.world.set(fire, Block::LitCampfire);
-        sim.fires.insert(fire, 900.0);
-        sim.inventory.add(meat, 4);
-        look_at(&mut sim, fire);
-        for _ in 0..60 {
-            sim.tick(&Input { use_held: true, ..Default::default() });
-        }
-        assert_eq!(sim.inventory.count(ROAST_MEAT), 4);
-    }
+    let count = |item| sim.inventory.count(item);
+    assert_eq!((count(Item::Grain), count(Item::Block(Block::Dirt))), (6, 5));
+    // Nor does the next click.
+    look_at(&mut sim, p);
+    sim.tick(&Input::default());
+    sim.tick(&Input { use_held: true, ..Default::default() });
+    let dirt = sim.inventory.count(Item::Block(Block::Dirt));
+    assert_eq!((sim.world.at(p), dirt), (Some(Block::BlueberryBush), 5));
 }

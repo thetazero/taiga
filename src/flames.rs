@@ -5,11 +5,11 @@ use crate::mesh::{FACES, Lit, Vertex, add_box};
 use crate::{friends, hand, held, textures};
 use glam::{IVec3, Vec3};
 use std::cmp::Reverse;
+use taiga_sim::fires::Burns;
 use taiga_sim::heat::lets_air_by;
 use taiga_sim::noise::hash01;
-use taiga_sim::shape;
 use taiga_sim::torches::TorchKind;
-use taiga_sim::{Block, Point, Sim, TICK};
+use taiga_sim::{Point, Sim, TICK};
 
 /// How far off flames are drawn, in blocks, and sparks.
 const SEEN: f32 = 160.0;
@@ -18,10 +18,10 @@ const SPARKS_SEEN: f32 = 32.0;
 const SPARKS: i32 = 9;
 const LAST: f64 = 1.6;
 
-/// Those that have flames.
-fn fires(sim: &Sim, eye: Point, seen: f32) -> impl Iterator<Item = IVec3> {
-    let burns = move |p: &IVec3| eye.distance(p.as_vec3()) < seen && sim.world.at(*p).is_some_and(Block::has_flames);
-    sim.fires.keys().copied().filter(burns)
+/// The campfires that have flames.
+fn campfires(sim: &Sim, eye: Point, seen: f32) -> impl Iterator<Item = IVec3> {
+    let fires = sim.all_fires().filter(|fire| fire.what == Burns::Campfire && fire.is_there);
+    fires.map(|fire| fire.pos).filter(move |p| eye.distance(p.as_vec3()) < seen)
 }
 
 /// How big the flames of torches are, next to a campfire's, and those of candles next to that.
@@ -68,19 +68,13 @@ pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
         let (corner, high, blown) = (p.as_vec3(), sim.flames(p), sim.blown(p));
         Flame { corner, high, size: 1.0, blown, held: false, seed: seed(p) }
     };
-    let mut flames: Vec<_> = fires(sim, eye, SEEN).map(campfire).collect();
-    for (p, placed) in sim.torches.iter().filter(|(p, _)| eye.distance(p.as_vec3()) < SEEN) {
-        if let Some(torch) = sim.world.at(*p).and_then(Block::torch).filter(|t| t.lit) {
-            let (foot, turn) = shape::torch_pose(torch);
-            let tip = p.as_vec3() + foot + turn * Vec3::Y * torch.kind.tip();
-            flames.push(Flame::of_torch(tip, placed.flame(), TORCH_SIZE * size(torch.kind), false, seed(*p)));
+    let mut flames: Vec<_> = campfires(sim, eye, SEEN).map(campfire).collect();
+    for fire in sim.all_fires().filter(|fire| fire.is_there && eye.distance(fire.at) < SEEN) {
+        if let Burns::Torch(kind) = fire.what {
+            // Not just like those next to it on a table.
+            let seed = seed((fire.at.raw() * 4.0).floor().as_ivec3());
+            flames.push(Flame::of_torch(fire.at.raw(), fire.flames, TORCH_SIZE * size(kind), false, seed));
         }
-    }
-    for (_, foot, candle) in sim.candles_on_tables().filter(|c| c.2.lit && eye.distance(c.1) < SEEN) {
-        let (tip, size) = (foot + Vec3::Y * candle.kind.tip(), TORCH_SIZE * size(candle.kind));
-        // Not just like those next to it.
-        let seed = (hash01(0xF1B, (foot.x * 4.0) as i32, (foot.z * 4.0) as i32) * 255.0) as u8;
-        flames.push(Flame::of_torch(tip, candle.flame(), size, false, seed));
     }
     for (tip, kind, high) in friends::torch_tips(sim, t).filter(|(tip, ..)| tip.distance(eye) < SEEN) {
         // The same wherever they're carried.
@@ -111,7 +105,7 @@ pub fn paint(sim: &Sim, eye: Point, wider: f32, t: f32) -> Vec<Vertex> {
 pub fn sparks(sim: &Sim, eye: Point, t: f32) -> Vec<Vertex> {
     let time = sim.time + f64::from(t * TICK);
     let mut out = Vec::new();
-    for fire in fires(sim, eye, SPARKS_SEEN) {
+    for fire in campfires(sim, eye, SPARKS_SEEN) {
         let is_free = |y: &i32| sim.world.at(fire + IVec3::Y * *y).is_some_and(lets_air_by);
         // Not through the roof.
         let top = (1..4).take_while(is_free).count() as f32 + 0.95;

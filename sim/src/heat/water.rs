@@ -122,6 +122,11 @@ impl Water {
     }
 }
 
+/// Layers of snow on the ice on water, after some of what was there settled and this much fell.
+pub(crate) fn snow_on_ice(water: &Water, snow: f32, keep: f32, fell: f32) -> f32 {
+    if water.ice >= CARRIES { (snow * keep + fell).clamp(0.0, MAX_COVER) } else { 0.0 }
+}
+
 /// The weather over water since some time.
 pub struct PastAir {
     /// The temperature in each step, the sun's heat, and how many layers of snow fell, or melted if it's negative.
@@ -149,7 +154,7 @@ impl PastAir {
     pub fn over(&self, mut water: Water, depth: i32, mut snow: f32, open: f32) -> (Water, f32) {
         for &(air, sun, fell) in &self.steps {
             water.pass(air, sun * open, depth, snow, self.seconds);
-            snow = if water.ice >= CARRIES { (snow * self.keep + fell).clamp(0.0, MAX_COVER) } else { 0.0 };
+            snow = snow_on_ice(&water, snow, self.keep, fell);
         }
         (water, snow)
     }
@@ -207,7 +212,7 @@ impl World {
             let above = p + IVec3::Y;
             let room = world.air_over_water.get(&above).copied();
             let air = room.or_else(|| world.air_underground(above)).unwrap_or(here.temperature);
-            let sun = if here.sun > 0.0 { here.sun * world.open_to_sun(p) } else { 0.0 };
+            let sun = if here.sun > 0.0 && !world.has_roof(p) { here.sun } else { 0.0 };
             water.pass(air, sun, depth, snow, seconds);
             water.soak(heat.caught(p) * seconds);
             water
@@ -218,8 +223,10 @@ impl World {
     pub(super) fn catch_up_ice(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>) {
         let over = self.over_water(pos);
         if let Some(from) = from.filter(|_| self.waters.contains_key(&pos)) {
-            let air = Past::since(self.seed(), from, self.time).over_water(over);
-            self.change_water(pos, |world, p, depth, water, snow| air.over(water, depth, snow, world.open_to_sun(p)).0);
+            let air = self.past_since(from).over_water(over);
+            self.change_water(pos, |world, p, depth, water, snow| {
+                air.over(water, depth, snow, f32::from(!world.has_roof(p))).0
+            });
         } else {
             let air = past.over_water(over);
             let by_depth: Vec<_> = (1..=DEEPEST).map(|depth| air.over(Water::default(), depth, 0.0, 1.0).0).collect();
@@ -294,7 +301,7 @@ impl Sim {
     pub(crate) fn heat_into_ice(&self, p: IVec3, then: Option<(f32, f32)>) -> f32 {
         let outdoors = then.map(|t| t.0);
         let inside = 0.5 / ICE_CONDUCTIVITY;
-        let sun_now = || self.weather().at(p.as_vec3()).sun * self.world.open_to_sun(p);
+        let sun_now = || self.weather().at(p.as_vec3()).sun * f32::from(!self.world.has_roof(p));
         let from = |side: &IVec3| {
             let q = p + side;
             let Some(block) = self.world.at(q) else { return 0.0 };
@@ -312,7 +319,7 @@ impl Sim {
                 let snow = block.lying_snow().map_or(0.0, |s| f32::from(s.0));
                 let sun = if *side == IVec3::Y { then.map_or_else(sun_now, |t| t.1) } else { 0.0 };
                 let over = air + sun::feels_like(sun * if snow > 0.0 { sun::SNOW_TAKES } else { sun::ICE_TAKES });
-                let thaws = !indoors && over > 0.0 && *side == IVec3::Y && self.world.open_to_sun(p) > 0.0;
+                let thaws = !indoors && over > 0.0 && *side == IVec3::Y && !self.world.has_roof(p);
                 over * passes(inside, if thaws { thawing(snow) } else { under_snow(snow) })
             } else {
                 now() * passes(inside, TOUCHING)
@@ -336,6 +343,7 @@ mod tests {
     use super::*;
     use crate::DAY;
     use crate::ice::frozen;
+    use crate::skies::Skies;
 
     /// Staying there as it freezes goes through the same stages, in order, as coming back later does.
     #[test]
@@ -344,7 +352,7 @@ mod tests {
         let come_back = |day: f64| Past::new(1, day * DAY).over_water(p).over(Water::default(), 1, 0.0, 1.0);
         let (mut water, mut snow) = come_back(7.0);
         let mut stages = vec![frozen(water.ice)];
-        let days = Past::since(1, 7.0 * DAY, 14.5 * DAY).over_water(p);
+        let days = Past::since(&Skies::Usual(1), 7.0 * DAY, 14.5 * DAY).over_water(p);
         let mut passed = 0.0;
         for step in &days.steps {
             (water, snow) = PastAir { steps: vec![*step], ..days }.over(water, 1, snow, 1.0);
@@ -358,5 +366,15 @@ mod tests {
         }
         assert_eq!(stages, [Block::Water, Block::ThinIce, Block::Ice]);
         assert!(frozen(come_back(7.0 + passed / DAY + 1.0).0.ice).is_ice());
+    }
+
+    #[test]
+    fn a_block_of_ice_thaws_within_a_summers_day() {
+        let mut water = Water { top: 0.0, ice: 1.0, ..Water::default() };
+        for second in 0..900 {
+            let here = Weather::new(1, 1.5 * DAY + f64::from(second)).at(Vec3::new(0.0, WATER_LEVEL as f32, 0.0));
+            water.pass(here.temperature, here.sun, 3, 0.0, 1.0);
+        }
+        assert_eq!(frozen(water.ice), Block::Water, "{water:?}");
     }
 }

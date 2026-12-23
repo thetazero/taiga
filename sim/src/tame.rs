@@ -16,14 +16,16 @@
 //!
 //! The land around tame animals stays loaded, so they live on where they are when the players are away.
 
-use crate::animals::{Animal, Animals, EATS_PLANT, Kind, SEES_PREY, is_clear};
+use crate::animals::{Animal, Animals, EATS_PLANT, Kind};
 use crate::ecology::HUNGRY;
 use crate::food::Holder;
+use crate::milk::Vessel;
 use crate::nests::{CLUTCH, Egg, Nest};
 use crate::paths::{self, Aim, Through};
 use crate::places::same;
 use crate::senses::Creature;
 use crate::sleds::Puller;
+use crate::tally::Why;
 use crate::{Block, DAY, Flat, Item, Point, Sim, Sound, TICK, TICK_RATE};
 use glam::{IVec3, Vec3, Vec3Swizzles};
 
@@ -32,7 +34,7 @@ pub(crate) const COMES_FROM: f32 = 14.0;
 const COMES_TO: f32 = 2.2;
 const COMES: f32 = 3.2;
 /// How fast a deer in harness does, before the sled slows it: it trots, so it keeps up with players who walk.
-const PULLS: f32 = 6.0;
+pub(crate) const PULLS: f32 = 6.0;
 /// How far off fodder is found, and how far it's eaten from.
 const FINDS_FODDER: f32 = 16.0;
 const EATS_FROM: f32 = 1.5;
@@ -75,18 +77,31 @@ impl Animal {
         self.life.tame && self.food < GOES_BACK && !self.is_dead()
     }
 
+    /// Whether it can be harnessed to a sled.
+    fn can_pull(&self) -> bool {
+        self.kind == Kind::Deer && self.life.tame && !self.is_young()
+    }
+
     /// How likely a tame goose is to lay an egg within this many days, which are few. It has to be as fat as a wild one.
     fn lays(&self, days: f32) -> f32 {
         if self.is_young() || self.food < self.kind.species().young.fat { 0.0 } else { days / EGGS }
     }
 }
 
+/// What a click does with one of `animals.all`, by which it is. See `Sim::click_on_animal`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum AnimalClick {
+    /// Tie a sled to it, or else take its rope back: which one, and whether it's the former.
+    Harness(usize, usize, bool),
+    Feed(usize, Item),
+    Milk(usize, Vessel),
+}
+
 impl Sim {
     /// The deer that's looked at and a sled, if the player would tie that to it, or else take its rope back, and whether
     /// it's the former.
     pub(crate) fn to_harness(&self) -> Option<(usize, usize, bool)> {
-        let is_ready = |a: &Animal| a.kind == Kind::Deer && a.life.tame && !a.is_young();
-        let i = self.animal_in_reach().filter(|&i| is_ready(&self.animals.all[i]))?;
+        let i = self.animal_in_reach().filter(|&i| self.animals.all[i].can_pull())?;
         let rope = Some(Puller::Player(self.id));
         let id = self.animals.all[i].life.id;
         let pulls = self.sleds.iter().position(|s| s.pulled == Some(Puller::Animal(id)));
@@ -99,28 +114,43 @@ impl Sim {
         }
     }
 
-    /// Tie the sled that the player pulls to the deer that's looked at, or take its rope back, unless they have something
-    /// for it to eat, or to milk it into. Returns whether that's what they'd do here.
-    pub(crate) fn harness(&mut self, pressed: bool) -> bool {
-        let Some((i, sled, ties)) = self.to_harness() else { return false };
-        if pressed {
-            self.let_go();
-            self.sleds[sled].pulled = if ties {
-                let Animals { all, ecology, .. } = &mut self.animals;
-                Some(Puller::Animal(ecology.name(&mut all[i].life)))
-            } else {
-                Some(Puller::Player(self.id))
-            };
-            self.hands.swing = Some(0.0);
-        }
-        true
+    /// The animal that's looked at, if it eats what's in hand, and that.
+    fn to_feed(&self) -> Option<(usize, Item)> {
+        let item = self.inventory.held()?;
+        self.animal_in_reach().filter(|&i| self.animals.all[i].kind.likes(item)).map(|i| (i, item))
     }
 
-    /// Feed what's in hand to the animal that's looked at, which makes it tame. It gets more as long as the button
-    /// is held. Returns whether it eats that at all.
-    pub(crate) fn feed(&mut self, pressed: bool) -> bool {
-        let Some(item) = self.inventory.held() else { return false };
-        let Some(i) = self.animal_in_reach().filter(|&i| self.animals.all[i].kind.likes(item)) else { return false };
+    /// What a click does with the animal that's looked at, if anything. The first of these that there is comes first.
+    pub(crate) fn click_on_animal(&self) -> Option<AnimalClick> {
+        let harness = self.to_harness().map(|(i, sled, ties)| AnimalClick::Harness(i, sled, ties));
+        harness
+            .or_else(|| self.to_feed().map(|(i, item)| AnimalClick::Feed(i, item)))
+            .or_else(|| self.to_milk().map(|(i, vessel)| AnimalClick::Milk(i, vessel)))
+    }
+
+    pub(crate) fn use_animal(&mut self, click: AnimalClick, pressed: bool) {
+        match click {
+            AnimalClick::Feed(i, item) => self.feed(i, item, pressed),
+            _ if !pressed => {}
+            AnimalClick::Harness(i, sled, ties) => self.harness(i, sled, ties),
+            AnimalClick::Milk(i, vessel) => self.milk(i, vessel),
+        }
+    }
+
+    /// Tie a sled that the player pulls to a deer, or take its rope back.
+    fn harness(&mut self, i: usize, sled: usize, ties: bool) {
+        self.let_go();
+        self.sleds[sled].pulled = if ties {
+            let Animals { all, ecology, .. } = &mut self.animals;
+            Some(Puller::Animal(ecology.name(&mut all[i].life)))
+        } else {
+            Some(Puller::Player(self.id))
+        };
+        self.hands.swing = Some(0.0);
+    }
+
+    /// Feed what's in hand to an animal that likes it, which makes it tame. It gets more as long as the button is held.
+    fn feed(&mut self, i: usize, item: Item, pressed: bool) {
         let animal = &self.animals.all[i];
         let fills = animal.kind.filled_by(item.feeds());
         let is_full = animal.life.tame && animal.food + fills > 1.0;
@@ -128,13 +158,16 @@ impl Sim {
         if self.hands.feeding && !is_full && self.inventory.take(item, 1) {
             let animal = &mut self.animals.all[i];
             animal.food = (animal.food + fills).min(1.0);
-            (animal.life.tame, animal.fear, animal.asleep) = (true, 0.0, false);
-            let at = animal.middle();
+            let was_tame = std::mem::replace(&mut animal.life.tame, true);
+            (animal.fear, animal.asleep) = (0.0, false);
+            let (kind, at) = (animal.kind, animal.middle());
+            if !was_tame {
+                self.animals.ecology.tally.note(kind, Why::Tamed);
+            }
             self.hands.swing = Some(0.0);
             self.make_noise(Sound::Eat, at);
             self.keep_loaded();
         }
-        true
     }
 
     /// Whether what's around an animal is loaded, as it always is around tame ones.
@@ -205,7 +238,7 @@ impl Sim {
             drops().map(|d| d.cell()).chain(crates).chain(nearest.into_iter().flat_map(paths::beside)).collect()
         };
         // It can't look all the way there at once, so it gets closer, and looks again.
-        let finds = self.finds_way(animal, Aim::Store, (Through::Snow, is_far), goals);
+        let finds = self.finds_way(animal, Aim::Store, (Through::Nothing, is_far), goals);
         if finds != Some(true) {
             if is_far && finds == Some(false) {
                 animal.looked[Aim::Store as usize] = self.ticks + GIVES_UP;
@@ -213,13 +246,6 @@ impl Sim {
             return None;
         }
         Some(animal.walk(&self.world, 1.5))
-    }
-
-    /// The threats that a tame animal sees. It knows that it's safe behind walls.
-    pub(crate) fn in_sight(&self, animal: &Animal, threats: &[Creature]) -> Vec<Creature> {
-        let from = animal.middle();
-        let near = threats.iter().filter(|c| c.seen_at.distance(from) < SEES_PREY);
-        near.filter(|c| is_clear(&self.world, from, c.seen_at)).copied().collect()
     }
 
     /// Tame geese stay on land, and for the winter, and lay all year.
@@ -328,6 +354,27 @@ mod tests {
     }
 
     #[test]
+    fn only_deer_and_geese_are_fed() {
+        let is_fed = |kind: &Kind| Item::all().any(|item| kind.likes(item));
+        let fed: Vec<_> = Kind::ALL.into_iter().filter(is_fed).collect();
+        assert_eq!(fed, [Kind::Deer, Kind::Goose]);
+    }
+
+    #[test]
+    fn only_tame_grown_deer_are_harnessed() {
+        for (kind, tame, age, can_pull) in [
+            (Kind::Deer, true, 1000.0, true),
+            (Kind::Deer, false, 1000.0, false),
+            (Kind::Deer, true, 1.0, false),
+            (Kind::Goose, true, 1000.0, false),
+        ] {
+            let mut animal = Animal::at(kind, Vec3::ZERO);
+            (animal.life.tame, animal.life.age) = (tame, age);
+            assert_eq!(animal.can_pull(), can_pull, "{kind:?}, tame: {tame}, {age} days old");
+        }
+    }
+
+    #[test]
     fn only_one_that_a_player_hits_is_wild_again() {
         let (mut sim, deer) = with(Kind::Deer, 0.6);
         sim.animals.all = vec![deer.clone(), deer];
@@ -422,7 +469,7 @@ mod tests {
     #[test]
     fn small_animals_need_less_hay() {
         // What each needs in a day, in fibers.
-        for (kind, fibers) in [(Kind::Deer, 62.7), (Kind::Goose, 2.5)] {
+        for (kind, fibers) in [(Kind::Deer, 104.4), (Kind::Goose, 4.2)] {
             let a_day = 1.0 / kind.species().endures;
             assert!((a_day / kind.filled_by(Item::Fiber.feeds()) - fibers).abs() < 0.1, "{kind:?}");
         }

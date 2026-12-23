@@ -45,17 +45,23 @@ saved! {
         release: String,
     }
 
-    /// Some land as it was generated.
-    SavedLand {
-        /// As `land` packs it.
-        packed: Vec<u8>,
-    }
+    /// The air at the start of a step, as `air::Frame` packs it.
+    SavedAir { step: i64, packed: Vec<u8>, }
 
-    /// A chunk that isn't as it was generated. Places in it are by `within`. Numbers are saved
-    /// the same however big their type is, so that one can be made bigger.
+    /// What goes on in the weather. There's none if the world never ran since that's saved.
+    SavedWeather {
+        /// What the last two steps carry along, as `air::State` packs it.
+        states: Vec<Vec<u8>>,
+        conjured: Vec<Conjured>,
+    }
+    Conjured { name: Name, at: Vec3, since: f64, eased: u32, }
+
+    /// The snow and ice all over the world, as `cover` has it.
+    SavedCover { until: Vec<i64>, numbers: Vec<f32>, }
+
+    /// A chunk. Places in it are by `within`. Numbers are saved the same however big their type is, so that one can be made
+    /// bigger.
     Chunk {
-        /// If not, there's only what grows in it.
-        changed: bool,
         names: Vec<Name>,
         /// All of its blocks, by their number in `names`: that, and how many in a row, column by column.
         runs: Vec<(u16, u16)>,
@@ -63,8 +69,7 @@ saved! {
         levels: Vec<u16>,
         /// The columns of big lakes.
         lakes: Vec<u16>,
-        /// Of these places, what's there instead, by its number in `names`. Older saves only have what isn't as it was
-        /// generated.
+        /// Of these places, what's there instead, by its number in `names`.
         places: Vec<u32>,
         blocks: Vec<u16>,
         /// When it last had the snow it should have, unless it's in `State::caught_up`.
@@ -72,15 +77,25 @@ saved! {
         waters: Vec<Water>,
         buried: Vec<(u32, u8)>,
         fills: Vec<(u32, u8)>,
-        cut: Vec<(u32, f64)>,
-        taken: Vec<u32>,
+        /// Where water goes over its borders.
+        borders: Vec<Crossing>,
+        /// As `currents::Within`.
+        currents: Vec<(u8, [i8; 2])>,
+        /// Trees without bark.
+        stripped: Vec<u32>,
+        /// All trees, and saplings.
         growing: Vec<Growing>,
-        tended: Option<i64>,
+        /// When its trees were last brought up to date, in steps of half a day.
+        trees_at: Option<i64>,
+        /// The ways into caves with their mouth in it.
+        dens: Vec<Vec<IVec3>>,
     }
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }
-    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, }
+    /// Over a border, by its number, how far along that, at what y, and how much comes in.
+    Crossing { side: u8, along: u8, y: i32, flow: f32, }
+    Growing { ground: u32, species: Name, stage: u8, age: f64, height: i32, most: i32, }
 
     /// All but the chunks.
     State {
@@ -106,9 +121,8 @@ saved! {
         chair: Option<IVec3>,
         inventory: Slots,
         selected: u32,
-        grass_age: f64,
-        /// How much longer plants have grown in each climate.
-        warm_age: Vec<f64>,
+        /// Where new players start.
+        start: Option<IVec2>,
         ecology_time: Option<f64>,
         waypoints: Vec<Waypoint>,
         deaths: Vec<IVec2>,
@@ -125,20 +139,17 @@ saved! {
         heat: Vec<Heat>,
         smoke: Vec<Smoke>,
         animals: Vec<SavedAnimal>,
-        walkers: Vec<SavedWalker>,
         roamers: Vec<SavedRoamer>,
-        /// Whether `roamers` has all ice dragons of the world, and not only those where players were.
+        /// Whether ice dragons were put into the world.
         all_dragons: bool,
         burrows: Vec<Burrow>,
         areas: Vec<Area>,
         lodges: Vec<Lodge>,
         nests: Vec<Nest>,
         hives: Vec<Hive>,
-        bitten: Vec<Bitten>,
-        /// Animals on land that isn't loaded. Older saves have none, and get those of a new world.
+        /// Animals on land that isn't loaded. There are none until they're set up.
         numbers: Option<SavedNumbers>,
         melting: Vec<Ice>,
-        altered: Vec<IVec2>,
         /// The chunks that have the snow they should, and as of when.
         caught_up: Vec<(i32, i32)>,
         caught_up_at: f64,
@@ -146,6 +157,16 @@ saved! {
         player: u64,
         /// Everyone else who has played here.
         guests: Vec<Guest>,
+    }
+
+    /// Part of a world, by itself: see `schematic`.
+    Schematic {
+        size: IVec3,
+        names: Vec<Name>,
+        /// All of its blocks, by their number in `names`: that, and how many in a row, along x, then z, then up.
+        runs: Vec<(u16, u32)>,
+        /// Only what's there. It's all from the lowest corner.
+        things: State,
     }
 
     /// Another player.
@@ -177,10 +198,9 @@ saved! {
     Waypoint { at: IVec2, sign: Name, name: String, }
     Fire { at: IVec3, fuel: f32, }
     Engine { at: IVec3, way: IVec3, fuel: f32, }
-    /// `kind` is empty if it's a torch from before there were candles.
     Torch { at: IVec3, kind: Name, left: f32, lit: bool, }
-    /// `sown` is empty if it's barley from before there was more.
-    Crop { at: IVec3, sown: Name, growth: f32, chill: f32, indoors: bool, dark: bool, }
+    /// `grown` is from 0 to 1.
+    Crop { at: IVec3, sown: Name, chill: f32, indoors: bool, dark: bool, shade: f32, grown: f32, }
     Crate { at: IVec3, stored: Stored, }
     Stored {
         item: Name,
@@ -204,14 +224,13 @@ saved! {
     Laid { at: IVec3, slot: u32, stored: Stored, left: Option<f32>, lit: bool, }
     /// A crate that's on something, or a chest, and the planks it's made of, unless that's spruce.
     Loaded { stored: Option<Stored>, chest: Option<Slots>, room: Option<f32>, planks: Option<Name>, }
-    /// Or what it's carried as, if that's `kind`. Older saves only have `wheels`, which a cart has. `coupled` is whether
+    /// `kind` is what it's carried as. `coupled` is whether
     /// its front and its back are, and `fuel` what's in its engine, if it has one. `pulled` is by who's in
     /// `State::player`, and `puller` the `id` of the animal that does, if it isn't 0. `ridden` is by that player too.
     Sled {
         pos: DVec3,
         yaw: f32,
         kind: Option<Name>,
-        wheels: bool,
         coupled: (bool, bool),
         fuel: Option<f32>,
         rolling: Vec3,
@@ -271,36 +290,31 @@ saved! {
         steps: u32,
         time: Option<f64>,
     }
-    /// How much there is of each food, of all that there can be, and how many animals, in the region with this chunk.
-    SavedRegion { chunk: u32, swims: bool, food: Vec<f32>, animals: Vec<f32>, }
+    /// How much there is of each food, of all that there can be, and how many animals, in the region with this chunk. `loaded`
+    /// is how much food there is on the loaded part of it, if there's one, and the others are what the rest has. `full` and
+    /// `loaded_full` are how much of each there can be in those two, in kcal.
+    SavedRegion {
+        chunk: u32,
+        swims: bool,
+        food: Vec<f32>,
+        animals: Vec<f32>,
+        loaded: Vec<f32>,
+        full: Vec<f32>,
+        loaded_full: Vec<f32>,
+    }
     /// It goes through the regions with these chunks, and is around `spot`.
     SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, spot: Option<u32>, }
     SavedHead { kind: Name, pos: DVec2, herd: Option<u32>, grown: f32, }
     /// What a dragon killed and hasn't eaten yet: which of `State::animals` that is, and how it has it.
     SavedKill { animal: u32, grip: Name, }
-    /// A frost walker, in saves from before they were animals.
-    SavedWalker { pos: DVec3, yaw: f32, formed: f32, }
-    SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, hibernating: bool, life: Life, carries: Option<Name>,
+    SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }
     Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }
     Burrow { kind: Name, way: Vec<IVec3>, dug: Vec<Dug>, }
     Dug { at: IVec3, was: Name, }
-    Area {
-        at: (i32, i32),
-        /// Grass. In older worlds, shrubs and mushrooms too.
-        greens: f32,
-        berries: f32,
-        moss: f32,
-        shrubs: f32,
-        mushrooms: f32,
-        fungi: f32,
-        gnats: f32,
-        trees: f32,
-        water: f32,
-        tidbits: f32,
-        snow: f32,
-    }
+    /// Whose lodges are known.
+    Area { at: (i32, i32), }
     Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>, }
     Nest {
         kind: Name,
@@ -308,13 +322,10 @@ saved! {
         pos: DVec2,
         y: Option<i32>,
         built: bool,
-        /// When each was laid, in older saves.
-        eggs: Vec<f64>,
         clutch: Vec<Egg>,
     }
     Egg { warmed: f64, cold: f64, tame: bool, }
     Hive { place: IVec3, side: IVec3, honey: f32, bees: bool, gone: bool, flowers: f32, }
-    Bitten { at: IVec3, is_tree: bool, age: f64, }
     /// That isn't on water.
     Ice { at: IVec3, heat: f32, until: f64, }
 }
@@ -347,7 +358,13 @@ impl Save {
     /// As it'd be after writing and reading it.
     pub fn reread(&self) -> Result<Self, String> {
         let chunks = self.chunks.iter().map(|(pos, chunk)| Ok((*pos, from_bytes(&to_bytes(chunk)?)?)));
-        Ok(Self { state: from_bytes(&to_bytes(&self.state)?)?, chunks: chunks.collect::<Result<_, String>>()? })
+        Ok(Self {
+            state: from_bytes(&to_bytes(&self.state)?)?,
+            chunks: chunks.collect::<Result<_, String>>()?,
+            air: self.air.iter().map(|air| from_bytes(&to_bytes(air)?)).collect::<Result<_, String>>()?,
+            weather: from_bytes(&to_bytes(&self.weather)?)?,
+            cover: from_bytes(&to_bytes(&self.cover)?)?,
+        })
     }
 
     /// All of it as text, in no order, to compare it.
@@ -362,8 +379,8 @@ impl Save {
             )*};
         }
         list! {
-            waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals walkers roamers burrows areas
-            lodges nests hives bitten melting altered
+            waypoints deaths fires engines torches crops crates chests tables sleds boats drops heat animals roamers burrows areas
+            lodges nests hives melting
         }
         lines.push(format!("state {rest:?}"));
         for (pos, chunk) in &self.chunks {

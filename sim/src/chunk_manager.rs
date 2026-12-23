@@ -1,5 +1,9 @@
-//! All chunks that are in memory. What loads, changes or evicts one does it through `ChunkManager`, and nothing gets at them
-//! any other way.
+//! All chunks there are. What makes, loads, changes or evicts one does it through `ChunkManager`, and nothing gets at them any
+//! other way.
+//!
+//! A chunk is generated once, the first time it's needed. From then on there's one copy of it, here, as it is now: digging,
+//! trees, beavers, rivers and snow all change that. Those that aren't loaded are packed. Nothing keeps how one was generated,
+//! or asks how it differs from that.
 //!
 //! So it also knows all that happens to them, and those who need to know are told: see `ChunkEvent`. Nobody is told in the
 //! middle of it, but once per tick, when what's loaded is as it should be again. To be told, be a `ChunkListener`, and be
@@ -9,39 +13,51 @@
 //! `World::tell_of_chunks`: what's among those there is let go of along with the chunks.
 
 use crate::by_chunk::ByChunk;
-use crate::chunk::{Chunk, ChunkPos};
+use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
+use crate::land::{Made, blocks_in, pack, unpack};
 use crate::places::PlaceSet;
 use crate::players::chunks_from;
-use crate::{Land, Sim};
+use crate::{Block, Land, Sim};
 use glam::IVec3;
 use std::ops::Index;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
+
+// Private, and it has to stay that way.
+mod generator;
+
+pub(crate) use generator::Trees;
 
 const GENERATOR_THREADS: usize = 3;
 /// Few enough that the nearest chunks still come first when the player moves.
 const MAX_PENDING: usize = 24;
 /// How much farther off chunks are kept than they're loaded, so that going back and forth doesn't load them again.
 const MARGIN: i32 = 2;
+/// How many that aren't loaded any more are packed at a time.
+const PACKS: usize = 4;
 
 #[derive(Clone)]
 pub enum ChunkEvent {
-    /// It was generated, for the first time ever. It may not be loaded. What it's like is in `Land`.
-    Generated(ChunkPos),
+    /// It was generated. That happens once. It may not be loaded.
+    Generated {
+        pos: ChunkPos,
+        chunk: Arc<Chunk>,
+    },
     Loaded(ChunkPos),
     /// It isn't loaded any more, and this is what it was like. `Land` may not know all of that yet.
     Evicted {
         pos: ChunkPos,
         chunk: Arc<Chunk>,
-        /// Whether it's saved, as it isn't as it was generated.
-        changed: bool,
+        /// Whether it's still there, rather than only on the server.
+        kept: bool,
     },
     /// It isn't loaded, but something about it was noted, as when it was changed from afar: see `ChunkManager::note`. It's
     /// told when others may be evicted.
     Noted {
         pos: ChunkPos,
-        changed: bool,
+        /// Whether there is one.
+        kept: bool,
     },
 }
 
@@ -50,11 +66,11 @@ pub trait ChunkListener {
     fn hear(&mut self, events: &[ChunkEvent]);
 }
 
-/// The chunks that what's only kept for loaded ones is let go of for, and whether they're saved.
+/// The chunks that what's only kept for loaded ones is let go of for, and whether they're still there.
 pub(crate) fn gone(events: &[ChunkEvent]) -> impl Iterator<Item = (ChunkPos, bool)> {
     events.iter().filter_map(|event| match *event {
-        ChunkEvent::Evicted { pos, changed, .. } | ChunkEvent::Noted { pos, changed } => Some((pos, changed)),
-        ChunkEvent::Generated(_) | ChunkEvent::Loaded(_) => None,
+        ChunkEvent::Evicted { pos, kept, .. } | ChunkEvent::Noted { pos, kept } => Some((pos, kept)),
+        ChunkEvent::Generated { .. } | ChunkEvent::Loaded(_) => None,
     })
 }
 
@@ -82,21 +98,97 @@ impl ChunkListener for PlaceSet<IVec3> {
     }
 }
 
-/// Kept for loaded chunks, and those that are saved.
+/// Kept for all chunks there are.
 impl<V: Clone> ChunkListener for ByChunk<V> {
     fn hear(&mut self, events: &[ChunkEvent]) {
-        gone(events).filter(|(_, changed)| !changed).for_each(|(pos, _)| self.forget(&pos));
+        gone(events).filter(|(_, kept)| !kept).for_each(|(pos, _)| self.forget(&pos));
     }
+}
+
+/// A chunk that isn't loaded.
+#[derive(Clone)]
+pub(crate) enum Stored {
+    /// Until it's packed.
+    Whole(Arc<Chunk>),
+    Packed(Arc<Packed>),
+}
+
+pub(crate) struct Packed {
+    blocks: Box<[u8]>,
+    lakes: [u16; SIZE as usize],
+}
+
+impl Packed {
+    fn new(chunk: &Chunk) -> Self {
+        let lakes = chunk.lakes().try_into().expect("there's one for each x");
+        Self { blocks: pack(chunk).into(), lakes }
+    }
+
+    fn unpack(&self) -> Chunk {
+        let mut chunk = unpack(&self.blocks).expect("it was packed here");
+        chunk.set_lakes(self.lakes);
+        chunk
+    }
+}
+
+impl Stored {
+    pub fn chunk(&self) -> Arc<Chunk> {
+        match self {
+            Self::Whole(chunk) => chunk.clone(),
+            Self::Packed(packed) => Arc::new(packed.unpack()),
+        }
+    }
+
+    /// Whether it may have such a block, which is quicker to tell than where.
+    fn may_have(&self, is: impl Fn(Block) -> bool) -> bool {
+        match self {
+            Self::Whole(_) => true,
+            Self::Packed(packed) => blocks_in(&packed.blocks).is_none_or(|blocks| blocks.into_iter().any(is)),
+        }
+    }
+
+    /// The same, to change it.
+    fn unpack(&mut self) -> &mut Arc<Chunk> {
+        if let Self::Packed(packed) = self {
+            *self = Self::Whole(Arc::new(packed.unpack()));
+        }
+        let Self::Whole(chunk) = self else { unreachable!("it was just unpacked") };
+        chunk
+    }
+}
+
+/// What the generator threads are asked for: a chunk that there isn't yet, or else to unpack one.
+type Asked = (ChunkPos, Option<Stored>);
+
+/// What they give back.
+enum Done {
+    Made(Made),
+    Unpacked(Arc<Packed>, Chunk),
+    /// There was nothing to do.
+    Whole,
+}
+
+/// What came of a round of asking.
+#[derive(Default)]
+pub(crate) struct Arrived {
+    /// Chunks that were just generated. There are none in their places yet, so they're all to be `add`ed.
+    pub new: Vec<(ChunkPos, Made)>,
+    /// Those that are to be loaded, the nearest first, once the former are there.
+    pub wanted: Vec<ChunkPos>,
 }
 
 pub struct ChunkManager {
     land: Arc<Land>,
     load_radius: i32,
     loaded: HashMap<ChunkPos, Arc<Chunk>>,
-    /// The chunks that are saved, loaded or not: the rest would be generated the same again.
-    changed: ByChunk<()>,
-    /// Those of them that aren't loaded.
-    stored: HashMap<ChunkPos, Arc<Chunk>>,
+    /// All the others.
+    stored: HashMap<ChunkPos, Stored>,
+    /// Those of them that are yet to be packed.
+    unpacked: Vec<ChunkPos>,
+    /// Whether it only has what a server told of. Then there are no others than those that are loaded.
+    is_told: bool,
+    /// Those that are yet to be saved as they are now.
+    dirty: HashSet<ChunkPos>,
     /// The chunks that the players are in. None of them are there until it's first streamed.
     centers: Vec<ChunkPos>,
     /// These stay loaded however far away the players are, and whether they're others since chunks were last asked for.
@@ -106,11 +198,10 @@ pub struct ChunkManager {
     wanted: Vec<ChunkPos>,
     /// Asked of the generator threads, but not back yet.
     pending: HashSet<ChunkPos>,
-    requests: Sender<ChunkPos>,
-    generated: Receiver<(ChunkPos, Chunk)>,
-    /// What was loaded and evicted since that was last told, and how many that were generated were told of.
+    requests: Sender<Asked>,
+    done: Receiver<(ChunkPos, Done)>,
+    /// What happened since that was last told.
     events: Vec<ChunkEvent>,
-    made_told: usize,
     /// How many of those `World` was told of.
     told_world: usize,
     /// Chunks that weren't loaded when something about them was noted, since that was last told.
@@ -119,14 +210,19 @@ pub struct ChunkManager {
 
 impl ChunkManager {
     pub fn new(land: Arc<Land>, load_radius: i32) -> Self {
-        let (manager, requests, generated) = Self::idle(land, load_radius);
+        let (manager, requests, done) = Self::idle(land, load_radius);
         let requests = Arc::new(Mutex::new(requests));
         for _ in 0..GENERATOR_THREADS {
-            let (rx, tx, land) = (requests.clone(), generated.clone(), manager.land.clone());
+            let (rx, tx, land) = (requests.clone(), done.clone(), manager.land.clone());
             crate::background::spawn("generator", move || {
                 loop {
-                    let Ok(pos) = rx.lock().unwrap().recv() else { break };
-                    if tx.send((pos, land.make(pos))).is_err() {
+                    let Ok((pos, stored)) = rx.lock().unwrap().recv() else { break };
+                    let done = match stored {
+                        Some(Stored::Packed(packed)) => Done::Unpacked(packed.clone(), packed.unpack()),
+                        Some(Stored::Whole(_)) => Done::Whole,
+                        None => Done::Made(generator::make(&land, pos)),
+                    };
+                    if tx.send((pos, done)).is_err() {
                         break;
                     }
                 }
@@ -137,32 +233,33 @@ impl ChunkManager {
 
     /// One that generates nothing, for a client. It's told what to `load`, and what to `evict`.
     pub fn told(land: Arc<Land>, load_radius: i32) -> Self {
-        Self::idle(land, load_radius).0
+        Self { is_told: true, ..Self::idle(land, load_radius).0 }
     }
 
     /// Also returns what it asks of generators, and where those send it.
-    fn idle(land: Arc<Land>, load_radius: i32) -> (Self, Receiver<ChunkPos>, Sender<(ChunkPos, Chunk)>) {
+    fn idle(land: Arc<Land>, load_radius: i32) -> (Self, Receiver<Asked>, Sender<(ChunkPos, Done)>) {
         let (requests, asked) = channel();
-        let (made, generated) = channel();
+        let (does, done) = channel();
         let manager = Self {
-            made_told: land.made_since(0).len(),
             land,
             load_radius,
             loaded: HashMap::default(),
-            changed: ByChunk::default(),
             stored: HashMap::default(),
+            unpacked: Vec::new(),
+            is_told: false,
+            dirty: HashSet::default(),
             centers: Vec::new(),
             kept: HashSet::default(),
             keeps_others: false,
             wanted: Vec::new(),
             pending: HashSet::default(),
             requests,
-            generated,
+            done,
             events: Vec::new(),
             told_world: 0,
             noted: HashSet::default(),
         };
-        (manager, asked, made)
+        (manager, asked, does)
     }
 
     pub fn load_radius(&self) -> i32 {
@@ -186,47 +283,102 @@ impl ChunkManager {
         self.loaded.len()
     }
 
-    /// One that's loaded, or that's saved.
-    pub fn known(&self, pos: &ChunkPos) -> Option<&Arc<Chunk>> {
-        self.loaded.get(pos).or_else(|| self.stored.get(pos))
+    /// Whether it only has what a server told of.
+    pub fn is_told(&self) -> bool {
+        self.is_told
     }
 
-    /// All those, as they are now, for another thread.
-    pub fn all_known(&self) -> HashMap<ChunkPos, Arc<Chunk>> {
-        self.loaded.iter().chain(&self.stored).map(|(pos, chunk)| (*pos, chunk.clone())).collect()
+    /// Whether there is one, loaded or not.
+    pub fn exists(&self, pos: &ChunkPos) -> bool {
+        self.loaded.contains_key(pos) || self.stored.contains_key(pos)
     }
 
-    /// Whether it's saved, as it isn't as it was generated.
-    pub fn is_changed(&self, pos: &ChunkPos) -> bool {
-        self.changed.contains_key(pos)
+    /// Where there are any.
+    pub fn all(&self) -> impl Iterator<Item = &ChunkPos> {
+        self.loaded.keys().chain(self.stored.keys())
     }
 
-    pub fn changed(&self) -> impl Iterator<Item = &ChunkPos> {
-        self.changed.keys()
+    /// One as it is now, loaded or not.
+    pub fn known(&self, pos: &ChunkPos) -> Option<Arc<Chunk>> {
+        self.loaded.get(pos).cloned().or_else(|| Some(self.stored.get(pos)?.chunk()))
+    }
+
+    /// Everywhere that there's such a block, loaded or not.
+    pub(crate) fn find(&self, is: impl Fn(Block) -> bool) -> Vec<(IVec3, Block)> {
+        let stored = self.stored.iter().filter(|(_, stored)| stored.may_have(&is));
+        let stored = stored.map(|(pos, stored)| (*pos, stored.chunk()));
+        let all = self.loaded.iter().map(|(pos, chunk)| (*pos, chunk.clone())).chain(stored);
+        let mut found = Vec::new();
+        for (pos, chunk) in all {
+            found.extend(chunk.filled().filter(|(_, b)| is(*b)).map(|(i, b)| (Chunk::cell(pos, i), b)));
+        }
+        found
+    }
+
+    /// The same, but it may still have to be unpacked, for another thread.
+    pub(crate) fn share(&self, pos: &ChunkPos) -> Option<Stored> {
+        self.loaded.get(pos).cloned().map(Stored::Whole).or_else(|| self.stored.get(pos).cloned())
+    }
+
+    /// All of them as they are now, for another thread.
+    pub(crate) fn share_all(&self) -> HashMap<ChunkPos, Stored> {
+        let loaded = self.loaded.iter().map(|(pos, chunk)| (*pos, Stored::Whole(chunk.clone())));
+        loaded.chain(self.stored.iter().map(|(pos, stored)| (*pos, stored.clone()))).collect()
     }
 
     /// Those that have to be saved again since this was last asked.
     pub fn take_unsaved(&mut self) -> HashSet<ChunkPos> {
-        self.changed.take_dirty()
+        std::mem::take(&mut self.dirty)
     }
 
-    /// One that's loaded or saved, to change it. If it's saved, that's to be done again. See `mark_changed`.
+    /// One that's loaded or not, to change it.
     pub fn edit(&mut self, pos: &ChunkPos) -> Option<&mut Chunk> {
-        let chunk = self.loaded.get_mut(pos).or_else(|| self.stored.get_mut(pos))?;
-        self.changed.get_mut(pos);
+        let chunk = match self.loaded.get_mut(pos) {
+            Some(chunk) => chunk,
+            None => {
+                let stored = self.stored.get_mut(pos)?;
+                if matches!(stored, Stored::Packed(_)) {
+                    self.unpacked.push(*pos);
+                }
+                stored.unpack()
+            }
+        };
+        if !self.is_told {
+            self.dirty.insert(*pos);
+        }
         Some(Arc::make_mut(chunk))
     }
 
-    /// From now on, one that's loaded is saved.
-    pub fn mark_changed(&mut self, pos: ChunkPos) {
-        self.changed.insert(pos, ());
+    /// Make a chunk where there's none, right now, to be `add`ed.
+    pub(crate) fn make(&self, pos: ChunkPos) -> Option<Made> {
+        (!self.exists(&pos)).then(|| generator::make(&self.land, pos))
     }
 
-    /// Have one that's saved, but isn't loaded.
-    pub fn store(&mut self, pos: ChunkPos, chunk: Arc<Chunk>) {
-        self.stored.insert(pos, chunk);
-        self.changed.insert(pos, ());
+    /// There's a chunk now that was just generated. It isn't loaded.
+    pub(crate) fn add(&mut self, pos: ChunkPos, chunk: Chunk) {
+        let chunk = Arc::new(chunk);
+        self.events.push(ChunkEvent::Generated { pos, chunk: chunk.clone() });
+        self.restore(pos, chunk);
+    }
+
+    /// The same, for one from a save.
+    pub(crate) fn restore(&mut self, pos: ChunkPos, chunk: Arc<Chunk>) {
+        self.stored.insert(pos, Stored::Whole(chunk));
+        self.unpacked.push(pos);
+        self.dirty.insert(pos);
         self.note(pos);
+    }
+
+    /// Pack this many of those that aren't loaded.
+    pub(crate) fn pack(&mut self, most: usize) {
+        for _ in 0..most {
+            let Some(pos) = self.unpacked.pop() else { break };
+            if let Some(stored) = self.stored.get_mut(&pos)
+                && let Stored::Whole(chunk) = stored
+            {
+                *stored = Stored::Packed(Arc::new(Packed::new(chunk)));
+            }
+        }
     }
 
     /// Something that's kept by chunk was noted of one that may not be loaded, so it won't be evicted. If it isn't by the
@@ -237,9 +389,9 @@ impl ChunkManager {
         }
     }
 
-    /// Take one that's saved, but isn't loaded, to `load` it.
+    /// Take one that isn't loaded, to `load` it.
     pub fn take_stored(&mut self, pos: &ChunkPos) -> Option<Arc<Chunk>> {
-        self.stored.remove(pos)
+        Some(self.stored.remove(pos)?.chunk())
     }
 
     /// If it's loaded already, this is what it's like now.
@@ -251,16 +403,11 @@ impl ChunkManager {
 
     pub fn evict(&mut self, pos: &ChunkPos) {
         if let Some(chunk) = self.loaded.remove(pos) {
-            self.let_go(*pos, chunk);
-        }
-    }
-
-    /// What becomes of each one that was loaded.
-    fn let_go(&mut self, pos: ChunkPos, chunk: Arc<Chunk>) {
-        let changed = self.is_changed(&pos);
-        self.events.push(ChunkEvent::Evicted { pos, chunk: chunk.clone(), changed });
-        if changed {
-            self.stored.insert(pos, chunk);
+            self.events.push(ChunkEvent::Evicted { pos: *pos, chunk: chunk.clone(), kept: !self.is_told });
+            if !self.is_told {
+                self.stored.insert(*pos, Stored::Whole(chunk));
+                self.unpacked.push(*pos);
+            }
         }
     }
 
@@ -294,20 +441,36 @@ impl ChunkManager {
         chunks_from(centers, *pos) <= (self.load_radius + MARGIN).pow(2) || self.kept.contains(pos)
     }
 
-    /// The first step of streaming: what was generated since the last time, the nearest first, to be `load`ed. It doesn't
-    /// block, unless it `waits`.
-    pub fn arrived(&mut self, centers: &[ChunkPos], waits: bool) -> Vec<(ChunkPos, Chunk)> {
-        let mut generated: Vec<_> = if waits {
-            self.generated.iter().take(self.pending.len()).collect()
-        } else {
-            self.generated.try_iter().collect()
-        };
-        generated.sort_by_key(|(pos, _)| (chunks_from(centers, *pos), pos.x, pos.z));
-        for (pos, _) in &generated {
-            self.pending.remove(pos);
+    /// The first step of streaming: what was generated since the last time, and what's to be `load`ed. It doesn't block,
+    /// unless it `waits`.
+    pub(crate) fn arrived(&mut self, centers: &[ChunkPos], waits: bool) -> Arrived {
+        let done: Vec<_> =
+            if waits { self.done.iter().take(self.pending.len()).collect() } else { self.done.try_iter().collect() };
+        let mut arrived = Arrived::default();
+        for (pos, done) in done {
+            self.pending.remove(&pos);
+            arrived.wanted.push(pos);
+            match done {
+                // It may have been needed at once meanwhile. That's the one that counts.
+                Done::Made(made) if !self.exists(&pos) => arrived.new.push((pos, made)),
+                Done::Made(_) | Done::Whole => {}
+                Done::Unpacked(packed, chunk) => {
+                    // Unless it was changed meanwhile.
+                    if let Some(stored) = self.stored.get_mut(&pos)
+                        && matches!(stored, Stored::Packed(now) if Arc::ptr_eq(now, &packed))
+                    {
+                        *stored = Stored::Whole(Arc::new(chunk));
+                        // It may not be wanted any more.
+                        self.unpacked.push(pos);
+                    }
+                }
+            }
         }
-        generated.retain(|(pos, _)| self.stays(centers, pos) && !self.is_loaded(pos));
-        generated
+        let from = |pos: &ChunkPos| (chunks_from(centers, *pos), pos.x, pos.z);
+        arrived.new.sort_by_key(|(pos, _)| from(pos));
+        arrived.wanted.sort_by_key(from);
+        arrived.wanted.retain(|pos| self.stays(centers, pos) && !self.is_loaded(pos));
+        arrived
     }
 
     /// The second: evict what's too far from the players, who are in these chunks now, or whose. Returns whether anything
@@ -323,7 +486,7 @@ impl ChunkManager {
         gone.iter().for_each(|pos| self.evict(pos));
         for pos in std::mem::take(&mut self.noted) {
             if !self.is_loaded(&pos) {
-                self.events.push(ChunkEvent::Noted { pos, changed: self.is_changed(&pos) });
+                self.events.push(ChunkEvent::Noted { pos, kept: self.exists(&pos) });
             }
         }
         self.wanted = centers.iter().flat_map(|center| center.within(self.load_radius)).collect();
@@ -337,10 +500,13 @@ impl ChunkManager {
 
     /// The last: ask for some that are missing.
     pub fn ask(&mut self) {
+        self.pack(PACKS);
         while self.pending.len() < MAX_PENDING {
             let Some(pos) = self.wanted.pop() else { break };
             if !self.is_loaded(&pos) && self.pending.insert(pos) {
-                self.requests.send(pos).expect("the generator threads outlive the world");
+                self.requests
+                    .send((pos, self.stored.get(&pos).cloned()))
+                    .expect("the generator threads outlive the world");
             }
         }
     }
@@ -358,13 +524,17 @@ impl ChunkManager {
         new
     }
 
-    /// What happened since this was last asked. Those that were generated come first.
+    /// What happened since this was last asked.
     pub fn take_events(&mut self) -> Vec<ChunkEvent> {
         self.told_world = 0;
-        let made = self.land.made_since(self.made_told);
-        self.made_told += made.len();
-        made.into_iter().map(ChunkEvent::Generated).chain(self.events.drain(..)).collect()
+        std::mem::take(&mut self.events)
     }
+}
+
+/// What's generated in new land, for tests of that.
+#[cfg(test)]
+pub(crate) fn generated_for_a_test(seed: u32, pos: ChunkPos) -> Chunk {
+    generator::make(&Land::new(seed), pos).chunk
 }
 
 impl Index<&ChunkPos> for ChunkManager {
@@ -395,10 +565,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::generate::Species;
     use crate::heat::Ground;
-    use crate::saplings::Growing;
-    use crate::{Block, Stage, World, made};
+    use crate::{Block, Sim, World, made};
     use glam::IVec3;
 
     const HERE: ChunkPos = ChunkPos { x: 0, z: 0 };
@@ -417,11 +585,9 @@ mod tests {
 
     fn happened(world: &mut World, at: ChunkPos) -> Vec<&'static str> {
         let name = |event: ChunkEvent| match event {
-            ChunkEvent::Generated(pos) if pos == at => Some("generated"),
+            ChunkEvent::Generated { pos, .. } if pos == at => Some("generated"),
             ChunkEvent::Loaded(pos) if pos == at => Some("loaded"),
-            ChunkEvent::Evicted { pos, changed, .. } if pos == at => {
-                Some(if changed { "evicted, changed" } else { "evicted" })
-            }
+            ChunkEvent::Evicted { pos, .. } if pos == at => Some("evicted"),
             _ => None,
         };
         world.chunks.take_events().into_iter().filter_map(name).collect()
@@ -434,8 +600,69 @@ mod tests {
         assert!(happened(&mut world, HERE).is_empty());
         assert_eq!(go(&mut world, AWAY), ["evicted"]);
         assert_eq!(go(&mut world, HERE), ["loaded"], "it was generated before");
-        world.set(IVec3::new(8, made::GROUND + 30, 8), Block::Planks);
-        assert_eq!(go(&mut world, AWAY), ["evicted, changed"]);
+    }
+
+    #[test]
+    fn chunks_stay_as_they_are_however_land_is_generated_later() {
+        let mut sim = made::sim(1, 1);
+        let p = IVec3::new(8, made::GROUND + 30, 8);
+        sim.world.set(p, Block::Planks);
+        sim.world.survey(usize::MAX);
+        let before: Vec<_> = sim.world.chunks.all().map(|&pos| (pos, sim.world.known_chunk(pos).unwrap())).collect();
+        // A version of the game that makes other land.
+        let other = Arc::new(Land::new(1));
+        assert_ne!(other.top(8, 8), sim.world.land.top(8, 8));
+        let save = sim.save().reread().unwrap();
+        let mut world = Sim::load_on(&save, 1, Some(other)).unwrap().world;
+        for to in [HERE, AWAY, HERE] {
+            go(&mut world, to);
+            for (pos, chunk) in &before {
+                let now = world.known_chunk(*pos).unwrap();
+                // Grass may grow meanwhile.
+                let is_grass = |b: Block| b == Block::Air || b.is_tall_grass() || b.is_grass_top();
+                assert!(now.unlike(chunk).iter().all(|c| is_grass(c.1) && is_grass(c.2)), "{pos:?}");
+                assert_eq!(now.levels(), chunk.levels());
+            }
+            assert_eq!(world.land.ground(8, 8), sim.world.land.ground(8, 8));
+        }
+        // Only what's new is like that.
+        assert!(!before.iter().any(|(pos, _)| *pos == AWAY));
+        let there = generated_for_a_test(1, AWAY);
+        assert!(world.known_chunk(AWAY).unwrap().unlike(&there).len() < 200);
+    }
+
+    #[test]
+    fn chunks_that_are_not_loaded_are_packed_and_can_be_changed() {
+        let mut world = made::world(1, 1);
+        go(&mut world, HERE);
+        let (p, before) = (IVec3::new(8, made::GROUND + 30, 8), world.known_chunk(HERE).unwrap());
+        go(&mut world, AWAY);
+        let is_packed = |world: &World| matches!(world.chunks.stored[&HERE], Stored::Packed(_));
+        world.chunks.pack(usize::MAX);
+        assert!(is_packed(&world) && world.known_chunk(HERE).unwrap().runs() == before.runs());
+        world.chunks.take_unsaved();
+        world.set(p, Block::Planks);
+        assert_eq!(world.chunks.take_unsaved(), HashSet::from_iter([HERE]));
+        assert!(!is_packed(&world));
+        world.chunks.pack(usize::MAX);
+        assert!(is_packed(&world) && world.known_block(p) == Some(Block::Planks));
+        go(&mut world, HERE);
+        assert_eq!(world.at(p), Some(Block::Planks));
+        assert!(world.chunks.make(HERE).is_none(), "there's only ever one");
+    }
+
+    #[test]
+    fn chunks_that_were_unpacked_but_are_not_wanted_any_more_are_packed_again() {
+        let mut world = made::world(1, 1);
+        go(&mut world, HERE);
+        go(&mut world, AWAY);
+        world.chunks.pack(usize::MAX);
+        // They turn back before it's there.
+        world.stream(&[HERE]);
+        go(&mut world, AWAY);
+        world.chunks.pack(usize::MAX);
+        let whole = world.chunks.stored.values().filter(|stored| matches!(stored, Stored::Whole(_)));
+        assert_eq!(whole.count(), 0);
     }
 
     #[test]
@@ -457,7 +684,7 @@ mod tests {
     #[test]
     fn those_that_are_generated_but_not_loaded_are_told_of() {
         let mut world = made::world(1, 1);
-        world.land.make(AWAY);
+        world.make_chunk(AWAY);
         assert_eq!(happened(&mut world, AWAY), ["generated"]);
     }
 
@@ -469,22 +696,19 @@ mod tests {
             ("caught up", world.caught_up.contains(&pos)),
             ("unslid", world.unslid.contains(&pos)),
             ("windswept", world.windswept.contains_key(&pos)),
-            ("withered", world.withered.contains(&pos)),
             ("ground", world.grounds.contains_key(&pos)),
+            ("soils", world.soils.contains_key(&pos)),
             ("grown", world.grown.contains_key(&pos)),
             ("animal beds", world.animal_beds.iter().any(is_in)),
             ("turners", world.turners.places().any(is_in)),
-            ("bitten", forage.bitten.keys().any(is_in)),
             ("forage", forage.grows_in(pos)),
-            ("stripped", forage.stripped.contains_key(&pos)),
         ];
         let of_saved = [
             ("buried", world.buried.contains_key(&pos)),
             ("fills", world.fills.contains_key(&pos)),
             ("snowed", world.snowed.contains_key(&pos)),
             ("waters", world.waters.contains_key(&pos)),
-            ("cut grass", world.cut_grass.contains_key(&pos)),
-            ("taken", forage.taken.contains_key(&pos)),
+            ("stripped", forage.stripped.contains_key(&pos)),
             ("tended", world.tended.contains_key(&pos)),
         ];
         let known = |all: &[(&'static str, bool)]| all.iter().filter(|(_, is)| *is).map(|(name, _)| *name).collect();
@@ -497,79 +721,46 @@ mod tests {
         for (y, block) in [(0, Block::Axle), (2, Block::SmallBed)] {
             world.put(p + IVec3::Y * y, block);
         }
-        for set in [&mut world.caught_up, &mut world.unslid, &mut world.withered] {
+        for set in [&mut world.caught_up, &mut world.unslid] {
             set.insert(pos);
         }
         world.windswept.insert(pos, PlaceSet::default());
+        world.grown.insert(pos, 0.0);
         world.grounds.insert(pos, Ground::default());
-        world.forage.bitten.insert(p, (true, 0.0));
+        world.soils.insert(pos, Default::default());
+        world.forage.stripped.or_default(pos).insert(p);
         world.buried.or_default(pos);
         world.fills.or_default(pos);
         world.snowed.insert(pos, 0.0);
         world.waters.or_default(pos);
-        world.cut_grass.or_default(pos);
         world.tended.insert(pos, 0);
     }
 
     #[test]
-    fn what_is_known_of_chunks_is_let_go_of_with_them() {
+    fn what_is_known_of_loaded_chunks_is_let_go_of_with_them() {
         let mut world = made::world(1, 1);
-        // One of them is saved.
-        let saved = ChunkPos::new(1, 0);
         go(&mut world, HERE);
-        for pos in [HERE, saved] {
-            know_all(&mut world, pos);
-            let [of_loaded, of_saved] = known_of(&world, pos);
-            assert_eq!((of_loaded.len(), of_saved.len()), (11, 7), "{of_loaded:?} {of_saved:?}");
-        }
-        world.keep_changes(saved);
-        let all = known_of(&world, saved)[1].clone();
+        know_all(&mut world, HERE);
+        let [of_loaded, of_saved] = known_of(&world, HERE);
+        assert_eq!((of_loaded.len(), of_saved.len()), (9, 6), "{of_loaded:?} {of_saved:?}");
         go(&mut world, AWAY);
-        assert_eq!(known_of(&world, HERE), NOTHING);
-        assert_eq!(known_of(&world, saved), [vec![], all]);
+        assert_eq!(known_of(&world, HERE), [vec![], of_saved]);
         // What's in it is found again.
         go(&mut world, HERE);
-        let found = known_of(&world, saved)[0].clone();
+        let found = known_of(&world, HERE)[0].clone();
         assert!(["turners", "animal beds", "forage"].iter().all(|name| found.contains(name)), "{found:?}");
-        assert!(!known_of(&world, HERE)[0].contains(&"turners"));
     }
 
     #[test]
-    fn trees_that_grew_are_tended_wherever_they_are() {
+    fn what_is_known_where_there_is_no_chunk_is_let_go_of() {
         let mut world = made::world(1, 1);
         go(&mut world, HERE);
-        let ground = IVec3::new(8, made::GROUND, 8);
-        world.add_growing(Growing { ground, species: Species::Spruce, stage: Stage::Young, age: 0.0, height: 5 });
-        world.tended.insert(HERE, 0);
-        go(&mut world, AWAY);
-        assert_eq!(known_of(&world, HERE), [vec![], vec!["tended"]]);
-        // Until they're gone.
-        world.forget_tree(8, 8);
-        go(&mut world, ChunkPos::new(21, 0));
-        assert_eq!(known_of(&world, HERE), NOTHING);
-    }
-
-    #[test]
-    fn what_is_known_of_chunks_that_never_loaded_is_let_go_of_too() {
-        let mut world = made::world(1, 1);
-        go(&mut world, HERE);
-        let (saved, other) = (AWAY, ChunkPos::new(-20, 0));
-        world.set(IVec3::new(saved.x * 16, made::GROUND + 30, 0), Block::Planks);
-        world.set_fill(IVec3::new(other.x * 16, made::GROUND, 0), Some(3));
-        assert!(known_of(&world, saved)[0].contains(&"forage") && known_of(&world, other)[1] == ["fills"]);
+        let other = ChunkPos::new(-20, 0);
+        world.buried.or_default(other);
+        world.chunks.note(other);
+        assert_eq!(known_of(&world, other), [vec![], vec!["buried"]]);
         go(&mut world, ChunkPos::new(1, 0));
-        assert_eq!(known_of(&world, saved), [vec![], vec!["taken"]]);
         assert_eq!(known_of(&world, other), NOTHING);
-    }
-
-    #[test]
-    fn what_a_save_knows_of_chunks_that_are_not_loaded_is_let_go_of() {
-        let mut sim = made::sim(1, 1);
-        sim.world.forage.bitten.insert(IVec3::new(AWAY.x * 16, made::GROUND, 0), (true, 0.0));
-        let mut world = made::load(&sim.save(), 1).unwrap().world;
-        assert_eq!(known_of(&world, AWAY)[0], ["bitten"]);
-        world.stream(&[HERE]);
-        assert_eq!(known_of(&world, AWAY), NOTHING);
     }
 
     #[test]

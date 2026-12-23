@@ -3,6 +3,7 @@
 use crate::SEED;
 use crate::book::Book;
 use crate::cold::Cold;
+use crate::command::Command;
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
@@ -56,8 +57,6 @@ pub struct Options {
     eye: Option<glam::Vec3>,
     /// The game to load.
     save: Option<String>,
-    /// The land that it's on, if it's from an older version: what `tools/old-land.sh` wrote.
-    land: Option<String>,
     hour: Option<f32>,
     /// Seconds to let pass first.
     wait: Option<f32>,
@@ -203,6 +202,8 @@ pub struct Options {
     moment: Option<f64>,
     /// The weather to draw it in, whatever it would be then.
     weather: Option<taiga_sim::Forced>,
+    /// Weather that someone conjured a while ago, as with `/weather`: it's only around the player.
+    conjure: Option<String>,
     /// Instead of drawing anything, print how high the ground is between two corners.
     ground: Option<[i32; 4]>,
     /// Or save the world to a new file, with what was put there, after waiting.
@@ -255,7 +256,6 @@ impl Options {
                 "--up" => options.up = Some(value.parse().ok()?),
                 "--look" => options.look = pair(value)?,
                 "--save" => options.save = Some(value.clone()),
-                "--land" => options.land = Some(value.clone()),
                 "--eye" => options.eye = Some(numbers::<f32, 3>(value)?.into()),
                 "--flock" => options.flock = Some(numbers::<f32, 3>(value)?.into()),
                 "--hour" => options.hour = Some(value.parse().ok()?),
@@ -322,6 +322,7 @@ impl Options {
                 "--last-wait" => options.last_wait = Some(value.parse().ok()?),
                 "--moment" => options.moment = Some(value.parse().ok()?),
                 "--weather" => options.weather = Some(taiga_sim::Forced::named(value)?),
+                "--conjure" => options.conjure = Some(value.clone()),
                 "--write" => options.write = Some(value.clone()),
                 "--globe-far" => options.globe_far = Some(value.parse().ok()?),
                 "--ground" => options.ground = Some(numbers(value)?),
@@ -470,6 +471,7 @@ impl Options {
                         "map" => Screen::Map(Map::new(glam::Vec3::ZERO, glam::Vec2::ZERO)),
                         // Of what's looked at.
                         "naming" => Screen::Naming(Naming::default()),
+                        "command" => Screen::Command(Command::of("/weather s")),
                         "pause" => Screen::Menu(Menu::new(Page::Paused, Settings::default())),
                         "menu" => Screen::Menu(Menu::new(Page::Main, Settings::default())),
                         "new" => Screen::Menu(Menu::new(Page::New, Settings::default())),
@@ -507,6 +509,11 @@ impl Options {
                             };
                             let all = [("World 1", "192.168.1.24"), ("Server", "192.168.1.30:25000")];
                             menu.list_nearby(all.into_iter().map(nearby).collect());
+                            Screen::Menu(menu)
+                        }
+                        "loading" => {
+                            let mut menu = Menu::new(Page::Loading, Settings::default());
+                            menu.loaded = 40;
                             Screen::Menu(menu)
                         }
                         "password" | "wrong" => {
@@ -653,6 +660,7 @@ fn go_away(viewer: &mut Viewer, sim: &mut Sim, days: f64) {
         pass(sim, 8.0);
         settle(sim);
         sim.time += days * DAY / 3.0;
+        know_weather(sim);
     }
     pass(sim, 12.0);
     settle(sim);
@@ -691,6 +699,12 @@ fn view_of_nest(sim: &Sim, kind: Kind) -> Option<(glam::Vec3, glam::Vec3)> {
         Some(((birds, eggs), eye, (at - eye).normalize()))
     });
     views.max_by_key(|v| v.0).map(|v| (v.1, v.2))
+}
+
+/// Have the weather up to now be known, and all of the snow and ice that's seen from afar.
+fn know_weather(sim: &mut Sim) {
+    sim.keep_weather();
+    sim.finish_cover();
 }
 
 /// What draws the pictures. It's told of the world like in the game.
@@ -745,7 +759,7 @@ pub fn take(options: &mut Options) {
         return take_globe(&options.file, menu, (width, height), seed, options.look, options.globe_far);
     }
     let mut sim = match &options.save {
-        Some(file) => crate::house::open(file, options.land.as_deref()).expect("couldn't load the save"),
+        Some(file) => crate::edit::open(file).expect("couldn't load the save"),
         None => Sim::new(options.seed.unwrap_or(SEED), LOAD_RADIUS),
     };
     if let Some([x, z, reach]) = options.clear {
@@ -759,7 +773,7 @@ pub fn take(options: &mut Options) {
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
         // With the snow there is by then.
-        let reloaded = Sim::load_on(&sim.save(), LOAD_RADIUS, Some(sim.world.land.clone()));
+        let reloaded = Sim::load(&sim.save(), LOAD_RADIUS);
         sim = reloaded.expect("couldn't load what was just saved");
         let p = sim.player.pos.floor();
         if options.save.is_none() {
@@ -770,7 +784,7 @@ pub fn take(options: &mut Options) {
         return scout::print_ground(&mut sim, corners);
     }
     if let Some(hours) = options.grass {
-        sim.world.grass_age = hours / 24.0 * DAY;
+        sim.world.let_grow(hours as f32 / 24.0);
     }
     if let Some((x, z)) = options.at.or(options.eye.map(|e| (e.x.floor(), e.z.floor()))) {
         sim.player = Player::at(sim.world.prepare(x as i32, z as i32));
@@ -798,6 +812,7 @@ pub fn take(options: &mut Options) {
         sim.clear_cursor();
     }
     sim.player.look(options.look.0.to_radians(), options.look.1.to_radians());
+    know_weather(&mut sim);
 
     sim.collapses = !options.still;
 
@@ -848,7 +863,7 @@ pub fn take(options: &mut Options) {
         viewer.settle(&sim);
     }
     if let Some(file) = &options.write {
-        return crate::house::write(&mut sim, file);
+        return crate::edit::write(&mut sim, file);
     }
     if let Some(kind) = options.nest {
         let (eye, look) = view_of_nest(&sim, kind).expect("there's no such nest that can be seen");
@@ -905,6 +920,12 @@ pub fn take(options: &mut Options) {
     // However long that took.
     if let Some(hour) = options.hour {
         sim.time = f64::from(hour) / 24.0 * DAY;
+        know_weather(&mut sim);
+        if let Some(name) = &options.conjure {
+            sim.conjure(name);
+            sim.time += 30.0;
+            know_weather(&mut sim);
+        }
     }
     if let Some(warmth) = options.warmth {
         sim.vitals.warmth = warmth;
@@ -1066,6 +1087,7 @@ pub fn take(options: &mut Options) {
     }
     if let Some(hour) = options.moment {
         sim.time = hour / 24.0 * DAY;
+        know_weather(&mut sim);
     }
     sim.forced_weather = options.weather;
     viewer.seen.force_weather(options.weather);
@@ -1114,6 +1136,7 @@ pub fn take(options: &mut Options) {
     if let Some(eye) = options.eye {
         // From in there, all that's solid would be see-through, down to the sky under the world.
         let within = sim.world.at(eye.floor().as_ivec3()).filter(|b| b.is_opaque());
+        let within = within.filter(|_| !sim.world.is_in_loose_snow(eye.into()));
         assert!(within.is_none(), "--eye {eye} is inside a block: {within:?}");
         sim.player.pos = (eye - glam::Vec3::Y * EYE_HEIGHT).into();
         sim.player.previous_pos = sim.player.pos;

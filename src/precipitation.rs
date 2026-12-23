@@ -65,13 +65,13 @@ pub struct Precipitation {
 }
 
 impl Precipitation {
-    pub fn around(sim: &Sim, lights: &Lights, eye: Vec3, t: f32, underwater: bool) -> Self {
+    pub fn around(sim: &Sim, lights: &Lights, eye: Vec3, t: f32, is_covered: bool) -> Self {
         let (time, drifted) = (sim.time + f64::from(t * TICK), sim.drifted(t).air);
         // Over the clouds, what falls under them is still seen.
         let here = sim.weather().at(under_clouds(sim.player.pos.raw()));
         let strengths = [here.snowfall, here.storm, here.severity, here.rain, here.rain];
         // Seen from below the water, they'd be as clear as if there were none in between.
-        let count = |i: usize| if underwater { 0 } else { (KINDS[i].count * strengths[i]) as u32 };
+        let count = |i: usize| if is_covered { 0 } else { (KINDS[i].count * strengths[i]) as u32 };
         let counts = std::array::from_fn(count);
         let corner = IVec2::new(eye.x.floor() as i32, eye.z.floor() as i32) - GROUND as i32 / 2;
         let is_dry = counts.iter().all(|&count| count == 0);

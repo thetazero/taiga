@@ -3,14 +3,14 @@
 //!
 //! None of it is generated for this: `generate::glimpse` is enough.
 
-use crate::cover;
-use crate::map::{self, WorldSnow};
+use crate::map;
 use glam::{IVec2, Mat4, Vec2, Vec3};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use taiga_sim::MORNING;
 use taiga_sim::background;
+use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, WATER_LEVEL};
 use taiga_sim::overview::overview;
 
@@ -213,7 +213,7 @@ impl Drop for Survey {
 
 fn survey(seed: u32, cancelled: &AtomicBool, made: &Sender<Pixels>) {
     // As it is when the player starts.
-    let snow = WorldSnow::new(seed, MORNING);
+    let snow = Cover::usual(seed, MORNING);
     for step in STEPS {
         let Some(pixels) = draw(seed, &snow, step, cancelled) else { return };
         if made.send(pixels).is_err() {
@@ -223,14 +223,14 @@ fn survey(seed: u32, cancelled: &AtomicBool, made: &Sender<Pixels>) {
 }
 
 /// The land, in rows from the north. Only every so many pixels are worked out, and the rest are like those.
-fn draw(seed: u32, snow: &WorldSnow, step: usize, cancelled: &AtomicBool) -> Option<Pixels> {
+fn draw(seed: u32, snow: &Cover, step: usize, cancelled: &AtomicBool) -> Option<Pixels> {
     let size = (map::WIDTH / step, map::HEIGHT / step);
-    let colors = overview(size, cancelled, |p| pixel(seed, snow.at(p), p))?;
+    let colors = overview(size, cancelled, |p| pixel(seed, snow, p))?;
     let like = |i: usize| colors[i / map::WIDTH / step * size.0 + i % map::WIDTH / step];
     Some((0..map::WIDTH * map::HEIGHT).map(like).collect())
 }
 
-fn pixel(seed: u32, snow: &cover::Map, p: IVec2) -> [u8; 4] {
+fn pixel(seed: u32, snow: &Cover, p: IVec2) -> [u8; 4] {
     let glimpse = generate::glimpse(seed, p.x, p.y);
     let height = (glimpse.height - WATER_LEVEL as f32).max(0.0);
     map::glimpse_color(&glimpse, p, snow).extend(height).to_array().map(|c| c as u8)
@@ -249,7 +249,7 @@ mod tests {
     fn the_north_is_frozen_and_the_south_is_ocean() {
         // Some of a row, with the snow that's in the middle of it.
         let row = |seed: u32, z: usize| {
-            let snow = cover::Map::all_like(seed, MORNING, place(map::WIDTH / 2, z).as_vec2());
+            let snow = Cover::all_like(seed, MORNING, place(map::WIDTH / 2, z).as_vec2());
             (32..map::WIDTH).step_by(64).map(|x| pixel(seed, &snow, place(x, z))).collect::<Pixels>()
         };
         let share = |z: usize, is: fn(&[u8; 4]) -> bool| {

@@ -69,6 +69,13 @@ impl Lit {
         Self { shade: if sim.world.sees_sky(cell) { 1.0 } else { 0.8 }, level: lights.at(light_at) }
     }
 
+    /// What someone who's at a point is lit by, who may be in loose snow.
+    pub fn someone(sim: &Sim, lights: &Lights, at: Vec3) -> Self {
+        let cell = at.floor().as_ivec3();
+        let over = sim.world.over_loose_snow(cell);
+        Self::at(sim, lights, over, at + (over - cell).as_vec3())
+    }
+
     pub fn times(self, shade: f32) -> Self {
         Self { shade: self.shade * shade, ..self }
     }
@@ -108,7 +115,7 @@ pub struct Neighborhood {
 impl Neighborhood {
     /// `None` until all nine are loaded, and it has its grass and snow.
     pub fn of(world: &World, pos: ChunkPos) -> Option<Self> {
-        if !world.is_grown(pos) || !world.is_snowed(pos) {
+        if !world.is_snowed(pos) {
             return None;
         }
         let mut chunks = Vec::with_capacity(9);
@@ -488,7 +495,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         return add_cut(mesh, blocks, origin, p, block, buried);
     }
     if buried > 0 {
-        add_layers(mesh, blocks, origin, p, Block::of_snow(buried, false));
+        add_layers(mesh, blocks, origin, p, Block::of_snow(buried));
     }
     if let Some(torch) = block.torch() {
         return add_torch(mesh, blocks, origin, p, torch);
@@ -540,7 +547,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
     }
     if block.is_plant() {
         if let Some(layers) = block.snowy_grass() {
-            add_layers(mesh, blocks, origin, p, Block::of_snow(layers, false));
+            add_layers(mesh, blocks, origin, p, Block::of_snow(layers));
         }
         if let Some(litter) = Litter::of(block, blocks.get(p - IVec3::Y), origin + p) {
             let layer = textures::layer(
@@ -626,7 +633,8 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
             None
         };
         let into = lowest.filter(|&y| blocks.get(p + out - IVec3::Y * y).is_water());
-        let hidden = front.is_opaque();
+        // Those who are down in loose snow see what's in it.
+        let hidden = front.is_opaque() && (front != Block::Snow || block == Block::Snow);
         let in_pane = block == Block::Glass && front == Block::Glass;
         if hidden || in_pane || (is_water && front.is_water() && !steps) {
             continue;
@@ -771,7 +779,7 @@ fn add_cross(mesh: &mut Mesh, blocks: &Padded, origin: IVec3, p: IVec3, block: B
         Some(_) => textures::snowy_grass(blocks.get(p + IVec3::Y)),
         None => textures::layer(block, 0),
     };
-    if block == Block::Shrub || block.is_bush() {
+    if block.is_leafy() {
         // From above, they'd be no more than a cross.
         for (y, size) in [(0.18, 1.0f32), (0.34, 0.75)] {
             for up in [1.0, -1.0] {
@@ -1893,7 +1901,8 @@ mod tests {
             let others = [Block::Stone, Block::Fence, Block::Gate, Block::Snow3, block];
             let across = block.stairs().map(|s| block.up_to(s.way.cross(IVec3::Y)));
             for other in others.into_iter().chain(across).filter(|b| b.to_other_half().is_none()) {
-                for places in places {
+                // By itself, it's the same whatever else there is.
+                for places in places.into_iter().filter(|places| !places.is_empty() || other == Block::Stone) {
                     let most = if block.stands_in_snow() { 8 } else { 0 };
                     // Not all that there are, which would take long.
                     for layers in [0, 1, 3, 4, 8].into_iter().filter(|&n| n <= most) {

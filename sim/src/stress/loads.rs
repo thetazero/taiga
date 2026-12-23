@@ -285,8 +285,8 @@ mod tests {
 
     #[test]
     fn snow_and_rails_pass_it_on() {
-        let world = world_with(&[([0, 0, 0], Block::Planks), ([0, 1, 0], Block::of_snow(4, true))]);
-        assert_eq!(parts(&world, &sled([0.5, 1.5, 0.5], false)), [([0, 0, 0], 1.0)]);
+        let world = world_with(&[([0, 0, 0], Block::Planks), ([0, 1, 0], Block::of_snow(4))]);
+        assert_eq!(parts(&world, &sled([0.5, 1.25, 0.5], false)), [([0, 0, 0], 1.0)]);
         let world = world_with(&[([0, 0, 0], Block::Planks), ([0, 1, 0], Block::Rails)]);
         assert_eq!(parts(&world, &sled([0.5, 1.0 + crate::rails::RAIL, 0.5], true)), [([0, 0, 0], 1.0)]);
     }

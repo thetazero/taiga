@@ -1,8 +1,10 @@
 //! News as bytes, for a client elsewhere: only how it differs from what that was told last, which both sides keep.
 
 use super::{Answer, ChunkNews, News, Same, SameKnown};
+use crate::air::Near;
 use crate::animals::{ANIMAL, Animal};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::cover;
 use crate::hash::HashMap;
 use crate::land::{LandKnown, LandNews, pack, unpack};
 use crate::net::Message;
@@ -31,6 +33,8 @@ pub(crate) struct NewsKnown {
     surfaces: Rows<7>,
     land: LandKnown,
     chunks: HashMap<ChunkPos, Known>,
+    /// By row.
+    cover: HashMap<usize, Vec<u8>>,
     /// How many bytes there were after each part of the last message, to find out what takes the most.
     pub parts: Vec<(&'static str, usize)>,
 }
@@ -53,6 +57,7 @@ impl Default for NewsKnown {
             surfaces: Rows::new(2, [Expect::Same; 7]),
             land: LandKnown::default(),
             chunks: HashMap::default(),
+            cover: HashMap::default(),
             parts: Vec::new(),
         }
     }
@@ -87,12 +92,12 @@ impl NewsKnown {
         }
     }
 
-    /// What a chunk is told as a change of: as it was told last, or made.
+    /// What a chunk is told as a change of: as it was told last, if it was.
     fn before(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
         match self.chunks.get(&pos).map(|known| &known.blocks) {
             Some(Blocks::Packed(packed)) => unpack(packed).map(Arc::new),
             Some(Blocks::Shared(chunk)) => Some(chunk.clone()),
-            None => self.land.chunk(pos).map(Arc::new),
+            None => None,
         }
     }
 }
@@ -146,7 +151,7 @@ impl ChunkNews {
     fn write(&self, out: &mut Out, known: &mut NewsKnown) {
         let Self { pos, blocks, snowed, buried, fills, stripped } = self;
         let before = known.before(*pos);
-        let packed = pack(blocks, &[]);
+        let packed = pack(blocks);
         let last = known.chunks.remove(pos);
         let (was_buried, was_fills, was_rest) =
             last.map_or_else(Default::default, |known| (known.buried, known.fills, known.rest));
@@ -247,6 +252,7 @@ impl Message for News {
             not_saved,
             finished,
             opened,
+            loading,
             same,
             death,
             chest,
@@ -263,6 +269,8 @@ impl Message for News {
             unloaded,
             changes: changed,
             land,
+            skies,
+            cover,
         } = self;
         known.pass();
         let mut out = Out::default();
@@ -270,7 +278,7 @@ impl Message for News {
         parts.clear();
         out.int(heard.wrapping_sub(known.heard) as i64);
         known.heard = *heard;
-        out.put(&(not_saved, finished, opened));
+        out.put(&(not_saved, finished, opened, loading));
         out.news(current, &mut known.current);
         out.news(centers, &mut known.centers);
         write_new(&mut out, death.as_ref().map(|d| &d.0), &mut known.death);
@@ -317,6 +325,17 @@ impl Message for News {
         let rows = changed.iter().map(|c| [c.at.x, c.at.z, c.at.y, c.relit.into()]);
         changes().write(&mut out, rows.collect());
         parts.push(("changes", out.0.len()));
+
+        out.put(skies);
+        parts.push(("skies", out.0.len()));
+        out.uint(cover.len() as u64);
+        for (z, row) in cover {
+            out.uint(*z as u64);
+            let (known, now) = (known.cover.entry(*z).or_default(), row.concat());
+            out.patch(known, &now);
+            *known = now;
+        }
+        parts.push(("cover", out.0.len()));
         known.parts = parts;
         out.0
     }
@@ -326,7 +345,7 @@ impl Message for News {
         let from = &mut In(bytes);
         known.heard = known.heard.wrapping_add(from.int()? as u64);
         let heard = known.heard;
-        let (not_saved, finished, opened) = from.get()?;
+        let (not_saved, finished, opened, loading) = from.get()?;
         let (current, centers) = (from.news(&mut known.current)?, from.news(&mut known.centers)?);
         let death = read_new::<Option<String>>(from, &mut known.death)?;
         let death = death.map(|(death,)| (death.map(|death| vitals::death_named(&death)),));
@@ -359,12 +378,24 @@ impl Message for News {
         let chunks = (0..from.count()?).map(|_| ChunkNews::read(from, known)).collect::<Option<_>>()?;
         let change = |[x, z, y, relit]: [i32; 4]| Change { at: IVec3::new(x, y, z), relit: relit != 0 };
         let changes = changes().read(from)?.into_iter().map(change).collect();
+        let skies = from.get::<Vec<Near>>()?;
+        if !skies.iter().all(Near::is_whole) {
+            return None;
+        }
+        let cover = (0..from.count()?).map(|_| {
+            let z = usize::try_from(from.uint()?).ok().filter(|z| *z < cover::SPOTS)?;
+            let known = known.cover.entry(z).or_default();
+            *known = from.patch(known)?;
+            Some((z, Arc::new(cover::row_from_bytes(known)?)))
+        });
+        let cover = cover.collect::<Option<_>>()?;
         Some(Self {
             heard,
             answers,
             not_saved,
             finished,
             opened,
+            loading,
             same,
             death,
             chest,
@@ -381,6 +412,8 @@ impl Message for News {
             unloaded,
             changes,
             land,
+            skies,
+            cover,
         })
     }
 }

@@ -83,6 +83,13 @@ impl Kind {
     }
 }
 
+impl Animal {
+    /// Whether it lets players milk it.
+    fn is_milked(&self) -> bool {
+        self.kind.gives_milk() && self.life.tame && !self.is_young()
+    }
+}
+
 /// Let tame ones that have young make milk for this many days. What wild ones make, their young drink.
 pub(crate) fn make(all: &mut [&mut Animal], days: f32) {
     let nursed: HashSet<u32> =
@@ -100,19 +107,13 @@ impl Sim {
     /// The animal that's looked at, if it's one to milk, and what's in hand to milk it into.
     pub(crate) fn to_milk(&self) -> Option<(usize, Vessel)> {
         let vessel = self.inventory.held().and_then(Item::vessel)?;
-        let is_milked = |i: &usize| {
-            let animal = &self.animals.all[*i];
-            animal.kind.gives_milk() && animal.life.tame && !animal.is_young()
-        };
-        self.animal_in_reach().filter(is_milked).map(|i| (i, vessel))
+        self.animal_in_reach().filter(|&i| self.animals.all[i].is_milked()).map(|i| (i, vessel))
     }
 
-    /// Milk the animal that's looked at, if there's a pot or a bucket in hand, and it has enough to fill that. Returns
-    /// whether it's one to milk at all.
-    pub(crate) fn milk(&mut self, pressed: bool) -> bool {
-        let Some((i, vessel)) = self.to_milk() else { return false };
+    /// Milk one into what's in hand, if it has enough to fill that.
+    pub(crate) fn milk(&mut self, i: usize, vessel: Vessel) {
         let has_enough = self.animals.all[i].life.milk + ROUNDING >= vessel.takes();
-        if pressed && has_enough && self.inventory.take(vessel.empty(), 1) {
+        if has_enough && self.inventory.take(vessel.empty(), 1) {
             let animal = &mut self.animals.all[i];
             animal.life.milk = (animal.life.milk - vessel.takes()).max(0.0);
             let at = animal.middle();
@@ -120,7 +121,6 @@ impl Sim {
             self.hands.swing = Some(0.0);
             self.make_noise(Sound::Place(Material::Water), at);
         }
-        true
     }
 }
 
@@ -128,7 +128,32 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::young::Life;
+    use crate::{DAY, Inventory};
     use glam::Vec3;
+
+    #[test]
+    fn wild_and_young_ones_are_not_milked() {
+        let is_milked = |tame, age| {
+            let mut deer = Animal::at(Kind::Deer, Vec3::ZERO);
+            deer.life = Life { tame, age, milk: 1.0, ..Life::default() };
+            deer.is_milked()
+        };
+        let grown = Life::default().age;
+        assert_eq!(
+            [(true, grown), (false, grown), (true, 1.0)].map(|(tame, age)| is_milked(tame, age)),
+            [true, false, false]
+        );
+    }
+
+    #[test]
+    fn bad_milk_is_poured_out_and_cheese_keeps() {
+        let [full, empty] = [Item::Milk(Vessel::Bucket), Item::Bucket];
+        let mut inventory = Inventory::default();
+        inventory.add(full, 2);
+        inventory.spoil(15.0, 1.1 * DAY as f32);
+        assert_eq!([full, Item::Rotten, empty].map(|item| inventory.count(item)), [0, 0, 2]);
+        assert!(Item::Cheese.keeps() > Some(10.0 * DAY as f32), "longer than a winter");
+    }
 
     /// How much milk a deer has after a day, and how much less food.
     fn after_a_day(food: f32, tame: bool) -> (f32, f32) {

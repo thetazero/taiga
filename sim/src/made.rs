@@ -7,16 +7,17 @@
 
 use crate::caves::{Cave, Floor, Hollow};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
+use crate::chunk_manager::Trees;
 use crate::depths::SpiderNest;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
-use crate::land::{self, Land};
+use crate::land::Land;
 use crate::noise::{hash, hash01};
-use crate::rivers::{Run, Spring, Stretch, Tier};
+use crate::rivers::{Run, Spring, Tier, half};
 use crate::terrain::Terrain;
 use crate::torus::{laps, wrap, wrap_chunk};
-use crate::{Berry, Block, Save, Sim, World};
+use crate::{Berry, Block, Bush, Save, Sim, World};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock, RwLock};
@@ -201,6 +202,13 @@ fn height_at(x: i32, z: i32) -> i32 {
     (GROUND + hills).min(WATER_LEVEL + (shore / 5.0) as i32)
 }
 
+/// The tree cells that trees in or around a chunk are in.
+fn cells_of(pos: ChunkPos) -> impl Iterator<Item = (i32, i32)> {
+    let cells =
+        |v: i32| (v * SIZE - TREE_CELL).div_euclid(TREE_CELL)..=(v * SIZE + SIZE + TREE_CELL).div_euclid(TREE_CELL);
+    cells(pos.x).flat_map(move |x| cells(pos.z).map(move |z| (x, z)))
+}
+
 struct Made;
 
 impl Made {
@@ -237,7 +245,7 @@ impl Made {
 }
 
 impl Terrain for Made {
-    fn chunk(&self, pos: ChunkPos) -> Chunk {
+    fn made_up(&self, pos: ChunkPos, trees: &Trees) -> Option<Chunk> {
         let mut chunk = Chunk::default();
         let (ox, oz) = (pos.x * SIZE, pos.z * SIZE);
         for (x, z) in all_columns() {
@@ -268,8 +276,7 @@ impl Terrain for Made {
             }
         }
         // Those outside of it can reach into it.
-        let cells = |o: i32| (o - TREE_CELL).div_euclid(TREE_CELL)..=(o + SIZE + TREE_CELL).div_euclid(TREE_CELL);
-        for tree in cells(ox).flat_map(|x| cells(oz).map(move |z| (x, z))).filter_map(|(x, z)| self.tree(x, z)) {
+        for tree in cells_of(pos).flat_map(|(x, z)| trees(x, z)) {
             tree.put(SALT, &mut |x, y, z, block| {
                 let (x, z) = (x - ox, z - oz);
                 if inside(x, z) && (0..HEIGHT).contains(&y) {
@@ -292,7 +299,7 @@ impl Terrain for Made {
                 chunk.set(x, y + 1, z, plant);
             }
         }
-        chunk
+        Some(chunk)
     }
 
     fn top(&self, x: i32, z: i32) -> (i32, Block) {
@@ -352,7 +359,7 @@ impl Terrain for Made {
         let on_shore = (0..=2).contains(&(y - self.level(x, z)));
         match ground {
             _ if y < self.level(x, z) => None,
-            _ if chance < self.berries(x, z, ground) => Berry::on(ground).map(|b| b.bush(true)),
+            _ if chance < self.berries(x, z, ground) => Berry::on(ground).map(|b| b.bush(Bush::Ripe)),
             _ if wooded && (0.06..0.07).contains(&chance) => Some(Block::Mushroom),
             Block::Gravel if chance > 0.93 => Some(Block::Pebbles),
             Block::Grass | Block::Needles | Block::Moss | Block::Lichen | Block::Mud if chance > 0.985 => {
@@ -392,47 +399,16 @@ impl Terrain for Made {
         Vec::new()
     }
 
-    fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
-        let mut springs = springs();
-        springs.sort_by_key(|s| (s.x - x).pow(2) + (s.z - z).pow(2));
-        springs
-    }
-
     fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {
-        let mut flow = 0;
-        let run = |s: Stretch| {
-            flow += s.gives;
-            Run { from: s.from, to: s.to, of: [s.from, s.to], flow }
-        };
-        self.stretches((0, 0)).into_iter().map(run).collect()
-    }
-
-    fn basin(&self, _: i32, _: i32) -> (i32, i32) {
-        (0, 0)
-    }
-
-    fn stretches(&self, _: (i32, i32)) -> Vec<Stretch> {
         let at = |z: i32| Vec2::new(river_x(z) as f32 + 0.5, z as f32 + 0.5);
         let starts: Vec<i32> = (RIVER_END..SPRINGS[0].0 + 1).rev().step_by(STRETCH).collect();
-        let last = starts.len() - 1;
-        let stretch = |(i, &z): (usize, &i32)| {
+        let mut flow = 0;
+        let run = |(i, &z): (usize, &i32)| {
             let to = starts.get(i + 1).copied().unwrap_or(RIVER_END - 2);
-            let here = SPRINGS.iter().filter(|s| (to + 1..=z).contains(&s.0));
-            Stretch {
-                from: at(z),
-                to: at(to),
-                level: river_level(z),
-                half: RIVER_HALF as f32 + 0.5,
-                gives: here.map(|s| s.1.gives()).sum(),
-                down: (i < last).then_some(i + 1),
-            }
+            flow += SPRINGS.iter().filter(|s| (to + 1..=z).contains(&s.0)).map(|s| s.1.gives()).sum::<u32>();
+            Run { from: at(z), to: at(to), flow, half: [half(flow as f32); 2] }
         };
-        starts.iter().enumerate().map(stretch).collect()
-    }
-
-    fn in_pond(&self, _: (i32, i32), x: i32, z: i32) -> bool {
-        let pool = |s: &(i32, Tier)| away(x, z, IVec2::new(river_x(s.0), s.0)) < s.1.pool() + 1.0;
-        away(x, z, POND) < POND_REACH + 1.0 || SPRINGS.iter().any(pool)
+        starts.iter().enumerate().map(run).collect()
     }
 
     fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
@@ -453,22 +429,27 @@ struct Around;
 const REMEMBERED: usize = 6000;
 
 impl Terrain for Around {
-    fn chunk(&self, pos: ChunkPos) -> Chunk {
-        Made.chunk(wrap_chunk(pos))
+    /// The same in every world, like the rest.
+    fn tree_seed(&self, _: u32) -> u32 {
+        SALT
     }
 
-    /// It's the same in every world, so tests that run together make each only once.
-    fn make(&self, pos: ChunkPos) -> land::Made {
-        static MADE: LazyLock<RwLock<HashMap<ChunkPos, land::Made>>> = LazyLock::new(RwLock::default);
-        if let Some(made) = MADE.read().unwrap().get(&pos) {
-            return made.clone();
+    /// It's the same in every world, so tests that run together make each only once, unless there are other trees by it.
+    fn made_up(&self, pos: ChunkPos, trees: &Trees) -> Option<Chunk> {
+        static MADE: LazyLock<RwLock<HashMap<ChunkPos, Chunk>>> = LazyLock::new(RwLock::default);
+        let pos = wrap_chunk(pos);
+        if !cells_of(pos).all(|(x, z)| trees(x, z) == Vec::from_iter(self.tree(x, z))) {
+            return Made.made_up(pos, trees);
         }
-        let made = Made.make(pos);
+        if let Some(made) = MADE.read().unwrap().get(&pos) {
+            return Some(made.copy());
+        }
+        let made = Made.made_up(pos, trees)?;
         let all = &mut *MADE.write().unwrap();
         if all.len() < REMEMBERED {
-            all.insert(pos, made.clone());
+            all.insert(pos, made.copy());
         }
-        made
+        Some(made)
     }
 
     fn top(&self, x: i32, z: i32) -> (i32, Block) {
@@ -520,31 +501,10 @@ impl Terrain for Around {
         Vec::new()
     }
 
-    fn springs(&self, x: i32, z: i32) -> Vec<Spring> {
-        let by = laps(x, z);
-        let springs = Made.springs(x - by.x, z - by.y).into_iter();
-        springs.map(|s| s.moved(by)).collect()
-    }
-
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
         let by = laps(x, z).as_vec2();
         let runs = Made.runs_near(x, z, far).into_iter();
-        runs.map(|r| Run { from: r.from + by, to: r.to + by, of: r.of.map(|end| end + by), ..r }).collect()
-    }
-
-    /// There's one, which is known by how far around the world it's seen from.
-    fn basin(&self, x: i32, z: i32) -> (i32, i32) {
-        laps(x, z).into()
-    }
-
-    fn stretches(&self, basin: (i32, i32)) -> Vec<Stretch> {
-        let by = IVec2::from(basin).as_vec2();
-        let all = Made.stretches(basin).into_iter();
-        all.map(|s| Stretch { from: s.from + by, to: s.to + by, ..s }).collect()
-    }
-
-    fn in_pond(&self, basin: (i32, i32), x: i32, z: i32) -> bool {
-        Made.in_pond(basin, wrap(x), wrap(z))
+        runs.map(|r| Run { from: r.from + by, to: r.to + by, ..r }).collect()
     }
 
     fn warm_in(&self, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {

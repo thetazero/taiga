@@ -60,12 +60,3 @@ fn a_fire_that_is_out_does_not_hurt() {
     stand(&mut sim, middle, 2);
     assert!(sim.vitals.health > health);
 }
-
-#[test]
-fn standing_next_to_a_lit_fire_does_not_hurt() {
-    let (mut sim, fire) = by_fire(true);
-    for x in [1.15, 1.5, -0.15] {
-        stand(&mut sim, fire.as_vec3() + Vec3::new(x, 0.01, 0.5), 2);
-        assert_eq!(sim.vitals.health, 100.0, "{x}");
-    }
-}

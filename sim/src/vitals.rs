@@ -42,13 +42,10 @@ const SUFFOCATING_HURTS: f32 = 10.0;
 /// The farthest fall that doesn't hurt, in blocks, and how much health each block more takes.
 const SAFE_FALL: f32 = 4.0;
 const FALL_HURTS: f32 = 7.0;
-/// This many layers of loose snow halve that. More don't help more.
-const SOFT_SNOW: u32 = 8;
 
-/// How much health a fall takes, from how many blocks, into how many layers of loose snow.
-pub(crate) fn fall_damage(fell: f32, snow: u32) -> f32 {
-    let softened = 0.5 * snow.min(SOFT_SNOW) as f32 / SOFT_SNOW as f32;
-    (fell - SAFE_FALL).max(0.0) * FALL_HURTS * (1.0 - softened)
+/// How much health a fall takes, from how many blocks: or that would end as fast as this one, if water or snow broke it.
+pub(crate) fn fall_damage(fell: f32) -> f32 {
+    (fell - SAFE_FALL).max(0.0) * FALL_HURTS
 }
 
 /// Each 0 to 100.
@@ -120,6 +117,24 @@ impl Vitals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn farther_falls_hurt_more_and_kill() {
+        let hurt = [5.0, 8.0, 12.0, 16.0, 20.0].map(fall_damage);
+        assert!(hurt[0] > 0.0 && hurt.is_sorted_by(|a, b| a < b), "{hurt:?}");
+        let health = Vitals::default().health;
+        assert!(hurt[3] < health && hurt[4] >= health, "{hurt:?}");
+        assert_eq!(death_named(FELL), FELL, "it's saved by its name");
+    }
+
+    #[test]
+    fn hunger_kills() {
+        let dies = |food| {
+            let mut vitals = Vitals { food, ..Vitals::default() };
+            (0..60 * 300).find_map(|_| vitals.tick(0.0, false, false, false, 0.0))
+        };
+        assert_eq!((dies(0.0), dies(100.0)), (Some(STARVED), None));
+    }
 
     #[test]
     fn warmth_comes_and_goes_at_one_rate() {

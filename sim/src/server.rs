@@ -1,10 +1,14 @@
 //! The server: runs a world and saves it, in a thread of its own. `client` is what it talks to: the one here, if it's part
 //! of a game, and others through `net`. `Host` is one without a game.
+//!
+//! Whoever joins from elsewhere loads first. They're told of all that's around them, as fast as they take it in, and say
+//! so. Meanwhile, nothing happens to their player. Once they have everything, they're told that too, and play from then on:
+//! only then does the client show the world. See `Connection::load`.
 
 use crate::net::{self, Door, Joined, Refusal};
 use crate::news::{News, Question, Teller};
 use crate::worlds::{self, Saver};
-use crate::{Action, Noise, PlayerId, Rules, Sim, TICK};
+use crate::{Action, Noise, PlayerId, Rules, Sim, TICK, made};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -27,6 +31,9 @@ const CHUNKS: usize = 4;
 const BUSY: u64 = 45;
 /// How many ticks apart those get one chunk anyway, or they'd walk out of what they know.
 const TRICKLE: u64 = 12;
+/// The same while they load, when there's nothing else to wait for it, and how much news can be on its way then.
+const LOADS: usize = 32;
+const LOADS_AHEAD: u64 = 8;
 /// Steps that are there before they're needed make up for others that come late. If there were some to spare for this many
 /// ticks, from here or from afar, they're taken too. More than so many are never left.
 const SPARE_TICKS: (u32, u32) = (8, 45);
@@ -78,6 +85,9 @@ pub(crate) enum Heard {
 pub enum Start {
     /// One that isn't saved.
     Unsaved(u32),
+    /// One on `made` land that isn't saved, which starts far sooner: neither the snow nor the animals of the whole world are
+    /// worked out. For tests.
+    Made(u32),
     /// A new one, from this seed.
     New(PathBuf, u32, Rules),
     Load(PathBuf),
@@ -109,15 +119,11 @@ impl Link {
     /// Join a friend's world. Also returns its seed, and how far around players it's loaded.
     pub fn join(address: &str, player: PlayerId, password: Option<&str>) -> Result<(Self, u32, i32), Refusal> {
         let Joined { seed, load_radius, requests, news, thread } = net::join(address, player, password)?;
-        let link = Self {
-            to: Some(To::Far(requests)),
-            is_far: true,
-            unsent: Vec::new(),
-            news,
-            thread: Some(thread),
-            is_lost: false,
-        };
-        Ok((link, seed, load_radius))
+        Ok((Self::of(To::Far(requests), news, Some(thread)), seed, load_radius))
+    }
+
+    fn of(to: To, news: Receiver<News>, thread: Option<JoinHandle<()>>) -> Self {
+        Self { is_far: matches!(to, To::Far(_)), to: Some(to), unsent: Vec::new(), news, thread, is_lost: false }
     }
 
     pub fn is_far(&self) -> bool {
@@ -210,7 +216,7 @@ impl Link {
     pub fn new(is_far: bool) -> (Self, Receiver<Vec<Request>>, Receiver<Heard>, Sender<News>) {
         let ((requests, asked), (here, heard), (told, news)) = (channel(), channel(), channel());
         let to = if is_far { To::Far(requests) } else { To::Here(here) };
-        (Self { to: Some(to), is_far, unsent: Vec::new(), news, thread: None, is_lost: false }, asked, heard, told)
+        (Self::of(to, news, None), asked, heard, told)
     }
 }
 
@@ -249,14 +255,7 @@ pub(crate) fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<
         }
     };
     let thread = spawn(run)?;
-    let mut link = Link {
-        to: Some(To::Here(requests)),
-        is_far: false,
-        unsent: Vec::new(),
-        news,
-        thread: Some(thread),
-        is_lost: false,
-    };
+    let mut link = Link::of(To::Here(requests), news, Some(thread));
     match opening.recv() {
         Ok(seed) => Ok((link, seed?)),
         Err(_) => link.fail(),
@@ -269,10 +268,11 @@ fn spawn<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> Result<
 }
 
 fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> {
-    Ok(match start {
-        Start::Unsaved(seed) => (Sim::new(seed, load_radius), None),
+    let (mut sim, saver) = match start {
+        Start::Unsaved(seed) => (Sim::to_play(seed, load_radius), None),
+        Start::Made(seed) => return Ok((made::sim(seed, load_radius), None)),
         Start::New(file, seed, rules) => {
-            let mut sim = Sim::new(seed, load_radius);
+            let mut sim = Sim::to_play(seed, load_radius);
             sim.rules = rules;
             // There may be some of another world that was there.
             rules.write(&file)?;
@@ -280,7 +280,9 @@ fn open(start: Start, load_radius: i32) -> Result<(Sim, Option<Saver>), String> 
             (sim, Some(Saver::new(file, None)))
         }
         Start::Load(file) => worlds::open(&file, load_radius).map(|(sim, saver)| (sim, Some(saver)))?,
-    })
+    };
+    sim.keep_weather();
+    Ok((sim, saver))
 }
 
 /// A server without a game, which others can join by its address, and its password if it has one. While nobody's there,
@@ -345,6 +347,8 @@ struct Connection {
     client: ClientId,
     player: PlayerId,
     news: Sender<News>,
+    /// Whether they don't have all that they need yet.
+    loading: bool,
     teller: Teller,
     /// What the player does that's yet to be done.
     todo: VecDeque<Action>,
@@ -371,6 +375,7 @@ impl Connection {
             client,
             player,
             news,
+            loading: true,
             teller: Teller::default(),
             todo: VecDeque::new(),
             heard: 0,
@@ -417,16 +422,38 @@ impl Connection {
         }
     }
 
+    /// Whether they're to be told nothing yet, as they're still taking in what they need: either enough of it is on its way,
+    /// or all of it.
+    fn takes_in(&self, sim: &Sim) -> bool {
+        self.loading && self.unseen() > 0 && (self.unseen() >= LOADS_AHEAD || self.teller.has_all(sim))
+    }
+
+    /// Whether they're yet to take in all that's around them. Here, all of it is shared, and shown as it comes.
+    fn lacks(&self, sim: &Sim) -> bool {
+        self.client != HERE && (self.unseen() > 0 || !self.teller.has_all(sim))
+    }
+
+    /// How far they are, of 100, if they aren't done with loading.
+    fn load(&self, sim: &Sim) -> Option<u8> {
+        let (has, all) = self.teller.loaded(sim);
+        self.loading.then(|| (99 * has / all.max(1)) as u8)
+    }
+
     /// Returns whether they're still there.
     fn tell(&mut self, sim: &Sim, noises: &[Noise]) -> bool {
+        if self.finished.is_none() && self.takes_in(sim) {
+            return true;
+        }
+        let loading = self.load(sim);
         self.told += 1;
         let most = match self.client {
             HERE => usize::MAX,
+            _ if self.loading => LOADS,
             _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
         let mut news = self.teller.tell(sim, noises.to_vec(), most);
-        news.heard = self.heard;
+        (news.heard, news.loading) = (self.heard, loading);
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
         news.opened = self.opened.take();
@@ -581,6 +608,8 @@ impl Server {
                     self.take_out(i);
                 }
                 self.sim.join(player);
+                // Until they have all that's around them, even if it's loaded here.
+                self.sim.as_player(player, |sim| sim.arriving = true);
                 self.connections.push(Connection::new(client, player, news));
                 self.tell_one(self.connections.len() - 1, &[]);
                 self.log("Someone joined");
@@ -707,6 +736,10 @@ impl Server {
         let connection = &mut self.connections[i];
         let is_there = self.sim.as_player(connection.player, |sim| {
             sim.count_down();
+            if connection.loading && !connection.lacks(sim) {
+                sim.touch_down();
+                connection.loading = sim.arriving;
+            }
             connection.tell(sim, noises)
         });
         if is_there != Some(true) {

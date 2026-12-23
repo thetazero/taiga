@@ -4,7 +4,7 @@
 //! It goes wherever it finds something to eat the soonest, counting the way there and back. So it hunts close to home, and
 //! farther and farther only once there's too little left there. It never goes where it'd get too warm for it.
 
-use super::{FLIES, SEES, WARMEST, fits_in, melts, size};
+use super::{FLIES, HUNTS, WARMEST, fits_in, melts, size};
 use crate::animals::{Animal, Kind, Random};
 use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
 use crate::ecology::{feast, newcomer, would_hunt};
@@ -55,7 +55,7 @@ pub(crate) struct Ground {
 
 /// How long it takes to find one of so many in a square block, in seconds.
 fn search_time(dense: f32) -> f32 {
-    1.0 / (dense * 2.0 * SEES * FLIES * FINDS)
+    1.0 / (dense * 2.0 * HUNTS * FLIES * FINDS)
 }
 
 /// How long it takes to get something from there.
@@ -85,8 +85,9 @@ fn is_cold(from: Flat, ground: &Ground, usual: impl Fn(f32, f32) -> f32) -> bool
 pub(super) struct Forecast(Vec<Weather>);
 
 impl Forecast {
-    pub fn new(seed: u32, time: f64) -> Self {
-        Self((0..24).map(|hour| Weather::new(seed, time + f64::from(hour) * DAY / 24.0)).collect())
+    /// From what it's like now, at this time.
+    pub fn new(now: &Weather, time: f64) -> Self {
+        Self((0..24).map(|hour| now.by(time + f64::from(hour) * DAY / 24.0)).collect())
     }
 
     /// How warm it usually is so many seconds later, by z.
@@ -148,7 +149,7 @@ impl Wilds<'_> {
     }
 }
 
-/// What a dragon does for some time. Returns how much it feeds what it brought home, if it did.
+/// What a dragon does for some time. Returns how many kcal what it brought home is worth, if it did.
 pub(super) fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Option<f32> {
     let home = dragon.lair?.middle().xz();
     let mut left = seconds;
@@ -183,7 +184,7 @@ pub(super) fn live(dragon: &mut Animal, seconds: f64, wilds: &mut Wilds) -> Opti
                 None => (dragon.hunts_at, dragon.until_meal) = (None, 0.0),
             }
         } else if let Some(carcass) = dragon.carcass.take() {
-            *brought.get_or_insert(0.0) += carcass.kind.worth(&carcass.life, carcass.food);
+            *brought.get_or_insert(0.0) += carcass.kind.worth(&carcass.life);
         }
     }
     brought
@@ -327,12 +328,12 @@ pub(super) fn dragon_of(lair: &Lair, food: f32, time: f64) -> Animal {
     dragon
 }
 
-/// One brought home something that feeds this much: its young eat too.
-pub(super) fn bring(all: &mut [Animal], i: usize, feeds: f32) {
+/// One brought home something worth this many kcal: its young eat too.
+pub(super) fn bring(all: &mut [Animal], i: usize, kcal: f32) {
     let life = all[i].life;
     let mut eat: Vec<_> = all.iter_mut().filter(|a| a.kind.shares(&life, &a.life)).collect();
     eat.sort_by(|a, b| a.food.total_cmp(&b.food));
-    feast(Kind::IceDragon, feeds, eat.into_iter().map(|a| &mut a.food));
+    feast(Kind::IceDragon, kcal, eat.into_iter().map(|a| &mut a.food));
 }
 
 #[cfg(test)]
@@ -369,7 +370,7 @@ mod tests {
     #[test]
     fn it_gets_far_south_in_winter_but_not_in_summer() {
         let gets_to_start = |time: f64| {
-            let forecast = Forecast::new(1, time);
+            let forecast = Forecast::new(&Weather::new(1, time), time);
             let ground = Ground { at: at(0.0, 0.0), dense: 1e-3 };
             is_cold(at(0.0, -6000.0), &ground, |after, z| forecast.usual(after, z))
         };
@@ -381,7 +382,7 @@ mod tests {
     fn it_carries_home_what_it_catches_and_eats_it_there() {
         let mut one = dragon(100.0, 0.5, lair(0));
         let prey = Animal::at(Kind::Deer, one.pos + glam::Vec3::X * 1500.0);
-        let forecast = Forecast::new(1, WINTER + 4.0 * DAY);
+        let forecast = Forecast::new(&Weather::new(1, WINTER + 4.0 * DAY), WINTER + 4.0 * DAY);
         let mut real = vec![prey];
         let mut random = Random(1);
         let mut far = 0.0f32;
@@ -399,7 +400,7 @@ mod tests {
             far = far.max(one.pos.distance(lair(0).middle()));
             brought
         });
-        assert!(brought.is_some_and(|feeds| feeds > 0.0) && real.is_empty() && far > 1200.0, "{far}");
+        assert!(brought.is_some_and(|kcal| kcal > 0.0) && real.is_empty() && far > 1200.0, "{far}");
         assert!(one.pos.distance(lair(0).middle()) < 2.0 * THERE && one.carcass.is_none());
     }
 
@@ -487,10 +488,10 @@ mod tests {
         for turn in 0..33 * turns {
             time += TURN;
             if turn % 4 == 0 {
-                regions.pass_step(&regions.next_step(time).work_out());
+                regions.pass_step(&regions.next_step(Weather::new(1, time)).work_out());
             }
             let days = (TURN / DAY) as f32;
-            let forecast = Forecast::new(1, time);
+            let forecast = Forecast::new(&Weather::new(1, time), time);
             for i in 0..all.len() {
                 let mut wilds = Wilds {
                     regions: Some(&mut regions),
@@ -511,9 +512,9 @@ mod tests {
                     lost[0] += 1;
                 }
                 south = south.max(latitude(all[i].pos.z.raw()));
-                if let Some(feeds) = brought {
+                if let Some(kcal) = brought {
                     meals += 1;
-                    bring(&mut all, i, feeds);
+                    bring(&mut all, i, kcal);
                 }
             }
             for d in &mut all {
@@ -528,18 +529,12 @@ mod tests {
                 }
             }
             all.retain(|d| !d.is_dead());
-            let day = crate::climate::day_of_year(time);
             let young = &Kind::IceDragon.species().young;
             for i in 0..all.len() {
                 let id = all[i].life.id;
                 let busy = eggs.iter().any(|e| e.1 == id) || all.iter().any(|d| d.life.mother == id);
                 let may = all[i].life.may_breed(Kind::IceDragon) && which(&lairs, &all[i].lair.unwrap()).is_some();
-                if (day > 19.8 || day < 4.5)
-                    && may
-                    && !busy
-                    && all[i].food > young.fat
-                    && random.next() < young.a_day * days
-                {
+                if may && !busy && all[i].food > young.fat && random.next() < young.a_day * days {
                     all[i].food -= young.costs;
                     eggs.push((time + young.hatches, id));
                 }

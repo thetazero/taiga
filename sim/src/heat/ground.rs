@@ -15,6 +15,7 @@ use crate::hash::HashMap;
 use crate::places::PlaceSet;
 use crate::rivers::HOT;
 use crate::snow::{MAX_COVER, Past, rate, settled};
+use crate::soils::Soils;
 use crate::{Block, DAY, Sim, Weather, World, sun};
 use glam::{IVec2, IVec3, Vec3};
 
@@ -103,6 +104,14 @@ pub(crate) struct Ground {
     until: f64,
 }
 
+impl Ground {
+    /// How warm the topmost of it is, on average.
+    pub fn soil(&self) -> Option<f32> {
+        let count = self.columns.len();
+        (count > 0).then(|| self.columns.iter().map(|c| c.layers[0]).sum::<f32>() / count as f32)
+    }
+}
+
 /// How warm ground is at each depth, where it's dry, and where it's under water. And the layers of snow on it.
 pub(crate) struct PastGround {
     dry: [f32; LAYERS],
@@ -116,6 +125,11 @@ pub(crate) struct PastGround {
 }
 
 impl PastGround {
+    /// How warm the topmost of it was, where it's dry.
+    pub fn soils(&self, time: f64) -> Soils {
+        Soils::from_past(self.history.iter().map(|layers| layers[0]), self.step, time)
+    }
+
     /// How warm it was over a stretch of time, which began and ended so many seconds ago: degrees above freezing, times
     /// seconds, by how deep it is.
     pub fn thaw(&self, began: f64, ended: f64) -> impl Fn(f32) -> f32 + use<> {
@@ -263,6 +277,7 @@ impl World {
             (Column { top: p.y, layers: found.dry.map(|t| t - colder) }, through(under_snow(found.snow)))
         });
         self.grounds.insert(pos, Ground { columns, until: self.time });
+        self.soils.entry(pos).or_insert_with(|| found.soils(self.time));
     }
 
     /// The middle of a chunk, as high as the ground is there.
@@ -275,9 +290,9 @@ impl World {
     pub(super) fn change_ground(&mut self, pos: ChunkPos) {
         let Some(mut ground) = self.grounds.remove(&pos) else { return };
         if (self.time - ground.until).abs() > FORGOTTEN {
-            return self.catch_up_ground(pos, &Past::new(self.seed(), self.time));
+            return self.catch_up_ground(pos, &self.past());
         }
-        let past = Past::since(self.seed(), ground.until, self.time);
+        let past = self.past_since(ground.until);
         let height = self.ground_height(pos);
         let air: Vec<_> = past.weather.iter().map(|w| w.at(height)).map(|here| (here.temperature, here.sun)).collect();
         let over: Vec<_> = (0..)
@@ -304,6 +319,7 @@ impl World {
         });
         ground.until = self.time;
         self.grounds.insert(pos, ground);
+        self.note_soil(pos);
     }
 
     /// Keep track of how warm the ground is in some columns, where it isn't loaded.
@@ -322,7 +338,7 @@ impl World {
             let (top, wet) = (self.land.ground(x, z), self.land.is_wet(x, z));
             let p = IVec3::new(x, top, z).as_vec3();
             let far = if let Some(mut far) = before.remove(&at) {
-                let since = || Past::since(self.seed(), far.until, self.time);
+                let since = || self.past_since(far.until);
                 let past = pasts.entry(far.until.to_bits()).or_insert_with(since);
                 far.column.move_top(top);
                 for here in past.weather.iter().map(|w| w.at(p)).filter(|_| !wet) {
@@ -331,7 +347,7 @@ impl World {
                 }
                 Far { until: self.time, ..far }
             } else {
-                let past = all_past.get_or_insert_with(|| Past::new(self.seed(), self.time));
+                let past = all_past.get_or_insert_with(|| self.past());
                 let PastGround { dry, wet: under_water, snow, .. } = past.ground(p, wet);
                 let column = Column { top, layers: if wet { under_water } else { dry } };
                 Far { column, snow, until: self.time }

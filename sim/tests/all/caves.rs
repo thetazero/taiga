@@ -40,7 +40,9 @@ fn snow_in_cave_mouths() {
                 if at(&sim, p).is_thin_snow() || at(&sim, p).is_snow() {
                     blown_in += 1;
                     let under = at(&sim, p - IVec3::Y);
-                    assert!(under.is_solid(), "{p} floats on {under:?}");
+                    // Or what's under it stands in snow up to there.
+                    let is_full = sim.world.buried(p - IVec3::Y) == 8;
+                    assert!(under.is_solid() || is_full, "{p} floats on {under:?}");
                 }
             }
             assert!(!at(&sim, IVec3::new(x, hollow.ceiling, z)).is_solid());

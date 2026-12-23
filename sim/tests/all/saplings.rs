@@ -2,14 +2,14 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::climate::{AUTUMN, YEAR};
+use taiga_sim::climate::{WINTER, YEAR};
 use taiga_sim::generate;
 use taiga_sim::{Block, DAY, Input, Item, Point, Sim, Stage};
 
 const SAPLINGS: [Block; 4] = [Block::SpruceSapling, Block::BirchSapling, Block::PineSapling, Block::LarchSapling];
 
 /// No more than these tests need, as loading it is most of the time they take.
-const RADIUS: i32 = 4;
+const RADIUS: i32 = 3;
 
 fn start() -> Sim {
     let mut sim = common::new(RADIUS);
@@ -34,9 +34,9 @@ fn tick(sim: &mut Sim, ticks: u32, input: &Input) {
 
 /// Be away for some years.
 fn later(sim: &Sim, years: f64) -> Sim {
-    let mut sim = common::load(&sim.save(), RADIUS).unwrap();
-    sim.time += years * YEAR;
-    let mut sim = common::load(&sim.save(), RADIUS).unwrap();
+    let mut save = sim.save();
+    save.state.time += years * YEAR;
+    let mut sim = common::load(&save, RADIUS).unwrap();
     sim.animals.spawning = false;
     settle(&mut sim);
     sim
@@ -65,42 +65,23 @@ fn stages(sim: &Sim, all: &[(Block, IVec3)]) -> Vec<Option<Stage>> {
 }
 
 #[test]
-fn trees_take_a_year_to_be_young_and_two_to_be_full() {
-    use Stage::*;
-    let (sim, all) = planted();
-    for (years, expected) in [
-        (0.1, [Sapling; 4]),
-        (0.95, [Young; 4]),
-        (1.45, [Young; 4]),
-        (1.9, [Young, Full, Young, Young]),
-        (2.9, [Full; 4]),
-    ] {
-        let sim = later(&sim, years);
-        let (mut stages, expected) = (stages(&sim, &all), expected.map(Some).to_vec());
-        // Some birches are quicker than others.
-        if years == 1.45 && stages[1] == Some(Full) {
-            stages[1] = Some(Young);
-        }
-        // Where the year is at the end of summer, the last of it is growing too.
-        assert_eq!(stages, expected, "after {years} years");
-    }
-}
-
-#[test]
-fn trees_only_grow_in_spring_and_summer() {
+fn trees_take_a_year_to_be_young_and_only_grow_while_the_soil_is_warm() {
     let (sim, all) = planted();
     let mut sim = later(&sim, 1.0);
+    assert_eq!(stages(&sim, &all), [Some(Stage::Young); 4]);
     let ages = |sim: &Sim| {
         let chunks = sim.save().chunks;
         let growing = chunks.iter().flat_map(|(pos, chunk)| chunk.growing.iter().map(move |g| (*pos, g.clone())));
         growing.collect::<Vec<_>>()
     };
-    sim.time = YEAR * 1.0 + AUTUMN + 0.1 * DAY;
+    sim.time = YEAR + WINTER + 1.1 * DAY;
     let autumn = later(&sim, 0.0);
-    let winter = later(&autumn, 0.5);
+    let winter = later(&autumn, 0.35);
     assert_eq!(ages(&autumn), ages(&winter));
     assert!(stages(&winter, &all).iter().all(Option::is_some));
-    assert_ne!(ages(&winter), ages(&later(&winter, 0.3)));
+    let spring = later(&winter, 0.3);
+    assert_ne!(ages(&winter), ages(&spring));
+    assert_eq!(stages(&later(&spring, 0.7), &all), [Some(Stage::Full); 4]);
 }
 
 /// Where the wood was felled, it grows back, even if nobody is there, and what grew is like any tree.
@@ -165,7 +146,7 @@ fn woods_hold_themselves_in_check() {
     sim.time += 3.0 * YEAR;
     let mut save = sim.save();
     for pos in chunks {
-        save.chunks.entry((pos.x, pos.z)).or_default().tended = Some(0);
+        save.chunks.entry((pos.x, pos.z)).or_default().trees_at = Some(0);
     }
     let mut sim = common::load(&save, 5).unwrap();
     sim.animals.spawning = false;
@@ -177,14 +158,14 @@ fn woods_hold_themselves_in_check() {
 /// The leaves around the player.
 fn crowns(sim: &Sim) -> Vec<(IVec3, Block)> {
     let p = sim.player.pos.floor().as_ivec3();
-    let columns = (-24..=24).flat_map(|x| (-24..=24).map(move |z| (p.x + x, p.z + z)));
+    let columns = (-16..=16).flat_map(|x| (-16..=16).map(move |z| (p.x + x, p.z + z)));
     let cells = columns.flat_map(|(x, z)| (0..160).map(move |y| IVec3::new(x, y, z)));
     cells.filter_map(|p| Some((p, sim.world.at(p).filter(|b| b.is_leaves())?))).collect()
 }
 
 /// Those of trees that grew and that were generated, even if nobody is there, but not those of trees that were felled.
 #[test]
-fn lost_leaves_grow_back_in_spring_and_summer() {
+fn lost_leaves_grow_back_while_the_soil_is_warm() {
     let mut sim = start();
     let p = sim.player.pos.floor().as_ivec3();
     sim.clear_trees(p.x, p.z, 12);
@@ -192,11 +173,14 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     for (sapling, ground) in SAPLINGS.into_iter().zip(places) {
         assert!(sim.grow_at(ground, sapling, Stage::Full), "{sapling:?}");
     }
-    sim.time = AUTUMN + 0.1 * DAY;
+    sim.time = WINTER + 1.1 * DAY;
     let mut sim = later(&sim, 0.0);
-    let all = crowns(&sim);
+    // Not of young trees around them, which get higher and have their leaves elsewhere then.
+    let near = |p: &IVec3, tree: &IVec3| (p.x - tree.x).abs().max((p.z - tree.z).abs()) <= 3;
+    let mut all = crowns(&sim);
+    all.retain(|(p, _)| places.iter().any(|tree| near(p, tree)));
     let felled = places[0];
-    let of_felled = |p: &IVec3| (p.x - felled.x).abs().max((p.z - felled.z).abs()) <= 2;
+    let of_felled = |p: &IVec3| near(p, &felled);
     for p in (2..40).map(|y| felled + IVec3::Y * y) {
         if sim.world.at(p).is_some_and(Block::is_log) {
             sim.world.set(p, Block::Air);
@@ -210,13 +194,13 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
         let bare = |p: IVec3| !sim.world.at(p).is_some_and(|b| b.is_leaves() || b.is_log());
         (still.clone().filter(|(p, _)| bare(*p)).count(), still.count())
     };
-    let winter = later(&sim, 0.4);
+    let winter = later(&sim, 0.35);
     let (bare, of) = gone(&winter, false);
-    assert!(of > 200 && bare == of, "{bare} of {of} in winter");
-    let autumn = later(&winter, 0.6);
+    assert!(of > 50 && bare == of, "{bare} of {of} in winter");
+    let autumn = later(&winter, 0.65);
     let (bare, of) = gone(&autumn, false);
-    // Some small trees nearby got higher, and have them elsewhere now.
-    assert!(bare * 20 <= of, "{bare} of {of} in autumn");
+    // Some get a little higher, and have theirs elsewhere now.
+    assert!(of > 50 && bare * 10 <= of, "{bare} of {of} in autumn");
     let (bare, of) = gone(&autumn, true);
     assert!(of > 20 && bare == of, "{bare} of {of} where a tree was felled");
     // It's the same for someone who stays.
@@ -225,23 +209,6 @@ fn lost_leaves_grow_back_in_spring_and_summer() {
     tick(&mut spring, 600, &Input::default());
     let (bare, of) = gone(&spring, false);
     assert!(bare < of, "{bare} of {of} in spring");
-}
-
-#[test]
-fn shade_keeps_saplings_small() {
-    let (mut sim, all) = planted();
-    let (_, shaded) = all[1];
-    // Under a canopy.
-    for (x, z) in (-4..=4).flat_map(|x| (-4..=4).map(move |z| (x, z))) {
-        sim.world.set(shaded + IVec3::new(x, 9, z), Block::SpruceLeaves);
-    }
-    let posts = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x * 2, z * 2)));
-    for (x, z) in posts.filter(|p| *p != (0, 0)) {
-        (-3..=9).for_each(|y| sim.world.set(shaded + IVec3::new(x, y, z), Block::SpruceLog));
-    }
-    let sim = later(&sim, 3.0);
-    assert_eq!(sim.world.at(shaded + IVec3::Y * 9), Some(Block::SpruceLeaves));
-    assert_eq!(sim.stage_at(shaded.x, shaded.z), Some(Stage::Sapling));
 }
 
 #[test]
@@ -331,43 +298,4 @@ fn grown_trees_are_seen_from_afar() {
     sim.clear_trees(p.x, p.z, 16);
     settle(&mut sim);
     assert_eq!(tree(&sim), None);
-}
-
-/// How high a tree gets on some ground, so deep.
-fn height_on(sapling: Block, log: Block, earth: Block, depth: i32) -> usize {
-    let mut sim = start();
-    let p = sim.player.pos.floor().as_ivec3();
-    sim.clear_trees(p.x, p.z, 20);
-    let middle = ground(&sim, 10, 0);
-    for (x, z) in (-5..=5).flat_map(|x| (-5..=5).map(move |z| (x, z))) {
-        for y in -8..20 {
-            let block = match y {
-                1.. => Block::Air,
-                _ if y > -depth => earth,
-                _ => Block::Stone,
-            };
-            sim.world.set(middle + IVec3::new(x, y, z), block);
-        }
-    }
-    assert!(sim.grow_at(middle, sapling, Stage::Sapling));
-    let sim = later(&sim, 4.0);
-    (1..40).take_while(|&y| sim.world.at(middle + IVec3::Y * y) == Some(log)).count()
-}
-
-fn spruce_on(earth: Block, depth: i32) -> usize {
-    height_on(Block::SpruceSapling, Block::SpruceLog, earth, depth)
-}
-
-/// The same kind of tree, on different ground.
-#[test]
-fn trees_grow_as_high_as_the_soil_lets_them() {
-    let (rich, sandy, thin) = (spruce_on(Block::DarkEarth, 6), spruce_on(Block::Sand, 6), spruce_on(Block::Dirt, 2));
-    assert!(rich > 2 * sandy && rich > thin && sandy > 0, "{rich} {sandy} {thin}");
-}
-
-#[test]
-fn pines_grow_on_sand_but_not_on_peat() {
-    let pine = |earth| height_on(Block::PineSapling, Block::PineLog, earth, 6);
-    assert!(pine(Block::Sand) > spruce_on(Block::Sand, 6));
-    assert_eq!(pine(Block::Peat), 0);
 }

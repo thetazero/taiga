@@ -195,14 +195,22 @@ blocks! {
     DyingCampfire = "dying campfire",
     Coals = "coals",
     DyingCoals = "dying coals",
-    /// Bushes of each `Berry`, in order: without berries, as when they're picked or in winter, and with. The first is also
-    /// the item, to plant.
+    /// Bushes of each `Berry`, in order: one in each state of `Bush`. The first is also the item, to plant.
+    YoungBlueberryBush = "young blueberry bush",
     BlueberryBush = "blueberry bush",
     RipeBlueberryBush = "ripe blueberry bush",
+    UnhealthyBlueberryBush = "unhealthy blueberry bush",
+    DeadBlueberryBush = "dead blueberry bush",
+    YoungLingonberryBush = "young lingonberry bush",
     LingonberryBush = "lingonberry bush",
     RipeLingonberryBush = "ripe lingonberry bush",
+    UnhealthyLingonberryBush = "unhealthy lingonberry bush",
+    DeadLingonberryBush = "dead lingonberry bush",
+    YoungRaspberryBush = "young raspberry bush",
     RaspberryBush = "raspberry bush",
     RipeRaspberryBush = "ripe raspberry bush",
+    UnhealthyRaspberryBush = "unhealthy raspberry bush",
+    DeadRaspberryBush = "dead raspberry bush",
     Mushroom = "mushroom",
     /// Low, without any berries yet.
     Shrub = "low shrub",
@@ -223,7 +231,7 @@ blocks! {
     /// `Item::Stick`.
     LoneRock = "lone rock",
     LoneStick = "lone stick",
-    /// Less than a full block of snow. In order, as are those of packed snow.
+    /// Less than a full block of snow, in order.
     Snow1 = "snow layer",
     Snow2 = "2 snow layers",
     Snow3 = "3 snow layers",
@@ -231,14 +239,7 @@ blocks! {
     Snow5 = "5 snow layers",
     Snow6 = "6 snow layers",
     Snow7 = "7 snow layers",
-    Packed1 = "1 packed snow layers",
-    Packed2 = "2 packed snow layers",
-    Packed3 = "3 packed snow layers",
-    Packed4 = "4 packed snow layers",
-    Packed5 = "5 packed snow layers",
-    Packed6 = "6 packed snow layers",
-    Packed7 = "7 packed snow layers",
-    /// Trodden, or built with.
+    /// To build with.
     PackedSnow = "packed snow",
     /// Stages of growth, in order. The last two are two blocks high.
     TallGrass1 = "sprouting grass",
@@ -1083,27 +1084,6 @@ impl Block {
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        // From before there were kinds of berries.
-        let name = match name {
-            "berry bush" => Block::RipeBlueberryBush.name(),
-            "bare bush" => Block::BlueberryBush.name(),
-            // And of rails.
-            "rails" => Block::Rails.name(),
-            "rails along x" => Block::RailsX.name(),
-            // And of planks, and what's made of them.
-            "planks" => Block::Planks.name(),
-            "stairs" => Block::Stairs.name(),
-            "slab" => Block::Slab.name(),
-            "fence" => Block::Fence.name(),
-            "fence gate" => Block::Gate.name(),
-            "door" => Block::Door.name(),
-            "crate" => Block::Crate.name(),
-            "chest" => Block::Chest.name(),
-            "rawhide window" => Block::Window.name(),
-            "rack" => Block::Rack.name(),
-            "ladder" => Block::Ladder.name(),
-            _ => name,
-        };
         Self::ALL.iter().copied().find(|b| b.name() == name)
     }
 
@@ -1148,22 +1128,21 @@ impl Block {
         matches!(self, Block::SmallSpring | Block::Spring | Block::LargeSpring | Block::HotSpring)
     }
 
-    /// How many layers of snow it is, 1 to 8, and whether they're packed.
+    /// How many layers of snow it is, 1 to 8, and whether it's packed, which only full blocks are.
     pub fn snow(self) -> Option<(u8, bool)> {
-        if self == Block::Snow {
-            return Some((8, false));
+        match self {
+            Block::Snow => Some((8, false)),
+            Block::PackedSnow => Some((8, true)),
+            _ => Some((self.nth(Block::Snow1, Block::Snow7)? + 1, false)),
         }
-        let loose = self.nth(Block::Snow1, Block::Snow7).map(|n| (n + 1, false));
-        loose.or_else(|| Some((self.nth(Block::Packed1, Block::PackedSnow)? + 1, true)))
     }
 
-    /// The block that's this many layers of snow: none is air.
-    pub fn of_snow(layers: u8, packed: bool) -> Self {
-        let first = if packed { Block::Packed1 } else { Block::Snow1 };
+    /// The block that's this many layers of loose snow: none is air.
+    pub fn of_snow(layers: u8) -> Self {
         match layers {
             0 => Block::Air,
-            8 if !packed => Block::Snow,
-            n => first.plus(n - 1),
+            8 => Block::Snow,
+            n => Block::Snow1.plus(n - 1),
         }
     }
 
@@ -1178,7 +1157,7 @@ impl Block {
 
     /// Less than a full block of it.
     pub fn is_thin_snow(self) -> bool {
-        self.nth(Block::Snow1, Block::Packed7).is_some()
+        self.nth(Block::Snow1, Block::Snow7).is_some()
     }
 
     /// How much of its cell a bed, snow or layers of ice fill, from the bottom, to the eye. For anything else, see
@@ -1200,7 +1179,7 @@ impl Block {
     /// The same, sinking this many more layers into loose snow.
     pub(crate) fn standing_height_with(self, sinks: u8) -> f32 {
         match self.lying_snow() {
-            Some((layers, false)) if layers < 8 => f32::from(trodden(layers, sinks)) / 8.0,
+            Some((layers, false)) if layers < 8 => f32::from(sunk(layers, sinks)) / 8.0,
             Some((8, false)) => f32::from(8 - sinks.min(7)) / 8.0,
             Some((layers, _)) => f32::from(layers) / 8.0,
             None if self.is_fence() => 1.5,
@@ -1532,6 +1511,11 @@ impl Block {
         matches!(self, Block::Grass | Block::LushGrass)
     }
 
+    /// Whether it's what mushrooms grow on.
+    pub(crate) fn is_forest_floor(self) -> bool {
+        matches!(self, Block::Needles | Block::Moss | Block::Lichen)
+    }
+
     /// Whether it's dirt from a burrow.
     pub fn is_dug_out(self) -> bool {
         matches!(self, Block::Mound | Block::LooseDirt)
@@ -1626,14 +1610,14 @@ impl Block {
             || self.glow() != other.glow()
     }
 
-    /// Whether grass and trees don't grow under it, for want of daylight.
-    pub(crate) fn shades(self) -> bool {
-        self.is_solid() && !self.is_leaves() && self != Block::Glass
-    }
-
-    /// Whether enough daylight gets through for crops: through leaves and snow, but not through a roof.
-    pub(crate) fn lets_daylight_by(self) -> bool {
-        !(self.is_opaque() || self.is_cut() || self.is_shut_trapdoor()) || self.is_snow()
+    /// Whether daylight gets through from above, for plants and the sun's heat, and how it looks. It does through leaves, but not
+    /// through a whole block of snow.
+    #[inline]
+    pub fn lets_daylight_by(self) -> bool {
+        // It's asked all the time.
+        static LETS: LazyLock<Table<bool>> =
+            LazyLock::new(|| Block::table(|b| !b.blocks_light() || b.is_leaves() || b.in_spruce() == Block::Window));
+        LETS[self as usize]
     }
 
     /// Whether it's made of bricks, in any shape.
@@ -1664,9 +1648,31 @@ impl Block {
     }
 }
 
-/// How many layers are left of loose ones that were walked on by someone who sinks this many deeper than usual.
-pub fn trodden(layers: u8, sinks: u8) -> u8 {
+/// How many layers of loose snow are under the feet of someone who sinks this many deeper than usual.
+pub fn sunk(layers: u8, sinks: u8) -> u8 {
     (layers - (layers / 2).min(3)).saturating_sub(sinks).max(1)
+}
+
+impl Block {
+    pub(crate) fn is_ground(self) -> bool {
+        use Block::*;
+        matches!(self, Gravel | Clay) || self.is_tilled() || self.is_rock() || self.is_spring() || self.is_soft_ground()
+    }
+
+    /// What animals and time turn into each other.
+    pub(crate) fn is_soft_ground(self) -> bool {
+        use Block::*;
+        (self.earth().is_some() && !self.is_tilled()) || matches!(self, BogMoss | Peat | Mud)
+    }
+
+    /// Whether it comes and goes without the player.
+    pub(crate) fn is_wild(self) -> bool {
+        (self == Block::Air || self.is_water() || self.is_frozen())
+            || (self.lying_snow().is_some() && self != Block::PackedSnow)
+            || (self.is_plant() && !self.is_crop() && self.lone().is_none())
+            || self.is_dug_out()
+            || matches!(self, Block::Lodge | Block::Branches | Block::Stump)
+    }
 }
 
 #[cfg(test)]
@@ -1674,8 +1680,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn planks_from_before_there_were_kinds_are_of_spruce() {
-        assert_eq!(Block::named("planks"), Some(Block::Planks));
+    fn daylight_gets_by_what_is_clear_or_thin_and_not_through_roofs() {
+        let clear = [Block::Glass, Block::Window, Block::Ice, Block::IceBlock, Block::SpruceLeaves, Block::Snow7];
+        let thin = [Block::Air, Block::Fence, Block::Crate, Block::OpenTrapdoor];
+        assert!(clear.iter().chain(&thin).all(|b| b.lets_daylight_by()));
+        let roofs = [Block::Planks, Block::Thatch, Block::Snow, Block::PackedSnow];
+        assert!(!roofs.iter().any(|b| b.lets_daylight_by()));
+        assert!(!Block::ALL.iter().any(|b| (b.is_cut() || b.is_shut_trapdoor()) && b.lets_daylight_by()));
     }
 
     #[test]

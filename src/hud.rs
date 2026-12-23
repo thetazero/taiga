@@ -2,6 +2,7 @@
 
 use crate::book::Book;
 use crate::clicks::Clicks;
+use crate::command::Command;
 use crate::figure;
 use crate::map::{self, Map};
 use crate::menu::{Menu, Page};
@@ -43,6 +44,7 @@ pub enum Screen {
     Inventory(Open),
     Map(Map),
     Naming(Naming),
+    Command(Command),
 }
 
 /// What a tame animal is about to be called.
@@ -328,6 +330,7 @@ pub fn paint(
     match screen {
         Screen::Playing | Screen::Map(_) => {}
         Screen::Naming(naming) => naming.paint(&mut ui),
+        Screen::Command(command) => command.paint(&mut ui),
         Screen::Menu(menu) => menu.paint(&mut ui),
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
     }

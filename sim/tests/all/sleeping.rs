@@ -1,4 +1,4 @@
-use crate::common::{self, clear_year, fetch};
+use crate::common::{self, clear_year, fetch, hold};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::{Animal, Block, DAY, Input, Item, Point, RECIPES, Sim};
@@ -57,8 +57,18 @@ fn lie_down(sim: &mut Sim) {
     sim.tick(&Input::default());
 }
 
+/// Go to bed, and get up again.
+fn sleep_a_little(sim: &mut Sim) {
+    lie_down(sim);
+    assert!(sim.sleep.is_some());
+    sim.tick(&Input::default());
+    sim.tick(&USE);
+    sim.tick(&Input::default());
+    assert!(sim.sleep.is_none());
+}
+
 fn beds(sim: &Sim) -> usize {
-    sim.world.changes().filter(|(_, b)| b.bed().is_some()).count()
+    sim.world.find(|b| b.bed().is_some()).len()
 }
 
 /// Until they wake up. Returns for how many hours they slept.
@@ -73,7 +83,7 @@ fn sleep(sim: &mut Sim) -> f64 {
 
 #[test]
 fn a_bed_is_placed_and_taken_whole() {
-    let (mut sim, _) = cabin(12.0);
+    let (mut sim, feet) = cabin(12.0);
     make_bed(&mut sim);
     assert_eq!(beds(&sim), 2);
     let loaded = common::load(&sim.save(), 3).unwrap();
@@ -84,14 +94,9 @@ fn a_bed_is_placed_and_taken_whole() {
     }
     fetch(&mut sim);
     assert_eq!((beds(&sim), sim.inventory.count(BED)), (0, 1));
-}
-
-#[test]
-fn a_bed_needs_room_for_both_halves() {
-    let (mut sim, feet) = cabin(12.0);
+    // It needs room for both halves.
     sim.world.set(feet + IVec3::new(0, 0, 2), Block::Planks);
-    sim.inventory.add(BED, 1);
-    look(&mut sim, 0.9);
+    hold(&mut sim, BED);
     sim.tick(&USE);
     assert_eq!((beds(&sim), sim.inventory.count(BED)), (0, 1));
 }
@@ -111,28 +116,7 @@ fn sleeping_lasts_until_morning_and_uses_up_fuel_and_food() {
 }
 
 #[test]
-fn nobody_sleeps_by_day() {
-    let (mut sim, _) = cabin(12.0);
-    make_bed(&mut sim);
-    lie_down(&mut sim);
-    assert!(sim.sleep.is_none());
-}
-
-#[test]
-fn the_cold_wakes_before_it_kills() {
-    let (mut sim, feet) = cabin(21.0);
-    sim.time += 10.0 * DAY;
-    light_fire(&mut sim, feet + IVec3::new(3, 0, 3), 20.0);
-    make_bed(&mut sim);
-    lie_down(&mut sim);
-    assert!(sleep(&mut sim) < 8.0);
-    assert!(sim.vitals.warmth < 30.0 && sim.vitals.health == 100.0, "{:?}", sim.vitals);
-    lie_down(&mut sim);
-    assert!(sim.sleep.is_none(), "they went on sleeping, in the cold");
-}
-
-#[test]
-fn hunger_and_wolves_wake() {
+fn hunger_wolves_and_cold_wake() {
     let (mut sim, feet) = cabin(21.0);
     light_fire(&mut sim, feet + IVec3::new(3, 0, 3), 900.0);
     make_bed(&mut sim);
@@ -149,6 +133,16 @@ fn hunger_and_wolves_wake() {
     sim.animals.all.push(Animal::at(Kind::Wolf, feet.as_vec3() + Vec3::new(2.5, 0.0, 0.5)));
     assert!(sleep(&mut sim) < 1.0);
     assert!(sim.since_hurt < 0.1 && sim.death.is_none());
+
+    // Cold does before it hurts, and then keeps them up.
+    sim.animals.all.clear();
+    sim.time += 10.0 * DAY;
+    (sim.vitals.health, sim.vitals.warmth) = (100.0, 35.0);
+    lie_down(&mut sim);
+    assert!(sleep(&mut sim) < 8.0);
+    assert!((25.0..30.0).contains(&sim.vitals.warmth) && sim.vitals.health == 100.0, "{:?}", sim.vitals);
+    lie_down(&mut sim);
+    assert!(sim.sleep.is_none(), "they went on sleeping, in the cold");
 }
 
 #[test]
@@ -241,8 +235,10 @@ fn go_far_away(sim: &mut Sim, corner: IVec3) {
 
 #[test]
 fn you_respawn_by_your_bed() {
-    let (mut sim, corner) = cabin(12.0);
+    let (mut sim, corner) = cabin(23.0);
     make_bed(&mut sim);
+    assert_eq!(sim.bed(), None, "nobody has slept in it");
+    sleep_a_little(&mut sim);
     go_far_away(&mut sim, corner);
     let mut sim = common::load(&sim.save(), 3).unwrap();
     sim.animals.spawning = false;
@@ -259,40 +255,36 @@ fn you_respawn_by_your_bed() {
 }
 
 #[test]
-fn saves_from_before_beds_were_remembered_still_have_one() {
-    let (mut sim, corner) = cabin(12.0);
+fn the_last_bed_slept_in_is_yours() {
+    let (mut sim, corner) = cabin(23.0);
     make_bed(&mut sim);
-    go_far_away(&mut sim, corner);
-    let mut save = sim.save();
-    save.state.bed = None;
-    let mut sim = common::load(&save, 3).unwrap();
-    die(&mut sim);
-    assert!(is_inside(&sim, corner), "{} isn't by {corner}", sim.player.pos);
-}
-
-#[test]
-fn the_last_bed_used_is_yours() {
-    let (mut sim, corner) = cabin(12.0);
-    make_bed(&mut sim);
+    sleep_a_little(&mut sim);
     let other = corner + IVec3::new(3, 0, 1);
     sim.world.set(other, Block::BedSouth);
     sim.world.set(other + IVec3::Z, Block::BedHeadSouth);
     sim.player.pos = Point::from(corner.as_vec3() + Vec3::new(3.5, 0.001, 0.5));
+    // By day they can't sleep in it, so it isn't theirs.
+    let night = sim.time;
+    sim.time = clear_year(&sim) + 0.5 * DAY;
     lie_down(&mut sim);
+    assert!(sim.sleep.is_none() && sim.bed() != Some(other + IVec3::Z));
+    sim.time = night;
+    sleep_a_little(&mut sim);
+    assert_eq!(sim.bed(), Some(other + IVec3::Z));
     die(&mut sim);
     let x = sim.player.pos.x - corner.x;
     assert!(x >= 2.0, "{x}");
-    // It's gone, so the other one.
+    // It's gone, and the other one isn't theirs any more.
     sim.world.set(other, Block::Air);
-    die(&mut sim);
-    let x = sim.player.pos.x - corner.x;
-    assert!(x < 2.0, "{x}");
+    sim.tick(&Input::default());
+    assert_eq!((sim.bed(), beds(&sim)), (None, 2));
 }
 
 #[test]
 fn without_a_bed_you_respawn_near_where_you_started() {
-    let (mut sim, corner) = cabin(12.0);
+    let (mut sim, corner) = cabin(23.0);
     make_bed(&mut sim);
+    sleep_a_little(&mut sim);
     sim.world.set(corner + IVec3::Z, Block::Air);
     assert_eq!(beds(&sim), 0);
     go_far_away(&mut sim, corner);

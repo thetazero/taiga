@@ -5,7 +5,7 @@ use crate::generate::Tree;
 use crate::noise::{hash, place_hash, place_hash01};
 use crate::players::chunks_from;
 use crate::torus::settle_chunk;
-use crate::{Block, ChunkPos, DAY, Flat, Sim, TICK, TICK_RATE, Weather, World};
+use crate::{Block, ChunkPos, DAY, Flat, Sim, TICK, TICK_RATE, World};
 use glam::{IVec2, IVec3};
 
 /// How far from players sticks fall, in chunks, squared.
@@ -127,7 +127,7 @@ impl Sim {
             }
             let at = column_in(seed, tick, pos);
             let there = Flat::new(at.x as f32, at.y as f32).with_y(0.0);
-            let before = Weather::new(seed, self.time - AFTER_STORM);
+            let before = self.world.weather_at(self.time - AFTER_STORM);
             let storm = self.weather().at(there).storm.max(before.at(there).storm);
             if let Some(p) = self.world.under_tree(at.x, at.y)
                 && !self.world.has_sticks_near(p)

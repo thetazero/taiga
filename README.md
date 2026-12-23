@@ -24,9 +24,7 @@ Your worlds, a file each in `saves`, your settings and who you are are in one fo
 | Mac | `~/Library/Application Support/taiga` |
 | Linux | `~/.local/share/taiga` |
 
-Up to 0.5.0, they were next to the game. They're copied from there when you start a later version, if it's unpacked in the same place as the earlier one, or that one is in your `Downloads`. The earlier ones stay as they are.
-
-If a world was last played on another release, the game asks before opening it, and first keeps a copy of it as it was in `saves/before`. To go back to that one, move it, and the `.json` file next to it, up into `saves`, and play it on the release it's from.
+If a world was last played on another release, the game asks before opening it, and first keeps a copy of it as it was in `saves/before`. To go back to that one, move it, and the `.json` file next to it, up into `saves`, and play it on the release it's from. A world from a release that's too old can't be opened: the game says so, and leaves its file as it is.
 
 A new world can be hardcore, where whoever dies is out for 10 minutes, and have cheats on, which let you leave your body behind and fly around with V. Both are off unless you turn them on. To change them later, edit the small file next to the world in that folder, like `saves/World 1.json`, and load the world again:
 
@@ -66,7 +64,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | Mouse | Look |
 | W A S D | Walk |
 | Left Shift | Run |
-| Ctrl | Crouch: go slowly, not over edges, and into gaps 1.5 blocks tall |
+| Ctrl | Crouch: go slowly, not over edges, and into gaps 1.5 blocks tall. In water, dive |
 | Space | Jump, or swim up |
 | Left mouse button | Dig or hit, held down. With a spear or a bow, hold to aim and let go |
 | Right mouse button | Use or place what's in hand, or use what you look at. Hold to eat. With nothing in hand to use, name a tame animal |
@@ -75,7 +73,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | E | Inventory and crafting. Click a thing and then a slot, or drag it, to move it; or point at it and press 1 to 0. Shift-click a thing to move it to or from the hotbar at once. Click outside to throw it, or with the right button, one of it. Click a recipe to make it, or Shift-click to make as many as you can. The check mark hides those you can't make |
 | F | Swap what's in the two hands. In the inventory, put what's pointed at in the off-hand |
 | Q | Throw one of what's in hand, or with Ctrl, all of it |
-| M | Map. Click to place a waypoint, or on one to edit it: type a name, choose an icon, or remove it. Enter or a click elsewhere when done. Click on a skull to remove it. Drag to look around, and scroll to zoom |
+| M | Map, with where the other players are: blue arrows with their names, at its edge if they're farther away. Click to place a waypoint, or on one to edit it: type a name, choose an icon, or remove it. Enter or a click elsewhere when done. Click on a skull to remove it. Drag to look around, and scroll to zoom |
 | T | Thermal vision, on or off |
 | R | Flow view of water, on or off |
 | G | Stress view, on or off: blocks with something under them are gray, and those that reach out sideways go from green to yellow to orange, and are red if they fall |

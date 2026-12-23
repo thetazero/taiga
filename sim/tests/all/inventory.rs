@@ -37,17 +37,24 @@ fn the_hotbar_is_what_can_be_held() {
 }
 
 #[test]
-fn saving_keeps_slots() {
+fn saving_keeps_slots_and_wear() {
     let mut sim = common::new(1);
     sim.inventory.add(Item::Stick, 3);
     sim.inventory.add(CLAY, 200);
     sim.inventory.swap(0, 25);
     sim.inventory.swap(1, 9);
     sim.inventory.select(9);
+    sim.inventory.add(Item::Hatchet, 2);
+    sim.inventory.set_worn_in(1, 45);
     let save = sim.save();
     let loaded = common::load(&save, 1).unwrap().inventory;
     assert_eq!(loaded.slots(), sim.inventory.slots());
     assert_eq!(loaded.held(), Some(CLAY));
+    assert_eq!([0, 1].map(|i| loaded.condition_in(i)), [Some(1.0), Some(0.5)]);
+    // One thrown is the one in hand, even if all are meant.
+    sim.inventory.select(1);
+    sim.throw(true);
+    assert_eq!((sim.inventory.count(Item::Hatchet), sim.inventory.held(), sim.drops.len()), (1, None, 1));
 }
 
 #[test]
@@ -91,16 +98,6 @@ fn tools_do_not_stack() {
     inventory.swap(1, 20);
     assert_eq!([0, 2, 20].map(|i| inventory.condition_in(i)), [Some(1.0), None, Some(0.5)]);
     assert!(inventory.take(Item::Hatchet, 2) && inventory.count(Item::Hatchet) == 0);
-
-    let mut sim = common::new(1);
-    sim.inventory.add(Item::Hatchet, 3);
-    sim.inventory.select(2);
-    sim.inventory.wear(Item::Hatchet, 45);
-    let loaded = common::load(&sim.save(), 1).unwrap().inventory;
-    assert_eq!([0, 1, 2].map(|i| loaded.condition_in(i)), [Some(1.0), Some(1.0), Some(0.5)]);
-    // One thrown is the one in hand, even if all are meant.
-    sim.throw(true);
-    assert_eq!((sim.inventory.count(Item::Hatchet), sim.inventory.held(), sim.drops.len()), (2, None, 1));
 }
 
 #[test]
@@ -131,19 +128,6 @@ fn what_the_cursor_holds_is_never_lost() {
         sim.tick(&taiga_sim::Input::default());
     }
     assert_eq!(sim.inventory.condition(Item::Hatchet), Some(0.5));
-}
-
-#[test]
-fn only_the_stack_is_thrown() {
-    let mut sim = common::new(1);
-    sim.inventory.add(Item::Stick, 8);
-    sim.inventory.lift(0, true);
-    sim.inventory.put_down(20, false);
-    sim.throw_from(20, false);
-    assert_eq!((sim.inventory.slots()[20], sim.inventory.slots()[0]), (Some((Item::Stick, 3)), Some((Item::Stick, 4))));
-    sim.throw_from(20, true);
-    assert_eq!((sim.inventory.slots()[20], sim.inventory.count(Item::Stick)), (None, 4));
-    assert_eq!(sim.drops.iter().map(|d| d.batch.count).sum::<u32>(), 4);
 }
 
 #[test]

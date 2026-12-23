@@ -3,6 +3,7 @@
 
 pub mod action;
 mod air;
+pub mod alone;
 pub mod animals;
 pub mod areas;
 pub mod background;
@@ -24,6 +25,7 @@ mod carcasses;
 mod cave_life;
 pub mod caves;
 mod chairs;
+pub mod changes;
 pub mod character;
 pub mod charcoal;
 pub mod chests;
@@ -34,9 +36,10 @@ pub mod climate;
 mod coal;
 mod cold;
 pub mod copper;
-mod courses;
+pub mod cover;
 pub mod craters;
 pub mod crops;
+mod currents;
 pub mod depths;
 mod digging;
 mod doze;
@@ -46,6 +49,7 @@ mod drops;
 pub mod ecology;
 pub mod engines;
 mod feeding;
+pub mod fires;
 mod fish;
 pub mod fishing;
 mod flaps;
@@ -62,7 +66,6 @@ pub mod hash;
 pub mod heading;
 pub mod heat;
 mod herding;
-pub mod house;
 pub mod ice;
 pub mod iron;
 pub mod item;
@@ -89,6 +92,7 @@ pub mod noise;
 pub mod overview;
 mod paths;
 pub mod places;
+pub mod plants;
 pub mod player;
 pub mod players;
 pub mod point;
@@ -103,24 +107,29 @@ pub mod rock;
 pub mod rules;
 pub mod saplings;
 pub mod save;
+pub mod schematic;
 mod senses;
 pub mod server;
 pub mod shape;
+mod skies;
 pub mod sleds;
 mod sleep;
 mod slides;
 mod small;
 pub mod snow;
 mod soil;
+mod soils;
 pub mod songs;
 pub mod sound;
 mod spear;
 pub mod species;
 pub mod spiders;
+mod standoff;
 mod store;
 pub mod stress;
 pub mod sun;
 pub mod tables;
+pub mod tally;
 mod tame;
 mod terrain;
 pub mod torches;
@@ -137,6 +146,7 @@ pub mod walker;
 pub mod water;
 mod waypoints;
 pub mod ways;
+mod wild;
 pub mod wind;
 mod wire;
 pub mod wood;
@@ -153,12 +163,11 @@ pub use chests::{CHEST_HOLDS, CHEST_SLOTS, Chest, OpenChest};
 pub use chunk::{Chunk, ChunkPos};
 pub use client::Client;
 pub use climate::{Forced, Season, Weather};
-pub use crops::{Berry, Crop, Sown};
+pub use crops::{Berry, Bush, Crop, Sown};
 pub use drops::Drop;
 pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
-pub use house::{House, Spot};
 pub use item::{
     ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
     LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
@@ -177,7 +186,7 @@ pub use players::{Crowd, Person, PlayerId, Someone, UNNAMED};
 pub use point::{Flat, Point};
 pub use rules::Rules;
 pub use saplings::Stage;
-pub use save::{Save, Snapshot};
+pub use save::{Save, Schematic, Snapshot};
 pub use sleds::Sled;
 pub use sleep::{Sleep, sleep_eye};
 pub use sound::{Material, Noise, Sound};
@@ -219,7 +228,7 @@ pub const FLAT_SIDES: [IVec3; 4] = [IVec3::X, IVec3::NEG_X, IVec3::Z, IVec3::NEG
 /// The middle of the player's body, from their feet.
 const BODY: glam::Vec3 = glam::Vec3::new(0.0, 0.9, 0.0);
 
-/// What's somewhere in the world, like fires and crates, has to be moved along with houses in `house.rs`.
+/// What's somewhere in the world, like fires and crates, has to come along with schematics, in `schematic.rs`.
 pub struct Sim {
     pub world: World,
     /// Whose turn it is. What's their own is here: see `players`.
@@ -317,8 +326,6 @@ pub struct Sim {
     pub waypoints: Vec<Waypoint>,
     /// Where the player died, along x and z.
     pub deaths: Vec<IVec2>,
-    /// The loose snow under the player's feet.
-    treading: Option<IVec3>,
     /// What the player did since the last tick, what they did in the last of those steps, and what that all comes to for
     /// this tick.
     steps: Vec<players::Step>,
@@ -334,6 +341,8 @@ pub struct Sim {
     moves: u64,
     /// Where those took them, and how fast they were then.
     left_at: Option<(Point, glam::Vec3)>,
+    /// Whether the player's client is still being told what's around them. Until it's done, nothing happens to them.
+    arriving: bool,
     /// What the wind moves.
     moved: wind::Moved,
     /// See `drifted`.
@@ -356,8 +365,30 @@ impl Sim {
     }
 
     pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
-        let mut world = World::on_land(land, load_radius);
-        let player = Player::at(world.prepare_spawn(IVec2::ZERO));
+        let mut sim = Self::unvisited(land, load_radius);
+        sim.prepare_here();
+        sim
+    }
+
+    /// Load where the player is right now: for tools and tests, and whoever starts again after dying. Others wait for it.
+    pub(crate) fn prepare_here(&mut self) {
+        let p = self.player.pos.floor().as_ivec3();
+        self.world.prepare(p.x, p.z);
+        self.stand_here();
+    }
+
+    /// A new one to be played in, with its weather kept: that comes first, as chunks have their snow from it.
+    pub(crate) fn to_play(seed: u32, load_radius: i32) -> Self {
+        let mut sim = Self::unvisited(Arc::new(Land::new(seed)), load_radius);
+        sim.keep_weather();
+        sim.arrive();
+        sim
+    }
+
+    /// Nothing is loaded yet, not even where the player is.
+    fn unvisited(land: Arc<Land>, load_radius: i32) -> Self {
+        let world = World::on_land(land, load_radius);
+        let player = Player::at(world.start_point());
         Self::empty(world, player)
     }
 
@@ -386,7 +417,6 @@ impl Sim {
             bed,
             waypoints,
             deaths,
-            treading,
             steps,
             uses,
             told_uses,
@@ -395,6 +425,7 @@ impl Sim {
             falling,
             moves,
             left_at,
+            arriving,
             player: _,
             here: _,
         } = Person::new(UNNAMED, player.pos);
@@ -452,7 +483,6 @@ impl Sim {
             bed,
             waypoints,
             deaths,
-            treading,
             steps,
             uses,
             told_uses,
@@ -461,6 +491,7 @@ impl Sim {
             falling,
             moves,
             left_at,
+            arriving,
             moved: wind::Moved::default(),
             drifted: wind::Drifted::default(),
             shafts: Vec::new(),
@@ -487,6 +518,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which everyone does what's in their `steps`.
     pub(crate) fn pass(&mut self) {
+        self.world.trim_log();
         self.late_noises = self.noises.split_off(self.heard.min(self.noises.len()));
         (self.noises, self.heard) = (Vec::new(), 0);
         self.each(Self::tick_chest);
@@ -505,15 +537,12 @@ impl Sim {
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
+        self.world.keep_up_weather();
         self.drift_on(f64::from(TICK));
         // Before the players move, so that they're never left inside of it.
         let weather = self.weather();
         self.world.pass_weather(&weather, &self.heat);
         self.world.settle_snow();
-        self.world.age_grass(&weather);
-        if season == Season::Winter {
-            self.world.wither();
-        }
         self.each_up(|sim| {
             sim.falling = if sim.player.on_ground { 0.0 } else { -sim.player.velocity.y };
             sim.take_steps();
@@ -540,7 +569,6 @@ impl Sim {
         }
         self.drop_sticks();
         self.tick_trees();
-        self.each_up(Self::tread);
         self.each_up(|sim| {
             if sim.sleep.is_none() {
                 sim.use_hands(&sim.doing.clone());
@@ -561,9 +589,12 @@ impl Sim {
         self.tick_torches();
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
+        } else {
+            self.go_on_with_heat();
         }
         // After all that changes blocks.
         self.drop_broken();
+        self.lose_beds();
         self.tick_ladders();
         self.ticks = self.ticks.wrapping_add(1);
         let wears = self.ticks.is_multiple_of(TICK_RATE as u32);
@@ -674,7 +705,7 @@ impl Sim {
     }
 
     pub fn weather(&self) -> Weather {
-        Weather::new(self.world.seed(), self.time).forced(self.forced_weather)
+        self.world.weather_at(self.time).forced(self.forced_weather)
     }
 
     /// How fast the player warms up, per second. Less than 0 is getting colder.
@@ -740,22 +771,10 @@ impl Sim {
 
     /// Hurt the player if they just landed too hard.
     fn land(&mut self) {
-        let damage = vitals::fall_damage(self.player.fell, self.player.snow_depth(&self.world));
+        let damage = vitals::fall_damage(self.player.fell);
         if damage > 0.0 {
             self.hurt_player(damage, vitals::FELL);
         }
-    }
-
-    /// Pack the snow that the player walks over, as they step off it.
-    fn tread(&mut self) {
-        let on = self.player.on_ground.then(|| self.player.snow_underfoot(&self.world)).flatten();
-        let on = on.map(|(p, _)| p);
-        if let Some(p) = self.treading
-            && self.treading != on
-        {
-            self.world.pack_snow(p, load::sinks(self.player.load));
-        }
-        self.treading = on;
     }
 
     fn burn(&mut self) {
@@ -776,26 +795,12 @@ impl Sim {
         });
     }
 
-    /// What gives off heat, besides fires, or takes it.
+    /// What gives off heat, or takes it.
     fn warm(&self) -> impl Iterator<Item = Warm> {
-        let players = self.those_up().flat_map(|p| {
-            let head = p.player.head();
-            let body = Warm { pos: head, heat: heat::PLAYER_HEAT, flame: None, smoke: 0.0, in_burrow: false };
-            // Held up next to the head.
-            let at = p.player.pos + glam::Vec3::Y * 1.5;
-            let (heat, smoke) = (p.inventory.torch_heat(), p.inventory.torch_smoke());
-            let held = Warm { heat, flame: Some(at), smoke, ..body };
-            [body, held]
+        let players = self.those_up().map(|p| {
+            let (pos, heat) = (p.player.head(), heat::PLAYER_HEAT);
+            Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false }
         });
-        let torches = self.torches.iter().map(|(&p, t)| {
-            let flame = Some(p.as_vec3() + 0.5);
-            Warm { pos: p, heat: t.heat(), flame: flame.map(Point::from), smoke: t.smoke(), in_burrow: false }
-        });
-        let on_tables = self.candles_on_tables().map(|(pos, at, candle)| {
-            let flame = Some(Point::from(at));
-            Warm { pos, heat: candle.heat(), flame, smoke: candle.smoke(), in_burrow: false }
-        });
-        let torches = torches.chain(on_tables);
         let burrows: PlaceSet<IVec3> = self.animals.burrows.iter().flat_map(|b| b.way.iter().copied()).collect();
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
@@ -803,11 +808,8 @@ impl Sim {
             Warm { pos, heat: a.kind.heat() * a.life.size(a.kind), flame: None, smoke: 0.0, in_burrow }
         });
         let colds = self.animals.all.iter().flat_map(|a| a.breathes_cold(&self.world).chain(a.radiates_cold()));
-        let engines = self.engine_heat().map(|(pos, heat, burns)| {
-            let flame = Some(Point::from(pos.as_vec3() + 0.5));
-            Warm { pos, heat, flame, smoke: burns, in_burrow: false }
-        });
-        players.chain(torches).chain(animals).chain(colds).chain(engines).filter(|w| w.heat != 0.0)
+        let fires = self.all_fires().map(Warm::from);
+        players.chain(fires).chain(animals).chain(colds).filter(|w| w.heat != 0.0)
     }
 
     /// How high the flames of a fire are, 0 to 1. Coals have none.
@@ -820,8 +822,12 @@ impl Sim {
     pub fn respawn(&mut self) {
         self.take_in_line();
         self.drop_inventory();
-        let pos = self.by_bed().unwrap_or_else(|| self.world.prepare_spawn(IVec2::ZERO));
-        self.player = Player::at(pos);
+        if let Some(pos) = self.by_bed() {
+            self.player = Player::at(pos);
+        } else {
+            self.player = Player::at(self.world.start_point());
+            self.prepare_here();
+        }
         self.vitals = Vitals::default();
         self.since_hurt = f32::MAX;
         self.hands = Hands::default();
@@ -829,7 +835,6 @@ impl Sim {
         self.give_up_seat();
         (self.death, self.died_at, self.out_for) = (None, None, 0);
         self.sleep = None;
-        self.treading = None;
     }
 }
 

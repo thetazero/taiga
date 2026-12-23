@@ -1,10 +1,11 @@
 //! A picture of a whole world from afar, for looking at rather than playing: with shadows, clouds where they are then, air
 //! and stars. `globe.rs` is the quick one. This follows every ray of light by itself, on the processor, and takes a while.
 
-use crate::map::{self, WorldSnow};
+use crate::map;
 use glam::{IVec2, Mat3, Vec2, Vec3, Vec3Swizzles, Vec4, Vec4Swizzles};
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, WATER_LEVEL};
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torus::AROUND;
@@ -205,13 +206,13 @@ struct World {
 impl World {
     fn new(options: &Options) -> Self {
         let (seed, time) = (options.seed, options.hour / 24.0 * DAY);
-        let snow = WorldSnow::new(seed, time);
+        let snow = Cover::usual(seed, time);
         // The tube is less than half as long around as the ring is, on the outside.
         let size = IVec2::new(AROUND, AROUND * 5 / 8) / options.detail;
         let glimpses = Field::new(size, |p| {
             let p = p.as_ivec2();
             let glimpse = generate::glimpse(seed, p.x, p.y);
-            let color = map::glimpse_color(&glimpse, p, snow.at(p));
+            let color = map::glimpse_color(&glimpse, p, &snow);
             // Ice is brighter than any water.
             let open = glimpse.is_wet() && color.x < 100.0;
             let color = color.extend(if open { 255.0 } else { 0.0 }).to_array().map(|c| c as u8);

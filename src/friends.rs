@@ -281,7 +281,8 @@ fn mix(from: f32, to: f32, part: f32) -> f32 {
     from + (to - from) * part
 }
 
-fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
+/// Those who are there to be seen, however far away.
+pub fn seen(sim: &Sim) -> impl Iterator<Item = Someone<'_>> {
     sim.others().filter(|p| !p.is_dead && !p.player.is_spectating())
 }
 
@@ -312,7 +313,7 @@ pub fn names(sim: &Sim, eye: Point, t: f32) -> Vec<(Vec3, String)> {
 fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, who: &Someone, is_me: bool, t: f32) {
     let pose = Pose::of(sim, who, t);
     let middle = pose.pos + pose.turn * Vec3::Y * HIPS;
-    let lit = Lit::at(sim, lights, middle.floor().as_ivec3(), middle);
+    let lit = Lit::someone(sim, lights, middle);
     let start = out.len();
     if is_me {
         figure::paint_body(out, who.character, who.inventory, lit, |limb, p| pose.place(limb, p));
