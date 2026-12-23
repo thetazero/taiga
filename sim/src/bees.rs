@@ -204,6 +204,11 @@ impl World {
         FLAT_SIDES.into_iter().flat_map(down).chain(up).collect()
     }
 
+    /// Whether one that stands in a cell gets at a nest.
+    pub(crate) fn gets_at_nest(&self, p: IVec3, from: IVec3, reach: i32) -> bool {
+        self.below_nest(p, reach).into_iter().any(|cell| same(cell, from))
+    }
+
     /// Where bees would nest on a tree, and which way its trunk is from there.
     fn hive_site(&self, tree: &Tree) -> Option<(IVec3, IVec3)> {
         if !matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead) {
@@ -486,6 +491,41 @@ mod tests {
             (-2..=2).for_each(|z| sim.world.set(p + IVec3::new(x, -1, z), Block::Planks));
         }
         assert_ne!(sim.find_meal(&mut bear).map(|m| m.1), Some(Meal::Nest));
+    }
+
+    #[test]
+    fn a_bear_takes_honey_only_once_it_is_up_on_the_floor_with_the_hive() {
+        let (mut sim, mut bear, p) = bear_by_a_hive(3, 1.0);
+        let mut put = |x: i32, y: i32, z: i32| sim.world.set(p + IVec3::new(x, y - 3, z), Block::Planks);
+        for z in -1..=1 {
+            (-2..=2).for_each(|x| put(x, 2, z));
+            // Steps up to it, on the far side.
+            [(3, 0), (3, 1), (4, 0)].into_iter().for_each(|(x, y)| put(x, y, z));
+        }
+        for _ in 0..60 * TICK_RATE as u32 {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.tick_prey(&mut bear, &[]);
+            if sim.hives[0].honey == 0.0 {
+                break;
+            }
+        }
+        assert!(sim.hives[0].honey == 0.0 && bear.pos.y > p.y as f32 - 0.5, "{} {}", sim.hives[0].honey, bear.pos.y);
+    }
+
+    #[test]
+    fn of_two_hives_over_each_other_a_bear_takes_the_one_it_gets_at() {
+        let (mut sim, mut bear, upper) = bear_by_a_hive(3, 2.0);
+        for x in -2..=2 {
+            (-2..=2).for_each(|z| sim.world.set(upper + IVec3::new(x, -1, z), Block::Planks));
+        }
+        let lower = upper - IVec3::Y * 3;
+        sim.world.set(lower, Block::Beehive2);
+        sim.hives.push(Hive { honey: 2.0, bees: true, ..Hive::built(lower) });
+        assert!(
+            !sim.world.gets_at_nest(upper, lower - IVec3::X, 3) && sim.world.gets_at_nest(lower, lower - IVec3::X, 3)
+        );
+        assert_eq!(sim.find_meal(&mut bear), Some((lower, Meal::Nest)));
     }
 
     #[test]

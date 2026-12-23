@@ -1834,7 +1834,10 @@ impl Sim {
                     (0.8, EATS_PLANT / finds)
                 }
             };
-            if to.length() > reach {
+            // It may pass under a nest on its way up to it.
+            let is_there = to.length() <= reach
+                && (meal != Meal::Nest || self.world.gets_at_nest(p, self.world.cell_under(animal.pos), REACHES_NESTS));
+            if !is_there {
                 animal.walk(&self.world, 1.2)
             } else {
                 animal.turn_to(to);
@@ -1928,16 +1931,10 @@ impl Sim {
             }
             let found: Vec<_> = find().into_iter().filter(by_water).collect();
             animal.looked[aim as usize] = 0;
-            // How far to the side of it an animal eats it, and how far below.
-            let (aside, below) = match meal {
-                Meal::Plant => (0, 1),
-                Meal::Tree => (1, 1),
-                Meal::Nest => (1, REACHES_NESTS),
-            };
             let goals = || match meal {
                 Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
                 Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),
-                Meal::Nest => found.iter().flat_map(|p| world.below_nest(*p, below)).collect(),
+                Meal::Nest => found.iter().flat_map(|p| world.below_nest(*p, REACHES_NESTS)).collect(),
             };
             let gets_there = self.finds_way(animal, aim, (Through::Nothing, false), goals);
             // The search for a way takes long if there's none, and others have to look for theirs too.
@@ -1946,8 +1943,12 @@ impl Sim {
             }
             if gets_there? {
                 let end = animal.route.as_ref()?.end()?;
-                let is_there = |p: &&IVec3| {
-                    (p.xz() - end.xz()).abs().element_sum() == aside && (-1..=below).contains(&(p.y - end.y))
+                let is_beside =
+                    |p: &IVec3, far: i32| (p.xz() - end.xz()).abs().element_sum() == far && (p.y - end.y).abs() <= 1;
+                let is_there = |p: &&IVec3| match meal {
+                    Meal::Plant => is_beside(p, 0),
+                    Meal::Tree => is_beside(p, 1),
+                    Meal::Nest => world.gets_at_nest(**p, end, REACHES_NESTS),
                 };
                 animal.meal = found.iter().find(is_there).map(|p| (*p, meal));
                 animal.finds_nothing = false;
