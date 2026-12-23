@@ -8,7 +8,7 @@ use taiga_sim::character::{Dye, HairColor, Skin};
 use taiga_sim::noise::{hash01, smoothstep};
 use taiga_sim::torches::TorchKind;
 use taiga_sim::wood::Wood;
-use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Tool, Vessel};
+use taiga_sim::{Berry, Block, Cure, Item, Meat, Metal, Piece, Tool, Vessel};
 
 pub const SIZE: usize = 16;
 
@@ -1154,25 +1154,38 @@ fn icon_pixel((item, rows): &(Item, [&str; 8]), x: i32, y: i32) -> [u8; 4] {
 /// Meat, whole: r and R are the meat itself, and x and X what's in it. Fresh, only x differs from the rest.
 fn whole(meat: Meat) -> [&'static str; 8] {
     match meat {
-        Meat::Game => ["", "   rrr  ", "  rRRrr ", " rRxRRr ", " rRRXrr ", "  rrrrc ", "      cc", ""],
-        Meat::Fish => ["", "", "  sSs  s", " sSSSssS", "sxSsSSs ", " SWWWSsS", "  WW   s", ""],
-        // Small, with the tail still on.
-        Meat::Rat => ["", "", "  rr    ", " rRRrr  ", " rRxRRr ", "  rrrr c", "     ccc", ""],
-        // Smaller still, on a bone.
-        Meat::Chipmunk => ["", "", "    rr  ", "   rRRr ", "   rxRr ", "  crrr  ", " cc     ", ""],
-        // As small, with what's left of its wings.
-        Meat::Bat => ["", "", "c      c", "cc rr cc", " crRRrc ", "  rxRr  ", "   rr   ", ""],
+        Meat::Game(Piece::Tiny) => ["", "", "", "   rr   ", "   Rr   ", "", "", ""],
+        Meat::Game(Piece::Small) => ["", "", "   rr   ", "  rRRr  ", "  rxRr  ", "   rrc  ", "", ""],
+        Meat::Game(Piece::Medium) => ["", "   rrr  ", "  rRRrr ", " rRxRRr ", " rRRXrr ", "  rrrrc ", "      cc", ""],
+        Meat::Game(Piece::Large) => {
+            ["  rrrr  ", " rRRRRrr", "rRRxRRRr", "rRxccxRr", "rRRxXRRr", "rrRRRRrr", " rrrrrc ", "      cc"]
+        }
+        Meat::Fish(Piece::Tiny) => ["", "", "", "  sS s  ", "  WWs   ", "", "", ""],
+        Meat::Fish(Piece::Small) => ["", "", "", "  sSs s ", " xSSSs  ", "  WWs s ", "", ""],
+        Meat::Fish(Piece::Medium) => ["", "", "  sSs  s", " sSSSssS", "sxSsSSs ", " SWWWSsS", "  WW   s", ""],
+        Meat::Fish(Piece::Large) => {
+            ["   ss   ", "  sSSs s", " sSSSSss", "sxSSsSSs", "sSSsSSs ", " SWWWSss", " WWWWs s", "   s    "]
+        }
     }
 }
 
 /// Meat, in strips.
 fn strips(meat: Meat) -> [&'static str; 8] {
     match meat {
-        Meat::Fish => ["", "  nn   n", " nNNNnN ", "  nn   n", "  nn   n", " nNNNnN ", "  nn   n", ""],
-        Meat::Rat => ["", "", "  nN  N ", " nN  nN ", " nN nN  ", "  nNn  c", "   n ccc", ""],
-        Meat::Chipmunk => ["", "", "   nN N ", "   nN N ", "  nN nN ", "  nN n  ", "   n    ", ""],
-        Meat::Bat => ["", "", " nN  Nn ", "  nN Nn ", "  nNnN  ", "   nNn  ", "    n   ", ""],
-        _ => ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "],
+        Meat::Game(Piece::Tiny) => ["", "", "", "   nN   ", "    n   ", "", "", ""],
+        Meat::Game(Piece::Small) => ["", "", "   nN N ", "   nN N ", "  nN nN ", "  nN n  ", "   n    ", ""],
+        Meat::Game(Piece::Medium) => {
+            ["  nN nN ", "  nN nN ", " nNn nN ", " nN nNn ", " nN nN  ", " nNnnN  ", "  n nN  ", "     n  "]
+        }
+        Meat::Game(Piece::Large) => {
+            ["nN nN nN", "nN nN nN", "nNnnNnnN", "nN nN nN", "nN nNnnN", "nNnnN nN", "nN nN nN", " n  n  n"]
+        }
+        Meat::Fish(Piece::Tiny) => ["", "", "", "  nN n  ", "   nn   ", "", "", ""],
+        Meat::Fish(Piece::Small) => ["", "", "", "  nn  n ", " nNNnN  ", "  nn  n ", "", ""],
+        Meat::Fish(Piece::Medium) => ["", "  nn   n", " nNNNnN ", "  nn   n", "  nn   n", " nNNNnN ", "  nn   n", ""],
+        Meat::Fish(Piece::Large) => {
+            [" nnnn  n", "nNNNNnnN", "nNNNNNN ", " nnnn  n", " nnnn  n", "nNNNNnnN", "nNNNNNN ", " nnnn  n"]
+        }
     }
 }
 
@@ -1198,7 +1211,7 @@ fn meat_letter(meat: Meat, cure: Cure, x: i32, y: i32) -> u8 {
         (Cure::Smoked, b's') => b'h',
         (Cure::Smoked, b'S') => b'H',
         (Cure::Smoked, b'W') => b't',
-        (Cure::Raw | Cure::Salted | Cure::Roast | Cure::Smoked, b'x') if meat == Meat::Fish => b'k',
+        (Cure::Raw | Cure::Salted | Cure::Roast | Cure::Smoked, b'x') if matches!(meat, Meat::Fish(_)) => b'k',
         (Cure::Roast, b'r') => b'm',
         (Cure::Roast, b'R') => b'M',
         (Cure::Roast, b'x' | b'X') => b'b',

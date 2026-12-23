@@ -3,7 +3,7 @@ use glam::{IVec3, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::burrows::Burrow;
 use taiga_sim::save::{Batch, Crate, Dropped, Stored};
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Sim};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Sim};
 
 const NOON: f64 = 12.0 / 24.0 * DAY;
 const NIGHT: f64 = 23.5 / 24.0 * DAY;
@@ -185,7 +185,7 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
                 sim.world.set(middle + IVec3::new(x, y, z), block);
             }
         }
-        let meat = Item::Meat(Meat::Game, Cure::Raw);
+        let meat = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
         sim.world.set(middle, Block::Crate);
         let mut save = sim.save();
         save.state.crates.push(stored(middle, meat));
@@ -203,7 +203,7 @@ fn rats_tunnel_into_a_pantry_and_eat_unless_its_floor_is_hard() {
 #[test]
 fn hungry_rats_eat_food_that_lies_around_also_by_a_pantry_they_cant_get_into() {
     for (item, food, eats) in [
-        (Item::Meat(Meat::Game, Cure::Dried), 0.45, true),
+        (Item::Meat(Meat::Game(Piece::Medium), Cure::Dried), 0.45, true),
         (Item::Grain, 0.45, true),
         (Item::Grain, 1.0, false),
         (Item::Hide, 0.45, false),

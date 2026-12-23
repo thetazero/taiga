@@ -1110,7 +1110,7 @@ mod tests {
             [meat, bones, hide]
         };
         let ages = [0.0, 10.0, MATURE, 100.0, OLDEST].map(gives);
-        assert_eq!(ages[0], [8, 8, 4]);
+        assert_eq!(ages[0], [30, 8, 4]);
         for i in 0..3 {
             assert!(ages.is_sorted_by(|a, b| a[i] < b[i]), "{ages:?}");
         }

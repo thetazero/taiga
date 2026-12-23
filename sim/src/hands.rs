@@ -1607,7 +1607,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::milk::Vessel;
-    use crate::{Cure, Meat};
+    use crate::{Cure, Meat, Piece};
 
     #[test]
     fn every_wood_takes_as_long_to_break() {
@@ -1695,7 +1695,7 @@ mod tests {
 
     #[test]
     fn a_fire_makes_pots_cheese_and_roasts() {
-        const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
+        const ROAST_MEAT: Item = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
         let [pot, bucket] = Vessel::ALL.map(Vessel::empty);
         let [potful, bucketful] = Vessel::ALL.map(Item::Milk);
         for (from, makes) in [
@@ -1703,8 +1703,8 @@ mod tests {
             (potful, &[(Item::Cheese, 1), (pot, 1)]),
             (bucketful, &[(Item::Cheese, 2), (bucket, 1)]),
             (Item::Turnip, &[(Item::RoastTurnip, 1)]),
-            (Item::Meat(Meat::Game, Cure::Raw), &[(ROAST_MEAT, 1)]),
-            (Item::Meat(Meat::Game, Cure::Dried), &[(ROAST_MEAT, 1)]),
+            (Item::Meat(Meat::Game(Piece::Small), Cure::Raw), &[(ROAST_MEAT, 1)]),
+            (Item::Meat(Meat::Game(Piece::Small), Cure::Dried), &[(ROAST_MEAT, 1)]),
         ] {
             let Some(Tending::Roast(roast)) = Block::LitCampfire.tended_with(from) else { panic!("{from:?}") };
             let mut inventory = Inventory::default();

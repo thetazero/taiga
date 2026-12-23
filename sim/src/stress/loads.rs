@@ -162,12 +162,13 @@ impl Kind {
         match self {
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.002,
             Kind::Bat => 0.002,
-            Kind::Chipmunk | Kind::Jay => 0.01,
-            Kind::Rat => 0.03,
+            Kind::Jay => 0.01,
+            Kind::Rat | Kind::Chipmunk => 0.03,
             Kind::Perch => 0.05,
             Kind::Grouse | Kind::Owl => 0.1,
-            Kind::Hare | Kind::Goose | Kind::Pike => 0.4,
+            Kind::Hare | Kind::Goose => 0.4,
             Kind::Eagle | Kind::Salmon => 0.5,
+            Kind::Pike => 0.8,
             // As big as dogs.
             Kind::Salamander => 1.5,
             Kind::Beaver => 2.0,

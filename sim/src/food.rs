@@ -807,12 +807,12 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{LIT_TORCH, Meat, TORCH};
+    use crate::{LIT_TORCH, Meat, Piece, TORCH};
 
     /// On a rack under a roof, where it freezes.
     const HUNG: Around = Around { block: Some(Block::Rack), temperature: -5.0, smoke: 0.0, rain: 0.0, open: false };
     const CRATE: Around = Around { block: Some(Block::Crate), ..HUNG };
-    const RAW: Item = Item::Meat(Meat::Game, Cure::Raw);
+    const RAW: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
     #[test]
     fn grain_in_a_mill_is_flour_once_all_of_it_is_ground() {
@@ -897,7 +897,7 @@ mod tests {
     fn what_hung_when_last_seen_dries_on() {
         let mut stored = left(RAW, HUNG, 1.0);
         stored.leave(Around { block: None, ..HUNG }, DRYING);
-        assert_eq!(stored.item, Item::Meat(Meat::Game, Cure::Dried));
+        assert_eq!(stored.item, Item::Meat(Meat::Game(Piece::Medium), Cure::Dried));
     }
 
     /// Four pieces of something, heated at this temperature until they're as hot.
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn salting_uses_up_salt_and_food_then_keeps_much_longer() {
-        let (berries, salted) = (Item::Berries(Berry::Blueberry), Item::Meat(Meat::Game, Cure::Salted));
+        let (berries, salted) = (Item::Berries(Berry::Blueberry), Item::Meat(Meat::Game(Piece::Medium), Cure::Salted));
         let mut inventory = Inventory::default();
         inventory.add(Item::Salt, 3);
         inventory.add(berries, 1);
