@@ -8,8 +8,8 @@
 //!   whoever it is from where they're safe.
 //! - Those that live near each other sing alike. Over the land and the years, how they do changes bit by bit.
 
-use crate::animals::{Animal, Kind};
-use crate::climate::{YEAR, daylight, season};
+use crate::animals::{Animal, Kind, Random};
+use crate::climate::{YEAR, daylight, hour, season};
 use crate::noise::{hash01, noise_over, place_hash, smoothstep};
 use crate::senses::{Creature, WALK_NOISE};
 use crate::{DAY, Material, Point, Season, Sim, Sound, TICK};
@@ -200,22 +200,37 @@ fn by_hour(since: f32, left: f32) -> f32 {
     dawn.max(evening).max(0.45)
 }
 
-impl Sim {
-    /// How much a bird wants to sing, 0 to 1.
-    fn urge(&self, bird: &Animal) -> f32 {
-        let (sunrise, sunset) = daylight(self.time);
-        let (from, to) = (sunrise + bird.kind.sings().0, sunset + bird.kind.sings().1);
-        let hour = self.hour();
-        if !(from..to).contains(&hour) {
-            return 0.0;
-        }
-        let day = by_hour(hour - from, to - hour);
-        // It has no time to while it's hungry, or looks after its eggs and chicks.
-        let fed = smoothstep(0.2, 0.7, bird.food);
-        let busy = if bird.nest.is_some() { 0.4 } else { 1.0 };
-        day * fed * busy * bird.kind.in_season(self.time)
+/// How much a bird wants to sing, 0 to 1.
+fn urge(bird: &Animal, time: f64) -> f32 {
+    let (sunrise, sunset) = daylight(time);
+    let (from, to) = (sunrise + bird.kind.sings().0, sunset + bird.kind.sings().1);
+    let hour = hour(time);
+    if !(from..to).contains(&hour) {
+        return 0.0;
     }
+    let day = by_hour(hour - from, to - hour);
+    // It has no time to while it's hungry, or looks after its eggs and chicks.
+    let fed = smoothstep(0.2, 0.7, bird.food);
+    let busy = if bird.nest.is_some() { 0.4 } else { 1.0 };
+    day * fed * busy * bird.kind.in_season(time)
+}
 
+impl Singer {
+    /// Have the voice of who lives here, and a tune. It sings that over and over before it goes on to another.
+    fn pick_tune(&mut self, kind: Kind, seed: u32, at: Point, voices: &mut Random) {
+        if self.who == 0 {
+            let place = (at.raw() / PLACE).floor() * PLACE;
+            self.who = place_hash(seed ^ 0x0516E ^ kind.seed() << 20, place.x as i32, place.z as i32).max(1);
+        }
+        if self.again == 0 {
+            self.again = voices.between(4.0, 12.0) as u32;
+            self.tune = tune_of(self.who, (voices.next() * kind.tunes(self.who) as f32) as u32);
+        }
+        self.again -= 1;
+    }
+}
+
+impl Sim {
     /// From a tree, if it's time to.
     pub(crate) fn sing(&mut self, bird: &mut Animal, aloft: bool) {
         bird.until_voice -= TICK;
@@ -233,7 +248,7 @@ impl Sim {
             bird.until_voice = other.left + voices.between(0.3, 1.5);
             return;
         }
-        let urge = self.urge(bird);
+        let urge = urge(bird, self.time);
         if urge < LEAST_URGE || self.is_hushed(bird) {
             bird.until_voice = PAUSE;
             return;
@@ -246,19 +261,9 @@ impl Sim {
         self.make_noise(Sound::Song(song), bird.pos + Vec3::Y * 0.3);
     }
 
-    /// It sings a tune over and over before it goes on to another.
     fn next_song(&mut self, bird: &mut Animal) -> Song {
         let (kind, seed, singer) = (bird.kind, self.world.seed(), &mut bird.singer);
-        if singer.who == 0 {
-            let place = (bird.pos.raw() / PLACE).floor() * PLACE;
-            singer.who = place_hash(seed ^ 0x0516E ^ kind.seed() << 20, place.x as i32, place.z as i32).max(1);
-        }
-        if singer.again == 0 {
-            let voices = &mut self.animals.voices;
-            singer.again = voices.between(4.0, 12.0) as u32;
-            singer.tune = tune_of(singer.who, (voices.next() * kind.tunes(singer.who) as f32) as u32);
-        }
-        singer.again -= 1;
+        singer.pick_tune(kind, seed, bird.pos, &mut self.animals.voices);
         let way = way(seed, kind, singer.tune, bird.pos, self.time);
         Song { kind, who: singer.who, tune: singer.tune, way, heat: (singer.heat * 100.0) as u8 }
     }
@@ -360,7 +365,7 @@ impl Sim {
         let Some(bird) = all.iter_mut().filter(hears).min_by(|a, b| far(a).total_cmp(&far(b))) else { return };
         let close = far(bird) < TOO_CLOSE;
         // One that wouldn't sing now hardly answers either.
-        let answers = ANSWERS * self.urge(bird).sqrt();
+        let answers = ANSWERS * urge(bird, self.time).sqrt();
         let (voices, singer) = (&mut self.animals.voices, &mut bird.singer);
         singer.heat = (singer.heat + if close { HEATS.1 } else { HEATS.0 }).min(1.0);
         if close && singer.heat >= 1.0 && bird.food <= food {
@@ -402,11 +407,40 @@ impl Song {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hash::HashSet;
     use glam::Vec2;
 
     #[test]
     fn they_want_to_sing_twice_as_much_at_dawn_as_at_noon() {
         assert_eq!([(0.5, 14.0), (6.0, 8.0), (14.2, 0.3)].map(|(since, left)| by_hour(since, left)), [1.0, 0.45, 0.6]);
+    }
+
+    #[test]
+    fn they_sing_most_at_dawn_and_not_when_hungry() {
+        for kind in Kind::SONGBIRDS {
+            let urge = |hour: f64, food| {
+                let mut bird = Animal::at(kind, Vec3::ZERO);
+                bird.food = food;
+                urge(&bird, (23.0 + hour / 24.0) * DAY)
+            };
+            let (dawn, noon, hungry) = (urge(6.5, 0.9), urge(12.0, 0.9), urge(6.5, 0.1));
+            assert!(dawn > noon && noon > LEAST_URGE && hungry < LEAST_URGE, "{kind:?} {dawn} {noon} {hungry}");
+        }
+    }
+
+    #[test]
+    fn one_voice_has_few_tunes_and_repeats_them() {
+        let (mut singer, mut voices) = (Singer::default(), Random(0));
+        let mut sing = |i| {
+            // Wherever it flies.
+            singer.pick_tune(Kind::Chaffinch, 2, Point::from(Vec3::X * i as f32 * 5.0), &mut voices);
+            (singer.who, singer.tune)
+        };
+        let all: Vec<_> = (0..60).map(&mut sing).collect();
+        let changes = all.windows(2).filter(|w| w[0] != w[1]).count();
+        let tunes: HashSet<_> = all.iter().map(|s| s.1).collect();
+        assert!(all.iter().all(|s| s.0 == all[0].0));
+        assert!((2..=3).contains(&tunes.len()) && changes * 3 < all.len(), "{tunes:?} {changes}");
     }
 
     #[test]

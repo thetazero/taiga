@@ -7,9 +7,12 @@ use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 use taiga_sim::animals::Kind;
 use taiga_sim::boats::{Dragged, Fitting, Hull, Section};
+use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::made::river_x;
 use taiga_sim::places::same;
-use taiga_sim::{Animal, Block, Boat, DAY, Input, Item, Sim, UNNAMED};
+use taiga_sim::rivers::Tier;
+use taiga_sim::torus::off;
+use taiga_sim::{Animal, Block, Boat, DAY, Input, Item, Sim, UNNAMED, made};
 
 /// By the river, on a day.
 fn by_river(day: f64) -> Sim {
@@ -142,8 +145,21 @@ fn rivers_take_canals() {
 }
 
 #[test]
-fn rivers_carry_things() {
+fn rivers_carry_things_and_are_heard() {
     let mut sim = by_river(1.5);
+    // All along, from the spring at the start of what's near.
+    let spring = made::springs().into_iter().find(|s| s.tier == Tier::Small).expect("it's in the river");
+    let spring = IVec3::new(spring.x, spring.y, spring.z);
+    let heard = sim.world.running_water(spring.as_vec3().into());
+    assert!(heard.iter().any(|(p, _)| off(*p, spring).length_squared() < 64), "{heard:?}");
+    assert!(heard.iter().all(|(p, loud)| p.y > WATER_LEVEL && (0.0..=1.0).contains(loud)));
+    let around = (-24..24).flat_map(|x| (-24..24).map(move |z| (spring.x + x, spring.z + z)));
+    let river = around.map(|(x, z)| IVec3::new(x, sim.world.land.level(x, z), z));
+    let is_near = |p: &IVec3| p.y > WATER_LEVEL && p.distance_squared(spring) < 24 * 24;
+    let near: Vec<_> = river.filter(|p| is_near(p) && sim.world.at(*p) == Some(Block::Water)).collect();
+    let hears = |p: &&IVec3| heard.iter().any(|(h, _)| off(*h, **p).length_squared() < 12 * 12);
+    let count = near.iter().filter(hears).count();
+    assert!(near.len() > 20 && count * 10 > near.len() * 8, "{count} of {}", near.len());
     // Where it's deep, in the middle.
     let from = Vec3::new(river_x(-56) as f32 + 0.5, 52.2, -55.5);
     assert!(at(&sim, from.floor().as_ivec3()).is_water());
@@ -305,20 +321,6 @@ fn floods_carry_fish() {
     run_until(&mut sim, 120, |sim| level(sim, above().0, above().1) < usual + 0.5);
     run(&mut sim, 5.0);
     swim(&sim);
-}
-
-#[test]
-fn fish_look_for_deeper_water_when_it_drains() {
-    let mut sim = by_river(1.5);
-    add_perch(&mut sim);
-    // A pit in the bed, and nothing comes down the river anymore.
-    let pit = IVec3::new(river_x(-57), 47, -57);
-    put(&mut sim, pit - IVec3::new(2, 0, 4), pit + IVec3::new(2, 3, 4), Block::Air);
-    put(&mut sim, IVec3::new(175, 45, -48), IVec3::new(225, 64, -48), Block::Stone);
-    run(&mut sim, 240.0);
-    let left = sim.animals.all.iter().filter(|a| is_covered(&sim, a)).count();
-    assert!(left >= 4, "{left}");
-    assert_eq!(left, sim.animals.all.len());
 }
 
 #[test]

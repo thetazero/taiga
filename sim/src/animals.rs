@@ -37,6 +37,7 @@ use crate::standoff::{self, CUB_CLOSE, LEAVES, Warned};
 use crate::tables::Laid;
 use crate::tally::Why;
 use crate::torus::near;
+use crate::vitals::COMFORTABLE;
 use crate::walker;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
@@ -614,6 +615,9 @@ pub struct Animal {
     pub(crate) habit: f32,
     /// Whether it's too cold outside for it, and it has somewhere to go.
     pub(crate) keeps_in: bool,
+    /// How warm it feels where it is: see `cold`.
+    #[serde(skip)]
+    pub(crate) feels: f32,
     /// The bed that a tame one sleeps in: see `beds`. A client only knows whether there's one.
     pub(crate) bed: Option<IVec3>,
     /// The tick that it last dug in.
@@ -867,6 +871,7 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
+            feels: COMFORTABLE,
             bed: None,
             habit: pos.xz().luck(0x51EE),
             dug_at: None,
@@ -2635,6 +2640,25 @@ mod tests {
         let (game, _) = Kind::Hare.meat(1.0);
         assert_eq!(count, 1);
         assert!(item.food().unwrap() < game.food().unwrap() / 2.0);
+    }
+
+    #[test]
+    fn geese_give_meat_and_the_young_little() {
+        let meat =
+            |kind, age| Animal { life: Life { age, ..Life::default() }, ..Animal::at(kind, Vec3::ZERO) }.gives()[0];
+        assert_eq!(meat(Kind::Goose, 40.0), (Item::Meat(Meat::Game, Cure::Raw), 2));
+        for kind in [Kind::Deer, Kind::Wolf, Kind::Bear, Kind::Beaver] {
+            let (young, grown) = (meat(kind, 1.0).1, meat(kind, 40.0).1);
+            assert!(young >= 1 && young * 2 <= grown, "{kind:?} {young} {grown}");
+        }
+    }
+
+    #[test]
+    fn deer_sleep_at_night_and_wolves_by_day_unless_they_are_hungry() {
+        let tired =
+            |kind, food| [12.0, 23.5].map(|hour| Animal { food, ..Animal::at(kind, Vec3::ZERO) }.is_tired(hour));
+        assert_eq!([Kind::Deer, Kind::Wolf].map(|kind| tired(kind, 0.95)), [[false, true], [true, false]]);
+        assert_eq!(tired(Kind::Deer, 0.0), [false; 2]);
     }
 
     #[test]

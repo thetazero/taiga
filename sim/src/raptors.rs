@@ -122,3 +122,20 @@ impl Sim {
         Some(Flight::along(to, bird.middle(), path, true))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::DAY;
+    use crate::young::Life;
+
+    #[test]
+    fn owls_hunt_small_animals_at_night_and_eagles_hares_by_day() {
+        let hunts = |kind, food| [0.5, 23.0 / 24.0].map(|day| would_hunt(kind, food, day * DAY));
+        assert_eq!([Kind::Owl, Kind::Eagle].map(|kind| hunts(kind, 0.5)), [[false, true], [true, false]]);
+        assert_eq!(hunts(Kind::Owl, 0.95), [false; 2], "it's full");
+        let eats = |kind: Kind, prey| kind.preys_on(prey, &Life::default()).is_some();
+        assert!([Kind::Rat, Kind::Chipmunk, Kind::Hare].into_iter().all(|prey| eats(Kind::Owl, prey)));
+        assert!(eats(Kind::Eagle, Kind::Hare) && !eats(Kind::Owl, Kind::Deer));
+    }
+}

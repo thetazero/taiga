@@ -3,7 +3,7 @@
 //!
 //! Only how heavy animals are and who eats what is from what they're like. The rest was chosen, so that they all live
 //! together: `tools/region-numbers.py` works the numbers out and writes them here, so change them there. One kind breaks
-//! even where how well it eats × how much there is per chunk is `dies` × `kcal` / `keeps`.
+//! even where how well it eats × how much there is per chunk is `dies` × `kcal` / `keeps`, and more in the cold: see `cold`.
 
 use std::sync::LazyLock;
 
@@ -58,23 +58,23 @@ impl Food {
 /// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in
 /// water. What's in caves is per cave.
 pub const FOODS: [(&str, f32, bool); FOOD] = [
-    ("grass", 250.0, false),
-    ("twigs", 93.0, false),
-    ("bark by water", 80.0, false),
-    ("plants by water", 16.0, false),
-    ("buds", 3.1, false),
-    ("berries", 43.0, false),
+    ("grass", 280.0, false),
+    ("twigs", 110.0, false),
+    ("bark by water", 85.0, false),
+    ("plants by water", 17.0, false),
+    ("buds", 3.7, false),
+    ("berries", 46.0, false),
     ("honey", 11.0, false),
-    ("nuts", 0.63, false),
-    ("acorns", 0.55, false),
-    ("small seeds", 0.23, false),
-    ("worms", 0.17, false),
-    ("caterpillars", 0.17, false),
-    ("flying insects", 0.049, false),
-    ("scraps and roots", 5.1, false),
-    ("fungi in caves", 8.0, false),
+    ("nuts", 0.72, false),
+    ("acorns", 0.63, false),
+    ("small seeds", 0.26, false),
+    ("worms", 0.2, false),
+    ("caterpillars", 0.2, false),
+    ("flying insects", 0.056, false),
+    ("scraps and roots", 6.2, false),
+    ("fungi in caves", 8.2, false),
     ("gnats in caves", 2.6, false),
-    ("small water life", 8.7, true),
+    ("small water life", 9.3, true),
     ("shrimp", 21.0, true),
 ];
 
@@ -93,7 +93,7 @@ pub struct Kind {
     pub(super) kcal: f32,
     /// How many of the calories that it eats become animals, 0 to 1.
     pub(super) keeps: f32,
-    /// How many of all die in a day if there's no food.
+    /// How many of all die in a day if there's no food, where it's warm.
     pub(super) dies: f32,
     /// By how much they grow in a day at most, however much food there is, for each there is.
     pub(super) grows: f32,
@@ -109,9 +109,9 @@ pub struct Kind {
 }
 
 impl Kind {
-    /// How much one eats in a day at most, in kcal.
-    pub(super) fn eats_at_most(&self) -> f32 {
-        (self.grows + self.dies) * self.kcal / self.keeps
+    /// How much one eats in a day at most, in kcal, if it uses up this many times as much food as where it's warm.
+    pub(super) fn eats_at_most(&self, burns: f32) -> f32 {
+        (self.grows + self.dies * burns) * self.kcal / self.keeps
     }
 
     /// All that it eats: which number of a region that is, and how well.
@@ -148,51 +148,51 @@ pub const SALAMANDER: usize = 21;
 
 #[rustfmt::skip]
 pub static KINDS: [Kind; 23] = [
-    Kind { name: "deer", goes: Goes::Walks, kcal: 140000.0, keeps: 0.5, dies: 0.02, grows: 0.03, eats: &[(Food::Grass, 0.66), (Food::Twigs, 0.15)], hunts: &[],
+    Kind { name: "deer", goes: Goes::Walks, kcal: 140000.0, keeps: 0.5, dies: 0.02, grows: 0.03, eats: &[(Food::Grass, 0.65), (Food::Twigs, 0.14)], hunts: &[],
         flows: 0.0, starts: 130.0 },
-    Kind { name: "hare", goes: Goes::Walks, kcal: 3600.0, keeps: 0.5, dies: 0.04, grows: 0.07, eats: &[(Food::Grass, 0.007), (Food::Twigs, 0.13)], hunts: &[],
+    Kind { name: "hare", goes: Goes::Walks, kcal: 3600.0, keeps: 0.5, dies: 0.04, grows: 0.07, eats: &[(Food::Grass, 0.0073), (Food::Twigs, 0.13)], hunts: &[],
         flows: 1.5, starts: 2.1 },
-    Kind { name: "wolf", goes: Goes::Walks, kcal: 58000.0, keeps: 0.12, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(DEER, 0.49), (HARE, 11.0), (BEAVER, 0.54)],
+    Kind { name: "wolf", goes: Goes::Walks, kcal: 58000.0, keeps: 0.12, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(DEER, 0.54), (HARE, 12.0), (BEAVER, 0.59)],
         flows: 12.0, starts: 0.019 },
-    Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.15, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 51.0), (Food::Honey, 49.0)], hunts: &[(SALMON, 11.0), (DEER, 0.43)],
+    Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.15, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 63.0), (Food::Honey, 66.0)], hunts: &[(SALMON, 15.0), (DEER, 0.57)],
         flows: 5.0, starts: 0.042 },
     Kind { name: "beaver", goes: Goes::Walks, kcal: 30000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Bark, 3.3), (Food::ShorePlants, 0.68)], hunts: &[],
         flows: 1.5, starts: 0.34 },
-    Kind { name: "rat", goes: Goes::Walks, kcal: 390.0, keeps: 0.5, dies: 0.08, grows: 0.07, eats: &[(Food::Roots, 0.54), (Food::Berries, 0.0039)], hunts: &[],
+    Kind { name: "rat", goes: Goes::Walks, kcal: 390.0, keeps: 0.5, dies: 0.08, grows: 0.07, eats: &[(Food::Roots, 0.54), (Food::Berries, 0.0045)], hunts: &[],
         flows: 1.5, starts: 0.71 },
-    Kind { name: "chipmunk", goes: Goes::Walks, kcal: 130.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Nuts, 1.1), (Food::Berries, 0.00099)], hunts: &[],
+    Kind { name: "chipmunk", goes: Goes::Walks, kcal: 130.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Nuts, 1.1), (Food::Berries, 0.0011)], hunts: &[],
         flows: 1.5, starts: 0.75 },
-    Kind { name: "grouse", goes: Goes::Flies, kcal: 800.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Buds, 1.4), (Food::Berries, 0.0061)], hunts: &[],
+    Kind { name: "grouse", goes: Goes::Flies, kcal: 800.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Buds, 1.3), (Food::Berries, 0.0067)], hunts: &[],
         flows: 1.5, starts: 0.37 },
     Kind { name: "jay", goes: Goes::Flies, kcal: 110.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Acorns, 1.1)], hunts: &[],
         flows: 1.5, starts: 0.6 },
-    Kind { name: "great tit", goes: Goes::Flies, kcal: 26.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Caterpillars, 0.83)], hunts: &[],
+    Kind { name: "great tit", goes: Goes::Flies, kcal: 26.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Caterpillars, 0.81)], hunts: &[],
         flows: 1.5, starts: 0.74 },
     Kind { name: "warbler", goes: Goes::Flies, kcal: 12.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Flies, 0.82)], hunts: &[],
         flows: 1.5, starts: 0.45 },
-    Kind { name: "chaffinch", goes: Goes::Flies, kcal: 26.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::SmallSeeds, 0.82)], hunts: &[],
+    Kind { name: "chaffinch", goes: Goes::Flies, kcal: 26.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::SmallSeeds, 0.81)], hunts: &[],
         flows: 1.5, starts: 1.1 },
-    Kind { name: "robin", goes: Goes::Flies, kcal: 26.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Worms, 0.83)], hunts: &[],
+    Kind { name: "robin", goes: Goes::Flies, kcal: 26.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Worms, 0.79)], hunts: &[],
         flows: 1.5, starts: 0.76 },
-    Kind { name: "owl", goes: Goes::Flies, kcal: 1400.0, keeps: 0.08, dies: 0.04, grows: 0.05, eats: &[], hunts: &[(RAT, 10.0), (CHIPMUNK, 6.7), (HARE, 0.065), (GROUSE, 0.44), (JAY, 1.9), (GREAT_TIT, 2.7), (WARBLER, 5.8), (CHAFFINCH, 2.7), (ROBIN, 2.7)],
+    Kind { name: "owl", goes: Goes::Flies, kcal: 1400.0, keeps: 0.08, dies: 0.04, grows: 0.05, eats: &[], hunts: &[(RAT, 11.0), (CHIPMUNK, 7.3), (HARE, 0.071), (GROUSE, 0.48), (JAY, 2.1), (GREAT_TIT, 2.9), (WARBLER, 6.4), (CHAFFINCH, 2.9), (ROBIN, 2.9)],
         flows: 12.0, starts: 0.011 },
-    Kind { name: "eagle", goes: Goes::Flies, kcal: 7000.0, keeps: 0.1, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(PERCH, 9.0), (SALMON, 0.53), (GOOSE, 1.2), (HARE, 0.58), (GROUSE, 8.7)],
+    Kind { name: "eagle", goes: Goes::Flies, kcal: 7000.0, keeps: 0.1, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(PERCH, 9.9), (SALMON, 0.58), (GOOSE, 1.3), (HARE, 0.64), (GROUSE, 9.6)],
         flows: 4.0, starts: 0.012 },
-    Kind { name: "goose", goes: Goes::Flies, kcal: 4600.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::ShorePlants, 1.0)], hunts: &[],
+    Kind { name: "goose", goes: Goes::Flies, kcal: 4600.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::ShorePlants, 1.1)], hunts: &[],
         flows: 0.0, starts: 86.0 },
     Kind { name: "perch", goes: Goes::Swims, kcal: 390.0, keeps: 0.5, dies: 0.04, grows: 0.15, eats: &[(Food::WaterLife, 0.065)], hunts: &[],
         flows: 6.0, starts: 2.7 },
-    Kind { name: "pike", goes: Goes::Swims, kcal: 5200.0, keeps: 0.3, dies: 0.015, grows: 0.05, eats: &[], hunts: &[(PERCH, 2.4)],
+    Kind { name: "pike", goes: Goes::Swims, kcal: 5200.0, keeps: 0.3, dies: 0.015, grows: 0.05, eats: &[], hunts: &[(PERCH, 2.5)],
         flows: 10.0, starts: 0.036 },
-    Kind { name: "salmon", goes: Goes::Swims, kcal: 8000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Shrimp, 0.55)], hunts: &[],
+    Kind { name: "salmon", goes: Goes::Swims, kcal: 8000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Shrimp, 0.56)], hunts: &[],
         flows: 6.0, starts: 0.4 },
-    Kind { name: "bat", goes: Goes::Flies, kcal: 12.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Gnats, 1.3)], hunts: &[],
+    Kind { name: "bat", goes: Goes::Flies, kcal: 12.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Gnats, 1.4)], hunts: &[],
         flows: 1.5, starts: 8.5 },
     Kind { name: "beetle", goes: Goes::Walks, kcal: 30.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Fungi, 1.1)], hunts: &[],
         flows: 1.5, starts: 14.0 },
-    Kind { name: "salamander", goes: Goes::Walks, kcal: 60.0, keeps: 0.4, dies: 0.02, grows: 0.05, eats: &[], hunts: &[(BEETLE, 2.0), (BAT, 0.31)],
+    Kind { name: "salamander", goes: Goes::Walks, kcal: 60.0, keeps: 0.4, dies: 0.02, grows: 0.05, eats: &[], hunts: &[(BEETLE, 2.0), (BAT, 0.32)],
         flows: 1.5, starts: 4.6 },
-    Kind { name: "cave spider", goes: Goes::Walks, kcal: 100.0, keeps: 0.4, dies: 0.01, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.42), (BAT, 5.2), (SALAMANDER, 0.21)],
+    Kind { name: "cave spider", goes: Goes::Walks, kcal: 100.0, keeps: 0.4, dies: 0.01, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.42), (BAT, 5.3), (SALAMANDER, 0.21)],
         flows: 1.5, starts: 2.2 },
 ];
 

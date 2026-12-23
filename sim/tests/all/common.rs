@@ -4,7 +4,6 @@ use taiga_sim::generate::WATER_LEVEL;
 use taiga_sim::{Berry, Block, DAY, Input, Item, Land, Save, Sim, Weather, climate::YEAR, made};
 
 pub const BERRIES: Item = Item::Berries(Berry::Blueberry);
-pub const DRIED_BERRIES: Item = Item::DriedBerries(Berry::Blueberry);
 
 /// What the tests run with, except for those of how worlds are generated. They're to pass with any: `SEED=7 cargo test`.
 pub fn seed() -> u32 {

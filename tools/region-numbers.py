@@ -5,7 +5,7 @@ Change the numbers here, never those there. To see what a change does: run this,
 `tools/plot-regions.py FOLDER`.
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
-`keeps`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
+`keeps`, and more in the cold: see `BURNS`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
 animals should live on it.
 """
 import re
@@ -32,7 +32,7 @@ GOOD = {
 # - `eats`: how much of what one needs it gets from each food when there's only `scarce` of all that there can be. It breaks
 #   even there if these add up to 1.
 # - `hunts`: the same, and how many of those there are per chunk then.
-# - `hibernates`: how much of what it needs otherwise it needs in winter, as in `sim/src/species.rs`.
+# - `hibernates`: whether it eats nothing in winter, as in `sim/src/species.rs`.
 KINDS = [
     dict(name="deer", goes="Walks", kcal=140000.0, keeps=0.5, dies=0.02, grows=0.03, flows=0,
          starts=130, supports=0.07, scarce=0.65,
@@ -44,7 +44,7 @@ KINDS = [
          starts=0.019,
          hunts={"deer": (0.5, 0.07), "hare": (1, 0.25), "beaver": (0.05, 0.03)}),
     dict(name="bear", goes="Walks", kcal=300000.0, keeps=0.15, dies=0.015, grows=0.03, flows=5,
-         starts=0.042, supports=0.0045, hibernates=0.32,
+         starts=0.042, supports=0.0045, hibernates=True,
          eats={"Berries": 0.8, "Honey": 0.2},
          hunts={"salmon": (0.3, 0.1), "deer": (0.1, 0.05)}),
     dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
@@ -54,7 +54,7 @@ KINDS = [
          starts=0.71, supports=0.3,
          eats={"Roots": 0.97, "Berries": 0.03}),
     dict(name="chipmunk", goes="Walks", kcal=130, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=0.75, supports=0.25, hibernates=0.06,
+         starts=0.75, supports=0.25, hibernates=True,
          eats={"Nuts": 0.97, "Berries": 0.03}),
     dict(name="grouse", goes="Flies", kcal=800, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.37, supports=0.12,
@@ -108,6 +108,17 @@ KINDS = [
          hunts={"beetle": (0.25, 0.05), "bat": (0.75, 0.03), "salamander": (0.05, 0.01)}),
 ]
 SCARCE = 0.35
+# How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
+# `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
+# `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and
+# since then it's up to 0.02 more, as others live elsewhere: that little doesn't matter. Bears and
+# chipmunks hibernate, and use less then.
+BURNS = {
+    "deer": 1.11, "hare": 1.18, "wolf": 1.1, "bear": 0.76, "beaver": 1.06, "rat": 1.22, "chipmunk": 0.68, "grouse": 1.18,
+    "jay": 1.14, "great tit": 1.14, "warbler": 1.14, "chaffinch": 1.12, "robin": 1.12, "owl": 1.09, "eagle": 1.1,
+    "goose": 1.08, "perch": 1.07, "pike": 1.05, "salmon": 1.02, "bat": 1.02, "beetle": 1.02, "salamander": 1.01,
+    "cave spider": 1.01,
+}
 
 
 def short(number):
@@ -115,13 +126,13 @@ def short(number):
 
 
 def needs(kind):
-    """How much one needs in a day, in kcal."""
-    return kind["dies"] * kind["kcal"] / kind["keeps"]
+    """How much one uses in a day, in kcal, on average over a year."""
+    return kind["dies"] * BURNS[kind["name"]] * kind["kcal"] / kind["keeps"]
 
 
-def needs_all_year(kind):
-    """The same, on average over a year."""
-    return needs(kind) * (1 - WINTER * (1 - kind.get("hibernates", 1)))
+def eats_a_day(kind):
+    """How much one needs to eat on each day that it eats, in kcal: what hibernates has to eat for all year by winter."""
+    return needs(kind) / (1 - WINTER if kind.get("hibernates") else 1)
 
 
 def grows():
@@ -130,7 +141,7 @@ def grows():
     for kind in KINDS:
         for food, part in kind.get("eats", {}).items():
             left = 1 - kind.get("scarce", SCARCE)
-            most[food] += part * kind["supports"] * needs_all_year(kind) / (256 / 13 * GOOD[food] * SUMMER * left)
+            most[food] += part * kind["supports"] * needs(kind) / (256 / 13 * GOOD[food] * SUMMER * left)
     return {food: short(kcal) for food, kcal in most.items()}
 
 
@@ -140,9 +151,9 @@ def row(kind, foods):
     eats, hunts = [], []
     for food, part in kind.get("eats", {}).items():
         there = foods[food] * AT_MOST * GOOD[food] * kind.get("scarce", SCARCE)
-        eats.append(f"(Food::{food}, {short(part * needs(kind) / there)})")
+        eats.append(f"(Food::{food}, {short(part * eats_a_day(kind) / there)})")
     for prey, (part, there) in kind.get("hunts", {}).items():
-        hunts.append(f"({prey.upper().replace(' ', '_')}, {short(part * needs(kind) / (there * kcal[prey]))})")
+        hunts.append(f"({prey.upper().replace(' ', '_')}, {short(part * eats_a_day(kind) / (there * kcal[prey]))})")
     return (
         f'    Kind {{ name: "{kind["name"]}", goes: Goes::{kind["goes"]}, kcal: {float(kind["kcal"])}, '
         f'keeps: {kind["keeps"]}, dies: {kind["dies"]}, grows: {kind["grows"]}, eats: &[{", ".join(eats)}], '

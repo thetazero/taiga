@@ -500,7 +500,7 @@ mod tests {
     fn a_day_of_food_is_as_much_for_real_ones_as_for_numbers() {
         for (kind, real) in KINDS.iter().zip(REAL) {
             let needs = kcal(real, real.species().needs);
-            assert!(needs > 0.0 && needs < kind.eats_at_most(), "{real:?} {needs}");
+            assert!(needs > 0.0 && needs < kind.eats_at_most(1.0), "{real:?} {needs}");
             // All that it's kept alive by goes into as much as dies in a day.
             assert!((needs * kind.keeps / kind.kcal - kind.dies).abs() < 1e-6);
             let fakes = real.species().eats.iter().any(|f| f.is_fake());

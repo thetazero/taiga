@@ -387,9 +387,25 @@ mod tests {
     }
 
     #[test]
-    fn the_same_grows_whether_someone_stays_or_leaves() {
+    fn grass_goes_through_every_stage_and_the_same_grows_whether_someone_stays_or_leaves() {
         let (mut stayed, mut left) = (settled(), settled());
+        let stage = |world: &World, p: IVec3| {
+            let stage = world.at(p)?.grass_stage()?;
+            let above = world.at(p + IVec3::Y).filter(|b| b.is_grass_top()).unwrap_or_default();
+            assert_eq!(above, Block::of_grass(stage).1, "{p}");
+            assert!(world.at(p - IVec3::Y).is_some_and(Block::is_grassy), "{p}");
+            Some(stage)
+        };
+        let new: Vec<_> = all(&left, |b| b.grass_stage().is_some()).into_iter().map(|p| (p, stage(&left, p))).collect();
+        for stage in 1..=grass::STAGES {
+            let count = new.iter().filter(|g| g.1 == Some(stage)).count();
+            assert!(count > 2, "stage {stage}: {count} of {}", new.len());
+        }
         left.let_grow(2.0);
+        assert!(new.iter().all(|&(p, was)| stage(&left, p) >= was));
+        let can: Vec<_> = new.iter().filter(|g| g.1 < Some(grass::STAGES)).collect();
+        let grew = can.iter().filter(|g| stage(&left, g.0) > g.1).count();
+        assert!(grew * 3 > can.len(), "{grew} of {}", can.len());
         (0..16).for_each(|_| stayed.let_grow(0.125));
         let grown =
             |world: &World| all(world, |b| b.is_plant()).into_iter().map(|p| (p, world.at(p))).collect::<Vec<_>>();
@@ -415,18 +431,76 @@ mod tests {
     }
 
     #[test]
-    fn nothing_comes_up_under_a_roof_of_packed_snow() {
+    fn nothing_comes_up_under_a_roof_unless_its_leaves() {
         let mut world = settled();
         let grass = all(&world, Block::is_tall_grass);
         grass.iter().for_each(|&p| world.set(p, Block::Air));
         for (x, z) in ChunkPos::new(0, 0).columns() {
-            world.set(IVec3::new(x, HEIGHT - 3, z), Block::PackedSnow);
+            let roof = if x % 2 == 0 { Block::PackedSnow } else { Block::Planks };
+            world.set(IVec3::new(x, HEIGHT - 3, z), roof);
+        }
+        let shaded = |p: &IVec3| ChunkPos::of_block(p.x, p.z) == ChunkPos::new(1, 0) && (p.x + p.z) % 3 == 0;
+        for (x, z) in ChunkPos::new(1, 0).columns().filter(|&(x, z)| shaded(&IVec3::new(x, 0, z))) {
+            world.set(IVec3::new(x, HEIGHT - 3, z), Block::SpruceLeaves);
         }
         world.let_grow(12.0);
         let (under, beside): (Vec<_>, Vec<_>) = all(&world, Block::is_tall_grass)
             .into_iter()
             .partition(|p| ChunkPos::of_block(p.x, p.z) == ChunkPos::new(0, 0));
         assert!(under.is_empty() && beside.len() > 100, "{} {}", under.len(), beside.len());
+        assert!(beside.iter().any(shaded));
+    }
+
+    /// Make level ground of something in a chunk, with other earth in the middle, this far to each side. Returns where
+    /// that is.
+    fn bare(world: &mut World, around: Block, earth: Block, out: i32) -> Vec<IVec3> {
+        for (x, z) in ChunkPos::new(0, 0).columns() {
+            let is_bare = (x - 8).abs().max((z - 8).abs()) <= out;
+            world.set(IVec3::new(x, 200, z), if is_bare { earth } else { around });
+            (201..HEIGHT).for_each(|y| world.set(IVec3::new(x, y, z), Block::Air));
+        }
+        let columns = (-out..=out).flat_map(|x| (-out..=out).map(move |z| (x, z)));
+        columns.map(|(x, z)| IVec3::new(8 + x, 200, 8 + z)).collect()
+    }
+
+    /// Let the chunk with that grow for half a stage of grass at a time, and return how much of some ground is left after each.
+    fn left_of(world: &mut World, all: &[IVec3], earth: Block, times: u32) -> Vec<usize> {
+        let pos = ChunkPos::new(0, 0);
+        let count = |time: u32| {
+            let canopy = Canopy::over_chunk(world, pos);
+            world.grow_step(pos, time.wrapping_mul(0x9E37_79B1), (0.0, grass::STAGE_DAYS / 2.0), &canopy);
+            all.iter().filter(|p| world.at(**p) == Some(earth)).count()
+        };
+        (0..times).map(count).collect()
+    }
+
+    #[test]
+    fn what_covers_the_ground_spreads_from_beside_onto_its_own_earth_but_not_under_a_roof() {
+        use Block::*;
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let dirt = bare(&mut world, Grass, Dirt, 4);
+        let first = left_of(&mut world, &dirt, Dirt, 1)[0];
+        assert!(first > 49 && world.at(IVec3::new(8, 200, 8)) == Some(Dirt), "it comes from outside: {first}");
+        let left = left_of(&mut world, &dirt, Dirt, 80);
+        assert!(left[5] > 0 && left[79] == 0, "{left:?}");
+
+        let mut roofed = bare(&mut world, Grass, Dirt, 1);
+        roofed.iter().for_each(|&p| world.set(p + IVec3::Y * 4, Planks));
+        let alone = IVec3::new(2, 208, 2);
+        world.set(alone, Dirt);
+        roofed.push(alone);
+        assert_eq!(left_of(&mut world, &roofed, Dirt, 50)[49], 10);
+
+        for (around, cover, earth) in [(Moss, Moss, Dirt), (Grass, LushGrass, DarkEarth), (Grass, SandyLichen, Sand)] {
+            let all = bare(&mut world, around, earth, 4);
+            if around != cover {
+                assert_eq!(left_of(&mut world, &all, earth, 50)[49], all.len(), "{around:?} spread onto {earth:?}");
+                world.set(IVec3::new(8, 200, 8), cover);
+            }
+            left_of(&mut world, &all, earth, 300);
+            assert!(all.iter().all(|&p| world.at(p) == Some(cover)), "{cover:?} doesn't spread");
+        }
     }
 
     #[test]

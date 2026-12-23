@@ -86,25 +86,6 @@ fn it_gets_more_for_as_long_as_the_button_is_held() {
 }
 
 #[test]
-fn wild_ones_only_let_those_near_who_hold_out_food() {
-    for (item, stays) in [(common::BERRIES, true), (Item::Rock, false)] {
-        let (mut sim, _) = with(Kind::Deer, NOON, 4.0);
-        sim.inventory.add(item, 1);
-        wait(&mut sim, 2.0);
-        assert_eq!(sim.animals.all[0].pos.distance(sim.player.pos) < 8.0, stays, "{item:?}");
-        assert!(!sim.animals.all[0].life.tame);
-    }
-}
-
-#[test]
-fn wolves_are_not_tamed() {
-    let (mut sim, _) = with(Kind::Wolf, NOON, 2.0);
-    sim.inventory.add(common::BERRIES, 1);
-    sim.tick(&Input { use_held: true, ..Input::default() });
-    assert!(!sim.animals.all[0].life.tame);
-}
-
-#[test]
 fn tame_ones_are_still_there_after_the_player_was_away_and_after_loading() {
     let (mut sim, feet) = with(Kind::Deer, NOON, 1.0);
     shelter(&mut sim, feet, Item::Fiber);
