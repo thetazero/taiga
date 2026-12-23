@@ -7,6 +7,7 @@ use crate::body::{Body, GAP, InSnow, WADES, broken_fall, eighths_up, plunges, sl
 use crate::burrows::{Burrows, toward};
 use crate::cave_life::{self, KILLED_BY_BEETLE};
 use crate::climate::{Season, season};
+use crate::damage::Damage;
 use crate::dragons::{self, Attack, Rival, Strike};
 use crate::ecology::{Around, Ecology, HUNGRY, Newborn, PECKISH, appetite, bear_is_desperate, feast, would_hunt};
 use crate::feeding::TREE;
@@ -2388,7 +2389,7 @@ impl Sim {
             Kind::Beetle => KILLED_BY_BEETLE,
             _ => KILLED_BY_WOLVES,
         };
-        self.hit_player(hurts, death);
+        self.damage_player(Damage::Physical, hurts, death);
         self.make_noise(Sound::Bite, from);
         self.player.velocity += (self.player.pos - wolf.pos).with_y(0.0).normalize_or_zero() * 4.0;
         true
