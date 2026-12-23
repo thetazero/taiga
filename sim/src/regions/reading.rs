@@ -274,6 +274,24 @@ mod tests {
     }
 
     #[test]
+    fn whats_eaten_is_gone_whichever_chunk_of_a_loaded_region_unloads_first() {
+        let square: Vec<_> = (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })).collect();
+        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks / plant_kcal(1.0));
+        let left = |first: ChunkPos| {
+            let mut world = world(0.7, &square);
+            for stands in [15.0, 5.0] {
+                world.read_chunk(POS, all(stands), || all(15.0));
+            }
+            let rest = square.iter().filter(|pos| **pos != first);
+            [&first].into_iter().chain(rest).for_each(|pos| world.unload(*pos, []));
+            world.all[0].has[GRASS] / most(GRASS)
+        };
+        let expected = 0.7 * square.len() as f32 - 10.0;
+        let last = square[square.len() - 1];
+        assert!([POS, BESIDE, last].iter().all(|first| (left(*first) - expected).abs() < 0.1), "{}", left(POS));
+    }
+
+    #[test]
     fn bark_only_counts_by_water() {
         const BARK: usize = Food::Bark as usize;
         for by_water in [0.0, 1.0] {

@@ -116,7 +116,16 @@ impl Regions {
                     let (all, left) = sight.there(food);
                     (from[food], from_has[food]) = ((from[food] - all).max(0.0), (from_has[food] - left).max(0.0));
                     to[food] += sight.full[food];
-                    to_has[food] = (to_has[food] + sight.gives_back(food)).clamp(0.0, to[food]);
+                    let has = to_has[food] + sight.gives_back(food);
+                    to_has[food] = has.clamp(0.0, to[food]);
+                    // What's more, or less than none, is up to the chunks of it that are still loaded.
+                    let rest = has - to_has[food];
+                    let mut others = self.sights.iter_mut().filter(|(j, _)| self.of_chunk[0][**j] as usize == region);
+                    if rest != 0.0
+                        && let Some((_, other)) = others.next()
+                    {
+                        other.taken[food] += rest;
+                    }
                     continue;
                 }
                 let share = if is_last { 1.0 } else { (grows[food] / from[food].max(f32::MIN_POSITIVE)).min(1.0) };

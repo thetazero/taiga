@@ -754,8 +754,8 @@ impl Region {
 
     /// How well a kind can live here, where things grow this well on average: 0 to about 1, or more where more plants grow than
     /// `most`.
-    fn thrives(&self, kind: usize, grows: f32) -> f32 {
-        let kind = &KINDS[kind];
+    fn thrives(&self, k: usize, grows: f32) -> f32 {
+        let kind = &KINDS[k];
         // Hunters live where their prey does.
         let prey = kind.hunts.iter().map(|h| self.thrives(h.0, grows)).fold(0.0, f32::max);
         let there = |food: Food| self.full[food as usize] / self.size as f32;
@@ -763,7 +763,7 @@ impl Region {
         // How many times what it needs it finds when nothing is eaten.
         let times = kind.keeps * finds / (kind.kcal * kind.dies);
         let best = |food: Food| there(food) / most(food as usize);
-        let share = kind.eats.iter().map(|e| best(e.0)).fold(0.0, f32::max);
+        let share = kind.eats.iter().map(|e| best(e.0) * real::matters(k, e)).fold(0.0, f32::max);
         prey.max(share * grows * (1.0 - 1.0 / times.max(1.0)))
     }
 
@@ -882,7 +882,7 @@ pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =
 
 #[cfg(test)]
 mod tests {
-    use super::kinds::{DEER, EAGLE, HARE, PERCH, WOLF};
+    use super::kinds::{DEER, EAGLE, HARE, PERCH, RAT, WOLF};
     use super::*;
 
     const GRASS: usize = Food::Grass as usize;
@@ -893,6 +893,14 @@ mod tests {
         let mut has = [0.0; ALL];
         has[..FOOD].copy_from_slice(&full);
         Region { size: 400, full, has, ..Region::none(swims) }
+    }
+
+    #[test]
+    fn a_new_world_hasnt_more_animals_for_much_of_what_they_hardly_eat() {
+        let mut land = GOOD_LAND.all[0].clone();
+        let before = land.thrives(RAT, 1.0);
+        land.full[Food::Berries as usize] *= 8.0;
+        assert!((land.thrives(RAT, 1.0) / before - 1.0).abs() < 0.15);
     }
 
     #[test]
