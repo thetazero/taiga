@@ -839,10 +839,9 @@ pub fn label(ui: &mut Painter, slot: Vec2, name: &str) {
     ui.text(x, slot.y - 13.0, name, WHITE);
 }
 
-/// How much of the food bar eating one of these fills, if it can be eaten.
+/// How many calories are in one of these, if it can be eaten.
 pub fn fills(item: Item) -> Option<String> {
-    // The bar goes to 100.
-    item.food().map(|food| format!("+{food}% food"))
+    item.food().map(|kcal| format!("{kcal} kcal"))
 }
 
 /// A box by the cursor, hiding what's behind it, for what's said of what's pointed at. Returns its top left.
@@ -999,8 +998,8 @@ mod tests {
     }
 
     #[test]
-    fn only_food_says_how_much_it_fills() {
-        assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("+14% food"));
+    fn only_food_says_how_many_calories_it_has() {
+        assert_eq!(fills(Item::RoastTurnip).as_deref(), Some("840 kcal"));
         assert_eq!(fills(Item::Stick), None);
     }
 

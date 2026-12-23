@@ -92,12 +92,6 @@ pub fn needs(kind: Kind) -> f32 {
     number(kind).map_or(if kind == Kind::IceDragon { DRAGON_NEEDS } else { 0.0 }, of)
 }
 
-/// How many kcal something is that feeds a kind this much, counted like `Item::feeds`. What it needs in a day is as much in
-/// both. Not for those that only hunt.
-pub fn kcal(kind: Kind, feeds: f32) -> f32 {
-    feeds / kind.species().needs * needs(kind)
-}
-
 /// An animal, as it goes from being a number to being real, and back.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Head {

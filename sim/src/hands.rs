@@ -211,13 +211,14 @@ impl Hands {
         // Float sums fall a little short.
         if time < EAT_TIME - TICK / 2.0 {
             self.eating = Some((item, time));
-        } else if let Some(food) = item.food().filter(|_| inventory.take(item, 1)) {
-            vitals.food = (vitals.food + food).min(100.0);
+        } else if let Some(kcal) = item.food().filter(|_| inventory.take(item, 1)) {
+            let fills = Vitals::filled_by(kcal);
+            vitals.food = (vitals.food + fills).min(100.0);
             if let Some(empty) = item.emptied() {
                 inventory.add(empty, 1);
             }
             // More, for as long as none of it goes to waste.
-            self.eating = (vitals.food + food <= 100.0).then_some((item, 0.0));
+            self.eating = (vitals.food + fills <= 100.0).then_some((item, 0.0));
         }
         (was < CHEW_FROM && time >= CHEW_FROM).then_some(Sound::Eat)
     }
