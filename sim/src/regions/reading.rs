@@ -16,11 +16,12 @@
 
 use super::kinds::{FOOD, Food};
 use super::real::number;
-use super::{Regions, index, most};
+use super::{Regions, SIDE, index, most, square_of};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::ChunkPos;
 use crate::feeding::plant_kcal;
+use crate::ways::CHUNKS;
 
 /// How much of each food there is, by its number.
 type Foods = [f32; FOOD];
@@ -117,17 +118,19 @@ impl Regions {
         }
     }
 
-    /// How much is left of a food for a chunk that loads, or is about to, 0 to 1. That's what's gone while it wasn't loaded,
-    /// so if its plants were already looked at, it's all.
-    pub(crate) fn left_as_it_loads(&self, pos: ChunkPos, food: Food) -> f32 {
+    /// How much animals left of a food for a chunk that loads at a time, or is about to, 0 to 1. That's what they ate while it
+    /// wasn't loaded, so if its plants were already looked at, it's all. What frost took is gone anyway once the chunk has
+    /// caught up with the weather.
+    pub(crate) fn left_as_it_loads(&self, pos: ChunkPos, food: Food, time: f64) -> f32 {
         let food_at = food as usize;
-        match self.sights.get(&index(pos.x, pos.z)) {
+        let left = match self.sights.get(&index(pos.x, pos.z)) {
             Some(sight) if sight.plants.is_none() && sight.full[food_at] > 0.0 => {
                 (sight.taken[food_at] / sight.full[food_at]).min(1.0)
             }
-            Some(_) => 1.0,
+            Some(_) => return 1.0,
             None => self.left(pos, food).unwrap_or(1.0),
-        }
+        };
+        self.frost.left_by_animals(square_of(index(pos.x, pos.z)) / (CHUNKS / SIDE) as usize, time, food, left)
     }
 
     /// These are all animals on loaded land: each is told by its kind, where it is, and how much of a grown one it is.
@@ -145,12 +148,11 @@ impl Regions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::SIDE;
     use super::super::kinds::{DEER, HARE};
     use super::*;
     use crate::chunk_manager::ChunkManager;
     use crate::regions::GOOD_LAND;
-    use crate::ways::{CHUNKS, Ways};
+    use crate::ways::Ways;
 
     const GRASS: usize = Food::Grass as usize;
     const POS: ChunkPos = ChunkPos { x: 3, z: 3 };
@@ -343,7 +345,7 @@ mod tests {
         let mut world = world(0.7, &[POS]);
         see(&mut world, POS, 10.0);
         world.load(BESIDE, |_| false);
-        let left = |pos| world.left_as_it_loads(pos, Food::Grass);
+        let left = |pos| world.left_as_it_loads(pos, Food::Grass, 0.0);
         let there = ChunkPos::new(SIDE - 1, 0);
         assert!([BESIDE, there].iter().all(|pos| (left(*pos) - 0.7).abs() < 1e-3), "not what's eaten beside it");
         assert_eq!(left(POS), 1.0, "it's gone already");
