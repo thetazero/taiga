@@ -78,10 +78,24 @@ pub fn eats_most(kind: Kind) -> Option<Food> {
     KINDS[number(kind)?].eats.first().map(|e| e.0)
 }
 
+/// How much an ice dragon needs in a day, in kcal: a deer lasts it for over two days, and a bear for five.
+const DRAGON_NEEDS: f32 = 60_000.0;
+
+/// How many kcal are in one of a kind, to whatever catches it.
+pub fn kcal_in(kind: Kind) -> f32 {
+    number(kind).map_or(0.0, |k| KINDS[k].kcal)
+}
+
+/// How many kcal one of a kind needs in a day.
+pub fn needs(kind: Kind) -> f32 {
+    let of = |k: usize| KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps;
+    number(kind).map_or(if kind == Kind::IceDragon { DRAGON_NEEDS } else { 0.0 }, of)
+}
+
 /// How many kcal something is that feeds a kind this much, counted like `Item::feeds`. What it needs in a day is as much in
-/// both.
+/// both. Not for those that only hunt.
 pub fn kcal(kind: Kind, feeds: f32) -> f32 {
-    number(kind).map_or(0.0, |k| feeds / kind.species().needs * KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps)
+    feeds / kind.species().needs * needs(kind)
 }
 
 /// An animal, as it goes from being a number to being real, and back.
@@ -472,6 +486,7 @@ mod tests {
     use crate::hash::HashMap;
     use crate::regions::GOOD_LAND;
     use crate::ways::Ways;
+    use crate::young::Life;
 
     fn pos(x: i32, z: i32) -> ChunkPos {
         ChunkPos { x, z }
@@ -498,12 +513,26 @@ mod tests {
     #[test]
     fn a_day_of_food_is_as_much_for_real_ones_as_for_numbers() {
         for (kind, real) in KINDS.iter().zip(REAL) {
-            let needs = kcal(real, real.species().needs);
+            let needs = needs(real);
             assert!(needs > 0.0 && needs < kind.eats_at_most(1.0), "{real:?} {needs}");
             // All that it's kept alive by goes into as much as dies in a day.
             assert!((needs * kind.keeps / kind.kcal - kind.dies).abs() < 1e-6);
             let fakes = real.species().eats.iter().any(|f| f.is_fake());
             assert!(!fakes || eats_most(real).is_some(), "{real:?}");
+        }
+    }
+
+    #[test]
+    fn prey_is_worth_the_same_near_players_and_far_away() {
+        for (k, prey) in KINDS.iter().enumerate() {
+            for &(what, _) in prey.hunts {
+                let caught = &KINDS[what];
+                let (hunter, real) = (REAL[k], REAL[what]);
+                // How long one lives on it far away, in days, where that's how many it keeps alive for a day.
+                let far = caught.kcal * prey.keeps / (prey.kcal * prey.dies);
+                let near = hunter.filled_by_catch(real.worth(&Life::default())) * hunter.species().endures;
+                assert!((near / far - 1.0).abs() < 1e-4, "{hunter:?} {real:?}: {near} {far}");
+            }
         }
     }
 
