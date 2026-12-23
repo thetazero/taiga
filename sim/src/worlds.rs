@@ -147,7 +147,7 @@ fn file(folder: &Path, name: &str) -> PathBuf {
 
 /// Load a world, to play it and save it.
 pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
-    let save = Store::load(path)?;
+    let save = Store::load_but_chunks(path)?;
     let store = Store::open(path)?;
     let mut sim = load_waiting(path, &save, store.shelf().clone(), load_radius)?;
     let saver = Saver::new(path.into(), Some(store));
@@ -161,7 +161,7 @@ pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
 
 /// Load a world without changing it, for tools: also where the player is. Nobody can save it while it's in use.
 pub fn read(path: &Path, load_radius: i32) -> Result<Sim, String> {
-    let save = Store::load(path)?;
+    let save = Store::load_but_chunks(path)?;
     let mut sim = load_waiting(path, &save, Shelf::read_only(path)?, load_radius)?;
     sim.prepare_here();
     Ok(sim)

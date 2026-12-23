@@ -517,10 +517,8 @@ impl Sim {
 
     /// All of it. That's a lot for a big world, as it has all of the chunks at once.
     pub fn save(&self) -> Save {
-        let mut chunks = BTreeMap::new();
-        if let Some(shelf) = self.world.land.shelf() {
-            shelf.each(|pos, chunk| drop(chunks.insert((pos.x, pos.z), chunk))).expect("the world's file can be read");
-        }
+        let shelf = self.world.land.shelf();
+        let mut chunks = shelf.map(|shelf| shelf.all().expect("the world's file can be read")).unwrap_or_default();
         // They're newer than those.
         chunks.extend(self.world.chunks.in_memory().filter_map(|&pos| {
             let parts = self.world.parts(pos)?;
@@ -893,15 +891,15 @@ impl Shelf {
         Ok(seen)
     }
 
-    /// All chunks in the file, one after the other, as they're saved.
-    fn each(&self, mut what: impl FnMut(ChunkPos, Chunk)) -> Result<(), String> {
-        let mut last = None;
+    /// All chunks in the file, as they're saved.
+    pub fn all(&self) -> Result<BTreeMap<(i32, i32), Chunk>, String> {
+        let (mut all, mut last) = (BTreeMap::new(), None);
         loop {
             let some = self.next(last, BATCH)?;
-            let Some((pos, _)) = some.last() else { return Ok(()) };
+            let Some((pos, _)) = some.last() else { return Ok(all) };
             last = Some(*pos);
-            for ((x, z), bytes) in some {
-                what(ChunkPos::new(x, z), from_bytes(&bytes)?);
+            for (pos, bytes) in some {
+                all.insert(pos, from_bytes(&bytes)?);
             }
         }
     }

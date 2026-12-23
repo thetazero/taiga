@@ -275,8 +275,15 @@ impl Store {
         Self::read(from, |_| std::fs::copy(from, to).map(drop).map_err(text))
     }
 
-    /// All but the chunks: those stay in the file until they're needed.
+    /// All of a world. That's a lot for a big one.
     pub fn load(path: &Path) -> Result<Save, String> {
+        let mut save = Self::load_but_chunks(path)?;
+        save.chunks = Shelf::read_only(path)?.all()?;
+        Ok(save)
+    }
+
+    /// The same, but the chunks stay in the file until they're needed.
+    pub(crate) fn load_but_chunks(path: &Path) -> Result<Save, String> {
         Self::read(path, |file| {
             let state: State = Self::get(file, STATE)?;
             // The rest may not even be there.
