@@ -268,29 +268,12 @@ impl World {
         all
     }
 
-    /// Something ate so much of a food in a chunk, in what that feeds, without going to any of it. Which plants that takes
-    /// goes by their ranks, and for less than one, by `luck`.
+    /// All plants of a food in a chunk are eaten.
     #[cfg(test)]
-    pub(crate) fn graze(&mut self, pos: ChunkPos, food: Food, mut feeds: f32, mut luck: impl FnMut() -> f32) {
-        let Some(chunk) = self.chunk(pos) else { return };
-        let its = |g: &&Growth| grows_as(Some(Plant::of(g.block))) == food && is_there(g, chunk.at(g.p));
-        let plants = self.forage.plants.get(&pos).into_iter().flatten().filter(its);
-        let mut all: Vec<_> = plants.map(|g| (g.rank, g.p, g.block.worth(), false)).collect();
-        if matches!(food, Food::Twigs | Food::Bark) {
-            let trees = self.forage.trees.get(&pos).into_iter().flatten();
-            let barked = trees.filter(|g| chunk.at(g.p) == g.block && !self.forage.is_stripped(g.p));
-            all.extend(barked.map(|g| (g.rank, g.p, TREE, true)));
-        }
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        for (_, p, worth, is_tree) in all {
-            if feeds <= 0.0 {
-                break;
-            }
-            if luck() < feeds / worth {
-                self.eat(p, is_tree);
-            }
-            feeds -= worth;
-        }
+    pub(crate) fn eat_all(&mut self, pos: ChunkPos, food: Food) {
+        let plants = self.forage.plants.get(&pos).into_iter().flatten();
+        let plants: Vec<_> = plants.filter(|g| grows_as(Some(Plant::of(g.block))) == food).map(|g| g.p).collect();
+        plants.into_iter().for_each(|p| self.eat(p, false));
     }
 
     /// Know what grows in a chunk now.

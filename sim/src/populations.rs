@@ -620,7 +620,7 @@ mod tests {
         let before = left(&sim);
         assert!(before > 0.6, "{before}");
         for pos in here.within(3) {
-            sim.world.graze(pos, Food::Grass, f32::INFINITY, || 0.0);
+            sim.world.eat_all(pos, Food::Grass);
         }
         sim.populations.read_plants(&sim.world);
         assert!(left(&sim) < 0.1 * before, "{}", left(&sim));
