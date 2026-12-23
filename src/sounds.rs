@@ -436,85 +436,93 @@ fn huff(random: &mut Random) -> Vec<f32> {
     out
 }
 
-/// An animal of a beaver's size goes into water: it pushes the water aside, which closes over it with a gulp and bubbles up,
-/// while a few drops fall back.
-fn plunge(random: &mut Random) -> Vec<f32> {
-    let length = 1.6;
-    let mut out = silence(length);
-    // Lower and lower, as it gets deeper.
-    let mut filter = Filter::new(RATE, 1000.0, 0.6);
-    let uneven = wander(random, 14.0);
-    let mut i = 0;
-    let rush = each(0.6, |t| {
-        if i % 64 == 0 {
-            filter.tune(RATE, 380.0 + 900.0 * (-t * 9.0).exp(), 0.6);
-        }
-        i += 1;
-        filter.split(random.next())[1] * envelope(t, 0.6, 0.03, 0.5) * (-t * 5.0).exp() * (1.0 + 0.35 * uneven(t))
-    });
-    add(&mut out, 0.0, &rush, 1.6);
-    add(&mut out, 0.01, &thump(random.between(85.0, 105.0), 0.035), 0.35);
-    // The bigger a bubble, the lower it is, the longer it rings, and the sooner it comes.
-    for i in 0..34 {
-        let small = (i as f32 / 33.0).powf(0.8);
-        let frequency = 170.0 * 7.0f32.powf(small) * random.between(0.85, 1.15);
-        let (decay, rise) = (14.0 + 40.0 * small, random.between(0.5, 2.0));
-        let bubble = each(0.22, |t| {
-            let phase = t * frequency * (1.0 + rise * t) * TAU;
-            phase.sin() * (-t * decay).exp() * envelope(t, 0.22, 0.006, 0.06)
-        });
-        let at = 0.05 + 0.1 * small + random.between(0.0, 1.0).powf(1.6) * 0.9;
-        add(&mut out, at, &bubble, random.between(0.12, 0.4) * (1.0 - 0.55 * small) * (1.2 - at).max(0.2));
+/// Water rushing: smooth, as so many bubbles burst at once that none is heard. Grains here would sound like gravel.
+fn gush(random: &mut Random, frequency: f32, rise: f32, fall: f32) -> Vec<f32> {
+    let length = rise + fall * 6.0;
+    // Wide, so that it has no tone of its own.
+    let mut filter = Filter::new(RATE, frequency, 0.4);
+    let uneven = wander(random, 17.0);
+    each(length, |t| {
+        let fade = (-(t - rise).max(0.0) / fall).exp() * envelope(t, length, rise, fall);
+        filter.split(random.next())[1] * fade * (1.0 + 0.45 * uneven(t))
+    })
+}
+
+/// The hole that something left in the water falls shut, deep down.
+fn gulp(random: &mut Random, frequency: f32) -> Vec<f32> {
+    let mut filter = Filter::new(RATE, frequency * 1.6, 0.7);
+    let mut phase = 0.0;
+    each(0.3, |t| {
+        phase += frequency * (1.0 + 1.2 * t) / RATE;
+        let x = 0.55 * (phase * TAU).sin() + 2.2 * filter.split(random.next())[0];
+        x * (-t * 24.0).exp() * envelope(t, 0.3, 0.012, 0.1)
+    })
+}
+
+/// Bubbles that come up after it, too soft to be told apart from the froth.
+fn fizz(random: &mut Random, length: f32, bubbles: usize) -> Vec<f32> {
+    let mut out = silence(length + 0.2);
+    for _ in 0..bubbles {
+        let frequency = 350.0 * 8.0f32.powf(random.between(0.0, 1.0));
+        // Small ones ring for a shorter time.
+        let decay = 0.05 * frequency + 0.0014 * frequency.powf(1.5);
+        let bubble = each(5.0 / decay, |t| (t * frequency * TAU).sin() * (-t * decay).exp() * (t * 900.0).min(1.0));
+        let along = random.between(0.0, 1.0);
+        add(&mut out, length * along, &bubble, random.between(0.2, 1.0) * (1.0 - along));
     }
-    for _ in 0..240 {
-        let late = random.between(0.0, 1.0).powf(1.4);
-        let decay = random.between(0.003, 0.008);
-        let mut filter = Filter::new(RATE, random.between(1200.0, 6000.0), 1.2);
-        let drop = each(decay * 7.0, |t| filter.split(random.next())[1] * (t * 1200.0).min(1.0) * (-t / decay).exp());
-        add(&mut out, 0.06 + 1.3 * late, &drop, random.between(0.2, 1.0) * (1.0 - 0.75 * late));
-    }
-    let mut dull = Filter::new(RATE, 7000.0, 0.6);
-    out.iter_mut()
-        .enumerate()
-        .for_each(|(i, x)| *x = dull.split(*x)[0] * envelope(i as f32 / RATE, length, 0.002, 0.3));
     out
 }
 
-/// A flat tail cracks down on water. Then the beaver dives, and what it threw up rains down.
-fn slap(random: &mut Random) -> Vec<f32> {
-    let mut out = silence(2.3);
-    let mut filters = [(650.0, 0.5), (2600.0, 0.5)].map(|(f, sharpness)| Filter::new(RATE, f, sharpness));
-    let crack = each(0.09, |t| {
-        let x = random.next();
-        let [low, high] = [0, 1].map(|i| filters[i].split(x)[1]);
-        (low + 0.9 * high) * (t / 0.003).min(1.0) * (-(t - 0.006).max(0.0) * 130.0).exp()
-    });
-    add(&mut out, 0.0, &crack, 2.6);
-    add(&mut out, 0.0, &thump(170.0, 0.018), 0.35);
-    let dive = random.between(0.15, 0.22);
-    // The water closes over it.
-    let depth = random.between(70.0, 95.0);
-    add(&mut out, dive + 0.05, &thump(depth, 0.03), 0.4);
-    for _ in 0..7 {
-        let (along, frequency) = (random.between(0.0, 1.0), random.between(350.0, 1100.0));
-        let gulp =
-            each(0.12, |t| (t * frequency * (1.0 + 2.5 * t) * TAU).sin() * (-t * 40.0).exp() * (t * 300.0).min(1.0));
-        add(&mut out, dive + 0.45 * along, &gulp, random.between(0.1, 0.3));
-    }
-    // Drops, rather than an even hiss: at first heavy ones, and in the end only light ones.
-    for _ in 0..620 {
-        let late = random.between(0.0, 1.0).powf(1.5);
-        let frequency = 480.0 * 8.0f32.powf(late) * 2.6f32.powf(random.next());
-        let decay = random.between(0.004, 0.012) * (1.3 - 0.8 * late);
-        let mut filter = Filter::new(RATE, frequency, 1.0);
-        let drop = each(decay * 7.0, |t| filter.split(random.next())[1] * (t * 1500.0).min(1.0) * (-t / decay).exp());
-        let loud = (-2.1 * late).exp() * (0.25 + random.between(0.0, 1.0).powi(4) * 1.6);
-        add(&mut out, dive + 1.75 * late, &drop, 1.2 * loud);
-    }
-    let end = out.len() as f32 / RATE;
-    let mut dull = Filter::new(RATE, 5500.0, 0.6);
-    out.iter_mut().enumerate().for_each(|(i, x)| *x = dull.split(*x)[0] * envelope(i as f32 / RATE, end, 0.0005, 0.3));
+/// An animal of a beaver's size goes into water: it breaks the surface, the water falls shut behind it, and foams.
+fn plunge(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(2.1);
+    let shut = random.between(0.15, 0.21);
+    let down = shut + random.between(0.18, 0.28);
+    let again = down + random.between(0.25, 0.35);
+    let deep = random.between(125.0, 155.0);
+    let mut layer = |at, sound: Vec<f32>, gain| add(&mut out, at, &sound, gain);
+    layer(0.0, gush(random, 1000.0, 0.012, 0.04), 0.7);
+    layer(0.03, gush(random, 450.0, 0.06, 0.08), 1.4);
+    layer(shut, gulp(random, deep), 0.9);
+    layer(shut - 0.03, gush(random, 330.0, 0.05, 0.1), 2.6);
+    layer(shut, gush(random, 1000.0, 0.15, 0.4), 0.7);
+    // What it threw up comes down.
+    layer(down, gush(random, 600.0, 0.09, 0.16), 1.0);
+    layer(again, gush(random, 800.0, 0.12, 0.2), 0.55);
+    layer(shut, fizz(random, 1.4, 420), 0.09);
+    finish(&mut out, 6000.0);
     out
+}
+
+/// A flat tail cracks down on water. Then the beaver dives, which throws up more, and that rains down.
+fn slap(random: &mut Random) -> Vec<f32> {
+    let mut out = silence(2.4);
+    let dive = random.between(0.16, 0.2);
+    let shut = dive + random.between(0.07, 0.1);
+    let down = shut + random.between(0.18, 0.26);
+    let deep = random.between(95.0, 115.0);
+    let mut layer = |at, sound: Vec<f32>, gain| add(&mut out, at, &sound, gain);
+    layer(0.0, gush(random, 1200.0, 0.006, 0.013), 6.5);
+    layer(0.0, gush(random, 350.0, 0.006, 0.022), 4.5);
+    layer(0.02, gush(random, 700.0, 0.02, 0.12), 0.25);
+    layer(dive, gush(random, 1000.0, 0.015, 0.045), 1.9);
+    layer(shut, gulp(random, deep), 1.0);
+    layer(shut, gush(random, 380.0, 0.02, 0.09), 2.3);
+    layer(shut, gush(random, 800.0, 0.12, 0.35), 0.8);
+    layer(down, gush(random, 850.0, 0.05, 0.12), 1.1);
+    layer(down, gush(random, 2400.0, 0.35, 0.45), 0.3);
+    layer(shut, fizz(random, 1.7, 420), 0.09);
+    finish(&mut out, 5500.0);
+    out
+}
+
+/// Dulls it above a frequency, and lets it fade out.
+fn finish(out: &mut [f32], top: f32) {
+    let length = out.len() as f32 / RATE;
+    let mut dull = Filter::new(RATE, top, 0.6);
+    out.iter_mut()
+        .enumerate()
+        .for_each(|(i, x)| *x = dull.split(*x)[0] * envelope(i as f32 / RATE, length, 0.001, 0.5));
 }
 
 /// One sharp cry, and often a weaker one after it.
