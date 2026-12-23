@@ -2488,7 +2488,18 @@ impl Sim {
                     Some(food) if alone && food.is_seen() => {
                         let (uses, random) = (self.populations.uses(kind, at, food), &mut self.animals.random);
                         let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-                        self.world.graze(pos, food, uses * feeds, || random.next());
+                        let mut left = self.world.graze(pos, food, uses * feeds, || random.next());
+                        // It walks on once there's nothing left.
+                        for _ in 0..crate::alone::WALKS_ON {
+                            if left <= 0.0 {
+                                break;
+                            }
+                            let far = self.world.load_radius() as f32;
+                            let mut off = || random.between(-far, far) as i32;
+                            left = self
+                                .world
+                                .graze(ChunkPos::new(pos.x + off(), pos.z + off()), food, left, || random.next());
+                        }
                     }
                     food => self.populations.eaten(kind, at.with_y(0.0), food, feeds),
                 }
