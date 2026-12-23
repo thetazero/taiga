@@ -691,6 +691,8 @@ impl Sim {
             }
             animal.lair = a.lair.map(|at| self.saved_lair(at));
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
+            // In older saves, they were still in one.
+            animal.leave_herd_if_tame();
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
@@ -1246,6 +1248,18 @@ mod tests {
         let [dragon, deer] = &sim.animals.all[..] else { panic!("one is gone") };
         assert!(dragon.has_in_grip(Grip::Held) && deer.pos.distance(dragon.pos) < 4.0);
         assert!(far(&sim) < before - 2.0, "{} of {before} left", far(&sim));
+    }
+
+    #[test]
+    fn only_wild_ones_are_still_in_their_herd() {
+        let mut sim = made::sim(1, 1);
+        let mut wild = Animal::at(Kind::Deer, sim.player.pos);
+        wild.herd = Some(3);
+        let mut tame = wild.clone();
+        tame.life.tame = true;
+        sim.animals.all = vec![wild, tame];
+        let again = made::load(&sim.save(), 1).unwrap();
+        assert_eq!(again.animals.all.iter().map(|a| a.herd).collect::<Vec<_>>(), [Some(3), None]);
     }
 
     #[test]
