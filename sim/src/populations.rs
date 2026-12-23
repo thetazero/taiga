@@ -195,7 +195,8 @@ impl Populations {
         let Some(regions) = &self.regions else { return HashMap::default() };
         // Those that may load soon, too.
         let near = players.0.iter().flat_map(|p| chunk_of(*p).within(radius + SOON));
-        let eaten = |pos, plant| 1.0 - regions.left_as_it_loads(pos, grows_as(plant));
+        let time = self.time.unwrap_or(0.0);
+        let eaten = |pos, plant| 1.0 - regions.left_as_it_loads(pos, grows_as(plant), time);
         near.map(|pos| (pos, (Plant::ALL.map(|p| eaten(pos, Some(p))), eaten(pos, None)))).collect()
     }
 
