@@ -146,18 +146,22 @@ impl Regions {
         self.region_of(KINDS[kind].goes == Goes::Swims, (i, 0))
     }
 
+    /// The chunks of the square that a region is in, from its corner.
+    fn square_around(&self, at: usize) -> impl Iterator<Item = usize> + use<> {
+        let (square, across) = (self.all[at].square as i32, CHUNKS / SIDE);
+        let corner = (square % across * SIDE, square / across * SIDE);
+        (0..SIDE * SIDE).map(move |i| index(corner.0 + i % SIDE, corner.1 + i / SIDE))
+    }
+
     /// Where in a region a herd goes: where the most is left to eat, of some chunks.
     pub(super) fn find_spot(&mut self, kind: usize, at: usize) -> usize {
-        let (square, across) = (self.all[at].square as i32, CHUNKS / SIDE);
-        let corner = index(square % across * SIDE, square / across * SIDE);
+        let corner = self.square_around(at).next().expect("squares have chunks");
         self.other_spot(kind, at, None).unwrap_or(corner)
     }
 
     /// The same, but for one chunk, if there's any other.
     fn other_spot(&mut self, kind: usize, at: usize, but: Option<usize>) -> Option<usize> {
-        let (square, across) = (self.all[at].square as i32, CHUNKS / SIDE);
-        let corner = (square % across * SIDE, square / across * SIDE);
-        let all = (0..SIDE * SIDE).map(|i| index(corner.0 + i % SIDE, corner.1 + i / SIDE));
+        let all = self.square_around(at);
         let all = all.filter(|&i| self.land_of(kind, i) == Some(at) && Some(i) != but);
         let all: Vec<_> = all.map(|i| i as u32).collect();
         let some: Vec<_> = (0..LOOKS).filter_map(|_| self.pick(&all)).map(|i| i as usize).collect();
