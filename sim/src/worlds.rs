@@ -1,5 +1,6 @@
 //! The saved worlds: a file each, named after the world.
 
+use crate::background;
 use crate::{Rules, Sim, Snapshot, Store};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -165,6 +166,7 @@ pub fn read(path: &Path, load_radius: i32) -> Result<Sim, String> {
 fn read_waiting(path: &Path, load_radius: i32) -> Result<Sim, String> {
     let rules = Rules::read(path)?;
     let (mut sim, unclear) = Sim::load_noting(&Store::load(path)?, load_radius, None)?;
+    background::give_back_memory();
     unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
     sim.rules = rules.unwrap_or(sim.rules);
     Ok(sim)
