@@ -368,8 +368,12 @@ const POOLS: f32 = 0.96;
 
 /// How much the ground rises over four blocks, and whether it's at the bottom of a cliff.
 fn steepness(seed: u32, x: i32, z: i32) -> (f32, bool) {
-    let here = height(seed, x, z);
-    let sides = [(2, 0), (-2, 0), (0, 2), (0, -2)].map(|(dx, dz)| height(seed, x + dx, z + dz) - here);
+    rises(height(seed, x, z), |dx, dz| height(seed, x + dx, z + dz))
+}
+
+/// The same, given how high it is there, and at places beside it.
+fn rises(here: f32, beside: impl Fn(i32, i32) -> f32) -> (f32, bool) {
+    let sides = [(2, 0), (-2, 0), (0, 2), (0, -2)].map(|(dx, dz)| beside(dx, dz) - here);
     let (lowest, highest) = (sides.into_iter().fold(0.0, f32::min), sides.into_iter().fold(0.0, f32::max));
     ((sides[0] - sides[1]).abs().max((sides[2] - sides[3]).abs()), highest > 7.0 && lowest > -3.0)
 }
@@ -507,7 +511,6 @@ pub(crate) fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
         return Ground::new(Block::RockSalt, Block::RockSalt);
     }
     let (fx, fz) = (x as f32, z as f32);
-    let patch = fractal_over(seed ^ 0xA7, fx, fz, 24.0, 2);
     let column = column(seed, x, z);
     if let Some(spring) = column.spring {
         return Ground::new(spring.block(), Block::Stone);
@@ -524,8 +527,22 @@ pub(crate) fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
         let ground = Ground { on_clay: true, coal: coal::under_bog(seed, x, z), ..Ground::new(top, Block::Peat) };
         return Ground { top: ground.at(0), ..ground };
     }
+    ground_at(seed, x, z, (y, column.level, column.away), || steepness(seed, x, z))
+}
+
+/// The ground of a column that's this high, by water at this level and this far from a river, where it's no bog. How much it
+/// rises is as in `steepness`.
+fn ground_at(
+    seed: u32,
+    x: i32,
+    z: i32,
+    (y, level, away): (i32, i32, f32),
+    steepness: impl FnOnce() -> (f32, bool),
+) -> Ground {
+    let patch = fractal_over(seed ^ 0xA7, x as f32, z as f32, 24.0, 2);
+    let (up, above_water) = (y - WATER_LEVEL, y - level);
     // Streams wash mud away.
-    let patch = if column.level > WATER_LEVEL && above_water <= 1 { patch - 0.1 } else { patch };
+    let patch = if level > WATER_LEVEL && above_water <= 1 { patch - 0.1 } else { patch };
     if above_water < 0 {
         let block = match patch {
             p if p > 0.1 => Block::Clay,
@@ -542,7 +559,7 @@ pub(crate) fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
             _ => Ground::new(Block::Mud, Block::Dirt),
         };
     }
-    let (steep, at_cliff) = steepness(seed, x, z);
+    let (steep, at_cliff) = steepness();
     let high = up as f32 + patch * 30.0 + lift(seed, x, z) * 0.4;
     if up > ROCKY && at_cliff && patch > -0.15 {
         // What fell off it.
@@ -560,7 +577,7 @@ pub(crate) fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
             _ => Ground::new(Block::Grass, Block::Dirt),
         }
     } else {
-        let lies = Lies { up: up as f32, above_water: above_water as f32, steep, away: column.away };
+        let lies = Lies { up: up as f32, above_water: above_water as f32, steep, away };
         // They blend into each other.
         let blend = place_hash01(seed ^ 0xB1E, x, z) - 0.5;
         earth(seed, x, z, &lies, forest(seed, x, z, y), patch, blend)
@@ -598,18 +615,24 @@ impl Glimpse {
     }
 }
 
+/// How high the ground of a column is, as in `glimpse`.
+fn glimpse_height(seed: u32, x: i32, z: i32, shore: &Shore) -> f32 {
+    let (fx, fz) = (x as f32, z as f32);
+    let mut height = smooth_by(seed, fx, fz, shore);
+    if shore.from >= 0.0 {
+        height = craters::shape(seed, fx, fz, height);
+    }
+    let height = rugged(seed, fx, fz, shore, f32::INFINITY, height).0.max(island(seed, fx, fz, shore));
+    seabed(height, sunk(fz)).clamp(8.0, HEIGHT as f32 - 24.0)
+}
+
 /// Much faster than finding out what's really there, because it leaves out rivers and ponds: those take working out
 /// where all the water around comes from.
 pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
     let (x, z) = (wrap(x), wrap(z));
     let (fx, fz) = (x as f32, z as f32);
     let shore = Shore::new(seed, fx, fz);
-    let mut height = smooth_by(seed, fx, fz, &shore);
-    if shore.from >= 0.0 {
-        height = craters::shape(seed, fx, fz, height);
-    }
-    let height = rugged(seed, fx, fz, &shore, f32::INFINITY, height).0.max(island(seed, fx, fz, &shore));
-    let height = seabed(height, sunk(fz)).clamp(8.0, HEIGHT as f32 - 24.0);
+    let height = glimpse_height(seed, x, z, &shore);
     let up = height - WATER_LEVEL as f32;
     let (lift, forest) = (lift(seed, x, z), forest(seed, x, z, height as i32));
     let boggy = up < 2.0 && sunk(fz) < 0.2 && bog(seed, fx, fz, &shore) > BOG;
@@ -630,6 +653,51 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
         }
     };
     Glimpse { height, top: rock::instead(seed, (x, height as i32, z), top), wooded }
+}
+
+/// What a column of new land is like for plants. See `lie_for_plants`.
+pub(crate) struct Lie {
+    /// The top of the ground and its y.
+    pub ground: (Block, i32),
+    /// How likely there's a tree in its tree cell, and one with bark that animals eat.
+    pub trees: f32,
+    pub barked: f32,
+}
+
+/// How many of the trees that there'd be are far enough from those in the cells beside theirs.
+const APART: f32 = 0.776;
+
+/// About as quick as `glimpse`, and it leaves out the same, but the ground is as varied as it really is.
+pub(crate) fn lie_for_plants(seed: u32, x: i32, z: i32) -> Lie {
+    let (x, z) = (wrap(x), wrap(z));
+    let (fx, fz) = (x as f32, z as f32);
+    let rough = |x: i32, z: i32| glimpse_height(seed, x, z, &Shore::new(seed, x as f32, z as f32));
+    let shore = Shore::new(seed, fx, fz);
+    let height = glimpse_height(seed, x, z, &shore);
+    let y = height as i32;
+    let up = y - WATER_LEVEL;
+    let boggy = up <= 1 && sunk(fz) < 0.2 && bog(seed, fx, fz, &shore) > BOG;
+    let ground = if boggy && up >= 0 {
+        Ground { on_clay: true, ..Ground::new(Block::BogMoss, Block::Peat) }
+    } else {
+        ground_at(seed, x, z, (y, WATER_LEVEL, f32::INFINITY), || rises(height, |dx, dz| rough(x + dx, z + dz)))
+    };
+    let mut lie = Lie { ground: (ground.top, y), trees: 0.0, barked: 0.0 };
+    if up < 0 || up as f32 + lift(seed, x, z) > TREE_LINE - 5.0 {
+        return lie;
+    }
+    let dead = if ground.top == Block::BogMoss { DEAD_IN_BOGS } else { DEAD };
+    for (species, share) in trees_on(seed, x, z, &ground, up, forest(seed, x, z, y)).into_iter().flatten() {
+        let barked = match species {
+            Species::Spruce if ground.top == Block::BogMoss => 1.0,
+            Species::Spruce if ground.top == Block::Lichen => 0.0,
+            Species::Spruce => YOUNG,
+            _ => 1.0,
+        };
+        lie.trees += share * APART;
+        lie.barked += share * APART * barked * (1.0 - dead);
+    }
+    lie
 }
 
 /// How likely there's a tree in a tree cell in a clearing, and how much likelier in the woods, if the soil feeds that many.
@@ -663,6 +731,23 @@ fn stands(seed: u32, x: i32, z: i32, soil: Soil, forest: f32) -> [(Species, f32)
         (species, likes / total * open * fed.min(1.0))
     })
 }
+
+/// The same, given the ground, which may be such that none grow on it.
+fn trees_on(seed: u32, x: i32, z: i32, ground: &Ground, above_water: i32, forest: f32) -> Option<[(Species, f32); 4]> {
+    match ground.top {
+        // A few find a crack to grow in.
+        Block::Stone => Some([(Species::Pine, CRACKS * smoothstep(0.0, 0.2, forest) / 4.0); 4]),
+        top if top == Block::BogMoss || top.earth().is_some() => {
+            Some(stands(seed, x, z, ground.soil(above_water), forest))
+        }
+        _ => None,
+    }
+}
+
+/// How many of the trees in new land are dead, and how many spruces young.
+const DEAD: f32 = 0.05;
+const DEAD_IN_BOGS: f32 = 0.12;
+const YOUNG: f32 = 5.0 / 16.0;
 
 /// How likely a column in the middle of a patch of berries has a bush, and one between patches.
 pub(crate) const BERRIES_RICH: f32 = 0.3;
@@ -868,14 +953,9 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     }
     let forest = forest(seed, x, z, y);
     let ground = surface(seed, x, z, y);
-    let soil = ground.soil(y - level(seed, x, z));
-    let stands = match ground.top {
-        // A few find a crack to grow in.
-        Block::Stone => [(Species::Pine, CRACKS * smoothstep(0.0, 0.2, forest) / 4.0); 4],
-        Block::BogMoss => stands(seed, x, z, soil, forest),
-        _ if ground.top.earth().is_some() => stands(seed, x, z, soil, forest),
-        _ => return None,
-    };
+    let above_water = y - level(seed, x, z);
+    let soil = ground.soil(above_water);
+    let stands = trees_on(seed, x, z, &ground, above_water, forest)?;
     let surface = ground.top;
     if chance >= stands.iter().map(|s| s.1).sum() {
         return None;
@@ -887,7 +967,7 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     if surface == Block::BogMoss && by_water(seed, x, z) {
         return None;
     }
-    let dead = if surface == Block::BogMoss { 0.12 } else { 0.05 };
+    let dead = if surface == Block::BogMoss { DEAD_IN_BOGS } else { DEAD };
     let species = if place_hash01(seed ^ 0xBB, cell_x * TREE_CELL, cell_z * TREE_CELL) < dead {
         Species::Dead
     } else {
@@ -904,7 +984,7 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
         }
     };
     let size = (h >> 12) as i32 & 0xFF;
-    let young = species == Species::Spruce && surface != Block::Lichen && size % 16 < 5;
+    let young = species == Species::Spruce && surface != Block::Lichen && ((size % 16) as f32) < 16.0 * YOUNG;
     let species = if young { Species::YoungSpruce } else { species };
     // Its branches would keep swimmers from getting out.
     if young && by_water(seed, x, z) {

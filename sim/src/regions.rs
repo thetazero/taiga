@@ -10,7 +10,7 @@
 //! - animals change by: how much of it they keep × kcal eaten / kcal in one − how fast they die without food, which is faster
 //!   the colder it is, by as much as real ones use up more food: see `cold` − those that are eaten
 //!   − those that freeze, below the same temperature as real ones: see `cold`
-//! - food sources change by: growth × (1 − how full they are) − what's eaten
+//! - food sources change by: growth × (1 − how full they are) − what's eaten − berries that freeze: see `frost`
 //! - some go to regions beside theirs that are better: how good one is, is how fast one animal would grow in number there
 //!
 //! Each region is either loaded or not: one that's only partly loaded is two, beside each other. On loaded land, animals are
@@ -22,6 +22,7 @@
 //! touches it.
 
 pub mod fares;
+mod frost;
 pub mod herds;
 mod kept;
 pub(crate) mod kinds;
@@ -44,6 +45,7 @@ use crate::{DAY, Flat, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// How wide the squares are, in chunks.
 pub const SIDE: i32 = 20;
@@ -100,7 +102,7 @@ pub struct Region {
 #[derive(Clone)]
 pub struct Regions {
     pub ways: Ways,
-    /// How well each food source grows in each chunk, 0 to 1.
+    /// How much of each food source there can be in each chunk, of `most`: see `lie`.
     fits: Vec<[f32; FOOD]>,
     pub all: Vec<Region>,
     /// Which region each chunk is part of for those that walk, and for those that swim.
@@ -109,6 +111,7 @@ pub struct Regions {
     more_waters: HashMap<Spot, u32>,
     /// How well things grow in each row of squares on each day of the year, 0 to 1.
     grows: Vec<[f32; YEAR_DAYS]>,
+    frost: Arc<frost::Frost>,
     pub herds: Vec<herds::Herd>,
     next_tag: u32,
     random: Random,
@@ -268,6 +271,7 @@ impl Regions {
         let (fits, big) = (lie::fits(&survey), lie::big_waters(&survey));
         let mut regions = Self::of(survey.ways, fits);
         (regions.random, regions.seed) = (Random(seed.wrapping_mul(0x9E37_79B9)), seed);
+        regions.frost = Arc::new(frost::Frost::of(seed, &regions.grows));
         let grows: Vec<f32> = regions.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect();
         for region in &mut regions.all {
             region.settle(grows[region.row()]);
@@ -287,7 +291,7 @@ impl Regions {
         self.all.iter_mut().zip(has).filter(|(_, has)| !has).for_each(|(region, _)| region.set_count(SALMON, 0.0));
     }
 
-    /// Without any animals, where each food grows this well in each chunk.
+    /// Without any animals, where there can be this much of each food in each chunk, of `most`.
     pub(crate) fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
         let mut regions = Self::empty(ways.clone(), fits);
         regions.split(ways);
@@ -303,6 +307,7 @@ impl Regions {
             of_chunk: Default::default(),
             more_waters: HashMap::default(),
             grows: (0..CHUNKS / SIDE).map(|row| growing(warmth(row as usize))).collect(),
+            frost: Arc::default(),
             herds: Vec::new(),
             next_tag: 0,
             random: Random(1),
@@ -514,7 +519,7 @@ impl Regions {
     /// What it takes to work out what happens in one of the `STEPS` of a day, in this weather. That takes a while, so it's
     /// done elsewhere, and what becomes of it is for `pass_step`.
     pub(crate) fn next_step(&self, weather: Weather) -> Step {
-        Step { weather, all: self.all_out(), grows: self.grows.clone() }
+        Step { weather, all: self.all_out(), grows: self.grows.clone(), frost: self.frost.clone() }
     }
 
     /// Let that step pass. What real animals did since it was begun counts too.
@@ -544,7 +549,7 @@ impl Regions {
 
     /// What happens in a step in this weather.
     fn live(&mut self, weather: &Weather) {
-        let tallies = live(&mut self.all, &self.grows, weather);
+        let tallies = live(&mut self.all, &self.grows, &self.frost, weather);
         tallies.iter().for_each(|some| self.tallies.iter_mut().zip(some).for_each(|(all, some)| all.add(some)));
     }
 }
@@ -555,6 +560,7 @@ pub(crate) struct Step {
     /// As they are before it.
     all: Vec<Region>,
     grows: Vec<[f32; YEAR_DAYS]>,
+    frost: Arc<frost::Frost>,
 }
 
 /// What becomes of one.
@@ -569,7 +575,7 @@ pub(crate) struct Passed {
 impl Step {
     pub fn work_out(mut self) -> Passed {
         let before: Vec<_> = self.all.iter().map(|r| r.has).collect();
-        live(&mut self.all, &self.grows, &self.weather);
+        live(&mut self.all, &self.grows, &self.frost, &self.weather);
         let more = self.all.iter().zip(&before).map(|(region, before)| {
             // Fish are only noted on land while those there eat them.
             let is_there = |what: usize| what < FOOD || region.suits(what - FOOD);
@@ -582,7 +588,7 @@ impl Step {
 
 /// What happens in all regions in a step in this weather, given how well things grow. What each of some threads tallied is
 /// returned.
-fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], weather: &Weather) -> Vec<Vec<Tally>> {
+fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], frost: &frost::Frost, weather: &Weather) -> Vec<Vec<Tally>> {
     let day = day_of_year(weather.time) as usize % YEAR_DAYS;
     fish_from_land(all, false);
     let threads = all.len().div_ceil(THREADS).max(1);
@@ -600,6 +606,7 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], weather: &Weather) -> Ve
                         tally.burnt[k] += count * f64::from(*burns);
                     }
                     region.pass(grows[region.row()][day], tally);
+                    frost.pass(region.row(), weather.time, &mut region.has[..FOOD]);
                     region.freeze(outdoors, tally);
                 }
                 tallies
@@ -752,9 +759,10 @@ impl Region {
         }
     }
 
-    /// How well a kind can live here, where things grow this well on average, 0 to about 1.
-    fn thrives(&self, kind: usize, grows: f32) -> f32 {
-        let kind = &KINDS[kind];
+    /// How well a kind can live here, where things grow this well on average: 0 to about 1, or more where more plants grow than
+    /// `most`.
+    fn thrives(&self, k: usize, grows: f32) -> f32 {
+        let kind = &KINDS[k];
         // Hunters live where their prey does.
         let prey = kind.hunts.iter().map(|h| self.thrives(h.0, grows)).fold(0.0, f32::max);
         let there = |food: Food| self.full[food as usize] / self.size as f32;
@@ -762,7 +770,7 @@ impl Region {
         // How many times what it needs it finds when nothing is eaten.
         let times = kind.keeps * finds / (kind.kcal * kind.dies);
         let best = |food: Food| there(food) / most(food as usize);
-        let share = kind.eats.iter().map(|e| best(e.0)).fold(0.0, f32::max);
+        let share = kind.eats.iter().map(|e| best(e.0) * real::matters(k, e)).fold(0.0, f32::max);
         prey.max(share * grows * (1.0 - 1.0 / times.max(1.0)))
     }
 
@@ -850,7 +858,8 @@ fn leaves(kind: usize, long: u32, size: u32, better: f32) -> f32 {
     KINDS[kind].flows * long as f32 / size.max(1) as f32 * better.max(0.0) * STEP
 }
 
-/// How much of a food source there can be in a chunk where it grows best, in kcal.
+/// How much of a food source there can be in a chunk where it grows best, in kcal. Of plants that are counted, that's only
+/// what `fits` is a part of, and they may be more.
 fn most(food: usize) -> f32 {
     FOODS[food].1 * (SIZE * SIZE) as f32 * GROWS_BACK / SUMMER
 }
@@ -880,7 +889,7 @@ pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =
 
 #[cfg(test)]
 mod tests {
-    use super::kinds::{DEER, EAGLE, HARE, PERCH, WOLF};
+    use super::kinds::{DEER, EAGLE, HARE, PERCH, RAT, WOLF};
     use super::*;
 
     const GRASS: usize = Food::Grass as usize;
@@ -891,6 +900,14 @@ mod tests {
         let mut has = [0.0; ALL];
         has[..FOOD].copy_from_slice(&full);
         Region { size: 400, full, has, ..Region::none(swims) }
+    }
+
+    #[test]
+    fn a_new_world_hasnt_more_animals_for_much_of_what_they_hardly_eat() {
+        let mut land = GOOD_LAND.all[0].clone();
+        let before = land.thrives(RAT, 1.0);
+        land.full[Food::Berries as usize] *= 8.0;
+        assert!((land.thrives(RAT, 1.0) / before - 1.0).abs() < 0.15);
     }
 
     #[test]

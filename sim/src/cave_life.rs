@@ -333,9 +333,11 @@ mod tests {
         beetle.food = 0.3;
         sim.animals.all.push(beetle);
         assert_eq!(sim.world.at(at), Some(Block::CaveFungus));
-        assert!(until(&mut sim, 60.0, |sim| sim.world.at(at) == Some(Block::Air)));
-        assert!(sim.animals.all[0].food > 0.3);
+        assert!(until(&mut sim, 60.0, |sim| sim.animals.all[0].food > 0.35));
         sim.animals.all.clear();
+        // It's so small that it leaves most of one.
+        sim.world.eat(at, false);
+        assert_eq!(sim.world.at(at), Some(Block::Air));
         sim.world.let_grow(4.0);
         let others =
             (-24..24).flat_map(|x| (-24..24).flat_map(move |z| (-8..8).map(move |y| at + IVec3::new(x, y, z))));
