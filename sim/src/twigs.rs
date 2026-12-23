@@ -111,6 +111,28 @@ mod tests {
     }
 
     #[test]
+    fn snow_on_the_top_of_a_tree_gets_past_its_trunk() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let ground = IVec3::new(7, world.highest(7, 7), 7);
+        (1..=8).for_each(|up| world.set(ground + IVec3::Y * up, Block::ThinBirchLog));
+        let around = (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x, z)));
+        for (x, z) in around.clone() {
+            (5..=10).map(|up| ground + IVec3::new(x, up, z)).for_each(|p| {
+                if world.at(p) == Some(Block::Air) {
+                    world.set(p, Block::BirchLeaves);
+                }
+            });
+        }
+        let top = ground + IVec3::Y * 10;
+        world.set(top, Block::BirchTwigs);
+        world.put(top + IVec3::Y, Block::Snow3);
+        world.drop_snow(top);
+        let lies: i32 = around.map(|(x, z)| world.snow_on(ground + IVec3::new(x, 0, z))).sum();
+        assert_eq!((world.at(top + IVec3::Y), lies), (Some(Block::Air), 3));
+    }
+
+    #[test]
     fn leaves_turn_into_twigs_and_back_but_not_where_a_branch_was_cut_off() {
         let mut world = made::world(1, 1);
         world.prepare(0, 0);

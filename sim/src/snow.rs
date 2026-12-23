@@ -1066,6 +1066,13 @@ impl World {
         self.pile_below(p, layers);
     }
 
+    /// Whether another layer of snow fits on a floor, or in it if that's snow.
+    fn has_room_on(&self, floor: IVec3) -> bool {
+        self.snow_at(floor).is_some_and(|(layers, _)| layers < 8)
+            || self.has_step(floor)
+            || self.lets_snow_in(floor + IVec3::Y)
+    }
+
     /// Add layers to whatever is below a cell. They spread, rather than make a tower.
     pub(crate) fn pile_below(&mut self, p: IVec3, layers: i32) {
         // In layers.
@@ -1074,6 +1081,13 @@ impl World {
             let mut floor = self.floor_below(p);
             for _ in 0..12 {
                 let over = floor + IVec3::Y;
+                if !self.has_room_on(floor) {
+                    // As on a trunk, under leaves. It gets out between those around it.
+                    let around = FLAT_SIDES.map(|side| self.floor_below(over + side + IVec3::Y));
+                    let next = around.into_iter().min_by_key(|&next| (!self.has_room_on(next), height(self, next)));
+                    floor = next.unwrap_or(floor);
+                    continue;
+                }
                 let open =
                     |side: &IVec3| [over, floor].map(|q| q + side).iter().any(|&q| self.at(q) == Some(Block::Air));
                 let around = FLAT_SIDES.into_iter().filter(open).map(|side| self.floor_below(over + side + IVec3::Y));
