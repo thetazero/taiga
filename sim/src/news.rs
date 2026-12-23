@@ -10,6 +10,7 @@ use crate::air::Near;
 use crate::bees::Hive;
 use crate::changes::LogReader;
 use crate::chunk::{Chunk, SIZE};
+use crate::climate;
 use crate::cover::{CoverTold, RowNews};
 use crate::dragons::Bolt;
 use crate::engines::Engine;
@@ -357,6 +358,8 @@ pub struct News {
     here: New<Here>,
     /// How fast the water goes where the player is.
     current: Vec3,
+    /// As `climate::aurora`.
+    aurora: f32,
     /// These hardly ever stay the same.
     animals: Vec<Animal>,
     flocks: Vec<Flock>,
@@ -428,7 +431,13 @@ impl Teller {
         let is_seen = |p: Point| is_near(ChunkPos::containing(p));
         let (chunks, unloaded, changes) = self.tell_chunks(&sim.world, &centers, is_near, most);
         // That comes with how it was made, as it's mostly still the same.
-        let land = sim.world.land.news(&mut self.land, chunks.iter().map(|chunk| chunk.pos), most);
+        let here = ChunkPos::containing(sim.player.pos);
+        let land = sim.world.land.news(
+            &mut self.land,
+            chunks.iter().map(|chunk| chunk.pos),
+            here,
+            most.saturating_mul(SUMMARIES),
+        );
         News {
             heard: 0,
             answers: Vec::new(),
@@ -442,6 +451,7 @@ impl Teller {
             rooms: self.rooms.news(sim.heat.shared_rooms()),
             here: self.here.news(&sim.heat.here),
             current: sim.player.current(&sim.world),
+            aurora: climate::aurora(sim.world.seed(), sim.time),
             animals: sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect(),
             flocks: sim.animals.flocks.clone(),
             noises,
@@ -509,6 +519,8 @@ impl Teller {
     }
 }
 
+/// How many summaries of chunks to tell of in the time of a whole chunk: they're a lot shorter.
+const SUMMARIES: usize = 4;
 /// How exact a client elsewhere knows how long flames last, a part of a second, and how the player is, of 100.
 const FLAME_STEPS: f32 = 8.0;
 const VITALS_STEPS: f32 = 32.0;
@@ -582,16 +594,16 @@ impl News {
             seen.chests = chest.into_iter().collect();
         }
         seen.heat.learn(self.rooms.map(|new| new.0), self.here.map(|new| new.0));
-        seen.world.told_current = self.current;
+        (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
         (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals, self.flocks, self.noises);
         seen.moved.learn(self.swung);
     }
 }
 
 impl Sim {
-    /// What a client knows before it's told anything: whose land it is.
-    pub(crate) fn unknown(seed: u32, load_radius: i32) -> Self {
-        let land = Arc::new(Land::new(seed));
+    /// What a client knows before it's told anything.
+    pub(crate) fn unknown(load_radius: i32) -> Self {
+        let land = Arc::new(Land::told());
         let mut sim = Self::empty(World::seen(land, load_radius), Player::at(glam::Vec3::ZERO));
         // Not where the server has them, whatever it says.
         sim.moves = u64::MAX;

@@ -2502,6 +2502,7 @@ impl Sim {
         };
         young.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
         (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
+        young.leave_herd_if_tame();
         if !life.tame {
             let why = if kind.nests().is_some() { Why::Hatched } else { Why::Born };
             self.animals.ecology.tally.note(kind, why);

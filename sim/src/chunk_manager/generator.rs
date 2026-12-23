@@ -19,7 +19,7 @@ pub(crate) type Trees<'a> = dyn Fn(i32, i32) -> Vec<Tree> + 'a;
 pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     let pos = wrap_chunk(pos);
     let trees = |x: i32, z: i32| land.trees_in_cell(x, z);
-    let mut chunk = land.terrain.made_up(pos, &trees).unwrap_or_else(|| generate(land.seed, pos, &trees));
+    let mut chunk = land.terrain.made_up(pos, &trees).unwrap_or_else(|| generate(land.seed(), pos, &trees));
     chunk.find_lakes();
     let caves = land.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
     let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);

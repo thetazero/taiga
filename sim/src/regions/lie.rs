@@ -65,14 +65,14 @@ impl Survey {
     /// `done` is told what was found out.
     pub fn of(land: &Land, mut done: impl FnMut(&str)) -> Self {
         // Those of a basin are looked for while its rivers are known, as finding those takes the longest.
-        let caves = CavesByBasin::new(land.seed);
+        let caves = CavesByBasin::new(land.seed());
         let ways = Ways::guess_and(land, &|basin| caves.find(basin));
         let caves = caves.finish();
         done("water and the caves");
         let n = (CHUNKS / EVERY) as usize;
         let look = |p: glam::IVec2| {
-            let lie = generate::glimpse(land.seed, p.x, p.y);
-            let plants = plants_around(land.seed, p, &ways);
+            let lie = generate::glimpse(land.seed(), p.x, p.y);
+            let plants = plants_around(land.seed(), p, &ways);
             Spot { height: lie.height, wooded: lie.wooded, grassy: lie.top.is_grassy(), wet: lie.is_wet(), plants }
         };
         let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
@@ -155,13 +155,13 @@ impl Sample {
 fn columns_of(land: &Land) -> String {
     let columns = (0..200).map(|i| {
         let [x, z] = [i * 7919, i * 6007].map(|v| (v % (CHUNKS * SIZE)) - CHUNKS * SIZE / 2);
-        (land.seems_deep(x, z), generate::glimpse(land.seed, x, z), borne_on_new_land(land.seed, x, z))
+        (land.seems_deep(x, z), generate::glimpse(land.seed(), x, z), borne_on_new_land(land.seed(), x, z))
     });
     format!("{:?}", columns.collect::<Vec<_>>())
 }
 
 fn caves_of(land: &Land) -> String {
-    let cave = |i: usize| caves::find(land.seed, i as i32 % 10 * 9 - 45, i as i32 / 10 * 9 - 45).map(|c| c.mouth);
+    let cave = |i: usize| caves::find(land.seed(), i as i32 % 10 * 9 - 45, i as i32 / 10 * 9 - 45).map(|c| c.mouth);
     format!("{:?}", share(CAVES, &AtomicBool::new(false), cave).expect("nobody cancels it"))
 }
 

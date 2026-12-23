@@ -56,18 +56,15 @@ fn a_burrow_is_dug_slept_in_left_and_dug_out_again() {
     let bed = *way.last().unwrap();
     assert_eq!((hare.pos + Vec3::Y * 0.1).floor().as_ivec3(), bed);
     assert!(sim.world.at(bed + IVec3::Y).unwrap().is_solid(), "it's under ground");
-    let mounds = burrow(&sim).dug.iter().filter(|d| d.1 == Block::Air).count();
-    assert!(mounds > 0);
+    let heaps = |sim: &Sim| sim.world.find(Block::is_dug_out).len();
+    assert!(heaps(&sim) > 0);
 
     let loaded = common::load(&sim.save(), 3).unwrap();
     assert_eq!(burrow(&loaded).way, way);
-    assert_eq!(burrow(&loaded).dug, burrow(&sim).dug);
 
-    let dug = burrow(&sim).dug.clone();
     sim.cave_in(0);
-    for &(p, was) in &dug {
-        let buried_alive = p == bed;
-        assert!(buried_alive || sim.world.at(p).unwrap().is_solid() == was.is_solid(), "{p} {was:?}");
+    for &p in &way[1..] {
+        assert_eq!(is_open(&sim, p), p == bed, "{p}");
     }
     // It digs itself out in the morning.
     sim.time = DAY + 8.0 / 24.0 * DAY;
@@ -79,12 +76,8 @@ fn a_burrow_is_dug_slept_in_left_and_dug_out_again() {
     // Once it's out, nothing is left after another.
     sim.animals.all.clear();
     sim.cave_in(0);
-    for (p, was) in dug {
-        assert_eq!(sim.world.at(p).unwrap().is_solid(), was.is_solid());
-        if was.is_solid() {
-            assert_eq!(sim.world.at(p), Some(was));
-        }
-    }
+    assert!(way[1..].iter().all(|&p| !is_open(&sim, p)));
+    assert_eq!(heaps(&sim), 0);
 }
 
 #[test]
@@ -108,7 +101,7 @@ fn empty_burrows_go_away_and_holes_of_the_player_stay() {
     sim.world.set(hole, Block::Air);
     let near = sim.player.pos + Vec3::X * 14.0;
     sim.settle(Kind::Hare, near).unwrap();
-    let dug = burrow(&sim).dug.clone();
+    let way = burrow(&sim).way.clone();
     for _ in 0..40 {
         if sim.animals.burrows.is_empty() {
             break;
@@ -116,7 +109,7 @@ fn empty_burrows_go_away_and_holes_of_the_player_stay() {
         wait(&mut sim, 240);
     }
     assert!(sim.animals.burrows.is_empty());
-    assert!(dug.iter().all(|&(p, was)| was == Block::Air || !is_open(&sim, p)));
+    assert!(way[1..].iter().all(|&p| !is_open(&sim, p)));
     assert!(is_open(&sim, hole));
 }
 
