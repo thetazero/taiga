@@ -42,8 +42,7 @@ use crate::walker;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
 use crate::{
-    Block, Boat, ChunkPos, Drop, FLAT_SIDES, Flat, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish,
-    heading, load,
+    Block, Boat, ChunkPos, Drop, Flat, Land, Material, Point, Sim, Sled, Sound, TICK, World, eases, fish, heading, load,
 };
 use glam::{IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
@@ -1200,7 +1199,8 @@ impl Animal {
 
     /// Whether it's on its way somewhere since it got up, or was until just now, when it has to look again.
     fn knows_way(&self, ticks: u32) -> bool {
-        let goes = |r: &Route| matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Mother) && r.next().is_some();
+        let goes =
+            |r: &Route| matches!(r.aim, Aim::Anywhere | Aim::Meal | Aim::Honey | Aim::Mother) && r.next().is_some();
         let is_new = |r: &Route| ticks < r.until.saturating_add(LOOKS_QUICKLY);
         self.route.as_ref().is_some_and(|r| goes(r) && is_new(r))
     }
@@ -1885,7 +1885,8 @@ impl Sim {
 
     /// What an animal goes to eat, if it gets to anything.
     pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, Meal)> {
-        let on_it = animal.route.as_ref().is_some_and(|r| r.aim == Aim::Meal && self.ticks < r.until);
+        let on_it =
+            animal.route.as_ref().is_some_and(|r| matches!(r.aim, Aim::Meal | Aim::Honey) && self.ticks < r.until);
         if on_it && animal.meal.is_some() {
             return animal.meal;
         }
@@ -1918,20 +1919,31 @@ impl Sim {
             (wants_bark, Meal::Tree, &bark),
             (true, Meal::Plant, &deep_plants),
         ];
+        let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
         for (_, meal, find) in choices.into_iter().filter(|c| c.0) {
+            let aim = if meal == Meal::Nest { Aim::Honey } else { Aim::Meal };
+            if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
+                continue;
+            }
             let found: Vec<_> = find().into_iter().filter(by_water).collect();
-            animal.looked[Aim::Meal as usize] = 0;
+            animal.looked[aim as usize] = 0;
             // How far to the side of it an animal eats it, and how far below.
             let (aside, below) = match meal {
                 Meal::Plant => (0, 1),
                 Meal::Tree => (1, 1),
                 Meal::Nest => (1, REACHES_NESTS),
             };
-            let goals = || match aside {
-                0 => paths::columns(found.iter().copied(), below, 1),
-                _ => paths::columns(found.iter().flat_map(|p| FLAT_SIDES.map(|side| *p + side)), below, 1),
+            let goals = || match meal {
+                Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
+                Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),
+                Meal::Nest => found.iter().flat_map(|p| world.below_nest(*p, below)).collect(),
             };
-            if self.finds_way(animal, Aim::Meal, (Through::Nothing, false), goals)? {
+            let gets_there = self.finds_way(animal, aim, (Through::Nothing, false), goals);
+            // The search for a way takes long if there's none, and others have to look for theirs too.
+            if aim == Aim::Honey && gets_there == Some(false) {
+                animal.looked[aim as usize] = gives_up;
+            }
+            if gets_there? {
                 let end = animal.route.as_ref()?.end()?;
                 let is_there = |p: &&IVec3| {
                     (p.xz() - end.xz()).abs().element_sum() == aside && (-1..=below).contains(&(p.y - end.y))
@@ -1943,7 +1955,7 @@ impl Sim {
         }
         animal.finds_nothing = true;
         // Not all at once.
-        animal.looked[Aim::Meal as usize] = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
+        animal.looked[Aim::Meal as usize] = gives_up;
         None
     }
 

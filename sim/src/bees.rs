@@ -195,6 +195,15 @@ impl World {
         self.log_change(p, false);
     }
 
+    /// Where one that's beside a nest gets at it if it reaches so far up, with nothing solid in between.
+    pub(crate) fn below_nest(&self, p: IVec3, reach: i32) -> Vec<IVec3> {
+        let is_open = |p: &IVec3| self.at(*p).is_some_and(|b| !b.is_solid());
+        let down = |side: IVec3| (0..=reach).map(move |y| p + side - IVec3::Y * y).take_while(is_open);
+        // Or from a step up.
+        let up = FLAT_SIDES.map(|side| p + side + IVec3::Y);
+        FLAT_SIDES.into_iter().flat_map(down).chain(up).collect()
+    }
+
     /// Where bees would nest on a tree, and which way its trunk is from there.
     fn hive_site(&self, tree: &Tree) -> Option<(IVec3, IVec3)> {
         if !matches!(tree.species, Species::Spruce | Species::Pine | Species::Larch | Species::Dead) {
@@ -394,7 +403,7 @@ impl Sim {
     }
 
     /// Bees mind what's done to their nest, unless it's smoky or cold.
-    fn anger_bees(&mut self, p: IVec3) {
+    pub(crate) fn anger_bees(&mut self, p: IVec3) {
         let smoked = self.is_smoked(p);
         let warm = self.weather().at(p.as_vec3()).temperature > COLD;
         if let Some(hive) = self.hives.iter_mut().find(|h| same(h.place, p) && h.bees && !h.gone)
@@ -416,14 +425,14 @@ impl Sim {
         places.filter(|p| is_near(p) && self.world.at(*p).and_then(Block::combs).is_some_and(|n| n > 0)).collect()
     }
 
-    /// Take a comb of honey out of a nest, which stays. Returns how many were taken.
+    /// Take a comb of honey out of a nest, which stays. Returns how many were taken. Its bees only mind players: see
+    /// `anger_bees`.
     pub(crate) fn take_comb(&mut self, p: IVec3) -> u32 {
         let block = self.world.at(p).unwrap_or_default();
         let combs = block.combs().unwrap_or(0);
         if combs == 0 {
             return 0;
         }
-        self.anger_bees(p);
         if let Some(hive) = self.hives.iter_mut().find(|h| same(h.place, p) && !h.gone) {
             hive.honey = (hive.honey - 1.0).max(0.0);
         }
@@ -471,6 +480,29 @@ mod tests {
     }
 
     #[test]
+    fn a_bear_doesnt_get_at_honey_through_a_floor() {
+        let (mut sim, mut bear, p) = bear_by_a_hive(3, 2.0);
+        for x in -2..=2 {
+            (-2..=2).for_each(|z| sim.world.set(p + IVec3::new(x, -1, z), Block::Planks));
+        }
+        assert_ne!(sim.find_meal(&mut bear).map(|m| m.1), Some(Meal::Nest));
+    }
+
+    #[test]
+    fn a_bear_finds_other_food_if_it_cant_reach_honey() {
+        let (mut sim, mut bear, p) = bear_by_a_hive(4, 2.0);
+        let bush = p - IVec3::new(2, 4, 0);
+        sim.world.set(bush, crate::Berry::Blueberry.bush(crate::Bush::Ripe));
+        sim.world.find_plants(crate::ChunkPos::of_block(bush.x, bush.z));
+        let mut finds = || {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.find_meal(&mut bear)
+        };
+        assert!((0..3).any(|_| finds() == Some((bush, Meal::Plant))));
+    }
+
+    #[test]
     fn a_bear_eats_the_combs_of_a_hive_and_leaves_the_bees() {
         let (mut sim, mut bear, p) = bear_by_a_hive(3, 2.0);
         for _ in 0..60 * TICK_RATE as u32 {
@@ -482,7 +514,8 @@ mod tests {
             }
         }
         assert_eq!(sim.world.at(p), Some(Block::Beehive));
-        assert!(sim.hives[0].bees && sim.hives[0].honey == 0.0 && sim.hives[0].angry > 0.0);
+        assert!(sim.hives[0].bees && sim.hives[0].honey == 0.0);
+        assert_eq!(sim.hives[0].angry, 0.0, "players nearby didn't do it");
         let fed = 0.5 + 2.0 * Kind::Bear.filled_by(Item::Honey.feeds());
         assert!((bear.food - fed).abs() < 1e-4, "{}", bear.food);
     }

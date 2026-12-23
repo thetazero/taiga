@@ -1177,6 +1177,9 @@ impl Sim {
             }
             Click::TakeComb(pos, block) => {
                 // The hive stays.
+                if block.combs() > Some(0) {
+                    self.anger_bees(pos);
+                }
                 let combs = self.take_comb(pos);
                 if combs > 0 {
                     self.block_noise(Sound::PickUp, block, pos);
