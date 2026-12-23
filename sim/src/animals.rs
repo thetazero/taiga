@@ -37,6 +37,7 @@ use crate::standoff::{self, CUB_CLOSE, LEAVES, Warned};
 use crate::tables::Laid;
 use crate::tally::Why;
 use crate::torus::near;
+use crate::vitals::COMFORTABLE;
 use crate::walker;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
@@ -614,6 +615,9 @@ pub struct Animal {
     pub(crate) habit: f32,
     /// Whether it's too cold outside for it, and it has somewhere to go.
     pub(crate) keeps_in: bool,
+    /// How warm it feels where it is: see `cold`.
+    #[serde(skip)]
+    pub(crate) feels: f32,
     /// The bed that a tame one sleeps in: see `beds`. A client only knows whether there's one.
     pub(crate) bed: Option<IVec3>,
     /// The tick that it last dug in.
@@ -867,6 +871,7 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
+            feels: COMFORTABLE,
             bed: None,
             habit: pos.xz().luck(0x51EE),
             dug_at: None,
