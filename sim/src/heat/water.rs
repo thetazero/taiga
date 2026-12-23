@@ -16,7 +16,7 @@ use crate::rivers::Tier;
 use crate::snow::{MAX_COVER, Past, rate};
 use crate::torus::off;
 use crate::{Block, Sim, Weather, World, sun};
-use glam::{IVec2, IVec3, Vec3};
+use glam::{IVec3, Vec3};
 
 /// Only this many blocks of water mix.
 pub const DEEPEST: i32 = 8;
@@ -172,11 +172,6 @@ impl World {
         self.flow.warm(p).unwrap_or_else(|| self.water_in(p).warm)
     }
 
-    /// The same, also where nothing is known of it yet.
-    pub(super) fn usually_warm(&self, p: IVec3) -> f32 {
-        self.flow.warm(p).unwrap_or_else(|| self.warm_beyond(IVec2::new(p.x, p.z)))
-    }
-
     /// The column of water at a place, to change it, if it's known.
     pub(crate) fn water_at(&mut self, p: IVec3) -> Option<&mut Water> {
         self.waters.get_mut(&ChunkPos::of_block(p.x, p.z))?.get_mut(nth_column(p.x, p.z))
@@ -255,13 +250,11 @@ impl World {
 
     fn change_water(&mut self, pos: ChunkPos, becomes: impl Fn(&World, IVec3, i32, Water, f32) -> Water) {
         let mut waters = self.waters.remove(&pos).unwrap_or_default();
-        // Where nothing is known of it, it's as warm as it usually is there.
-        let usual = if waters.is_empty() { self.land.warm_in((pos.x * SIZE, pos.z * SIZE), SIZE) } else { Vec::new() };
         let mut any = false;
         let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
         let springs: Vec<_> = around.flat_map(|pos| self.land.springs(pos)).collect();
         for p in self.surface(pos) {
-            let warm = self.flow.warm(p).or(usual.get(nth_column(p.x, p.z)).copied());
+            let warm = self.flow.warm(p);
             let Some(depth) = self.open_water(p) else {
                 // Roofed over, it stays as it is. Where there's no water yet, any that comes in is as warm as the rest.
                 if let Some(water) = waters.get_mut(nth_column(p.x, p.z)) {
