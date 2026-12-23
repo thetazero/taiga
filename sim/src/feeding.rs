@@ -1,10 +1,13 @@
 //! How much food feeds: each has one number, for players and all animals, wherever they get it. It's how much hunger it
-//! stills, out of a player's 100. A plant is worth what's harvested from it, and an animal the meat that it gives. How full
-//! that makes an animal goes by how much it needs: see `Species::needs`.
+//! stills, out of a player's 100. A plant is worth what's harvested from it. How full that makes an animal goes by how much it
+//! needs: see `Species::needs`.
+//!
+//! What hunters catch is counted in kcal instead, by one table for real animals and those that are only numbers: `KINDS`.
 
 use crate::animals::Kind;
 use crate::forage::Plant;
 use crate::hands::FLOUR_PER_DOUGH;
+use crate::regions::real;
 use crate::torches::BARK;
 use crate::young::Life;
 use crate::{Berry, Block, Item};
@@ -16,8 +19,6 @@ const LEAVES: f32 = 2.0 * HAY;
 const BIRCH_BARK: f32 = 4.5;
 /// The bark and twigs of a tree.
 pub(crate) const TREE: f32 = BARK as f32 * BIRCH_BARK;
-/// How much of what a grown one feeds a young one does that's too small to give any meat.
-const YOUNG_FEEDS: f32 = 0.3;
 
 impl Item {
     /// How much hunger it stills, also if only animals eat it.
@@ -63,31 +64,27 @@ impl Kind {
         feeds / (self.species().needs * self.species().endures)
     }
 
-    /// How much an animal feeds what catches it, given how well fed it was.
-    pub(crate) fn worth(self, life: &Life, food: f32) -> f32 {
-        let of = |life: &Life| {
-            let (meat, count) = self.meat_at(life, food);
-            meat.feeds() * count as f32
-        };
-        let meat = of(life);
-        if meat > 0.0 {
-            return meat;
-        }
-        // It's too small for players to get any off it.
-        let grown = match self {
-            Kind::Jay => 3.0,
-            _ if self.is_songbird() => 1.5,
-            _ => of(&Life::default()),
-        };
-        if life.is_young() { YOUNG_FEEDS * grown } else { grown }
+    /// The same for what it caught, which is worth this much.
+    pub(crate) fn filled_by_catch(self, kcal: f32) -> f32 {
+        kcal / (real::needs(self) * self.species().endures)
+    }
+
+    /// How much an animal is worth to whatever catches it, in kcal: as much as if both were only numbers.
+    pub(crate) fn worth(self, life: &Life) -> f32 {
+        real::kcal_in(self) * self.counts(life)
+    }
+
+    /// How many of its kind it is. The young are only a part of one, but birds were one already as an egg.
+    pub(crate) fn counts(self, life: &Life) -> f32 {
+        if self.nests().is_some() { 1.0 } else { life.grown_up() }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Sown;
     use crate::hands::all_drops;
-    use crate::{Cure, Meat, Sown};
     use glam::IVec3;
 
     #[test]
@@ -121,21 +118,26 @@ mod tests {
     }
 
     #[test]
-    fn prey_feeds_as_much_as_the_meat_it_gives() {
-        let game = Item::Meat(Meat::Game, Cure::Raw).feeds();
+    fn whatever_is_hunted_is_worth_something_and_its_young_less() {
         let grown = Life::default();
-        assert_eq!(Kind::Hare.worth(&grown, 0.5), game);
-        assert_eq!(Kind::Deer.worth(&grown, 1.0), 5.0 * game);
-        let born = Life { age: 0.0, ..grown };
+        let half = Life { age: grown.age / 2.0, ..grown };
         for kind in Kind::ALL.into_iter().filter(|k| k.is_hunted()) {
-            let [young, grown] = [born, grown].map(|life| kind.worth(&life, 0.5));
-            assert!(0.0 < young && young < grown, "{kind:?}: {young}, {grown}");
+            let [young, grown] = [half, grown].map(|life| kind.worth(&life));
+            let of_it = if kind.nests().is_some() { 1.0 } else { 0.5 };
+            assert!(grown > 0.0 && (young / grown - of_it).abs() < 1e-4, "{kind:?}: {young}, {grown}");
         }
     }
 
     #[test]
+    fn a_dragon_lives_on_a_deer_for_over_two_days() {
+        let days =
+            Kind::IceDragon.filled_by_catch(Kind::Deer.worth(&Life::default())) * Kind::IceDragon.species().endures;
+        assert!((2.0..3.0).contains(&days), "{days}");
+    }
+
+    #[test]
     fn the_bigger_a_hunter_is_the_less_full_the_same_meat_makes_it() {
-        let hunters = [Kind::Rat, Kind::Owl, Kind::Wolf, Kind::Bear, Kind::IceDragon];
-        assert!(hunters.map(|kind| kind.filled_by(8.0)).is_sorted_by(|a, b| a > b));
+        let hunters = [Kind::Salamander, Kind::Owl, Kind::Wolf, Kind::Bear, Kind::IceDragon];
+        assert!(hunters.map(|kind| kind.filled_by_catch(3600.0)).is_sorted_by(|a, b| a > b));
     }
 }

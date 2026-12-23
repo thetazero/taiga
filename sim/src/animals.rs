@@ -38,6 +38,7 @@ use crate::standoff::{self, CUB_CLOSE, LEAVES, Warned};
 use crate::tables::Laid;
 use crate::tally::Why;
 use crate::torus::near;
+use crate::vitals::COMFORTABLE;
 use crate::walker;
 use crate::wire::{Expect, Rows};
 use crate::young::Life;
@@ -615,6 +616,9 @@ pub struct Animal {
     pub(crate) habit: f32,
     /// Whether it's too cold outside for it, and it has somewhere to go.
     pub(crate) keeps_in: bool,
+    /// How warm it feels where it is: see `cold`.
+    #[serde(skip)]
+    pub(crate) feels: f32,
     /// The bed that a tame one sleeps in: see `beds`. A client only knows whether there's one.
     pub(crate) bed: Option<IVec3>,
     /// The tick that it last dug in.
@@ -868,6 +872,7 @@ impl Animal {
             until_home: 0.0,
             shuns_caves: false,
             keeps_in: false,
+            feels: COMFORTABLE,
             bed: None,
             habit: pos.xz().luck(0x51EE),
             dug_at: None,
@@ -1391,8 +1396,9 @@ impl Animals {
     }
 }
 
-/// Let a hunter eat what it caught somewhere, which feeds this much, and those that it shares with.
-pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), feeds: f32, pos: Point) {
+/// Let a hunter eat what it caught somewhere, which is worth this many kcal, and those that it shares
+/// with.
+pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), kcal: f32, pos: Point) {
     let pack = |a: &&mut Animal| {
         let close = a.pos.distance(pos) < SHARES;
         // Others than packs take it to their young.
@@ -1402,7 +1408,7 @@ pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), fee
     let mut pack: Vec<_> = all.iter_mut().filter(pack).collect();
     // Those who need it most first.
     pack.sort_by(|a, b| a.food.total_cmp(&b.food));
-    feast(hunter, feeds, pack.into_iter().map(|a| &mut a.food));
+    feast(hunter, kcal, pack.into_iter().map(|a| &mut a.food));
 }
 
 /// Whether nothing solid is between two points.
@@ -1701,7 +1707,7 @@ impl Sim {
         // Dragons eat at home.
         prey.eaten = caught_it && hunter != Kind::IceDragon;
         let (caught, pos, eaten) = (prey.kind, prey.middle(), prey.eaten);
-        let feeds = caught.worth(&prey.life, prey.food);
+        let kcal = caught.worth(&prey.life);
         let kill = (caught_it && !eaten).then(|| Kill::of(prey));
         // Spiders don't mind it from each other, or each meal would rouse them.
         self.make_noise(if hunter == Kind::CaveSpider { Sound::Eat } else { Sound::Bite }, pos);
@@ -1711,7 +1717,7 @@ impl Sim {
             dragon.kill = kill;
         }
         if eaten {
-            share_catch(all, (hunter, &life), feeds, pos);
+            share_catch(all, (hunter, &life), kcal, pos);
         }
     }
 
