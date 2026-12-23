@@ -1911,16 +1911,17 @@ impl Sim {
         let nests = || self.combs_near(pos);
         type Search<'a> = &'a dyn Fn() -> Vec<IVec3>;
         // What it likes best comes first.
-        let choices: [(bool, Meal, Search); 6] = [
-            (kind.eats(Food::Honey), Meal::Nest, &nests),
-            (kind.prefers_berries(), Meal::Plant, &berries),
+        let far = kind.goes_far_for().map(|food| -> (bool, Meal, Search) {
+            if food == Food::Honey { (true, Meal::Nest, &nests) } else { (true, Meal::Plant, &berries) }
+        });
+        let choices: [(bool, Meal, Search); 4] = [
             (kind.prefers_bark() && wants_bark, Meal::Tree, &best_bark),
             (true, Meal::Plant, &plants),
             (wants_bark, Meal::Tree, &bark),
             (true, Meal::Plant, &deep_plants),
         ];
         let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
-        for (_, meal, find) in choices.into_iter().filter(|c| c.0) {
+        for (_, meal, find) in far.chain(choices).filter(|c| c.0) {
             let aim = if meal == Meal::Nest { Aim::Honey } else { Aim::Meal };
             if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
                 continue;
