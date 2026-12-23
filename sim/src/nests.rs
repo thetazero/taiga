@@ -25,7 +25,7 @@ use crate::species::{Eggs, Site};
 use crate::tally::Why;
 use crate::young::Life;
 use crate::{Block, ChunkPos, DAY, Flat, Item, Point, Sim, TICK, World, dragons, tame};
-use glam::{IVec3, Vec2, Vec3, Vec3Swizzles};
+use glam::{IVec2, IVec3, Vec2, Vec3, Vec3Swizzles};
 
 /// The most eggs in a nest.
 pub const CLUTCH: u8 = 4;
@@ -335,9 +335,9 @@ impl World {
         let side = 2 * reach + 1;
         let first = (random.next() * (side * side) as f32) as i32;
         let columns = (0..side * side).map(|i| (first + i * STRIDE) % (side * side));
-        let ways =
-            columns.map(|i| (i % side - reach, i / side - reach)).filter(|(x, z)| x * x + z * z <= reach * reach);
-        ways.filter_map(|(dx, dz)| self.nest_site(site, x + dx, z + dz)).find(fits)
+        let ways = columns.map(|i| IVec2::new(i % side - reach, i / side - reach));
+        let columns = ways.filter(|way| way.length_squared() <= reach * reach).map(|way| at + way.as_vec2());
+        columns.filter_map(|at| self.nest_site(site, at.x.floor() as i32, at.z.floor() as i32)).find(fits)
     }
 
     /// A place for a nest in a lair: beside the dragon, and within the ice around it. It's where there's the least snow.
