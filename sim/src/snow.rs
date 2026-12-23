@@ -85,6 +85,16 @@ pub struct Past {
     pub(crate) step: f32,
 }
 
+/// A time that snow lay on open ground. Both times are in seconds before now.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Lay {
+    pub began: f64,
+    /// If it has.
+    pub melted: Option<f64>,
+    /// How many layers there were at most.
+    pub most: f32,
+}
+
 /// What to do to snow: how much of it to keep, then how many layers to add, or melt if it's negative.
 #[derive(Clone, Copy)]
 struct Spell {
@@ -170,6 +180,26 @@ impl Past {
         let bare = self.covers(p, 0.0).map(|cover| cover == 0.0);
         let last = bare.enumerate().filter(|(_, is_bare)| *is_bare).last().map_or(0, |(i, _)| i + 1);
         (self.weather.len() - last) as f64 * f64::from(self.step)
+    }
+
+    /// The times that snow lay on open ground, the last of which may be now. Only since it last covered all of the ground and
+    /// melted, as nothing that it took before that matters.
+    pub(crate) fn lay(&self, p: Vec3) -> Vec<Lay> {
+        let ago = |i: usize| (self.weather.len() - i) as f64 * f64::from(self.step);
+        let (mut all, mut lies) = (Vec::new(), None::<Lay>);
+        for (i, cover) in self.covers(p, 0.0).enumerate() {
+            if cover > 0.0 {
+                let lay = lies.get_or_insert(Lay { began: ago(i), melted: None, most: 0.0 });
+                lay.most = lay.most.max(cover);
+            } else if let Some(lay) = lies.take() {
+                if lay.most >= 1.0 {
+                    all.clear();
+                }
+                all.push(Lay { melted: Some(ago(i + 1)), ..lay });
+            }
+        }
+        all.extend(lies);
+        all
     }
 
     /// Whether it makes no difference any more how much snow there was at first, on open ground.
@@ -619,8 +649,22 @@ impl World {
         self.chunks.loaded().copied().filter(can)
     }
 
-    /// Snow that fell and melted in a chunk since some time, or in all of the past, is there.
-    pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>) {
+    /// Whether a chunk's snow is as if there had never been any, after so long: that's a lot quicker than to go through all
+    /// that fell and melted. Not where somebody built.
+    pub(crate) fn has_new_snow(&self, pos: ChunkPos, from: Option<f64>) -> bool {
+        let middle = under_clouds(self.middle(pos).raw());
+        from.is_none_or(|from| !self.is_built_on(pos) && self.past_since(from).forgets(middle))
+    }
+
+    /// How much less than a whole layer a column needs to get its next one, 0 to 1. That's in patches, which move by the golden
+    /// ratio so that every column gets as much.
+    pub(crate) fn snow_patch(&self, x: i32, z: i32, turn: u32) -> f32 {
+        let patch = noise_over(self.seed() ^ 0x1CE, x as f32, z as f32, 6.0);
+        (patch + turn as f32 * 0.618_034).rem_euclid(1.0)
+    }
+
+    /// Snow that fell and melted in a chunk since some time, or in all of the past, is there. `anew` is as in `has_new_snow`.
+    pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>, anew: bool) {
         // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
         // Roofs shed it layer by layer, but that's slow.
         let is_built_on = self.is_built_on(pos);
@@ -628,10 +672,7 @@ impl World {
         let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
         let middle = under_clouds(self.middle(pos).raw());
         let ground = past.ground(self.ground_height(pos), false);
-        // Where nobody built, it's as if there had never been any, after so long: that's a lot quicker than to go through
-        // all that fell and melted.
-        let long_ago = |from: &f64| !is_built_on && self.past_since(*from).forgets(middle);
-        let from = if let Some(from) = from.filter(long_ago) {
+        let from = if let Some(from) = from.filter(|_| anew) {
             let thaw = ground.thaw(self.time - from, 0.0);
             let melts = |world: &Self, p: IVec3| world.depth(p).map_or(ALL_LAYERS, |depth| thaw(depth) * MELT_RATE);
             self.snow_on_chunk(pos, |_| 0.0, Some(&melts), 1.0, Vec2::ZERO, 0, false);
@@ -721,9 +762,7 @@ impl World {
         for x in pos.x * SIZE..(pos.x + 1) * SIZE {
             for z in pos.z * SIZE..(pos.z + 1) * SIZE {
                 let top = IVec3::new(x, heights.at(IVec3::new(x, 0, z)), z);
-                // Patches, which move by the golden ratio so that every column gets as much.
-                let patch = noise_over(self.seed() ^ 0x1CE, x as f32, z as f32, 6.0);
-                let share = (patch + turn as f32 * 0.618_034).rem_euclid(1.0);
+                let share = self.snow_patch(x, z, turn);
                 let under = self.under_snow(top);
                 let Some(block) = self.at(under) else { continue };
                 // How many more layers there are: fewer, if it's negative.
@@ -1111,6 +1150,17 @@ mod tests {
                 let by_spells = spells.fold(first, |c, s| (c * s.keep + s.change).clamp(0.0, MAX_COVER));
                 assert!((all - by_spells).abs() < 0.1, "{seed} {day} {first}: {all} {by_spells}");
             }
+        }
+    }
+
+    #[test]
+    fn only_snow_since_it_last_covered_everything_and_melted_matters() {
+        let past = Past::new(1, YEAR);
+        let all: Vec<_> = (0..20).map(|z| past.lay(Vec3::new(0.0, 70.0, z as f32 * 500.0))).collect();
+        assert!(all.iter().any(|lay| !lay.is_empty()));
+        for lay in all {
+            assert!(lay.is_sorted_by(|a, b| a.melted.is_some_and(|melted| melted >= b.began)));
+            assert!(lay.iter().skip(1).all(|lay| lay.melted.is_none() || lay.most < 1.0));
         }
     }
 

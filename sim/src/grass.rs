@@ -71,6 +71,11 @@ impl Block {
     }
 }
 
+/// Whether snow takes tall grass that so many layers lie around, and lay before: once it's a full block, or melts.
+pub(crate) fn goes_in_snow(before: u8, now: u8) -> bool {
+    now >= 8 || (now == 0 && before > 0)
+}
+
 /// How much of the ground tall grass grows on around here, if that's grassy: in some, it's dense.
 pub(crate) fn density(seed: u32, x: i32, z: i32) -> f32 {
     (0.35 + 0.8 * noise_over(seed ^ 0x6A, x as f32, z as f32, 20.0)).clamp(0.05, 0.85)

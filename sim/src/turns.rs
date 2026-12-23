@@ -73,10 +73,12 @@ impl World {
             // for a bit after it stopped to get its snow.
             let grew = self.grown.get(&pos).copied().or(from).unwrap_or(f64::NEG_INFINITY);
             let bare = self.time - past.bare_ago(crate::climate::under_clouds(self.middle(pos).raw()));
+            let anew = self.has_new_snow(pos, from);
+            let grew = if anew { self.grow_in_snow(pos, grew, &past) } else { grew };
             self.grow_wild(pos, grew, bare.max(grew));
             // First, so that snow falls on it.
             self.catch_up_heat(pos, &past, from);
-            self.catch_up_snow(pos, &past, from);
+            self.catch_up_snow(pos, &past, from, anew);
             self.grow_wild(pos, bare.max(grew), self.time);
             self.eat_shares(pos);
             self.log_changes_since(pos, &before.0, &before.1);

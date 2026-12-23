@@ -12,6 +12,7 @@ use crate::chunk::SIZE;
 use crate::climate::{YEAR, under_clouds};
 use crate::forage::grass_on_new_land;
 use crate::generate::WATER_LEVEL;
+use crate::grass::goes_in_snow;
 use crate::plants::{BERRIES, GRASS, Needs};
 use crate::snow::Past;
 use crate::soils::Soils;
@@ -130,7 +131,7 @@ fn snow_takes(freezes: &[bool], covers: &[Vec<f32>], short: f32) -> Vec<bool> {
     let steps = freezes.iter().zip(covers).map(|(froze, covers)| {
         let mut goes = *froze && before == 0;
         for now in covers.iter().map(layers) {
-            goes |= now >= 8 || (now == 0 && before > 0);
+            goes |= goes_in_snow(before, now);
             before = now;
         }
         goes
