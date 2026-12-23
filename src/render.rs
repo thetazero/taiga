@@ -365,7 +365,7 @@ struct Globals {
     glowing_layers: u32,
     outdoors: f32,
     daylight: Vec4,
-    /// Ripple time, and how bare trees are, the texture that is, and how far up and down hands are seen.
+    /// Ripple time, how bare trees far away are, the texture of the leaves of larches, and how far up and down hands are seen.
     ripples_and_leaves: Vec4,
     /// The block that's being broken, and how far along that is.
     breaking: Vec4,
@@ -866,7 +866,7 @@ impl Renderer {
             ripples_and_leaves: Vec4::new(
                 camera.ripple_time,
                 camera.bareness,
-                f32::from(textures::FALLING),
+                f32::from(textures::TURNING[1]),
                 (HANDS_FIELD_OF_VIEW / 2.0).to_radians().tan(),
             ),
             breaking: breaking.map_or(Vec4::ZERO, |b| near(b.pos, eye_block).as_vec3().extend(b.progress)),
@@ -878,7 +878,7 @@ impl Renderer {
             ],
             cold: Vec4::new(camera.cold.frost, camera.cold.glow, self.size.0 as f32, self.size.1 as f32),
             breath: Vec4::new(camera.cold.breath, camera.cold.breath_phase, camera.in_smoke, camera.firelight),
-            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING), snows, camera.clouds),
+            season: Vec4::new(camera.leaf_turn, f32::from(textures::TURNING[0]), snows, camera.clouds),
             weather_corner: camera.weather.corner.xz().extend(camera.weather.drift.x).extend(camera.weather.drift.y),
             cover_corner: self.cover.corner().extend(textures::THIN_ICE.into()).extend(0.0),
             sight: match self.sight {
