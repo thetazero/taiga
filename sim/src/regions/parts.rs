@@ -1,7 +1,7 @@
 //! Each region has a part that's loaded and one that isn't, which are like two regions beside each other: each has its own
 //! food, and its own animals, which are real in the one that's loaded. `Regions::all` has what isn't loaded.
 
-use super::kinds::{BAT, FOOD, FOODS, Food, Goes, KINDS};
+use super::kinds::{BAT, FOOD, Food, Goes, KINDS, Layer};
 use super::reading::Sight;
 use super::real::swims;
 use super::{ALL, Region, Regions, SIDE, beside, herds, most, regrown, spots, spots_beside};
@@ -70,8 +70,9 @@ fn is_seen(food: usize) -> bool {
 impl Regions {
     /// The regions that a chunk has some of.
     pub(super) fn all_in(&self, i: usize) -> Vec<usize> {
-        let waters = (0..crate::ways::MOST as u8).map_while(|water| self.region_of(true, (i, water)));
-        let mut all: Vec<_> = self.region_of(false, (i, 0)).into_iter().chain(waters).collect();
+        let waters = (0..crate::ways::MOST as u8).map_while(|water| self.region_of(Layer::Water, (i, water)));
+        let others = [Layer::Land, Layer::Caves].into_iter().filter_map(|layer| self.region_of(layer, (i, 0)));
+        let mut all: Vec<_> = others.chain(waters).collect();
         all.sort_unstable();
         all.dedup();
         all
@@ -79,18 +80,19 @@ impl Regions {
 
     /// How much there can be of each food source in what a region has of a chunk.
     fn grows_in(&self, region: usize, i: usize) -> [f32; FOOD] {
-        let swims = self.all[region].swims;
-        let waters = spots(&self.ways, swims, i);
-        let its = (0..waters).filter(|water| self.region_of(swims, (i, *water)) == Some(region)).count();
+        let layer = self.all[region].layer;
+        let waters = if layer == Layer::Water { spots(&self.ways, true, i) } else { 1 };
+        let its = (0..waters).filter(|water| self.region_of(layer, (i, *water)) == Some(region)).count();
         let share = its as f32 / f32::from(waters.max(1));
-        std::array::from_fn(|f| if FOODS[f].2 == swims { self.fits[i][f] * most(f) * share } else { 0.0 })
+        std::array::from_fn(|f| if Food::ALL[f].layer() == layer { self.fits[i][f] * most(f) * share } else { 0.0 })
     }
 
     /// So much is left of a food in the loaded part of a region, 0 to 1, as if all of it had just loaded like that.
     pub(super) fn set_share(&mut self, region: usize, food: usize, share: f32) {
         let Some(here) = self.loaded.get_mut(&region) else { return };
         here.has[food] = here.full[food] * share;
-        let its = self.sights.iter_mut().filter(|(i, _)| self.of_chunk[0][**i] as usize == region);
+        let of_chunk = &self.of_chunk[Food::ALL[food].layer() as usize];
+        let its = self.sights.iter_mut().filter(|(i, _)| of_chunk[**i] as usize == region);
         its.for_each(|(_, sight)| sight.taken[food] = sight.full[food] * share);
     }
 
@@ -100,7 +102,8 @@ impl Regions {
         let mut sight = if loads { Sight::default() } else { self.sights.remove(&i).unwrap_or_default() };
         for region in self.all_in(i) {
             let grows = self.grows_in(region, i);
-            let is_land = !self.all[region].swims;
+            let layer = self.all[region].layer;
+            let is_read = |food: usize| is_seen(food) && Food::ALL[food].layer() == layer;
             let out = &mut self.all[region];
             let here = self.loaded.entry(region).or_default();
             let Region { full, has, size, .. } = out;
@@ -111,7 +114,7 @@ impl Regions {
             // The last chunk has all that's left.
             let is_last = if loads { here.size + 1 >= *size } else { here.size <= 1 };
             for food in 0..FOOD {
-                if is_land && !loads && is_seen(food) {
+                if !loads && is_read(food) {
                     // The land may have more or less by now than it brought along.
                     let (all, left) = sight.there(food);
                     (from[food], from_has[food]) = ((from[food] - all).max(0.0), (from_has[food] - left).max(0.0));
@@ -120,7 +123,8 @@ impl Regions {
                     to_has[food] = has.clamp(0.0, to[food]);
                     // What's more, or less than none, is up to the chunks of it that are still loaded.
                     let rest = has - to_has[food];
-                    let mut others = self.sights.iter_mut().filter(|(j, _)| self.of_chunk[0][**j] as usize == region);
+                    let mut others =
+                        self.sights.iter_mut().filter(|(j, _)| self.of_chunk[layer as usize][**j] as usize == region);
                     if rest != 0.0
                         && let Some((_, other)) = others.next()
                     {
@@ -133,7 +137,7 @@ impl Regions {
                 (from[food], to[food]) = (from[food] - all, to[food] + all);
                 from_has[food] -= left;
                 to_has[food] += left;
-                if is_land && is_seen(food) {
+                if is_read(food) {
                     (sight.full[food], sight.taken[food]) = (all, left);
                 }
             }
@@ -151,11 +155,13 @@ impl Regions {
         let mut borders = Borders::default();
         let mut real: Vec<_> = self.real.iter().copied().collect();
         real.sort_unstable();
-        for (i, swims) in real.into_iter().flat_map(|i| [(i, false), (i, true)]) {
+        // Caves have none.
+        for (i, layer) in real.into_iter().flat_map(|i| [(i, Layer::Land), (i, Layer::Water)]) {
+            let swims = layer == Layer::Water;
             for spot in (0..spots(&self.ways, swims, i)).map(|water| (i, water)) {
-                let Some(here) = self.region_of(swims, spot) else { continue };
+                let Some(here) = self.region_of(layer, spot) else { continue };
                 for to in spots_beside(&self.ways, swims, spot) {
-                    let Some(there) = self.region_of(swims, to) else { continue };
+                    let Some(there) = self.region_of(layer, to) else { continue };
                     let is_loaded = self.real.contains(&to.0);
                     if !is_loaded {
                         borders.edge.entry((here, there)).or_default().push((i, to.0));
@@ -183,7 +189,7 @@ impl Regions {
             beside.for_each(|b| b.1 = b.1.saturating_sub(gone));
         }
         for &region in self.loaded.keys() {
-            let long = wide(self.all[region].out());
+            let long = self.all[region].wide();
             for &(from, _) in &self.all[region].around {
                 let around = &mut all[from as usize].around;
                 around.iter_mut().filter(|b| b.0 as usize == region).for_each(|b| b.1 = long);
@@ -285,7 +291,7 @@ impl Regions {
         }
         let mut edges: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for &i in self.real.iter().filter(|i| beside(**i).iter().any(|to| !self.real.contains(to))) {
-            if let Some(region) = self.region_of(false, (i, 0)) {
+            if let Some(region) = self.region_of(Layer::Land, (i, 0)) {
                 edges.entry(region).or_default().push(i);
             }
         }
@@ -318,7 +324,7 @@ impl Regions {
 impl Regions {
     /// How much of a food there is in the part of a region that a chunk of land is in, in kcal.
     pub(crate) fn food_at(&self, pos: ChunkPos, food: Food) -> f32 {
-        let region = self.region_of(false, (super::index(pos.x, pos.z), 0)).expect("it's land");
+        let region = self.region_of(Layer::Land, (super::index(pos.x, pos.z), 0)).expect("it's land");
         self.food_of(self.part_at(region, pos), food as usize).1
     }
 

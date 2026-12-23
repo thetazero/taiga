@@ -130,9 +130,12 @@ impl Cave {
         roofed.map(move |(&(x, z), h)| Floor { at: IVec3::new(x, h.floor, z), fungi: fungi(seed, x, z) })
     }
 
-    /// How many fungi grow in it in a new world, on average.
-    pub(crate) fn fungi_in(&self, seed: u32) -> f32 {
-        self.hollows.iter().filter(|(_, h)| !h.open).map(|(&(x, z), _)| fungi_share(seed, x, z, false)).sum()
+    /// How many fungi grow in each column of it in a new world, on average.
+    pub(crate) fn fungi(&self, seed: u32) -> impl Iterator<Item = ((i32, i32), f32)> {
+        let share = move |(&(x, z), h): (&(i32, i32), &Hollow)| {
+            ((x, z), if h.open { 0.0 } else { fungi_share(seed, x, z, false) })
+        };
+        self.hollows.iter().map(share)
     }
 
     /// The same one, as seen from elsewhere around the world.

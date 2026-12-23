@@ -19,7 +19,8 @@ AT_MOST = 256 * 8 / 13
 # How well things grow over a year, where they do best.
 SUMMER = 0.7
 
-# How well each food grows on good land, of how well it does where it's best. For what's in caves, how many there are.
+# How well each food grows on good land, of how well it does where it's best. For what's in caves, that's `GNATS` in
+# `sim/src/regions/lie.rs` / `CAVE` in `sim/src/regions.rs`: how much a usual cave has.
 GOOD = {
     "Grass": 0.3, "Twigs": 0.4, "Bark": 0.15, "ShorePlants": 0.4, "Buds": 0.4, "Berries": 0.2, "Honey": 0.2,
     "Nuts": 0.4, "Acorns": 0.4, "SmallSeeds": 0.3, "Worms": 0.4, "Caterpillars": 0.4, "Flies": 0.65, "Roots": 0.4,

@@ -466,7 +466,7 @@ impl Sim {
         let corner = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
         let corner = Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32);
         let players = self.whereabouts();
-        if head.kind.lives_in_caves() {
+        if head.kind.lives_in_caves() || head.kind == Kind::CaveSpider {
             return self.turn_up_in_cave(head, corner);
         }
         for i in 0..SPOTS {
@@ -477,7 +477,7 @@ impl Sim {
                 continue;
             }
             let regions = self.populations.regions.as_ref();
-            if regions.is_some_and(|r| !r.is_same_water(head.kind, head.at, at)) {
+            if regions.is_some_and(|r| !r.is_same_place(head.kind, head.at, at)) {
                 continue;
             }
             let new = newcomer(head.kind, at, self.time, random);
@@ -494,7 +494,11 @@ impl Sim {
     fn turn_up_in_cave(&mut self, head: &Head, corner: Vec2) -> Option<Animal> {
         let (x, z) = (corner.x as i32 - CAVE, corner.y as i32 - CAVE);
         let floors = self.world.land.terrain.cave_floors(x, z, SIZE + 2 * CAVE);
-        let floors: Vec<_> = floors.iter().map(|f| Flat::from(f.at.as_vec3().xz() + 0.5)).collect();
+        let regions = self.populations.regions.as_ref();
+        // There may be another cave beside it.
+        let is_its = |at: Flat| regions.is_none_or(|r| r.is_same_place(head.kind, head.at, at));
+        let floors = floors.iter().map(|f| Flat::from(f.at.as_vec3().xz() + 0.5));
+        let floors: Vec<_> = floors.filter(|at| is_its(*at)).collect();
         for _ in 0..SPOTS {
             let random = &mut self.animals.random;
             let at = *floors.get((random.next() * floors.len() as f32) as usize)?;
@@ -503,7 +507,9 @@ impl Sim {
                 Kind::CaveSpider => self.spider_comes(&new),
                 _ => self.cave_comes(&new),
             };
-            if let Some(mut animal) = animal.filter(|a| self.world.chunks.is_loaded(&a.chunk())) {
+            let regions = self.populations.regions.as_ref();
+            let is_its = |a: &Animal| regions.is_none_or(|r| r.is_same_place(head.kind, head.at, a.pos.xz()));
+            if let Some(mut animal) = animal.filter(|a| self.world.chunks.is_loaded(&a.chunk()) && is_its(a)) {
                 (animal.food, animal.health, animal.life) = (new.food, new.health, new.life);
                 return Some(animal);
             }
@@ -603,6 +609,31 @@ mod tests {
         sim.animals.ecology.nests.iter_mut().for_each(|n| n.eggs.clear());
         go(&mut sim, x + 2000.0);
         assert!((all(&sim) + taken as f64 - 3000.0).abs() < 0.01, "{}", all(&sim));
+    }
+
+    #[test]
+    fn those_in_a_cave_turn_up_in_it_and_not_in_the_one_beside_it() {
+        let mut sim = crate::made::sim(1, 4);
+        let floors = sim.world.land.terrain.cave_floors(crate::made::HILL.x - 64, crate::made::HILL.y - 64, 128);
+        let chunks: std::collections::BTreeSet<_> =
+            floors.iter().map(|f| ChunkPos::of_block(f.at.x, f.at.z).x).collect();
+        // As if each chunk along it was a cave.
+        let cave = |x: i32| [-1, 0].map(|z| crate::regions::index(x, z)).to_vec();
+        let fits = vec![[1.0; crate::regions::kinds::FOOD]; (crate::ways::CHUNKS * crate::ways::CHUNKS) as usize];
+        let caves = chunks.iter().map(|x| cave(*x)).collect();
+        sim.populations.regions = Some(Regions::with_caves(crate::ways::Ways::all_land(), fits, caves));
+        sim.player.pos.x = (crate::made::HILL.x as f32).into();
+        sim.world.prepare(crate::made::HILL.x, crate::made::HILL.y);
+        // Nobody sees them.
+        sim.player.pos.y = 300.0;
+        assert!(chunks.len() > 1);
+        for x in chunks {
+            let head = Head { kind: Kind::Beetle, at: middle_of(ChunkPos { x, z: 0 }), herd: None, grown: 1.0 };
+            let all: Vec<_> = (0..30).filter_map(|_| sim.turn_up(&head)).collect();
+            assert!(!all.is_empty() && all.iter().all(|a| a.chunk().x == x), "{x}: {}", all.len());
+            // No nest is in there, and spiders don't live on the ground over it.
+            assert!(sim.turn_up(&Head { kind: Kind::CaveSpider, ..head }).is_none());
+        }
     }
 
     #[test]

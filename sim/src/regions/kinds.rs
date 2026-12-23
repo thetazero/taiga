@@ -7,6 +7,18 @@
 
 use std::sync::LazyLock;
 
+/// Where something lives or grows. Each chunk can have some of all of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layer {
+    Land,
+    Water,
+    Caves,
+}
+
+impl Layer {
+    pub const ALL: [Layer; 3] = [Layer::Land, Layer::Water, Layer::Caves];
+}
+
 /// What animals eat that aren't animals.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Food {
@@ -54,15 +66,23 @@ impl Food {
         Food::Shrimp,
     ];
 
-    /// Whether plants of it are really there on loaded land, so that those tell how much there is: see `reading`. All of
-    /// those are on land.
+    pub fn layer(self) -> Layer {
+        match self {
+            Food::Fungi | Food::Gnats => Layer::Caves,
+            _ if FOODS[self as usize].2 => Layer::Water,
+            _ => Layer::Land,
+        }
+    }
+
+    /// Whether plants of it are really there on loaded land, so that those tell how much there is: see `reading`. None of
+    /// those are in water.
     pub fn is_seen(self) -> bool {
         matches!(self, Food::Grass | Food::Twigs | Food::Bark | Food::Berries | Food::Fungi)
     }
 }
 
 /// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in
-/// water. What's in caves is per cave. Of food whose plants are really there, see `Food::is_seen`, there's as much as those are
+/// water. Of food whose plants are really there, see `Food::is_seen`, there's as much as those are
 /// worth: see `lie`. For that, the number here only tells how much animals like a place, and how many a new world has there.
 pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("grass", 280.0, false),
@@ -150,6 +170,16 @@ pub const SALMON: usize = 18;
 pub const BAT: usize = 19;
 pub const BEETLE: usize = 20;
 pub const SALAMANDER: usize = 21;
+pub const CAVE_SPIDER: usize = 22;
+
+/// Where one of a kind lives. The last ones never leave their caves.
+pub(super) fn layer_of(kind: usize) -> Layer {
+    match KINDS[kind].goes {
+        _ if kind >= BAT => Layer::Caves,
+        Goes::Swims => Layer::Water,
+        _ => Layer::Land,
+    }
+}
 
 #[rustfmt::skip]
 pub static KINDS: [Kind; 23] = [

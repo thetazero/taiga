@@ -12,8 +12,9 @@ use crate::forage::{Plant, borne_on_new_land};
 use crate::hash::HashMap;
 use crate::overview::{overview, share};
 use crate::ways::{CHUNKS, Ways};
-use crate::{Land, caves, generate, lakes, torus};
+use crate::{Land, caves, depths, generate, lakes, torus};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
@@ -21,7 +22,7 @@ use std::sync::atomic::AtomicBool;
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
 /// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 8;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
@@ -33,6 +34,8 @@ const LOOKS: i32 = 4;
 const LOOKS_CLOSER: i32 = 16;
 /// Those plants, which are all that are seen but for those in caves.
 const GROW: [Food; 4] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries];
+/// How many gnats there can be in each chunk of a cave, of `most`: in a usual one, which has 4 or 5 chunks, that's all of it.
+pub(super) const GNATS: f32 = 0.22;
 /// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
 const CAVES: usize = if cfg!(test) { 10 } else { 100 };
 
@@ -56,11 +59,26 @@ pub(super) struct Survey {
     pub ways: Ways,
     /// From the corner of the world, not its middle, as `overview` has them.
     spots: Vec<Spot>,
-    caves: Vec<Cave>,
+    pub caves: Vec<Cave>,
 }
 
-/// The chunk of a cave's mouth, and how much the fungi in it feed.
-type Cave = (u32, f32);
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Cave {
+    /// The chunks that it reaches, its mouth's first, and how much the fungi in each feed.
+    reaches: Vec<(u32, f32)>,
+    /// How many cave spiders the nests in it are for, if it goes on far down.
+    pub spiders: u32,
+}
+
+impl Cave {
+    pub fn mouth(&self) -> usize {
+        self.reaches[0].0 as usize
+    }
+
+    pub fn chunks(&self) -> Vec<usize> {
+        self.reaches.iter().map(|reach| reach.0 as usize).collect()
+    }
+}
 
 impl Survey {
     /// `done` is told what was found out.
@@ -176,10 +194,9 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
     let mut joined = vec![false; all];
     let seas = pieces(ways, true, |_, _| true).into_iter().filter(|p| p.len() >= SEA);
     seas.flatten().for_each(|(i, _)| joined[i] = true);
-    let mut caves = vec![(0.0, 0.0); all];
-    for &(i, fungi) in &survey.caves {
-        let (count, feeds) = &mut caves[i as usize];
-        (*count, *feeds) = (*count + 1.0, *feeds + fungi);
+    let mut caves: Vec<Option<f32>> = vec![None; all];
+    for &(i, fungi) in survey.caves.iter().flat_map(|cave| &cave.reaches) {
+        *caves[i as usize].get_or_insert_default() += fungi;
     }
     let fits = |i: usize| {
         let pos = chunk(i);
@@ -203,14 +220,14 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
             Food::Grass | Food::Twigs | Food::Berries => grown(food),
             // Only by water that beavers live in.
             Food::Bark => yes(fresh) * grown(food),
-            Food::Fungi => of_most(food, caves[i].1),
+            Food::Fungi => of_most(food, caves[i].unwrap_or(0.0)),
             Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
             Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
             Food::Honey => bare * (0.3 + 0.7 * woods),
             Food::Roots | Food::Worms => bare,
             Food::Flies => (0.5 * low + yes(fresh)).min(1.0),
             Food::ShorePlants => yes(fresh) * low,
-            Food::Gnats => caves[i].0,
+            Food::Gnats => GNATS * yes(caves[i].is_some()),
             Food::WaterLife => yes(!salty),
             Food::Shrimp => 1.0,
         })
@@ -272,7 +289,7 @@ impl CavesByBasin {
         let others = share(others.len(), &AtomicBool::new(false), |i| cave_in(self.seed, others[i]));
         found.extend(others.expect("nobody cancels it").into_iter().flatten());
         // Always in the same order.
-        found.sort_unstable_by_key(|cave| cave.0);
+        found.sort_by_key(Cave::mouth);
         found
     }
 }
@@ -280,13 +297,30 @@ impl CavesByBasin {
 /// The cave in a cell.
 fn cave_in(seed: u32, (x, z): (i32, i32)) -> Option<Cave> {
     let cave = caves::find(seed, x, z)?;
-    let chunk = super::index(cave.mouth.x.div_euclid(SIZE), cave.mouth.z.div_euclid(SIZE));
-    Some((chunk as u32, cave.fungi_in(seed) * Plant::Fungi.feeds()))
+    let chunk = |x: i32, z: i32| super::index(x.div_euclid(SIZE), z.div_euclid(SIZE)) as u32;
+    let deep = depths::in_cave(seed, (x, z));
+    // How many fungi grow in each.
+    let mut fungi: BTreeMap<u32, f32> = BTreeMap::new();
+    cave.fungi(seed).for_each(|((x, z), share)| *fungi.entry(chunk(x, z)).or_default() += share);
+    if let Some(system) = &deep {
+        system.hollows.keys().for_each(|&(x, z)| _ = fungi.entry(chunk(x, z)).or_default());
+        let grown = system.all_floors(seed).into_iter().filter(|floor| floor.fungi);
+        grown.for_each(|floor| *fungi.entry(chunk(floor.at.x, floor.at.z)).or_default() += 1.0);
+    }
+    let mouth = chunk(cave.mouth.x, cave.mouth.z);
+    let first = (mouth, fungi.remove(&mouth).unwrap_or(0.0));
+    let reaches = std::iter::once(first).chain(fungi).map(|(i, count)| (i, count * Plant::Fungi.feeds())).collect();
+    let nests = deep.iter().flat_map(|system| &system.nests);
+    Some(Cave { reaches, spiders: nests.map(|nest| nest.spiders).sum() })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn one_chunk(i: u32, fungi: f32) -> Cave {
+        Cave { reaches: vec![(i, fungi)], spiders: 0 }
+    }
 
     /// Good land for all, where these plants grow.
     fn fits_with(plants: [f32; GROW.len()], fungi: f32) -> Vec<[f32; FOOD]> {
@@ -294,7 +328,13 @@ mod tests {
         let spot = Spot { height: generate::WATER_LEVEL as f32 + 5.0, wooded: 0.5, grassy: true, wet: false, plants };
         let spots = vec![spot; ((CHUNKS / EVERY) * (CHUNKS / EVERY)) as usize];
         let ways = Ways::all_land();
-        fits(&Survey { version: VERSION.into(), sample: Sample::of(&land), ways, spots, caves: vec![(7, fungi)] })
+        fits(&Survey {
+            version: VERSION.into(),
+            sample: Sample::of(&land),
+            ways,
+            spots,
+            caves: vec![one_chunk(7, fungi)],
+        })
     }
 
     #[test]
@@ -328,7 +368,8 @@ mod tests {
     fn one_that_was_kept_is_only_right_for_the_same_land() {
         let land = crate::made::world(1, 1).land.clone();
         let (version, sample) = (VERSION.to_string(), Sample::of(&land));
-        let survey = Survey { version, sample, ways: Ways::all_land(), spots: Vec::new(), caves: vec![(7, 1.0)] };
+        let survey =
+            Survey { version, sample, ways: Ways::all_land(), spots: Vec::new(), caves: vec![one_chunk(7, 1.0)] };
         let is_right = |survey: &Survey, land: &Land| Survey::from_bytes(&survey.to_bytes(), land).is_some();
         assert!(is_right(&survey, &land));
         assert!(!is_right(&survey, &Land::new(2)));

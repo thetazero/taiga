@@ -198,6 +198,11 @@ impl System {
             .collect()
     }
 
+    /// The same, wherever they are.
+    pub(crate) fn all_floors(&self, seed: u32) -> Vec<caves::Floor> {
+        self.floors(seed, self.mouth.x - REACH, self.mouth.z - REACH, 2 * REACH + 1)
+    }
+
     /// The webs and eggs in a column that's hollow from `low` to `high`, with rock under and over that. There are none where
     /// one walks through.
     fn webs(&self, seed: u32, (x, z): (i32, i32), floor: i32, [low, high]: Span) -> [Option<(i32, Block)>; 3] {
@@ -280,13 +285,14 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Arc<System>> {
     let cells = |v: i32| (v - REACH).div_euclid(caves::CELL)..=(v + width + REACH).div_euclid(caves::CELL);
     let mut systems = Vec::new();
     for (cx, cz) in cells(x).flat_map(|cx| cells(z).map(move |cz| (cx, cz))) {
-        if luck(seed, cx, cz) < RARE
-            && let Some(system) = in_cell(seed, cx, cz)
-        {
-            systems.push(system);
-        }
+        systems.extend(in_cave(seed, (cx, cz)));
     }
     systems
+}
+
+/// How the cave in a cell goes on, if it does.
+pub(crate) fn in_cave(seed: u32, (cell_x, cell_z): (i32, i32)) -> Option<Arc<System>> {
+    if luck(seed, cell_x, cell_z) < RARE { in_cell(seed, cell_x, cell_z) } else { None }
 }
 
 /// Less than `RARE` in the cells that may have one.

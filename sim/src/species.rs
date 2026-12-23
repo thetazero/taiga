@@ -428,12 +428,8 @@ const CAVE_SPIDER: Species = Species {
     ..IN_CAVES
 };
 
-/// What keeps caves from staying empty once all in them died, as nothing walks from one to another. See
-/// `ecology::TURNS_UP`.
-const TURN_UP: &[&str] = &["grown ones turn up from nowhere where fewer than usual live: 1.6% of those missing a day"];
-
 /// As none of them is ever out in the cold.
-const IN_CAVES: Species = Species { stands: -120.0, fakes: TURN_UP, ..USUAL };
+const IN_CAVES: Species = Species { stands: -120.0, ..USUAL };
 
 const BAT: Species =
     Species { eats: &[Food::Gnats], needs: 3.75, young: Young { a_day: 0.3, ..BORN }, lives: 12.0, ..IN_CAVES };
