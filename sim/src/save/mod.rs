@@ -32,6 +32,7 @@ use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::land::Surveyed;
+use crate::lodges::Shown;
 use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
@@ -475,7 +476,14 @@ impl Sim {
                 .lodges
                 .all
                 .iter()
-                .map(|l| Lodge { middle: l.middle, out: l.out, pile: l.pile, felled: l.felled.clone() })
+                .map(|l| Lodge {
+                    middle: l.middle,
+                    out: l.out,
+                    pile: l.pile,
+                    felled: l.felled.clone(),
+                    outdated: ecology.lodges.dirty.contains(&l.middle),
+                    shown: l.shown.map(|shown| (shown.pile as u32, shown.felled as u32)),
+                })
                 .collect(),
             nests: ecology
                 .nests
@@ -758,8 +766,11 @@ impl Sim {
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
             (lodge.pile, lodge.felled) = (l.pile, l.felled.clone());
+            lodge.shown = l.shown.map(|(pile, felled)| Shown { pile: pile as usize, felled: felled as usize });
             ecology.lodges.all.push(lodge);
-            ecology.lodges.dirty.insert(l.middle);
+            if l.outdated {
+                ecology.lodges.dirty.insert(l.middle);
+            }
         }
         for n in &state.nests {
             let Some(kind) = known(Kind::named(&n.kind).filter(|k| k.nests().is_some()), &n.kind, unclear) else {
@@ -1278,7 +1289,14 @@ mod tests {
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], cave: Some(false), tunnel: true }],
             areas: vec![Area { at: (0, 0) }],
-            lodges: vec![Lodge { middle: at + IVec3::X * 500, out, pile: 2.0, felled: vec![at.truncate()] }],
+            lodges: vec![Lodge {
+                middle: at + IVec3::X * 500,
+                out,
+                pile: 2.0,
+                felled: vec![at.truncate()],
+                outdated: true,
+                shown: Some((1, 0)),
+            }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],

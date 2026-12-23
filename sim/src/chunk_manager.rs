@@ -191,6 +191,8 @@ enum Wanted {
     Unpacked(Stored),
     /// One that isn't in memory: to read it, or generate it if there's none yet. It's packed if it's not to be loaded.
     There { packs: bool },
+    /// The same, but only if there is one.
+    Kept,
 }
 
 /// What's yet to be done by the generator threads. Each is told of one more by a message, and takes what's first by then.
@@ -220,6 +222,8 @@ enum Done {
     Made(Made),
     Restored(Box<Restored>),
     Failed(String),
+    /// There's no such chunk yet.
+    Absent,
     Unpacked(Arc<Packed>, Chunk),
     /// There was nothing to do.
     Whole,
@@ -272,6 +276,8 @@ pub struct ChunkManager {
     pending: HashSet<ChunkPos>,
     /// What's only for the far view.
     far: FarAsked,
+    /// Those that someone asked to have in memory, but that aren't there yet.
+    absent: HashSet<ChunkPos>,
     todo: Arc<Mutex<Todo>>,
     /// A message for each of those.
     requests: Sender<()>,
@@ -299,6 +305,11 @@ impl ChunkManager {
                     let done = match what {
                         Wanted::Unpacked(Stored::Packed(packed)) => Done::Unpacked(packed.clone(), packed.unpack()),
                         Wanted::Unpacked(Stored::Whole(_)) => Done::Whole,
+                        Wanted::Kept => match land.shelf().map(|shelf| shelf.restored(pos, true)) {
+                            Some(Ok(Some(restored))) => Done::Restored(Box::new(restored)),
+                            Some(Err(error)) => Done::Failed(error),
+                            Some(Ok(None)) | None => Done::Absent,
+                        },
                         Wanted::There { packs } => match land.shelf().map(|shelf| shelf.restored(pos, packs)) {
                             Some(Ok(Some(restored))) => Done::Restored(Box::new(restored)),
                             Some(Err(error)) => Done::Failed(error),
@@ -337,6 +348,7 @@ impl ChunkManager {
             wanted: Vec::new(),
             pending: HashSet::default(),
             far: FarAsked::default(),
+            absent: HashSet::default(),
             todo: Arc::default(),
             requests,
             done,
@@ -439,6 +451,24 @@ impl ChunkManager {
         Some(Arc::make_mut(chunk))
     }
 
+    /// Whether a chunk is in memory, or known not to be there yet. If neither, it's read in the background, and soon is one of
+    /// those: for what can wait. It may be let go of again, so keep asking.
+    pub(crate) fn bring(&mut self, pos: ChunkPos) -> bool {
+        if self.has(&pos) || self.absent.contains(&pos) || self.land.shelf().is_none() {
+            return true;
+        }
+        if !self.pending.contains(&pos) && self.far.pending.insert(pos) {
+            self.todo.lock().unwrap().far.push_back(Asked { pos, what: Wanted::Kept });
+            self.requests.send(()).expect("the generator threads outlive the world");
+        }
+        false
+    }
+
+    /// Whether it's known that there's no such chunk yet.
+    pub(crate) fn is_absent(&self, pos: &ChunkPos) -> bool {
+        self.absent.contains(pos)
+    }
+
     /// Make a chunk where there's none, right now, to be `add`ed.
     pub(crate) fn make(&self, pos: ChunkPos) -> Option<Made> {
         (!self.has(&pos)).then(|| generator::make(&self.land, pos))
@@ -449,6 +479,7 @@ impl ChunkManager {
         let chunk = Arc::new(chunk);
         self.events.push(ChunkEvent::Generated { pos, chunk: chunk.clone() });
         self.dirty.insert(pos);
+        self.absent.remove(&pos);
         self.restore(pos, Stored::Whole(chunk));
     }
 
@@ -569,15 +600,24 @@ impl ChunkManager {
             if waits { self.done.iter().take(self.asked()).collect() } else { self.done.try_iter().collect() };
         let mut arrived = Arrived::default();
         for (pos, done) in done {
+            self.far.pending.remove(&pos);
+            if matches!(done, Done::Absent) {
+                self.absent.insert(pos);
+                // It may be needed after all by now, and nobody else asked for it.
+                self.far.next = 0;
+                if self.pending.remove(&pos) {
+                    self.wanted.push(pos);
+                }
+                continue;
+            }
             if self.pending.remove(&pos) {
                 arrived.wanted.push(pos);
             }
-            self.far.pending.remove(&pos);
             match done {
                 // It may have been needed at once meanwhile. That's the one that counts.
                 Done::Made(made) if !self.has(&pos) => arrived.new.push((pos, made)),
                 Done::Restored(restored) if !self.has(&pos) => arrived.restored.push((pos, *restored)),
-                Done::Made(_) | Done::Restored(_) | Done::Whole => {}
+                Done::Made(_) | Done::Restored(_) | Done::Whole | Done::Absent => {}
                 // To go on without it would be to lose what's there.
                 Done::Failed(error) => panic!("{error}"),
                 Done::Unpacked(packed, chunk) => {
