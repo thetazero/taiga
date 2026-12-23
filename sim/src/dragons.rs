@@ -11,6 +11,7 @@
 
 mod away;
 
+use crate::damage::Damage;
 use away::{Forecast, Wilds};
 pub(crate) use away::{Ground, is_lair};
 
@@ -706,7 +707,7 @@ impl Sim {
                 self.make_noise(Sound::Throw, dragon.middle());
                 for id in hit.iter().filter_map(|t| if let Who::Player(id) = t.who { Some(id) } else { None }) {
                     self.as_player(id, |sim| {
-                        sim.hit_player(hurts, KILLED_BY_DRAGON);
+                        sim.damage_player(Damage::Physical, hurts, KILLED_BY_DRAGON);
                         let away = flat(sim.player.pos - dragon.pos).normalize_or_zero();
                         sim.player.velocity += away * if is_tail { 11.0 } else { 5.0 } + Vec3::Y * 3.0;
                         sim.make_noise(Sound::Bite, sim.player.pos);
@@ -796,7 +797,7 @@ impl Sim {
             match hit {
                 Some((_, Some(id), _)) => {
                     self.as_player(id, |sim| {
-                        sim.hit_player(by.hurts, KILLED_BY_DRAGON);
+                        sim.damage_player(Damage::Physical, by.hurts, KILLED_BY_DRAGON);
                         sim.player.velocity += flat(direction) * 4.0;
                     });
                 }

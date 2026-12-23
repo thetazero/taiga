@@ -7,6 +7,7 @@
 
 use crate::animals::{Animal, Biter, Kind, Random, is_clear};
 use crate::body::{Body, cells_between};
+use crate::damage::Damage;
 use crate::digging::Dug;
 use crate::dragons::{Bolt, Thrown, throw};
 use crate::ecology::would_hunt;
@@ -415,7 +416,7 @@ impl Sim {
         if from.distance(nearest) < REACH && is_clear(&self.world, from, nearest) {
             if spider.until_attack <= 0.0 {
                 spider.until_attack = BITES;
-                self.as_player(id, |sim| sim.hit_player(BITE, KILLED_BY_SPIDER));
+                self.as_player(id, |sim| sim.damage_player(Damage::Physical, BITE, KILLED_BY_SPIDER));
                 self.make_noise(Sound::Bite, from);
             }
             return true;

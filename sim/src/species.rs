@@ -17,6 +17,8 @@ pub enum Food {
     /// Grass, shrubs and mushrooms: see `Plant`.
     Greens,
     Berries,
+    /// What's in the nests of bees, and in hives that players built.
+    Honey,
     Moss,
     /// Those in caves.
     Fungi,
@@ -59,7 +61,7 @@ impl Food {
 
     /// Whether an animal goes and eats it itself when it's near the player, and it isn't an animal.
     fn is_foraged(self) -> bool {
-        self.plants().next().is_some() || matches!(self, Food::Bark { .. })
+        self.plants().next().is_some() || matches!(self, Food::Bark { .. } | Food::Honey)
     }
 
     /// Which plants it is, if it's any.
@@ -285,7 +287,7 @@ const JAY: Species = Species {
 
 const BEAR: Species = Species {
     // It doesn't bother with hares. Salmon it only gets at in shallow water.
-    eats: &[Food::Berries, prey(Kind::Salmon), prey(Kind::Deer), Food::Greens, Food::Crops, Food::Player],
+    eats: &[Food::Honey, Food::Berries, prey(Kind::Salmon), prey(Kind::Deer), Food::Greens, Food::Crops, Food::Player],
     efficiency: 3.0,
     endures: 6.0,
     claws: digs_at(0.1),
@@ -508,8 +510,9 @@ impl Kind {
         matches!(self.favorite(), Some(Food::Bark { .. }))
     }
 
-    pub(crate) fn prefers_berries(self) -> bool {
-        self.favorite() == Some(Food::Berries)
+    /// The berries and honey that it likes better than all else, the best first. It goes far for those.
+    pub(crate) fn goes_far_for(self) -> impl Iterator<Item = Food> {
+        self.species().eats.iter().copied().take_while(|f| matches!(f, Food::Berries | Food::Honey))
     }
 
     /// Whether it can get fat on some food, and not just live on it.

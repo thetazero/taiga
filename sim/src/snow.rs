@@ -275,9 +275,14 @@ pub(crate) fn lets_snow_by(block: Block) -> bool {
 }
 
 fn find_lets_snow_by(block: Block) -> bool {
-    // Birches and larches are bare by the time there's much of it.
-    (matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow())
+    (matches!(block, Block::Air | Block::Sticks) || block.is_twigs() || block.is_tall_grass() || block.stands_in_snow())
         && !block.has_step()
+}
+
+/// Whether snow that gets to a block through the one above falls on. It does past leaves right under twigs or other leaves, as
+/// there's no room for it to lie on them.
+fn falls_past(block: Block, above: Option<Block>) -> bool {
+    lets_snow_by(block) || (block.is_leaves() && above.is_some_and(Block::is_leaves))
 }
 
 /// Something that depends on how high it is in a chunk. It's only worked out every few blocks of height.
@@ -356,7 +361,7 @@ impl World {
     fn carries_snow(&self, p: IVec3) -> bool {
         match (self.snow_at(p), self.at(p)) {
             (Some((layers, _)), _) => layers == 8,
-            (None, Some(block)) => block.is_ice() || (block.is_solid() && !block.stands_in_snow()),
+            (None, Some(block)) => block.is_ice() || (block.is_solid() && !block.stands_in_snow() && !block.is_twigs()),
             (None, None) => true,
         }
     }
@@ -522,12 +527,14 @@ impl World {
     /// The highest y in a column that isn't air, or anything else that snow falls past or buries.
     pub(crate) fn highest(&self, x: i32, z: i32) -> i32 {
         let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return 0 };
+        let column = chunk.under_sky(x, z);
         let stops = |(y, &block): (usize, &Block)| {
             // Most of it is air.
             block != Block::Air
-                && (!lets_snow_by(block) || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
+                && (!falls_past(block, column.get(y + 1).copied())
+                    || (block.stands_in_snow() && self.buried(IVec3::new(x, y as i32, z)) > 0))
         };
-        let mut down = chunk.under_sky(x, z).iter().enumerate().rev();
+        let mut down = column.iter().enumerate().rev();
         down.find(|&at| stops(at)).map_or(0, |(y, _)| y as i32)
     }
 
@@ -984,7 +991,7 @@ impl World {
         let wall = |p: IVec3| {
             self.at(p).is_some_and(|b| {
                 // An open gate too: drifts don't depend on whether it's open when they're added to, or melt.
-                (b.is_solid() && !b.is_snow() && !b.is_dug_out() && !b.is_shed()) || b.in_spruce() == Block::OpenGate
+                (b.is_solid() && !b.is_snow() && !b.is_dug_out() && !b.is_twigs()) || b.in_spruce() == Block::OpenGate
             })
         };
         // The wind goes around what's only a block wide.
@@ -1079,10 +1086,15 @@ impl World {
         }
     }
 
+    /// Whether snow that gets to a cell from above falls on.
+    pub(crate) fn lets_fall_past(&self, p: IVec3) -> bool {
+        self.at(p).is_some_and(|block| falls_past(block, self.at(p + IVec3::Y)))
+    }
+
     /// What's below a cell, past what snow falls past.
     pub(crate) fn floor_below(&self, p: IVec3) -> IVec3 {
         let mut floor = p - IVec3::Y;
-        while floor.y > 0 && self.snow_at(floor).is_none() && self.at(floor).is_some_and(lets_snow_by) {
+        while floor.y > 0 && self.snow_at(floor).is_none() && self.lets_fall_past(floor) {
             floor.y -= 1;
         }
         floor
@@ -1103,6 +1115,13 @@ impl World {
         self.pile_below(p, layers);
     }
 
+    /// Whether another layer of snow fits on a floor, or in it if that's snow.
+    fn has_room_on(&self, floor: IVec3) -> bool {
+        self.snow_at(floor).is_some_and(|(layers, _)| layers < 8)
+            || self.has_step(floor)
+            || self.lets_snow_in(floor + IVec3::Y)
+    }
+
     /// Add layers to whatever is below a cell. They spread, rather than make a tower.
     pub(crate) fn pile_below(&mut self, p: IVec3, layers: i32) {
         // In layers.
@@ -1111,6 +1130,13 @@ impl World {
             let mut floor = self.floor_below(p);
             for _ in 0..12 {
                 let over = floor + IVec3::Y;
+                if !self.has_room_on(floor) {
+                    // As on a trunk, under leaves. It gets out between those around it.
+                    let around = FLAT_SIDES.map(|side| self.floor_below(over + side + IVec3::Y));
+                    let next = around.into_iter().min_by_key(|&next| (!self.has_room_on(next), height(self, next)));
+                    floor = next.unwrap_or(floor);
+                    continue;
+                }
                 let open =
                     |side: &IVec3| [over, floor].map(|q| q + side).iter().any(|&q| self.at(q) == Some(Block::Air));
                 let around = FLAT_SIDES.into_iter().filter(open).map(|side| self.floor_below(over + side + IVec3::Y));

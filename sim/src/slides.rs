@@ -274,7 +274,7 @@ impl World {
 
     /// What it lands on from there, and what's under the snow that's there already.
     fn floor_under(&self, mut p: IVec3) -> IVec3 {
-        while p.y > 0 && self.lets_snow_past(p) {
+        while p.y > 0 && (self.lets_snow_past(p) || self.lets_fall_past(p)) {
             p.y -= 1;
         }
         p

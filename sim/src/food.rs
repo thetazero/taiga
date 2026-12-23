@@ -606,7 +606,7 @@ impl Sim {
                 temperature: stored.temperature(p, world, heat, &fires, &weather),
                 smoke: if block == Some(Block::Rack) { heat.smoke_passing(world, &fires, p) } else { 0.0 },
                 rain: weather.at(p.as_vec3()).rain,
-                open: block.is_some() && world.sees_sky(p),
+                open: block.is_some() && !world.is_covered(p),
             };
             stored.leave(around, dt);
             block.is_none_or(Block::holds_things)

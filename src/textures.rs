@@ -446,6 +446,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::DeadLog => pick(DeadEnd, DeadBark, DeadEnd),
         Block::BirchLog | Block::ThinBirchLog => pick(BirchEnd, BirchBark, BirchEnd),
         Block::BirchLeaves => BirchLeaves,
+        Block::BirchTwigs | Block::LarchTwigs => LarchTwigs,
         _ if let Some(wood) = block.wood() => wooden(block, wood),
         _ if block.rails().is_some() => block.rail_metal().map_or(Planks, metal_layer),
         Block::Rug => RugFur,
@@ -617,9 +618,8 @@ pub fn crumbling(block: Block, above: Block) -> Option<u16> {
     crumbles.then(|| layer(block, 0))
 }
 
-/// The textures that turn yellow in autumn. They then give way to the one after the second.
-pub const TURNING: u16 = BirchLeaves as u16;
-pub const FALLING: u16 = LarchLeaves as u16;
+/// The textures of leaves that turn yellow in autumn.
+pub const TURNING: [u16; 2] = [BirchLeaves as u16, LarchLeaves as u16];
 /// The first of the two saplings that do so too.
 pub const SHEDDING: u16 = BirchSapling as u16;
 
