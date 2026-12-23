@@ -79,7 +79,7 @@ pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("caterpillars", 0.2, false),
     ("flying insects", 0.12, false),
     ("scraps and roots", 6.2, false),
-    ("fungi in caves", 22.5, false),
+    ("fungi in caves", 33.0, false),
     ("gnats in caves", 4.4, false),
     ("small water life", 24.0, true),
     ("shrimp", 21.0, true),
@@ -195,12 +195,12 @@ pub static KINDS: [Kind; 23] = [
         flows: 6.0, starts: 0.4 },
     Kind { name: "bat", goes: Goes::Flies, kcal: 40.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Gnats, 2.7)], hunts: &[],
         flows: 1.5, starts: 8.5 },
-    Kind { name: "beetle", goes: Goes::Walks, kcal: 10000.0, keeps: 0.5, dies: 0.002, grows: 0.03, eats: &[(Food::Fungi, 4.4)], hunts: &[],
-        flows: 1.5, starts: 12.0 },
-    Kind { name: "salamander", goes: Goes::Walks, kcal: 4000.0, keeps: 0.4, dies: 0.002, grows: 0.02, eats: &[], hunts: &[(BEETLE, 0.081), (BAT, 0.5)],
-        flows: 1.5, starts: 3.5 },
-    Kind { name: "cave spider", goes: Goes::Walks, kcal: 24000.0, keeps: 0.4, dies: 0.0008, grows: 0.01, eats: &[], hunts: &[(BEETLE, 0.14), (BAT, 6.1), (SALAMANDER, 0.03)],
-        flows: 1.5, starts: 1.5 },
+    Kind { name: "beetle", goes: Goes::Walks, kcal: 10000.0, keeps: 0.5, dies: 0.002, grows: 0.03, eats: &[(Food::Fungi, 3.0)], hunts: &[],
+        flows: 1.5, starts: 16.0 },
+    Kind { name: "salamander", goes: Goes::Walks, kcal: 4000.0, keeps: 0.4, dies: 0.002, grows: 0.02, eats: &[], hunts: &[(BEETLE, 0.05), (BAT, 0.5)],
+        flows: 1.5, starts: 5.0 },
+    Kind { name: "cave spider", goes: Goes::Walks, kcal: 24000.0, keeps: 0.4, dies: 0.0008, grows: 0.01, eats: &[], hunts: &[(BEETLE, 0.081), (BAT, 6.1), (SALAMANDER, 0.03)],
+        flows: 1.5, starts: 2.0 },
 ];
 
 /// Who hunts each of them, and how well.

@@ -38,9 +38,9 @@ const UNEVEN: f32 = 0.35;
 const RISES: f32 = 1.9;
 
 /// How likely fungi grow on a block of the floor, in the patches where they do and elsewhere.
-const FUNGI: [f32; 2] = [0.115, 0.008];
+const FUNGI: [f32; 2] = [0.17, 0.012];
 /// The same for where they're everywhere, on mud and on rock.
-const GROTTO: [f32; 2] = [0.4, 0.12];
+const GROTTO: [f32; 2] = [0.4, 0.18];
 /// How much of it those patches leave out, from -1 to 1.
 const BARE: f32 = 0.2;
 
@@ -590,7 +590,7 @@ mod tests {
         let all: Vec<_> = (0..200).flat_map(|x| (0..200).map(move |z| (x, z))).collect();
         let grow: Vec<_> = all.iter().filter(|(x, z)| fungi(1, *x, *z)).collect();
         let share = grow.len() as f32 / all.len() as f32;
-        assert!((0.02..0.07).contains(&share), "{share}");
+        assert!((0.03..0.1).contains(&share), "{share}");
         let beside = grow.iter().filter(|(x, z)| AROUND.iter().any(|(dx, dz)| fungi(1, x + dx, z + dz))).count();
         assert!(beside as f32 / grow.len() as f32 > 5.0 * share, "{beside} of {}", grow.len());
     }

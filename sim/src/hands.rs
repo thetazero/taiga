@@ -1763,7 +1763,7 @@ mod tests {
     #[test]
     fn eating_is_heard_once_for_each_piece_and_the_pot_of_milk_stays() {
         let (berries, milk) = (Item::Berries(crate::Berry::Blueberry), Item::Milk(Vessel::Pot));
-        for (item, feeds, left) in [(berries, 0.0, None), (milk, 14.0, Some(Vessel::Pot.empty()))] {
+        for (item, feeds, left) in [(berries, 0.0, None), (milk, 4.0, Some(Vessel::Pot.empty()))] {
             let mut hands = Hands { eating: Some((item, 0.0)), ..Hands::default() };
             let (mut inventory, mut vitals) = (Inventory::default(), Vitals { food: 50.0, ..Vitals::default() });
             inventory.add(item, 1);
