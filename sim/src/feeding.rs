@@ -13,10 +13,10 @@ use crate::young::Life;
 use crate::{Berry, Block, Bush, Item};
 
 /// How much hay feeds, and grain, which is like the straw it grew on.
-const HAY: f32 = 1.5;
+const HAY: f32 = 0.9;
 /// Grass, reeds, moss, lichen, and the leaves of crops that aren't ripe. Two pieces of hay are cut from grown grass.
 const LEAVES: f32 = 2.0 * HAY;
-const BIRCH_BARK: f32 = 4.5;
+const BIRCH_BARK: f32 = 13.5;
 /// The bark and twigs of a tree.
 pub(crate) const TREE: f32 = BARK as f32 * BIRCH_BARK;
 
@@ -44,6 +44,12 @@ impl Plant {
     }
 }
 
+/// How many kcal are in plants that feed this much, wherever they grow, to all animals: as many as they have for deer, which
+/// live on them.
+pub(crate) fn plant_kcal(feeds: f32) -> f32 {
+    real::kcal(Kind::Deer, feeds)
+}
+
 impl Block {
     /// How much a plant feeds whatever eats it where it grows.
     pub(crate) fn worth(self) -> f32 {
@@ -64,7 +70,12 @@ impl Kind {
         feeds / (self.species().needs * self.species().endures)
     }
 
-    /// The same for what it caught, which is worth this much.
+    /// How likely a plant is gone once one ate from it: as much goes missing as it eats. A small one leaves most of it.
+    pub(crate) fn uses_up(self) -> f32 {
+        (real::kcal(self, 1.0) / plant_kcal(1.0)).min(1.0)
+    }
+
+    /// How much fuller what it caught makes it, which is worth this much.
     pub(crate) fn filled_by_catch(self, kcal: f32) -> f32 {
         kcal / (real::needs(self) * self.species().endures)
     }
@@ -126,6 +137,12 @@ mod tests {
             let of_it = if kind.nests().is_some() { 1.0 } else { 0.5 };
             assert!(grown > 0.0 && (young / grown - of_it).abs() < 1e-4, "{kind:?}: {young}, {grown}");
         }
+    }
+
+    #[test]
+    fn small_animals_use_up_fewer_plants_than_big_ones() {
+        let uses = [Kind::Beetle, Kind::Hare, Kind::Rat, Kind::Deer, Kind::Bear].map(Kind::uses_up);
+        assert!(0.0 < uses[0] && uses.is_sorted() && uses[2] < 0.5 && uses[3] == 1.0, "{uses:?}");
     }
 
     #[test]

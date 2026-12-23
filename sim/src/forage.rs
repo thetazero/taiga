@@ -4,7 +4,10 @@ use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
 use crate::feeding::TREE;
-use crate::generate::{MUSHROOM_SHARE, Species, Tree, reed_share, sedge_share, shrub_share};
+use crate::generate::{
+    Lie, MUSHROOM_SHARE, Species, TREE_CELL, Tree, WATER_LEVEL, berries, lie_for_plants, reed_share, sedge_share,
+    shrub_share,
+};
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
 use crate::paths::center;
@@ -159,8 +162,8 @@ fn is_there(growth: &Growth, now: Block) -> bool {
 }
 
 /// So many trees with bark: that's food both for beavers and for others.
-fn add_trees(all: &mut [f32; FOOD], trees: usize) {
-    [Food::Twigs, Food::Bark].iter().for_each(|food| all[*food as usize] += trees as f32 * TREE);
+fn add_trees(all: &mut [f32; FOOD], trees: f32) {
+    [Food::Twigs, Food::Bark].iter().for_each(|food| all[*food as usize] += trees * TREE);
 }
 
 /// Whether something lies or grows on the ground without being what animals find there.
@@ -177,31 +180,54 @@ fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut 
     let is_plant = |b: Block| b.is_browsed() || b.is_bush() || b.is_plant();
     let y = if y > 0 && is_plant(column[y]) { y - 1 } else { y };
     let (on, over) = (column[y], column.get(y + 1).copied().unwrap_or(Block::Air));
-    let mut bears = |plant: Plant, worth: f32| all[grows_as(Some(plant)) as usize] += worth;
     if let Some((berry, bush)) = over.bush() {
         // Young ones don't bear any yet, nor do those in deep shade.
-        let has_berries = matches!(bush, Bush::Bare | Bush::Ripe);
-        return if has_berries {
-            bears(Plant::Berries, berry.bush(Bush::Ripe).worth())
-        };
+        if matches!(bush, Bush::Bare | Bush::Ripe) {
+            add_plants(all, [(Plant::Berries, berry.bush(Bush::Ripe).worth())], 1.0);
+        }
+        return;
     }
-    let over_water = y as i32 - level;
-    let grass = if on.is_grassy() {
-        let shaded = column[y + 1..].iter().any(|b| b.is_leaves());
-        grass::density(seed, x, z) * if shaded { grass::UNDER_LEAVES } else { 1.0 }
-    } else {
-        0.0
-    };
-    let reeds = reed_share(seed, x, z, (on, y as i32), over_water);
+    let shaded = column[y + 1..].iter().any(|b| b.is_leaves());
+    add_plants(all, borne_on(seed, (x, z), (on, y as i32), level, if shaded { 1.0 } else { 0.0 }), 1.0);
+}
+
+/// Some of what's in a column, by what it feeds.
+fn add_plants(all: &mut [f32; FOOD], plants: impl IntoIterator<Item = (Plant, f32)>, share: f32) {
+    plants.into_iter().for_each(|(plant, worth)| all[grows_as(Some(plant)) as usize] += worth * share);
+}
+
+/// What grows on the ground of a column without a bush, on average, in what it feeds. That's given by its top and the y of
+/// that, the level of the water, and how much of it is under leaves.
+fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, shaded: f32) -> [(Plant, f32); 4] {
+    let over_water = y - level;
+    let light = 1.0 - shaded * (1.0 - grass::UNDER_LEAVES);
+    let grass = if on.is_grassy() { grass::density(seed, x, z) * light } else { 0.0 };
+    let reeds = reed_share(seed, x, z, (on, y), over_water);
     let shrubs = shrub_share(seed, x, z, on, false) + sedge_share(seed, x, z, on, (0..=2).contains(&over_water));
-    bears(Plant::Grass, (grass + reeds).min(1.0) * Plant::Grass.feeds());
-    bears(Plant::Shrubs, shrubs.min(1.0) * Plant::Shrubs.feeds());
-    if on.is_forest_floor() {
-        bears(Plant::Mushrooms, MUSHROOM_SHARE * Plant::Mushrooms.feeds());
+    let mushrooms = if on.is_forest_floor() { MUSHROOM_SHARE } else { 0.0 };
+    let moss = if on.is_grazed() { (1.0 - shrubs).max(0.0) } else { 0.0 };
+    [
+        (Plant::Grass, (grass + reeds).min(1.0)),
+        (Plant::Shrubs, shrubs.min(1.0)),
+        (Plant::Mushrooms, mushrooms),
+        (Plant::Moss, moss),
+    ]
+    .map(|(plant, share)| (plant, share * plant.feeds()))
+}
+
+/// How much of each food world generation puts in a column of new land, on average, in what it feeds. It's `None` in water.
+/// Nothing is generated for that, and rivers and ponds are left out. What's in caves isn't in it.
+pub(crate) fn borne_on_new_land(seed: u32, x: i32, z: i32) -> Option<[f32; FOOD]> {
+    let Lie { ground: (on, y), trees, barked } = lie_for_plants(seed, x, z);
+    if y < WATER_LEVEL {
+        return None;
     }
-    if on.is_grazed() {
-        bears(Plant::Moss, (1.0 - shrubs).max(0.0) * Plant::Moss.feeds());
-    }
+    let mut all = [0.0; FOOD];
+    let bushes = berries(seed, x, z, on);
+    add_plants(&mut all, [(Plant::Berries, Plant::Berries.feeds())], bushes);
+    add_plants(&mut all, borne_on(seed, (x, z), (on, y), WATER_LEVEL, trees), 1.0 - bushes);
+    add_trees(&mut all, barked / (TREE_CELL * TREE_CELL) as f32);
+    Some(all)
 }
 
 /// The same for fungi on the floors of caves.
@@ -252,7 +278,7 @@ impl World {
             all[grows_as(Some(Plant::of(growth.block))) as usize] += growth.block.worth();
         }
         let trees = self.trees_in_chunk(pos).into_iter().filter(has_bark);
-        add_trees(&mut all, trees.filter(|t| !self.forage.is_stripped(t.foot())).count());
+        add_trees(&mut all, trees.filter(|t| !self.forage.is_stripped(t.foot())).count() as f32);
         all
     }
 
@@ -264,7 +290,7 @@ impl World {
             borne(self.seed(), at, column, chunk.level(x, z), &mut all);
             all[Food::Fungi as usize] += fungi_borne(self.seed(), at, column);
         }
-        add_trees(&mut all, self.trees_in_chunk(pos).iter().filter(|t| has_bark(t)).count());
+        add_trees(&mut all, self.trees_in_chunk(pos).iter().filter(|t| has_bark(t)).count() as f32);
         all
     }
 
@@ -491,6 +517,21 @@ mod tests {
             sim.tick(&Input::default());
         }
         sim
+    }
+
+    #[test]
+    fn about_as_many_trees_stand_on_new_land_as_it_seems() {
+        let (mut seems, mut barked, mut stand, mut with_bark) = (0.0, 0.0, 0.0, 0.0);
+        for i in 0..1500 {
+            let (cell_x, cell_z) = (i % 40 * 11, i / 40 * 13);
+            let lie = lie_for_plants(1, cell_x * TREE_CELL + 1, cell_z * TREE_CELL + 1);
+            (seems, barked) = (seems + lie.trees, barked + lie.barked);
+            let Some(tree) = crate::generate::tree(1, cell_x, cell_z) else { continue };
+            stand += 1.0;
+            with_bark += if has_bark(&tree) { 1.0 } else { 0.0 };
+        }
+        assert!(stand > 100.0 && f32::abs(seems / stand - 1.0) < 0.2, "{seems} {stand}");
+        assert!(f32::abs(barked / with_bark - 1.0) < 0.3, "{barked} {with_bark}");
     }
 
     #[test]

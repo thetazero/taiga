@@ -7,7 +7,7 @@
 use super::fares::Fares;
 use super::herds::Herd;
 use super::kinds::{FOOD, Food, Goes, KINDS};
-use super::{CHUNKS, Regions, STEPS, chunk, herds, index};
+use super::{CHUNKS, Regions, STEPS, chunk, herds, index, most};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::{ChunkPos, SIZE, all_columns, in_chunk};
@@ -114,6 +114,12 @@ fn whole(about: f32, luck: f32) -> f32 {
     (about + luck).floor()
 }
 
+/// How much a food matters to a kind where all grow best, of the one that it eats most of: up to 1.
+pub(super) fn matters(kind: usize, food: &(Food, f32)) -> f32 {
+    let eats = |(food, finds): &(Food, f32)| finds * most(*food as usize);
+    eats(food) / KINDS[kind].eats.iter().map(eats).fold(f32::MIN_POSITIVE, f32::max)
+}
+
 pub(super) fn swims(kind: usize) -> bool {
     KINDS[kind].goes == Goes::Swims
 }
@@ -121,8 +127,8 @@ pub(super) fn swims(kind: usize) -> bool {
 impl Regions {
     /// How much a kind likes a chunk that it can be in, of the one that it likes best.
     pub(super) fn likes(&self, kind: usize, i: usize) -> f32 {
-        let finds = |food: &(Food, f32)| self.fits[i][food.0 as usize];
-        let eats = KINDS[kind].eats.iter().map(finds).fold(0.0, f32::max);
+        let eats = KINDS[kind].eats.iter().map(|food| self.fits[i][food.0 as usize] * matters(kind, food));
+        let eats = eats.fold(0.0, f32::max);
         // Hunters are where their prey is. Fish are wherever there's water.
         let prey =
             KINDS[kind].hunts.iter().filter(|h| (KINDS[h.0].goes == Goes::Swims) == (KINDS[kind].goes == Goes::Swims));
@@ -475,7 +481,9 @@ impl Regions {
     pub fn left(&self, pos: ChunkPos, food: Food) -> Option<f32> {
         let region = self.region_of(super::FOODS[food as usize].2, (index(pos.x, pos.z), 0))?;
         let (full, has) = self.food_of(self.part_at(region, pos), food as usize);
-        (full > 0.0).then(|| (has / full).clamp(0.0, 1.0))
+        // Where the ground was looked at and bears none, there's none.
+        let none = (food.is_seen() && self.is_read(pos)).then_some(0.0);
+        if full > 0.0 { Some((has / full).clamp(0.0, 1.0)) } else { none }
     }
 }
 
@@ -484,7 +492,7 @@ const _: () = assert!(STEPS == 8 && FOOD == 18);
 #[cfg(test)]
 mod tests {
     use super::super::SIDE;
-    use super::super::kinds::{DEER, HARE, PERCH, WOLF};
+    use super::super::kinds::{DEER, HARE, PERCH, RAT, WOLF};
     use super::*;
     use crate::hash::HashMap;
     use crate::regions::GOOD_LAND;
@@ -511,6 +519,15 @@ mod tests {
         for (kind, real) in KINDS.iter().zip(REAL) {
             assert!(real.name().ends_with(kind.name), "{} {real:?}", kind.name);
         }
+    }
+
+    #[test]
+    fn animals_dont_crowd_where_theres_much_of_what_they_hardly_eat() {
+        let mut fits = vec![[0.25; FOOD]; (CHUNKS * CHUNKS) as usize];
+        (fits[1][Food::Berries as usize], fits[2][Food::Roots as usize]) = (2.0, 0.5);
+        let world = Regions::of(crate::ways::Ways::all_land(), fits);
+        let likes = |i: usize| world.likes(RAT, i) / world.likes(RAT, 0);
+        assert!(likes(1) < 1.1 && (likes(2) - 2.0).abs() < 0.01, "{} {}", likes(1), likes(2));
     }
 
     #[test]
