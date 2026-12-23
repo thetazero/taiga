@@ -18,6 +18,8 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Try something in a world, with things built and gear to wear: `taiga edit` and `taiga play`, in `docs/editing-worlds.md`. Don't write code for it.
 - Keep existing worlds working when that's simple, as when blocks or items are added or removed. Don't do anything crazy for it: major changes may break them.
 - Every PR that tunes the ecology has a report with animal counts and plots: use the `ecology-report` skill.
+- A PR that could make a tick longer gives the longest tick, before and after.
+- A PR that changes game mechanics a player can see shows them in pictures or videos.
 - Before marking a PR ready, look at its screenshots and fix anything obviously wrong, above all snow: floating, missing or in towers.
 - This file and `docs/design.md` hold only rules and the user's decisions. No lists of what's built, history, dates or suggestions.
 

@@ -248,7 +248,7 @@ pub struct Ecology {
     scouted: HashMap<AreaPos, Scouted>,
     scouted_from: Vec<AreaPos>,
     scout: Option<JoinHandle<Vec<(AreaPos, Scouted)>>>,
-    /// Which kinds ate how much where that isn't really there, since this was last taken.
+    /// Which kinds ate how many kcal where that aren't really there, since this was last taken.
     pub(crate) ate: Vec<(Kind, Flat, f32)>,
     pub tally: Tally,
     /// The last `Life::id` that was given out.
@@ -267,7 +267,7 @@ impl Ecology {
     }
 
     pub fn on(land: Arc<Land>) -> Self {
-        let random = Random(land.seed.wrapping_mul(0x9E37_79B1));
+        let random = Random(land.seed_if_known().wrapping_mul(0x9E37_79B1));
         Self {
             land,
             edits: 0,
@@ -466,7 +466,7 @@ impl Ecology {
             _ if kind.swims() && winter => SLUGGISH,
             _ => 1.0,
         } * burns;
-        let needs = species.needs * DAYS;
+        let needs = kind.must_eat() * DAYS;
         // How much it eats, of what it needs.
         let mut gains = 0.0;
         let lodge = if winter && kind.eats(Food::Branches) { self.lodges.home(at) } else { None };

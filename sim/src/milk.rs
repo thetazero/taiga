@@ -14,8 +14,8 @@ const A_DAY: f32 = 1.0;
 const COSTS: f32 = 0.1;
 /// It makes some as long as it has at least this much food in it.
 const FED: f32 = 0.5;
-/// How much hunger a potful stills.
-const POTFUL: f32 = 15.0;
+/// How many kcal are in a potful.
+const POTFUL: f32 = 900.0;
 /// Float sums fall a little short.
 const ROUNDING: f32 = 1e-3;
 
@@ -46,7 +46,7 @@ impl Vessel {
         }
     }
 
-    /// How much hunger the milk in it stills.
+    /// How many kcal are in the milk in it.
     pub(crate) fn feeds(self) -> f32 {
         POTFUL * self.potfuls() as f32
     }

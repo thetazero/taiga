@@ -29,6 +29,7 @@ use crate::heat;
 use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
+use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
 use crate::saplings::{self, Stage};
@@ -39,13 +40,14 @@ use crate::torus::{settle, settle_chunk};
 use crate::trains::{Link, Motor};
 use crate::vitals::death_named;
 use crate::wood::Wood;
-use crate::world::START;
+use crate::world::{Restored, START};
 use crate::{
     Block, ChunkPos, Inventory, Item, Land, Line, Person, Player, PlayerId, Rules, Sim, Sown, World, tables, young,
 };
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
 const VERSION: u32 = 4;
@@ -446,7 +448,8 @@ impl Sim {
                 .map(|b| Burrow {
                     kind: b.kind.name().into(),
                     way: b.way.clone(),
-                    dug: b.dug.iter().map(|(at, was)| Dug { at: *at, was: was.name().into() }).collect(),
+                    cave: Some(b.cave),
+                    tunnel: b.tunnel,
                 })
                 .collect(),
             areas: ecology.known.iter().map(|pos| Area { at: pos.saved() }).collect(),
@@ -545,7 +548,7 @@ impl Sim {
     pub fn load_noting(save: &Save, load_radius: i32, land: Option<Arc<Land>>) -> Result<(Self, Vec<String>), String> {
         let state = &save.state;
         check_version(state.version)?;
-        if land.as_ref().is_some_and(|l| l.seed != state.seed) {
+        if land.as_ref().is_some_and(|l| l.seed() != state.seed) {
             return Err("the land has another seed".into());
         }
         let land = land.unwrap_or_else(|| Arc::new(Land::new(state.seed)));
@@ -691,6 +694,8 @@ impl Sim {
             }
             animal.lair = a.lair.map(|at| self.saved_lair(at));
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
+            // In older saves, they were still in one.
+            animal.leave_herd_if_tame();
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
@@ -714,10 +719,10 @@ impl Sim {
             }
             self.animals.ecology.dragons.push(animal);
         }
-        for b in &state.burrows {
+        for b in state.burrows.iter().filter(|b| !b.way.is_empty()) {
             let Some(kind) = known(Kind::named(&b.kind), &b.kind, unclear) else { continue };
             let mut burrow = crate::burrows::Burrow::new(kind, b.way.clone());
-            burrow.dug.extend(b.dug.iter().filter_map(|d| Some((d.at, known(Block::named(&d.was), &d.was, unclear)?))));
+            (burrow.cave, burrow.tunnel) = (b.cave.unwrap_or(kind == Kind::Bear), b.tunnel);
             self.animals.burrows.push(burrow);
         }
         let ecology = &mut self.animals.ecology;
@@ -755,18 +760,32 @@ impl Sim {
     /// The blocks and the trees of all chunks.
     fn load_blocks(&mut self, save: &Save, unclear: &mut Vec<String>) {
         let world = &mut self.world;
-        for (pos, chunk) in chunks(save) {
-            let blocks = named(chunk, unclear);
+        // There are a lot of them, with all that's seen from afar.
+        let saved: Vec<_> = chunks(save).collect();
+        let all = share(saved.len(), &AtomicBool::new(false), |i| {
+            let (pos, chunk) = saved[i];
+            let mut unclear = Vec::new();
+            let blocks = named(chunk, &mut unclear);
             let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
             let Some(whole) = whole(chunk, block) else {
                 unclear.push(format!("the chunk at {}, {}", pos.x, pos.z));
-                continue;
+                return (pos, None, unclear);
             };
-            let trees: Vec<_> = growing(pos, chunk, unclear).collect();
+            let trees: Vec<_> = growing(pos, chunk, &mut unclear).collect();
+            let restored = Restored::new(pos, &whole, &trees, chunk.dens.clone());
+            (pos, Some((trees, restored)), unclear)
+        });
+        for (pos, there, left_out) in all.expect("nobody cancels it") {
+            for what in left_out {
+                if !unclear.contains(&what) {
+                    unclear.push(what);
+                }
+            }
+            let Some((trees, restored)) = there else { continue };
             if !trees.is_empty() {
                 world.growing.insert(pos, trees);
             }
-            world.restore(pos, whole, chunk.dens.clone());
+            world.restore(pos, restored);
         }
     }
 
@@ -1151,7 +1170,7 @@ mod tests {
             // `regions::kept` tests them.
             numbers: None,
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
-            burrows: vec![Burrow { kind: n("rat"), way: vec![at], dug: vec![Dug { at, was: n("dirt") }] }],
+            burrows: vec![Burrow { kind: n("rat"), way: vec![at], cave: Some(false), tunnel: true }],
             areas: vec![Area { at: (0, 0) }],
             lodges: vec![Lodge { middle: at + IVec3::X * 500, out, pile: 2.0, felled: vec![at.truncate()] }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
@@ -1246,6 +1265,18 @@ mod tests {
         let [dragon, deer] = &sim.animals.all[..] else { panic!("one is gone") };
         assert!(dragon.has_in_grip(Grip::Held) && deer.pos.distance(dragon.pos) < 4.0);
         assert!(far(&sim) < before - 2.0, "{} of {before} left", far(&sim));
+    }
+
+    #[test]
+    fn only_wild_ones_are_still_in_their_herd() {
+        let mut sim = made::sim(1, 1);
+        let mut wild = Animal::at(Kind::Deer, sim.player.pos);
+        wild.herd = Some(3);
+        let mut tame = wild.clone();
+        tame.life.tame = true;
+        sim.animals.all = vec![wild, tame];
+        let again = made::load(&sim.save(), 1).unwrap();
+        assert_eq!(again.animals.all.iter().map(|a| a.herd).collect::<Vec<_>>(), [Some(3), None]);
     }
 
     #[test]

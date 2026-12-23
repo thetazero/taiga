@@ -3,7 +3,7 @@
 //!
 //! The real land is the truth: nothing here keeps count of what's eaten or grows on it. In each loaded chunk, the plants that
 //! stand there now are looked at, and what its ground bears. A plant is worth as many kcal there as anywhere: see
-//! `feeding::plant_kcal`. What the ground bears is only looked at once, as the chunk loads. So where someone cuts the trees
+//! `feeding`. What the ground bears is only looked at once, as the chunk loads. So where someone cuts the trees
 //! down or digs up the bushes after that, there's less. Only whole trees that go without leaving a stump aren't missed, as
 //! beavers didn't eat them: see `Sight::lose_trees`.
 //!
@@ -17,11 +17,10 @@
 
 use super::kinds::{FOOD, Food};
 use super::real::number;
-use super::{Regions, SIDE, index, most, square_of};
+use super::{Regions, SIDE, chunk, index, most, square_of};
 use crate::Flat;
 use crate::animals::Kind;
 use crate::chunk::ChunkPos;
-use crate::feeding::plant_kcal;
 use crate::ways::CHUNKS;
 
 /// How much of each food there is, by its number.
@@ -93,7 +92,7 @@ impl Regions {
         self.sights.get(&index(pos.x, pos.z)).is_some_and(|sight| sight.plants.is_some())
     }
 
-    /// This stands in a loaded chunk now, in what it feeds. `borne` is only asked for what the ground bears at first, and once
+    /// This stands in a loaded chunk now, in kcal. `borne` is only asked for what the ground bears at first, and once
     /// there are fewer trees.
     pub(crate) fn read_chunk(&mut self, pos: ChunkPos, now: Foods, borne: impl Fn() -> Foods) {
         let i = index(pos.x, pos.z);
@@ -101,16 +100,14 @@ impl Regions {
         // By water, the numbers may have no trees and be wrong.
         let by_water = is_by_water(&self.fits[i]);
         let is_out_of_reach = |food: usize| food == Food::Trees as usize && !by_water;
-        let kcal = |feeds: Foods| {
-            std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { plant_kcal(feeds[food]) })
-        };
-        let now: Foods = kcal(now);
+        let in_reach = |all: Foods| std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { all[food] });
+        let now: Foods = in_reach(now);
         let trees = Food::Trees as usize;
         if sight.plants.as_ref().is_some_and(|plants| now[trees] < plants.now[trees]) {
-            sight.lose_trees(kcal(borne())[trees]);
+            sight.lose_trees(in_reach(borne())[trees]);
             self.fits[i][trees] = sight.full[trees] / most(trees);
         }
-        let borne: Foods = sight.plants.as_ref().map_or_else(|| kcal(borne()), |plants| plants.borne);
+        let borne: Foods = sight.plants.as_ref().map_or_else(|| in_reach(borne()), |plants| plants.borne);
         // Plants in excess aren't food for the numbers, or losing them would count as less food on land that's still full.
         let now = std::array::from_fn(|food| now[food].min(borne[food]));
         match &mut sight.plants {
@@ -145,9 +142,18 @@ impl Regions {
         }
     }
 
+    /// How much there is of a food on the land of a chunk, in kcal: what really stands there if it's loaded, or else its share
+    /// of what's left in its region.
+    pub(super) fn left_in(&self, i: usize, food: Food) -> f32 {
+        match self.sights.get(&i).filter(|_| food.is_seen()) {
+            Some(sight) => sight.there(food as usize).1,
+            None => self.fits[i][food as usize] * most(food as usize) * self.left(chunk(i), food).unwrap_or(0.0),
+        }
+    }
+
     /// How much animals left of a food for a chunk that loads at a time, or is about to, 0 to 1. That's what they ate while it
-    /// wasn't loaded, so if its plants were already looked at, it's all. What frost took is gone anyway once the chunk has
-    /// caught up with the weather.
+    /// wasn't loaded, so if its plants were already looked at, it's all. What frost and snow took is gone anyway once the
+    /// chunk has caught up with the weather.
     pub(crate) fn left_as_it_loads(&self, pos: ChunkPos, food: Food, time: f64) -> f32 {
         let food_at = food as usize;
         if food == Food::Trees && !self.fits.get(index(pos.x, pos.z)).is_some_and(is_by_water) {
@@ -198,7 +204,7 @@ mod tests {
 
     /// So much stands in a chunk, of 100 that its ground bears, which is as much as the numbers have.
     fn see(world: &mut Regions, pos: ChunkPos, stands: f32) {
-        let all = |part: f32| std::array::from_fn(|food| most(food) * part / 100.0 / plant_kcal(1.0));
+        let all = |part: f32| std::array::from_fn(|food| most(food) * part / 100.0);
         world.read_chunk(pos, all(stands), || all(100.0));
         world.sum_up();
     }
@@ -257,7 +263,7 @@ mod tests {
 
     #[test]
     fn all_thats_eaten_is_gone_where_land_is_richer_than_the_numbers_have_it() {
-        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks / plant_kcal(1.0));
+        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks);
         let has = |stands: f32| {
             let mut world = world(0.7, &[POS]);
             [3.5, stands].iter().for_each(|stands| world.read_chunk(POS, all(*stands), || all(5.0)));
@@ -271,7 +277,7 @@ mod tests {
     fn as_much_is_left_when_one_comes_back_to_rich_land() {
         let square: Vec<_> = (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })).collect();
         let mut world = world(1.0, &square);
-        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks / plant_kcal(1.0));
+        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks);
         for _ in 0..3 {
             for pos in &square {
                 [5.0, 4.0].iter().for_each(|stands| world.read_chunk(*pos, all(*stands), || all(5.0)));
@@ -320,27 +326,27 @@ mod tests {
             let mut world = Regions::of(Ways::all_land(), vec![[fits; FOOD]; (CHUNKS * CHUNKS) as usize]);
             world.load(POS, |_| false);
             let eats = |stands: f32, world: &mut Regions| {
-                world.read_chunk(POS, [stands; FOOD], || [100.0; FOOD]);
+                world.read_chunk(POS, [stands; FOOD], || [6000.0; FOOD]);
                 world.sum_up();
                 world.food_of((0, true), GRASS)
             };
-            let (full, has) = eats(40.0, &mut world);
-            assert!((full - plant_kcal(100.0)).abs() < 1.0 && (has - plant_kcal(40.0)).abs() < 1.0, "{full} {has}");
+            let (full, has) = eats(2400.0, &mut world);
+            assert!((full - 6000.0).abs() < 1.0 && (has - 2400.0).abs() < 1.0, "{full} {has}");
             let once_unloaded = |stands: f32| {
                 let mut world = world.clone();
                 eats(stands, &mut world);
                 world.unload(POS, []);
                 world.all[0].has[GRASS]
             };
-            let one = once_unloaded(40.0) - once_unloaded(39.0);
-            assert!((one / plant_kcal(1.0) - 1.0).abs() < 0.2, "it's as much less there once that unloads: {one}");
+            let one = once_unloaded(2400.0) - once_unloaded(2340.0);
+            assert!((one / 60.0 - 1.0).abs() < 0.2, "it's as much less there once that unloads: {one}");
         }
     }
 
     #[test]
     fn whats_eaten_is_gone_whichever_chunk_of_a_loaded_region_unloads_first() {
         let square: Vec<_> = (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })).collect();
-        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks / plant_kcal(1.0));
+        let all = |chunks: f32| std::array::from_fn(|food| most(food) * chunks);
         let left = |first: ChunkPos| {
             let mut world = world(0.7, &square);
             for stands in [15.0, 0.5] {
@@ -382,7 +388,7 @@ mod tests {
             let mut world = world(share, &[POS, BESIDE]);
             let trees = |n: f32| {
                 let mut all = [0.0; FOOD];
-                (all[TREES], all[Food::ShorePlants as usize]) = (most(TREES) * n / 100.0 / plant_kcal(1.0), 1.0);
+                (all[TREES], all[Food::ShorePlants as usize]) = (most(TREES) * n / 100.0, 1.0);
                 all
             };
             [POS, BESIDE].iter().for_each(|pos| world.read_chunk(*pos, trees(100.0 * share), || trees(100.0)));
@@ -396,6 +402,19 @@ mod tests {
             assert!((has / full - expected).abs() < 0.01, "{has} of {full}");
             assert!((full / most(TREES) - 1.0 - bears / 100.0).abs() < 0.01, "{full}");
         }
+    }
+
+    #[test]
+    fn whats_left_in_a_chunk_is_what_stands_there_or_its_share_of_the_numbers() {
+        let mut world = world(0.5, &[POS, BESIDE]);
+        let left = |world: &Regions, pos: ChunkPos| world.left_in(index(pos.x, pos.z), Food::Grass) / most(GRASS);
+        let there = ChunkPos::new(SIDE - 1, 0);
+        assert!([POS, there].iter().all(|pos| (left(&world, *pos) - 0.5).abs() < 1e-3), "nobody looked yet");
+        see(&mut world, POS, 20.0);
+        see(&mut world, BESIDE, 90.0);
+        assert!(
+            [(POS, 0.2), (BESIDE, 0.9), (there, 0.5)].iter().all(|(pos, is)| (left(&world, *pos) - is).abs() < 1e-3)
+        );
     }
 
     #[test]
@@ -413,7 +432,7 @@ mod tests {
     fn herds_go_by_real_animals_too() {
         let mut world = world(1.0, &[POS]);
         let at = super::super::herds::middle(index(POS.x, POS.z));
-        let good = |world: &Regions| world.whole(0).good(DEER);
+        let good = |world: &Regions| world.whole(0).good(DEER, false);
         let before = good(&world);
         world.read_animals([(Kind::Wolf, at, 1.0), (Kind::Wolf, at, 1.0), (Kind::Hare, at, 0.5)].into_iter());
         assert!(good(&world) < before && world.whole(0).count(HARE) == 0.5);

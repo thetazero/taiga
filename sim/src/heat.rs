@@ -34,7 +34,7 @@ pub use rooms::{Room, Spread, spread};
 pub(crate) use rooms::{Rooms, is_indoors, is_same_wall};
 pub(crate) use water::snow_on_ice;
 pub use water::{DEEPEST, PastAir, Water};
-pub(crate) use water::{HEAVIEST, MELTING, UNFROZEN, loses};
+pub(crate) use water::{MELTING, UNFROZEN, loses};
 
 use crate::chunk::{HEIGHT, SIZE};
 use crate::fires::Fire;

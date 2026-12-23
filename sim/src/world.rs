@@ -3,7 +3,7 @@ use crate::Point;
 use crate::by_chunk::ByChunk;
 use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
-use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, gone};
+use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, Stored, gone};
 use crate::cover::{self, Cover};
 use crate::currents::{Borders, Within};
 use crate::forage::Forage;
@@ -12,7 +12,7 @@ use crate::grass;
 use crate::hash::{HashMap, HashSet};
 use crate::heat::{Far, Ground, Water};
 use crate::ice::Melting;
-use crate::land::{Land, LandNews, Made};
+use crate::land::{Land, LandNews, Made, Surveyed};
 use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
 use crate::skies::Skies;
@@ -102,6 +102,8 @@ pub struct World {
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
     pub(crate) told_current: Vec3,
+    /// How bright northern lights are, as a server told: see `climate::aurora`.
+    pub(crate) told_aurora: f32,
     /// What a server told of the land that `land` is yet to learn.
     pub(crate) land_news: LandNews,
     /// The column that new players start in: `START`, unless the save says another.
@@ -131,6 +133,7 @@ const _: fn(World) = |world| {
         fills: _,
         forage: _,
         told_current: _,
+        told_aurora: _,
         skies: _,
         cover: _,
         // The client's own.
@@ -213,23 +216,42 @@ const WIDE_REACH: i32 = 3;
 /// The column where new players start, in every new world.
 pub(crate) const START: IVec2 = IVec2::ZERO;
 
+/// A chunk from a save, ready to be put where it is. Several can be made at once.
+pub(crate) struct Restored {
+    packed: Stored,
+    surveyed: Surveyed,
+    has_work: bool,
+}
+
+impl Restored {
+    pub fn new(pos: ChunkPos, chunk: &Chunk, trees: &[Growing], dens: Vec<Vec<IVec3>>) -> Self {
+        let trees = trees.iter().filter_map(Growing::tree).collect();
+        Self {
+            packed: Stored::packed(chunk),
+            surveyed: Surveyed::new(pos, chunk, trees, dens),
+            has_work: has_work(chunk),
+        }
+    }
+}
+
 impl World {
     pub fn new(seed: u32, load_radius: i32) -> Self {
         Self::on_land(Arc::new(Land::new(seed)), load_radius)
     }
 
     pub(crate) fn on_land(land: Arc<Land>, load_radius: i32) -> Self {
-        Self::with(ChunkManager::new(land.clone(), load_radius), land)
+        let skies = Skies::Usual(land.seed());
+        Self::with(ChunkManager::new(land.clone(), load_radius), land, skies)
     }
 
     /// One that a client is told about. Nothing is ever generated in it.
     pub(crate) fn seen(land: Arc<Land>, load_radius: i32) -> Self {
-        Self { skies: Skies::Told(Vec::new()), ..Self::with(ChunkManager::told(land.clone(), load_radius), land) }
+        Self::with(ChunkManager::told(land.clone(), load_radius), land, Skies::Told(Vec::new()))
     }
 
-    fn with(chunks: ChunkManager, land: Arc<Land>) -> Self {
+    fn with(chunks: ChunkManager, land: Arc<Land>, skies: Skies) -> Self {
         Self {
-            skies: Skies::Usual(land.seed),
+            skies,
             cover: Cover::default(),
             covering: None,
             land,
@@ -270,13 +292,14 @@ impl World {
             animal_beds: PlaceSet::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
+            told_aurora: 0.0,
             land_news: LandNews::default(),
             start: START,
         }
     }
 
     pub fn seed(&self) -> u32 {
-        self.land.seed
+        self.land.seed()
     }
 
     pub fn load_radius(&self) -> i32 {
@@ -473,7 +496,7 @@ impl World {
     /// A chunk was just generated, so there's one now.
     fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
         self.land.add_made(pos, &mut made);
-        // Whoever guessed what's here from the seed, like the far view, is told of what beavers did as of an edit.
+        // Whoever guessed what's here from the seed is told of what beavers did as of an edit.
         if self.add_unmade(pos, &mut made.chunk) {
             self.unsurveyed.insert(pos);
         }
@@ -485,14 +508,13 @@ impl World {
     }
 
     /// A chunk from a save, once its trees are known.
-    pub(crate) fn restore(&mut self, pos: ChunkPos, chunk: Chunk, dens: Vec<Vec<IVec3>>) {
-        self.land.restore(pos, &chunk, self.trees_in_chunk(pos), dens);
-        if has_work(&chunk) {
+    pub(crate) fn restore(&mut self, pos: ChunkPos, Restored { packed, surveyed, has_work }: Restored) {
+        self.land.restore(pos, surveyed);
+        if has_work {
             // It may be from when less had to be held up.
             self.disturbed.insert(pos);
         }
-        self.chunks.restore(pos, Arc::new(chunk));
-        self.chunks.pack(usize::MAX);
+        self.chunks.restore(pos, packed);
     }
 
     /// Load a chunk that there is.
@@ -591,6 +613,11 @@ impl World {
         !above.iter().any(|b| b.is_solid() || b.is_open_door())
     }
 
+    /// Whether something over a cell keeps rain out of it.
+    pub(crate) fn is_covered(&self, p: IVec3) -> bool {
+        self.chunks.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|chunk| chunk.rained_on(p.x, p.z) > p.y)
+    }
+
     /// How much of a cell stops the player, from the bottom. What isn't loaded, and
     /// what's below the world, stops them, so they can't fall out of it.
     pub fn standing_height(&self, x: i32, y: i32, z: i32) -> f32 {
@@ -637,6 +664,17 @@ impl World {
             self.tell_of_chunks();
         }
         self.chunks.ask();
+    }
+
+    /// How bright northern lights would be in a dark, clear sky, 0 to 1, for someone who was told.
+    pub fn aurora(&self) -> f32 {
+        self.told_aurora
+    }
+
+    /// Have there be land this far around the players, in chunks, for whoever sees it from afar. It's made in the
+    /// background, nearest first.
+    pub fn see_far(&mut self, radius: i32) {
+        self.chunks.see_far(radius);
     }
 
     /// Whether everything within the load radius is loaded, and has its snow and what grew.

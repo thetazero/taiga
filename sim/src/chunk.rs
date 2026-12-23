@@ -378,6 +378,11 @@ impl Chunk {
     pub fn top(&self, x: i32, z: i32) -> i32 {
         self.under_sky(x, z).iter().rposition(|b| b.is_solid()).map_or(0, |y| y as i32)
     }
+
+    /// The y of the highest block in a column that rain lands on. 0 if there's none.
+    pub fn rained_on(&self, x: i32, z: i32) -> i32 {
+        self.under_sky(x, z).iter().rposition(|b| b.stops_rain()).map_or(0, |y| y as i32)
+    }
 }
 
 #[cfg(test)]

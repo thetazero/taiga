@@ -1,13 +1,12 @@
 //! What the land is like for those that live on it: how much of each food source there can be in each chunk of the world.
 //!
 //! Of the food whose plants are really there on loaded land, that's the plants that world generation puts on such land, times
-//! what each is worth: see `forage::borne_on_new_land` and `feeding::plant_kcal`. The rest isn't made of anything that one
+//! what each is worth: see `forage::borne_on_new_land` and `feeding`. The rest isn't made of anything that one
 //! could count, so how much of it there is where it's best is up to `FOODS`.
 
 use super::kinds::{FOOD, Food};
 use super::{beside, chunk, most, pieces};
 use crate::chunk::{ChunkPos, SIZE};
-use crate::feeding::plant_kcal;
 use crate::forage::{Plant, borne_on_new_land};
 use crate::hash::HashMap;
 use crate::overview::{overview, share};
@@ -21,7 +20,7 @@ use std::sync::atomic::AtomicBool;
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
 /// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
-const FORMAT: u32 = 6;
+const FORMAT: u32 = 7;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
@@ -43,7 +42,7 @@ struct Spot {
     wooded: f32,
     grassy: bool,
     wet: bool,
-    /// How much of each of `GROW` there is in a chunk of the land here, on average, in what it feeds.
+    /// How many kcal of each of `GROW` there are in a chunk of the land here, on average.
     plants: [f32; GROW.len()],
 }
 
@@ -66,14 +65,14 @@ impl Survey {
     /// `done` is told what was found out.
     pub fn of(land: &Land, mut done: impl FnMut(&str)) -> Self {
         // Those of a basin are looked for while its rivers are known, as finding those takes the longest.
-        let caves = CavesByBasin::new(land.seed);
+        let caves = CavesByBasin::new(land.seed());
         let ways = Ways::guess_and(land, &|basin| caves.find(basin));
         let caves = caves.finish();
         done("water and the caves");
         let n = (CHUNKS / EVERY) as usize;
         let look = |p: glam::IVec2| {
-            let lie = generate::glimpse(land.seed, p.x, p.y);
-            let plants = plants_around(land.seed, p, &ways);
+            let lie = generate::glimpse(land.seed(), p.x, p.y);
+            let plants = plants_around(land.seed(), p, &ways);
             Spot { height: lie.height, wooded: lie.wooded, grassy: lie.top.is_grassy(), wet: lie.is_wet(), plants }
         };
         let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
@@ -156,13 +155,13 @@ impl Sample {
 fn columns_of(land: &Land) -> String {
     let columns = (0..200).map(|i| {
         let [x, z] = [i * 7919, i * 6007].map(|v| (v % (CHUNKS * SIZE)) - CHUNKS * SIZE / 2);
-        (land.seems_deep(x, z), generate::glimpse(land.seed, x, z), borne_on_new_land(land.seed, x, z))
+        (land.seems_deep(x, z), generate::glimpse(land.seed(), x, z), borne_on_new_land(land.seed(), x, z))
     });
     format!("{:?}", columns.collect::<Vec<_>>())
 }
 
 fn caves_of(land: &Land) -> String {
-    let cave = |i: usize| caves::find(land.seed, i as i32 % 10 * 9 - 45, i as i32 / 10 * 9 - 45).map(|c| c.mouth);
+    let cave = |i: usize| caves::find(land.seed(), i as i32 % 10 * 9 - 45, i as i32 / 10 * 9 - 45).map(|c| c.mouth);
     format!("{:?}", share(CAVES, &AtomicBool::new(false), cave).expect("nobody cancels it"))
 }
 
@@ -178,8 +177,8 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
     seas.flatten().for_each(|(i, _)| joined[i] = true);
     let mut caves = vec![(0.0, 0.0); all];
     for &(i, fungi) in &survey.caves {
-        let (count, feeds) = &mut caves[i as usize];
-        (*count, *feeds) = (*count + 1.0, *feeds + fungi);
+        let (count, kcal) = &mut caves[i as usize];
+        (*count, *kcal) = (*count + 1.0, *kcal + fungi);
     }
     let fits = |i: usize| {
         let pos = chunk(i);
@@ -194,10 +193,10 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
         let low = 1.0 - ((lie.height - generate::WATER_LEVEL as f32 - 60.0) / 60.0).clamp(0.0, 0.95);
         let bare = low * if lie.grassy { 1.0 } else { 0.25 };
         let woods = lie.wooded.clamp(0.0, 1.0);
-        let of_most = |food: Food, feeds: f32| plant_kcal(feeds) / most(food as usize);
+        let of_most = |food: Food, kcal: f32| kcal / most(food as usize);
         let grown = |food: Food| {
-            let feeds = GROW.iter().position(|grows| *grows == food).map_or(0.0, |i| lie.plants[i]);
-            of_most(food, feeds)
+            let kcal = GROW.iter().position(|grows| *grows == food).map_or(0.0, |i| lie.plants[i]);
+            of_most(food, kcal)
         };
         Food::ALL.map(|food| match food {
             Food::Grass | Food::Twigs | Food::Berries => grown(food),
@@ -299,10 +298,12 @@ mod tests {
 
     #[test]
     fn food_far_away_is_its_plants_times_what_each_is_worth() {
-        let fits = fits_with([300.0, 200.0, 100.0, 18.0], 90.0);
+        let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0], 5400.0);
         let kcal = |chunk: usize, food: Food| fits[chunk][food as usize] * most(food as usize);
-        for (food, feeds) in [(Food::Grass, 300.0), (Food::Twigs, 200.0), (Food::Berries, 18.0), (Food::Fungi, 90.0)] {
-            assert!((kcal(7, food) / plant_kcal(feeds) - 1.0).abs() < 1e-3, "{food:?}");
+        for (food, has) in
+            [(Food::Grass, 18000.0), (Food::Twigs, 12000.0), (Food::Berries, 1080.0), (Food::Fungi, 5400.0)]
+        {
+            assert!((kcal(7, food) / has - 1.0).abs() < 1e-3, "{food:?}");
         }
         assert!(kcal(7, Food::Trees) == 0.0 && kcal(8, Food::Fungi) == 0.0, "there's no water, nor another cave");
     }

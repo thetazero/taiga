@@ -39,8 +39,8 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 /// - `populations.csv`: how many of each kind there are on each day, and in how many regions there are any.
 /// - `food.csv`: how much there is of each food source on each day, in kcal, and how much there could be, for each band.
 /// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band.
-/// - `burns.csv`: how many times as much food as where it's warm each kind used in each year, on average over all of them.
-///   `tools/region-numbers.py` needs those.
+/// - `burns.csv`: how many times as much food as where it's warm each kind used in each year, on average over all of them,
+///   not counting that those that hibernate use less. `tools/region-numbers.py` needs those.
 /// - `grows.csv`: how much of each food source grows in a year in each band, in kcal, if it's all eaten as it grows.
 /// - `land.csv`: how much of each square is land.
 /// - `places.csv`: how many are in each square, by the end. x and z are in squares.
@@ -171,10 +171,10 @@ fn write_herds(table: &mut Table, day: usize, world: &Regions) -> Result<()> {
     for herd in &world.herds {
         let region = &world.all[herd.at()];
         let (square, chunks) = (region.square, region.size);
-        let (feeds, good) = (region.feeds(herd.kind), region.good(herd.kind));
+        let (feeds, good) = (region.feeds(herd.kind, world.winter), region.good(herd.kind, world.winter));
         let mut full = region.clone();
         full.has[..FOOD].copy_from_slice(&region.full);
-        let (could, hunted) = (full.feeds(herd.kind), feeds - good);
+        let (could, hunted) = (full.feeds(herd.kind, world.winter), feeds - good);
         let (name, tag, size) = (KINDS[herd.kind].name, herd.tag, herd.size);
         let (x, z) = (square % squares, square / squares);
         let rates = format!("{feeds:.4},{could:.4},{hunted:.4}");
