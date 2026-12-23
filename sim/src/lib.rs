@@ -800,7 +800,8 @@ impl Sim {
             let (pos, heat) = (p.player.head(), heat::PLAYER_HEAT);
             Warm { pos, heat, flame: None, smoke: 0.0, in_burrow: false }
         });
-        let burrows: PlaceSet<IVec3> = self.animals.burrows.iter().flat_map(|b| b.way.iter().copied()).collect();
+        let burrows: PlaceSet<IVec3> =
+            self.animals.burrows.iter().filter(|b| !b.tunnel).flat_map(|b| b.way.iter().copied()).collect();
         let animals = self.animals.all.iter().filter(|a| a.health > 0.0).map(move |a| {
             let pos = (a.pos + glam::Vec3::Y * a.size().1 / 2.0).floor().as_ivec3();
             let in_burrow = burrows.contains(&pos);

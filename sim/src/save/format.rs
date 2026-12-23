@@ -313,7 +313,7 @@ saved! {
     Life { age: f32, id: u32, mother: u32, tame: bool, milk: f32, }
     Burrow { kind: Name, way: Vec<IVec3>,
         /// Older saves don't say. A cave must not cave in, so any den of a bear is taken for one then.
-        cave: Option<bool>, }
+        cave: Option<bool>, tunnel: bool, }
     /// Whose lodges are known.
     Area { at: (i32, i32), }
     Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>, }
