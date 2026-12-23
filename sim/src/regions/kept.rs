@@ -38,15 +38,37 @@ fn left(saved: &[(usize, &SavedRegion)], food: usize) -> (Option<f32>, Option<f3
 
 impl Regions {
     /// How much of each food is left in the loaded part of a region if it unloads now, 0 to 1. If there's none, that's empty.
+    /// For real plants, it can be less than 0 or over 1: see `Sight::gives_back`.
     pub(super) fn shares_to_save(&self, region: usize) -> Vec<f32> {
         let Some(here) = self.loaded.get(&region) else { return Vec::new() };
         let mut shares = here.shares();
-        let its = self.sights.iter().filter(|(i, _)| self.of_chunk[0][**i] as usize == region);
-        let its: Vec<_> = its.map(|(_, sight)| sight).collect();
-        for food in seen().filter(|food| here.full[*food] > 0.0) {
-            shares[food] = its.iter().map(|sight| sight.gives_back(food)).sum::<f32>() / here.full[food];
+        let (full, gives_back) = self.share_of_land(region);
+        for food in seen().filter(|food| full[*food] > 0.0) {
+            shares[food] = gives_back[food] / full[food];
         }
         shares.to_vec()
+    }
+
+    /// How much there can be of each food whose plants are really there, and is, if what's loaded of a region unloads now.
+    fn share_of_land(&self, region: usize) -> ([f32; FOOD], [f32; FOOD]) {
+        let (mut full, mut has) = ([0.0; FOOD], [0.0; FOOD]);
+        for (_, sight) in self.sights.iter().filter(|(i, _)| self.of_chunk[0][**i] as usize == region) {
+            for food in seen() {
+                full[food] += sight.full[food];
+                has[food] += sight.gives_back(food);
+            }
+        }
+        (full, has)
+    }
+
+    fn loaded_full_to_save(&self, region: usize) -> Vec<f32> {
+        let Some(here) = self.loaded.get(&region) else { return Vec::new() };
+        let mut full = here.full;
+        if !self.all[region].swims {
+            let of_land = self.share_of_land(region).0;
+            seen().for_each(|food| full[food] = of_land[food]);
+        }
+        full.to_vec()
     }
 
     pub(crate) fn saved(&self) -> SavedNumbers {
@@ -57,7 +79,7 @@ impl Regions {
             animals: (0..KINDS.len()).map(|k| region.count(k)).collect(),
             loaded: self.shares_to_save(i),
             full: region.full.to_vec(),
-            loaded_full: self.loaded.get(&i).map_or(Vec::new(), |here| here.full.to_vec()),
+            loaded_full: self.loaded_full_to_save(i),
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
             kind: KINDS[herd.kind].name.into(),

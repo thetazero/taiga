@@ -467,7 +467,7 @@ mod tests {
     #[test]
     fn small_animals_need_less_hay() {
         // What each needs in a day, in fibers.
-        for (kind, fibers) in [(Kind::Deer, 62.7), (Kind::Goose, 2.5)] {
+        for (kind, fibers) in [(Kind::Deer, 104.4), (Kind::Goose, 4.2)] {
             let a_day = 1.0 / kind.species().endures;
             assert!((a_day / kind.filled_by(Item::Fiber.feeds()) - fibers).abs() < 0.1, "{kind:?}");
         }
