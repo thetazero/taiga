@@ -10,7 +10,7 @@ use crate::noise::place_hash01;
 use crate::paths::center;
 use crate::places::{PlaceSet, same};
 use crate::torus::near;
-use crate::{Block, Point, World};
+use crate::{Block, Bush, Point, World};
 use glam::IVec3;
 
 impl Block {
@@ -106,7 +106,7 @@ pub(crate) struct Forage {
     trees: HashMap<ChunkPos, Vec<Growth>>,
     /// Trees without bark. Kept like `World::buried`.
     pub stripped: ByChunk<PlaceSet<IVec3>>,
-    /// Bushes under roofs that let daylight through.
+    /// Bushes under roofs.
     pub roofed: HashMap<ChunkPos, Vec<IVec3>>,
 }
 
@@ -197,11 +197,7 @@ impl World {
     pub(crate) fn find_plants(&mut self, pos: ChunkPos) {
         let Some(chunk) = self.chunk(pos) else { return };
         let plants = plants_in(self.seed(), pos, chunk);
-        let bushes = pos.columns().filter_map(|(x, z)| {
-            let y = chunk.under_sky(x, z).iter().rposition(|b| b.is_bush())?;
-            Some(IVec3::new(x, y as i32, z))
-        });
-        let roofed = bushes.filter(|&p| self.is_under_glass(p)).collect();
+        let roofed = self.bushes_in(pos).into_iter().filter(|&p| self.is_under_any_roof(p)).collect();
         self.forage.roofed.insert(pos, roofed);
         self.forage.plants.insert(pos, plants);
     }
@@ -274,7 +270,7 @@ impl World {
             }
             _ if is_grass && here.is_tall_grass() => self.set_snow(p, Block::Air),
             _ if here != block => return,
-            Some((berry, _)) => self.put(p, berry.bush(false)),
+            Some((berry, _)) => self.put(p, berry.bush(Bush::Bare)),
             None if let Some(left) = here.when_grazed() => {
                 // What grows on it stays, and so does that.
                 if self.at(p + IVec3::Y).is_some_and(Block::is_plant) {

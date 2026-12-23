@@ -195,14 +195,22 @@ blocks! {
     DyingCampfire = "dying campfire",
     Coals = "coals",
     DyingCoals = "dying coals",
-    /// Bushes of each `Berry`, in order: without berries, as when they're picked or in winter, and with. The first is also
-    /// the item, to plant.
+    /// Bushes of each `Berry`, in order: one in each state of `Bush`. The first is also the item, to plant.
+    YoungBlueberryBush = "young blueberry bush",
     BlueberryBush = "blueberry bush",
     RipeBlueberryBush = "ripe blueberry bush",
+    UnhealthyBlueberryBush = "unhealthy blueberry bush",
+    DeadBlueberryBush = "dead blueberry bush",
+    YoungLingonberryBush = "young lingonberry bush",
     LingonberryBush = "lingonberry bush",
     RipeLingonberryBush = "ripe lingonberry bush",
+    UnhealthyLingonberryBush = "unhealthy lingonberry bush",
+    DeadLingonberryBush = "dead lingonberry bush",
+    YoungRaspberryBush = "young raspberry bush",
     RaspberryBush = "raspberry bush",
     RipeRaspberryBush = "ripe raspberry bush",
+    UnhealthyRaspberryBush = "unhealthy raspberry bush",
+    DeadRaspberryBush = "dead raspberry bush",
     Mushroom = "mushroom",
     /// Low, without any berries yet.
     Shrub = "low shrub",

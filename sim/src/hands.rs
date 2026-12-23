@@ -17,7 +17,7 @@ use crate::sleds::{SledKind, SledPart};
 use crate::sound::Material;
 use crate::tame::AnimalClick;
 use crate::vitals::Vitals;
-use crate::{Block, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
+use crate::{Block, Bush, ChunkPos, Input, OpenChest, Sim, Sound, Sown, TICK};
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::PI;
@@ -390,7 +390,7 @@ fn dig_time(block: Block) -> (f32, Option<(Tool, f32)>) {
         Block::PackedSnow => (2.0, Some((Tool::Shovel, 0.56))),
         _ if block.is_snow() => (0.25, Some((Tool::Shovel, 0.07))),
         _ if block.is_leaves() => (0.25, None),
-        _ if block.is_campfire() || block.bush().is_some_and(|b| !b.1) => (0.6, None),
+        _ if block.is_campfire() || (block.is_bush() && !block.is_ripe_bush()) => (0.6, None),
         Block::Lodge => (2.0, Some((Tool::Axe, 0.8))),
         Block::Branches => (0.8, Some((Tool::Axe, 0.4))),
         Block::Stump => (1.5, Some((Tool::Axe, 0.4))),
@@ -473,7 +473,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
 
 /// The same for all of it: also the bush that berries were picked from.
 pub(crate) fn all_drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
-    let bush = block.bush().filter(|b| b.1).map(|(berry, _)| drops(berry.bush(false), p));
+    let bush = block.bush().filter(|b| b.1 == Bush::Ripe).map(|(berry, _)| drops(berry.bush(Bush::Bare), p));
     drops(block, p).into_iter().chain(bush.into_iter().flatten()).collect()
 }
 
@@ -967,7 +967,7 @@ impl Sim {
         let left = match (block.snow(), block.snowy_grass()) {
             (Some((layers, false)), _) => Block::of_snow(layers - 1),
             (_, Some(layers)) => Block::of_snow(layers),
-            _ if let Some((berry, true)) = block.bush() => berry.bush(false),
+            _ if let Some((berry, Bush::Ripe)) = block.bush() => berry.bush(Bush::Bare),
             _ => self.world.left_without(pos),
         };
         if block.is_ice() {

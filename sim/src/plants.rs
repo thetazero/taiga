@@ -55,6 +55,18 @@ pub(crate) const FUNGI: Needs = needs(12.0, HARDY, Light::Dark);
 pub(crate) const MOSS: Needs = needs(3.0, HARDY, Light::Shade);
 /// What comes back on what stays.
 pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25));
+/// Up to how much open sky around it a bush is in deep shade, where it dies: see `Bush::next`.
+const DEEP_SHADE: f32 = 0.2;
+/// How bushes come up.
+pub(crate) const BUSH: Needs = needs(12.0, HARDY, Light::Sky(0.6, 0.9));
+/// How many warm days it takes a young bush until it can have berries: about a year where the player starts.
+pub(crate) const BUSH_GROWS: f32 = 12.0;
+/// The same for one in deep shade to look unhealthy, and then to die, for a dead one to be gone, and for an unhealthy one to
+/// recover in the light.
+pub(crate) const BUSH_SICKENS: f32 = 6.0;
+pub(crate) const BUSH_DIES: f32 = 12.0;
+pub(crate) const BUSH_ROTS: f32 = 6.0;
+pub(crate) const BUSH_RECOVERS: f32 = 4.0;
 pub(crate) const BARK: Needs = needs(4.0, HARDY, Light::Shade);
 /// It takes two of those years.
 pub(crate) const TREE: Needs = needs(24.0, HARDY, Light::Sky(0.45, 0.75));
@@ -138,6 +150,11 @@ impl Growth {
     }
 }
 
+/// Whether it's too dark for bushes, given how much of the sky is open around a place, or `None` under a roof.
+pub(crate) fn is_deep_shade(sky: Option<f32>) -> bool {
+    sky.is_none_or(|open| open <= DEEP_SHADE)
+}
+
 /// How far around a plant trees shade it, in blocks.
 const SHADED_FROM: i32 = 3;
 
@@ -168,16 +185,20 @@ impl Canopy {
 
     /// How much of the sky around a place isn't behind leaves, 0 to 1.
     pub fn open(&self, p: IVec3) -> f32 {
-        let reach = -SHADED_FROM..=SHADED_FROM;
-        let around = reach.clone().flat_map(|x| reach.clone().map(move |z| (x, z)));
-        let (mut open, mut all) = (0, 0);
-        for (x, z) in around.filter(|(x, z)| x * x + z * z <= SHADED_FROM * SHADED_FROM) {
-            let (x, z) = (p.x + x - self.corner.0, p.z + z - self.corner.1);
-            all += 1;
-            open += i32::from(self.tops[(x * self.width + z) as usize] <= p.y);
-        }
-        open as f32 / all as f32
+        open_sky(p, &|x, z| self.tops[((x - self.corner.0) * self.width + z - self.corner.1) as usize])
     }
+}
+
+/// The same, given how high up the highest leaves in each column around it are.
+pub(crate) fn open_sky(p: IVec3, leaves: &dyn Fn(i32, i32) -> i32) -> f32 {
+    let reach = -SHADED_FROM..=SHADED_FROM;
+    let around = reach.clone().flat_map(|x| reach.clone().map(move |z| (x, z)));
+    let (mut open, mut all) = (0, 0);
+    for (x, z) in around.filter(|(x, z)| x * x + z * z <= SHADED_FROM * SHADED_FROM) {
+        all += 1;
+        open += i32::from(leaves(p.x + x, p.z + z) <= p.y);
+    }
+    open as f32 / all as f32
 }
 
 impl World {
