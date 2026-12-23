@@ -3,7 +3,7 @@
 //! A wild egg counts as a bird from when it's laid until it dies or is taken. Numbers have no eggs: those on land that
 //! unloads become birds, and some of the birds on land that loads are eggs, while they lay any.
 
-use crate::animals::{Animal, Animals, Kind, Random, TURNS_UP};
+use crate::animals::{Animal, Animals, Kind, TURNS_UP};
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::climate::{self, Season, Weather, season};
@@ -20,7 +20,7 @@ use crate::save::{SavedHead, SavedNumbers};
 use crate::tally::Why;
 use crate::ways::Seen;
 use crate::{DAY, Flat, Land, Point, Sim, World};
-use glam::{IVec3, Vec2, Vec3Swizzles};
+use glam::{Vec2, Vec3Swizzles};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -153,6 +153,11 @@ impl Populations {
             // A new world gets all of its animals then.
             (None, None) => {}
         }
+    }
+
+    /// Some grown ones become real around here once there's room.
+    pub(crate) fn let_come(&mut self, kind: Kind, at: Flat, count: usize) {
+        self.waiting.extend(std::iter::repeat_n(Head { kind, at, herd: None, grown: 1.0 }, count));
     }
 
     /// How much is left where one is of what its kind eats that isn't really there, 0 to 1.
@@ -451,13 +456,9 @@ impl Sim {
             }
         }
         // Once those are there that could have laid them.
-        let up = self.positions_up();
-        let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
-            self.world.place_for_nest(kind, at, others, &up, random)
-        };
         for head in eggs {
             let Animals { all, ecology, .. } = &mut self.animals;
-            if ecology.lay_among(all, head.kind, head.at, &nest_place) {
+            if ecology.lay_among(all, head.kind, head.at) {
                 ecology.tally.note(head.kind, Why::Found);
             } else {
                 self.populations.waiting.push(head);

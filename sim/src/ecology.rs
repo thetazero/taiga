@@ -546,11 +546,13 @@ impl Ecology {
     /// Put an egg in the nest of a bird, or in a new one near here if it has none. Returns whether there's a place for
     /// that.
     fn lay(&mut self, kind: Kind, mother: u32, at: Flat, egg: Egg, nest_place: &NestPlace) -> bool {
+        let is_lair = kind.nests() == Some(Site::Lair);
         if let Some(nest) = self.nests.iter_mut().find(|n| n.mother == mother) {
-            nest.eggs.push(egg);
-            return true;
+            let has_place = is_lair || nest.place.is_some();
+            nest.eggs.extend(has_place.then_some(egg));
+            return has_place;
         }
-        let nest = if kind.nests() == Some(Site::Lair) {
+        let nest = if is_lair {
             Nest::new(kind, mother, at)
         } else {
             let others: Vec<_> = self.nests.iter().filter_map(|n| n.place).collect();
@@ -562,8 +564,9 @@ impl Ecology {
     }
 
     /// A bird on land that loaded is an egg, which was laid some time ago, in the nest of the nearest wild one of its kind
-    /// that has room for it. Returns whether there's any, and a place for its nest.
-    pub(crate) fn lay_among(&mut self, all: &mut [Animal], kind: Kind, at: Flat, nest_place: &NestPlace) -> bool {
+    /// that has room for it. Returns whether there's any. A new nest gets its place later: see
+    /// `Sim::settle_nest`.
+    pub(crate) fn lay_among(&mut self, all: &mut [Animal], kind: Kind, at: Flat) -> bool {
         let far = |a: &Animal| a.pos.xz().distance(at);
         let has_room = |id: u32| {
             let its = self.nests.iter().find(|n| id > 0 && n.mother == id);
@@ -574,7 +577,11 @@ impl Ecology {
         let Some(mother) = near.min_by(|a, b| far(a).total_cmp(&far(b))) else { return false };
         let egg = Egg::warmed(kind.species().young.hatches * f64::from(self.random.next()));
         let id = self.name(&mut mother.life);
-        self.lay(kind, id, mother.pos.xz(), egg, nest_place)
+        match self.nests.iter_mut().find(|n| n.mother == id) {
+            Some(nest) => nest.eggs.push(egg),
+            None => self.nests.push(Nest { eggs: vec![egg], ..Nest::new(kind, id, mother.pos.xz()) }),
+        }
+        true
     }
 
     /// Eggs hatch once they were kept warm for long enough: see `nests`. On land that isn't loaded, nothing becomes of
@@ -582,8 +589,8 @@ impl Ecology {
     fn hatch(&mut self, all: &mut [&mut Animal], around: &Around, time: f64) -> Vec<Newborn> {
         let mothers: HashSet<u32> = all.iter().map(|a| a.life.id).filter(|&id| id > 0).collect();
         let mut born = Vec::new();
-        // Dragons live on everywhere.
-        let lives = |n: &Nest| (around.is_loaded)(n.pos) || n.kind == Kind::IceDragon;
+        // Dragons live on everywhere. Nothing becomes of others before their nest has a place.
+        let lives = |n: &Nest| (around.is_loaded)(n.pos) && n.place.is_some() || n.kind == Kind::IceDragon;
         for nest in self.nests.iter_mut().filter(|n| !n.eggs.is_empty() && lives(n)) {
             let (kind, pos) = (nest.kind, nest.pos);
             let warm = match kind.nests() {
@@ -929,12 +936,11 @@ mod tests {
             one(Kind::Jay, 0.8, Life { age: 1.0, ..grown }),
             one(Kind::Robin, 0.8, grown),
         ];
-        assert!(!e.lay_among(&mut others, Kind::Jay, here, &has_place), "none of them would");
+        assert!(!e.lay_among(&mut others, Kind::Jay, here), "none of them would");
         let mut jay = vec![one(Kind::Jay, 0.8, grown)];
-        assert!(!e.lay_among(&mut jay, Kind::Jay, Vec2::new(AREA + 1.0, 0.0).into(), &has_place), "it's too far off");
-        assert!(!e.lay_among(&mut jay, Kind::Jay, here, &|_, _, _, _| None), "there's no place for a nest");
+        assert!(!e.lay_among(&mut jay, Kind::Jay, Vec2::new(AREA + 1.0, 0.0).into()), "it's too far off");
         let clutch = usize::from(Kind::Jay.clutch());
-        let laid = (0..clutch + 2).filter(|_| e.lay_among(&mut jay, Kind::Jay, here, &has_place)).count();
+        let laid = (0..clutch + 2).filter(|_| e.lay_among(&mut jay, Kind::Jay, here)).count();
         assert_eq!((laid, e.nests.len(), e.nests[0].birds()), (clutch, 1, clutch));
         assert!(jay[0].life.id > 0 && e.nests[0].mother == jay[0].life.id);
         assert!(e.nests[0].eggs.iter().all(|egg| (0.0..HATCHES).contains(&egg.warmed)));

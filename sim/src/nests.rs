@@ -13,6 +13,7 @@
 
 use crate::FLAT_SIDES;
 use crate::animals::{Animal, Animals, Kind, RESTLESS, Random};
+use crate::chunk::SIZE;
 use crate::ecology::{Ecology, Newborn};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
@@ -50,8 +51,8 @@ const WALKS: f32 = 1.5;
 /// How far it flies to it, in blocks.
 const FARTHEST: f32 = 70.0;
 /// How far around where it laid the place for a nest is, in blocks, and how far from a bird on water.
-const LOOKS: f32 = 16.0;
-const LOOKS_ASHORE: f32 = 40.0;
+const LOOKS: i32 = 16;
+const LOOKS_ASHORE: i32 = 40;
 /// How many columns further it looks next, in the square around it: so it gets to each once, in no order that's seen.
 const STRIDE: i32 = 7919;
 /// How far apart nests are, and how far from the player one is begun, in blocks.
@@ -265,6 +266,11 @@ pub(crate) fn lair_of_young(nests: &[Nest], life: &Life, lair: Lair) -> Lair {
     Lair { at: nest.unwrap_or(lair.at), ..lair }
 }
 
+/// How far around a bird of this kind the place for its nest is, in blocks.
+fn reach(kind: Kind) -> i32 {
+    if kind.nests() == Some(Site::Shore) { LOOKS_ASHORE } else { LOOKS }
+}
+
 /// The middle of a nest, where a bird sits.
 fn middle(p: IVec3) -> Point {
     Point::from(p.as_vec3() + Vec3::new(0.5, 0.06, 0.5))
@@ -275,8 +281,20 @@ impl World {
         self.at(p).is_some_and(what)
     }
 
-    /// A free place for a nest in a column.
+    /// Whether all land this far around a place is loaded, with the snow it should have.
+    fn is_there_around(&self, at: Flat, reach: i32) -> bool {
+        let chunk = |p: Flat| ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32);
+        // No wider apart than chunks.
+        let steps = reach / SIZE + 1;
+        let ways = (-steps..=steps).flat_map(|x| (-steps..=steps).map(move |z| IVec2::new(x, z)));
+        ways.map(|way| at + way.as_vec2() * reach as f32 / steps as f32).all(|p| self.is_snowed(chunk(p)))
+    }
+
+    /// A free place for a nest in a column, once that has the snow it should.
     fn nest_site(&self, site: Site, x: i32, z: i32) -> Option<IVec3> {
+        if !self.is_snowed(ChunkPos::of_block(x, z)) {
+            return None;
+        }
         let free = |p: IVec3| self.is(p, |b| b == Block::Air);
         let ground = self.ground(x, z)?;
         let p = IVec3::new(x, ground + 1, z);
@@ -325,13 +343,13 @@ impl World {
                 && others.iter().all(|o| middle(*o).distance(at) > APART)
         };
         if site == Site::Treetop {
-            let mut trees = self.trees_around(x, z, LOOKS as i32);
+            let mut trees = self.trees_around(x, z, reach(kind));
             // The highest is best.
             trees.retain(|t| kind != Kind::Owl || raptors::is_old(t));
             trees.sort_by_key(|t| -(t.y + t.height));
             return trees.iter().filter_map(|t| self.nest_site(site, t.x, t.z)).find(fits);
         }
-        let reach = if site == Site::Shore { LOOKS_ASHORE } else { LOOKS } as i32;
+        let reach = reach(kind);
         let side = 2 * reach + 1;
         let first = (random.next() * (side * side) as f32) as i32;
         let columns = (0..side * side).map(|i| (first + i * STRIDE) % (side * side));
@@ -476,28 +494,37 @@ impl Sim {
         }
     }
 
+    /// A place for a bird's nest away from players, or else by them.
+    fn place_by_players(&mut self, nest: &Nest, others: &[IVec3]) -> Option<IVec3> {
+        let players = self.positions_up();
+        let random = &mut self.animals.random;
+        let mut find = |players: &[Point]| self.world.place_for_nest(nest.kind, nest.pos, others, players, random);
+        find(&players).or_else(|| find(&[]))
+    }
+
+    /// Give a nest without a place one. If there's none once all of the land around it is there with its snow, its eggs,
+    /// which were birds as long as they were only numbers, are grown ones. Returns whether there still is a nest.
+    fn settle_nest(&mut self, nest: &mut Nest, others: &[IVec3]) -> bool {
+        let is_lair = nest.kind.nests() == Some(Site::Lair);
+        nest.place = if is_lair { self.place_in_lair(nest) } else { self.place_by_players(nest, others) };
+        if let Some(p) = nest.place {
+            nest.pos = middle(p).xz();
+        } else if !is_lair && self.world.is_there_around(nest.pos, reach(nest.kind)) {
+            let birds = nest.birds();
+            self.populations.let_come(nest.kind, nest.pos, birds);
+            let tally = &mut self.animals.ecology.tally;
+            tally.note_some(nest.kind, Why::Hatched, birds);
+            tally.note_some(nest.kind, Why::Spoiled, nest.take_all() - birds);
+            return false;
+        }
+        true
+    }
+
     /// Show a nest as it is. Returns whether there still is one.
     fn tick_nest(&mut self, nest: &mut Nest, others: &[IVec3]) -> bool {
         let is_lair = nest.kind.nests() == Some(Site::Lair);
         let Some(p) = nest.place else {
-            let at = ChunkPos::of_block(nest.pos.x.floor() as i32, nest.pos.z.floor() as i32);
-            if self.world.chunk(at).is_none() {
-                return true;
-            }
-            nest.place = if is_lair {
-                self.place_in_lair(nest)
-            } else {
-                let players = self.positions_up();
-                self.world.place_for_nest(nest.kind, nest.pos, others, &players, &mut self.animals.random)
-            };
-            let Some(p) = nest.place else {
-                if !is_lair {
-                    self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
-                }
-                return is_lair;
-            };
-            nest.pos = middle(p).xz();
-            return true;
+            return self.settle_nest(nest, others);
         };
         let (Some(block), Some(under)) = (self.world.at(p), self.world.at(p - IVec3::Y)) else {
             nest.shown = false;
@@ -510,10 +537,15 @@ impl Sim {
             }
             // What was only going to be there is built elsewhere.
             nest.place = None;
-            if nest.built {
-                self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
+            if !nest.built {
+                nest.place = if is_lair { self.place_in_lair(nest) } else { self.place_by_players(nest, others) };
             }
-            return !nest.built;
+            let Some(p) = nest.place else {
+                self.animals.ecology.tally.note_some(nest.kind, Why::Taken, nest.take_all());
+                return false;
+            };
+            nest.pos = middle(p).xz();
+            return true;
         }
         // If its mother is seen, she does it.
         let mother = self.animals.all.iter().find(|a| a.life.id == nest.mother && !a.is_dead());
@@ -710,26 +742,45 @@ mod tests {
         }
         let p = home + IVec3::new(9, 0, -7);
         world.set(p + IVec3::X, Block::Shrub);
+        world.set(p, Block::Air);
+        let snowed: Vec<_> = world.chunks.loaded().copied().collect();
         let find = |world: &World, others: &[IVec3], players: &[Point]| {
             world.place_for_nest(Kind::Grouse, middle(home).xz(), others, players, &mut Random(1))
         };
-        assert_eq!(find(&world, &[], &[]), None, "snow lies there");
-        world.set(p, Block::Air);
+        assert_eq!(find(&world, &[], &[]), None, "its snow isn't there yet");
+        world.caught_up.extend(snowed);
         assert_eq!(find(&world, &[], &[]), Some(p));
         assert_eq!(find(&world, &[p + IVec3::Z * 3], &[]), None, "it's by another");
         assert_eq!(find(&world, &[], &[middle(p) + Vec3::X * 5.0]), None, "a player is near");
+        world.set(p, Block::of_snow(1));
+        assert_eq!(find(&world, &[], &[]), None, "snow lies there");
     }
 
     #[test]
-    fn eggs_that_lose_the_only_place_for_their_nest_are_gone() {
+    fn eggs_on_land_that_loaded_are_birds_if_there_is_no_place_for_a_nest_once_all_of_it_is_there() {
         let mut sim = made::sim(1, 2);
+        let at = sim.player.pos.xz();
+        let mut dead = Egg::default();
+        dead.pass(false, DIES);
         // Nothing is there to hide beside.
-        let mut nest = Nest { eggs: vec![Egg::default(); 2], ..Nest::new(Kind::Grouse, 1, sim.player.pos.xz()) };
+        let mut nest = Nest { eggs: vec![Egg::default(), dead], ..Nest::new(Kind::Grouse, 1, at) };
+        sim.world.caught_up.clear();
+        assert!(sim.tick_nest(&mut nest, &[]) && nest.eggs.len() == 2, "its snow isn't there yet");
+        sim.world.caught_up.extend(sim.world.chunks.loaded().copied());
         assert!(!sim.tick_nest(&mut nest, &[]) && nest.eggs.is_empty());
-        assert_eq!(sim.animals.ecology.tally.count(Kind::Grouse, Why::Taken), 2);
-        let far = sim.player.pos.xz() + Vec2::X * 500.0;
-        let mut nest = Nest { eggs: vec![Egg::default()], ..Nest::new(Kind::Grouse, 1, far) };
-        assert!(sim.tick_nest(&mut nest, &[]) && nest.eggs.len() == 1, "its land isn't loaded");
+        let count = |why| sim.animals.ecology.tally.count(Kind::Grouse, why);
+        assert_eq!([Why::Hatched, Why::Spoiled, Why::Taken].map(count), [1, 1, 0]);
+    }
+
+    #[test]
+    fn eggs_are_gone_if_snow_falls_on_the_only_place_for_their_nest_before_it_is_built() {
+        let mut sim = made::sim(1, 2);
+        sim.world.caught_up.extend(sim.world.chunks.loaded().copied());
+        let p = sim.player.pos.floor().as_ivec3() + IVec3::X * 3;
+        sim.world.set(p, Block::of_snow(8));
+        let mut nest = Nest { eggs: vec![Egg::default()], ..Nest::at(Kind::Grouse, 1, p) };
+        assert!(!sim.tick_nest(&mut nest, &[]));
+        assert_eq!(sim.animals.ecology.tally.count(Kind::Grouse, Why::Taken), 1);
     }
 
     #[test]
