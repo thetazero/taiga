@@ -7,7 +7,7 @@ use crate::generate::{
 };
 use crate::land::Made;
 use crate::noise::place_hash01;
-use crate::plants::{BERRIES, open_sky};
+use crate::plants::{is_deep_shade, open_sky};
 use crate::torus::{self, wrap_chunk};
 use crate::{Block, Land, boulders, caves, coal, copper, craters, depths, iron, lairs, rock};
 use glam::IVec3;
@@ -155,7 +155,7 @@ fn generate(seed: u32, pos: ChunkPos, trees: &Trees) -> Chunk {
             // Not where it would die: only trees in this chunk are known here, which is near enough.
             let has_light = |plant: &Block| {
                 !plant.is_bush()
-                    || BERRIES.light.of(Some(open_sky(IVec3::new(x, y + 1, z), &|x, z| leaves(&chunk, x, z)))) > 0.0
+                    || !is_deep_shade(Some(open_sky(IVec3::new(x, y + 1, z), &|x, z| leaves(&chunk, x, z))))
             };
             let plant = plant(seed, ox + x, oz + z, (chunk.get(x, y, z), y), slopes).filter(has_light);
             if let Some(plant) = plant.or_else(sticks)

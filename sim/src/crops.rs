@@ -62,10 +62,10 @@ pub enum Bush {
 impl Bush {
     pub const ALL: [Self; 5] = [Bush::Young, Bush::Bare, Bush::Ripe, Bush::Unhealthy, Bush::Dead];
 
-    /// What it becomes next, or `None` if it's gone then, and how many warm days that takes on average. `light` is how much
-    /// it gets of what it needs, 0 to 1. Nothing more becomes of one with berries, as long as it has light.
-    pub(crate) fn next(self, light: f32) -> Option<(Option<Bush>, f32)> {
-        let is_dark = light <= 0.0;
+    /// What it becomes next, or `None` if it's gone then, and how many warm days that takes on average. `sky` is how much
+    /// of it is open around the bush, or `None` under a roof. Nothing more becomes of one with berries, as long as it has light.
+    pub(crate) fn next(self, sky: Option<f32>) -> Option<(Option<Bush>, f32)> {
+        let (is_dark, light) = (plants::is_deep_shade(sky), plants::BERRIES.light.of(sky));
         Some(match self {
             Bush::Dead => (None, plants::BUSH_ROTS),
             Bush::Unhealthy if is_dark => (Some(Bush::Dead), plants::BUSH_DIES),
@@ -378,6 +378,19 @@ mod tests {
             let at = |grown: f32| Crop { growth: sown.grown(grown * sown.ripens(), 0.0), ..crop(sown) }.block();
             assert_eq!([0.0, 0.3, 0.7, 1.0].map(at), [0, 1, 2, 3].map(|stage| sown.stage(stage)));
             assert!(frozen(sown).block().is_frozen_crop());
+        }
+    }
+
+    #[test]
+    fn a_bush_bears_berries_as_fast_as_it_can_but_in_deep_shade() {
+        let becomes = |bush: Bush, sky: f32| bush.next(Some(sky));
+        for sky in [0.25, 0.3, 1.0] {
+            assert_eq!(becomes(Bush::Bare, sky), Some((Some(Bush::Ripe), plants::BERRIES.days)), "{sky}");
+            assert_eq!(becomes(Bush::Ripe, sky), None);
+        }
+        for bush in [Bush::Young, Bush::Bare, Bush::Ripe] {
+            assert_eq!(becomes(bush, 0.2), Some((Some(Bush::Unhealthy), plants::BUSH_SICKENS)));
+            assert_eq!(bush.next(None), becomes(bush, 0.2), "under a roof");
         }
     }
 

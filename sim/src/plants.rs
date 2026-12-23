@@ -54,8 +54,10 @@ pub(crate) const FUNGI: Needs = needs(12.0, HARDY, Light::Dark);
 /// How long it takes to spread by a block.
 pub(crate) const MOSS: Needs = needs(3.0, HARDY, Light::Shade);
 /// What comes back on what stays.
-pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.2, 0.4));
-/// How bushes come up. They stand for as long as they have the light that berries need: see `Bush::next`.
+pub(crate) const BERRIES: Needs = needs(3.0, HARDY, Light::Sky(0.0, 0.25));
+/// Up to how much open sky around it a bush is in deep shade, where it dies: see `Bush::next`.
+const DEEP_SHADE: f32 = 0.2;
+/// How bushes come up.
 pub(crate) const BUSH: Needs = needs(12.0, HARDY, Light::Sky(0.6, 0.9));
 /// How many warm days it takes a young bush until it can have berries: about a year where the player starts.
 pub(crate) const BUSH_GROWS: f32 = 12.0;
@@ -146,6 +148,11 @@ impl Growth {
         let more = needs.speed(soil, sky, fit) * seconds / (needs.days * DAY as f32);
         self.grown = (self.grown + more).min(1.0);
     }
+}
+
+/// Whether it's too dark for bushes, given how much of the sky is open around a place, or `None` under a roof.
+pub(crate) fn is_deep_shade(sky: Option<f32>) -> bool {
+    sky.is_none_or(|open| open <= DEEP_SHADE)
 }
 
 /// How far around a plant trees shade it, in blocks.

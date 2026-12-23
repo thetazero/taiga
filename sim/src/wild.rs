@@ -185,7 +185,7 @@ impl World {
         let Some((berry, bush)) = self.at(p).and_then(Block::bush) else { return false };
         // Another chance for each state, or it would go through several right after each other.
         let chance = place_hash01(seed ^ (0xB05 + bush as u32), p.x, p.z);
-        let next = bush.next(plants::BERRIES.light.of(Some(sky)));
+        let next = bush.next(Some(sky));
         let Some((next, _)) = next.filter(|(_, days)| happens(chance, warm, *days)) else { return false };
         self.turn_bush(p, berry, next);
         true
@@ -411,7 +411,7 @@ impl Sim {
             let chance = place_hash01(seed ^ 0x600F, p.x, p.z);
             let next = if bush == Bush::Ripe && needs.is_frost(soil) {
                 Some(Bush::Bare)
-            } else if let Some((next, days)) = bush.next(needs.light.of(self.world.open_sky(p)))
+            } else if let Some((next, days)) = bush.next(self.world.open_sky(p))
                 && happens(chance, (0.0, warm), days)
             {
                 next
