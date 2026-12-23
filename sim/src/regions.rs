@@ -924,6 +924,12 @@ fn growing(warmer: f32) -> [f32; YEAR_DAYS] {
     })
 }
 
+/// How many times as much of a food source as there can be would grow back in a year at a z, if it was always eaten bare.
+#[cfg(test)]
+pub(crate) fn regrows_in_a_year(z: f32) -> f32 {
+    growing(latitude_warmth(z)).iter().sum::<f32>() / GROWS_BACK
+}
+
 /// Good land everywhere, without animals. Tests share it, as it takes a while to split into regions.
 #[cfg(test)]
 pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =

@@ -1,13 +1,15 @@
 //! What the land is like for those that live on it: how much of each food source there can be in each chunk of the world.
 //!
 //! Of the food whose plants are really there on loaded land, that's the plants that world generation puts on such land, times
-//! what each is worth: see `forage::borne_on_new_land` and `feeding`. The rest isn't made of anything that one
+//! what each is worth: see `forage::new_land` and `feeding`. Honey is what fits in the bees' nests that are likely there: see
+//! `bees::honey_on_new_land`. The rest isn't made of anything that one
 //! could count, so how much of it there is where it's best is up to `FOODS`.
 
 use super::kinds::{FOOD, Food};
 use super::{beside, chunk, most, pieces};
+use crate::bees::honey_on_new_land;
 use crate::chunk::{ChunkPos, SIZE};
-use crate::forage::{Plant, borne_on_new_land};
+use crate::forage::{Plant, borne_on_new_land, new_land};
 use crate::hash::HashMap;
 use crate::overview::{overview, share};
 use crate::ways::{CHUNKS, Ways};
@@ -20,7 +22,7 @@ use std::sync::atomic::AtomicBool;
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
 /// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
-const FORMAT: u32 = 7;
+const FORMAT: u32 = 8;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
@@ -30,8 +32,10 @@ const EVERY: i32 = 4;
 const LOOKS: i32 = 4;
 /// The same where all of those are in water, though something can walk there: it's a small island, or a bit of shore.
 const LOOKS_CLOSER: i32 = 16;
-/// Those plants, which are all that are seen but for those in caves.
-const GROW: [Food; 4] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries];
+/// Those plants and the honey in bees' nests, which are all that's seen but for what's in caves.
+const GROW: [Food; 5] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries, Food::Honey];
+const HONEY: usize = 4;
+const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
 /// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
 const CAVES: usize = if cfg!(test) { 10 } else { 100 };
 
@@ -129,13 +133,17 @@ fn plants_seen(seed: u32, middle: glam::IVec2, looks: i32) -> Option<[f32; GROW.
     let wide = EVERY * SIZE;
     let at = |i: i32| (2 * i + 1 - looks) * wide / looks / 2;
     let columns = (0..looks).flat_map(|x| (0..looks).map(move |z| (at(x), at(z))));
-    let some = columns.filter_map(|(x, z)| borne_on_new_land(seed, middle.x + x, middle.y + z));
-    let (mut all, mut count) = ([0.0; GROW.len()], 0.0);
+    let some = columns.filter_map(|(x, z)| new_land(seed, middle.x + x, middle.y + z));
+    let (mut all, mut flowers, mut trees, mut count) = ([0.0; GROW.len()], 0.0, 0.0, 0.0);
     for column in some {
-        all.iter_mut().zip(GROW).for_each(|(sum, food)| *sum += column[food as usize]);
-        count += 1.0;
+        all.iter_mut().zip(GROW).for_each(|(sum, food)| *sum += column.borne[food as usize]);
+        (flowers, trees, count) = (flowers + column.flowers, trees + column.trees, count + 1.0);
     }
-    (count > 0.0).then(|| all.map(|sum| sum * (SIZE * SIZE) as f32 / count))
+    (count > 0.0).then(|| {
+        let mut plants = all.map(|sum| sum * (SIZE * SIZE) as f32 / count);
+        plants[HONEY] = honey_on_new_land(flowers / count, trees / count);
+        plants
+    })
 }
 
 /// What a few places are like, to know if land is still generated in the same way.
@@ -199,13 +207,12 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
             of_most(food, kcal)
         };
         Food::ALL.map(|food| match food {
-            Food::Grass | Food::Twigs | Food::Berries => grown(food),
+            Food::Grass | Food::Twigs | Food::Berries | Food::Honey => grown(food),
             // Only by water that beavers live in.
             Food::Bark => yes(fresh) * grown(food),
             Food::Fungi => of_most(food, caves[i].1),
             Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
             Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
-            Food::Honey => bare * (0.3 + 0.7 * woods),
             Food::Roots | Food::Worms => bare,
             Food::Flies => (0.5 * low + yes(fresh)).min(1.0),
             Food::ShorePlants => yes(fresh) * low,
@@ -298,11 +305,15 @@ mod tests {
 
     #[test]
     fn food_far_away_is_its_plants_times_what_each_is_worth() {
-        let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0], 5400.0);
+        let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0, 900.0], 5400.0);
         let kcal = |chunk: usize, food: Food| fits[chunk][food as usize] * most(food as usize);
-        for (food, has) in
-            [(Food::Grass, 18000.0), (Food::Twigs, 12000.0), (Food::Berries, 1080.0), (Food::Fungi, 5400.0)]
-        {
+        for (food, has) in [
+            (Food::Grass, 18000.0),
+            (Food::Twigs, 12000.0),
+            (Food::Berries, 1080.0),
+            (Food::Honey, 900.0),
+            (Food::Fungi, 5400.0),
+        ] {
             assert!((kcal(7, food) / has - 1.0).abs() < 1e-3, "{food:?}");
         }
         assert!(kcal(7, Food::Bark) == 0.0 && kcal(8, Food::Fungi) == 0.0, "there's no water, nor another cave");

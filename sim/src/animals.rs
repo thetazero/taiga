@@ -2611,7 +2611,8 @@ impl Sim {
             }
             born.iter().for_each(|new| self.bear(new));
             self.contend_for_lairs(crate::ecology::DAYS);
-            self.populations.read_plants(&self.world);
+            self.rob_nests();
+            self.populations.read_land(&self.world, &self.hives, &self.searched);
             self.world.forage.shares = self.populations.shares(&crowd, self.world.load_radius());
         }
         self.animals.ecology.prepare(&crowd, self.time);

@@ -4,8 +4,14 @@
 //!
 //! Nests go on while nobody's there. The blocks of wild ones aren't saved: they're put there again. Bees that fly around are only
 //! drawn.
+//!
+//! Far away, honey is a number, like berries: as much as is in the nests that are likely there, see `honey_on_new_land`. Where
+//! land is loaded, that's read from the nests: see `regions::reading`.
 
 use crate::FLAT_SIDES;
+use crate::chunk::ChunkPos;
+#[cfg(test)]
+use crate::chunk::SIZE;
 use crate::climate::{self, Season, WINTER, withers};
 use crate::damage::Damage;
 use crate::fires::Fire;
@@ -13,6 +19,7 @@ use crate::flowers::{self, bloom};
 use crate::food::Batch;
 use crate::forage::{FINDS_BERRIES, FINDS_BERRIES_UP};
 use crate::generate::{Species, Tree};
+use crate::hash::HashMap;
 use crate::noise::{hash01, place_hash01};
 use crate::paths::center;
 use crate::places::same;
@@ -22,9 +29,14 @@ use crate::{Block, DAY, Item, Point, Sim, Sound, TICK, TICK_RATE, Weather, World
 use glam::{IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 
-/// The most combs of honey in a nest.
+/// The most combs of honey in a hive that someone built, and how many steps nests and hives look fuller in.
 pub const COMBS: u8 = 3;
-/// How many seconds of good weather a comb takes, with enough flowers.
+/// The most in a nest of wild bees. Nests are rare, and bears all over the world live off them.
+const NEST_COMBS: f32 = 34.0;
+/// How many days of good weather it would take to fill an empty one if they always made as much as at first, with enough
+/// flowers. The fuller it is, the less they make, as far away: see `regrown`.
+const NEST_TAKES: f32 = 2.5;
+/// How many seconds of good weather a comb takes in one that was built, with enough flowers.
 const COMB_TAKES: f32 = 0.6 * DAY as f32;
 /// How many flowers that is, and how far off they can be, in blocks.
 const ENOUGH: f32 = 20.0;
@@ -41,6 +53,11 @@ const FEW: usize = 30;
 const HIGH: (i32, i32) = (2, 4);
 /// How far apart they are, in blocks.
 const APART: f32 = 48.0;
+/// How many nests there are per chunk on new land at most, how many flowers there have to be per column for that, and how
+/// many trees per tree cell for half of that. That's what fits real land best: see `report_nests`.
+const NESTS: f32 = 0.066;
+const NESTS_FLOWERS: f32 = 0.048;
+const NESTS_TREES: f32 = 0.157;
 /// How cold it is when they stay in, and don't sting.
 const COLD: f32 = 1.0;
 /// How many seconds they're angry for, how far they follow the player, and how often and how badly they sting.
@@ -127,9 +144,23 @@ impl Hive {
         Point::from(self.place.as_vec3() + 0.5 + self.side.as_vec3() * 0.2)
     }
 
+    /// The most combs that fit.
+    fn holds(&self) -> f32 {
+        if self.is_built() { COMBS.into() } else { NEST_COMBS }
+    }
+
     /// Whole combs.
-    fn combs(&self) -> u8 {
-        (self.honey.max(0.0) as u8).min(COMBS)
+    fn combs(&self) -> u32 {
+        self.honey.clamp(0.0, self.holds()) as u32
+    }
+
+    /// How full it looks, up to `COMBS`. It only looks empty if there's no whole comb.
+    fn looks(&self) -> u8 {
+        (self.combs() as f32 / self.holds() * f32::from(COMBS)).ceil() as u8
+    }
+
+    fn chunk(&self) -> ChunkPos {
+        ChunkPos::of_block(self.place.x, self.place.z)
     }
 
     /// Whether bees would fly there.
@@ -147,8 +178,11 @@ impl Hive {
             return;
         }
         if self.out {
-            let made = seconds / COMB_TAKES * (self.flowers / ENOUGH).min(1.0);
-            self.honey = (self.honey + made).min(COMBS.into());
+            let made = match self.is_built() {
+                true => seconds / COMB_TAKES,
+                false => (NEST_COMBS - self.honey).max(0.0) * seconds / (NEST_TAKES * DAY as f32),
+            };
+            self.honey = (self.honey + made * (self.flowers / ENOUGH).min(1.0)).min(self.holds());
         } else if climate::season(time) == Season::Winter && withers(z) {
             self.honey -= seconds / (climate::SPRING - WINTER) as f32 * WINTER_TAKES;
             if self.honey <= 0.0 {
@@ -158,8 +192,32 @@ impl Hive {
     }
 }
 
+/// How many flowers grow in a column on average, if this is its ground.
+pub(crate) fn flowers_on(seed: u32, (x, z): (i32, i32), ground: Block) -> f32 {
+    if ground.is_grassy() { crate::grass::density(seed, x, z) * flowers::share(seed, x, z) } else { 0.0 }
+}
+
+/// How many kcal of honey fit in the nests in a chunk of new land, on average, where so many flowers grow per column, and
+/// there are so many trees per tree cell.
+pub(crate) fn honey_on_new_land(flowers: f32, trees: f32) -> f32 {
+    let nests = NESTS * (flowers / NESTS_FLOWERS).min(1.0) * trees / (trees + NESTS_TREES);
+    nests * NEST_COMBS * Item::Honey.feeds()
+}
+
+/// How much honey there is in the wild nests in each chunk that has any, and how much fits, in kcal.
+pub(crate) fn honey_by_chunk(hives: &[Hive]) -> HashMap<ChunkPos, (f32, f32)> {
+    let mut all: HashMap<_, (f32, f32)> = HashMap::default();
+    for hive in hives.iter().filter(|h| !h.is_built() && !h.gone) {
+        let (has, holds) = all.entry(hive.chunk()).or_default();
+        *has += hive.honey * Item::Honey.feeds();
+        *holds += NEST_COMBS * Item::Honey.feeds();
+    }
+    all
+}
+
 impl Block {
-    /// How many combs of honey are in it, if it's a nest of bees or a hive for them.
+    /// How full of honey it looks, up to `COMBS`, if it's a nest of bees or a hive for them. In one that was built, that's
+    /// how many combs there are.
     pub fn combs(self) -> Option<u8> {
         self.nth(Block::Hive, Block::Hive3).or_else(|| self.nth(Block::Beehive, Block::Beehive3))
     }
@@ -174,7 +232,7 @@ impl Block {
         self.nth(Block::Beehive, Block::Beehive3).is_some()
     }
 
-    /// The same nest or hive with this many combs.
+    /// The same nest or hive, looking this full.
     fn with_combs(self, combs: u8) -> Self {
         let first = if self.is_beehive() { Block::Beehive } else { Block::Hive };
         first.plus(combs.min(COMBS))
@@ -232,9 +290,9 @@ impl World {
     /// Whether enough flowers can grow near a place.
     fn is_flowery(&self, p: IVec3) -> bool {
         let seed = self.seed();
-        let grassy = |x, z| self.ground(x, z).is_some_and(|y| self.block(x, y, z).is_some_and(Block::is_grassy));
-        let grows = columns_near(p).filter(|&(x, z)| grassy(x, z));
-        grows.map(|(x, z)| crate::grass::density(seed, x, z) * flowers::share(seed, x, z)).sum::<f32>() >= FEW as f32
+        let on =
+            |(x, z)| flowers_on(seed, (x, z), self.ground(x, z).and_then(|y| self.block(x, y, z)).unwrap_or_default());
+        columns_near(p).map(on).sum::<f32>() >= FEW as f32
     }
 
     /// The flowers near a place.
@@ -298,7 +356,7 @@ impl Sim {
     }
 
     /// Find the nests in chunks that weren't searched yet.
-    fn find_hives(&mut self) {
+    pub(crate) fn find_hives(&mut self) {
         let (world, centers) = (&self.world, self.centers());
         let new = world.chunks.loaded().filter(|p| !self.searched.contains(*p) && world.is_surrounded(**p));
         let mut new: Vec<_> = new.copied().collect();
@@ -315,7 +373,7 @@ impl Sim {
                 // Also of those that are gone, so that there isn't another by the same tree.
                 let near = self.hives.iter().any(|h| !h.is_built() && off(h.place, p).as_vec3().length() < APART);
                 if !near && self.world.is_flowery(p) {
-                    self.hives.push(Hive::new(p, side, 1.2 + 1.5 * random(0xBEE6)));
+                    self.hives.push(Hive::new(p, side, NEST_COMBS * (0.4 + 0.5 * random(0xBEE6))));
                 }
             }
         }
@@ -340,7 +398,7 @@ impl Sim {
         } else if !trunk.is_full_log() || !is_free || (hive.shown && !block.is_hive()) {
             if block.is_hive() {
                 // It comes down with its tree.
-                let count = hive.combs().into();
+                let count = hive.combs();
                 self.world.show_hive(p, self.world.left_without(p));
                 for (item, count) in out_of_combs(count).into_iter().filter(|given| given.1 > 0) {
                     self.drop_item(item, Batch { rot: 0.0, count }, hive.middle());
@@ -349,7 +407,7 @@ impl Sim {
             (hive.gone, hive.out) = (true, false);
             return;
         }
-        let looks = if hive.is_built() { Block::Beehive } else { Block::Hive }.with_combs(hive.combs());
+        let looks = if hive.is_built() { Block::Beehive } else { Block::Hive }.with_combs(hive.looks());
         if block != looks {
             self.world.show_hive(p, looks);
         }
@@ -435,22 +493,34 @@ impl Sim {
     /// `anger_bees`.
     pub(crate) fn take_comb(&mut self, p: IVec3) -> u32 {
         let block = self.world.at(p).unwrap_or_default();
-        let combs = block.combs().unwrap_or(0);
-        if combs == 0 {
+        let looks = block.combs().unwrap_or(0);
+        if looks == 0 {
             return 0;
         }
-        if let Some(hive) = self.hives.iter_mut().find(|h| same(h.place, p) && !h.gone) {
+        let hive = self.hives.iter_mut().find(|h| same(h.place, p) && !h.gone);
+        let looks = hive.map_or(looks - 1, |hive| {
             hive.honey = (hive.honey - 1.0).max(0.0);
-        }
-        self.world.show_hive(p, block.with_combs(combs - 1));
+            hive.looks()
+        });
+        self.world.show_hive(p, block.with_combs(looks));
         1
     }
 
-    /// A nest is destroyed.
-    pub(crate) fn break_hive(&mut self, p: IVec3) {
+    /// A nest is destroyed. Returns how many combs were in it, if that's known.
+    pub(crate) fn break_hive(&mut self, p: IVec3) -> Option<u32> {
         self.anger_bees(p);
-        if let Some(hive) = self.hives.iter_mut().find(|h| same(h.place, p) && !h.gone) {
-            (hive.gone, hive.out, hive.bees, hive.honey) = (true, false, false, 0.0);
+        let hive = self.hives.iter_mut().find(|h| same(h.place, p) && !h.gone)?;
+        let combs = hive.combs();
+        (hive.gone, hive.out, hive.bees, hive.honey) = (true, false, false, 0.0);
+        Some(combs)
+    }
+
+    /// What was eaten far away is missing in the nests on land that just loaded, once those were found. As with plants, what's
+    /// missing already counts: see `World::eat_shares`.
+    pub(crate) fn rob_nests(&mut self) {
+        let fresh: Vec<_> = self.world.forage.fresh.extract_if(.., |pos| self.searched.contains(pos)).collect();
+        for hive in self.hives.iter_mut().filter(|h| !h.is_built() && fresh.contains(&h.chunk())) {
+            hive.honey = hive.honey.min(self.populations.honey_left(hive.chunk()) * NEST_COMBS);
         }
     }
 }
@@ -576,5 +646,80 @@ mod tests {
             sim.move_in(&mut hive, &sim.weather(), 2.0 * MOVE_IN);
             assert_eq!(hive.bees, moves, "{flowers}");
         }
+    }
+
+    #[test]
+    fn a_nest_looks_as_full_as_it_is_and_only_empty_without_a_comb() {
+        let looks = |honey: f32| Hive::new(IVec3::ZERO, IVec3::X, honey).looks();
+        assert_eq!([0.0, 0.9, 1.0, 0.5 * NEST_COMBS, NEST_COMBS].map(looks), [0, 0, 1, 2, COMBS]);
+        let built = |honey: f32| Hive { honey, ..Hive::built(IVec3::ZERO) }.looks();
+        assert_eq!([0.9, 1.0, 2.5, 3.0].map(built), [0, 1, 2, 3], "there, it's how many there are");
+    }
+
+    #[test]
+    fn a_nest_makes_about_as_much_honey_in_a_year_as_the_numbers_have_far_away() {
+        for z in [0.0, 2000.0, -2000.0] {
+            let mut hive = Hive::new(IVec3::new(0, 70, z as i32), IVec3::X, 0.0);
+            let (step, mut made) = (30.0, 0.0);
+            for i in 0..(climate::YEAR / f64::from(step)) as u32 {
+                let time = f64::from(i) * f64::from(step);
+                (hive.honey, hive.bees) = (0.0, true);
+                hive.live(&Weather::new(1, time), time, step);
+                made += hive.honey / NEST_COMBS;
+            }
+            let far = crate::regions::regrows_in_a_year(z);
+            println!("{z}: {made} near, {far} far");
+            assert!((made / far - 1.0).abs() < 0.3, "{z}: {made} near, {far} far");
+        }
+    }
+
+    #[test]
+    fn honey_counts_by_chunk_but_not_in_hives_that_were_built_or_nests_that_are_gone() {
+        let nest = |x: i32, honey: f32| Hive::new(IVec3::new(x, 70, 0), IVec3::X, honey);
+        let gone = Hive { gone: true, ..nest(40, 5.0) };
+        let hives = [nest(1, 2.0), nest(9, 3.0), nest(20, 1.0), gone, Hive { honey: 3.0, ..Hive::built(IVec3::ZERO) }];
+        let (all, comb) = (honey_by_chunk(&hives), Item::Honey.feeds());
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[&ChunkPos::new(0, 0)], (5.0 * comb, 2.0 * NEST_COMBS * comb));
+        assert_eq!(all[&ChunkPos::new(1, 0)].0, comb);
+    }
+
+    /// How many nests there are all over a real world, and how many the numbers have there:
+    /// `PLACES=1 cargo test --release report_nests -- --ignored --nocapture`, with other places for each number.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_nests() {
+        const WIDE: i32 = 4;
+        let mut sim = Sim::new(1, 5);
+        let places = std::env::var("PLACES").map_or(1, |places| places.parse().expect("it's a number"));
+        let mut random = crate::animals::Random(places);
+        let (mut real, mut guess, mut chunks) = (0, 0.0, 0);
+        for _ in 0..80 {
+            let [x, z] = [0, 1].map(|_| random.next() * crate::torus::AROUND as f32);
+            (sim.player.pos.x, sim.player.pos.z) = (x.into(), z.into());
+            for _ in 0..3 {
+                sim.stream();
+                while !sim.world.is_settled() {
+                    sim.stream();
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+            sim.hives.clear();
+            (0..12).for_each(|_| sim.find_hives());
+            let corner = ChunkPos::containing(sim.player.pos);
+            let its: Vec<_> = (0..WIDE).flat_map(|x| (0..WIDE).map(move |z| (x - WIDE / 2, z - WIDE / 2))).collect();
+            let its: Vec<_> = its.into_iter().map(|(x, z)| ChunkPos::new(corner.x + x, corner.z + z)).collect();
+            real += sim.hives.iter().filter(|h| its.contains(&h.chunk())).count();
+            let columns = its.iter().map(|pos| (pos.x * SIZE + SIZE / 2, pos.z * SIZE + SIZE / 2));
+            let looks: Vec<_> = columns.filter_map(|(x, z)| crate::forage::new_land(1, x, z)).collect();
+            let mean = |all: f32| all / looks.len().max(1) as f32;
+            let honey = honey_on_new_land(
+                mean(looks.iter().map(|l| l.flowers).sum()),
+                mean(looks.iter().map(|l| l.trees).sum()),
+            );
+            guess += honey * looks.len() as f32 / (NEST_COMBS * Item::Honey.feeds());
+            chunks += its.len();
+        }
+        println!("{real} nests in {chunks} chunks, and the numbers have {guess:.1}");
     }
 }

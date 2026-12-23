@@ -4,6 +4,7 @@
 //! unloads become birds, and some of the birds on land that loads are eggs, while they lay any.
 
 use crate::animals::{Animal, Animals, Kind, TURNS_UP};
+use crate::bees::{Hive, honey_by_chunk};
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::climate::{self, Season, Weather, season};
@@ -13,7 +14,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::players::Crowd;
 use crate::regions::fares::Fares;
-use crate::regions::kinds::Food;
+use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, number};
 use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers};
@@ -53,6 +54,12 @@ fn stays_in(kind: Kind, time: f64, warmth: f32) -> bool {
     let winter = season(time) == Season::Winter && (kind.hibernates() || kind.has_lodge());
     // Herds go together, by their own rules.
     !goes_in_herds(kind) && (winter || kind.sleeps(climate::hour(time), USUAL) || kind.keeps_in_at(warmth))
+}
+
+/// All that's in a chunk, with so much honey.
+fn with_honey(mut foods: [f32; FOOD], honey: f32) -> [f32; FOOD] {
+    foods[Food::Honey as usize] = honey;
+    foods
 }
 
 /// How late most do everything: see `Kind::sleeps`.
@@ -173,13 +180,17 @@ impl Populations {
         self.regions.as_ref()?.grows(&self.fares, kind, at)
     }
 
-    /// Look at what grows on loaded land: see `regions::reading`.
-    pub(crate) fn read_plants(&mut self, world: &World) {
+    /// Look at what grows on loaded land, and at the honey in the nests there: see `regions::reading`. `searched` is where
+    /// nests were looked for.
+    pub(crate) fn read_land(&mut self, world: &World, hives: &[Hive], searched: &HashSet<ChunkPos>) {
         let Some(regions) = &mut self.regions else { return };
+        let honey = honey_by_chunk(hives);
         // What was eaten before it was loaded is only gone once it has caught up.
-        for &pos in world.chunks.loaded().filter(|pos| world.is_snowed(**pos)) {
+        for &pos in world.chunks.loaded().filter(|pos| world.is_snowed(**pos) && searched.contains(*pos)) {
             let chunk = &world.chunks[&pos];
-            regions.read_chunk(pos, world.standing_in(pos, chunk), || world.borne_in(pos, chunk));
+            let (has, holds) = honey.get(&pos).copied().unwrap_or_default();
+            let borne = || with_honey(world.borne_in(pos, chunk), holds);
+            regions.read_chunk(pos, with_honey(world.standing_in(pos, chunk), has), borne);
         }
         regions.sum_up();
     }
@@ -192,6 +203,12 @@ impl Populations {
         let time = self.time.unwrap_or(0.0);
         let eaten = |pos, plant| 1.0 - regions.left_as_it_loads(pos, grows_as(plant), time);
         near.map(|pos| (pos, (Plant::ALL.map(|p| eaten(pos, Some(p))), eaten(pos, None)))).collect()
+    }
+
+    /// How much animals left of the honey in the nests of a chunk that just loaded, 0 to 1.
+    pub(crate) fn honey_left(&self, pos: ChunkPos) -> f32 {
+        let time = self.time.unwrap_or(0.0);
+        self.regions.as_ref().map_or(1.0, |regions| regions.left_as_it_loads(pos, Food::Honey, time))
     }
 
     /// Get on with setting them up.
@@ -382,6 +399,7 @@ impl Sim {
         let tally = &mut self.animals.ecology.tally;
         let tries = !changed.is_empty() || self.ticks.is_multiple_of(TRIES);
         let mut fresh = HashSet::default();
+        let honey = if changed.is_empty() { HashMap::default() } else { honey_by_chunk(&self.hives) };
         for (pos, was) in changed {
             if was.is_none() && chunks.is_loaded(&pos) {
                 let heads = regions.load(pos, |_| true);
@@ -390,7 +408,8 @@ impl Sim {
                 fresh.insert(pos);
             } else if let Some(was) = was {
                 if regions.is_read(pos) {
-                    regions.read_chunk(pos, self.world.standing_in(pos, &was), Default::default);
+                    let has = honey.get(&pos).map_or(0.0, |honey| honey.0);
+                    regions.read_chunk(pos, with_honey(self.world.standing_in(pos, &was), has), Default::default);
                 }
                 regions.unload(pos, []);
             }
@@ -521,6 +540,7 @@ mod tests {
     use crate::nests::{Egg, Nest};
     use crate::regions::GOOD_LAND;
     use crate::young::Life;
+    use glam::IVec3;
 
     /// How many of a kind there are in the whole world, as numbers and real.
     fn count(sim: &Sim, kind: Kind) -> (f64, usize) {
@@ -540,6 +560,8 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
+        // Land is only read once nests were looked for.
+        (0..3).for_each(|_| sim.find_hives());
         sim.tick_numbers();
     }
 
@@ -651,12 +673,12 @@ mod tests {
         go(&mut sim, x);
         let here = chunk_of(sim.player.pos.xz());
         let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Grass);
-        sim.populations.read_plants(&sim.world);
+        sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
         // The numbers know what the land bears after that.
         go(&mut sim, x + 2000.0);
         let uncut = has(&sim);
         go(&mut sim, x);
-        sim.populations.read_plants(&sim.world);
+        sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
         let before = has(&sim);
         // What stands on the land of its region.
         let grass = |sim: &Sim| {
@@ -668,12 +690,45 @@ mod tests {
         for pos in here.within(3) {
             sim.world.graze(pos, Food::Grass, f32::INFINITY, || 0.0);
         }
-        sim.populations.read_plants(&sim.world);
+        sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
         let cut = stood - grass(&sim);
         assert!(cut > 1000.0 && ((before - has(&sim)) / cut - 1.0).abs() < 0.1, "{cut} {before} {}", has(&sim));
         go(&mut sim, x + 2000.0);
         let missing = uncut - has(&sim);
         assert!(!sim.world.chunks.is_loaded(&here) && (missing / cut - 1.0).abs() < 0.1, "{cut} {missing}");
+    }
+
+    #[test]
+    fn honey_that_was_eaten_is_gone_both_from_nests_and_from_the_numbers() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.time = 1.5 * DAY;
+        let x = sim.player.pos.x.raw();
+        let here = chunk_of(sim.player.pos.xz());
+        let mut regions = GOOD_LAND.clone();
+        let there = regions.food_at(here, Food::Honey);
+        // Bears far away ate most of it.
+        regions.eaten(here, Food::Honey, 0.75 * there);
+        sim.populations.set(regions, &sim.world.chunks);
+        let nest = IVec3::new(here.x * SIZE + 3, 70, here.z * SIZE + 3);
+        sim.hives = vec![Hive::new(nest, IVec3::X, 30.0)];
+        let read = |sim: &mut Sim| {
+            sim.rob_nests();
+            sim.populations.read_land(&sim.world, &sim.hives, &sim.searched);
+        };
+        go(&mut sim, x);
+        read(&mut sim);
+        let honey = sim.hives[0].honey;
+        assert!(honey > 7.0 && honey < 10.0, "about a quarter is left in the nest, too: {honey}");
+        // The numbers know what's really there after that.
+        go(&mut sim, x + 2000.0);
+        let has = |sim: &Sim| sim.populations.regions().unwrap().food_at(here, Food::Honey);
+        let before = has(&sim);
+        go(&mut sim, x);
+        read(&mut sim);
+        sim.hives[0].honey -= 5.0;
+        go(&mut sim, x + 2000.0);
+        let missing = (before - has(&sim)) / crate::Item::Honey.feeds();
+        assert!((missing - 5.0).abs() < 0.1, "5 combs: {missing}");
     }
 
     #[test]
