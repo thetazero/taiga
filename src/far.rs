@@ -117,14 +117,17 @@ impl TilePos {
         (min.as_vec3(), (min + IVec3::new(self.width(), HEIGHT, self.width())).as_vec3())
     }
 
-    /// The tiles that a chunk is in, of each level, the way around the world that's the closest to another.
+    /// The tiles that a chunk shows in, of each level, the way around the world that's the closest to another. Those that it's
+    /// right next to are among them: how far down their edges go is up to it. Some may be there several times.
     fn over(chunk: ChunkPos, center: ChunkPos) -> impl Iterator<Item = Self> {
         let size = taiga_sim::chunk::SIZE;
         let near = |v: i32, to: i32| (to + wrap_cell(v - to, size)) * size;
         let (x, z) = (near(chunk.x, center.x), near(chunk.z, center.z));
-        (0..=COARSEST_LEVEL).map(move |level| {
-            let width = Self { level, x: 0, z: 0 }.width();
-            Self { level, x: x.div_euclid(width), z: z.div_euclid(width) }
+        (0..=COARSEST_LEVEL).flat_map(move |level| {
+            let any = Self { level, x: 0, z: 0 };
+            let sides = [-any.cell(), size - 1 + any.cell()];
+            let at = move |v: i32| v.div_euclid(any.width());
+            sides.into_iter().flat_map(move |dx| sides.map(|dz| Self { level, x: at(x + dx), z: at(z + dz) }))
         })
     }
 
@@ -648,18 +651,21 @@ mod tests {
     use taiga_sim::torus::AROUND;
 
     #[test]
-    fn tiles_contain_chunks_from_any_way_around() {
+    fn tiles_show_chunks_from_any_way_around() {
         for level in 0..=COARSEST_LEVEL {
-            let at = |x: i32| TilePos { level, x: x.div_euclid(CELLS * (FINEST << level)), z: 0 };
-            for x in [-15_900, 16_100, 40, -40] {
+            let width = CELLS * (FINEST << level);
+            // In the middle of a tile, as seen from some way off, by any coordinates.
+            for tile in [-4, 0, 3] {
+                let x = tile * width + width / 2;
                 let over = |x: i32, by: i32| {
-                    let mut over = TilePos::over(ChunkPos::of_block(x, 8), ChunkPos::of_block(by, 8));
-                    over.find(|tile| tile.level == level).unwrap()
+                    let over = TilePos::over(ChunkPos::of_block(x, width / 2), ChunkPos::of_block(by, 0));
+                    over.filter(|tile| tile.level == level).map(|tile| (tile.x, tile.z)).collect::<HashSet<_>>()
                 };
                 for lap in [-1, 0, 1] {
-                    assert_eq!(over(x + lap * AROUND, x + 100), at(x), "{level} {x}");
+                    assert_eq!(over(x + lap * AROUND, x + 100), HashSet::from([(tile, 0)]), "{level}");
                 }
-                assert_ne!(over(x + at(x).width(), x), at(x), "{level} {x}");
+                // The first chunk of one is next to the one before.
+                assert_eq!(over(tile * width, x), HashSet::from([(tile, 0), (tile - 1, 0)]), "{level}");
             }
         }
     }
@@ -726,14 +732,15 @@ mod tests {
 
     #[test]
     fn stays_in_bounds_and_shows_only_what_is_known() {
-        let tile = TilePos { level: 0, x: -1, z: 0 };
+        let tile = TilePos { level: 1, x: -1, z: 0 };
         let (min, max) = tile.bounds();
-        assert!(mesh(&made::land(1), tile).vertices().is_empty(), "there are no chunks");
-        let sim = made::sim(1, 2);
-        let vertices = mesh(&sim.world.land, tile).vertices();
+        let mut client = taiga_sim::client::Seen::new(2);
+        assert!(mesh(&client.world.land, tile).vertices().is_empty(), "it wasn't told anything");
+        client.learn(taiga_sim::news::Teller::default().tell(&made::sim(1, 2), Vec::new(), usize::MAX));
+        let vertices = mesh(&client.world.land, tile).vertices();
         assert!(!vertices.is_empty() && vertices.len().is_multiple_of(4));
         // Only those around where the player starts are there.
-        assert!(vertices.iter().all(|v| v.pos[0] > min.x + 40.0));
+        assert!(vertices.iter().all(|v| v.pos[0] > max.x - 100.0));
         for v in vertices {
             assert!((min.x..=max.x).contains(&v.pos[0]) && (min.z..=max.z).contains(&v.pos[2]));
             assert!(v.pos[1] <= max.y);

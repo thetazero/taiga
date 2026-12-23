@@ -755,7 +755,9 @@ impl Cartographer {
 
     fn notice_changes(&mut self, sim: &Sim) {
         let edits = self.land.edits_unless_busy(&mut self.edits);
-        self.changed.extend(edits);
+        // How steep land is, and so how light, also goes by what's north of it.
+        let south = |pos: ChunkPos| ChunkPos::new(pos.x, pos.z + 1);
+        self.changed.extend(edits.into_iter().flat_map(|pos| [pos, south(pos)]));
         // The land doesn't tell what's frozen. That's also news where a chunk has just been loaded, which is logged at its
         // bottom.
         let is_wet = |p: IVec3| sim.world.at(p).is_some_and(Block::is_wet);
