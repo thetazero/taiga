@@ -5,7 +5,7 @@ use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
 use taiga_sim::young::Life;
-use taiga_sim::{ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, Point, RECIPES, Sim, Sound};
+use taiga_sim::{ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, OFF_HAND, Point, RECIPES, Sim, Sound};
 
 const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
 const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
@@ -410,25 +410,42 @@ fn a_chipmunk_is_less_food_than_a_hare() {
 }
 
 #[test]
-fn a_spear_only_works_in_hand() {
+fn a_spear_only_works_in_hand_and_a_knife_in_each() {
     let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
     add(&mut sim, Kind::Deer, feet, 0.0, -2.0);
     sim.inventory.add(Item::Spear, 1);
-    let hit = |sim: &mut Sim| {
-        sim.animals.all[0].pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, -1.5));
-        sim.player.pitch = -0.4;
-        let before = sim.animals.all[0].health;
+    // How much it hurts from this far, and whether the other arm swings along.
+    let hit = |sim: &mut Sim, far: f32| {
+        let at = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.0, 0.5 - far));
+        (sim.animals.all[0].pos, sim.animals.all[0].health) = (at, 100.0);
+        sim.player.look_at(at + Vec3::Y * 0.8);
         sim.tick(&Input { dig: true, ..Default::default() });
+        let mut both = false;
         for _ in 0..40 {
             sim.tick(&Input::default());
+            both |= sim.hands.off_hand_swing(1.0) > 0.0;
         }
-        before - sim.animals.all[0].health
+        (100.0 - sim.animals.all[0].health, both)
     };
     sim.inventory.select(1);
-    let by_hand = hit(&mut sim);
+    let (by_hand, _) = hit(&mut sim, 2.0);
     assert!(by_hand > 0.0 && sim.inventory.condition(Item::Spear) == Some(1.0));
+    assert_eq!(hit(&mut sim, 4.0).0, 0.0, "out of reach");
     sim.inventory.select(0);
-    assert!(hit(&mut sim) > by_hand && sim.inventory.condition(Item::Spear) < Some(1.0));
+    assert!(hit(&mut sim, 4.0).0 > by_hand && sim.inventory.condition(Item::Spear) < Some(1.0));
+
+    // Both knives hurt, and wear.
+    sim.inventory.select(1);
+    sim.inventory.add(Item::Knife, 1);
+    let (one, swings) = hit(&mut sim, 2.0);
+    assert!(one > by_hand && !swings);
+    sim.inventory.swap_hands();
+    sim.inventory.add(Item::Knife, 1);
+    let (two, swings) = hit(&mut sim, 2.0);
+    assert!(two > one && swings);
+    // The first has now hit twice.
+    let worn = |uses: f32| Some(1.0 - uses / Item::Knife.durability().unwrap() as f32);
+    assert_eq!([1, OFF_HAND].map(|slot| sim.inventory.condition_in(slot)), [worn(1.0), worn(2.0)]);
 }
 
 #[test]

@@ -172,16 +172,29 @@ fn barley_is_sown_ripens_and_becomes_bread() {
     assert_eq!((counts(&sim), sim.inventory.count(Item::Block(Block::Snow1))), ([0, 2, 1, 0], 0));
 
     // Or with water.
+    sim.inventory.add(Item::Flour, 2);
     let water = feet - IVec3::Z * 2 - IVec3::Y;
     sim.world.set(water, Block::Water);
     sim.player.look_at(water.as_vec3() + Vec3::new(0.5, 0.9, 0.5));
     click(&mut sim);
-    assert_eq!(counts(&sim), [0, 0, 2, 0]);
+    assert_eq!(counts(&sim), [0, 2, 2, 0]);
+    // In the other hand, it's only used once what's in this one is eaten.
+    sim.inventory.swap_hands();
+    sim.inventory.add(BERRIES, 1);
+    hold(&mut sim, BERRIES);
+    sim.vitals.food = 50.0;
+    for _ in 0..90 {
+        sim.tick(&Input { use_held: true, ..Default::default() });
+    }
+    sim.tick(&Input::default());
+    assert_eq!((counts(&sim), sim.inventory.count(BERRIES)), ([0, 2, 2, 0], 0));
+    click(&mut sim);
+    assert_eq!(counts(&sim), [0, 0, 3, 0]);
 
     hold(&mut sim, Item::Dough);
     sim.player.look_at(fire.as_vec3() + Vec3::new(0.5, 0.1, 0.5));
     click(&mut sim);
-    assert_eq!(counts(&sim), [0, 0, 1, 1]);
+    assert_eq!(counts(&sim), [0, 0, 2, 1]);
     run(&mut sim, 0.6);
     assert!(sim.crops.is_empty());
 }
