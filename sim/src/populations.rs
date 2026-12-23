@@ -108,10 +108,10 @@ impl Populations {
         self.file = Regions::beside(world);
     }
 
-    /// A herd goes to another spot.
-    pub(crate) fn move_on(&mut self, tag: u32) {
+    /// A herd goes to another spot: see `Regions::move_on`.
+    pub(crate) fn move_on(&mut self, tag: u32, was_there: bool) {
         if let Some(regions) = &mut self.regions {
-            regions.move_on(tag);
+            regions.move_on(tag, was_there);
         }
     }
 
@@ -214,6 +214,7 @@ impl Populations {
     fn pass(&mut self, weather: Weather, animals: &Animals, waits: bool) -> bool {
         let time = weather.time;
         let Some(regions) = &mut self.regions else { return false };
+        regions.note_season(time);
         let last = self.time.get_or_insert(time);
         // As after the date was changed.
         if time < *last || time > *last + DAY {
@@ -606,6 +607,42 @@ mod tests {
     }
 
     #[test]
+    fn land_that_loads_or_unloads_in_winter_neither_loses_sleepers_nor_adds_any() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.time = 12.5 * DAY;
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let (here, x) = (chunk_of(sim.player.pos.xz()), sim.player.pos.x.raw());
+        let kinds = [Kind::Bear, Kind::Chipmunk];
+        let regions = sim.populations.regions_mut().unwrap();
+        kinds.iter().for_each(|k| regions.at(here, false).unwrap().set_count(number(*k).unwrap(), 400.0));
+        for (to, are_real) in [(x, true), (x + 2000.0, false), (x, true)] {
+            go(&mut sim, to);
+            for kind in kinds {
+                let (numbers, real) = count(&sim, kind);
+                assert!((numbers + real as f64 - 400.0).abs() < 0.01, "{kind:?}: {numbers} {real}");
+                let sleep = sim.animals.living().filter(|a| a.kind == kind && a.hibernating).count();
+                assert_eq!(sleep > 0, are_real, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn dragons_find_no_bears_as_soon_as_its_winter() {
+        let mut sim = Sim::new(1, 2);
+        let mut regions = GOOD_LAND.clone();
+        let far = ChunkPos::new(400, 400);
+        regions.at(far, false).unwrap().set_count(number(Kind::Bear).unwrap(), 50.0);
+        sim.populations.set(regions, &sim.world.chunks);
+        // As after the date was changed.
+        for (day, found) in [(20.5, true), (12.5, false), (20.5, true)] {
+            sim.time = day * DAY;
+            sim.populations.pass(sim.weather(), &sim.animals, false);
+            let caught = sim.populations.regions_mut().unwrap().lose_game(middle_of(far));
+            assert_eq!(caught.is_some(), found, "day {day}");
+        }
+    }
+
+    #[test]
     fn grass_that_someone_cuts_is_missing_while_its_land_is_loaded_and_after() {
         let mut sim = crate::made::sim(1, 3);
         sim.time = 20.5 * DAY;
@@ -971,6 +1008,12 @@ mod tests {
         }
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
+        // Those of a save were there before anything was counted.
+        let since = |sim: &Sim, kind| {
+            let ((now, eggs), (more, laid)) = (all_real(sim, kind), sim.animals.ecology.tally.adds_up_to(kind));
+            (now - more, eggs - laid)
+        };
+        let first = Kind::ALL.map(|kind| since(&sim, kind));
         let mut last = sim.populations.time;
         let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
@@ -1058,14 +1101,19 @@ mod tests {
             }
             last = sim.populations.time;
         }
-        let whys = [Why::Arrived, Why::Left, Why::Born, Why::Hatched, Why::Starved, Why::Aged, Why::Eaten, Why::Killed];
-        println!("{:14} {:>6} {:>6} {:>6} {}", "", "now", "around", "nobody", whys.map(|w| format!("{w:?}")).join(" "));
+        let tally = &sim.animals.ecology.tally;
+        let happened = |why: &Why| Kind::ALL.into_iter().any(|kind| tally.count(kind, *why) > 0);
+        let whys: Vec<_> = Why::ALL.into_iter().filter(happened).collect();
+        let heads: Vec<_> = whys.iter().map(|why| format!("{:>8}", format!("{why:?}"))).collect();
+        println!("{:14} {:>6} {:>6} {:>6} {}", "", "now", "around", "nobody", heads.join(" "));
         for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
             let regions = sim.populations.regions().unwrap();
             let (now, around, nobody) =
                 (real(&sim, kind), would_be(&sim, regions, kind), would_be(&sim, &nobody, kind));
-            let counts = whys.map(|why| sim.animals.ecology.tally.count(kind, why).to_string()).join(" ");
-            println!("{:14} {now:>6.0} {around:>6.0} {nobody:>6.0} {counts}", kind.name());
+            let counts: Vec<_> = whys.iter().map(|why| format!("{:>8}", tally.count(kind, *why))).collect();
+            println!("{:14} {now:>6.0} {around:>6.0} {nobody:>6.0} {}", kind.name(), counts.join(" "));
+            let was = Kind::ALL.into_iter().position(|k| k == kind).map(|i| first[i]);
+            assert_eq!(Some(since(&sim, kind)), was, "{kind:?}");
         }
     }
 

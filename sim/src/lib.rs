@@ -42,6 +42,7 @@ pub mod crops;
 mod currents;
 mod damage;
 pub mod depths;
+mod detours;
 mod digging;
 mod doze;
 pub mod dragons;
