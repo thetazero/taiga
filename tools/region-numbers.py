@@ -110,10 +110,10 @@ KINDS = [
          eats={"Fungi": 1}),
     dict(name="salamander", goes="Walks", kcal=4000, keeps=0.4, dies=0.002, grows=0.02, flows=1.5,
          starts=5,
-         hunts={"beetle": (1, 0.04), "bat": (0.04, 0.04)}),
+         hunts={"beetle": (1, 0.028), "bat": (0.04, 0.04)}),
     dict(name="cave spider", goes="Walks", kcal=24000, keeps=0.4, dies=0.0008, grows=0.01, flows=1.5,
          starts=2,
-         hunts={"beetle": (1, 0.06), "bat": (0.2, 0.04), "salamander": (0.05, 0.02)}),
+         hunts={"beetle": (1, 0.045), "bat": (0.2, 0.04), "salamander": (0.05, 0.02)}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.

@@ -12,7 +12,7 @@ use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 
 /// Caves are kept apart by having at most one per square cell this wide.
-pub(crate) const CELL: i32 = 128;
+const CELL: i32 = 128;
 /// How far one reaches from its mouth, at most.
 const REACH: i32 = 44;
 /// How many places in a cell are looked at for one.
