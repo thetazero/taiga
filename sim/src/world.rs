@@ -674,6 +674,11 @@ impl World {
         !above.iter().any(|b| b.is_solid() || b.is_open_door())
     }
 
+    /// Whether something over a cell keeps rain out of it.
+    pub(crate) fn is_covered(&self, p: IVec3) -> bool {
+        self.chunks.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|chunk| chunk.rained_on(p.x, p.z) > p.y)
+    }
+
     /// How much of a cell stops the player, from the bottom. What isn't loaded, and
     /// what's below the world, stops them, so they can't fall out of it.
     pub fn standing_height(&self, x: i32, y: i32, z: i32) -> f32 {

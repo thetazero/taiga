@@ -139,6 +139,7 @@ pub mod trapdoors;
 mod trees;
 pub mod turning;
 mod turns;
+mod twigs;
 mod veins;
 pub mod vitals;
 pub mod walker;
@@ -775,7 +776,7 @@ impl Sim {
 
     /// Whether something over a cell keeps rain out of it.
     fn is_covered(&self, p: IVec3) -> bool {
-        self.world.top(p.x, p.z).is_some_and(|top| top > p.y)
+        self.world.is_covered(p)
     }
 
     /// Hurt the player if they just landed too hard.
