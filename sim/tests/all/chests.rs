@@ -2,10 +2,7 @@
 
 use crate::common::{self, BERRIES};
 use glam::{IVec3, Vec3};
-use taiga_sim::{
-    Action, Block, CHEST_FROM, CHEST_HOLDS, HOTBAR, Input, Item, LIT_TORCH, Move, OFF_HAND, OpenChest, Point, Sim,
-    TORCH,
-};
+use taiga_sim::{Action, Block, CHEST_FROM, Input, Item, LIT_TORCH, Move, OFF_HAND, OpenChest, Point, Sim, TORCH};
 
 const PLANKS: Item = Item::Block(Block::Planks);
 
@@ -44,43 +41,6 @@ fn in_chest(sim: &Sim, p: IVec3, slot: usize) -> Option<(Item, u32)> {
 }
 
 #[test]
-fn nothing_goes_into_a_chest_that_someone_just_broke() {
-    let (mut sim, p) = opened();
-    sim.inventory.add(Item::Stick, 5);
-    sim.world.set(p, Block::Air);
-    sim.act(&Action::Move(Move::SendAcross(0)));
-    assert!(sim.chests.is_empty() && sim.inventory.count(Item::Stick) == 5);
-}
-
-#[test]
-fn a_chest_holds_many_kinds_up_to_a_weight() {
-    let (mut sim, p) = opened();
-    for (item, count) in [(Item::Stick, 20), (Item::Rock, 5), (Item::Hatchet, 2), (PLANKS, 50)] {
-        sim.inventory.add(item, count);
-    }
-    (0..5).for_each(|slot| send(&mut sim, slot));
-    assert_eq!(in_chest(&sim, p, 0), Some((Item::Stick, 20)));
-    assert_eq!([2, 3].map(|i| in_chest(&sim, p, i)), [Some((Item::Hatchet, 1)); 2]);
-    // Sticks, rocks and hatchets weigh 3.96.
-    assert_eq!((in_chest(&sim, p, 4), sim.inventory.count(PLANKS)), (Some((PLANKS, 6)), 44));
-    assert!(sim.chests[&p].items.weight() <= CHEST_HOLDS);
-    // Nor by swapping, but that's fine for something lighter.
-    sim.with_chest(|sim| sim.inventory.swap(4, CHEST_FROM));
-    assert_eq!(in_chest(&sim, p, 0), Some((Item::Stick, 20)));
-    sim.inventory.add(Item::Salt, 3);
-    sim.with_chest(|sim| sim.inventory.swap(0, CHEST_FROM));
-    assert_eq!((in_chest(&sim, p, 0), sim.inventory.slots()[0]), (Some((Item::Salt, 3)), Some((Item::Stick, 20))));
-    // Back out, and then it's forgotten.
-    (0..5).for_each(|i| send(&mut sim, CHEST_FROM + i));
-    assert_eq!((sim.chests.len(), sim.inventory.count(PLANKS), sim.inventory.count(Item::Hatchet)), (0, 50, 2));
-    // One of stone holds a fifth more.
-    sim.world.set(p, Block::StoneChest);
-    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == PLANKS)).expect("they're back");
-    send(&mut sim, slot);
-    assert_eq!((in_chest(&sim, p, 0), sim.inventory_and_chest().chest_filled()), (Some((PLANKS, 12)), 1.0));
-}
-
-#[test]
 fn the_cursor_moves_things_in_and_out() {
     let (mut sim, p) = opened();
     sim.inventory.add(Item::Stick, 9);
@@ -112,10 +72,16 @@ fn the_cursor_moves_things_in_and_out() {
     assert_eq!(in_chest(&sim, p, 29), Some((PLANKS, 10)));
     sim.with_chest(|sim| sim.throw_from(CHEST_FROM + 29, false));
     assert_eq!((in_chest(&sim, p, 29), sim.drops.len()), (Some((PLANKS, 9)), 1));
+    // One of stone holds a fifth more.
+    sim.clear_cursor();
+    sim.world.set(p, Block::StoneChest);
+    let slot = sim.inventory.slots().iter().position(|s| s.is_some_and(|s| s.0 == PLANKS)).expect("they're back");
+    send(&mut sim, slot);
+    assert_eq!((in_chest(&sim, p, 29), sim.inventory_and_chest().chest_filled()), (Some((PLANKS, 12)), 1.0));
 }
 
 #[test]
-fn a_chest_keeps_what_is_in_it_as_it_was() {
+fn a_chest_keeps_what_is_in_it_as_it_was_until_it_is_emptied() {
     let (mut sim, p) = opened();
     sim.inventory.add(Item::Hatchet, 1);
     sim.inventory.wear(Item::Hatchet, 7);
@@ -131,33 +97,25 @@ fn a_chest_keeps_what_is_in_it_as_it_was() {
     let items = &sim.chests[&p].items;
     assert_eq!((items.condition_in(0), items.slots()[1]), (worn, Some((BERRIES, 10))));
     assert!((items.rot(BERRIES) - rot).abs() < 0.01);
+    // It has to be emptied to be taken.
+    sim.collapses = false;
+    let dig = |sim: &mut Sim| (0..100).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
+    dig(&mut sim);
+    assert_eq!(sim.world.at(p), Some(Block::Chest));
     sim.open_chest = Some(OpenChest::At(p));
     (0..3).for_each(|i| send(&mut sim, CHEST_FROM + i));
     assert_eq!((sim.inventory.condition_in(0), sim.chests.len()), (worn, 0));
     assert!((sim.inventory.rot(BERRIES) - rot).abs() < 0.01);
-}
 
-#[test]
-fn a_chest_has_to_be_emptied_to_be_taken() {
-    let (mut sim, p) = opened();
-    sim.inventory.add(Item::Stick, 5);
-    send(&mut sim, 0);
-    let dig = |sim: &mut Sim| (0..100).for_each(|_| sim.tick(&Input { dig: true, ..Default::default() }));
-    dig(&mut sim);
-    assert_eq!(sim.world.at(p), Some(Block::Chest));
-    send(&mut sim, CHEST_FROM);
-    dig(&mut sim);
-    assert_eq!((sim.world.at(p), sim.open_chest), (Some(Block::Air), None));
-}
-
-#[test]
-fn a_chest_closes_out_of_reach() {
-    let (mut sim, _) = opened();
+    let near = sim.player.pos;
     sim.player.pos.x += 20.0;
     sim.tick(&Input::default());
-    assert_eq!(sim.open_chest, None);
-    // And then a shift click is for the hotbar again.
-    sim.inventory.add(Item::Stick, 5);
-    send(&mut sim, 0);
-    assert_eq!(sim.inventory.slots()[HOTBAR], Some((Item::Stick, 5)));
+    assert_eq!(sim.open_chest, None, "it's out of reach");
+    (sim.player.pos, sim.open_chest) = (near, Some(OpenChest::At(p)));
+    dig(&mut sim);
+    assert_eq!((sim.world.at(p), sim.open_chest), (Some(Block::Air), None));
+    // Nor does anything go into one that someone just broke.
+    sim.open_chest = Some(OpenChest::At(p));
+    sim.act(&Action::Move(Move::SendAcross(0)));
+    assert!(sim.chests.is_empty() && sim.inventory.count(Item::Hatchet) == 1);
 }

@@ -27,8 +27,7 @@ use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
-use crate::regions::kinds;
-use crate::regions::real::{eats_most, grows_as};
+use crate::regions::real::eats_most;
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
 use crate::songs::{Singer, Sung, Warning};
@@ -1828,12 +1827,7 @@ impl Sim {
                 if random.next() < TICK / time {
                     let plant = self.world.plant_at(p);
                     let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
-                    let food = match animal.kind {
-                        Kind::Beaver if is_tree => kinds::Food::Bark,
-                        _ => grows_as((!is_tree).then_some(plant)),
-                    };
-                    let at = p.as_vec3().xz().into();
-                    let uses = if animal.life.tame { 1.0 } else { self.populations.uses(animal.kind, at, food) };
+                    let uses = if animal.life.tame { 1.0 } else { animal.kind.uses_up() };
                     if self.animals.random.next() < uses {
                         self.world.eat(p, is_tree);
                     }
@@ -2481,9 +2475,9 @@ impl Sim {
             for (kind, at, feeds) in std::mem::take(&mut ecology.ate) {
                 match eats_most(kind) {
                     Some(food) if alone && food.is_seen() => {
-                        let (uses, random) = (self.populations.uses(kind, at, food), &mut self.animals.random);
+                        let random = &mut self.animals.random;
                         let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-                        self.world.graze(pos, food, uses * feeds, || random.next());
+                        self.world.graze(pos, food, kind.uses_up() * feeds, || random.next());
                     }
                     food => self.populations.eaten(kind, at.with_y(0.0), food, feeds),
                 }
@@ -2684,6 +2678,13 @@ mod tests {
                 assert!(two < hurts(Some(weapon)), "{knife:?}, {weapon:?}");
             }
         }
+    }
+
+    #[test]
+    fn metal_hurts_more_than_stone_and_spears_reach_farther() {
+        let [spear, sword] = [Tool::Spear, Tool::Sword].map(|tool| hit_with(Some(Item::Tool(tool, Metal::Copper))));
+        let stone = hit_with(Some(Item::Spear));
+        assert!(spear.0 > stone.0 && spear.1 == stone.1 && spear.1 > sword.1 + 0.5);
     }
 
     #[test]

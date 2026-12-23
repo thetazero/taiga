@@ -438,6 +438,7 @@ mod tests {
     use super::super::kinds::WOLF;
     use super::super::*;
     use super::*;
+    use crate::feeding::plant_kcal;
     use crate::regions::GOOD_LAND;
 
     const GRASS: usize = Food::Grass as usize;
@@ -529,7 +530,8 @@ mod tests {
         let mut world = GOOD_LAND.clone();
         for pos in (0..SIDE / 2).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })) {
             world.load(pos, |_| false);
-            world.read_chunk(pos, [here; FOOD], || [1.0; FOOD]);
+            let all = |share: f32| std::array::from_fn(|food| most(food) * share / plant_kcal(1.0));
+            world.read_chunk(pos, all(here), || all(1.0));
         }
         world.sum_up();
         world.all[0].has[..FOOD].iter_mut().for_each(|has| *has *= there);

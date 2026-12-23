@@ -173,6 +173,7 @@ fn shovels_a_layer_at_a_time() {
     }
     fetch(&mut sim);
     assert_eq!((p.y, depth(&sim, p), sim.inventory.count(Item::Block(Block::Snow1))), (middle.y, before - 1, 1));
+    assert_eq!(sim.inventory.condition(Item::Shovel), Some(1.0), "snow doesn't wear it");
     // And back.
     sim.inventory.select(1);
     sim.tick(&Input { use_held: true, ..Default::default() });

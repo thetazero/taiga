@@ -1,8 +1,14 @@
-//! What the land is like for those that live on it: how well each food source grows in each chunk of the world.
+//! What the land is like for those that live on it: how much of each food source there can be in each chunk of the world.
+//!
+//! Of the food whose plants are really there on loaded land, that's the plants that world generation puts on such land, times
+//! what each is worth: see `forage::borne_on_new_land` and `feeding::plant_kcal`. The rest isn't made of anything that one
+//! could count, so how much of it there is where it's best is up to `FOODS`.
 
 use super::kinds::{FOOD, Food};
-use super::{beside, chunk, pieces};
-use crate::chunk::SIZE;
+use super::{beside, chunk, most, pieces};
+use crate::chunk::{ChunkPos, SIZE};
+use crate::feeding::plant_kcal;
+use crate::forage::{Plant, borne_on_new_land};
 use crate::hash::HashMap;
 use crate::overview::{overview, share};
 use crate::ways::{CHUNKS, Ways};
@@ -15,12 +21,18 @@ use std::sync::atomic::AtomicBool;
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
 /// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
-const FORMAT: u32 = 5;
+const FORMAT: u32 = 6;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
 /// Only one in so many chunks is looked at, each way.
 const EVERY: i32 = 4;
+/// In how many columns, each way, it's looked at which plants grow there.
+const LOOKS: i32 = 4;
+/// The same where all of those are in water, though something can walk there: it's a small island, or a bit of shore.
+const LOOKS_CLOSER: i32 = 16;
+/// Those plants, which are all that are seen but for those in caves.
+const GROW: [Food; 4] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries];
 /// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
 const CAVES: usize = if cfg!(test) { 10 } else { 100 };
 
@@ -31,6 +43,8 @@ struct Spot {
     wooded: f32,
     grassy: bool,
     wet: bool,
+    /// How much of each of `GROW` there is in a chunk of the land here, on average, in what it feeds.
+    plants: [f32; GROW.len()],
 }
 
 /// What takes long to find out about a new world.
@@ -42,9 +56,11 @@ pub(super) struct Survey {
     pub ways: Ways,
     /// From the corner of the world, not its middle, as `overview` has them.
     spots: Vec<Spot>,
-    /// The chunk of each cave's mouth.
-    caves: Vec<u32>,
+    caves: Vec<Cave>,
 }
+
+/// The chunk of a cave's mouth, and how much the fungi in it feed.
+type Cave = (u32, f32);
 
 impl Survey {
     /// `done` is told what was found out.
@@ -57,7 +73,8 @@ impl Survey {
         let n = (CHUNKS / EVERY) as usize;
         let look = |p: glam::IVec2| {
             let lie = generate::glimpse(land.seed, p.x, p.y);
-            Spot { height: lie.height, wooded: lie.wooded, grassy: lie.top.is_grassy(), wet: lie.is_wet() }
+            let plants = plants_around(land.seed, p, &ways);
+            Spot { height: lie.height, wooded: lie.wooded, grassy: lie.top.is_grassy(), wet: lie.is_wet(), plants }
         };
         let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
         done("ground");
@@ -96,6 +113,32 @@ impl Survey {
     }
 }
 
+/// How much of each of `GROW` there is per chunk on the land in the square around a place that stands for it. Where some of that
+/// is water, the rest is like the land.
+fn plants_around(seed: u32, middle: glam::IVec2, ways: &Ways) -> [f32; GROW.len()] {
+    let has_land = || {
+        let at = |i: i32| (2 * i + 1 - EVERY) * SIZE / 2;
+        let mut chunks = (0..EVERY).flat_map(|x| (0..EVERY).map(move |z| (at(x), at(z))));
+        chunks.any(|(x, z)| ways.can_walk(ChunkPos::of_block(middle.x + x, middle.y + z)))
+    };
+    let look = |looks| plants_seen(seed, middle, looks);
+    look(LOOKS).or_else(|| has_land().then(|| look(LOOKS_CLOSER)).flatten()).unwrap_or_default()
+}
+
+/// The same from so many columns each way. It's `None` if all of them are in water.
+fn plants_seen(seed: u32, middle: glam::IVec2, looks: i32) -> Option<[f32; GROW.len()]> {
+    let wide = EVERY * SIZE;
+    let at = |i: i32| (2 * i + 1 - looks) * wide / looks / 2;
+    let columns = (0..looks).flat_map(|x| (0..looks).map(move |z| (at(x), at(z))));
+    let some = columns.filter_map(|(x, z)| borne_on_new_land(seed, middle.x + x, middle.y + z));
+    let (mut all, mut count) = ([0.0; GROW.len()], 0.0);
+    for column in some {
+        all.iter_mut().zip(GROW).for_each(|(sum, food)| *sum += column[food as usize]);
+        count += 1.0;
+    }
+    (count > 0.0).then(|| all.map(|sum| sum * (SIZE * SIZE) as f32 / count))
+}
+
 /// What a few places are like, to know if land is still generated in the same way.
 #[derive(Clone, Serialize, Deserialize)]
 struct Sample {
@@ -113,7 +156,7 @@ impl Sample {
 fn columns_of(land: &Land) -> String {
     let columns = (0..200).map(|i| {
         let [x, z] = [i * 7919, i * 6007].map(|v| (v % (CHUNKS * SIZE)) - CHUNKS * SIZE / 2);
-        (land.seems_deep(x, z), generate::glimpse(land.seed, x, z))
+        (land.seems_deep(x, z), generate::glimpse(land.seed, x, z), borne_on_new_land(land.seed, x, z))
     });
     format!("{:?}", columns.collect::<Vec<_>>())
 }
@@ -123,7 +166,8 @@ fn caves_of(land: &Land) -> String {
     format!("{:?}", share(CAVES, &AtomicBool::new(false), cave).expect("nobody cancels it"))
 }
 
-/// How well each of `FOODS` grows in each chunk, 0 to 1.
+/// How much of each of `FOODS` there can be in each chunk, of what there is where it's best. Of plants that are counted, there
+/// can be more than that.
 pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
     let never = AtomicBool::new(false);
     let ways = &survey.ways;
@@ -132,8 +176,11 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
     let mut joined = vec![false; all];
     let seas = pieces(ways, true, |_, _| true).into_iter().filter(|p| p.len() >= SEA);
     seas.flatten().for_each(|(i, _)| joined[i] = true);
-    let mut caves = vec![0.0; all];
-    survey.caves.iter().for_each(|&i| caves[i as usize] += 1.0);
+    let mut caves = vec![(0.0, 0.0); all];
+    for &(i, fungi) in &survey.caves {
+        let (count, feeds) = &mut caves[i as usize];
+        (*count, *feeds) = (*count + 1.0, *feeds + fungi);
+    }
     let fits = |i: usize| {
         let pos = chunk(i);
         // That starts at the corner of the world, and this at its middle.
@@ -147,16 +194,23 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
         let low = 1.0 - ((lie.height - generate::WATER_LEVEL as f32 - 60.0) / 60.0).clamp(0.0, 0.95);
         let bare = low * if lie.grassy { 1.0 } else { 0.25 };
         let woods = lie.wooded.clamp(0.0, 1.0);
+        let of_most = |food: Food, feeds: f32| plant_kcal(feeds) / most(food as usize);
+        let grown = |food: Food| {
+            let feeds = GROW.iter().position(|grows| *grows == food).map_or(0.0, |i| lie.plants[i]);
+            of_most(food, feeds)
+        };
         Food::ALL.map(|food| match food {
-            Food::Grass | Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
-            Food::Twigs => low * (0.1 + 0.9 * woods),
+            Food::Grass | Food::Twigs | Food::Berries => grown(food),
+            // Only by water that beavers live in.
+            Food::Bark => yes(fresh) * grown(food),
+            Food::Fungi => of_most(food, caves[i].1),
+            Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
             Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
-            Food::Berries | Food::Honey => bare * (0.3 + 0.7 * woods),
+            Food::Honey => bare * (0.3 + 0.7 * woods),
             Food::Roots | Food::Worms => bare,
             Food::Flies => (0.5 * low + yes(fresh)).min(1.0),
-            Food::Bark => yes(fresh) * low * (0.2 + 0.8 * woods),
             Food::ShorePlants => yes(fresh) * low,
-            Food::Fungi | Food::Gnats => caves[i],
+            Food::Gnats => caves[i].0,
             Food::WaterLife => yes(!salty),
             Food::Shrimp => 1.0,
         })
@@ -190,8 +244,7 @@ pub(super) fn joined_to(ways: &Ways, some: impl Fn(usize) -> bool) -> Vec<bool> 
 struct CavesByBasin {
     seed: u32,
     cells: Mutex<HashMap<(i32, i32), Vec<(i32, i32)>>>,
-    /// The chunk of each cave's mouth.
-    found: Mutex<Vec<u32>>,
+    found: Mutex<Vec<Cave>>,
 }
 
 impl CavesByBasin {
@@ -213,32 +266,69 @@ impl CavesByBasin {
     }
 
     /// Look for the others, and return all.
-    fn finish(self) -> Vec<u32> {
+    fn finish(self) -> Vec<Cave> {
         let mut found = self.found.into_inner().unwrap();
         let others = self.cells.into_inner().unwrap().into_values().flatten().collect::<Vec<_>>();
         let others = share(others.len(), &AtomicBool::new(false), |i| cave_in(self.seed, others[i]));
         found.extend(others.expect("nobody cancels it").into_iter().flatten());
         // Always in the same order.
-        found.sort_unstable();
+        found.sort_unstable_by_key(|cave| cave.0);
         found
     }
 }
 
-/// The chunk of the mouth of the cave in a cell.
-fn cave_in(seed: u32, (x, z): (i32, i32)) -> Option<u32> {
-    let mouth = caves::find(seed, x, z)?.mouth;
-    Some(super::index(mouth.x.div_euclid(SIZE), mouth.z.div_euclid(SIZE)) as u32)
+/// The cave in a cell.
+fn cave_in(seed: u32, (x, z): (i32, i32)) -> Option<Cave> {
+    let cave = caves::find(seed, x, z)?;
+    let chunk = super::index(cave.mouth.x.div_euclid(SIZE), cave.mouth.z.div_euclid(SIZE));
+    Some((chunk as u32, cave.fungi_in(seed) * Plant::Fungi.feeds()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Good land for all, where these plants grow.
+    fn fits_with(plants: [f32; GROW.len()], fungi: f32) -> Vec<[f32; FOOD]> {
+        let land = crate::made::world(1, 1).land.clone();
+        let spot = Spot { height: generate::WATER_LEVEL as f32 + 5.0, wooded: 0.5, grassy: true, wet: false, plants };
+        let spots = vec![spot; ((CHUNKS / EVERY) * (CHUNKS / EVERY)) as usize];
+        let ways = Ways::all_land();
+        fits(&Survey { version: VERSION.into(), sample: Sample::of(&land), ways, spots, caves: vec![(7, fungi)] })
+    }
+
+    #[test]
+    fn food_far_away_is_its_plants_times_what_each_is_worth() {
+        let fits = fits_with([300.0, 200.0, 100.0, 18.0], 90.0);
+        let kcal = |chunk: usize, food: Food| fits[chunk][food as usize] * most(food as usize);
+        for (food, feeds) in [(Food::Grass, 300.0), (Food::Twigs, 200.0), (Food::Berries, 18.0), (Food::Fungi, 90.0)] {
+            assert!((kcal(7, food) / plant_kcal(feeds) - 1.0).abs() < 1e-3, "{food:?}");
+        }
+        assert!(kcal(7, Food::Bark) == 0.0 && kcal(8, Food::Fungi) == 0.0, "there's no water, nor another cave");
+    }
+
+    #[test]
+    fn plants_on_small_islands_are_found_where_something_can_walk() {
+        let wide = EVERY * SIZE;
+        let mut squares = (0..3000).map(|i| glam::IVec2::new(i % 60 - 30, i / 60 - 25) * wide);
+        let island = squares.find_map(|at| {
+            let some = plants_seen(1, at, LOOKS).is_none().then(|| plants_seen(1, at, LOOKS_CLOSER)).flatten()?;
+            (some[0] > 0.0).then_some((at, some))
+        });
+        let (at, plants) = island.expect("there's one");
+        let mut ways = Ways::all_land();
+        assert_eq!(plants_around(1, at, &ways), plants);
+        for (x, z) in (-EVERY..EVERY).flat_map(|x| (-EVERY..EVERY).map(move |z| (x, z))) {
+            ways.set(ChunkPos::of_block(at.x + x * SIZE, at.y + z * SIZE), false, true);
+        }
+        assert_eq!(plants_around(1, at, &ways), [0.0; GROW.len()]);
+    }
+
     #[test]
     fn one_that_was_kept_is_only_right_for_the_same_land() {
         let land = crate::made::world(1, 1).land.clone();
         let (version, sample) = (VERSION.to_string(), Sample::of(&land));
-        let survey = Survey { version, sample, ways: Ways::all_land(), spots: Vec::new(), caves: vec![7] };
+        let survey = Survey { version, sample, ways: Ways::all_land(), spots: Vec::new(), caves: vec![(7, 1.0)] };
         let is_right = |survey: &Survey, land: &Land| Survey::from_bytes(&survey.to_bytes(), land).is_some();
         assert!(is_right(&survey, &land));
         assert!(!is_right(&survey, &Land::new(2)));
