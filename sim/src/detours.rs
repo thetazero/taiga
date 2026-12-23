@@ -1,6 +1,6 @@
 //! Which way a herd goes around what's in its way, like a cliff. Animals only see the way for a bit: see `paths`. This
 //! looks over all of the loaded land, but only roughly: from the middle of one square to the next, along the ground. So the
-//! herd still finds its own way between those.
+//! herd still finds its own way between those. As that's a lot of land, it takes many ticks: see `LOOKS`.
 
 use crate::animals::Kind;
 use crate::chunk::ChunkPos;
@@ -13,6 +13,8 @@ use std::collections::BinaryHeap;
 
 /// How wide the squares are, in blocks.
 const SQUARE: i32 = 4;
+/// How many squares a herd looks at in a tick. More would find the way sooner, but one tick mustn't take long.
+const LOOKS: usize = 20;
 /// How many blocks of walking each block of swimming is worth.
 const SWIMS: u32 = 1 + WET / 10;
 
@@ -36,39 +38,82 @@ impl Top {
     }
 }
 
-/// The way from the start to so near a goal, both as blocks from the start, by the middles of the squares on it. If nothing
-/// is known of the ground at the goal, it ends where that begins, as if the rest was straight. None is if there's none.
-fn find(goal: Vec2, near: f32, top: impl Fn(IVec2) -> Option<Top>) -> Option<Vec<IVec2>> {
-    let left = |at: IVec2| ((at * SQUARE).as_vec2().distance(goal)) as u32;
-    let leaves = top(goal.as_ivec2()).is_none();
-    let mut known: HashMap<IVec2, (u32, IVec2)> = HashMap::default();
-    known.insert(IVec2::ZERO, (0, IVec2::ZERO));
-    let mut queue = BinaryHeap::from([(Reverse(left(IVec2::ZERO)), 0, [0, 0])]);
-    while let Some((_, so_far, at)) = queue.pop() {
-        let at = IVec2::from(at);
-        if so_far > known[&at].0 {
-            continue;
-        }
-        let is_out = top(at * SQUARE).is_none();
-        if is_out && !leaves {
-            continue;
-        }
-        if is_out || left(at) <= near.max(SQUARE as f32) as u32 {
-            let before = |at: &IVec2| Some(known[at].1).filter(|from| from != at);
-            let mut way: Vec<_> = std::iter::successors(Some(at), before).map(|at| at * SQUARE).collect();
-            way.reverse();
-            return Some(way);
-        }
-        for side in FLAT_SIDES.map(|side| side.xz()) {
-            let Some(cost) = cost(at * SQUARE, side, &top) else { continue };
-            let (to, cost) = (at + side, so_far + cost);
-            if known.get(&to).is_none_or(|k| cost < k.0) {
-                known.insert(to, (cost, at));
-                queue.push((Reverse(cost + left(to)), cost, to.to_array()));
+/// What came of looking for a way.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Looked {
+    /// It isn't done yet.
+    On,
+    NoWay,
+    /// By these places, from where it starts.
+    Way(Vec<Flat>),
+}
+
+/// Looks for the way on foot from one place to so near another, some of it in each tick. If nothing is known of the ground at
+/// the goal, it ends where that begins, as if the rest was straight.
+#[derive(Clone)]
+pub(crate) struct Search {
+    corner: Flat,
+    /// In blocks from the corner.
+    goal: Vec2,
+    near: f32,
+    /// How far each square is, and from which one that is.
+    known: HashMap<IVec2, (u32, IVec2)>,
+    queue: BinaryHeap<(Reverse<u32>, u32, [i32; 2])>,
+}
+
+impl Search {
+    pub(crate) fn new(from: Flat, to: Flat, near: f32) -> Self {
+        let corner = Flat::from(from.floor());
+        let mut known = HashMap::default();
+        known.insert(IVec2::ZERO, (0, IVec2::ZERO));
+        let queue = BinaryHeap::from([(Reverse(0), 0, [0, 0])]);
+        Self { corner, goal: to - corner, near: near.max(SQUARE as f32), known, queue }
+    }
+
+    /// Look on for a tick.
+    pub(crate) fn go_on(&mut self, world: &World) -> Looked {
+        let corner = self.corner;
+        self.look(LOOKS, |off| {
+            let at = (corner + off.as_vec2()).floor().as_ivec2();
+            Top::of(world.chunk(ChunkPos::of_block(at.x, at.y))?.under_sky(at.x, at.y))
+        })
+    }
+
+    /// Look at so many more squares.
+    fn look(&mut self, squares: usize, top: impl Fn(IVec2) -> Option<Top>) -> Looked {
+        let goal = self.goal;
+        let left = |at: IVec2| (at * SQUARE).as_vec2().distance(goal) as u32;
+        let leaves = top(goal.as_ivec2()).is_none();
+        for _ in 0..squares {
+            let Some((_, so_far, at)) = self.queue.pop() else { return Looked::NoWay };
+            let at = IVec2::from(at);
+            let is_out = top(at * SQUARE).is_none();
+            if so_far > self.known[&at].0 || is_out && !leaves {
+                continue;
+            }
+            if is_out || left(at) <= self.near as u32 {
+                return Looked::Way(self.way_to(at));
+            }
+            for side in FLAT_SIDES.map(|side| side.xz()) {
+                let Some(cost) = cost(at * SQUARE, side, &top) else { continue };
+                let (to, cost) = (at + side, so_far + cost);
+                if self.known.get(&to).is_none_or(|k| cost < k.0) {
+                    self.known.insert(to, (cost, at));
+                    self.queue.push((Reverse(cost + left(to)), cost, to.to_array()));
+                }
             }
         }
+        Looked::On
     }
-    None
+
+    /// The way from the start to a square, by the middles of those on it.
+    fn way_to(&self, at: IVec2) -> Vec<Flat> {
+        let before = |at: &IVec2| Some(self.known[at].1).filter(|from| from != at);
+        let place = |at: IVec2| self.corner + ((at * SQUARE).as_vec2() + 0.5);
+        let mut way: Vec<_> = std::iter::successors(Some(at), before).map(place).collect();
+        way.reverse();
+        way
+    }
 }
 
 /// What it takes to get from the middle of a square to the next, if one can.
@@ -87,23 +132,30 @@ fn cost(from: IVec2, side: IVec2, top: impl Fn(IVec2) -> Option<Top>) -> Option<
     Some(cost)
 }
 
-impl World {
-    /// The way on foot from one place to so near another, or to where it leaves loaded land.
-    pub(crate) fn way_around(&self, from: Flat, to: Flat, near: f32) -> Option<Vec<Flat>> {
-        let corner = Flat::from(from.floor());
-        let top = |off: IVec2| {
-            let at = (corner + off.as_vec2()).floor().as_ivec2();
-            let (x, z) = (at.x, at.y);
-            Top::of(self.chunk(ChunkPos::of_block(x, z))?.under_sky(x, z))
-        };
-        let way = find(to - corner, near, top)?;
-        Some(way.into_iter().map(|off| corner + (off.as_vec2() + 0.5)).collect())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The way to a goal, in blocks from the start.
+    fn find(goal: Vec2, near: f32, top: impl Fn(IVec2) -> Option<Top>) -> Option<Vec<IVec2>> {
+        let mut search = Search::new(Flat::default(), goal.into(), near);
+        match search.look(usize::MAX, top) {
+            Looked::Way(way) => Some(way.into_iter().map(|at| (at - Flat::default()).floor().as_ivec2()).collect()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn it_finds_the_same_a_bit_at_a_time() {
+        let look = |squares: usize| {
+            let mut search = Search::new(Flat::default(), Vec2::new(48.0, 0.0).into(), 0.0);
+            let looked = std::iter::repeat_with(|| search.look(squares, field(9)));
+            let mut looked = looked.enumerate().skip_while(|(_, looked)| *looked == Looked::On);
+            looked.next().unwrap()
+        };
+        let ((once, all), (often, bits)) = (look(usize::MAX), look(20));
+        assert!(once == 0 && often > 5 && all == bits && matches!(all, Looked::Way(_)), "{often}");
+    }
 
     /// Level ground 60 blocks around, with a cliff this high across the way, but for a gap at one end.
     fn field(cliff: i32) -> impl Fn(IVec2) -> Option<Top> {
