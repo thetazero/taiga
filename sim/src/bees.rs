@@ -7,6 +7,7 @@
 
 use crate::FLAT_SIDES;
 use crate::climate::{self, Season, WINTER, withers};
+use crate::damage::Damage;
 use crate::fires::Fire;
 use crate::flowers::{self, bloom};
 use crate::food::Batch;
@@ -290,7 +291,7 @@ impl Sim {
             let stung = stinging.iter().any(|hive| hive.distance(player) < FOLLOW);
             // Nor do they follow anyone under water.
             if stung && !sim.world.is_in_water(sim.player.eye(1.0)) {
-                sim.hurt_player(STING, STUNG);
+                sim.damage_player(Damage::Physical, STING, STUNG);
                 sim.make_noise(Sound::Buzz, player);
             }
         });

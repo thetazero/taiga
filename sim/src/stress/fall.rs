@@ -3,6 +3,7 @@
 use crate::animals::Animal;
 use crate::body::Body;
 use crate::chunk::{ChunkPos, HEIGHT};
+use crate::damage::Damage;
 use crate::food::Batch;
 use crate::item::Item;
 use crate::player::{self, GRAVITY};
@@ -211,7 +212,7 @@ impl Sim {
             }
         }
         for (id, hurts) in hit_players {
-            self.as_player(id, |sim| sim.hit_player(hurts, CRUSHED));
+            self.as_player(id, |sim| sim.damage_player(Damage::Physical, hurts, CRUSHED));
         }
         for falling in landed {
             self.land_block(falling);

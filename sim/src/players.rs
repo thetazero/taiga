@@ -586,6 +586,7 @@ pub(crate) fn chunks_from(centers: &[ChunkPos], pos: ChunkPos) -> i32 {
 mod tests {
     use super::*;
     use crate::animals::{Animal, Kind};
+    use crate::damage::Damage;
     use crate::{Block, DAY, Item, made};
 
     const FRIEND: PlayerId = PlayerId(5);
@@ -652,7 +653,7 @@ mod tests {
     #[test]
     fn one_dies_and_the_others_go_on() {
         let mut sim = two(3.0);
-        friend(&mut sim, |sim| sim.hurt_player(1000.0, vitals::FELL));
+        friend(&mut sim, |sim| sim.damage_player(Damage::Pure, 1000.0, vitals::FELL));
         ticks(&mut sim, 30);
         assert_eq!(friend(&mut sim, |sim| sim.death), Some(vitals::FELL));
         assert!(sim.death.is_none() && sim.those_up().count() == 1);
@@ -726,7 +727,7 @@ mod tests {
         }
         assert!(sim.vitals.health > 99.0);
         // Once they're dead, it's the other's turn.
-        friend(&mut sim, |sim| sim.hurt_player(1000.0, vitals::FROZE));
+        friend(&mut sim, |sim| sim.damage_player(Damage::Pure, 1000.0, vitals::FROZE));
         ticks(&mut sim, 1200);
         assert!(sim.vitals.health < 99.0);
     }
@@ -808,7 +809,7 @@ mod tests {
             let mut sim = two(3.0);
             sim.part(FRIEND);
             sim.goes_on = goes_on;
-            sim.hurt_player(1000.0, vitals::FELL);
+            sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
             ticks(&mut sim, 5);
             let time = sim.time;
             ticks(&mut sim, 5);
@@ -851,7 +852,7 @@ mod tests {
         assert!(!sim.is_occupied(eye, Block::Planks) && sim.is_occupied(body, Block::Planks));
         friend(&mut sim, |sim| {
             sim.player.spectate();
-            sim.hurt_player(1000.0, vitals::FELL);
+            sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
         });
         ticks(&mut sim, 1);
         assert!(!sim.someone_overlaps(body));
@@ -866,7 +867,7 @@ mod tests {
         (sim.sleds[0].rider, sim.sleds[1].pulled) = (Some(FRIEND), Some(Puller::Player(FRIEND)));
         friend(&mut sim, |sim| {
             (sim.player.seated, sim.player.aboard) = (true, true);
-            sim.hurt_player(1000.0, vitals::FELL);
+            sim.damage_player(Damage::Pure, 1000.0, vitals::FELL);
             sim.live(false);
             assert!(sim.death.is_some() && !sim.player.seated && !sim.player.aboard);
         });
