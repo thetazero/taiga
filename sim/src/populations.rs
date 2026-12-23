@@ -394,7 +394,8 @@ impl Sim {
                 fresh.insert(pos);
             } else if let Some(was) = was {
                 if regions.is_read(pos) {
-                    regions.read_chunk(pos, self.world.standing_in(pos, &was), Default::default);
+                    let world = &self.world;
+                    regions.read_chunk(pos, world.standing_in(pos, &was), || world.borne_in(pos, &was));
                 }
                 regions.unload(pos, []);
             }
