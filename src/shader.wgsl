@@ -19,8 +19,8 @@ struct Globals {
     outdoors: f32,
     // The color of daylight now, and how thick the snow or rain in the air is.
     daylight: vec4f,
-    // How far along ripples are, in seconds, in x; how much of their leaves birches and larches have dropped in y,
-    // and the texture that does in z, with bare twigs after it; how far up and down hands are seen, as a tangent, in w.
+    // How far along ripples are, in seconds, in x; how much of their leaves birches and larches far away, and saplings, have
+    // dropped in y; the texture of the leaves of larches in z; how far up and down hands are seen, as a tangent, in w.
     ripples_and_leaves: vec4f,
     // The block that's being broken, and how far along that is, 0 to 1.
     breaking: vec4f,
@@ -32,7 +32,7 @@ struct Globals {
     // How clearly the player's breath shows, in x, and how far along it is, in y;
     // how thick the smoke is where the eye is, and how much firelight there is, 0 to 1, in z and w.
     breath: vec4f,
-    // How much leaves have turned, 0 to 1, in x; the texture that does in y; whether it rains or snows anywhere in
+    // How much leaves have turned, 0 to 1, in x; the texture of those of birches in y; whether it rains or snows anywhere in
     // `weather` in z; how cloudy it is here in w.
     season: vec4f,
     // Where `weather` starts along x and z, and how far clouds have drifted along them, in blocks.
@@ -1082,10 +1082,7 @@ fn turned(rgb: vec3f) -> vec3f {
 @fragment
 fn solid_fragment(in: BlockVertex) -> Sampled {
     let normal = normal_of(in.from_eye);
-    let larch = u32(globals.ripples_and_leaves.z);
-    let sheds = in.layer == larch || in.layer == u32(globals.season.y);
-    let fell = sheds && hash(floor(in.uv * 16.0) + 0.5) < globals.ripples_and_leaves.y;
-    let color = textureSample(textures, texture_sampler, in.uv, select(in.layer, larch + 1u, fell));
+    let color = textureSample(textures, texture_sampler, in.uv, in.layer);
     let broken = break_apart(in, normal);
     let samples = near_samples(in.clip, in.from_eye, 0.0);
     if color.a < 0.5 || broken == 0.0 || samples == 0u {
@@ -1099,7 +1096,7 @@ fn solid_fragment(in: BlockVertex) -> Sampled {
         }
         rgb = turned(rgb);
     }
-    if sheds && !fell {
+    if in.layer == u32(globals.ripples_and_leaves.z) || in.layer == u32(globals.season.y) {
         rgb = turned(rgb);
     }
     let spring = in.layer - globals.breaking_layers.z;

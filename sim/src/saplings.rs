@@ -594,7 +594,9 @@ impl World {
         let (old, new) = (from.blocks(self.land.tree_seed()), to.blocks(self.land.tree_seed()));
         // Not the leaves of those around it.
         let others = self.trees_blocks_around(x, z);
-        let is_own = |world: &World, p: &IVec3, block: &Block| world.at(*p) == Some(*block) && !others.contains(p);
+        let is_own = |world: &World, p: &IVec3, block: &Block| {
+            world.at(*p).map(Block::in_leaf) == Some(*block) && !others.contains(p)
+        };
         let own: Vec<_> = old.iter().filter(|(p, b)| is_own(self, p, b)).map(|(p, _)| *p).collect();
         self.add_growing(to);
         for &p in own.iter().filter(|p| !new.contains_key(p)) {
@@ -618,6 +620,7 @@ impl World {
     /// Change a block because a tree grew.
     fn grow_block(&mut self, p: IVec3, block: Block) {
         let Some(old) = self.at(p) else { return };
+        let block = self.in_season(p, block);
         match old.snow() {
             Some((layers, _)) if old.is_thin_snow() && block.stands_in_snow() => self.bury(p, layers),
             _ if !block.stands_in_snow() => self.bury(p, 0),

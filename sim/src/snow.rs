@@ -243,8 +243,7 @@ pub(crate) fn lets_snow_by(block: Block) -> bool {
 }
 
 fn find_lets_snow_by(block: Block) -> bool {
-    // Birches and larches are bare by the time there's much of it.
-    (matches!(block, Block::Air | Block::Sticks) || block.is_shed() || block.is_tall_grass() || block.stands_in_snow())
+    (matches!(block, Block::Air | Block::Sticks) || block.is_twigs() || block.is_tall_grass() || block.stands_in_snow())
         && !block.has_step()
 }
 
@@ -324,7 +323,7 @@ impl World {
     fn carries_snow(&self, p: IVec3) -> bool {
         match (self.snow_at(p), self.at(p)) {
             (Some((layers, _)), _) => layers == 8,
-            (None, Some(block)) => block.is_ice() || (block.is_solid() && !block.stands_in_snow()),
+            (None, Some(block)) => block.is_ice() || (block.is_solid() && !block.stands_in_snow() && !block.is_twigs()),
             (None, None) => true,
         }
     }
@@ -935,7 +934,7 @@ impl World {
         let wall = |p: IVec3| {
             self.at(p).is_some_and(|b| {
                 // An open gate too: drifts don't depend on whether it's open when they're added to, or melt.
-                (b.is_solid() && !b.is_snow() && !b.is_dug_out() && !b.is_shed()) || b.in_spruce() == Block::OpenGate
+                (b.is_solid() && !b.is_snow() && !b.is_dug_out() && !b.is_twigs()) || b.in_spruce() == Block::OpenGate
             })
         };
         // The wind goes around what's only a block wide.
