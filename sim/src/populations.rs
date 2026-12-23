@@ -1187,4 +1187,123 @@ mod tests {
             }
         }
     }
+
+    /// #1040, only to find out.
+    #[test]
+    #[ignore = "it's a probe"]
+    fn probe_moss() {
+        use crate::Block::{self, *};
+        use std::collections::{BTreeMap, HashMap as Map};
+        const KINDS: [Block; 4] = [Moss, Lichen, SandyLichen, BogMoss];
+        let env = |name: &str| std::env::var(name).ok();
+        let num = |name: &str, or: f64| env(name).and_then(|v| v.parse().ok()).unwrap_or(or);
+        let radius = num("RADIUS", 6.0) as i32;
+        let mode = env("MODE").unwrap_or("stay".into());
+        let mut sim = match env("WORLD") {
+            Some(path) => {
+                let path = std::path::PathBuf::from(path);
+                let mut sim = crate::worlds::read(&path, radius).unwrap();
+                let regions = Regions::on(&sim.world.land.clone(), &Regions::beside(&path), |_| ());
+                sim.populations.set(regions, &sim.world.chunks);
+                sim
+            }
+            None => {
+                let mut sim = Sim::new(num("SEED", 1.0) as u32, radius);
+                sim.populations.set(Regions::new(&sim.world.land), &sim.world.chunks);
+                sim
+            }
+        };
+        sim.goes_on = true;
+        let x = sim.player.pos.x.raw() + num("DX", 0.0) as f32;
+        sim.player.pos.z = (sim.player.pos.z.raw() + num("DZ", 0.0) as f32).into();
+        let show = |sim: &Sim, what: &str| {
+            let mut cells: Map<(i32, i32), (i32, Block, Block)> = Map::default();
+            let mut chunks = 0;
+            for pos in sim.world.chunks.loaded().filter(|p| sim.world.is_snowed(**p)) {
+                chunks += 1;
+                for (cx, cz) in pos.columns() {
+                    let (y, top) = sim.world.land.terrain.top(cx, cz);
+                    if KINDS.contains(&top) {
+                        cells.insert((cx, cz), (y, top, sim.world.at(glam::IVec3::new(cx, y, cz)).unwrap_or_default()));
+                    }
+                }
+            }
+            println!("day {:7.2} {what:12} chunks {chunks}", sim.time / DAY);
+            for kind in KINDS {
+                let of: Vec<_> = cells.iter().filter(|(_, c)| c.1 == kind).map(|(p, c)| (*p, *c)).collect();
+                if of.is_empty() { continue }
+                let there = of.iter().filter(|(_, c)| c.2 == kind).count();
+                let bare = of.iter().filter(|(_, c)| Some(c.2) == kind.when_grazed()).count();
+                let mut other: BTreeMap<String, u32> = BTreeMap::new();
+                for (_, c) in of.iter().filter(|(_, c)| c.2 != kind && Some(c.2) != kind.when_grazed()) {
+                    *other.entry(format!("{:?}", c.2)).or_default() += 1;
+                }
+                // Patches, by what can spread, and those with none left.
+                let mut seen = std::collections::HashSet::new();
+                let (mut patches, mut dead, mut dead_cells, mut largest) = (0, 0, 0, 0);
+                let live = |c: &(i32, Block, Block)| c.2 == kind || Some(c.2) == kind.when_grazed();
+                for (p, c) in of.iter().filter(|(_, c)| live(c)) {
+                    if !seen.insert(*p) { continue }
+                    let (mut todo, mut size, mut alive) = (vec![(*p, *c)], 0, 0);
+                    while let Some((q, c)) = todo.pop() {
+                        size += 1;
+                        alive += usize::from(c.2 == kind);
+                        for (dx, dz) in (-1..=1).flat_map(|a| (-1..=1).map(move |b| (a, b))) {
+                            let r = (q.0 + dx, q.1 + dz);
+                            if let Some(n) = cells.get(&r).filter(|n| n.1 == kind && live(n) && (n.0 - c.0).abs() <= 1)
+                                && seen.insert(r)
+                            {
+                                todo.push((r, *n));
+                            }
+                        }
+                    }
+                    patches += 1;
+                    if alive == 0 { dead += 1; dead_cells += size; largest = largest.max(size); }
+                }
+                let share = |n: usize| 100.0 * n as f32 / of.len() as f32;
+                println!("  {:12} natural {:6} there {:6.2}% bare {:6.2}% for good {:6.3}% patches {patches} dead {dead} largest {largest} other {other:?}",
+                    format!("{kind:?}"), of.len(), share(there), share(bare), share(dead_cells));
+            }
+            let shares: Vec<_> = sim.world.forage.shares.values().map(|s| s.0[2]).collect();
+            let n = shares.len().max(1) as f32;
+            println!("  eaten far away: mean {:.2} most {:.2}", shares.iter().sum::<f32>() / n, shares.iter().fold(0.0f32, |a, b| a.max(*b)));
+        };
+        let start = std::time::Instant::now();
+        go(&mut sim, x);
+        show(&sim, "start");
+        let (years, every) = (num("YEARS", 1.0), num("EVERY", 6.0));
+        // The day of the year of each visit.
+        let visit = num("VISIT", 20.0);
+        for _ in 0..(years * 24.0 / every) as u32 {
+            if mode == "stay" {
+                sim.live_alone(every);
+            } else if mode == "tick" {
+                for _ in 0..(every * DAY * f64::from(crate::TICK_RATE)) as u32 {
+                    sim.vitals = Default::default();
+                    sim.tick(&Input::default());
+                }
+            } else {
+                go(&mut sim, x + 3000.0);
+                let now = sim.time / DAY;
+                let next = ((now - visit) / 24.0).floor() * 24.0 + 24.0 + visit;
+                sim.live_alone(next - now);
+                // As when they walk there: what was eaten is known before it loads.
+                let mut to = sim.player.pos;
+                to.x = x.into();
+                let soon = sim.populations.shares(&Crowd(vec![to.xz()]), radius);
+                sim.world.forage.shares = soon;
+                go(&mut sim, x);
+                show(&sim, "back");
+                sim.live_alone(1.0);
+            }
+            show(&sim, &format!("{:.0}s", start.elapsed().as_secs_f32()));
+        }
+        for _ in 0..(num("AFTER", 0.0) * 4.0) as u32 {
+            for _ in 0..(6.0 * DAY * f64::from(crate::TICK_RATE)) as u32 {
+                sim.vitals = Default::default();
+                sim.tick(&Input::default());
+            }
+            show(&sim, "stayed");
+        }
+    }
 }

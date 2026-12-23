@@ -330,7 +330,8 @@ impl World {
             return None;
         }
         let free = above == Block::Air || (above.is_plant() && above.snowy_grass().is_none());
-        if !free || self.buried(p + IVec3::Y) > 0 {
+        let old_snow = above.lying_snow().is_some_and(|(_, packed)| !packed) && std::env::var("THROUGH").is_ok();
+        if !old_snow && (!free || self.buried(p + IVec3::Y) > 0) {
             return None;
         }
         let around = (0..27).map(|i| p + IVec3::new(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1));
