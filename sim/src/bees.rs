@@ -405,6 +405,10 @@ impl Sim {
         let p = hive.place;
         let (Some(block), Some(trunk)) = (self.world.at(p), self.world.at(p + hive.side)) else {
             hive.shown = false;
+            if !hive.is_built() {
+                // As far as the numbers know. The last that were seen may have been those of a winter.
+                hive.flowers = ENOUGH;
+            }
             return;
         };
         if hive.gone {
@@ -691,6 +695,17 @@ mod tests {
         assert!(!nest(0.6 * NEST_COMBS).does_well() && nest(0.7 * NEST_COMBS).does_well());
         let built = |honey: f32| Hive { honey, ..Hive::built(IVec3::ZERO) };
         assert!(!built(1.9).does_well() && built(2.0).does_well());
+    }
+
+    #[test]
+    fn a_nest_left_in_winter_makes_honey_again_in_summer() {
+        let mut sim = made::sim(1, 1);
+        // A day in summer without rain.
+        (sim.time, sim.forced_weather) = (1.5 * DAY, crate::Forced::named("clear"));
+        let far = sim.player.pos.floor().as_ivec3() + IVec3::X * 2000;
+        sim.hives = vec![Hive { flowers: 0.0, ..Hive::new(far, IVec3::X, 5.0) }];
+        (0..2).for_each(|_| sim.live_bees(60.0));
+        assert!(sim.hives[0].honey > 5.0, "{}", sim.hives[0].honey);
     }
 
     #[test]
