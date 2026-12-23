@@ -13,10 +13,10 @@ use crate::young::Life;
 use crate::{Berry, Block, Bush, Item};
 
 /// How much hay feeds, and grain, which is like the straw it grew on.
-const HAY: f32 = 1.5;
+const HAY: f32 = 0.9;
 /// Grass, reeds, moss, lichen, and the leaves of crops that aren't ripe. Two pieces of hay are cut from grown grass.
 const LEAVES: f32 = 2.0 * HAY;
-const BIRCH_BARK: f32 = 4.5;
+const BIRCH_BARK: f32 = 13.5;
 /// The bark and twigs of a tree.
 pub(crate) const TREE: f32 = BARK as f32 * BIRCH_BARK;
 
