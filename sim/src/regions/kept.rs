@@ -8,6 +8,7 @@ use super::reading::seen_in;
 use super::{CHUNKS, Regions};
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 /// Which of some that have names each of those is that a save has.
 fn known<T>(saved: &[Cow<'static, str>], all: &[T], name: impl Fn(&T) -> &'static str) -> Vec<Option<usize>> {
@@ -158,13 +159,16 @@ impl Regions {
                 region.set_count(kind, all);
             }
         }
-        // An older one counted those in caves with the land over them. All caves are as in a new world then, but for those that
-        // are real.
+        // An older one counted those in caves with the land over them. All caves are as in a new world then, but for their part
+        // that's loaded: those there are real.
         if !saved.regions.iter().any(|r| r.cave) {
-            for &i in &saved.real {
-                if let Some(cave) = self.region_of(Layer::Caves, (i as usize, 0)) {
-                    self.all[cave].has[FOOD..].fill(0.0);
-                }
+            let mut real: BTreeMap<usize, u32> = BTreeMap::new();
+            let caves = saved.real.iter().filter_map(|&i| self.region_of(Layer::Caves, (i as usize, 0)));
+            caves.for_each(|cave| *real.entry(cave).or_default() += 1);
+            for (cave, chunks) in real {
+                let cave = &mut self.all[cave];
+                let out = 1.0 - chunks as f32 / cave.size as f32;
+                cave.has[FOOD..].iter_mut().for_each(|count| *count *= out);
             }
         }
         self.real = saved.real.iter().map(|&i| i as usize).filter(|i| *i < self.fits.len()).collect();
@@ -232,7 +236,7 @@ mod tests {
         };
         let mut world = GOOD_LAND.clone();
         set(&mut world, [5.0, 2.0]);
-        CAVES[0].iter().for_each(|&i| _ = world.load(super::super::chunk(i), |_| false));
+        CAVES[0][..2].iter().for_each(|&i| _ = world.load(super::super::chunk(i), |_| false));
         let mut saved = world.saved();
         drop(world);
         let mut new = GOOD_LAND.clone();
@@ -242,7 +246,7 @@ mod tests {
         set(&mut new, [9.0, 9.0]);
         saved.regions.retain(|region| !region.cave);
         new.restore(&saved);
-        assert_eq!(caves(&new), [0.0, 9.0], "those in the first are real");
+        assert!((caves(&new)[0] - 3.0).abs() < 1e-3 && caves(&new)[1] == 9.0, "two thirds of the first are loaded");
     }
 
     #[test]

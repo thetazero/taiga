@@ -9,7 +9,7 @@ use super::{beside, chunk, most, pieces};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::feeding::plant_kcal;
 use crate::forage::{Plant, borne_on_new_land};
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::overview::{overview, share};
 use crate::ways::{CHUNKS, Ways};
 use crate::{Land, caves, depths, generate, lakes, torus};
@@ -22,7 +22,7 @@ use std::sync::atomic::AtomicBool;
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
 /// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
-const FORMAT: u32 = 8;
+const FORMAT: u32 = 9;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
@@ -66,18 +66,24 @@ pub(super) struct Survey {
 pub(super) struct Cave {
     /// The chunks that it reaches, its mouth's first, and how much the fungi in each feed.
     reaches: Vec<(u32, f32)>,
-    /// How many cave spiders the nests in it are for, if it goes on far down.
-    pub spiders: u32,
+    /// The chunks of the nests of cave spiders in it, if it goes on far down, and how many each is for.
+    pub nests: Vec<(u32, u32)>,
 }
 
 impl Cave {
     pub fn mouth(&self) -> usize {
         self.reaches[0].0 as usize
     }
+}
 
-    pub fn chunks(&self) -> Vec<usize> {
-        self.reaches.iter().map(|reach| reach.0 as usize).collect()
-    }
+/// The chunks of each cave. One with a nest is only part of the cave that the nest is in, or its spiders would be in another.
+pub(super) fn chunks_of(caves: &[Cave]) -> Vec<Vec<usize>> {
+    let nests: HashSet<u32> = caves.iter().flat_map(|cave| &cave.nests).map(|nest| nest.0).collect();
+    let its = |cave: &Cave| {
+        let is_its = |i: &u32| !nests.contains(i) || cave.nests.iter().any(|nest| nest.0 == *i);
+        cave.reaches.iter().map(|reach| reach.0).filter(is_its).map(|i| i as usize).collect()
+    };
+    caves.iter().map(its).collect()
 }
 
 impl Survey {
@@ -311,7 +317,7 @@ fn cave_in(seed: u32, (x, z): (i32, i32)) -> Option<Cave> {
     let first = (mouth, fungi.remove(&mouth).unwrap_or(0.0));
     let reaches = std::iter::once(first).chain(fungi).map(|(i, count)| (i, count * Plant::Fungi.feeds())).collect();
     let nests = deep.iter().flat_map(|system| &system.nests);
-    Some(Cave { reaches, spiders: nests.map(|nest| nest.spiders).sum() })
+    Some(Cave { reaches, nests: nests.map(|nest| (chunk(nest.at.x, nest.at.z), nest.spiders)).collect() })
 }
 
 #[cfg(test)]
@@ -319,7 +325,7 @@ mod tests {
     use super::*;
 
     fn one_chunk(i: u32, fungi: f32) -> Cave {
-        Cave { reaches: vec![(i, fungi)], spiders: 0 }
+        Cave { reaches: vec![(i, fungi)], nests: Vec::new() }
     }
 
     /// Good land for all, where these plants grow.
@@ -345,6 +351,13 @@ mod tests {
             assert!((kcal(7, food) / plant_kcal(feeds) - 1.0).abs() < 1e-3, "{food:?}");
         }
         assert!(kcal(7, Food::Bark) == 0.0 && kcal(8, Food::Fungi) == 0.0, "there's no water, nor another cave");
+    }
+
+    #[test]
+    fn a_chunk_with_a_nest_is_part_of_the_cave_that_its_in() {
+        let deep = Cave { reaches: vec![(1, 0.0), (2, 0.0), (3, 0.0)], nests: vec![(3, 4)] };
+        let over_it = Cave { reaches: vec![(3, 0.0), (2, 0.0)], nests: Vec::new() };
+        assert_eq!(chunks_of(&[over_it, deep]), [vec![2], vec![1, 2, 3]]);
     }
 
     #[test]

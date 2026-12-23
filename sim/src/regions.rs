@@ -275,7 +275,7 @@ impl Regions {
     /// Those of a new world that's like this.
     fn settled(seed: u32, survey: lie::Survey) -> Self {
         let (fits, big) = (lie::fits(&survey), lie::big_waters(&survey));
-        let mut regions = Self::with_caves(survey.ways, fits, survey.caves.iter().map(lie::Cave::chunks).collect());
+        let mut regions = Self::with_caves(survey.ways, fits, lie::chunks_of(&survey.caves));
         (regions.random, regions.seed) = (Random(seed.wrapping_mul(0x9E37_79B9)), seed);
         regions.frost = Arc::new(frost::Frost::of(seed, &regions.grows));
         let grows: Vec<f32> = regions.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect();
@@ -284,7 +284,7 @@ impl Regions {
             region.has[..FOOD].iter_mut().for_each(|food| *food *= LEFT_OVER);
         }
         regions.keep_salmon_in(&big);
-        regions.fill_nests(survey.caves.iter().map(|cave| (cave.chunks(), cave.spiders)));
+        regions.fill_nests(survey.caves.iter().flat_map(|cave| &cave.nests));
         regions.add_herds();
         regions
     }
@@ -298,15 +298,13 @@ impl Regions {
         self.all.iter_mut().zip(has).filter(|(_, has)| !has).for_each(|(region, _)| region.set_count(SALMON, 0.0));
     }
 
-    /// In a new world, there are as many cave spiders in the caves with these chunks as their nests are for. They never get to
-    /// others.
-    fn fill_nests(&mut self, caves: impl Iterator<Item = (Vec<usize>, u32)>) {
+    /// In a new world, there are as many cave spiders as the nests in these chunks are for. They never get to other caves.
+    fn fill_nests<'a>(&mut self, nests: impl Iterator<Item = &'a (u32, u32)>) {
         self.all.iter_mut().for_each(|region| region.set_count(CAVE_SPIDER, 0.0));
-        for (chunks, spiders) in caves.filter(|cave| cave.1 > 0) {
-            // Another may have some of its chunks.
-            let its = chunks.iter().map(|&i| self.of_chunk[Layer::Caves as usize][i] as usize);
-            if let Some(region) = its.max_by_key(|&region| self.all[region].size) {
-                self.all[region].set_count(CAVE_SPIDER, spiders as f32);
+        for &(i, spiders) in nests {
+            if let Some(cave) = self.region_of(Layer::Caves, (i as usize, 0)) {
+                let all = self.all[cave].count(CAVE_SPIDER) + spiders as f32;
+                self.all[cave].set_count(CAVE_SPIDER, all);
             }
         }
     }
@@ -1147,7 +1145,7 @@ mod tests {
         let mut world = Regions::with_caves(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize], caves);
         let size = |i: usize| world.all[world.region_of(Layer::Caves, (i, 0)).unwrap()].size;
         assert_eq!([1, 2, 3].map(size), [2, 2, 1]);
-        world.fill_nests([(vec![3, 1, 2], 7), (vec![3], 0)].into_iter());
+        world.fill_nests([(1, 3), (2, 4)].iter());
         let spiders = |i: usize| world.all[world.region_of(Layer::Caves, (i, 0)).unwrap()].count(CAVE_SPIDER);
         assert_eq!([1, 3].map(spiders), [7.0, 0.0]);
     }
