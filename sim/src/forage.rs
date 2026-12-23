@@ -15,7 +15,7 @@ use crate::places::{PlaceSet, same};
 use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::grows_as;
 use crate::torus::near;
-use crate::{Block, Point, World, caves, grass};
+use crate::{Block, Bush, Point, World, caves, grass};
 use glam::IVec3;
 use std::borrow::Cow;
 
@@ -112,7 +112,7 @@ pub(crate) struct Forage {
     trees: HashMap<ChunkPos, Vec<Growth>>,
     /// Trees without bark. Kept like `World::buried`.
     pub stripped: ByChunk<PlaceSet<IVec3>>,
-    /// Bushes under roofs that let daylight through.
+    /// Bushes under roofs.
     pub roofed: HashMap<ChunkPos, Vec<IVec3>>,
 }
 
@@ -180,8 +180,11 @@ fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut 
     let is_plant = |b: Block| b.is_browsed() || b.is_bush() || b.is_plant();
     let y = if y > 0 && is_plant(column[y]) { y - 1 } else { y };
     let (on, over) = (column[y], column.get(y + 1).copied().unwrap_or(Block::Air));
-    if let Some((berry, _)) = over.bush() {
-        all[grows_as(Some(Plant::Berries)) as usize] += berry.bush(true).worth();
+    if let Some((berry, bush)) = over.bush() {
+        // Young ones don't bear any yet, nor do those in deep shade.
+        if matches!(bush, Bush::Bare | Bush::Ripe) {
+            add_plants(all, [(Plant::Berries, berry.bush(Bush::Ripe).worth())], 1.0);
+        }
         return;
     }
     let shaded = column[y + 1..].iter().any(|b| b.is_leaves());
@@ -319,11 +322,7 @@ impl World {
     pub(crate) fn find_plants(&mut self, pos: ChunkPos) {
         let Some(chunk) = self.chunk(pos) else { return };
         let plants = plants_in(self.seed(), pos, chunk);
-        let bushes = pos.columns().filter_map(|(x, z)| {
-            let y = chunk.under_sky(x, z).iter().rposition(|b| b.is_bush())?;
-            Some(IVec3::new(x, y as i32, z))
-        });
-        let roofed = bushes.filter(|&p| self.is_under_glass(p)).collect();
+        let roofed = self.bushes_in(pos).into_iter().filter(|&p| self.is_under_any_roof(p)).collect();
         self.forage.roofed.insert(pos, roofed);
         self.forage.plants.insert(pos, plants);
     }
@@ -396,7 +395,7 @@ impl World {
             }
             _ if is_grass && here.is_tall_grass() => self.set_snow(p, Block::Air),
             _ if here != block => return,
-            Some((berry, _)) => self.put(p, berry.bush(false)),
+            Some((berry, _)) => self.put(p, berry.bush(Bush::Bare)),
             None if let Some(left) = here.when_grazed() => {
                 // What grows on it stays, and so does that.
                 if self.at(p + IVec3::Y).is_some_and(Block::is_plant) {
@@ -508,7 +507,7 @@ impl World {
 mod tests {
     use super::*;
     use crate::animals::Kind;
-    use crate::{Animal, Input, Sim, made};
+    use crate::{Animal, Berry, Input, Sim, made};
     use glam::Vec3;
 
     fn settled() -> Sim {
@@ -551,6 +550,17 @@ mod tests {
         }
         before.iter().for_each(|&p| sim.world.put(p, Block::Snow2));
         assert!(grass(&sim).is_empty());
+    }
+
+    #[test]
+    fn only_grown_bushes_in_the_light_bear_berries() {
+        for bush in Bush::ALL {
+            let block = Berry::Raspberry.bush(bush);
+            let mut all = [0.0; FOOD];
+            borne(1, (0, 0), &[Block::Stone, Block::Moss, block, Block::Air], 0, &mut all);
+            let some = if matches!(bush, Bush::Bare | Bush::Ripe) { Plant::Berries.feeds() } else { 0.0 };
+            assert_eq!(all[Food::Berries as usize], some, "{bush:?}");
+        }
     }
 
     /// What was eaten where nobody is. Each time that's loaded, the same plants are missing, and not more of those that are left.

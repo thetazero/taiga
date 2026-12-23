@@ -412,7 +412,7 @@ mod tests {
         put(4, 0, 1, Block::Soil);
         put(4, 1, 1, Block::Barley2);
         put(3, 0, 1, Block::Dirt);
-        put(3, 1, 1, crate::Berry::Raspberry.bush(false));
+        put(3, 1, 1, crate::Berry::Raspberry.bush(crate::Bush::Bare));
         sim.torches.insert(floor + IVec3::new(3, 2, 1), Placed { kind: TorchKind::Torch, left: 99.0, lit: true });
         sim.fires.insert(floor + IVec3::new(3, 1, 3), 500.0);
         sim.put_engine(floor + IVec3::new(1, 5, 1), EngineSize::Large, Engine::new(IVec3::Z, 70.0));
@@ -482,7 +482,7 @@ mod tests {
             assert_eq!(new.torches[&to(3, 2, 1)].left, 99.0);
             let grown = crate::Sown::Barley.grown(700.0, 0.0);
             assert_eq!((at(4, 1, 1), new.crops[&to(4, 1, 1)].growth), (Block::Barley2, grown));
-            assert_eq!(at(3, 1, 1), crate::Berry::Raspberry.bush(false));
+            assert_eq!(at(3, 1, 1), crate::Berry::Raspberry.bush(crate::Bush::Bare));
             assert!(same(new.drops[0].pos.floor().as_ivec3(), to(3, 1, 2)));
         }
     }

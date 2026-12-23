@@ -16,7 +16,7 @@ use crate::rivers::{self, Tier};
 use crate::rock;
 use crate::soil::{self, BARELY, Soil};
 use crate::torus::{self, AROUND, wrap};
-use crate::{Berry, Block};
+use crate::{Berry, Block, Bush};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -816,7 +816,7 @@ pub(crate) fn plant(seed: u32, x: i32, z: i32, (ground, y): (Block, i32), slopes
     };
     let shrub = || (0.1..0.1 + shrub_share(seed, x, z, ground, slopes)).contains(&chance);
     match ground {
-        _ if chance < berries(seed, x, z, ground) => Berry::on(ground).map(|b| b.bush(true)),
+        _ if chance < berries(seed, x, z, ground) => Berry::on(ground).map(|b| b.bush(Bush::Ripe)),
         _ if is_dry(ground) && place_hash01(seed ^ 0xC0A, x, z) < copper::nuggets(seed, x, z) => {
             Some(Block::CopperNugget)
         }

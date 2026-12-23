@@ -7,6 +7,7 @@ use crate::generate::{
 };
 use crate::land::Made;
 use crate::noise::place_hash01;
+use crate::plants::{is_deep_shade, open_sky};
 use crate::torus::{self, wrap_chunk};
 use crate::{Block, Land, boulders, caves, coal, copper, craters, depths, iron, lairs, rock};
 use glam::IVec3;
@@ -24,6 +25,14 @@ pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
     let rivers = land.planned_rivers(pos, &chunk);
     Made::new(pos, chunk, here.filter_map(|c| c.den()).collect(), rivers)
+}
+
+/// How high up the highest leaves in a column of a chunk are, or `i32::MIN` if there are none, or it's outside.
+fn leaves(chunk: &Chunk, x: i32, z: i32) -> i32 {
+    if !(0..SIZE).contains(&x) || !(0..SIZE).contains(&z) {
+        return i32::MIN;
+    }
+    chunk.under_sky(x, z).iter().rposition(|b| b.is_leaves()).map_or(i32::MIN, |y| y as i32)
 }
 
 // !!! DO NOT MAKE THIS PUBLIC, AND DO NOT ADD CALLERS !!!
@@ -143,7 +152,13 @@ fn generate(seed: u32, pos: ChunkPos, trees: &Trees) -> Chunk {
             let under_tree = || chunk.under_sky(x, z).iter().skip(y as usize + 2).any(|b| b.is_leaves());
             let sticks =
                 || (place_hash01(seed ^ 0x57C, ox + x, oz + z) < STICKS && under_tree()).then_some(Block::Sticks);
-            if let Some(plant) = plant(seed, ox + x, oz + z, (chunk.get(x, y, z), y), slopes).or_else(sticks)
+            // Not where it would die: only trees in this chunk are known here, which is near enough.
+            let has_light = |plant: &Block| {
+                !plant.is_bush()
+                    || !is_deep_shade(Some(open_sky(IVec3::new(x, y + 1, z), &|x, z| leaves(&chunk, x, z))))
+            };
+            let plant = plant(seed, ox + x, oz + z, (chunk.get(x, y, z), y), slopes).filter(has_light);
+            if let Some(plant) = plant.or_else(sticks)
                 && chunk.get(x, y + 1, z) == Block::Air
                 && (plant != Block::Reeds || chunk.get(x, y + 2, z) == Block::Air)
             {
@@ -237,7 +252,7 @@ mod tests {
                 for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (x, z))) {
                     for y in 48..160 {
                         match chunk.get(x, y, z) {
-                            block if block.is_ripe_bush() => food += 18.0,
+                            block if block.is_ripe_bush() => food += block.worth(),
                             Block::Mushroom => food += 9.0,
                             Block::Pebbles => rocks += 2,
                             Block::Sticks => sticks += 2,

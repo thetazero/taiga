@@ -10,7 +10,7 @@ use crate::hands::FLOUR_PER_DOUGH;
 use crate::regions::real;
 use crate::torches::BARK;
 use crate::young::Life;
-use crate::{Berry, Block, Item};
+use crate::{Berry, Block, Bush, Item};
 
 /// How much hay feeds, and grain, which is like the straw it grew on.
 const HAY: f32 = 1.5;
@@ -39,7 +39,7 @@ impl Plant {
             Plant::Grass | Plant::Moss => LEAVES,
             Plant::Shrubs => HAY,
             Plant::Mushrooms | Plant::Fungi => Item::Mushroom.feeds(),
-            Plant::Berries => Berry::Blueberry.bush(true).harvested(),
+            Plant::Berries => Berry::Blueberry.bush(Bush::Ripe).harvested(),
         }
     }
 }
@@ -101,8 +101,8 @@ mod tests {
     #[test]
     fn a_plant_feeds_as_much_as_what_is_harvested_from_it() {
         for berry in Berry::ALL {
-            assert_eq!(berry.bush(true).worth(), 3.0 * Item::Berries(berry).feeds());
-            assert_eq!(berry.bush(true).worth(), Plant::Berries.feeds());
+            assert_eq!(berry.bush(Bush::Ripe).worth(), 3.0 * Item::Berries(berry).feeds());
+            assert_eq!(berry.bush(Bush::Ripe).worth(), Plant::Berries.feeds());
         }
         for block in [Block::Mushroom, Block::CaveFungus, Block::Shrub, Block::Sedge, Block::TallGrass4] {
             let cut = all_drops(block, IVec3::ZERO);
