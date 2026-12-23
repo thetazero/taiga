@@ -15,7 +15,6 @@ pub use format::*;
 
 use crate::air::{self, Frame};
 use crate::animals::{Animal, Kind};
-use crate::background;
 use crate::boats::{Dragged, Hull, WIDEST};
 use crate::chests::CHEST_SLOTS;
 use crate::chunk::{HEIGHT, SIZE, in_chunk};
@@ -30,6 +29,7 @@ use crate::heat;
 use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
+use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
 use crate::saplings::{self, Stage};
@@ -47,6 +47,7 @@ use crate::{
 use glam::{DVec3, IVec3, Vec3};
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Of saves that older versions of the game can't make sense of. New fields, blocks and so on don't need a new one.
 const VERSION: u32 = 4;
@@ -757,7 +758,9 @@ impl Sim {
     fn load_blocks(&mut self, save: &Save, unclear: &mut Vec<String>) {
         let world = &mut self.world;
         // There are a lot of them, with all that's seen from afar.
-        let all = background::each(&chunks(save).collect::<Vec<_>>(), |&(pos, chunk)| {
+        let saved: Vec<_> = chunks(save).collect();
+        let all = share(saved.len(), &AtomicBool::new(false), |i| {
+            let (pos, chunk) = saved[i];
             let mut unclear = Vec::new();
             let blocks = named(chunk, &mut unclear);
             let block = |number: u16| blocks.get(usize::from(number)).copied().flatten();
@@ -769,7 +772,7 @@ impl Sim {
             let restored = Restored::new(pos, &whole, &trees, chunk.dens.clone());
             (pos, Some((trees, restored)), unclear)
         });
-        for (pos, there, left_out) in all {
+        for (pos, there, left_out) in all.expect("nobody cancels it") {
             for what in left_out {
                 if !unclear.contains(&what) {
                     unclear.push(what);
