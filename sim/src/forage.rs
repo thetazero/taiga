@@ -172,7 +172,7 @@ fn is_over_plants(block: Block) -> bool {
     matches!(block, Block::Air | Block::ReedsTop) || is_tree || is_grass_or_snow(block)
 }
 
-/// How much of each food, in what it feeds, the ground of a column bears, given its blocks from the bottom up, without the
+/// How many kcal of each food the ground of a column bears, given its blocks from the bottom up, without the
 /// trees. That goes by the ground as it is now, and by the rules by which things come up on it: see `World::come_up`.
 fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut [f32; FOOD]) {
     let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) else { return };
@@ -191,12 +191,12 @@ fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut 
     add_plants(all, borne_on(seed, (x, z), (on, y as i32), level, if shaded { 1.0 } else { 0.0 }), 1.0);
 }
 
-/// Some of what's in a column, by what it feeds.
+/// Some of what's in a column, in kcal.
 fn add_plants(all: &mut [f32; FOOD], plants: impl IntoIterator<Item = (Plant, f32)>, share: f32) {
     plants.into_iter().for_each(|(plant, worth)| all[grows_as(Some(plant)) as usize] += worth * share);
 }
 
-/// What grows on the ground of a column without a bush, on average, in what it feeds. That's given by its top and the y of
+/// What grows on the ground of a column without a bush, on average, in kcal. That's given by its top and the y of
 /// that, the level of the water, and how much of it is under leaves.
 fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, shaded: f32) -> [(Plant, f32); 4] {
     let over_water = y - level;
@@ -228,7 +228,7 @@ pub(crate) fn grass_on_new_land(seed: u32, x: i32, z: i32) -> Option<(f32, f32)>
     Some((tall * Plant::Grass.feeds(), all))
 }
 
-/// How much of each food world generation puts in a column of new land, on average, in what it feeds. It's `None` in water.
+/// How many kcal of each food world generation puts in a column of new land, on average. It's `None` in water.
 /// Nothing is generated for that, and rivers and ponds are left out. What's in caves isn't in it.
 pub(crate) fn borne_on_new_land(seed: u32, x: i32, z: i32) -> Option<[f32; FOOD]> {
     let Lie { ground: (on, y), trees, barked } = lie_for_plants(seed, x, z);
@@ -283,7 +283,7 @@ fn plants_in(seed: u32, pos: ChunkPos, chunk: &Chunk) -> Vec<Growth> {
 }
 
 impl World {
-    /// How much of each food really stands in a chunk that's like this, in what it feeds, loaded or not.
+    /// How many kcal of each food really stand in a chunk that's like this, loaded or not.
     pub(crate) fn standing_in(&self, pos: ChunkPos, chunk: &Chunk) -> [f32; FOOD] {
         let mut all = [0.0; FOOD];
         let found = self.forage.plants.get(&pos).map_or_else(|| plants_in(self.seed(), pos, chunk).into(), Cow::from);
@@ -307,9 +307,9 @@ impl World {
         all
     }
 
-    /// Something ate so much of a food in a chunk, in what that feeds, without going to any of it. Which plants that takes
+    /// Something ate so many kcal of a food in a chunk, without going to any of it. Which plants that takes
     /// goes by their ranks, and for less than one, by `luck`.
-    pub(crate) fn graze(&mut self, pos: ChunkPos, food: Food, mut feeds: f32, mut luck: impl FnMut() -> f32) {
+    pub(crate) fn graze(&mut self, pos: ChunkPos, food: Food, mut kcal: f32, mut luck: impl FnMut() -> f32) {
         let Some(chunk) = self.chunk(pos) else { return };
         let its = |g: &&Growth| grows_as(Some(Plant::of(g.block))) == food && is_there(g, chunk.at(g.p));
         let plants = self.forage.plants.get(&pos).into_iter().flatten().filter(its);
@@ -321,13 +321,13 @@ impl World {
         }
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
         for (_, p, worth, is_tree) in all {
-            if feeds <= 0.0 {
+            if kcal <= 0.0 {
                 break;
             }
-            if luck() < feeds / worth {
+            if luck() < kcal / worth {
                 self.eat(p, is_tree);
             }
-            feeds -= worth;
+            kcal -= worth;
         }
     }
 
