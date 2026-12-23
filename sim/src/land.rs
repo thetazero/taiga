@@ -1,16 +1,17 @@
 //! What the land of a world is like, seen from afar: for the map, the far view, and animals where nothing is loaded.
 //!
 //! Where there's a chunk, that's by a short summary of it as it is now, which is kept with it. The chunks themselves are
-//! `ChunkManager`'s. Where there's none yet, a server guesses from the seed. A client isn't told the seed, and doesn't
+//! `ChunkManager`'s. Those that aren't in memory are read from the world's file for that. Where there's none yet, a server guesses from the seed. A client isn't told the seed, and doesn't
 //! guess: it knows the summaries that it was sent, and nothing of the rest.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
 use crate::currents::{self, Borders, Within};
 use crate::depths::SpiderNest;
 use crate::generate::{Species, TREE_CELL, Tree};
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::lairs::Lair;
 use crate::rivers::{Deep, Meanwhile, STANDS};
+use crate::store::Shelf;
 use crate::terrain::{Generated, Terrain, Unknown};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
@@ -18,7 +19,7 @@ use crate::{Block, Flat, Point};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::{Arc, RwLock, TryLockError, TryLockResult};
+use std::sync::{Arc, Mutex, OnceLock, RwLock, TryLockError, TryLockResult};
 
 pub struct Land {
     /// Unless a client was told of it.
@@ -26,17 +27,29 @@ pub struct Land {
     /// What it's like where there's no chunk yet.
     pub(crate) terrain: Box<dyn Terrain>,
     kept: RwLock<Kept>,
+    /// Where the chunks are that aren't in memory, once the world is saved.
+    shelf: OnceLock<Arc<Shelf>>,
+    /// What some of those are like that were asked for, or that there's none.
+    afar: Mutex<HashMap<ChunkPos, Option<Arc<Survey>>>>,
 }
+
+/// How many of those are remembered. When there are more, it starts again.
+const AFAR: usize = 2048;
+/// How many of the last chunks that were let go of are known, for whoever is yet to hear of that. That's more than what one
+/// player can see.
+const GONE: usize = 1 << 17;
 
 /// All of it by where it is in the middle of the world: see `torus`.
 #[derive(Default)]
 struct Kept {
-    /// Of every chunk that there is.
+    /// Of every chunk in memory.
     surveys: HashMap<ChunkPos, Latest>,
     /// The highest `Latest::number` there is.
     last: u64,
     /// Where each of those is.
     by_number: BTreeMap<u64, ChunkPos>,
+    /// The same for chunks that aren't in memory any more. They may be back since.
+    gone: BTreeMap<u64, ChunkPos>,
     /// The ways into caves with their mouth in them, if there are any.
     dens: HashMap<ChunkPos, Vec<Vec<IVec3>>>,
 }
@@ -73,7 +86,25 @@ impl Kept {
         self.by_number.range(number + 1..).map(|(_, pos)| (pos, &self.surveys[pos]))
     }
 
-    /// The same, but only those that don't look as anyone would guess. `known` is then up to date.
+    /// A chunk isn't in memory any more.
+    fn let_go(&mut self, pos: ChunkPos) {
+        self.dens.remove(&pos);
+        let Some(latest) = self.surveys.remove(&pos) else { return };
+        self.by_number.remove(&latest.number);
+        self.last += 1;
+        self.gone.insert(self.last, pos);
+        if self.gone.len() > GONE {
+            self.gone.pop_first();
+        }
+    }
+
+    /// Those that were let go of since a number, and aren't back, each once.
+    fn gone_since(&self, number: u64) -> HashSet<ChunkPos> {
+        let gone = self.gone.range(number + 1..).map(|(_, pos)| *pos);
+        gone.filter(|pos| !self.surveys.contains_key(pos)).collect()
+    }
+
+    /// Those that are new or have changed, but only if they don't look as anyone would guess. `known` is then up to date.
     fn edits(&self, known: &mut u64) -> Vec<ChunkPos> {
         let edits = self.since(std::mem::replace(known, self.last)).filter(|(_, latest)| !latest.as_guessed);
         edits.map(|(pos, _)| *pos).collect()
@@ -130,7 +161,11 @@ const FEW_NEW: usize = 64;
 
 /// What chunks look like from afar that a client doesn't know of yet, or that changed since.
 #[derive(Default)]
-pub(crate) struct LandNews(Vec<(ChunkPos, Arc<Survey>)>);
+pub(crate) struct LandNews {
+    /// Those that the server doesn't have in memory any more. They come before the others.
+    gone: Vec<ChunkPos>,
+    new: Vec<(ChunkPos, Arc<Survey>)>,
+}
 
 /// What both a server and a client elsewhere know of the land: see `Message`.
 #[derive(Default)]
@@ -138,8 +173,10 @@ pub(crate) struct LandKnown(HashMap<ChunkPos, Arc<Survey>>);
 
 impl LandNews {
     pub fn write(&self, out: &mut Out, known: &mut LandKnown) {
-        out.uint(self.0.len() as u64);
-        for (pos, survey) in &self.0 {
+        out.put(&self.gone);
+        self.gone.iter().for_each(|pos| drop(known.0.remove(pos)));
+        out.uint(self.new.len() as u64);
+        for (pos, survey) in &self.new {
             out.int(pos.x.into());
             out.int(pos.z.into());
             let was = known.0.insert(*pos, survey.clone());
@@ -149,15 +186,17 @@ impl LandNews {
     }
 
     pub fn read(from: &mut In, known: &mut LandKnown) -> Option<Self> {
-        let mut all = Vec::new();
+        let gone: Vec<ChunkPos> = from.get()?;
+        gone.iter().for_each(|pos| drop(known.0.remove(pos)));
+        let mut new = Vec::new();
         for _ in 0..from.count()? {
             let pos = ChunkPos::new(from.int()? as i32, from.int()? as i32);
             let was = known.0.get(&pos).map_or_else(Default::default, |was| was.to_bytes());
             let survey = Arc::new(Survey::of_bytes(&from.patch(&was[0])?, &from.patch(&was[1])?)?);
             known.0.insert(pos, survey.clone());
-            all.push((pos, survey));
+            new.push((pos, survey));
         }
-        Some(Self(all))
+        Some(Self { gone, new })
     }
 }
 
@@ -481,7 +520,12 @@ fn laps_to(p: IVec2, to: Vec2) -> IVec2 {
 
 impl LandNews {
     pub(crate) fn add(&mut self, later: Self) {
-        self.0.extend(later.0);
+        if !later.gone.is_empty() {
+            let gone: HashSet<_> = later.gone.iter().copied().collect();
+            self.new.retain(|(pos, _)| !gone.contains(pos));
+            self.gone.extend(later.gone);
+        }
+        self.new.extend(later.new);
     }
 }
 
@@ -492,11 +536,39 @@ impl Land {
 
     /// What a client knows before it's told anything.
     pub(crate) fn told() -> Self {
-        Self { seed: None, terrain: Box::new(Unknown), kept: RwLock::default() }
+        Self::with(None, Box::new(Unknown))
     }
 
     pub(crate) fn on(seed: u32, terrain: Box<dyn Terrain>) -> Self {
-        Self { seed: Some(seed), terrain, kept: RwLock::default() }
+        Self::with(Some(seed), terrain)
+    }
+
+    fn with(seed: Option<u32>, terrain: Box<dyn Terrain>) -> Self {
+        Self { seed, terrain, kept: RwLock::default(), shelf: OnceLock::new(), afar: Mutex::default() }
+    }
+
+    /// From now on, what isn't in memory is in this file.
+    pub(crate) fn keep_on(&self, shelf: Arc<Shelf>) {
+        assert!(self.shelf.set(shelf).is_ok(), "a world is only in one file");
+        self.afar.lock().unwrap().clear();
+    }
+
+    /// The world's file, for the chunks that aren't in memory. There's none if it was never saved.
+    pub(crate) fn shelf(&self) -> Option<&Arc<Shelf>> {
+        self.shelf.get()
+    }
+
+    /// These chunks aren't in memory any more. The world's file has them as they are.
+    pub(crate) fn let_go(&self, gone: &[ChunkPos]) {
+        if gone.is_empty() {
+            return;
+        }
+        let (mut kept, mut afar) = (self.kept.write().unwrap(), self.afar.lock().unwrap());
+        for pos in gone.iter().copied().map(wrap_chunk) {
+            // It may have been read before it was changed.
+            afar.remove(&pos);
+            kept.let_go(pos);
+        }
     }
 
     /// The same for what's random. A client has the parts of a world that need this too, but doesn't run them.
@@ -509,7 +581,7 @@ impl Land {
         self.seed.expect("clients aren't told the seed")
     }
 
-    /// Whether there's a chunk.
+    /// Whether there's a chunk in memory.
     pub fn has(&self, pos: ChunkPos) -> bool {
         self.kept.read().unwrap().surveys.contains_key(&wrap_chunk(pos))
     }
@@ -542,7 +614,25 @@ impl Land {
 
     /// What a chunk is like now, if there is one. What's in it is in the middle of the world.
     fn survey(&self, pos: ChunkPos) -> Option<Arc<Survey>> {
-        self.kept.read().unwrap().surveys.get(&wrap_chunk(pos)).map(|latest| latest.survey.clone())
+        let pos = wrap_chunk(pos);
+        let kept = self.kept.read().unwrap().surveys.get(&pos).map(|latest| latest.survey.clone());
+        kept.or_else(|| self.survey_afar(pos))
+    }
+
+    /// The same for one that isn't in memory.
+    fn survey_afar(&self, pos: ChunkPos) -> Option<Arc<Survey>> {
+        let shelf = self.shelf()?;
+        if let Some(known) = self.afar.lock().unwrap().get(&pos) {
+            return known.clone();
+        }
+        // Meanwhile, others can look at the rest.
+        let read = shelf.surveyed(pos).unwrap_or_else(|error| panic!("{error}")).map(|surveyed| surveyed.survey);
+        let mut afar = self.afar.lock().unwrap();
+        if afar.len() >= AFAR {
+            afar.clear();
+        }
+        afar.insert(pos, read.clone());
+        read
     }
 
     /// A chunk has changed, and is like this now, with these trees.
@@ -563,6 +653,7 @@ impl Land {
         most: usize,
     ) -> LandNews {
         let kept = self.kept.read().unwrap();
+        let gone = kept.gone_since(told.looked).into_iter().filter(|pos| told.chunks.remove(pos).is_some()).collect();
         let new: Vec<_> = kept.since(told.looked).map(|(pos, _)| *pos).collect();
         told.looked = kept.last;
         let is_off = told.center.is_none_or(|was| !was.is_within(center, FAR_FROM_CENTER));
@@ -596,20 +687,21 @@ impl Land {
         while count < most
             && let Some(pos) = told.left.pop()
         {
-            // As it is by now.
-            count += usize::from(tell(pos, &kept.surveys[&pos]));
+            // As it is by now, if it's still there.
+            count += usize::from(kept.surveys.get(&pos).is_some_and(|latest| tell(pos, latest)));
         }
-        LandNews(news)
+        LandNews { gone, new: news }
     }
 
     /// What a server told, unless another thread is using the land. Then it stays in `news`, to be tried again: a frame
     /// can't wait for threads that only run when there's time left.
     pub(crate) fn learn(&self, news: &mut LandNews) {
-        if news.0.is_empty() {
+        if news.gone.is_empty() && news.new.is_empty() {
             return;
         }
         let Some(mut kept) = unless_busy(self.kept.try_write()) else { return };
-        for (pos, survey) in news.0.drain(..) {
+        news.gone.drain(..).for_each(|pos| kept.let_go(pos));
+        for (pos, survey) in news.new.drain(..) {
             kept.put(pos, survey, false);
         }
     }
@@ -620,9 +712,12 @@ impl Land {
         self.kept.read().unwrap().edits(known)
     }
 
-    /// The same, but none if another thread is changing the land, so that a frame doesn't wait for it.
+    /// The same, for what's drawn: also those that aren't known any more. There are none if another thread is changing the
+    /// land, so that a frame doesn't wait for it.
     pub fn edits_unless_busy(&self, known: &mut u64) -> Vec<ChunkPos> {
-        unless_busy(self.kept.try_read()).map_or_else(Vec::new, |kept| kept.edits(known))
+        let Some(kept) = unless_busy(self.kept.try_read()) else { return Vec::new() };
+        let gone = kept.gone_since(*known);
+        kept.edits(known).into_iter().chain(gone).collect()
     }
 
     fn column(&self, x: i32, z: i32) -> Option<Column> {
@@ -828,12 +923,12 @@ mod tests {
         let mut news = server.news(&mut LandTold::default(), std::iter::empty(), pos, usize::MAX);
         let used = client.kept.read().unwrap();
         client.learn(&mut news);
-        assert!(!used.surveys.contains_key(&pos) && news.0.len() == 1);
+        assert!(!used.surveys.contains_key(&pos) && news.new.len() == 1);
         // What comes meanwhile isn't lost either.
         news.add(LandNews::default());
         drop(used);
         client.learn(&mut news);
-        assert!(client.has(pos) && news.0.is_empty());
+        assert!(client.has(pos) && news.new.is_empty());
     }
 
     #[test]
@@ -856,7 +951,7 @@ mod tests {
 
         let mut told = LandTold::default();
         let mut tell = |now: &[ChunkPos], most: usize| {
-            let news = land.news(&mut told, now.iter().copied(), ChunkPos::new(0, 0), most).0;
+            let news = land.news(&mut told, now.iter().copied(), ChunkPos::new(0, 0), most).new;
             news.into_iter().map(|(pos, survey)| (pos, survey == land.survey(pos).unwrap())).collect::<Vec<_>>()
         };
         // One that's needed at once isn't told of again later. The others are, the nearest first.
@@ -870,6 +965,35 @@ mod tests {
     }
 
     #[test]
+    fn whoever_was_told_of_a_chunk_is_told_once_that_it_is_gone() {
+        let land = Land::new(1);
+        let chunk = generated_for_a_test(1, ChunkPos::new(0, 0));
+        let [a, b, c] = [1, 2, 3].map(|x| ChunkPos::new(x, 0));
+        let add = |pos: ChunkPos| land.restore(pos, Surveyed::new(pos, &chunk, Vec::new(), Vec::new()));
+        [a, b, c].into_iter().for_each(add);
+        let (client, mut told, mut drawn) = (Land::told(), LandTold::default(), 0);
+        let mut tell = |most: usize| {
+            let mut news = land.news(&mut told, std::iter::empty(), ChunkPos::new(0, 0), most);
+            let gone = news.gone.clone();
+            client.learn(&mut news);
+            (gone, [a, b, c].map(|pos| client.has(pos)))
+        };
+        assert_eq!(tell(2), (vec![], [true, true, false]));
+        client.edits_unless_busy(&mut drawn);
+        // They never heard of the last.
+        land.let_go(&[b, c]);
+        assert_eq!(tell(9), (vec![b], [true, false, false]));
+        assert_eq!((client.edits(&mut { drawn }), client.edits_unless_busy(&mut drawn)), (vec![], vec![b]));
+        assert_eq!(tell(9), (vec![], [true, false, false]));
+        // It's back before anyone heard that it was gone.
+        add(b);
+        land.let_go(&[b]);
+        add(b);
+        assert_eq!(tell(9), (vec![], [true, true, false]));
+        assert_eq!(client.edits_unless_busy(&mut drawn), [b]);
+    }
+
+    #[test]
     fn whoever_moved_is_told_of_what_is_near_them_now() {
         let land = Land::new(1);
         let chunk = generated_for_a_test(1, ChunkPos::new(0, 0));
@@ -878,7 +1002,7 @@ mod tests {
             land.restore(pos, Surveyed::new(pos, &chunk, Vec::new(), Vec::new()));
         });
         let mut told = LandTold::default();
-        let mut next = |x: i32| land.news(&mut told, std::iter::empty(), ChunkPos::new(x, 0), 1).0[0].0.x;
+        let mut next = |x: i32| land.news(&mut told, std::iter::empty(), ChunkPos::new(x, 0), 1).new[0].0.x;
         assert_eq!([next(0), next(0), next(29), next(29)], [0, 1, 29, 28]);
         // What changes near them comes before all that's left.
         let mut changed = chunk.copy();

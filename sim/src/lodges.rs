@@ -14,6 +14,7 @@ use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
+use crate::overview::share;
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::players::Crowd;
@@ -26,6 +27,7 @@ use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::LazyLock;
+use std::sync::atomic::AtomicBool;
 
 /// How far from a lodge its beavers live, and how far apart lodges are, in blocks.
 pub(crate) const HOME: f32 = 48.0;
@@ -411,6 +413,20 @@ impl Lodges {
         self.all.iter().flat_map(|l| l.felled.iter().copied()).collect()
     }
 
+    /// Find out what's around all of them. They may be far apart, on land that's yet to be read, so several are looked at at
+    /// once.
+    pub(crate) fn look_around(&mut self, land: &Land) {
+        let look = |i: usize| {
+            let mut lodge = Lodge::new(self.all[i].middle, self.all[i].out);
+            lodge.look_around(land);
+            lodge
+        };
+        let looked = share(self.all.len(), &AtomicBool::new(false), look).expect("nobody cancels it");
+        for (lodge, Lodge { dry, trees, stack, .. }) in self.all.iter_mut().zip(looked) {
+            (lodge.dry, lodge.trees, lodge.stack) = (dry, trees, stack);
+        }
+    }
+
     /// The lodge where a beaver here lives.
     pub(crate) fn home(&self, pos: Flat) -> Option<usize> {
         let near = (0..self.all.len()).filter(|&i| !self.all[i].dry && self.all[i].is_home(pos));
@@ -584,7 +600,7 @@ impl World {
     /// Beavers change a block, whether it's loaded or not. Where there's no chunk yet, that's done once there is.
     fn rework(&mut self, p: IVec3, block: Block) {
         let pos = ChunkPos::of_block(p.x, p.z);
-        if !self.chunks.exists(&pos) {
+        if !self.fetch(pos) {
             self.unmade.entry(pos).or_default().insert(p, block);
             return;
         }
@@ -653,10 +669,10 @@ impl World {
         work.extend(pile.map(|(i, &p)| (p, if i < now.pile { Block::Branches } else { Block::Water })));
         for column in lodge.felled.iter().skip(before.felled) {
             let pos = ChunkPos::of_block(column.x, column.y);
-            let exists = self.chunks.exists(&pos);
             if !only(self, pos) {
                 continue;
             }
+            let exists = self.fetch(pos);
             // One that a player saw them fell is gone already.
             let tree = if exists { self.tree_in(column.x, column.y) } else { land.tree_in(column.x, column.y) };
             let Some(tree) = tree else { continue };
@@ -722,7 +738,7 @@ impl Sim {
         let felled = lodges.felled();
         for lodge in &mut lodges.all {
             lodge.shown = None;
-            self.world.show_lodge(lodge, &felled, |world, pos| !world.chunks.exists(&pos));
+            self.world.show_lodge(lodge, &felled, |world, pos| !world.exists(pos));
         }
     }
 
@@ -1115,7 +1131,7 @@ mod tests {
         let mut trees = (100..200).flat_map(|x| (100..110).map(move |z| (x, z)));
         let tree = trees.find_map(|(x, z)| land.tree(x, z)).unwrap();
         let pos = ChunkPos::of_block(tree.x, tree.z);
-        assert!(!world.chunks.exists(&pos));
+        assert!(!world.exists(pos));
         for (p, block) in without_tree(land.tree_seed(), &tree, &PlaceSet::default()) {
             world.rework(p, block);
         }
