@@ -5,7 +5,7 @@ Change the numbers here, never those there. To see what a change does: run this,
 `tools/plot-regions.py FOLDER`.
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
-`keeps`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
+`keeps`, and more in the cold: see `BURNS`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
 animals should live on it.
 """
 import re
@@ -105,6 +105,16 @@ KINDS = [
          hunts={"beetle": (0.25, 0.05), "bat": (0.75, 0.03), "salamander": (0.05, 0.01)}),
 ]
 SCARCE = 0.35
+# How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
+# `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
+# `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and
+# since then it's up to 0.02 more, as others live elsewhere: that little doesn't matter.
+BURNS = {
+    "deer": 1.11, "hare": 1.18, "wolf": 1.1, "bear": 1.1, "beaver": 1.06, "rat": 1.22, "chipmunk": 1.23, "grouse": 1.18,
+    "jay": 1.14, "great tit": 1.14, "warbler": 1.14, "chaffinch": 1.12, "robin": 1.12, "owl": 1.09, "eagle": 1.1,
+    "goose": 1.08, "perch": 1.07, "pike": 1.05, "salmon": 1.02, "bat": 1.02, "beetle": 1.02, "salamander": 1.01,
+    "cave spider": 1.01,
+}
 
 
 def short(number):
@@ -112,8 +122,8 @@ def short(number):
 
 
 def needs(kind):
-    """How much one needs in a day, in kcal."""
-    return kind["dies"] * kind["kcal"] / kind["keeps"]
+    """How much one needs in a day, in kcal, on average over a year."""
+    return kind["dies"] * BURNS[kind["name"]] * kind["kcal"] / kind["keeps"]
 
 
 def grows():

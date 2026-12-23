@@ -38,6 +38,8 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 ///   the first of those. What's missing went to other bands.
 /// - `populations.csv`: how many of each kind there are on each day, and in how many regions there are any.
 /// - `eaten.csv`: how much each kind ate of what in each year, in kcal, for each band.
+/// - `burns.csv`: how many times as much food as where it's warm each kind used in each year, on average over all of them.
+///   `tools/region-numbers.py` needs those.
 /// - `grows.csv`: how much of each food source grows in a year in each band, in kcal, if it's all eaten as it grows.
 /// - `land.csv`: how much of each square is land.
 /// - `places.csv`: how many are in each square, by the end. x and z are in squares.
@@ -65,6 +67,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let mut herds = table(folder, "herds.csv", "day,animal,herd,size,x,z,chunks,feeds,could,hunted")?;
     let mut year = vec![Tally::none(); BANDS];
     let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
+    let mut burns = table(folder, "burns.csv", "year,animal,burns")?;
     write_land(folder, &world)?;
     let mut last_year = table(folder, "year.csv", "day,animal,x,z,count")?;
     for day in 0..=years * YEAR_DAYS {
@@ -101,6 +104,10 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
             year[band].add(&today);
         }
         if day % YEAR_DAYS == YEAR_DAYS - 1 {
+            for (k, kind) in KINDS.iter().enumerate() {
+                let (lived, burnt) = year.iter().fold((0.0, 0.0), |(l, b), t| (l + t.lived[k], b + t.burnt[k]));
+                writeln!(burns, "{},{},{:.3}", day / YEAR_DAYS, kind.name, burnt / lived.max(1e-9))?;
+            }
             for (band, tally) in year.iter_mut().enumerate() {
                 write_eaten(&mut eaten, day / YEAR_DAYS, band * BAND, tally)?;
                 *tally = Tally::none();
