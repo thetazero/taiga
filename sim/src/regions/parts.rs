@@ -28,12 +28,14 @@ pub(super) struct Loaded {
     pub(super) stands: [f32; FOOD],
     pub(super) borne: [f32; FOOD],
     pub(super) read: [f32; FOOD],
+    /// What beavers banked: see `Regions::read_banks`.
+    pub(super) bank: f32,
 }
 
 impl Default for Loaded {
     fn default() -> Self {
         let none = [0.0; FOOD];
-        Self { size: 0, full: none, has: [0.0; ALL], stands: none, borne: none, read: none }
+        Self { size: 0, full: none, has: [0.0; ALL], stands: none, borne: none, read: none, bank: 0.0 }
     }
 }
 
@@ -215,6 +217,7 @@ impl Regions {
             let here = self.loaded.get(&region).cloned().unwrap_or_default();
             new.full = here.full;
             new.has = here.has;
+            new.bank = here.bank;
         }
         let waters: Vec<Part> = new.waters.iter().map(|&w| (w as usize, is_loaded)).collect();
         let around = new.size + waters.iter().map(|w| self.size_of(*w)).sum::<u32>();
@@ -306,6 +309,11 @@ impl Regions {
 
 #[cfg(test)]
 impl Regions {
+    /// How much beavers banked on loaded land, in kcal.
+    pub(crate) fn banked_here(&self) -> f32 {
+        self.loaded.values().map(|here| here.bank).sum()
+    }
+
     /// How much of a food is left where the regions of loaded land aren't loaded, 0 to 1.
     pub(crate) fn left_beside(&self, food: Food) -> f32 {
         let beside = self.loaded.keys().map(|region| self.food_of((*region, false), food as usize));

@@ -326,6 +326,7 @@ fn animals(all: &[Animal], names: &BTreeMap<u32, String>) -> Vec<SavedAnimal> {
         kill: a.kill.and_then(kill),
         lair: a.lair.map(|l| l.middle().into()),
         herd: a.herd,
+        banked: a.banked,
     });
     saved.collect()
 }
@@ -457,7 +458,13 @@ impl Sim {
                 .lodges
                 .all
                 .iter()
-                .map(|l| Lodge { middle: l.middle, out: l.out, until: l.lived_until(self.time), pile: None })
+                .map(|l| Lodge {
+                    middle: l.middle,
+                    out: l.out,
+                    until: l.lived_until(self.time),
+                    is_banked: l.is_banked,
+                    ..Lodge::default()
+                })
                 .collect(),
             nests: ecology
                 .nests
@@ -705,6 +712,7 @@ impl Sim {
             }
             animal.lair = a.lair.map(|at| self.saved_lair(at));
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
+            animal.banked = a.banked;
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
@@ -740,7 +748,7 @@ impl Sim {
         }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
-            lodge.until = l.until;
+            (lodge.until, lodge.is_banked) = (l.until, l.is_banked);
             ecology.lodges.all.push(lodge);
         }
         for n in &state.nests {
@@ -1166,7 +1174,13 @@ mod tests {
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], dug: vec![Dug { at, was: n("dirt") }] }],
             areas: vec![Area { at: (0, 0) }],
-            lodges: vec![Lodge { middle: at + IVec3::X * 500, out, until: Some(12_000.0), pile: None }],
+            lodges: vec![Lodge {
+                middle: at + IVec3::X * 500,
+                out,
+                until: Some(12_000.0),
+                is_banked: true,
+                pile: None,
+            }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
@@ -1351,7 +1365,13 @@ mod tests {
         // At the edge of what there is.
         let edge = (0..100).find(|x| !sim.world.chunks.exists(&ChunkPos::of_block(x * SIZE, 0))).unwrap() * SIZE - 2;
         let mut save = sim.save();
-        let old = |x: i32| Lodge { middle: IVec3::new(x, 50, 0), out: IVec3::X, until: None, pile: Some(0.0) };
+        let old = |x: i32| Lodge {
+            middle: IVec3::new(x, 50, 0),
+            out: IVec3::X,
+            until: None,
+            pile: Some(0.0),
+            is_banked: false,
+        };
         save.state.lodges = vec![old(0), old(edge), old(3000), Lodge { pile: None, ..old(5) }];
         let loaded = made::load(&save, 2).unwrap();
         let until: Vec<_> = loaded.animals.ecology.lodges.all.iter().map(|l| l.until).collect();
@@ -1365,7 +1385,7 @@ mod tests {
         for time in [WINTER + 5.0 * DAY, 2.0 * DAY] {
             let mut save = sim.save();
             let until = if time < WINTER { Some(WINTER) } else { Some(0.0) };
-            save.state.lodges = vec![Lodge { middle: IVec3::new(0, 50, 0), out: IVec3::X, until, pile: None }];
+            save.state.lodges = vec![Lodge { middle: IVec3::new(0, 50, 0), out: IVec3::X, until, ..Lodge::default() }];
             save.set_time(time);
             sim = made::load(&save, 2).unwrap();
             assert_eq!(sim.time, time);

@@ -275,6 +275,8 @@ saved! {
         /// Where a dragon lives.
         lair: Option<DVec3>,
         herd: Option<u32>,
+        /// What a beaver banked that isn't on a pile yet, in kcal.
+        banked: f32,
     }
     /// `Regions`, and when they last changed. `foods` and `kinds` are what's counted, in the order that it is in regions.
     SavedNumbers {
@@ -301,10 +303,12 @@ saved! {
         loaded: Vec<f32>,
         full: Vec<f32>,
         loaded_full: Vec<f32>,
+        /// What beavers banked where it isn't loaded, in kcal.
+        bank: Option<f32>,
     }
     /// It goes through the regions with these chunks, and is around `spot`.
     SavedHerd { kind: Name, tag: u32, size: f32, route: Vec<u32>, along: u32, spot: Option<u32>, }
-    SavedHead { kind: Name, pos: DVec2, herd: Option<u32>, grown: f32, }
+    SavedHead { kind: Name, pos: DVec2, herd: Option<u32>, grown: f32, banked: f32, }
     /// What a dragon killed and hasn't eaten yet: which of `State::animals` that is, and how it has it.
     SavedKill { animal: u32, grip: Name, }
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
@@ -315,8 +319,9 @@ saved! {
     Dug { at: IVec3, was: Name, }
     /// Whose lodges are known.
     Area { at: (i32, i32), }
-    /// `until` when its land was loaded, if it was built. Only older saves have a `pile`, and none of the former.
-    Lodge { middle: IVec3, out: IVec3, until: Option<f64>, pile: Option<f32>, }
+    /// `until` when its land was loaded, if it was built. Only older saves have a `pile`, and none of the former. Whether what's
+    /// on its pile is in `SavedRegion::bank`, as its land isn't loaded.
+    Lodge { middle: IVec3, out: IVec3, until: Option<f64>, pile: Option<f32>, is_banked: bool, }
     Nest {
         kind: Name,
         mother: u32,

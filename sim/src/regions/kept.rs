@@ -3,9 +3,10 @@
 //! changed since, what was in it is in the one that has that chunk now.
 
 use super::herds::{Herd, is_in_herds};
-use super::kinds::{FOOD, FOODS, Goes, KINDS};
+use super::kinds::{BEAVER, FOOD, FOODS, Goes, KINDS};
 use super::reading::seen;
 use super::{CHUNKS, Regions};
+use crate::bank::full_for_one;
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
 
@@ -57,6 +58,7 @@ impl Regions {
             animals: (0..KINDS.len()).map(|k| region.count(k)).collect(),
             loaded: self.shares_to_save(i),
             full: region.full.to_vec(),
+            bank: Some(region.bank),
             loaded_full: self.loaded.get(&i).map_or(Vec::new(), |here| here.full.to_vec()),
         });
         let herds = self.herds.iter().map(|herd| SavedHerd {
@@ -115,6 +117,7 @@ impl Regions {
             // Food that the save doesn't know of is as in a new world.
             foods.iter().flatten().for_each(|food| self.all[*at].has[*food] = 0.0);
             self.all[*at].has[FOOD..].fill(0.0);
+            self.all[*at].bank = 0.0;
         }
         for saved in regions.chunk_by(|a, b| a.0 == b.0) {
             let region = &mut self.all[saved[0].0];
@@ -129,6 +132,10 @@ impl Regions {
             for (kind, count) in kinds.iter().zip(&saved.animals).filter_map(|(k, count)| Some(((*k)?, count))) {
                 let all = region.count(kind) + count;
                 region.set_count(kind, all);
+                // Older saves have none.
+                if kind == BEAVER {
+                    region.bank += saved.bank.unwrap_or(count * full_for_one());
+                }
             }
         }
         self.real = saved.real.iter().map(|&i| i as usize).filter(|i| *i < self.fits.len()).collect();
@@ -181,6 +188,21 @@ mod tests {
                 && again.left(there, Food::SmallSeeds) == Some(1.0)
         );
         assert!(again.is_real(pos) && again.load(pos, |_| true).is_empty(), "they're real already");
+    }
+
+    #[test]
+    fn banks_are_kept_and_full_in_an_older_save() {
+        let mut new = GOOD_LAND.clone();
+        new.count_real();
+        let mut world = new.clone();
+        world.all[7].set_count(BEAVER, 3.0);
+        world.all[7].bank = 500.0;
+        let mut saved = world.saved();
+        new.restore(&saved);
+        assert_eq!(new.all[7].bank, 500.0);
+        saved.regions.iter_mut().for_each(|region| region.bank = None);
+        new.restore(&saved);
+        assert!((new.all[7].bank - 3.0 * full_for_one()).abs() < 1.0);
     }
 
     #[test]

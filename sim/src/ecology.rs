@@ -3,6 +3,7 @@
 //! are, and ice dragons.
 
 use crate::animals::{Animal, Kind, Random};
+use crate::bank::banked_per_eaten;
 use crate::beavers;
 use crate::chunk::SIZE;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
@@ -12,6 +13,7 @@ use crate::lodges::{Lodges, Search};
 use crate::nests::{Egg, Nest};
 use crate::noise::smoothstep;
 use crate::players::Crowd;
+use crate::regions::real::kcal;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
 use crate::torus::wrap_cell;
@@ -457,13 +459,23 @@ impl Ecology {
         let needs = species.needs * DAYS;
         // How much it eats, of what it needs.
         let mut gains = 0.0;
-        if !animal.hibernating && !animal.life.tame {
+        if animal.holes_up {
+            // What isn't on a pile. It goes and eats the rest by itself.
+            let wanted = kcal(kind, uses * needs);
+            let eaten = animal.banked.min(wanted);
+            animal.banked -= eaten;
+            gains = if wanted > 0.0 { uses * eaten / wanted } else { 0.0 };
+        } else if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
             let wanted = (room + uses).clamp(0.0, FEAST);
             if around.alone || species.eats.iter().any(|f| f.is_fake()) {
                 gains = wanted * finds((around.left)(at, kind));
-                self.ate.push((kind, at, gains * needs));
+                // A share of all that it cuts isn't eaten.
+                let banks = kind.has_lodge() && self.lodges.home(at).is_some_and(|i| self.lodges.all[i].has_room);
+                let banked = if banks { gains * needs * banked_per_eaten() } else { 0.0 };
+                animal.banked += kcal(kind, banked);
+                self.ate.push((kind, at, gains * needs + banked));
             }
         }
         animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);

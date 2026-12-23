@@ -26,7 +26,7 @@ pub enum Food {
     Bark {
         below: f32,
     },
-    /// What it stored in the water by its lodge. It's all it eats in winter, if it has a lodge.
+    /// What it stored in the water by its lodge, for when it's too cold to cut trees: see `bank`.
     Branches,
     /// What the player sowed.
     Crops,

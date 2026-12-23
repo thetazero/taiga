@@ -51,7 +51,7 @@ fn middle_of(pos: ChunkPos) -> Flat {
 /// Whether those of a kind stay where they are now, if it's this warm outside: they sleep, keep out of the cold, or live
 /// under the ice. Then none come to loaded land, or they'd pile up there, as none get off it.
 fn stays_in(kind: Kind, time: f64, warmth: f32) -> bool {
-    let winter = season(time) == Season::Winter && (kind.hibernates() || kind.has_lodge());
+    let winter = season(time) == Season::Winter && kind.hibernates() || kind.lives_on_bank(warmth);
     // Herds go together, by their own rules.
     !goes_in_herds(kind) && (winter || kind.sleeps(climate::hour(time), USUAL) || kind.keeps_in_at(warmth))
 }
@@ -134,7 +134,8 @@ impl Populations {
             (self.time, self.passed, self.loading) = (saved.time, saved.time, true);
             for head in saved.heads {
                 let Some(kind) = Kind::named(&head.kind) else { continue };
-                regions.leave(Head { kind, at: head.pos.into(), herd: head.herd, grown: head.grown });
+                let SavedHead { pos, herd, grown, banked, .. } = head;
+                regions.leave(Head { kind, at: pos.into(), herd, grown, banked });
             }
         }
         (self.regions, self.step) = (Some(regions), None);
@@ -170,6 +171,11 @@ impl Populations {
     /// Whether any of a kind live in the region where this is, as numbers.
     pub(crate) fn lives_near(&self, kind: Kind, at: Flat) -> bool {
         self.regions.as_ref().is_none_or(|regions| regions.lives_near(kind, at))
+    }
+
+    /// The land of a lodge isn't loaded anymore, with so many kcal on its pile. Returns whether that's counted elsewhere now.
+    pub(crate) fn bank(&mut self, at: Flat, kcal: f32) -> bool {
+        self.regions.as_mut().map(|regions| regions.add_to_bank(at, kcal)).is_some()
     }
 
     /// Where those of a kind are that are real, but have no room yet.
@@ -287,13 +293,15 @@ fn chunk_of(at: Flat) -> ChunkPos {
 
 impl Head {
     fn saved(self) -> SavedHead {
-        SavedHead { kind: self.kind.name().into(), pos: self.at.into(), herd: self.herd, grown: self.grown }
+        let Self { kind, at, herd, grown, banked } = self;
+        SavedHead { kind: kind.name().into(), pos: at.into(), herd, grown, banked }
     }
 }
 
 impl Animal {
     fn head(&self) -> Head {
-        Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown: self.kind.counts(&self.life) }
+        let grown = self.kind.counts(&self.life);
+        Head { kind: self.kind, at: self.pos.xz(), herd: self.herd, grown, banked: self.banked }
     }
 
     fn chunk(&self) -> ChunkPos {
@@ -314,7 +322,7 @@ fn clear_nests(all: &[Animal], ecology: &mut Ecology, is_here: impl Fn(ChunkPos)
             return false;
         }
         let mother = all.iter().find(|a| nest.mother > 0 && a.life.id == nest.mother);
-        let bird = Head { kind: nest.kind, at: nest.pos, herd: mother.and_then(|m| m.herd), grown: 1.0 };
+        let bird = Head { herd: mother.and_then(|m| m.herd), ..Head::new(nest.kind, nest.pos) };
         let (birds, bad) = (nest.birds(), nest.eggs.iter().filter(|egg| !egg.tame && !egg.is_alive()).count());
         heads.extend(std::iter::repeat_n(bird, birds));
         ecology.tally.note_some(nest.kind, Why::Counted, birds);
@@ -506,7 +514,7 @@ impl Sim {
             }
             let new = newcomer(head.kind, at, self.time, random);
             if let Some(mut animal) = self.give_place(&new, at) {
-                animal.herd = head.herd;
+                (animal.herd, animal.banked) = (head.herd, head.banked);
                 let Animals { all, ecology, .. } = &mut self.animals;
                 ecology.give_nest(&mut animal, all);
                 return Some(animal);
@@ -540,6 +548,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::Input;
+    use crate::bank::{STORES, block_kcal};
     use crate::ecology::Newborn;
     use crate::nests::{Egg, Nest};
     use crate::regions::GOOD_LAND;
@@ -720,9 +729,13 @@ mod tests {
     #[test]
     fn those_that_sleep_or_keep_out_of_the_cold_neither_come_nor_go() {
         let [winter, summer, night] = [12.5, 20.5, 21.0].map(|day| day * DAY);
-        for kind in [Kind::Chipmunk, Kind::Bear, Kind::Beaver] {
+        for kind in [Kind::Chipmunk, Kind::Bear] {
             assert!(stays_in(kind, winter, 0.0) && !stays_in(kind, summer, 0.0), "{kind:?}");
         }
+        assert!(
+            !stays_in(Kind::Beaver, winter, 0.0) && stays_in(Kind::Beaver, summer, -20.0),
+            "it goes by how cold it is"
+        );
         assert!(!stays_in(Kind::Hare, winter, 0.0) && stays_in(Kind::Hare, winter, -100.0));
         assert!(stays_in(Kind::Hare, night, 0.0) && !stays_in(Kind::Rat, night, 0.0));
         assert!(!stays_in(Kind::Deer, night, 0.0), "herds have their own rules");
@@ -963,7 +976,8 @@ mod tests {
     /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
     /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
-    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave.
+    /// much is `really` there of what the ground bears. Of beavers, it tells how many blocks of branches they `banked`, and how
+    /// many that is when it's `full`. `beside` is what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -1013,7 +1027,7 @@ mod tests {
         };
         let start = std::time::Instant::now();
         println!(
-            "{:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} | {:>7}",
+            "{:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} | {:>7} {:>7} {:>7} | {:>7}",
             "day",
             "alone",
             "around",
@@ -1030,6 +1044,9 @@ mod tests {
             "berries",
             "really",
             "beside",
+            "beavers",
+            "banked",
+            "full",
             "ms/tick"
         );
         // How often it's shown in a day, and how many steps are between.
@@ -1056,7 +1073,7 @@ mod tests {
                 };
                 let sum = |of: &dyn Fn(Kind) -> f32| kinds.iter().map(|k| of(*k)).sum::<f32>();
                 println!(
-                    "{:>5.2} {:>6.0} {:>6.0} {:>6.0} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.2}",
+                    "{:>5.2} {:>6.0} {:>6.0} {:>6.0} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.1} {:>7.1} {:>7.1} | {:>7.2}",
                     sim.time / DAY,
                     sum(&|k| real(&sim, k)),
                     sum(&|k| would_be(&sim, regions, k)),
@@ -1073,6 +1090,9 @@ mod tests {
                     left(Food::Berries),
                     really(Food::Berries),
                     regions.left_beside(Food::Berries),
+                    real(&sim, Kind::Beaver),
+                    regions.banked_here() / block_kcal(),
+                    real(&sim, Kind::Beaver) * STORES,
                     start.elapsed().as_secs_f32() * 1000.0 / step.max(1) as f32
                 );
             }
