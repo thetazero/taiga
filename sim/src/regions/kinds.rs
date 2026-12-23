@@ -12,7 +12,8 @@ use std::sync::LazyLock;
 pub enum Food {
     Grass,
     Twigs,
-    Bark,
+    /// Only beavers eat these: each one that's eaten is felled.
+    Trees,
     ShorePlants,
     Buds,
     Berries,
@@ -36,7 +37,7 @@ impl Food {
     pub const ALL: [Food; FOOD] = [
         Food::Grass,
         Food::Twigs,
-        Food::Bark,
+        Food::Trees,
         Food::ShorePlants,
         Food::Buds,
         Food::Berries,
@@ -57,7 +58,7 @@ impl Food {
     /// Whether plants of it are really there on loaded land, so that those tell how much there is: see `reading`. All of
     /// those are on land.
     pub fn is_seen(self) -> bool {
-        matches!(self, Food::Grass | Food::Twigs | Food::Bark | Food::Berries | Food::Fungi)
+        matches!(self, Food::Grass | Food::Twigs | Food::Trees | Food::Berries | Food::Fungi)
     }
 }
 
@@ -67,7 +68,7 @@ impl Food {
 pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("grass", 280.0, false),
     ("twigs", 110.0, false),
-    ("bark by water", 85.0, false),
+    ("trees by water", 85.0, false),
     ("plants by water", 17.0, false),
     ("buds", 3.7, false),
     ("berries", 17.0, false),
@@ -161,7 +162,7 @@ pub static KINDS: [Kind; 23] = [
         flows: 12.0, starts: 0.019 },
     Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.45, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 130.0), (Food::Honey, 11.0), (Food::Grass, 0.14)], hunts: &[(DEER, 0.79), (SALMON, 8.2)],
         flows: 5.0, starts: 0.042 },
-    Kind { name: "beaver", goes: Goes::Walks, kcal: 30000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Bark, 3.3), (Food::ShorePlants, 0.68)], hunts: &[],
+    Kind { name: "beaver", goes: Goes::Walks, kcal: 30000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Trees, 3.3), (Food::ShorePlants, 0.68)], hunts: &[],
         flows: 1.5, starts: 0.34 },
     Kind { name: "rat", goes: Goes::Walks, kcal: 390.0, keeps: 0.5, dies: 0.08, grows: 0.07, eats: &[(Food::Roots, 0.54), (Food::Berries, 0.003)], hunts: &[],
         flows: 1.5, starts: 0.71 },

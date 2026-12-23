@@ -8,7 +8,7 @@ use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::climate::{self, Season, Weather, season};
 use crate::ecology::{Ecology, newcomer, unhatched};
-use crate::forage::{PLANTS, Plant};
+use crate::forage::{Eaten, Plant};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::players::Crowd;
@@ -184,14 +184,19 @@ impl Populations {
         regions.sum_up();
     }
 
-    /// How much of each kind of plant, and of the trees, was eaten in the chunks around players, 0 to 1.
-    pub(crate) fn shares(&self, players: &Crowd, radius: i32) -> HashMap<ChunkPos, ([f32; PLANTS], f32)> {
+    /// How much was eaten in the chunks around players while they weren't loaded.
+    pub(crate) fn shares(&self, players: &Crowd, radius: i32) -> HashMap<ChunkPos, Eaten> {
         let Some(regions) = &self.regions else { return HashMap::default() };
         // Those that may load soon, too.
         let near = players.0.iter().flat_map(|p| chunk_of(*p).within(radius + SOON));
         let time = self.time.unwrap_or(0.0);
-        let eaten = |pos, plant| 1.0 - regions.left_as_it_loads(pos, grows_as(plant), time);
-        near.map(|pos| (pos, (Plant::ALL.map(|p| eaten(pos, Some(p))), eaten(pos, None)))).collect()
+        let eaten = |pos, food| 1.0 - regions.left_as_it_loads(pos, food, time);
+        let of_chunk = |pos| Eaten {
+            plants: Plant::ALL.map(|plant| eaten(pos, grows_as(Some(plant)))),
+            bark: eaten(pos, grows_as(None)),
+            trees: eaten(pos, Food::Trees),
+        };
+        near.map(|pos| (pos, of_chunk(pos))).collect()
     }
 
     /// Get on with setting them up.

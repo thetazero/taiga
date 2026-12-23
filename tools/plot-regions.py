@@ -29,7 +29,7 @@ plt.rcParams.update({"font.family": "DejaVu Sans", "text.color": INK, "axes.labe
 
 # Each food and animal has the same color everywhere.
 COLORS = {
-    "grass": "#7cb342", "twigs": "#a1887f", "bark by water": "#6d4c41", "buds": "#aed581", "berries": "#c2185b",
+    "grass": "#7cb342", "twigs": "#a1887f", "trees by water": "#6d4c41", "buds": "#aed581", "berries": "#c2185b",
     "honey": "#f9a825", "nuts": "#8d6e63", "acorns": "#bf9b5a", "seeds": "#d4b106", "small seeds": "#e6cf5c",
     "worms": "#d98c8c", "caterpillars": "#66bb6a", "flying insects": "#90a4ae", "insects": "#5c6bc0",
     "scraps and roots": "#b0793c", "water plants": "#26a69a", "small water life": "#4dd0e1",

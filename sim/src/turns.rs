@@ -68,6 +68,7 @@ impl World {
             // Before it snows on them.
             self.tend(pos);
             let before = (self.chunks[&pos].clone(), self.buried_in(pos));
+            self.fell_shares(pos);
             let from = self.snowed.remove(&pos);
             // What came up before the snow that lies by now is under that, and nothing comes up through it. It may have grown
             // for a bit after it stopped to get its snow.

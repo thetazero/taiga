@@ -19,7 +19,7 @@ const SEEDS: i32 = 4;
 /// How far from a full-grown tree its seeds fall, in blocks.
 const SEED_REACH: i32 = 8;
 /// Saplings don't sprout this close to other trees, and full-grown trees don't grow this close to each other.
-const SPROUT_APART: i32 = 3;
+pub(crate) const SPROUT_APART: i32 = 3;
 const APART: i32 = 2;
 /// How much open sky there has to be around a sapling for it to sprout.
 const SPROUTS: f32 = 0.6;

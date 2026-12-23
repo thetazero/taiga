@@ -96,7 +96,7 @@ fn uneaten(keeps: &[f32], grows: &[f32; YEAR_DAYS]) -> Vec<f32> {
     // They aren't all back after a year, so it takes a few until each is like the last.
     for i in (0..YEAR_STEPS).cycle().take(5 * YEAR_STEPS) {
         all[i] = now;
-        now = (now + regrown(1.0, now, grows[i / STEPS])) * keeps[i];
+        now = (now + regrown(FOOD, 1.0, now, grows[i / STEPS])) * keeps[i];
     }
     all
 }

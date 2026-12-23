@@ -32,7 +32,7 @@ const LOOKS: i32 = 4;
 /// The same where all of those are in water, though something can walk there: it's a small island, or a bit of shore.
 const LOOKS_CLOSER: i32 = 16;
 /// Those plants, which are all that are seen but for those in caves.
-const GROW: [Food; 4] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries];
+const GROW: [Food; 4] = [Food::Grass, Food::Twigs, Food::Trees, Food::Berries];
 /// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
 const CAVES: usize = if cfg!(test) { 10 } else { 100 };
 
@@ -202,7 +202,7 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
         Food::ALL.map(|food| match food {
             Food::Grass | Food::Twigs | Food::Berries => grown(food),
             // Only by water that beavers live in.
-            Food::Bark => yes(fresh) * grown(food),
+            Food::Trees => yes(fresh) * grown(food),
             Food::Fungi => of_most(food, caves[i].1),
             Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
             Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
@@ -304,7 +304,7 @@ mod tests {
         for (food, feeds) in [(Food::Grass, 300.0), (Food::Twigs, 200.0), (Food::Berries, 18.0), (Food::Fungi, 90.0)] {
             assert!((kcal(7, food) / plant_kcal(feeds) - 1.0).abs() < 1e-3, "{food:?}");
         }
-        assert!(kcal(7, Food::Bark) == 0.0 && kcal(8, Food::Fungi) == 0.0, "there's no water, nor another cave");
+        assert!(kcal(7, Food::Trees) == 0.0 && kcal(8, Food::Fungi) == 0.0, "there's no water, nor another cave");
     }
 
     #[test]

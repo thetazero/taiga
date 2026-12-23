@@ -2,7 +2,7 @@
 
 use super::kinds::{DEER, PERCH};
 use super::lie::Survey;
-use super::{BAND, BANDS, FOOD, FOODS, GROWS_BACK, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, index};
+use super::{BAND, BANDS, FOOD, FOODS, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, grows_back, index};
 use crate::Land;
 use crate::chunk::ChunkPos;
 use crate::ways::CHUNKS;
@@ -209,8 +209,8 @@ fn write_land(folder: &Path, world: &Regions) -> Result<()> {
     let mut land = vec![0; (CHUNKS / SIDE * CHUNKS / SIDE) as usize];
     for region in &world.all {
         let summer = world.grows[region.row()].iter().sum::<f32>();
-        for (all, full) in grown[region.row() / BAND].iter_mut().zip(region.full) {
-            *all += f64::from(full / GROWS_BACK * summer);
+        for (food, all) in grown[region.row() / BAND].iter_mut().enumerate() {
+            *all += f64::from(region.full[food] / grows_back(food) * summer);
         }
         if !region.swims {
             land[region.square] += region.size;

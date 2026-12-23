@@ -108,6 +108,13 @@ impl World {
         }
         self.forget_tree(tree.x, tree.z);
     }
+
+    /// Beavers felled a tree while nobody was there, and took it away. The stump stays.
+    pub(crate) fn fell(&mut self, tree: &Tree) {
+        self.take_away(tree);
+        self.set(tree.foot(), Block::Stump);
+        self.set_stripped(tree.foot(), false);
+    }
 }
 
 impl Sim {

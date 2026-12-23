@@ -40,6 +40,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::{Weather, YEAR, day_of_year, latitude_warmth};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
+use crate::plants::TREE;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
@@ -55,7 +56,8 @@ pub const YEAR_DAYS: usize = (YEAR / DAY) as usize;
 /// How many steps a day is worked out in.
 pub(crate) const STEPS: usize = 8;
 const STEP: f32 = 1.0 / STEPS as f32;
-/// How many days of summer it takes for a food source to grow as much as there can be of it, and how many a year has, about.
+/// How many days of summer it takes for most food sources to grow as much as there can be of them, and how many a year has,
+/// about: see `grows_back`.
 const GROWS_BACK: f32 = 8.0;
 const SUMMER: f32 = 13.0;
 /// How cold it is when nothing grows, and how much warmer for things to grow as well as they can, in °C.
@@ -276,6 +278,10 @@ impl Regions {
         for region in &mut regions.all {
             region.settle(grows[region.row()]);
             region.has[..FOOD].iter_mut().for_each(|food| *food *= LEFT_OVER);
+            // Nobody else fells trees.
+            if region.count(kinds::BEAVER) < 1.0 {
+                region.has[Food::Trees as usize] = region.full[Food::Trees as usize];
+            }
         }
         regions.keep_salmon_in(&big);
         regions.add_herds();
@@ -822,7 +828,7 @@ impl Region {
         let before = self.has;
         let appetites: [f32; KINDS.len()] = std::array::from_fn(|k| if self.suits(k) { self.appetite(k) } else { 0.0 });
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
-            self.has[food] += regrown(full, before[food], grows);
+            self.has[food] += regrown(food, full, before[food], grows);
         }
         for (k, kind) in KINDS.iter().enumerate() {
             if !self.suits(k) {
@@ -847,9 +853,15 @@ impl Region {
     }
 }
 
+/// How many days of summer it takes for a food source to grow as much as there can be of it. Trees take as long as real ones
+/// where beavers felled some: those count again once they're young trees, halfway to being full-grown.
+fn grows_back(food: usize) -> f32 {
+    if food == Food::Trees as usize { TREE.days / 2.0 } else { GROWS_BACK }
+}
+
 /// How much of a food source grows back in a step, where things grow this well.
-fn regrown(full: f32, has: f32, grows: f32) -> f32 {
-    full / GROWS_BACK * grows * (1.0 - has / full) * STEP
+fn regrown(food: usize, full: f32, has: f32, grows: f32) -> f32 {
+    full / grows_back(food) * grows * (1.0 - has / full) * STEP
 }
 
 /// Which share of a kind leaves for a region that's better by so much in a step, from one of so many chunks, over a border
@@ -1048,6 +1060,18 @@ mod tests {
         (0..CHUNKS).for_each(|x| ways.set(ChunkPos { x, z: 5 }, true, true));
         world.change(ways);
         assert!((grass(&world) / before - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn trees_grow_back_as_fast_as_real_ones_are_young_trees() {
+        let days = |food: Food| {
+            let grown = |days: &i32| {
+                let steps = 0..days * STEPS as i32;
+                steps.fold(0.0, |has, _| has + regrown(food as usize, 1.0, has, 1.0)) > 0.63
+            };
+            (1..100).find(grown).unwrap() as f32
+        };
+        assert!((days(Food::Trees) - TREE.days / 2.0).abs() <= 1.0 && (days(Food::Grass) - GROWS_BACK).abs() <= 1.0);
     }
 
     #[test]

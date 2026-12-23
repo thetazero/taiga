@@ -66,6 +66,11 @@ pub(super) fn seen() -> impl Iterator<Item = usize> {
     Food::ALL.into_iter().filter(|food| food.is_seen()).map(|food| food as usize)
 }
 
+/// Whether beavers get to the trees in a chunk, by how much of each food there can be.
+fn is_by_water(fits: &Foods) -> bool {
+    fits[Food::ShorePlants as usize] > 0.0
+}
+
 impl Regions {
     /// Whether the plants of a loaded chunk were looked at already.
     pub(crate) fn is_read(&self, pos: ChunkPos) -> bool {
@@ -76,9 +81,9 @@ impl Regions {
     pub(crate) fn read_chunk(&mut self, pos: ChunkPos, now: Foods, borne: impl FnOnce() -> Foods) {
         let i = index(pos.x, pos.z);
         let Some(sight) = self.sights.get_mut(&i) else { return };
-        // Nothing that lives on bark gets to trees that aren't by water. By water, the numbers may have no trees and be wrong.
-        let by_water = self.fits[i][Food::ShorePlants as usize] > 0.0;
-        let is_out_of_reach = |food: usize| food == Food::Bark as usize && !by_water;
+        // By water, the numbers may have no trees and be wrong.
+        let by_water = is_by_water(&self.fits[i]);
+        let is_out_of_reach = |food: usize| food == Food::Trees as usize && !by_water;
         let kcal = |feeds: Foods| {
             std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { plant_kcal(feeds[food]) })
         };
@@ -123,6 +128,9 @@ impl Regions {
     /// caught up with the weather.
     pub(crate) fn left_as_it_loads(&self, pos: ChunkPos, food: Food, time: f64) -> f32 {
         let food_at = food as usize;
+        if food == Food::Trees && !self.fits.get(index(pos.x, pos.z)).is_some_and(is_by_water) {
+            return 1.0;
+        }
         let left = match self.sights.get(&index(pos.x, pos.z)) {
             Some(sight) if sight.plants.is_none() && sight.full[food_at] > 0.0 => {
                 (sight.taken[food_at] / sight.full[food_at]).min(1.0)
@@ -326,16 +334,19 @@ mod tests {
     }
 
     #[test]
-    fn bark_only_counts_by_water() {
-        const BARK: usize = Food::Bark as usize;
+    fn trees_only_count_and_are_only_felled_by_water() {
+        const TREES: usize = Food::Trees as usize;
         for by_water in [0.0, 1.0] {
             // The numbers have no trees there either way.
             let mut fits = [1.0; FOOD];
-            (fits[BARK], fits[Food::ShorePlants as usize]) = (0.0, by_water);
+            (fits[TREES], fits[Food::ShorePlants as usize]) = (0.0, by_water);
             let mut world = Regions::of(Ways::all_land(), vec![fits; (CHUNKS * CHUNKS) as usize]);
+            (world.all[0].full[TREES], world.all[0].has[TREES]) = (100.0, 40.0);
+            let left = world.left_as_it_loads(POS, Food::Trees, 0.0);
+            assert_eq!(left, if by_water > 0.0 { 0.4 } else { 1.0 });
             world.load(POS, |_| false);
             see(&mut world, POS, 100.0);
-            assert_eq!(world.food_of((0, true), BARK).1 > 0.0, by_water > 0.0);
+            assert_eq!(world.food_of((0, true), TREES).1 > 0.0, by_water > 0.0);
             assert!(world.food_of((0, true), GRASS).1 > 0.0);
         }
     }
