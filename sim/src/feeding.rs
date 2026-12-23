@@ -1,8 +1,6 @@
-//! How much food feeds: each has one number, for players and all animals, wherever they get it. It's how much hunger it
-//! stills, out of a player's 100. A plant is worth what's harvested from it. How full that makes an animal goes by how much it
-//! needs: see `Species::needs`.
-//!
-//! What hunters catch is counted in kcal instead, by one table for real animals and those that are only numbers: `KINDS`.
+//! How much food feeds, in kcal: each has one number, for players and all animals, wherever they get it. A plant is worth
+//! what's harvested from it, and what hunters catch goes by one table for real animals and those that are only numbers:
+//! `KINDS`. How full food makes an animal goes by how much it needs, and by its `Species::efficiency`.
 
 use crate::animals::Kind;
 use crate::forage::Plant;
@@ -13,15 +11,15 @@ use crate::young::Life;
 use crate::{Berry, Block, Bush, Item};
 
 /// How much hay feeds, and grain, which is like the straw it grew on.
-const HAY: f32 = 0.9;
+const HAY: f32 = 54.0;
 /// Grass, reeds, moss, lichen, and the leaves of crops that aren't ripe. Two pieces of hay are cut from grown grass.
 const LEAVES: f32 = 2.0 * HAY;
-const BIRCH_BARK: f32 = 13.5;
+const BIRCH_BARK: f32 = 810.0;
 /// The bark and twigs of a tree.
 pub(crate) const TREE: f32 = BARK as f32 * BIRCH_BARK;
 
 impl Item {
-    /// How much hunger it stills, also if only animals eat it.
+    /// How many kcal are in it, also if only animals eat it.
     pub(crate) fn feeds(self) -> f32 {
         self.food().unwrap_or(match self {
             Item::Fiber | Item::Grain | Item::DriedGrain | Item::Flour => HAY,
@@ -33,7 +31,7 @@ impl Item {
 }
 
 impl Plant {
-    /// How much one feeds: what's harvested from it.
+    /// How many kcal are in one: what's harvested from it.
     pub(crate) fn feeds(self) -> f32 {
         match self {
             Plant::Grass | Plant::Moss => LEAVES,
@@ -44,20 +42,14 @@ impl Plant {
     }
 }
 
-/// How many kcal are in plants that feed this much, wherever they grow, to all animals: as many as they have for deer, which
-/// live on them.
-pub(crate) fn plant_kcal(feeds: f32) -> f32 {
-    real::kcal(Kind::Deer, feeds)
-}
-
 impl Block {
-    /// How much a plant feeds whatever eats it where it grows.
+    /// How many kcal are in a plant, for whatever eats it where it grows.
     pub(crate) fn worth(self) -> f32 {
         let harvested = self.harvested();
         if harvested > 0.0 { harvested } else { Plant::of(self).feeds() }
     }
 
-    /// How much what's harvested from a crop or a bush that's ripe feeds.
+    /// How many kcal are in what's harvested from a crop or a bush that's ripe.
     fn harvested(self) -> f32 {
         let ripe = self.harvest().filter(|_| self.is_ripe_crop() || self.is_ripe_bush());
         ripe.iter().flatten().map(|(item, count)| item.feeds() * *count as f32).sum()
@@ -65,17 +57,22 @@ impl Block {
 }
 
 impl Kind {
-    /// How much fuller something to eat makes it, 0 to 1: the bigger it is, the less.
-    pub(crate) fn filled_by(self, feeds: f32) -> f32 {
-        feeds / (self.species().needs * self.species().endures)
+    /// How many kcal of food it has to eat in a day, if it catches nothing.
+    pub(crate) fn must_eat(self) -> f32 {
+        real::needs(self) / self.species().efficiency
+    }
+
+    /// How much fuller food with so many kcal makes it, 0 to 1: the bigger it is, the less.
+    pub(crate) fn filled_by(self, kcal: f32) -> f32 {
+        kcal / (self.must_eat() * self.species().endures)
     }
 
     /// How likely a plant is gone once one ate from it: as much goes missing as it eats. A small one leaves most of it.
     pub(crate) fn uses_up(self) -> f32 {
-        (real::kcal(self, 1.0) / plant_kcal(1.0)).min(1.0)
+        self.species().efficiency.min(1.0)
     }
 
-    /// How much fuller what it caught makes it, which is worth this much.
+    /// How much fuller what it caught makes it, with so many kcal.
     pub(crate) fn filled_by_catch(self, kcal: f32) -> f32 {
         kcal / (real::needs(self) * self.species().endures)
     }
@@ -105,7 +102,7 @@ mod tests {
             assert_eq!(berry.bush(Bush::Ripe).worth(), Plant::Berries.feeds());
         }
         for block in [Block::Mushroom, Block::CaveFungus, Block::Shrub, Block::Sedge, Block::TallGrass4] {
-            let cut = all_drops(block, IVec3::ZERO);
+            let cut = all_drops(block, IVec3::ZERO, 0);
             let cut: f32 = cut.iter().map(|(item, count)| item.feeds() * *count as f32).sum();
             assert_eq!(block.worth(), cut, "{block:?}");
         }
@@ -120,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn food_stills_as_much_hunger_for_players_as_for_animals() {
+    fn food_has_as_many_kcal_for_players_as_for_animals() {
         for item in Item::all() {
             assert!(item.food().is_none_or(|food| food == item.feeds()), "{item:?}");
             let is_eaten = item.keeps().is_some() || Kind::Deer.likes(item) || item.is_bait();

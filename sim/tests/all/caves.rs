@@ -95,7 +95,7 @@ fn bears_hibernate_in_caves() {
         let hollow = cave.hollows.get(&(p.x, p.z)).expect("it's in the cave");
         assert!(!hollow.open && p.y == hollow.floor, "{p} {hollow:?}");
         assert!(!walks || sim.animals.all[0].asleep);
-        assert!(sim.animals.burrows.iter().all(|b| b.dug.is_empty()), "nothing is dug");
+        assert!(sim.world.find(Block::is_dug_out).is_empty(), "nothing is dug");
         if walks {
             // And out again.
             sim.animals.all[0].hibernating = false;

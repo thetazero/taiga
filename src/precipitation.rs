@@ -115,7 +115,7 @@ fn ground(sim: &Sim, lights: &Lights, corner: IVec2) -> Vec<[u8; 4]> {
     let column = |at: IVec2| {
         let Some(chunk) = sim.world.chunk(ChunkPos::of_block(at.x, at.y)) else { return [0; 4] };
         let (x, z) = in_chunk(at.x, at.y);
-        let mut y = chunk.top(x, z);
+        let mut y = chunk.rained_on(x, z);
         while y + 1 < HEIGHT && chunk.get(x, y + 1, z).is_water() {
             y += 1;
         }

@@ -545,14 +545,19 @@ mod tests {
     #[test]
     fn a_bear_eats_the_combs_of_a_hive_and_leaves_the_bees() {
         let (mut sim, mut bear, p) = bear_by_a_hive(3, 2.0);
+        let mut seen = 0.0_f32;
         for _ in 0..60 * TICK_RATE as u32 {
             sim.ticks += 1;
             sim.animals.looks.set(0);
             sim.tick_prey(&mut bear, &[]);
+            let elsewhere = Animal::of_row(&bear.row()).unwrap();
+            assert_eq!(elsewhere.reaches(1.0).is_some(), bear.reaches(1.0).is_some());
+            seen = elsewhere.reaches(1.0).map_or(seen, |(up, _)| seen.max(up));
             if sim.world.at(p) == Some(Block::Beehive) {
                 break;
             }
         }
+        assert_eq!(seen, 1.0, "it's seen to stand up for it");
         assert_eq!(sim.world.at(p), Some(Block::Beehive));
         assert!(sim.hives[0].bees && sim.hives[0].honey == 0.0);
         assert_eq!(sim.hives[0].angry, 0.0, "players nearby didn't do it");

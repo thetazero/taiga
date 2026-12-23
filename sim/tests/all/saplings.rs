@@ -195,6 +195,14 @@ fn lost_leaves_grow_back_while_the_soil_is_warm() {
         (still.clone().filter(|(p, _)| bare(*p)).count(), still.count())
     };
     let winter = later(&sim, 0.35);
+    // How many birches and larches have leaves, and how many are twigs.
+    let shed = |sim: &Sim| {
+        let shed: Vec<_> = crowns(sim).into_iter().filter(|(_, b)| b.is_shed()).collect();
+        let twigs = shed.iter().filter(|(_, b)| b.is_twigs()).count();
+        (shed.len() - twigs, twigs)
+    };
+    let (leaves, twigs) = shed(&winter);
+    assert!(leaves == 0 && twigs > 50, "{leaves} leaves and {twigs} twigs in winter");
     let (bare, of) = gone(&winter, false);
     assert!(of > 50 && bare == of, "{bare} of {of} in winter");
     let autumn = later(&winter, 0.65);
@@ -209,6 +217,8 @@ fn lost_leaves_grow_back_while_the_soil_is_warm() {
     tick(&mut spring, 600, &Input::default());
     let (bare, of) = gone(&spring, false);
     assert!(bare < of, "{bare} of {of} in spring");
+    let (leaves, twigs) = shed(&spring);
+    assert!(leaves > 50, "{leaves} leaves and {twigs} twigs after spring");
 }
 
 #[test]
