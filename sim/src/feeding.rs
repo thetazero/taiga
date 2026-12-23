@@ -89,7 +89,12 @@ impl Kind {
 
     /// How many of its kind it is. The young are only a part of one, but birds were one already as an egg.
     pub(crate) fn counts(self, life: &Life) -> f32 {
-        if self.nests().is_some() { 1.0 } else { life.grown_up() }
+        if self.nests().is_some() { 1.0 } else { self.grown(life) }
+    }
+
+    /// How much of a grown one it is. Of a dragon, which starts out as big as a bear, how many times one that has just hatched.
+    pub(crate) fn grown(self, life: &Life) -> f32 {
+        if self == Kind::IceDragon { life.size(self).powi(3) } else { life.grown_up() }
     }
 }
 

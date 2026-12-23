@@ -115,7 +115,7 @@ impl Meat {
 
     /// Smoked and dried, it has lost its water.
     pub(crate) fn weight(self, cure: Cure) -> f32 {
-        let per_kcal = if matches!(cure, Cure::Smoked | Cure::Dried) { 0.05 } else { 0.1 } / Piece::Medium.kcal();
+        let per_kcal = if matches!(cure, Cure::Smoked | Cure::Dried) { 0.025 } else { 0.05 } / Piece::Medium.kcal();
         self.piece().kcal() * per_kcal
     }
 }

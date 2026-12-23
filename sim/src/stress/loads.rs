@@ -245,6 +245,16 @@ mod tests {
 
     const BASE: IVec3 = IVec3::new(0, 120, 0);
 
+    #[test]
+    fn no_animal_weighs_less_than_its_meat() {
+        for kind in Kind::ALL {
+            let life = Life::default();
+            let (meat, count) = kind.meat(&life);
+            let (meat, all) = (meat.weight() * count as f32, kind.weight() * life.size(kind).powi(3));
+            assert!(meat < all * 1.01, "{kind:?} {meat} {all}");
+        }
+    }
+
     /// A world with these blocks high up in the air.
     fn world_with(blocks: &[([i32; 3], Block)]) -> World {
         let mut world = made::world(1, 2);

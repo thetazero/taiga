@@ -81,8 +81,8 @@ pub fn eats_most(kind: Kind) -> Option<Food> {
 /// How much an ice dragon needs in a day, in kcal: a deer lasts it for over two days, and a bear for five.
 const DRAGON_NEEDS: f32 = 60_000.0;
 
-/// How many kcal are in an ice dragon that has just hatched: as many as in a bear, as it's as big as one.
-const HATCHED_DRAGON: f32 = 300_000.0;
+/// How many kcal are in an ice dragon that has just hatched. It's as big as a bear, but far lighter, as it flies.
+const HATCHED_DRAGON: f32 = 80_000.0;
 
 /// How many kcal are in one of a kind, to whatever catches it.
 pub fn kcal_in(kind: Kind) -> f32 {

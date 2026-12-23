@@ -352,10 +352,10 @@ impl Kind {
         }
     }
 
-    /// Its meat, by how many calories are in it: see `feeding`. Those that aren't grown have as much less as they're smaller.
+    /// Its meat, by how many calories are in it. Those that aren't grown have as much less as they're smaller, also birds, which
+    /// `worth` has as whole ones.
     pub(crate) fn meat(self, life: &Life) -> (Item, u32) {
-        let of_it = if self == Kind::IceDragon { life.size(self).powi(3) } else { life.grown_up() };
-        let (piece, count) = Piece::cut_from(real::kcal_in(self) * of_it);
+        let (piece, count) = Piece::cut_from(real::kcal_in(self) * self.grown(life));
         let meat = if self.swims() { Meat::Fish(piece) } else { Meat::Game(piece) };
         (Item::Meat(meat, Cure::Raw), count)
     }
