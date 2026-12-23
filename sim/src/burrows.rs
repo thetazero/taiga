@@ -1,5 +1,5 @@
-//! Burrows: holes that animals dig to sleep in. They cave in now and then, and whoever lives there digs them out
-//! again.
+//! Burrows: holes that animals dig to sleep in. They cave in now and then, and whoever lives there digs a new
+//! one, or a new entrance if someone is still asleep inside.
 
 use crate::animals::{Animal, Kind, Random};
 use crate::chunk::ChunkPos;
@@ -227,11 +227,13 @@ fn cell(pos: Point) -> IVec3 {
 }
 
 /// The cells of a column where an animal is in a cell of a way, or about to sink into it: that, the one over it, and
-/// those over that where there's only snow.
+/// those up to on top of the snow that lies there. None if the cell is filled in: what stands on that isn't in the way.
 fn over(world: &World, w: IVec3) -> impl Iterator<Item = IVec3> {
-    let is_loose = |p: IVec3| world.at(p).is_some_and(|b| !b.is_solid() || b.is_snow());
-    let open = (1..=UP).take_while(move |&y| is_loose(w + IVec3::Y * y)).count() as i32;
-    (0..=open.max(1)).map(move |y| w + IVec3::Y * y)
+    // Land that isn't loaded may well be open.
+    let is_open = world.at(w).is_none_or(|b| !b.is_solid() || b.is_snow());
+    let snow = (1..UP).take_while(|&y| world.snow_at(w + IVec3::Y * y).is_some()).count() as i32;
+    let cells = if is_open { 0..snow + 2 } else { 0..0 };
+    cells.map(move |y| w + IVec3::Y * y)
 }
 
 /// The way an animal has to go to a cell, on level ground.
@@ -541,6 +543,8 @@ impl Sim {
         if looks && (!animal.asleep || animal.hibernating) {
             animal.until_home = LOOKS;
             animal.home = self.find_burrow(animal.kind, animal.pos, !animal.shuns_caves, Some(animal));
+            // That it couldn't get home was about the old one.
+            animal.looked[Aim::Home as usize] = 0;
         }
         let Some(home) = animal.home else {
             // Where it is, once it's out of the water.
@@ -551,7 +555,8 @@ impl Sim {
             return Vec3::ZERO;
         };
         let Some(i) = self.burrow_at(home) else {
-            animal.home = None;
+            // It caved in, and it looks for another right away.
+            (animal.home, animal.until_home) = (None, 0.0);
             return Vec3::ZERO;
         };
         let mut way = self.animals.burrows[i].way_from(animal.pos);
@@ -661,7 +666,7 @@ impl Sim {
         self.animals.burrows.retain(|b| b.residents > 0 || !b.dug.is_empty());
     }
 
-    /// Let a burrow cave in, but not on anyone.
+    /// Let a burrow cave in, but not on anyone. If nobody is in there, that's the end of it.
     pub fn cave_in(&mut self, burrow: usize) {
         let dug = std::mem::take(self.animals.burrows.dug_mut(burrow));
         let middle = |p: IVec3| p.as_vec3() + 0.5;
@@ -680,6 +685,13 @@ impl Sim {
         }
         if let Some(&(p, _)) = filled.first() {
             self.block_noise(Sound::Break, Block::Dirt, p);
+        }
+        // In a cave, where they sleep was never dug.
+        let is_inside = |a: &Animal| {
+            !a.is_dead() && self.animals.burrows[burrow].index(&self.world, a.pos).is_some_and(|at| at > 0)
+        };
+        if kept.is_empty() && !self.animals.all.iter().any(is_inside) {
+            self.animals.burrows.give_up(burrow);
         }
         *self.animals.burrows.dug_mut(burrow) = kept;
     }
@@ -703,6 +715,120 @@ mod tests {
             });
         assert_eq!(after[..3], [Block::Rails, Block::Campfire, Block::OpenGate]);
         assert_eq!(after[3..], [Block::Dirt; 3]);
+    }
+
+    /// A gentle slope of dirt, and a hare with a burrow in it.
+    fn hare_at_home() -> (Sim, Vec<IVec3>) {
+        let mut sim = crate::made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        let middle = IVec3::Y * (crate::made::GROUND + 1);
+        for (x, z) in (-12..=12).flat_map(|x| (-12..=12).map(move |z| (x, z))) {
+            for y in -5..12 {
+                sim.world.set(middle + IVec3::new(x, y, z), if y < x.max(0) / 2 { Block::Dirt } else { Block::Air });
+            }
+        }
+        // Not so close to the player that it's spared.
+        sim.player.pos = (middle + IVec3::new(-12, 0, -12)).as_vec3().into();
+        let way = sim.world.plan_burrow(Kind::Hare, middle, IVec3::X).unwrap();
+        sim.animals.burrows.push(Burrow { residents: 1, ..Burrow::new(Kind::Hare, way.clone()) });
+        for p in way.windows(2).flat_map(|w| passage(Kind::Hare, w[0], w[1])) {
+            sim.dig_for(0, p);
+        }
+        let mut hare = Animal::at(Kind::Hare, center(way[0]));
+        hare.home = Some(way[0]);
+        sim.animals.all.push(hare);
+        (sim, way)
+    }
+
+    #[test]
+    fn what_stands_on_a_filled_in_burrow_is_not_in_it() {
+        let (mut sim, way) = hare_at_home();
+        let on_top = center(way[1] + IVec3::Y);
+        assert!(sim.world.at(way[1] + IVec3::Y).is_some_and(|b| !b.is_solid()));
+        assert_eq!(sim.animals.burrows[0].index(&sim.world, on_top), Some(1), "about to sink in");
+        sim.world.set(way[1], Block::Dirt);
+        assert_eq!(sim.animals.burrows[0].index(&sim.world, on_top), None);
+        assert_eq!(sim.animals.burrows[0].index(&sim.world, center(way[2])), Some(2), "still inside");
+    }
+
+    #[test]
+    fn what_hops_off_a_ledge_over_the_entrance_is_not_in_it_but_what_is_up_in_the_snow_is() {
+        let (mut sim, way) = hare_at_home();
+        let up = center(way[0] + IVec3::Y * 2);
+        assert_eq!(sim.animals.burrows[0].index(&sim.world, up), None);
+        (0..2).for_each(|y| _ = sim.world.set(way[0] + IVec3::Y * y, Block::Snow4));
+        assert_eq!(sim.animals.burrows[0].index(&sim.world, up), Some(0));
+    }
+
+    #[test]
+    fn a_burrow_that_caves_in_is_given_up_unless_someone_is_inside() {
+        let (mut sim, way) = hare_at_home();
+        let bed = *way.last().unwrap();
+        sim.animals.all[0].pos = center(bed);
+        sim.cave_in(0);
+        assert_eq!(sim.burrow_at(way[0]), Some(0));
+        assert!(sim.world.at(way[1]).unwrap().is_solid() && !sim.world.at(bed).unwrap().is_solid());
+
+        let (mut sim, way) = hare_at_home();
+        sim.animals.all[0].pos = center(way[0] - IVec3::X * 6);
+        sim.cave_in(0);
+        assert_eq!(sim.burrow_at(way[0]), None);
+        let mut hare = sim.animals.all.remove(0);
+        // It had only just found the old one.
+        hare.until_home = LOOKS;
+        // It forgets the old one, and then looks for a place for another.
+        (0..2).for_each(|_| _ = sim.turn_in(&mut hare));
+        assert!(hare.home.is_some_and(|home| sim.burrow_at(home).is_some()), "it digs a new one");
+    }
+
+    #[test]
+    fn a_cave_whose_way_in_caves_in_is_still_the_den_of_who_sleeps_there() {
+        let (mut sim, way) = hare_at_home();
+        let bed = *way.last().unwrap();
+        let den = &mut sim.animals.burrows.all[0];
+        den.cave = true;
+        den.dug.retain(|d| same(d.0, way[1]));
+        sim.animals.all[0].pos = center(bed);
+        sim.cave_in(0);
+        assert!(sim.world.at(way[1]).unwrap().is_solid());
+        assert_eq!(sim.burrow_at(way[0]), Some(0));
+    }
+
+    #[test]
+    fn a_burrow_with_its_entrance_blocked_is_not_chosen_and_one_out_of_sight_is_not_blocked() {
+        let (mut sim, way) = hare_at_home();
+        let mut hare = sim.animals.all.remove(0);
+        hare.pos = center(way[0] - IVec3::X * 6);
+        sim.animals.burrows.all[0].residents = 0;
+        assert_eq!(sim.find_burrow(Kind::Hare, hare.pos, false, Some(&hare)), Some(way[0]));
+        sim.world.set(way[0], Block::Planks);
+        assert_ne!(sim.find_burrow(Kind::Hare, hare.pos, false, Some(&hare)), Some(way[0]));
+        // Also when it's the one it was going to.
+        hare.home = Some(way[0]);
+        for _ in 0..10 {
+            sim.turn_in(&mut hare);
+            sim.ticks += 1;
+        }
+        assert!(!hare.asleep && hare.home.is_some_and(|home| !same(home, way[0])), "it goes to another");
+        let far = way[0] + IVec3::X * 1000;
+        assert!(sim.world.at(far).is_none() && over(&sim.world, far).count() > 0);
+    }
+
+    #[test]
+    fn an_animal_on_its_filled_in_burrow_gets_back_in() {
+        let (mut sim, way) = hare_at_home();
+        // As in worlds from before burrows were given up.
+        for d in std::mem::take(sim.animals.burrows.dug_mut(0)) {
+            sim.world.fill_in(d.0, d.1);
+        }
+        sim.animals.spawning = false;
+        sim.time = 23.5 / 24.0 * DAY;
+        sim.animals.all[0].pos = center(way[1] + IVec3::Y);
+        let slept = (0..60 * 60).any(|_| {
+            sim.tick(&crate::Input::default());
+            sim.animals.all[0].asleep
+        });
+        assert!(slept && same(cell(sim.animals.all[0].pos), *way.last().unwrap()), "{}", sim.animals.all[0].pos);
     }
 
     #[test]
