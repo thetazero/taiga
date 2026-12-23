@@ -75,7 +75,7 @@ pub fn warming_in_water(water: f32) -> f32 {
 
 impl Vitals {
     /// `warming` is how fast warmth changes, per second, and `exertion` is how much food moving takes, compared to just
-    /// living. Returns what the player died of, if they did.
+    /// living. Returns what hurts the player now: how much health each takes, and what they die of if that's too much.
     pub(crate) fn tick(
         &mut self,
         warming: f32,
@@ -83,7 +83,7 @@ impl Vitals {
         smoke: bool,
         smothered: bool,
         exertion: f32,
-    ) -> Option<&'static str> {
+    ) -> Vec<(f32, &'static str)> {
         self.warmth = (self.warmth + warming * TICK).clamp(0.0, 100.0);
         // Moving and being cold take energy.
         let effort = 1.0 + exertion + 0.5 * f32::from(u8::from(self.warmth < 50.0));
@@ -96,21 +96,11 @@ impl Vitals {
             (smoke, 2.0, CHOKED),
             (self.food <= 0.0, 0.4, STARVED),
         ];
-        let mut harmed = false;
-        for (applies, rate, death) in harms {
-            if applies {
-                harmed = true;
-                self.health -= rate * TICK;
-                if self.health <= 0.0 {
-                    self.health = 0.0;
-                    return Some(death);
-                }
-            }
-        }
-        if !harmed && self.warmth > 40.0 && self.food > 25.0 {
+        let harms: Vec<_> = harms.into_iter().filter(|h| h.0).map(|(_, rate, death)| (rate * TICK, death)).collect();
+        if harms.is_empty() && self.warmth > 40.0 && self.food > 25.0 {
             self.health = (self.health + 0.5 * TICK).min(100.0);
         }
-        None
+        harms
     }
 }
 
@@ -128,12 +118,13 @@ mod tests {
     }
 
     #[test]
-    fn hunger_kills() {
-        let dies = |food| {
-            let mut vitals = Vitals { food, ..Vitals::default() };
-            (0..60 * 300).find_map(|_| vitals.tick(0.0, false, false, false, 0.0))
+    fn hunger_hurts_and_stops_healing() {
+        let lives = |food| {
+            let mut vitals = Vitals { health: 50.0, food, ..Vitals::default() };
+            let hurt_by: Vec<_> = vitals.tick(0.0, false, false, false, 0.0).into_iter().map(|h| h.1).collect();
+            (hurt_by, vitals.health > 50.0)
         };
-        assert_eq!((dies(0.0), dies(100.0)), (Some(STARVED), None));
+        assert_eq!((lives(0.0), lives(100.0)), ((vec![STARVED], false), (vec![], true)));
     }
 
     #[test]

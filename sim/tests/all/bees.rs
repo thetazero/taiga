@@ -1,7 +1,7 @@
 use crate::common::{self, BERRIES, click, load};
 use glam::{IVec3, Vec3};
 use taiga_sim::bees::Hive;
-use taiga_sim::{Block, DAY, Input, Item, Sim};
+use taiga_sim::{ARMOR, Block, DAY, Input, Item, Metal, Sim};
 
 /// Noon, in the first days.
 const SUMMER: f64 = 1.5 * DAY;
@@ -46,11 +46,14 @@ fn honey_is_taken_a_comb_at_a_time_and_bees_sting_unless_there_is_smoke() {
     sim.fires.clear();
     (sim.inventory, sim.hives[0].honey) = (Default::default(), 2.5);
     assert_eq!(sim.world.at(p), Some(Block::Hive2));
+    sim.inventory.add(Item::Armor(Metal::Copper), 1);
+    sim.inventory.send_across(0);
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (1, Some(Block::Hive1)));
     let health = sim.vitals.health;
     wait(&mut sim, 5.0);
     assert!(sim.vitals.health < health - 5.0);
+    assert!(sim.inventory.condition_in(ARMOR).unwrap() < 1.0, "armor helps against stings");
     click(&mut sim);
     click(&mut sim);
     assert_eq!((sim.inventory.count(Item::Honey), sim.world.at(p)), (2, Some(Block::Hive)));
