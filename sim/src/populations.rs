@@ -977,7 +977,8 @@ mod tests {
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
     /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
     /// much is `really` there of what the ground bears. Of beavers, it tells how many blocks of branches they `banked`, and how
-    /// many that is when it's `full`. `beside` is what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave.
+    /// many that is when it's `full`: with `BANK=0` they start without any. `beside` is what's left where the same regions
+    /// aren't loaded. With `CAVE=1` it's around the nearest cave.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -985,7 +986,7 @@ mod tests {
         let number_of = |name: &str, or: f32| env(name).and_then(|v| v.parse().ok()).unwrap_or(or);
         let (days, radius) = (number_of("DAYS", 2.0), number_of("RADIUS", 10.0) as i32);
         let is_alone = number_of("ALONE", 0.0) > 0.0;
-        let (mut sim, regions) = match env("WORLD") {
+        let (mut sim, mut regions) = match env("WORLD") {
             Some(path) => {
                 let path = std::path::PathBuf::from(path);
                 let sim = crate::worlds::read(&path, radius).unwrap();
@@ -1001,6 +1002,9 @@ mod tests {
         };
         // Or it would all stop once something kills the player.
         sim.goes_on = true;
+        if number_of("BANK", 1.0) <= 0.0 {
+            regions.empty_banks();
+        }
         let mut nobody = regions.clone();
         sim.populations.set(regions, &sim.world.chunks);
         if number_of("CAVE", 0.0) > 0.0 {

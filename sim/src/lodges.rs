@@ -6,7 +6,7 @@
 //! along as they become real. Trees that they felled meanwhile are gone once the land is loaded: see `Sim::catch_up_lodge`.
 
 use crate::animals::{Animal, Kind, TURNS_UP};
-use crate::bank::{BRANCHES_FEED, STORES, block_kcal};
+use crate::bank::{BRANCHES_FEED, STORES, block_kcal, full_for_one};
 use crate::body::GAP;
 use crate::burrows::toward;
 use crate::chunk::SIZE;
@@ -278,6 +278,11 @@ impl Lodge {
         self.xz().distance(pos) < HOME
     }
 
+    /// Whether there's a pile that beavers can bring branches to.
+    fn takes_branches(&self) -> bool {
+        self.until.is_some() && !self.dry
+    }
+
     /// Whether the bank of those that live here isn't full, if so much is on the pile, and there's `room` for so many more.
     fn lacks_branches(&self, pile: usize, room: usize) -> bool {
         room > 0 && (pile as f32) < self.residents.max(1) as f32 * STORES
@@ -419,6 +424,19 @@ impl Lodges {
     pub(crate) fn home(&self, pos: Flat) -> Option<usize> {
         let near = (0..self.all.len()).filter(|&i| self.all[i].can_be_home() && self.all[i].is_home(pos));
         near.min_by(|&a, &b| self.all[a].xz().distance(pos).total_cmp(&self.all[b].xz().distance(pos)))
+    }
+
+    /// Whether a beaver at a place has a pile to bring branches to.
+    pub(crate) fn has_pile(&self, pos: Flat) -> bool {
+        self.home(pos).is_some_and(|i| self.all[i].takes_branches())
+    }
+
+    /// Whether the bank isn't full of a beaver at a place, that has so many kcal with it. Without a pile, that's all it has.
+    pub(crate) fn has_room_for_more(&self, pos: Flat, banked: f32) -> bool {
+        match self.home(pos).map(|i| &self.all[i]).filter(|l| l.takes_branches()) {
+            Some(lodge) => lodge.has_room,
+            None => banked < full_for_one(),
+        }
     }
 
     /// Land has changed in a chunk: there may be no water for one anymore, or again.
@@ -681,7 +699,7 @@ impl Sim {
         let mut residents: Vec<_> = all.iter_mut().filter(lives_here).collect();
         let lodge = &lodges.all[i];
         let mut banked: f32 = residents.iter().map(|a| a.banked).sum();
-        if lodge.until.is_some() && !lodge.dry && banked >= block_kcal() {
+        if lodge.takes_branches() && banked >= block_kcal() {
             while banked >= block_kcal() && self.world.add_branches(lodge) {
                 banked -= block_kcal();
             }
@@ -700,7 +718,7 @@ impl Sim {
         let (at, was_here, kcal) = (lodge.xz(), lodge.is_here, lodge.pile as f32 * block_kcal());
         if is_here {
             let (pile, room) = (self.world.pile_of(lodge), self.world.room_on_pile(lodge).count());
-            let has_room = lodge.until.is_some() && !lodge.dry && lodge.lacks_branches(pile, room);
+            let has_room = lodge.takes_branches() && lodge.lacks_branches(pile, room);
             let lodge = &mut self.animals.ecology.lodges.all[i];
             (lodge.pile, lodge.has_room) = (pile, has_room);
         } else if was_here {
@@ -1236,6 +1254,21 @@ mod tests {
         sim.time += 8.0 * YEAR;
         sim.catch_up_lodge(0);
         assert!(stumps(&sim) > before);
+    }
+
+    #[test]
+    fn beavers_without_a_pile_bank_as_much_by_themselves() {
+        let mut sim = on_day(4.0);
+        let lodges = &mut sim.animals.ecology.lodges;
+        let (home, away) = (lodges.all[0].xz(), lodges.all[0].xz() + glam::Vec2::X * 5000.0);
+        (lodges.all[0].until, lodges.all[0].dry, lodges.all[0].has_room) = (Some(0.0), false, false);
+        assert!(lodges.has_pile(home) && !lodges.has_pile(away));
+        // With one, it goes by what's on that.
+        assert!(!lodges.has_room_for_more(home, 0.0));
+        assert!(lodges.has_room_for_more(away, 0.9 * full_for_one()));
+        assert!(!lodges.has_room_for_more(away, full_for_one()));
+        lodges.all[0].dry = true;
+        assert!(!lodges.has_pile(home) && lodges.has_room_for_more(home, 0.0));
     }
 
     #[test]

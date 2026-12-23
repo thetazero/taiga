@@ -2,7 +2,7 @@
 //! a fixed share of what they cut goes to their bank, until that's full, and when they can't cut, they eat from it.
 //!
 //! On land that isn't loaded, a region has one bank, in kcal. Near players, it's the piles of branches by their lodges, and
-//! what a beaver still has to put there: see `lodges`.
+//! what a beaver still has to put there: see `lodges`. One without a lodge has all of it with it.
 
 use crate::animals::Kind;
 use crate::regions::real::kcal;

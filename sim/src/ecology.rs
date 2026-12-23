@@ -472,7 +472,7 @@ impl Ecology {
             if around.alone || species.eats.iter().any(|f| f.is_fake()) {
                 gains = wanted * finds((around.left)(at, kind));
                 // A share of all that it cuts isn't eaten.
-                let banks = kind.has_lodge() && self.lodges.home(at).is_some_and(|i| self.lodges.all[i].has_room);
+                let banks = kind.has_lodge() && self.lodges.has_room_for_more(at, animal.banked);
                 let banked = if banks { gains * needs * banked_per_eaten() } else { 0.0 };
                 animal.banked += kcal(kind, banked);
                 self.ate.push((kind, at, gains * needs + banked));

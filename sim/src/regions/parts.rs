@@ -314,6 +314,11 @@ impl Regions {
         self.loaded.values().map(|here| here.bank).sum()
     }
 
+    /// Take away all that beavers banked anywhere.
+    pub(crate) fn empty_banks(&mut self) {
+        self.all.iter_mut().for_each(|region| region.bank = 0.0);
+    }
+
     /// How much of a food is left where the regions of loaded land aren't loaded, 0 to 1.
     pub(crate) fn left_beside(&self, food: Food) -> f32 {
         let beside = self.loaded.keys().map(|region| self.food_of((*region, false), food as usize));

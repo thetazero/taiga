@@ -29,7 +29,7 @@ use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
 use crate::regions::kinds;
-use crate::regions::real::{eats_most, grows_as};
+use crate::regions::real::{eats_most, grows_as, kcal};
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
 use crate::songs::{Singer, Sung, Warning};
@@ -1843,14 +1843,21 @@ impl Sim {
                     };
                     let at = p.as_vec3().xz().into();
                     let uses = if animal.life.tame { 1.0 } else { self.populations.uses(animal.kind, at, food) };
-                    if self.animals.random.next() < uses {
+                    // Without a pile to bring logs to, it cuts that much more right here.
+                    let lodges = &self.animals.ecology.lodges;
+                    let (lives_at, has_lodge) = (animal.pos.xz(), animal.kind.has_lodge());
+                    let has_pile = has_lodge && lodges.has_pile(lives_at);
+                    let banks = has_lodge && !has_pile && lodges.has_room_for_more(lives_at, animal.banked);
+                    let more = if banks { bank::banked_per_eaten() } else { 0.0 };
+                    animal.banked += kcal(animal.kind, feeds * more);
+                    if self.animals.random.next() < uses * (1.0 + more) {
                         self.world.eat(p, is_tree);
                     }
                     if !is_tree && !animal.kind.fattens_on(Food::of(plant)) {
                         animal.grazed += feeds;
                     }
                     animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
-                    if animal.kind.has_lodge() {
+                    if has_pile {
                         animal.fetches |= self.animals.random.next() < bank::fetches_after(feeds);
                     }
                     animal.meal = None;
