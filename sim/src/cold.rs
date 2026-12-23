@@ -32,7 +32,7 @@ impl Kind {
     /// How warm it feels to those that are only numbers, if it's this warm outdoors. Water, lodges and caves don't
     /// freeze, and what else has somewhere to shelter goes there once it's too cold for it.
     pub(crate) fn feels_away(self, outdoors: f32) -> f32 {
-        if self.swims() || self.has_lodge() || self.lives_in_caves() || self == Kind::CaveSpider {
+        if self.swims() || self.has_lodge() || self.lives_in_caves() {
             outdoors.max(0.0)
         } else if self.sits_out_cold() {
             outdoors.max(self.species().stands)

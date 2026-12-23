@@ -32,8 +32,8 @@ const LOOKS_AGAIN: f32 = 2.0;
 const ABOUT: i32 = 3;
 
 impl Kind {
-    /// Those that never leave caves, but for spiders, which have their nests.
-    pub(crate) const IN_CAVES: [Kind; 3] = [Kind::Bat, Kind::Beetle, Kind::Salamander];
+    /// Those that never leave caves.
+    pub(crate) const IN_CAVES: [Kind; 4] = [Kind::Bat, Kind::Beetle, Kind::Salamander, Kind::CaveSpider];
 
     pub(crate) fn lives_in_caves(self) -> bool {
         Self::IN_CAVES.contains(&self)

@@ -1,7 +1,7 @@
 //! Each region has a part that's loaded and one that isn't, which are like two regions beside each other: each has its own
 //! food, and its own animals, which are real in the one that's loaded. `Regions::all` has what isn't loaded.
 
-use super::kinds::{BAT, FOOD, Food, Goes, KINDS, Layer};
+use super::kinds::{FOOD, Food, Goes, KINDS, Layer, layer_of};
 use super::reading::Sight;
 use super::real::swims;
 use super::{ALL, Region, Regions, SIDE, beside, herds, most, regrown, spots, spots_beside};
@@ -279,7 +279,7 @@ impl Regions {
     /// Which chunks at the edge of loaded land a kind comes to from what isn't loaded: by the region that they're part of,
     /// where from, and how long the border is.
     pub(super) fn ways_in(&self, borders: &Borders, kind: usize) -> Vec<(usize, usize, u32, Vec<usize>)> {
-        if herds::is_in_herds(kind) || kind >= BAT {
+        if herds::is_in_herds(kind) || layer_of(kind) == Layer::Caves {
             return Vec::new();
         }
         if KINDS[kind].goes != Goes::Flies {

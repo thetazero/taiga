@@ -2,7 +2,7 @@
 //! a region is one of its own for that: see `parts`.
 
 use super::herds::{is_in_herds, middle};
-use super::kinds::{BAT, KINDS};
+use super::kinds::{KINDS, Layer, layer_of};
 use super::parts::{Borders, Part};
 use super::real::number;
 use super::{Region, Regions, SIDE, index, leaves};
@@ -71,7 +71,7 @@ impl Regions {
     /// `Region::leave`.
     pub(crate) fn sets_out(&mut self, fares: &Fares, kind: Kind, at: Flat) -> Option<Flat> {
         // Herds go together, and nothing walks from one cave to another.
-        let kind = number(kind).filter(|k| !is_in_herds(*k) && *k < BAT)?;
+        let kind = number(kind).filter(|k| !is_in_herds(*k) && layer_of(*k) != Layer::Caves)?;
         let from = self.part_here(kind, at).filter(|part| part.1)?;
         let (size, mut left) = (self.size_of(from), self.random.next());
         let ways = self.ways_from(&fares.borders, kind, from.0);

@@ -466,7 +466,7 @@ impl Sim {
         let corner = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
         let corner = Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32);
         let players = self.whereabouts();
-        if head.kind.lives_in_caves() || head.kind == Kind::CaveSpider {
+        if head.kind.lives_in_caves() {
             return self.turn_up_in_cave(head, corner);
         }
         for i in 0..SPOTS {
@@ -966,7 +966,8 @@ mod tests {
     /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
     /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
-    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave.
+    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With `CAVE=1`
+    /// it's around the nearest cave, and with `AT=434,-2641` there, in blocks. Then it tells how many live in caves too.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -1001,6 +1002,11 @@ mod tests {
             println!("a cave in chunk {x} {z}");
             (sim.player.pos.x, sim.player.pos.z) = (((x * SIZE) as f32).into(), ((z * SIZE) as f32).into());
         }
+        let at = env("AT").map(|at| at.split(',').map(|v| v.parse::<f32>().unwrap()).collect::<Vec<_>>());
+        if let Some(&[x, z]) = at.as_deref() {
+            (sim.player.pos.x, sim.player.pos.z) = (x.into(), z.into());
+        }
+        let is_by_cave = at.is_some() || number_of("CAVE", 0.0) > 0.0;
         let x = sim.player.pos.x.raw();
         go(&mut sim, x);
         let mut last = sim.populations.time;
@@ -1078,6 +1084,10 @@ mod tests {
                     regions.left_beside(Food::Berries),
                     start.elapsed().as_secs_f32() * 1000.0 / step.max(1) as f32
                 );
+                if is_by_cave {
+                    let count = |kind: Kind| format!("{} {:.0}", kind.name(), real(&sim, kind));
+                    println!("  in caves: {}", Kind::IN_CAVES.map(count).join(", "));
+                }
             }
             sim.vitals = Default::default();
             if is_alone {

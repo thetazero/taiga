@@ -5,6 +5,7 @@
 //! together: `tools/region-numbers.py` works the numbers out and writes them here, so change them there. One kind breaks
 //! even where how well it eats × how much there is per chunk is `dies` × `kcal` / `keeps`, and more in the cold: see `cold`.
 
+use super::real::REAL;
 use std::sync::LazyLock;
 
 /// Where something lives or grows. Each chunk can have some of all of them.
@@ -172,10 +173,10 @@ pub const BEETLE: usize = 20;
 pub const SALAMANDER: usize = 21;
 pub const CAVE_SPIDER: usize = 22;
 
-/// Where one of a kind lives. The last ones never leave their caves.
+/// Where one of a kind lives.
 pub(super) fn layer_of(kind: usize) -> Layer {
     match KINDS[kind].goes {
-        _ if kind >= BAT => Layer::Caves,
+        _ if REAL[kind].lives_in_caves() => Layer::Caves,
         Goes::Swims => Layer::Water,
         _ => Layer::Land,
     }
