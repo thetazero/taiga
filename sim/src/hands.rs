@@ -430,7 +430,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
     let third = || u32::from(place_hash(p.y as u32, p.x, p.z).is_multiple_of(3));
     match block {
         // The top of reeds is cut along with what's under it.
-        Block::Air | Block::LooseDirt | Block::ReedsTop => vec![],
+        Block::Air | Block::ReedsTop => vec![],
         // How thick ice on water is, `gather` knows, and `drop_torch` how much of a torch is left.
         _ if block.is_wet() || block.torch().is_some() => vec![],
         _ if let Some(layers) = block.ice_layers() => vec![(ICE, layers.into())],
@@ -446,7 +446,7 @@ fn drops(block: Block, p: IVec3) -> Vec<(Item, u32)> {
         _ if block == Block::TallGrass2 || block.snowy_grass().is_some() => vec![(Item::Fiber, half(0xF1B))],
         _ if block.is_tall_grass() => vec![],
         _ if let Some(harvest) = block.harvest() => harvest,
-        Block::Mound => vec![(Item::Block(Block::Dirt), 1)],
+        _ if block.is_dug_out() => vec![(Item::Block(Block::Dirt), 1)],
         Block::Lodge => vec![(Item::Stick, 1), (Item::Block(Block::Mud), third())],
         Block::Branches | Block::Sticks => vec![(Item::Stick, 2)],
         Block::Stump => vec![(Item::Stick, 1)],
