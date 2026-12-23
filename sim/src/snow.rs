@@ -153,26 +153,28 @@ impl Past {
 
     /// Layers of snow on open ground by now, if there were none at first.
     pub fn cover(&self, p: Vec3) -> f32 {
+        self.covers(p, 0.0).last().unwrap_or(0.0)
+    }
+
+    /// The same after each step, if there were so many at first.
+    pub(crate) fn covers(&self, p: Vec3, first: f32) -> impl Iterator<Item = f32> {
         let keep = self.keep();
-        self.changes(p).fold(0.0, |cover, change| (cover * keep + change).clamp(0.0, MAX_COVER))
+        self.changes(p).scan(first, move |cover, change| {
+            *cover = (*cover * keep + change).clamp(0.0, MAX_COVER);
+            Some(*cover)
+        })
     }
 
     /// How many seconds ago open ground last had no snow, if there was none at first.
     pub(crate) fn bare_ago(&self, p: Vec3) -> f64 {
-        let keep = self.keep();
-        let mut cover = 0.0;
-        let bare = self.changes(p).map(|change| {
-            cover = (cover * keep + change).clamp(0.0, MAX_COVER);
-            cover == 0.0
-        });
+        let bare = self.covers(p, 0.0).map(|cover| cover == 0.0);
         let last = bare.enumerate().filter(|(_, is_bare)| *is_bare).last().map_or(0, |(i, _)| i + 1);
         (self.weather.len() - last) as f64 * f64::from(self.step)
     }
 
     /// Whether it makes no difference any more how much snow there was at first, on open ground.
     fn forgets(&self, p: Vec3) -> bool {
-        let keep = self.keep();
-        let after = |first| self.changes(p).fold(first, |c: f32, change| (c * keep + change).clamp(0.0, MAX_COVER));
+        let after = |first| self.covers(p, first).last().unwrap_or(first);
         after(MAX_COVER) - after(0.0) < 0.5
     }
 

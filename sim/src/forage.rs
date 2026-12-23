@@ -200,8 +200,7 @@ fn add_plants(all: &mut [f32; FOOD], plants: impl IntoIterator<Item = (Plant, f3
 /// that, the level of the water, and how much of it is under leaves.
 fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, shaded: f32) -> [(Plant, f32); 4] {
     let over_water = y - level;
-    let light = 1.0 - shaded * (1.0 - grass::UNDER_LEAVES);
-    let grass = if on.is_grassy() { grass::density(seed, x, z) * light } else { 0.0 };
+    let grass = tall_grass_on(seed, (x, z), on, shaded);
     let reeds = reed_share(seed, x, z, (on, y), over_water);
     let shrubs = shrub_share(seed, x, z, on, false) + sedge_share(seed, x, z, on, (0..=2).contains(&over_water));
     let mushrooms = if on.is_forest_floor() { MUSHROOM_SHARE } else { 0.0 };
@@ -213,6 +212,20 @@ fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, sh
         (Plant::Moss, moss),
     ]
     .map(|(plant, share)| (plant, share * plant.feeds()))
+}
+
+/// How likely tall grass grows on the ground of a column, as in `borne_on`.
+fn tall_grass_on(seed: u32, (x, z): (i32, i32), on: Block, shaded: f32) -> f32 {
+    let light = 1.0 - shaded * (1.0 - grass::UNDER_LEAVES);
+    if on.is_grassy() { grass::density(seed, x, z) * light } else { 0.0 }
+}
+
+/// How much tall grass is in a column of new land, and how much of all that counts as grass, as in `borne_on_new_land`.
+pub(crate) fn grass_on_new_land(seed: u32, x: i32, z: i32) -> Option<(f32, f32)> {
+    let all = borne_on_new_land(seed, x, z)?[Food::Grass as usize];
+    let Lie { ground: (on, _), trees, .. } = lie_for_plants(seed, x, z);
+    let tall = tall_grass_on(seed, (x, z), on, trees) * (1.0 - berries(seed, x, z, on));
+    Some((tall * Plant::Grass.feeds(), all))
 }
 
 /// How much of each food world generation puts in a column of new land, on average, in what it feeds. It's `None` in water.
