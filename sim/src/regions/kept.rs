@@ -4,6 +4,7 @@
 
 use super::herds::{Herd, is_in_herds};
 use super::kinds::{FOOD, FOODS, Goes, KINDS};
+use super::reading::seen;
 use super::{CHUNKS, Regions};
 use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
@@ -36,13 +37,25 @@ fn left(saved: &[(usize, &SavedRegion)], food: usize) -> (Option<f32>, Option<f3
 }
 
 impl Regions {
+    /// How much of each food is left in the loaded part of a region if it unloads now, 0 to 1. If there's none, that's empty.
+    pub(super) fn shares_to_save(&self, region: usize) -> Vec<f32> {
+        let Some(here) = self.loaded.get(&region) else { return Vec::new() };
+        let mut shares = here.shares();
+        let its = self.sights.iter().filter(|(i, _)| self.of_chunk[0][**i] as usize == region);
+        let its: Vec<_> = its.map(|(_, sight)| sight).collect();
+        for food in seen().filter(|food| here.full[*food] > 0.0) {
+            shares[food] = its.iter().map(|sight| sight.gives_back(food)).sum::<f32>() / here.full[food];
+        }
+        shares.to_vec()
+    }
+
     pub(crate) fn saved(&self) -> SavedNumbers {
         let regions = self.all.iter().zip(&self.firsts).enumerate().map(|(i, (region, &chunk))| SavedRegion {
             chunk,
             swims: region.swims,
             food: (0..FOOD).map(|f| if region.full[f] > 0.0 { region.has[f] / region.full[f] } else { 0.0 }).collect(),
             animals: (0..KINDS.len()).map(|k| region.count(k)).collect(),
-            loaded: self.loaded.get(&i).map_or(Vec::new(), |here| here.shares().to_vec()),
+            loaded: self.shares_to_save(i),
             full: region.full.to_vec(),
             loaded_full: self.loaded.get(&i).map_or(Vec::new(), |here| here.full.to_vec()),
         });
@@ -125,11 +138,10 @@ impl Regions {
         self.count_real();
         real.into_iter().for_each(|i| self.note_loaded(i));
         for saved in regions.chunk_by(|a, b| a.0 == b.0) {
-            let Some(here) = self.loaded.get_mut(&saved[0].0) else { continue };
             for (i, food) in foods.iter().enumerate().filter_map(|(i, food)| Some((i, (*food)?))) {
                 // Where the save has none, as much is left there as in the rest of the region.
                 if let Some(share) = left(saved, i).1 {
-                    here.set_share(food, share);
+                    self.set_share(saved[0].0, food, share);
                 }
             }
         }
@@ -156,17 +168,17 @@ mod tests {
         world.count_herds();
         let pos = ChunkPos::new(7 * SIDE, 0);
         world.load(pos, |_| true);
-        world.eaten(pos, Food::Grass, 1e6);
+        world.eaten(pos, Food::SmallSeeds, 1e6);
         let mut again = new;
         again.restore(&world.saved());
         assert_eq!([HARE, DEER].map(|k| again.count(k)), [HARE, DEER].map(|k| world.count(k)));
         assert_eq!((again.herds[0].tag, &again.herds[0].route), (world.herds[0].tag, &vec![7, 8]));
         assert_eq!(again.herds[0].spot, world.herds[0].spot);
-        assert!((again.left(pos, Food::Grass).unwrap() - world.left(pos, Food::Grass).unwrap()).abs() < 1e-5);
+        assert!((again.left(pos, Food::SmallSeeds).unwrap() - world.left(pos, Food::SmallSeeds).unwrap()).abs() < 1e-5);
         let there = ChunkPos::new(7 * SIDE + 1, 0);
         assert!(
-            world.left(pos, Food::Grass) < world.left(there, Food::Grass)
-                && again.left(there, Food::Grass) == Some(1.0)
+            world.left(pos, Food::SmallSeeds) < world.left(there, Food::SmallSeeds)
+                && again.left(there, Food::SmallSeeds) == Some(1.0)
         );
         assert!(again.is_real(pos) && again.load(pos, |_| true).is_empty(), "they're real already");
     }
@@ -195,14 +207,14 @@ mod tests {
         (0..SIDE).for_each(|x| ways.set(ChunkPos { x, z: RIVER }, false, true));
         let mut world = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
         let (here, there) = (ChunkPos { x: 3, z: RIVER + 1 }, ChunkPos { x: 3, z: 3 });
-        let grass = world.at(here, false).unwrap().full[Food::Grass as usize];
+        let seeds = world.at(here, false).unwrap().full[Food::SmallSeeds as usize];
         (RIVER + 1..SIDE).for_each(|z| (0..SIDE).for_each(|x| _ = world.load(ChunkPos { x, z }, |_| false)));
-        world.eaten(here, Food::Grass, grass / 2.0);
+        world.eaten(here, Food::SmallSeeds, seeds / 2.0);
         let check = |saved: &SavedNumbers, expected: [f32; 2]| {
             // The river is gone.
             let mut again = GOOD_LAND.clone();
             again.restore(saved);
-            let left = [here, there].map(|pos| again.left(pos, Food::Grass).unwrap());
+            let left = [here, there].map(|pos| again.left(pos, Food::SmallSeeds).unwrap());
             assert!(left.iter().zip(expected).all(|(left, share)| (left - share).abs() < 1e-3), "{left:?}");
         };
         let mut saved = world.saved();

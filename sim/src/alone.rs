@@ -4,7 +4,8 @@
 //!
 //! What takes walking is left out:
 //!
-//! - They find what they eat right where they are, as well as what isn't really there: see `Food::is_fake`.
+//! - They find what they eat right where they are, as well as what isn't really there: see `Food::is_fake`. Plants of it are
+//!   gone from that chunk, and grow as always.
 //! - Nothing is caught. Those that hunt are fed anyway.
 //! - Birds keep their eggs warm, and get to their nests at once. Geese that fly in or off stay up there.
 
@@ -13,6 +14,9 @@ use crate::{DAY, Sim, TICK_RATE};
 
 /// Ticks from one step to the next. All that's done every so often has its turn in each.
 const TICKS: u32 = (STEP as f32 * TICK_RATE) as u32;
+
+/// Plants grow once in so many steps.
+const GROWS: u32 = 4;
 
 impl Sim {
     /// Let so many days go by for the animals alone.
@@ -27,6 +31,9 @@ impl Sim {
             self.ticks += TICKS;
             // As those do that nobody sees: they sit on their eggs, and go elsewhere at once.
             self.animals.all.iter_mut().for_each(|a| a.dozes = !a.life.tame);
+            if self.ticks.is_multiple_of(GROWS * TICKS) {
+                self.world.grow_all();
+            }
             self.tick_numbers();
             self.tick_populations();
             self.tick_nests();
