@@ -352,7 +352,7 @@ mod tests {
     fn herds_go_by_real_animals_too() {
         let mut world = world(1.0, &[POS]);
         let at = super::super::herds::middle(index(POS.x, POS.z));
-        let good = |world: &Regions| world.whole(0).good(DEER);
+        let good = |world: &Regions| world.whole(0).good(DEER, false);
         let before = good(&world);
         world.read_animals([(Kind::Wolf, at, 1.0), (Kind::Wolf, at, 1.0), (Kind::Hare, at, 0.5)].into_iter());
         assert!(good(&world) < before && world.whole(0).count(HARE) == 0.5);

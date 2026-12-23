@@ -329,7 +329,7 @@ impl Regions {
     /// Which region beside this one is the best for a kind, if there'd be fewer of them each day here and it's better there.
     /// In `winter`, those that went to where it's warm stay where it is.
     fn better(&self, kind: usize, here: usize, winter: bool) -> Option<u32> {
-        let good = |r: u32| self.whole(r as usize).good(kind);
+        let good = |r: u32| self.whole(r as usize).good(kind, self.winter);
         let stays_warm = winter && !self.is_cold(kind, here as u32);
         let near = self.all[here].ways(kind).iter().map(|b| b.0);
         let near = near.filter(|to| !(stays_warm && self.is_cold(kind, *to)));

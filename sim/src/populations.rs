@@ -214,6 +214,7 @@ impl Populations {
     fn pass(&mut self, weather: Weather, animals: &Animals, waits: bool) -> bool {
         let time = weather.time;
         let Some(regions) = &mut self.regions else { return false };
+        regions.note_season(time);
         let last = self.time.get_or_insert(time);
         // As after the date was changed.
         if time < *last || time > *last + DAY {
@@ -603,6 +604,42 @@ mod tests {
         sim.animals.ecology.nests.iter_mut().for_each(|n| n.eggs.clear());
         go(&mut sim, x + 2000.0);
         assert!((all(&sim) + taken as f64 - 3000.0).abs() < 0.01, "{}", all(&sim));
+    }
+
+    #[test]
+    fn land_that_loads_or_unloads_in_winter_neither_loses_sleepers_nor_adds_any() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.time = 12.5 * DAY;
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let (here, x) = (chunk_of(sim.player.pos.xz()), sim.player.pos.x.raw());
+        let kinds = [Kind::Bear, Kind::Chipmunk];
+        let regions = sim.populations.regions_mut().unwrap();
+        kinds.iter().for_each(|k| regions.at(here, false).unwrap().set_count(number(*k).unwrap(), 400.0));
+        for (to, are_real) in [(x, true), (x + 2000.0, false), (x, true)] {
+            go(&mut sim, to);
+            for kind in kinds {
+                let (numbers, real) = count(&sim, kind);
+                assert!((numbers + real as f64 - 400.0).abs() < 0.01, "{kind:?}: {numbers} {real}");
+                let sleep = sim.animals.living().filter(|a| a.kind == kind && a.hibernating).count();
+                assert_eq!(sleep > 0, are_real, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn dragons_find_no_bears_as_soon_as_its_winter() {
+        let mut sim = Sim::new(1, 2);
+        let mut regions = GOOD_LAND.clone();
+        let far = ChunkPos::new(400, 400);
+        regions.at(far, false).unwrap().set_count(number(Kind::Bear).unwrap(), 50.0);
+        sim.populations.set(regions, &sim.world.chunks);
+        // As after the date was changed.
+        for (day, found) in [(20.5, true), (12.5, false), (20.5, true)] {
+            sim.time = day * DAY;
+            sim.populations.pass(sim.weather(), &sim.animals, false);
+            let caught = sim.populations.regions_mut().unwrap().lose_game(middle_of(far));
+            assert_eq!(caught.is_some(), found, "day {day}");
+        }
     }
 
     #[test]
