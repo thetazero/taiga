@@ -8,6 +8,7 @@ use crate::bees::{Hive, honey_by_chunk};
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager};
 use crate::climate::{self, Season, Weather, season};
+use crate::dark::bears_fungus;
 use crate::ecology::{Ecology, newcomer, unhatched};
 use crate::forage::{PLANTS, Plant};
 use crate::generate::WATER_LEVEL;
@@ -555,18 +556,23 @@ impl Sim {
         None
     }
 
-    /// The same on a dark floor of its cave, in the same chunk.
+    /// The same on a dark floor of its cave, in the same chunk. Those that graze come where fungi grow: on others, some would
+    /// be behind ledges that they don't get over, with nothing to eat.
     fn turn_up_in_cave(&mut self, head: &Head) -> Option<Animal> {
         let pos = chunk_of(head.at);
         let regions = self.populations.regions.as_ref();
         let holes = self.world.holes(pos);
         let is_its = |nth: usize| regions.is_none_or(|r| r.is_in_cave_at(pos, nth, head.at));
         let its = holes.iter().enumerate().filter(|(nth, _)| is_its(*nth)).map(|(_, hole)| hole);
-        let floors: Vec<_> = its.flat_map(|hole| &hole.floors).collect();
+        let cell = |f: &[i16; 3]| IVec3::new(pos.x * SIZE, 0, pos.z * SIZE) + IVec3::from(f.map(i32::from));
+        let mut floors: Vec<_> = its.flat_map(|hole| &hole.floors).map(cell).collect();
+        let grown = |p: &IVec3| bears_fungus(self.world.seed(), *p);
+        if head.kind.eats(crate::species::Food::Fungi) && floors.iter().any(grown) {
+            floors.retain(grown);
+        }
         for _ in 0..SPOTS {
             let random = &mut self.animals.random;
-            let [x, y, z] = floors.get((random.next() * floors.len() as f32) as usize)?.map(i32::from);
-            let floor = IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z);
+            let floor = *floors.get((random.next() * floors.len() as f32) as usize)?;
             let new = newcomer(head.kind, Point::from(floor.as_vec3()).xz(), self.time, random);
             if let Some(mut animal) = self.cave_comes(&new, floor) {
                 (animal.food, animal.health, animal.life) = (new.food, new.health, new.life);
