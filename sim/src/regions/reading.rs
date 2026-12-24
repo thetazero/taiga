@@ -84,7 +84,7 @@ pub(super) fn seen() -> impl Iterator<Item = usize> {
 }
 
 /// Whether beavers get to the trees in a chunk, by how much of each food there can be.
-fn is_by_water(fits: &Foods) -> bool {
+fn is_for_beavers(fits: &Foods) -> bool {
     fits[Food::ShorePlants as usize] > 0.0
 }
 
@@ -98,18 +98,20 @@ impl Regions {
     /// there are fewer trees.
     pub(crate) fn read_chunk(&mut self, pos: ChunkPos, now: Foods, borne: impl Fn() -> Foods) {
         let i = index(pos.x, pos.z);
+        let mut fits = self.fits_at(i);
         let Some(sight) = self.sights.get_mut(&i) else { return };
         // By water, the numbers may have no trees and be wrong.
-        let by_water = is_by_water(&self.fits.at(i));
-        let is_out_of_reach = |food: usize| food == Food::Trees as usize && !by_water;
+        let in_reach_of_beavers = is_for_beavers(&fits);
+        let is_out_of_reach = |food: usize| food == Food::Trees as usize && !in_reach_of_beavers;
         let in_reach = |all: Foods| std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { all[food] });
         let now: Foods = in_reach(now);
         let trees = Food::Trees as usize;
         if sight.plants.as_ref().is_some_and(|plants| now[trees] < plants.now[trees]) {
             sight.lose_trees(in_reach(borne())[trees]);
-            let mut fits = self.fits.at(i);
             fits[trees] = sight.full[trees] / most(trees);
-            self.fits.learn(i, fits);
+            if self.fits.learn(i, fits) {
+                self.unsaved.insert(square_of(i) as u32);
+            }
         }
         let borne: Foods = sight.plants.as_ref().map_or_else(|| in_reach(borne()), |plants| plants.borne);
         // Plants in excess aren't food for the numbers, or losing them would count as less food on land that's still full.
@@ -118,14 +120,15 @@ impl Regions {
             Some(plants) => plants.now = now,
             none => {
                 *none = Some(Plants { borne, first: now, now });
-                let mut fits = self.fits.at(i);
                 for food in seen() {
                     let share = if sight.full[food] > 0.0 { Some(sight.taken[food] / sight.full[food]) } else { None };
                     sight.taken[food] = share.map_or(now[food], |share| share * borne[food]);
                     sight.full[food] = borne[food];
                     fits[food] = borne[food] / most(food);
                 }
-                self.fits.learn(i, fits);
+                if self.fits.learn(i, fits) {
+                    self.unsaved.insert(square_of(i) as u32);
+                }
             }
         }
     }
@@ -151,7 +154,7 @@ impl Regions {
     /// How much there is of each food on the land of a chunk, in kcal: what really stands there if it's loaded, or else its share
     /// of what's left in its region.
     pub(super) fn left_in(&self, i: usize) -> impl Fn(Food) -> f32 {
-        let (sight, fits) = (self.sights.get(&i), self.fits.at(i));
+        let (sight, fits) = (self.sights.get(&i), self.fits_at(i));
         move |food| match sight.filter(|_| food.is_seen()) {
             Some(sight) => sight.there(food as usize).1,
             None => fits[food as usize] * most(food as usize) * self.left(chunk(i), food).unwrap_or(0.0),
@@ -163,7 +166,7 @@ impl Regions {
     /// chunk has caught up with the weather.
     pub(crate) fn left_as_it_loads(&self, pos: ChunkPos, food: Food, time: f64) -> f32 {
         let food_at = food as usize;
-        if food == Food::Trees && !is_by_water(&self.fits.at(index(pos.x, pos.z))) {
+        if food == Food::Trees && !is_for_beavers(&self.fits_at(index(pos.x, pos.z))) {
             return 1.0;
         }
         let left = match self.sights.get(&index(pos.x, pos.z)) {

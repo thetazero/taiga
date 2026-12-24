@@ -2,21 +2,22 @@
 //!
 //! It's known by chunk. At first that's a guess from the seed: big lakes and the ocean for each square of 4 by 4 chunks, and
 //! then rivers and the lakes and ponds that they go through. Only the widest rivers stop those who walk. Chunks that
-//! were generated are looked at instead, and those that were changed are again when they're evicted, so what players build
-//! and dig counts. Loaded ones aren't kept up to date: the animals there are real, and find out for themselves.
+//! were generated are looked at instead, and again whenever something in them changed that matters for this, so what players
+//! build and dig counts: see `regions::changes`.
 //!
 //! What's thinner than a chunk still keeps waters apart, like a dam. So a chunk that was looked at can have several waters,
 //! and it's known where each gets to its edges: only where two meet there can fish go from one to the other. They get
 //! through shallow water, and up and down low falls, or rivers would be cut at each step down.
 //!
-//! Nothing of it is saved, as it's quick to work out again. That's done in the background, once somebody asks for it.
+//! It's saved along with the regions: see `regions::squares`.
 
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager, Stored};
+use crate::chunk_manager::{ChunkManager, Stored};
 use crate::fish::DEPTH;
 use crate::hash::HashMap;
 use crate::overview::{overview, share};
 use crate::rivers::{Deep, Meanwhile};
+use crate::save::{SavedEdge, SavedWaters};
 use crate::store::Shelf;
 use crate::torus::AROUND;
 use crate::{Block, Land};
@@ -24,7 +25,6 @@ use glam::IVec2;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::thread::JoinHandle;
 
 /// How many chunks there are around the world.
 pub const CHUNKS: i32 = AROUND / SIZE;
@@ -63,13 +63,26 @@ fn next(pos: ChunkPos, side: usize) -> ChunkPos {
     ChunkPos { x: pos.x + dx, z: pos.z + dz }
 }
 
+fn is_wet(block: Block) -> bool {
+    block.is_water() || block.is_ice()
+}
+
+/// Whether something stands on it, or can't get through it from above. What lies on ice doesn't count, nor do leaves.
+fn holds(block: Block) -> bool {
+    block.is_solid() && !block.is_any_ice() && !block.is_snow() && !block.is_leaves()
+}
+
 /// Whether the water in a column, given from the bottom up, is too deep to walk through. Ice and snow on it don't count, nor
 /// do leaves over it. Anything else to stand on does, like a bridge.
 fn is_deep(column: &[Block]) -> bool {
-    let is_wet = |b: Block| b.is_water() || b.is_ice();
-    let holds = |b: Block| b.is_solid() && !b.is_any_ice() && !b.is_snow() && !b.is_leaves();
     let over_ground = column.iter().rev().take_while(|b| !holds(**b));
     over_ground.filter(|b| is_wet(**b)).count() >= DEPTH as usize
+}
+
+/// Whether it can make a difference to where animals can go that a block became another.
+pub(crate) fn matters(before: Block, now: Block) -> bool {
+    let kind = |b: Block| (is_wet(b), holds(b));
+    kind(before) != kind(now)
 }
 
 /// The water in a column: the y of its lowest and highest blocks, and whether nothing's over it.
@@ -83,11 +96,9 @@ struct Wet {
 impl Wet {
     /// The highest water in a column, given from the bottom up. Ice and snow on it don't cover it, nor do leaves.
     fn of(column: &[Block]) -> Option<Self> {
-        let is_wet = |b: &Block| b.is_water() || b.is_ice();
-        let top = column.iter().rposition(is_wet)?;
-        let bottom = column[..top].iter().rposition(|b| !is_wet(b)).map_or(0, |y| y + 1);
-        let covers = |b: &Block| b.is_solid() && !b.is_any_ice() && !b.is_snow() && !b.is_leaves();
-        Some(Self { bottom: bottom as u16, top: top as u16, open: !column[top..].iter().any(covers) })
+        let top = column.iter().rposition(|b| is_wet(*b))?;
+        let bottom = column[..top].iter().rposition(|b| !is_wet(*b)).map_or(0, |y| y + 1);
+        Some(Self { bottom: bottom as u16, top: top as u16, open: !column[top..].iter().any(|b| holds(*b)) })
     }
 
     fn is_deep(self) -> bool {
@@ -107,12 +118,12 @@ pub(crate) const SIDES: [(i32, i32); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
 pub(crate) const MOST: usize = 8;
 
 /// The waters in a chunk that was looked at, which fish can't get between without leaving it.
-#[derive(Clone, Serialize, Deserialize)]
-struct Waters {
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Waters {
     count: u8,
     /// Which one is in each column at each of `SIDES`, and what it's like there.
     edges: [Vec<Option<(u8, Wet)>>; 4],
-    /// If there are several, which one is in each column.
+    /// Which one is in each column.
     columns: Vec<Option<u8>>,
 }
 
@@ -159,12 +170,9 @@ impl Waters {
                 }
             }
         }
-        let mut columns = Vec::new();
-        if found.len() > 1 {
-            columns = vec![None; wet.len()];
-            for (i, water) in found.iter().enumerate() {
-                water.iter().for_each(|&(x, z)| columns[at(x, z)] = Some(i as u8));
-            }
+        let mut columns = vec![None; wet.len()];
+        for (i, water) in found.iter().enumerate() {
+            water.iter().for_each(|&(x, z)| columns[at(x, z)] = Some(i as u8));
         }
         (!found.is_empty()).then_some(Self { count: found.len() as u8, edges, columns })
     }
@@ -172,6 +180,41 @@ impl Waters {
     /// Whether one of them gets to a side.
     fn gets_to(&self, water: u8, side: usize) -> bool {
         self.edges[side].iter().flatten().any(|e| e.0 == water)
+    }
+
+    pub fn saved(&self, place: u16) -> SavedWaters {
+        let edges = (0..).zip(&self.edges).flat_map(|(side, edge)| {
+            let known = (0..).zip(edge).filter_map(|(along, at)| Some((along, (*at)?)));
+            known.map(move |(along, (water, Wet { bottom, top, open }))| SavedEdge {
+                side,
+                along,
+                water,
+                bottom,
+                top,
+                open,
+            })
+        });
+        // No column has as many waters over each other as that.
+        let columns = self.columns.iter().map(|water| water.unwrap_or(u8::MAX)).collect();
+        SavedWaters { place, count: self.count, edges: edges.collect(), columns }
+    }
+
+    /// `None` if that makes no sense.
+    pub fn of_saved(saved: &SavedWaters) -> Option<Self> {
+        let mut edges = std::array::from_fn(|_| vec![None; SIZE as usize]);
+        for &SavedEdge { side, along, water, bottom, top, open } in &saved.edges {
+            let edge: &mut Vec<_> = edges.get_mut(usize::from(side))?;
+            *edge.get_mut(usize::from(along))? = (water < saved.count).then_some((water, Wet { bottom, top, open }));
+        }
+        let columns: Vec<_> = saved.columns.iter().map(|&water| (water < saved.count).then_some(water)).collect();
+        let is_right = (1..=MOST).contains(&saved.count.into()) && columns.len() == (SIZE * SIZE) as usize;
+        is_right.then_some(Self { count: saved.count, edges, columns })
+    }
+
+    /// Which water was in some of the same columns as one is now, as bits.
+    fn were(&self, before: &Self, water: u8) -> u8 {
+        let both = self.columns.iter().zip(&before.columns);
+        both.filter(|(now, _)| **now == Some(water)).fold(0, |all, (_, was)| all | was.map_or(0, |was| 1 << was))
     }
 
     /// All that get to a side, as bits.
@@ -208,7 +251,26 @@ pub struct Ways {
     goes_on: [Bits; 2],
     /// The waters of chunks that were looked at and have any, by `index`.
     waters: HashMap<u32, Waters>,
+    /// To which of `SIDES` the water of chunks that were looked at, but aren't among those, doesn't get. A river that's only
+    /// guessed gets anywhere.
+    #[serde(skip, default = "nowhere")]
+    stops: [Bits; 4],
 }
+
+fn nowhere() -> [Bits; 4] {
+    std::array::from_fn(|_| Bits::all(false))
+}
+
+/// What a chunk was like before it changed.
+pub(crate) struct Was {
+    pub walk: bool,
+    pub waters: u8,
+    known: Option<Waters>,
+}
+
+/// Where one can go from a chunk: whether it can be walked through, and to which waters each of its own gets on each side.
+#[derive(PartialEq)]
+pub(crate) struct Links(bool, Vec<[u8; 4]>);
 
 impl Ways {
     pub(crate) fn all_land() -> Self {
@@ -217,6 +279,7 @@ impl Ways {
             swim: Bits::all(false),
             goes_on: [Bits::all(false), Bits::all(false)],
             waters: HashMap::default(),
+            stops: nowhere(),
         }
     }
 
@@ -286,10 +349,71 @@ impl Ways {
         self.put(pos, Look::at(chunk));
     }
 
+    /// What a chunk is like now, for when it changes.
+    pub(crate) fn as_it_is(&self, pos: ChunkPos) -> Was {
+        let known = self.waters.get(&(index(pos) as u32)).cloned();
+        Was { walk: self.can_walk(pos), waters: self.waters(pos), known }
+    }
+
+    pub(crate) fn links(&self, pos: ChunkPos) -> Links {
+        let water = |water| [0, 1, 2, 3].map(|side| self.swims_to(pos, water, side));
+        Links(self.can_walk(pos), (0..self.waters(pos)).map(water).collect())
+    }
+
+    /// Which waters a chunk had where one of those is that it has now, as bits.
+    pub(crate) fn were(&self, pos: ChunkPos, was: &Was, water: u8) -> u8 {
+        let now = self.waters.get(&(index(pos) as u32));
+        match now.zip(was.known.as_ref()) {
+            Some((now, was)) => now.were(was, water),
+            // It's only known that there was some, but not where.
+            None => ((1u16 << was.waters) - 1) as u8,
+        }
+    }
+
+    /// Whether what's known of the waters in a chunk isn't what it was, but for what was forgotten as it made no difference.
+    pub(crate) fn knows_better(&self, pos: ChunkPos, was: &Was) -> bool {
+        let now = self.waters.get(&(index(pos) as u32));
+        now.zip(was.known.as_ref()).is_some_and(|(now, was)| now != was)
+    }
+
+    /// The chunks where these aren't the same.
+    pub(crate) fn differ<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = usize> + 'a {
+        let planes = |ways: &'a Self| {
+            [&ways.walk, &ways.swim].into_iter().chain(&ways.goes_on).chain(&ways.stops).map(|bits| &bits.0)
+        };
+        let words = (0..self.walk.0.len()).flat_map(move |word| {
+            let bits = planes(self).zip(planes(other)).fold(0, |all, (a, b)| all | (a[word] ^ b[word]));
+            (0..64).filter(move |bit| bits >> bit & 1 == 1).map(move |bit| word * 64 + bit)
+        });
+        let known = self.waters.keys().chain(other.waters.keys());
+        words.chain(known.filter(|i| self.waters.get(*i) != other.waters.get(*i)).map(|i| *i as usize))
+    }
+
+    /// All that's known of a chunk but its waters, as bits, to save it.
+    pub(crate) fn bits(&self, i: usize) -> u8 {
+        let all = [&self.walk, &self.swim].into_iter().chain(&self.goes_on).chain(&self.stops);
+        (0..).zip(all).fold(0, |bits, (n, plane)| bits | u8::from(plane.get(i)) << n)
+    }
+
+    pub(crate) fn set_bits(&mut self, i: usize, bits: u8) {
+        let all = [&mut self.walk, &mut self.swim].into_iter().chain(&mut self.goes_on).chain(&mut self.stops);
+        (0..).zip(all).for_each(|(n, plane)| plane.set(i, bits >> n & 1 == 1));
+    }
+
+    /// The waters of a chunk, if they're known.
+    pub(crate) fn known_waters(&self, i: usize) -> Option<&Waters> {
+        self.waters.get(&(i as u32))
+    }
+
+    pub(crate) fn set_waters(&mut self, i: usize, waters: Waters) {
+        self.waters.insert(i as u32, waters);
+    }
+
     fn put(&mut self, pos: ChunkPos, Look { walk, waters }: Look) {
         let i = index(pos);
         self.walk.set(i, walk);
         self.swim.set(i, waters.is_some());
+        self.stops.iter_mut().for_each(|stops| stops.set(i, false));
         match waters {
             Some(waters) => self.waters.insert(i as u32, waters),
             None => self.waters.remove(&(i as u32)),
@@ -300,27 +424,34 @@ impl Ways {
     /// can be a lot of chunks, and what's left of each is a few bits. Only those that are `done`, as what's beside them won't
     /// change any more.
     pub(crate) fn thin(&mut self, done: impl Fn(ChunkPos) -> bool) {
-        let plain = self.waters.iter().filter(|(_, waters)| waters.count == 1).map(|(i, _)| *i);
-        let plain: Vec<_> = plain.collect();
-        for i in plain {
-            let pos = ChunkPos::new(i as i32 % CHUNKS, i as i32 / CHUNKS);
-            if !done(pos) {
-                continue;
-            }
-            let to = [0, 1, 2, 3].map(|side| self.swims_to(pos, 0, side));
-            // If the one beside it is still known, the water there goes by that alone.
-            let is_same = |side: usize| {
-                let there = self.waters.get(&(index(next(pos, side)) as u32));
-                there.is_none_or(|there| to[side] == there.all_at((side + 2) % 4))
-            };
-            if (0..4).all(is_same) {
-                self.waters.remove(&i);
-                for (side, to) in to.into_iter().enumerate() {
-                    let from = if side < 2 { pos } else { next(pos, side) };
-                    self.goes_on[side % 2].set(index(from), to > 0);
-                }
-            }
+        let all: Vec<_> = self.waters.keys().map(|&i| ChunkPos::new(i as i32 % CHUNKS, i as i32 / CHUNKS)).collect();
+        all.into_iter().filter(|pos| done(*pos)).for_each(|pos| _ = self.forget_edges(pos));
+    }
+
+    /// The same for one chunk. If what's beside it changes later, its water is taken to meet all that gets to its sides,
+    /// where its own does. Returns the chunks of which something else is known now, as that's in part kept with those beside it.
+    pub(crate) fn forget_edges(&mut self, pos: ChunkPos) -> Vec<usize> {
+        let i = index(pos);
+        let Some(waters) = self.waters.get(&(i as u32)).filter(|waters| waters.count == 1) else { return Vec::new() };
+        let gets_to = [0, 1, 2, 3].map(|side| waters.gets_to(0, side));
+        let to = [0, 1, 2, 3].map(|side| self.swims_to(pos, 0, side));
+        // If the one beside it is still known, the water there goes by that alone.
+        let is_same = |side: usize| {
+            let there = self.waters.get(&(index(next(pos, side)) as u32));
+            there.is_none_or(|there| to[side] == if gets_to[side] { there.all_at((side + 2) % 4) } else { 0 })
+        };
+        if !(0..4).all(is_same) {
+            return Vec::new();
         }
+        let from = [0, 1, 2, 3].map(|side| index(if side < 2 { pos } else { next(pos, side) }));
+        let before = from.map(|from| self.bits(from));
+        self.waters.remove(&(i as u32));
+        for side in 0..4 {
+            self.goes_on[side % 2].set(from[side], to[side] > 0);
+            self.stops[side].set(i, !gets_to[side]);
+        }
+        let changed = from.into_iter().zip(before).filter(|(from, before)| self.bits(*from) != *before);
+        changed.map(|(from, _)| from).collect()
     }
 
     /// How many waters there are in a chunk that fish can't get between without leaving it.
@@ -349,7 +480,8 @@ impl Ways {
                 meet.filter(|(a, b)| a.0 == water && a.1.meets(b.1)).fold(0, |all, (_, b)| all | 1 << b.0)
             }
             // What gets to the edge of one goes on in the other.
-            (Some(a), None) => u8::from(a.gets_to(water, side)),
+            (Some(a), None) => u8::from(a.gets_to(water, side) && !self.stops[across].get(index(there))),
+            (None, Some(_)) if self.stops[side].get(index(pos)) => 0,
             (None, Some(b)) => b.all_at(across),
             (None, None) => {
                 let from = if side < 2 { pos } else { there };
@@ -432,71 +564,10 @@ impl Seen {
     }
 }
 
-/// The `Ways` of a world that's being played.
-pub struct WaysNow {
-    land: Arc<Land>,
-    ways: Option<Ways>,
-    /// Working them out, if somebody asked. What was seen meanwhile comes after.
-    job: Option<JoinHandle<Ways>>,
-    seen: Vec<(ChunkPos, Arc<Chunk>)>,
-}
-
-impl WaysNow {
-    pub fn new(land: Arc<Land>) -> Self {
-        Self { land, ways: None, job: None, seen: Vec::new() }
-    }
-
-    /// `None` while they're being worked out, unless it `waits`.
-    pub fn get(&mut self, chunks: &ChunkManager, waits: bool) -> Option<&Ways> {
-        if self.ways.is_none() {
-            let job = self.job.take().unwrap_or_else(|| self.start(chunks));
-            if waits || job.is_finished() {
-                let mut ways = job.join().expect("looking at land doesn't panic");
-                self.seen.drain(..).for_each(|(pos, chunk)| ways.see(pos, &chunk));
-                self.ways = Some(ways);
-            } else {
-                self.job = Some(job);
-            }
-        }
-        self.ways.as_ref()
-    }
-
-    fn start(&self, chunks: &ChunkManager) -> JoinHandle<Ways> {
-        let (land, seen) = (self.land.clone(), Seen::of(chunks));
-        // Guessing starts threads of its own.
-        crate::background::lead("ways", move || {
-            let mut ways = Ways::guess(&land);
-            seen.change(&mut ways);
-            ways
-        })
-    }
-}
-
-impl ChunkListener for WaysNow {
-    fn hear(&mut self, events: &[ChunkEvent]) {
-        // Until somebody asks, there's nothing to keep up to date.
-        if self.ways.is_none() && self.job.is_none() {
-            return;
-        }
-        for event in events {
-            let (pos, chunk) = match event {
-                ChunkEvent::Generated { pos, chunk } | ChunkEvent::Evicted { pos, chunk, .. } => (*pos, chunk.clone()),
-                ChunkEvent::Loaded(_) | ChunkEvent::Noted { .. } => continue,
-            };
-            match &mut self.ways {
-                Some(ways) => ways.see(pos, &chunk),
-                None => self.seen.push((pos, chunk)),
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{World, made};
     use Block::{Air, Ice, Mud, Planks, Snow, SpruceLeaves, Stone, Water};
-    use glam::IVec3;
 
     #[test]
     fn deep_water_is_what_nobody_can_stand_in() {
@@ -510,7 +581,7 @@ pub(crate) mod tests {
     }
 
     /// Only water this deep, but for a row of planks over it along x, this many blocks long.
-    fn lake(bridge: i32) -> Chunk {
+    pub(crate) fn lake(bridge: i32) -> Chunk {
         let mut chunk = Chunk::default();
         for (x, z) in all_columns() {
             chunk.set(x, 0, z, Mud);
@@ -535,30 +606,6 @@ pub(crate) mod tests {
         ways.see(ChunkPos::new(10, 5), &lake(SIZE));
         assert_eq!(count(&ways), 1);
         assert!(ways.can_swim(ChunkPos::new(10, 5)), "fish go under it");
-    }
-
-    #[test]
-    fn what_is_built_counts_once_it_is_out_of_sight() {
-        let mut world: World = made::world(1, 1);
-        // The middle of a lake: they're in the middle of squares.
-        let p = IVec3::new(made::LAKES / 2, made::GROUND + 2, made::LAKES / 2);
-        let (here, away) = (ChunkPos::of_block(p.x, p.z), ChunkPos::new(0, 0));
-        let mut now = WaysNow::new(world.land.clone());
-        assert!(now.get(&world.chunks, true).unwrap().can_swim(here));
-        let mut go = |world: &mut World, to: ChunkPos| {
-            world.stream(&[to]);
-            while !world.is_settled() {
-                world.stream(&[to]);
-            }
-            now.hear(&world.chunks.take_events());
-            now.get(&world.chunks, true).unwrap().can_walk(here)
-        };
-        assert!(!go(&mut world, here));
-        world.set(p, Planks);
-        assert!(!go(&mut world, here), "it's still loaded");
-        assert!(go(&mut world, away));
-        // As when it's loaded from a save.
-        assert!(WaysNow::new(world.land.clone()).get(&world.chunks, true).unwrap().can_walk(here));
     }
 
     /// A river along x that's two blocks wide and shallow in places, with a dam of one row of planks across it at an x, if any.
@@ -610,6 +657,38 @@ pub(crate) mod tests {
         ways.thin(|_| true);
         assert_eq!(gets(&ways), before);
         assert!(ways.waters.len() < known / 2 && before.iter().any(|to| *to > 0), "{} of {known}", ways.waters.len());
+    }
+
+    #[test]
+    fn water_that_stops_short_of_an_edge_still_does_once_the_edges_are_forgotten() {
+        let mut ways = Ways::all_land();
+        // It ends within the first chunk, so it doesn't get to the next.
+        let mut ends = river(None);
+        (3..5).for_each(|y| (7..9).for_each(|z| (10..SIZE).for_each(|x| ends.set(x, y, z, Mud))));
+        (7..9).for_each(|z| ends.set(9, 2, z, Water));
+        ways.see(ChunkPos::new(1, 0), &river(None));
+        ways.see(ChunkPos::new(2, 0), &ends);
+        ways.thin(|_| true);
+        assert!(ways.waters.is_empty() && ways.can_swim(ChunkPos::new(2, 0)));
+        // Someone floods what's beside it.
+        ways.see(ChunkPos::new(3, 0), &lake(0));
+        let to = |x: i32, side: usize| ways.swims_to(ChunkPos::new(x, 0), 0, side);
+        assert_eq!([to(1, 0), to(2, 2), to(2, 0), to(3, 2)], [1, 1, 0, 0]);
+    }
+
+    #[test]
+    fn waters_are_the_same_once_saved() {
+        for chunk in [lake(0), river(None), river(Some(7))] {
+            let waters = Waters::of(&chunk).unwrap();
+            assert!(Waters::of_saved(&waters.saved(3)).as_ref() == Some(&waters));
+        }
+        assert!(Waters::of_saved(&SavedWaters::default()).is_none());
+    }
+
+    #[test]
+    fn only_what_holds_and_what_is_water_matters() {
+        assert!(matters(Water, Planks) && matters(Air, Planks) && matters(Mud, Water) && matters(Water, Air));
+        assert!(!matters(Water, Ice) && !matters(Air, Snow) && !matters(Mud, Stone) && !matters(SpruceLeaves, Air));
     }
 
     #[test]
