@@ -10,10 +10,12 @@ use crate::chunk::{Chunk, SIZE, in_chunk};
 use crate::climate::{AUTUMN, SPRING, Season, WINTER, YEAR, season};
 use crate::digging::Dug;
 use crate::drops::Drop;
+use crate::ecology::UNSEEN;
 use crate::food::Batch;
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{hash01, place_hash01};
+use crate::overview::share;
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
 use crate::players::Crowd;
@@ -26,6 +28,7 @@ use glam::{IVec2, IVec3, Vec3, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::sync::LazyLock;
+use std::sync::atomic::AtomicBool;
 
 /// How far from a lodge its beavers live, and how far apart lodges are, in blocks.
 pub(crate) const HOME: f32 = 48.0;
@@ -97,8 +100,8 @@ pub struct Lodge {
 /// How many blocks of a lodge's pile are in the world, and how many of the trees that were felled for it are gone.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Shown {
-    pile: usize,
-    felled: usize,
+    pub pile: usize,
+    pub felled: usize,
 }
 
 /// How much farther they'd go for a tree they like best.
@@ -403,12 +406,28 @@ pub struct Lodges {
     pub(crate) searches: VecDeque<Search>,
     /// What's yet to be put into the world: the lodges that are new or changed.
     pub(crate) dirty: PlaceSet<IVec3>,
+    /// Those that need more branches, and are yet to see to it.
+    lacking: VecDeque<IVec3>,
 }
 
 impl Lodges {
     /// The columns of all the trees that they felled.
     fn felled(&self) -> PlaceSet<IVec2> {
         self.all.iter().flat_map(|l| l.felled.iter().copied()).collect()
+    }
+
+    /// Find out what's around all of them. They may be far apart, on land that's yet to be read, so several are looked at at
+    /// once.
+    pub(crate) fn look_around(&mut self, land: &Land) {
+        let look = |i: usize| {
+            let mut lodge = Lodge::new(self.all[i].middle, self.all[i].out);
+            lodge.look_around(land);
+            lodge
+        };
+        let looked = share(self.all.len(), &AtomicBool::new(false), look).expect("nobody cancels it");
+        for (lodge, Lodge { dry, trees, stack, .. }) in self.all.iter_mut().zip(looked) {
+            (lodge.dry, lodge.trees, lodge.stack) = (dry, trees, stack);
+        }
     }
 
     /// The lodge where a beaver here lives.
@@ -484,30 +503,44 @@ impl Lodges {
         self.all.push(lodge);
     }
 
-    /// Those that nobody sees fell a tree, if they need it. Where there are none left, they gather twigs.
-    pub(crate) fn stock(
+    /// Find out who needs more branches, to `stock` them.
+    pub(crate) fn lack(&mut self, time: f64) {
+        let lacking = self.all.iter().filter(|lodge| lodge.lacks_branches(time)).map(|lodge| lodge.middle);
+        self.lacking = lacking.collect();
+    }
+
+    /// The next that needs them fells a tree, if nobody sees it. Where there are none left, they gather twigs. Returns false
+    /// if there's no next, or if it has to wait for chunks: `bring` returns whether one is there, and has it read if not.
+    fn stock_next(
         &mut self,
         land: &Land,
-        time: f64,
         unseen: impl Fn(Flat) -> bool,
         mut random: impl FnMut() -> f32,
-    ) {
-        for i in 0..self.all.len() {
-            let lodge = &self.all[i];
-            if !lodge.lacks_branches(time) {
-                continue;
+        mut bring: impl FnMut(ChunkPos) -> bool,
+    ) -> bool {
+        let Some(middle) = self.lacking.front().copied() else { return false };
+        let Some(lodge) = self.all.iter_mut().find(|lodge| lodge.middle == middle) else {
+            self.lacking.pop_front();
+            return true;
+        };
+        let mut next = None;
+        for tree in lodge.trees.iter().filter(|p| !lodge.felled.contains(&p.xz())) {
+            if !bring(ChunkPos::of_block(tree.x, tree.z)) {
+                return false;
             }
-            let next = lodge.next_tree(|p| !stands(land, p));
-            let seen = !unseen(lodge.xz());
-            let lodge = &mut self.all[i];
-            match next {
-                None => lodge.pile += TWIGS,
-                Some(_) if seen || random() > 0.1 => {}
-                Some(tree) => lodge.brought(tree),
+            if stands(land, *tree) {
+                next = Some(*tree);
+                break;
             }
-            let middle = lodge.middle;
-            self.dirty.insert(middle);
         }
+        self.lacking.pop_front();
+        match next {
+            None => lodge.pile += TWIGS,
+            Some(_) if !unseen(lodge.xz()) || random() > 0.1 => return true,
+            Some(tree) => lodge.brought(tree),
+        }
+        self.dirty.insert(middle);
+        true
     }
 
     /// Branches left over from winter rot.
@@ -540,6 +573,18 @@ impl Lodges {
 }
 
 impl Lodge {
+    /// The chunks that may have to change for what isn't shown of it yet, and those beside them, whose trees matter.
+    fn outdated_chunks(&self) -> HashSet<ChunkPos> {
+        let shown = self.shown.map_or(0, |shown| shown.felled);
+        let trees = self.felled.iter().skip(shown).map(|tree| (*tree, 3 * TREE_CELL));
+        let pile = self.stack.iter().map(|p| (p.xz(), 0));
+        let around = |(at, far): (IVec2, i32)| {
+            let from = move |v: i32| (v - far).div_euclid(SIZE)..=(v + far).div_euclid(SIZE);
+            from(at.x).flat_map(move |x| from(at.y).map(move |z| ChunkPos::new(x, z)))
+        };
+        std::iter::once((self.middle.xz(), 4)).chain(pile).chain(trees).flat_map(around).collect()
+    }
+
     /// A tree was felled for the pile.
     fn brought(&mut self, tree: IVec3) {
         self.felled.push(IVec2::new(tree.x, tree.z));
@@ -584,7 +629,7 @@ impl World {
     /// Beavers change a block, whether it's loaded or not. Where there's no chunk yet, that's done once there is.
     fn rework(&mut self, p: IVec3, block: Block) {
         let pos = ChunkPos::of_block(p.x, p.z);
-        if !self.chunks.exists(&pos) {
+        if !self.fetch(pos) {
             self.unmade.entry(pos).or_default().insert(p, block);
             return;
         }
@@ -603,6 +648,12 @@ impl World {
             self.log_change(p, here.lit_differently(block));
             self.touch_water(p, Some(here), block);
         }
+    }
+
+    /// Whether the chunks that are to change for a lodge are in memory, or not there yet. If not, they're on their way.
+    fn has_lodge(&mut self, lodge: &Lodge) -> bool {
+        let chunks = lodge.outdated_chunks();
+        chunks.into_iter().fold(true, |all, pos| self.chunks.bring(pos) && all)
     }
 
     /// The logs near a lodge that a beaver would gnaw through, in a tree or in a house: the lowest of those on top of
@@ -653,10 +704,10 @@ impl World {
         work.extend(pile.map(|(i, &p)| (p, if i < now.pile { Block::Branches } else { Block::Water })));
         for column in lodge.felled.iter().skip(before.felled) {
             let pos = ChunkPos::of_block(column.x, column.y);
-            let exists = self.chunks.exists(&pos);
             if !only(self, pos) {
                 continue;
             }
+            let exists = self.fetch(pos);
             // One that a player saw them fell is gone already.
             let tree = if exists { self.tree_in(column.x, column.y) } else { land.tree_in(column.x, column.y) };
             let Some(tree) = tree else { continue };
@@ -705,24 +756,43 @@ impl Sim {
     /// Put what beavers did into the world.
     pub(crate) fn show_lodges(&mut self) {
         let lodges = &mut self.animals.ecology.lodges;
-        let dirty = std::mem::take(&mut lodges.dirty);
-        if dirty.is_empty() {
+        if lodges.dirty.is_empty() {
             return;
         }
         let felled = lodges.felled();
-        for lodge in lodges.all.iter_mut().filter(|l| dirty.contains(&l.middle)) {
+        // Where nobody is, there may be a lot of them, whose chunks are yet to be read: one after the other.
+        let mut is_busy = false;
+        for lodge in &mut lodges.all {
+            let at = lodge.middle;
+            if !lodges.dirty.contains(&at) {
+                continue;
+            }
+            let is_loaded = self.world.chunks.is_loaded(&ChunkPos::of_block(at.x, at.z));
+            if !is_loaded && self.world.land.shelf().is_some() {
+                if is_busy {
+                    continue;
+                }
+                is_busy = true;
+                if !self.world.has_lodge(lodge) {
+                    continue;
+                }
+            }
             self.world.show_lodge(lodge, &felled, |_, _| true);
+            lodges.dirty.remove(&at);
         }
     }
 
     /// Once a world is loaded: what goes in chunks that there aren't yet.
     pub(crate) fn show_lodges_loaded(&mut self) {
         let lodges = &mut self.animals.ecology.lodges;
-        lodges.dirty.clear();
         let felled = lodges.felled();
         for lodge in &mut lodges.all {
-            lodge.shown = None;
-            self.world.show_lodge(lodge, &felled, |world, pos| !world.chunks.exists(&pos));
+            let shown = lodge.shown.take();
+            self.world.show_lodge(lodge, &felled, |world, pos| !world.exists(pos));
+            if lodges.dirty.contains(&lodge.middle) {
+                // The other chunks are as they were.
+                lodge.shown = shown;
+            }
         }
     }
 
@@ -748,6 +818,14 @@ impl Sim {
                 self.check_pile(i);
             }
         }
+        let (world, ecology) = (&mut self.world, &mut self.animals.ecology);
+        let (land, random) = (world.land.clone(), &mut ecology.random);
+        let mut stock = || {
+            let unseen = |at| players.distance(at) > UNSEEN;
+            ecology.lodges.stock_next(&land, unseen, || random.next(), |pos| world.chunks.bring(pos))
+        };
+        // Where chunks may have to be read, one at a time.
+        while stock() && land.shelf().is_none() {}
         self.show_lodges();
         self.keep_open();
     }
@@ -1041,6 +1119,57 @@ mod tests {
     use crate::made;
     use glam::Vec2;
 
+    /// How long it takes to go over lodges where nobody is, by season. `WORLD` is one that `cost_of_land` in
+    /// `server/tests/cost.rs` made, with 2 far views. The lodges are in the one where nobody is:
+    /// `WORLD=2.taiga cargo test --release -p taiga-sim --lib report_lodges -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_lodges() {
+        use std::time::{Duration, Instant};
+        let folder = std::env::temp_dir().join(format!("taiga-lodges-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("world.taiga");
+        std::fs::copy(std::env::var("WORLD").unwrap(), &path).unwrap();
+        let (mut sim, mut saver) = crate::worlds::open(&path, 4).unwrap();
+        let land = sim.world.land.clone();
+        let far = sim.player.pos + Vec3::X * (2 * crate::FAR_VIEW + 200) as f32;
+        let mut random = crate::animals::Random(1);
+        let mut at = || far.xz() + Vec2::new(random.between(-1400.0, 1400.0), random.between(-1400.0, 1400.0));
+        while sim.animals.ecology.lodges.all.len() < 30 {
+            sim.animals.ecology.lodges.search_all(&land, 0.0, vec![Search::new(at(), true)]);
+        }
+        sim.show_lodges();
+        saver.finish(&mut sim).unwrap();
+        let mut time = |what: &str, day: f64, steps: usize| {
+            let mut all = Vec::new();
+            for i in 0..steps * 30 {
+                let start = Instant::now();
+                let lodges = &mut sim.animals.ecology.lodges;
+                // As in a step of the ecology, with some ticks in between.
+                if i % 30 == 0 {
+                    lodges.all.iter_mut().for_each(|lodge| lodge.residents = 4);
+                    lodges.lack(day);
+                    lodges.rot(day);
+                }
+                sim.tick_lodges();
+                sim.stream();
+                all.push(start.elapsed().as_secs_f64() * 1000.0);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            saver.finish(&mut sim).unwrap();
+            all.sort_by(f64::total_cmp);
+            let piles: f32 = sim.animals.ecology.lodges.all.iter().map(|lodge| lodge.pile).sum();
+            println!("{what}: longest {:.2} ms, then {:.2}; {piles} in piles", all[all.len() - 1], all[all.len() - 2]);
+        };
+        time("summer, as the world starts", 3.0 * DAY, 2);
+        time("summer", 3.0 * DAY, 2);
+        time("autumn", AUTUMN + DAY, 20);
+        time("winter", WINTER + DAY, 4);
+        time("spring", SPRING + 2.0 * DAY, 4);
+        drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn beavers_live_where_there_is_water_now() {
         let mut sim = made::sim(1, 2);
@@ -1115,7 +1244,7 @@ mod tests {
         let mut trees = (100..200).flat_map(|x| (100..110).map(move |z| (x, z)));
         let tree = trees.find_map(|(x, z)| land.tree(x, z)).unwrap();
         let pos = ChunkPos::of_block(tree.x, tree.z);
-        assert!(!world.chunks.exists(&pos));
+        assert!(!world.exists(pos));
         for (p, block) in without_tree(land.tree_seed(), &tree, &PlaceSet::default()) {
             world.rework(p, block);
         }
@@ -1123,6 +1252,66 @@ mod tests {
         world.survey(usize::MAX);
         assert!(land.edits(&mut 0).contains(&pos) && land.tree_in(tree.x, tree.z).is_none());
         assert_eq!(world.known_block(tree.foot()), Some(Block::Stump));
+    }
+
+    #[test]
+    fn a_lodge_far_away_changes_once_its_land_is_read_even_if_the_world_is_loaded_in_between() {
+        let folder = std::env::temp_dir().join(format!("taiga-far-lodge-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("world.taiga");
+        let (mut sim, _) = in_winter();
+        let land = sim.world.land.clone();
+        let home = sim.player.pos.floor().as_ivec3();
+        sim.player.pos = sim.world.prepare(home.x + 600, home.z);
+        (0..3).for_each(|_| sim.stream());
+        let mut saver = crate::worlds::Saver::new(path.clone(), None);
+        saver.finish(&mut sim).unwrap();
+        let lodge = &sim.animals.ecology.lodges.all[0];
+        let (bottom, pos) = (lodge.stack[0], ChunkPos::of_block(lodge.stack[0].x, lodge.stack[0].z));
+        assert!(!sim.world.chunks.has(&pos));
+
+        // The branches are gone.
+        sim.animals.ecology.lodges.all[0].pile = 0.0;
+        sim.animals.ecology.lodges.dirty.insert(sim.animals.ecology.lodges.all[0].middle);
+        let shown = |sim: &Sim| sim.world.known_block(bottom) != Some(Block::Branches);
+        assert!(!shown(&sim));
+        sim.show_lodges();
+        assert!(!shown(&sim), "nothing waits for the file");
+        saver.finish(&mut sim).unwrap();
+        drop((sim, saver));
+        let save = crate::Store::load(&path).unwrap();
+        let mut sim = made::load(&save, 1).unwrap();
+        assert!(!shown(&sim) && land.seed() == sim.world.seed());
+        crate::worlds::Saver::new(folder.join("other.taiga"), None).finish(&mut sim).unwrap();
+        for _ in 0..500 {
+            sim.show_lodges();
+            sim.stream();
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            if sim.animals.ecology.lodges.dirty.is_empty() {
+                break;
+            }
+        }
+        assert!(shown(&sim));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn beavers_far_away_wait_for_their_trees_to_be_read_before_they_fell_one() {
+        let land = made::land(1);
+        let lake = Vec2::new(made::LAKES as f32 / 2.0 + made::LAKE - 4.0, made::LAKES as f32 / 2.0);
+        let mut lodges = Lodges::default();
+        lodges.search_all(&land, 0.0, vec![Search::new(lake.into(), false)]);
+        lodges.all[0].residents = 4;
+        let felled = lodges.all[0].felled.len();
+        lodges.lack(AUTUMN + DAY);
+        lodges.dirty.clear();
+        let mut next = |is_there: bool| {
+            let done = lodges.stock_next(&land, |_| true, || 0.0, |_| is_there);
+            (done, lodges.all[0].felled.len() - felled, lodges.dirty.len())
+        };
+        assert_eq!(next(false), (false, 0, 0));
+        assert_eq!(next(true), (true, 1, 1));
+        assert_eq!(next(true), (false, 1, 1), "that was the last that needs any");
     }
 
     /// A lodge at a lake in deep winter, with the player by it, and its way in and out.
