@@ -105,18 +105,19 @@ KINDS = [
     dict(name="salmon", goes="Swims", kcal=8000, keeps=0.5, dies=0.04, grows=0.05, flows=6,
          starts=0.4, supports=0.295,
          eats={"Shrimp": 1}),
-    dict(name="bat", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    # Those in caves go to others by another rule: see `sim/src/regions/caves.rs`.
+    dict(name="bat", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=0,
          starts=4, supports=6,
          eats={"Gnats": 1}),
-    dict(name="beetle", goes="Walks", kcal=300, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="beetle", goes="Walks", kcal=300, keeps=0.5, dies=0.06, grows=0.07, flows=0,
          starts=4, supports=6,
          eats={"Fungi": 1}),
-    dict(name="salamander", goes="Walks", kcal=600, keeps=0.4, dies=0.02, grows=0.05, flows=1.5,
+    dict(name="salamander", goes="Walks", kcal=600, keeps=0.4, dies=0.02, grows=0.05, flows=0,
          starts=0.5,
          hunts={"beetle": (1, 2), "bat": (0.05, 2)}),
-    dict(name="cave spider", goes="Walks", kcal=1000, keeps=0.4, dies=0.01, grows=0.05, flows=1.5,
+    dict(name="cave spider", goes="Walks", kcal=1000, keeps=0.4, dies=0.01, grows=0.05, flows=0,
          starts=0.3,
-         hunts={"beetle": (0.8, 2), "bat": (0.15, 2), "salamander": (0.1, 0.4)}),
+         hunts={"beetle": (0.45, 2), "bat": (0.75, 2), "salamander": (0.05, 0.4)}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.

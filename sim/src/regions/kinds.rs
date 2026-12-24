@@ -226,13 +226,13 @@ pub static KINDS: [Kind; 23] = [
     Kind { name: "salmon", goes: Goes::Swims, kcal: 8000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Shrimp, 0.56)], hunts: &[],
         flows: 6.0, starts: 0.4 },
     Kind { name: "bat", goes: Goes::Flies, kcal: 40.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Gnats, 0.039)], hunts: &[],
-        flows: 1.5, starts: 4.0 },
+        flows: 0.0, starts: 4.0 },
     Kind { name: "beetle", goes: Goes::Walks, kcal: 300.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Fungi, 0.038)], hunts: &[],
-        flows: 1.5, starts: 4.0 },
+        flows: 0.0, starts: 4.0 },
     Kind { name: "salamander", goes: Goes::Walks, kcal: 600.0, keeps: 0.4, dies: 0.02, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.05), (BAT, 0.019)],
-        flows: 1.5, starts: 0.5 },
-    Kind { name: "cave spider", goes: Goes::Walks, kcal: 1000.0, keeps: 0.4, dies: 0.01, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.034), (BAT, 0.047), (SALAMANDER, 0.011)],
-        flows: 1.5, starts: 0.3 },
+        flows: 0.0, starts: 0.5 },
+    Kind { name: "cave spider", goes: Goes::Walks, kcal: 1000.0, keeps: 0.4, dies: 0.01, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.019), (BAT, 0.24), (SALAMANDER, 0.0053)],
+        flows: 0.0, starts: 0.3 },
 ];
 
 /// Who hunts each of them, and how well.

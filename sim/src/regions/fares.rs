@@ -104,9 +104,9 @@ impl Regions {
         for (kind, part) in all.iter().filter_map(|one| from(self, one)) {
             ways.entry((kind, part)).or_insert_with(|| {
                 let to = self.caves_from(&doors, kind, part);
-                let feeds = |part: Part| self.part(part).feeds(kind, self.winter);
-                let (here, count) = (feeds(part), to.len());
-                to.into_iter().map(|to| (to, goes(kind, feeds(to) - here, count))).filter(|to| to.1 > 0.0).collect()
+                let food = |part: Part, more: f32| self.part(part).food_for_each(kind, more, self.winter);
+                let (here, count) = (food(part, 0.0), to.len());
+                to.into_iter().map(|to| (to, goes(here, food(to, 1.0), count))).filter(|to| to.1 > 0.0).collect()
             });
         }
         let go = |one: &(Kind, Flat)| {
