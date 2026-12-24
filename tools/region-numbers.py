@@ -6,8 +6,8 @@ Change the numbers here, never those there. To see what a change does: run this,
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
 `keeps`, and more in the cold: see `BURNS`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
-animals should live on it. Only for food that isn't really there, though: of grass, twigs, bark, berries and fungi, there's
-as much as the plants are worth that world generation puts there, see `sim/src/regions/lie.rs`.
+animals should live on it. Only for food that isn't really there, though: of grass, twigs, bark, berries, honey and fungi,
+there's as much as the plants and bees' nests are worth that world generation puts there, see `sim/src/regions/lie.rs`.
 """
 import re
 from pathlib import Path
@@ -43,15 +43,15 @@ KINDS = [
          starts=2.1, supports=1.0,
          eats={"Grass": 0.1, "Twigs": 0.9}),
     dict(name="wolf", goes="Walks", kcal=58000.0, keeps=0.12, dies=0.02, grows=0.03, flows=12,
-         starts=0.019,
-         hunts={"deer": (0.5, 0.07), "hare": (1, 0.25), "beaver": (0.05, 0.03)}),
+         starts=0.016,
+         hunts={"deer": (0.5, 0.1), "hare": (1, 0.45), "beaver": (0.05, 0.03)}),
     # Like brown bears in Sweden, which get about 45% of their energy from berries, 14-30% from moose, mostly calves and
     # carcasses, 14-22% from insects and 12-18% from greens (Dahle et al. 1998), but with salmon, as in Alaska. Honey stands
     # for insects, too. They find less of each than these parts say, so those add up to over 1: `taiga regions` tells what
     # they eat in the end. One needs 10,000 kcal a day. It lives mostly on plants, so it keeps nearly as much of what it eats
     # as those that only do.
     dict(name="bear", goes="Walks", kcal=300000.0, keeps=0.45, dies=0.015, grows=0.03, flows=5,
-         starts=0.042, supports=0.015,
+         starts=0.034, supports=0.015,
          eats={"Berries": (0.45, 37), "Honey": 0.12, "Grass": 0.06},
          hunts={"deer": (0.5, 0.05), "salmon": (0.6, 0.1)}),
     dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,
@@ -60,10 +60,10 @@ KINDS = [
     dict(name="rat", goes="Walks", kcal=390, keeps=0.5, dies=0.08, grows=0.07, flows=1.5,
          starts=0.71, supports=0.3,
          eats={"Roots": 0.97, "Berries": 0.03}),
-    dict(name="chipmunk", goes="Walks", kcal=130, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="chipmunk", goes="Walks", kcal=390, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.75, supports=0.25,
          eats={"Nuts": 0.97, "Berries": 0.03}),
-    dict(name="grouse", goes="Flies", kcal=800, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="grouse", goes="Flies", kcal=1000, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.37, supports=0.12,
          eats={"Buds": 0.97, "Berries": 0.03}),
     dict(name="jay", goes="Flies", kcal=110, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
@@ -72,7 +72,7 @@ KINDS = [
     dict(name="great tit", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.74, supports=0.2,
          eats={"Caterpillars": 1}),
-    dict(name="warbler", goes="Flies", kcal=12, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="warbler", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.45, supports=0.2,
          eats={"Flies": 1}),
     dict(name="chaffinch", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
@@ -82,41 +82,42 @@ KINDS = [
          starts=0.76, supports=0.2,
          eats={"Worms": 1}),
     dict(name="owl", goes="Flies", kcal=1400, keeps=0.08, dies=0.04, grows=0.05, flows=12,
-         starts=0.011,
+         starts=0.0085,
          hunts={"rat": (0.7, 0.12), "chipmunk": (0.15, 0.12), "hare": (0.05, 0.15), "grouse": (0.05, 0.1),
                 "jay": (0.03, 0.1), "great tit": (0.01, 0.1), "warbler": (0.01, 0.1), "chaffinch": (0.01, 0.1), "robin": (0.01, 0.1)}),
     dict(name="eagle", goes="Flies", kcal=7000, keeps=0.1, dies=0.02, grows=0.03, flows=4,
-         starts=0.012,
+         starts=0.02,
          hunts={"perch": (0.45, 0.18), "salmon": (0.3, 0.1), "goose": (0.2, 0.05), "hare": (0.3, 0.2),
-                "grouse": (0.35, 0.07)}),
-    dict(name="goose", goes="Flies", kcal=4600, keeps=0.5, dies=0.04, grows=0.05, flows=0,
+                "grouse": (0.35, 0.11)}),
+    dict(name="goose", goes="Flies", kcal=5000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
          starts=86, supports=0.12,
          eats={"ShorePlants": 1}),
-    dict(name="perch", goes="Swims", kcal=390, keeps=0.5, dies=0.04, grows=0.15, flows=6,
+    dict(name="perch", goes="Swims", kcal=1000, keeps=0.5, dies=0.04, grows=0.15, flows=6,
          starts=2.7, supports=2.5,
          eats={"WaterLife": 1}),
-    dict(name="pike", goes="Swims", kcal=5200, keeps=0.3, dies=0.015, grows=0.05, flows=10,
-         starts=0.036,
-         hunts={"perch": (1, 0.28)}),
+    dict(name="pike", goes="Swims", kcal=10000, keeps=0.3, dies=0.0078, grows=0.026, flows=10,
+         starts=0.055,
+         hunts={"perch": (1, 0.65)}),
     dict(name="salmon", goes="Swims", kcal=8000, keeps=0.5, dies=0.04, grows=0.05, flows=6,
          starts=0.4, supports=0.295,
          eats={"Shrimp": 1}),
-    dict(name="bat", goes="Flies", kcal=12, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=8.5, supports=0.12,
+    dict(name="bat", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+         starts=8.5, supports=0.06,
          eats={"Gnats": 1}),
-    dict(name="beetle", goes="Walks", kcal=30, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=14.0, supports=0.15,
+    # Few fungi grow in a cave, so whatever is big there has to live slowly: it needs little, and has few young.
+    dict(name="beetle", goes="Walks", kcal=10000, keeps=0.5, dies=0.002, grows=0.03, flows=1.5,
+         starts=16, supports=0.15,
          eats={"Fungi": 1}),
-    dict(name="salamander", goes="Walks", kcal=60, keeps=0.4, dies=0.02, grows=0.05, flows=1.5,
-         starts=4.6,
-         hunts={"beetle": (1, 0.05), "bat": (0.05, 0.04)}),
-    dict(name="cave spider", goes="Walks", kcal=100, keeps=0.4, dies=0.01, grows=0.05, flows=1.5,
-         starts=2.2,
-         hunts={"beetle": (0.25, 0.05), "bat": (0.75, 0.03), "salamander": (0.05, 0.01)}),
+    dict(name="salamander", goes="Walks", kcal=4000, keeps=0.4, dies=0.002, grows=0.02, flows=1.5,
+         starts=5,
+         hunts={"beetle": (1, 0.028), "bat": (0.04, 0.04)}),
+    dict(name="cave spider", goes="Walks", kcal=24000, keeps=0.4, dies=0.0008, grows=0.01, flows=1.5,
+         starts=2,
+         hunts={"beetle": (1, 0.045), "bat": (0.2, 0.04), "salamander": (0.05, 0.02)}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Fungi": 8.2}
+COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 33.0}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and

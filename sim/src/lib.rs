@@ -80,6 +80,7 @@ pub mod litter;
 mod load;
 pub mod lodges;
 pub mod made;
+mod meat;
 mod metal;
 pub mod methods;
 mod milk;
@@ -170,11 +171,12 @@ pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{
-    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
+    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
     TALLOW_CANDLE, TORCH,
 };
 pub use land::Land;
+pub use meat::{Cure, Meat, Piece};
 pub use metal::{Metal, Tool};
 pub use milk::Vessel;
 pub use player::{Input, Player};
@@ -203,7 +205,6 @@ use crate::damage::Damage;
 use crate::hash::HashSet;
 use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
-use crate::ways::WaysNow;
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::collections::BTreeMap;
@@ -261,9 +262,7 @@ pub struct Sim {
     pub animals: Animals,
     /// What players call tame ones, by their `Life::id`.
     pub(crate) names: BTreeMap<u32, String>,
-    /// Where animals can go, in all of the world.
-    pub ways: WaysNow,
-    /// How many of them there are in all of it.
+    /// How many animals there are in all of the world, and where they can go.
     pub populations: Populations,
     /// Ice that dragons threw, while it flies.
     pub bolts: Vec<dragons::Bolt>,
@@ -406,7 +405,6 @@ impl Sim {
 
     fn empty(world: World, player: Player) -> Self {
         let animals = Animals::new(world.land.clone());
-        let ways = WaysNow::new(world.land.clone());
         let populations = Populations::new(world.land.clone());
         // What's a player's own is as for anyone who's new.
         let Person {
@@ -460,7 +458,6 @@ impl Sim {
             hands,
             animals,
             names: BTreeMap::new(),
-            ways,
             populations,
             bolts: Vec::new(),
             fires: Places::default(),

@@ -180,7 +180,7 @@ mod tests {
         let mut world = crate::World::new(1, 1);
         let (pos, land) = (ChunkPos::of_block(HALF + 3, 10), world.land.clone());
         world.make_chunk(pos);
-        assert!(land.has(wrap_chunk(pos)) && world.chunks.all().count() == 1);
+        assert!(land.has(wrap_chunk(pos)) && world.chunks.in_memory().count() == 1);
         assert!(world.trees_in_chunk(pos).iter().all(|t| ChunkPos::of_block(t.x, t.z) == pos));
         assert_eq!(land.top(HALF + 5, 12), land.top(5 - HALF, 12));
     }

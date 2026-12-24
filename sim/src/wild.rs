@@ -875,4 +875,38 @@ mod tests {
         let shrubs = all(&world, is_shrub).len();
         assert!(snowy > 1000 && shrubs > 10, "{snowy} {shrubs}");
     }
+
+    /// How many blocks of moss spread onto bare earth in a year, in a chunk that was left under snow and seen again in winter.
+    fn spread_after_left_in_snow(is_built_on: bool) -> usize {
+        let mut world = settled();
+        let pos = ChunkPos::new(0, 0);
+        for (x, z) in pos.columns() {
+            (200..HEIGHT).for_each(|y| world.set(IVec3::new(x, y, z), Block::Air));
+            world.set(IVec3::new(x, 200, z), if x % 16 == 0 { Block::Moss } else { Block::Dirt });
+        }
+        if is_built_on {
+            world.set(IVec3::new(8, 201, 8), Block::Planks);
+        }
+        assert_eq!(world.is_built_on(pos), is_built_on);
+        let ground = || pos.columns().map(|(x, z)| IVec3::new(x, 200, z));
+        let moss = |world: &World| ground().filter(|&p| world.at(p) == Some(Block::Moss)).count();
+        let snowy = |world: &World| ground().filter(|&p| world.snow_on(p) > 0).count();
+        let mut pass = |years: f64| {
+            world.fall_behind(pos);
+            world.time += years * YEAR;
+            world.catch_up(&[pos]);
+            (moss(&world), snowy(&world))
+        };
+        let (left, now) = (pass(0.6), pass(1.0));
+        assert!(left.1 > 200 && now.1 > 200, "it's under snow both times: {left:?} {now:?}");
+        now.0 - left.0
+    }
+
+    #[test]
+    fn moss_spreads_in_a_summer_between_two_winters_that_someone_came_by() {
+        for is_built_on in [false, true] {
+            let spread = spread_after_left_in_snow(is_built_on);
+            assert!(spread > 20, "{spread}, built on: {is_built_on}");
+        }
+    }
 }

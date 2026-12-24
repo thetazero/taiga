@@ -7,7 +7,7 @@ use taiga_sim::sleds::Loaded;
 use taiga_sim::{Block, Input, Item, PlayerId, Sim, TICK};
 
 /// What's on the hook of those who fish.
-const BAIT: &str = "raw meat";
+const BAIT: &str = "small raw meat";
 
 /// A number that may have a height, like `3.5@60`.
 pub fn with_height(s: &str) -> Option<(f32, Option<f32>)> {
@@ -53,7 +53,7 @@ impl Moored {
                         Some(Fitting::Seat)
                     }
                     'l' => Some(Fitting::Crate(full_crate(Item::Block(Block::SpruceLog)))),
-                    'f' => Some(Fitting::Crate(full_crate(Item::named("raw fish")?))),
+                    'f' => Some(Fitting::Crate(full_crate(Item::named("medium raw fish")?))),
                     _ => return None,
                 };
             }

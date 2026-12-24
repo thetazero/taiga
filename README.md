@@ -57,7 +57,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
 - **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, so give it a password, and a long one, as there's no limit to how often someone can guess. The password itself is never sent, but the connection isn't encrypted, so others on the way could still listen in. A VPN keeps them out.
 - **Your things** are saved with the world, wherever it's run. Every version of the game on your computer is the same player, so they're still yours after an update.
-- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, and keeps its world in `/data`, which has to belong to user 1000.
+- **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, and keeps its world in `/data`, which has to belong to user 1000.
 
 | | |
 |---|---|
@@ -83,7 +83,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 
 ## Release
 
-On GitHub, Actions → Release → Run workflow, and type in a new version. It builds the game for Windows, Mac and Linux, and publishes them if all three work, and the server as a container.
+On GitHub, Actions → Release → Run workflow, and type in a new version. It builds the game for Windows, Mac and Linux, and publishes them if all three work, and the server and the site as containers. A release candidate, like `0.8.0-rc.1`, does the same.
 
 ## Sound
 

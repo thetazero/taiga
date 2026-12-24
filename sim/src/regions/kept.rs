@@ -1,6 +1,6 @@
-//! The numbers of a world that's being played, as they're saved. What follows from the seed isn't: how well things grow, and
-//! which regions there are. So each region is known by its first chunk, see `Regions::firsts`, and if the land was
-//! changed since, what was in it is in the one that has that chunk now.
+//! The numbers of a world that's being played, as they're saved. Which regions there are is in `squares`. Older saves don't
+//! have that. So each region is known by its first chunk, see `Regions::firsts`, and if the land was changed since, what was in
+//! it is in the one that has that chunk now.
 
 use super::herds::{Herd, is_in_herds};
 use super::kinds::{FOOD, FOODS, Goes, KINDS};
@@ -10,7 +10,11 @@ use crate::save::{SavedHerd, SavedNumbers, SavedRegion};
 use std::borrow::Cow;
 
 /// Which of some that have names each of those is that a save has.
-fn known<T>(saved: &[Cow<'static, str>], all: &[T], name: impl Fn(&T) -> &'static str) -> Vec<Option<usize>> {
+pub(super) fn known<T>(
+    saved: &[Cow<'static, str>],
+    all: &[T],
+    name: impl Fn(&T) -> &'static str,
+) -> Vec<Option<usize>> {
     saved.iter().map(|saved| all.iter().position(|a| name(a) == saved)).collect()
 }
 
@@ -99,11 +103,13 @@ impl Regions {
             real,
             next_tag: self.next_tag,
             steps: self.steps as u32,
+            mapped: true,
+            rules: self.fits.rules,
             ..SavedNumbers::default()
         }
     }
 
-    /// Have what a save has, in a new world with the same seed.
+    /// Have what a save has, in a new world with the same seed where nothing is loaded yet.
     pub(crate) fn restore(&mut self, saved: &SavedNumbers) {
         let foods = known(&saved.foods, &FOODS, |f| f.0);
         let kinds = known(&saved.kinds, &KINDS, |k| k.name);
@@ -123,7 +129,7 @@ impl Regions {
             let route: Option<Vec<_>> = herd.route.iter().map(|&chunk| of(swims, chunk)).collect();
             // Where the way that it went is gone, it finds another.
             let (route, along) = route.map_or((vec![at], 0), |route| (route, herd.along as usize));
-            let spot = herd.spot.map(|spot| spot as usize).filter(|spot| *spot < self.fits.len());
+            let spot = herd.spot.map(|spot| spot as usize).filter(|spot| *spot < (CHUNKS * CHUNKS) as usize);
             Some((Herd { kind, tag: herd.tag, size: herd.size, route, along, spot: 0, from: 0, here: 0 }, spot))
         });
         let herds: Vec<_> = herds.collect();
@@ -133,10 +139,11 @@ impl Regions {
             herd.from = herd.spot;
             self.herds.push(herd);
         }
+        // Those that aren't known were cut off another since, and that one has their animals.
+        self.all.iter_mut().for_each(|region| region.has[FOOD..].fill(0.0));
         for (at, _) in &regions {
             // Food that the save doesn't know of is as in a new world.
             foods.iter().flatten().for_each(|food| self.all[*at].has[*food] = 0.0);
-            self.all[*at].has[FOOD..].fill(0.0);
         }
         for saved in regions.chunk_by(|a, b| a.0 == b.0) {
             let region = &mut self.all[saved[0].0];
@@ -153,12 +160,9 @@ impl Regions {
                 region.set_count(kind, all);
             }
         }
-        self.real = saved.real.iter().map(|&i| i as usize).filter(|i| *i < self.fits.len()).collect();
         (self.next_tag, self.steps) = (saved.next_tag, saved.steps as usize);
-        let mut real: Vec<_> = std::mem::take(&mut self.real).into_iter().collect();
-        real.sort_unstable();
-        self.count_real();
-        real.into_iter().for_each(|i| self.note_loaded(i));
+        let real = saved.real.iter().map(|&i| i as usize).filter(|i| *i < (CHUNKS * CHUNKS) as usize);
+        real.for_each(|i| self.note_loaded(i));
         for saved in regions.chunk_by(|a, b| a.0 == b.0) {
             for (i, food) in foods.iter().enumerate().filter_map(|(i, food)| Some((i, (*food)?))) {
                 // Where the save has none, as much is left there as in the rest of the region.
@@ -177,6 +181,7 @@ mod tests {
     use super::*;
     use crate::chunk::ChunkPos;
     use crate::regions::GOOD_LAND;
+    use crate::regions::lie::Fits;
     use crate::ways::Ways;
 
     #[test]
@@ -227,7 +232,7 @@ mod tests {
         const RIVER: i32 = 14;
         let mut ways = Ways::all_land();
         (0..SIDE).for_each(|x| ways.set(ChunkPos { x, z: RIVER }, false, true));
-        let mut world = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
         let (here, there) = (ChunkPos { x: 3, z: RIVER + 1 }, ChunkPos { x: 3, z: 3 });
         let seeds = world.at(here, false).unwrap().full[Food::SmallSeeds as usize];
         (RIVER + 1..SIDE).for_each(|z| (0..SIDE).for_each(|x| _ = world.load(ChunkPos { x, z }, |_| false)));
@@ -271,7 +276,7 @@ mod tests {
     fn salmon_saved_in_a_herd_are_still_there_and_find_food() {
         let mut ways = Ways::all_land();
         ways.set(ChunkPos { x: 5, z: 5 }, false, true);
-        let mut new = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut new = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
         let lake = new.of_chunk[1][index(5, 5)] as usize;
         let mut old = new.clone();
         old.all[lake].set_count(SALMON, 30.0);

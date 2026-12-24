@@ -258,7 +258,7 @@ const WOLF: Species = Species {
 
 const CHIPMUNK: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
-    efficiency: 0.07,
+    efficiency: 0.21,
     endures: 3.0,
     young: Young { every: 3.0, ..BORN },
     hibernates: Some(Hibernation { fat: 0.7, uses: 0.06 }),
@@ -270,7 +270,7 @@ const CHIPMUNK: Species = Species {
 
 const GROUSE: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
-    efficiency: 0.29,
+    efficiency: 0.36,
     young: hatched(Site::Ground, 6.0),
     ..USUAL
 };
@@ -305,7 +305,7 @@ const BEAR: Species = Species {
 
 const PERCH: Species = Species {
     eats: &[Food::Bait, Food::Morsels],
-    efficiency: 0.35,
+    efficiency: 0.9,
     young: Young { every: 1.5, ..SPAWNED },
     lives: 8.0,
     ..USUAL
@@ -377,7 +377,7 @@ const SONGBIRD: Species = Species { eats: &[Food::Tidbits], stands: -35.0, young
 
 const GOOSE: Species = Species {
     eats: &[Food::ShorePlants, Food::Greens],
-    efficiency: 1.64,
+    efficiency: 1.78,
     young: hatched(Site::Shore, 10.0),
     lives: 12.0,
     ..USUAL
@@ -420,7 +420,7 @@ const ICE_DRAGON: Species = Species {
 const CAVE_SPIDER: Species = Species {
     // Salamanders run from them, and bats are only caught in their webs, and mostly get loose again.
     eats: &[prey(Kind::Beetle), quick(Kind::Salamander, 0.8), quick(Kind::Bat, 0.7)],
-    endures: 80.0,
+    endures: 150.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // They're born in the nest: see `depths`.
     young: Young { every: 5.0, ..BORN },
@@ -439,12 +439,12 @@ const IN_CAVES: Species = Species { stands: -120.0, fakes: TURN_UP, ..USUAL };
 const BAT: Species = Species { eats: &[Food::Gnats], young: Young { every: 3.0, ..BORN }, lives: 12.0, ..IN_CAVES };
 
 const BEETLE: Species =
-    Species { eats: &[Food::Fungi], efficiency: 0.0057, endures: 8.0, young: Young { every: 3.0, ..BORN }, ..IN_CAVES };
+    Species { eats: &[Food::Fungi], efficiency: 0.046, endures: 30.0, young: Young { every: 3.0, ..BORN }, ..IN_CAVES };
 
 const SALAMANDER: Species = Species {
     // A bat only when it gets hold of one that hangs low.
     eats: &[prey(Kind::Beetle), quick(Kind::Bat, 0.5)],
-    endures: 14.0,
+    endures: 100.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     young: Young { every: 5.0, ..BORN },
     lives: 20.0,

@@ -162,20 +162,18 @@ impl Kind {
         match self {
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.002,
             Kind::Bat => 0.002,
-            Kind::Chipmunk | Kind::Jay => 0.01,
-            Kind::Rat => 0.03,
+            Kind::Jay => 0.01,
+            Kind::Rat | Kind::Chipmunk => 0.03,
             Kind::Perch => 0.05,
             Kind::Grouse | Kind::Owl => 0.1,
-            Kind::Hare | Kind::Goose | Kind::Pike => 0.4,
-            Kind::Eagle | Kind::Salmon => 0.5,
-            // As big as dogs.
-            Kind::Salamander => 1.5,
-            Kind::Beaver => 2.0,
-            Kind::Beetle => 3.0,
+            Kind::Hare | Kind::Goose | Kind::Salamander => 0.4,
+            Kind::Eagle => 0.5,
+            Kind::Salmon => 0.7,
+            Kind::Pike | Kind::Beetle => 0.8,
+            Kind::Beaver | Kind::CaveSpider => 2.0,
             // Light for how big it is, as it flies.
             Kind::IceDragon => 4.0,
             Kind::Wolf => 4.5,
-            Kind::CaveSpider => 6.0,
             Kind::Deer => 10.0,
             Kind::Bear => 25.0,
             Kind::FrostWalker => walker::weight(),
@@ -246,6 +244,16 @@ mod tests {
     use glam::Vec3;
 
     const BASE: IVec3 = IVec3::new(0, 120, 0);
+
+    #[test]
+    fn no_animal_weighs_less_than_its_meat() {
+        for kind in Kind::ALL {
+            let life = Life::default();
+            let (meat, count) = kind.meat(&life);
+            let (meat, all) = (meat.weight() * count as f32, kind.weight() * life.size(kind).powi(3));
+            assert!(meat < all * 1.01, "{kind:?} {meat} {all}");
+        }
+    }
 
     /// A world with these blocks high up in the air.
     fn world_with(blocks: &[([i32; 3], Block)]) -> World {

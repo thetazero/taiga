@@ -6,6 +6,8 @@ Everything follows from the seed and the place. Land is made when someone could 
 
 Only the server does it. It sends clients a summary of each chunk, and they draw the far view and the map from those. They don't know the seed.
 
+It only has the land in memory that someone can see, or could until a moment ago. The rest is in the world's file, and clients no longer know of it, so it isn't on the map either.
+
 ## The whole world
 
 - **A torus**, 32,000 blocks around both ways. Keep walking and you come back to where you started. See `sim/src/torus.rs`.
@@ -24,7 +26,7 @@ Only the server does it. It sends clients a summary of each chunk, and they draw
 - **Caves** are in steep, rocky hillsides. Their walls are uneven, with benches of rock by them, but the middle of each room is level, and so is the way in, so bears and young dragons fit. See `sim/src/caves.rs`.
 - **Deep cave systems:** a few of those caves go on from the room at the back, down to galleries and halls near the bottom of the world. Their roofs hold by the same rule as everything else, and pillars stand in the wider parts. See `sim/src/depths.rs`, and `taiga depths FILE SEED X Z` draws the nearest. Tight ways lead down to them, and a few halls are huge. Their walls are worn unevenly in all directions, and hard layers of rock stick out as ledges.
 - **Areas of deep caves** have a character of their own, about 60 blocks across each. Some halls came down and are full of rocks, some parts are tall, narrow clefts, some are grottos where fungi grow everywhere, and where the ground never thaws, some are full of ice. See `sim/src/areas.rs`.
-- **Cave fungi** grow in patches on the floors of all caves, and back all year, from nothing. Giant beetles eat them, bats eat the gnats on them, and salamanders eat both. You can pick and eat the fungi too. Nothing walks from one cave to another, so where fewer bats, beetles or salamanders live than usual, grown ones turn up from nowhere, out of your sight: 1.6% of those missing a day, at any time of year. They have young, so a cave that was emptied has about half as many bats and beetles as usual again after a year, and salamanders after two. See `sim/src/cave_life.rs`.
+- **Cave fungi** grow in patches on the floors of all caves, and back all year, from nothing. Giant beetles eat them, bats eat the gnats on them, and salamanders eat both. You can pick and eat the fungi too. Nothing walks from one cave to another, so where fewer bats, beetles or salamanders live than usual, grown ones turn up from nowhere, out of your sight: 1.6% of those missing a day, at any time of year. See `sim/src/cave_life.rs`.
 - **Nests of cave spiders** are in some halls of those, under so much rock that nothing done on the ground disturbs them. A few more spiders live alone elsewhere down there.
 - **Boulders** lie alone on dry, rather flat ground, where ice left them. Most are small, and a few are as big as a house. Some regions have more than others.
 - **Craters**, where meteorites hit: 5 to 10 in the whole world, of any size and shape, with a lot of iron ore in the middle. Nothing decides which are flooded: water is in those that are lower than the lakes, or that a river runs into.

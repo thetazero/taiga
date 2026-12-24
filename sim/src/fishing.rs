@@ -31,6 +31,8 @@ const OVER_BOTTOM: f32 = 0.4;
 const SEES: f32 = 9.0;
 const NOTICES: f32 = 2.0;
 const BITES: f32 = 0.35;
+/// How grown up they are at least then, 0 to 1.
+const BITES_FROM: f32 = 0.5;
 const BITES_OF_WIDTH: f32 = 0.9;
 /// How fast they swim to it, in blocks per second.
 const COMES: f32 = 1.5;
@@ -104,8 +106,8 @@ impl Line {
 
     /// Have a fish that isn't scared go for this bait, or bite. Returns which way it swims then.
     fn tempt(&mut self, world: &World, who: PlayerId, fish: &mut Animal, middle: Point) -> Option<Vec3> {
-        // Those too small to have any meat leave it alone.
-        let big = fish.gives()[0].1 > 0;
+        // The smallest leave it alone.
+        let big = fish.life.grown_up() > BITES_FROM;
         let (_, at) = self.bait(world).filter(|(item, _)| big && fish.kind.takes(*item))?;
         let to = at - middle;
         // A current may carry the bait along.
@@ -411,7 +413,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Berry, Cure, Meat};
+    use crate::{Berry, Cure, Meat, Piece};
 
     const BERRIES: Item = Item::Berries(Berry::Blueberry);
 
@@ -425,7 +427,7 @@ mod tests {
 
     #[test]
     fn pike_only_take_meat() {
-        let baits = [Item::Meat(Meat::Game, Cure::Raw), BERRIES, Item::DriedBerries(Berry::Blueberry)];
+        let baits = [Item::Meat(Meat::Game(Piece::Small), Cure::Raw), BERRIES, Item::DriedBerries(Berry::Blueberry)];
         assert_eq!(baits.map(|bait| Kind::Pike.takes(bait)), [true, false, false]);
     }
 

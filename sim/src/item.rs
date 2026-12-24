@@ -3,6 +3,7 @@
 use crate::chests::{CHEST_HOLDS, CHEST_SLOTS};
 use crate::food::{Batch, Pile};
 use crate::hash::HashMap;
+use crate::meat::{Cure, Meat, once_named};
 use crate::metal::{Metal, Tool};
 use crate::milk::Vessel;
 use crate::wood::Wood;
@@ -319,7 +320,8 @@ impl Item {
 
     pub fn named(name: &str) -> Option<Self> {
         // Blocks last: the mushroom that's carried is the food, not the block.
-        Self::things().find(|i| i.name() == name).or_else(|| Block::named(name).map(Item::Block))
+        let thing = Self::things().find(|i| i.name() == name);
+        thing.or_else(|| Block::named(name).map(Item::Block)).or_else(|| once_named(name))
     }
 
     /// Whether it doesn't stack, as tools and clothes don't: each wears by itself.
@@ -381,8 +383,7 @@ impl Item {
             Item::RoastTurnip => Some(840.0),
             Item::Cabbage | Item::Sauerkraut => Some(1080.0),
             Item::Mushroom | Item::SmokedMushroom | Item::DriedMushroom | Item::SaltedMushroom => Some(540.0),
-            Item::Meat(meat, Cure::Roast) => Some(meat.roast_food()),
-            Item::Meat(meat, _) => Some(meat.food()),
+            Item::Meat(meat, cure) => Some(meat.food(cure)),
             Item::Flatbread => Some(900.0),
             Item::Egg => Some(300.0),
             Item::RoastEgg => Some(720.0),
@@ -420,69 +421,6 @@ impl Item {
             }
         }
     }
-}
-
-/// How meat is prepared.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
-pub enum Cure {
-    Raw,
-    Roast,
-    Smoked,
-    Dried,
-    Salted,
-}
-
-impl Cure {
-    pub const ALL: [Self; 5] = [Cure::Raw, Cure::Roast, Cure::Smoked, Cure::Dried, Cure::Salted];
-}
-
-/// Each kind of meat: what it's called raw, and otherwise, as in "roast rat", and how many kcal are in
-/// it, and in it roast.
-macro_rules! meats {
-    ($($(#[$doc:meta])* $meat:ident: $raw:literal, $name:literal, $food:literal, $roast:literal;)*) => {
-        /// What meat is of.
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
-        pub enum Meat {
-            $($(#[$doc])* $meat,)*
-        }
-
-        impl Meat {
-            pub const ALL: [Self; [$($raw),*].len()] = [$(Meat::$meat),*];
-
-            fn name(self, cure: Cure) -> &'static str {
-                match (self, cure) {
-                    $(
-                        (Meat::$meat, Cure::Raw) => $raw,
-                        (Meat::$meat, Cure::Roast) => concat!("roast ", $name),
-                        (Meat::$meat, Cure::Smoked) => concat!("smoked ", $name),
-                        (Meat::$meat, Cure::Dried) => concat!("dried ", $name),
-                        (Meat::$meat, Cure::Salted) => concat!("salted ", $name),
-                    )*
-                }
-            }
-
-            fn food(self) -> f32 {
-                match self {
-                    $(Meat::$meat => $food,)*
-                }
-            }
-
-            fn roast_food(self) -> f32 {
-                match self {
-                    $(Meat::$meat => $roast,)*
-                }
-            }
-        }
-    };
-}
-
-meats! {
-    /// Of all animals but fish, rats, chipmunks and bats.
-    Game: "raw meat", "meat", 480.0, 1500.0;
-    Fish: "raw fish", "fish", 360.0, 1080.0;
-    Rat: "rat meat", "rat", 180.0, 480.0;
-    Chipmunk: "chipmunk meat", "chipmunk", 180.0, 480.0;
-    Bat: "bat meat", "bat", 180.0, 480.0;
 }
 
 /// How many slots are at hand, on the keys 1 to 0.
