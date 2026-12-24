@@ -179,6 +179,18 @@ impl Tally {
 
 const NONE: u32 = u32::MAX;
 
+/// THROWAWAY: a number from the environment.
+fn knob(name: &str, usual: f32) -> f32 {
+    std::env::var(name).map_or(usual, |v| v.parse().unwrap())
+}
+/// THROWAWAY: fewer than this of a kind are none, on land.
+static LEAST: std::sync::LazyLock<[f32; KINDS.len()]> = std::sync::LazyLock::new(|| {
+    std::array::from_fn(|k| if k == 3 { knob("BEAR_LEAST", 1.0) } else if matches!(k, 2 | 13 | 14) { knob("HUNTER_LEAST", 1.0) } else { 1.0 })
+});
+static START: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| knob("BEAR_STARTS", 0.042));
+/// Bears that starved where there were less than one, and where there were, and where at least one could have eaten enough.
+pub(crate) static WATCH: std::sync::Mutex<[f64; 4]> = std::sync::Mutex::new([0.0; 4]);
+
 fn chunk(i: usize) -> ChunkPos {
     ChunkPos { x: i as i32 % CHUNKS, z: i as i32 / CHUNKS }
 }
@@ -776,7 +788,7 @@ impl Region {
     fn settle(&mut self, grows: f32) {
         for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| !herds::is_in_herds(*k)) {
             if self.suits(k) {
-                let count = kind.starts * self.size as f32 * self.thrives(k, grows);
+                let count = if k == 3 { *START } else { kind.starts } * self.size as f32 * self.thrives(k, grows);
                 self.has[FOOD + k] = if count < 1.0 { 0.0 } else { count };
             }
         }
@@ -800,7 +812,7 @@ impl Region {
     /// How much there is of a food source or a kind of animal, per chunk. Less than one animal is none, and so are
     /// those that hibernate.
     fn per_chunk(&self, what: usize, winter: bool) -> f32 {
-        let is_none = what >= FOOD && (self.has[what] < 1.0 || hibernates(what - FOOD, winter));
+        let is_none = what >= FOOD && (self.has[what] < LEAST[what - FOOD] || hibernates(what - FOOD, winter));
         if is_none { 0.0 } else { self.has[what] / self.spread() }
     }
 
@@ -853,7 +865,7 @@ impl Region {
         let appetites: [f32; KINDS.len()] =
             std::array::from_fn(|k| if self.suits(k) { self.appetite(k, winter) } else { 0.0 });
         // Less than one is none, and those that hibernate neither eat nor are eaten.
-        let is_out = |k: usize| before[FOOD + k] >= 1.0 && !hibernates(k, winter);
+        let is_out = |k: usize| before[FOOD + k] >= LEAST[k] && !hibernates(k, winter);
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
             self.has[food] += regrown(full, before[food], grows);
         }
@@ -875,6 +887,14 @@ impl Region {
             }
             let more = kind.keeps * ate / kind.kcal - many * self.dies(k) * STEP;
             self.has[FOOD + k] += more;
+            if k == 3 && many > 0.0 {
+                let mut w = WATCH.lock().unwrap();
+                if more < 0.0 {
+                    if winter { w[3] -= f64::from(more) }
+                    else if many >= 1.0 { w[1] -= f64::from(more) }
+                    else { w[0] -= f64::from(more); if self.feeds(k, false) > 0.0 { w[2] -= f64::from(more) } }
+                }
+            }
             *if more > 0.0 { &mut tally.grew[k] } else { &mut tally.starved[k] } += f64::from(more.abs());
         }
         self.robbed = if honey > 0.0 { 1.0 - self.has[Food::Honey as usize] / honey } else { 0.0 };
