@@ -13,12 +13,11 @@ use crate::craters;
 use crate::generate::{self, WATER_LEVEL};
 use crate::geothermal;
 use crate::hash::{HashMap, HashSet};
-use crate::heat::HEAVIEST;
 use crate::lakes::{self, Basin, basin};
 use crate::noise::{along, hash, hash01, mix, noise_over};
 use crate::overview::share;
 use crate::torus;
-use crate::water::{PART, kept, spills, tilts};
+use crate::water::{PART, spills, tilts};
 use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
@@ -111,11 +110,6 @@ impl Tier {
         (self == Tier::Hot).then_some(HOT)
     }
 
-    /// How much warmer its water is than what else there is, about, when that isn't known.
-    pub(crate) fn warm(self) -> f32 {
-        self.heated_to().map_or(0.0, |t| t - HEAVIEST)
-    }
-
     /// What the springs of a basin are that don't fill lakes, by which of them it is, and how many springs it has. Small
     /// ones can still be hot.
     fn of(i: usize, count: usize) -> Self {
@@ -169,8 +163,6 @@ struct Reach {
     flow: u32,
     /// Whether it's a pond, which is only where the land is lower than it.
     pond: bool,
-    /// How much warmer its water is than other water at each end, because of hot springs.
-    warm: [f32; 2],
 }
 
 impl Reach {
@@ -183,11 +175,6 @@ impl Reach {
     /// Half of how wide it is, at the closest to a point.
     fn half_at(&self, p: Vec2) -> f32 {
         mix(self.half, along(self.ends, p))
-    }
-
-    /// How much warmer its water is than other water, at the closest to a point.
-    fn warm_at(&self, p: Vec2) -> f32 {
-        mix(self.warm, along(self.ends, p))
     }
 }
 
@@ -818,41 +805,6 @@ impl Rivers {
         hollows.into_iter().filter_map(|h| h.pond).collect()
     }
 
-    /// How much warmer the water in each cell is than other water, where it comes in and where it leaves. Hot springs heat it,
-    /// what else comes in cools it down, and so does the air on the way.
-    fn carry_heat(
-        springy: &HashMap<Cell, Tier>,
-        wet: &HashMap<Cell, Wet>,
-        order: &[Cell],
-        places: &HashMap<Cell, Vec2>,
-        ponds: &[Pond],
-        widened: &HashMap<Cell, f32>,
-    ) -> HashMap<Cell, [f32; 2]> {
-        // How many columns of water there are besides the river, for each cell of it in a pond.
-        let mut beside: HashMap<Cell, f32> = HashMap::default();
-        for pond in ponds {
-            let through: Vec<Cell> = pond.cells.iter().copied().filter(|c| wet.contains_key(c)).collect();
-            let each = (pond.fine.len() as i32 * FINE * FINE) as f32 / through.len().max(1) as f32;
-            beside.extend(through.into_iter().map(|c| (c, each)));
-        }
-        let mut heat: HashMap<Cell, f32> = HashMap::default();
-        let mut warm = HashMap::default();
-        for &cell in order {
-            let Wet { down, flow, .. } = wet[&cell];
-            let spring = springy.get(&cell).map_or(0.0, |t| t.warm() * t.gives() as f32);
-            let comes = (heat.get(&cell).copied().unwrap_or(0.0) + spring) / flow.max(1) as f32;
-            let wide = |d: Cell| 2.0 * half(flow as f32) + widened[&cell] + widened[&d];
-            let columns = down.map_or(0.0, |d| places[&cell].distance(places[&d]) * wide(d))
-                + beside.get(&cell).copied().unwrap_or(0.0);
-            let leaves = comes * kept(columns, flow.max(1) as f32 * PART);
-            warm.insert(cell, [comes, leaves]);
-            if let Some(down) = down {
-                *heat.entry(down).or_default() += leaves * flow as f32;
-            }
-        }
-        warm
-    }
-
     /// Put water where it goes.
     fn lay(
         seed: u32,
@@ -865,20 +817,12 @@ impl Rivers {
         let mut rivers = Self::default();
         let springy: HashMap<Cell, Tier> = springs.iter().copied().collect();
         let widened = Self::widen(order, places, wet);
-        let warm = Self::carry_heat(&springy, wet, order, places, ponds, &widened);
         let mut reaches = Vec::new();
         for &cell in order {
             let Wet { down, flow, level, in_pond, .. } = wet[&cell];
             let at = places[&cell];
             if let Some(tier) = springy.get(&cell) {
-                reaches.push(Reach {
-                    ends: [at; 2],
-                    levels: [level; 2],
-                    half: [tier.pool(); 2],
-                    flow: 0,
-                    pond: false,
-                    warm: [warm[&cell][0]; 2],
-                });
+                reaches.push(Reach { ends: [at; 2], levels: [level; 2], half: [tier.pool(); 2], flow: 0, pond: false });
                 let (x, z) = (at.x.floor() as i32, at.y.floor() as i32);
                 rivers.springs.insert((x, z), Spring { x, y: level.floor() as i32, z, tier: *tier });
             }
@@ -886,19 +830,17 @@ impl Rivers {
                 rivers.mouths.push(((at.x as i32, at.y as i32), flow));
                 continue;
             };
-            let warm = warm[&cell];
             // As wide as below where others come in.
             let half = [cell, down].map(|c| half(flow as f32) + widened[&c]);
             let levels = [level, wet[&down].level];
             let to = places[&down];
             let leaves = at.lerp(to, in_pond);
-            let after = Reach { ends: [leaves, to], levels, half, flow, pond: false, warm };
+            let after = Reach { ends: [leaves, to], levels, half, flow, pond: false };
             rivers.stretches.push(Stretch { from: at, to, half, sinks: after });
             if in_pond > 0.0 {
                 let there = mix(half, in_pond);
                 reaches.push(Reach { ends: [at, leaves], levels: [level; 2], half: [half[0], there], ..after });
-                // It cools down in the pond.
-                reaches.push(Reach { warm: [warm[1]; 2], half: [there, half[1]], ..after });
+                reaches.push(Reach { half: [there, half[1]], ..after });
             } else {
                 reaches.push(after);
             }
@@ -910,9 +852,6 @@ impl Rivers {
                 *filled = filled.min(*level);
             }
             rivers.ponds.push(*deepest);
-            // What goes through it mixes.
-            let through: Vec<f32> = cells.iter().filter_map(|c| warm.get(c)).map(|w| w[1]).collect();
-            let warm = [through.iter().sum::<f32>() / through.len().max(1) as f32; 2];
             for &cell in cells {
                 let at = corner(cell);
                 // Also in between.
@@ -924,7 +863,6 @@ impl Rivers {
                             half: [4.6; 2],
                             flow: 0,
                             pond: true,
-                            warm,
                         });
                     }
                 }
@@ -955,26 +893,6 @@ impl Rivers {
         }
         rivers
     }
-}
-
-/// How much warmer the water in each column of a square is than other water, because of hot springs up the river from there.
-/// `corner` is its lowest x and z. And all the hot springs in that basin. There's nothing if none of it is.
-pub(crate) fn warm_in(seed: u32, (x, z): (i32, i32), width: i32) -> (Vec<f32>, Vec<Spring>) {
-    // Rivers stay away from the edge of their basin.
-    let (rivers, laps) = rivers(seed, basin(seed, (x + width / 2) as f32, (z + width / 2) as f32).id);
-    let (x, z) = (x - laps.x, z - laps.y);
-    let squares = |v: i32| v.div_euclid(SQUARE)..=(v + width - 1).div_euclid(SQUARE);
-    let squares = squares(x).flat_map(|sx| squares(z).map(move |sz| (sx, sz)));
-    let mut reaches: Vec<&Reach> = squares.filter_map(|s| rivers.squares.get(&s)).flatten().collect();
-    if reaches.iter().all(|r| r.warm == [0.0; 2]) {
-        return Default::default();
-    }
-    // Where one that's warm joins another, it's as warm as after that.
-    reaches.sort_by_key(|r| Reverse(r.flow));
-    let columns = (x..x + width).flat_map(|x| (z..z + width).map(move |z| Vec2::new(x as f32, z as f32) + 0.5));
-    let warm = |p: Vec2| reaches.iter().find(|r| r.at(p).0 < RAGGED).map_or(0.0, |r| r.warm_at(p));
-    let hot = rivers.springs.values().filter(|s| s.tier == Tier::Hot).map(|s| s.moved(laps));
-    (columns.map(warm).collect(), hot.collect())
 }
 
 /// Half of how wide a river is, with so much water.
@@ -1413,28 +1331,6 @@ mod tests {
     }
 
     #[test]
-    fn a_river_is_warm_below_a_hot_spring_and_less_so_once_others_come_in() {
-        // Down along x, with another spring that joins half of the way.
-        let end = 10;
-        let mut wet: HashMap<Cell, Wet> = (0..=end)
-            .map(|x| {
-                let down = (x < end).then_some((x + 1, 0));
-                let flow = if x < 5 { 1 } else { 5 };
-                ((x, 0), Wet { down, flow, level: 0.0, in_pond: 0.0, order: 0 })
-            })
-            .collect();
-        wet.insert((4, 1), Wet { down: Some((5, 0)), flow: 4, level: 0.0, in_pond: 0.0, order: 0 });
-        let order: Vec<Cell> = std::iter::once((4, 1)).chain((0..=end).map(|x| (x, 0))).collect();
-        let places = order.iter().map(|&c| (c, corner(c))).collect();
-        let springy = HashMap::from_iter([((0, 0), Tier::Hot), ((4, 1), Tier::Medium)]);
-        let warm = Rivers::carry_heat(&springy, &wet, &order, &places, &[], &Rivers::widen(&order, &places, &wet));
-        assert_eq!(warm[&(4, 1)], [0.0; 2]);
-        assert_eq!(warm[&(0, 0)][0], Tier::Hot.warm());
-        assert!((0..end).all(|x| warm[&(x, 0)][1] < warm[&(x, 0)][0]), "the air cools it");
-        assert!((warm[&(5, 0)][0] - warm[&(4, 0)][1] / 5.0).abs() < 0.01, "it mixes");
-    }
-
-    #[test]
     fn rivers_are_wider_where_they_are_level_for_long() {
         assert_eq!(wider(52.0, 0.3), 0.0);
         let (long, longer) = (wider(52.0, 0.6), wider(52.0, 0.9));
@@ -1506,7 +1402,7 @@ mod tests {
                 let ends = [Vec2::new(x, 8.0), Vec2::new(x + 8.0, 8.0)];
                 let levels = [x, x + 8.0].map(|x| if x > 8.0 { below } else { 60.5 });
                 let half = [half; 2];
-                let sinks = Reach { ends, levels, half, flow: 1, pond: false, warm: [0.0; 2] };
+                let sinks = Reach { ends, levels, half, flow: 1, pond: false };
                 Stretch { from: ends[0], to: ends[1], half, sinks }
             };
             Rivers { stretches: [-8.0, 0.0, 8.0, 16.0].map(stretch).to_vec(), ..Default::default() }.deep()
@@ -1517,7 +1413,7 @@ mod tests {
     }
 
     #[test]
-    fn a_river_out_of_a_pond_is_one_stretch_and_stays_cool() {
+    fn a_river_out_of_a_pond_is_one_stretch() {
         let wet = HashMap::from_iter([
             ((0, 0), Wet { down: Some((1, 0)), flow: 1, level: 60.0, in_pond: 0.5, order: 0 }),
             ((1, 0), Wet { down: None, flow: 1, level: 60.0, in_pond: 0.0, order: 0 }),
@@ -1525,11 +1421,11 @@ mod tests {
         let order = [(0, 0), (1, 0)];
         let places = order.iter().map(|&c| (c, corner(c))).collect();
         let rivers = Rivers::lay(1, &[((0, 0), Tier::Hot)], &wet, &order, &places, &[]);
-        let stretch = &rivers.stretches[0];
+        let [stretch] = &rivers.stretches[..] else { panic!("{} stretches", rivers.stretches.len()) };
         let parts = || rivers.squares.values().flatten().filter(|r| r.flow > 0);
         let part = |from: Vec2| parts().find(|r| r.ends[0] == from).expect("it's there");
         let (before, after) = (part(stretch.from), part(stretch.from.lerp(stretch.to, 0.5)));
-        assert!(before.warm[0] > before.warm[1] && after.warm == [before.warm[1]; 2]);
+        assert!(before.ends[1] == after.ends[0] && before.half[1] == after.half[0]);
     }
 
     #[test]

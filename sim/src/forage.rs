@@ -75,9 +75,9 @@ pub(crate) fn has_bark(tree: &Tree) -> bool {
 /// How far off animals find something to eat, in blocks, and up or down.
 const FINDS: f32 = 8.0;
 const FINDS_UP: f32 = 2.5;
-/// The same for berries and those that like them best.
-const FINDS_BERRIES: f32 = 22.0;
-const FINDS_BERRIES_UP: f32 = 5.0;
+/// The same for berries and those that like them best, and for honey.
+pub(crate) const FINDS_BERRIES: f32 = 22.0;
+pub(crate) const FINDS_BERRIES_UP: f32 = 5.0;
 /// A plant or a tree that animals eat.
 #[derive(Clone, Copy)]
 struct Growth {
@@ -172,7 +172,7 @@ fn is_over_plants(block: Block) -> bool {
     matches!(block, Block::Air | Block::ReedsTop) || is_tree || is_grass_or_snow(block)
 }
 
-/// How much of each food, in what it feeds, the ground of a column bears, given its blocks from the bottom up, without the
+/// How many kcal of each food the ground of a column bears, given its blocks from the bottom up, without the
 /// trees. That goes by the ground as it is now, and by the rules by which things come up on it: see `World::come_up`.
 fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut [f32; FOOD]) {
     let Some(y) = column.iter().rposition(|&b| !is_over_plants(b)) else { return };
@@ -191,17 +191,16 @@ fn borne(seed: u32, (x, z): (i32, i32), column: &[Block], level: i32, all: &mut 
     add_plants(all, borne_on(seed, (x, z), (on, y as i32), level, if shaded { 1.0 } else { 0.0 }), 1.0);
 }
 
-/// Some of what's in a column, by what it feeds.
+/// Some of what's in a column, in kcal.
 fn add_plants(all: &mut [f32; FOOD], plants: impl IntoIterator<Item = (Plant, f32)>, share: f32) {
     plants.into_iter().for_each(|(plant, worth)| all[grows_as(Some(plant)) as usize] += worth * share);
 }
 
-/// What grows on the ground of a column without a bush, on average, in what it feeds. That's given by its top and the y of
+/// What grows on the ground of a column without a bush, on average, in kcal. That's given by its top and the y of
 /// that, the level of the water, and how much of it is under leaves.
 fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, shaded: f32) -> [(Plant, f32); 4] {
     let over_water = y - level;
-    let light = 1.0 - shaded * (1.0 - grass::UNDER_LEAVES);
-    let grass = if on.is_grassy() { grass::density(seed, x, z) * light } else { 0.0 };
+    let grass = tall_grass_on(seed, (x, z), on, shaded);
     let reeds = reed_share(seed, x, z, (on, y), over_water);
     let shrubs = shrub_share(seed, x, z, on, false) + sedge_share(seed, x, z, on, (0..=2).contains(&over_water));
     let mushrooms = if on.is_forest_floor() { MUSHROOM_SHARE } else { 0.0 };
@@ -215,7 +214,21 @@ fn borne_on(seed: u32, (x, z): (i32, i32), (on, y): (Block, i32), level: i32, sh
     .map(|(plant, share)| (plant, share * plant.feeds()))
 }
 
-/// How much of each food world generation puts in a column of new land, on average, in what it feeds. It's `None` in water.
+/// How likely tall grass grows on the ground of a column, as in `borne_on`.
+fn tall_grass_on(seed: u32, (x, z): (i32, i32), on: Block, shaded: f32) -> f32 {
+    let light = 1.0 - shaded * (1.0 - grass::UNDER_LEAVES);
+    if on.is_grassy() { grass::density(seed, x, z) * light } else { 0.0 }
+}
+
+/// How much tall grass is in a column of new land, and how much of all that counts as grass, as in `borne_on_new_land`.
+pub(crate) fn grass_on_new_land(seed: u32, x: i32, z: i32) -> Option<(f32, f32)> {
+    let all = borne_on_new_land(seed, x, z)?[Food::Grass as usize];
+    let Lie { ground: (on, _), trees, .. } = lie_for_plants(seed, x, z);
+    let tall = tall_grass_on(seed, (x, z), on, trees) * (1.0 - berries(seed, x, z, on));
+    Some((tall * Plant::Grass.feeds(), all))
+}
+
+/// How many kcal of each food world generation puts in a column of new land, on average. It's `None` in water.
 /// Nothing is generated for that, and rivers and ponds are left out. What's in caves isn't in it.
 pub(crate) fn borne_on_new_land(seed: u32, x: i32, z: i32) -> Option<[f32; FOOD]> {
     let Lie { ground: (on, y), trees, barked } = lie_for_plants(seed, x, z);
@@ -270,7 +283,7 @@ fn plants_in(seed: u32, pos: ChunkPos, chunk: &Chunk) -> Vec<Growth> {
 }
 
 impl World {
-    /// How much of each food really stands in a chunk that's like this, in what it feeds, loaded or not.
+    /// How many kcal of each food really stand in a chunk that's like this, loaded or not.
     pub(crate) fn standing_in(&self, pos: ChunkPos, chunk: &Chunk) -> [f32; FOOD] {
         let mut all = [0.0; FOOD];
         let found = self.forage.plants.get(&pos).map_or_else(|| plants_in(self.seed(), pos, chunk).into(), Cow::from);
@@ -490,7 +503,7 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::animals::Kind;
+    use crate::animals::{Kind, Meal};
     use crate::{Animal, Berry, Input, Sim, made};
     use glam::Vec3;
 
@@ -605,12 +618,12 @@ mod tests {
         };
         sim.world.bury(near, 6);
         sim.world.bury(far, 3);
-        assert_eq!(meal(&sim, 0.9), Some((far, false)), "what's under less snow comes first");
+        assert_eq!(meal(&sim, 0.9), Some((far, Meal::Plant)), "what's under less snow comes first");
         sim.world.bury(far, 7);
-        assert_eq!(meal(&sim, 0.3), Some((near, false)));
+        assert_eq!(meal(&sim, 0.3), Some((near, Meal::Plant)));
         sim.world.set(tree, Block::ThinBirchLog);
-        assert_eq!(meal(&sim, 0.3), Some((tree, true)));
-        assert_eq!(meal(&sim, 0.9), Some((near, false)), "only hungry ones eat bark");
+        assert_eq!(meal(&sim, 0.3), Some((tree, Meal::Tree)));
+        assert_eq!(meal(&sim, 0.9), Some((near, Meal::Plant)), "only hungry ones eat bark");
         sim.world.bury(near, 7);
         assert_eq!(meal(&sim, 0.9), None);
     }

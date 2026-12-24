@@ -131,6 +131,8 @@ pub const DEER: usize = 0;
 pub const HARE: usize = 1;
 #[cfg(test)]
 pub const WOLF: usize = 2;
+#[cfg(test)]
+pub const BEAR: usize = 3;
 pub const BEAVER: usize = 4;
 pub const RAT: usize = 5;
 pub const CHIPMUNK: usize = 6;

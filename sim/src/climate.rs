@@ -3,7 +3,7 @@
 
 use crate::air::{self, Air};
 use crate::generate::WATER_LEVEL;
-use crate::noise::smoothstep;
+use crate::noise::{hash01, noise, smoothstep};
 use crate::skies::Skies;
 use crate::torus::AROUND;
 use crate::{DAY, Point};
@@ -202,6 +202,25 @@ pub fn winteriness(time: f64) -> f32 {
 pub fn is_night(time: f64) -> bool {
     let (sunrise, sunset) = daylight(time);
     !(sunrise..sunset).contains(&hour(time))
+}
+
+/// The share of winter's nights with northern lights, if it's clear, and the days from when they're bright to when
+/// they're faint.
+pub const AURORA_NIGHTS: f32 = 0.6;
+const AURORA_CHANGES: f64 = 0.08;
+/// How faint they get on such a night.
+const AURORA_FAINT: f32 = 0.35;
+
+/// How bright northern lights would be in a dark, clear sky, 0 to 1.
+pub fn aurora(seed: u32, time: f64) -> f32 {
+    // Nights are from noon to noon, and those that start in winter count.
+    let night = (time / DAY).round();
+    let in_winter = season((night - 0.5) * DAY) == Season::Winter;
+    if !in_winter || hash01(seed ^ 0xA02A, night as i32, 0) > AURORA_NIGHTS {
+        return 0.0;
+    }
+    let change = noise(seed ^ 0xA021, (time / (AURORA_CHANGES * DAY)) as f32, 0.5);
+    AURORA_FAINT + (1.0 - AURORA_FAINT) * smoothstep(-0.4, 0.3, change)
 }
 
 /// How much leaves have turned at a z, 0 to 1.

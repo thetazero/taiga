@@ -865,6 +865,58 @@ fn in_flight(kind: Kind, i: usize, part: &Part) -> ([f32; 3], [f32; 3]) {
     }
 }
 
+/// How far a bear's head moves while it eats from a bees' nest, in sixteenths of a block, and its paws, as a part of how far
+/// they're up.
+const CHEWS: f32 = 0.6;
+const PAWS: f32 = 0.3;
+/// How high its mouth is when it stands on all fours, and at most on its hind legs, in blocks.
+const MOUTH: (f32, f32) = (0.9, 2.9);
+/// How steep it stands then, in radians, how much farther up its hips are, in blocks, and its paws, in radians.
+const STEEPEST: f32 = 1.4;
+const HIPS_UP: f32 = 0.31;
+const PAWS_UP: f32 = 1.0;
+/// From its hips to its mouth, in blocks: ahead, and up.
+const TO_MOUTH: (f32, f32) = (2.06, 0.41);
+/// How far its hips are behind the middle of it.
+const HIPS_BACK: f32 = 0.59;
+/// How far its mouth is from the middle of the nest, in blocks.
+const EATS_FROM: f32 = 0.5;
+
+/// How a bear stands to eat from a bees' nest.
+#[derive(Debug)]
+struct Rears {
+    /// How far it's up, 0 to 1.
+    up: f32,
+    /// In radians.
+    pitch: f32,
+    /// How far its hips are over where they usually are, and ahead of that, in blocks.
+    hips: f32,
+    ahead: f32,
+    /// How far its paws are up, in radians.
+    paws: f32,
+    /// How far its head is down, in sixteenths of a block, for a nest near the ground.
+    head_down: f32,
+}
+
+impl Rears {
+    /// Where the nest's middle is from its feet, in blocks as big as it, and how far it's up, 0 to 1.
+    fn to(nest: Vec3, up: f32) -> Self {
+        let height = nest.y.min(MOUTH.1);
+        let steep = ((height - MOUTH.0) / (MOUTH.1 - MOUTH.0)).clamp(0.0, 1.0);
+        let pitch = (steep * STEEPEST.sin()).asin();
+        // Where its mouth would be if it didn't move ahead.
+        let mouth = TO_MOUTH.0 * pitch.cos() - TO_MOUTH.1 * pitch.sin() - HIPS_BACK;
+        Self {
+            up,
+            pitch: pitch * up,
+            hips: HIPS_UP * steep * up,
+            ahead: (nest.with_y(0.0).length() - EATS_FROM - mouth) * up,
+            paws: PAWS_UP * steep * up,
+            head_down: ((MOUTH.0 - height).clamp(0.0, 0.5)) * 16.0 * up,
+        }
+    }
+}
+
 /// Which part of a deer that is.
 const UDDER: usize = 14;
 
@@ -1060,6 +1112,15 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         pos += level * middle - turn * middle;
     }
     let (parts, (length, thick, aside, along), fur) = shape(animal.kind);
+    let rears = animal.reaches(t).map(|(up, to)| Rears::to(to / size, up));
+    if let Some(rears) = &rears {
+        // Up around its hips, which go up and ahead.
+        let hips = Vec3::new(0.0, length, along) / 16.0;
+        turn = level * Mat3::from_rotation_x(rears.pitch);
+        pos += (level * (hips + Vec3::new(0.0, rears.hips, -rears.ahead)) - turn * hips) * size;
+    }
+    // It tears at it.
+    let chews = rears.as_ref().map_or(0.0, |r| r.up * wave(sim.time + f64::from(t * TICK), 9.0, 0.0));
     // A bear's legs follow, less.
     let (thick, aside) = match animal.kind {
         Kind::Bear => (thick * mix((0.8, 1.1), fat), aside * mix((0.75, 1.2), fat)),
@@ -1122,6 +1183,13 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
             enlarge(&parts[*head.start()], place, big_head)
         } else {
             place
+        };
+        let place = match &rears {
+            Some(rears) if head.contains(&i) => {
+                let by = Vec3::new(0.0, chews * CHEWS - rears.head_down, 0.0);
+                ((Vec3::from(place.0) + by).into(), (Vec3::from(place.1) + by).into())
+            }
+            _ => place,
         };
         let (mut min, max) = fatten(animal.kind, i, place, fat);
         if (animal.kind, i) == (Kind::Deer, UDDER) {
@@ -1226,11 +1294,17 @@ fn paint_one(out: &mut Vec<Vertex>, sim: &Sim, lights: &Lights, animal: &Animal,
         let swung = Mat3::from_rotation_y(-side * angle * f32::from(u8::from(sprawls > 0.0)))
             * Mat3::from_rotation_z(side * sprawls)
             * Mat3::from_rotation_x(if sprawls > 0.0 { 0.0 } else { angle });
+        // One that rears stands on its hind legs, and has its paws on what it eats from.
+        let (stands, swung, length) = match &rears {
+            Some(rears) if end > 0.0 => (level, swung, length + rears.hips * 16.0),
+            Some(rears) => (turn, Mat3::from_rotation_x(rears.paws + rears.paws * chews * side * PAWS), length),
+            None => (turn, swung, length),
+        };
         let length = length / sprawls.cos();
         let half = Vec3::new(thick / 2.0, 0.0, thick / 2.0);
         let (min, max) = (hip * 16.0 - half - Vec3::Y * length, hip * 16.0 + half + Vec3::Y * 0.5);
         let (min, max) = boxes.add(min.into(), max.into(), Joint::Body);
-        add_box(out, min / 16.0 - hip, max / 16.0 - hip, fur, light, |p| pos + turn * (hip + swung * p));
+        add_box(out, min / 16.0 - hip, max / 16.0 - hip, fur, light, |p| pos + turn * hip + stands * (swung * p));
     }
     // The dead cool down.
     let warmth = (1.0 - dead_for / COOLS).max(0.0);
@@ -1254,6 +1328,18 @@ mod tests {
     use super::*;
     use crate::flicker;
     use taiga_sim::Block;
+
+    #[test]
+    fn a_bears_mouth_gets_to_a_nest() {
+        for up in 0..=3 {
+            let nest = Vec3::new(0.0, up as f32 + 0.5, -1.1);
+            let rears = Rears::to(nest, 1.0);
+            let hips = Vec3::new(0.0, 0.5 + rears.hips, HIPS_BACK - rears.ahead);
+            let to_mouth = Vec3::new(0.0, TO_MOUTH.1 - rears.head_down / 16.0, -TO_MOUTH.0);
+            let mouth = hips + Mat3::from_rotation_x(rears.pitch) * to_mouth;
+            assert!(mouth.distance(nest) < 0.85, "{up} up: {mouth}, {rears:?}");
+        }
+    }
 
     #[test]
     fn all_of_an_animal_is_within_its_reach() {

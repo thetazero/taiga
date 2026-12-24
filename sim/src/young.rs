@@ -3,9 +3,10 @@
 use crate::animals::Kind;
 use crate::climate::YEAR;
 use crate::dragons;
-use crate::paths::Aim;
+use crate::paths::{Aim, Through};
+use crate::places::PlaceSet;
 use crate::{Animal, DAY, Flat, Point, Sim};
-use glam::{Vec2, Vec3};
+use glam::{IVec3, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
 
 /// How many days a year has.
@@ -154,12 +155,22 @@ impl Animal {
 }
 
 impl Sim {
+    /// Where the young of a kind go to be with their mother. No way leads up to a bird in a tree, and it takes long to find
+    /// that out, so they wait under her, if there's somewhere to.
+    fn beside_mother(&self, kind: Kind, mother: Point) -> PlaceSet<IVec3> {
+        let is_up = kind.flies() && self.world.is_aloft(mother);
+        let at = if is_up { self.world.place_to_stand(mother) } else { Some(mother) };
+        at.map(|at| self.world.cell_under(at)).into_iter().collect()
+    }
+
     /// Go to its mother, if it's too far from her and can get closer: how it moves.
     pub(crate) fn follow(&self, animal: &mut Animal) -> Option<Vec3> {
         let mother = animal.strayed_from();
         animal.following = mother.is_some();
         let mother = mother?;
-        if !self.gets_to(animal, Aim::Mother, mother) {
+        let kind = animal.kind;
+        let beside = || self.beside_mother(kind, mother);
+        if self.finds_way(animal, Aim::Mother, (Through::Nothing, true), beside) != Some(true) {
             return None;
         }
         let far = mother.xz().distance(animal.pos.xz()) > STAYS_CLOSE + LAGS;
@@ -171,6 +182,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Block, made};
 
     #[test]
     fn those_that_turn_up_are_not_all_about_to_have_young() {
@@ -180,5 +192,17 @@ mod tests {
             let soon = rested.inspect(|r| assert!((0.0..1.0).contains(r))).filter(|r| *r > 0.9).count();
             assert!((60..140).contains(&soon), "{kind:?}: {soon}");
         }
+    }
+
+    #[test]
+    fn chicks_wait_under_a_mother_who_is_in_a_tree() {
+        let mut sim = made::sim(1, 1);
+        let ground = sim.world.prepare(8, 8).floor().as_ivec3();
+        let top = ground + IVec3::Y * 12;
+        sim.world.set(top - IVec3::Y, Block::SpruceLeaves);
+        let beside = |kind, p| sim.beside_mother(kind, crate::paths::center(p)).into_iter().collect::<Vec<_>>();
+        assert_eq!(beside(Kind::Robin, top), [ground]);
+        assert_eq!(beside(Kind::Robin, ground), [ground]);
+        assert_eq!(beside(Kind::Deer, top), [top], "one that walks got up there somehow");
     }
 }
