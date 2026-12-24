@@ -260,31 +260,16 @@ Layer Dough 2043102
 Layer Honey 2051021
 Layer BeehiveIcon 2058940
 Layer Collar 2066859
-Item Meat(Game, Raw) 3975338
-Item Meat(Game, Roast) 3983257
-Item Meat(Game, Smoked) 3991176
-Item Meat(Game, Dried) 3999095
-Item Meat(Game, Salted) 4007014
-Item Meat(Fish, Raw) 4014933
-Item Meat(Fish, Roast) 4022852
-Item Meat(Fish, Smoked) 4030771
-Item Meat(Fish, Dried) 4038690
-Item Meat(Fish, Salted) 4046609
-Item Meat(Rat, Raw) 4054528
-Item Meat(Rat, Roast) 4062447
-Item Meat(Rat, Smoked) 4070366
-Item Meat(Rat, Dried) 4078285
-Item Meat(Rat, Salted) 4086204
-Item Meat(Chipmunk, Raw) 4094123
-Item Meat(Chipmunk, Roast) 4102042
-Item Meat(Chipmunk, Smoked) 4109961
-Item Meat(Chipmunk, Dried) 4117880
-Item Meat(Chipmunk, Salted) 4125799
-Item Meat(Bat, Raw) 4133718
-Item Meat(Bat, Roast) 4141637
-Item Meat(Bat, Smoked) 4149556
-Item Meat(Bat, Dried) 4157475
-Item Meat(Bat, Salted) 4165394
+Item Meat(Game(Medium), Raw) 3975338
+Item Meat(Game(Medium), Roast) 3983257
+Item Meat(Game(Medium), Smoked) 3991176
+Item Meat(Game(Medium), Dried) 3999095
+Item Meat(Game(Medium), Salted) 4007014
+Item Meat(Fish(Medium), Raw) 4014933
+Item Meat(Fish(Medium), Roast) 4022852
+Item Meat(Fish(Medium), Smoked) 4030771
+Item Meat(Fish(Medium), Dried) 4038690
+Item Meat(Fish(Medium), Salted) 4046609
 Item Nugget(Copper) 4173313
 Item Ingot(Copper) 4181232
 Item Tool(Axe, Copper) 4189151

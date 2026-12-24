@@ -2,7 +2,7 @@ use crate::common::{self, butcher};
 use glam::{IVec3, Vec2, Vec3};
 use taiga_sim::animals::Kind;
 use taiga_sim::generate::WATER_LEVEL;
-use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Point, Sim, Sound, Stage};
+use taiga_sim::{Animal, Block, Cure, DAY, Input, Item, Meat, Piece, Point, Sim, Sound, Stage};
 
 /// A shore in summer, with a beaver on land by it, and the player far off.
 fn shore() -> (Sim, Point) {
@@ -102,7 +102,7 @@ fn beavers_can_be_hunted() {
         tick(&mut sim);
     }
     butcher(&mut sim);
-    assert_eq!(sim.inventory.count(Item::Meat(Meat::Game, Cure::Raw)), 2);
+    assert_eq!(sim.inventory.count(Item::Meat(Meat::Game(Piece::Large), Cure::Raw)), 3);
     assert_eq!(sim.inventory.count(Item::Fur), 1);
 }
 

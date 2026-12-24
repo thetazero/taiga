@@ -134,7 +134,7 @@ fn write_places(table: &mut Table, first: &str, world: &Regions) -> Result<()> {
     for (k, kind) in KINDS.iter().enumerate() {
         for region in world.all.iter().filter(|r| r.has_any(k)) {
             let (x, z) = (region.square % squares, region.square / squares);
-            writeln!(table, "{first}{},{x},{z},{:.0}", kind.name, region.count(k))?;
+            writeln!(table, "{first}{},{x},{z},{:.2}", kind.name, region.count(k))?;
         }
     }
     Ok(())

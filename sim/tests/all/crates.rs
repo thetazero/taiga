@@ -35,18 +35,20 @@ fn a_crate_holds_anything_by_weight() {
     let others = [Item::Stick, Item::Rock, Item::Salt, Item::Fiber, Item::Leather, Item::Rotten];
     for item in blocks.map(Item::Block).into_iter().chain(others).chain(Item::meats()) {
         let (mut sim, p) = by_crate();
-        sim.inventory.add(item, 5000);
+        // More than fits.
+        let many = (1.5 * CRATE_HOLDS / item.weight()).max(5000.0) as u32;
+        sim.inventory.add(item, many);
         hold(&mut sim, item);
         press(&mut sim, 2);
         let stored = &sim.crates[&p];
-        assert_eq!((stored.item, stored.pile.count() + sim.inventory.count(item)), (item, 5000));
+        assert_eq!((stored.item, stored.pile.count() + sim.inventory.count(item)), (item, many));
         let weight = stored.weight();
         assert!(weight <= CRATE_HOLDS + 0.1 && weight > CRATE_HOLDS - item.weight(), "{item:?}: {weight}");
         assert_eq!(common::load(&sim.save(), 2).expect("it loads").crates[&p].pile.count(), stored.pile.count());
         // However many there are, it's soon emptied.
         sim.inventory.select(9);
-        press(&mut sim, 600);
-        assert_eq!((sim.crates.len(), sim.inventory.count(item)), (0, 5000), "{item:?}");
+        press(&mut sim, 700);
+        assert_eq!((sim.crates.len(), sim.inventory.count(item)), (0, many), "{item:?}");
     }
 }
 

@@ -45,7 +45,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{BEAR, FOOD, Food, Goes, HUNTERS, SALMON};
+use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
 use lie::Fits;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -67,6 +67,9 @@ const FROZEN: f32 = -9.0;
 const WARMER: f32 = 10.0;
 /// How much of all food is left in a new world, as animals have lived there for long.
 const LEFT_OVER: f32 = 0.7;
+/// Fewer of a kind than this in a region, or in a herd, are none, if they're getting fewer. There can be less than one, which
+/// is one that's there some of the time, but they'd never die out in a place otherwise. More can be on their way there.
+const NONE_LEFT: f32 = 0.01;
 /// How many rows of squares are in each band that what becomes of animals is counted by, and how many bands there are.
 const BAND: usize = 10;
 const BANDS: usize = (CHUNKS / SIDE) as usize / BAND;
@@ -511,13 +514,8 @@ impl Regions {
         self.all.get_mut(self.of_chunk[usize::from(swims)][index(pos.x, pos.z)] as usize)
     }
 
-    /// How many of a kind there are. Less than one is none.
+    /// How many of a kind there are.
     pub fn count(&self, kind: usize) -> f64 {
-        self.all.iter().filter(|r| r.has_any(kind)).map(|r| f64::from(r.count(kind))).sum()
-    }
-
-    /// The same with the rest of those of which there's less than one, which is only good for telling whether any got lost.
-    pub fn count_all(&self, kind: usize) -> f64 {
         self.all.iter().filter(|r| r.suits(kind)).map(|r| f64::from(r.count(kind))).sum()
     }
 
@@ -626,6 +624,7 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], frost: &frost::Frost, we
                 let mut tallies = vec![Tally::none(); BANDS];
                 for region in some {
                     let tally = &mut tallies[region.row() / BAND];
+                    let before = region.has;
                     let outdoors = weather.outdoors(region.middle().with_y(WATER_LEVEL as f32));
                     for k in 0..KINDS.len() {
                         let (cold, count) = (burns(k, outdoors, false), f64::from(region.count(k)));
@@ -636,6 +635,11 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], frost: &frost::Frost, we
                     region.pass(grows[region.row()][day], winter, tally);
                     frost.pass(region.row(), weather.time, &mut region.has[..FOOD]);
                     region.freeze(outdoors, tally);
+                    for k in 0..KINDS.len() {
+                        if region.suits(k) {
+                            region.set_count(k, left_of(before[FOOD + k], region.count(k)));
+                        }
+                    }
                 }
                 tallies
             })
@@ -724,9 +728,9 @@ impl Region {
         (KINDS[kind].goes == Goes::Swims) == self.swims
     }
 
-    /// Whether any of a kind live here. Less than one is none.
+    /// Whether any of a kind live here.
     pub fn has_any(&self, kind: usize) -> bool {
-        self.suits(kind) && self.count(kind) >= 1.0
+        self.suits(kind) && self.count(kind) > 0.0
     }
 
     /// Where a kind can go from here, and how many chunks long the border is.
@@ -778,12 +782,11 @@ impl Region {
     }
 
     /// Give it the animals of a new world, where things grow this well on average: about as many as live there after some
-    /// years. Less than one is none, unless it ranges far.
+    /// years.
     fn settle(&mut self, grows: f32) {
         for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| !herds::is_in_herds(*k)) {
             if self.suits(k) {
-                let count = kind.starts * self.size as f32 * self.thrives(k, grows);
-                self.has[FOOD + k] = if count < 1.0 && !ranges_far(k) { 0.0 } else { count };
+                self.has[FOOD + k] = kind.starts * self.size as f32 * self.thrives(k, grows);
             }
         }
     }
@@ -803,10 +806,9 @@ impl Region {
         prey.max(share * grows * (1.0 - 1.0 / times.max(1.0)))
     }
 
-    /// How much there is of a food source or a kind of animal, per chunk. Less than one animal is none, and so are
-    /// those that hibernate.
+    /// How much there is of a food source or a kind of animal, per chunk. Those that hibernate are none.
     fn per_chunk(&self, what: usize, winter: bool) -> f32 {
-        let is_none = what >= FOOD && (self.has[what] < 1.0 || hibernates(what - FOOD, winter));
+        let is_none = what >= FOOD && hibernates(what - FOOD, winter);
         if is_none { 0.0 } else { self.has[what] / self.spread() }
     }
 
@@ -858,8 +860,8 @@ impl Region {
         let before = self.has;
         let appetites: [f32; KINDS.len()] =
             std::array::from_fn(|k| if self.suits(k) { self.appetite(k, winter) } else { 0.0 });
-        // Less than one is none, unless it ranges far, and those that hibernate neither eat nor are eaten.
-        let is_out = |k: usize| (before[FOOD + k] >= 1.0 || ranges_far(k)) && !hibernates(k, winter);
+        // Those that hibernate neither eat nor are eaten.
+        let is_out = |k: usize| !hibernates(k, winter);
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
             self.has[food] += regrown(full, before[food], grows);
         }
@@ -887,10 +889,9 @@ impl Region {
     }
 }
 
-/// Whether less than one of a kind in a region eats too, and isn't none. There's enough land for one bear in several regions,
-/// so that's one that's there some of the time. If it was none, bears would starve wherever there are few, next to all the food.
-fn ranges_far(kind: usize) -> bool {
-    kind == BEAR
+/// How many are left of what were so many before a step.
+fn left_of(before: f32, now: f32) -> f32 {
+    if now < NONE_LEFT && now < before { 0.0 } else { now }
 }
 
 fn is_winter(time: f64) -> bool {
@@ -962,7 +963,7 @@ pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =
 
 #[cfg(test)]
 mod tests {
-    use super::kinds::{CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, WOLF};
+    use super::kinds::{BEAR, CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, WOLF};
     use super::*;
 
     const GRASS: usize = Food::Grass as usize;
@@ -1127,26 +1128,26 @@ mod tests {
     }
 
     #[test]
-    fn less_than_one_animal_never_becomes_more() {
-        let mut here = region(true);
-        here.set_count(PERCH, 0.9);
-        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, false, &mut Tally::none()));
-        assert!(here.count(PERCH) < 0.9);
-        here.set_count(PERCH, 2.0);
-        (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, false, &mut Tally::none()));
-        assert!(here.count(PERCH) > 2.0);
+    fn less_than_one_lives_by_the_same_rules_as_more() {
+        let after_a_day = |count: f32, food: f32| {
+            let mut here = region(false);
+            here.has[..FOOD].iter_mut().for_each(|has| *has *= food);
+            [HARE, BEAR].iter().for_each(|k| here.set_count(*k, count));
+            (0..STEPS).for_each(|_| here.pass(0.0, false, &mut Tally::none()));
+            [HARE, BEAR].map(|k| here.count(k) / count)
+        };
+        for food in [1.0, 0.0] {
+            let (few, more) = (after_a_day(0.5, food), after_a_day(2.0, food));
+            assert!(
+                (0..2).all(|k| (few[k] - more[k]).abs() < 0.01 && (few[k] > 1.0) == (food > 0.0)),
+                "{few:?} {more:?}"
+            );
+        }
     }
 
     #[test]
-    fn less_than_one_bear_eats_too() {
-        let after_a_day = |food: f32| {
-            let mut here = region(false);
-            here.has[..FOOD].iter_mut().for_each(|has| *has *= food);
-            here.set_count(BEAR, 0.5);
-            (0..STEPS).for_each(|_| here.pass(0.0, false, &mut Tally::none()));
-            here.count(BEAR)
-        };
-        assert!(after_a_day(1.0) > 0.5 && after_a_day(0.0) < 0.5);
+    fn animals_die_out_in_a_place_once_hardly_any_are_left_and_getting_fewer() {
+        assert_eq!([left_of(0.5, 0.4), left_of(0.0101, 0.0099), left_of(0.001, 0.0011)], [0.4, 0.0, 0.0011]);
     }
 
     #[test]

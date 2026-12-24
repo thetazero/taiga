@@ -547,7 +547,7 @@ mod tests {
 
     /// How many of a kind there are in the whole world, as numbers and real.
     fn count(sim: &Sim, kind: Kind) -> (f64, usize) {
-        let numbers = sim.populations.regions().unwrap().count_all(number(kind).unwrap());
+        let numbers = sim.populations.regions().unwrap().count(number(kind).unwrap());
         let waiting = sim.populations.waiting.iter().filter(|h| h.kind == kind).count();
         let eggs = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind).map(|n| n.birds()).sum::<usize>();
         (numbers + waiting as f64, sim.animals.living().filter(|a| a.kind == kind).count() + eggs)
@@ -756,7 +756,7 @@ mod tests {
         let regions = GOOD_LAND.clone();
         let mut sim = Sim::new(1, 2);
         let kind = number(Kind::Goose).unwrap();
-        let before = regions.count_all(kind);
+        let before = regions.count(kind);
         sim.populations.restore(Some(regions.saved()));
         let goose = Animal::at(Kind::Goose, sim.player.pos);
         // One is gone already, and one still flies.
@@ -765,7 +765,7 @@ mod tests {
         sim.animals.flocks[0].lives_here = true;
         let mut again = Sim::load(&sim.save(), 2).unwrap();
         again.populations.set(regions, &again.world.chunks);
-        assert_eq!(again.populations.regions().unwrap().count_all(kind), before + 2.0);
+        assert_eq!(again.populations.regions().unwrap().count(kind), before + 2.0);
     }
 
     #[test]
@@ -1211,7 +1211,7 @@ mod tests {
                 let all = || sim.animals.living().filter(|a| a.kind == kind);
                 let young = all().filter(|a| a.is_young()).count();
                 let eggs = sim.animals.ecology.nests.iter().filter(|n| n.kind == kind).map(Nest::birds).sum::<usize>();
-                let there = |regions: &Regions| regions.count_all(number(kind).unwrap());
+                let there = |regions: &Regions| regions.count(number(kind).unwrap());
                 let numbers = there(sim.populations.regions().unwrap());
                 let more = numbers + (all_real(sim, kind).0 + eggs as i64) as f64 - there(nobody);
                 let (day, grown) = (sim.time / DAY, all().count() - young);

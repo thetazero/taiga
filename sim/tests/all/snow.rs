@@ -589,6 +589,10 @@ fn tunnel(sim: &mut Sim, middle: IVec3) -> IVec3 {
     for (x, y, z) in (2..=11).flat_map(|x| (0..8).flat_map(move |y| (-6i32..=6).map(move |z| (x, y, z)))) {
         let hollow = x < 10 && y < 3 && z.abs() <= 1;
         sim.world.set(middle + IVec3::new(x, y, z), if hollow { Block::Air } else { Block::Stone });
+        // Fungi don't grow on earth.
+        if y == 0 {
+            sim.world.set(middle + IVec3::new(x, -1, z), Block::Dirt);
+        }
     }
     middle + IVec3::X
 }
