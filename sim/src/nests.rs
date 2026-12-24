@@ -899,4 +899,107 @@ mod tests {
     fn eggs_stay_warm_while_a_bird_is_away_as_usual() {
         assert!(STAYS_WARM > f64::from(RETURNS.1 + TURNS_IN));
     }
+
+    /// Whether there's a place for a nest around here in any column, looked for without `place_for_nest`.
+    fn has_place(sim: &Sim, kind: Kind, at: Flat, others: &[IVec3]) -> bool {
+        let (site, reach) = (kind.nests().unwrap(), if kind == Kind::Goose { LOOKS_ASHORE } else { LOOKS });
+        let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+        let fits = |x: i32, z: i32| {
+            let place = sim.world.nest_site(site, x, z).filter(|_| sim.world.is_snowed(ChunkPos::of_block(x, z)));
+            place.map(middle).is_some_and(|p| {
+                others.iter().all(|o| middle(*o).distance(p) > APART) && sim.player.pos.distance(p) > SHUNS_PLAYER
+            })
+        };
+        if site == Site::Treetop {
+            let trees = sim.world.trees_around(x, z, reach);
+            return trees.iter().any(|t| (kind != Kind::Owl || raptors::is_old(t)) && fits(t.x, t.z));
+        }
+        let mut ways = (-reach..=reach).flat_map(|x| (-reach..=reach).map(move |z| IVec2::new(x, z)));
+        ways.any(|way| way.length_squared() <= reach * reach && fits(x + way.x, z + way.y))
+    }
+
+    /// Whether birds that have a place for a nest near them have young, and those without don't, in the whole game, with
+    /// many well-fed grouse and jays and no other animals. `share` is how many spots all over the land have a place near for
+    /// each kind. New eggs are a quarter of a day from hatching, if they're kept warm.
+    /// `SEED=1 FROM=12 DAYS=0.5 cargo test --release report_laying -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_laying() {
+        let number_of = |name: &str, or: f64| std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or);
+        let radius = number_of("RADIUS", 6.0) as i32;
+        let mut sim = Sim::new(number_of("SEED", 1.0) as u32, radius);
+        sim.time = number_of("FROM", 12.0) * DAY;
+        // With the snow there is by then.
+        sim = Sim::load(&sim.save(), radius).unwrap();
+        sim.goes_on = true;
+        while !sim.world.is_settled() {
+            sim.stream();
+        }
+        sim.animals.all.clear();
+        sim.animals.ecology.nests.clear();
+        let (home, far) = (sim.player.pos.xz(), (radius - 2) * SIZE);
+        let along = || (-far..=far).step_by(10);
+        let spots = along().flat_map(|x| along().map(move |z| Vec2::new(x as f32, z as f32)));
+        let spots: Vec<Flat> = spots.map(|way| home + way).collect();
+        for kind in Kind::ALL.into_iter().filter(|k| k.nests().is_some_and(|site| site != Site::Lair)) {
+            let with = spots.iter().filter(|at| has_place(&sim, kind, **at, &[])).count();
+            println!("share {} {with} of {}", kind.name().replace(' ', "_"), spots.len());
+        }
+        const KINDS: [Kind; 2] = [Kind::Grouse, Kind::Jay];
+        for (i, at) in spots.iter().enumerate() {
+            let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
+            let Some(ground) = sim.world.ground(x, z) else { continue };
+            let mut bird = Animal::at(KINDS[i % 2], at.with_y(ground as f32 + 1.0));
+            bird.life.id = sim.animals.ecology.name(&mut bird.life);
+            sim.animals.all.push(bird);
+        }
+        let birds: HashSet<u32> = sim.animals.all.iter().map(|a| a.life.id).collect();
+        // By kind, then without and with a place: how often a bird was looked at, eggs laid, and chicks.
+        let mut counts = [[[0; 3]; 2]; 2];
+        let mut laid: HashMap<u32, (usize, bool)> = HashMap::default();
+        let steps = (number_of("DAYS", 0.5) * DAY * f64::from(crate::TICK_RATE)) as u32;
+        for step in 0..steps {
+            sim.vitals = Default::default();
+            sim.tick(&crate::Input::default());
+            let nests = &sim.animals.ecology.nests;
+            let places: Vec<_> = nests.iter().filter_map(|n| n.place).collect();
+            let of = |kind: Kind| KINDS.iter().position(|k| *k == kind);
+            for bird in sim.animals.all.iter().filter(|a| birds.contains(&a.life.id)) {
+                let (kind, id) = (of(bird.kind).unwrap(), bird.life.id);
+                let nest = nests.iter().find(|n| n.mother == id);
+                let eggs = nest.map_or(0, |n| n.eggs.len());
+                let others = || places.iter().copied().filter(|p| nest.and_then(|n| n.place) != Some(*p));
+                let is_with = || has_place(&sim, bird.kind, bird.pos.xz(), &others().collect::<Vec<_>>());
+                let before = laid.get(&id).copied();
+                if eggs > before.map_or(0, |b| b.0) {
+                    let with = before.filter(|b| b.0 > 0).map_or_else(is_with, |b| b.1);
+                    counts[kind][usize::from(with)][1] += eggs - before.map_or(0, |b| b.0);
+                    laid.insert(id, (eggs, with));
+                } else if let Some(b) = laid.get_mut(&id) {
+                    b.0 = eggs;
+                }
+                if step % (steps / 8) == 0 {
+                    counts[kind][usize::from(is_with())][0] += 1;
+                }
+            }
+            for chick in sim.animals.all.iter().filter(|a| !birds.contains(&a.life.id) && a.life.mother > 0) {
+                if let (Some(kind), Some((_, with))) = (of(chick.kind), laid.get(&chick.life.mother)) {
+                    counts[kind][usize::from(*with)][2] += 1;
+                }
+            }
+            // Only the first ones stay, and they're always well.
+            sim.animals.all.retain(|a| birds.contains(&a.life.id));
+            for bird in &mut sim.animals.all {
+                (bird.food, bird.health) = (0.95, bird.kind.health());
+            }
+            for egg in sim.animals.ecology.nests.iter_mut().flat_map(|n| &mut n.eggs) {
+                egg.warmed = egg.warmed.max(HATCHES - 0.25 * DAY);
+            }
+        }
+        for (kind, counts) in KINDS.iter().zip(counts) {
+            for (what, [seen, eggs, chicks]) in ["without", "with"].iter().zip(counts) {
+                println!("nests {} {what} place: {seen} seen, {eggs} eggs, {chicks} chicks", kind.name());
+            }
+        }
+    }
 }
