@@ -35,6 +35,9 @@ pub struct World {
     pub land: Arc<Land>,
     /// Chunks that `land` is yet to be told about.
     pub(crate) unsurveyed: HashSet<ChunkPos>,
+    /// Chunks that are being written to the world's file. Until that's done, it doesn't have them as they are.
+    pub(crate) saving: HashSet<ChunkPos>,
+    left: Left,
     pub(crate) chunks: ChunkManager,
     /// How often it changed which chunks are loaded, which of those have their grass and snow, or where the players are.
     pub(crate) turnover: u64,
@@ -143,6 +146,8 @@ const _: fn(World) = |world| {
         land_news: _,
         // Not at all.
         unsurveyed: _,
+        saving: _,
+        left: _,
         turnover: _,
         stirred: _,
         waits: _,
@@ -219,9 +224,26 @@ const WIDE_REACH: i32 = 3;
 /// The column where new players start, in every new world.
 pub(crate) const START: IVec2 = IVec2::ZERO;
 
-/// When this many are let go of at once, their memory is given back to the system. That's more than when someone walks on:
-/// then others take it right away.
+/// When this many were let go of in one go, as after someone went far away, their memory is given back to the system. Not when
+/// someone walks on: others take it then, and those who hold on to memory may have to wait while it's given back.
 const MANY_CHUNKS: usize = 20_000;
+/// It's still the same go as long as at least this many are let go of in each tick.
+const AT_ONCE: usize = 100;
+
+/// How many chunks were let go of in one go.
+#[derive(Default)]
+struct Left(usize);
+
+impl Left {
+    /// So many more were in this tick. Returns whether that was the end of a lot of them.
+    fn add(&mut self, count: usize) -> bool {
+        if count >= AT_ONCE {
+            self.0 += count;
+            return false;
+        }
+        std::mem::take(&mut self.0) >= MANY_CHUNKS
+    }
+}
 
 /// A chunk from a save, with all that's kept by chunk, ready to be put where it is. Several can be made at once.
 pub(crate) struct Restored {
@@ -261,6 +283,8 @@ impl World {
             covering: None,
             land,
             unsurveyed: HashSet::default(),
+            saving: HashSet::default(),
+            left: Left::default(),
             chunks,
             turnover: 0,
             waits: false,
@@ -575,17 +599,39 @@ impl World {
         self.fills.share(pos, (!fills.is_empty()).then(|| Arc::new(fills)));
     }
 
-    /// Let go of the chunks that nobody in these can see, and of all that's known of them. They're in the world's file, but
-    /// for those that changed since the last save: they stay until the next.
-    pub(crate) fn let_go(&mut self, centers: &[ChunkPos]) {
-        let mut busy = self.dirty();
-        busy.extend(&self.unsurveyed);
-        let count = self.chunks.let_go(centers, &busy);
+    /// Whether memory has the only copy of a chunk as it is now: it changed since the last save, or that isn't done.
+    pub(crate) fn is_only_here(&mut self, pos: &ChunkPos) -> bool {
+        self.saving.contains(pos)
+            || self.unsurveyed.contains(pos)
+            || self.unsaved().iter().any(|some| some.contains(pos))
+    }
+
+    /// Let go of those of some chunks that nobody in these can see, and of all that's known of them. Those that are only here
+    /// stay.
+    fn let_go(&mut self, centers: &[ChunkPos], mut some: Vec<ChunkPos>) {
+        some.retain(|pos| !self.is_only_here(pos));
+        let count = self.chunks.let_go(centers, &some);
         self.tell_of_chunks();
-        if count >= MANY_CHUNKS {
+        if self.left.add(count) {
             // Those who hold on to memory would wait for it if it gave way.
             background::lead("memory", background::give_back_memory);
         }
+    }
+
+    /// The same for a few chunks that nobody could see for the longest, as in each tick.
+    fn let_go_of_some(&mut self, centers: &[ChunkPos]) {
+        if self.land.shelf().is_some() {
+            let some = self.chunks.find_unseen(centers);
+            self.let_go(centers, some);
+        }
+    }
+
+    /// The same for all chunks at once.
+    pub(crate) fn let_go_of_all(&mut self, centers: &[ChunkPos]) {
+        let all = self.chunks.stored();
+        self.let_go(centers, all);
+        self.let_go(centers, Vec::new());
+        self.chunks.look_far_again();
     }
 
     /// Load a chunk that there is.
@@ -731,6 +777,7 @@ impl World {
             self.turnover += 1;
             self.tell_of_chunks();
         }
+        self.let_go_of_some(centers);
         self.chunks.ask();
     }
 
@@ -779,6 +826,17 @@ mod tests {
     use super::*;
     use crate::made;
     use glam::Vec3Swizzles;
+
+    #[test]
+    fn memory_is_given_back_after_many_chunks_go_at_once_but_not_for_walking() {
+        let mut left = Left::default();
+        assert!((0..100).all(|_| !left.add(256)));
+        assert!(left.add(3) && !left.add(3));
+        // At each border of a chunk, a row of them goes, and few in between.
+        assert!((0..1000).all(|_| !left.add(256) && !left.add(4)));
+        // All of them right now.
+        assert!(!left.add(MANY_CHUNKS) && left.add(0));
+    }
 
     #[test]
     fn new_players_start_on_the_ground_at_the_start() {
