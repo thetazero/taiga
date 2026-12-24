@@ -35,6 +35,9 @@ impl Sim {
                 self.world.grow_all();
             }
             self.tick_numbers();
+            // Land is only read once nests were looked for.
+            while self.find_hives() {}
+            self.live_bees(STEP as f32);
             self.tick_populations();
             self.tick_nests();
             self.bury_dead();

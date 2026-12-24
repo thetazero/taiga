@@ -101,6 +101,8 @@ pub struct Region {
     burns: [f32; KINDS.len()],
     /// How much each kind likes all others together.
     room: [f32; KINDS.len()],
+    /// Which share of its honey was eaten in the last step.
+    robbed: f32,
 }
 
 #[derive(Clone)]
@@ -535,9 +537,9 @@ impl Regions {
     }
 
     /// Let that step pass. What real animals did since it was begun counts too.
-    pub(crate) fn pass_step(&mut self, Passed { time, more, burns }: &Passed) {
-        for ((region, more), burns) in self.all.iter_mut().zip(more).zip(burns) {
-            region.burns = *burns;
+    pub(crate) fn pass_step(&mut self, Passed { time, more, burns, robbed }: &Passed) {
+        for (((region, more), burns), robbed) in self.all.iter_mut().zip(more).zip(burns).zip(robbed) {
+            (region.burns, region.robbed) = (*burns, *robbed);
             // Some that were eaten or left in it may have become real meanwhile.
             region.has.iter_mut().zip(more).for_each(|(has, more)| *has = (*has + more).max(0.0));
             // Or it loaded.
@@ -552,6 +554,11 @@ impl Regions {
             self.day = (*time / DAY) as usize;
             self.move_herds();
         }
+    }
+
+    /// Which share of the honey on land around a chunk that isn't loaded was eaten in the last step.
+    pub(crate) fn robbed(&self, pos: ChunkPos) -> f32 {
+        self.region_of(false, (index(pos.x, pos.z), 0)).map_or(0.0, |region| self.all[region].robbed)
     }
 
     fn end_day(&mut self) {
@@ -588,6 +595,8 @@ pub(crate) struct Passed {
     more: Vec<[f32; ALL]>,
     /// How cold it was, as in `Region`.
     burns: Vec<[f32; KINDS.len()]>,
+    /// The same for which share of its honey was eaten.
+    robbed: Vec<f32>,
 }
 
 impl Step {
@@ -600,7 +609,8 @@ impl Step {
             std::array::from_fn(|what| if is_there(what) { region.has[what] - before[what] } else { 0.0 })
         });
         let burns = self.all.iter().map(|r| r.burns).collect();
-        Passed { time: self.weather.time, more: more.collect(), burns }
+        let robbed = self.all.iter().map(|r| r.robbed).collect();
+        Passed { time: self.weather.time, more: more.collect(), burns, robbed }
     }
 }
 
@@ -705,6 +715,7 @@ impl Region {
             real: 0,
             burns: [1.0; KINDS.len()],
             room: [0.0; KINDS.len()],
+            robbed: 0.0,
         }
     }
 
@@ -852,6 +863,7 @@ impl Region {
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
             self.has[food] += regrown(full, before[food], grows);
         }
+        let honey = self.has[Food::Honey as usize];
         for (k, kind) in KINDS.iter().enumerate() {
             if !self.suits(k) {
                 continue;
@@ -871,6 +883,7 @@ impl Region {
             self.has[FOOD + k] += more;
             *if more > 0.0 { &mut tally.grew[k] } else { &mut tally.starved[k] } += f64::from(more.abs());
         }
+        self.robbed = if honey > 0.0 { 1.0 - self.has[Food::Honey as usize] / honey } else { 0.0 };
     }
 }
 
@@ -928,6 +941,12 @@ fn growing(warmer: f32) -> [f32; YEAR_DAYS] {
         let morning = Weather::new(0, day as f64 * DAY + DAY * 9.0 / 24.0);
         ((morning.typical(0.0).temperature + warmer - FROZEN) / WARMER).clamp(0.0, 1.0)
     })
+}
+
+/// How many times as much of a food source as there can be would grow back in a year at a z, if it was always eaten bare.
+#[cfg(test)]
+pub(crate) fn regrows_in_a_year(z: f32) -> f32 {
+    growing(latitude_warmth(z)).iter().sum::<f32>() / GROWS_BACK
 }
 
 /// Good land everywhere, without animals. Tests share it, as it takes a while to split into regions.
