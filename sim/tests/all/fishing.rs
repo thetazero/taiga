@@ -1,9 +1,9 @@
 use crate::common::{self, BERRIES, butcher, click};
-use crate::fish::{DAYTIME, NIGHT, RAW_FISH, add, add_kind, lake, wait};
+use crate::fish::{DAYTIME, NIGHT, add, add_kind, lake, raw_fish, wait};
 use glam::IVec3;
 use std::f32::consts::PI;
 use taiga_sim::animals::Kind;
-use taiga_sim::{Block, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Sim};
+use taiga_sim::{Block, Cure, Input, Item, Meat, Need, OFF_HAND, ON_CURSOR, Piece, RECIPES, Sim};
 
 /// Have bait on the rod, as by clicking it in the inventory.
 fn put_bait(sim: &mut Sim, bait: Item, count: u32) {
@@ -56,7 +56,7 @@ fn rods_are_made_of_sticks_and_fiber() {
 
 #[test]
 fn a_click_in_time_catches_a_fish() {
-    for bait in [BERRIES, Item::Meat(Meat::Game, Cure::Dried)] {
+    for bait in [BERRIES, Item::Meat(Meat::Game(Piece::Medium), Cure::Dried)] {
         let (mut sim, _) = fishing(DAYTIME, bait);
         click(&mut sim);
         assert_eq!(bait_in(&sim, 0), Some((bait, 1)));
@@ -73,13 +73,13 @@ fn a_click_in_time_catches_a_fish() {
         let fish = sim.animals.all.iter().find(|a| a.is_dead()).unwrap();
         assert!(fish.pos.distance(sim.player.pos) < 1.0, "{}", fish.pos);
         butcher(&mut sim);
-        assert_eq!((sim.inventory.count(RAW_FISH), bait_in(&sim, 0)), (1, Some((bait, 1))));
+        assert_eq!((sim.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (1, Some((bait, 1))));
         assert_eq!(sim.animals.all.len(), 3);
         assert!(sim.inventory.condition(Item::FishingRod).unwrap() < 1.0);
     }
 }
 
-const MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
+const MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
 /// Cast, and then have one fish of a kind see the bait.
 fn fishing_for(kind: Kind, bait: Item) -> Sim {
@@ -94,13 +94,16 @@ fn fishing_for(kind: Kind, bait: Item) -> Sim {
 
 #[test]
 fn pike_and_salmon_can_be_caught() {
-    for (kind, bait, meat) in [(Kind::Pike, MEAT, 4), (Kind::Salmon, MEAT, 2), (Kind::Salmon, BERRIES, 2)] {
+    let salmon = (Piece::Medium, 8);
+    for (kind, bait, (piece, meat)) in
+        [(Kind::Pike, MEAT, (Piece::Large, 1)), (Kind::Salmon, MEAT, salmon), (Kind::Salmon, BERRIES, salmon)]
+    {
         let mut sim = fishing_for(kind, bait);
         assert!(bites(&mut sim, 20, quietly), "{kind:?}, {bait:?}");
         click(&mut sim);
         wait(&mut sim, 1);
         butcher(&mut sim);
-        assert_eq!((sim.inventory.count(RAW_FISH), sim.animals.all.len()), (meat, 0), "{kind:?}, {bait:?}");
+        assert_eq!((sim.inventory.count(raw_fish(piece)), sim.animals.all.len()), (meat, 0), "{kind:?}, {bait:?}");
     }
 }
 
@@ -129,7 +132,7 @@ fn too_late_the_bait_is_gone() {
     assert!(!bites(&mut sim, 20, quietly));
     click(&mut sim);
     wait(&mut sim, 1);
-    assert_eq!((sim.inventory.count(RAW_FISH), bait_in(&sim, 0)), (0, Some((BERRIES, 1))));
+    assert_eq!((sim.inventory.count(raw_fish(Piece::Medium)), bait_in(&sim, 0)), (0, Some((BERRIES, 1))));
     assert_eq!(sim.animals.all.len(), 4);
 }
 

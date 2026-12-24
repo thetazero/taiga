@@ -4,13 +4,13 @@ use crate::common::{self, BERRIES, fetch};
 use glam::{IVec3, Vec3};
 use taiga_sim::climate::{SPRING, WINTER};
 use taiga_sim::food::{CRATE_HOLDS, HANDFUL, RACK_HOLDS};
-use taiga_sim::{Block, Cure, DAY, Input, Inventory, Item, Meat, Sim};
+use taiga_sim::{Block, Cure, DAY, Input, Inventory, Item, Meat, Piece, Sim};
 
-const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
-const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
-const SMOKED_MEAT: Item = Item::Meat(Meat::Game, Cure::Smoked);
-const DRIED_MEAT: Item = Item::Meat(Meat::Game, Cure::Dried);
-const SALTED_MEAT: Item = Item::Meat(Meat::Game, Cure::Salted);
+const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
+const ROAST_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Roast);
+const SMOKED_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Smoked);
+const DRIED_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Dried);
+const SALTED_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Salted);
 
 const FOOD: [Item; 6] = [BERRIES, Item::Mushroom, RAW_MEAT, ROAST_MEAT, Item::Dough, Item::Flour];
 const CRATE: IVec3 = IVec3::new(2, 0, 1);
