@@ -51,7 +51,7 @@ KINDS = [
     # they eat in the end. One needs 10,000 kcal a day. It lives mostly on plants, so it keeps nearly as much of what it eats
     # as those that only do.
     dict(name="bear", goes="Walks", kcal=300000.0, keeps=0.45, dies=0.015, grows=0.03, flows=5,
-         starts=0.042, supports=0.015,
+         starts=0.032, supports=0.015,
          eats={"Berries": (0.45, 37), "Honey": 0.12, "Grass": 0.06},
          hunts={"deer": (0.5, 0.05), "salmon": (0.6, 0.1)}),
     dict(name="beaver", goes="Walks", kcal=30000.0, keeps=0.5, dies=0.04, grows=0.05, flows=1.5,

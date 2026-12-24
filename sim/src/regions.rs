@@ -45,7 +45,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
+use kinds::{BEAR, FOOD, Food, Goes, HUNTERS, SALMON};
 use lie::Fits;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -778,12 +778,12 @@ impl Region {
     }
 
     /// Give it the animals of a new world, where things grow this well on average: about as many as live there after some
-    /// years. Less than one is none.
+    /// years. Less than one is none, unless it ranges far.
     fn settle(&mut self, grows: f32) {
         for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| !herds::is_in_herds(*k)) {
             if self.suits(k) {
                 let count = kind.starts * self.size as f32 * self.thrives(k, grows);
-                self.has[FOOD + k] = if count < 1.0 { 0.0 } else { count };
+                self.has[FOOD + k] = if count < 1.0 && !ranges_far(k) { 0.0 } else { count };
             }
         }
     }
@@ -858,8 +858,8 @@ impl Region {
         let before = self.has;
         let appetites: [f32; KINDS.len()] =
             std::array::from_fn(|k| if self.suits(k) { self.appetite(k, winter) } else { 0.0 });
-        // Less than one is none, and those that hibernate neither eat nor are eaten.
-        let is_out = |k: usize| before[FOOD + k] >= 1.0 && !hibernates(k, winter);
+        // Less than one is none, unless it ranges far, and those that hibernate neither eat nor are eaten.
+        let is_out = |k: usize| (before[FOOD + k] >= 1.0 || ranges_far(k)) && !hibernates(k, winter);
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
             self.has[food] += regrown(full, before[food], grows);
         }
@@ -885,6 +885,12 @@ impl Region {
         }
         self.robbed = if honey > 0.0 { 1.0 - self.has[Food::Honey as usize] / honey } else { 0.0 };
     }
+}
+
+/// Whether less than one of a kind in a region eats too, and isn't none. There's enough land for one bear in several regions,
+/// so that's one that's there some of the time. If it was none, bears would starve wherever there are few, next to all the food.
+fn ranges_far(kind: usize) -> bool {
+    kind == BEAR
 }
 
 fn is_winter(time: f64) -> bool {
@@ -956,7 +962,7 @@ pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =
 
 #[cfg(test)]
 mod tests {
-    use super::kinds::{BEAR, CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, WOLF};
+    use super::kinds::{CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, WOLF};
     use super::*;
 
     const GRASS: usize = Food::Grass as usize;
@@ -1129,6 +1135,18 @@ mod tests {
         here.set_count(PERCH, 2.0);
         (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, false, &mut Tally::none()));
         assert!(here.count(PERCH) > 2.0);
+    }
+
+    #[test]
+    fn less_than_one_bear_eats_too() {
+        let after_a_day = |food: f32| {
+            let mut here = region(false);
+            here.has[..FOOD].iter_mut().for_each(|has| *has *= food);
+            here.set_count(BEAR, 0.5);
+            (0..STEPS).for_each(|_| here.pass(0.0, false, &mut Tally::none()));
+            here.count(BEAR)
+        };
+        assert!(after_a_day(1.0) > 0.5 && after_a_day(0.0) < 0.5);
     }
 
     #[test]

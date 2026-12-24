@@ -131,7 +131,6 @@ pub const DEER: usize = 0;
 pub const HARE: usize = 1;
 #[cfg(test)]
 pub const WOLF: usize = 2;
-#[cfg(test)]
 pub const BEAR: usize = 3;
 pub const BEAVER: usize = 4;
 pub const RAT: usize = 5;
@@ -162,7 +161,7 @@ pub static KINDS: [Kind; 23] = [
     Kind { name: "wolf", goes: Goes::Walks, kcal: 58000.0, keeps: 0.12, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(DEER, 0.54), (HARE, 12.0), (BEAVER, 0.59)],
         flows: 12.0, starts: 0.019 },
     Kind { name: "bear", goes: Goes::Walks, kcal: 300000.0, keeps: 0.45, dies: 0.015, grows: 0.03, eats: &[(Food::Berries, 130.0), (Food::Honey, 11.0), (Food::Grass, 0.14)], hunts: &[(DEER, 0.79), (SALMON, 8.2)],
-        flows: 5.0, starts: 0.042 },
+        flows: 5.0, starts: 0.032 },
     Kind { name: "beaver", goes: Goes::Walks, kcal: 30000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Bark, 3.3), (Food::ShorePlants, 0.68)], hunts: &[],
         flows: 1.5, starts: 0.34 },
     Kind { name: "rat", goes: Goes::Walks, kcal: 390.0, keeps: 0.5, dies: 0.08, grows: 0.07, eats: &[(Food::Roots, 0.54), (Food::Berries, 0.003)], hunts: &[],
