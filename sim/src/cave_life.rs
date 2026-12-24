@@ -307,6 +307,8 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::body::cells_between;
+    use crate::ecology::PECKISH;
+    use crate::young::Life;
     use crate::{DAY, Input, made};
 
     /// An empty hall in stone, 4 high, with the player in one corner of it. Returns the middle of its floor.
@@ -337,6 +339,14 @@ mod tests {
             sim.tick(&Input::default());
             done(sim)
         })
+    }
+
+    #[test]
+    fn a_beetle_is_not_too_much_for_whoever_hunts_it() {
+        let beetle = Kind::Beetle.worth(&Life::default());
+        for kind in [Kind::Salamander, Kind::CaveSpider] {
+            assert!(kind.filled_by_catch(beetle) < 1.001 - PECKISH, "{kind:?}");
+        }
     }
 
     #[test]
@@ -476,7 +486,7 @@ mod tests {
         let fed = until(&mut sim, 90.0, |sim| {
             let salamander = sim.animals.all.iter().find(|a| a.kind == Kind::Salamander).unwrap();
             fought |= salamander.health < Kind::Salamander.health();
-            salamander.food > 0.8
+            salamander.food > 0.5
         });
         assert!(fed && fought, "fed: {fed}, fought: {fought}");
     }

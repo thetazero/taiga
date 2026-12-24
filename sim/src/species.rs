@@ -438,7 +438,8 @@ const BEETLE: Species =
 const SALAMANDER: Species = Species {
     // A bat only when it gets hold of one that hangs low.
     eats: &[prey(Kind::Beetle), quick(Kind::Bat, 0.5)],
-    endures: 14.0,
+    // So long that it can eat all of a beetle once it goes hunting again.
+    endures: 70.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     young: Young { a_day: 0.04, ..BORN },
     lives: 20.0,
