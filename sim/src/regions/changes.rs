@@ -482,6 +482,7 @@ mod tests {
     use super::*;
     use crate::regions::lie::Fits;
     use crate::ways::tests::{lake, river};
+    use std::sync::LazyLock;
 
     const GRASS: usize = Food::Grass as usize;
 
@@ -490,7 +491,7 @@ mod tests {
     }
 
     /// Everything that's in regions, but in no order, as a new world may have them in another.
-    fn all(world: &Regions) -> Vec<String> {
+    fn all(world: &Regions) -> Vec<(String, Vec<f32>)> {
         let name = |region: u32| world.firsts[region as usize];
         let there = (0..world.all.len()).filter(|&i| world.all[i].size > 0);
         let mut all: Vec<_> = there
@@ -500,28 +501,42 @@ mod tests {
                 let mut around: Vec<_> = region.around.iter().map(|b| (name(b.0), b.1)).collect();
                 let mut waters: Vec<_> = region.waters.iter().map(|b| name(*b)).collect();
                 (beside.sort_unstable(), around.sort_unstable(), waters.sort_unstable());
-                let full = region.full.map(|full| (full / 100.0).round());
-                let room = region.room.map(|room| (room * 100.0).round());
                 let (swims, size, square) = (region.swims, region.size, region.square);
-                format!("{} {square} {swims} {size} {beside:?} {around:?} {waters:?} {full:?} {room:?}", name(i as u32))
+                let text = format!("{} {square} {swims} {size} {beside:?} {around:?} {waters:?}", name(i as u32));
+                (text, region.full.into_iter().chain(region.room).collect())
             })
             .collect();
-        all.sort();
+        all.sort_by(|a, b| a.0.cmp(&b.0));
         all
     }
 
-    /// Two lakes in the first two squares, with land in between.
-    fn lakes() -> (Ways, Regions) {
+    /// Adding up in another order gives slightly other numbers.
+    fn assert_same(a: &Regions, b: &Regions) {
+        let (a, b) = (all(a), all(b));
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.iter().zip(&b) {
+            let is_near = |(a, b): (&f32, &f32)| (a - b).abs() <= b.abs().max(1.0) * 1e-4;
+            assert!(a.0 == b.0 && a.1.iter().zip(&b.1).all(is_near), "{a:?} {b:?}");
+        }
+    }
+
+    fn on(ways: &Ways) -> Regions {
+        Regions::of(ways.clone(), Fits::by(|i| [0.5 + (i / 5 % 7) as f32 / 14.0; FOOD]))
+    }
+
+    /// Two lakes in the first two squares, with land in between. It takes a while to set up, so it's done once.
+    static LAKES: LazyLock<Regions> = LazyLock::new(|| {
         let mut ways = Ways::all_land();
         for x in (2..8).chain(14..26) {
             (2..12).for_each(|z| ways.see(pos(x, z), &lake(0)));
         }
-        (ways.clone(), Regions::of(ways, Fits::by(|i| [0.5 + (i % 7) as f32 / 14.0; FOOD])))
-    }
+        on(&ways)
+    });
 
     #[test]
     fn regions_that_changed_bit_by_bit_are_those_of_a_world_that_was_always_so() {
-        let (mut ways, mut world) = lakes();
+        let mut world = LAKES.clone();
+        let mut ways = world.ways.clone();
         // A canal, a dam that's thinner than a chunk, one at the border between squares, some land that's filled in, and
         // an island.
         let dug = (8..14).map(|x| (pos(x, 5), river(None)));
@@ -533,18 +548,16 @@ mod tests {
             ways.see(*pos, chunk);
             world.see(*pos, chunk);
         }
-        let new = |ways: &Ways| Regions::of(ways.clone(), Fits::by(|i| [0.5 + (i % 7) as f32 / 14.0; FOOD]));
-        assert_eq!(all(&world), all(&new(&ways)));
+        assert_same(&world, &on(&ways));
         // And back.
-        let (was, _) = lakes();
-        world.change(was.clone());
-        assert_eq!(all(&world), all(&new(&was)));
+        world.change(LAKES.ways.clone());
+        assert_same(&world, &LAKES);
         assert!(world.free.iter().all(|r| world.all[*r as usize].size == 0));
     }
 
     #[test]
     fn a_dam_divides_what_is_in_a_lake_and_a_canal_adds_it_up() {
-        let (_, mut world) = lakes();
+        let mut world = LAKES.clone();
         let perch = |world: &Regions| [3, 15].map(|x| world.all[world.of_chunk[1][index(x, 5)] as usize].count(PERCH));
         let shrimp = |world: &Regions| world.all.iter().map(|r| r.has[Food::Shrimp as usize]).sum::<f32>();
         world.at(pos(3, 5), true).unwrap().set_count(PERCH, 100.0);
@@ -635,7 +648,7 @@ mod tests {
 
     #[test]
     fn a_square_is_split_again_quickly() {
-        let (_, mut world) = lakes();
+        let mut world = LAKES.clone();
         let (dam, open) = (river(Some(7)), river(None));
         (8..14).for_each(|x| _ = world.see(pos(x, 5), &open));
         let start = std::time::Instant::now();
