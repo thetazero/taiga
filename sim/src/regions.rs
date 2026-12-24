@@ -240,6 +240,42 @@ fn spots_beside(ways: &Ways, swims: bool, (i, water): Spot) -> impl Iterator<Ite
     })
 }
 
+/// Go on from what a piece has to all that's beside it, as long as that's `new`: that's asked with where it's reached from.
+fn spread(ways: &Ways, swims: bool, piece: &mut Vec<Spot>, mut new: impl FnMut(Spot, Spot) -> bool) {
+    let mut next = 0;
+    while let Some(&spot) = piece.get(next) {
+        next += 1;
+        let mut reach = |to: Spot| {
+            if new(spot, to) {
+                piece.push(to);
+            }
+        };
+        if swims {
+            spots_beside(ways, swims, spot).for_each(reach);
+        } else {
+            // The same, but quicker.
+            let there = beside(spot.0).into_iter().filter(|&to| ways.can_walk(chunk(to)));
+            there.for_each(|to| reach((to, 0)));
+        }
+    }
+}
+
+/// The chunks that a piece is in. One that has several of its waters is only one.
+fn chunks_in(piece: &[Spot]) -> Vec<usize> {
+    let mut chunks: Vec<usize> = piece.iter().map(|spot| spot.0).collect();
+    if piece.iter().any(|spot| spot.1 > 0) {
+        chunks.sort_unstable();
+        chunks.dedup();
+    }
+    chunks
+}
+
+/// How much of each food there can be in one of the `count` lands or waters of a chunk where so much fits. They share it.
+fn grows_on(fits: &[f32; FOOD], swims: bool, count: u8) -> [f32; FOOD] {
+    let share = 1.0 / f32::from(count.max(1));
+    std::array::from_fn(|food| if FOODS[food].2 == swims { fits[food] * most(food) * share } else { 0.0 })
+}
+
 /// All that can be reached from each other, for those that walk or swim, if chunks that are `joined` count as connected. `see`
 /// gets one piece at a time, as all at once would take much memory.
 fn each_piece(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool, mut see: impl FnMut(&[Spot])) {
@@ -254,23 +290,11 @@ fn each_piece(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool, m
             seen[start] |= 1 << water;
             piece.clear();
             piece.push((start, water));
-            let mut next = 0;
-            while let Some(&spot) = piece.get(next) {
-                next += 1;
-                let mut reach = |to: Spot| {
-                    if seen[to.0] >> to.1 & 1 == 0 && joined(spot.0, to.0) {
-                        seen[to.0] |= 1 << to.1;
-                        piece.push(to);
-                    }
-                };
-                if swims {
-                    spots_beside(ways, swims, spot).for_each(reach);
-                } else {
-                    // The same, but quicker.
-                    let there = beside(spot.0).into_iter().filter(|&to| ways.can_walk(chunk(to)));
-                    there.for_each(|to| reach((to, 0)));
-                }
-            }
+            spread(ways, swims, &mut piece, |from, to| {
+                let is_new = seen[to.0] >> to.1 & 1 == 0 && joined(from.0, to.0);
+                seen[to.0] |= u8::from(is_new) << to.1;
+                is_new
+            });
             see(&piece);
         }
     }
@@ -386,20 +410,10 @@ impl Regions {
                     } else {
                         self.more_waters.insert((i, water), self.all.len() as u32);
                     }
-                    // Waters in one chunk share what grows there.
-                    let share = 1.0 / f32::from(spots(ways, swims, i));
-                    let fits = self.fits.at(i, is_by_water(ways, i));
-                    for (food, full) in full.iter_mut().enumerate().filter(|(food, _)| FOODS[*food].2 == swims) {
-                        *full += fits[food] * most(food) * share;
-                    }
+                    let grows = grows_on(&self.fits.at(i, is_by_water(ways, i)), swims, spots(ways, swims, i));
+                    full.iter_mut().zip(grows).for_each(|(full, more)| *full += more);
                 }
-                // A chunk that has several of its waters is only one.
-                let mut chunks: Vec<usize> = piece.iter().map(|spot| spot.0).collect();
-                if piece.iter().any(|spot| spot.1 > 0) {
-                    chunks.sort_unstable();
-                    chunks.dedup();
-                }
-                let (square, size) = (square_of(piece[0].0), chunks.len() as u32);
+                let (square, size) = (square_of(piece[0].0), chunks_in(piece).len() as u32);
                 let mut has = [0.0; ALL];
                 has[..FOOD].copy_from_slice(&full);
                 in_square[square].push(self.all.len() as u32);
@@ -408,19 +422,7 @@ impl Regions {
             self.of_chunk[usize::from(swims)] = of_chunk;
             let mut borders: HashMap<(u32, u32), u32> = HashMap::default();
             for i in 0..(CHUNKS * CHUNKS) as usize {
-                let here = self.region_at(swims, (i, 0));
-                // In the middle of a region there's no border.
-                let several = |i: usize| swims && self.more_waters.contains_key(&(i, 1));
-                if here == NONE
-                    || beside(i).iter().all(|&to| self.region_at(swims, (to, 0)) == here && !several(to)) && !several(i)
-                {
-                    continue;
-                }
-                for spot in (0..spots(&self.ways, swims, i)).map(|water| (i, water)) {
-                    let from = self.region_at(swims, spot);
-                    let to = spots_beside(&self.ways, swims, spot).map(|to| self.region_at(swims, to));
-                    to.filter(|&to| to != from).for_each(|to| *borders.entry((from, to)).or_default() += 1);
-                }
+                self.each_border(swims, i, |border| *borders.entry(border).or_default() += 1);
             }
             borders.into_iter().for_each(|((from, to), long)| self.all[from as usize].beside.push((to, long)));
             // Always in the same order.
@@ -430,6 +432,24 @@ impl Regions {
         (0..(CHUNKS * CHUNKS) as usize).for_each(|i| self.find_waters_by(i));
         self.count_real();
         self.unsaved.extend(0..SQUARES as u32);
+    }
+
+    /// Tell of each border between regions in a chunk: from which to which. While several squares change, some of what's beside
+    /// it may not have a region yet.
+    fn each_border(&self, swims: bool, i: usize, mut tell: impl FnMut((u32, u32))) {
+        let here = self.region_at(swims, (i, 0));
+        // In the middle of a region there's none.
+        let several = |i: usize| swims && self.more_waters.contains_key(&(i, 1));
+        if here == NONE
+            || beside(i).iter().all(|&to| self.region_at(swims, (to, 0)) == here && !several(to)) && !several(i)
+        {
+            return;
+        }
+        for spot in (0..spots(&self.ways, swims, i)).map(|water| (i, water)) {
+            let Some(from) = self.region_of(swims, spot) else { continue };
+            let to = spots_beside(&self.ways, swims, spot).filter_map(|to| self.region_of(swims, to));
+            to.filter(|&to| to != from).for_each(|to| tell((from as u32, to as u32)));
+        }
     }
 
     /// Which region a spot of the world is part of.

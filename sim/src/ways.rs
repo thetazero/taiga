@@ -63,20 +63,25 @@ fn next(pos: ChunkPos, side: usize) -> ChunkPos {
     ChunkPos { x: pos.x + dx, z: pos.z + dz }
 }
 
+fn is_wet(block: Block) -> bool {
+    block.is_water() || block.is_ice()
+}
+
+/// Whether something stands on it, or can't get through it from above. What lies on ice doesn't count, nor do leaves.
+fn holds(block: Block) -> bool {
+    block.is_solid() && !block.is_any_ice() && !block.is_snow() && !block.is_leaves()
+}
+
 /// Whether the water in a column, given from the bottom up, is too deep to walk through. Ice and snow on it don't count, nor
 /// do leaves over it. Anything else to stand on does, like a bridge.
 fn is_deep(column: &[Block]) -> bool {
-    let is_wet = |b: Block| b.is_water() || b.is_ice();
-    let holds = |b: Block| b.is_solid() && !b.is_any_ice() && !b.is_snow() && !b.is_leaves();
     let over_ground = column.iter().rev().take_while(|b| !holds(**b));
     over_ground.filter(|b| is_wet(**b)).count() >= DEPTH as usize
 }
 
 /// Whether it can make a difference to where animals can go that a block became another.
 pub(crate) fn matters(before: Block, now: Block) -> bool {
-    // As in `is_deep` and `Wet`, a block is water, or something to stand on, or neither.
-    let is_wet = |b: Block| b.is_water() || b.is_ice();
-    let kind = |b: Block| (is_wet(b), b.is_solid() && !b.is_any_ice() && !b.is_snow() && !b.is_leaves());
+    let kind = |b: Block| (is_wet(b), holds(b));
     kind(before) != kind(now)
 }
 
@@ -91,11 +96,9 @@ struct Wet {
 impl Wet {
     /// The highest water in a column, given from the bottom up. Ice and snow on it don't cover it, nor do leaves.
     fn of(column: &[Block]) -> Option<Self> {
-        let is_wet = |b: &Block| b.is_water() || b.is_ice();
-        let top = column.iter().rposition(is_wet)?;
-        let bottom = column[..top].iter().rposition(|b| !is_wet(b)).map_or(0, |y| y + 1);
-        let covers = |b: &Block| b.is_solid() && !b.is_any_ice() && !b.is_snow() && !b.is_leaves();
-        Some(Self { bottom: bottom as u16, top: top as u16, open: !column[top..].iter().any(covers) })
+        let top = column.iter().rposition(|b| is_wet(*b))?;
+        let bottom = column[..top].iter().rposition(|b| !is_wet(*b)).map_or(0, |y| y + 1);
+        Some(Self { bottom: bottom as u16, top: top as u16, open: !column[top..].iter().any(|b| holds(*b)) })
     }
 
     fn is_deep(self) -> bool {
@@ -426,14 +429,14 @@ impl Ways {
     /// change any more.
     pub(crate) fn thin(&mut self, done: impl Fn(ChunkPos) -> bool) {
         let all: Vec<_> = self.waters.keys().map(|&i| ChunkPos::new(i as i32 % CHUNKS, i as i32 / CHUNKS)).collect();
-        all.into_iter().filter(|pos| done(*pos)).for_each(|pos| self.forget_edges(pos));
+        all.into_iter().filter(|pos| done(*pos)).for_each(|pos| _ = self.forget_edges(pos));
     }
 
     /// The same for one chunk. If what's beside it changes later, its water is taken to meet all that gets to its sides,
-    /// where its own does.
-    pub(crate) fn forget_edges(&mut self, pos: ChunkPos) {
+    /// where its own does. Returns the chunks of which something else is known now, as that's in part kept with those beside it.
+    pub(crate) fn forget_edges(&mut self, pos: ChunkPos) -> Vec<usize> {
         let i = index(pos);
-        let Some(waters) = self.waters.get(&(i as u32)).filter(|waters| waters.count == 1) else { return };
+        let Some(waters) = self.waters.get(&(i as u32)).filter(|waters| waters.count == 1) else { return Vec::new() };
         let gets_to = [0, 1, 2, 3].map(|side| waters.gets_to(0, side));
         let to = [0, 1, 2, 3].map(|side| self.swims_to(pos, 0, side));
         // If the one beside it is still known, the water there goes by that alone.
@@ -442,14 +445,17 @@ impl Ways {
             there.is_none_or(|there| to[side] == if gets_to[side] { there.all_at((side + 2) % 4) } else { 0 })
         };
         if !(0..4).all(is_same) {
-            return;
+            return Vec::new();
         }
+        let from = [0, 1, 2, 3].map(|side| index(if side < 2 { pos } else { next(pos, side) }));
+        let before = from.map(|from| self.bits(from));
         self.waters.remove(&(i as u32));
         for side in 0..4 {
-            let from = if side < 2 { pos } else { next(pos, side) };
-            self.goes_on[side % 2].set(index(from), to[side] > 0);
+            self.goes_on[side % 2].set(from[side], to[side] > 0);
             self.stops[side].set(i, !gets_to[side]);
         }
+        let changed = from.into_iter().zip(before).filter(|(from, before)| self.bits(*from) != *before);
+        changed.map(|(from, _)| from).collect()
     }
 
     /// How many waters there are in a chunk that fish can't get between without leaving it.

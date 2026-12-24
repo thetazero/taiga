@@ -81,6 +81,18 @@ pub enum ChunkEvent {
     Changed(ChunkPos),
 }
 
+impl ChunkEvent {
+    /// The chunk that's to be looked at again after this, for where animals can go.
+    pub(crate) fn looks_new(&self) -> Option<ChunkPos> {
+        match self {
+            Self::Loaded(pos) | Self::Changed(pos) | Self::Generated { pos, .. } | Self::Evicted { pos, .. } => {
+                Some(*pos)
+            }
+            Self::Noted { .. } => None,
+        }
+    }
+}
+
 pub trait ChunkListener {
     /// What happened since the last time, in order.
     fn hear(&mut self, events: &[ChunkEvent]);
@@ -845,6 +857,11 @@ impl ChunkManager {
         let new = self.events[self.told_world..].to_vec();
         self.told_world = self.events.len();
         new
+    }
+
+    /// The chunks that `take_events` is yet to tell something about that may matter to where animals can go.
+    pub(crate) fn untold(&self) -> impl Iterator<Item = ChunkPos> {
+        self.events.iter().filter_map(ChunkEvent::looks_new).chain(self.changed.iter().copied())
     }
 
     /// What happened since this was last asked.

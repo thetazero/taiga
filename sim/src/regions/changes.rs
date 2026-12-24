@@ -10,8 +10,8 @@ use super::parts::Loaded;
 use super::reading::seen;
 use super::real::all_likes;
 use super::{
-    ALL, CHUNKS, KINDS, NONE, Region, Regions, SIDE, Spot, beside, chunk, is_by_water, most, spots, spots_beside,
-    square_of,
+    ALL, CHUNKS, KINDS, NONE, Region, Regions, SIDE, Spot, beside, chunk, chunks_in, grows_on, is_by_water, most,
+    spots, spread, square_of,
 };
 use crate::chunk::{Chunk, ChunkPos};
 use crate::hash::{HashMap, HashSet};
@@ -91,7 +91,8 @@ impl Regions {
             self.unsaved.insert(square_of(i) as u32);
         }
         if !self.is_real(pos) {
-            self.ways.forget_edges(pos);
+            let forgot = self.ways.forget_edges(pos);
+            self.unsaved.extend(forgot.into_iter().map(|i| square_of(i) as u32));
         }
         changed
     }
@@ -309,12 +310,8 @@ impl Regions {
             if !changed || !seen.insert(start) {
                 continue;
             }
-            let (mut piece, mut next) = (Piece { spots: vec![start], of: BTreeMap::new() }, 0);
-            while let Some(&spot) = piece.spots.get(next) {
-                next += 1;
-                let near = spots_beside(&self.ways, swims, spot).filter(|to| square_of(to.0) == square);
-                piece.spots.extend(near.filter(|to| seen.insert(*to)));
-            }
+            let mut piece = Piece { spots: vec![start], of: BTreeMap::new() };
+            spread(&self.ways, swims, &mut piece.spots, |_, to| square_of(to.0) == square && seen.insert(to));
             for &spot in &piece.spots {
                 let part = self.part_of(swims, spot);
                 for region in self.regions_before(swims, spot, was) {
@@ -364,12 +361,10 @@ impl Regions {
     /// The same if a chunk has so many of them, which share what grows there.
     fn can_have(&self, swims: bool, i: usize, count: u8) -> [f32; ALL] {
         let fits = self.fits_at(i);
-        let likes = all_likes(&fits);
-        std::array::from_fn(|what| match what.checked_sub(FOOD) {
-            Some(kind) => likes[kind],
-            None if FOODS[what].2 == swims => fits[what] * most(what) / f32::from(count),
-            None => 0.0,
-        })
+        let mut all = [0.0; ALL];
+        all[..FOOD].copy_from_slice(&grows_on(&fits, swims, count));
+        all[FOOD..].copy_from_slice(&all_likes(&fits));
+        all
     }
 
     /// Which region each piece is from now on: the one that it has the most of, or else a new one.
@@ -399,14 +394,12 @@ impl Regions {
     /// How big a piece is, and how much there can be in it: in all of it, and in what's loaded.
     fn measure(&self, swims: bool, piece: &Piece) -> (Region, Loaded) {
         let (mut new, mut here) = (Region::none(swims), Loaded::default());
-        let mut chunks: Vec<_> = piece.spots.iter().map(|spot| spot.0).collect();
         for &(i, water) in &piece.spots {
             let part = self.part_of(swims, (i, water));
             let full = if self.real.contains(&i) { &mut here.full } else { &mut new.full };
             full.iter_mut().zip(part.has).for_each(|(full, more)| *full += more);
         }
-        chunks.sort_unstable();
-        chunks.dedup();
+        let chunks = chunks_in(&piece.spots);
         new.size = chunks.len() as u32;
         if !swims {
             seen().for_each(|food| here.full[food] = 0.0);
@@ -436,14 +429,7 @@ impl Regions {
     /// Where the regions in a square touch others. `near` is what they did before.
     fn find_borders_of(&mut self, square: usize, swims: bool, mut near: BTreeSet<u32>, became: &Became) {
         let mut borders: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-        for spot in chunks_of(square).flat_map(|i| (0..spots(&self.ways, swims, i)).map(move |water| (i, water))) {
-            let Some(from) = self.region_of(swims, spot) else { continue };
-            for to in spots_beside(&self.ways, swims, spot).filter_map(|to| self.region_of(swims, to)) {
-                if from != to {
-                    *borders.entry((from as u32, to as u32)).or_default() += 1;
-                }
-            }
-        }
+        chunks_of(square).for_each(|i| self.each_border(swims, i, |border| *borders.entry(border).or_default() += 1));
         let its: BTreeSet<u32> = self.in_layer(square, swims).collect();
         near.extend(borders.keys().map(|b| b.1));
         for &there in near.difference(&its) {

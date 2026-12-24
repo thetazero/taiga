@@ -291,6 +291,10 @@ saved! {
         time: Option<f64>,
         /// Whether these are the regions that are in `Save::squares`. An older version of the game leaves those as they are.
         mapped: bool,
+        /// What `Fits::rules` was then: if it's another now, how much there can be is worked out again.
+        rules: u64,
+        /// The chunks that were yet to be looked at for where animals can go, by `regions::index`.
+        looks: Vec<u32>,
     }
     /// The regions in one of the squares that the world is split into, and where animals can go there. Chunks are by their
     /// place in it: in rows from the north.

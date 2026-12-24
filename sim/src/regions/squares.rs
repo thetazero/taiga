@@ -27,9 +27,10 @@ impl Regions {
         if !numbers.mapped || squares.len() != SQUARES {
             return None;
         }
-        let survey = Survey::trusted(file).unwrap_or_else(|| Survey::kept(land, file, |_| ()));
-        let mut regions = Self::of_squares(lie::fits(survey).1, numbers, squares)?;
+        let fits = lie::fits(Survey::kept(land, file, |_| ())).1;
+        let mut regions = Self::of_squares(fits, numbers, squares)?;
         regions.set_seed(land.seed());
+        regions.pack();
         Some(regions)
     }
 
@@ -57,7 +58,7 @@ impl Regions {
         }
         (0..SQUARES).for_each(|square| world.find_around_of(square));
         let is_same = |known: &[Option<usize>], count: usize| known.iter().copied().eq((0..count).map(Some));
-        if is_same(&foods, FOOD) && is_same(&kinds, KINDS.len()) {
+        if is_same(&foods, FOOD) && is_same(&kinds, KINDS.len()) && numbers.rules == world.fits.rules {
             for (region, saved) in world.all.iter_mut().zip(&numbers.regions) {
                 for (food, full) in region.full.iter_mut().enumerate() {
                     let part = |full: &[f32]| full.get(food).copied().unwrap_or(0.0);
@@ -65,7 +66,7 @@ impl Regions {
                 }
             }
         } else {
-            // It was saved by a game that had others.
+            // It was saved by a game that had others, or in which more or less grew.
             world.count_real();
             world.measure_all();
             world.unsaved.extend(0..SQUARES as u32);
@@ -316,6 +317,39 @@ mod tests {
         assert_eq!(waters.len(), 3);
         // That only had to be read.
         assert!(again.changed_squares().is_empty());
+    }
+
+    #[test]
+    fn where_more_or_less_grows_now_it_is_measured_again() {
+        let mut world = world();
+        let squares = world.take_changed();
+        let mut numbers = world.saved();
+        let again = |numbers: &SavedNumbers| Regions::of_squares(Fits::by(|_| [0.5; FOOD]), numbers, &squares).unwrap();
+        let grass = Food::Grass as usize;
+        let full = |new: &Regions| new.all[new.region_of(false, (index(30, 30), 0)).unwrap()].full[grass];
+        let before = full(&again(&numbers));
+        numbers.rules = 1;
+        let new = again(&numbers);
+        assert!((full(&new) / before - 0.5).abs() < 1e-3);
+        assert_eq!(new.unsaved.len(), SQUARES);
+    }
+
+    #[test]
+    fn water_that_does_not_get_to_the_next_square_still_does_not_after_reopening() {
+        // It's guessed that a river goes on from one square into the next, but there it turns out not to.
+        let mut ways = Ways::all_land();
+        [18, 19, 20, 21].iter().for_each(|&x| ways.set(pos(x, 5), true, true));
+        let mut world = Regions::of(ways, fits());
+        let mut squares = world.take_changed();
+        world.load(pos(20, 5), |_| false);
+        world.see(pos(20, 5), &river(Some(0)));
+        squares.extend(world.take_changed());
+        world.unload(pos(20, 5), []);
+        world.see(pos(20, 5), &river(Some(0)));
+        squares.extend(world.take_changed());
+        let again = again(&world, &squares).unwrap();
+        assert!(again.ways.differ(&world.ways).next().is_none());
+        assert_eq!(again.ways.swims_to(pos(19, 5), 0, 0), 0);
     }
 
     #[test]

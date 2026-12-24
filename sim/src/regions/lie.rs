@@ -7,6 +7,7 @@
 
 use super::kinds::{FOOD, Food};
 use super::reading::seen;
+use super::real::all_likes;
 use super::{chunk, each_piece, most};
 use crate::bees::honey_on_new_land;
 use crate::chunk::{ChunkPos, SIZE};
@@ -83,13 +84,6 @@ impl Survey {
         let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
         done("ground");
         Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, caves }
-    }
-
-    /// The one in a file, whatever version of the game found it out: for a world whose regions are kept, and go by that.
-    pub fn trusted(file: &Path) -> Option<Self> {
-        let survey: Self = postcard::from_bytes(&std::fs::read(file).ok()?).ok()?;
-        let n = (CHUNKS / EVERY) as usize;
-        (survey.sample.format == FORMAT && survey.spots.len() == n * n).then_some(survey)
     }
 
     /// The same, kept in a file, as it takes a while to find out.
@@ -191,17 +185,32 @@ pub(super) struct Fits {
     guess: Arc<dyn Fn(usize, bool) -> [f32; FOOD] + Send + Sync>,
     /// What's known better, of chunks whose ground was looked at: of the food whose plants are really there.
     known: HashMap<usize, [f32; FOOD]>,
+    /// Another number if any of that was guessed in another way, or if animals like it less or more.
+    pub rules: u64,
+}
+
+/// See `Fits::rules`. It goes by what some chunks are like, and by the survey's sample.
+fn rules(sample: &Sample, guess: &dyn Fn(usize, bool) -> [f32; FOOD]) -> u64 {
+    const LOOKS: usize = 2000;
+    let mut all: Vec<u8> = [&sample.columns, &sample.caves].into_iter().flat_map(|text| text.bytes()).collect();
+    for i in (0..LOOKS).map(|n| n * ((CHUNKS * CHUNKS) as usize / LOOKS)) {
+        let fits = guess(i, i % 2 == 0);
+        let full = (0..FOOD).map(|food| fits[food] * most(food));
+        all.extend(full.chain(all_likes(&fits)).flat_map(f32::to_le_bytes));
+    }
+    // FNV-1a, as that's the same in all versions of the game.
+    all.iter().fold(0xcbf2_9ce4_8422_2325, |sum, byte| (sum ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3))
 }
 
 impl Fits {
     #[cfg(test)]
     pub fn by(guess: impl Fn(usize) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
-        Self { guess: Arc::new(move |i, _| guess(i)), known: HashMap::default() }
+        Self { guess: Arc::new(move |i, _| guess(i)), known: HashMap::default(), rules: 0 }
     }
 
     #[cfg(test)]
     pub fn guessed(guess: impl Fn(usize, bool) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
-        Self { guess: Arc::new(guess), known: HashMap::default() }
+        Self { guess: Arc::new(guess), known: HashMap::default(), rules: 0 }
     }
 
     pub fn at(&self, i: usize, by_water: bool) -> [f32; FOOD] {
@@ -227,7 +236,7 @@ impl Fits {
 /// What the numbers have before anybody was there, and where animals can go. If water is dug or dries up later, that only
 /// changes what grows by water.
 pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
-    let Survey { ways, spots, caves: all_caves, .. } = survey;
+    let Survey { ways, spots, caves: all_caves, sample, .. } = survey;
     let n = (CHUNKS / EVERY) as usize;
     let mut joined = Bits::all(false);
     let all = |_: usize, _: usize| true;
@@ -274,7 +283,8 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
             Food::Shrimp => 1.0,
         })
     };
-    (ways, Fits { guess: Arc::new(guess), known: HashMap::default() })
+    let rules = rules(&sample, &guess);
+    (ways, Fits { guess: Arc::new(guess), known: HashMap::default(), rules })
 }
 
 /// Which chunks are in the sea or a big lake: those are all at the lowest level. It doesn't know of water that's higher up.

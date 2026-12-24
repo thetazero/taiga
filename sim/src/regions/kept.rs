@@ -104,6 +104,7 @@ impl Regions {
             next_tag: self.next_tag,
             steps: self.steps as u32,
             mapped: true,
+            rules: self.fits.rules,
             ..SavedNumbers::default()
         }
     }

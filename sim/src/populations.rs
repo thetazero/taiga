@@ -20,7 +20,7 @@ use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers, Squares};
 use crate::store::Shelf;
 use crate::tally::Why;
-use crate::ways::Seen;
+use crate::ways::{CHUNKS, Seen};
 use crate::{DAY, Flat, Land, Point, Sim, World};
 use glam::{Vec2, Vec3Swizzles};
 use std::collections::VecDeque;
@@ -179,7 +179,9 @@ impl Populations {
     }
 
     /// Have those of a save, once they're set up.
-    pub(crate) fn restore(&mut self, saved: Option<SavedNumbers>) {
+    pub(crate) fn restore(&mut self, mut saved: Option<SavedNumbers>) {
+        let looks = saved.iter_mut().flat_map(|saved| std::mem::take(&mut saved.looks));
+        looks.for_each(|i| self.looks.add(ChunkPos::new(i as i32 % CHUNKS, i as i32 / CHUNKS)));
         self.saved = saved;
     }
 
@@ -210,16 +212,20 @@ impl Populations {
     }
 
     /// Look at some of the chunks that changed: where animals can go, and so which regions there are, goes by that.
-    fn look(&mut self, chunks: &ChunkManager) {
+    fn look(&mut self, chunks: &mut ChunkManager) {
         // What passes in a step is for the regions as they were when it was begun. What just loaded is to be real first.
         let is_ready = self.step.is_none() && self.changed.is_empty();
         let Some(regions) = self.regions.as_mut().filter(|_| is_ready) else { return };
+        let mut later = Vec::new();
         for pos in std::iter::from_fn(|| self.looks.next()).take(LOOKS) {
-            // If it isn't in memory any more, nothing about it changed since it was last looked at.
             if let Some(chunk) = chunks.known(&pos) {
                 self.fares.forget(&regions.see(pos, &chunk));
+            } else if !chunks.bring(pos) {
+                // It's being read from the world's file.
+                later.push(pos);
             }
         }
+        later.into_iter().for_each(|pos| self.looks.add(pos));
     }
 
     /// One is only a number from now on.
@@ -290,6 +296,10 @@ impl Populations {
         if let Some(job) = self.job.take_if(|job| job.is_finished()) {
             self.set(job.join().expect("setting up regions doesn't panic"), chunks);
         } else if self.job.is_none() {
+            if self.saved.as_ref().is_none_or(|saved| !saved.mapped) {
+                // All chunks that there are are looked at now.
+                self.looks = Looks::default();
+            }
             let (land, file, seen) = (self.land.clone(), self.file.clone(), Seen::of(chunks));
             let (numbers, shelf) = (self.saved.clone(), chunks.shelf().cloned());
             let (saving, squares) = (self.saving.clone(), self.squares.clone());
@@ -347,19 +357,7 @@ impl Populations {
 
 impl ChunkListener for Populations {
     fn hear(&mut self, events: &[ChunkEvent]) {
-        // Until they're being set up, there's nothing to keep up to date.
-        if self.regions.is_none() && self.job.is_none() {
-            return;
-        }
-        for event in events {
-            match event {
-                ChunkEvent::Loaded(pos)
-                | ChunkEvent::Changed(pos)
-                | ChunkEvent::Generated { pos, .. }
-                | ChunkEvent::Evicted { pos, .. } => self.looks.add(*pos),
-                ChunkEvent::Noted { .. } => {}
-            }
-        }
+        events.iter().filter_map(ChunkEvent::looks_new).for_each(|pos| self.looks.add(pos));
         if self.regions.is_none() {
             return;
         }
@@ -432,12 +430,21 @@ impl Sim {
     /// The numbers, to save. Those that wait for room, or are flying off, are among them once they're loaded. A new world
     /// has none until they're set up, and nothing is lost by that: nobody has met any of its animals yet.
     pub(crate) fn saved_numbers(&self) -> Option<SavedNumbers> {
-        let Populations { regions, waiting, saved, time, .. } = &self.populations;
+        let Populations { regions, waiting, saved, time, looks, .. } = &self.populations;
         let mut numbers = match regions {
             Some(regions) => SavedNumbers { time: *time, ..regions.saved() },
             None => saved.clone()?,
         };
         let leaving = self.animals.flocks.iter().filter(|flock| flock.lives_here).flat_map(|flock| &flock.geese);
+        // Tools save without any ticks, so what they changed may not have been told yet.
+        let untold = self.world.chunks.untold().filter(|pos| !looks.1.contains(pos));
+        numbers.looks = looks
+            .0
+            .iter()
+            .copied()
+            .chain(untold)
+            .map(|pos| (pos.z.rem_euclid(CHUNKS) * CHUNKS + pos.x.rem_euclid(CHUNKS)) as u32)
+            .collect();
         numbers.heads.extend(waiting.iter().copied().chain(leaving.map(Animal::head)).map(Head::saved));
         Some(numbers)
     }
@@ -491,7 +498,7 @@ impl Sim {
         if passed {
             self.rob_nests();
         }
-        self.populations.look(&self.world.chunks);
+        self.populations.look(&mut self.world.chunks);
         let weather = self.weather();
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
@@ -700,7 +707,7 @@ mod tests {
             let columns = xs.flat_map(|x| (0..3).map(move |up| at(x) - IVec3::Y * up));
             columns.for_each(|p| sim.world.set(p, block));
             // All chunks are looked at within some ticks, but nothing else happens here.
-            (0..40).for_each(|_| (sim.tell_of_chunks(), sim.populations.look(&sim.world.chunks)).1);
+            (0..40).for_each(|_| (sim.tell_of_chunks(), sim.populations.look(&mut sim.world.chunks)).1);
         };
         let ends = [4, 60].map(|x| Flat::from(at(x).as_vec3().xz() + 0.5));
         let perch = |sim: &Sim| {
@@ -737,6 +744,29 @@ mod tests {
         assert!(joined && (all - 60.0).abs() < 0.01, "{all}");
         drop(saver);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_changed_is_looked_at_after_reopening_if_there_was_no_time_before() {
+        let mut sim = crate::made::sim(1, 3);
+        let far = ChunkPos::containing(sim.player.pos).x + 20;
+        let far = ChunkPos::new(far, 3);
+        sim.world.make_chunk(far);
+        // It's in memory, but not loaded, and there are no regions yet, as in a tool that only edits.
+        sim.tell_of_chunks();
+        sim.populations.looks = Looks::default();
+        let numbers = SavedNumbers { mapped: true, ..GOOD_LAND.saved() };
+        sim.populations.restore(Some(numbers));
+        let p = IVec3::new(far.x * SIZE + 4, crate::made::GROUND, far.z * SIZE + 4);
+        sim.world.set(p, Block::Water);
+        let saved = sim.saved_numbers().unwrap();
+        assert_eq!(saved.looks.len(), 1);
+        let mut again = Populations::new(sim.world.land.clone());
+        again.restore(Some(saved));
+        assert_eq!(again.looks.next(), Some(far));
+        // Nothing is made up of what's still to be told.
+        sim.tell_of_chunks();
+        assert_eq!(sim.saved_numbers().unwrap().looks.len(), 1);
     }
 
     #[test]
