@@ -11,7 +11,8 @@
 //! border at each of its cells, in or out. Where water on this side gets over half a block higher or lower, more goes over to
 //! where it's lower. That changes nothing on the other side, so it never fills up or runs out.
 //!
-//! Water from hot springs takes its heat along. It mixes with what's there, and loses it to the air or to the ice on it.
+//! Water from hot springs takes its heat along, and is only warm where that really flowed. It mixes with what's there, and
+//! loses it to the air or to the ice on it.
 //!
 //! The rest of the world sees blocks of water, and how full the topmost is. Ice counts as water, so that this flows on
 //! under it. It stays where it froze, also if the water under it sinks, or stands a bit higher.
@@ -226,11 +227,6 @@ fn mixed((a, warm_a): (f32, f32), (b, warm_b): (f32, f32)) -> f32 {
 /// How much of its extra heat water still has after some seconds under the air, or under ice, if it's this deep.
 fn cooled(depth: f32, iced: bool, seconds: f32) -> f32 {
     (-loses(iced) * seconds / (WATER_MASS * depth.max(SEEN))).exp()
-}
-
-/// The same once it has gone under the air of so many columns, if it's this many blocks of water per second.
-pub(crate) fn kept(columns: f32, flow: f32) -> f32 {
-    (-columns * loses(false) / (flow * WATER_MASS)).exp()
 }
 
 #[derive(Default)]
@@ -850,15 +846,6 @@ impl World {
         flow.springs.sort_by_key(|(p, _)| (p.x, p.z, p.y));
     }
 
-    /// How much warmer the water in a column is than other water, if it isn't moved here, or only will be.
-    pub(crate) fn warm_beyond(&self, column: IVec2) -> f32 {
-        let pos = chunk_of(column);
-        if self.waters.get(&pos).is_some_and(|w| !w.is_empty()) {
-            return self.water_in(IVec3::new(column.x, 0, column.y)).warm;
-        }
-        self.land.warm_in(column.into(), 1).first().copied().unwrap_or(0.0)
-    }
-
     fn spring(&mut self, flow: &mut Flow) {
         for (p, tier) in flow.springs.clone() {
             if !self.at(p).is_some_and(Block::is_spring) {
@@ -972,7 +959,7 @@ impl World {
                 floor,
                 ceiling: y,
                 water,
-                warm: if kind == Kind::Lake { 0.0 } else { self.warm_beyond(column) },
+                warm: if kind == Kind::Lake { 0.0 } else { self.water_in(IVec3::new(column.x, 0, column.y)).warm },
                 links: Vec::new(),
                 cells,
                 fill: (fill * 16.0) as u8,
@@ -1181,9 +1168,6 @@ mod tests {
         assert_eq!(mixed((0.0, 5.0), (1.0, 40.0)), 40.0);
         assert!(cooled(2.0, false, 60.0) > cooled(1.0, false, 60.0));
         assert!(cooled(1.0, true, 60.0) < cooled(1.0, false, 60.0), "it melts the ice on it");
-        // A block deep, it's under the air for a second where a block of it goes by each second.
-        assert!((kept(100.0, 1.0) - cooled(1.0, false, 100.0)).abs() < 1e-4);
-        assert!(kept(100.0, 4.0) > kept(100.0, 1.0));
     }
 
     #[test]

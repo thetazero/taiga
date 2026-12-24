@@ -32,11 +32,19 @@ fn by_hot_spring(day: f64) -> (Sim, IVec3) {
     (sim, spring)
 }
 
-/// The water of a hot spring is warm enough to get warm in, and keeps its stream open all the way down to a lake that's frozen.
-/// Rivers freeze over, but not right by a spring.
+/// The water of a hot spring is warm enough to get warm in. Its stream is frozen until that has flowed down it, and then open
+/// all the way to a lake that's frozen. Rivers freeze over, but not right by a spring.
 #[test]
 fn springs_stay_open_in_winter_and_hot_ones_are_warm() {
     let (mut sim, p) = by_hot_spring(14.0);
+    let far_down = p - IVec3::Z * 8;
+    let far_down = far_down.with_y(sim.world.land.level(far_down.x, far_down.z));
+    assert!(sim.world.at(far_down).is_some_and(Block::is_ice), "nothing warm has flowed there yet");
+    // The water is warm in a minute, but the ground takes longer.
+    for _ in 0..60 * 60 * 4 {
+        (sim.vitals.warmth, sim.vitals.food, sim.vitals.health) = (100.0, 100.0, 100.0);
+        sim.tick(&Input::default());
+    }
     let stream: Vec<_> = sim.world.surfaces().filter(|s| s.x == p.x && (p.z - 8..p.z).contains(&s.z)).collect();
     assert_eq!(stream.len(), 8);
     for s in &stream {
@@ -51,7 +59,7 @@ fn springs_stay_open_in_winter_and_hot_ones_are_warm() {
     let bank = (1..).find(|&x| is_dry(x)).unwrap();
     let ground = |x: i32| sim.temperature(IVec3::new(p.x + x, sim.world.land.ground(p.x + x, p.z) - 2, p.z));
     let (beside, off) = (ground(bank), ground(bank + 8));
-    assert!(is_dry(bank + 8) && beside > 10.0 && off < 5.0, "{beside} {off}");
+    assert!(is_dry(bank + 8) && beside > 4.0 && off < 0.0, "{beside} {off}");
     sim.player.pos = (p.as_vec3() + Vec3::new(1.5, -0.9, 0.5)).into();
     sim.vitals.warmth = 30.0;
     for _ in 0..60 * 10 {

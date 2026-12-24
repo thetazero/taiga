@@ -45,7 +45,7 @@ fn parse_place(s: &str) -> Option<Vec3> {
 fn forecast(seed: u32, hour: u32, at: Vec3) -> String {
     let time = f64::from(hour) / 24.0 * DAY;
     let here = Weather::new(seed, time).at(at);
-    let aurora = Sky::at(seed, time, here.clouds).aurora;
+    let aurora = Sky::at(taiga_sim::climate::aurora(seed, time), time, here.clouds).aurora;
     format!(
         "hour {hour} ({:02}:00) {:.0}°C clouds {:.2} rain {:.2} snow {:.2} storm {:.2} severity {:.2} northern lights {aurora:.2}",
         hour % 24,

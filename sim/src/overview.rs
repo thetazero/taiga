@@ -30,7 +30,8 @@ pub fn overview<T: Send>(
 /// Those threads give way to others, so don't call it from one that does: see `background`.
 pub(crate) fn share<T: Send>(count: usize, cancelled: &AtomicBool, work: impl Fn(usize) -> T + Sync) -> Option<Vec<T>> {
     // Some are left for what's on the screen. More would mostly wait for each other, to look up lakes.
-    let threads = std::thread::available_parallelism().map_or(4, usize::from).saturating_sub(2).clamp(1, MOST_THREADS);
+    let threads =
+        std::thread::available_parallelism().map_or(4, usize::from).saturating_sub(2).clamp(1, MOST_THREADS).min(count);
     let next = AtomicUsize::new(0);
     let some = || {
         let mut done = Vec::new();

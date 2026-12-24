@@ -118,9 +118,9 @@ impl Seen {
         self.sim.forced_weather = forced;
     }
 
-    pub fn new(seed: u32, load_radius: i32) -> Self {
+    pub fn new(load_radius: i32) -> Self {
         Self {
-            sim: Sim::unknown(seed, load_radius),
+            sim: Sim::unknown(load_radius),
             unheard: VecDeque::new(),
             actions: 0,
             own: None,
@@ -283,8 +283,8 @@ impl Client {
     /// Have a server run a world here, and play it. Waits until it's there. `player` is who to be there, so that
     /// they find their things again, wherever the world is run.
     pub fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<Self, String> {
-        let (link, seed) = server::start(start, load_radius, player)?;
-        let mut client = Self::of(link, seed, load_radius)?;
+        let link = server::start(start, load_radius, player)?;
+        let mut client = Self::of(link, load_radius)?;
         client.wait(|_| true)?;
         Ok(client)
     }
@@ -303,8 +303,8 @@ impl Client {
         password: Option<&str>,
         tell: impl FnMut(u8) -> bool,
     ) -> Result<Self, Refusal> {
-        let (link, seed, load_radius) = Link::join(address, player, password)?;
-        let mut client = Self::of(link, seed, load_radius)?;
+        let (link, load_radius) = Link::join(address, player, password)?;
+        let mut client = Self::of(link, load_radius)?;
         client.wait(tell)?;
         Ok(client)
     }
@@ -336,10 +336,10 @@ impl Client {
         }
     }
 
-    pub(crate) fn of(mut link: Link, seed: u32, load_radius: i32) -> Result<Self, String> {
+    pub(crate) fn of(mut link: Link, load_radius: i32) -> Result<Self, String> {
         let first = link.wait().ok_or(LOST)?;
         let mut client = Self {
-            seen: Seen::new(seed, load_radius),
+            seen: Seen::new(load_radius),
             link,
             waiting: VecDeque::new(),
             pace: Pace::default(),
@@ -568,14 +568,14 @@ mod tests {
 
     impl Test {
         fn new(sim: Sim) -> Self {
-            let (seed, radius) = (sim.world.seed(), sim.world.load_radius());
+            let radius = sim.world.load_radius();
             let (told, news) = channel();
             Self {
                 server: Server::of(sim, None, told),
                 news,
                 ticks: 0,
-                seen: Seen::new(seed, radius),
-                far: Seen::new(seed, radius),
+                seen: Seen::new(radius),
+                far: Seen::new(radius),
                 known: Default::default(),
             }
         }
@@ -1326,7 +1326,7 @@ mod tests {
             let (link, sent, here, news) = Link::new(id != HERE);
             news.send(told.recv().unwrap()).unwrap();
             let world = &self.server.sim.world;
-            let client = Client::of(link, world.seed(), world.load_radius()).unwrap();
+            let client = Client::of(link, world.load_radius()).unwrap();
             self.all.push(Friend {
                 id,
                 client,
