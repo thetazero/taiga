@@ -2596,7 +2596,7 @@ impl Sim {
             let grows = |p: Flat, kind: Kind| self.populations.grows(p, kind);
             let up = self.positions_up();
             let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
-                self.world.place_for_nest(kind, at, others, &up, random)
+                self.world.place_for_nest(kind, at, others, &up, false, random)
             };
             let alone = self.animals.alone;
             let around = Around {
