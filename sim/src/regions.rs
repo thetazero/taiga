@@ -46,6 +46,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
 use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
+use lie::Fits;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -108,7 +109,7 @@ pub struct Region {
 pub struct Regions {
     pub ways: Ways,
     /// How much of each food source there can be in each chunk, of `most`: see `lie`.
-    fits: Vec<[f32; FOOD]>,
+    fits: Fits,
     pub all: Vec<Region>,
     /// Which region each chunk is part of for those that walk, and for those that swim.
     of_chunk: [Vec<u32>; 2],
@@ -216,18 +217,21 @@ fn spots_beside(ways: &Ways, swims: bool, (i, water): Spot) -> impl Iterator<Ite
     })
 }
 
-/// All that can be reached from each other, for those that walk or swim, if chunks that are `joined` count as connected.
-fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Vec<Vec<Spot>> {
+/// All that can be reached from each other, for those that walk or swim, if chunks that are `joined` count as connected. `see`
+/// gets one piece at a time, as all at once would take much memory.
+fn each_piece(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool, mut see: impl FnMut(&[Spot])) {
     // Which spots of each chunk, as bits.
     let mut seen = vec![0u8; (CHUNKS * CHUNKS) as usize];
-    let mut pieces = Vec::new();
+    let mut piece = Vec::new();
     for start in 0..seen.len() {
         for water in 0..spots(ways, swims, start) {
             if seen[start] >> water & 1 == 1 {
                 continue;
             }
             seen[start] |= 1 << water;
-            let (mut piece, mut next) = (vec![(start, water)], 0);
+            piece.clear();
+            piece.push((start, water));
+            let mut next = 0;
             while let Some(&spot) = piece.get(next) {
                 next += 1;
                 let mut reach = |to: Spot| {
@@ -244,10 +248,9 @@ fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Ve
                     there.for_each(|to| reach((to, 0)));
                 }
             }
-            pieces.push(piece);
+            see(&piece);
         }
     }
-    pieces
 }
 
 impl Regions {
@@ -275,8 +278,9 @@ impl Regions {
 
     /// Those of a new world that's like this.
     fn settled(seed: u32, survey: lie::Survey) -> Self {
-        let (fits, big) = (lie::fits(&survey), lie::big_waters(&survey));
-        let mut regions = Self::of(survey.ways, fits);
+        let big = lie::big_waters(&survey);
+        let (ways, fits) = lie::fits(survey);
+        let mut regions = Self::of(ways, fits);
         (regions.random, regions.seed) = (Random(seed.wrapping_mul(0x9E37_79B9)), seed);
         regions.frost = Arc::new(frost::Frost::of(seed, &regions.grows));
         let grows: Vec<f32> = regions.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect();
@@ -299,14 +303,14 @@ impl Regions {
     }
 
     /// Without any animals, where there can be this much of each food in each chunk, of `most`.
-    pub(crate) fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
+    fn of(ways: Ways, fits: Fits) -> Self {
         let mut regions = Self::empty(ways.clone(), fits);
         regions.split(ways);
         regions
     }
 
     /// Before it's split into regions.
-    fn empty(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
+    fn empty(ways: Ways, fits: Fits) -> Self {
         Self {
             ways,
             fits,
@@ -338,9 +342,10 @@ impl Regions {
         for swims in [false, true] {
             let mut of_chunk = vec![NONE; (CHUNKS * CHUNKS) as usize];
             let first = self.all.len();
-            for piece in pieces(&self.ways, swims, |a, b| square_of(a) == square_of(b)) {
+            let in_one_square = |a: usize, b: usize| square_of(a) == square_of(b);
+            each_piece(&self.ways, swims, in_one_square, |piece| {
                 let mut full = [0.0; FOOD];
-                for &(i, water) in &piece {
+                for &(i, water) in piece {
                     if water == 0 {
                         of_chunk[i] = self.all.len() as u32;
                     } else {
@@ -348,8 +353,9 @@ impl Regions {
                     }
                     // Waters in one chunk share what grows there.
                     let share = 1.0 / f32::from(spots(&self.ways, swims, i));
+                    let fits = self.fits.at(i);
                     for (food, full) in full.iter_mut().enumerate().filter(|(food, _)| FOODS[*food].2 == swims) {
-                        *full += self.fits[i][food] * most(food) * share;
+                        *full += fits[food] * most(food) * share;
                     }
                 }
                 // A chunk that has several of its waters is only one.
@@ -362,7 +368,7 @@ impl Regions {
                 let mut has = [0.0; ALL];
                 has[..FOOD].copy_from_slice(&full);
                 self.all.push(Region { square, size, full, has, ..Region::none(swims) });
-            }
+            });
             self.of_chunk[usize::from(swims)] = of_chunk;
             let mut borders: HashMap<(u32, u32), u32> = HashMap::default();
             for i in 0..(CHUNKS * CHUNKS) as usize {
@@ -946,7 +952,7 @@ pub(crate) fn regrows_in_a_year(z: f32) -> f32 {
 /// Good land everywhere, without animals. Tests share it, as it takes a while to split into regions.
 #[cfg(test)]
 pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =
-    std::sync::LazyLock::new(|| Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]));
+    std::sync::LazyLock::new(|| Regions::of(Ways::all_land(), Fits::by(|_| [1.0; FOOD])));
 
 #[cfg(test)]
 mod tests {
@@ -1061,7 +1067,7 @@ mod tests {
     #[test]
     fn those_that_hibernate_dont_go_elsewhere() {
         for (winter, goes) in [(false, true), (true, false)] {
-            let mut world = Regions::empty(Ways::all_land(), Vec::new());
+            let mut world = Regions::empty(Ways::all_land(), Fits::by(|_| [0.0; FOOD]));
             let (mut bare, mut rich) = (region(false), region(false));
             bare.has[..FOOD].fill(0.0);
             bare.set_count(BEAR, 50.0);
@@ -1127,7 +1133,7 @@ mod tests {
 
     #[test]
     fn animals_go_where_its_better_for_them_even_if_none_are_there() {
-        let mut world = Regions::empty(Ways::all_land(), Vec::new());
+        let mut world = Regions::empty(Ways::all_land(), Fits::by(|_| [0.0; FOOD]));
         let (mut bare, mut rich) = (region(false), region(false));
         bare.has[Food::Twigs as usize] *= 0.1;
         bare.set_count(HARE, 50.0);
@@ -1157,7 +1163,7 @@ mod tests {
     fn those_on_land_eat_fish_from_the_water_that_touches_it() {
         let mut ways = Ways::all_land();
         (5..10).for_each(|x| ways.set(ChunkPos { x, z: 5 }, false, true));
-        let mut world = Regions::of(ways, vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::of(ways, Fits::by(|_| [0.0; FOOD]));
         let (land, water) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 5, z: 5 });
         world.at(water, true).unwrap().set_count(PERCH, 100.0);
         world.at(land, false).unwrap().set_count(EAGLE, 10.0);
@@ -1199,7 +1205,7 @@ mod tests {
     fn birds_get_over_water_and_others_dont() {
         let mut ways = Ways::all_land();
         (0..CHUNKS).for_each(|z| ways.set(ChunkPos { x: SIDE, z }, false, true));
-        let mut world = Regions::of(ways, vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::of(ways, Fits::by(|_| [0.0; FOOD]));
         let here = world.at(ChunkPos { x: 0, z: 0 }, false).unwrap().clone();
         let there = world.of_chunk[0][index(SIDE + 1, 0)];
         let gets = |kind: usize| here.ways(kind).iter().any(|b| b.0 == there);
@@ -1215,7 +1221,7 @@ mod tests {
         (12..40).for_each(|x| ways.set(pos(x, 5), true, true));
         (50..58).for_each(|x| (2..12).for_each(|z| ways.set(pos(x, z), false, true)));
         let big = lie::joined_to(&ways, |i| i == index(3, 3));
-        let mut world = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
         world.all.iter_mut().for_each(|r| r.settle(1.0));
         world.keep_salmon_in(&big);
         let salmon = [5, 30, 55].map(|x| world.at(pos(x, 5), true).unwrap().count(SALMON));
@@ -1230,7 +1236,7 @@ mod tests {
         for x in (2..12).chain(50..60) {
             (2..12).for_each(|z| ways.set(pos(x, z), false, true));
         }
-        let mut world = Regions::of(ways.clone(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::of(ways.clone(), Fits::by(|_| [1.0; FOOD]));
         let [full, empty] = [pos(5, 5), pos(55, 5)];
         world.at(full, true).unwrap().set_count(PERCH, 4000.0);
         let after = |world: &mut Regions, days: usize| {
@@ -1255,8 +1261,8 @@ mod tests {
         let pos = |x: i32| ChunkPos { x, z: 5 };
         let mut ways = Ways::all_land();
         (2..12).for_each(|x| ways.see(pos(x), &river((x == 4).then_some(7))));
-        let mut fits = vec![[0.0; FOOD]; (CHUNKS * CHUNKS) as usize];
-        (2..12).for_each(|x| fits[index(x, 5)] = [1.0; FOOD]);
+        let mut fits = Fits::by(|_| [0.0; FOOD]);
+        (2..12).for_each(|x| fits.learn(index(x, 5), [1.0; FOOD]));
         let mut world = Regions::of(ways.clone(), fits);
         let part = |world: &mut Regions, x: i32| {
             let part = world.at(pos(x), true).unwrap();
