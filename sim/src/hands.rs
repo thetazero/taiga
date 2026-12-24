@@ -962,8 +962,14 @@ impl Sim {
             self.take_apart(at, size);
             (pos, block) = (at, size.block());
         }
-        let given: Vec<_> =
-            drops(block, pos, self.ticks).into_iter().map(|(item, count)| (item, Batch { rot: 0.0, count })).collect();
+        let mut given = drops(block, pos, self.ticks);
+        if block.combs().is_some()
+            && let Some(combs) = self.break_hive(pos).filter(|_| block.is_hive())
+        {
+            // More than it looks like.
+            given = out_of_combs(combs).into();
+        }
+        let given: Vec<_> = given.into_iter().map(|(item, count)| (item, Batch { rot: 0.0, count })).collect();
         self.spill(pos);
         // Over all of a door.
         let above = self.world.door_at(pos).map_or(pos, |other| pos.max(other)) + IVec3::Y;
@@ -976,9 +982,6 @@ impl Sim {
         if block.is_ice() {
             let count = self.world.mine_ice(pos).into();
             return vec![(ICE, Batch { rot: 0.0, count })];
-        }
-        if block.combs().is_some() {
-            self.break_hive(pos);
         }
         if block.is_small_bed() {
             self.lose_eggs(pos);

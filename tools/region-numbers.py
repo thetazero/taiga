@@ -6,8 +6,8 @@ Change the numbers here, never those there. To see what a change does: run this,
 
 A kind breaks even where how well it eats, times how much there is per chunk, is what one needs in a day: `dies` x `kcal` /
 `keeps`, and more in the cold: see `BURNS`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
-animals should live on it. Only for food that isn't really there, though: of grass, twigs, bark, berries and fungi, there's
-as much as the plants are worth that world generation puts there, see `sim/src/regions/lie.rs`.
+animals should live on it. Only for food that isn't really there, though: of grass, twigs, bark, berries, honey and fungi,
+there's as much as the plants and bees' nests are worth that world generation puts there, see `sim/src/regions/lie.rs`.
 """
 import re
 from pathlib import Path
@@ -116,7 +116,7 @@ KINDS = [
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Fungi": 8.2}
+COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 8.2}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and

@@ -11,6 +11,8 @@
 //! gives it back as it unloads, with what became of the plants meanwhile. So going back and forth neither makes food nor loses
 //! any, also if not all that its ground bears stands there.
 //!
+//! Honey is read like that too, from the nests of wild bees: see `bees::honey_by_chunk`.
+//!
 //! Food that isn't really there, like insects, has no plants to look at, so it's a number on loaded land too. How hungry
 //! animals are isn't read.
 
