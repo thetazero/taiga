@@ -81,9 +81,10 @@ impl Regions {
     /// This stands in a loaded chunk now, in kcal. `borne` is only asked for what the ground bears at first.
     pub(crate) fn read_chunk(&mut self, pos: ChunkPos, now: Foods, borne: impl FnOnce() -> Foods) {
         let i = index(pos.x, pos.z);
+        let mut fits = self.fits_at(i);
         let Some(sight) = self.sights.get_mut(&i) else { return };
         // Nothing that lives on bark gets to trees that aren't by water. By water, the numbers may have no trees and be wrong.
-        let by_water = self.fits.at(i)[Food::ShorePlants as usize] > 0.0;
+        let by_water = fits[Food::ShorePlants as usize] > 0.0;
         let is_out_of_reach = |food: usize| food == Food::Bark as usize && !by_water;
         let in_reach = |all: Foods| std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { all[food] });
         let borne: Foods = sight.plants.as_ref().map_or_else(|| in_reach(borne()), |plants| plants.borne);
@@ -94,14 +95,15 @@ impl Regions {
             Some(plants) => plants.now = now,
             none => {
                 *none = Some(Plants { borne, first: now, now });
-                let mut fits = self.fits.at(i);
                 for food in seen() {
                     let share = if sight.full[food] > 0.0 { Some(sight.taken[food] / sight.full[food]) } else { None };
                     sight.taken[food] = share.map_or(now[food], |share| share * borne[food]);
                     sight.full[food] = borne[food];
                     fits[food] = borne[food] / most(food);
                 }
-                self.fits.learn(i, fits);
+                if self.fits.learn(i, fits) {
+                    self.unsaved.insert(square_of(i) as u32);
+                }
             }
         }
     }
@@ -128,7 +130,7 @@ impl Regions {
     /// How much there is of each food on the land of a chunk, in kcal: what really stands there if it's loaded, or else its share
     /// of what's left in its region.
     pub(super) fn left_in(&self, i: usize) -> impl Fn(Food) -> f32 {
-        let (sight, fits) = (self.sights.get(&i), self.fits.at(i));
+        let (sight, fits) = (self.sights.get(&i), self.fits_at(i));
         move |food| match sight.filter(|_| food.is_seen()) {
             Some(sight) => sight.there(food as usize).1,
             None => fits[food as usize] * most(food as usize) * self.left(chunk(i), food).unwrap_or(0.0),

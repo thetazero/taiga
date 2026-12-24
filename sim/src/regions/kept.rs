@@ -1,6 +1,6 @@
-//! The numbers of a world that's being played, as they're saved. What follows from the seed isn't: how well things grow, and
-//! which regions there are. So each region is known by its first chunk, see `Regions::firsts`, and if the land was
-//! changed since, what was in it is in the one that has that chunk now.
+//! The numbers of a world that's being played, as they're saved. Which regions there are is in `squares`. Older saves don't
+//! have that. So each region is known by its first chunk, see `Regions::firsts`, and if the land was changed since, what was in
+//! it is in the one that has that chunk now.
 
 use super::herds::{Herd, is_in_herds};
 use super::kinds::{FOOD, FOODS, KINDS, Layer, layer_of};
@@ -11,7 +11,11 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// Which of some that have names each of those is that a save has.
-fn known<T>(saved: &[Cow<'static, str>], all: &[T], name: impl Fn(&T) -> &'static str) -> Vec<Option<usize>> {
+pub(super) fn known<T>(
+    saved: &[Cow<'static, str>],
+    all: &[T],
+    name: impl Fn(&T) -> &'static str,
+) -> Vec<Option<usize>> {
     saved.iter().map(|saved| all.iter().position(|a| name(a) == saved)).collect()
 }
 
@@ -100,6 +104,8 @@ impl Regions {
             real,
             next_tag: self.next_tag,
             steps: self.steps as u32,
+            mapped: true,
+            rules: self.fits.rules,
             ..SavedNumbers::default()
         }
     }
@@ -139,10 +145,14 @@ impl Regions {
             herd.from = herd.spot;
             self.herds.push(herd);
         }
+        // Those that aren't known were cut off another since, and that one has their animals.
+        // But an older save counted those in caves with the land over them, so all caves are as in a new world then.
+        let has_caves = saved.regions.iter().any(|r| r.cave);
+        let known = self.all.iter_mut().filter(|region| has_caves || region.layer != Layer::Caves);
+        known.for_each(|region| region.has[FOOD..].fill(0.0));
         for (at, _) in &regions {
             // Food that the save doesn't know of is as in a new world.
             foods.iter().flatten().for_each(|food| self.all[*at].has[*food] = 0.0);
-            self.all[*at].has[FOOD..].fill(0.0);
         }
         for saved in regions.chunk_by(|a, b| a.0 == b.0) {
             let region = &mut self.all[saved[0].0];
@@ -159,9 +169,8 @@ impl Regions {
                 region.set_count(kind, all);
             }
         }
-        // An older one counted those in caves with the land over them. All caves are as in a new world then, but for their part
-        // that's loaded: those there are real.
-        if !saved.regions.iter().any(|r| r.cave) {
+        // Those in the part of them that's loaded are real.
+        if !has_caves {
             let mut real: BTreeMap<usize, u32> = BTreeMap::new();
             let caves = saved.real.iter().filter_map(|&i| self.region_of(Layer::Caves, (i as usize, 0)));
             caves.for_each(|cave| *real.entry(cave).or_default() += 1);

@@ -54,7 +54,8 @@ impl Span {
 
 /// The part of a dark hole that's in one chunk.
 #[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
-pub(crate) struct Hole {
+#[serde(default)]
+pub struct Hole {
     /// How many blocks of floor it has.
     pub floor: u32,
     /// The cells on that, in the chunk.

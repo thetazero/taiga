@@ -4,7 +4,7 @@
 use super::kinds::{FOOD, Food, Goes, KINDS, Layer, layer_of};
 use super::reading::Sight;
 use super::real::swims;
-use super::{ALL, Region, Regions, SIDE, beside, herds, most, regrown, spots, spots_beside};
+use super::{ALL, Region, Regions, SIDE, beside, herds, regrown, spots, spots_beside};
 use crate::Flat;
 use crate::chunk::ChunkPos;
 use std::collections::BTreeMap;
@@ -19,7 +19,7 @@ const NEAREST: usize = 3;
 #[derive(Clone)]
 pub(super) struct Loaded {
     /// How many chunks it has.
-    size: u32,
+    pub(super) size: u32,
     /// How much of each food source there can be, and like `Region::has`, how much there is, and how many animals.
     pub(super) full: [f32; FOOD],
     pub(super) has: [f32; ALL],
@@ -79,16 +79,15 @@ impl Regions {
     }
 
     /// How much there can be of each food source in what a region has of a chunk.
-    fn grows_in(&self, region: usize, i: usize) -> [f32; FOOD] {
+    pub(super) fn grows_in(&self, region: usize, i: usize) -> [f32; FOOD] {
         let layer = self.all[region].layer;
         if layer == Layer::Caves {
             return self.grown_in_cave(region, i);
         }
-        let waters = if layer == Layer::Water { spots(&self.ways, true, i) } else { 1 };
+        let waters = spots(&self.ways, layer, i);
         let its = (0..waters).filter(|water| self.region_of(layer, (i, *water)) == Some(region)).count();
         let share = its as f32 / f32::from(waters.max(1));
-        let fits = self.fits.at(i);
-        std::array::from_fn(|f| if Food::ALL[f].layer() == layer { fits[f] * most(f) * share } else { 0.0 })
+        super::grows_on(&self.fits_at(i), layer, 1).map(|grows| grows * share)
     }
 
     /// So much is left of a food in the loaded part of a region, 0 to 1, as if all of it had just loaded like that.
@@ -177,10 +176,9 @@ impl Regions {
         real.sort_unstable();
         // Caves have none.
         for (i, layer) in real.into_iter().flat_map(|i| [(i, Layer::Land), (i, Layer::Water)]) {
-            let swims = layer == Layer::Water;
-            for spot in (0..spots(&self.ways, swims, i)).map(|water| (i, water)) {
+            for spot in (0..spots(&self.ways, layer, i)).map(|water| (i, water)) {
                 let Some(here) = self.region_of(layer, spot) else { continue };
-                for to in spots_beside(&self.ways, swims, spot) {
+                for to in spots_beside(&self.ways, layer, spot) {
                     let Some(there) = self.region_of(layer, to) else { continue };
                     let is_loaded = self.real.contains(&to.0);
                     if !is_loaded {

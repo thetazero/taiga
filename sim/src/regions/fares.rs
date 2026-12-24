@@ -32,6 +32,13 @@ impl Fares {
     pub(super) fn better(&self, kind: usize, from: Part, to: Part) -> Option<f32> {
         Some(self.all.get(&to)?.good[kind] - self.all.get(&from)?.good[kind])
     }
+
+    /// These regions changed.
+    pub(crate) fn forget(&mut self, regions: &[u32]) {
+        for &region in regions {
+            [false, true].iter().for_each(|is_loaded| _ = self.all.remove(&(region as usize, *is_loaded)));
+        }
+    }
 }
 
 impl Regions {

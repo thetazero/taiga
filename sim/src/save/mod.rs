@@ -70,7 +70,13 @@ pub struct Save {
     pub air: Vec<SavedAir>,
     pub weather: SavedWeather,
     pub cover: SavedCover,
+    /// A `SavedSquare` for each of the squares that regions are in, as `to_bytes` has it. There are none until those are set
+    /// up. See `regions::squares`.
+    pub squares: Squares,
 }
+
+/// By the number of the square.
+pub(crate) type Squares = BTreeMap<u32, Arc<[u8]>>;
 
 /// Whether this version of the game can load what was saved as that one.
 pub(crate) fn check_version(version: u32) -> Result<(), String> {
@@ -111,6 +117,8 @@ pub struct Snapshot {
     pub(crate) weather: SavedWeather,
     /// If it's time to save that again.
     pub(crate) cover: Option<SavedCover>,
+    /// The squares that changed.
+    pub(crate) squares: Squares,
 }
 
 impl Snapshot {
@@ -531,6 +539,7 @@ impl Sim {
             air: air.map(|(step, frame)| SavedAir { step, packed: frame.to_bytes() }).collect(),
             weather: world.saved_weather(),
             cover: SavedCover { until, numbers },
+            squares: self.populations.all_squares(shelf),
         }
     }
 
@@ -544,9 +553,11 @@ impl Sim {
         let air = self.world.skies.kept_mut().map(|kept| kept.take_unsaved(everything)).unwrap_or_default();
         let cover = self.world.covering.as_mut().and_then(|covering| covering.take_unsaved(everything));
         let cover = cover.map(|(until, numbers)| SavedCover { until, numbers });
+        let squares = self.populations.take_squares();
         let world = &self.world;
         let chunks = dirty.into_iter().filter_map(|pos| Some((settle_chunk(pos), world.parts(pos)?))).collect();
-        Snapshot { anew: false, rest: None, chunks, state: self.state(), air, weather: world.saved_weather(), cover }
+        let (state, weather) = (self.state(), world.saved_weather());
+        Snapshot { anew: false, rest: None, chunks, state, air, weather, cover, squares }
     }
 
     pub fn load(save: &Save, load_radius: i32) -> Result<Self, String> {
@@ -590,6 +601,7 @@ impl Sim {
         let mut unclear = Vec::new();
         sim.load_state(state, &mut unclear);
         sim.world.load_weather(save);
+        sim.populations.have_squares(save.squares.clone());
         sim.load_chunks(save, &mut unclear);
         sim.loaded();
         Ok((sim, unclear))

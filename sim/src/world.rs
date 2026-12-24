@@ -528,10 +528,13 @@ impl World {
             self.unhang(p, before, block);
             self.crush(p, before, block);
         }
-        let before = self.at(p);
-        if let Some(chunk) = self.chunk_mut(ChunkPos::of_block(p.x, p.z)) {
+        let (before, pos) = (self.at(p), ChunkPos::of_block(p.x, p.z));
+        if let Some(chunk) = self.chunk_mut(pos) {
             let (x, z) = in_chunk(p.x, p.z);
+            let was = chunk.get(x, p.y, z);
             chunk.set(x, p.y, z, block);
+            // Loaded or not.
+            self.chunks.note_change(pos, was, block);
         }
         if let Some(before) = before {
             self.match_reeds_top(p, before, block);

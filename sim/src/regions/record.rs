@@ -60,6 +60,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
         Survey::kept(&Land::new(seed), &Regions::unsaved(seed), |what| {
             println!("found the {what}, after {:.1} s", start.elapsed().as_secs_f32());
         }),
+        |_, _| (),
     );
     println!("{} regions, after {:.1} s", world.all.len(), start.elapsed().as_secs_f32());
     let start = Instant::now();
@@ -134,7 +135,7 @@ fn write_places(table: &mut Table, first: &str, world: &Regions) -> Result<()> {
     for (k, kind) in KINDS.iter().enumerate() {
         for region in world.all.iter().filter(|r| r.has_any(k)) {
             let (x, z) = (region.square % squares, region.square / squares);
-            writeln!(table, "{first}{},{x},{z},{:.0}", kind.name, region.count(k))?;
+            writeln!(table, "{first}{},{x},{z},{:.2}", kind.name, region.count(k))?;
         }
     }
     Ok(())
@@ -254,7 +255,7 @@ fn lake_of(world: &Regions, from: usize) -> Vec<usize> {
     let mut seen: std::collections::HashSet<_> = [(from, 0)].into();
     let mut next = 0;
     while next < lake.len() && lake.len() < LAKE.end {
-        for to in super::spots_beside(&world.ways, true, lake[next]) {
+        for to in super::spots_beside(&world.ways, Layer::Water, lake[next]) {
             if seen.insert(to) {
                 lake.push(to);
             }

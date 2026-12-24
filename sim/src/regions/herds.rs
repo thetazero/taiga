@@ -10,7 +10,7 @@
 //! Routes drift at random. Herds that get too big split, and small ones that meet become one.
 
 use super::kinds::{DEER, Food, GOOSE, layer_of};
-use super::{CHUNKS, KINDS, Regions, SIDE, YEAR_DAYS, chunk, index, warmth};
+use super::{CHUNKS, KINDS, NONE_LEFT, Regions, SIDE, YEAR_DAYS, chunk, index, warmth};
 use crate::Flat;
 use crate::chunk::SIZE;
 use crate::hash::HashMap;
@@ -239,12 +239,10 @@ impl Regions {
         self.herds.iter_mut().for_each(|h| h.here = real.get(&h.tag).copied().unwrap_or(0));
     }
 
-    /// One of those in a region is gone from its herd, the biggest there, which is returned.
-    pub(super) fn lose_from_herd(&mut self, kind: usize, at: usize) -> Option<u32> {
-        let here = |h: &&mut Herd| (h.kind, h.at()) == (kind, at) && h.size >= 1.0;
-        let herd = self.herds.iter_mut().filter(here).max_by(|a, b| a.size.total_cmp(&b.size))?;
-        herd.size -= 1.0;
-        Some(herd.tag)
+    /// The biggest herd in a region.
+    pub(super) fn biggest_herd(&self, kind: usize, at: usize) -> Option<usize> {
+        let here = |h: &usize| (self.herds[*h].kind, self.herds[*h].at()) == (kind, at) && self.herds[*h].size > 0.0;
+        (0..self.herds.len()).filter(here).max_by(|a, b| self.herds[*a].size.total_cmp(&self.herds[*b].size))
     }
 
     /// One is back with its herd, wherever that is, which is returned. If there's none like that, it's with one that's here,
@@ -299,8 +297,8 @@ impl Regions {
         route
     }
 
-    /// Once a day has passed: herds get as big as what's left of their kind where they are, and move on.
-    pub(super) fn move_herds(&mut self) {
+    /// Herds get as big as what's left of their kind where they are.
+    pub(super) fn size_herds(&mut self) {
         let mut were: HashMap<(usize, usize), f32> = HashMap::default();
         self.herds.iter().for_each(|h| *were.entry((h.kind, h.at())).or_default() += h.size);
         for herd in &mut self.herds {
@@ -309,6 +307,11 @@ impl Regions {
                 herd.size *= self.all[herd.at()].count(herd.kind) / were;
             }
         }
+    }
+
+    /// Once a day has passed: herds are as big as what's left of them, and move on.
+    pub(super) fn move_herds(&mut self) {
+        self.size_herds();
         let day = self.day % YEAR_DAYS;
         for i in 0..self.herds.len() {
             let kind = self.herds[i].kind;
@@ -381,7 +384,7 @@ impl Regions {
         for i in 0..self.herds.len() {
             for j in 0..i {
                 let (a, b) = (&self.herds[i], &self.herds[j]);
-                let few = 1.0..habits(a.kind).merges;
+                let few = NONE_LEFT..habits(a.kind).merges;
                 let real = a.here + b.here > 0;
                 if !real && (a.kind, a.at()) == (b.kind, b.at()) && few.contains(&a.size) && few.contains(&b.size) {
                     // The bigger one leads.
@@ -392,10 +395,10 @@ impl Regions {
         }
     }
 
-    /// Those that are left are the deer or geese where they are. Less than one is none, unless
-    /// others of it are real.
+    /// Those that are left are the deer or geese where they are. Herds that hardly have any left are gone, unless others of
+    /// them are real.
     pub(super) fn count_herds(&mut self) {
-        self.herds.retain(|h| h.size >= 1.0 || h.here > 0);
+        self.herds.retain(|h| h.size >= NONE_LEFT || h.here > 0);
         self.all.iter_mut().for_each(|r| ALL_HABITS.iter().for_each(|h| r.set_count(h.kind, 0.0)));
         for herd in &self.herds {
             let here = &mut self.all[herd.at()];
@@ -404,10 +407,10 @@ impl Regions {
     }
 
     /// The regions aren't the same anymore: `now` is what each became, if there's anything left of it.
-    pub(super) fn keep_herds(&mut self, now: &[Option<u32>]) {
+    pub(super) fn keep_herds(&mut self, now: impl Fn(u32) -> Option<u32>) {
         for i in 0..self.herds.len() {
             let herd = &self.herds[i];
-            let stays = |r: &u32| now[*r as usize];
+            let stays = |r: &u32| now(*r);
             // Where it is, or else the nearest place on its route that's still there.
             let near = (0..herd.route.len()).filter(|&at| stays(&herd.route[at]).is_some());
             let Some(at) = near.min_by_key(|at| at.abs_diff(herd.along)) else {
