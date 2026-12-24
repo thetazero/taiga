@@ -123,7 +123,7 @@ pub(crate) struct Waters {
     count: u8,
     /// Which one is in each column at each of `SIDES`, and what it's like there.
     edges: [Vec<Option<(u8, Wet)>>; 4],
-    /// If there are several, which one is in each column.
+    /// Which one is in each column.
     columns: Vec<Option<u8>>,
 }
 
@@ -170,12 +170,9 @@ impl Waters {
                 }
             }
         }
-        let mut columns = Vec::new();
-        if found.len() > 1 {
-            columns = vec![None; wet.len()];
-            for (i, water) in found.iter().enumerate() {
-                water.iter().for_each(|&(x, z)| columns[at(x, z)] = Some(i as u8));
-            }
+        let mut columns = vec![None; wet.len()];
+        for (i, water) in found.iter().enumerate() {
+            water.iter().for_each(|&(x, z)| columns[at(x, z)] = Some(i as u8));
         }
         (!found.is_empty()).then_some(Self { count: found.len() as u8, edges, columns })
     }
@@ -210,8 +207,7 @@ impl Waters {
             *edge.get_mut(usize::from(along))? = (water < saved.count).then_some((water, Wet { bottom, top, open }));
         }
         let columns: Vec<_> = saved.columns.iter().map(|&water| (water < saved.count).then_some(water)).collect();
-        let is_right = (1..=MOST).contains(&saved.count.into())
-            && columns.len() == if saved.count > 1 { (SIZE * SIZE) as usize } else { 0 };
+        let is_right = (1..=MOST).contains(&saved.count.into()) && columns.len() == (SIZE * SIZE) as usize;
         is_right.then_some(Self { count: saved.count, edges, columns })
     }
 
@@ -368,9 +364,9 @@ impl Ways {
     pub(crate) fn were(&self, pos: ChunkPos, was: &Was, water: u8) -> u8 {
         let now = self.waters.get(&(index(pos) as u32));
         match now.zip(was.known.as_ref()) {
-            Some((now, was)) if now.count > 1 && was.count > 1 => now.were(was, water),
-            // One is wherever the others are.
-            _ => ((1u16 << was.waters) - 1) as u8,
+            Some((now, was)) => now.were(was, water),
+            // It's only known that there was some, but not where.
+            None => ((1u16 << was.waters) - 1) as u8,
         }
     }
 

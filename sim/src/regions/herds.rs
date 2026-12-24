@@ -299,8 +299,8 @@ impl Regions {
         route
     }
 
-    /// Once a day has passed: herds get as big as what's left of their kind where they are, and move on.
-    pub(super) fn move_herds(&mut self) {
+    /// Herds get as big as what's left of their kind where they are.
+    pub(super) fn size_herds(&mut self) {
         let mut were: HashMap<(usize, usize), f32> = HashMap::default();
         self.herds.iter().for_each(|h| *were.entry((h.kind, h.at())).or_default() += h.size);
         for herd in &mut self.herds {
@@ -309,6 +309,11 @@ impl Regions {
                 herd.size *= self.all[herd.at()].count(herd.kind) / were;
             }
         }
+    }
+
+    /// Once a day has passed: herds are as big as what's left of them, and move on.
+    pub(super) fn move_herds(&mut self) {
+        self.size_herds();
         let day = self.day % YEAR_DAYS;
         for i in 0..self.herds.len() {
             let kind = self.herds[i].kind;

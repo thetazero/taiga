@@ -189,12 +189,17 @@ pub(super) struct Fits {
     pub rules: u64,
 }
 
-/// See `Fits::rules`. It goes by what some chunks are like, and by the survey's sample.
-fn rules(sample: &Sample, guess: &dyn Fn(usize, bool) -> [f32; FOOD]) -> u64 {
-    const LOOKS: usize = 2000;
+/// Some chunks from all over the world: one in each column of them.
+fn some_chunks() -> impl Iterator<Item = usize> {
+    (0..CHUNKS as usize).map(|n| n * (CHUNKS as usize - 1))
+}
+
+/// See `Fits::rules`. It goes by what some chunks are like, among them the `caves`, and by the survey's sample.
+fn rules(sample: &Sample, caves: &[usize], guess: &dyn Fn(usize, bool) -> [f32; FOOD]) -> u64 {
     let mut all: Vec<u8> = [&sample.columns, &sample.caves].into_iter().flat_map(|text| text.bytes()).collect();
-    for i in (0..LOOKS).map(|n| n * ((CHUNKS * CHUNKS) as usize / LOOKS)) {
-        let fits = guess(i, i % 2 == 0);
+    let places = some_chunks().chain(caves.iter().copied());
+    for (i, by_water) in places.flat_map(|i| [(i, false), (i, true)]) {
+        let fits = guess(i, by_water);
         let full = (0..FOOD).map(|food| fits[food] * most(food));
         all.extend(full.chain(all_likes(&fits)).flat_map(f32::to_le_bytes));
     }
@@ -227,6 +232,10 @@ impl Fits {
         before.is_none_or(|before| seen().any(|food| before[food] != fits[food]))
     }
 
+    pub fn forget(&mut self) {
+        self.known.clear();
+    }
+
     /// What was learned of a chunk.
     pub fn known(&self, i: usize) -> Option<&[f32; FOOD]> {
         self.known.get(&i)
@@ -246,6 +255,9 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
         }
     });
     let mut caves: HashMap<usize, (f32, f32)> = HashMap::default();
+    let mut some_caves: Vec<_> = all_caves.iter().map(|cave| cave.0 as usize).collect();
+    some_caves.sort_unstable();
+    some_caves.truncate(200);
     for (i, fungi) in all_caves {
         let (count, kcal) = caves.entry(i as usize).or_default();
         (*count, *kcal) = (*count + 1.0, *kcal + fungi);
@@ -283,7 +295,7 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
             Food::Shrimp => 1.0,
         })
     };
-    let rules = rules(&sample, &guess);
+    let rules = rules(&sample, &some_caves, &guess);
     (ways, Fits { guess: Arc::new(guess), known: HashMap::default(), rules })
 }
 

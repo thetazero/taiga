@@ -162,6 +162,10 @@ impl Regions {
             if !swims && was.iter().all(|(&i, was)| was.walk == self.ways.can_walk(chunk(i))) {
                 continue;
             }
+            if !swims {
+                // What was born or died since the day began is only in the regions, and those are counted again.
+                self.size_herds();
+            }
             let near: BTreeSet<u32> = self.in_layer(square, swims).flat_map(|r| self.around_it(r)).collect();
             let became = self.split_layer(square, swims, was);
             self.find_borders_of(square, swims, near, &became);
@@ -466,6 +470,8 @@ mod tests {
     use super::super::kinds::{DEER, Food, PERCH};
     use super::super::{GOOD_LAND, index};
     use super::*;
+    use crate::Block;
+    use crate::chunk::all_columns;
     use crate::regions::lie::Fits;
     use crate::ways::tests::{lake, river};
     use std::sync::LazyLock;
@@ -615,6 +621,46 @@ mod tests {
         let herd = &world.herds[0];
         assert_eq!((herd.size, world.count(DEER)), (50.0, 50.0));
         assert_eq!(world.region_of(false, (herd.spot, 0)), Some(herd.at()));
+    }
+
+    #[test]
+    fn a_herd_that_lost_some_today_does_not_get_them_back_when_land_changes_elsewhere() {
+        let mut world = GOOD_LAND.clone();
+        world.add_herd(DEER, 0, 50.0);
+        world.count_herds();
+        world.all[0].set_count(DEER, 46.0);
+        world.see(pos(500, 500), &lake(0));
+        assert_eq!((world.count(DEER), world.herds[0].size), (46.0, 46.0));
+    }
+
+    #[test]
+    fn fish_do_not_get_past_a_dam_that_is_made_wider_nor_into_a_new_pond() {
+        // Water in these columns of a chunk, from west to east.
+        let wet = |columns: &[std::ops::Range<i32>]| {
+            let mut chunk = lake(0);
+            for (x, z) in all_columns().filter(|(x, _)| !columns.iter().any(|some| some.contains(x))) {
+                (1..5).for_each(|y| chunk.set(x, y, z, Block::Mud));
+            }
+            chunk
+        };
+        let (both, west, east) = (wet(&[0..7, 9..16]), wet(&[0..7]), wet(&[9..16]));
+        let mut ways = Ways::all_land();
+        [(4, &lake(0)), (5, &both), (6, &lake(0))].iter().for_each(|(x, chunk)| ways.see(pos(*x, 5), chunk));
+        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
+        let count = |world: &Regions, x: i32| world.all[world.of_chunk[1][index(x, 5)] as usize].count(PERCH);
+        // Only of loaded chunks is it known where exactly the water is.
+        world.load(pos(5, 5), |_| false);
+        world.see(pos(5, 5), &both);
+        world.at(pos(6, 5), true).unwrap().set_count(PERCH, 40.0);
+        world.see(pos(5, 5), &west);
+        assert_eq!([4, 6].map(|x| count(&world, x)), [0.0, 40.0], "the pond in the east is smaller now");
+        // It's dug again, with nothing of the lake in the west in it. That's without the chunk beside it.
+        world.see(pos(6, 5), &Chunk::default());
+        world.at(pos(4, 5), true).unwrap().set_count(PERCH, 30.0);
+        world.see(pos(5, 5), &both);
+        assert_eq!((count(&world, 4), world.count(PERCH)), (30.0, 30.0));
+        world.see(pos(5, 5), &east);
+        assert_eq!(count(&world, 4), 30.0);
     }
 
     #[test]

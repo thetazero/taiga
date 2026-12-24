@@ -71,21 +71,65 @@ const USUAL: f32 = 0.5;
 /// How many geese come together, at most.
 const FLOCK: usize = 15;
 
-/// Chunks, each only once, in the order that they came in.
+/// How many of those are read from the world's file at a time, at most. Few stay in memory that nobody sees.
+const READS: usize = 16;
+
+/// Chunks, each only once, in the order that they came in, and those of them that are being read from the world's file.
 #[derive(Default)]
-struct Looks(VecDeque<ChunkPos>, HashSet<ChunkPos>);
+struct Looks {
+    next: VecDeque<ChunkPos>,
+    coming: Vec<ChunkPos>,
+    all: HashSet<ChunkPos>,
+}
 
 impl Looks {
     fn add(&mut self, pos: ChunkPos) {
-        if self.1.insert(pos) {
-            self.0.push_back(pos);
+        if self.all.insert(pos) {
+            self.next.push_back(pos);
         }
     }
 
-    fn next(&mut self) -> Option<ChunkPos> {
-        let pos = self.0.pop_front()?;
-        self.1.remove(&pos);
-        Some(pos)
+    /// Up to so many that can be looked at now. `known` gives one if it's in memory, and `bring` has it read, and tells whether
+    /// that's done, or there's no such chunk. Those that were read come first, before they're let go of again.
+    fn take<T, C>(
+        &mut self,
+        most: usize,
+        from: &mut C,
+        known: impl Fn(&C, ChunkPos) -> Option<T>,
+        bring: impl Fn(&mut C, ChunkPos) -> bool,
+    ) -> Vec<(ChunkPos, T)> {
+        let mut found = Vec::new();
+        for pos in std::mem::take(&mut self.coming) {
+            let chunk = if found.len() < most { known(from, pos) } else { None };
+            if let Some(chunk) = chunk {
+                self.all.remove(&pos);
+                found.push((pos, chunk));
+            } else if found.len() >= most || !bring(from, pos) {
+                self.coming.push(pos);
+            } else {
+                self.all.remove(&pos);
+            }
+        }
+        for _ in found.len()..most {
+            if self.coming.len() >= READS {
+                break;
+            }
+            let Some(pos) = self.next.pop_front() else { break };
+            if let Some(chunk) = known(from, pos) {
+                self.all.remove(&pos);
+                found.push((pos, chunk));
+            } else if bring(from, pos) {
+                self.all.remove(&pos);
+            } else {
+                self.coming.push(pos);
+            }
+        }
+        found
+    }
+
+    /// All that are left, to save them.
+    fn left(&self) -> impl Iterator<Item = ChunkPos> {
+        self.coming.iter().chain(&self.next).copied()
     }
 }
 
@@ -216,16 +260,9 @@ impl Populations {
         // What passes in a step is for the regions as they were when it was begun. What just loaded is to be real first.
         let is_ready = self.step.is_none() && self.changed.is_empty();
         let Some(regions) = self.regions.as_mut().filter(|_| is_ready) else { return };
-        let mut later = Vec::new();
-        for pos in std::iter::from_fn(|| self.looks.next()).take(LOOKS) {
-            if let Some(chunk) = chunks.known(&pos) {
-                self.fares.forget(&regions.see(pos, &chunk));
-            } else if !chunks.bring(pos) {
-                // It's being read from the world's file.
-                later.push(pos);
-            }
+        for (pos, chunk) in self.looks.take(LOOKS, chunks, |chunks, pos| chunks.known(&pos), ChunkManager::bring) {
+            self.fares.forget(&regions.see(pos, &chunk));
         }
-        later.into_iter().for_each(|pos| self.looks.add(pos));
     }
 
     /// One is only a number from now on.
@@ -437,11 +474,9 @@ impl Sim {
         };
         let leaving = self.animals.flocks.iter().filter(|flock| flock.lives_here).flat_map(|flock| &flock.geese);
         // Tools save without any ticks, so what they changed may not have been told yet.
-        let untold = self.world.chunks.untold().filter(|pos| !looks.1.contains(pos));
+        let untold = self.world.chunks.untold().filter(|pos| !looks.all.contains(pos));
         numbers.looks = looks
-            .0
-            .iter()
-            .copied()
+            .left()
             .chain(untold)
             .map(|pos| (pos.z.rem_euclid(CHUNKS) * CHUNKS + pos.x.rem_euclid(CHUNKS)) as u32)
             .collect();
@@ -747,6 +782,31 @@ mod tests {
     }
 
     #[test]
+    fn many_chunks_that_were_let_go_of_are_each_read_once() {
+        let mut looks = Looks::default();
+        (0..300).for_each(|x| looks.add(ChunkPos::new(x, 0)));
+        // What was asked for is there a few ticks later, and only the last 20 of those stay in memory.
+        let mut file: (Vec<(ChunkPos, u32)>, u32) = Default::default();
+        let mut seen = Vec::new();
+        for tick in 0..2000 {
+            file.1 = tick;
+            let known = |file: &(Vec<_>, u32), pos| {
+                file.0.iter().rev().take(20).find(|(p, since)| *p == pos && since + 5 < file.1).map(|_| ())
+            };
+            let bring = |file: &mut (Vec<(ChunkPos, u32)>, u32), pos| {
+                if !file.0.iter().rev().take(20).any(|(p, _)| *p == pos) {
+                    file.0.push((pos, file.1));
+                }
+                // There's no such chunk.
+                pos.x == 7
+            };
+            seen.extend(looks.take(4, &mut file, known, bring));
+        }
+        assert_eq!((seen.len(), file.0.len()), (299, 300));
+        assert!(looks.left().next().is_none() && looks.all.is_empty());
+    }
+
+    #[test]
     fn what_changed_is_looked_at_after_reopening_if_there_was_no_time_before() {
         let mut sim = crate::made::sim(1, 3);
         let far = ChunkPos::containing(sim.player.pos).x + 20;
@@ -763,7 +823,7 @@ mod tests {
         assert_eq!(saved.looks.len(), 1);
         let mut again = Populations::new(sim.world.land.clone());
         again.restore(Some(saved));
-        assert_eq!(again.looks.next(), Some(far));
+        assert!(again.looks.left().eq([far]));
         // Nothing is made up of what's still to be told.
         sim.tell_of_chunks();
         assert_eq!(sim.saved_numbers().unwrap().looks.len(), 1);

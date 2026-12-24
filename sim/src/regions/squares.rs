@@ -66,7 +66,9 @@ impl Regions {
                 }
             }
         } else {
-            // It was saved by a game that had others, or in which more or less grew.
+            // It was saved by a game that had others, or in which more or less grew. What was learned of chunks was for that,
+            // until they're loaded again.
+            world.fits.forget();
             world.count_real();
             world.measure_all();
             world.unsaved.extend(0..SQUARES as u32);
@@ -332,6 +334,8 @@ mod tests {
         let new = again(&numbers);
         assert!((full(&new) / before - 0.5).abs() < 1e-3);
         assert_eq!(new.unsaved.len(), SQUARES);
+        // Nor does it go by what was learned where someone was.
+        assert!((0..8).all(|x| new.fits_at(index(x, 5)) == [0.5; FOOD]));
     }
 
     #[test]

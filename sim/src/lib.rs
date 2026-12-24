@@ -263,8 +263,7 @@ pub struct Sim {
     pub animals: Animals,
     /// What players call tame ones, by their `Life::id`.
     pub(crate) names: BTreeMap<u32, String>,
-    /// Where animals can go, in all of the world.
-    /// How many of them there are in all of it.
+    /// How many animals there are in all of the world, and where they can go.
     pub populations: Populations,
     /// Ice that dragons threw, while it flies.
     pub bolts: Vec<dragons::Bolt>,

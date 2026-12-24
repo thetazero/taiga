@@ -310,7 +310,7 @@ saved! {
         regions: Vec<SavedPiece>,
         fits: Vec<SavedFits>,
     }
-    /// The waters in a chunk. If there are several, `columns` is which one is in each, or else 255.
+    /// The waters in a chunk. `columns` is which one is in each, or 255 where there's none.
     SavedWaters { place: u16, count: u8, edges: Vec<SavedEdge>, columns: Vec<u8>, }
     /// Which water is in a column at a side of a chunk, and from where to where that is.
     SavedEdge { side: u8, along: u8, water: u8, bottom: u16, top: u16, open: bool, }
