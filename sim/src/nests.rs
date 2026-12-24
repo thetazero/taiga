@@ -957,6 +957,8 @@ mod tests {
         // By kind, then without and with a place: how often a bird was looked at, eggs laid, and chicks.
         let mut counts = [[[0; 3]; 2]; 2];
         let mut laid: HashMap<u32, (usize, bool)> = HashMap::default();
+        // Who had a nest with a place already.
+        let mut settled: HashSet<u32> = HashSet::default();
         let steps = (number_of("DAYS", 0.5) * DAY * f64::from(crate::TICK_RATE)) as u32;
         for step in 0..steps {
             sim.vitals = Default::default();
@@ -969,7 +971,9 @@ mod tests {
                 let nest = nests.iter().find(|n| n.mother == id);
                 let eggs = nest.map_or(0, |n| n.eggs.len());
                 let others = || places.iter().copied().filter(|p| nest.and_then(|n| n.place) != Some(*p));
-                let is_with = || has_place(&sim, bird.kind, bird.pos.xz(), &others().collect::<Vec<_>>());
+                let is_with = || {
+                    settled.contains(&id) || has_place(&sim, bird.kind, bird.pos.xz(), &others().collect::<Vec<_>>())
+                };
                 let before = laid.get(&id).copied();
                 if eggs > before.map_or(0, |b| b.0) {
                     let with = before.filter(|b| b.0 > 0).map_or_else(is_with, |b| b.1);
@@ -982,6 +986,7 @@ mod tests {
                     counts[kind][usize::from(is_with())][0] += 1;
                 }
             }
+            settled = nests.iter().filter(|n| n.place.is_some()).map(|n| n.mother).collect();
             for chick in sim.animals.all.iter().filter(|a| !birds.contains(&a.life.id) && a.life.mother > 0) {
                 if let (Some(kind), Some((_, with))) = (of(chick.kind), laid.get(&chick.life.mother)) {
                     counts[kind][usize::from(*with)][2] += 1;
