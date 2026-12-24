@@ -438,8 +438,13 @@ const IN_CAVES: Species = Species { stands: -120.0, fakes: TURN_UP, ..USUAL };
 
 const BAT: Species = Species { eats: &[Food::Gnats], young: Young { every: 3.0, ..BORN }, lives: 12.0, ..IN_CAVES };
 
-const BEETLE: Species =
-    Species { eats: &[Food::Fungi], efficiency: 0.046, endures: 30.0, young: Young { every: 11.0, ..BORN }, ..IN_CAVES };
+const BEETLE: Species = Species {
+    eats: &[Food::Fungi],
+    efficiency: 0.046,
+    endures: 30.0,
+    young: Young { every: 11.0, ..BORN },
+    ..IN_CAVES
+};
 
 const SALAMANDER: Species = Species {
     // A bat only when it gets hold of one that hangs low.
