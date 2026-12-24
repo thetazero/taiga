@@ -60,6 +60,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
         Survey::kept(&Land::new(seed), &Regions::unsaved(seed), |what| {
             println!("found the {what}, after {:.1} s", start.elapsed().as_secs_f32());
         }),
+        |_| (),
     );
     println!("{} regions, after {:.1} s", world.all.len(), start.elapsed().as_secs_f32());
     let start = Instant::now();

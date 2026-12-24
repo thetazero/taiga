@@ -299,8 +299,8 @@ impl Regions {
         route
     }
 
-    /// Once a day has passed: herds get as big as what's left of their kind where they are, and move on.
-    pub(super) fn move_herds(&mut self) {
+    /// Herds get as big as what's left of their kind where they are.
+    pub(super) fn size_herds(&mut self) {
         let mut were: HashMap<(usize, usize), f32> = HashMap::default();
         self.herds.iter().for_each(|h| *were.entry((h.kind, h.at())).or_default() += h.size);
         for herd in &mut self.herds {
@@ -309,6 +309,11 @@ impl Regions {
                 herd.size *= self.all[herd.at()].count(herd.kind) / were;
             }
         }
+    }
+
+    /// Once a day has passed: herds are as big as what's left of them, and move on.
+    pub(super) fn move_herds(&mut self) {
+        self.size_herds();
         let day = self.day % YEAR_DAYS;
         for i in 0..self.herds.len() {
             let kind = self.herds[i].kind;
@@ -404,10 +409,10 @@ impl Regions {
     }
 
     /// The regions aren't the same anymore: `now` is what each became, if there's anything left of it.
-    pub(super) fn keep_herds(&mut self, now: &[Option<u32>]) {
+    pub(super) fn keep_herds(&mut self, now: impl Fn(u32) -> Option<u32>) {
         for i in 0..self.herds.len() {
             let herd = &self.herds[i];
-            let stays = |r: &u32| now[*r as usize];
+            let stays = |r: &u32| now(*r);
             // Where it is, or else the nearest place on its route that's still there.
             let near = (0..herd.route.len()).filter(|&at| stays(&herd.route[at]).is_some());
             let Some(at) = near.min_by_key(|at| at.abs_diff(herd.along)) else {

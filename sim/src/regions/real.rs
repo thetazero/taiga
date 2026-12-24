@@ -130,18 +130,18 @@ fn likes(kind: usize, fits: &[f32; FOOD]) -> f32 {
     prey.map(|h| likes(h.0, fits)).fold(eats, f32::max).max(PASSING)
 }
 
-fn all_likes(fits: &[f32; FOOD]) -> [f32; KINDS.len()] {
+pub(super) fn all_likes(fits: &[f32; FOOD]) -> [f32; KINDS.len()] {
     std::array::from_fn(|kind| likes(kind, fits))
 }
 
 impl Regions {
     /// See `likes`.
     fn likes(&self, kind: usize, i: usize) -> f32 {
-        likes(kind, &self.fits.at(i))
+        likes(kind, &self.fits_at(i))
     }
 
     fn all_likes(&self, i: usize) -> [f32; KINDS.len()] {
-        all_likes(&self.fits.at(i))
+        all_likes(&self.fits_at(i))
     }
 
     /// The regions that a kind can be in in a chunk. There are several if waters in it are apart.
@@ -164,6 +164,13 @@ impl Regions {
     /// Whether one of a kind could get from one place in a chunk to another: fish don't cross a dam.
     pub fn is_same_water(&self, kind: Kind, a: Flat, b: Flat) -> bool {
         number(kind).is_none_or(|kind| !swims(kind) || self.region_here(kind, a) == self.region_here(kind, b))
+    }
+
+    /// How many of a kind there are, as numbers, in the region that one would be in at a place.
+    #[cfg(test)]
+    pub(crate) fn count_at(&self, kind: Kind, at: Flat) -> Option<f32> {
+        let kind = number(kind)?;
+        Some(self.all[self.region_here(kind, at)?].count(kind))
     }
 
     /// Whether what's in a chunk is real.
@@ -198,17 +205,17 @@ impl Regions {
             (region.room, region.real) = ([0.0; KINDS.len()], 0);
         }
         let mut firsts = vec![super::NONE; self.all.len()];
-        let mut last = self.fits.at(0);
+        let mut last = self.fits_at(0);
         let mut likes = all_likes(&last);
         for i in 0..(CHUNKS * CHUNKS) as usize {
             let land = self.region_of(false, (i, 0)).map(|region| (region, 0));
             let waters = (0..MOST as u8).map_while(|water| Some((self.region_of(true, (i, water))?, water)));
             for (region, water) in waters.chain(land) {
                 let first = &mut firsts[region];
-                *first = (*first).min(i as u32 + u32::from(water) * (CHUNKS * CHUNKS) as u32);
+                *first = (*first).min(super::first_of(i, water));
             }
             // Often the same grows there as in the one before.
-            let fits = self.fits.at(i);
+            let fits = self.fits_at(i);
             if fits != last {
                 (last, likes) = (fits, all_likes(&fits));
             }
@@ -538,9 +545,11 @@ mod tests {
             all[food as usize] = fits;
             all
         };
-        let mut fits = Fits::by(|_| [0.25; FOOD]);
-        fits.learn(1, with(Food::Berries, 2.0));
-        fits.learn(2, with(Food::Roots, 0.5));
+        let fits = Fits::by(move |i| match i {
+            1 => with(Food::Berries, 2.0),
+            2 => with(Food::Roots, 0.5),
+            _ => [0.25; FOOD],
+        });
         let world = Regions::of(crate::ways::Ways::all_land(), fits);
         let likes = |i: usize| world.likes(RAT, i) / world.likes(RAT, 0);
         assert!(likes(1) < 1.1 && (likes(2) - 2.0).abs() < 0.01, "{} {}", likes(1), likes(2));

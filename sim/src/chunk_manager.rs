@@ -7,7 +7,7 @@
 //!
 //! So it also knows all that happens to them, and those who need to know are told: see `ChunkEvent`. Nobody is told in the
 //! middle of it, but once per tick, when what's loaded is as it should be again. To be told, be a `ChunkListener`, and be
-//! among those in `Sim::tell_of_chunks`.
+//! told in `Sim::tell_of_chunks`.
 //!
 //! Those that are only seen from afar are generated too, once there's nothing nearer to do: see `see_far`. They aren't loaded.
 //!
@@ -76,6 +76,21 @@ pub enum ChunkEvent {
         /// Whether it's in memory.
         kept: bool,
     },
+    /// A block in it became another in a way that may matter to where animals can go: see `ways::matters`. It may not be
+    /// loaded.
+    Changed(ChunkPos),
+}
+
+impl ChunkEvent {
+    /// The chunk that's to be looked at again after this, for where animals can go.
+    pub(crate) fn looks_new(&self) -> Option<ChunkPos> {
+        match self {
+            Self::Loaded(pos) | Self::Changed(pos) | Self::Generated { pos, .. } | Self::Evicted { pos, .. } => {
+                Some(*pos)
+            }
+            Self::Noted { .. } => None,
+        }
+    }
 }
 
 pub trait ChunkListener {
@@ -87,7 +102,7 @@ pub trait ChunkListener {
 pub(crate) fn gone(events: &[ChunkEvent]) -> impl Iterator<Item = (ChunkPos, bool)> {
     events.iter().filter_map(|event| match *event {
         ChunkEvent::Evicted { pos, kept, .. } | ChunkEvent::Noted { pos, kept } => Some((pos, kept)),
-        ChunkEvent::Generated { .. } | ChunkEvent::Loaded(_) => None,
+        ChunkEvent::Generated { .. } | ChunkEvent::Loaded(_) | ChunkEvent::Changed(_) => None,
     })
 }
 
@@ -359,6 +374,8 @@ pub struct ChunkManager {
     told_world: usize,
     /// Chunks that weren't loaded when something about them was noted, since that was last told.
     noted: HashSet<ChunkPos>,
+    /// Chunks that `ChunkEvent::Changed` is yet to be told of.
+    changed: HashSet<ChunkPos>,
 }
 
 impl ChunkManager {
@@ -427,6 +444,7 @@ impl ChunkManager {
             events: Vec::new(),
             told_world: 0,
             noted: HashSet::default(),
+            changed: HashSet::default(),
         };
         (manager, asked, does)
     }
@@ -521,6 +539,13 @@ impl ChunkManager {
             self.dirty.insert(*pos);
         }
         Some(Arc::make_mut(chunk))
+    }
+
+    /// One of its blocks was changed.
+    pub(crate) fn note_change(&mut self, pos: ChunkPos, before: Block, now: Block) {
+        if !self.is_told && crate::ways::matters(before, now) {
+            self.changed.insert(pos);
+        }
     }
 
     /// Whether a chunk is in memory, or known not to be there yet. If neither, it's read in the background, and soon is one of
@@ -834,10 +859,20 @@ impl ChunkManager {
         new
     }
 
+    /// The chunks that `take_events` is yet to tell something about that may matter to where animals can go.
+    pub(crate) fn untold(&self) -> impl Iterator<Item = ChunkPos> {
+        self.events.iter().filter_map(ChunkEvent::looks_new).chain(self.changed.iter().copied())
+    }
+
     /// What happened since this was last asked.
     pub fn take_events(&mut self) -> Vec<ChunkEvent> {
         self.told_world = 0;
-        std::mem::take(&mut self.events)
+        let mut events = std::mem::take(&mut self.events);
+        let mut changed: Vec<_> = self.changed.drain().collect();
+        // Always in the same order.
+        changed.sort_unstable_by_key(|pos| (pos.x, pos.z));
+        events.extend(changed.into_iter().map(ChunkEvent::Changed));
+        events
     }
 }
 
@@ -872,10 +907,7 @@ impl Sim {
     /// Tell all who listen what happened to chunks.
     pub(crate) fn tell_of_chunks(&mut self) {
         let events = self.world.chunks.take_events();
-        let listeners: [&mut dyn ChunkListener; 2] = [&mut self.ways, &mut self.populations];
-        for listener in listeners {
-            listener.hear(&events);
-        }
+        self.populations.hear(&events);
     }
 }
 

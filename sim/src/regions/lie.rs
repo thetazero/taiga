@@ -6,7 +6,9 @@
 //! could count, so how much of it there is where it's best is up to `FOODS`.
 
 use super::kinds::{FOOD, Food};
-use super::{beside, chunk, each_piece, most};
+use super::reading::seen;
+use super::real::all_likes;
+use super::{chunk, each_piece, most};
 use crate::bees::honey_on_new_land;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::forage::{Plant, borne_on_new_land, new_land};
@@ -179,29 +181,71 @@ fn caves_of(land: &Land) -> String {
 /// It's worked out from the `Spot`s each time, as a table of it for the whole world would take hundreds of megabytes.
 #[derive(Clone)]
 pub(super) struct Fits {
-    /// What it's guessed to be, by chunk.
-    guess: Arc<dyn Fn(usize) -> [f32; FOOD] + Send + Sync>,
-    /// What's known better, of chunks whose ground was looked at.
+    /// What it's guessed to be, by chunk, and whether that's by water.
+    guess: Arc<dyn Fn(usize, bool) -> [f32; FOOD] + Send + Sync>,
+    /// What's known better, of chunks whose ground was looked at: of the food whose plants are really there.
     known: HashMap<usize, [f32; FOOD]>,
+    /// Another number if any of that was guessed in another way, or if animals like it less or more.
+    pub rules: u64,
+}
+
+/// Some chunks from all over the world: one in each column of them.
+fn some_chunks() -> impl Iterator<Item = usize> {
+    (0..CHUNKS as usize).map(|n| n * (CHUNKS as usize - 1))
+}
+
+/// See `Fits::rules`. It goes by what some chunks are like, among them the `caves`, and by the survey's sample.
+fn rules(sample: &Sample, caves: &[usize], guess: &dyn Fn(usize, bool) -> [f32; FOOD]) -> u64 {
+    let mut all: Vec<u8> = [&sample.columns, &sample.caves].into_iter().flat_map(|text| text.bytes()).collect();
+    let places = some_chunks().chain(caves.iter().copied());
+    for (i, by_water) in places.flat_map(|i| [(i, false), (i, true)]) {
+        let fits = guess(i, by_water);
+        let full = (0..FOOD).map(|food| fits[food] * most(food));
+        all.extend(full.chain(all_likes(&fits)).flat_map(f32::to_le_bytes));
+    }
+    // FNV-1a, as that's the same in all versions of the game.
+    all.iter().fold(0xcbf2_9ce4_8422_2325, |sum, byte| (sum ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3))
 }
 
 impl Fits {
+    #[cfg(test)]
     pub fn by(guess: impl Fn(usize) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
-        Self { guess: Arc::new(guess), known: HashMap::default() }
+        Self { guess: Arc::new(move |i, _| guess(i)), known: HashMap::default(), rules: 0 }
     }
 
-    pub fn at(&self, i: usize) -> [f32; FOOD] {
-        self.known.get(&i).copied().unwrap_or_else(|| (self.guess)(i))
+    #[cfg(test)]
+    pub fn guessed(guess: impl Fn(usize, bool) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
+        Self { guess: Arc::new(guess), known: HashMap::default(), rules: 0 }
     }
 
-    pub fn learn(&mut self, i: usize, fits: [f32; FOOD]) {
-        self.known.insert(i, fits);
+    pub fn at(&self, i: usize, by_water: bool) -> [f32; FOOD] {
+        let mut fits = (self.guess)(i, by_water);
+        if let Some(known) = self.known.get(&i) {
+            seen().for_each(|food| fits[food] = known[food]);
+        }
+        fits
+    }
+
+    /// Returns whether that's new.
+    pub fn learn(&mut self, i: usize, fits: [f32; FOOD]) -> bool {
+        let before = self.known.insert(i, fits);
+        before.is_none_or(|before| seen().any(|food| before[food] != fits[food]))
+    }
+
+    pub fn forget(&mut self) {
+        self.known.clear();
+    }
+
+    /// What was learned of a chunk.
+    pub fn known(&self, i: usize) -> Option<&[f32; FOOD]> {
+        self.known.get(&i)
     }
 }
 
-/// What the numbers have before anybody was there, and where animals can go. Later changes to that don't change the food.
+/// What the numbers have before anybody was there, and where animals can go. If water is dug or dries up later, that only
+/// changes what grows by water.
 pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
-    let Survey { ways, spots, caves: all_caves, .. } = survey;
+    let Survey { ways, spots, caves: all_caves, sample, .. } = survey;
     let n = (CHUNKS / EVERY) as usize;
     let mut joined = Bits::all(false);
     let all = |_: usize, _: usize| true;
@@ -210,22 +254,21 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
             water.iter().for_each(|&(i, _)| joined.set(i, true));
         }
     });
-    let mut by_water = Bits::all(false);
-    for i in (0..(CHUNKS * CHUNKS) as usize).filter(|&i| ways.can_swim(chunk(i))) {
-        beside(i).into_iter().chain([i]).for_each(|i| by_water.set(i, true));
-    }
     let mut caves: HashMap<usize, (f32, f32)> = HashMap::default();
+    let mut some_caves: Vec<_> = all_caves.iter().map(|cave| cave.0 as usize).collect();
+    some_caves.sort_unstable();
+    some_caves.truncate(200);
     for (i, fungi) in all_caves {
         let (count, kcal) = caves.entry(i as usize).or_default();
         (*count, *kcal) = (*count + 1.0, *kcal + fungi);
     }
-    let fits = Fits::by(move |i| {
+    let guess = move |i: usize, by_water: bool| {
         let pos = chunk(i);
         // That starts at the corner of the world, and this at its middle.
         let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
         let lie = &spots[part(pos.z) * n + part(pos.x)];
         let salty = joined.get(i) && lie.wet;
-        let fresh = by_water.get(i) && !salty;
+        let fresh = by_water && !salty;
         let (gnats, fungi) = caves.get(&i).copied().unwrap_or_default();
         let yes = |is: bool| if is { 1.0 } else { 0.0 };
         // There's hardly anything high up.
@@ -251,19 +294,21 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
             Food::WaterLife => yes(!salty),
             Food::Shrimp => 1.0,
         })
-    });
-    (ways, fits)
+    };
+    let rules = rules(&sample, &some_caves, &guess);
+    (ways, Fits { guess: Arc::new(guess), known: HashMap::default(), rules })
 }
 
-/// Which chunks of water are part of the sea or a big lake, or joined to one: those are all at the lowest level.
-pub(super) fn big_waters(survey: &Survey) -> Vec<bool> {
+/// Which chunks are in the sea or a big lake: those are all at the lowest level. It doesn't know of water that's higher up.
+pub(super) fn wet(survey: &Survey) -> Bits {
     let n = (CHUNKS / EVERY) as usize;
-    joined_to(&survey.ways, |i| {
+    let mut wet = Bits::all(false);
+    for i in 0..(CHUNKS * CHUNKS) as usize {
         let pos = chunk(i);
         let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
-        // It doesn't know of water that's higher up.
-        survey.spots[part(pos.z) * n + part(pos.x)].wet
-    })
+        wet.set(i, survey.spots[part(pos.z) * n + part(pos.x)].wet);
+    }
+    wet
 }
 
 /// Which chunks of water can be reached from some of them.
@@ -338,7 +383,7 @@ mod tests {
     #[test]
     fn food_far_away_is_its_plants_times_what_each_is_worth() {
         let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0, 900.0], 5400.0);
-        let kcal = |chunk: usize, food: Food| fits.at(chunk)[food as usize] * most(food as usize);
+        let kcal = |chunk: usize, food: Food| fits.at(chunk, false)[food as usize] * most(food as usize);
         for (food, has) in [
             (Food::Grass, 18000.0),
             (Food::Twigs, 12000.0),
