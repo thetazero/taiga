@@ -51,7 +51,7 @@ pub(crate) const MUSHROOMS: Needs = needs(6.0, HARDY, Light::Shade);
 /// And shrubs and sedge. They stand for years.
 pub(crate) const REEDS: Needs = needs(12.0, HARDY, Light::Sky(0.0, 0.25));
 /// As fast as they grow back in caves far away.
-pub(crate) const FUNGI: Needs = needs(crate::regions::GROWS_BACK, HARDY, Light::Dark);
+pub(crate) const FUNGI: Needs = needs(crate::regions::GROWS_BACK_BELOW, HARDY, Light::Dark);
 /// How long it takes to spread by a block.
 pub(crate) const MOSS: Needs = needs(3.0, HARDY, Light::Shade);
 /// What comes back on what stays.

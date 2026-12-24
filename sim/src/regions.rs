@@ -62,6 +62,8 @@ pub(crate) const STEPS: usize = 8;
 const STEP: f32 = 1.0 / STEPS as f32;
 /// How many days of summer it takes for a food source to grow as much as there can be of it, and how many a year has, about.
 pub(crate) const GROWS_BACK: f32 = 8.0;
+/// The same in caves, where it's always as warm. It takes long, so that few animals live there, but big ones.
+pub(crate) const GROWS_BACK_BELOW: f32 = 24.0;
 const SUMMER: f32 = 13.0;
 /// How cold it is when nothing grows, and how much warmer for things to grow as well as they can, in °C.
 const FROZEN: f32 = -9.0;
@@ -927,7 +929,7 @@ impl Region {
         // Less than one is none, and those that hibernate neither eat nor are eaten.
         let is_out = |k: usize| before[FOOD + k] >= 1.0 && !hibernates(k, winter);
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
-            self.has[food] += regrown(full, before[food], grows);
+            self.has[food] += regrown(food, full, before[food], grows);
         }
         let honey = self.has[Food::Honey as usize];
         for (k, kind) in KINDS.iter().enumerate() {
@@ -974,9 +976,14 @@ fn hibernation_uses(kind: usize, winter: bool) -> f32 {
     real::REAL[kind].species().hibernates.as_ref().filter(|_| winter).map_or(1.0, |h| h.uses)
 }
 
+/// How many days of summer a food source takes to grow back.
+fn grows_back(food: usize) -> f32 {
+    if Food::ALL[food].layer() == Layer::Caves { GROWS_BACK_BELOW } else { GROWS_BACK }
+}
+
 /// How much of a food source grows back in a step, where things grow this well.
-fn regrown(full: f32, has: f32, grows: f32) -> f32 {
-    full / GROWS_BACK * grows * (1.0 - has / full) * STEP
+fn regrown(food: usize, full: f32, has: f32, grows: f32) -> f32 {
+    full / grows_back(food) * grows * (1.0 - has / full) * STEP
 }
 
 /// Which share of a kind leaves for a region that's better by so much in a step, from one of so many chunks, over a border
@@ -988,7 +995,7 @@ fn leaves(kind: usize, long: u32, size: u32, better: f32) -> f32 {
 /// How much of a food source there can be in a chunk where it grows best, in kcal. Of plants that are counted, that's only
 /// what `fits` is a part of, and they may be more.
 fn most(food: usize) -> f32 {
-    FOODS[food].1 * (SIZE * SIZE) as f32 * GROWS_BACK / SUMMER
+    FOODS[food].1 * (SIZE * SIZE) as f32 * grows_back(food) / SUMMER
 }
 
 /// How much is in one of what's eaten. Food sources are counted in kcal.

@@ -20,7 +20,8 @@ FILE = Path(__file__).parent.parent / "sim/src/regions/kinds.rs"
 AT_MOST = 256 * 8 / 13
 # How well things grow over a year, where they do best.
 SUMMER = 0.7
-# In caves, it's as warm all year.
+# In caves, it's as warm all year, but what's eaten takes longer to grow back, by this many times.
+SLOWER = 3
 BELOW = {"Fungi", "Gnats"}
 
 # How well each food grows on good land, of how well it does where it's best. All caves are as good.
@@ -64,10 +65,10 @@ KINDS = [
     dict(name="rat", goes="Walks", kcal=390, keeps=0.5, dies=0.08, grows=0.07, flows=1.5,
          starts=0.71, supports=0.3,
          eats={"Roots": 0.97, "Berries": 0.03}),
-    dict(name="chipmunk", goes="Walks", kcal=130, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="chipmunk", goes="Walks", kcal=390, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.75, supports=0.25,
          eats={"Nuts": 0.97, "Berries": 0.03}),
-    dict(name="grouse", goes="Flies", kcal=800, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="grouse", goes="Flies", kcal=1000, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.37, supports=0.12,
          eats={"Buds": 0.97, "Berries": 0.03}),
     dict(name="jay", goes="Flies", kcal=110, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
@@ -76,7 +77,7 @@ KINDS = [
     dict(name="great tit", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.74, supports=0.2,
          eats={"Caterpillars": 1}),
-    dict(name="warbler", goes="Flies", kcal=12, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+    dict(name="warbler", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
          starts=0.45, supports=0.2,
          eats={"Flies": 1}),
     dict(name="chaffinch", goes="Flies", kcal=26, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
@@ -93,13 +94,13 @@ KINDS = [
          starts=0.012,
          hunts={"perch": (0.45, 0.18), "salmon": (0.3, 0.1), "goose": (0.2, 0.05), "hare": (0.3, 0.2),
                 "grouse": (0.35, 0.07)}),
-    dict(name="goose", goes="Flies", kcal=4600, keeps=0.5, dies=0.04, grows=0.05, flows=0,
+    dict(name="goose", goes="Flies", kcal=5000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
          starts=86, supports=0.12,
          eats={"ShorePlants": 1}),
-    dict(name="perch", goes="Swims", kcal=390, keeps=0.5, dies=0.04, grows=0.15, flows=6,
+    dict(name="perch", goes="Swims", kcal=1000, keeps=0.5, dies=0.04, grows=0.15, flows=6,
          starts=2.7, supports=2.5,
          eats={"WaterLife": 1}),
-    dict(name="pike", goes="Swims", kcal=5200, keeps=0.3, dies=0.015, grows=0.05, flows=10,
+    dict(name="pike", goes="Swims", kcal=10000, keeps=0.3, dies=0.0078, grows=0.026, flows=10,
          starts=0.036,
          hunts={"perch": (1, 0.28)}),
     dict(name="salmon", goes="Swims", kcal=8000, keeps=0.5, dies=0.04, grows=0.05, flows=6,
@@ -107,21 +108,22 @@ KINDS = [
          eats={"Shrimp": 1}),
     # Those in caves go to others by another rule: see `sim/src/regions/caves.rs`.
     dict(name="bat", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=0,
-         starts=4, supports=6,
+         starts=1.5, supports=2,
          eats={"Gnats": 1}),
-    dict(name="beetle", goes="Walks", kcal=300, keeps=0.5, dies=0.06, grows=0.07, flows=0,
-         starts=4, supports=6,
+    # Few fungi grow in a cave, so whatever is big there has to live slowly: it needs little, and has few young.
+    dict(name="beetle", goes="Walks", kcal=10000, keeps=0.5, dies=0.002, grows=0.03, flows=0,
+         starts=2, supports=2,
          eats={"Fungi": 1}),
-    dict(name="salamander", goes="Walks", kcal=600, keeps=0.4, dies=0.02, grows=0.05, flows=0,
-         starts=0.5,
-         hunts={"beetle": (1, 2), "bat": (0.05, 2)}),
-    dict(name="cave spider", goes="Walks", kcal=1000, keeps=0.4, dies=0.01, grows=0.05, flows=0,
+    dict(name="salamander", goes="Walks", kcal=4000, keeps=0.4, dies=0.002, grows=0.02, flows=0,
          starts=0.3,
-         hunts={"beetle": (0.45, 2), "bat": (0.75, 2), "salamander": (0.05, 0.4)}),
+         hunts={"beetle": (1, 0.7), "bat": (0.05, 0.7)}),
+    dict(name="cave spider", goes="Walks", kcal=24000, keeps=0.4, dies=0.0008, grows=0.01, flows=0,
+         starts=0.12,
+         hunts={"beetle": (1, 1.1), "bat": (0.2, 0.7), "salamander": (0.05, 0.14)}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 17.5}
+COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 5.8}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and
@@ -162,7 +164,7 @@ def row(kind, foods):
     eats, hunts = [], []
     for food, part in kind.get("eats", {}).items():
         part, there = part if isinstance(part, tuple) else (part, None)
-        there = there or foods[food] / FEEDS.get(food, 1) * AT_MOST * GOOD[food] * kind.get("scarce", SCARCE)
+        there = there or foods[food] / FEEDS.get(food, 1) * AT_MOST * (SLOWER if food in BELOW else 1) * GOOD[food] * kind.get("scarce", SCARCE)
         eats.append(f"(Food::{food}, {short(part * needs(kind) / there)})")
     for prey, (part, there) in kind.get("hunts", {}).items():
         hunts.append(f"({prey.upper().replace(' ', '_')}, {short(part * needs(kind) / (there * kcal[prey]))})")

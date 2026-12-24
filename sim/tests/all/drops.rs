@@ -2,9 +2,9 @@
 
 use crate::common;
 use glam::{IVec3, Vec2, Vec3};
-use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, Point, SLOTS, Sim};
+use taiga_sim::{Block, Cure, DAY, Input, Item, Meat, Piece, Point, SLOTS, Sim};
 
-const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
+const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
 
 const PLANKS: Item = Item::Block(Block::Planks);
 

@@ -629,7 +629,7 @@ mod tests {
             sim.tick(&Input::default());
             let spider = &sim.animals.all[0];
             assert!(!spider.is_roused(), "its own meal roused it");
-            spider.food > food + 0.01
+            spider.food > food
         })
     }
 

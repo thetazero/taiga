@@ -42,7 +42,7 @@ impl Loaded {
         let unseen = Food::ALL.into_iter().filter(|food| !food.is_seen()).map(|food| food as usize);
         for food in unseen.filter(|food| self.full[*food] > 0.0) {
             let (has, full) = (&mut self.has[food], self.full[food]);
-            *has = (*has + regrown(full, *has, grows)).min(full);
+            *has = (*has + regrown(food, full, *has, grows)).min(full);
         }
     }
 }

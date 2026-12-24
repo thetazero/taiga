@@ -18,17 +18,18 @@ use crate::geese::Flock;
 use crate::hands::march;
 use crate::hash::HashMap;
 use crate::herding::{Gathering, Headway};
-use crate::item::{Cure, Item, Meat};
+use crate::item::Item;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::lodges::Den;
+use crate::meat::{Cure, Meat, Piece};
 use crate::metal::Tool;
 use crate::noise::{hash01, place_hash01, smoothstep};
 use crate::paths::{self, AIMS, Aim, FEARS_FIRE, LOOKS_QUICKLY, Route, Through};
 use crate::places::{PlaceSet, Places, same};
 use crate::player::GRAVITY;
 use crate::players::{Crowd, PlayerId, Someone};
-use crate::regions::real::eats_most;
+use crate::regions::real::{self, eats_most};
 use crate::rest::Rest;
 use crate::senses::{Creature, Foe, Who};
 use crate::songs::{Singer, Sung, Warning};
@@ -293,7 +294,7 @@ impl Kind {
             Kind::Eagle => (0.6, 0.9),
             Kind::Goose => (0.6, 0.9),
             Kind::Perch => (0.4, 0.4),
-            Kind::Salmon => (0.5, 0.4),
+            Kind::Salmon => (0.7, 0.5),
             Kind::Pike => (0.8, 0.5),
             Kind::Deer => (0.8, 1.5),
             Kind::Wolf => (0.6, 0.9),
@@ -351,49 +352,20 @@ impl Kind {
         }
     }
 
-    /// Given how fat it is: a fat bear has a lot more. Jays and songbirds are too small to have any worth taking.
-    fn meat(self, food: f32) -> (Item, u32) {
-        let (meat, count) = match self {
-            Kind::Hare | Kind::Grouse | Kind::Owl | Kind::Eagle => (Meat::Game, 1),
-            Kind::Jay | Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => (Meat::Game, 0),
-            Kind::Rat => (Meat::Rat, 1),
-            Kind::Chipmunk => (Meat::Chipmunk, 1),
-            Kind::Perch => (Meat::Fish, 1),
-            Kind::Salmon => (Meat::Fish, 2),
-            Kind::Pike => (Meat::Fish, 4),
-            Kind::Deer => (Meat::Game, 3 + (food * 2.0).round() as u32),
-            Kind::Wolf | Kind::Beaver | Kind::Goose => (Meat::Game, 2),
-            Kind::Bear => (Meat::Game, 3 + (food * 7.0).round() as u32),
-            // One that has just hatched. Bigger ones have more: see `dragons::yields`.
-            Kind::IceDragon => (Meat::Game, 8),
-            Kind::CaveSpider | Kind::FrostWalker => (Meat::Game, 0),
-            Kind::Bat => (Meat::Bat, 1),
-            // What's under its shell.
-            Kind::Beetle | Kind::Salamander => (Meat::Game, 1),
-        };
+    /// Its meat, by how many calories are in it. Those that aren't grown have as much less as they're smaller, also birds, which
+    /// `worth` has as whole ones.
+    pub(crate) fn meat(self, life: &Life) -> (Item, u32) {
+        let (piece, count) = Piece::cut_from(real::kcal_in(self) * self.grown(life));
+        let meat = if self.swims() { Meat::Fish(piece) } else { Meat::Game(piece) };
         (Item::Meat(meat, Cure::Raw), count)
-    }
-
-    /// The same for one of any age.
-    pub(crate) fn meat_at(self, life: &Life, food: f32) -> (Item, u32) {
-        let (meat, count) = self.meat(food);
-        // Of what's small anyway, there's only some on those that are half grown.
-        let has_some = count > 1 || life.grown_up() > 0.5;
-        let count = match self {
-            Kind::IceDragon => dragons::yields(count, life.size(self), 3),
-            _ if !life.is_young() => count,
-            _ if has_some => count.div_ceil(4),
-            _ => 0,
-        };
-        (meat, count)
     }
 
     /// Whether the player gets any off a grown one.
     pub(crate) fn has_meat(self) -> bool {
-        self.meat(1.0).1 > 0
+        self.meat(&Life::default()).1 > 0
     }
 
-    /// Given how fat it is, too. Those that are small or lean have none worth taking.
+    /// Given how fat it is. Those that are small or lean have none worth taking.
     fn fat(self, food: f32) -> u32 {
         match self {
             Kind::Goose | Kind::Salmon | Kind::Wolf => 1,
@@ -992,9 +964,9 @@ impl Animal {
     }
 
     /// What it's cut up into when it's dead: its meat, its fat, its bones, its skin and its feathers. The young give
-    /// little, but for dragons, which give by their size at any age.
+    /// little, but dragons give by their size at any age.
     pub fn gives(&self) -> [(Item, u32); 5] {
-        let ((meat, meats), (skin, skins)) = (self.kind.meat_at(&self.life, self.food), self.kind.skin());
+        let ((meat, meats), (skin, skins)) = (self.kind.meat(&self.life), self.kind.skin());
         let (feather, feathers) = self.kind.feathers();
         let (fat, bones) = (self.kind.fat(self.food), self.kind.bones());
         if self.kind == Kind::IceDragon {
@@ -2134,9 +2106,11 @@ impl Sim {
         Some(rat.walk(&self.world, RAIDS))
     }
 
-    /// Whether a rat that's eating is done with a piece of food, which then feeds it.
+    /// Whether a piece of food is gone now that a rat eats it, which feeds the rat. Of one that's too big, it's as likely gone as
+    /// much of it was eaten.
     fn finishes_piece(&mut self, rat: &mut Animal, item: Item) -> bool {
-        self.finishes(rat, EATS_FOOD, item)
+        let eaten = rat.kind.eats_of(item.feeds(), rat.food);
+        self.finishes(rat, EATS_FOOD, item) && self.animals.random.next() < eaten
     }
 
     /// Whether an animal is done with a piece of food that takes it about so many seconds to eat, which then feeds it.
@@ -2781,21 +2755,27 @@ mod tests {
     }
 
     #[test]
-    fn bats_give_a_small_amount_of_meat() {
-        let (item, count) = Kind::Bat.meat(1.0);
-        let (game, _) = Kind::Hare.meat(1.0);
-        assert_eq!(count, 1);
-        assert!(item.food().unwrap() < game.food().unwrap() / 2.0);
+    fn animals_give_meat_by_their_calories() {
+        let gives = |kind: Kind| kind.meat(&Life::default());
+        let game = |piece, count| (Item::Meat(Meat::Game(piece), Cure::Raw), count);
+        assert_eq!([Kind::Robin, Kind::Bat].map(gives), [game(Piece::Tiny, 3), game(Piece::Tiny, 4)]);
+        assert_eq!([Kind::Jay, Kind::Rat].map(gives), [game(Piece::Small, 1), game(Piece::Small, 4)]);
+        assert_eq!([Kind::Salamander, Kind::Hare].map(gives), [game(Piece::Medium, 4); 2]);
+        assert_eq!([Kind::Beetle, Kind::Deer].map(gives), [game(Piece::Large, 1), game(Piece::Large, 14)]);
+        assert_eq!(gives(Kind::Salmon), (Item::Meat(Meat::Fish(Piece::Medium), Cure::Raw), 8));
+        assert!(Kind::ALL.into_iter().all(|kind| kind.has_meat() != (kind == Kind::FrostWalker)));
     }
 
     #[test]
-    fn geese_give_meat_and_the_young_little() {
-        let meat =
-            |kind, age| Animal { life: Life { age, ..Life::default() }, ..Animal::at(kind, Vec3::ZERO) }.gives()[0];
-        assert_eq!(meat(Kind::Goose, 40.0), (Item::Meat(Meat::Game, Cure::Raw), 2));
-        for kind in [Kind::Deer, Kind::Wolf, Kind::Bear, Kind::Beaver] {
-            let (young, grown) = (meat(kind, 1.0).1, meat(kind, 40.0).1);
-            assert!(young >= 1 && young * 2 <= grown, "{kind:?} {young} {grown}");
+    fn the_young_give_as_much_less_meat_as_they_are_smaller() {
+        for kind in Kind::ALL.into_iter().filter(|&kind| !matches!(kind, Kind::IceDragon | Kind::FrostWalker)) {
+            let kcal = |age| {
+                let (item, count) = kind.meat(&Life { age, ..Life::default() });
+                item.food().expect("it's food") * count as f32
+            };
+            let grown = Life::default().age;
+            let ages = [0.0, 0.3, 0.6, 1.0].map(|share| kcal(share * grown));
+            assert!(ages[0] == 0.0 && ages.is_sorted_by(|a, b| a < b), "{kind:?} {ages:?}");
         }
     }
 
