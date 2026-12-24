@@ -81,9 +81,12 @@ pub fn eats_most(kind: Kind) -> Option<Food> {
 /// How much an ice dragon needs in a day, in kcal: a deer lasts it for over two days, and a bear for five.
 const DRAGON_NEEDS: f32 = 60_000.0;
 
+/// How many kcal are in an ice dragon that has just hatched. It's as big as a bear, but far lighter, as it flies.
+const HATCHED_DRAGON: f32 = 80_000.0;
+
 /// How many kcal are in one of a kind, to whatever catches it.
 pub fn kcal_in(kind: Kind) -> f32 {
-    number(kind).map_or(0.0, |k| KINDS[k].kcal)
+    number(kind).map_or(if kind == Kind::IceDragon { HATCHED_DRAGON } else { 0.0 }, |k| KINDS[k].kcal)
 }
 
 /// How many kcal one of a kind needs in a day.
@@ -118,19 +121,27 @@ pub(super) fn swims(kind: usize) -> bool {
     KINDS[kind].goes == Goes::Swims
 }
 
+/// How much a kind likes a chunk that it can be in, of the one that it likes best, if there can be this much of each food.
+fn likes(kind: usize, fits: &[f32; FOOD]) -> f32 {
+    let eats = KINDS[kind].eats.iter().map(|food| fits[food.0 as usize] * matters(kind, food));
+    let eats = eats.fold(0.0, f32::max);
+    // Hunters are where their prey is. Fish are wherever there's water.
+    let prey = KINDS[kind].hunts.iter().filter(|h| swims(h.0) == swims(kind));
+    prey.map(|h| likes(h.0, fits)).fold(eats, f32::max).max(PASSING)
+}
+
+fn all_likes(fits: &[f32; FOOD]) -> [f32; KINDS.len()] {
+    std::array::from_fn(|kind| likes(kind, fits))
+}
+
 impl Regions {
-    /// How much a kind likes a chunk that it can be in, of the one that it likes best.
-    pub(super) fn likes(&self, kind: usize, i: usize) -> f32 {
-        let eats = KINDS[kind].eats.iter().map(|food| self.fits[i][food.0 as usize] * matters(kind, food));
-        let eats = eats.fold(0.0, f32::max);
-        // Hunters are where their prey is. Fish are wherever there's water.
-        let prey =
-            KINDS[kind].hunts.iter().filter(|h| (KINDS[h.0].goes == Goes::Swims) == (KINDS[kind].goes == Goes::Swims));
-        prey.map(|h| self.likes(h.0, i)).fold(eats, f32::max).max(PASSING)
+    /// See `likes`.
+    fn likes(&self, kind: usize, i: usize) -> f32 {
+        likes(kind, &self.fits.at(i))
     }
 
     fn all_likes(&self, i: usize) -> [f32; KINDS.len()] {
-        std::array::from_fn(|kind| self.likes(kind, i))
+        all_likes(&self.fits.at(i))
     }
 
     /// The regions that a kind can be in in a chunk. There are several if waters in it are apart.
@@ -187,8 +198,9 @@ impl Regions {
             (region.room, region.real) = ([0.0; KINDS.len()], 0);
         }
         let mut firsts = vec![super::NONE; self.all.len()];
-        let mut likes = if self.fits.is_empty() { [0.0; KINDS.len()] } else { self.all_likes(0) };
-        for i in 0..self.fits.len() {
+        let mut last = self.fits.at(0);
+        let mut likes = all_likes(&last);
+        for i in 0..(CHUNKS * CHUNKS) as usize {
             let land = self.region_of(false, (i, 0)).map(|region| (region, 0));
             let waters = (0..MOST as u8).map_while(|water| Some((self.region_of(true, (i, water))?, water)));
             for (region, water) in waters.chain(land) {
@@ -196,8 +208,9 @@ impl Regions {
                 *first = (*first).min(i as u32 + u32::from(water) * (CHUNKS * CHUNKS) as u32);
             }
             // Often the same grows there as in the one before.
-            if i > 0 && self.fits[i] != self.fits[i - 1] {
-                likes = self.all_likes(i);
+            let fits = self.fits.at(i);
+            if fits != last {
+                (last, likes) = (fits, all_likes(&fits));
             }
             self.count_chunk(i, false, &likes);
         }
@@ -211,17 +224,18 @@ impl Regions {
     /// kinds do that.
     pub fn load(&mut self, pos: ChunkPos, is_it: impl Fn(Kind) -> bool) -> Vec<Head> {
         let i = index(pos.x, pos.z);
-        if self.fits.len() <= i || self.real.contains(&i) {
+        if self.real.contains(&i) {
             return Vec::new();
         }
         let mut heads = Vec::new();
+        let likes = self.all_likes(i);
         for kind in (0..KINDS.len()).filter(|k| is_it(REAL[*k])) {
             if herds::is_in_herds(kind) {
                 self.load_herds(kind, i, &mut heads);
                 continue;
             }
             for region in self.regions_in(kind, i) {
-                let share = (self.likes(kind, i) / self.all[region].room[kind].max(PASSING)).min(1.0);
+                let share = (likes[kind] / self.all[region].room[kind].max(PASSING)).min(1.0);
                 let about = self.all[region].count(kind) * share;
                 // The last chunk gets all that are left.
                 let count = if self.all[region].real + 1 == self.all[region].size {
@@ -491,6 +505,7 @@ mod tests {
     use super::*;
     use crate::hash::HashMap;
     use crate::regions::GOOD_LAND;
+    use crate::regions::lie::Fits;
     use crate::ways::Ways;
     use crate::young::Life;
 
@@ -518,8 +533,14 @@ mod tests {
 
     #[test]
     fn animals_dont_crowd_where_theres_much_of_what_they_hardly_eat() {
-        let mut fits = vec![[0.25; FOOD]; (CHUNKS * CHUNKS) as usize];
-        (fits[1][Food::Berries as usize], fits[2][Food::Roots as usize]) = (2.0, 0.5);
+        let with = |food: Food, fits: f32| {
+            let mut all = [0.25; FOOD];
+            all[food as usize] = fits;
+            all
+        };
+        let mut fits = Fits::by(|_| [0.25; FOOD]);
+        fits.learn(1, with(Food::Berries, 2.0));
+        fits.learn(2, with(Food::Roots, 0.5));
         let world = Regions::of(crate::ways::Ways::all_land(), fits);
         let likes = |i: usize| world.likes(RAT, i) / world.likes(RAT, 0);
         assert!(likes(1) < 1.1 && (likes(2) - 2.0).abs() < 0.01, "{} {}", likes(1), likes(2));
@@ -697,7 +718,7 @@ mod tests {
     fn fish_are_only_in_water() {
         let mut ways = Ways::all_land();
         (5..10).for_each(|x| ways.set(pos(x, 5), false, true));
-        let mut world = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
         world.at(pos(5, 5), true).unwrap().set_count(PERCH, 50.0);
         assert!(world.load(pos(0, 0), |_| true).is_empty());
         let fish: usize = (5..10).map(|x| world.load(pos(x, 5), |_| true).len()).sum();
@@ -709,7 +730,7 @@ mod tests {
         use crate::ways::tests::river;
         let mut ways = Ways::all_land();
         (2..12).for_each(|x| ways.see(pos(x, 5), &river((x == 6).then_some(7))));
-        let new = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let new = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
         let mut world = new.clone();
         // Only above the dam, and none below.
         world.at(pos(11, 5), true).unwrap().set_count(PERCH, 60.0);

@@ -606,8 +606,9 @@ fn holding_the_button_eats_until_full_without_waste() {
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
     sim.vitals.food = 95.0;
-    sim.inventory.add(BERRIES, 10);
-    for (left, ticks) in [(10, 59), (9, 2), (9, 58), (8, 2), (7, 300)] {
+    sim.inventory.add(BERRIES, 25);
+    // Small things are eaten five at a time.
+    for (left, ticks) in [(25, 59), (20, 2), (20, 58), (15, 2), (15, 300)] {
         eat(&mut sim, ticks);
         assert_eq!(sim.inventory.count(BERRIES), left, "they all take the same time");
     }
@@ -621,7 +622,7 @@ fn holding_the_button_eats_until_full_without_waste() {
     eat(&mut sim, 1);
     sim.inventory.select(0);
     eat(&mut sim, 200);
-    assert_eq!(sim.inventory.count(BERRIES), 7);
+    assert_eq!(sim.inventory.count(BERRIES), 15);
     // What comes to be in hand while the button is held for something else isn't eaten.
     let mut sim = at_hour(12.0);
     sim.player.pitch = 1.5;
@@ -634,7 +635,7 @@ fn holding_the_button_eats_until_full_without_waste() {
     sim.inventory.swap_hands();
     sim.tick(&Input::default());
     eat(&mut sim, 65);
-    assert!(sim.inventory.count(BERRIES) == 9 && sim.vitals.food > 21.0);
+    assert!(sim.inventory.count(BERRIES) == 5 && sim.vitals.food > 21.0);
 }
 
 #[test]

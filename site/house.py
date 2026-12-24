@@ -298,14 +298,14 @@ fill("birch log along x", to(255, 256), to(50, 51), to(537, 540))
 
 # --- What's on the tables and shelves, and in the rest. ---
 for at, has in {
-    (247, 55, 517): ("lit candle", "flatbread", "roast fish", "cheese"),
+    (247, 55, 517): ("lit candle", "flatbread", "medium roast fish", "cheese"),
     (248, 55, 517): ("pot of milk", "raspberries", "flatbread", "blueberries"),
     (244, 56, 518): ("lit candle", "clay pot", "clay pot", "honey"),
     (244, 56, 522): ("clay pot", "raspberries", "lit candle", "clay pot"),
     (244, 56, 523): ("candle", "clay pot", "cheese", "blueberries"),
     (248, 59, 515): ("lit candle",),
     (245, 55, 528): ("clay pot", "flatbread"),
-    (245, 55, 529): ("lit candle", "stone knife", "raw fish"),
+    (245, 55, 529): ("lit candle", "stone knife", "medium raw fish"),
     (245, 55, 530): ("turnip", "cabbage", "turnip"),
     (256, 55, 515): ("pot of milk", "flatbread"),
 }.items():
@@ -317,7 +317,7 @@ store("turnip", 60, 245, 55, 532)
 store("cabbage", 40, 245, 55, 533)
 store("barley grain", 80, 245, 55, 534)
 for x, meat in zip(to(246, 250), ("fish", "meat", "fish", "fish", "meat")):
-    store(f"smoked {meat}", 4, x, 57, 534)
+    store(f"medium smoked {meat}", 4, x, 57, 534)
 
 
 def main():

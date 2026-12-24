@@ -327,7 +327,7 @@ blocks! {
     TopSlab = "upper slab",
     /// Two stones that grind grain into flour.
     Mill = "hand mill",
-    /// Of bees, on a trunk, by how many combs of honey are in it.
+    /// Of bees, on a trunk, by how full of honey it is: it holds many more combs than its name says, which is what saves have.
     Hive = "bees' nest",
     Hive1 = "bees' nest with a comb",
     Hive2 = "bees' nest with 2 combs",

@@ -79,7 +79,7 @@ const FAMILY: usize = 2;
 /// How many times what it needs a beaver eats of what it stored, at most, and how far from the player it fells trees
 /// without being seen, in blocks.
 const STORED_FEAST: f32 = 1.1;
-const UNSEEN: f32 = 100.0;
+pub(crate) const UNSEEN: f32 = 100.0;
 /// How likely a beaver without a lodge looks for a place for one in a step.
 const LOOKS_FOR_HOME: f32 = 0.125;
 
@@ -257,7 +257,7 @@ pub struct Ecology {
     pub tally: Tally,
     /// The last `Life::id` that was given out.
     pub(crate) last_id: u32,
-    random: Random,
+    pub(crate) random: Random,
 }
 
 impl Ecology {
@@ -448,8 +448,7 @@ impl Ecology {
         away.retain(|a| !a.is_dead());
         self.dragons = away;
         self.count_residents(all, around);
-        let random = &mut self.random;
-        self.lodges.stock(&self.land, time, |p| around.players.distance(p) > UNSEEN, || random.next());
+        self.lodges.lack(time);
         self.lodges.rot(time);
         born
     }

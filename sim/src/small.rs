@@ -2,6 +2,7 @@
 //! What's worth having isn't built over, and breaks into items when anything else takes its place. Something new
 //! that's small only has to be put in one of them: what `is_plant` is worth having, unless it's in `is_junk`.
 
+use crate::bees::out_of_combs;
 use crate::food::Batch;
 use crate::hands::all_drops;
 use crate::{Block, Sim, World};
@@ -65,13 +66,13 @@ impl Sim {
     /// What broke because something took its place lies there as items.
     pub(crate) fn drop_broken(&mut self) {
         for (p, block) in std::mem::take(&mut self.world.broken) {
-            if block.is_hive() {
-                self.break_hive(p);
-            }
+            // More combs than it looks like.
+            let combs = if block.is_hive() { self.break_hive(p) } else { None };
             if block.is_small_bed() {
                 self.lose_eggs(p);
             }
-            for (item, count) in all_drops(block, p, self.ticks) {
+            let given = combs.map_or_else(|| all_drops(block, p, self.ticks), |combs| out_of_combs(combs).into());
+            for (item, count) in given {
                 self.drop_item(item, Batch { rot: 0.0, count }, p.as_vec3() + 0.5);
             }
         }

@@ -2,7 +2,7 @@
 //! can be carried, but it's harder the more it is.
 
 use crate::stress::LAYER;
-use crate::{Block, Cure, Inventory, Item, RECIPES, Sim};
+use crate::{Block, Inventory, Item, RECIPES, Sim};
 
 /// What's carried without noticing. The weight of planks is 1.
 const LIGHT: f32 = 12.0;
@@ -44,13 +44,9 @@ impl Item {
             Item::Coal => 0.65,
             // As a nugget makes an ingot.
             Item::Nugget(_) | Item::Ingot(_) => INGOT,
-            Item::Hide
-            | Item::Fur
-            | Item::Fat
-            | Item::Bone
-            | Item::Reeds
-            | Item::Meat(_, Cure::Raw | Cure::Roast | Cure::Salted) => 0.1,
-            Item::Meat(..) | Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
+            Item::Hide | Item::Fur | Item::Fat | Item::Bone | Item::Reeds => 0.1,
+            Item::Meat(meat, cure) => meat.weight(cure),
+            Item::Rawhide | Item::Leather | Item::Salt | Item::Flatbread | Item::Rotten => 0.05,
             Item::Dough | Item::Honey | Item::Cheese => 0.05,
             Item::Milk(vessel) => vessel.empty().weight() + 0.2 * vessel.potfuls() as f32,
             Item::Cabbage | Item::Sauerkraut => 0.1,

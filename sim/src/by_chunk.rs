@@ -29,7 +29,7 @@ impl<V: Clone> ByChunk<V> {
         self.all.get(pos).cloned()
     }
 
-    /// What a server told of a chunk. That's nothing to save.
+    /// What a server told of a chunk, or a save. That's nothing to save.
     pub fn share(&mut self, pos: ChunkPos, v: Option<Arc<V>>) {
         match v {
             Some(v) => self.all.insert(pos, v),
@@ -39,10 +39,6 @@ impl<V: Clone> ByChunk<V> {
 
     pub fn contains_key(&self, pos: &ChunkPos) -> bool {
         self.all.contains_key(pos)
-    }
-
-    pub fn keys(&self) -> impl Iterator<Item = &ChunkPos> {
-        self.all.keys()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (&ChunkPos, &V)> {
@@ -88,8 +84,8 @@ impl<V: Clone> ByChunk<V> {
         self.all.remove(pos);
     }
 
-    /// Which chunks this changed for since this was last asked.
-    pub fn take_dirty(&mut self) -> HashSet<ChunkPos> {
-        std::mem::take(&mut self.dirty)
+    /// Which chunks this changed for since they were last saved.
+    pub fn dirty(&mut self) -> &mut HashSet<ChunkPos> {
+        &mut self.dirty
     }
 }
