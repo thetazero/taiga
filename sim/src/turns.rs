@@ -67,6 +67,7 @@ impl World {
         let past = self.past();
         for &pos in chunks {
             self.caught_up.insert(pos);
+            // Before it snows on them.
             self.tend(pos);
             let before = (self.chunks[&pos].clone(), self.buried_in(pos));
             let from = self.snowed.remove(&pos);
@@ -75,7 +76,6 @@ impl World {
             let grew = self.grown.get(&pos).copied().or(from).unwrap_or(f64::NEG_INFINITY);
             let bare = self.time - past.bare_ago(crate::climate::under_clouds(self.middle(pos).raw()));
             let anew = self.has_new_snow(pos, from);
-            // Before it snows on them.
             self.turn_leaves(pos);
             // First, so that snow falls on it.
             self.catch_up_heat(pos, &past, from);
