@@ -315,6 +315,29 @@ mod tests {
     }
 
     #[test]
+    fn caves_far_away_have_about_the_floor_and_ways_out_of_real_ones() {
+        let mut sim = crate::Sim::new(1, 1);
+        let cells = (0..400).map(|i| (i % 20 - 10, i / 20 - 10));
+        let small = |cave: &Vec<Dark>| (2..5).contains(&cave.len());
+        let caves: Vec<_> = cells.map(|cell| cave_in(1, cell)).filter(small).take(4).collect();
+        let (mut told, mut real) = ([0, 0], [0, 0]);
+        for (i, spans) in caves.into_iter().flatten() {
+            let pos = torus::wrap_chunk(chunk(i as usize));
+            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                sim.world.prepare((pos.x + x) * SIZE, (pos.z + z) * SIZE);
+            }
+            let add = |all: &mut [u32; 2], holes: &[dark::Hole]| {
+                all[0] += holes.iter().map(|hole| hole.floor).sum::<u32>();
+                all[1] += holes.iter().filter(|hole| hole.mouth.is_some()).count() as u32;
+            };
+            add(&mut told, &dark::holes(1, pos, &dark::merged(spans)));
+            add(&mut real, &sim.world.holes_now(pos));
+        }
+        assert!(told[0] > 100 && (0.8..1.25).contains(&(real[0] as f32 / told[0] as f32)), "{told:?} {real:?}");
+        assert!(told[1] > 0 && real[1] > 0, "{told:?} {real:?}");
+    }
+
+    #[test]
     fn plants_on_small_islands_are_found_where_something_can_walk() {
         let wide = EVERY * SIZE;
         let mut squares = (0..3000).map(|i| glam::IVec2::new(i % 60 - 30, i / 60 - 25) * wide);
