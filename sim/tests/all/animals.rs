@@ -5,13 +5,15 @@ use taiga_sim::animals::Kind;
 use taiga_sim::climate::YEAR;
 use taiga_sim::snow::Past;
 use taiga_sim::young::Life;
-use taiga_sim::{ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, OFF_HAND, Point, RECIPES, Sim, Sound};
+use taiga_sim::{
+    ARMOR, Animal, Block, Cure, DAY, Input, Item, Meat, Metal, OFF_HAND, Piece, Point, RECIPES, Sim, Sound,
+};
 
-const RAW_MEAT: Item = Item::Meat(Meat::Game, Cure::Raw);
-const ROAST_MEAT: Item = Item::Meat(Meat::Game, Cure::Roast);
-const RAT_MEAT: Item = Item::Meat(Meat::Rat, Cure::Raw);
-const CHIPMUNK_MEAT: Item = Item::Meat(Meat::Chipmunk, Cure::Raw);
-const ROAST_RAT: Item = Item::Meat(Meat::Rat, Cure::Roast);
+const RAW_MEAT: Item = Item::Meat(Meat::Game(Piece::Large), Cure::Raw);
+const ROAST_MEAT: Item = Item::Meat(Meat::Game(Piece::Large), Cure::Roast);
+const SMALL_MEAT: Item = Item::Meat(Meat::Game(Piece::Small), Cure::Raw);
+const MEDIUM_MEAT: Item = Item::Meat(Meat::Game(Piece::Medium), Cure::Raw);
+const SMALL_ROAST: Item = Item::Meat(Meat::Game(Piece::Small), Cure::Roast);
 
 const NIGHT: f64 = 23.0 / 24.0 * DAY;
 const DAYTIME: f64 = 12.0 / 24.0 * DAY;
@@ -357,7 +359,7 @@ fn hunting_gives_meat_to_roast() {
     assert!(sim.animals.all.is_empty() && sim.inventory.condition(Item::Knife) < Some(1.0));
     fetch(&mut sim);
     let parts = [RAW_MEAT, Item::Fat, Item::Bone, Item::Hide];
-    assert_eq!(parts.map(|item| sim.inventory.count(item)), [4, 1, 4, 2]);
+    assert_eq!(parts.map(|item| sim.inventory.count(item)), [14, 1, 4, 2]);
 
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
@@ -367,7 +369,7 @@ fn hunting_gives_meat_to_roast() {
     sim.inventory.select(meat);
     assert_eq!(sim.inventory.held(), Some(RAW_MEAT));
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(ROAST_MEAT)), (3, 1));
+    assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(ROAST_MEAT)), (13, 1));
 }
 
 #[test]
@@ -378,35 +380,20 @@ fn rats_run_from_the_player_and_die_at_a_blow() {
     sim.tick(&Input { dig: true, ..Default::default() });
     wait(&mut sim, 3);
     butcher(&mut sim);
-    assert_eq!(sim.inventory.count(RAT_MEAT), 1);
+    assert_eq!(sim.inventory.count(SMALL_MEAT), 4);
     let fire = feet - IVec3::Z * 2;
     sim.world.set(fire, Block::LitCampfire);
     sim.fires.insert(fire, 100.0);
     sim.player.pos = Point::from(feet.as_vec3() + Vec3::new(0.5, 0.001, 0.5));
     sim.player.pitch = -0.7;
     sim.tick(&Input { use_held: true, ..Default::default() });
-    assert_eq!((sim.inventory.count(RAT_MEAT), sim.inventory.count(ROAST_RAT)), (0, 1));
+    assert_eq!((sim.inventory.count(SMALL_MEAT), sim.inventory.count(SMALL_ROAST)), (3, 1));
     sim.world.set(fire, Block::Air);
     sim.fires.clear();
 
     add(&mut sim, Kind::Rat, feet, 0.0, -1.5);
     wait(&mut sim, 2);
     assert!(sim.animals.all[0].pos.distance(sim.player.pos) > 4.0);
-}
-
-#[test]
-fn a_chipmunk_is_less_food_than_a_hare() {
-    let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
-    add(&mut sim, Kind::Chipmunk, feet, 0.0, -1.5);
-    sim.player.pitch = -0.8;
-    sim.tick(&Input { dig: true, ..Default::default() });
-    wait(&mut sim, 3);
-    butcher(&mut sim);
-    assert_eq!((sim.inventory.count(CHIPMUNK_MEAT), sim.inventory.count(RAW_MEAT)), (1, 0));
-    for cure in Cure::ALL {
-        let food = |meat| Item::Meat(meat, cure).food().unwrap();
-        assert!(food(Meat::Chipmunk) < food(Meat::Game) / 2.0);
-    }
 }
 
 #[test]
@@ -766,7 +753,7 @@ fn a_grouse_can_be_speared() {
     sim.tick(&Input { dig: true, ..Default::default() });
     assert!(wait(&mut sim, 4));
     butcher(&mut sim);
-    assert_eq!((sim.inventory.count(RAW_MEAT), sim.inventory.count(Item::Feather)), (1, 3));
+    assert_eq!((sim.inventory.count(MEDIUM_MEAT), sim.inventory.count(Item::Feather)), (1, 3));
 }
 
 /// How often a sound is heard in some time.
@@ -1152,16 +1139,16 @@ fn bears_that_dont_hibernate_hunt_the_player_on_winter_nights() {
 }
 
 #[test]
-fn fat_bears_give_more_meat() {
-    let meat = |food: f32| {
+fn fat_bears_give_more_fat() {
+    let fat = |food: f32| {
         let (mut sim, feet) = flat(DAYTIME, Block::Dirt);
         add(&mut sim, Kind::Bear, feet, 0.0, -2.0);
         (sim.animals.all[0].food, sim.animals.all[0].health) = (food, 0.0);
         wait(&mut sim, 3);
         butcher(&mut sim);
-        sim.inventory.count(RAW_MEAT)
+        sim.inventory.count(Item::Fat)
     };
-    assert!(meat(1.0) >= 2 * meat(0.2), "{} {}", meat(1.0), meat(0.2));
+    assert!(fat(1.0) >= 2 * fat(0.2), "{} {}", fat(1.0), fat(0.2));
 }
 
 #[test]

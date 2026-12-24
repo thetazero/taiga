@@ -56,7 +56,7 @@ const OWL_LEANS: f32 = 0.8;
 /// How far back the tail of a fish starts to bend, in sixteenths of a block.
 const BENDS: f32 = 1.5;
 const PIKE_BENDS: f32 = 5.2;
-const SALMON_BENDS: f32 = 2.5;
+const SALMON_BENDS: f32 = 3.5;
 const SALAMANDER_BENDS: f32 = 4.6;
 
 /// The strap around a deer that pulls a sled: along it, how far it sticks out, and how high the sled is tied to it, in
@@ -431,24 +431,24 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
         Kind::Salmon => (
             const {
                 &[
-                    part([-1.4, 1.2, -4.5], [1.4, 5.2, SALMON_BENDS], SALMON),
+                    part([-1.96, 1.68, -6.3], [1.96, 7.28, SALMON_BENDS], SALMON),
                     // A dark back, and a pale belly.
-                    part([-1.1, 5.0, -4.4], [1.1, 5.6, SALMON_BENDS], WOLF),
-                    part([-1.2, 0.8, -4.4], [1.2, 1.5, SALMON_BENDS], PALE),
-                    part([-1.2, 1.6, -7.0], [1.2, 4.8, -4.5], SALMON),
-                    part([-0.8, 1.9, -8.2], [0.8, 3.6, -7.0], SALMON),
-                    part([-1.25, 3.4, -6.6], [1.25, 4.1, -5.9], DARK),
+                    part([-1.54, 7.0, -6.16], [1.54, 7.84, SALMON_BENDS], WOLF),
+                    part([-1.68, 1.12, -6.16], [1.68, 2.1, SALMON_BENDS], PALE),
+                    part([-1.68, 2.24, -9.8], [1.68, 6.72, -6.3], SALMON),
+                    part([-1.12, 2.66, -11.48], [1.12, 5.04, -9.8], SALMON),
+                    part([-1.75, 4.76, -9.24], [1.75, 5.74, -8.26], DARK),
                     // Fins.
-                    part([-0.15, 5.6, -1.6], [0.15, 7.0, 0.6], WOLF),
-                    part([-1.4, 0.2, -4.0], [-1.1, 1.3, -2.8], WOLF),
-                    part([1.1, 0.2, -4.0], [1.4, 1.3, -2.8], WOLF),
+                    part([-0.21, 7.84, -2.24], [0.21, 9.8, 0.84], WOLF),
+                    part([-1.96, 0.28, -5.6], [-1.54, 1.82, -3.92], WOLF),
+                    part([1.54, 0.28, -5.6], [1.96, 1.82, -3.92], WOLF),
                     // The tail.
-                    part([-1.0, 1.7, SALMON_BENDS], [1.0, 4.8, 5.4], SALMON),
-                    part([-0.15, 4.8, 3.8], [0.15, 5.6, 4.6], WOLF),
-                    part([-0.15, 0.7, 3.0], [0.15, 1.8, 4.6], WOLF),
-                    part([-0.6, 2.4, 5.4], [0.6, 4.1, 7.0], SALMON),
-                    part([-0.15, 3.3, 7.0], [0.15, 5.6, 9.0], WOLF),
-                    part([-0.15, 0.9, 7.0], [0.15, 3.2, 9.0], WOLF),
+                    part([-1.4, 2.38, SALMON_BENDS], [1.4, 6.72, 7.56], SALMON),
+                    part([-0.21, 6.72, 5.32], [0.21, 7.84, 6.44], WOLF),
+                    part([-0.21, 0.98, 4.2], [0.21, 2.52, 6.44], WOLF),
+                    part([-0.84, 3.36, 7.56], [0.84, 5.74, 9.8], SALMON),
+                    part([-0.21, 4.62, 9.8], [0.21, 7.84, 12.6], WOLF),
+                    part([-0.21, 1.26, 9.8], [0.21, 4.48, 12.6], WOLF),
                 ]
             },
             (0.0, 0.0, 0.0, 0.0),
@@ -774,7 +774,7 @@ fn trunk(kind: Kind) -> (f32, f32) {
         Kind::Goose => (3.3, 6.0),
         Kind::Perch => (1.1, 3.0),
         Kind::Pike => (2.1, 3.9),
-        Kind::Salmon => (1.4, 3.2),
+        Kind::Salmon => (2.0, 4.5),
         Kind::Deer => (4.0, 13.0),
         Kind::Wolf => (4.2, 9.0),
         Kind::Bear => (7.0, 13.5),

@@ -2,7 +2,7 @@ name: Release
 
 # Only by hand: Actions → Release → Run workflow, or `gh workflow run release.yml -f version=0.1.0 -f news="- Bears"`.
 # A version like 0.1.0-rc.1 is a release candidate, to try before the release: a pre-release on GitHub, which the site doesn't
-# link to, and without a container of its server.
+# link to.
 on:
   workflow_dispatch:
     inputs:
@@ -144,12 +144,21 @@ jobs:
           if [[ "$VERSION" == *-rc.* ]]; then candidate=true; fi
           gh release create "$TAG" downloads/* --prerelease="$candidate" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "taiga $VERSION" --notes "$NOTES"
 
+  # The containers, tagged with the version. thetazero/box offers each to be put live.
   server:
     needs: publish
-    if: ${{ !contains(inputs.version, '-rc.') }}
     permissions:
       contents: read
       packages: write
     uses: ./.github/workflows/server.yml
+    with:
+      version: ${{ inputs.version }}
+
+  site:
+    needs: publish
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/site.yml
     with:
       version: ${{ inputs.version }}

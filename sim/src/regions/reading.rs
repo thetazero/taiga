@@ -12,6 +12,8 @@
 //! gives it back as it unloads, with what became of the plants meanwhile. So going back and forth neither makes food nor loses
 //! any, also if not all that its ground bears stands there.
 //!
+//! Honey is read like that too, from the nests of wild bees: see `bees::honey_by_chunk`.
+//!
 //! Food that isn't really there, like insects, has no plants to look at, so it's a number on loaded land too. How hungry
 //! animals are isn't read.
 
@@ -98,14 +100,16 @@ impl Regions {
         let i = index(pos.x, pos.z);
         let Some(sight) = self.sights.get_mut(&i) else { return };
         // By water, the numbers may have no trees and be wrong.
-        let by_water = is_by_water(&self.fits[i]);
+        let by_water = is_by_water(&self.fits.at(i));
         let is_out_of_reach = |food: usize| food == Food::Trees as usize && !by_water;
         let in_reach = |all: Foods| std::array::from_fn(|food| if is_out_of_reach(food) { 0.0 } else { all[food] });
         let now: Foods = in_reach(now);
         let trees = Food::Trees as usize;
         if sight.plants.as_ref().is_some_and(|plants| now[trees] < plants.now[trees]) {
             sight.lose_trees(in_reach(borne())[trees]);
-            self.fits[i][trees] = sight.full[trees] / most(trees);
+            let mut fits = self.fits.at(i);
+            fits[trees] = sight.full[trees] / most(trees);
+            self.fits.learn(i, fits);
         }
         let borne: Foods = sight.plants.as_ref().map_or_else(|| in_reach(borne()), |plants| plants.borne);
         // Plants in excess aren't food for the numbers, or losing them would count as less food on land that's still full.
@@ -114,12 +118,14 @@ impl Regions {
             Some(plants) => plants.now = now,
             none => {
                 *none = Some(Plants { borne, first: now, now });
+                let mut fits = self.fits.at(i);
                 for food in seen() {
                     let share = if sight.full[food] > 0.0 { Some(sight.taken[food] / sight.full[food]) } else { None };
                     sight.taken[food] = share.map_or(now[food], |share| share * borne[food]);
                     sight.full[food] = borne[food];
-                    self.fits[i][food] = borne[food] / most(food);
+                    fits[food] = borne[food] / most(food);
                 }
+                self.fits.learn(i, fits);
             }
         }
     }
@@ -142,12 +148,13 @@ impl Regions {
         }
     }
 
-    /// How much there is of a food on the land of a chunk, in kcal: what really stands there if it's loaded, or else its share
+    /// How much there is of each food on the land of a chunk, in kcal: what really stands there if it's loaded, or else its share
     /// of what's left in its region.
-    pub(super) fn left_in(&self, i: usize, food: Food) -> f32 {
-        match self.sights.get(&i).filter(|_| food.is_seen()) {
+    pub(super) fn left_in(&self, i: usize) -> impl Fn(Food) -> f32 {
+        let (sight, fits) = (self.sights.get(&i), self.fits.at(i));
+        move |food| match sight.filter(|_| food.is_seen()) {
             Some(sight) => sight.there(food as usize).1,
-            None => self.fits[i][food as usize] * most(food as usize) * self.left(chunk(i), food).unwrap_or(0.0),
+            None => fits[food as usize] * most(food as usize) * self.left(chunk(i), food).unwrap_or(0.0),
         }
     }
 
@@ -156,7 +163,7 @@ impl Regions {
     /// chunk has caught up with the weather.
     pub(crate) fn left_as_it_loads(&self, pos: ChunkPos, food: Food, time: f64) -> f32 {
         let food_at = food as usize;
-        if food == Food::Trees && !self.fits.get(index(pos.x, pos.z)).is_some_and(is_by_water) {
+        if food == Food::Trees && !is_by_water(&self.fits.at(index(pos.x, pos.z))) {
             return 1.0;
         }
         let left = match self.sights.get(&index(pos.x, pos.z)) {
@@ -188,6 +195,7 @@ mod tests {
     use super::*;
     use crate::chunk_manager::ChunkManager;
     use crate::regions::GOOD_LAND;
+    use crate::regions::lie::Fits;
     use crate::ways::Ways;
 
     const GRASS: usize = Food::Grass as usize;
@@ -323,7 +331,7 @@ mod tests {
     fn a_plant_is_worth_the_same_wherever_it_grows() {
         // However much the numbers have there.
         for fits in [0.1, 1.0] {
-            let mut world = Regions::of(Ways::all_land(), vec![[fits; FOOD]; (CHUNKS * CHUNKS) as usize]);
+            let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| [fits; FOOD]));
             world.load(POS, |_| false);
             let eats = |stands: f32, world: &mut Regions| {
                 world.read_chunk(POS, [stands; FOOD], || [6000.0; FOOD]);
@@ -368,7 +376,7 @@ mod tests {
             // The numbers have no trees there either way.
             let mut fits = [1.0; FOOD];
             (fits[TREES], fits[Food::ShorePlants as usize]) = (0.0, by_water);
-            let mut world = Regions::of(Ways::all_land(), vec![fits; (CHUNKS * CHUNKS) as usize]);
+            let mut world = Regions::of(Ways::all_land(), Fits::by(move |_| fits));
             (world.all[0].full[TREES], world.all[0].has[TREES]) = (100.0, 40.0);
             let left = world.left_as_it_loads(POS, Food::Trees, 0.0);
             assert_eq!(left, if by_water > 0.0 { 0.4 } else { 1.0 });
@@ -407,7 +415,7 @@ mod tests {
     #[test]
     fn whats_left_in_a_chunk_is_what_stands_there_or_its_share_of_the_numbers() {
         let mut world = world(0.5, &[POS, BESIDE]);
-        let left = |world: &Regions, pos: ChunkPos| world.left_in(index(pos.x, pos.z), Food::Grass) / most(GRASS);
+        let left = |world: &Regions, pos: ChunkPos| world.left_in(index(pos.x, pos.z))(Food::Grass) / most(GRASS);
         let there = ChunkPos::new(SIDE - 1, 0);
         assert!([POS, there].iter().all(|pos| (left(&world, *pos) - 0.5).abs() < 1e-3), "nobody looked yet");
         see(&mut world, POS, 20.0);

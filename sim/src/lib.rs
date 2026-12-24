@@ -81,6 +81,7 @@ pub mod litter;
 mod load;
 pub mod lodges;
 pub mod made;
+mod meat;
 mod metal;
 pub mod methods;
 mod milk;
@@ -171,11 +172,12 @@ pub use fishing::Line;
 pub use hands::{Hands, Target};
 pub use heat::Heat;
 pub use item::{
-    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, Cure, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
-    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Meat, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
+    ALL_SLOTS, ARMOR, CANDLE, CHEST_FROM, CLOTHES, CLOTHES_FROM, FUR_CLOTHES, Group, HOTBAR, Inventory, Item,
+    LINEN_CLOTHES, LIT_CANDLE, LIT_TALLOW_CANDLE, LIT_TORCH, Need, OFF_HAND, ON_CURSOR, RECIPES, Recipe, SLOTS,
     TALLOW_CANDLE, TORCH,
 };
 pub use land::Land;
+pub use meat::{Cure, Meat, Piece};
 pub use metal::{Metal, Tool};
 pub use milk::Vessel;
 pub use player::{Input, Player};

@@ -234,6 +234,16 @@ impl Past {
     }
 }
 
+/// Whether a spell was over by when open ground was last bare. Both are in seconds ago, and only known to about a step.
+fn ended_by_bare(ended: f64, bare_ago: f64) -> bool {
+    ended > bare_ago - PAST_STEP
+}
+
+/// The layers that fall in one of the parts that some snow falls in, each of `step` at most.
+fn part_of_snow(all: f32, i: u32, step: f32) -> f32 {
+    (all - i as f32 * step).clamp(0.0, step)
+}
+
 /// How many layers melt in a place, if there are that many.
 type Melt<'a> = &'a dyn Fn(&World, IVec3) -> f32;
 
@@ -678,57 +688,72 @@ impl World {
         open.chain(insides.into_iter().map(|inside| (inside.floor, inside.share))).collect()
     }
 
-    /// Snow that fell and melted in a chunk since some time, or in all of the past, is there. `anew` is as in `has_new_snow`.
-    pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>, anew: bool) {
-        // As much at a time as anywhere else, and then what's left, so that chunks' edges don't show.
-        // Roofs shed it layer by layer, but that's slow.
-        let is_built_on = self.is_built_on(pos);
-        let step = if is_built_on { 1.0 } else { 3.0 };
-        let part = |all: f32, i: u32| (all - i as f32 * step).clamp(0.0, step);
-        let middle = under_clouds(self.middle(pos).raw());
-        let ground = past.ground(self.ground_height(pos), false);
-        let from = if let Some(from) = from.filter(|_| anew) {
-            let thaw = ground.thaw(self.time - from, 0.0);
+    /// What lay in a chunk melts as it has since some time, up to when open ground was last bare, so that nothing that came up
+    /// after that is under old snow. `anew` is as in `has_new_snow`.
+    pub(crate) fn melt_old_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>, anew: bool) {
+        let Some(from) = from else { return };
+        if anew {
+            let thaw = past.ground(self.ground_height(pos), false).thaw(self.time - from, 0.0);
             let melts = |world: &Self, p: IVec3| world.depth(p).map_or(ALL_LAYERS, |depth| thaw(depth) * MELT_RATE);
             self.snow_on_chunk(pos, |_| 0.0, Some(&melts), 1.0, Vec2::ZERO, 0, false);
-            None
         } else {
-            from
-        };
-        match from {
-            None => {
-                let cover = by_height(pos, self.heights(pos), |p| past.cover(under_clouds(p)));
-                let most = (0..HEIGHT).map(|y| cover.at(y)).fold(0.0, f32::max);
-                let on_ice = self.snow_on_ice(pos, past);
-                let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
-                let way = past.blew(middle);
-                for i in 0..(most / step).ceil() as u32 {
-                    self.snow_on_chunk(pos, |p| part(all(p), i), None, 1.0, way, i, false);
+            self.pass_spells(pos, past, from, true);
+        }
+    }
+
+    /// Snow that fell in a chunk since some time, or in all of the past, is there, once `melt_old_snow` is done.
+    pub(crate) fn catch_up_snow(&mut self, pos: ChunkPos, past: &Past, from: Option<f64>, anew: bool) {
+        if let Some(from) = from.filter(|_| !anew) {
+            return self.pass_spells(pos, past, from, false);
+        }
+        let step = self.snow_step(pos);
+        let cover = by_height(pos, self.heights(pos), |p| past.cover(under_clouds(p)));
+        let most = (0..HEIGHT).map(|y| cover.at(y)).fold(0.0, f32::max);
+        let on_ice = self.snow_on_ice(pos, past);
+        let all = |p: IVec3| on_ice.get(&p).copied().unwrap_or_else(|| cover.at(p.y));
+        let way = past.blew(under_clouds(self.middle(pos).raw()));
+        for i in 0..(most / step).ceil() as u32 {
+            self.snow_on_chunk(pos, |p| part_of_snow(all(p), i, step), None, 1.0, way, i, false);
+        }
+    }
+
+    /// How many layers fall on a chunk at a time when it catches up: as much as anywhere else, and then what's left, so that
+    /// chunks' edges don't show. Roofs shed it layer by layer, but that's slow.
+    fn snow_step(&self, pos: ChunkPos) -> f32 {
+        if self.is_built_on(pos) { 1.0 } else { 3.0 }
+    }
+
+    /// The snow in a chunk goes through what the weather did since some time: only until open ground was last bare, or only
+    /// after that.
+    fn pass_spells(&mut self, pos: ChunkPos, past: &Past, from: f64, until_bare: bool) {
+        // It isn't its turn yet.
+        if self.time - from < f64::from(TURN as f32 * TICK) {
+            return;
+        }
+        let step = self.snow_step(pos);
+        let middle = under_clouds(self.middle(pos).raw());
+        let ground = past.ground(self.ground_height(pos), false);
+        let since = self.past_since(from);
+        let (spells, way) = (since.spells(middle), since.blew(middle));
+        let bare_ago = past.bare_ago(middle);
+        // Turns that differ, so that it isn't always the same columns that get more.
+        let mut turn = self.snow_tick() / TURN;
+        let mut began = self.time - from;
+        for Spell { keep, change, ended } in spells {
+            let times = (change / step).ceil().max(1.0) as u32;
+            if ended_by_bare(ended, bare_ago) == until_bare {
+                // Nothing heated it meanwhile, but underground it was as warm as the ground.
+                let thaw = ground.thaw(began, ended);
+                let melts =
+                    |world: &Self, p: IVec3| world.depth(p).map_or((-change).max(0.0), |depth| thaw(depth) * MELT_RATE);
+                for i in 0..times {
+                    let falls = part_of_snow(change, i, step);
+                    let (melts, keep) = if i == 0 { (Some(&melts as Melt), keep) } else { (None, 1.0) };
+                    self.snow_on_chunk(pos, |_| falls, melts, keep, way, turn + i, false);
                 }
             }
-            // It isn't its turn yet.
-            Some(from) if self.time - from < f64::from(TURN as f32 * TICK) => {}
-            Some(from) => {
-                let since = self.past_since(from);
-                let (spells, way) = (since.spells(middle), since.blew(middle));
-                // Turns that differ, so that it isn't always the same columns that get more.
-                let mut turn = self.snow_tick() / TURN;
-                let mut began = self.time - from;
-                for Spell { keep, change, ended } in spells {
-                    // Nothing heated it meanwhile, but underground it was as warm as the ground.
-                    let thaw = ground.thaw(began, ended);
-                    let melts = |world: &Self, p: IVec3| {
-                        world.depth(p).map_or((-change).max(0.0), |depth| thaw(depth) * MELT_RATE)
-                    };
-                    for i in 0..(change / step).ceil().max(1.0) as u32 {
-                        let falls = part(change, i);
-                        let (melts, keep) = if i == 0 { (Some(&melts as Melt), keep) } else { (None, 1.0) };
-                        self.snow_on_chunk(pos, |_| falls, melts, keep, way, turn, false);
-                        turn += 1;
-                    }
-                    began = ended;
-                }
-            }
+            turn += times;
+            began = ended;
         }
     }
 
