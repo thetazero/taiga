@@ -425,8 +425,8 @@ mod tests {
         assert!(until(&mut sim, 20.0, |sim| !sim.world.is_webbed(&sim.animals.all[0].body())));
     }
 
-    /// The same hall with a tunnel to the outside, where these are put. Returns a place outside, too.
-    fn cave_mouth(kinds: &[Kind], hour: f64) -> (Sim, Point) {
+    /// The same hall with a tunnel to the outside. Returns a place outside, too.
+    fn cave_mouth(hour: f64) -> (Sim, Point) {
         let mut sim = made::sim(1, 4);
         sim.animals.spawning = false;
         // On a day without clouds.
@@ -443,8 +443,16 @@ mod tests {
             sim.tick(&Input::default());
         }
         let outside = sim.world.place_to_stand(center(mouth + IVec3::X * 8)).unwrap();
-        sim.animals.all.extend(kinds.iter().map(|kind| Animal::at(*kind, outside)));
         (sim, outside)
+    }
+
+    /// Do that for one of each kind that lives in caves, at the same hour, with none of the others there.
+    fn for_each(sim: &mut Sim, at: Point, check: impl Fn(&mut Sim, Kind)) {
+        let time = sim.time;
+        for kind in Kind::IN_CAVES {
+            (sim.animals.all, sim.time) = (vec![Animal::at(kind, at)], time);
+            check(sim, kind);
+        }
     }
 
     /// Let that go on for some seconds without anybody near.
@@ -458,49 +466,39 @@ mod tests {
 
     #[test]
     fn by_day_those_outside_head_for_the_nearest_dark_and_the_sun_hurts_them() {
-        for kind in Kind::IN_CAVES {
-            let (mut sim, outside) = cave_mouth(&[kind], 12.0);
-            // A dark hole that's closed is nearer.
-            let shut = outside.floor().as_ivec3() - IVec3::Y * 5;
-            cells_between(shut - 2, shut + 2).for_each(|p| {
-                let is_wall = (p - shut).abs().max_element() == 2;
-                sim.world.set(p, if is_wall { Block::Stone } else { Block::Air });
-            });
-            let is_in = |sim: &Sim| sim.world.is_in_a_hole(sim.animals.all[0].middle().floor().as_ivec3());
-            let gets_in = alone(&mut sim, 60.0, is_in);
+        let (mut sim, outside) = cave_mouth(12.0);
+        // A dark hole that's closed is nearer.
+        let shut = outside.floor().as_ivec3() - IVec3::Y * 5;
+        cells_between(shut - 2, shut + 2).for_each(|p| {
+            let is_wall = (p - shut).abs().max_element() == 2;
+            sim.world.set(p, if is_wall { Block::Stone } else { Block::Air });
+        });
+        for_each(&mut sim, outside, |sim, kind| {
+            let gets_in = alone(sim, 60.0, |sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0])));
             let animal = &sim.animals.all[0];
             assert!(gets_in && animal.health < kind.health(), "{kind:?} at {:?}: {}", animal.pos, animal.health);
-        }
+        });
     }
 
     #[test]
-    fn at_night_one_that_leaves_for_another_cave_gets_out() {
-        for kind in Kind::IN_CAVES {
-            let (mut sim, outside) = cave_mouth(&[kind], 23.0);
-            let bound = |sim: &mut Sim, to| sim.animals.all[0].bound = to;
-            sim.animals.all[0].pos = center(made::cave().hall);
-            let is_out = |sim: &Sim| !sim.world.is_in_a_hole(sim.animals.all[0].middle().floor().as_ivec3());
-            alone(&mut sim, 4.0, |_| false);
-            assert!(!is_out(&sim), "{kind:?} stays");
-            bound(&mut sim, Some(outside.xz() + Vec2::X * 300.0));
-            assert!(alone(&mut sim, 60.0, is_out), "{kind:?} is at {:?}", sim.animals.all[0].pos);
-        }
-    }
-
-    #[test]
-    fn at_night_one_that_gets_to_the_cave_its_bound_for_goes_in() {
-        for kind in Kind::IN_CAVES {
-            let (mut sim, _) = cave_mouth(&[kind], 23.0);
-            let mouth = made::cave().mouth;
-            sim.animals.all[0].bound = Some(center(mouth).xz());
-            let is_in = |sim: &Sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0]));
-            assert!(alone(&mut sim, 60.0, is_in), "{kind:?} is at {:?}", sim.animals.all[0].pos);
-        }
+    fn at_night_one_that_leaves_for_another_cave_gets_out_and_one_bound_for_this_one_goes_in() {
+        let (mut sim, outside) = cave_mouth(23.0);
+        let is_in = |sim: &Sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0]));
+        for_each(&mut sim, center(made::cave().hall), |sim, kind| {
+            alone(sim, 4.0, |_| false);
+            assert!(is_in(sim), "{kind:?} stays");
+            sim.animals.all[0].bound = Some(outside.xz() + Vec2::X * 300.0);
+            assert!(alone(sim, 60.0, |sim| !is_in(sim)), "{kind:?} is at {:?}", sim.animals.all[0].pos);
+        });
+        for_each(&mut sim, outside, |sim, kind| {
+            sim.animals.all[0].bound = Some(center(made::cave().mouth).xz());
+            assert!(alone(sim, 60.0, is_in), "{kind:?} is at {:?}", sim.animals.all[0].pos);
+        });
     }
 
     #[test]
     fn the_sun_kills_in_minutes() {
-        let (sim, outside) = cave_mouth(&[], 12.0);
+        let (sim, outside) = cave_mouth(12.0);
         let mut beetle = Animal::at(Kind::Beetle, outside);
         sim.scorch(&mut beetle);
         let lost = 1.0 - beetle.health / beetle.kind.health();

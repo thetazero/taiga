@@ -684,34 +684,65 @@ mod tests {
         assert!(world.region_of(Layer::Caves, (dug, 0)).is_none());
     }
 
-    /// What lives in a cave as big as a chunk that's dug near where players start, and in one nearby that lost all its animals,
-    /// day by day: `DAYS=48 cargo test --release report_new_caves -- --ignored --nocapture`.
+    /// What lives in halls of 1, 4 and 12 chunks that were dug, and in a deep cave that lost all its animals, day by day. All
+    /// are close to a cave with all kinds, that can walk from there in a night:
+    /// `DAYS=48 cargo test --release report_new_caves -- --ignored --nocapture`.
     #[test]
     #[ignore = "it's a report"]
     fn report_new_caves() {
-        let most = std::env::var("DAYS").map_or(48, |days| days.parse().expect("a number"));
-        let mut world = Regions::new(&crate::Land::new(1));
+        let number_of = |name: &str, or: usize| std::env::var(name).map_or(or, |v| v.parse().expect("a number"));
+        let mut world = Regions::new(&crate::Land::new(number_of("SEED", 1) as u32));
         // As they live once they've settled in.
-        days(&mut world, 16 * super::super::YEAR_DAYS);
-        let middle = super::super::herds::middle;
-        let caves = world.holes.all().into_iter().filter(|spot| {
-            let cave = &world.all[world.region_of(Layer::Caves, *spot).unwrap()];
-            !cave.doors.is_empty() && (0.5..2.0).contains(&cave.floor())
-        });
-        let far = |spot: &Spot| middle(spot.0).distance(middle(index(0, 0)));
-        let emptied = caves.min_by(|a, b| far(a).total_cmp(&far(b))).expect("there's one");
-        let cave = world.region_of(Layer::Caves, emptied).unwrap();
-        world.all[cave].has.fill(0.0);
-        // A hall some way off.
-        let ChunkPos { x, z } = chunk(emptied.0);
-        let mut free = (3..20).map(|away| ChunkPos::new(x + away, z));
-        let dug = free.find(|pos| world.holes.of(index(pos.x, pos.z)).is_empty()).expect("there's room");
-        let hall = halls(&[vec![index(dug.x, dug.z)]]);
-        world.set_holes(dug, hall.of(index(dug.x, dug.z)));
+        days(&mut world, number_of("YEARS", 4) * super::super::YEAR_DAYS);
+        let has_all = |world: &Regions, cave: usize| ALL.iter().all(|k| world.all[cave].count(*k) >= 3.0);
+        let apart = |a: &[Door], b: &[Door]| {
+            let ways = a.iter().flat_map(|a| b.iter().map(move |b| (a, b)));
+            let ways = ways.filter(|(a, b)| a.land.is_some() && a.land == b.land);
+            ways.map(|(a, b)| a.at.distance(b.at)).fold(f32::INFINITY, f32::min)
+        };
+        let all: Vec<_> = (0..world.all.len()).filter(|i| has_all(&world, *i)).collect();
+        let pairs = all.iter().flat_map(|a| all.iter().filter(move |b| *b != a).map(move |b| (*a, *b)));
+        let far = |(a, b): &(usize, usize)| apart(&world.all[*a].doors, &world.all[*b].doors);
+        let (from, to) = pairs.min_by(|a, b| far(a).total_cmp(&far(b))).expect("there are two");
+        let source = world.all[from].doors.clone();
+        let tell = |world: &Regions, name: &str, cave: usize| {
+            let Region { doors, .. } = &world.all[cave];
+            let counts = ALL.map(|k| world.all[cave].count(k).round());
+            println!(
+                "{name}: {:.1} chunks, {:.0} blocks off, {counts:?}",
+                world.all[cave].floor(),
+                apart(&source, doors)
+            );
+        };
+        println!("{} caves have all kinds", all.len());
+        tell(&world, "source", from);
+        tell(&world, "emptied", to);
+        let mut told = vec![("emptied".to_owned(), world.all[to].spots[0])];
+        world.all[to].has.fill(0.0);
+        let at = source[0].at;
+        let ChunkPos { x, z } = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
+        for (wide, long) in [(1, 1), (2, 2), (3, 4)] {
+            let chunks = |x: i32, z: i32| (0..wide).flat_map(move |dx| (0..long).map(move |dz| (x + dx, z + dz)));
+            let is_free = |(x, z): &(i32, i32)| {
+                let around = (-1..=wide).flat_map(|dx| (-1..=long).map(move |dz| index(x + dx, z + dz)));
+                let land = world.region_of(Layer::Land, (index(*x, *z), 0)).map(|land| world.lands[land]);
+                around.into_iter().all(|i| world.holes.of(i).is_empty()) && land.is_some() && land == source[0].land
+            };
+            let around =
+                (2..25).flat_map(|r: i32| (-r..=r).flat_map(move |dx| (-r..=r).map(move |dz| (x + dx, z + dz))));
+            let (x, z) = around.into_iter().find(is_free).expect("there's room");
+            let hall = halls(&[chunks(x, z).map(|(x, z)| index(x, z)).collect()]);
+            for (x, z) in chunks(x, z) {
+                world.set_holes(ChunkPos::new(x, z), hall.of(index(x, z)));
+            }
+            let (name, spot) = (format!("dug {}", wide * long), (index(x, z), 0));
+            tell(&world, &name, world.region_of(Layer::Caves, spot).unwrap());
+            told.push((name, spot));
+        }
         println!("cave,day,fungi,gnats,bat,beetle,salamander,cave spider");
-        for day in 0..=most {
-            for (name, spot) in [("dug", (index(dug.x, dug.z), 0)), ("emptied", emptied)] {
-                let cave = &world.all[world.region_of(Layer::Caves, spot).unwrap()];
+        for day in 0..=number_of("DAYS", 48) {
+            for (name, spot) in &told {
+                let cave = &world.all[world.region_of(Layer::Caves, *spot).unwrap()];
                 let left = |food: Food| cave.has[food as usize] / cave.full[food as usize];
                 let count = ALL.map(|k| format!("{:.1}", cave.count(k))).join(",");
                 println!("{name},{day},{:.2},{:.2},{count}", left(Food::Fungi), left(Food::Gnats));

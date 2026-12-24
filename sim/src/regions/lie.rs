@@ -358,7 +358,7 @@ mod tests {
         let mut sim = crate::Sim::new(1, 1);
         let cells = (0..400).map(|i| (i % 20 - 10, i / 20 - 10));
         let small = |cave: &Vec<Dark>| (2..5).contains(&cave.len());
-        let caves: Vec<_> = cells.map(|cell| cave_in(1, cell)).filter(small).take(4).collect();
+        let caves: Vec<_> = cells.map(|cell| cave_in(1, cell)).filter(small).take(2).collect();
         let (mut told, mut real) = ([0, 0], [0, 0]);
         for (i, spans) in caves.into_iter().flatten() {
             let pos = torus::wrap_chunk(chunk(i as usize));

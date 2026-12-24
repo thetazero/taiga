@@ -63,7 +63,7 @@ const STEP: f32 = 1.0 / STEPS as f32;
 /// How many days of summer it takes for a food source to grow as much as there can be of it, and how many a year has, about.
 pub(crate) const GROWS_BACK: f32 = 8.0;
 /// The same in caves, where it's always as warm. It takes long, so that few animals live there, but big ones.
-pub(crate) const GROWS_BACK_BELOW: f32 = 24.0;
+pub(crate) const GROWS_BACK_BELOW: f32 = 12.0;
 const SUMMER: f32 = 13.0;
 /// How cold it is when nothing grows, and how much warmer for things to grow as well as they can, in °C.
 const FROZEN: f32 = -9.0;
