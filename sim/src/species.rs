@@ -389,7 +389,7 @@ const PIKE: Species = Species {
     efficiency: 2.7,
     endures: 8.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    young: Young { every: 5.0, ..SPAWNED },
+    young: Young { every: 14.0, ..SPAWNED },
     lives: 12.0,
     ..USUAL
 };
@@ -423,7 +423,7 @@ const CAVE_SPIDER: Species = Species {
     endures: 150.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
     // They're born in the nest: see `depths`.
-    young: Young { every: 5.0, ..BORN },
+    young: Young { every: 44.0, ..BORN },
     lives: 150.0,
     claws: Claws { tier: Tier::Firm, ..digs_at(0.4) },
     ..IN_CAVES
@@ -439,14 +439,14 @@ const IN_CAVES: Species = Species { stands: -120.0, fakes: TURN_UP, ..USUAL };
 const BAT: Species = Species { eats: &[Food::Gnats], young: Young { every: 3.0, ..BORN }, lives: 12.0, ..IN_CAVES };
 
 const BEETLE: Species =
-    Species { eats: &[Food::Fungi], efficiency: 0.046, endures: 30.0, young: Young { every: 3.0, ..BORN }, ..IN_CAVES };
+    Species { eats: &[Food::Fungi], efficiency: 0.046, endures: 30.0, young: Young { every: 11.0, ..BORN }, ..IN_CAVES };
 
 const SALAMANDER: Species = Species {
     // A bat only when it gets hold of one that hangs low.
     eats: &[prey(Kind::Beetle), quick(Kind::Bat, 0.5)],
     endures: 100.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    young: Young { every: 5.0, ..BORN },
+    young: Young { every: 20.0, ..BORN },
     lives: 20.0,
     ..IN_CAVES
 };
