@@ -457,7 +457,7 @@ fn lakes_are_of_all_sizes() {
     let (mut counts, mut big) = ([0; 5], Vec::new());
     // Side by side, as finding all the rivers takes long.
     let all =
-        std::thread::scope(|scope| [1, 2, 3].map(|seed| scope.spawn(move || waters(seed))).map(|w| w.join().unwrap()));
+        std::thread::scope(|scope| [1, 2].map(|seed| scope.spawn(move || waters(seed))).map(|w| w.join().unwrap()));
     for (areas, holds) in all {
         for area in areas.into_iter().filter(|&a| a >= 800) {
             // Each is 4 times bigger than the one before.

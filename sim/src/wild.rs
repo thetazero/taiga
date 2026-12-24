@@ -669,7 +669,8 @@ mod tests {
             world.put(p, Block::Mud);
             world.put(p + IVec3::Y, Block::Air);
         }
-        world.let_grow(3.0 * plants::FUNGI.days);
+        // No more than a year at once counts.
+        (0..3).for_each(|_| world.let_grow(2.0 * plants::FUNGI.days));
         let grew = |p: IVec3| world.at(p + IVec3::Y) == Some(Block::CaveFungus);
         let (spots, others): (Vec<_>, Vec<_>) = hall.iter().partition(|p| bears_fungus(world.seed(), **p + IVec3::Y));
         assert!(!others.into_iter().any(|p| grew(p)));

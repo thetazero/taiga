@@ -169,7 +169,7 @@ impl Doors {
     }
 }
 
-/// Which share of those in a cave goes to one of so many others in reach at dusk, given how much food there is for each of them
+/// Which share of those in a cave goes to one of so many better ones in reach at dusk, given how much food there is for each of them
 /// here, and there once one more came.
 pub(super) fn goes(here: f32, there: f32, caves: usize) -> f32 {
     LEAVE * ((there - here) / (there + here).max(f32::MIN_POSITIVE)).max(0.0) / caves.max(1) as f32
@@ -212,8 +212,9 @@ fn leave(all: &[Region], winter: bool, day: i32) -> Vec<Move> {
         };
         let (here_now, once_there) = (each(0.0), each(1.0));
         for (from, here) in all.iter().enumerate().filter(|(_, r)| is_there(r) && r.has_any(k)) {
-            let ways: Vec<_> =
-                doors.from(k, from, &here.doors).into_iter().filter(|to| once_there[*to].is_some()).collect();
+            // However many worse ones there are makes no difference.
+            let is_better = |to: &usize| once_there[*to] > here_now[from];
+            let ways: Vec<_> = doors.from(k, from, &here.doors).into_iter().filter(is_better).collect();
             let share = |to: usize| goes(here_now[from].unwrap_or(0.0), once_there[to].unwrap_or(0.0), ways.len());
             let each: f32 = ways.iter().map(|to| share(*to)).sum();
             let luck = |n: u32| hash01(k as u32 | n << 8, from as i32, day);
@@ -594,6 +595,23 @@ mod tests {
     }
 
     #[test]
+    fn as_many_leave_for_a_better_cave_if_there_are_worse_ones_too() {
+        let come = |worse: i32| {
+            let mut caves = vec![vec![index(2, 0)], vec![index(12, 0)]];
+            caves.extend((0..worse).map(|i| vec![index(4 + 2 * (i % 4), 4 + 2 * (i / 4))]));
+            let mut world = world(&caves, Ways::all_land());
+            caves[2..].iter().for_each(|cave| {
+                let cave = cave_at(&world, cave[0]);
+                world.all[cave].has[..FOOD].fill(0.0);
+            });
+            go(&mut world);
+            counts(&world, caves[1][0])[1]
+        };
+        assert!(come(0) >= 1.0);
+        assert_eq!(come(0), come(8));
+    }
+
+    #[test]
     fn those_that_walk_dont_cross_water_and_nothing_gets_into_a_cave_without_a_way_out() {
         let mut ways = Ways::all_land();
         (0..CHUNKS).for_each(|z| [6, CHUNKS / 2].iter().for_each(|x| ways.set(ChunkPos { x: *x, z }, false, true)));
@@ -684,8 +702,8 @@ mod tests {
         assert!(world.region_of(Layer::Caves, (dug, 0)).is_none());
     }
 
-    /// What lives in halls of 1, 4 and 12 chunks that were dug, and in a deep cave that lost all its animals, day by day. All
-    /// are close to a cave with all kinds, that can walk from there in a night:
+    /// What lives in halls of 1, 4 and 12 chunks that were dug, in one of 12 that was lived in for some years, and in the biggest natural one that can be walked to in a
+    /// night from one with all kinds, once both lost all their animals. All are close to that:
     /// `DAYS=48 cargo test --release report_new_caves -- --ignored --nocapture`.
     #[test]
     #[ignore = "it's a report"]
@@ -701,9 +719,13 @@ mod tests {
             ways.map(|(a, b)| a.at.distance(b.at)).fold(f32::INFINITY, f32::min)
         };
         let all: Vec<_> = (0..world.all.len()).filter(|i| has_all(&world, *i)).collect();
-        let pairs = all.iter().flat_map(|a| all.iter().filter(move |b| *b != a).map(move |b| (*a, *b)));
-        let far = |(a, b): &(usize, usize)| apart(&world.all[*a].doors, &world.all[*b].doors);
-        let (from, to) = pairs.min_by(|a, b| far(a).total_cmp(&far(b))).expect("there are two");
+        // The biggest cave that those there can walk to.
+        let doors = Doors::of(&world.all);
+        let pairs = all
+            .iter()
+            .flat_map(|from| doors.from(BEETLE, *from, &world.all[*from].doors).into_iter().map(move |to| (*from, to)));
+        let floor = |to: usize| world.all[to].floor();
+        let (from, to) = pairs.max_by(|a, b| floor(a.1).total_cmp(&floor(b.1))).expect("there's one");
         let source = world.all[from].doors.clone();
         let tell = |world: &Regions, name: &str, cave: usize| {
             let Region { doors, .. } = &world.all[cave];
@@ -721,7 +743,7 @@ mod tests {
         world.all[to].has.fill(0.0);
         let at = source[0].at;
         let ChunkPos { x, z } = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-        for (wide, long) in [(1, 1), (2, 2), (3, 4)] {
+        for (wide, long) in [(3, 4), (1, 1), (2, 2), (3, 4)] {
             let chunks = |x: i32, z: i32| (0..wide).flat_map(move |dx| (0..long).map(move |dz| (x + dx, z + dz)));
             let is_free = |(x, z): &(i32, i32)| {
                 let around = (-1..=wide).flat_map(|dx| (-1..=long).map(move |dz| index(x + dx, z + dz)));
@@ -735,8 +757,17 @@ mod tests {
             for (x, z) in chunks(x, z) {
                 world.set_holes(ChunkPos::new(x, z), hall.of(index(x, z)));
             }
-            let (name, spot) = (format!("dug {}", wide * long), (index(x, z), 0));
-            tell(&world, &name, world.region_of(Layer::Caves, spot).unwrap());
+            let (mut name, spot) = (format!("dug {}", wide * long), (index(x, z), 0));
+            let cave = world.region_of(Layer::Caves, spot).unwrap();
+            if told.len() == 1 {
+                // The first is lived in for some years, and then loses all of them.
+                days(&mut world, number_of("YEARS", 4) * super::super::YEAR_DAYS);
+                name = format!("emptied {}", wide * long);
+                tell(&world, &name, cave);
+                [cave, to].iter().for_each(|cave| world.all[*cave].has.fill(0.0));
+            } else {
+                tell(&world, &name, cave);
+            }
             told.push((name, spot));
         }
         println!("cave,day,fungi,gnats,bat,beetle,salamander,cave spider");

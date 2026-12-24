@@ -249,8 +249,10 @@ fn beavers_fell_trees_in_autumn() {
 
 #[test]
 fn beavers_get_around_their_lodge() {
+    let (mut sim, i) = lodge(12.5, 30.0);
+    let began = sim.time;
     for (back, aside) in [(-5, 0), (-3, 4), (-3, -4), (0, 5)] {
-        let (mut sim, i) = lodge(12.5, 30.0);
+        sim.time = began;
         let l = &sim.animals.ecology.lodges.all[i];
         let (middle, side) = (l.middle.as_vec3(), IVec3::new(-l.out.z, 0, l.out.x));
         let p = l.middle + l.out * back + side * aside;
