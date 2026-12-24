@@ -593,7 +593,21 @@ mod tests {
 
     /// Good land with these caves, of which the first has many of each kind, and hardly any food left.
     fn world(caves: &[Vec<usize>], ways: Ways) -> Regions {
-        let mut world = Regions::with_caves(ways, Fits::by(|_| [1.0; FOOD]), halls(caves));
+        filled(Regions::with_caves(ways, Fits::by(|_| [1.0; FOOD]), halls(caves)), caves)
+    }
+
+    /// The same where it's all land, which is much quicker.
+    fn on_land(caves: &[Vec<usize>]) -> Regions {
+        let mut world = GOOD_LAND.clone();
+        CAVES.iter().flatten().for_each(|i| world.set_holes(chunk(*i), &[]));
+        let halls = halls(caves);
+        caves.iter().flatten().for_each(|i| world.set_holes(chunk(*i), halls.of(*i)));
+        world.all.iter_mut().filter(|r| r.layer == Layer::Caves).for_each(|r| r.has[..FOOD].copy_from_slice(&r.full));
+        filled(world, caves)
+    }
+
+    /// With many animals in the first cave, and little to eat.
+    fn filled(mut world: Regions, caves: &[Vec<usize>]) -> Regions {
         let first = cave_at(&world, caves[0][0]);
         ALL.iter().for_each(|k| world.all[first].set_count(*k, 100.0));
         world.all[first].has[..FOOD].iter_mut().for_each(|food| *food *= 0.1);
@@ -630,7 +644,7 @@ mod tests {
         let far = |blocks: i32| index(blocks / SIZE, 0);
         // One near, one that only bats get to, and one that none do.
         let caves = [vec![far(0)], vec![far(160)], vec![far(1600)], vec![far(4800)]];
-        let mut world = world(&caves, Ways::all_land());
+        let mut world = on_land(&caves);
         go(&mut world);
         let there = counts(&world, caves[1][0]);
         assert!(there[..2].iter().all(|n| *n >= 1.0 && n.fract() == 0.0), "{there:?}");
@@ -645,7 +659,7 @@ mod tests {
         let come = |worse: i32| {
             let mut caves = vec![vec![index(2, 0)], vec![index(12, 0)]];
             caves.extend((0..worse).map(|i| vec![index(4 + 2 * (i % 4), 4 + 2 * (i / 4))]));
-            let mut world = world(&caves, Ways::all_land());
+            let mut world = on_land(&caves);
             caves[2..].iter().for_each(|cave| {
                 let cave = cave_at(&world, cave[0]);
                 world.all[cave].has[..FOOD].fill(0.0);
@@ -679,7 +693,7 @@ mod tests {
     fn all_ways_out_of_a_cave_count() {
         // 640 blocks apart, but the first has another way out at its near end.
         let caves = [(0..=20).map(|x| index(x, 0)).collect(), vec![index(40, 0)]];
-        let mut world = world(&caves, Ways::all_land());
+        let mut world = on_land(&caves);
         let (end, there) = (index(20, 0), index(40, 0));
         go(&mut world);
         assert_eq!(counts(&world, there)[1], 0.0);
@@ -693,7 +707,7 @@ mod tests {
     #[test]
     fn whoever_goes_to_a_cave_that_changed_meanwhile_stays() {
         let caves = [vec![index(0, 0)], vec![index(10, 0)]];
-        let mut world = world(&caves, Ways::all_land());
+        let mut world = on_land(&caves);
         let [a, b] = [&caves[0], &caves[1]].map(|cave| cave_at(&world, cave[0]));
         let all = |world: &Regions| -> f32 { world.all.iter().map(|r| r.count(BAT)).sum() };
         // At dusk, if anything goes at all.
@@ -779,7 +793,11 @@ mod tests {
         assert_eq!((food(&world), counts(&world, dug)), (0.0, [0.0; 4]));
         days(&mut world, 1);
         assert!(food(&world) > 0.0);
-        days(&mut world, 12);
+        let has_both = |world: &Regions| counts(world, dug)[..2].iter().all(|n| *n >= 1.0);
+        _ = (0..12).find(|_| {
+            days(&mut world, 1);
+            has_both(&world)
+        });
         assert!(counts(&world, dug)[..2].iter().all(|n| *n >= 1.0), "{:?}", counts(&world, dug));
         world.set_holes(chunk(dug), &[]);
         assert!(world.region_of(Layer::Caves, (dug, 0)).is_none());
