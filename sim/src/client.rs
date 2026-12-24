@@ -523,6 +523,7 @@ mod tests {
     use crate::{Block, ChunkPos, Item, Move, Rules, UNNAMED, climate, made};
     use glam::{Vec2, Vec3};
     use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::{Duration, Instant};
 
     /// A world where no animals come up.
     fn calm() -> Sim {
@@ -640,6 +641,73 @@ mod tests {
                 assert!(seen.sleep == sim.sleep && seen.waypoints == sim.waypoints && seen.deaths == sim.deaths);
             }
         }
+    }
+
+    /// How long ticks take, while someone goes far away and comes back, by what goes on meanwhile. `WORLD` is one that
+    /// `cost_of_land` in `server/tests/cost.rs` made, with 2 far views:
+    /// `WORLD=2.taiga cargo test --release -p taiga-sim --lib report_ticks -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "it's a report"]
+    fn report_ticks() {
+        let folder = std::env::temp_dir().join(format!("taiga-ticks-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (from, path) = (std::path::PathBuf::from(std::env::var("WORLD").unwrap()), folder.join("world.taiga"));
+        std::fs::copy(&from, &path).unwrap();
+        // So that it isn't surveyed again.
+        let _ = std::fs::copy(from.with_file_name("played.survey"), path.with_extension("survey"));
+        let (mut sim, saver) = crate::worlds::open(&path, crate::LOAD_RADIUS).unwrap();
+        sim.keep_weather();
+        sim.start_as(UNNAMED);
+        sim.world.see_far(crate::FAR_VIEW / crate::chunk::SIZE);
+        let mut test = Test::new(made::sim(1, 1));
+        let (told, news) = channel();
+        (test.server, test.news) = (Server::of(sim, Some(saver), told), news);
+        test.seen = Seen::new(crate::LOAD_RADIUS);
+        let home = test.server.sim.player.pos;
+
+        fn play(test: &mut Test, what: &str, least: f32, done: fn(&Sim) -> bool) {
+            let (mut server, mut client, start) = (Vec::new(), Vec::new(), Instant::now());
+            let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
+            while start.elapsed().as_secs_f32() < least || !done(&test.server.sim) {
+                assert!(start.elapsed().as_secs() < 120, "{what} isn't done");
+                let begun = Instant::now();
+                let news = test.news();
+                server.push(ms(begun));
+                let begun = Instant::now();
+                test.seen.learn(news);
+                client.push(ms(begun));
+                let next = Duration::from_secs_f32(TICK) * server.len() as u32;
+                std::thread::sleep(next.saturating_sub(start.elapsed()));
+            }
+            print!("{what:<22} {:>5} ticks", server.len());
+            for (who, mut all) in [("server", server), ("client", client)] {
+                all.sort_by(f64::total_cmp);
+                let [half, most, longest] = [0.5, 0.99, 1.0].map(|part| all[((all.len() - 1) as f64 * part) as usize]);
+                print!("; {who} {half:>6.2} ms, 99% within {most:>6.2}, longest {longest:>7.2}");
+            }
+            println!("; {} chunks in memory", test.server.sim.world.chunks.in_memory().count());
+        }
+        let go = |test: &mut Test, to: crate::Point| {
+            let sim = &mut test.server.sim;
+            let at = to.floor().as_ivec3();
+            sim.player.pos = sim.world.prepare(at.x, at.z);
+            sim.player.previous_pos = sim.player.pos;
+        };
+        let is_all_there = |sim: &Sim| sim.world.is_settled() && sim.world.chunks.has_far();
+        play(&mut test, "the first view", 1.0, is_all_there);
+        play(&mut test, "nothing much", 8.0, |_| true);
+        test.hear(Request::Save);
+        play(&mut test, "a save", 4.0, |_| true);
+        go(&mut test, home + Vec3::X * (2 * crate::FAR_VIEW + 200) as f32);
+        play(&mut test, "far away", 1.0, is_all_there);
+        test.hear(Request::Save);
+        play(&mut test, "a save, and letting go", 8.0, |_| true);
+        go(&mut test, home);
+        play(&mut test, "back again", 1.0, is_all_there);
+        test.hear(Request::Save);
+        play(&mut test, "a save, and letting go", 8.0, |_| true);
+        drop(test);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
