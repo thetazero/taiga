@@ -289,7 +289,39 @@ saved! {
         next_tag: u32,
         steps: u32,
         time: Option<f64>,
+        /// Whether these are the regions that are in `Save::squares`. An older version of the game leaves those as they are.
+        mapped: bool,
     }
+    /// The regions in one of the squares that the world is split into, and where animals can go there. Chunks are by their
+    /// place in it: in rows from the north.
+    SavedSquare {
+        /// For each of them, `Ways::bits`.
+        ways: Vec<u8>,
+        waters: Vec<SavedWaters>,
+        /// Which of `regions` each is part of, counted from 1, for those that walk and those that swim. 0 is none.
+        land: Vec<u16>,
+        water: Vec<u16>,
+        /// The same for the other waters of a chunk: its place, which one that is, and the region.
+        more_waters: Vec<(u16, u8, u16)>,
+        regions: Vec<SavedPiece>,
+        fits: Vec<SavedFits>,
+    }
+    /// The waters in a chunk. If there are several, `columns` is which one is in each, or else 255.
+    SavedWaters { place: u16, count: u8, edges: Vec<SavedEdge>, columns: Vec<u8>, }
+    /// Which water is in a column at a side of a chunk, and from where to where that is.
+    SavedEdge { side: u8, along: u8, water: u8, bottom: u16, top: u16, open: bool, }
+    /// A region. `id` is where it is in `SavedNumbers::regions`. `beside` is those beside it, and how long the border is, and
+    /// `waters` those that touch it. `room` is by `SavedNumbers::kinds`, as if none of it were loaded.
+    SavedPiece {
+        id: u32,
+        swims: bool,
+        size: u32,
+        beside: Vec<(u32, u32)>,
+        waters: Vec<u32>,
+        room: Vec<f32>,
+    }
+    /// How much of some of `SavedNumbers::foods` there can be in a chunk that was looked at, of the most.
+    SavedFits { place: u16, foods: Vec<(u8, f32)>, }
     /// How much there is of each food, of all that there can be, and how many animals, in the region with this chunk. `loaded`
     /// is how much food there is on the loaded part of it, if there's one, and the others are what the rest has. `full` and
     /// `loaded_full` are how much of each there can be in those two, in kcal.
@@ -368,6 +400,7 @@ impl Save {
             air: self.air.iter().map(|air| from_bytes(&to_bytes(air)?)).collect::<Result<_, String>>()?,
             weather: from_bytes(&to_bytes(&self.weather)?)?,
             cover: from_bytes(&to_bytes(&self.cover)?)?,
+            squares: self.squares.clone(),
         })
     }
 

@@ -404,10 +404,10 @@ impl Regions {
     }
 
     /// The regions aren't the same anymore: `now` is what each became, if there's anything left of it.
-    pub(super) fn keep_herds(&mut self, now: &[Option<u32>]) {
+    pub(super) fn keep_herds(&mut self, now: impl Fn(u32) -> Option<u32>) {
         for i in 0..self.herds.len() {
             let herd = &self.herds[i];
-            let stays = |r: &u32| now[*r as usize];
+            let stays = |r: &u32| now(*r);
             // Where it is, or else the nearest place on its route that's still there.
             let near = (0..herd.route.len()).filter(|&at| stays(&herd.route[at]).is_some());
             let Some(at) = near.min_by_key(|at| at.abs_diff(herd.along)) else {

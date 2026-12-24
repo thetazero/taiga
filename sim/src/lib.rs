@@ -206,7 +206,6 @@ use crate::damage::Damage;
 use crate::hash::HashSet;
 use crate::places::{PlaceSet, Places};
 use crate::populations::Populations;
-use crate::ways::WaysNow;
 use glam::{IVec2, IVec3};
 use heat::Warm;
 use std::collections::BTreeMap;
@@ -265,7 +264,6 @@ pub struct Sim {
     /// What players call tame ones, by their `Life::id`.
     pub(crate) names: BTreeMap<u32, String>,
     /// Where animals can go, in all of the world.
-    pub ways: WaysNow,
     /// How many of them there are in all of it.
     pub populations: Populations,
     /// Ice that dragons threw, while it flies.
@@ -409,7 +407,6 @@ impl Sim {
 
     fn empty(world: World, player: Player) -> Self {
         let animals = Animals::new(world.land.clone());
-        let ways = WaysNow::new(world.land.clone());
         let populations = Populations::new(world.land.clone());
         // What's a player's own is as for anyone who's new.
         let Person {
@@ -463,7 +460,6 @@ impl Sim {
             hands,
             animals,
             names: BTreeMap::new(),
-            ways,
             populations,
             bolts: Vec::new(),
             fires: Places::default(),

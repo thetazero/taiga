@@ -17,11 +17,13 @@ use crate::regions::fares::Fares;
 use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, number};
 use crate::regions::{Passed, Regions};
-use crate::save::{SavedHead, SavedNumbers};
+use crate::save::{SavedHead, SavedNumbers, Squares};
+use crate::store::Shelf;
 use crate::tally::Why;
 use crate::ways::Seen;
 use crate::{DAY, Flat, Land, Point, Sim, World};
 use glam::{Vec2, Vec3Swizzles};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -35,6 +37,8 @@ const SOON: i32 = 16;
 const EDGE: f32 = 8.0;
 /// Ticks between looking for room for those that had none.
 const TRIES: u32 = 60;
+/// How many chunks are looked at in a tick for whether animals can still go the same ways.
+const LOOKS: usize = 4;
 /// How far from the mouth of a cave those in it are, in blocks.
 const CAVE: i32 = 44;
 
@@ -67,6 +71,24 @@ const USUAL: f32 = 0.5;
 /// How many geese come together, at most.
 const FLOCK: usize = 15;
 
+/// Chunks, each only once, in the order that they came in.
+#[derive(Default)]
+struct Looks(VecDeque<ChunkPos>, HashSet<ChunkPos>);
+
+impl Looks {
+    fn add(&mut self, pos: ChunkPos) {
+        if self.1.insert(pos) {
+            self.0.push_back(pos);
+        }
+    }
+
+    fn next(&mut self) -> Option<ChunkPos> {
+        let pos = self.0.pop_front()?;
+        self.1.remove(&pos);
+        Some(pos)
+    }
+}
+
 /// The animals of a whole world that's being played.
 pub struct Populations {
     land: Arc<Land>,
@@ -79,6 +101,12 @@ pub struct Populations {
     step: Option<JoinHandle<Passed>>,
     /// The chunks that loaded, or unloaded, since that was last seen to: those have what they were like.
     changed: Vec<(ChunkPos, Option<Arc<Chunk>>)>,
+    /// The chunks that are yet to be looked at for where animals can go now.
+    looks: Looks,
+    /// The squares that regions are in that the world's file doesn't have as they are, but for those that `regions` has, and
+    /// those of them that a save was begun with.
+    squares: Squares,
+    saving: Squares,
     /// Those that are real, but have no room where they'd be yet.
     waiting: Vec<Head>,
     /// Until when they've lived, and those on loaded land.
@@ -101,6 +129,9 @@ impl Populations {
             job: None,
             step: None,
             changed: Vec::new(),
+            looks: Looks::default(),
+            squares: Squares::new(),
+            saving: Squares::new(),
             waiting: Vec::new(),
             time: None,
             passed: None,
@@ -135,6 +166,7 @@ impl Populations {
         self.changed = chunks.loaded().map(|pos| (*pos, None)).collect();
         // Always in the same order.
         self.changed.sort_unstable_by_key(|c| (c.0.x, c.0.z));
+        self.changed.iter().for_each(|(pos, _)| self.looks.add(*pos));
         if let Some(saved) = self.saved.take() {
             regions.restore(&saved);
             (self.time, self.passed, self.loading) = (saved.time, saved.time, true);
@@ -149,6 +181,45 @@ impl Populations {
     /// Have those of a save, once they're set up.
     pub(crate) fn restore(&mut self, saved: Option<SavedNumbers>) {
         self.saved = saved;
+    }
+
+    /// These are the squares of a save that isn't in the world's file.
+    pub(crate) fn have_squares(&mut self, squares: Squares) {
+        self.squares = squares;
+    }
+
+    /// The squares that changed since the last save. Those that it was begun with are among them if it's yet to succeed.
+    pub(crate) fn take_squares(&mut self) -> Squares {
+        self.saving.append(&mut self.squares);
+        self.saving.extend(self.regions.iter_mut().flat_map(Regions::take_changed));
+        self.saving.clone()
+    }
+
+    /// Those are in the world's file now.
+    pub(crate) fn squares_are_saved(&mut self) {
+        self.saving.clear();
+    }
+
+    /// All squares, if they're set up. The rest are in the world's file.
+    pub(crate) fn all_squares(&self, shelf: Option<&Arc<Shelf>>) -> Squares {
+        let mut all = read_squares(shelf);
+        all.extend(self.saving.clone());
+        all.extend(self.squares.clone());
+        all.extend(self.regions.iter().flat_map(Regions::changed_squares));
+        all
+    }
+
+    /// Look at some of the chunks that changed: where animals can go, and so which regions there are, goes by that.
+    fn look(&mut self, chunks: &ChunkManager) {
+        // What passes in a step is for the regions as they were when it was begun. What just loaded is to be real first.
+        let is_ready = self.step.is_none() && self.changed.is_empty();
+        let Some(regions) = self.regions.as_mut().filter(|_| is_ready) else { return };
+        for pos in std::iter::from_fn(|| self.looks.next()).take(LOOKS) {
+            // If it isn't in memory any more, nothing about it changed since it was last looked at.
+            if let Some(chunk) = chunks.known(&pos) {
+                self.fares.forget(&regions.see(pos, &chunk));
+            }
+        }
     }
 
     /// One is only a number from now on.
@@ -220,8 +291,17 @@ impl Populations {
             self.set(job.join().expect("setting up regions doesn't panic"), chunks);
         } else if self.job.is_none() {
             let (land, file, seen) = (self.land.clone(), self.file.clone(), Seen::of(chunks));
+            let (numbers, shelf) = (self.saved.clone(), chunks.shelf().cloned());
+            let (saving, squares) = (self.saving.clone(), self.squares.clone());
             // It starts threads of its own.
-            let set_up = move || Regions::on(&land, &file, |ways| seen.change(ways));
+            let set_up = move || {
+                let opened = numbers.filter(|numbers| numbers.mapped).and_then(|numbers| {
+                    let mut all = read_squares(shelf.as_ref());
+                    all.extend(saving.into_iter().chain(squares));
+                    Regions::opened(&land, &file, &numbers, &all)
+                });
+                opened.unwrap_or_else(|| Regions::on(&land, &file, |ways| seen.change(ways)))
+            };
             self.job = Some(crate::background::lead("regions", set_up));
         }
     }
@@ -267,15 +347,32 @@ impl Populations {
 
 impl ChunkListener for Populations {
     fn hear(&mut self, events: &[ChunkEvent]) {
+        // Until they're being set up, there's nothing to keep up to date.
+        if self.regions.is_none() && self.job.is_none() {
+            return;
+        }
+        for event in events {
+            match event {
+                ChunkEvent::Loaded(pos)
+                | ChunkEvent::Changed(pos)
+                | ChunkEvent::Generated { pos, .. }
+                | ChunkEvent::Evicted { pos, .. } => self.looks.add(*pos),
+                ChunkEvent::Noted { .. } => {}
+            }
+        }
         if self.regions.is_none() {
             return;
         }
         self.changed.extend(events.iter().filter_map(|event| match event {
             ChunkEvent::Loaded(pos) => Some((*pos, None)),
             ChunkEvent::Evicted { pos, chunk, .. } => Some((*pos, Some(chunk.clone()))),
-            ChunkEvent::Generated { .. } | ChunkEvent::Noted { .. } => None,
+            ChunkEvent::Generated { .. } | ChunkEvent::Noted { .. } | ChunkEvent::Changed(_) => None,
         }));
     }
+}
+
+fn read_squares(shelf: Option<&Arc<Shelf>>) -> Squares {
+    shelf.map(|shelf| shelf.squares().expect("the world's file can be read")).unwrap_or_default()
 }
 
 fn chunk_of(at: Flat) -> ChunkPos {
@@ -394,6 +491,7 @@ impl Sim {
         if passed {
             self.rob_nests();
         }
+        self.populations.look(&self.world.chunks);
         let weather = self.weather();
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
@@ -538,11 +636,11 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Input;
     use crate::ecology::Newborn;
     use crate::nests::{Egg, Nest};
     use crate::regions::GOOD_LAND;
     use crate::young::Life;
+    use crate::{Block, Input};
     use glam::IVec3;
 
     /// How many of a kind there are in the whole world, as numbers and real.
@@ -583,6 +681,62 @@ mod tests {
         let (numbers, real) = set(&mut sim);
         assert!(real > 0 && (numbers + real as f64 - 400.0).abs() < 0.01, "{numbers} {real}");
         assert_eq!(set(&mut Sim::load(&sim.save(), 2).unwrap()), (numbers, real));
+    }
+
+    #[test]
+    fn a_dam_divides_the_fish_while_its_played_and_a_canal_adds_them_up_also_after_reopening() {
+        let folder = std::env::temp_dir().join(format!("taiga-dam-{}", std::process::id()));
+        let path = folder.join("world.taiga");
+        let mut sim = crate::made::sim(1, 3);
+        let mut regions = GOOD_LAND.clone();
+        regions.all.iter_mut().for_each(|r| r.set_count(number(Kind::Perch).unwrap(), 0.0));
+        sim.populations.set(regions, &sim.world.chunks);
+        // A ditch through a few chunks around the player, but in one square.
+        let (start, y) = (chunk_of(sim.player.pos.xz()), crate::made::GROUND);
+        let at = |x: i32| IVec3::new(start.x * SIZE + x, y, start.z * SIZE + 8);
+        let x = sim.player.pos.x.raw();
+        go(&mut sim, x);
+        let fill = |sim: &mut Sim, xs: std::ops::Range<i32>, block: Block| {
+            let columns = xs.flat_map(|x| (0..3).map(move |up| at(x) - IVec3::Y * up));
+            columns.for_each(|p| sim.world.set(p, block));
+            // All chunks are looked at within some ticks, but nothing else happens here.
+            (0..40).for_each(|_| (sim.tell_of_chunks(), sim.populations.look(&sim.world.chunks)).1);
+        };
+        let ends = [4, 60].map(|x| Flat::from(at(x).as_vec3().xz() + 0.5));
+        let perch = |sim: &Sim| {
+            let regions = sim.populations.regions().unwrap();
+            let here = ends.map(|at| regions.count_at(Kind::Perch, at).unwrap());
+            (regions.is_same_water(Kind::Perch, ends[0], ends[1]), here, count(sim, Kind::Perch).0)
+        };
+        fill(&mut sim, 0..64, Block::Water);
+        sim.populations.regions_mut().unwrap().at(start, true).unwrap().set_count(number(Kind::Perch).unwrap(), 60.0);
+        assert_eq!(perch(&sim), (true, [60.0; 2], 60.0));
+        fill(&mut sim, 39..40, Block::Planks);
+        let (joined, dammed, all) = perch(&sim);
+        assert!(!joined && dammed.iter().all(|few| *few > 15.0) && (all - 60.0).abs() < 0.01, "{dammed:?} {all}");
+
+        let mut saver = crate::worlds::Saver::new(path.clone(), None);
+        saver.finish(&mut sim).unwrap();
+        // The next save only has the squares that changed since.
+        fill(&mut sim, 39..40, Block::Water);
+        assert!((1..5).contains(&sim.populations.regions().unwrap().changed_squares().len()));
+        fill(&mut sim, 39..40, Block::Planks);
+        saver.finish(&mut sim).unwrap();
+        assert!(sim.populations.saving.is_empty());
+        drop(saver);
+        let (mut again, saver) = crate::worlds::open(&path, 3).unwrap();
+        let squares = again.populations.all_squares(again.world.chunks.shelf());
+        let regions = Regions::on_good_land(again.populations.saved.as_ref().unwrap(), &squares).unwrap();
+        again.populations.set(regions, &again.world.chunks);
+        let (joined, now, all) = perch(&again);
+        assert!(!joined && (all - 60.0).abs() < 0.01, "{all}");
+        assert!(now.iter().zip(dammed).all(|(now, before)| (now - before).abs() < 0.01), "{now:?} {dammed:?}");
+        go(&mut again, x);
+        fill(&mut again, 39..40, Block::Water);
+        let (joined, _, all) = perch(&again);
+        assert!(joined && (all - 60.0).abs() < 0.01, "{all}");
+        drop(saver);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

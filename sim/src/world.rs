@@ -529,6 +529,7 @@ impl World {
             chunk.set(x, p.y, z, block);
         }
         if let Some(before) = before {
+            self.chunks.note_change(ChunkPos::of_block(p.x, p.z), before, block);
             self.match_reeds_top(p, before, block);
         }
     }

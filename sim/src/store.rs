@@ -2,7 +2,7 @@
 //! written, what's in the file is all from that save, or all from the one before.
 
 use crate::hash::HashSet;
-use crate::save::{Chunk, State, Summary, check_version, from_bytes, to_bytes};
+use crate::save::{Chunk, Squares, State, Summary, check_version, from_bytes, to_bytes};
 use crate::skies;
 use crate::torus::settle_chunk;
 use crate::worlds::RELEASE;
@@ -23,6 +23,8 @@ const WORLD: Table<&str> = TableDefinition::new("world");
 const CHUNKS: Table<(i32, i32)> = TableDefinition::new("chunks");
 /// By the step, counted around: each takes the place of the oldest.
 const AIR: Table<u32> = TableDefinition::new("air");
+/// The squares that regions are in, by their number.
+const SQUARES: Table<u32> = TableDefinition::new("squares");
 /// In `WORLD`.
 const STATE: &str = "state";
 const WEATHER: &str = "weather";
@@ -165,6 +167,22 @@ impl Shelf {
         Ok(next?.unwrap_or_default())
     }
 
+    /// All squares in the file. There are none in older ones.
+    pub fn squares(&self) -> Result<Squares, String> {
+        let squares = self.read(|file| {
+            let squares = match file.open_table(SQUARES) {
+                Err(TableError::TableDoesNotExist(_)) => return Ok(Squares::default()),
+                squares => squares.map_err(text)?,
+            };
+            let all = squares.iter().map_err(text)?.map(|entry| {
+                let (number, bytes) = entry.map_err(text)?;
+                Ok((number.value(), bytes.value().into()))
+            });
+            all.collect()
+        });
+        Ok(squares?.unwrap_or_default())
+    }
+
     /// Say what's left out of the world, as it's no longer in the game. Each only once.
     pub fn leave_out(&self, what: Vec<String>) {
         if what.is_empty() {
@@ -282,11 +300,12 @@ impl Store {
     /// All of a world. That's a lot for a big one.
     pub fn load(path: &Path) -> Result<Save, String> {
         let mut save = Self::load_but_chunks(path)?;
-        save.chunks = Shelf::read_only(path)?.all()?;
+        let shelf = Shelf::read_only(path)?;
+        (save.chunks, save.squares) = (shelf.all()?, shelf.squares()?);
         Ok(save)
     }
 
-    /// The same, but the chunks stay in the file until they're needed.
+    /// The same, but the chunks and squares stay in the file until they're needed.
     pub(crate) fn load_but_chunks(path: &Path) -> Result<Save, String> {
         Self::read(path, |file| {
             let state: State = Self::get(file, STATE)?;
@@ -296,7 +315,7 @@ impl Store {
             let air = air.iter().map_err(text)?.map(|entry| from_bytes(entry.map_err(text)?.1.value()));
             let air = air.collect::<Result<_, String>>()?;
             let (weather, cover) = (Self::get_any(file, WEATHER)?, Self::get_any(file, COVER)?);
-            Ok(Save { state, chunks: Default::default(), air, weather, cover })
+            Ok(Save { state, air, weather, cover, ..Save::default() })
         })
     }
 }
@@ -316,6 +335,7 @@ fn write(file: &Database, snapshot: &Snapshot) -> Result<(), String> {
         if snapshot.anew {
             write.delete_table(CHUNKS).map_err(text)?;
             write.delete_table(AIR).map_err(text)?;
+            write.delete_table(SQUARES).map_err(text)?;
             world.remove(COVER).map_err(text)?;
         }
         if let Some(cover) = &snapshot.cover {
@@ -342,6 +362,11 @@ fn write(file: &Database, snapshot: &Snapshot) -> Result<(), String> {
         // They're newer than those.
         for (pos, chunk) in snapshot.chunks() {
             chunks.insert(pos, &to_bytes(&chunk)?[..]).map_err(text)?;
+        }
+        let mut squares = write.open_table(SQUARES).map_err(text)?;
+        let rest = snapshot.rest.as_ref().map(|shelf| shelf.squares()).transpose()?.unwrap_or_default();
+        for (number, bytes) in rest.iter().chain(&snapshot.squares) {
+            squares.insert(number, &bytes[..]).map_err(text)?;
         }
     }
     write.commit().map_err(text)

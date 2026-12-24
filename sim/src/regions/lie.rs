@@ -6,7 +6,8 @@
 //! could count, so how much of it there is where it's best is up to `FOODS`.
 
 use super::kinds::{FOOD, Food};
-use super::{beside, chunk, each_piece, most};
+use super::reading::seen;
+use super::{chunk, each_piece, most};
 use crate::bees::honey_on_new_land;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::forage::{Plant, borne_on_new_land, new_land};
@@ -82,6 +83,13 @@ impl Survey {
         let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
         done("ground");
         Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, caves }
+    }
+
+    /// The one in a file, whatever version of the game found it out: for a world whose regions are kept, and go by that.
+    pub fn trusted(file: &Path) -> Option<Self> {
+        let survey: Self = postcard::from_bytes(&std::fs::read(file).ok()?).ok()?;
+        let n = (CHUNKS / EVERY) as usize;
+        (survey.sample.format == FORMAT && survey.spots.len() == n * n).then_some(survey)
     }
 
     /// The same, kept in a file, as it takes a while to find out.
@@ -179,27 +187,45 @@ fn caves_of(land: &Land) -> String {
 /// It's worked out from the `Spot`s each time, as a table of it for the whole world would take hundreds of megabytes.
 #[derive(Clone)]
 pub(super) struct Fits {
-    /// What it's guessed to be, by chunk.
-    guess: Arc<dyn Fn(usize) -> [f32; FOOD] + Send + Sync>,
-    /// What's known better, of chunks whose ground was looked at.
+    /// What it's guessed to be, by chunk, and whether that's by water.
+    guess: Arc<dyn Fn(usize, bool) -> [f32; FOOD] + Send + Sync>,
+    /// What's known better, of chunks whose ground was looked at: of the food whose plants are really there.
     known: HashMap<usize, [f32; FOOD]>,
 }
 
 impl Fits {
+    #[cfg(test)]
     pub fn by(guess: impl Fn(usize) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
+        Self { guess: Arc::new(move |i, _| guess(i)), known: HashMap::default() }
+    }
+
+    #[cfg(test)]
+    pub fn guessed(guess: impl Fn(usize, bool) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
         Self { guess: Arc::new(guess), known: HashMap::default() }
     }
 
-    pub fn at(&self, i: usize) -> [f32; FOOD] {
-        self.known.get(&i).copied().unwrap_or_else(|| (self.guess)(i))
+    pub fn at(&self, i: usize, by_water: bool) -> [f32; FOOD] {
+        let mut fits = (self.guess)(i, by_water);
+        if let Some(known) = self.known.get(&i) {
+            seen().for_each(|food| fits[food] = known[food]);
+        }
+        fits
     }
 
-    pub fn learn(&mut self, i: usize, fits: [f32; FOOD]) {
-        self.known.insert(i, fits);
+    /// Returns whether that's new.
+    pub fn learn(&mut self, i: usize, fits: [f32; FOOD]) -> bool {
+        let before = self.known.insert(i, fits);
+        before.is_none_or(|before| seen().any(|food| before[food] != fits[food]))
+    }
+
+    /// What was learned of a chunk.
+    pub fn known(&self, i: usize) -> Option<&[f32; FOOD]> {
+        self.known.get(&i)
     }
 }
 
-/// What the numbers have before anybody was there, and where animals can go. Later changes to that don't change the food.
+/// What the numbers have before anybody was there, and where animals can go. If water is dug or dries up later, that only
+/// changes what grows by water.
 pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
     let Survey { ways, spots, caves: all_caves, .. } = survey;
     let n = (CHUNKS / EVERY) as usize;
@@ -210,22 +236,18 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
             water.iter().for_each(|&(i, _)| joined.set(i, true));
         }
     });
-    let mut by_water = Bits::all(false);
-    for i in (0..(CHUNKS * CHUNKS) as usize).filter(|&i| ways.can_swim(chunk(i))) {
-        beside(i).into_iter().chain([i]).for_each(|i| by_water.set(i, true));
-    }
     let mut caves: HashMap<usize, (f32, f32)> = HashMap::default();
     for (i, fungi) in all_caves {
         let (count, kcal) = caves.entry(i as usize).or_default();
         (*count, *kcal) = (*count + 1.0, *kcal + fungi);
     }
-    let fits = Fits::by(move |i| {
+    let guess = move |i: usize, by_water: bool| {
         let pos = chunk(i);
         // That starts at the corner of the world, and this at its middle.
         let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
         let lie = &spots[part(pos.z) * n + part(pos.x)];
         let salty = joined.get(i) && lie.wet;
-        let fresh = by_water.get(i) && !salty;
+        let fresh = by_water && !salty;
         let (gnats, fungi) = caves.get(&i).copied().unwrap_or_default();
         let yes = |is: bool| if is { 1.0 } else { 0.0 };
         // There's hardly anything high up.
@@ -251,19 +273,20 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits) {
             Food::WaterLife => yes(!salty),
             Food::Shrimp => 1.0,
         })
-    });
-    (ways, fits)
+    };
+    (ways, Fits { guess: Arc::new(guess), known: HashMap::default() })
 }
 
-/// Which chunks of water are part of the sea or a big lake, or joined to one: those are all at the lowest level.
-pub(super) fn big_waters(survey: &Survey) -> Vec<bool> {
+/// Which chunks are in the sea or a big lake: those are all at the lowest level. It doesn't know of water that's higher up.
+pub(super) fn wet(survey: &Survey) -> Bits {
     let n = (CHUNKS / EVERY) as usize;
-    joined_to(&survey.ways, |i| {
+    let mut wet = Bits::all(false);
+    for i in 0..(CHUNKS * CHUNKS) as usize {
         let pos = chunk(i);
         let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
-        // It doesn't know of water that's higher up.
-        survey.spots[part(pos.z) * n + part(pos.x)].wet
-    })
+        wet.set(i, survey.spots[part(pos.z) * n + part(pos.x)].wet);
+    }
+    wet
 }
 
 /// Which chunks of water can be reached from some of them.
@@ -338,7 +361,7 @@ mod tests {
     #[test]
     fn food_far_away_is_its_plants_times_what_each_is_worth() {
         let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0, 900.0], 5400.0);
-        let kcal = |chunk: usize, food: Food| fits.at(chunk)[food as usize] * most(food as usize);
+        let kcal = |chunk: usize, food: Food| fits.at(chunk, false)[food as usize] * most(food as usize);
         for (food, has) in [
             (Food::Grass, 18000.0),
             (Food::Twigs, 12000.0),
