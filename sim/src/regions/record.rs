@@ -208,7 +208,7 @@ fn write_land(folder: &Path, world: &Regions) -> Result<()> {
     let mut grown = vec![[0.0f64; FOOD]; BANDS];
     let mut land = vec![0; (CHUNKS / SIDE * CHUNKS / SIDE) as usize];
     for region in &world.all {
-        let summer = world.grows[region.row()].iter().sum::<f32>();
+        let summer = world.grows[region.row()].iter().map(|grows| region.grows(*grows)).sum::<f32>();
         for (all, full) in grown[region.row() / BAND].iter_mut().zip(region.full) {
             *all += f64::from(full / GROWS_BACK * summer);
         }

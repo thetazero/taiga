@@ -64,17 +64,14 @@ const ATTEMPTS: u32 = 8;
 const STEPS: i32 = 2;
 /// Halls are at least this wide from the middle.
 const HALL: f32 = 7.0;
-/// How much rock there is over spiders at least, in blocks: so much that they don't feel what's done up on the ground.
+/// How much rock there is over webs at least, in blocks: so much that spiders there don't feel what's done up on the ground.
 pub(crate) const UNFELT: i32 = 45;
-/// How many halls have a nest of them, at most, how many live in one, and how far from each other those are, in blocks.
-const NESTS: usize = 3;
-const SPIDERS: [u32; 2] = [3, 5];
-const NESTS_APART: f32 = 45.0;
-/// How likely one lives by itself in any other place.
-const LONERS: f32 = 0.08;
+/// How many halls have webs, at most, and how far from each other those are, in blocks.
+const WEBBED: usize = 3;
+const WEBBED_APART: f32 = 45.0;
 /// How far around a column it's looked at how high the floor is for the ice on it, in blocks.
 const AROUND_IT: i32 = 2;
-/// How far from the middle of a nest webs are.
+/// How far from the middle of such a hall webs are.
 const WEBS: f32 = 12.0;
 
 /// The lowest and highest y of what's hollow, in a column.
@@ -97,15 +94,6 @@ struct Place {
     height: f32,
 }
 
-/// Where cave spiders live.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub struct SpiderNest {
-    /// On the floor, in the middle.
-    pub at: IVec3,
-    /// How many. One that's alone has no webs.
-    pub spiders: u32,
-}
-
 /// A deep cave system.
 pub struct System {
     /// Where to stand in front of it.
@@ -116,7 +104,8 @@ pub struct System {
     halls: HashMap<(i32, i32), i32>,
     /// The middles of the halls, on their floors.
     pub hall_middles: Vec<IVec3>,
-    pub nests: Vec<SpiderNest>,
+    /// Where webs are the densest, on the floor.
+    pub webbed: Vec<IVec3>,
     /// The columns that one can walk by from place to place.
     ways: HashSet<(i32, i32)>,
 }
@@ -139,7 +128,7 @@ impl System {
             hollows: self.hollows.iter().map(|(&(x, z), spans)| ((x + by.x, z + by.y), spans.clone())).collect(),
             halls: self.halls.iter().map(|(&(x, z), &floor)| ((x + by.x, z + by.y), floor)).collect(),
             hall_middles: self.hall_middles.iter().map(|&p| p + by3).collect(),
-            nests: self.nests.iter().map(|n| SpiderNest { at: n.at + by3, ..*n }).collect(),
+            webbed: self.webbed.iter().map(|at| *at + by3).collect(),
             ways: self.ways.iter().map(|&(x, z)| (x + by.x, z + by.y)).collect(),
         }
     }
@@ -193,8 +182,8 @@ impl System {
     /// The webs and eggs in a column that's hollow from `low` to `high`, with rock under and over that. There are none where
     /// one walks through.
     fn webs(&self, seed: u32, (x, z): (i32, i32), floor: i32, [low, high]: Span) -> [Option<(i32, Block)>; 3] {
-        let far = |n: &SpiderNest| Vec2::new((n.at.x - x) as f32, (n.at.z - z) as f32).length();
-        let here = self.nests.iter().filter(|n| n.spiders > 1 && (n.at.y - floor).abs() <= 4).map(far);
+        let far = |at: &IVec3| Vec2::new((at.x - x) as f32, (at.z - z) as f32).length();
+        let here = self.webbed.iter().filter(|at| (at.y - floor).abs() <= 4).map(far);
         let far = here.fold(f32::MAX, f32::min);
         if far >= WEBS || high <= low || self.halls.get(&(x, z)) != Some(&floor) {
             return [None; 3];
@@ -453,31 +442,22 @@ impl<'a> Digger<'a> {
         let halls = self.places.iter().filter(|p| p.radius >= HALL);
         let hall_middles =
             halls.map(|p| self.middle(p).unwrap_or(p.at.extend(p.floor as f32).xzy().as_ivec3())).collect();
-        let nests = self.settle_spiders(way_down);
+        let webbed = self.webbed_halls(way_down);
         let Self { mouth, hollows, halls, ways, .. } = self;
-        Some(System { mouth, hollows, halls, hall_middles, nests, ways })
+        Some(System { mouth, hollows, halls, hall_middles, webbed, ways })
     }
 
-    /// Nests in some of the halls from a place on, and spiders that live alone in other places.
-    fn settle_spiders(&mut self, from: usize) -> Vec<SpiderNest> {
-        let mut nests: Vec<SpiderNest> = Vec::new();
-        let places: Vec<_> = self.places[from..].to_vec();
-        let (halls, others): (Vec<_>, Vec<_>) = places.into_iter().partition(|p| p.radius >= HALL);
-        for (place, is_hall) in halls.into_iter().map(|p| (p, true)).chain(others.into_iter().map(|p| (p, false))) {
-            let luck = self.random.next();
+    /// In the middle of which halls from a place on there are webs.
+    fn webbed_halls(&mut self, from: usize) -> Vec<IVec3> {
+        let mut webbed: Vec<IVec3> = Vec::new();
+        for place in self.places[from..].to_vec().into_iter().filter(|p| p.radius >= HALL) {
             let Some(at) = self.middle(&place) else { continue };
-            if self.top(at.x, at.z) - at.y < UNFELT {
-                continue;
-            }
-            let apart = |n: &SpiderNest| n.at.as_vec3().distance(at.as_vec3()) > NESTS_APART;
-            if is_hall && nests.len() < NESTS && nests.iter().all(apart) {
-                let spiders = SPIDERS[0] + (luck * (SPIDERS[1] - SPIDERS[0] + 1) as f32) as u32;
-                nests.push(SpiderNest { at, spiders });
-            } else if luck < LONERS {
-                nests.push(SpiderNest { at, spiders: 1 });
+            let is_apart = webbed.iter().all(|other| other.as_vec3().distance(at.as_vec3()) > WEBBED_APART);
+            if self.top(at.x, at.z) - at.y >= UNFELT && webbed.len() < WEBBED && is_apart {
+                webbed.push(at);
             }
         }
-        nests
+        webbed
     }
 
     /// The middle of a place, on the floor, unless a pillar stands there.
@@ -1067,7 +1047,7 @@ mod tests {
             hollows: HashMap::default(),
             halls: HashMap::default(),
             hall_middles: Vec::new(),
-            nests: Vec::new(),
+            webbed: Vec::new(),
             ways: HashSet::default(),
         }
     }
@@ -1108,13 +1088,9 @@ mod tests {
     }
 
     #[test]
-    fn webs_are_only_in_nests_and_denser_in_the_middle() {
+    fn webs_are_only_in_some_halls_and_denser_in_the_middle() {
         let halls = (0..40).flat_map(|x| (0..40).map(move |z| ((x, z), 20))).collect();
-        let nests = vec![
-            SpiderNest { at: IVec3::new(20, 20, 20), spiders: 4 },
-            SpiderNest { at: IVec3::new(3, 20, 3), spiders: 1 },
-        ];
-        let system = System { halls, nests, ..empty() };
+        let system = System { halls, webbed: vec![IVec3::new(20, 20, 20)], ..empty() };
         let count = |range: std::ops::Range<f32>| {
             let cells = (0..40).flat_map(|x| (0..40).map(move |z| (x, z)));
             let cells = cells.filter(|&(x, z)| range.contains(&((x - 20) as f32).hypot((z - 20) as f32)));
