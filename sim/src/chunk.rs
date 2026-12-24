@@ -265,7 +265,7 @@ impl Chunk {
         self.stamp
     }
 
-    /// The same, but it only changes with what decides where rooms are. Plants that grow and are eaten don't.
+    /// The same, but it only changes with what decides where rooms are, and where it's dark. Plants that grow and are eaten don't.
     pub(crate) fn walls(&self) -> u64 {
         self.walls
     }
@@ -303,7 +303,8 @@ impl Chunk {
         }
         self.stamp += 1;
         let before = std::mem::replace(&mut self.blocks[((x * SIZE + z) * self.stored + y) as usize], block);
-        self.walls += u64::from(before != block && !heat::is_same_wall(before, block));
+        let is_same = || heat::is_same_wall(before, block) && (before.glow() > 0.0) == (block.glow() > 0.0);
+        self.walls += u64::from(before != block && !is_same());
         before
     }
 

@@ -216,7 +216,7 @@ mod tests {
         for _ in 0..80 {
             let off: Vec<_> = (0..200).filter_map(|_| world.sets_out(&fares, Kind::Hare, here())).collect();
             assert!(off.iter().all(|to| !world.is_real(ChunkPos::of_block(to.x.floor() as i32, to.z.floor() as i32))));
-            let came: Vec<Head> = world.arrivals(&fares, |_, _| true);
+            let came: Vec<Head> = world.arrivals(&fares, false, |_, _| true);
             (count[0], count[1]) = (count[0] + off.len(), count[1] + came.len());
             // As many as before are there each time.
             world.all[0].set_count(HARE, 600.0);

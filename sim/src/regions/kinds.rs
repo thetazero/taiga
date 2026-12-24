@@ -173,6 +173,7 @@ pub const SALMON: usize = 18;
 pub const BAT: usize = 19;
 pub const BEETLE: usize = 20;
 pub const SALAMANDER: usize = 21;
+#[cfg(test)]
 pub const CAVE_SPIDER: usize = 22;
 
 /// Where one of a kind lives.

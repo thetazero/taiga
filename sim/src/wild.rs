@@ -669,9 +669,10 @@ mod tests {
             world.put(p, Block::Mud);
             world.put(p + IVec3::Y, Block::Air);
         }
-        world.let_grow(12.0);
+        world.let_grow(24.0);
         let count = |world: &World| hall.iter().filter(|&&p| world.at(p + IVec3::Y) == Some(Block::CaveFungus)).count();
-        assert!((30..120).contains(&count(&world)), "{}", count(&world));
+        let spots = hall.iter().filter(|&&p| bears_fungus(world.seed(), p + IVec3::Y)).count();
+        assert!(count(&world) == spots && spots > 0, "{}", count(&world));
     }
 
     /// Level moss in a chunk with bushes in some places, after so many warm days. `leaves` tells which columns have some high up.

@@ -484,8 +484,17 @@ impl Regions {
 
     /// Real animals ate so much food in a chunk that isn't really there, in kcal. What's gone of real plants is seen there.
     pub fn eaten(&mut self, pos: ChunkPos, food: Food, kcal: f32) {
+        self.eaten_in(self.region_of(food.layer(), (index(pos.x, pos.z), 0)), pos, food, kcal);
+    }
+
+    /// The same at a place: there may be several caves in a chunk.
+    pub(crate) fn eaten_at(&mut self, at: Flat, food: Food, kcal: f32) {
+        self.eaten_in(self.food_here(at, food), chunk_at(at), food, kcal);
+    }
+
+    fn eaten_in(&mut self, region: Option<usize>, pos: ChunkPos, food: Food, kcal: f32) {
         let i = index(pos.x, pos.z);
-        let Some(region) = self.region_of(food.layer(), (i, 0)) else { return };
+        let Some(region) = region else { return };
         let here = self.loaded.get_mut(&region).filter(|_| self.real.contains(&i));
         if here.is_some() && food.is_seen() {
             return;
@@ -497,12 +506,33 @@ impl Regions {
     /// How much is left of a food where a chunk is, of all that there can be, 0 to 1. It isn't known where none of it is
     /// counted, as in ponds.
     pub fn left(&self, pos: ChunkPos, food: Food) -> Option<f32> {
-        let region = self.region_of(food.layer(), (index(pos.x, pos.z), 0))?;
+        self.left_of(self.region_of(food.layer(), (index(pos.x, pos.z), 0))?, pos, food)
+    }
+
+    /// The same at a place.
+    pub(crate) fn left_at(&self, at: Flat, food: Food) -> Option<f32> {
+        self.left_of(self.food_here(at, food)?, chunk_at(at), food)
+    }
+
+    /// The region whose food one eats at a place.
+    fn food_here(&self, at: Flat, food: Food) -> Option<usize> {
+        let pos = chunk_at(at);
+        match food.layer() {
+            Layer::Caves => self.cave_here(at),
+            layer => self.region_of(layer, (index(pos.x, pos.z), 0)),
+        }
+    }
+
+    fn left_of(&self, region: usize, pos: ChunkPos, food: Food) -> Option<f32> {
         let (full, has) = self.food_of(self.part_at(region, pos), food as usize);
         // Where the ground was looked at and bears none, there's none.
         let none = (food.is_seen() && self.is_read(pos)).then_some(0.0);
         if full > 0.0 { Some((has / full).clamp(0.0, 1.0)) } else { none }
     }
+}
+
+fn chunk_at(at: Flat) -> ChunkPos {
+    ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32)
 }
 
 const _: () = assert!(STEPS == 8 && FOOD == 18);
@@ -659,7 +689,7 @@ mod tests {
         square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |k| k != Kind::Deer));
         (world.herds[0].size, world.herds[0].from, world.herds[0].spot) = (100.0, index(18, 5), index(2, 5));
         world.count_herds();
-        let came = world.arrivals(&Fares::default(), |_, _| true);
+        let came = world.arrivals(&Fares::default(), false, |_, _| true);
         assert_eq!((came.len(), world.count(DEER)), (100, 0.0));
         let from = herds::middle(index(SIDE / 2 - 1, 5));
         assert!(came.iter().all(|h| h.at.distance(from) < 60.0), "at the edge, on that side");
@@ -699,7 +729,7 @@ mod tests {
         world.at(pos(0, 0), false).unwrap().has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
         let come = |world: &mut Regions| {
             let fares = world.fares();
-            world.arrivals(&fares, |_, _| true).len()
+            world.arrivals(&fares, false, |_, _| true).len()
         };
         let came: usize = (0..200).map(|_| come(&mut world)).sum();
         assert!(came > 0 && (world.count(HARE) + came as f64 - before).abs() < 0.01, "{came}");
@@ -758,7 +788,7 @@ mod tests {
         let left = world.region_of(Layer::Water, (index(7, 5), 0)).unwrap();
         world.all[left].has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
         let fares = world.fares();
-        let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, |k, _| k == Kind::Perch)).collect();
+        let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, false, |k, _| k == Kind::Perch)).collect();
         assert!(!came.is_empty() && came.iter().all(|f| f.at.x.floor() as i32 > dam as i32));
         assert_eq!(sides(&mut world), [0.0, 60.0 - near - came.len() as f32]);
     }

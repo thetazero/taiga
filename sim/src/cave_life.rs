@@ -121,54 +121,57 @@ impl Sim {
         beam(sun(self.time)) > 0.0
     }
 
-    /// Where one that lives in caves wants to get now, if it isn't to stay where it is: into the dark by day, and out of it if
-    /// it's leaving for another cave.
-    fn wants_in_or_out(&self, animal: &Animal) -> Option<PlaceSet<IVec3>> {
-        let (sunny, here) = (self.is_sunny(), animal.middle().floor().as_ivec3());
-        if !sunny && animal.bound.is_none() || self.world.is_in_a_hole(here) == sunny {
-            return None;
-        }
-        Some(self.world.dark_near(here, KNOWS, !sunny)).filter(|to| !to.is_empty())
+    /// Whether one that lives in caves has to get out of the dark, or into it, if it isn't where it's to be: by day it stays in
+    /// there, and at night it only leaves for another cave.
+    fn wants_out(&self, animal: &Animal) -> Option<bool> {
+        let sunny = self.is_sunny();
+        let is_wrong = || self.world.is_in_a_hole(animal.middle().floor().as_ivec3()) != sunny;
+        ((sunny || animal.bound.is_some()) && is_wrong()).then_some(!sunny)
     }
 
-    /// The same for those that walk: how it moves, if it does that.
+    /// Where it gets then.
+    fn ways_out(&self, animal: &Animal, out: bool) -> PlaceSet<IVec3> {
+        self.world.dark_near(animal.middle().floor().as_ivec3(), KNOWS, out)
+    }
+
+    /// The nearest of these.
+    fn nearest_way_out(&self, animal: &Animal, out: bool) -> Option<IVec3> {
+        let here = animal.middle().floor().as_ivec3();
+        let far = |p: &IVec3| off(*p, here).length_squared();
+        self.ways_out(animal, out).into_iter().min_by_key(|p| (far(p), p.y, p.x, p.z))
+    }
+
+    /// Whether it goes there on foot, and how it moves then.
     fn go_in_or_out(&self, animal: &mut Animal) -> Option<Vec3> {
-        if animal.fear > 0.0 {
-            return None;
-        }
-        // Looking for that takes a while.
-        if !animal.is_under_way(Aim::Dark) && !animal.looks_again(Aim::Dark, self.ticks) {
-            return None;
-        }
-        let to = self.wants_in_or_out(animal)?;
-        let goes = self.finds_way(animal, Aim::Dark, (Through::Nothing, true), || to) == Some(true);
-        let speed = if self.is_sunny() { animal.speed() } else { STROLLS };
-        goes.then(|| animal.walk(&self.world, speed))
+        let out = self.wants_out(animal).filter(|_| animal.fear <= 0.0)?;
+        let to = animal.clone();
+        let goes = self.finds_way(animal, Aim::Dark, (Through::Nothing, true), || self.ways_out(&to, out));
+        let speed = if out { STROLLS } else { animal.speed() };
+        (goes == Some(true)).then(|| animal.walk(&self.world, speed))
     }
 
     /// The same for a bat. Outside, it flies from tree to tree on its way to another cave. Returns whether it set off.
     fn fly_in_or_out(&mut self, bat: &mut Animal) -> bool {
-        if bat.until_turn > 0.0 || !self.is_sunny() && bat.bound.is_none() {
+        let looks = &mut bat.looked[Aim::Dark as usize];
+        if self.ticks < *looks {
             return false;
         }
-        if let Some(to) = self.wants_in_or_out(bat) {
-            let far = |p: &IVec3| off(*p, bat.pos.floor().as_ivec3()).as_vec3().length();
-            let nearest = to.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)));
-            let cell = nearest.map(|p| self.world.ceiling(p).unwrap_or(p));
-            return cell.is_some_and(|cell| self.fly_to(bat, bat.hung_in(cell), HANGS.0, true));
+        *looks = self.ticks + (LOOKS_AGAIN / TICK) as u32;
+        if let Some(out) = self.wants_out(bat) {
+            let Some(cell) = self.nearest_way_out(bat, out) else { return false };
+            let cell = self.world.ceiling(cell).unwrap_or(cell);
+            return self.fly_to(bat, bat.hung_in(cell), HANGS.0, true);
         }
-        let is_out = !self.world.is_in_a_hole(bat.middle().floor().as_ivec3());
-        is_out && !self.is_sunny() && (self.take_off(bat, None, true) || self.take_off(bat, None, false))
+        let goes_on = bat.bound.is_some() && !self.is_sunny();
+        goes_on && (self.take_off(bat, None, true) || self.take_off(bat, None, false))
     }
 
     /// The same for a spider: the cell it crawls to.
     pub(crate) fn crawls_in_or_out(&self, spider: &Animal) -> Option<IVec3> {
-        let here = spider.middle().floor().as_ivec3();
-        if let Some(to) = self.wants_in_or_out(spider) {
-            let far = |p: &IVec3| off(*p, here).as_vec3().length();
-            return to.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)));
+        if let Some(out) = self.wants_out(spider) {
+            return self.nearest_way_out(spider, out);
         }
-        let to = spider.bound.filter(|_| !self.is_sunny() && !self.world.is_in_a_hole(here))?;
+        let to = spider.bound.filter(|_| !self.is_sunny())?;
         let on = (to - spider.pos.xz()).clamp_length_max(ONWARD);
         let at = self.world.place_to_stand(spider.pos + Vec3::new(on.x, 0.0, on.y))?;
         Some(at.floor().as_ivec3())
@@ -381,6 +384,74 @@ mod tests {
         assert!(until(&mut sim, 20.0, |sim| !sim.world.is_webbed(&sim.animals.all[0].body())));
     }
 
+    /// The same hall with a tunnel to the outside, where these are put. Returns a place outside, too.
+    fn cave_mouth(kinds: &[Kind], hour: f64) -> (Sim, Point) {
+        let mut sim = made::sim(1, 4);
+        sim.animals.spawning = false;
+        // On a day without clouds.
+        let mut clear = |day: &i32| {
+            sim.time = (f64::from(*day) + hour / 24.0) * DAY;
+            sim.weather().at(sim.player.pos).sunshine > 0.9
+        };
+        assert!((15..40).any(|day| clear(&day)));
+        let mouth = made::cave().mouth;
+        sim.world.prepare(mouth.x, mouth.z);
+        sim.player.pos = center(mouth + IVec3::new(8, 40, 0));
+        while !sim.world.is_settled() {
+            sim.player.pos = center(mouth + IVec3::new(8, 40, 0));
+            sim.tick(&Input::default());
+        }
+        let outside = sim.world.place_to_stand(center(mouth + IVec3::X * 8)).unwrap();
+        sim.animals.all.extend(kinds.iter().map(|kind| Animal::at(*kind, outside)));
+        (sim, outside)
+    }
+
+    /// Let that go on for some seconds without anybody near.
+    fn alone(sim: &mut Sim, seconds: f32, mut done: impl FnMut(&Sim) -> bool) -> bool {
+        let high = sim.player.pos;
+        until(sim, seconds, |sim| {
+            (sim.player.pos, sim.player.velocity) = (high, Vec3::ZERO);
+            done(sim)
+        })
+    }
+
+    #[test]
+    fn by_day_those_outside_head_for_the_nearest_dark_and_the_sun_hurts_them() {
+        for kind in Kind::IN_CAVES {
+            let (mut sim, _) = cave_mouth(&[kind], 12.0);
+            let is_in = |sim: &Sim| sim.world.is_in_a_hole(sim.animals.all[0].middle().floor().as_ivec3());
+            let gets_in = alone(&mut sim, 60.0, is_in);
+            let animal = &sim.animals.all[0];
+            assert!(gets_in && animal.health < kind.health(), "{kind:?} at {:?}: {}", animal.pos, animal.health);
+        }
+    }
+
+    #[test]
+    fn at_night_one_that_leaves_for_another_cave_gets_out() {
+        for kind in Kind::IN_CAVES {
+            let (mut sim, outside) = cave_mouth(&[kind], 23.0);
+            let bound = |sim: &mut Sim, to| sim.animals.all[0].bound = to;
+            sim.animals.all[0].pos = center(made::cave().hall);
+            let is_out = |sim: &Sim| !sim.world.is_in_a_hole(sim.animals.all[0].middle().floor().as_ivec3());
+            alone(&mut sim, 4.0, |_| false);
+            assert!(!is_out(&sim), "{kind:?} stays");
+            bound(&mut sim, Some(outside.xz() + Vec2::X * 300.0));
+            assert!(alone(&mut sim, 60.0, is_out), "{kind:?} is at {:?}", sim.animals.all[0].pos);
+        }
+    }
+
+    #[test]
+    fn the_sun_kills_in_minutes() {
+        let (sim, outside) = cave_mouth(&[], 12.0);
+        let mut beetle = Animal::at(Kind::Beetle, outside);
+        sim.scorch(&mut beetle);
+        let lost = 1.0 - beetle.health / beetle.kind.health();
+        assert!((1.0 / 300.0..1.0 / 30.0).contains(&lost), "{lost}");
+        let mut hare = Animal::at(Kind::Hare, outside);
+        sim.scorch(&mut hare);
+        assert_eq!(hare.health, hare.kind.health());
+    }
+
     #[test]
     fn beetles_only_fight_those_that_hurt_them() {
         let (mut sim, middle) = hall(4);
@@ -414,8 +485,8 @@ mod tests {
     fn beetles_graze_on_fungi_and_those_grow_back_in_winter() {
         let mut sim = made::sim(1, 4);
         (sim.animals.spawning, sim.time) = (false, crate::climate::WINTER + DAY);
-        let floors = sim.world.land.terrain.cave_floors(made::HILL.x - 64, made::HILL.y - 64, 128);
-        let at = floors.iter().find(|f| f.fungi).expect("some grow in there").at;
+        let at =
+            made::cave().floors(1, made::HILL.x - 64, made::HILL.y - 64, 128).find(|f| f.fungi).expect("some grow").at;
         sim.world.prepare(at.x, at.z);
         sim.player.pos = center(at + IVec3::Y * 30);
         while !sim.world.is_settled() {

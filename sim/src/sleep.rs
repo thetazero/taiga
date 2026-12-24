@@ -194,7 +194,7 @@ mod tests {
         let path = std::env::var("WORLD").expect("which world");
         let radius = std::env::var("RADIUS").ok().and_then(|r| r.parse().ok()).unwrap_or(LOAD_RADIUS);
         let (mut sim, _saver) = crate::worlds::open(path.as_ref(), radius).unwrap();
-        let regions = Regions::on(&sim.world.land, &Regions::beside(path.as_ref()), |_| ());
+        let regions = Regions::on(&sim.world.land, &Regions::beside(path.as_ref()), |_, _| ());
         sim.populations.set(regions, &sim.world.chunks);
         while !sim.world.is_settled() {
             sim.pass();

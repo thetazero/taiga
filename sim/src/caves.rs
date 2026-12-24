@@ -595,14 +595,4 @@ mod tests {
         keep_reached(&mut hollows, (0, 0));
         assert!(hollows.len() == 2 && hollows.contains_key(&(1, 0)));
     }
-
-    #[test]
-    fn some_fungi_grow_on_floors_in_patches() {
-        let all: Vec<_> = (0..200).flat_map(|x| (0..200).map(move |z| (x, z))).collect();
-        let grow: Vec<_> = all.iter().filter(|(x, z)| fungi(1, *x, *z)).collect();
-        let share = grow.len() as f32 / all.len() as f32;
-        assert!((0.005..0.03).contains(&share), "{share}");
-        let beside = grow.iter().filter(|(x, z)| AROUND.iter().any(|(dx, dz)| fungi(1, x + dx, z + dz))).count();
-        assert!(beside as f32 / grow.len() as f32 > 5.0 * share, "{beside} of {}", grow.len());
-    }
 }

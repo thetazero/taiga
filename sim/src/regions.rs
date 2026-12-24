@@ -993,12 +993,12 @@ const CAVES: [[usize; 3]; 2] = [[2, 3, 4], [8, 9, 10]];
 #[cfg(test)]
 pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> = std::sync::LazyLock::new(|| {
     let fits = vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize];
-    Regions::with_caves(Ways::all_land(), fits, CAVES.map(|cave| cave.to_vec()).to_vec())
+    Regions::with_caves(Ways::all_land(), fits, caves::halls(&CAVES.map(|cave| cave.to_vec())))
 });
 
 #[cfg(test)]
 mod tests {
-    use super::kinds::{BAT, BEAR, BEETLE, CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, SALAMANDER, WOLF};
+    use super::kinds::{BEAR, BEETLE, CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, WOLF};
     use super::*;
 
     const GRASS: usize = Food::Grass as usize;
@@ -1190,21 +1190,6 @@ mod tests {
     }
 
     #[test]
-    fn each_cave_has_its_own_animals_and_food_and_only_bats_get_to_another() {
-        let mut world = GOOD_LAND.clone();
-        let [here, there] = [CAVES[0][0], CAVES[1][0]].map(|i| world.region_of(Layer::Caves, (i, 0)).unwrap());
-        assert!(here != there && square_of(CAVES[0][0]) == square_of(CAVES[1][0]));
-        let fungi = Food::Fungi as usize;
-        // Too many for what grows in there.
-        [BEETLE, SALAMANDER, CAVE_SPIDER, BAT].iter().for_each(|k| world.all[here].set_count(*k, 3000.0));
-        world.pass();
-        assert!([BEETLE, SALAMANDER, CAVE_SPIDER].iter().all(|k| world.all[there].count(*k) == 0.0));
-        assert!(world.all[there].count(BAT) > 0.0);
-        let left = |region: usize| world.all[region].has[fungi] / world.all[region].full[fungi];
-        assert!(left(here) < 0.8 && left(there) == 1.0, "{} {}", left(here), left(there));
-    }
-
-    #[test]
     fn those_in_a_cave_are_in_the_same_one_after_it_was_loaded_and_when_land_changes() {
         let mut world = GOOD_LAND.clone();
         let count = |world: &Regions| {
@@ -1226,17 +1211,6 @@ mod tests {
         (0..CHUNKS).for_each(|x| ways.set(ChunkPos { x, z: 5 }, true, true));
         world.change(ways);
         assert_eq!(count(&world), [30.0, 0.0]);
-    }
-
-    #[test]
-    fn the_smaller_of_two_caves_has_the_chunks_that_both_reach() {
-        let caves = vec![vec![1, 2, 3], vec![3]];
-        let mut world = Regions::with_caves(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize], caves);
-        let size = |i: usize| world.all[world.region_of(Layer::Caves, (i, 0)).unwrap()].size;
-        assert_eq!([1, 2, 3].map(size), [2, 2, 1]);
-        world.fill_nests([(1, 3), (2, 4)].iter());
-        let spiders = |i: usize| world.all[world.region_of(Layer::Caves, (i, 0)).unwrap()].count(CAVE_SPIDER);
-        assert_eq!([1, 3].map(spiders), [7.0, 0.0]);
     }
 
     #[test]

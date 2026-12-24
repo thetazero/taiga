@@ -451,3 +451,136 @@ impl Region {
 }
 
 const _: () = assert!(AROUND % FLIES as i32 == 0 && CELLS > 3 && SIDE > 0);
+
+/// Caves that are all of some chunks, with a way out in the first of each.
+#[cfg(test)]
+pub(super) fn halls(caves: &[Vec<usize>]) -> Holes {
+    use crate::dark::{Span, holes};
+    let mut all = Holes::default();
+    for cave in caves {
+        for &i in cave {
+            let spans: Vec<_> =
+                crate::chunk::all_columns().map(|at| Span::of(at, [10, 12], i == cave[0] && at == (0, 0))).collect();
+            all.set(chunk(i), &holes(1, chunk(i), &spans));
+        }
+    }
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::kinds::{BAT, BEETLE, CAVE_SPIDER, SALAMANDER};
+    use super::super::{CAVES, GOOD_LAND, STEPS};
+    use super::*;
+    use crate::ways::Ways;
+
+    const ALL: [usize; 4] = [BAT, BEETLE, SALAMANDER, CAVE_SPIDER];
+
+    /// Good land with these caves, of which the first has many of each kind, and hardly any food left.
+    fn world(caves: &[Vec<usize>], ways: Ways) -> Regions {
+        let mut world = Regions::with_caves(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize], halls(caves));
+        let first = cave_at(&world, caves[0][0]);
+        ALL.iter().for_each(|k| world.all[first].set_count(*k, 100.0));
+        world.all[first].has[..FOOD].iter_mut().for_each(|food| *food *= 0.1);
+        world
+    }
+
+    fn cave_at(world: &Regions, i: usize) -> usize {
+        world.region_of(Layer::Caves, (i, 0)).expect("there's one")
+    }
+
+    fn counts(world: &Regions, i: usize) -> [f32; 4] {
+        let cave = cave_at(world, i);
+        ALL.map(|k| world.all[cave].count(k))
+    }
+
+    fn days(world: &mut Regions, days: usize) {
+        (0..days * STEPS).for_each(|_| world.pass());
+    }
+
+    #[test]
+    fn there_is_one_dusk_a_day() {
+        for day in [0, 60] {
+            let steps = (0..STEPS).map(|step| (day as f64 + step as f64 / STEPS as f64) * DAY);
+            assert_eq!(steps.filter(|time| is_dusk(*time)).count(), 1);
+        }
+    }
+
+    #[test]
+    fn at_dusk_whole_animals_go_to_a_cave_where_theyd_be_better_fed() {
+        let far = |blocks: i32| index(blocks / SIZE, 0);
+        // One near, one that only bats get to, and one that none do.
+        let caves = [vec![far(0)], vec![far(160)], vec![far(1600)], vec![far(4800)]];
+        let mut world = world(&caves, Ways::all_land());
+        flow(&mut world.all, false, 0);
+        let there = counts(&world, caves[1][0]);
+        assert!(there[..2].iter().all(|n| *n >= 1.0 && n.fract() == 0.0), "{there:?}");
+        assert_eq!(there[2..], [0.0; 2], "what they'd hunt isn't there yet");
+        let there = counts(&world, caves[2][0]);
+        assert!(there[0] >= 1.0 && there[1..] == [0.0; 3], "{there:?}");
+        assert_eq!(counts(&world, caves[3][0]), [0.0; 4]);
+    }
+
+    #[test]
+    fn those_that_walk_dont_cross_water_and_nothing_gets_into_a_cave_without_a_way_out() {
+        let mut ways = Ways::all_land();
+        (0..CHUNKS).for_each(|z| [6, CHUNKS / 2].iter().for_each(|x| ways.set(ChunkPos { x: *x, z }, false, true)));
+        let mut world = world(&[vec![index(2, 0)], vec![index(12, 0)]], ways);
+        let shut = index(2, 8);
+        let mut hole = world.holes.of(index(2, 0)).to_vec();
+        hole[0].mouth = None;
+        world.set_holes(chunk(shut), &hole);
+        flow(&mut world.all, false, 0);
+        let there = counts(&world, index(12, 0));
+        assert!(there[0] >= 1.0 && there[1..] == [0.0; 3], "{there:?}");
+        assert_eq!(counts(&world, shut), [0.0; 4]);
+    }
+
+    #[test]
+    fn a_dug_cave_grows_food_and_then_gets_animals_until_its_filled_in() {
+        let mut world = GOOD_LAND.clone();
+        let first = cave_at(&world, CAVES[0][0]);
+        [BAT, BEETLE].iter().for_each(|k| world.all[first].set_count(*k, 60.0));
+        let (dug, like) = (index(12, 0), world.holes.of(CAVES[0][0]).to_vec());
+        world.set_holes(chunk(dug), &like);
+        let food = |world: &Regions| world.all[cave_at(world, dug)].has[Food::Fungi as usize];
+        assert_eq!((food(&world), counts(&world, dug)), (0.0, [0.0; 4]));
+        days(&mut world, 1);
+        assert!(food(&world) > 0.0);
+        days(&mut world, 12);
+        assert!(counts(&world, dug)[..2].iter().all(|n| *n >= 1.0), "{:?}", counts(&world, dug));
+        world.set_holes(chunk(dug), &[]);
+        assert!(world.region_of(Layer::Caves, (dug, 0)).is_none());
+    }
+
+    #[test]
+    fn a_tunnel_makes_one_cave_of_two_and_a_wall_two_of_one() {
+        let mut world = GOOD_LAND.clone();
+        let [a, b] = CAVES.map(|cave| cave_at(&world, cave[0]));
+        world.all[a].set_count(BEETLE, 30.0);
+        world.all[b].set_count(BEETLE, 10.0);
+        let hall = world.holes.of(CAVES[0][1]).to_vec();
+        // They're 3 chunks apart.
+        (CAVES[0][2] + 1..CAVES[1][0]).for_each(|i| world.set_holes(chunk(i), &hall));
+        assert_eq!(cave_at(&world, CAVES[0][0]), cave_at(&world, CAVES[1][2]));
+        assert!((counts(&world, CAVES[0][0])[1] - 40.0).abs() < 1e-3);
+        world.set_holes(chunk(CAVES[0][2] + 1), &[]);
+        assert!(cave_at(&world, CAVES[0][0]) != cave_at(&world, CAVES[1][2]));
+        let [a, b] = [CAVES[0][0], CAVES[1][2]].map(|i| counts(&world, i)[1]);
+        assert!(a > 10.0 && b > a && a + b <= 40.001, "{a} {b}");
+    }
+
+    #[test]
+    fn part_of_a_cave_that_is_loaded_is_a_cave_of_its_own() {
+        let mut world = GOOD_LAND.clone();
+        let here = cave_at(&world, CAVES[0][0]);
+        world.all[here].set_count(BEETLE, 30.0);
+        let came = world.load(chunk(CAVES[0][0]), |_| true).len() as f32;
+        assert!((5.0..15.0).contains(&came), "{came}");
+        assert_eq!(world.all[here].count(BEETLE), 30.0 - came);
+        // Only what's in the other part gets eaten there.
+        world.eaten(chunk(CAVES[0][1]), Food::Gnats, 1e9);
+        assert_eq!(world.left(chunk(CAVES[0][1]), Food::Gnats), Some(0.0));
+        assert!(world.left(chunk(CAVES[0][0]), Food::Gnats).unwrap() > 0.9);
+    }
+}

@@ -157,14 +157,14 @@ impl Populations {
 
     /// How much is left where one is of what its kind eats that isn't really there, 0 to 1.
     pub(crate) fn left(&self, at: Flat, kind: Kind) -> f32 {
-        let left = |regions: &Regions| regions.left(chunk_of(at), eats_most(kind)?);
+        let left = |regions: &Regions| regions.left_at(at, eats_most(kind)?);
         self.regions.as_ref().and_then(left).unwrap_or(1.0)
     }
 
     /// A real animal ate food with so many kcal. What's gone is what it got from that.
     pub(crate) fn eaten(&mut self, kind: Kind, at: Point, food: Option<Food>, kcal: f32) {
         if let (Some(regions), Some(food)) = (&mut self.regions, food) {
-            regions.eaten(chunk_of(at.xz()), food, kcal * kind.species().efficiency);
+            regions.eaten_at(at.xz(), food, kcal * kind.species().efficiency);
         }
     }
 
@@ -395,13 +395,12 @@ impl Sim {
         let weather = self.weather();
         // Those that leave a cave are gone at once if no player would see them go.
         let leaves = |a: &&Animal| a.kind.lives_in_caves() && a.bound.is_some() && !self.would_see(a.middle());
-        let slip_off: HashSet<_> = self.animals.all.iter().filter(leaves).map(|a| a.life.id).collect();
-        let dug = self.world.look_for_dark();
+        let slip_off: HashSet<_> = self.animals.all.iter().filter(leaves).map(|a| a.tag).collect();
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return };
-        if let Some(pos) = dug {
-            regions.set_holes(pos, &self.world.holes(pos));
+        for (pos, holes) in self.world.news_of_dark() {
+            regions.set_holes(pos, &holes);
         }
         let (chunks, time) = (&self.world.chunks, self.time);
         let tally = &mut self.animals.ecology.tally;
@@ -446,7 +445,7 @@ impl Sim {
         // Nobody sees it when those that doze do that, so they're there at once, if they're up. Others still come meanwhile.
         let is_up = |a: &Animal| !stays_in(a.kind, time, weather.outdoors(a.pos.with_y(WATER_LEVEL as f32)));
         let is_off = |a: &Animal| a.dozes && a.bound.is_some_and(|to| !chunks.is_loaded(&chunk_of(to))) && is_up(a);
-        let leaves = |a: &Animal| takes_off(a) || goes_on(a) || is_off(a) || slip_off.contains(&a.life.id);
+        let leaves = |a: &Animal| takes_off(a) || goes_on(a) || is_off(a) || slip_off.contains(&a.tag);
         let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || leaves(a));
         let hatched = clear_nests(&self.animals.all, &mut self.animals.ecology, is_here);
         let tally = &mut self.animals.ecology.tally;
@@ -455,8 +454,13 @@ impl Sim {
         let gone: Vec<_> = gone.inspect(|a| tally.note(a.kind, why(a))).collect();
         hatched.into_iter().for_each(|head| regions.leave(head));
         for animal in gone {
-            let head = animal.head();
-            regions.leave(Head { at: animal.bound.unwrap_or(head.at), ..head });
+            let head = Head { at: animal.bound.unwrap_or(animal.pos.xz()), ..animal.head() };
+            if animal.kind.lives_in_caves() && chunks.is_loaded(&chunk_of(head.at)) {
+                // It's in another cave right away.
+                waiting.push(head);
+            } else {
+                regions.leave(head);
+            }
             // Nobody sees its log get to its pile.
             let lodges = &mut self.animals.ecology.lodges;
             if let Some(home) = lodges.home(animal.pos.xz()).filter(|_| animal.carries.is_some()) {
@@ -466,7 +470,9 @@ impl Sim {
         if !tries {
             return;
         }
-        for head in waiting.extract_if(.., |h| !chunks.is_loaded(&chunk_of(h.at))) {
+        // A cave may have been filled in before they got there.
+        let is_shut = |h: &Head| h.kind.lives_in_caves() && self.world.holes(chunk_of(h.at)).is_empty();
+        for head in waiting.extract_if(.., |h| !chunks.is_loaded(&chunk_of(h.at)) || is_shut(h)) {
             tally.note(head.kind, Why::Unloaded);
             regions.leave(head);
         }
@@ -764,6 +770,34 @@ mod tests {
         let flying: Vec<_> = sim.animals.flocks.iter().map(|f| (f.goal.is_some(), f.geese.len())).collect();
         assert_eq!(flying, [(true, FLOCK), (true, 20 - FLOCK)]);
         assert!(sim.animals.flocks.iter().flat_map(|f| &f.geese).all(|g| g.herd == Some(tag)));
+    }
+
+    #[test]
+    fn a_dark_hole_that_a_player_dug_is_a_cave_with_animals_that_come_to_it() {
+        let mut sim = crate::made::sim(1, 3);
+        sim.populations.set(GOOD_LAND.clone(), &sim.world.chunks);
+        let x = sim.player.pos.x.raw();
+        go(&mut sim, x);
+        let middle = sim.player.pos.floor().as_ivec3().with_y(20);
+        let at = Point::from(middle.as_vec3()).xz();
+        let is_cave = |sim: &Sim| sim.populations.regions().unwrap().left_at(at, Food::Gnats).is_some();
+        let looks = |sim: &mut Sim, is_there: bool| {
+            (0..600).any(|_| {
+                sim.world.look_for_dark();
+                sim.tick_numbers();
+                is_cave(sim) == is_there
+            })
+        };
+        assert!(!is_cave(&sim));
+        let hall = || crate::body::cells_between(middle - IVec3::new(4, 0, 4), middle + IVec3::new(4, 3, 4));
+        hall().for_each(|p| _ = sim.world.set(p, crate::Block::Air));
+        assert!(looks(&mut sim, true));
+        // As from another cave at dusk.
+        let head = Animal::at(Kind::Beetle, middle.as_vec3()).head();
+        let come = sim.turn_up(&head).expect("there's room");
+        assert!(sim.world.is_in_a_hole(come.pos.floor().as_ivec3()));
+        hall().for_each(|p| _ = sim.world.set(p, crate::Block::Stone));
+        assert!(looks(&mut sim, false));
     }
 
     #[test]

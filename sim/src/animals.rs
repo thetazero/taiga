@@ -1615,6 +1615,7 @@ impl Sim {
     }
 
     pub(crate) fn tick_animals(&mut self) {
+        self.world.look_for_dark();
         if self.animals.spawning {
             if !self.animals.are_aside() {
                 self.tick_numbers();

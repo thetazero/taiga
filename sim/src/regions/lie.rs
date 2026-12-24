@@ -315,13 +315,6 @@ mod tests {
     }
 
     #[test]
-    fn a_chunk_with_a_nest_is_part_of_the_cave_that_its_in() {
-        let deep = Cave { reaches: vec![(1, 0.0), (2, 0.0), (3, 0.0)], nests: vec![(3, 4)] };
-        let over_it = Cave { reaches: vec![(3, 0.0), (2, 0.0)], nests: Vec::new() };
-        assert_eq!(chunks_of(&[over_it, deep]), [vec![2], vec![1, 2, 3]]);
-    }
-
-    #[test]
     fn plants_on_small_islands_are_found_where_something_can_walk() {
         let wide = EVERY * SIZE;
         let mut squares = (0..3000).map(|i| glam::IVec2::new(i % 60 - 30, i / 60 - 25) * wide);

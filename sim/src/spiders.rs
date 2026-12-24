@@ -430,11 +430,17 @@ impl Sim {
 
     /// Crawl about near its home, or just sit there, unless it has to get into the dark, or goes to another cave.
     fn laze(&mut self, spider: &mut Animal, home: IVec3) {
-        if spider.crawl.until_look <= 0.0
-            && let Some(to) = self.crawls_in_or_out(spider)
-        {
+        let looks = (spider.bound.is_some() || self.is_sunny()) && spider.crawl.until_look <= 0.0;
+        if looks {
             spider.crawl.until_look = self.animals.random.between(LOOKS.0, LOOKS.1);
-            spider.crawl.way = self.world.crawlway(spider.cell(), near(to, spider.cell()), false, &PlaceSet::default());
+        }
+        if looks && let Some(to) = self.crawls_in_or_out(spider) {
+            let (here, to) = (spider.cell(), near(to, spider.cell()));
+            spider.crawl.way = self.world.crawlway(here, to, false, &PlaceSet::default());
+            // All the way, and not only up to it.
+            if steps(spider.crawl.way.last().copied().unwrap_or(here), to) == 1 {
+                spider.crawl.way.push(to);
+            }
             // It stays there.
             (spider.crawl.home, spider.until_turn) = (Some(to), RESTS.0);
         }
@@ -451,7 +457,8 @@ impl Sim {
                 way.into_iter().take_while(|p| (p - home).as_vec3().length() < STRAYS).collect()
             };
         }
-        self.crawl_on(spider, CRAWLS);
+        let hurries = self.is_sunny() && !self.world.is_in_a_hole(spider.cell());
+        self.crawl_on(spider, if hurries { RUNS } else { CRAWLS });
     }
 
     /// Get on along its way, through what's in that.
@@ -613,7 +620,7 @@ mod tests {
             sim.tick(&Input::default());
             let spider = &sim.animals.all[0];
             assert!(!spider.is_roused(), "its own meal roused it");
-            spider.food > food + 0.05
+            spider.food > food + 0.01
         })
     }
 

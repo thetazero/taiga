@@ -4,16 +4,18 @@
 //!
 //! Fungi grow on dark floors, on some spots that are always the same, so that there can only be so many.
 
+use crate::block::Table;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns, in_chunk, nth_column};
 use crate::hash::HashMap;
 use crate::noise::place_hash01;
+use crate::paths;
 use crate::places::PlaceSet;
 use crate::torus::off;
 use crate::ways::SIDES;
 use crate::{Block, World};
 use glam::IVec3;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// How far light gets through the air, in blocks.
 pub(crate) const LIT: i32 = 12;
@@ -21,6 +23,8 @@ pub(crate) const LIT: i32 = 12;
 pub(crate) const FUNGI: f32 = 0.02;
 /// How many chunks are asked in a tick whether they changed, at most. Only one is looked at.
 const ASKED: usize = 16;
+/// Of how many others are told in a tick, at most.
+const TOLD: usize = 4;
 
 /// Whether a fungus can grow in a cell, if that's on a dark floor.
 pub(crate) fn bears_fungus(seed: u32, p: IVec3) -> bool {
@@ -97,6 +101,7 @@ pub(crate) fn holes(seed: u32, pos: ChunkPos, spans: &[Span]) -> Vec<Hole> {
             continue;
         }
         let (mut hole, mut next, mut at) = (Hole::default(), vec![start], 0);
+        let mut stands = false;
         while let Some(&i) = next.get(at) {
             at += 1;
             let span = spans[i];
@@ -107,8 +112,9 @@ pub(crate) fn holes(seed: u32, pos: ChunkPos, spans: &[Span]) -> Vec<Hole> {
                 let p = IVec3::new(pos.x * SIZE + span.x, span.low, pos.z * SIZE + span.z);
                 hole.fungi += u32::from(bears_fungus(seed, p));
             }
-            if span.mouth && hole.mouth.is_none() {
-                hole.mouth = Some(cell);
+            // Rather where one can stand.
+            if span.mouth && (hole.mouth.is_none() || span.floor && !stands) {
+                (hole.mouth, stands) = (Some(cell), span.floor);
             }
             for (side, (dx, dz)) in SIDES.into_iter().enumerate() {
                 let (x, z) = (span.x + dx, span.z + dz);
@@ -141,6 +147,12 @@ const SHUT: u8 = 0;
 const OUTDOORS: u8 = 1;
 const ROOFED: u8 = 2;
 
+/// Snow does, or there would be a cave under every fern in winter.
+fn lets_light_by(b: Block) -> bool {
+    static LETS: LazyLock<Table<bool>> = LazyLock::new(|| Block::table(|b| b.lets_daylight_by() || b.is_snow()));
+    LETS[b as usize]
+}
+
 fn holds_animals(b: Block) -> bool {
     !b.is_solid() && !b.is_wet()
 }
@@ -150,7 +162,7 @@ fn has_roofed(chunk: &Chunk) -> bool {
     all_columns().any(|(x, z)| {
         let mut roof = false;
         chunk.under_sky(x, z).iter().rev().any(|b| {
-            let lets_by = b.lets_daylight_by();
+            let lets_by = lets_light_by(*b);
             roof |= !lets_by;
             roof && lets_by && holds_animals(*b)
         })
@@ -179,7 +191,7 @@ pub(crate) fn holes_in<'a>(seed: u32, pos: ChunkPos, get: impl Fn(i32, i32) -> O
         cells[first + column.len()..first + high].fill(OUTDOORS);
         let mut roof = false;
         for (y, b) in column.iter().enumerate().rev() {
-            if !b.lets_daylight_by() {
+            if !lets_light_by(*b) {
                 roof = true;
                 continue;
             }
@@ -273,6 +285,8 @@ pub(crate) struct Known {
     all: HashMap<ChunkPos, (u64, Arc<Vec<Hole>>)>,
     /// Those that are yet to be asked whether they changed.
     next: Vec<ChunkPos>,
+    /// Those that `regions` has yet to be told of.
+    news: Vec<ChunkPos>,
 }
 
 impl Known {
@@ -313,23 +327,36 @@ impl World {
         holes.iter().any(|hole| its(&hole))
     }
 
-    /// The floors of dark holes within so many blocks of a cell, or the ways out of them.
-    pub(crate) fn dark_near(&self, p: IVec3, far: i32, mouths: bool) -> PlaceSet<IVec3> {
+    /// The floors of dark holes within so many blocks of a cell, or where one is just `out` of them.
+    pub(crate) fn dark_near(&self, p: IVec3, far: i32, out: bool) -> PlaceSet<IVec3> {
         let chunks = far.div_euclid(SIZE) + 1;
         let around = ChunkPos::of_block(p.x, p.z).within(chunks);
         let cells = around.into_iter().filter_map(|pos| Some((pos, self.dark.get(pos)?))).flat_map(|(pos, holes)| {
             let at = move |f: [i16; 3]| IVec3::new(pos.x * SIZE, 0, pos.z * SIZE) + IVec3::from(f.map(i32::from));
             holes.iter().flat_map(move |hole| {
-                let out = hole.mouth.iter().filter(move |_| mouths);
-                hole.floors.iter().filter(move |_| !mouths).chain(out).map(move |f| at(*f))
+                let mouth = hole.mouth.iter().filter(move |_| out);
+                hole.floors.iter().filter(move |_| !out).chain(mouth).map(move |f| at(*f))
             })
         });
-        cells.filter(|to| off(*to, p).abs().max_element() <= far).collect()
+        let near = cells.filter(|to| off(*to, p).abs().max_element() <= far);
+        if !out {
+            return near.collect();
+        }
+        let is_solid = |p: IVec3| self.at(p).is_none_or(Block::is_solid);
+        let is_out = |p: &IVec3| !self.is_in_a_hole(*p) && !is_solid(*p) && is_solid(*p - IVec3::Y);
+        near.flat_map(paths::beside).filter(is_out).collect()
     }
 
-    /// Look at one chunk that loaded, or changed, or has one beside it that did. All get their turn. Returns which it was, if
-    /// all those beside it are loaded: light may come from there.
-    pub(crate) fn look_for_dark(&mut self) -> Option<ChunkPos> {
+    /// Some of those chunks that someone looked at since this was last asked, and that have others all around them: light may
+    /// come from there.
+    pub(crate) fn news_of_dark(&mut self) -> Vec<(ChunkPos, Arc<Vec<Hole>>)> {
+        let left = self.dark.news.len().saturating_sub(TOLD);
+        let news = self.dark.news.split_off(left);
+        news.into_iter().filter_map(|pos| Some((pos, self.dark.get(pos)?.clone()))).collect()
+    }
+
+    /// Look at one chunk that loaded, or changed, or has one beside it that did. All get their turn.
+    pub(crate) fn look_for_dark(&mut self) {
         if self.dark.next.is_empty() {
             self.dark.keep(|pos| self.chunks.is_loaded(pos));
             self.dark.next = self.chunks.loaded().copied().collect();
@@ -337,14 +364,14 @@ impl World {
             self.dark.next.sort_unstable_by_key(|pos| (pos.x, pos.z));
         }
         for _ in 0..ASKED {
-            let pos = self.dark.next.pop()?;
+            let Some(pos) = self.dark.next.pop() else { return };
             if !self.chunks.is_loaded(&pos) {
                 continue;
             }
             let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z)));
-            // Stamps are never the same, nor do they go down.
+            // No two chunks have the same, nor do those go down.
             let like = around
-                .map(|(x, z)| self.chunk(beside(pos, x, z)).map_or(0, |chunk| chunk.stamp()))
+                .map(|(x, z)| self.chunk(beside(pos, x, z)).map_or(0, |chunk| chunk.walls()))
                 .fold(0u64, |all, one| all.wrapping_mul(0x100_0000_01B3).wrapping_add(one));
             if self.dark.all.get(&pos).is_some_and(|known| known.0 == like) {
                 continue;
@@ -352,9 +379,11 @@ impl World {
             let holes = self.holes_now(pos);
             self.dark.all.insert(pos, (like, Arc::new(holes)));
             let mut around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| beside(pos, x, z)));
-            return around.all(|pos| self.chunks.is_loaded(&pos)).then_some(pos);
+            if around.all(|pos| self.chunks.is_loaded(&pos)) && !self.dark.news.contains(&pos) {
+                self.dark.news.push(pos);
+            }
+            return;
         }
-        None
     }
 }
 
@@ -396,6 +425,13 @@ mod tests {
         chunk = rock(&[ROOM, (IVec3::new(5, 13, 5), IVec3::new(5, 40, 5))]);
         assert_eq!(floors(&chunk), 0, "daylight falls in");
         assert!(dark(&rock(&[])).is_empty());
+    }
+
+    #[test]
+    fn nothing_is_dark_only_because_snow_lies_on_it() {
+        let mut chunk = rock(&[]);
+        chunk.set(5, 41, 5, Block::Snow);
+        assert!(dark(&chunk).is_empty());
     }
 
     #[test]
