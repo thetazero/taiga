@@ -66,7 +66,6 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let mut populations = table(folder, "populations.csv", "day,animal,count,regions")?;
     let mut changes = table(folder, "changes.csv", "day,row,animal,count,grew,starved,eaten,froze")?;
     let mut herds = table(folder, "herds.csv", "day,animal,herd,size,x,z,chunks,feeds,could,hunted")?;
-    let mut budget: Vec<[f64; 9]> = Vec::new();
     let mut year = vec![Tally::none(); BANDS];
     let mut eaten = table(folder, "eaten.csv", "year,row,eater,food,kcal")?;
     let mut food = table(folder, "food.csv", "day,row,food,kcal,full")?;
@@ -88,39 +87,6 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
         if day / YEAR_DAYS + 1 == years {
             write_places(&mut last_year, &format!("{},", day % YEAR_DAYS), &world)?;
         }
-        if day / YEAR_DAYS == 0 || day / YEAR_DAYS + 1 == years {
-            if day % YEAR_DAYS == 0 { budget = vec![[0.0f64; 9]; world.all.len()]; }
-            for (r, b) in world.all.iter().zip(&mut budget).filter(|(r, _)| !r.swims) {
-                let k = &KINDS[3];
-                let need = f64::from(r.dies(3) * k.kcal / k.keeps);
-                b[0] += need;
-                let most = f64::from(k.eats_at_most(r.burns[3]));
-                let mut all = 0.0;
-                if !super::hibernates(3, world.winter) {
-                    for (j, (what, well)) in k.meals().enumerate() {
-                        let f = f64::from(well * r.per_chunk(what, world.winter) * super::kcal(what));
-                        b[1 + j] += f;
-                        all += f;
-                    }
-                }
-                b[6] += all.min(most) - need;
-                b[7] += f64::from(r.count(3));
-                b[8] += all.min(most);
-            }
-            if day % YEAR_DAYS == YEAR_DAYS - 1 {
-                println!("BUDGET year {}: band | need/day | finds berries honey grass deer salmon | eats | land chunks | % of land where one gets enough over the year, and where it finds deer | bears on such land, on other land", day / YEAR_DAYS);
-                for band in 0..BANDS {
-                    let some: Vec<_> = world.all.iter().zip(&budget).filter(|(r, _)| !r.swims && r.row() / BAND == band).collect();
-                    let land: f64 = some.iter().map(|(r, _)| f64::from(r.size)).sum();
-                    if land < 1.0 { continue; }
-                    let mean = |i: usize| some.iter().map(|(r, b)| f64::from(r.size) * b[i]).sum::<f64>() / land / YEAR_DAYS as f64;
-                    let where_ = |f: &dyn Fn(&[f64; 9]) -> bool| 100.0 * some.iter().filter(|(_, b)| f(b)).map(|(r, _)| f64::from(r.size)).sum::<f64>() / land;
-                    let bears = |f: &dyn Fn(&[f64; 9]) -> bool| some.iter().filter(|(_, b)| f(b)).map(|(_, b)| b[7]).sum::<f64>() / YEAR_DAYS as f64;
-                    println!("B {:3} | {:6.0} | {:6.0} {:6.0} {:6.0} {:6.0} {:6.0} | {:6.0} | {:7.0} | {:4.1}% {:4.1}% | {:6.0} {:6.0}", band * BAND, mean(0), mean(1), mean(2), mean(3), mean(4), mean(5), mean(8), land,
-                        where_(&|b| b[6] > 0.0), where_(&|b| b[4] > 24.0 * 500.0), bears(&|b| b[6] > 0.0), bears(&|b| b[6] <= 0.0));
-                }
-            }
-        }
         let mut counts = vec![[0.0f64; KINDS.len()]; BANDS];
         for region in &world.all {
             let here = (0..KINDS.len()).filter(|k| region.has_any(*k));
@@ -141,11 +107,6 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
             year[band].add(&today);
         }
         if day % YEAR_DAYS == YEAR_DAYS - 1 {
-            let w = std::mem::take(&mut *super::WATCH.lock().unwrap());
-            println!(
-                "WATCH year {} bears {:.0} of all {:.0}; starved awake: {:.0} as less than one ({:.0} of them where one could live), {:.0} as more; asleep {:.0}",
-                day / YEAR_DAYS, world.count(3), world.count_all(3), w[0], w[2], w[1], w[3]
-            );
             for (k, kind) in KINDS.iter().enumerate() {
                 let (lived, burnt) = year.iter().fold((0.0, 0.0), |(l, b), t| (l + t.lived[k], b + t.burnt[k]));
                 writeln!(burns, "{},{},{:.3}", day / YEAR_DAYS, kind.name, burnt / lived.max(1e-9))?;
