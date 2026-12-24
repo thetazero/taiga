@@ -131,7 +131,7 @@ impl Sim {
 
     /// Whether one that lives in caves has to get out of the dark, or into it, if it isn't where it's to be: by day it stays in
     /// there, and at night it only leaves for another cave.
-    fn wants_out(&self, animal: &Animal) -> Option<bool> {
+    pub(crate) fn wants_out(&self, animal: &Animal) -> Option<bool> {
         let is_in = || self.world.is_in_a_hole(cell_of(animal));
         if self.is_sunny() {
             return (!is_in()).then_some(false);
@@ -469,7 +469,13 @@ mod tests {
     #[test]
     fn by_day_those_outside_head_for_the_nearest_dark_and_the_sun_hurts_them() {
         for kind in Kind::IN_CAVES {
-            let (mut sim, _) = cave_mouth(&[kind], 12.0);
+            let (mut sim, outside) = cave_mouth(&[kind], 12.0);
+            // A dark hole that's closed is nearer.
+            let shut = outside.floor().as_ivec3() - IVec3::Y * 5;
+            cells_between(shut - 2, shut + 2).for_each(|p| {
+                let is_wall = (p - shut).abs().max_element() == 2;
+                sim.world.set(p, if is_wall { Block::Stone } else { Block::Air });
+            });
             let is_in = |sim: &Sim| sim.world.is_in_a_hole(sim.animals.all[0].middle().floor().as_ivec3());
             let gets_in = alone(&mut sim, 60.0, is_in);
             let animal = &sim.animals.all[0];
@@ -481,7 +487,6 @@ mod tests {
     fn at_night_one_that_leaves_for_another_cave_gets_out() {
         for kind in Kind::IN_CAVES {
             let (mut sim, outside) = cave_mouth(&[kind], 23.0);
-            assert!(!sim.world.is_in_a_hole(made::cave().hall - IVec3::Y * 9), "that's under it");
             let bound = |sim: &mut Sim, to| sim.animals.all[0].bound = to;
             sim.animals.all[0].pos = center(made::cave().hall);
             let is_out = |sim: &Sim| !sim.world.is_in_a_hole(sim.animals.all[0].middle().floor().as_ivec3());

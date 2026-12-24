@@ -869,8 +869,21 @@ mod tests {
         let head = Animal::at(Kind::Beetle, middle.as_vec3()).head();
         let come = sim.turn_up(&head).expect("there's room");
         assert!(sim.world.is_in_a_hole(come.pos.floor().as_ivec3()));
+        let under = middle - IVec3::Y * 3;
+        sim.world.set(under, crate::Block::Air);
+        assert!(!sim.world.is_in_a_hole(under), "that's under its floor");
+        sim.world.set(under, crate::Block::Stone);
+        // At night, one only gets out if it's bound for another cave, and not for elsewhere in its own.
+        sim.time = 20.95 * DAY;
+        let mut beetle = Animal::at(Kind::Beetle, (middle.as_vec3() + 0.5).with_y(20.001));
+        beetle.bound = Some(at + glam::Vec2::X * 3.0);
+        assert_eq!(sim.wants_out(&beetle), None);
+        beetle.bound = Some(at + glam::Vec2::X * 300.0);
+        assert_eq!(sim.wants_out(&beetle), Some(true));
         hall().for_each(|p| _ = sim.world.set(p, crate::Block::Stone));
         assert!(looks(&mut sim, false));
+        // Bats that are left there find no gnats, and have no young.
+        assert_eq!((sim.populations.left(at, Kind::Bat), sim.populations.grows(at, Kind::Bat)), (0.0, Some(0.0)));
     }
 
     #[test]
