@@ -1,7 +1,7 @@
 //! How real animals fare by the same rules as numbers: how many are born, and who goes to a better region. The loaded part of
 //! a region is one of its own for that: see `parts`.
 
-use super::caves::{Doors, goes};
+use super::caves::Doors;
 use super::herds::{is_in_herds, middle};
 use super::kinds::{KINDS, Layer, layer_of};
 use super::parts::{Borders, Part};
@@ -102,12 +102,7 @@ impl Regions {
             Some((kind, world.part_here(kind, *at).filter(|part| part.1)?))
         };
         for (kind, part) in all.iter().filter_map(|one| from(self, one)) {
-            ways.entry((kind, part)).or_insert_with(|| {
-                let to = self.caves_from(&doors, kind, part);
-                let food = |part: Part, more: f32| self.part(part).food_for_each(kind, more, self.winter);
-                let (here, count) = (food(part, 0.0), to.len());
-                to.into_iter().map(|to| (to, goes(here, food(to, 1.0), count))).filter(|to| to.1 > 0.0).collect()
-            });
+            ways.entry((kind, part)).or_insert_with(|| self.better_caves(&doors, kind, part));
         }
         let go = |one: &(Kind, Flat)| {
             let (kind, part) = from(self, one)?;

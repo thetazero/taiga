@@ -309,6 +309,13 @@ impl Regions {
         (0..holes.len()).filter(its).map(|nth| holes[nth].floor as f32).sum()
     }
 
+    /// The same for each loaded chunk that it has some in.
+    fn loaded_floors(&self, cave: usize) -> Vec<(usize, f32)> {
+        let mut real: Vec<_> = self.all[cave].spots.iter().map(|s| s.0).filter(|i| self.real.contains(i)).collect();
+        real.dedup();
+        real.into_iter().map(|i| (i, self.floor_in(cave, i))).filter(|(_, floor)| *floor > 0.0).collect()
+    }
+
     /// How much of each food there can be in what a cave has of a chunk.
     pub(super) fn grown_in_cave(&self, cave: usize, i: usize) -> [f32; FOOD] {
         let mut all = [0.0; FOOD];
@@ -374,28 +381,37 @@ impl Regions {
         let others = |old: &Region| old.spots.iter().copied().filter(|spot| spot.0 != i).collect::<Vec<_>>();
         let kept: Vec<Vec<(Spot, f32)>> =
             olds.iter().map(|old| others(old).into_iter().map(|spot| (spot, floors(self, spot))).collect()).collect();
-        let here: Vec<f32> = olds
+        // And how much of what's in this chunk goes on in each hole that's there now.
+        let here: Vec<Vec<f32>> = olds
             .iter()
-            .map(|old| old.spots.iter().filter(|spot| spot.0 == i).map(|spot| floors(self, *spot)).sum())
+            .map(|old| {
+                let its = old.spots.iter().filter(|spot| spot.0 == i).map(|spot| &was[usize::from(spot.1)]);
+                let mut each = vec![0.0; holes.len()];
+                for hole in its {
+                    each.iter_mut()
+                        .zip(goes_on_in(hole, holes))
+                        .for_each(|(all, part)| *all += part * hole.floor as f32);
+                }
+                each
+            })
             .collect();
         olds.iter().flat_map(|old| old.spots.iter()).for_each(|spot| _ = self.in_cave.remove(spot));
         self.holes.set(pos, holes);
         let mut some: Vec<Spot> = kept.iter().flatten().map(|kept| kept.0).collect();
         some.extend((0..new.len()).map(|nth| (i, nth as u8)));
         some.sort_unstable();
-        let all_here = new.iter().map(|hole| hole.floor as f32).sum::<f32>().max(1.0);
         let mut free = caves.iter().copied();
         let mut now = Vec::new();
         for cave in self.holes.joined(some) {
             let mut new = self.cave(cave);
             new.has[..FOOD].fill(0.0);
             let at = free.next().unwrap_or(self.all.len());
-            let part = new.spots.iter().filter(|spot| spot.0 == i).map(|spot| floors(self, *spot)).sum::<f32>();
-            now.push((at, part / all_here));
+            let its: Vec<_> = new.spots.iter().filter(|spot| spot.0 == i).map(|spot| usize::from(spot.1)).collect();
+            now.push((at, its));
             self.put_cave(at, new);
         }
         for ((old, kept), here) in olds.iter().zip(&kept).zip(here) {
-            let mut parts: Vec<f32> = now.iter().map(|(_, part)| here * part).collect();
+            let mut parts: Vec<f32> = now.iter().map(|(_, its)| its.iter().map(|nth| here[*nth]).sum()).collect();
             for (spot, floor) in kept {
                 let at = self.region_of(Layer::Caves, *spot);
                 let part = now.iter().position(|(cave, _)| Some(*cave) == at);
@@ -435,11 +451,21 @@ impl Regions {
         others.chain([(from.0, !from.1)]).filter(|part| self.size_of(*part) > 0).collect()
     }
 
+    /// Those of them with more food for each, and which share of the kind goes to each of them at dusk.
+    pub(super) fn better_caves(&self, doors: &Doors, kind: usize, from: Part) -> Vec<(Part, f32)> {
+        let food = |part: Part, more: f32| self.part(part).food_for_each(kind, more, self.winter);
+        let here = food(from, 0.0);
+        let to = self.caves_from(doors, kind, from).into_iter().map(|to| (to, food(to, 1.0)));
+        let better: Vec<_> = to.filter(|(_, there)| *there > here).collect();
+        better.iter().map(|(to, there)| (*to, goes(here, *there, better.len()))).collect()
+    }
+
     /// Where one that goes to a part of a cave is headed.
     pub(super) fn door_of(&self, kind: usize, from: usize, to: Part, at: Flat) -> Option<Flat> {
         let is_its = |door: &Flat| {
             let pos = ChunkPos::of_block(door.x.floor() as i32, door.z.floor() as i32);
-            to.0 != from && self.is_real(pos) == to.1
+            let has_floor = || self.floor_in(to.0, index(pos.x, pos.z)) > 0.0;
+            to.0 != from && self.is_real(pos) == to.1 && has_floor()
         };
         let doors = self.all[to.0].doors.iter().map(|door| door.at).filter(is_its);
         let nearest = doors.min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
@@ -450,7 +476,7 @@ impl Regions {
     fn nearest_spot(&self, (cave, is_loaded): Part, at: Flat) -> Option<Flat> {
         let its = self.all[cave].spots.iter().map(|spot| spot.0).filter(|i| self.real.contains(i) == is_loaded);
         let far = |i: &usize| super::herds::middle(*i).distance(at);
-        let i = its.min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let i = its.filter(|i| self.floor_in(cave, *i) > 0.0).min_by(|a, b| far(a).total_cmp(&far(b)))?;
         let columns = self.columns_of(cave, i);
         let ChunkPos { x, z } = chunk(i);
         let middle =
@@ -478,25 +504,45 @@ impl Regions {
         for kind in (0..KINDS.len()).filter(|k| layer_of(*k) == Layer::Caves) {
             let doors = Doors::of(&self.all);
             for &to in &loaded {
-                let there = self.part((to, true)).food_for_each(kind, 1.0, self.winter);
                 let from = doors.from(kind, to, &self.all[to].doors).into_iter().chain([to]);
                 for from in from.filter(|from| self.all[*from].out() > 0 && self.all[*from].has_any(kind)) {
-                    let here = self.part((from, false)).food_for_each(kind, 0.0, self.winter);
-                    if there > here {
-                        let ways = self.caves_from(&doors, kind, (from, false)).len();
-                        come.push((kind, from, to, self.all[from].count(kind) * goes(here, there, ways)));
-                    }
+                    let better = self.better_caves(&doors, kind, (from, false));
+                    let share = better.iter().find(|one| one.0 == (to, true)).map(|one| one.1);
+                    come.extend(share.map(|share| (kind, from, to, self.all[from].count(kind) * share)));
                 }
             }
         }
         for (kind, from, to, about) in come {
-            let real: Vec<_> = self.all[to].spots.iter().map(|spot| spot.0).filter(|i| self.real.contains(i)).collect();
+            // As many to each chunk as there's floor in it, and none to where there isn't any.
+            let floors = self.loaded_floors(to);
             for _ in 0..(about + self.random.next()).floor() as usize {
-                let i = real[(self.random.next() * real.len() as f32) as usize];
-                self.take(kind, from, (i, to), 1.0, heads);
+                if let Some(i) = pick(&floors, self.random.next()) {
+                    self.take(kind, from, (i, to), 1.0, heads);
+                }
             }
         }
     }
+}
+
+/// One of some, given how much each of them weighs and a random number.
+fn pick(some: &[(usize, f32)], random: f32) -> Option<usize> {
+    let mut left = random * some.iter().map(|one| one.1).sum::<f32>();
+    let found = some.iter().find(|one| {
+        left -= one.1;
+        left < 0.0
+    });
+    found.or(some.last()).map(|one| one.0)
+}
+
+/// Which share of a hole in a chunk goes on in each of those that are there now: by how much they have in common. If that's
+/// nothing, it's all of them, by their floor.
+fn goes_on_in(old: &Hole, now: &[Hole]) -> Vec<f32> {
+    let mut each: Vec<_> = now.iter().map(|hole| old.in_common(hole) as f32).collect();
+    if each.iter().all(|part| *part == 0.0) {
+        each = now.iter().map(|hole| hole.floor as f32).collect();
+    }
+    let all = each.iter().sum::<f32>().max(1.0);
+    each.into_iter().map(|part| part / all).collect()
 }
 
 /// How much of each food there can be in a hole: as many fungi as have a spot, and gnats by how much floor there is.
@@ -604,10 +650,13 @@ mod tests {
                 let cave = cave_at(&world, cave[0]);
                 world.all[cave].has[..FOOD].fill(0.0);
             });
+            // Near players, too.
+            let from = cave_at(&world, caves[0][0]);
+            let shares = world.better_caves(&Doors::of(&world.all), BEETLE, (from, false));
             go(&mut world);
-            counts(&world, caves[1][0])[1]
+            (counts(&world, caves[1][0])[1], shares.iter().map(|to| to.1).sum::<f32>())
         };
-        assert!(come(0) >= 1.0);
+        assert!(come(0).0 >= 1.0 && come(0).1 > 0.0);
         assert_eq!(come(0), come(8));
     }
 
@@ -664,6 +713,40 @@ mod tests {
     }
 
     #[test]
+    fn nothing_gets_from_one_cave_to_another_through_rock() {
+        use crate::dark::{Span, holes};
+        let mut world = GOOD_LAND.clone();
+        let pos = chunk(CAVES[0][2] + 1);
+        let line = |x: i32, long: i32| (0..long).map(move |z| Span::of((x, z), [10, 12], z == 0));
+        let first = holes(1, pos, &line(8, 9).collect::<Vec<_>>());
+        world.set_holes(pos, &first);
+        let cave = |world: &Regions, nth: u8| world.region_of(Layer::Caves, (index(pos.x, pos.z), nth)).unwrap();
+        let old = cave(&world, 0);
+        world.all[old].has[..FOOD].fill(1.0);
+        world.all[old].set_count(BEETLE, 9.0);
+        // A longer one is dug beside it, bit by bit.
+        for long in 5..12 {
+            world.set_holes(pos, &holes(1, pos, &line(8, 9).chain(line(2, long)).collect::<Vec<_>>()));
+            let counts = [0, 1].map(|nth| world.all[cave(&world, nth)].count(BEETLE));
+            assert_eq!(counts, if long > 9 { [0.0, 9.0] } else { [9.0, 0.0] }, "{long}");
+        }
+    }
+
+    #[test]
+    fn those_that_come_to_a_loaded_cave_get_where_there_is_floor() {
+        assert_eq!([0.0, 0.2, 0.3, 0.99].map(|random| pick(&[(3, 1.0), (5, 3.0)], random)), [3, 3, 5, 5].map(Some));
+        assert_eq!(pick(&[], 0.5), None);
+        let mut world = GOOD_LAND.clone();
+        let cave = cave_at(&world, CAVES[0][0]);
+        let mut bare = world.holes.of(CAVES[0][1]).to_vec();
+        (bare[0].floor, bare[0].fungi) = (0, 0);
+        world.set_holes(chunk(CAVES[0][1]), &bare);
+        CAVES[0].iter().for_each(|i| _ = world.load(chunk(*i), |_| true));
+        let floors: Vec<_> = world.loaded_floors(cave_at(&world, CAVES[0][0])).iter().map(|one| one.0).collect();
+        assert_eq!(floors, [CAVES[0][0], CAVES[0][2]], "{cave}");
+    }
+
+    #[test]
     fn those_of_the_smaller_of_two_caves_in_a_chunk_turn_up_in_it() {
         use crate::dark::{Span, holes};
         let mut world = GOOD_LAND.clone();
@@ -702,8 +785,9 @@ mod tests {
         assert!(world.region_of(Layer::Caves, (dug, 0)).is_none());
     }
 
-    /// What lives in halls of 1, 4 and 12 chunks that were dug, in one of 12 that was lived in for some years, and in the biggest natural one that can be walked to in a
-    /// night from one with all kinds, once both lost all their animals. All are close to that:
+    /// What lives in halls of 1, 4 and 12 chunks that were dug, in one of 12 that was lived in for some years and then lost all
+    /// its animals, and in the biggest natural cave that can be walked to in a night from one with all kinds, once it lost
+    /// all of them, too. All are close to that one:
     /// `DAYS=48 cargo test --release report_new_caves -- --ignored --nocapture`.
     #[test]
     #[ignore = "it's a report"]
@@ -727,23 +811,31 @@ mod tests {
         let floor = |to: usize| world.all[to].floor();
         let (from, to) = pairs.max_by(|a, b| floor(a.1).total_cmp(&floor(b.1))).expect("there's one");
         let source = world.all[from].doors.clone();
-        let tell = |world: &Regions, name: &str, cave: usize| {
-            let Region { doors, .. } = &world.all[cave];
-            let counts = ALL.map(|k| world.all[cave].count(k).round());
-            println!(
-                "{name}: {:.1} chunks, {:.0} blocks off, {counts:?}",
-                world.all[cave].floor(),
-                apart(&source, doors)
-            );
-        };
         println!("{} caves have all kinds", all.len());
-        tell(&world, "source", from);
-        tell(&world, "emptied", to);
-        let mut told = vec![("emptied".to_owned(), world.all[to].spots[0])];
-        world.all[to].has.fill(0.0);
+        println!("cave,day,fungi,gnats,bat,beetle,salamander,cave spider");
+        let years = number_of("YEARS", 4) * super::super::YEAR_DAYS;
+        // Each in a world of its own, or they'd share the few hunters that there are.
+        let tell = |mut world: Regions, name: &str, spot: Spot| {
+            let of = |world: &Regions, spot: Spot| world.region_of(Layer::Caves, spot).unwrap();
+            let cave = &world.all[of(&world, spot)];
+            println!("# {name}: {:.1} chunks, {:.0} blocks off", cave.floor(), apart(&source, &cave.doors));
+            for day in 0..=number_of("DAYS", 48) {
+                for (name, spot) in [(name.to_owned(), spot), (format!("source of {name}"), world.all[from].spots[0])] {
+                    let cave = &world.all[of(&world, spot)];
+                    let left = |food: Food| cave.has[food as usize] / cave.full[food as usize];
+                    let count = ALL.map(|k| format!("{:.1}", cave.count(k))).join(",");
+                    println!("{name},{day},{:.2},{:.2},{count}", left(Food::Fungi), left(Food::Gnats));
+                }
+                days(&mut world, 1);
+            }
+        };
+        let empty = |world: &mut Regions, cave: usize| world.all[cave].has.fill(0.0);
+        let mut natural = world.clone();
+        empty(&mut natural, to);
+        tell(natural, "emptied natural", world.all[to].spots[0]);
         let at = source[0].at;
         let ChunkPos { x, z } = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
-        for (wide, long) in [(3, 4), (1, 1), (2, 2), (3, 4)] {
+        for (wide, long) in [(1, 1), (2, 2), (3, 4)] {
             let chunks = |x: i32, z: i32| (0..wide).flat_map(move |dx| (0..long).map(move |dz| (x + dx, z + dz)));
             let is_free = |(x, z): &(i32, i32)| {
                 let around = (-1..=wide).flat_map(|dx| (-1..=long).map(move |dz| index(x + dx, z + dz)));
@@ -754,31 +846,21 @@ mod tests {
                 (2..25).flat_map(|r: i32| (-r..=r).flat_map(move |dx| (-r..=r).map(move |dz| (x + dx, z + dz))));
             let (x, z) = around.into_iter().find(is_free).expect("there's room");
             let hall = halls(&[chunks(x, z).map(|(x, z)| index(x, z)).collect()]);
+            let mut dug = world.clone();
             for (x, z) in chunks(x, z) {
-                world.set_holes(ChunkPos::new(x, z), hall.of(index(x, z)));
+                dug.set_holes(ChunkPos::new(x, z), hall.of(index(x, z)));
             }
-            let (mut name, spot) = (format!("dug {}", wide * long), (index(x, z), 0));
-            let cave = world.region_of(Layer::Caves, spot).unwrap();
-            if told.len() == 1 {
-                // The first is lived in for some years, and then loses all of them.
-                days(&mut world, number_of("YEARS", 4) * super::super::YEAR_DAYS);
-                name = format!("emptied {}", wide * long);
-                tell(&world, &name, cave);
-                [cave, to].iter().for_each(|cave| world.all[*cave].has.fill(0.0));
-            } else {
-                tell(&world, &name, cave);
+            let spot = (index(x, z), 0);
+            // Lived in for some years, and then it loses all of them.
+            if wide * long == 12 {
+                let mut emptied = dug.clone();
+                days(&mut emptied, years);
+                let cave = emptied.region_of(Layer::Caves, spot).unwrap();
+                println!("# lived in it: {:?}", ALL.map(|k| emptied.all[cave].count(k).round()));
+                empty(&mut emptied, cave);
+                tell(emptied, &format!("emptied {}", wide * long), spot);
             }
-            told.push((name, spot));
-        }
-        println!("cave,day,fungi,gnats,bat,beetle,salamander,cave spider");
-        for day in 0..=number_of("DAYS", 48) {
-            for (name, spot) in &told {
-                let cave = &world.all[world.region_of(Layer::Caves, *spot).unwrap()];
-                let left = |food: Food| cave.has[food as usize] / cave.full[food as usize];
-                let count = ALL.map(|k| format!("{:.1}", cave.count(k))).join(",");
-                println!("{name},{day},{:.2},{:.2},{count}", left(Food::Fungi), left(Food::Gnats));
-            }
-            days(&mut world, 1);
+            tell(dug, &format!("dug {}", wide * long), spot);
         }
     }
 

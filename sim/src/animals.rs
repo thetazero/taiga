@@ -1661,7 +1661,10 @@ impl Sim {
             } else if animal.kind == Kind::CaveSpider {
                 let bites = self.tick_spider(animal, &players, &for_spiders, &spiders);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, spiders::BITE))));
-            } else if animal.kind == Kind::Beetle && animal.fights() {
+            } else if animal.kind == Kind::Beetle && !animal.fights() {
+                let small = animal.kind.is_hunted_by(Kind::Eagle);
+                self.tick_shy(animal, if small { &feared_by_small } else { &feared });
+            } else if animal.kind == Kind::Beetle {
                 let bites = self.tick_beetle(animal, &fought_by_beetles);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, cave_life::BEETLE_BITE))));
             } else if animal.kind == Kind::Salamander {

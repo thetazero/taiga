@@ -89,6 +89,12 @@ pub fn kcal_in(kind: Kind) -> f32 {
     number(kind).map_or(if kind == Kind::IceDragon { HATCHED_DRAGON } else { 0.0 }, |k| KINDS[k].kcal)
 }
 
+/// How many kcal are in the biggest that a kind hunts.
+pub fn biggest_prey(kind: Kind) -> f32 {
+    let hunts = number(kind).map_or(&[][..], |k| KINDS[k].hunts);
+    hunts.iter().map(|(prey, _)| KINDS[*prey].kcal).fold(0.0, f32::max)
+}
+
 /// How many kcal one of a kind needs in a day.
 pub fn needs(kind: Kind) -> f32 {
     let of = |k: usize| KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps;

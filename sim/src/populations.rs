@@ -503,7 +503,9 @@ impl Sim {
             return;
         }
         // A cave may have been filled in before they got there.
-        let is_shut = |h: &Head| h.kind.lives_in_caves() && self.world.holes(chunk_of(h.at)).is_empty();
+        let is_shut = |h: &Head| {
+            h.kind.lives_in_caves() && self.world.known_holes(chunk_of(h.at)).is_some_and(|holes| holes.is_empty())
+        };
         for head in waiting.extract_if(.., |h| !chunks.is_loaded(&chunk_of(h.at)) || is_shut(h)) {
             tally.note(head.kind, Why::Unloaded);
             regions.leave(head);
@@ -561,7 +563,8 @@ impl Sim {
     fn turn_up_in_cave(&mut self, head: &Head) -> Option<Animal> {
         let pos = chunk_of(head.at);
         let regions = self.populations.regions.as_ref();
-        let holes = self.world.holes(pos);
+        // It waits until someone looked: all of those in a cave would take long to do that for in one tick.
+        let holes = self.world.known_holes(pos)?.clone();
         let is_its = |nth: usize| regions.is_none_or(|r| r.is_in_cave_at(pos, nth, head.at));
         let its = holes.iter().enumerate().filter(|(nth, _)| is_its(*nth)).map(|(_, hole)| hole);
         let cell = |f: &[i16; 3]| IVec3::new(pos.x * SIZE, 0, pos.z * SIZE) + IVec3::from(f.map(i32::from));

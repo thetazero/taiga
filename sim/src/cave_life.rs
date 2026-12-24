@@ -315,12 +315,17 @@ impl Sim {
                 return bitten;
             }
         }
-        if is_calm && let Some(wanted) = self.go_in_or_out(salamander) {
-            salamander.step(&self.world, wanted, salamander.hops);
-            return None;
-        }
-        self.tick_prey(salamander, threats);
+        self.tick_shy(salamander, threats);
         None
+    }
+
+    /// One that runs from what's bigger, and otherwise heads for the dark by day.
+    pub(crate) fn tick_shy(&mut self, animal: &mut Animal, threats: &[Creature]) {
+        let is_calm = animal.fear <= 0.0 && animal.hears_any(threats).is_none();
+        if is_calm && let Some(wanted) = self.go_in_or_out(animal) {
+            return animal.step(&self.world, wanted, animal.hops);
+        }
+        self.tick_prey(animal, threats);
     }
 
     /// One that comes to the dark floor of a cave, if none of the players would see it turn up.
@@ -478,6 +483,12 @@ mod tests {
             let animal = &sim.animals.all[0];
             assert!(gets_in && animal.health < kind.health(), "{kind:?} at {:?}: {}", animal.pos, animal.health);
         });
+        // A young one that has no mother there does, too.
+        let mut young = Animal::at(Kind::Beetle, outside);
+        young.life = crate::young::Life { age: 0.1, ..Default::default() };
+        assert!(young.is_young());
+        (sim.animals.all, sim.time) = (vec![young], 0.5 * DAY);
+        assert!(alone(&mut sim, 60.0, |sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0]))));
     }
 
     #[test]

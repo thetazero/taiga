@@ -284,6 +284,20 @@ pub(crate) fn holes_in<'a>(seed: u32, pos: ChunkPos, get: impl Fn(i32, i32) -> O
     holes(seed, pos, &spans)
 }
 
+impl Hole {
+    /// How much of it is the same as in another in its chunk: how many cells of floor. Where only few are kept, as those that
+    /// lead on, it's all of the other's floor if any of them are the same.
+    pub fn in_common(&self, other: &Self) -> u32 {
+        if !self.floors.is_empty() && !other.floors.is_empty() {
+            let cells: crate::HashSet<_> = self.floors.iter().collect();
+            return other.floors.iter().filter(|cell| cells.contains(cell)).count() as u32;
+        }
+        let leads_on = |(a, b): (&Vec<_>, &Vec<_>)| a.iter().any(|cell| b.contains(cell));
+        let is_same = self.mouth.is_some() && self.mouth == other.mouth;
+        if is_same || self.edges.iter().zip(&other.edges).any(leads_on) { other.floor } else { 0 }
+    }
+}
+
 /// What's dark in the loaded chunks, as it was when that was last looked at.
 #[derive(Clone, Default)]
 pub(crate) struct Known {
@@ -315,7 +329,12 @@ impl World {
         holes_in(self.seed(), pos, |x, z| self.chunk(beside(pos, x, z)).map(Arc::as_ref))
     }
 
-    /// The same, as they were when someone last looked, if someone did.
+    /// The same, as they were when someone last looked. None if nobody did.
+    pub(crate) fn known_holes(&self, pos: ChunkPos) -> Option<&Arc<Vec<Hole>>> {
+        self.dark.get(pos)
+    }
+
+    /// The same, or as they are now if nobody did.
     pub(crate) fn holes(&self, pos: ChunkPos) -> Arc<Vec<Hole>> {
         self.dark.get(pos).cloned().unwrap_or_else(|| Arc::new(self.holes_now(pos)))
     }
