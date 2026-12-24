@@ -141,6 +141,8 @@ pub struct Chunk {
     stamp: u64,
     /// See `walls`.
     walls: u64,
+    /// See `lights`.
+    lights: u64,
 }
 
 /// Another stamp than any chunk has, with room to count up from it.
@@ -158,6 +160,7 @@ impl Default for Chunk {
             lakes: [0; SIZE as usize],
             stamp: new_stamp(),
             walls: new_stamp(),
+            lights: 0,
         }
     }
 }
@@ -176,6 +179,7 @@ impl Chunk {
             lakes: [0; SIZE as usize],
             stamp: new_stamp(),
             walls: new_stamp(),
+            lights: 0,
         }
     }
 
@@ -265,9 +269,14 @@ impl Chunk {
         self.stamp
     }
 
-    /// The same, but it only changes with what decides where rooms are, and where it's dark. Plants that grow and are eaten don't.
+    /// The same, but it only changes with what decides where rooms are. Plants that grow and are eaten don't.
     pub(crate) fn walls(&self) -> u64 {
         self.walls
+    }
+
+    /// How often something in it began or stopped to glow. With `walls`, that decides where it's dark.
+    pub(crate) fn lights(&self) -> u64 {
+        self.lights
     }
 
     pub(crate) fn lakes(&self) -> &[u16] {
@@ -303,8 +312,10 @@ impl Chunk {
         }
         self.stamp += 1;
         let before = std::mem::replace(&mut self.blocks[((x * SIZE + z) * self.stored + y) as usize], block);
-        let is_same = || heat::is_same_wall(before, block) && (before.glow() > 0.0) == (block.glow() > 0.0);
-        self.walls += u64::from(before != block && !is_same());
+        if before != block {
+            self.walls += u64::from(!heat::is_same_wall(before, block));
+            self.lights += u64::from((before.glow() > 0.0) != (block.glow() > 0.0));
+        }
         before
     }
 

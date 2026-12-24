@@ -371,7 +371,7 @@ impl World {
             let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z)));
             // No two chunks have the same, nor do those go down.
             let like = around
-                .map(|(x, z)| self.chunk(beside(pos, x, z)).map_or(0, |chunk| chunk.walls()))
+                .map(|(x, z)| self.chunk(beside(pos, x, z)).map_or(0, |chunk| chunk.walls() + chunk.lights()))
                 .fold(0u64, |all, one| all.wrapping_mul(0x100_0000_01B3).wrapping_add(one));
             if self.dark.all.get(&pos).is_some_and(|known| known.0 == like) {
                 continue;

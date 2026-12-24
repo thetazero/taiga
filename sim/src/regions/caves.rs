@@ -512,7 +512,7 @@ mod tests {
     }
 
     fn days(world: &mut Regions, days: usize) {
-        (0..days * STEPS).for_each(|_| world.pass());
+        (0..days).for_each(|_| world.pass());
     }
 
     #[test]
@@ -575,10 +575,10 @@ mod tests {
     #[test]
     #[ignore = "it's a report"]
     fn report_new_caves() {
-        let days = std::env::var("DAYS").map_or(48, |days| days.parse().expect("a number"));
+        let most = std::env::var("DAYS").map_or(48, |days| days.parse().expect("a number"));
         let mut world = Regions::new(&crate::Land::new(1));
         // As they live once they've settled in.
-        (0..2 * super::super::YEAR_DAYS * STEPS).for_each(|_| world.pass());
+        days(&mut world, 16 * super::super::YEAR_DAYS);
         let middle = super::super::herds::middle;
         let caves = world.holes.all().into_iter().filter(|spot| {
             let cave = &world.all[world.region_of(Layer::Caves, *spot).unwrap()];
@@ -595,14 +595,14 @@ mod tests {
         let hall = halls(&[vec![index(dug.x, dug.z)]]);
         world.set_holes(dug, hall.of(index(dug.x, dug.z)));
         println!("cave,day,fungi,gnats,bat,beetle,salamander,cave spider");
-        for day in 0..=days {
+        for day in 0..=most {
             for (name, spot) in [("dug", (index(dug.x, dug.z), 0)), ("emptied", emptied)] {
                 let cave = &world.all[world.region_of(Layer::Caves, spot).unwrap()];
                 let left = |food: Food| cave.has[food as usize] / cave.full[food as usize];
                 let count = ALL.map(|k| format!("{:.1}", cave.count(k))).join(",");
                 println!("{name},{day},{:.2},{:.2},{count}", left(Food::Fungi), left(Food::Gnats));
             }
-            (0..STEPS).for_each(|_| world.pass());
+            days(&mut world, 1);
         }
     }
 
