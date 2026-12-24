@@ -37,18 +37,18 @@ const FALL: i32 = 4;
 
 /// Something that's so or not for each chunk of the world.
 #[derive(Clone, Serialize, Deserialize)]
-struct Bits(Vec<u64>);
+pub(crate) struct Bits(Vec<u64>);
 
 impl Bits {
-    fn all(is: bool) -> Self {
+    pub fn all(is: bool) -> Self {
         Self(vec![if is { u64::MAX } else { 0 }; ((CHUNKS * CHUNKS) as usize).div_ceil(64)])
     }
 
-    fn get(&self, i: usize) -> bool {
+    pub fn get(&self, i: usize) -> bool {
         self.0[i / 64] >> (i % 64) & 1 == 1
     }
 
-    fn set(&mut self, i: usize, is: bool) {
+    pub fn set(&mut self, i: usize, is: bool) {
         self.0[i / 64] = self.0[i / 64] & !(1 << (i % 64)) | u64::from(is) << (i % 64);
     }
 }
