@@ -58,19 +58,24 @@ fn search_time(dense: f32) -> f32 {
     1.0 / (dense * 2.0 * HUNTS * FLIES * FINDS)
 }
 
+/// Whether there's enough to look for one there: it takes no more than a day to find.
+fn is_worth_it(dense: f32) -> bool {
+    search_time(dense) <= DAY as f32
+}
+
 /// How long it takes to get something from there.
 fn trip(from: Flat, ground: &Ground) -> f32 {
     2.0 * from.distance(ground.at) / FLIES + search_time(ground.dense)
 }
 
-/// Where to hunt: what takes the least time, if it's cold enough.
+/// Where to hunt: what takes the least time, if it's cold enough and there's enough.
 fn choose(from: Flat, grounds: &[Ground], is_cold: impl Fn(&Ground) -> bool) -> Option<Flat> {
     let nearer = |best: Option<(f32, Flat)>, ground: &Ground| {
         let trip = trip(from, ground);
         // Whether it's cold enough takes longer to tell, and there are many.
         if best.is_none_or(|(least, _)| trip < least) && is_cold(ground) { Some((trip, ground.at)) } else { best }
     };
-    grounds.iter().fold(None, nearer).map(|best| best.1)
+    grounds.iter().filter(|g| is_worth_it(g.dense)).fold(None, nearer).map(|best| best.1)
 }
 
 /// Whether it's usually cold enough on the way to a place, while it hunts there, and on the way back, if it leaves now.
@@ -130,12 +135,12 @@ impl Wilds<'_> {
         choose(from, &grounds, |g| is_cold(from, g, |after, z| self.forecast.usual(after, z)))
     }
 
-    /// Look for something to eat at a place for some seconds. None is if there's nothing at all.
+    /// Look for something to eat at a place for some seconds. None is if there's too little.
     fn hunt(&mut self, at: Flat, seconds: f32) -> Option<Option<Animal>> {
         let near = self.real.iter().position(|a| is_game(a) && a.pos.xz().distance(at) < LOOKS);
         let dense = self.regions.as_ref().map_or(0.0, |r| r.game_at(at));
         let dense = dense + if near.is_some() { 1.0 / LONE } else { 0.0 };
-        if dense <= 0.0 {
+        if !is_worth_it(dense) {
             return None;
         }
         if self.random.next() >= seconds / search_time(dense) {
@@ -372,6 +377,14 @@ mod tests {
         let cold = choose(at(0.0, 0.0), &grounds, |g| g.at.x.raw() > 1000.0);
         assert_eq!(cold, Some(at(6000.0, 0.0)), "the nearest that is cold enough");
         assert_eq!(choose(at(0.0, 0.0), &[ground(500.0, 1.0)], |_| false), None, "it's too warm");
+    }
+
+    #[test]
+    fn it_looks_for_one_that_is_alone_but_leaves_where_there_is_hardly_any() {
+        let part = |of_one: f32| of_one / LONE;
+        assert_eq!([1.0, 0.05, 0.0].map(|one| is_worth_it(part(one))), [true, false, false]);
+        let ground = Ground { at: at(500.0, 0.0), dense: part(0.05) };
+        assert_eq!(choose(at(0.0, 0.0), &[ground], |_| true), None, "or it'd go right back");
     }
 
     #[test]

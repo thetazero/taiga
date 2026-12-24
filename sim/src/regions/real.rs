@@ -296,8 +296,9 @@ impl Regions {
         let (count, left) = become_real(size, count, self.random.next());
         self.herds[herd].size = left;
         self.herds[herd].here += count;
-        let others = (self.all[at].count(kind) - size).max(0.0);
-        self.all[at].set_count(kind, others + left);
+        // What became of them today isn't in the size of the herd yet.
+        let all = self.all[at].count(kind) - (size - left);
+        self.all[at].set_count(kind, all.max(0.0));
         for _ in 0..count {
             let at = self.somewhere_in(kind, (i, at));
             heads.push(Head { kind: REAL[kind], at, herd: Some(tag), grown: 1.0 });
@@ -357,7 +358,7 @@ impl Regions {
         // If it's in no herd, there are none in any.
         let left = if herd.is_none() && herds::is_in_herds(kind) { 0.0 } else { left };
         herd.into_iter().for_each(|herd| self.herds[herd].size = left);
-        self.all[region].set_count(kind, (all - there).max(0.0) + left);
+        self.all[region].set_count(kind, (all - (there - left)).max(0.0));
         count > 0
     }
 
@@ -660,6 +661,20 @@ mod tests {
         real.into_iter().for_each(|head| world.leave(head));
         assert_eq!(world.herds.len(), 1);
         assert!((world.herds[0].size - 100.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn those_of_a_herd_that_died_today_stay_dead_when_some_become_real_or_are_caught() {
+        let mut world = GOOD_LAND.clone();
+        world.add_herd(DEER, 0, 100.0);
+        world.count_herds();
+        world.all[0].set_count(DEER, 95.0);
+        world.take_from_herd(0, 0, 0.0, &mut Vec::new());
+        assert_eq!(world.count(DEER), 95.0);
+        world.take_from_herd(0, 0, 10.0, &mut Vec::new());
+        assert_eq!(world.count(DEER), 85.0);
+        assert!(world.lose(DEER, 0));
+        assert_eq!((world.count(DEER), world.herds[0].size), (84.0, 89.0));
     }
 
     #[test]
