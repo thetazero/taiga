@@ -15,7 +15,7 @@ use std::rc::Rc;
 /// Caves are kept apart by having at most one per square cell this wide.
 pub(crate) const CELL: i32 = 128;
 /// How far one reaches from its mouth, at most.
-const REACH: i32 = 44;
+const REACH: i32 = 56;
 /// How many places in a cell are looked at for one.
 const TRIES: u32 = 96;
 /// How much the hillside must rise over six blocks.
@@ -334,21 +334,21 @@ fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {
     let room = |middle: Vec2, floor: i32, size: f32| {
         let at = middle.as_ivec2();
         let of_room = |salt: u32| place_hash01(seed ^ 0xCA9 ^ (salt << 12), at.x, at.y);
-        Part::room(middle, floor, 3.4 + size * 2.4, 3.5 + size * 3.0, of_room)
+        Part::room(middle, floor, 5.2 + size * 3.4, 4.5 + size * 3.0, of_room)
     };
     let turned = |angle: f32| Vec2::from_angle(angle).rotate(inward);
     let step = |salt: u32| (random(salt) * 3.0) as i32 - 1;
 
     // A hall, a room to one side of it, and maybe one more, to the other side or farther in.
-    let hall = mouth + turned(random(1) * 0.6 - 0.3) * (10.0 + random(2) * 3.0);
+    let hall = mouth + turned(random(1) * 0.6 - 0.3) * (13.0 + random(2) * 3.0);
     let side = if random(3) < 0.5 { 1.0 } else { -1.0 };
-    let second = hall + turned(side * (0.5 + random(4) * 0.5)) * (10.0 + random(5) * 2.0);
+    let second = hall + turned(side * (0.5 + random(4) * 0.5)) * (14.0 + random(5) * 3.0);
     let second_floor = floor + step(6);
     let mut parts = vec![
         // High enough to get in over the snow.
-        Part::tunnel([mouth, hall], [floor; 2], 3.0, 4.0),
+        Part::tunnel([mouth, hall], [floor; 2], 4.0, 5.0),
         room(hall, floor, random(7)),
-        Part::tunnel([hall, second], [floor, second_floor], 2.2, 3.0),
+        Part::tunnel([hall, second], [floor, second_floor], 3.5, 4.0),
         room(second, second_floor, random(8)),
     ];
     let (from, from_floor, turn) = match random(9) {
@@ -356,9 +356,9 @@ fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {
         r if r < 0.7 => (second, second_floor, side * (random(10) * 0.6 - 0.5)),
         _ => return parts,
     };
-    let third = from + turned(turn) * (9.0 + random(11) * 2.0);
+    let third = from + turned(turn) * (13.0 + random(11) * 2.0);
     let third_floor = from_floor + step(12);
-    parts.push(Part::tunnel([from, third], [from_floor, third_floor], 2.2, 3.0));
+    parts.push(Part::tunnel([from, third], [from_floor, third_floor], 3.5, 4.0));
     parts.push(room(third, third_floor, random(13) * 0.6));
     parts
 }

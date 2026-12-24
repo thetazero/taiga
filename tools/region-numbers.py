@@ -108,22 +108,22 @@ KINDS = [
          eats={"Shrimp": 1}),
     # Those in caves go to others by another rule: see `sim/src/regions/caves.rs`.
     dict(name="bat", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=0,
-         starts=1.5, supports=2,
+         starts=2.2, supports=3,
          eats={"Gnats": 1}),
     # Few fungi grow in a cave, so whatever is big there has to live slowly: it needs little, and has few young.
     dict(name="beetle", goes="Walks", kcal=10000, keeps=0.5, dies=0.002, grows=0.03, flows=0,
-         starts=1.6, supports=4,
+         starts=2.4, supports=6,
          eats={"Fungi": 1}),
     dict(name="salamander", goes="Walks", kcal=4000, keeps=0.4, dies=0.002, grows=0.02, flows=0,
-         starts=0.6,
+         starts=0.9,
          hunts={"beetle": (1, 1.3), "bat": (0.02, 0.7)}),
     dict(name="cave spider", goes="Walks", kcal=24000, keeps=0.4, dies=0.0008, grows=0.01, flows=0,
-         starts=0.2,
+         starts=0.3,
          hunts={"beetle": (1, 1.7), "bat": (0.02, 0.7), "salamander": (0.05, 0.35)}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 11.7}
+COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 17.5}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and

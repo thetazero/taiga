@@ -20,7 +20,7 @@ use std::sync::{Arc, LazyLock};
 /// How far light gets through the air, in blocks.
 pub(crate) const LIT: i32 = 12;
 /// On how much of all dark floor there can be a fungus.
-pub(crate) const FUNGI: f32 = 0.02;
+pub(crate) const FUNGI: f32 = 0.03;
 /// How many chunks are asked in a tick whether they changed, at most. Only one is looked at.
 const ASKED: usize = 16;
 /// Of how many others are told in a tick, at most.
