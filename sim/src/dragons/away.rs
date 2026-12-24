@@ -64,9 +64,13 @@ fn trip(from: Flat, ground: &Ground) -> f32 {
 }
 
 /// Where to hunt: what takes the least time, if it's cold enough.
-fn choose(from: Flat, mut grounds: Vec<Ground>, is_cold: impl Fn(&Ground) -> bool) -> Option<Flat> {
-    grounds.sort_by(|a, b| trip(from, a).total_cmp(&trip(from, b)));
-    grounds.iter().find(|g| is_cold(g)).map(|g| g.at)
+fn choose(from: Flat, grounds: &[Ground], is_cold: impl Fn(&Ground) -> bool) -> Option<Flat> {
+    let nearer = |best: Option<(f32, Flat)>, ground: &Ground| {
+        let trip = trip(from, ground);
+        // Whether it's cold enough takes longer to tell, and there are many.
+        if best.is_none_or(|(least, _)| trip < least) && is_cold(ground) { Some((trip, ground.at)) } else { best }
+    };
+    grounds.iter().fold(None, nearer).map(|best| best.1)
 }
 
 /// Whether it's usually cold enough on the way to a place, while it hunts there, and on the way back, if it leaves now.
@@ -123,7 +127,7 @@ impl Wilds<'_> {
         let mut grounds = self.regions.as_ref().map_or(Vec::new(), |r| r.grounds());
         let real = self.real.iter().filter(|a| is_game(a)).map(|a| a.pos.xz());
         grounds.extend(real.chain(self.players.iter().copied()).map(|at| Ground { at, dense: 1.0 / LONE }));
-        choose(from, grounds, |g| is_cold(from, g, |after, z| self.forecast.usual(after, z)))
+        choose(from, &grounds, |g| is_cold(from, g, |after, z| self.forecast.usual(after, z)))
     }
 
     /// Look for something to eat at a place for some seconds. None is if there's nothing at all.
@@ -361,10 +365,13 @@ mod tests {
     #[test]
     fn it_hunts_close_by_until_there_is_too_little_left() {
         let ground = |x: f32, dense: f32| Ground { at: at(x, 0.0), dense };
-        let chosen = |near: f32| choose(at(0.0, 0.0), vec![ground(6000.0, 1e-3), ground(500.0, near)], |_| true);
+        let chosen = |near: f32| choose(at(0.0, 0.0), &[ground(6000.0, 1e-3), ground(500.0, near)], |_| true);
         assert_eq!(chosen(1e-4), Some(at(500.0, 0.0)));
         assert_eq!(chosen(1e-7), Some(at(6000.0, 0.0)), "it'd take forever to find one there");
-        assert_eq!(choose(at(0.0, 0.0), vec![ground(500.0, 1.0)], |_| false), None, "it's too warm");
+        let grounds = [6000.0, 500.0, 7000.0].map(|x| ground(x, 1.0));
+        let cold = choose(at(0.0, 0.0), &grounds, |g| g.at.x.raw() > 1000.0);
+        assert_eq!(cold, Some(at(6000.0, 0.0)), "the nearest that is cold enough");
+        assert_eq!(choose(at(0.0, 0.0), &[ground(500.0, 1.0)], |_| false), None, "it's too warm");
     }
 
     #[test]
