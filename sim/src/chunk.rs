@@ -274,7 +274,7 @@ impl Chunk {
         self.walls
     }
 
-    /// How often something in it began or stopped to glow. With `walls`, that decides where it's dark.
+    /// How often something in it changed that decides where it's dark, with `walls`.
     pub(crate) fn lights(&self) -> u64 {
         self.lights
     }
@@ -314,7 +314,7 @@ impl Chunk {
         let before = std::mem::replace(&mut self.blocks[((x * SIZE + z) * self.stored + y) as usize], block);
         if before != block {
             self.walls += u64::from(!heat::is_same_wall(before, block));
-            self.lights += u64::from((before.glow() > 0.0) != (block.glow() > 0.0));
+            self.lights += u64::from(!crate::dark::is_as_dark(before, block));
         }
         before
     }

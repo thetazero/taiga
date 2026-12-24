@@ -16,7 +16,7 @@ use crate::noise::hash01;
 use crate::sun::{beam, sun};
 use crate::torus::AROUND;
 use crate::ways::{CHUNKS, SIDES};
-use crate::{DAY, Flat};
+use crate::{DAY, Flat, Weather};
 use serde::{Deserialize, Serialize};
 
 /// How far one gets in a night, in blocks, on foot and in the air. Neither goes straight there, nor all the time.
@@ -127,10 +127,9 @@ pub(super) struct Door {
     pub land: Option<u32>,
 }
 
-/// The ways out of all caves, by the cell that they're in.
-pub(super) struct Doors<'a> {
-    all: &'a [Region],
-    cells: HashMap<(i32, i32), Vec<usize>>,
+/// The ways out of all caves, by the cell that they're in, each with whose it is.
+pub(super) struct Doors {
+    cells: HashMap<(i32, i32), Vec<(usize, Door)>>,
 }
 
 fn cell_of(at: Flat) -> (i32, i32) {
@@ -138,29 +137,35 @@ fn cell_of(at: Flat) -> (i32, i32) {
     (cell(at.x.raw()), cell(at.z.raw()))
 }
 
-impl<'a> Doors<'a> {
-    pub fn of(all: &'a [Region]) -> Self {
+impl Doors {
+    pub fn of(all: &[Region]) -> Self {
         let mut cells: HashMap<_, Vec<_>> = HashMap::default();
-        for (i, door) in all.iter().enumerate().filter_map(|(i, region)| Some((i, region.door?))) {
-            cells.entry(cell_of(door.at)).or_default().push(i);
+        for (i, door) in all.iter().enumerate().flat_map(|(i, r)| r.doors.iter().map(move |door| (i, *door))) {
+            cells.entry(cell_of(door.at)).or_default().push((i, door));
         }
-        Self { all, cells }
+        Self { cells }
     }
 
-    /// The other caves that a kind gets to from one in a night.
-    pub fn from(&self, kind: usize, from: usize) -> Vec<usize> {
-        let Some(here) = self.all[from].door else { return Vec::new() };
+    /// The other caves that a kind gets to in a night from one with these ways out, always in the same order.
+    pub fn from(&self, kind: usize, from: usize, doors: &[Door]) -> Vec<usize> {
+        let mut all: Vec<_> =
+            doors.iter().flat_map(|here| self.from_door(kind, here)).filter(|to| *to != from).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    fn from_door(&self, kind: usize, here: &Door) -> impl Iterator<Item = usize> {
         let (x, z) = cell_of(here.at);
-        let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
+        let around = (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (x + dx, z + dz)));
         let around = around.map(|(x, z)| (x.rem_euclid(CELLS), z.rem_euclid(CELLS)));
-        let near = around.filter_map(|cell| self.cells.get(&cell)).flatten().copied();
         let flies = KINDS[kind].goes == Goes::Flies;
-        let gets_to = |to: &usize| {
-            let there = self.all[*to].door.expect("those without aren't in it");
+        let gets_to = move |there: &Door| {
             let walks = || here.land.is_some() && here.land == there.land;
-            *to != from && (flies || walks()) && here.at.distance(there.at) < reach(kind)
+            (flies || walks()) && here.at.distance(there.at) < reach(kind)
         };
-        near.filter(gets_to).collect()
+        let near = around.filter_map(|cell| self.cells.get(&cell)).flatten();
+        near.filter(move |(_, there)| gets_to(there)).map(|(to, _)| *to)
     }
 }
 
@@ -170,11 +175,36 @@ pub(super) fn goes(here: f32, there: f32, caves: usize) -> f32 {
     LEAVE * ((there - here) / (there + here).max(f32::MIN_POSITIVE)).max(0.0) / caves.max(1) as f32
 }
 
-/// At dusk, some go to where they're better fed. Only whole ones do: in most caves there are few.
-pub(super) fn flow(all: &mut [Region], winter: bool, day: i32) {
+/// One of a kind that goes from a cave to another.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Move {
+    pub from: usize,
+    pub to: usize,
+    kind: usize,
+}
+
+impl Move {
+    /// It goes, if there's still one.
+    pub(super) fn go(&self, all: &mut [Region]) {
+        if all[self.from].has_any(self.kind) {
+            all[self.from].has[FOOD + self.kind] -= 1.0;
+            all[self.to].has[FOOD + self.kind] += 1.0;
+        }
+    }
+}
+
+/// Who goes to where they're better fed in a step, which only happens at dusk. Only whole ones do: in most caves there are few.
+pub(super) fn flow(all: &[Region], weather: &Weather) -> Vec<Move> {
+    if !is_dusk(weather.time) {
+        return Vec::new();
+    }
+    leave(all, super::is_winter(weather.time), (weather.time / DAY) as i32)
+}
+
+fn leave(all: &[Region], winter: bool, day: i32) -> Vec<Move> {
     let doors = Doors::of(all);
     let kinds: Vec<_> = (0..KINDS.len()).filter(|k| layer_of(*k) == Layer::Caves).collect();
-    let is_there = |region: &Region| region.door.is_some() && region.out() > 0;
+    let is_there = |region: &Region| !region.doors.is_empty() && region.out() > 0;
     let mut go = Vec::new();
     for &k in &kinds {
         let each = |more: f32| -> Vec<Option<f32>> {
@@ -182,7 +212,8 @@ pub(super) fn flow(all: &mut [Region], winter: bool, day: i32) {
         };
         let (here_now, once_there) = (each(0.0), each(1.0));
         for (from, here) in all.iter().enumerate().filter(|(_, r)| is_there(r) && r.has_any(k)) {
-            let ways: Vec<_> = doors.from(k, from).into_iter().filter(|to| once_there[*to].is_some()).collect();
+            let ways: Vec<_> =
+                doors.from(k, from, &here.doors).into_iter().filter(|to| once_there[*to].is_some()).collect();
             let share = |to: usize| goes(here_now[from].unwrap_or(0.0), once_there[to].unwrap_or(0.0), ways.len());
             let each: f32 = ways.iter().map(|to| share(*to)).sum();
             let luck = |n: u32| hash01(k as u32 | n << 8, from as i32, day);
@@ -193,14 +224,11 @@ pub(super) fn flow(all: &mut [Region], winter: bool, day: i32) {
                     left -= share(**to);
                     left < 0.0
                 });
-                go.extend(to.map(|to| (from, *to, k)));
+                go.extend(to.map(|to| Move { from, to: *to, kind: k }));
             }
         }
     }
-    for (from, to, k) in go {
-        all[from].has[FOOD + k] -= 1.0;
-        all[to].has[FOOD + k] += 1.0;
-    }
+    go
 }
 
 impl Regions {
@@ -251,13 +279,14 @@ impl Regions {
         let mut chunks: Vec<_> = spots.iter().map(|spot| spot.0).collect();
         chunks.dedup();
         new.size = chunks.len() as u32;
-        new.door = spots.iter().find_map(|&spot| {
+        let door = |&spot: &Spot| {
             let [x, _, z] = self.hole(spot).mouth?;
             let ChunkPos { x: cx, z: cz } = chunk(spot.0);
             let middle = |chunk: i32, v: i16| (chunk * SIZE + i32::from(v)) as f32 + 0.5;
             let land = self.region_of(Layer::Land, (spot.0, 0)).map(|land| self.lands[land]);
             Some(Door { at: Flat::new(middle(cx, x), middle(cz, z)), land })
-        });
+        };
+        new.doors = spots.iter().filter_map(door).collect();
         new.spots = spots.into();
         new
     }
@@ -400,23 +429,45 @@ impl Regions {
 
     /// The parts of caves that a kind gets to at dusk from one: other caves in reach, and what else there is of its own.
     pub(super) fn caves_from(&self, doors: &Doors, kind: usize, from: Part) -> Vec<Part> {
-        let others = doors.from(kind, from.0).into_iter().flat_map(|to| [(to, false), (to, true)]);
+        let others =
+            doors.from(kind, from.0, &self.all[from.0].doors).into_iter().flat_map(|to| [(to, false), (to, true)]);
         others.chain([(from.0, !from.1)]).filter(|part| self.size_of(*part) > 0).collect()
     }
 
     /// Where one that goes to a part of a cave is headed.
     pub(super) fn door_of(&self, kind: usize, from: usize, to: Part, at: Flat) -> Option<Flat> {
-        let door = self.all[to.0].door.filter(|door| {
-            let pos = ChunkPos::of_block(door.at.x.floor() as i32, door.at.z.floor() as i32);
+        let is_its = |door: &Flat| {
+            let pos = ChunkPos::of_block(door.x.floor() as i32, door.z.floor() as i32);
             to.0 != from && self.is_real(pos) == to.1
-        });
-        door.map(|door| door.at).or_else(|| self.nearest_spot(to, at)).filter(|_| layer_of(kind) == Layer::Caves)
+        };
+        let doors = self.all[to.0].doors.iter().map(|door| door.at).filter(is_its);
+        let nearest = doors.min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)));
+        nearest.or_else(|| self.nearest_spot(to, at)).filter(|_| layer_of(kind) == Layer::Caves)
     }
 
-    /// The middle of the nearest chunk that a part of a cave has some of.
+    /// Somewhere in the nearest chunk that a part of a cave has some of.
     fn nearest_spot(&self, (cave, is_loaded): Part, at: Flat) -> Option<Flat> {
         let its = self.all[cave].spots.iter().map(|spot| spot.0).filter(|i| self.real.contains(i) == is_loaded);
-        its.map(super::herds::middle).min_by(|a, b| a.distance(at).total_cmp(&b.distance(at)))
+        let far = |i: &usize| super::herds::middle(*i).distance(at);
+        let i = its.min_by(|a, b| far(a).total_cmp(&far(b)))?;
+        let columns = self.columns_of(cave, i);
+        let ChunkPos { x, z } = chunk(i);
+        let middle =
+            |&(in_x, in_z): &(i32, i32)| Flat::new((x * SIZE + in_x) as f32 + 0.5, (z * SIZE + in_z) as f32 + 0.5);
+        Some(columns.get(columns.len() / 2).map_or_else(|| super::herds::middle(i), middle))
+    }
+
+    /// The columns of a chunk that count as in a cave: see `hole_at`. None if the cave is all that's dark there, so that any do.
+    pub(super) fn columns_of(&self, cave: usize, i: usize) -> Vec<(i32, i32)> {
+        let holes = self.holes.of(i);
+        if holes.len() < 2 {
+            return Vec::new();
+        }
+        let its = (0..holes.len()).filter(|nth| self.region_of(Layer::Caves, (i, *nth as u8)) == Some(cave));
+        let columns =
+            its.flat_map(|nth| holes[nth].floors.iter().map(move |p| (nth, (i32::from(p[0]), i32::from(p[2])))));
+        // Where one is over another, it's in only one of them.
+        columns.filter(|(nth, at)| self.hole_at(i, *at) == Some(*nth as u8)).map(|(_, at)| at).collect()
     }
 
     /// Those that come to loaded caves at dusk from what isn't loaded.
@@ -427,7 +478,7 @@ impl Regions {
             let doors = Doors::of(&self.all);
             for &to in &loaded {
                 let there = self.part((to, true)).food_for_each(kind, 1.0, self.winter);
-                let from = doors.from(kind, to).into_iter().chain([to]);
+                let from = doors.from(kind, to, &self.all[to].doors).into_iter().chain([to]);
                 for from in from.filter(|from| self.all[*from].out() > 0 && self.all[*from].has_any(kind)) {
                     let here = self.part((from, false)).food_for_each(kind, 0.0, self.winter);
                     if there > here {
@@ -511,6 +562,10 @@ mod tests {
         ALL.map(|k| world.all[cave].count(k))
     }
 
+    fn go(world: &mut Regions) {
+        leave(&world.all, false, 0).iter().for_each(|one| one.go(&mut world.all));
+    }
+
     fn days(world: &mut Regions, days: usize) {
         (0..days).for_each(|_| world.pass());
     }
@@ -529,7 +584,7 @@ mod tests {
         // One near, one that only bats get to, and one that none do.
         let caves = [vec![far(0)], vec![far(160)], vec![far(1600)], vec![far(4800)]];
         let mut world = world(&caves, Ways::all_land());
-        flow(&mut world.all, false, 0);
+        go(&mut world);
         let there = counts(&world, caves[1][0]);
         assert!(there[..2].iter().all(|n| *n >= 1.0 && n.fract() == 0.0), "{there:?}");
         assert_eq!(there[2..], [0.0; 2], "what they'd hunt isn't there yet");
@@ -547,10 +602,69 @@ mod tests {
         let mut hole = world.holes.of(index(2, 0)).to_vec();
         hole[0].mouth = None;
         world.set_holes(chunk(shut), &hole);
-        flow(&mut world.all, false, 0);
+        go(&mut world);
         let there = counts(&world, index(12, 0));
         assert!(there[0] >= 1.0 && there[1..] == [0.0; 3], "{there:?}");
         assert_eq!(counts(&world, shut), [0.0; 4]);
+    }
+
+    #[test]
+    fn all_ways_out_of_a_cave_count() {
+        // 640 blocks apart, but the first has another way out at its near end.
+        let caves = [(0..=20).map(|x| index(x, 0)).collect(), vec![index(40, 0)]];
+        let mut world = world(&caves, Ways::all_land());
+        let (end, there) = (index(20, 0), index(40, 0));
+        go(&mut world);
+        assert_eq!(counts(&world, there)[1], 0.0);
+        let mut hole = world.holes.of(end).to_vec();
+        hole[0].mouth = world.holes.of(index(0, 0))[0].mouth;
+        world.set_holes(chunk(end), &hole);
+        go(&mut world);
+        assert!(counts(&world, there)[1] >= 1.0);
+    }
+
+    #[test]
+    fn whoever_goes_to_a_cave_that_changed_meanwhile_stays() {
+        let caves = [vec![index(0, 0)], vec![index(10, 0)]];
+        let mut world = world(&caves, Ways::all_land());
+        let [a, b] = [&caves[0], &caves[1]].map(|cave| cave_at(&world, cave[0]));
+        let all = |world: &Regions| -> f32 { world.all.iter().map(|r| r.count(BAT)).sum() };
+        // At dusk, if anything goes at all.
+        let dusk = (1..=STEPS).map(|step| step as f64 / STEPS as f64 * DAY).find(|time| is_dusk(*time)).unwrap();
+        for changes in [false, true] {
+            let mut passed = world.next_step(Weather::new(1, dusk)).work_out();
+            passed.more.iter_mut().for_each(|more| more.fill(0.0));
+            assert!(passed.moves.iter().any(|one| (one.from, one.to) == (a, b)));
+            if changes {
+                world.set_holes(chunk(index(11, 0)), &world.holes.of(index(10, 0)).to_vec());
+            }
+            let before = (all(&world), counts(&world, index(10, 0))[0]);
+            world.pass_step(&passed);
+            assert_eq!(all(&world), before.0);
+            assert_eq!(counts(&world, index(10, 0))[0] > before.1, !changes);
+        }
+    }
+
+    #[test]
+    fn those_of_the_smaller_of_two_caves_in_a_chunk_turn_up_in_it() {
+        use crate::dark::{Span, holes};
+        let mut world = GOOD_LAND.clone();
+        let spans = |x: i32| (0..SIZE).map(move |z| Span::of((x, z), [10, 12], z == 0));
+        let spans: Vec<_> = spans(0).chain(spans(1)).chain(spans(8)).collect();
+        let pos = ChunkPos::new(20, 0);
+        world.set_holes(pos, &holes(1, pos, &spans));
+        let i = index(20, 0);
+        for nth in 0..2 {
+            let cave = world.region_of(Layer::Caves, (i, nth)).unwrap();
+            assert!((0..20).all(|_| {
+                let at = world.somewhere_in(BAT, (i, cave));
+                world.cave_here(at) == Some(cave)
+            }));
+            assert_eq!(
+                world.nearest_spot((cave, false), Flat::new(0.0, 0.0)).and_then(|at| world.cave_here(at)),
+                Some(cave)
+            );
+        }
     }
 
     #[test]
@@ -582,7 +696,7 @@ mod tests {
         let middle = super::super::herds::middle;
         let caves = world.holes.all().into_iter().filter(|spot| {
             let cave = &world.all[world.region_of(Layer::Caves, *spot).unwrap()];
-            cave.door.is_some() && (0.5..2.0).contains(&cave.floor())
+            !cave.doors.is_empty() && (0.5..2.0).contains(&cave.floor())
         });
         let far = |spot: &Spot| middle(spot.0).distance(middle(index(0, 0)));
         let emptied = caves.min_by(|a, b| far(a).total_cmp(&far(b))).expect("there's one");

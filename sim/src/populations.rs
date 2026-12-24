@@ -164,8 +164,10 @@ impl Populations {
 
     /// How much is left where one is of what its kind eats that isn't really there, 0 to 1.
     pub(crate) fn left(&self, at: Flat, kind: Kind) -> f32 {
-        let left = |regions: &Regions| regions.left_at(at, eats_most(kind)?);
-        self.regions.as_ref().and_then(left).unwrap_or(1.0)
+        let Some(regions) = &self.regions else { return 1.0 };
+        // What lives in caves finds nothing outside of them.
+        let nowhere = if kind.lives_in_caves() { 0.0 } else { 1.0 };
+        eats_most(kind).and_then(|food| regions.left_at(at, food)).unwrap_or(nowhere)
     }
 
     /// A real animal ate food with so many kcal. What's gone is what it got from that.
@@ -177,7 +179,12 @@ impl Populations {
 
     /// How many more of a kind there'd be in a day somewhere for each there is, once that's known.
     pub(crate) fn grows(&self, at: Flat, kind: Kind) -> Option<f32> {
-        self.regions.as_ref()?.grows(&self.fares, kind, at)
+        self.regions.as_ref()?.grows(&self.fares, kind, at).or(kind.lives_in_caves().then_some(0.0))
+    }
+
+    /// Whether these places are in the same cave, once that's known.
+    pub(crate) fn is_same_cave(&self, a: Flat, b: Flat) -> Option<bool> {
+        self.regions.as_ref().map(|regions| regions.is_same_place(Kind::Beetle, a, b))
     }
 
     /// Look at what grows on loaded land, and at the honey in the nests there: see `regions::reading`. `searched` is where
@@ -364,7 +371,9 @@ impl Sim {
             self.animals.all.iter_mut().filter(|a| is_wild(a) && a.kind.lives_in_caves()).collect();
         for animal in &mut in_caves {
             // They're there, or it's too late for that.
-            animal.bound = animal.bound.filter(|to| !sunny && !regions.is_in_cave(animal.pos.xz(), *to));
+            let is_in = || self.world.is_in_a_hole(animal.middle().floor().as_ivec3());
+            let is_there = |to: &Flat| regions.is_in_cave(animal.pos.xz(), *to) && is_in();
+            animal.bound = animal.bound.filter(|to| !sunny && !is_there(to));
         }
         if dusk {
             in_caves.retain(|a| a.bound.is_none() && !a.is_young());
@@ -1152,6 +1161,10 @@ mod tests {
         };
         let start = std::time::Instant::now();
         println!(
+            "caves: day, then of each of {:?} how many there are and would be if nobody was there",
+            Kind::IN_CAVES
+        );
+        println!(
             "{:>5} {:>6} {:>6} {:>6} {:>6} {:>6} {:>6} | {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} | {:>7}",
             "day",
             "alone",
@@ -1193,6 +1206,8 @@ mod tests {
                     });
                     stands / f32::max(borne, 1.0)
                 };
+                let caves = Kind::IN_CAVES.map(|k| format!("{:.0},{:.0}", real(&sim, k), would_be(&sim, &nobody, k)));
+                println!("caves,{:.2},{}", sim.time / DAY, caves.join(","));
                 let sum = |of: &dyn Fn(Kind) -> f32| kinds.iter().map(|k| of(*k)).sum::<f32>();
                 println!(
                     "{:>5.2} {:>6.0} {:>6.0} {:>6.0} {:>6} {:>6} {:>6} | {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} {:>7.2} | {:>7.2}",
@@ -1227,7 +1242,8 @@ mod tests {
                 }
             }
             if last.is_some() && sim.populations.time != last {
-                nobody.pass_step(&nobody.next_step(sim.weather()).work_out());
+                let passed = nobody.next_step(sim.weather()).work_out();
+                nobody.pass_step(&passed);
             }
             last = sim.populations.time;
         }
@@ -1288,7 +1304,8 @@ mod tests {
         let mut last = sim.populations.time;
         let mut catch_up = |sim: &Sim, nobody: &mut Regions| {
             if last.is_some() && sim.populations.time != last {
-                nobody.pass_step(&nobody.next_step(sim.weather()).work_out());
+                let passed = nobody.next_step(sim.weather()).work_out();
+                nobody.pass_step(&passed);
             }
             last = sim.populations.time;
         };

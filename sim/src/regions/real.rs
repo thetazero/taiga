@@ -265,15 +265,19 @@ impl Regions {
     pub(super) fn somewhere_in(&mut self, kind: usize, (i, region): (usize, usize)) -> Flat {
         let corner = chunk(i);
         let mut in_it = Vec2::new(self.random.next(), self.random.next()) * SIZE as f32;
-        if swims(kind) && self.ways.waters(corner) > 1 {
+        let columns = if layer_of(kind) == Layer::Caves {
+            self.columns_of(region, i)
+        } else if swims(kind) && self.ways.waters(corner) > 1 {
             let is_it = |column: &(i32, i32)| {
                 let water = self.ways.water_at(corner, *column);
                 water.is_some_and(|water| self.region_of(Layer::Water, (i, water)) == Some(region))
             };
-            let columns: Vec<_> = all_columns().filter(is_it).collect();
-            if let Some(&(x, z)) = columns.get((in_it.x / SIZE as f32 * columns.len() as f32) as usize) {
-                in_it = Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
-            }
+            all_columns().filter(is_it).collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(&(x, z)) = columns.get((in_it.x / SIZE as f32 * columns.len() as f32) as usize) {
+            in_it = Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
         }
         (Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32) + in_it).into()
     }

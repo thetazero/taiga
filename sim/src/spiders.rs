@@ -434,9 +434,18 @@ impl Sim {
         if looks {
             spider.crawl.until_look = self.animals.random.between(LOOKS.0, LOOKS.1);
         }
-        if looks && let Some(to) = self.crawls_in_or_out(spider) {
-            let (here, to) = (spider.cell(), near(to, spider.cell()));
-            spider.crawl.way = self.world.crawlway(here, to, false, &PlaceSet::default());
+        let tries = if looks { self.crawls_in_or_out(spider) } else { Vec::new() };
+        let here = spider.cell();
+        let mut ways = tries.into_iter().map(|to| {
+            let to = near(to, here);
+            (self.world.crawlway(here, to, false, &PlaceSet::default()), to)
+        });
+        let gets_there = |(way, to): &(Vec<IVec3>, IVec3)| steps(way.last().copied().unwrap_or(here), *to) <= 1;
+        // If it gets to none, it goes towards the nearest.
+        let first = ways.next();
+        let found = if first.as_ref().is_some_and(gets_there) { None } else { ways.find(gets_there) };
+        if let Some((way, to)) = found.or(first) {
+            spider.crawl.way = way;
             // All the way, and not only up to it.
             if steps(spider.crawl.way.last().copied().unwrap_or(here), to) == 1 {
                 spider.crawl.way.push(to);

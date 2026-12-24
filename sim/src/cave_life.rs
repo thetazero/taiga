@@ -24,8 +24,10 @@ pub(crate) const BEETLE_BITE: f32 = 9.0;
 /// How far bats fly at a time, in blocks, and how many ways they look for somewhere to hang.
 const FLIES: (f32, f32) = (5.0, 22.0);
 const LOOKS: u32 = 24;
-/// How far to a side of straight away from what scared it one flies, in radians.
+/// How far to a side of where it wants to one flies, in radians.
 const ASIDE: f32 = 1.2;
+/// How often one flies about towards the part of its cave that it's bound for. That may be around a corner.
+const STEERS: f32 = 0.6;
 /// How high a ceiling may be over where they look, in blocks.
 const HIGHEST: i32 = 28;
 /// How many seconds they hang in one place while they're out for gnats, and while they rest.
@@ -41,6 +43,8 @@ const SCORCHES: f32 = 600.0;
 const STROLLS: f32 = 1.5;
 /// How far off they know of somewhere dark, and of a way out, in blocks.
 const KNOWS: i32 = 32;
+/// How many of the nearest they try to get to.
+const TRIES: usize = 4;
 /// How far ahead a spider goes at a time on its way to another cave.
 const ONWARD: f32 = 12.0;
 
@@ -86,11 +90,11 @@ impl World {
             .filter(|&p| self.stops_birds(p + IVec3::Y))
     }
 
-    /// Somewhere else under the ceiling of a cave, and away from something if need be.
-    fn perch(&self, from: Point, away_from: Option<Point>, random: &mut Random) -> Option<IVec3> {
+    /// Somewhere else under the ceiling of a cave, about this way if it's one.
+    fn perch(&self, from: Point, way: Option<f32>, random: &mut Random) -> Option<IVec3> {
         (0..LOOKS).find_map(|_| {
-            let angle = match away_from {
-                Some(danger) => from.angle_from(danger) + random.between(-ASIDE, ASIDE),
+            let angle = match way {
+                Some(way) => way + random.between(-ASIDE, ASIDE),
                 None => random.between(0.0, TAU),
             };
             let flat = Vec2::from_angle(angle);
@@ -101,6 +105,10 @@ impl World {
             (from.distance(end.as_vec3() + 0.5) >= FLIES.0 - 1.0).then_some(end)
         })
     }
+}
+
+fn cell_of(animal: &Animal) -> IVec3 {
+    animal.middle().floor().as_ivec3()
 }
 
 /// How much of its health one that lives in caves loses in a second if the sun warms it by so many degrees.
@@ -124,28 +132,53 @@ impl Sim {
     /// Whether one that lives in caves has to get out of the dark, or into it, if it isn't where it's to be: by day it stays in
     /// there, and at night it only leaves for another cave.
     fn wants_out(&self, animal: &Animal) -> Option<bool> {
-        let sunny = self.is_sunny();
-        let is_wrong = || self.world.is_in_a_hole(animal.middle().floor().as_ivec3()) != sunny;
-        ((sunny || animal.bound.is_some()) && is_wrong()).then_some(!sunny)
+        let is_in = || self.world.is_in_a_hole(cell_of(animal));
+        if self.is_sunny() {
+            return (!is_in()).then_some(false);
+        }
+        let to = animal.bound?;
+        let out = is_in();
+        let changes = if out {
+            self.populations.is_same_cave(animal.pos.xz(), to) != Some(true)
+        } else {
+            to.distance(animal.pos.xz()) < KNOWS as f32
+        };
+        changes.then_some(out)
     }
 
-    /// Where it gets then.
-    fn ways_out(&self, animal: &Animal, out: bool) -> PlaceSet<IVec3> {
-        self.world.dark_near(animal.middle().floor().as_ivec3(), KNOWS, out)
+    /// Where it gets then, or where on the way `first`. One that's bound for a cave only goes into that.
+    fn ways_out(&self, animal: &Animal, out: bool, first: bool) -> PlaceSet<IVec3> {
+        if out {
+            return self.world.outside_near(cell_of(animal), KNOWS);
+        }
+        let to = animal.bound.filter(|_| !self.is_sunny());
+        let is_it = |p: &IVec3| {
+            let at = Point::from(p.as_vec3() + 0.5).xz();
+            to.is_none_or(|to| self.populations.is_same_cave(at, to) != Some(false))
+        };
+        self.world.dark_near(cell_of(animal), KNOWS, first).filter(is_it).collect()
     }
 
-    /// The nearest of these.
-    fn nearest_way_out(&self, animal: &Animal, out: bool) -> Option<IVec3> {
-        let here = animal.middle().floor().as_ivec3();
-        let far = |p: &IVec3| off(*p, here).length_squared();
-        self.ways_out(animal, out).into_iter().min_by_key(|p| (far(p), p.y, p.x, p.z))
+    /// The nearest of these to try, for those that don't look for a way to all of them at once.
+    fn nearest_ways_out(&self, animal: &Animal, out: bool) -> Vec<IVec3> {
+        let here = cell_of(animal);
+        let nearest = |first: bool| {
+            let mut all: Vec<_> = self.ways_out(animal, out, first).into_iter().collect();
+            all.sort_unstable_by_key(|p| (off(*p, here).length_squared(), p.y, p.x, p.z));
+            all.truncate(TRIES);
+            all
+        };
+        let mut all = nearest(true);
+        // As under a gap in the roof of a cave.
+        all.extend(if out { Vec::new() } else { nearest(false) });
+        all
     }
 
     /// Whether it goes there on foot, and how it moves then.
     fn go_in_or_out(&self, animal: &mut Animal) -> Option<Vec3> {
         let out = self.wants_out(animal).filter(|_| animal.fear <= 0.0)?;
         let to = animal.clone();
-        let goes = self.finds_way(animal, Aim::Dark, (Through::Nothing, true), || self.ways_out(&to, out));
+        let goes = self.finds_way(animal, Aim::Dark, (Through::Nothing, true), || self.ways_out(&to, out, false));
         let speed = if out { STROLLS } else { animal.speed() };
         (goes == Some(true)).then(|| animal.walk(&self.world, speed))
     }
@@ -158,23 +191,24 @@ impl Sim {
         }
         *looks = self.ticks + (LOOKS_AGAIN / TICK) as u32;
         if let Some(out) = self.wants_out(bat) {
-            let Some(cell) = self.nearest_way_out(bat, out) else { return false };
-            let cell = self.world.ceiling(cell).unwrap_or(cell);
-            return self.fly_to(bat, bat.hung_in(cell), HANGS.0, true);
+            return self.nearest_ways_out(bat, out).into_iter().any(|cell| {
+                let cell = self.world.ceiling(cell).unwrap_or(cell);
+                self.fly_to(bat, bat.hung_in(cell), HANGS.0, true)
+            });
         }
-        let goes_on = bat.bound.is_some() && !self.is_sunny();
+        let goes_on = bat.bound.is_some() && !self.is_sunny() && !self.world.is_in_a_hole(cell_of(bat));
         goes_on && (self.take_off(bat, None, true) || self.take_off(bat, None, false))
     }
 
-    /// The same for a spider: the cell it crawls to.
-    pub(crate) fn crawls_in_or_out(&self, spider: &Animal) -> Option<IVec3> {
+    /// The same for a spider: the cells that it tries to crawl to, the best first.
+    pub(crate) fn crawls_in_or_out(&self, spider: &Animal) -> Vec<IVec3> {
         if let Some(out) = self.wants_out(spider) {
-            return self.nearest_way_out(spider, out);
+            return self.nearest_ways_out(spider, out);
         }
-        let to = spider.bound.filter(|_| !self.is_sunny())?;
+        let Some(to) = spider.bound.filter(|_| !self.is_sunny()) else { return Vec::new() };
         let on = (to - spider.pos.xz()).clamp_length_max(ONWARD);
-        let at = self.world.place_to_stand(spider.pos + Vec3::new(on.x, 0.0, on.y))?;
-        Some(at.floor().as_ivec3())
+        let at = self.world.place_to_stand(spider.pos + Vec3::new(on.x, 0.0, on.y));
+        at.into_iter().map(|at| at.floor().as_ivec3()).collect()
     }
 
     /// It hangs from the ceiling, by day for long and at night only now and then, and flies off from whoever comes near.
@@ -213,7 +247,14 @@ impl Sim {
         }
         if looks && bat.until_turn <= 0.0 {
             let random = &mut self.animals.random;
-            let perch = self.world.perch(bat.middle(), danger, random);
+            let from = bat.middle();
+            // Away from that, or on through its cave.
+            let way = danger.map(|danger| from.angle_from(danger));
+            let on = bat
+                .bound
+                .filter(|to| random.next() < STEERS && self.populations.is_same_cave(from.xz(), *to) == Some(true));
+            let way = way.or_else(|| on.map(|to| (to - from.xz()).to_angle()));
+            let perch = self.world.perch(from, way, random);
             let (least, most) = if tired { RESTS } else { HANGS };
             let stays = random.between(least, most);
             if let Some(cell) = perch
@@ -440,6 +481,7 @@ mod tests {
     fn at_night_one_that_leaves_for_another_cave_gets_out() {
         for kind in Kind::IN_CAVES {
             let (mut sim, outside) = cave_mouth(&[kind], 23.0);
+            assert!(!sim.world.is_in_a_hole(made::cave().hall - IVec3::Y * 9), "that's under it");
             let bound = |sim: &mut Sim, to| sim.animals.all[0].bound = to;
             sim.animals.all[0].pos = center(made::cave().hall);
             let is_out = |sim: &Sim| !sim.world.is_in_a_hole(sim.animals.all[0].middle().floor().as_ivec3());
@@ -447,6 +489,17 @@ mod tests {
             assert!(!is_out(&sim), "{kind:?} stays");
             bound(&mut sim, Some(outside.xz() + Vec2::X * 300.0));
             assert!(alone(&mut sim, 60.0, is_out), "{kind:?} is at {:?}", sim.animals.all[0].pos);
+        }
+    }
+
+    #[test]
+    fn at_night_one_that_gets_to_the_cave_its_bound_for_goes_in() {
+        for kind in Kind::IN_CAVES {
+            let (mut sim, _) = cave_mouth(&[kind], 23.0);
+            let mouth = made::cave().mouth;
+            sim.animals.all[0].bound = Some(center(mouth).xz());
+            let is_in = |sim: &Sim| sim.world.is_in_a_hole(cell_of(&sim.animals.all[0]));
+            assert!(alone(&mut sim, 60.0, is_in), "{kind:?} is at {:?}", sim.animals.all[0].pos);
         }
     }
 

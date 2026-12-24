@@ -98,7 +98,7 @@ pub struct Region {
     waters: Vec<u32>,
     /// If it's a cave: the holes that it is, and the way out of it, if there's one.
     spots: Arc<[Spot]>,
-    door: Option<caves::Door>,
+    doors: Arc<[caves::Door]>,
     /// How many of its chunks are loaded, so that what's in them is real and none of these numbers: see `real`.
     real: u32,
     /// How many times as much food each kind uses up as where it's warm: see `burns`.
@@ -570,12 +570,14 @@ impl Regions {
 
     /// What it takes to work out what happens in one of the `STEPS` of a day, in this weather. That takes a while, so it's
     /// done elsewhere, and what becomes of it is for `pass_step`.
-    pub(crate) fn next_step(&self, weather: Weather) -> Step {
+    pub(crate) fn next_step(&mut self, weather: Weather) -> Step {
+        // It knows of what changed until now.
+        self.remade.clear();
         Step { weather, all: self.all_out(), grows: self.grows.clone(), frost: self.frost.clone() }
     }
 
     /// Let that step pass. What real animals did since it was begun counts too.
-    pub(crate) fn pass_step(&mut self, Passed { time, more, burns, robbed }: &Passed) {
+    pub(crate) fn pass_step(&mut self, Passed { time, more, burns, robbed, moves }: &Passed) {
         let remade = std::mem::take(&mut self.remade);
         let all = self.all.iter_mut().zip(more).zip(burns).zip(robbed).enumerate();
         for (_, (((region, more), burns), robbed)) in all.filter(|(i, _)| !remade.contains(i)) {
@@ -585,6 +587,9 @@ impl Regions {
             // Or it loaded.
             region.has.iter_mut().zip(region.full).for_each(|(has, full)| *has = has.min(full));
         }
+        // Not from or to one that isn't what it was, or nobody is left in, as they became real.
+        let is_same = |m: &&caves::Move| !remade.contains(&m.from) && !remade.contains(&m.to);
+        moves.iter().filter(is_same).for_each(|one| one.go(&mut self.all));
         let day = (time.rem_euclid(YEAR) / DAY) as usize % YEAR_DAYS;
         for (&region, here) in &mut self.loaded {
             here.grow(self.all[region].grows(self.grows[self.all[region].row()][day]));
@@ -615,6 +620,7 @@ impl Regions {
     fn live(&mut self, weather: &Weather) {
         self.note_season(weather.time);
         let tallies = live(&mut self.all, &self.grows, &self.frost, weather);
+        caves::flow(&self.all, weather).iter().for_each(|one| one.go(&mut self.all));
         tallies.iter().for_each(|some| self.tallies.iter_mut().zip(some).for_each(|(all, some)| all.add(some)));
     }
 }
@@ -637,6 +643,8 @@ pub(crate) struct Passed {
     burns: Vec<[f32; KINDS.len()]>,
     /// The same for which share of its honey was eaten.
     robbed: Vec<f32>,
+    /// Who goes from cave to cave after that.
+    moves: Vec<caves::Move>,
 }
 
 impl Step {
@@ -650,7 +658,8 @@ impl Step {
         });
         let burns = self.all.iter().map(|r| r.burns).collect();
         let robbed = self.all.iter().map(|r| r.robbed).collect();
-        Passed { time: self.weather.time, more: more.collect(), burns, robbed }
+        let (more, moves) = (more.collect(), caves::flow(&self.all, &self.weather));
+        Passed { time: self.weather.time, more, burns, robbed, moves }
     }
 }
 
@@ -684,9 +693,6 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], frost: &frost::Frost, we
     });
     fish_from_land(all, true);
     flow(all, winter);
-    if caves::is_dusk(weather.time) {
-        caves::flow(all, winter, (weather.time / DAY) as i32);
-    }
     tallies
 }
 
@@ -756,7 +762,7 @@ impl Region {
             around: Vec::new(),
             waters: Vec::new(),
             spots: Arc::default(),
-            door: None,
+            doors: Arc::default(),
             real: 0,
             burns: [1.0; KINDS.len()],
             room: [0.0; KINDS.len()],

@@ -427,7 +427,7 @@ const CAVE_SPIDER: Species = Species {
     ..IN_CAVES
 };
 
-/// As none of them is ever out in the cold.
+/// Caves are never cold. At night they may cross cold land to another cave, and that doesn't hurt them: only the sun does.
 const IN_CAVES: Species = Species { stands: -120.0, ..USUAL };
 
 const BAT: Species = Species { eats: &[Food::Gnats], young: Young { a_day: 0.3, ..BORN }, lives: 12.0, ..IN_CAVES };

@@ -153,6 +153,11 @@ fn lets_light_by(b: Block) -> bool {
     LETS[b as usize]
 }
 
+/// Whether it's as dark with one block as with another there.
+pub(crate) fn is_as_dark(a: Block, b: Block) -> bool {
+    lets_light_by(a) == lets_light_by(b) && (a.glow() > 0.0) == (b.glow() > 0.0)
+}
+
 fn holds_animals(b: Block) -> bool {
     !b.is_solid() && !b.is_wet()
 }
@@ -322,29 +327,33 @@ impl World {
         // What's over it in the same column, too.
         let its = |hole: &&Hole| {
             let mut under = hole.floors.iter().filter(|f| (i32::from(f[0]), i32::from(f[2])) == (x, z));
-            under.any(|f| (i32::from(f[1])..=p.y).rev().all(|y| self.at(p.with_y(y)).is_some_and(|b| !b.is_solid())))
+            under.any(|f| {
+                i32::from(f[1]) <= p.y
+                    && (i32::from(f[1])..=p.y).rev().all(|y| self.at(p.with_y(y)).is_some_and(|b| !b.is_solid()))
+            })
         };
         holes.iter().any(|hole| its(&hole))
     }
 
-    /// The floors of dark holes within so many blocks of a cell, or where one is just `out` of them.
-    pub(crate) fn dark_near(&self, p: IVec3, far: i32, out: bool) -> PlaceSet<IVec3> {
-        let chunks = far.div_euclid(SIZE) + 1;
-        let around = ChunkPos::of_block(p.x, p.z).within(chunks);
-        let cells = around.into_iter().filter_map(|pos| Some((pos, self.dark.get(pos)?))).flat_map(|(pos, holes)| {
+    /// The dark floors within so many blocks of a cell that one gets to from outside, or only where one gets to them first.
+    pub(crate) fn dark_near(&self, p: IVec3, far: i32, first: bool) -> impl Iterator<Item = IVec3> {
+        let around = ChunkPos::of_block(p.x, p.z).within(far.div_euclid(SIZE) + 1);
+        let holes = around.into_iter().filter_map(|pos| Some((pos, self.dark.get(pos)?)));
+        let cells = holes.flat_map(move |(pos, holes)| {
             let at = move |f: [i16; 3]| IVec3::new(pos.x * SIZE, 0, pos.z * SIZE) + IVec3::from(f.map(i32::from));
-            holes.iter().flat_map(move |hole| {
-                let mouth = hole.mouth.iter().filter(move |_| out);
-                hole.floors.iter().filter(move |_| !out).chain(mouth).map(move |f| at(*f))
+            holes.iter().filter(|hole| hole.mouth.is_some()).flat_map(move |hole| {
+                let floors = hole.floors.iter().filter(move |_| !first);
+                hole.mouth.iter().chain(floors).map(move |f| at(*f))
             })
         });
-        let near = cells.filter(|to| off(*to, p).abs().max_element() <= far);
-        if !out {
-            return near.collect();
-        }
+        cells.filter(move |to| off(*to, p).abs().max_element() <= far)
+    }
+
+    /// Where one stands just outside of dark holes, within so many blocks of a cell.
+    pub(crate) fn outside_near(&self, p: IVec3, far: i32) -> PlaceSet<IVec3> {
         let is_solid = |p: IVec3| self.at(p).is_none_or(Block::is_solid);
         let is_out = |p: &IVec3| !self.is_in_a_hole(*p) && !is_solid(*p) && is_solid(*p - IVec3::Y);
-        near.flat_map(paths::beside).filter(is_out).collect()
+        self.dark_near(p, far, true).flat_map(paths::beside).filter(is_out).collect()
     }
 
     /// Some of those chunks that someone looked at since this was last asked, and that have others all around them: light may
@@ -425,6 +434,20 @@ mod tests {
         chunk = rock(&[ROOM, (IVec3::new(5, 13, 5), IVec3::new(5, 40, 5))]);
         assert_eq!(floors(&chunk), 0, "daylight falls in");
         assert!(dark(&rock(&[])).is_empty());
+    }
+
+    #[test]
+    fn a_window_in_a_roof_changes_how_dark_it_is() {
+        let glass =
+            Block::ALL.iter().copied().find(|b| b.is_solid() && b.lets_daylight_by() && b.glow() == 0.0).unwrap();
+        let mut chunk = rock(&[ROOM]);
+        let before = chunk.lights();
+        chunk.set(5, 13, 5, glass);
+        assert!(chunk.lights() > before, "{glass:?}");
+        let before = chunk.lights();
+        chunk.set(5, 13, 5, Block::Dirt);
+        chunk.set(5, 13, 5, Block::Stone);
+        assert_eq!(chunk.lights(), before + 1);
     }
 
     #[test]
