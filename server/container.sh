@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# container.sh PROGRAM IMAGE: put a taiga-server that's been built in a container image, and try that like a box runs it.
+# container.sh PROGRAM IMAGE [OPTIONS]: put a taiga-server that's been built in a container image, and try that like a box runs
+# it. The options are for `docker build`.
 set -euo pipefail
 program=$1 image=$2
+shift 2
 context=$(mktemp -d)
 name=taiga-server-trial-$$
 clean() {
@@ -12,7 +14,7 @@ clean() {
 trap clean EXIT
 
 cp "$program" "$context/taiga-server"
-docker build -t "$image" -f "$(dirname "$0")/Dockerfile" --label "org.opencontainers.image.source=https://github.com/thetazero/taiga" "$context"
+docker build -t "$image" -f "$(dirname "$0")/Dockerfile" --label "org.opencontainers.image.source=https://github.com/thetazero/taiga" "$@" "$context"
 
 # If it did start, it would go on until it's stopped.
 code=0
