@@ -912,7 +912,7 @@ mod tests {
         sim.time = 20.5 * DAY;
         sim.populations.set(regions, &sim.world.chunks);
         let here = chunk_of(sim.player.pos.xz());
-        // Far too many hares and wolves for what grows there, and as many jays as can still lay eggs.
+        // Far too many hares and wolves for what grows there, and enough jays that some are eggs.
         let all = [(Kind::Jay, 2000.0), (Kind::Hare, 3000.0), (Kind::Wolf, 3000.0)];
         for (kind, count) in all {
             let region = sim.populations.regions_mut().unwrap().at(here, false).unwrap();
@@ -934,7 +934,10 @@ mod tests {
             assert_eq!(tally.count(kind, Why::Starved), 0, "{kind:?} {tally:?}");
         }
         let jays = |why| tally.count(Kind::Jay, why);
-        assert!([Why::Loaded, Why::Laid, Why::Aged, Why::Unloaded].map(jays).iter().all(|n| *n > 0), "{tally:?}");
+        assert!(
+            [Why::Loaded, Why::Found, Why::Counted, Why::Aged, Why::Unloaded].map(jays).iter().all(|n| *n > 0),
+            "{tally:?}"
+        );
     }
 
     /// What became of all animals over some days near a player, as `Tally` has it, which takes a while:
