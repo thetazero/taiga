@@ -158,7 +158,7 @@ fn holds_animals(b: Block) -> bool {
 }
 
 /// Whether anything in a chunk is under a roof that one could be in. In most, nothing is.
-fn has_roofed(chunk: &Chunk) -> bool {
+pub(crate) fn has_roofed(chunk: &Chunk) -> bool {
     all_columns().any(|(x, z)| {
         let mut roof = false;
         chunk.under_sky(x, z).iter().rev().any(|b| {

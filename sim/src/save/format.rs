@@ -317,7 +317,10 @@ saved! {
         cave: Option<bool>, tunnel: bool, }
     /// Whose lodges are known.
     Area { at: (i32, i32), }
-    Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>, }
+    Lodge { middle: IVec3, out: IVec3, pile: f32, felled: Vec<IVec2>,
+        /// Whether the chunks it's in don't show it as it is yet, and how many blocks of its pile and how many of its felled
+        /// trees they do show, if it's there at all.
+        outdated: bool, shown: Option<(u32, u32)>, }
     Nest {
         kind: Name,
         mother: u32,

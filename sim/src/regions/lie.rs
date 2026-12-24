@@ -1,24 +1,26 @@
 //! What the land is like for those that live on it: how much of each food source there can be in each chunk of the world.
 //!
 //! Of the food whose plants are really there on loaded land, that's the plants that world generation puts on such land, times
-//! what each is worth: see `forage::borne_on_new_land` and `feeding`. The rest isn't made of anything that one
+//! what each is worth: see `forage::new_land` and `feeding`. Honey is what fits in the bees' nests that are likely there: see
+//! `bees::honey_on_new_land`. The rest isn't made of anything that one
 //! could count, so how much of it there is where it's best is up to `FOODS`.
 
 use super::caves::Holes;
 use super::kinds::{FOOD, Food};
-use super::{beside, chunk, most, pieces};
+use super::{beside, chunk, each_piece, most};
+use crate::bees::honey_on_new_land;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::dark::{self, Span};
-use crate::forage::borne_on_new_land;
+use crate::forage::{borne_on_new_land, new_land};
 use crate::hash::HashMap;
 use crate::overview::{overview, share};
-use crate::ways::{CHUNKS, Ways};
+use crate::ways::{Bits, CHUNKS, Ways};
 use crate::{Land, caves, depths, generate, lakes, torus};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
@@ -33,8 +35,10 @@ const EVERY: i32 = 4;
 const LOOKS: i32 = 4;
 /// The same where all of those are in water, though something can walk there: it's a small island, or a bit of shore.
 const LOOKS_CLOSER: i32 = 16;
-/// Those plants, which are all that are seen but for those in caves.
-const GROW: [Food; 4] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries];
+/// Those plants and the honey in bees' nests, which are all that's seen but for what's in caves.
+const GROW: [Food; 5] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries, Food::Honey];
+const HONEY: usize = 4;
+const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
 /// How many places are looked at for a cave, to know if they're still the same. Tests can't wait for as many.
 const CAVES: usize = if cfg!(test) { 10 } else { 100 };
 
@@ -132,13 +136,17 @@ fn plants_seen(seed: u32, middle: glam::IVec2, looks: i32) -> Option<[f32; GROW.
     let wide = EVERY * SIZE;
     let at = |i: i32| (2 * i + 1 - looks) * wide / looks / 2;
     let columns = (0..looks).flat_map(|x| (0..looks).map(move |z| (at(x), at(z))));
-    let some = columns.filter_map(|(x, z)| borne_on_new_land(seed, middle.x + x, middle.y + z));
-    let (mut all, mut count) = ([0.0; GROW.len()], 0.0);
+    let some = columns.filter_map(|(x, z)| new_land(seed, middle.x + x, middle.y + z));
+    let (mut all, mut flowers, mut trees, mut count) = ([0.0; GROW.len()], 0.0, 0.0, 0.0);
     for column in some {
-        all.iter_mut().zip(GROW).for_each(|(sum, food)| *sum += column[food as usize]);
-        count += 1.0;
+        all.iter_mut().zip(GROW).for_each(|(sum, food)| *sum += column.borne[food as usize]);
+        (flowers, trees, count) = (flowers + column.flowers, trees + column.trees, count + 1.0);
     }
-    (count > 0.0).then(|| all.map(|sum| sum * (SIZE * SIZE) as f32 / count))
+    (count > 0.0).then(|| {
+        let mut plants = all.map(|sum| sum * (SIZE * SIZE) as f32 / count);
+        plants[HONEY] = honey_on_new_land(flowers / count, trees / count);
+        plants
+    })
 }
 
 /// What a few places are like, to know if land is still generated in the same way.
@@ -168,24 +176,54 @@ fn caves_of(land: &Land) -> String {
     format!("{:?}", share(CAVES, &AtomicBool::new(false), cave).expect("nobody cancels it"))
 }
 
-/// How much of each of `FOODS` there can be in each chunk, of what there is where it's best. Of plants that are counted, there
+/// How much of each of `FOODS` there can be in a chunk, of what there is where it's best. Of plants that are counted, there
 /// can be more than that.
-pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
-    let never = AtomicBool::new(false);
-    let ways = &survey.ways;
+///
+/// It's worked out from the `Spot`s each time, as a table of it for the whole world would take hundreds of megabytes.
+#[derive(Clone)]
+pub(super) struct Fits {
+    /// What it's guessed to be, by chunk.
+    guess: Arc<dyn Fn(usize) -> [f32; FOOD] + Send + Sync>,
+    /// What's known better, of chunks whose ground was looked at.
+    known: HashMap<usize, [f32; FOOD]>,
+}
+
+impl Fits {
+    pub fn by(guess: impl Fn(usize) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
+        Self { guess: Arc::new(guess), known: HashMap::default() }
+    }
+
+    pub fn at(&self, i: usize) -> [f32; FOOD] {
+        self.known.get(&i).copied().unwrap_or_else(|| (self.guess)(i))
+    }
+
+    pub fn learn(&mut self, i: usize, fits: [f32; FOOD]) {
+        self.known.insert(i, fits);
+    }
+}
+
+/// What the numbers have before anybody was there, where animals can go, and the caves. Later changes to that don't change the food.
+pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
+    let Survey { ways, spots, holes, .. } = survey;
     let n = (CHUNKS / EVERY) as usize;
-    let all = (CHUNKS * CHUNKS) as usize;
-    let mut joined = vec![false; all];
-    let seas = pieces(ways, true, |_, _| true).into_iter().filter(|p| p.len() >= SEA);
-    seas.flatten().for_each(|(i, _)| joined[i] = true);
-    let fits = |i: usize| {
+    let mut joined = Bits::all(false);
+    let all = |_: usize, _: usize| true;
+    each_piece(&ways, true, all, |water| {
+        if water.len() >= SEA {
+            water.iter().for_each(|&(i, _)| joined.set(i, true));
+        }
+    });
+    let mut by_water = Bits::all(false);
+    for i in (0..(CHUNKS * CHUNKS) as usize).filter(|&i| ways.can_swim(chunk(i))) {
+        beside(i).into_iter().chain([i]).for_each(|i| by_water.set(i, true));
+    }
+    let fits = Fits::by(move |i| {
         let pos = chunk(i);
         // That starts at the corner of the world, and this at its middle.
         let part = |v: i32| ((v / EVERY) as usize + n / 2) % n;
-        let lie = &survey.spots[part(pos.z) * n + part(pos.x)];
-        let salty = joined[i] && lie.wet;
-        let wet = beside(i).into_iter().chain([i]).any(|i| ways.can_swim(chunk(i)));
-        let fresh = wet && !salty;
+        let lie = &spots[part(pos.z) * n + part(pos.x)];
+        let salty = joined.get(i) && lie.wet;
+        let fresh = by_water.get(i) && !salty;
         let yes = |is: bool| if is { 1.0 } else { 0.0 };
         // There's hardly anything high up.
         let low = 1.0 - ((lie.height - generate::WATER_LEVEL as f32 - 60.0) / 60.0).clamp(0.0, 0.95);
@@ -197,12 +235,11 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
             of_most(food, kcal)
         };
         Food::ALL.map(|food| match food {
-            Food::Grass | Food::Twigs | Food::Berries => grown(food),
+            Food::Grass | Food::Twigs | Food::Berries | Food::Honey => grown(food),
             // Only by water that beavers live in.
             Food::Bark => yes(fresh) * grown(food),
             Food::SmallSeeds => bare * (1.0 - 0.6 * woods),
             Food::Buds | Food::Nuts | Food::Acorns | Food::Caterpillars => low * woods,
-            Food::Honey => bare * (0.3 + 0.7 * woods),
             Food::Roots | Food::Worms => bare,
             Food::Flies => (0.5 * low + yes(fresh)).min(1.0),
             Food::ShorePlants => yes(fresh) * low,
@@ -211,11 +248,8 @@ pub(super) fn fits(survey: &Survey) -> Vec<[f32; FOOD]> {
             Food::WaterLife => yes(!salty),
             Food::Shrimp => 1.0,
         })
-    };
-    let rows = share(CHUNKS as usize, &never, |z| {
-        (0..CHUNKS as usize).map(|x| fits(z * CHUNKS as usize + x)).collect::<Vec<_>>()
     });
-    rows.expect("nobody cancels it").concat()
+    (ways, fits, holes)
 }
 
 /// Which chunks of water are part of the sea or a big lake, or joined to one: those are all at the lowest level.
@@ -232,8 +266,12 @@ pub(super) fn big_waters(survey: &Survey) -> Vec<bool> {
 /// Which chunks of water can be reached from some of them.
 pub(super) fn joined_to(ways: &Ways, some: impl Fn(usize) -> bool) -> Vec<bool> {
     let mut joined = vec![false; (CHUNKS * CHUNKS) as usize];
-    let pieces = pieces(ways, true, |_, _| true).into_iter().filter(|piece| piece.iter().any(|&(i, _)| some(i)));
-    pieces.flatten().for_each(|(i, _)| joined[i] = true);
+    let all = |_: usize, _: usize| true;
+    each_piece(ways, true, all, |water| {
+        if water.iter().any(|&(i, _)| some(i)) {
+            water.iter().for_each(|&(i, _)| joined[i] = true);
+        }
+    });
     joined
 }
 
@@ -296,19 +334,20 @@ mod tests {
     use super::*;
 
     /// Good land for all, where these plants grow.
-    fn fits_with(plants: [f32; GROW.len()]) -> Vec<[f32; FOOD]> {
+    fn fits_with(plants: [f32; GROW.len()]) -> Fits {
         let land = crate::made::world(1, 1).land.clone();
         let spot = Spot { height: generate::WATER_LEVEL as f32 + 5.0, wooded: 0.5, grassy: true, wet: false, plants };
         let spots = vec![spot; ((CHUNKS / EVERY) * (CHUNKS / EVERY)) as usize];
         let ways = Ways::all_land();
-        fits(&Survey { version: VERSION.into(), sample: Sample::of(&land), ways, spots, holes: Holes::default() })
+        fits(Survey { version: VERSION.into(), sample: Sample::of(&land), ways, spots, holes: Holes::default() }).1
     }
 
     #[test]
     fn food_far_away_is_its_plants_times_what_each_is_worth() {
-        let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0]);
-        let kcal = |chunk: usize, food: Food| fits[chunk][food as usize] * most(food as usize);
-        for (food, has) in [(Food::Grass, 18000.0), (Food::Twigs, 12000.0), (Food::Berries, 1080.0)] {
+        let fits = fits_with([18000.0, 12000.0, 6000.0, 1080.0, 900.0]);
+        let kcal = |chunk: usize, food: Food| fits.at(chunk)[food as usize] * most(food as usize);
+        let grown = [(Food::Grass, 18000.0), (Food::Twigs, 12000.0), (Food::Berries, 1080.0), (Food::Honey, 900.0)];
+        for (food, has) in grown {
             assert!((kcal(7, food) / has - 1.0).abs() < 1e-3, "{food:?}");
         }
         assert!(kcal(7, Food::Bark) == 0.0, "there's no water");

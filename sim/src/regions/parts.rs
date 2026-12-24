@@ -87,7 +87,8 @@ impl Regions {
         let waters = if layer == Layer::Water { spots(&self.ways, true, i) } else { 1 };
         let its = (0..waters).filter(|water| self.region_of(layer, (i, *water)) == Some(region)).count();
         let share = its as f32 / f32::from(waters.max(1));
-        std::array::from_fn(|f| if Food::ALL[f].layer() == layer { self.fits[i][f] * most(f) * share } else { 0.0 })
+        let fits = self.fits.at(i);
+        std::array::from_fn(|f| if Food::ALL[f].layer() == layer { fits[f] * most(f) * share } else { 0.0 })
     }
 
     /// So much is left of a food in the loaded part of a region, 0 to 1, as if all of it had just loaded like that.
@@ -358,11 +359,11 @@ impl Regions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::CHUNKS;
     use super::super::kinds::Food;
     use super::*;
     use crate::regions::GOOD_LAND;
     use crate::regions::index;
+    use crate::regions::lie::Fits;
     use crate::ways::Ways;
 
     /// It isn't really there, so it's a number on loaded land too.
@@ -431,7 +432,7 @@ mod tests {
         use crate::ways::tests::river;
         let mut ways = Ways::all_land();
         (2..12).for_each(|x| ways.see(pos(x, 5), &river((x == 6).then_some(7))));
-        let mut world = Regions::of(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]);
+        let mut world = Regions::of(ways, Fits::by(|_| [1.0; FOOD]));
         let i = index(6, 5);
         let was: Vec<_> = world.all_in(i).iter().map(|&r| world.all[r].full).collect();
         world.load(pos(6, 5), |_| false);

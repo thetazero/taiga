@@ -75,15 +75,15 @@ impl Food {
         }
     }
 
-    /// Whether plants of it are really there on loaded land, so that those tell how much there is: see `reading`. None of
-    /// those are in water.
+    /// Whether plants of it, or bees' nests, are really there on loaded land, so that those tell how much there is: see
+    /// `reading`. None of those are in water.
     pub fn is_seen(self) -> bool {
-        matches!(self, Food::Grass | Food::Twigs | Food::Bark | Food::Berries | Food::Fungi)
+        matches!(self, Food::Grass | Food::Twigs | Food::Bark | Food::Berries | Food::Honey | Food::Fungi)
     }
 }
 
 /// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in
-/// water. Of food whose plants are really there, see `Food::is_seen`, there's as much as those are
+/// water. Of food that's really there, see `Food::is_seen`, there's as much as that is
 /// worth: see `lie`. For that, the number here only tells how much animals like a place, and how many a new world has there.
 pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("grass", 280.0, false),

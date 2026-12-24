@@ -1,11 +1,12 @@
 use crate::Block;
 use crate::Point;
+use crate::background;
 use crate::by_chunk::ByChunk;
 use crate::changes::{Log, LogReader};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, Stored, gone};
 use crate::cover::{self, Cover};
-use crate::currents::{Borders, Within};
+use crate::currents::{Borders, Within, beside};
 use crate::forage::Forage;
 use crate::generate::WATER_LEVEL;
 use crate::grass;
@@ -17,21 +18,26 @@ use crate::places::{PlaceSet, Places};
 use crate::saplings::Growing;
 use crate::skies::Skies;
 use crate::sleep::is_bed_head;
-use crate::snow::has_work;
 use crate::soils::Soils;
+use crate::store::Shelf;
 use crate::turning::Turners;
 use crate::water::Flow;
+use crate::ways::SIDES;
 use glam::{IVec2, IVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::sync::Arc;
 
-/// All chunks there are, and what's known of them. Those around the players are loaded.
+/// The chunks that someone can see, and what's known of them. Those around the players are loaded. All others there are, are
+/// only in the world's file: see `let_go` and `fetch`. A world that isn't saved has all of them here.
 pub struct World {
     /// What it's like from afar.
     pub land: Arc<Land>,
     /// Chunks that `land` is yet to be told about.
     pub(crate) unsurveyed: HashSet<ChunkPos>,
+    /// Chunks that are being written to the world's file. Until that's done, it doesn't have them as they are.
+    pub(crate) saving: HashSet<ChunkPos>,
+    left: Left,
     pub(crate) chunks: ChunkManager,
     /// How often it changed which chunks are loaded, which of those have their grass and snow, or where the players are.
     pub(crate) turnover: u64,
@@ -144,6 +150,8 @@ const _: fn(World) = |world| {
         land_news: _,
         // Not at all.
         unsurveyed: _,
+        saving: _,
+        left: _,
         turnover: _,
         stirred: _,
         waits: _,
@@ -220,22 +228,41 @@ const WIDE_REACH: i32 = 3;
 /// The column where new players start, in every new world.
 pub(crate) const START: IVec2 = IVec2::ZERO;
 
-/// A chunk from a save, ready to be put where it is. Several can be made at once.
-pub(crate) struct Restored {
-    packed: Stored,
-    surveyed: Surveyed,
-    has_work: bool,
+/// When this many were let go of in one go, as after someone went far away, their memory is given back to the system. Not when
+/// someone walks on: others take it then, and those who hold on to memory may have to wait while it's given back.
+const MANY_CHUNKS: usize = 20_000;
+/// It's still the same go as long as at least this many are let go of in each tick.
+const AT_ONCE: usize = 100;
+
+/// How many chunks were let go of in one go.
+#[derive(Default)]
+struct Left(usize);
+
+impl Left {
+    /// So many more were in this tick. Returns whether that was the end of a lot of them.
+    fn add(&mut self, count: usize) -> bool {
+        if count >= AT_ONCE {
+            self.0 += count;
+            return false;
+        }
+        std::mem::take(&mut self.0) >= MANY_CHUNKS
+    }
 }
 
-impl Restored {
-    pub fn new(pos: ChunkPos, chunk: &Chunk, trees: &[Growing], dens: Vec<Vec<IVec3>>) -> Self {
-        let trees = trees.iter().filter_map(Growing::tree).collect();
-        Self {
-            packed: Stored::packed(chunk),
-            surveyed: Surveyed::new(pos, chunk, trees, dens),
-            has_work: has_work(chunk),
-        }
-    }
+/// A chunk from a save, with all that's kept by chunk, ready to be put where it is. Several can be made at once.
+pub(crate) struct Restored {
+    pub blocks: Stored,
+    pub surveyed: Surveyed,
+    pub has_work: bool,
+    pub trees: Vec<Growing>,
+    pub tended: Option<i64>,
+    pub stripped: PlaceSet<IVec3>,
+    pub snowed: Option<f64>,
+    pub borders: Borders,
+    pub currents: Within,
+    pub waters: Option<Vec<Water>>,
+    pub buried: Places<IVec3, u8>,
+    pub fills: Places<IVec3, u8>,
 }
 
 impl World {
@@ -260,6 +287,8 @@ impl World {
             covering: None,
             land,
             unsurveyed: HashSet::default(),
+            saving: HashSet::default(),
+            left: Left::default(),
             chunks,
             turnover: 0,
             waits: false,
@@ -370,8 +399,23 @@ impl World {
     }
 
     /// Everywhere that there's such a block, in all chunks there are. It takes a moment.
-    pub fn find(&self, is: impl Fn(Block) -> bool) -> Vec<(IVec3, Block)> {
-        self.chunks.find(is)
+    pub fn find(&self, is: impl Fn(Block) -> bool + Sync) -> Vec<(IVec3, Block)> {
+        let mut found = self.chunks.find(&is);
+        if let Some(shelf) = self.land.shelf() {
+            let of = |pos: ChunkPos, chunk: Chunk| {
+                let there = chunk.filled().filter(|(_, b)| is(*b));
+                there.map(|(i, b)| (Chunk::cell(pos, i), b)).collect::<Vec<_>>()
+            };
+            let looked = shelf.look_at_all(
+                |pos| self.chunks.has(&pos),
+                of,
+                |some| {
+                    found.extend(some.into_iter().flatten());
+                },
+            );
+            looked.unwrap_or_else(|error| panic!("{error}"));
+        }
+        found
     }
 
     /// The same, if there's a chunk, loaded or not.
@@ -384,6 +428,7 @@ impl World {
         if !(0..HEIGHT).contains(&p.y) {
             return;
         }
+        self.make_chunk(ChunkPos::of_block(p.x, p.z));
         if block.ice_layers().is_some() {
             self.melting.entry(p).or_insert(Melting { heat: 0.0, until: self.time });
         } else {
@@ -411,7 +456,6 @@ impl World {
         } else if !block.stands_in_snow() || new_step {
             self.bury(p, 0);
         }
-        self.make_chunk(ChunkPos::of_block(p.x, p.z));
         let before = self.at(p);
         self.put(p, block);
         if let Some(before) = before {
@@ -460,12 +504,15 @@ impl World {
         self.lower_sticks(p);
     }
 
-    /// A chunk as it is now, loaded or not. It takes a moment to unpack one that isn't.
+    /// A chunk as it is now, loaded or not. It takes a moment to unpack one that isn't, or to read it.
     pub(crate) fn known_chunk(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
-        self.chunks.known(&pos)
+        self.chunks.known(&pos).or_else(|| {
+            let shelf = self.land.shelf()?;
+            shelf.blocks(pos).unwrap_or_else(|error| panic!("{error}")).map(Arc::new)
+        })
     }
 
-    /// The same, to change it.
+    /// One that's in memory, to change it: see `fetch`.
     pub(crate) fn chunk_mut(&mut self, pos: ChunkPos) -> Option<&mut Chunk> {
         self.chunks.edit(&pos)
     }
@@ -491,9 +538,29 @@ impl World {
         }
     }
 
+    /// Have a chunk in memory, if there is one: it may only be in the world's file. Returns whether there is.
+    pub(crate) fn fetch(&mut self, pos: ChunkPos) -> bool {
+        if !self.chunks.has(&pos)
+            && !self.chunks.is_absent(&pos)
+            && let Some(shelf) = self.land.shelf()
+            && let Some(restored) = shelf.restored(pos, true).unwrap_or_else(|error| panic!("{error}"))
+        {
+            self.restore(pos, restored);
+        }
+        self.chunks.has(&pos)
+    }
+
+    /// Whether there's a chunk, though it may only be in the world's file.
+    pub(crate) fn exists(&self, pos: ChunkPos) -> bool {
+        let is_kept = |shelf: &Arc<Shelf>| shelf.has(pos).unwrap_or_else(|error| panic!("{error}"));
+        self.chunks.has(&pos) || self.land.shelf().is_some_and(is_kept)
+    }
+
     /// Have there be a chunk, if there's none yet: it's generated right now.
     pub(crate) fn make_chunk(&mut self, pos: ChunkPos) {
-        if let Some(made) = self.chunks.make(pos) {
+        if !self.fetch(pos)
+            && let Some(made) = self.chunks.make(pos)
+        {
             self.add_made(pos, made);
         }
     }
@@ -506,20 +573,70 @@ impl World {
             self.unsurveyed.insert(pos);
         }
         self.add_trees(pos, &made);
+        // Rivers go on as they do in those beside it.
+        if self.land.shelf().is_some() {
+            (0..SIDES.len()).for_each(|side| _ = self.fetch(beside(pos, side)));
+        }
         self.add_borders(pos, made.borders);
         self.currents.or_insert(pos, made.currents);
         grass::sow(self.seed(), pos, &mut made.chunk);
         self.chunks.add(pos, made.chunk);
     }
 
-    /// A chunk from a save, once its trees are known.
-    pub(crate) fn restore(&mut self, pos: ChunkPos, Restored { packed, surveyed, has_work }: Restored) {
+    /// A chunk from a save. It needn't be saved again.
+    pub(crate) fn restore(&mut self, pos: ChunkPos, restored: Restored) {
+        let Restored { blocks, surveyed, has_work, trees, .. } = restored;
         self.land.restore(pos, surveyed);
         if has_work {
             // It may be from when less had to be held up.
             self.disturbed.insert(pos);
         }
-        self.chunks.restore(pos, packed);
+        self.chunks.restore(pos, blocks);
+        self.growing.share(pos, (!trees.is_empty()).then(|| Arc::new(trees)));
+        self.tended.share(pos, restored.tended.map(Arc::new));
+        self.snowed.share(pos, restored.snowed.map(Arc::new));
+        self.borders.share(pos, Some(Arc::new(restored.borders)));
+        self.currents.share(pos, Some(Arc::new(restored.currents)));
+        self.waters.share(pos, restored.waters.map(Arc::new));
+        let Restored { stripped, buried, fills, .. } = restored;
+        self.forage.stripped.share(pos, (!stripped.is_empty()).then(|| Arc::new(stripped)));
+        self.buried.share(pos, (!buried.is_empty()).then(|| Arc::new(buried)));
+        self.fills.share(pos, (!fills.is_empty()).then(|| Arc::new(fills)));
+    }
+
+    /// Whether memory has the only copy of a chunk as it is now: it changed since the last save, or that isn't done.
+    pub(crate) fn is_only_here(&mut self, pos: &ChunkPos) -> bool {
+        self.saving.contains(pos)
+            || self.unsurveyed.contains(pos)
+            || self.unsaved().iter().any(|some| some.contains(pos))
+    }
+
+    /// Let go of those of some chunks that nobody in these can see, and of all that's known of them. Those that are only here
+    /// stay.
+    fn let_go(&mut self, centers: &[ChunkPos], mut some: Vec<ChunkPos>) {
+        some.retain(|pos| !self.is_only_here(pos));
+        let count = self.chunks.let_go(centers, &some);
+        self.tell_of_chunks();
+        if self.left.add(count) {
+            // Those who hold on to memory would wait for it if it gave way.
+            background::lead("memory", background::give_back_memory);
+        }
+    }
+
+    /// The same for a few chunks that nobody could see for the longest, as in each tick.
+    fn let_go_of_some(&mut self, centers: &[ChunkPos]) {
+        if self.land.shelf().is_some() {
+            let some = self.chunks.find_unseen(centers);
+            self.let_go(centers, some);
+        }
+    }
+
+    /// The same for all chunks at once.
+    pub(crate) fn let_go_of_all(&mut self, centers: &[ChunkPos]) {
+        let all = self.chunks.stored();
+        self.let_go(centers, all);
+        self.let_go(centers, Vec::new());
+        self.chunks.look_far_again();
     }
 
     /// Load a chunk that there is.
@@ -574,15 +691,6 @@ impl World {
             self.turners.find_in(pos, &chunk);
             self.find_animal_beds(pos, &chunk);
         }
-    }
-
-    /// A save has more than what's kept: what isn't of loaded chunks goes along with the first that are evicted.
-    pub(crate) fn note_saved(&mut self) {
-        let snow = self.snowed.keys().chain(self.buried.keys()).copied();
-        let water = self.waters.keys().chain(self.fills.keys()).copied();
-        let plants = self.forage.stripped.keys().chain(self.tended.keys()).copied();
-        let all: HashSet<_> = snow.chain(water).chain(plants).collect();
-        all.into_iter().for_each(|pos| self.chunks.note(pos));
     }
 
     /// Everywhere that a loaded block was changed, oldest first. The world lets go of what all have seen who read it, when
@@ -655,9 +763,15 @@ impl World {
 
     /// Load and unload chunks around the players, who are in these. Doesn't block, unless it `waits`.
     pub fn stream(&mut self, centers: &[ChunkPos]) {
-        let Arrived { new, wanted } = self.chunks.arrived(centers, self.waits);
+        let Arrived { restored, new, wanted } = self.chunks.arrived(centers, self.waits);
+        for (pos, chunk) in restored {
+            self.restore(pos, chunk);
+        }
         for (pos, made) in new {
-            self.add_made(pos, made);
+            // One beside it may have needed it at once.
+            if !self.chunks.has(&pos) {
+                self.add_made(pos, made);
+            }
         }
         wanted.into_iter().for_each(|pos| self.load_chunk(pos));
         self.tell_of_chunks();
@@ -668,6 +782,7 @@ impl World {
             self.turnover += 1;
             self.tell_of_chunks();
         }
+        self.let_go_of_some(centers);
         self.chunks.ask();
     }
 
@@ -716,6 +831,17 @@ mod tests {
     use super::*;
     use crate::made;
     use glam::Vec3Swizzles;
+
+    #[test]
+    fn memory_is_given_back_after_many_chunks_go_at_once_but_not_for_walking() {
+        let mut left = Left::default();
+        assert!((0..100).all(|_| !left.add(256)));
+        assert!(left.add(3) && !left.add(3));
+        // At each border of a chunk, a row of them goes, and few in between.
+        assert!((0..1000).all(|_| !left.add(256) && !left.add(4)));
+        // All of them right now.
+        assert!(!left.add(MANY_CHUNKS) && left.add(0));
+    }
 
     #[test]
     fn new_players_start_on_the_ground_at_the_start() {

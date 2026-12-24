@@ -1,5 +1,6 @@
 //! What animals eat: plants, moss and lichen, and the bark and twigs of trees. How that grows is up to `wild`.
 
+use crate::bees::flowers_on;
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, gone};
@@ -228,9 +229,22 @@ pub(crate) fn grass_on_new_land(seed: u32, x: i32, z: i32) -> Option<(f32, f32)>
     Some((tall * Plant::Grass.feeds(), all))
 }
 
-/// How many kcal of each food world generation puts in a column of new land, on average. It's `None` in water.
-/// Nothing is generated for that, and rivers and ponds are left out. What's in caves isn't in it.
+/// What world generation puts in a column of new land, on average.
+pub(crate) struct NewLand {
+    /// How many kcal of each food. What's in caves isn't in it, nor honey, which goes by all the land around.
+    pub borne: [f32; FOOD],
+    /// How many flowers there are, and trees per tree cell, which bees' nests go by: see `bees::honey_on_new_land`.
+    pub flowers: f32,
+    pub trees: f32,
+}
+
+/// The kcal of each food of `new_land`.
 pub(crate) fn borne_on_new_land(seed: u32, x: i32, z: i32) -> Option<[f32; FOOD]> {
+    new_land(seed, x, z).map(|land| land.borne)
+}
+
+/// What's in a column of new land. It's `None` in water. Nothing is generated for that, and rivers and ponds are left out.
+pub(crate) fn new_land(seed: u32, x: i32, z: i32) -> Option<NewLand> {
     let Lie { ground: (on, y), trees, barked } = lie_for_plants(seed, x, z);
     if y < WATER_LEVEL {
         return None;
@@ -240,7 +254,7 @@ pub(crate) fn borne_on_new_land(seed: u32, x: i32, z: i32) -> Option<[f32; FOOD]
     add_plants(&mut all, [(Plant::Berries, Plant::Berries.feeds())], bushes);
     add_plants(&mut all, borne_on(seed, (x, z), (on, y), WATER_LEVEL, trees), 1.0 - bushes);
     add_trees(&mut all, barked / (TREE_CELL * TREE_CELL) as f32);
-    Some(all)
+    Some(NewLand { borne: all, flowers: flowers_on(seed, (x, z), on), trees })
 }
 
 /// The plants in a chunk that animals eat.

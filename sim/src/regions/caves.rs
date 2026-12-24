@@ -55,6 +55,12 @@ impl Holes {
         }
     }
 
+    /// How many blocks of dark floor there are in a chunk.
+    #[cfg(test)]
+    pub fn floor_at(&self, pos: ChunkPos) -> u32 {
+        self.of(index(pos.x, pos.z)).iter().map(|hole| u32::from(hole.floor)).sum()
+    }
+
     pub(super) fn of(&self, i: usize) -> &[Hole] {
         self.0.get(&(i as u32)).map_or(&[], |holes| holes)
     }
@@ -481,7 +487,7 @@ pub(super) fn halls(caves: &[Vec<usize>]) -> Holes {
 #[cfg(test)]
 mod tests {
     use super::super::kinds::{BAT, BEETLE, CAVE_SPIDER, SALAMANDER};
-    use super::super::{CAVES, GOOD_LAND, STEPS};
+    use super::super::{CAVES, Fits, GOOD_LAND, STEPS};
     use super::*;
     use crate::ways::Ways;
 
@@ -489,7 +495,7 @@ mod tests {
 
     /// Good land with these caves, of which the first has many of each kind, and hardly any food left.
     fn world(caves: &[Vec<usize>], ways: Ways) -> Regions {
-        let mut world = Regions::with_caves(ways, vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize], halls(caves));
+        let mut world = Regions::with_caves(ways, Fits::by(|_| [1.0; FOOD]), halls(caves));
         let first = cave_at(&world, caves[0][0]);
         ALL.iter().for_each(|k| world.all[first].set_count(*k, 100.0));
         world.all[first].has[..FOOD].iter_mut().for_each(|food| *food *= 0.1);

@@ -1,8 +1,10 @@
 //! The saved worlds: a file each, named after the world.
 
 use crate::background;
-use crate::{Rules, Sim, Snapshot, Store};
+use crate::store::{Shelf, tell_left_out};
+use crate::{Rules, Save, Sim, Snapshot, Store};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
@@ -145,8 +147,10 @@ fn file(folder: &Path, name: &str) -> PathBuf {
 
 /// Load a world, to play it and save it.
 pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
-    let mut sim = read_waiting(path, load_radius)?;
-    let saver = Saver::new(path.into(), Some(Store::open(path)?));
+    let save = Store::load_but_chunks(path)?;
+    let store = Store::open(path)?;
+    let mut sim = load_waiting(path, &save, store.shelf().clone(), load_radius)?;
+    let saver = Saver::new(path.into(), Some(store));
     sim.populations.keep_beside(path);
     if !Rules::file(path).exists() {
         // So that they can be changed there.
@@ -155,19 +159,20 @@ pub fn open(path: &Path, load_radius: i32) -> Result<(Sim, Saver), String> {
     Ok((sim, saver))
 }
 
-/// Load a world without changing it, for tools: also where the player is.
+/// Load a world without changing it, for tools: also where the player is. Nobody can save it while it's in use.
 pub fn read(path: &Path, load_radius: i32) -> Result<Sim, String> {
-    let mut sim = read_waiting(path, load_radius)?;
+    let save = Store::load_but_chunks(path)?;
+    let mut sim = load_waiting(path, &save, Shelf::read_only(path)?, load_radius)?;
     sim.prepare_here();
     Ok(sim)
 }
 
-/// The same, but the player is yet to arrive.
-fn read_waiting(path: &Path, load_radius: i32) -> Result<Sim, String> {
+/// Only its chunks that someone can see are ever read. The player is yet to arrive.
+fn load_waiting(path: &Path, save: &Save, shelf: Arc<Shelf>, load_radius: i32) -> Result<Sim, String> {
     let rules = Rules::read(path)?;
-    let (mut sim, unclear) = Sim::load_noting(&Store::load(path)?, load_radius, None)?;
+    let (mut sim, unclear) = Sim::load_noting(save, load_radius, None, Some(shelf))?;
     background::give_back_memory();
-    unclear.iter().for_each(|what| eprintln!("left out of the save, as it isn't in the game any more: {what}"));
+    unclear.iter().for_each(|what| tell_left_out(what));
     sim.rules = rules.unwrap_or(sim.rules);
     Ok(sim)
 }
@@ -178,7 +183,9 @@ pub struct Saver {
     pub name: String,
     /// Until it's dropped.
     jobs: Option<Sender<Snapshot>>,
-    done: Receiver<Result<(), String>>,
+    done: Receiver<Result<Arc<Shelf>, String>>,
+    /// The file, once there's one.
+    shelf: Option<Arc<Shelf>>,
     thread: Option<JoinHandle<()>>,
     /// Whether it's saving, and whether to do that again once it's done.
     busy: bool,
@@ -193,14 +200,11 @@ impl Saver {
         let (jobs, todo) = channel::<Snapshot>();
         let (finished, done) = channel();
         let everything = store.is_none();
+        let shelf = store.as_ref().map(|store| store.shelf().clone());
         let name = name(&path);
         let thread = crate::background::spawn("saver", move || {
             for snapshot in todo {
                 let saved = write(&path, &mut store, &snapshot);
-                if saved.is_err() {
-                    // It may not work any more.
-                    store = None;
-                }
                 // So that the game no longer has to copy what it changes.
                 drop(snapshot);
                 if finished.send(saved).is_err() {
@@ -208,7 +212,7 @@ impl Saver {
                 }
             }
         });
-        Self { name, jobs: Some(jobs), done, thread: Some(thread), busy: false, again: false, everything }
+        Self { name, jobs: Some(jobs), done, shelf, thread: Some(thread), busy: false, again: false, everything }
     }
 
     /// Save the world as it is now. If it's still saving, it does that right after.
@@ -217,7 +221,11 @@ impl Saver {
             self.again = true;
             return;
         }
-        let snapshot = sim.snapshot(self.everything);
+        let mut snapshot = sim.snapshot(self.everything);
+        if self.shelf.is_none() {
+            // What isn't in memory comes from where it was until now.
+            (snapshot.anew, snapshot.rest) = (true, sim.world.land.shelf().cloned());
+        }
         self.everything = false;
         // If that thread is gone, `poll` says so.
         let _ = self.jobs.as_ref().expect("it isn't dropped yet").send(snapshot);
@@ -234,7 +242,7 @@ impl Saver {
             Err(TryRecvError::Empty) => return None,
             Err(TryRecvError::Disconnected) => Err(GONE.into()),
         };
-        self.finished(&saved);
+        let saved = self.finished(saved, sim);
         if std::mem::take(&mut self.again) {
             self.start(sim);
         }
@@ -245,22 +253,43 @@ impl Saver {
     pub fn finish(&mut self, sim: &mut Sim) -> Result<(), String> {
         if self.busy {
             let saved = self.wait();
-            self.finished(&saved);
+            // If that failed, the next one makes up for it.
+            let _ = self.finished(saved, sim);
         }
         self.again = false;
         self.start(sim);
         let saved = self.wait();
-        self.finished(&saved);
-        saved
+        self.finished(saved, sim)?;
+        // Nobody may play on, and then no ticks do that.
+        if self.is_of(sim) {
+            sim.let_go_of_chunks();
+        }
+        Ok(())
     }
 
-    fn wait(&self) -> Result<(), String> {
+    fn wait(&self) -> Result<Arc<Shelf>, String> {
         self.done.recv().unwrap_or_else(|_| Err(GONE.into()))
     }
 
-    fn finished(&mut self, saved: &Result<(), String>) {
+    /// Whether this is the file that a world's chunks are read from. A copy of the world may be saved elsewhere.
+    fn is_of(&self, sim: &Sim) -> bool {
+        self.shelf.as_ref().is_some_and(|shelf| sim.world.land.shelf().is_some_and(|of| Arc::ptr_eq(of, shelf)))
+    }
+
+    /// Once chunks are in the world's file, they needn't be in memory any more.
+    fn finished(&mut self, saved: Result<Arc<Shelf>, String>, sim: &mut Sim) -> Result<(), String> {
         self.busy = false;
         self.everything |= saved.is_err();
+        let shelf = saved?;
+        let land = &sim.world.land;
+        if land.shelf().is_none() {
+            land.keep_on(shelf.clone());
+        }
+        self.shelf = Some(shelf);
+        if self.is_of(sim) {
+            sim.world.saving.clear();
+        }
+        Ok(())
     }
 }
 
@@ -276,21 +305,24 @@ impl Drop for Saver {
     }
 }
 
-fn write(path: &Path, store: &mut Option<Store>, snapshot: &Snapshot) -> Result<(), String> {
-    if let Some(store) = store {
-        return store.write(snapshot);
+fn write(path: &Path, store: &mut Option<Store>, snapshot: &Snapshot) -> Result<Arc<Shelf>, String> {
+    if store.is_none() && !path.exists() {
+        std::fs::create_dir_all(path.parent().expect("it's in a folder")).map_err(|error| error.to_string())?;
+        return Ok(store.insert(Store::create(path, snapshot)?).shelf().clone());
     }
-    if path.exists() {
-        return store.insert(Store::open(path)?).write(snapshot);
+    if store.is_none() {
+        *store = Some(Store::open(path)?);
     }
-    std::fs::create_dir_all(path.parent().expect("it's in a folder")).map_err(|error| error.to_string())?;
-    *store = Some(Store::create(path, snapshot)?);
-    Ok(())
+    let store = store.as_mut().expect("it was just opened");
+    store.write(snapshot)?;
+    Ok(store.shelf().clone())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::regions::caves::Holes;
+    use crate::ways::Seen;
     use crate::{Block, ChunkPos};
 
     fn folder(name: &str) -> PathBuf {
@@ -335,7 +367,7 @@ mod tests {
         assert!(open(&path, 2).is_err());
         drop(saver);
         let sim = read(&path, 2).unwrap();
-        assert!(sim.world.land.has(far) && !sim.world.find(|b| b == Block::Planks).is_empty());
+        assert!(sim.world.exists(far) && !sim.world.find(|b| b == Block::Planks).is_empty());
         std::fs::remove_dir_all(folder).unwrap();
     }
 
@@ -415,19 +447,114 @@ mod tests {
     fn a_save_that_failed_is_made_up_for() {
         let folder = folder("failed");
         let path = folder.join("world.taiga");
-        let (mut sim, saver) = create(&path, 1);
-        drop(saver);
-        let mut saver = Saver::new(path.clone(), None);
-        (saver.everything, sim.time) = (false, sim.time + 1.0);
+        let (mut sim, mut saver) = (Sim::new(1, 2), Saver::new(path.clone(), None));
         // Something is in the way.
-        std::fs::rename(&path, folder.join("elsewhere")).unwrap();
-        std::fs::create_dir(&path).unwrap();
+        std::fs::create_dir_all(&path).unwrap();
         sim.world.set(glam::IVec3::new(3, 100, 3), Block::Planks);
         assert!(saver.finish(&mut sim).is_err());
         std::fs::remove_dir(&path).unwrap();
         saver.finish(&mut sim).unwrap();
         drop(saver);
         assert!(read(&path, 2).unwrap().world.find(|b| b == Block::Planks).len() == 1);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_nobody_sees_is_only_in_the_file_and_comes_back_as_it_was() {
+        let folder = folder("let-go");
+        let path = folder.join("world.taiga");
+        let (mut sim, mut saver) = create(&path, 1);
+        let (here, far) = (ChunkPos::of_block(0, 0), ChunkPos::new(50, 50));
+        let at = glam::IVec3::new(805, 100, 805);
+        let away = |sim: &mut Sim| (0..3).for_each(|_| sim.stream());
+        sim.world.prepare(at.x, at.z);
+        sim.world.set(at, Block::Planks);
+        away(&mut sim);
+        let everything = sim.save().chunks;
+
+        // Until it's saved, it stays.
+        sim.let_go_of_chunks();
+        assert!(sim.world.chunks.has(&far));
+        saver.finish(&mut sim).unwrap();
+        let is_there = |sim: &Sim| (sim.world.chunks.has(&far), sim.world.land.has(far), sim.world.exists(far));
+        assert_eq!(is_there(&sim), (false, false, true));
+        assert!(sim.world.chunks.in_memory().all(|pos| pos.is_within(here, 10)));
+        assert!(sim.save().chunks == everything);
+        // It can still be looked at.
+        assert_eq!((sim.world.known_block(at), sim.world.chunks.has(&far)), (Some(Block::Planks), false));
+
+        // Another file gets it too, and so does the one that it's in, if something else changes there.
+        let copy = folder.join("copy.taiga");
+        Saver::new(copy.clone(), None).finish(&mut sim).unwrap();
+        let copied = Shelf::read_only(&copy).unwrap();
+        let is_same = |(&(x, z), chunk)| copied.chunk(ChunkPos::new(x, z)).unwrap().as_ref() == Some(chunk);
+        assert!(everything.iter().all(is_same));
+        let up = at + glam::IVec3::Y;
+        sim.world.set(up, Block::Stone);
+        sim.let_go_of_chunks();
+        assert!(sim.world.chunks.has(&far), "that isn't saved yet");
+        away(&mut sim);
+        saver.finish(&mut sim).unwrap();
+        assert!(!sim.world.chunks.has(&far));
+        sim.world.prepare(at.x, at.z);
+        assert_eq!([at, up].map(|p| sim.world.at(p)), [Some(Block::Planks), Some(Block::Stone)]);
+        drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn caves_that_were_dug_on_land_that_is_only_in_the_file_are_found() {
+        let folder = folder("caves");
+        let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
+        let middle = glam::IVec3::new(808, 20, 808);
+        let far = ChunkPos::of_block(middle.x, middle.z);
+        for (x, z) in (-16..=16).step_by(16).flat_map(|x| (-16..=16).step_by(16).map(move |z| (x, z))) {
+            sim.world.prepare(middle.x + x, middle.z + z);
+        }
+        let hall = crate::body::cells_between(middle - glam::IVec3::new(4, 0, 4), middle + glam::IVec3::new(4, 3, 4));
+        hall.for_each(|p| sim.world.set(p, Block::Air));
+        let caves = |sim: &Sim| {
+            let mut holes = Holes::default();
+            Seen::of(&sim.world.chunks).change_holes(1, &mut holes);
+            holes.floor_at(far)
+        };
+        let before = caves(&sim);
+        assert!(before >= 81, "{before}");
+        (0..3).for_each(|_| sim.stream());
+        saver.finish(&mut sim).unwrap();
+        sim.let_go_of_chunks();
+        assert!(!sim.world.chunks.has(&far));
+        assert_eq!(caves(&sim), before);
+        drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_chunk_is_only_here_until_it_is_written_as_it_is_now() {
+        let folder = folder("only-here");
+        let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
+        let (pos, at) = (ChunkPos::of_block(0, 0), glam::IVec3::new(3, 100, 3));
+        let wait = |saver: &mut Saver, sim: &mut Sim| {
+            while saver.poll(sim).is_none() {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        assert!(!sim.world.is_only_here(&pos));
+        sim.world.set(at, Block::Planks);
+        sim.world.survey(usize::MAX);
+        assert!(sim.world.is_only_here(&pos));
+        saver.start(&mut sim);
+        assert!(sim.world.is_only_here(&pos), "that isn't done yet");
+        wait(&mut saver, &mut sim);
+        assert!(!sim.world.is_only_here(&pos));
+        // It changes again while it's being written.
+        sim.world.set(at, Block::Stone);
+        saver.start(&mut sim);
+        sim.world.set(at, Block::Planks);
+        sim.world.survey(usize::MAX);
+        wait(&mut saver, &mut sim);
+        assert!(sim.world.is_only_here(&pos));
+        drop((sim, saver));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

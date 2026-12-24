@@ -172,7 +172,10 @@ impl Regions {
     /// How much there is to eat for a herd around a chunk, loaded or not, in kcal × how well it eats that.
     fn finds_around(&self, kind: usize, i: usize) -> f32 {
         let around = chunk(i).within(GATHERS).into_iter().map(|pos| index(pos.x, pos.z));
-        let finds = |i: usize| KINDS[kind].eats.iter().map(|(food, well)| well * self.left_in(i, *food)).sum::<f32>();
+        let finds = |i: usize| {
+            let left = self.left_in(i);
+            KINDS[kind].eats.iter().map(|(food, well)| well * left(*food)).sum::<f32>()
+        };
         around.map(finds).sum()
     }
 
