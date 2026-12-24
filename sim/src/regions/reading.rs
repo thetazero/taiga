@@ -14,7 +14,7 @@
 //! Food that isn't really there, like insects, has no plants to look at, so it's a number on loaded land too. How hungry
 //! animals are isn't read.
 
-use super::kinds::{FOOD, Food};
+use super::kinds::{FOOD, Food, Layer};
 use super::real::number;
 use super::{Regions, SIDE, chunk, index, most, square_of};
 use crate::Flat;
@@ -65,6 +65,11 @@ pub(super) fn seen() -> impl Iterator<Item = usize> {
     Food::ALL.into_iter().filter(|food| food.is_seen()).map(|food| food as usize)
 }
 
+/// The same, but only those that grow there.
+pub(super) fn seen_in(layer: Layer) -> impl Iterator<Item = usize> {
+    seen().filter(move |food| Food::ALL[*food].layer() == layer)
+}
+
 impl Regions {
     /// Whether the plants of a loaded chunk were looked at already.
     pub(crate) fn is_read(&self, pos: ChunkPos) -> bool {
@@ -100,17 +105,18 @@ impl Regions {
     /// Once chunks were read: how much there is in the loaded part of each region.
     pub(crate) fn sum_up(&mut self) {
         for (region, here) in &mut self.loaded {
-            if !self.all[*region].swims {
-                seen().for_each(|food| (here.full[food], here.has[food]) = (0.0, 0.0));
-            }
+            seen_in(self.all[*region].layer).for_each(|food| (here.full[food], here.has[food]) = (0.0, 0.0));
         }
-        for (&i, sight) in &self.sights {
-            let Some(region) = self.region_of(false, (i, 0)) else { continue };
-            let Some(here) = self.loaded.get_mut(&region) else { continue };
-            for food in seen() {
-                let (full, has) = sight.there(food);
-                here.full[food] += full;
-                here.has[food] += has;
+        let its = self.loaded.keys().filter(|region| self.all[**region].layer != Layer::Water);
+        let its: Vec<_> = its.map(|region| (*region, self.read_in(*region))).collect();
+        for (region, chunks) in its {
+            let here = self.loaded.get_mut(&region).expect("it was just there");
+            for (i, part) in chunks {
+                for food in seen_in(self.all[region].layer) {
+                    let (full, has) = self.sights[&i].there(food);
+                    here.full[food] += full * part;
+                    here.has[food] += has * part;
+                }
             }
         }
     }

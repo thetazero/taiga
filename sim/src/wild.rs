@@ -5,9 +5,9 @@
 //!
 //! What's random goes by the place and the time. So it's the same whether someone stays, or comes back later.
 
-use crate::caves::{self, FUNGI_DEPTH};
 use crate::chunk::{ChunkPos, HEIGHT, SIZE};
 use crate::climate::{YEAR, under_clouds};
+use crate::dark::bears_fungus;
 use crate::generate::{MUSHROOM_SHARE, reed_share, sedge_share, shrub_share};
 use crate::grass::goes_in_snow;
 use crate::noise::place_hash01;
@@ -137,9 +137,9 @@ impl World {
             }
             // It's never too cold down there.
             let fungi = by(step.all.0, plants::FUNGI.days)..by(step.all.1, plants::FUNGI.days);
-            for (x, z) in pos.columns().filter(|&(x, z)| fungi.contains(&place_hash01(seed ^ 0xF1, x, z))) {
-                changed |= self.come_up_below(x, z, seed);
-            }
+            let is_due = |&(x, z): &(i32, i32)| fungi.contains(&place_hash01(seed ^ 0xF1, x, z));
+            let columns: Vec<_> = pos.columns().filter(is_due).collect();
+            changed |= self.come_up_below(pos, &columns);
         }
         if changed {
             // One for all of it: the middle, as chunks around it needn't be drawn anew.
@@ -301,22 +301,21 @@ impl World {
         }
     }
 
-    /// Fungi may come up on the floor of a cave in a column, or of whatever else is dark and that deep.
-    fn come_up_below(&mut self, x: i32, z: i32, seed: u32) -> bool {
-        let deep = self.land.bare_ground(x, z) - FUNGI_DEPTH;
-        let Some(chunk) = self.chunk(ChunkPos::of_block(x, z)) else { return false };
-        let column = chunk.under_sky(x, z);
-        let is_floor = |b: Block| b.is_stone() || matches!(b, Block::Mud | Block::Gravel);
-        let floors = column.windows(2).take(deep.max(0) as usize).enumerate();
-        let floors: Vec<_> =
-            floors.filter(|(_, b)| b[1] == Block::Air && is_floor(b[0])).map(|(y, _)| y as i32).collect();
-        let which = (place_hash01(seed ^ 0xF2, x, z) * floors.len() as f32) as usize;
-        let Some(&y) = floors.get(which) else { return false };
-        let (ground, p) = (IVec3::new(x, y, z), IVec3::new(x, y + 1, z));
-        let share = caves::fungi_share(self.seed(), x, z, self.at(ground) == Some(Block::Mud));
-        let comes = place_hash01(seed ^ 0xF3, x, z) < share && self.is_in_the_dark(p) && self.buried(p) == 0;
-        if comes {
-            self.put(p, Block::CaveFungus);
+    /// Fungi come up on dark floor in some columns of a chunk, wherever they have their spots there.
+    fn come_up_below(&mut self, pos: ChunkPos, columns: &[(i32, i32)]) -> bool {
+        let holes = if columns.is_empty() { return false } else { self.holes(pos) };
+        let mut comes = false;
+        for floor in holes.iter().flat_map(|hole| &hole.floors) {
+            let p = IVec3::new(pos.x * SIZE + i32::from(floor[0]), floor[1].into(), pos.z * SIZE + i32::from(floor[2]));
+            if columns.contains(&(p.x, p.z))
+                && bears_fungus(self.seed(), p)
+                && self.at(p) == Some(Block::Air)
+                && self.at(p - IVec3::Y).is_some_and(Block::is_solid)
+                && self.buried(p) == 0
+            {
+                self.put(p, Block::CaveFungus);
+                comes = true;
+            }
         }
         comes
     }

@@ -5,7 +5,20 @@
 //! together: `tools/region-numbers.py` works the numbers out and writes them here, so change them there. One kind breaks
 //! even where how well it eats × how much there is per chunk is `dies` × `kcal` / `keeps`, and more in the cold: see `cold`.
 
+use super::real::REAL;
 use std::sync::LazyLock;
+
+/// Where something lives or grows. Each chunk can have some of all of them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Layer {
+    Land,
+    Water,
+    Caves,
+}
+
+impl Layer {
+    pub const ALL: [Layer; 3] = [Layer::Land, Layer::Water, Layer::Caves];
+}
 
 /// What animals eat that aren't animals.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,15 +67,23 @@ impl Food {
         Food::Shrimp,
     ];
 
-    /// Whether plants of it are really there on loaded land, so that those tell how much there is: see `reading`. All of
-    /// those are on land.
+    pub fn layer(self) -> Layer {
+        match self {
+            Food::Fungi | Food::Gnats => Layer::Caves,
+            _ if FOODS[self as usize].2 => Layer::Water,
+            _ => Layer::Land,
+        }
+    }
+
+    /// Whether plants of it are really there on loaded land, so that those tell how much there is: see `reading`. None of
+    /// those are in water.
     pub fn is_seen(self) -> bool {
         matches!(self, Food::Grass | Food::Twigs | Food::Bark | Food::Berries | Food::Fungi)
     }
 }
 
 /// Those by name, about how much of each grows in a year where it grows best, in kcal per square meter, and whether it's in
-/// water. What's in caves is per cave. Of food whose plants are really there, see `Food::is_seen`, there's as much as those are
+/// water. Of food whose plants are really there, see `Food::is_seen`, there's as much as those are
 /// worth: see `lie`. For that, the number here only tells how much animals like a place, and how many a new world has there.
 pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("grass", 280.0, false),
@@ -79,8 +100,8 @@ pub const FOODS: [(&str, f32, bool); FOOD] = [
     ("caterpillars", 0.2, false),
     ("flying insects", 0.056, false),
     ("scraps and roots", 6.2, false),
-    ("fungi in caves", 8.2, false),
-    ("gnats in caves", 2.6, false),
+    ("fungi in caves", 17.5, false),
+    ("gnats in caves", 2.3, false),
     ("small water life", 9.3, true),
     ("shrimp", 21.0, true),
 ];
@@ -152,6 +173,16 @@ pub const SALMON: usize = 18;
 pub const BAT: usize = 19;
 pub const BEETLE: usize = 20;
 pub const SALAMANDER: usize = 21;
+pub const CAVE_SPIDER: usize = 22;
+
+/// Where one of a kind lives.
+pub(super) fn layer_of(kind: usize) -> Layer {
+    match KINDS[kind].goes {
+        _ if REAL[kind].lives_in_caves() => Layer::Caves,
+        Goes::Swims => Layer::Water,
+        _ => Layer::Land,
+    }
+}
 
 #[rustfmt::skip]
 pub static KINDS: [Kind; 23] = [
@@ -193,14 +224,14 @@ pub static KINDS: [Kind; 23] = [
         flows: 10.0, starts: 0.036 },
     Kind { name: "salmon", goes: Goes::Swims, kcal: 8000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::Shrimp, 0.56)], hunts: &[],
         flows: 6.0, starts: 0.4 },
-    Kind { name: "bat", goes: Goes::Flies, kcal: 12.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Gnats, 1.4)], hunts: &[],
-        flows: 1.5, starts: 8.5 },
-    Kind { name: "beetle", goes: Goes::Walks, kcal: 30.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Fungi, 1.1)], hunts: &[],
-        flows: 1.5, starts: 14.0 },
-    Kind { name: "salamander", goes: Goes::Walks, kcal: 60.0, keeps: 0.4, dies: 0.02, grows: 0.05, eats: &[], hunts: &[(BEETLE, 2.0), (BAT, 0.32)],
-        flows: 1.5, starts: 4.6 },
-    Kind { name: "cave spider", goes: Goes::Walks, kcal: 100.0, keeps: 0.4, dies: 0.01, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.42), (BAT, 5.3), (SALAMANDER, 0.21)],
-        flows: 1.5, starts: 2.2 },
+    Kind { name: "bat", goes: Goes::Flies, kcal: 40.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Gnats, 0.039)], hunts: &[],
+        flows: 1.5, starts: 4.0 },
+    Kind { name: "beetle", goes: Goes::Walks, kcal: 300.0, keeps: 0.5, dies: 0.06, grows: 0.07, eats: &[(Food::Fungi, 0.038)], hunts: &[],
+        flows: 1.5, starts: 4.0 },
+    Kind { name: "salamander", goes: Goes::Walks, kcal: 600.0, keeps: 0.4, dies: 0.02, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.05), (BAT, 0.019)],
+        flows: 1.5, starts: 0.5 },
+    Kind { name: "cave spider", goes: Goes::Walks, kcal: 1000.0, keeps: 0.4, dies: 0.01, grows: 0.05, eats: &[], hunts: &[(BEETLE, 0.034), (BAT, 0.047), (SALAMANDER, 0.011)],
+        flows: 1.5, starts: 0.3 },
 ];
 
 /// Who hunts each of them, and how well.

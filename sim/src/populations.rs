@@ -12,15 +12,17 @@ use crate::forage::{PLANTS, Plant};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::players::Crowd;
+use crate::regions::caves::is_dusk;
 use crate::regions::fares::Fares;
 use crate::regions::kinds::Food;
 use crate::regions::real::{Head, eats_most, goes_in_herds, grows_as, number};
 use crate::regions::{Passed, Regions};
 use crate::save::{SavedHead, SavedNumbers};
+use crate::sun::{beam, sun};
 use crate::tally::Why;
 use crate::ways::Seen;
 use crate::{DAY, Flat, Land, Point, Sim, World};
-use glam::{Vec2, Vec3Swizzles};
+use glam::{IVec3, Vec2};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -34,8 +36,6 @@ const SOON: i32 = 16;
 const EDGE: f32 = 8.0;
 /// Ticks between looking for room for those that had none.
 const TRIES: u32 = 60;
-/// How far from the mouth of a cave those in it are, in blocks.
-const CAVE: i32 = 44;
 
 /// Whether those of a kind that aren't on loaded land are numbers: all but ice dragons, which come with their lairs, and
 /// frost walkers, which come with the cold.
@@ -204,7 +204,12 @@ impl Populations {
         } else if self.job.is_none() {
             let (land, file, seen) = (self.land.clone(), self.file.clone(), Seen::of(chunks));
             // It starts threads of its own.
-            let set_up = move || Regions::on(&land, &file, |ways| seen.change(ways));
+            let set_up = move || {
+                Regions::on(&land, &file, |ways, holes| {
+                    seen.change(ways);
+                    seen.change_holes(land.seed(), holes);
+                })
+            };
             self.job = Some(crate::background::lead("regions", set_up));
         }
     }
@@ -336,7 +341,20 @@ impl Sim {
         let Populations { regions: Some(regions), waiting, .. } = &mut self.populations else { return };
         regions.read_animals(who_is_real(&self.animals, waiting));
         let fares = regions.fares();
-        for animal in self.animals.all.iter_mut().filter(|a| is_wild(a)) {
+        let (dusk, sunny) = (passed && self.populations.time.is_some_and(is_dusk), beam(sun(time)) > 0.0);
+        let Populations { regions: Some(regions), waiting, .. } = &mut self.populations else { return };
+        let mut in_caves: Vec<_> =
+            self.animals.all.iter_mut().filter(|a| is_wild(a) && a.kind.lives_in_caves()).collect();
+        for animal in &mut in_caves {
+            // They're there, or it's too late for that.
+            animal.bound = animal.bound.filter(|to| !sunny && !regions.is_in_cave(animal.pos.xz(), *to));
+        }
+        if dusk {
+            in_caves.retain(|a| a.bound.is_none() && !a.is_young());
+            let all: Vec<_> = in_caves.iter().map(|a| (a.kind, a.pos.xz())).collect();
+            in_caves.into_iter().zip(regions.leave_caves(&all)).for_each(|(animal, to)| animal.bound = to);
+        }
+        for animal in self.animals.all.iter_mut().filter(|a| is_wild(a) && !a.kind.lives_in_caves()) {
             let at = animal.pos.xz();
             let stays = stays_in(animal.kind, self.time, weather.outdoors(at.with_y(WATER_LEVEL as f32)));
             animal.bound = match animal.bound {
@@ -349,7 +367,7 @@ impl Sim {
         if passed {
             let warmth = |pos: ChunkPos| weather.outdoors(middle_of(pos).with_y(WATER_LEVEL as f32));
             let comes = |kind, pos| !stays_in(kind, time, warmth(pos));
-            let arrived = regions.arrivals(&fares, |kind, pos| is_number(kind) && comes(kind, pos));
+            let arrived = regions.arrivals(&fares, dusk, |kind, pos| is_number(kind) && comes(kind, pos));
             let tally = &mut self.animals.ecology.tally;
             arrived.iter().for_each(|head| tally.note(head.kind, Why::Arrived));
             let (geese, others): (Vec<_>, Vec<_>) = arrived.into_iter().partition(|h| h.kind == Kind::Goose);
@@ -375,9 +393,16 @@ impl Sim {
             self.fare(passed);
         }
         let weather = self.weather();
+        // Those that leave a cave are gone at once if no player would see them go.
+        let leaves = |a: &&Animal| a.kind.lives_in_caves() && a.bound.is_some() && !self.would_see(a.middle());
+        let slip_off: HashSet<_> = self.animals.all.iter().filter(leaves).map(|a| a.life.id).collect();
+        let dug = self.world.look_for_dark();
         let Populations { regions, changed, waiting, loading, fares, .. } = &mut self.populations;
         let changed = std::mem::take(changed);
         let Some(regions) = regions else { return };
+        if let Some(pos) = dug {
+            regions.set_holes(pos, &self.world.holes(pos));
+        }
         let (chunks, time) = (&self.world.chunks, self.time);
         let tally = &mut self.animals.ecology.tally;
         let tries = !changed.is_empty() || self.ticks.is_multiple_of(TRIES);
@@ -421,7 +446,8 @@ impl Sim {
         // Nobody sees it when those that doze do that, so they're there at once, if they're up. Others still come meanwhile.
         let is_up = |a: &Animal| !stays_in(a.kind, time, weather.outdoors(a.pos.with_y(WATER_LEVEL as f32)));
         let is_off = |a: &Animal| a.dozes && a.bound.is_some_and(|to| !chunks.is_loaded(&chunk_of(to))) && is_up(a);
-        let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || takes_off(a) || goes_on(a) || is_off(a));
+        let leaves = |a: &Animal| takes_off(a) || goes_on(a) || is_off(a) || slip_off.contains(&a.life.id);
+        let is_gone = |a: &mut Animal| is_wild(a) && (!is_here(a.chunk()) || leaves(a));
         let hatched = clear_nests(&self.animals.all, &mut self.animals.ecology, is_here);
         let tally = &mut self.animals.ecology.tally;
         let gone = self.animals.all.extract_if(.., is_gone);
@@ -468,7 +494,7 @@ impl Sim {
         let corner = Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32);
         let players = self.whereabouts();
         if head.kind.lives_in_caves() {
-            return self.turn_up_in_cave(head, corner);
+            return self.turn_up_in_cave(head);
         }
         for i in 0..SPOTS {
             let random = &mut self.animals.random;
@@ -478,7 +504,7 @@ impl Sim {
                 continue;
             }
             let regions = self.populations.regions.as_ref();
-            if regions.is_some_and(|r| !r.is_same_water(head.kind, head.at, at)) {
+            if regions.is_some_and(|r| !r.is_same_place(head.kind, head.at, at)) {
                 continue;
             }
             let new = newcomer(head.kind, at, self.time, random);
@@ -492,19 +518,20 @@ impl Sim {
         None
     }
 
-    fn turn_up_in_cave(&mut self, head: &Head, corner: Vec2) -> Option<Animal> {
-        let (x, z) = (corner.x as i32 - CAVE, corner.y as i32 - CAVE);
-        let floors = self.world.land.terrain.cave_floors(x, z, SIZE + 2 * CAVE);
-        let floors: Vec<_> = floors.iter().map(|f| Flat::from(f.at.as_vec3().xz() + 0.5)).collect();
+    /// The same on a dark floor of its cave, in the same chunk.
+    fn turn_up_in_cave(&mut self, head: &Head) -> Option<Animal> {
+        let pos = chunk_of(head.at);
+        let regions = self.populations.regions.as_ref();
+        let holes = self.world.holes(pos);
+        let is_its = |nth: usize| regions.is_none_or(|r| r.is_in_cave_at(pos, nth, head.at));
+        let its = holes.iter().enumerate().filter(|(nth, _)| is_its(*nth)).map(|(_, hole)| hole);
+        let floors: Vec<_> = its.flat_map(|hole| &hole.floors).collect();
         for _ in 0..SPOTS {
             let random = &mut self.animals.random;
-            let at = *floors.get((random.next() * floors.len() as f32) as usize)?;
-            let new = newcomer(head.kind, at, self.time, random);
-            let animal = match head.kind {
-                Kind::CaveSpider => self.spider_comes(&new),
-                _ => self.cave_comes(&new),
-            };
-            if let Some(mut animal) = animal.filter(|a| self.world.chunks.is_loaded(&a.chunk())) {
+            let [x, y, z] = floors.get((random.next() * floors.len() as f32) as usize)?.map(i32::from);
+            let floor = IVec3::new(pos.x * SIZE + x, y, pos.z * SIZE + z);
+            let new = newcomer(head.kind, Point::from(floor.as_vec3()).xz(), self.time, random);
+            if let Some(mut animal) = self.cave_comes(&new, floor) {
                 (animal.food, animal.health, animal.life) = (new.food, new.health, new.life);
                 return Some(animal);
             }
@@ -983,7 +1010,7 @@ mod tests {
             Some(path) => {
                 let path = std::path::PathBuf::from(path);
                 let sim = crate::worlds::read(&path, radius).unwrap();
-                let regions = Regions::on(&sim.world.land.clone(), &Regions::beside(&path), |_| ());
+                let regions = Regions::on(&sim.world.land.clone(), &Regions::beside(&path), |_, _| ());
                 (sim, regions)
             }
             None => {

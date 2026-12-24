@@ -13,9 +13,11 @@
 
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkEvent, ChunkListener, ChunkManager, Stored};
+use crate::dark;
 use crate::fish::DEPTH;
 use crate::hash::HashMap;
 use crate::overview::{overview, share};
+use crate::regions::caves::Holes;
 use crate::rivers::{Deep, Meanwhile};
 use crate::torus::AROUND;
 use crate::{Block, Land};
@@ -357,6 +359,32 @@ pub(crate) struct Seen(HashMap<ChunkPos, Stored>);
 impl Seen {
     pub fn of(chunks: &ChunkManager) -> Self {
         Self(chunks.share_all())
+    }
+
+    /// The same for what's dark in them. Only for those that are all around known, as light comes in from beside.
+    pub fn change_holes(&self, seed: u32, holes: &mut Holes) {
+        let is_inside = |pos: &ChunkPos| {
+            let mut around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+            around.all(|pos| self.0.contains_key(&pos))
+        };
+        let inside: Vec<_> = self.0.keys().copied().filter(is_inside).collect();
+        // Those near each other go together, as each needs those beside it.
+        let mut squares: HashMap<(i32, i32), Vec<ChunkPos>> = HashMap::default();
+        for pos in inside {
+            squares.entry((pos.x.div_euclid(SQUARE), pos.z.div_euclid(SQUARE))).or_default().push(pos);
+        }
+        let squares: Vec<_> = squares.into_values().collect();
+        let look = |i: usize| {
+            let mut chunks: HashMap<ChunkPos, _> = HashMap::default();
+            let found = squares[i].iter().map(|&pos| {
+                let around = (-1..=1).flat_map(|x| (-1..=1).map(move |z| ChunkPos::new(pos.x + x, pos.z + z)));
+                around.for_each(|pos| _ = chunks.entry(pos).or_insert_with(|| self.0[&pos].chunk()));
+                (pos, dark::holes_in(seed, pos, |x, z| Some(&*chunks[&ChunkPos::new(pos.x + x, pos.z + z)])))
+            });
+            found.collect::<Vec<_>>()
+        };
+        let found = share(squares.len(), &AtomicBool::new(false), look).expect("nobody cancels it");
+        found.into_iter().flatten().for_each(|(pos, found)| holes.set(pos, &found));
     }
 
     /// Have the ways be as they are with those. Between them and others, it's still a guess.

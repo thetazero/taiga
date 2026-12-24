@@ -49,8 +49,6 @@ const CRAWLS: f32 = 0.9;
 /// How far from home they crawl about, in blocks, and seconds between that.
 const STRAYS: f32 = 9.0;
 const RESTS: (f32, f32) = (4.0, 16.0);
-/// How far they get from home at most when they're roused, about, in blocks.
-const LEAVES: i32 = 64;
 /// How many cells they look at for a way, at most, and seconds until they look again.
 const MOST: usize = 3000;
 const LOOKS: (f32, f32) = (0.6, 1.1);
@@ -301,10 +299,8 @@ impl Sim {
         spider.since_hit += TICK;
         let here = spider.cell();
         self.world.at(here)?;
-        let home = *spider.crawl.home.get_or_insert_with(|| {
-            let nest = self.world.land.nest_near(spider.pos.xz(), LEAVES);
-            nest.map_or(here, |n| n.at)
-        });
+        // Wherever it was first.
+        let home = *spider.crawl.home.get_or_insert(here);
         let home = near(home, here);
         let crawl = &mut spider.crawl;
         for left in [&mut spider.until_attack, &mut spider.until_turn, &mut crawl.until_look, &mut crawl.until_web] {
@@ -432,8 +428,16 @@ impl Sim {
         false
     }
 
-    /// Crawl about near its home, or just sit there.
+    /// Crawl about near its home, or just sit there, unless it has to get into the dark, or goes to another cave.
     fn laze(&mut self, spider: &mut Animal, home: IVec3) {
+        if spider.crawl.until_look <= 0.0
+            && let Some(to) = self.crawls_in_or_out(spider)
+        {
+            spider.crawl.until_look = self.animals.random.between(LOOKS.0, LOOKS.1);
+            spider.crawl.way = self.world.crawlway(spider.cell(), near(to, spider.cell()), false, &PlaceSet::default());
+            // It stays there.
+            (spider.crawl.home, spider.until_turn) = (Some(to), RESTS.0);
+        }
         if spider.crawl.way.is_empty() && spider.until_turn <= 0.0 {
             let here = spider.cell();
             let is_away = spider.middle().distance(home.as_vec3() + 0.5) > STRAYS;
@@ -467,20 +471,18 @@ impl Sim {
         }
     }
 
-    /// One that lives near the players, if it's in the part of the caves that's loaded, and none of them would see it turn
-    /// up.
-    pub(crate) fn spider_comes(&mut self, new: &Animal) -> Option<Animal> {
-        let nest = self.world.land.nest_near(new.pos.xz(), LEAVES)?;
+    /// The same as `cave_comes` for a spider.
+    pub(crate) fn spider_comes(&mut self, new: &Animal, floor: IVec3) -> Option<Animal> {
         let random = &mut self.animals.random;
         let steps = random.between(0.0, 14.0) as usize;
-        let open = (0..8).map(|y| nest.at + IVec3::Y * y).find(|&p| self.world.toll(p, false).is_some())?;
+        let open = Some(floor).filter(|&p| self.world.toll(p, false).is_some())?;
         let at = self.world.stray(open, steps, random).pop().unwrap_or(open);
         let middle = Point::from(at.as_vec3() + 0.5);
         if self.would_see(middle) {
             return None;
         }
         let mut spider = put_at(&self.world, at, Vec3::Y, new.life);
-        spider.crawl.home = Some(nest.at);
+        spider.crawl.home = Some(floor);
         spider.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
         Some(spider)
     }

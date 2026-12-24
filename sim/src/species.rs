@@ -421,24 +421,19 @@ const CAVE_SPIDER: Species = Species {
     eats: &[prey(Kind::Beetle), quick(Kind::Salamander, 0.8), quick(Kind::Bat, 0.7)],
     endures: 80.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    // They're born in the nest: see `depths`.
     young: Young { a_day: 0.004, ..BORN },
     lives: 150.0,
     claws: Claws { tier: Tier::Firm, ..digs_at(0.4) },
     ..IN_CAVES
 };
 
-/// What keeps caves from staying empty once all in them died, as nothing walks from one to another. See
-/// `ecology::TURNS_UP`.
-const TURN_UP: &[&str] = &["grown ones turn up from nowhere where fewer than usual live: 1.6% of those missing a day"];
-
 /// As none of them is ever out in the cold.
-const IN_CAVES: Species = Species { stands: -120.0, fakes: TURN_UP, ..USUAL };
+const IN_CAVES: Species = Species { stands: -120.0, ..USUAL };
 
 const BAT: Species = Species { eats: &[Food::Gnats], young: Young { a_day: 0.3, ..BORN }, lives: 12.0, ..IN_CAVES };
 
 const BEETLE: Species =
-    Species { eats: &[Food::Fungi], efficiency: 0.0057, endures: 8.0, young: Young { a_day: 0.5, ..BORN }, ..IN_CAVES };
+    Species { eats: &[Food::Fungi], efficiency: 0.057, endures: 8.0, young: Young { a_day: 0.5, ..BORN }, ..IN_CAVES };
 
 const SALAMANDER: Species = Species {
     // A bat only when it gets hold of one that hangs low.

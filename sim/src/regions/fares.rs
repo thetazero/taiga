@@ -1,8 +1,9 @@
 //! How real animals fare by the same rules as numbers: how many are born, and who goes to a better region. The loaded part of
 //! a region is one of its own for that: see `parts`.
 
+use super::caves::{Doors, goes};
 use super::herds::{is_in_herds, middle};
-use super::kinds::{BAT, KINDS};
+use super::kinds::{KINDS, Layer, layer_of};
 use super::parts::{Borders, Part};
 use super::real::number;
 use super::{Region, Regions, SIDE, index, leaves};
@@ -69,10 +70,10 @@ impl Regions {
     }
 
     /// Where one on loaded land goes that leaves for a better region in a step, if it does: as many do as in
-    /// `Region::leave`.
+    /// `Region::leave`. Those in caves only do at `dusk`.
     pub(crate) fn sets_out(&mut self, fares: &Fares, kind: Kind, at: Flat) -> Option<Flat> {
-        // Herds go together, and nothing walks from one cave to another.
-        let kind = number(kind).filter(|k| !is_in_herds(*k) && *k < BAT)?;
+        // Herds go together, and those in caves by another rule.
+        let kind = number(kind).filter(|k| !is_in_herds(*k) && layer_of(*k) != Layer::Caves)?;
         let from = self.part_here(kind, at).filter(|part| part.1)?;
         let (size, mut left) = (self.size_of(from), self.random.next());
         let ways = self.ways_from(&fares.borders, kind, from.0);
@@ -90,6 +91,40 @@ impl Regions {
         let (from, there) = (self.part_here(kind, at)?, self.part_here(kind, to)?);
         fares.better(kind, from, there).filter(|better| *better > 0.0 && from != there)?;
         self.place_in(&fares.borders, kind, from.0, there, at)
+    }
+
+    /// The same for those in loaded caves at dusk, given where they are: as many of them go as in `caves::flow`.
+    pub(crate) fn leave_caves(&mut self, all: &[(Kind, Flat)]) -> Vec<Option<Flat>> {
+        let doors = Doors::of(&self.all);
+        let mut ways: HashMap<(usize, Part), Vec<(Part, f32)>> = HashMap::default();
+        let from = |world: &Self, (kind, at): &(Kind, Flat)| {
+            let kind = number(*kind).filter(|k| layer_of(*k) == Layer::Caves)?;
+            Some((kind, world.part_here(kind, *at).filter(|part| part.1)?))
+        };
+        for (kind, part) in all.iter().filter_map(|one| from(self, one)) {
+            ways.entry((kind, part)).or_insert_with(|| {
+                let to = self.caves_from(&doors, kind, part);
+                let feeds = |part: Part| self.part(part).feeds(kind, self.winter);
+                let (here, count) = (feeds(part), to.len());
+                to.into_iter().map(|to| (to, goes(kind, feeds(to) - here, count))).filter(|to| to.1 > 0.0).collect()
+            });
+        }
+        let go = |one: &(Kind, Flat)| {
+            let (kind, part) = from(self, one)?;
+            let mut left = self.random.next();
+            let (to, _) = ways[&(kind, part)].iter().find(|(_, share)| {
+                left -= share;
+                left < 0.0
+            })?;
+            self.door_of(kind, part.0, *to, one.1)
+        };
+        all.iter().map(go).collect()
+    }
+
+    /// Whether one that's going to another cave, or another part of its own, is there.
+    pub(crate) fn is_in_cave(&self, at: Flat, to: Flat) -> bool {
+        let part = |at: Flat| self.part_here(super::kinds::BEETLE, at);
+        part(at).is_some() && part(at) == part(to)
     }
 
     /// The middle of the nearest chunk of a part that one can be in the middle of.

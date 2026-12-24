@@ -2,7 +2,7 @@
 //!
 //! The world is split into squares, and each square into regions: each piece of land in it that animals can walk through is
 //! one, and each piece of water. So two lakes in one square are apart, and a bridge or a canal joins what it touches. Where
-//! those are is told by `Ways`, which knows what players changed.
+//! those are is told by `Ways`, which knows what players changed. Each cave is a region too: see `caves`.
 //!
 //! What's in a region works like springs. There's one number for each food source, in kcal, and one for each kind of animal:
 //!
@@ -24,6 +24,7 @@
 //! chance. Birds live on land, and get to all land around theirs. Those on land that eat fish get them from the water that
 //! touches it.
 
+pub(crate) mod caves;
 pub mod fares;
 mod frost;
 pub mod herds;
@@ -35,7 +36,7 @@ mod reading;
 pub mod real;
 pub mod record;
 
-pub use kinds::{FOODS, KINDS, Kind};
+pub use kinds::{FOODS, KINDS, Kind, Layer};
 
 use crate::animals::Random;
 use crate::background::spawn_in;
@@ -45,7 +46,7 @@ use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{FOOD, Food, Goes, HUNTERS, SALMON};
+use kinds::{FOOD, Food, Goes, HUNTERS, SALMON, layer_of};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,7 +60,7 @@ pub const YEAR_DAYS: usize = (YEAR / DAY) as usize;
 pub(crate) const STEPS: usize = 8;
 const STEP: f32 = 1.0 / STEPS as f32;
 /// How many days of summer it takes for a food source to grow as much as there can be of it, and how many a year has, about.
-const GROWS_BACK: f32 = 8.0;
+pub(crate) const GROWS_BACK: f32 = 8.0;
 const SUMMER: f32 = 13.0;
 /// How cold it is when nothing grows, and how much warmer for things to grow as well as they can, in °C.
 const FROZEN: f32 = -9.0;
@@ -75,12 +76,12 @@ const THREADS: usize = 8;
 /// How many numbers a region has: first those of `FOODS`, then those of `KINDS`.
 const ALL: usize = FOOD + KINDS.len();
 
-/// A piece of land or water, all of which can be reached without leaving its square.
+/// A piece of land or water, all of which can be reached without leaving its square, or a cave.
 #[derive(Clone)]
 pub struct Region {
-    /// Which square it's in, from the north, starting at the origin.
+    /// Which square it's in, from the north, starting at the origin. For a cave, that's its first chunk's.
     pub square: usize,
-    pub swims: bool,
+    pub layer: Layer,
     /// How many chunks it has.
     pub size: u32,
     /// How much of each food source there can be on what isn't loaded of it, in kcal.
@@ -94,6 +95,9 @@ pub struct Region {
     /// If it's land: the same for those that fly, which get over water, and the water that touches it.
     around: Vec<(u32, u32)>,
     waters: Vec<u32>,
+    /// If it's a cave: the holes that it is, and the way out of it, if there's one.
+    spots: Arc<[Spot]>,
+    door: Option<caves::Door>,
     /// How many of its chunks are loaded, so that what's in them is real and none of these numbers: see `real`.
     real: u32,
     /// How many times as much food each kind uses up as where it's warm: see `burns`.
@@ -108,8 +112,15 @@ pub struct Regions {
     /// How much of each food source there can be in each chunk, of `most`: see `lie`.
     fits: Vec<[f32; FOOD]>,
     pub all: Vec<Region>,
-    /// Which region each chunk is part of for those that walk, and for those that swim.
+    /// Which region the land of each chunk is part of, and its water.
     of_chunk: [Vec<u32>; 2],
+    /// The dark holes in chunks, and which region each is part of.
+    holes: caves::Holes,
+    in_cave: HashMap<Spot, u32>,
+    /// Which land each region is on that was there before the caves: one can walk all over it.
+    lands: Arc<[u32]>,
+    /// The caves that changed since the last step passed.
+    remade: HashSet<usize>,
     /// Which region the other waters of a chunk are part of, if it has several: `of_chunk` is that of the largest.
     more_waters: HashMap<Spot, u32>,
     /// How well things grow in each row of squares on each day of the year, 0 to 1.
@@ -181,7 +192,7 @@ fn chunk(i: usize) -> ChunkPos {
     ChunkPos { x: i as i32 % CHUNKS, z: i as i32 / CHUNKS }
 }
 
-fn index(x: i32, z: i32) -> usize {
+pub(crate) fn index(x: i32, z: i32) -> usize {
     (z.rem_euclid(CHUNKS) * CHUNKS + x.rem_euclid(CHUNKS)) as usize
 }
 
@@ -194,7 +205,7 @@ fn beside(i: usize) -> [usize; 4] {
     [index(x + 1, z), index(x - 1, z), index(x, z + 1), index(x, z - 1)]
 }
 
-/// A chunk, and which of the waters in it: see `Ways::waters`. For those that walk it's always the first.
+/// A chunk, and which of the waters in it, see `Ways::waters`, or of its dark holes. For those that walk it's always the first.
 type Spot = (usize, u8);
 
 fn spots(ways: &Ways, swims: bool, i: usize) -> u8 {
@@ -251,7 +262,7 @@ fn pieces(ways: &Ways, swims: bool, joined: impl Fn(usize, usize) -> bool) -> Ve
 impl Regions {
     /// Those of a new world.
     pub fn new(land: &Land) -> Self {
-        Self::on(land, &Self::unsaved(land.seed()), |_| ())
+        Self::on(land, &Self::unsaved(land.seed()), |_, _| ())
     }
 
     /// Where what's found out about the land of a world that isn't saved is kept.
@@ -265,21 +276,21 @@ impl Regions {
     }
 
     /// Those of a new world, once `see` has changed where animals can go. What takes long to find out is kept in a file.
-    pub fn on(land: &Land, file: &Path, see: impl FnOnce(&mut Ways)) -> Self {
+    pub(crate) fn on(land: &Land, file: &Path, see: impl FnOnce(&mut Ways, &mut caves::Holes)) -> Self {
         let mut survey = lie::Survey::kept(land, file, |_| ());
-        see(&mut survey.ways);
+        see(&mut survey.ways, &mut survey.holes);
         Self::settled(land.seed(), survey)
     }
 
     /// Those of a new world that's like this.
     fn settled(seed: u32, survey: lie::Survey) -> Self {
         let (fits, big) = (lie::fits(&survey), lie::big_waters(&survey));
-        let mut regions = Self::of(survey.ways, fits);
+        let mut regions = Self::with_caves(survey.ways, fits, survey.holes);
         (regions.random, regions.seed) = (Random(seed.wrapping_mul(0x9E37_79B9)), seed);
         regions.frost = Arc::new(frost::Frost::of(seed, &regions.grows));
         let grows: Vec<f32> = regions.grows.iter().map(|g| g.iter().sum::<f32>() / YEAR_DAYS as f32).collect();
         for region in &mut regions.all {
-            region.settle(grows[region.row()]);
+            region.settle(region.grows(grows[region.row()]));
             region.has[..FOOD].iter_mut().for_each(|food| *food *= LEFT_OVER);
         }
         regions.keep_salmon_in(&big);
@@ -296,9 +307,16 @@ impl Regions {
         self.all.iter_mut().zip(has).filter(|(_, has)| !has).for_each(|(region, _)| region.set_count(SALMON, 0.0));
     }
 
-    /// Without any animals, where there can be this much of each food in each chunk, of `most`.
+    /// Without any animals or caves, where there can be this much of each food in each chunk, of `most`.
+    #[cfg(test)]
     pub(crate) fn of(ways: Ways, fits: Vec<[f32; FOOD]>) -> Self {
+        Self::with_caves(ways, fits, caves::Holes::default())
+    }
+
+    /// The same with these caves.
+    pub(crate) fn with_caves(ways: Ways, fits: Vec<[f32; FOOD]>, holes: caves::Holes) -> Self {
         let mut regions = Self::empty(ways.clone(), fits);
+        regions.holes = holes;
         regions.split(ways);
         regions
     }
@@ -310,6 +328,10 @@ impl Regions {
             fits,
             all: Vec::new(),
             of_chunk: Default::default(),
+            holes: caves::Holes::default(),
+            in_cave: HashMap::default(),
+            lands: Arc::default(),
+            remade: HashSet::default(),
             more_waters: HashMap::default(),
             grows: (0..CHUNKS / SIDE).map(|row| growing(warmth(row as usize))).collect(),
             frost: Arc::default(),
@@ -333,48 +355,26 @@ impl Regions {
         self.ways = ways;
         self.all.clear();
         self.more_waters.clear();
-        for swims in [false, true] {
-            let mut of_chunk = vec![NONE; (CHUNKS * CHUNKS) as usize];
-            let first = self.all.len();
+        self.in_cave.clear();
+        self.of_chunk = std::array::from_fn(|_| vec![NONE; (CHUNKS * CHUNKS) as usize]);
+        for layer in [Layer::Land, Layer::Water] {
+            let (swims, first) = (layer == Layer::Water, self.all.len());
             for piece in pieces(&self.ways, swims, |a, b| square_of(a) == square_of(b)) {
-                let mut full = [0.0; FOOD];
-                for &(i, water) in &piece {
-                    if water == 0 {
-                        of_chunk[i] = self.all.len() as u32;
-                    } else {
-                        self.more_waters.insert((i, water), self.all.len() as u32);
-                    }
-                    // Waters in one chunk share what grows there.
-                    let share = 1.0 / f32::from(spots(&self.ways, swims, i));
-                    for (food, full) in full.iter_mut().enumerate().filter(|(food, _)| FOODS[*food].2 == swims) {
-                        *full += self.fits[i][food] * most(food) * share;
-                    }
-                }
-                // A chunk that has several of its waters is only one.
-                let mut chunks: Vec<usize> = piece.iter().map(|spot| spot.0).collect();
-                if piece.iter().any(|spot| spot.1 > 0) {
-                    chunks.sort_unstable();
-                    chunks.dedup();
-                }
-                let (square, size) = (square_of(piece[0].0), chunks.len() as u32);
-                let mut has = [0.0; ALL];
-                has[..FOOD].copy_from_slice(&full);
-                self.all.push(Region { square, size, full, has, ..Region::none(swims) });
+                self.add_region(layer, &piece);
             }
-            self.of_chunk[usize::from(swims)] = of_chunk;
             let mut borders: HashMap<(u32, u32), u32> = HashMap::default();
             for i in 0..(CHUNKS * CHUNKS) as usize {
-                let here = self.region_at(swims, (i, 0));
+                let here = self.region_at(layer, (i, 0));
                 // In the middle of a region there's no border.
                 let several = |i: usize| swims && self.more_waters.contains_key(&(i, 1));
                 if here == NONE
-                    || beside(i).iter().all(|&to| self.region_at(swims, (to, 0)) == here && !several(to)) && !several(i)
+                    || beside(i).iter().all(|&to| self.region_at(layer, (to, 0)) == here && !several(to)) && !several(i)
                 {
                     continue;
                 }
                 for spot in (0..spots(&self.ways, swims, i)).map(|water| (i, water)) {
-                    let from = self.region_at(swims, spot);
-                    let to = spots_beside(&self.ways, swims, spot).map(|to| self.region_at(swims, to));
+                    let from = self.region_at(layer, spot);
+                    let to = spots_beside(&self.ways, swims, spot).map(|to| self.region_at(layer, to));
                     to.filter(|&to| to != from).for_each(|to| *borders.entry((from, to)).or_default() += 1);
                 }
             }
@@ -384,29 +384,62 @@ impl Regions {
         }
         self.find_around();
         self.find_waters();
+        self.add_caves();
         self.count_real();
     }
 
+    /// These spots are a region, without animals.
+    fn add_region(&mut self, layer: Layer, piece: &[Spot]) {
+        let (region, mut full) = (self.all.len() as u32, [0.0; FOOD]);
+        for &(i, water) in piece {
+            if water == 0 {
+                self.of_chunk[layer as usize][i] = region;
+            } else {
+                self.more_waters.insert((i, water), region);
+            }
+            // Waters in one chunk share what grows there.
+            let share = 1.0 / f32::from(if layer == Layer::Water { spots(&self.ways, true, i) } else { 1 });
+            for food in Food::ALL.into_iter().filter(|food| food.layer() == layer) {
+                full[food as usize] += self.fits[i][food as usize] * most(food as usize) * share;
+            }
+        }
+        // A chunk that has several of its waters is only one.
+        let mut chunks: Vec<usize> = piece.iter().map(|spot| spot.0).collect();
+        if piece.iter().any(|spot| spot.1 > 0) {
+            chunks.sort_unstable();
+            chunks.dedup();
+        }
+        let (square, size) = (square_of(piece[0].0), chunks.len() as u32);
+        let mut has = [0.0; ALL];
+        has[..FOOD].copy_from_slice(&full);
+        self.all.push(Region { square, size, full, has, ..Region::none(layer) });
+    }
+
     /// Which region a spot of the world is part of.
-    fn region_at(&self, swims: bool, (i, water): Spot) -> u32 {
-        if water == 0 { self.of_chunk[usize::from(swims)][i] } else { self.more_waters[&(i, water)] }
+    fn region_at(&self, layer: Layer, (i, water): Spot) -> u32 {
+        if water == 0 { self.of_chunk[layer as usize][i] } else { self.more_waters[&(i, water)] }
     }
 
     /// The same, or `None` if there's none.
-    fn region_of(&self, swims: bool, (i, water): Spot) -> Option<usize> {
-        let region =
-            if water == 0 { self.of_chunk[usize::from(swims)].get(i) } else { self.more_waters.get(&(i, water)) };
-        region.filter(|r| **r != NONE && (swims || water == 0)).map(|r| *r as usize)
+    fn region_of(&self, layer: Layer, (i, nth): Spot) -> Option<usize> {
+        let region = match layer {
+            Layer::Caves => self.in_cave.get(&(i, nth)),
+            _ if nth == 0 => self.of_chunk[layer as usize].get(i),
+            Layer::Water => self.more_waters.get(&(i, nth)),
+            Layer::Land => None,
+        };
+        region.filter(|r| **r != NONE).map(|r| *r as usize)
     }
 
     /// Those that fly get to all land in the squares beside theirs, and in their own.
     fn find_around(&mut self) {
+        let layer = Layer::Land;
         let squares = CHUNKS / SIDE;
         let mut land = vec![Vec::new(); (squares * squares) as usize];
-        for (i, region) in self.all.iter().enumerate().filter(|(_, r)| !r.swims) {
-            land[region.square].push((i as u32, parts::wide(region.size)));
+        for (i, region) in self.all.iter().enumerate().filter(|(_, r)| r.layer == layer) {
+            land[region.square].push((i as u32, parts::wide(region.out())));
         }
-        for (i, region) in self.all.iter_mut().enumerate().filter(|(_, r)| !r.swims) {
+        for (i, region) in self.all.iter_mut().enumerate().filter(|(_, r)| r.layer == layer) {
             let (x, z) = (region.square as i32 % squares, region.square as i32 / squares);
             for (dx, dz) in [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let square = (z + dz).rem_euclid(squares) * squares + (x + dx).rem_euclid(squares);
@@ -442,9 +475,9 @@ impl Regions {
         // Where nothing was before, it has yet to grow.
         self.all.iter_mut().for_each(|r| r.has = [0.0; ALL]);
         let mut now = vec![(0, None); was.len()];
-        for swims in [false, true] {
+        for layer in [Layer::Land, Layer::Water] {
             let mut shared: HashMap<(u32, u32), u32> = HashMap::default();
-            let was_at = |i: usize, w: u8| if w == 0 { was_of[usize::from(swims)][i] } else { was_more[&(i, w)] };
+            let was_at = |i: usize, w: u8| if w == 0 { was_of[layer as usize][i] } else { was_more[&(i, w)] };
             // Most chunks are like the one before, so those are counted together.
             let mut last = ((NONE, NONE), 0);
             let mut count = |both: (u32, u32)| {
@@ -458,11 +491,12 @@ impl Regions {
                 }
             };
             for i in 0..(CHUNKS * CHUNKS) as usize {
-                let (a, b) = (was_at(i, 0), self.region_at(swims, (i, 0)));
+                let (a, b) = (was_at(i, 0), self.region_at(layer, (i, 0)));
                 if a == NONE || b == NONE {
                     continue;
                 }
-                let (before, after) = if swims { (spots(&were, true, i), spots(&self.ways, true, i)) } else { (1, 1) };
+                let waters = |ways: &Ways| if layer == Layer::Water { spots(ways, true, i) } else { 1 };
+                let (before, after) = (waters(&were), waters(&self.ways));
                 if (before, after) == (1, 1) {
                     count((a, b));
                     continue;
@@ -470,7 +504,7 @@ impl Regions {
                 for (a, b) in (0..before).flat_map(|a| (0..after).map(move |b| (a, b))) {
                     // If there are as many waters as before, they're the same ones.
                     if before != after || a == b {
-                        count((was_at(i, a), self.region_at(swims, (i, b))));
+                        count((was_at(i, a), self.region_at(layer, (i, b))));
                     }
                 }
             }
@@ -490,6 +524,11 @@ impl Regions {
                 }
             }
         }
+        for old in was.iter().filter(|r| r.layer == Layer::Caves) {
+            if let Some(cave) = old.spots.first().and_then(|spot| self.region_of(Layer::Caves, *spot)) {
+                self.all[cave].has = old.has;
+            }
+        }
         for region in &mut self.all {
             (0..FOOD).for_each(|food| region.has[food] = region.has[food].min(region.full[food]));
         }
@@ -498,7 +537,7 @@ impl Regions {
         real.into_iter().for_each(|i| self.note_loaded(i));
     }
 
-    /// The region that a chunk is part of.
+    /// The region of land or water that a chunk is part of.
     pub fn at(&mut self, pos: ChunkPos, swims: bool) -> Option<&mut Region> {
         self.all.get_mut(self.of_chunk[usize::from(swims)][index(pos.x, pos.z)] as usize)
     }
@@ -530,7 +569,9 @@ impl Regions {
 
     /// Let that step pass. What real animals did since it was begun counts too.
     pub(crate) fn pass_step(&mut self, Passed { time, more, burns }: &Passed) {
-        for ((region, more), burns) in self.all.iter_mut().zip(more).zip(burns) {
+        let remade = std::mem::take(&mut self.remade);
+        let all = self.all.iter_mut().zip(more).zip(burns).enumerate().filter(|(i, _)| !remade.contains(i));
+        for (_, ((region, more), burns)) in all {
             region.burns = *burns;
             // Some that were eaten or left in it may have become real meanwhile.
             region.has.iter_mut().zip(more).for_each(|(has, more)| *has = (*has + more).max(0.0));
@@ -539,7 +580,7 @@ impl Regions {
         }
         let day = (time.rem_euclid(YEAR) / DAY) as usize % YEAR_DAYS;
         for (&region, here) in &mut self.loaded {
-            here.grow(self.grows[self.all[region].row()][day]);
+            here.grow(self.all[region].grows(self.grows[self.all[region].row()][day]));
         }
         self.steps += 1;
         if self.steps.is_multiple_of(STEPS) {
@@ -617,7 +658,7 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], frost: &frost::Frost, we
                         tally.lived[k] += count;
                         tally.burnt[k] += count * f64::from(cold);
                     }
-                    region.pass(grows[region.row()][day], winter, tally);
+                    region.pass(region.grows(grows[region.row()][day]), winter, tally);
                     frost.pass(region.row(), weather.time, &mut region.has[..FOOD]);
                     region.freeze(outdoors, tally);
                 }
@@ -628,6 +669,9 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], frost: &frost::Frost, we
     });
     fish_from_land(all, true);
     flow(all, winter);
+    if caves::is_dusk(weather.time) {
+        caves::flow(all, winter, (weather.time / DAY) as i32);
+    }
     tallies
 }
 
@@ -685,10 +729,10 @@ fn flow(all: &mut [Region], winter: bool) {
 
 impl Region {
     /// Without anything in it.
-    fn none(swims: bool) -> Self {
+    fn none(layer: Layer) -> Self {
         Self {
             square: 0,
-            swims,
+            layer,
             size: 0,
             full: [0.0; FOOD],
             has: [0.0; ALL],
@@ -696,6 +740,8 @@ impl Region {
             beside: Vec::new(),
             around: Vec::new(),
             waters: Vec::new(),
+            spots: Arc::default(),
+            door: None,
             real: 0,
             burns: [1.0; KINDS.len()],
             room: [0.0; KINDS.len()],
@@ -704,7 +750,7 @@ impl Region {
 
     /// Whether a kind can live here.
     fn suits(&self, kind: usize) -> bool {
-        (KINDS[kind].goes == Goes::Swims) == self.swims
+        layer_of(kind) == self.layer
     }
 
     /// Whether any of a kind live here. Less than one is none.
@@ -719,11 +765,16 @@ impl Region {
 
     /// Who leaves for better regions in a step, as where from, where to, what and how many, given how good all are.
     fn leave(&self, from: usize, good: &[[f32; KINDS.len()]], winter: bool, go: &mut Vec<(usize, usize, usize, f32)>) {
+        // From cave to cave they go by another rule.
+        if self.layer == Layer::Caves {
+            return;
+        }
         for (k, kind) in KINDS.iter().enumerate() {
             if kind.flows == 0.0 || !self.suits(k) || self.count(k) <= 0.0 || hibernates(k, winter) {
                 continue;
             }
-            let share = |(to, long): (u32, u32)| leaves(k, long, self.out(), good[to as usize][k] - good[from][k]);
+            let share =
+                |(to, long): (u32, u32)| leaves(k, long, self.spread() as u32, good[to as usize][k] - good[from][k]);
             // No more leave than there are.
             let most = self.ways(k).iter().map(|b| share(*b)).sum::<f32>().max(1.0);
             let leave = |b: &(u32, u32)| (from, b.0 as usize, FOOD + k, self.count(k) * share(*b) / most);
@@ -765,7 +816,7 @@ impl Region {
     fn settle(&mut self, grows: f32) {
         for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| !herds::is_in_herds(*k)) {
             if self.suits(k) {
-                let count = kind.starts * self.size as f32 * self.thrives(k, grows);
+                let count = kind.starts * self.wide() * self.thrives(k, grows);
                 self.has[FOOD + k] = if count < 1.0 { 0.0 } else { count };
             }
         }
@@ -777,7 +828,7 @@ impl Region {
         let kind = &KINDS[k];
         // Hunters live where their prey does.
         let prey = kind.hunts.iter().map(|h| self.thrives(h.0, grows)).fold(0.0, f32::max);
-        let there = |food: Food| self.full[food as usize] / self.size as f32;
+        let there = |food: Food| self.full[food as usize] / self.wide();
         let finds: f32 = kind.eats.iter().map(|(food, well)| well * there(*food)).sum();
         // How many times what it needs it finds when nothing is eaten.
         let times = kind.keeps * finds / (kind.kcal * kind.dies);
@@ -798,9 +849,19 @@ impl Region {
         self.size.saturating_sub(self.real)
     }
 
+    /// How well things grow here where they grow this well outdoors: as well all year in caves.
+    fn grows(&self, outdoors: f32) -> f32 {
+        if self.layer == Layer::Caves { 1.0 } else { outdoors }
+    }
+
+    /// How many chunks all of it would fill, before any of it is loaded. In caves, only their floor counts.
+    fn wide(&self) -> f32 {
+        if self.layer == Layer::Caves { self.floor().max(f32::MIN_POSITIVE) } else { self.size as f32 }
+    }
+
     /// Over how many chunks what's in it is.
     fn spread(&self) -> f32 {
-        self.out().max(1) as f32
+        if self.layer == Layer::Caves { self.wide() } else { self.out().max(1) as f32 }
     }
 
     /// How much one of a kind finds to eat in a day here, in kcal.
@@ -924,24 +985,30 @@ fn growing(warmer: f32) -> [f32; YEAR_DAYS] {
     })
 }
 
-/// Good land everywhere, without animals. Tests share it, as it takes a while to split into regions.
+/// The chunks of two caves under the first square of `GOOD_LAND`.
 #[cfg(test)]
-pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> =
-    std::sync::LazyLock::new(|| Regions::of(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize]));
+const CAVES: [[usize; 3]; 2] = [[2, 3, 4], [8, 9, 10]];
+
+/// Good land everywhere, with two caves, without animals. Tests share it, as it takes a while to split into regions.
+#[cfg(test)]
+pub(crate) static GOOD_LAND: std::sync::LazyLock<Regions> = std::sync::LazyLock::new(|| {
+    let fits = vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize];
+    Regions::with_caves(Ways::all_land(), fits, CAVES.map(|cave| cave.to_vec()).to_vec())
+});
 
 #[cfg(test)]
 mod tests {
-    use super::kinds::{BEAR, CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, WOLF};
+    use super::kinds::{BAT, BEAR, BEETLE, CHIPMUNK, DEER, EAGLE, HARE, OWL, PERCH, RAT, SALAMANDER, WOLF};
     use super::*;
 
     const GRASS: usize = Food::Grass as usize;
 
     /// Good land for all, without any animals.
-    fn region(swims: bool) -> Region {
-        let full = std::array::from_fn(|food| if FOODS[food].2 == swims { most(food) * 400.0 } else { 0.0 });
+    fn region(layer: Layer) -> Region {
+        let full = std::array::from_fn(|food| if Food::ALL[food].layer() == layer { most(food) * 400.0 } else { 0.0 });
         let mut has = [0.0; ALL];
         has[..FOOD].copy_from_slice(&full);
-        Region { size: 400, full, has, ..Region::none(swims) }
+        Region { size: 400, full, has, ..Region::none(layer) }
     }
 
     #[test]
@@ -954,7 +1021,7 @@ mod tests {
 
     #[test]
     fn some_of_the_calories_eaten_become_animals() {
-        let mut here = region(false);
+        let mut here = region(Layer::Land);
         here.set_count(DEER, 50.0);
         here.set_count(WOLF, 5.0);
         let before = here.has;
@@ -968,7 +1035,7 @@ mod tests {
 
     #[test]
     fn only_those_without_shelter_freeze_far_away() {
-        let mut here = region(false);
+        let mut here = region(Layer::Land);
         [DEER, HARE, WOLF].into_iter().for_each(|kind| here.set_count(kind, 100.0));
         let mut tally = Tally::none();
         here.freeze(-20.0, &mut tally);
@@ -982,7 +1049,7 @@ mod tests {
     #[test]
     fn far_away_they_need_more_food_in_the_cold_too() {
         let day = |burns: f32, food: f32| {
-            let mut here = region(false);
+            let mut here = region(Layer::Land);
             here.burns = [burns; KINDS.len()];
             here.set_count(DEER, 50.0);
             here.has[..FOOD].iter_mut().for_each(|has| *has *= food);
@@ -998,7 +1065,7 @@ mod tests {
 
     #[test]
     fn what_became_of_animals_adds_up() {
-        let mut here = region(false);
+        let mut here = region(Layer::Land);
         here.set_count(HARE, 200.0);
         here.set_count(WOLF, 5.0);
         let twigs = here.has[Food::Twigs as usize];
@@ -1014,7 +1081,7 @@ mod tests {
     #[test]
     fn in_winter_bears_and_chipmunks_only_slowly_die_off() {
         for (kind, hunter, uses) in [(BEAR, WOLF, 0.32), (CHIPMUNK, OWL, 0.06)] {
-            let mut here = region(false);
+            let mut here = region(Layer::Land);
             here.burns = std::array::from_fn(|k| burns(k, 10.0, true));
             here.set_count(kind, 1000.0);
             here.set_count(hunter, 5.0);
@@ -1043,7 +1110,7 @@ mod tests {
     fn those_that_hibernate_dont_go_elsewhere() {
         for (winter, goes) in [(false, true), (true, false)] {
             let mut world = Regions::empty(Ways::all_land(), Vec::new());
-            let (mut bare, mut rich) = (region(false), region(false));
+            let (mut bare, mut rich) = (region(Layer::Land), region(Layer::Land));
             bare.has[..FOOD].fill(0.0);
             bare.set_count(BEAR, 50.0);
             (bare.beside, rich.beside) = (vec![(1, 20)], vec![(0, 20)]);
@@ -1056,7 +1123,7 @@ mod tests {
     #[test]
     fn a_new_world_has_animals_only_where_enough_grows_for_them() {
         let start = |food: f32, grows: f32| {
-            let mut here = region(false);
+            let mut here = region(Layer::Land);
             here.full.iter_mut().for_each(|full| *full *= food);
             here.settle(grows);
             [HARE, WOLF].map(|k| here.count(k))
@@ -1070,7 +1137,7 @@ mod tests {
 
     #[test]
     fn however_much_there_is_to_eat_animals_only_grow_so_fast() {
-        let mut here = region(false);
+        let mut here = region(Layer::Land);
         here.set_count(DEER, 2.0);
         here.has[GRASS] *= 100.0;
         let food = here.has[GRASS];
@@ -1086,7 +1153,7 @@ mod tests {
     #[test]
     fn those_that_eat_the_same_leave_less_for_each_other() {
         let deer = |hares: f32| {
-            let mut here = region(false);
+            let mut here = region(Layer::Land);
             here.set_count(DEER, 20.0);
             here.set_count(HARE, hares);
             (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(0.5, false, &mut Tally::none()));
@@ -1097,7 +1164,7 @@ mod tests {
 
     #[test]
     fn less_than_one_animal_never_becomes_more() {
-        let mut here = region(true);
+        let mut here = region(Layer::Water);
         here.set_count(PERCH, 0.9);
         (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(1.0, false, &mut Tally::none()));
         assert!(here.count(PERCH) < 0.9);
@@ -1109,7 +1176,7 @@ mod tests {
     #[test]
     fn animals_go_where_its_better_for_them_even_if_none_are_there() {
         let mut world = Regions::empty(Ways::all_land(), Vec::new());
-        let (mut bare, mut rich) = (region(false), region(false));
+        let (mut bare, mut rich) = (region(Layer::Land), region(Layer::Land));
         bare.has[Food::Twigs as usize] *= 0.1;
         bare.set_count(HARE, 50.0);
         (bare.beside, rich.beside) = (vec![(1, 20)], vec![(0, 20)]);
@@ -1120,6 +1187,56 @@ mod tests {
         // Nobody goes back to where it's worse.
         flow(&mut world.all, false);
         assert!(world.all[1].count(HARE) > there);
+    }
+
+    #[test]
+    fn each_cave_has_its_own_animals_and_food_and_only_bats_get_to_another() {
+        let mut world = GOOD_LAND.clone();
+        let [here, there] = [CAVES[0][0], CAVES[1][0]].map(|i| world.region_of(Layer::Caves, (i, 0)).unwrap());
+        assert!(here != there && square_of(CAVES[0][0]) == square_of(CAVES[1][0]));
+        let fungi = Food::Fungi as usize;
+        // Too many for what grows in there.
+        [BEETLE, SALAMANDER, CAVE_SPIDER, BAT].iter().for_each(|k| world.all[here].set_count(*k, 3000.0));
+        world.pass();
+        assert!([BEETLE, SALAMANDER, CAVE_SPIDER].iter().all(|k| world.all[there].count(*k) == 0.0));
+        assert!(world.all[there].count(BAT) > 0.0);
+        let left = |region: usize| world.all[region].has[fungi] / world.all[region].full[fungi];
+        assert!(left(here) < 0.8 && left(there) == 1.0, "{} {}", left(here), left(there));
+    }
+
+    #[test]
+    fn those_in_a_cave_are_in_the_same_one_after_it_was_loaded_and_when_land_changes() {
+        let mut world = GOOD_LAND.clone();
+        let count = |world: &Regions| {
+            CAVES.map(|cave| world.all[world.region_of(Layer::Caves, (cave[0], 0)).unwrap()].count(BEETLE))
+        };
+        let here = world.region_of(Layer::Caves, (CAVES[0][0], 0)).unwrap();
+        world.all[here].set_count(BEETLE, 30.0);
+        let square: Vec<_> = (0..SIDE).flat_map(|x| (0..SIDE).map(move |z| ChunkPos { x, z })).collect();
+        let heads: Vec<_> = square.iter().flat_map(|pos| world.load(*pos, |_| true)).collect();
+        let is_in = |head: &real::Head| {
+            let pos = ChunkPos::of_block(head.at.x.floor() as i32, head.at.z.floor() as i32);
+            CAVES[0].contains(&index(pos.x, pos.z))
+        };
+        assert!(heads.len() == 30 && heads.iter().all(is_in));
+        square.iter().for_each(|pos| world.unload(*pos, []));
+        heads.into_iter().for_each(|head| world.leave(head));
+        assert_eq!(count(&world), [30.0, 0.0]);
+        let mut ways = Ways::all_land();
+        (0..CHUNKS).for_each(|x| ways.set(ChunkPos { x, z: 5 }, true, true));
+        world.change(ways);
+        assert_eq!(count(&world), [30.0, 0.0]);
+    }
+
+    #[test]
+    fn the_smaller_of_two_caves_has_the_chunks_that_both_reach() {
+        let caves = vec![vec![1, 2, 3], vec![3]];
+        let mut world = Regions::with_caves(Ways::all_land(), vec![[1.0; FOOD]; (CHUNKS * CHUNKS) as usize], caves);
+        let size = |i: usize| world.all[world.region_of(Layer::Caves, (i, 0)).unwrap()].size;
+        assert_eq!([1, 2, 3].map(size), [2, 2, 1]);
+        world.fill_nests([(1, 3), (2, 4)].iter());
+        let spiders = |i: usize| world.all[world.region_of(Layer::Caves, (i, 0)).unwrap()].count(CAVE_SPIDER);
+        assert_eq!([1, 3].map(spiders), [7.0, 0.0]);
     }
 
     #[test]

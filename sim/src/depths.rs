@@ -9,6 +9,7 @@ use crate::animals::Random;
 use crate::areas::{self, Area};
 use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
+use crate::dark;
 use crate::generate::{ground, under_bridge};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{mix, noise_in, noise_over, place_hash, place_hash01, smoothstep};
@@ -105,8 +106,6 @@ pub struct SpiderNest {
     pub spiders: u32,
 }
 
-impl SpiderNest {}
-
 /// A deep cave system.
 pub struct System {
     /// Where to stand in front of it.
@@ -185,17 +184,10 @@ impl System {
         })
     }
 
-    /// All its floors in a square, but for that of the cave that it starts in.
-    pub(crate) fn floors(&self, seed: u32, x: i32, z: i32, width: i32) -> Vec<caves::Floor> {
-        let columns = (x..x + width).flat_map(|x| (z..z + width).map(move |z| (x, z)));
-        let spans = columns.filter_map(|at| Some((at, self.hollows.get(&at)?)));
-        let all = spans.flat_map(|(at, spans)| spans.iter().map(move |&span| (at, span)));
-        all.filter(|&(at, span)| self.filled(seed, at, span).is_bare())
-            .map(|((x, z), [y, _])| {
-                let fungi = self.floor_on(seed, (x, z), y).1 == Some(Block::CaveFungus);
-                caves::Floor { at: IVec3::new(x, y, z), fungi }
-            })
-            .collect()
+    /// What's dark of it, by column: all of it, as it starts far in.
+    pub(crate) fn dark(&self) -> impl Iterator<Item = ((i32, i32), dark::Span)> {
+        let spans = self.hollows.iter().flat_map(|(at, spans)| spans.iter().map(move |span| (*at, *span)));
+        spans.map(|(at, span)| (at, dark::Span::of(at, span, false)))
     }
 
     /// The webs and eggs in a column that's hollow from `low` to `high`, with rock under and over that. There are none where
@@ -258,13 +250,9 @@ impl System {
     /// What a floor that's this high is made of, and what's on it: not the same on every level.
     fn floor_on(&self, seed: u32, (x, z): (i32, i32), floor: i32) -> (Block, Option<Block>) {
         let area = areas::at(seed, x, z);
-        let (ground, lying) = caves::floor(seed ^ (floor as u32 / 8) << 8, x, z, area == Area::Fungi);
-        match area {
-            // It's too cold for fungi.
-            Area::Ice => (ground, lying.filter(|&b| b != Block::CaveFungus)),
-            Area::Fallen => (Block::Gravel, lying),
-            _ => (ground, lying),
-        }
+        let (ground, lying) = caves::floor(seed ^ (floor as u32 / 8) << 8, x, z, area == Area::Muddy);
+        let bears = dark::bears_fungus(seed, IVec3::new(x, floor, z));
+        (if area == Area::Fallen { Block::Gravel } else { ground }, if bears { Some(Block::CaveFungus) } else { lying })
     }
 }
 
@@ -280,11 +268,7 @@ pub fn near(seed: u32, x: i32, z: i32, width: i32) -> Vec<Arc<System>> {
     let cells = |v: i32| (v - REACH).div_euclid(caves::CELL)..=(v + width + REACH).div_euclid(caves::CELL);
     let mut systems = Vec::new();
     for (cx, cz) in cells(x).flat_map(|cx| cells(z).map(move |cz| (cx, cz))) {
-        if luck(seed, cx, cz) < RARE
-            && let Some(system) = in_cell(seed, cx, cz)
-        {
-            systems.push(system);
-        }
+        systems.extend(starting_in(seed, cx, cz));
     }
     systems
 }
@@ -300,6 +284,11 @@ fn is_crowded(seed: u32, cell_x: i32, cell_z: i32) -> bool {
     let around = (-far..=far).flat_map(|dx| (-far..=far).map(move |dz| (cell_x + dx, cell_z + dz)));
     let here = luck(seed, cell_x, cell_z);
     around.filter(|&(x, z)| luck(seed, x, z) < here).any(|(x, z)| caves::find(seed, x, z).is_some())
+}
+
+/// The one that starts in the cave in a cell, if it goes on.
+pub(crate) fn starting_in(seed: u32, cell_x: i32, cell_z: i32) -> Option<Arc<System>> {
+    if luck(seed, cell_x, cell_z) < RARE { in_cell(seed, cell_x, cell_z) } else { None }
 }
 
 /// The one that starts in a cell, if there is one. Finding out takes a while, so all threads share it.

@@ -102,6 +102,8 @@ pub struct World {
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
     pub(crate) told_current: Vec3,
+    /// What's dark in loaded chunks.
+    pub(crate) dark: crate::dark::Known,
     /// How bright northern lights are, as a server told: see `climate::aurora`.
     pub(crate) told_aurora: f32,
     /// What a server told of the land that `land` is yet to learn.
@@ -136,6 +138,8 @@ const _: fn(World) = |world| {
         told_aurora: _,
         skies: _,
         cover: _,
+        // Worked out anew from the chunks.
+        dark: _,
         // The client's own.
         land_news: _,
         // Not at all.
@@ -292,6 +296,7 @@ impl World {
             animal_beds: PlaceSet::default(),
             forage: Forage::default(),
             told_current: Vec3::ZERO,
+            dark: Default::default(),
             told_aurora: 0.0,
             land_news: LandNews::default(),
             start: START,

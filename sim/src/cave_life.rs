@@ -1,11 +1,18 @@
-//! What lives in caves, besides spiders. Fungi grow on the floors all year, from nothing. Giant beetles eat them, and bats
-//! eat the gnats that live on them; and salamanders eat both. Spiders eat all of these: see `spiders`. How many there are is up to `ecology`, as for others.
+//! What lives in caves: in any dark hole, see `dark`. Giant beetles eat the fungi there, bats eat gnats, and salamanders eat
+//! both. Spiders eat all of these: see `spiders`. How many there are is up to `ecology`, as for others.
+//!
+//! They only come out at dusk, when some leave for another cave: see `regions::caves`. The sun hurts them, so by day whoever is
+//! outside heads for the nearest dark.
 
 use crate::animals::{Animal, BACK_OFF, Kind, Quarry, Random};
 use crate::body::GAP;
 use crate::ecology::would_hunt;
 use crate::hands::march;
+use crate::paths::{Aim, Through};
+use crate::places::PlaceSet;
 use crate::senses::Creature;
+use crate::sun::{beam, sun};
+use crate::torus::off;
 use crate::{Block, Point, Sim, TICK, World};
 use glam::{IVec3, Vec2, Vec3};
 use std::f32::consts::TAU;
@@ -28,12 +35,17 @@ const RESTS: (f32, f32) = (60.0, 240.0);
 const STRUGGLES: f32 = 60.0;
 /// Seconds until one that found no way looks again.
 const LOOKS_AGAIN: f32 = 2.0;
-/// How far from where it was it may turn up, in blocks.
-const ABOUT: i32 = 3;
+/// By how many degrees the sun has to warm one to kill it in a second.
+const SCORCHES: f32 = 600.0;
+/// How fast those that walk leave, in blocks per second.
+const STROLLS: f32 = 1.5;
+/// How far off they know of somewhere dark, and of a way out, in blocks.
+const KNOWS: i32 = 32;
+/// How far ahead a spider goes at a time on its way to another cave.
+const ONWARD: f32 = 12.0;
 
 impl Kind {
-    /// Those that never leave caves, but for spiders, which have their nests.
-    pub(crate) const IN_CAVES: [Kind; 3] = [Kind::Bat, Kind::Beetle, Kind::Salamander];
+    pub(crate) const IN_CAVES: [Kind; 4] = [Kind::Bat, Kind::Beetle, Kind::Salamander, Kind::CaveSpider];
 
     pub(crate) fn lives_in_caves(self) -> bool {
         Self::IN_CAVES.contains(&self)
@@ -91,7 +103,77 @@ impl World {
     }
 }
 
+/// How much of its health one that lives in caves loses in a second if the sun warms it by so many degrees.
+fn scorches(warmer: f32) -> f32 {
+    warmer / SCORCHES
+}
+
 impl Sim {
+    /// The sun hurts what lives in caves, for a second.
+    pub(crate) fn scorch(&self, animal: &mut Animal) {
+        if animal.kind.lives_in_caves() {
+            let warmer = self.world.sun_on_body(&self.weather(), animal.middle());
+            animal.health -= animal.life.health(animal.kind) * scorches(warmer);
+        }
+    }
+
+    pub(crate) fn is_sunny(&self) -> bool {
+        beam(sun(self.time)) > 0.0
+    }
+
+    /// Where one that lives in caves wants to get now, if it isn't to stay where it is: into the dark by day, and out of it if
+    /// it's leaving for another cave.
+    fn wants_in_or_out(&self, animal: &Animal) -> Option<PlaceSet<IVec3>> {
+        let (sunny, here) = (self.is_sunny(), animal.middle().floor().as_ivec3());
+        if !sunny && animal.bound.is_none() || self.world.is_in_a_hole(here) == sunny {
+            return None;
+        }
+        Some(self.world.dark_near(here, KNOWS, !sunny)).filter(|to| !to.is_empty())
+    }
+
+    /// The same for those that walk: how it moves, if it does that.
+    fn go_in_or_out(&self, animal: &mut Animal) -> Option<Vec3> {
+        if animal.fear > 0.0 {
+            return None;
+        }
+        // Looking for that takes a while.
+        if !animal.is_under_way(Aim::Dark) && !animal.looks_again(Aim::Dark, self.ticks) {
+            return None;
+        }
+        let to = self.wants_in_or_out(animal)?;
+        let goes = self.finds_way(animal, Aim::Dark, (Through::Nothing, true), || to) == Some(true);
+        let speed = if self.is_sunny() { animal.speed() } else { STROLLS };
+        goes.then(|| animal.walk(&self.world, speed))
+    }
+
+    /// The same for a bat. Outside, it flies from tree to tree on its way to another cave. Returns whether it set off.
+    fn fly_in_or_out(&mut self, bat: &mut Animal) -> bool {
+        if bat.until_turn > 0.0 || !self.is_sunny() && bat.bound.is_none() {
+            return false;
+        }
+        if let Some(to) = self.wants_in_or_out(bat) {
+            let far = |p: &IVec3| off(*p, bat.pos.floor().as_ivec3()).as_vec3().length();
+            let nearest = to.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)));
+            let cell = nearest.map(|p| self.world.ceiling(p).unwrap_or(p));
+            return cell.is_some_and(|cell| self.fly_to(bat, bat.hung_in(cell), HANGS.0, true));
+        }
+        let is_out = !self.world.is_in_a_hole(bat.middle().floor().as_ivec3());
+        is_out && !self.is_sunny() && (self.take_off(bat, None, true) || self.take_off(bat, None, false))
+    }
+
+    /// The same for a spider: the cell it crawls to.
+    pub(crate) fn crawls_in_or_out(&self, spider: &Animal) -> Option<IVec3> {
+        let here = spider.middle().floor().as_ivec3();
+        if let Some(to) = self.wants_in_or_out(spider) {
+            let far = |p: &IVec3| off(*p, here).as_vec3().length();
+            return to.iter().copied().min_by(|a, b| far(a).total_cmp(&far(b)));
+        }
+        let to = spider.bound.filter(|_| !self.is_sunny() && !self.world.is_in_a_hole(here))?;
+        let on = (to - spider.pos.xz()).clamp_length_max(ONWARD);
+        let at = self.world.place_to_stand(spider.pos + Vec3::new(on.x, 0.0, on.y))?;
+        Some(at.floor().as_ivec3())
+    }
+
     /// It hangs from the ceiling, by day for long and at night only now and then, and flies off from whoever comes near.
     pub(crate) fn tick_bat(&mut self, bat: &mut Animal, threats: &[Creature]) {
         let was_webbed = self.world.is_webbed(&bat.body());
@@ -123,6 +205,9 @@ impl Sim {
         let looks = danger.is_some() || restless;
         // After it found none, it waits.
         bat.until_turn -= TICK;
+        if danger.is_none() && self.fly_in_or_out(bat) {
+            return;
+        }
         if looks && bat.until_turn <= 0.0 {
             let random = &mut self.animals.random;
             let perch = self.world.perch(bat.middle(), danger, random);
@@ -151,6 +236,10 @@ impl Sim {
             return self.fight(beetle, foe, None, &[]);
         }
         beetle.fear = 0.0;
+        if let Some(wanted) = self.go_in_or_out(beetle) {
+            beetle.step(&self.world, wanted, beetle.hops);
+            return None;
+        }
         self.tick_prey(beetle, &[]);
         None
     }
@@ -182,18 +271,22 @@ impl Sim {
                 return bitten;
             }
         }
+        if is_calm && let Some(wanted) = self.go_in_or_out(salamander) {
+            salamander.step(&self.world, wanted, salamander.hops);
+            return None;
+        }
         self.tick_prey(salamander, threats);
         None
     }
 
-    /// One that lives in a cave near the players, if that's loaded, and none of them would see it turn up.
-    pub(crate) fn cave_comes(&mut self, like: &Animal) -> Option<Animal> {
-        let (x, z) = (like.pos.x.floor() as i32 - ABOUT, like.pos.z.floor() as i32 - ABOUT);
-        let floors = self.world.land.terrain.cave_floors(x, z, 2 * ABOUT + 1);
+    /// One that comes to the dark floor of a cave, if none of the players would see it turn up.
+    pub(crate) fn cave_comes(&mut self, like: &Animal, floor: IVec3) -> Option<Animal> {
+        if like.kind == Kind::CaveSpider {
+            return self.spider_comes(like, floor);
+        }
         let random = &mut self.animals.random;
-        let floor = floors.get((random.next() * floors.len() as f32) as usize)?.at;
         let yaw = random.between(0.0, TAU);
-        // It may have been filled in, or dug away.
+        // It may have been filled in, or dug away, since someone looked.
         let is_open = !self.world.stops_birds(floor) && self.world.stops_birds(floor - IVec3::Y);
         let cell = if like.kind == Kind::Bat { self.world.ceiling(floor + IVec3::Y)? } else { floor };
         let mut new = Animal::at(like.kind, cell.as_vec3() + Vec3::new(0.5, 0.0, 0.5));

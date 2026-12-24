@@ -8,6 +8,8 @@ A kind breaks even where how well it eats, times how much there is per chunk, is
 `keeps`, and more in the cold: see `BURNS`. So how well it eats comes from how little there may be for it to break even, and how much grows comes from how many
 animals should live on it. Only for food that isn't really there, though: of grass, twigs, bark, berries and fungi, there's
 as much as the plants are worth that world generation puts there, see `sim/src/regions/lie.rs`.
+
+In caves, a chunk is 256 blocks of dark floor, however many chunks those are in.
 """
 import re
 from pathlib import Path
@@ -18,12 +20,14 @@ FILE = Path(__file__).parent.parent / "sim/src/regions/kinds.rs"
 AT_MOST = 256 * 8 / 13
 # How well things grow over a year, where they do best.
 SUMMER = 0.7
+# In caves, it's as warm all year.
+BELOW = {"Fungi", "Gnats"}
 
-# How well each food grows on good land, of how well it does where it's best. For what's in caves, how many there are.
+# How well each food grows on good land, of how well it does where it's best. All caves are as good.
 GOOD = {
     "Grass": 0.3, "Twigs": 0.4, "Bark": 0.15, "ShorePlants": 0.4, "Buds": 0.4, "Berries": 0.2, "Honey": 0.2,
     "Nuts": 0.4, "Acorns": 0.4, "SmallSeeds": 0.3, "Worms": 0.4, "Caterpillars": 0.4, "Flies": 0.65, "Roots": 0.4,
-    "Fungi": 0.0075, "Gnats": 0.0075, "WaterLife": 1, "Shrimp": 1,
+    "Fungi": 1, "Gnats": 1, "WaterLife": 1, "Shrimp": 1,
 }
 
 # How much of what those that eat it would need it feeds, for food that's poorer than that. They find it just as easily.
@@ -101,22 +105,22 @@ KINDS = [
     dict(name="salmon", goes="Swims", kcal=8000, keeps=0.5, dies=0.04, grows=0.05, flows=6,
          starts=0.4, supports=0.295,
          eats={"Shrimp": 1}),
-    dict(name="bat", goes="Flies", kcal=12, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=8.5, supports=0.12,
+    dict(name="bat", goes="Flies", kcal=40, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+         starts=4, supports=6,
          eats={"Gnats": 1}),
-    dict(name="beetle", goes="Walks", kcal=30, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
-         starts=14.0, supports=0.15,
+    dict(name="beetle", goes="Walks", kcal=300, keeps=0.5, dies=0.06, grows=0.07, flows=1.5,
+         starts=4, supports=6,
          eats={"Fungi": 1}),
-    dict(name="salamander", goes="Walks", kcal=60, keeps=0.4, dies=0.02, grows=0.05, flows=1.5,
-         starts=4.6,
-         hunts={"beetle": (1, 0.05), "bat": (0.05, 0.04)}),
-    dict(name="cave spider", goes="Walks", kcal=100, keeps=0.4, dies=0.01, grows=0.05, flows=1.5,
-         starts=2.2,
-         hunts={"beetle": (0.25, 0.05), "bat": (0.75, 0.03), "salamander": (0.05, 0.01)}),
+    dict(name="salamander", goes="Walks", kcal=600, keeps=0.4, dies=0.02, grows=0.05, flows=1.5,
+         starts=0.5,
+         hunts={"beetle": (1, 2), "bat": (0.05, 2)}),
+    dict(name="cave spider", goes="Walks", kcal=1000, keeps=0.4, dies=0.01, grows=0.05, flows=1.5,
+         starts=0.3,
+         hunts={"beetle": (0.8, 2), "bat": (0.15, 2), "salamander": (0.1, 0.4)}),
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Fungi": 8.2}
+COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Bark": 85.0, "Berries": 17.0, "Fungi": 17.5}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and
@@ -145,8 +149,9 @@ def grows():
         for food, part in kind.get("eats", {}).items():
             if food in COUNTED:
                 continue
+            warm = 1 if food in BELOW else SUMMER
             left = 1 - kind.get("scarce", SCARCE)
-            most[food] += part * kind["supports"] * needs(kind) / (256 / 13 * GOOD[food] * SUMMER * left)
+            most[food] += part * kind["supports"] * needs(kind) / (256 / 13 * GOOD[food] * warm * left)
     return {food: COUNTED.get(food, short(kcal)) for food, kcal in most.items()}
 
 

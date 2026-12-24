@@ -1,6 +1,6 @@
 //! What becomes of all animals over the years without players, as tables, and what happens to a lake that's fished empty.
 
-use super::kinds::{DEER, PERCH};
+use super::kinds::{DEER, Layer, PERCH};
 use super::lie::Survey;
 use super::{BAND, BANDS, FOOD, FOODS, GROWS_BACK, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, index};
 use crate::Land;
@@ -212,7 +212,7 @@ fn write_land(folder: &Path, world: &Regions) -> Result<()> {
         for (all, full) in grown[region.row() / BAND].iter_mut().zip(region.full) {
             *all += f64::from(full / GROWS_BACK * summer);
         }
-        if !region.swims {
+        if region.layer == Layer::Land {
             land[region.square] += region.size;
         }
     }

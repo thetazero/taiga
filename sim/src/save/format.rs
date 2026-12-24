@@ -296,6 +296,7 @@ saved! {
     SavedRegion {
         chunk: u32,
         swims: bool,
+        cave: bool,
         food: Vec<f32>,
         animals: Vec<f32>,
         loaded: Vec<f32>,

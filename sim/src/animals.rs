@@ -1269,11 +1269,11 @@ impl Animal {
         let gait = self.gait();
         // Of water, those that don't mind it have seen to that.
         let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
-        let in_cave = self.kind.lives_in_caves();
+        let stays_in = self.kind.lives_in_caves() && self.bound.is_none();
         self.pick(world, &gait, Aim::Anywhere, ticks + STROLL_TICKS, |p, way| {
             let to = (paths::center(p) - from).with_y(0.0);
             let wet = dreads && world.at(p).is_some_and(Block::is_water);
-            let outside = in_cave && world.sees_sky(p);
+            let outside = stays_in && world.sees_sky(p);
             -to.distance(ahead * far) - 0.3 * way - if wet || outside { 20.0 } else { 0.0 }
         });
         if let Some(end) = self.route.as_ref().and_then(Route::end) {
