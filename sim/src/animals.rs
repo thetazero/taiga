@@ -1382,6 +1382,7 @@ pub struct Animals {
     /// Whether there are others than these, and they live as populations.
     pub spawning: bool,
     pub ecology: Ecology,
+    pub(crate) beds_for_young: crate::beds::Search,
     pub burrows: Burrows,
     /// Geese that fly high up.
     pub flocks: Vec<Flock>,
@@ -1412,6 +1413,7 @@ impl Animals {
             aside: Vec::new(),
             spawning: true,
             ecology: Ecology::on(land),
+            beds_for_young: Default::default(),
             burrows: Burrows::default(),
             flocks: Vec::new(),
             tags: 0,
@@ -1631,6 +1633,7 @@ impl Sim {
         self.tick_burrows();
         self.tick_nests();
         self.animals.looks.set(0);
+        self.look_for_young();
         self.claim_beds();
         self.gather_herds();
         self.move_herds_on();
@@ -2593,12 +2596,12 @@ impl Sim {
     pub(crate) fn tick_populations(&mut self) {
         let crowd = self.whereabouts();
         if self.animals.ecology.is_due(self.time) && !self.animals.are_aside() {
+            let beds = self.take_beds_for_young();
             let is_hunted = |p: &Someone| self.hunted_at(p.player.pos);
             let hunted = Crowd(self.those_up().filter(is_hunted).map(|p| p.player.pos.xz()).collect());
             let chunks = &self.world.chunks;
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let left = |p: Flat, kind: Kind| self.populations.left(p, kind);
-            let beds = self.beds_for_young();
             let around = Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, beds: &beds };
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);

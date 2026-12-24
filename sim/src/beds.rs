@@ -1,7 +1,10 @@
 //! Beds of tame animals, which players make: small ones for geese, and large ones, two blocks long, for deer. A tame
 //! animal claims the nearest free one that it gets to, and has it for as long as both are there. By day it goes where it
 //! likes. When the sun is down, or when it's too cold outside for it, it comes home and lies down in it, unless it's too
-//! hungry to sleep. Only if there's another that's free near them do they have young, which have that then. Until it's late, it still gets up to eat, or for someone who holds out food.
+//! hungry to sleep. Until it's late, it still gets up to eat, or for someone who holds out food.
+//!
+//! Only if there's another that's free near them do they have young, which have that then. Those that may have some look for
+//! one ahead of the next step of `ecology`, one after the other, so that no tick takes long however many there are.
 //!
 //! A goose's bed is also its nest: it lays its eggs there and sits on them, as `nests` and `tame` have it. Without a bed, it
 //! makes a nest on the ground.
@@ -12,11 +15,11 @@ use crate::animals::{Animal, Kind, RESTLESS};
 use crate::block::WAYS;
 use crate::chunk::Chunk;
 use crate::ecology::STEP;
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::heading;
-use crate::nests::Egg;
+use crate::nests::{Egg, Nest};
 use crate::paths::{self, Aim, Through};
-use crate::places::{PlaceSet, same};
+use crate::places::PlaceSet;
 use crate::senses::Creature;
 use crate::young::Life;
 use crate::{Block, ChunkPos, Point, Sim, TICK_RATE, World};
@@ -26,6 +29,9 @@ use glam::{IVec3, Vec3};
 const FINDS: f32 = 48.0;
 /// Ticks between looking for one.
 const LOOKS: u32 = TICK_RATE as u32;
+/// Ticks between one that may have young and the next looking for a bed for that. `LOOKS` is no multiple of it, or it'd be
+/// the same ones that can't look for anything in that tick, as this has used that up.
+const LOOKS_FOR_YOUNG: u32 = 7;
 /// How fast it walks home, how close to the middle of its bed it lies down, and how close it stays lying, in blocks.
 const WALKS: f32 = 2.0;
 const LIES: f32 = 0.1;
@@ -49,6 +55,27 @@ impl ForYoung {
     pub fn in_nest(&self, place: Option<IVec3>) -> impl Iterator<Item = IVec3> {
         place.and_then(|p| self.nests.get(&p)).into_iter().flatten().copied()
     }
+
+    fn all(&self) -> impl Iterator<Item = IVec3> {
+        self.mothers.values().chain(self.nests.values().flatten()).copied()
+    }
+}
+
+/// Who looks for a bed for young.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Seeker {
+    /// By its `tag`.
+    Mother(u32),
+    /// By where it is.
+    Nest(IVec3),
+}
+
+/// The search for beds for young, which goes on between the steps of `ecology`.
+#[derive(Default)]
+pub(crate) struct Search {
+    found: ForYoung,
+    /// Who still looks, before anyone does again.
+    queue: Vec<Seeker>,
 }
 
 #[cfg(test)]
@@ -115,6 +142,12 @@ impl Animal {
     pub fn wants_bed(&self) -> bool {
         self.life.tame && self.bed.is_none() && !self.is_dead() && self.kind.needs_bed().is_some()
     }
+
+    /// Whether it would have a tame young now, not as an egg, if there's a bed for it. It needs one itself first. Those that
+    /// just loaded can't be told apart yet.
+    fn may_bear_tame(&self) -> bool {
+        self.tag > 0 && self.life.tame && self.bed.is_some() && self.kind.nests().is_none() && self.may_have_young()
+    }
 }
 
 impl World {
@@ -164,7 +197,7 @@ impl Sim {
             let animal = &self.animals.all[i];
             let bed = if animal.life.tame && !animal.is_dead() {
                 let has = |p: &IVec3| self.world.has_bed_for(animal.kind, *p);
-                animal.bed.filter(has).or_else(|| self.free_bed(animal, &[]))
+                animal.bed.filter(has).or_else(|| self.free_bed(animal, &ForYoung::default()))
             } else {
                 None
             };
@@ -172,55 +205,82 @@ impl Sim {
         }
     }
 
+    /// The beds that tame animals have.
+    fn had_beds(&self) -> impl Iterator<Item = IVec3> {
+        self.animals.living().filter(|a| a.life.tame).filter_map(|a| a.bed)
+    }
+
     /// The nearest bed that fits an animal, that no other has or was `promised`, and that it gets to.
-    fn free_bed(&self, animal: &Animal, promised: &[IVec3]) -> Option<IVec3> {
-        let had = || self.animals.living().filter(|a| a.life.tame).filter_map(|a| a.bed);
-        let taken = |p: IVec3| had().chain(promised.iter().copied()).any(|bed| same(bed, p));
-        let near = |p: IVec3| paths::center(p).distance(animal.pos) < FINDS;
-        let fits = |p: &IVec3| near(*p) && self.world.has_bed_for(animal.kind, *p) && !taken(*p);
-        let beds = self.world.animal_beds.iter().copied().filter(fits);
-        let beds: Vec<_> = beds.map(|p| (p, self.world.animal_bed(p).0)).collect();
+    fn free_bed(&self, animal: &Animal, promised: &ForYoung) -> Option<IVec3> {
+        let near = |p: &IVec3| paths::center(*p).distance(animal.pos) < FINDS;
+        let fits = |p: &IVec3| near(p) && self.world.has_bed_for(animal.kind, *p);
+        let mut beds: Vec<_> = self.world.animal_beds.iter().copied().filter(fits).collect();
         if beds.is_empty() {
             return None;
         }
+        let taken: PlaceSet<_> = self.had_beds().chain(promised.all()).collect();
+        beds.retain(|p| !taken.contains(p));
+        if beds.is_empty() {
+            return None;
+        }
+        let beds: Vec<_> = beds.into_iter().map(|p| (p, self.world.animal_bed(p).0)).collect();
         let cells = beds.iter().flat_map(|(_, cells)| cells.iter().copied()).collect();
         let reached = self.nearest_reached(animal, &cells)?;
         beds.into_iter().find(|(_, cells)| cells.contains(&reached)).map(|(p, _)| p)
     }
 
-    /// Look for beds for the young that tame animals would have in the next step of `ecology`, from where they are, or their
-    /// nests.
-    pub(crate) fn beds_for_young(&self) -> ForYoung {
-        let mut beds = ForYoung::default();
-        let mut promised = Vec::new();
-        // Each looks for itself, however far others did, or those that find none would keep the rest from it.
-        let looked = self.animals.looks.get();
-        let find = |animal: &Animal, promised: &[IVec3]| {
-            self.animals.looks.set(0);
-            self.free_bed(animal, promised)
-        };
-        // One without a bed takes the next for itself. Those that just loaded can't be told apart yet.
-        let bears =
-            |a: &&Animal| a.tag > 0 && a.life.tame && a.bed.is_some() && a.kind.nests().is_none() && a.may_have_young();
-        for mother in self.animals.living().filter(bears) {
-            if let Some(bed) = find(mother, &promised) {
-                promised.push(bed);
-                beds.mothers.insert(mother.tag, bed);
-            }
+    /// Now and then, the next tame animal that would have young in the next step of `ecology`, or the next nest with an egg
+    /// that would hatch then, looks for a bed for it. It counts as looking, so this has to be the first in a tick that does.
+    pub(crate) fn look_for_young(&mut self) {
+        if !self.ticks.is_multiple_of(LOOKS_FOR_YOUNG) {
+            return;
         }
-        for nest in &self.animals.ecology.nests {
-            let Some(p) = nest.place else { continue };
+        let mut search = std::mem::take(&mut self.animals.beds_for_young);
+        if search.queue.is_empty() {
+            search.queue = self.seekers(&search.found);
+        }
+        match search.queue.pop() {
+            Some(Seeker::Mother(tag)) => {
+                let mother = self.animals.living().find(|a| a.tag == tag && a.may_bear_tame());
+                if let Some(bed) = mother.and_then(|a| self.free_bed(a, &search.found)) {
+                    search.found.mothers.insert(tag, bed);
+                }
+            }
+            Some(Seeker::Nest(p)) => {
+                let mut chick = Animal::at(Kind::Goose, paths::center(p));
+                chick.life = Life::born(0, true);
+                if let Some(bed) = self.free_bed(&chick, &search.found) {
+                    search.found.nests.entry(p).or_default().push(bed);
+                }
+            }
+            None => {}
+        }
+        self.animals.beds_for_young = search;
+    }
+
+    /// Who would have young in the next step of `ecology`, and has no bed for it yet.
+    fn seekers(&self, found: &ForYoung) -> Vec<Seeker> {
+        let mothers = self.animals.living().filter(|a| a.may_bear_tame() && found.of_mother(a).is_none());
+        let lacks_beds = |nest: &Nest| {
             let hatches = |egg: &&Egg| egg.tame && Egg { warmed: egg.warmed + STEP, ..**egg }.hatches(nest.kind);
-            for _ in nest.eggs.iter().filter(hatches) {
-                let mut chick = Animal::at(nest.kind, paths::center(p));
-                chick.life = Life::born(nest.mother, true);
-                let Some(bed) = find(&chick, &promised) else { break };
-                promised.push(bed);
-                beds.nests.entry(p).or_default().push(bed);
-            }
+            nest.eggs.iter().filter(hatches).count() > found.in_nest(nest.place).count()
+        };
+        let nests = self.animals.ecology.nests.iter().filter(|n| lacks_beds(n)).filter_map(|n| n.place);
+        mothers.map(|a| Seeker::Mother(a.tag)).chain(nests.map(Seeker::Nest)).collect()
+    }
+
+    /// The beds that were found for young, for a step of `ecology`, but for those that are gone or that others have by now.
+    pub(crate) fn take_beds_for_young(&mut self) -> ForYoung {
+        let mut found = std::mem::take(&mut self.animals.beds_for_young.found);
+        if found.all().next().is_none() {
+            return found;
         }
-        self.animals.looks.set(looked);
-        beds
+        let had: PlaceSet<_> = self.had_beds().collect();
+        let mothers: HashSet<_> = self.animals.living().filter(|a| a.may_bear_tame()).map(|a| a.tag).collect();
+        let is_free = |kind: Kind, p: &IVec3| self.world.has_bed_for(kind, *p) && !had.contains(p);
+        found.mothers.retain(|tag, bed| mothers.contains(tag) && is_free(Kind::Deer, bed));
+        found.nests.values_mut().for_each(|beds| beds.retain(|bed| is_free(Kind::Goose, bed)));
+        found
     }
 
     /// Whether a tame animal that has a bed would be in it now.
@@ -272,7 +332,7 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::DAY;
-    use crate::nests::Nest;
+    use crate::places::same;
     use crate::{Item, made};
 
     const NOON: f64 = 1.5 * DAY;
@@ -312,6 +372,16 @@ mod tests {
             sim.claim_beds();
         }
         sim.animals.all.iter().map(|a| a.bed).collect()
+    }
+
+    /// The beds for young in the next step, after everyone had time to look.
+    fn found(sim: &mut Sim) -> ForYoung {
+        for _ in 0..10 * LOOKS_FOR_YOUNG {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.look_for_young();
+        }
+        sim.take_beds_for_young()
     }
 
     #[test]
@@ -425,42 +495,83 @@ mod tests {
         (deer.life.rested, deer.tag) = (100.0, 1);
         let mut other = deer.clone();
         other.tag = 2;
-        let free = |sim: &Sim| {
-            // As if others looked for much already.
-            sim.animals.looks.set(usize::MAX / 2);
-            let beds = sim.beds_for_young();
+        let free = |sim: &mut Sim| {
+            let beds = found(sim);
             sim.animals.all.iter().filter_map(|a| beds.of_mother(a)).collect::<Vec<_>>()
         };
         sim.animals.all = vec![deer];
-        assert_eq!(free(&sim), [], "it'll have that one itself");
+        assert_eq!(free(&mut sim), [], "it'll have that one itself");
         sim.animals.all[0].bed = Some(its);
-        assert_eq!(free(&sim), []);
+        assert_eq!(free(&mut sim), []);
         put_large(&mut sim, near);
-        assert_eq!(free(&sim), [near]);
+        assert_eq!(free(&mut sim), [near]);
         sim.animals.all[0].tag = 0;
-        assert_eq!(free(&sim), [], "it can't be told from others yet");
+        assert_eq!(free(&mut sim), [], "it can't be told from others yet");
         sim.animals.all[0].tag = 1;
         // Not both of them.
         other.bed = Some(p + IVec3::X * 40);
         sim.animals.all.push(other);
-        assert_eq!(free(&sim), [near]);
+        assert_eq!(free(&mut sim), [near]);
         sim.animals.all.iter_mut().for_each(|a| a.life.rested = 0.0);
-        assert_eq!(free(&sim), [], "they just had some");
+        assert_eq!(free(&mut sim), [], "they just had some");
+    }
+
+    #[test]
+    fn only_one_looks_at_a_time_and_each_in_turn() {
+        let (mut sim, p) = bare(NOON);
+        put_large(&mut sim, p);
+        let mut deer = tame(Kind::Deer, p);
+        (deer.life.rested, deer.bed) = (100.0, Some(p + IVec3::X * 40));
+        sim.animals.all = vec![deer; 5];
+        (1..).zip(&mut sim.animals.all).for_each(|(tag, a)| a.tag = tag);
+        // One bed is free, but none gets to it.
+        for d in (-2..=3).flat_map(|x| (-2..=2).map(move |z| IVec3::new(x, 0, z))) {
+            let is_wall = d.x == -2 || d.x == 3 || d.z.abs() == 2;
+            (0..4).filter(|_| is_wall).for_each(|y| sim.world.set(p + d + IVec3::Y * y, Block::Planks));
+        }
+        sim.animals.all.iter_mut().for_each(|a| a.pos = paths::center(p - IVec3::X * 5));
+        let mut turns = Vec::new();
+        for _ in 0..5 * LOOKS_FOR_YOUNG {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.look_for_young();
+            if sim.animals.looks.get() > 0 {
+                turns.push((sim.ticks, sim.animals.beds_for_young.queue.len()));
+            }
+        }
+        assert_eq!(turns, [1, 2, 3, 4, 5].map(|i| (i * LOOKS_FOR_YOUNG, 5 - i as usize)));
+    }
+
+    #[test]
+    fn a_bed_that_was_found_for_a_young_is_not_given_to_it_if_another_has_it_by_then() {
+        let (mut sim, p) = bare(NOON);
+        put_large(&mut sim, p);
+        let mut deer = tame(Kind::Deer, p);
+        deer.tag = 1;
+        (deer.life.rested, deer.bed) = (100.0, Some(p + IVec3::X * 40));
+        let mut other = deer.clone();
+        (other.tag, other.bed) = (2, None);
+        sim.animals.all = vec![deer, other];
+        for other_has in [None, Some(p)] {
+            sim.ticks = 0;
+            sim.animals.looks.set(0);
+            sim.look_for_young();
+            assert_eq!(sim.animals.beds_for_young.found.all().collect::<Vec<_>>(), [p]);
+            sim.animals.all[1].bed = other_has;
+            assert_eq!(sim.take_beds_for_young().all().count(), usize::from(other_has.is_none()));
+        }
     }
 
     #[test]
     fn as_many_eggs_of_a_tame_goose_hatch_as_there_are_beds_for() {
         let (mut sim, p) = with_eggs();
         let hatches = Kind::Goose.species().young.hatches;
-        let free = |sim: &Sim| {
-            sim.animals.looks.set(0);
-            sim.beds_for_young().in_nest(Some(p)).collect::<Vec<_>>()
-        };
+        let free = |sim: &mut Sim| found(sim).in_nest(Some(p)).collect::<Vec<_>>();
         let bed = p + IVec3::X * 3;
         sim.world.set(bed, Block::SmallBed);
-        assert_eq!(free(&sim), [], "they were just laid");
+        assert_eq!(free(&mut sim), [], "they were just laid");
         sim.animals.ecology.nests[0].eggs = vec![Egg { tame: true, ..Egg::warmed(hatches) }; 2];
-        assert_eq!(free(&sim), [bed]);
+        assert_eq!(free(&mut sim), [bed]);
     }
 
     #[test]

@@ -249,7 +249,9 @@ impl Sim {
 
     /// Tame geese stay on land, and for the winter, and lay all year.
     pub(crate) fn tick_tame_goose(&mut self, goose: &mut Animal, threats: &[Creature]) {
-        if goose.may_have_young() && self.is_home_loaded(goose) {
+        // It may be ready for days, if its nest is full.
+        let looks = self.ticks.wrapping_add(goose.tag).is_multiple_of(TICK_RATE as u32);
+        if looks && goose.may_have_young() && self.is_home_loaded(goose) {
             self.lay(goose);
         }
         if !goose.asleep && !goose.is_tired(self.hour()) {
