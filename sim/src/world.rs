@@ -594,15 +594,15 @@ impl World {
     }
 
     /// Let go of those of some chunks that nobody in these can see, and of all that's known of them. Those that are only here
-    /// stay.
-    fn let_go(&mut self, centers: &[ChunkPos], mut some: Vec<ChunkPos>) {
+    /// stay. Returns how many it let go of.
+    fn let_go(&mut self, centers: &[ChunkPos], mut some: Vec<ChunkPos>) -> usize {
         some.retain(|pos| !self.is_only_here(pos));
         let count = self.chunks.let_go(centers, &some);
         self.tell_of_chunks();
-        self.give_back(count);
+        count
     }
 
-    /// So many chunks aren't in memory any more.
+    /// So many chunks aren't in memory any more, or their blocks aren't: all of those of a tick, as `Left` has it.
     fn give_back(&mut self, count: usize) {
         if self.left.add(count) {
             // Those who hold on to memory would wait for it if it gave way.
@@ -614,28 +614,29 @@ impl World {
     fn let_go_of_some(&mut self, centers: &[ChunkPos]) {
         if self.chunks.shelf().is_some() {
             let some = self.chunks.find_unseen(centers);
-            self.let_go(centers, some);
+            let gone = self.let_go(centers, some);
             let some = self.chunks.find_idle();
-            self.let_go_of_blocks(centers, some);
+            let blocks = self.let_go_of_blocks(centers, some);
+            self.give_back(gone + blocks);
         }
     }
 
     /// Let go of the blocks of some chunks that nobody in these is near, and of all that's kept by chunk of them, but not of
     /// what they look like from afar.
-    fn let_go_of_blocks(&mut self, centers: &[ChunkPos], some: Vec<ChunkPos>) {
+    fn let_go_of_blocks(&mut self, centers: &[ChunkPos], some: Vec<ChunkPos>) -> usize {
         let (stay, go): (Vec<_>, Vec<_>) = some.into_iter().partition(|pos| self.is_only_here(pos));
         self.chunks.stay_idle(stay);
         let count = self.chunks.let_go_of_blocks(centers, go);
         self.tell_of_chunks();
-        self.give_back(count);
+        count
     }
 
     /// The same for all chunks at once.
     pub(crate) fn let_go_of_all(&mut self, centers: &[ChunkPos]) {
         let all = self.chunks.not_loaded();
-        self.let_go(centers, all.clone());
-        self.let_go_of_blocks(centers, all);
-        self.let_go(centers, Vec::new());
+        let gone = self.let_go(centers, all.clone()) + self.let_go_of_blocks(centers, all);
+        self.give_back(gone);
+        self.give_back(0);
         self.chunks.look_far_again();
     }
 
