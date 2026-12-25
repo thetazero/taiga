@@ -321,6 +321,8 @@ impl Sim {
         let reaches = far < GRABS && (-1.0..climb.logs as f32).contains(&height);
         if reaches && climb.logs >= LEAST_TRUNK as i32 {
             squirrel.climb = Some(climb);
+            // It scolds soon, however long others that just turned up are quiet.
+            squirrel.until_voice = squirrel.until_voice.min(SCOLDS.0);
         }
         squirrel.climb.is_some()
     }
@@ -672,7 +674,7 @@ mod tests {
         let noon = |day: &i32| (f64::from(*day) + 0.5) * DAY;
         sim.time = (0..(YEAR / DAY) as i32).map(|day| noon(&day)).find(|t| season(*t) == Season::Autumn).unwrap();
         let trunk = paths::center(tree.foot());
-        (squirrel.food, squirrel.until_errand) = (0.95, 1e6);
+        (squirrel.food, squirrel.until_errand, squirrel.until_voice) = (0.95, 1e6, 30.0);
         sim.animals.all = vec![squirrel];
         // Someone walks up to it, first from one side and then from the other.
         let walks = Input { walk: glam::Vec2::Y, ..Input::default() };
