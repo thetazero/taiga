@@ -301,7 +301,11 @@ pub(super) fn contend(
     // The biggest choose first.
     each.sort_by(|a, b| all[*b].life.age.total_cmp(&all[*a].life.age));
     for i in each {
-        let home = all[i].lair.filter(|l| which(lairs, l).is_some());
+        let home = all[i].lair.and_then(|l| which(lairs, &l)).map(|which| lairs[which]);
+        // It may have moved a bit, once the real ground there was known.
+        if let Some(home) = home.filter(|home| all[i].lair != Some(*home)) {
+            settle(&mut all, i, home);
+        }
         let from = all[i].lair.map_or(all[i].pos.xz(), |l| l.middle().xz());
         if home.is_none()
             && let Some(free) = closest_free(&all, lairs, from, |_| true)

@@ -49,7 +49,7 @@ The land is then shaped around it: hills and mountains stay out of lakes and the
 - **Webs of cave spiders** are in some halls of deep caves. The spiders themselves live wherever there's enough for them to eat.
 - **Boulders** lie alone on dry, rather flat ground, where ice left them. Most are small, and a few are as big as a house. Some regions have more than others.
 - **Craters**, where meteorites hit: 5 to 10 in the whole world, of any size and shape, with a lot of iron ore in the middle. Nothing decides which are flooded: water is in those that are lower than the big lakes. Rivers go around them.
-- **Nests of ice dragons** can be on any high mountain peak in the world, at least 1,250 blocks apart. They're picked once, without working out the beds of rivers, and saved with the world. The first 20 to 30 dragons live in the far north, each in a ring of ice. Their young move to the closest peak that's free.
+- **Nests of ice dragons** can be on any 8 × 8 patch of ground inside one chunk that's at y 160 or higher, with at most 4 blocks between its lowest and highest point. No two are closer than 1,250 blocks. A new world starts with as many as fit by its rough shape, and they're saved with it. When a chunk loads, its real ground decides: a site that doesn't fit goes, and where there's none around, one that fits is added. The first 20 to 30 dragons live in the far north, each in a ring of ice. Their young move to the closest site that's free.
 
 ## Soil, and what grows
 

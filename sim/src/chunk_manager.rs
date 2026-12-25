@@ -907,6 +907,10 @@ impl Sim {
     /// Tell all who listen what happened to chunks.
     pub(crate) fn tell_of_chunks(&mut self) {
         let events = self.world.chunks.take_events();
+        self.correct_lairs(events.iter().filter_map(|event| match event {
+            ChunkEvent::Loaded(pos) => Some(*pos),
+            _ => None,
+        }));
         self.populations.hear(&events);
     }
 }
