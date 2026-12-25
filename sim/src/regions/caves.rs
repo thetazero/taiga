@@ -767,7 +767,16 @@ mod tests {
         assert_eq!(again.all[cave_at(&again, hall(2))].size, 3);
         // One from before there were caves among them is set up anew.
         let old = crate::save::SavedNumbers { regions: Vec::new(), mapped: true, ..numbers };
-        assert!(Regions::opened(&crate::Land::new(1), std::path::Path::new("none"), &old, &squares).is_none());
+        assert!(
+            Regions::opened(
+                &crate::Land::new(1),
+                std::path::Path::new("none"),
+                &crate::overview::Progress::default(),
+                &old,
+                &squares
+            )
+            .is_none()
+        );
     }
 
     #[test]

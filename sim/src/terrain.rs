@@ -7,6 +7,7 @@ use crate::chunk_manager::Trees;
 use crate::fish::DEPTH;
 use crate::generate::{self, Tree};
 use crate::lairs::{self, Lair};
+use crate::overview::Progress;
 use crate::rivers::{self, Deep, Run};
 use crate::{Block, rock};
 use std::rc::Rc;
@@ -32,9 +33,9 @@ pub(crate) trait Terrain: Send + Sync {
     fn seems_deep(&self, x: i32, z: i32) -> bool {
         self.ground(x, z) <= self.level(x, z) - DEPTH
     }
-    /// Where that leaves out deep water, in the whole world.
-    fn also_deep(&self) -> Vec<Deep> {
-        Vec::new()
+    /// Where that leaves out deep water, in the whole world. `progress` is as for `rivers::all_deep`.
+    fn also_deep(&self, _progress: (&Progress, f32)) -> Option<Vec<Deep>> {
+        Some(Vec::new())
     }
     /// The tree in a tree cell, if there is one.
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree>;
@@ -75,8 +76,8 @@ impl Terrain for Generated {
         generate::is_deep_lake(self.0, x, z, DEPTH)
     }
 
-    fn also_deep(&self) -> Vec<Deep> {
-        rivers::all_deep(self.0)
+    fn also_deep(&self, progress: (&Progress, f32)) -> Option<Vec<Deep>> {
+        rivers::all_deep(self.0, progress)
     }
 
     fn tree(&self, cell_x: i32, cell_z: i32) -> Option<Tree> {

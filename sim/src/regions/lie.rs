@@ -15,7 +15,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::dark::Hole;
 use crate::forage::{borne_on_new_land, new_land};
 use crate::hash::HashMap;
-use crate::overview::{overview, share};
+use crate::overview::{Progress, share};
 use crate::ways::{Bits, CHUNKS, Ways};
 use crate::{Land, caves, depths, generate};
 use serde::{Deserialize, Serialize};
@@ -42,6 +42,10 @@ const GROW: [Food; 5] = [Food::Grass, Food::Twigs, Food::Bark, Food::Berries, Fo
 const HONEY: usize = 4;
 const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
 
+/// How much of setting up a new world is done once each of these is found, about, by how long they take.
+const WATER_FOUND: f32 = 0.2;
+const GROUND_FOUND: f32 = 0.8;
+
 /// What the ground is like somewhere.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Spot {
@@ -66,9 +70,9 @@ pub(super) struct Survey {
 }
 
 impl Survey {
-    /// `done` is told what was found out.
-    pub fn of(land: &Land, mut done: impl FnMut(&str)) -> Self {
-        let ways = Ways::guess(land);
+    /// `done` is told what was found out. It's `None` if it was cancelled.
+    pub fn of(land: &Land, progress: &Progress, mut done: impl FnMut(&str)) -> Option<Self> {
+        let ways = Ways::guess(land, (progress, WATER_FOUND))?;
         done("water");
         // Where lakes are is known by now, which takes the longest.
         let holes = caves_in_world(land.seed());
@@ -79,26 +83,26 @@ impl Survey {
             let plants = plants_around(land.seed(), p, &ways);
             Spot { height: lie.height, wooded: lie.wooded, grassy: lie.top.is_grassy(), wet: lie.is_wet(), plants }
         };
-        let spots = overview((n, n), &AtomicBool::new(false), look).expect("nobody cancels it");
+        let spots = progress.overview(GROUND_FOUND, (n, n), look)?;
         done("ground");
-        Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, holes }
+        Some(Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, holes })
     }
 
     /// The same, kept in a file, as it takes a while to find out.
-    pub fn kept(land: &Land, file: &Path, done: impl FnMut(&str)) -> Self {
+    pub fn kept(land: &Land, file: &Path, progress: &Progress, done: impl FnMut(&str)) -> Option<Self> {
         let kept = std::fs::read(file).ok().and_then(|bytes| Self::from_bytes(&bytes, land));
         if let Some(survey) = kept.as_ref().filter(|survey| survey.version == VERSION) {
-            return survey.clone();
+            return Some(survey.clone());
         }
         // One of another version that's still right is written again, so that it needn't be looked at as closely.
         let survey = kept.map(|kept| Self { version: VERSION.into(), ..kept });
-        let survey = survey.unwrap_or_else(|| Self::of(land, done));
+        let survey = survey.or_else(|| Self::of(land, progress, done))?;
         // If it can't be, it takes as long the next time. Another game may be reading it.
         let new = file.with_extension(std::process::id().to_string());
         if std::fs::write(&new, survey.to_bytes()).is_ok() {
             let _ = std::fs::rename(new, file);
         }
-        survey
+        Some(survey)
     }
 
     /// One that was kept, if it's still right.

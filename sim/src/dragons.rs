@@ -879,7 +879,6 @@ impl Sim {
     /// All dragons live, wherever they are, and those are there that a player could see now. The others are in
     /// `Ecology::dragons`.
     pub(crate) fn tick_dragons(&mut self, players: &Crowd) {
-        self.settle_dragons();
         let mut away = std::mem::take(&mut self.animals.ecology.dragons);
         if !away.is_empty() {
             self.live_away(&mut away);
@@ -903,10 +902,9 @@ impl Sim {
         }
     }
 
-    /// In a new world, there's one in each lair.
-    fn settle_dragons(&mut self) {
-        // Finding the lairs takes a while, and by then they're known.
-        if self.animals.ecology.has_dragons || self.populations.regions().is_none() {
+    /// In a new world, there's one in each lair. Finding those takes a while.
+    pub(crate) fn settle_dragons(&mut self) {
+        if self.animals.ecology.has_dragons {
             return;
         }
         self.animals.ecology.has_dragons = true;

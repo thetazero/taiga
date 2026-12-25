@@ -11,7 +11,7 @@ use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, hash01, mix, noise, noise_over, smoothstep};
-use crate::overview::share;
+use crate::overview::Progress;
 use crate::plan::{self, Down, Plan, bend, plan, short, unbend};
 use crate::torus::{AROUND, wrap};
 use crate::water::{PART, spills, tilts};
@@ -19,7 +19,6 @@ use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
 /// How far a river goes from one point of its course to the next, in blocks.
@@ -755,8 +754,8 @@ impl Deep {
     }
 }
 
-/// That of the whole world, in parts.
-pub(crate) fn all_deep(seed: u32) -> Vec<Deep> {
+/// That of the whole world, in parts. `progress` gets to the part `to`, and it's `None` if that was cancelled.
+pub(crate) fn all_deep(seed: u32, (progress, to): (&Progress, f32)) -> Option<Vec<Deep>> {
     /// How many nodes and lakes each thread looks at at once.
     const AT_ONCE: usize = 500;
     let plan = Arc::clone(&plan(seed));
@@ -772,7 +771,7 @@ pub(crate) fn all_deep(seed: u32) -> Vec<Deep> {
         }
         deep
     };
-    share(nodes + lakes, &AtomicBool::new(false), part).expect("it isn't cancelled")
+    progress.share(to, nodes + lakes, part)
 }
 
 impl Deep {
