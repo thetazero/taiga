@@ -573,6 +573,7 @@ impl Options {
                             });
                             Screen::Menu(menu)
                         }
+                        "crashed" => Screen::Menu(Menu::new(Page::Crashed, Settings::default())),
                         "character" => Screen::Menu(Menu::new(Page::Character { paused: false }, Settings::default())),
                         "load" => Screen::Menu(Menu::new(Page::Load, Settings::default())),
                         "controls" => Screen::Menu(Menu::new(Page::Controls { paused: false }, Settings::default())),
