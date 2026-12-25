@@ -1486,15 +1486,11 @@ impl Animal {
     pub(crate) fn stroll(&mut self, world: &World, ticks: u32, random: &mut Random) {
         let far = random.between(STROLLS.0, STROLLS.1);
         let (from, ahead) = (self.pos, heading::ahead(self.heading));
-        let gait = self.gait();
         // Of water, those that don't mind it have seen to that.
         let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
         let stays_in = self.kind.lives_in_caves() && self.bound.is_none();
-        self.pick(world, &gait, Aim::Anywhere, ticks + STROLL_TICKS, |p, way| {
-            let to = (paths::center(p) - from).with_y(0.0);
-            let wet = dreads && world.at(p).is_some_and(Block::is_water);
-            let outside = stays_in && world.sees_sky(p);
-            -to.distance(ahead * far) - 0.3 * way - if wet || outside { 20.0 } else { 0.0 }
+        self.amble(world, from + ahead * far, ticks + STROLL_TICKS, |p| {
+            !(dreads && world.at(p).is_some_and(Block::is_water) || stays_in && world.sees_sky(p))
         });
         if let Some(end) = self.route.as_ref().and_then(Route::end) {
             let to = paths::center(end) - self.pos;
@@ -3379,15 +3375,15 @@ mod tests {
         let gait = hare.gait();
         hare.pick(&sim.world, &gait, Aim::Anywhere, sim.ticks + STROLL_TICKS, |p, _| -paths::center(p).distance(bed));
         sim.animals.all.push(hare);
-        let gets_to = |sim: &mut Sim, to: Point| {
+        let ever = |sim: &mut Sim, is_there: &dyn Fn(Point) -> bool| {
             (0..15 * 60).any(|_| {
                 sim.tick(&Input::default());
-                sim.animals.all[0].pos.distance(to) < 0.6
+                is_there(sim.animals.all[0].pos)
             })
         };
-        assert!(gets_to(&mut sim, bed));
-        // And out again.
-        assert!(gets_to(&mut sim, paths::center(home)));
+        assert!(ever(&mut sim, &|at| at.distance(bed) < 0.6));
+        // And out again, wherever it strolls from there.
+        assert!(ever(&mut sim, &|at| at.y >= home.y as f32));
     }
 
     #[test]
