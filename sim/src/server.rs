@@ -5,12 +5,11 @@
 //! so. Meanwhile, nothing happens to their player. Once they have everything, they're told that too, and play from then on:
 //! only then does the client show the world. See `Connection::load`.
 
-use crate::animals::Animal;
 use crate::chunk::SIZE;
 use crate::key::{Key, Me};
 use crate::metrics;
 use crate::net::{self, Door, Guard, Joined, Refusal};
-use crate::news::{AllRows, News, Question, Teller};
+use crate::news::{News, Question, Roll, Teller};
 use crate::overview::Progress;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
@@ -520,7 +519,7 @@ impl Connection {
     }
 
     /// Returns whether they're still there.
-    fn tell(&mut self, sim: &Sim, noises: &[Noise], rows: Option<&AllRows>) -> bool {
+    fn tell(&mut self, sim: &Sim, noises: &[Noise], roll: &Roll) -> bool {
         if self.finished.is_none() && self.takes_in(sim) {
             return true;
         }
@@ -532,7 +531,7 @@ impl Connection {
             _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
-        let mut news = self.teller.tell_with(sim, noises.to_vec(), most, rows.filter(|_| self.client != HERE));
+        let mut news = self.teller.tell_with(sim, noises.to_vec(), most, (self.client != HERE).then_some(roll));
         (news.heard, news.loading) = (self.heard, loading);
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
@@ -553,6 +552,8 @@ pub(crate) struct Server {
     pub next: Duration,
     /// The first is the one here, if there is one.
     connections: Vec<Connection>,
+    /// What those elsewhere believe of the animals.
+    roll: Roll,
     /// How friends' clients can say something.
     heard: Option<Sender<Heard>>,
     door: Option<Door>,
@@ -584,6 +585,7 @@ impl Server {
             last_save: Instant::now(),
             next: Duration::ZERO,
             connections,
+            roll: Roll::default(),
             heard: None,
             door: None,
             sleep_tick: SLEEP_TICK,
@@ -720,7 +722,7 @@ impl Server {
                 }
                 self.connections.push(Connection::new(client, player, news));
                 metrics::PLAYERS.set(self.connections.len() as u64);
-                self.tell_one(self.connections.len() - 1, &[], None);
+                self.tell_one(self.connections.len() - 1, &[]);
                 self.log("Someone joined");
             }
             Heard::Gone(client) => self.part(client),
@@ -781,7 +783,7 @@ impl Server {
             Request::Ask(question) => connection.questions.push(question),
             Request::Finish { .. } if !is_here => {
                 connection.finished = Some(Ok(()));
-                self.tell_one(i, &[], None);
+                self.tell_one(i, &[]);
             }
             Request::Save if is_here => self.save(),
             Request::Finish { leave } => {
@@ -797,7 +799,7 @@ impl Server {
                     self.part_all();
                 }
                 self.connections[i].finished = Some(finished);
-                self.tell_one(i, &[], None);
+                self.tell_one(i, &[]);
             }
             Request::Open if is_here => {
                 let opened = self.open_door(net::PORT, Guard::default());
@@ -847,16 +849,20 @@ impl Server {
 
     /// Tell everyone what's new, but those who are still busy with what was.
     pub fn tell(&mut self, noises: &[Noise]) {
-        let is_any_elsewhere = self.connections.iter().any(|c| c.client != HERE);
-        let rows = is_any_elsewhere.then(|| Arc::new(self.sim.animals.all.iter().map(Animal::row).collect()));
+        if self.connections.iter().any(|c| c.client != HERE) {
+            self.roll.update(&self.sim.animals.all, self.sim.ticks);
+        }
         for i in (0..self.connections.len()).rev() {
             if self.connections[i].unseen() < MAX_UNSEEN {
-                self.tell_one(i, noises, rows.as_ref());
+                self.tell_one(i, noises);
+            } else {
+                self.connections[i].teller.miss(&self.roll);
             }
         }
     }
 
-    fn tell_one(&mut self, i: usize, noises: &[Noise], rows: Option<&AllRows>) {
+    fn tell_one(&mut self, i: usize, noises: &[Noise]) {
+        let roll = &self.roll;
         let connection = &mut self.connections[i];
         let is_there = self.sim.as_player(connection.player, |sim| {
             sim.count_down();
@@ -864,7 +870,7 @@ impl Server {
                 sim.touch_down();
                 connection.loading = sim.arriving;
             }
-            connection.tell(sim, noises, rows)
+            connection.tell(sim, noises, roll)
         });
         if is_there != Some(true) {
             self.part(self.connections[i].client);

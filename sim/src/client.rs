@@ -535,7 +535,7 @@ mod tests {
     use crate::changes::LogReader;
     use crate::cover::Cover;
     use crate::net::Message;
-    use crate::news::{NewsKnown, Teller};
+    use crate::news::{NewsKnown, Roll, Teller};
     use crate::server::Host;
     use crate::server::{HERE, Heard, MAX_BEHIND, Server};
     use crate::{Block, ChunkPos, Guard, Item, Move, Rules, UNNAMED, climate, made};
@@ -1101,11 +1101,16 @@ mod tests {
         let mut sim = settle(made::sim(1, 4));
         let mut teller = Teller::default();
         let mut known = NewsKnown::default();
-        let first = teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known).len();
+        let mut roll = Roll::default();
+        let mut tell = |sim: &Sim| {
+            roll.update(&sim.animals.all, sim.ticks);
+            teller.tell_with(sim, Vec::new(), usize::MAX, Some(&roll)).write(&mut known).len()
+        };
+        let first = tell(&sim);
         sim.tick(&Input::default());
-        teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known);
+        tell(&sim);
         sim.tick(&Input::default());
-        let next = teller.tell(&sim, Vec::new(), usize::MAX).write(&mut known).len();
+        let next = tell(&sim);
         assert!(next * 20 < first, "{next} bytes after {first}");
     }
 
@@ -1421,7 +1426,11 @@ mod tests {
 
         fn add(&mut self, id: u64, told: Receiver<News>, delay: f64, uneven: f64) {
             let (link, sent, here, news) = Link::new(id != HERE);
-            news.send(told.recv().unwrap()).unwrap();
+            let (mut first, mut known) = (told.recv().unwrap(), Default::default());
+            if id != HERE {
+                first = over_network(&first, &mut known);
+            }
+            news.send(first).unwrap();
             let world = &self.server.sim.world;
             let client = Client::of(link, world.load_radius()).unwrap();
             self.all.push(Friend {
@@ -1435,7 +1444,7 @@ mod tests {
                 news,
                 to_server: VecDeque::new(),
                 to_client: VecDeque::new(),
-                known: Default::default(),
+                known,
                 input: Input::default(),
                 paused: false,
                 drawn: Vec::new(),

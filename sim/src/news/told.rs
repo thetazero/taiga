@@ -1,5 +1,6 @@
 //! News as bytes, for a client elsewhere: only how it differs from what that was told last, which both sides keep.
 
+use super::roll::{RollNews, RollSeen};
 use super::{Answer, ChunkNews, News, Same, SameKnown, Shown};
 use crate::air::Near;
 use crate::animals::{ANIMAL, Animal};
@@ -28,7 +29,7 @@ pub(crate) struct NewsKnown {
     aurora: Vec<u8>,
     centers: Vec<u8>,
     others: Vec<Vec<u8>>,
-    animals: Rows<ANIMAL>,
+    animals: RollSeen,
     geese: Rows<ANIMAL>,
     flocks: Vec<u8>,
     surfaces: Rows<7>,
@@ -53,7 +54,7 @@ impl Default for NewsKnown {
             aurora: Vec::new(),
             centers: Vec::new(),
             others: Vec::new(),
-            animals: Animal::rows(),
+            animals: RollSeen::default(),
             geese: Animal::rows(),
             flocks: Vec::new(),
             surfaces: Rows::new(2, [Expect::Same; 7]),
@@ -300,7 +301,10 @@ impl Message for News {
         others.iter().zip(&mut known.others).for_each(|(look, known)| out.news(look, known));
         parts.push(("others", out.0.len()));
 
-        known.animals.write(&mut out, animals.rows());
+        match animals {
+            Shown::Whole(all) => RollNews::all(all).write(&mut out),
+            Shown::New(news) => news.write(&mut out),
+        }
         parts.push(("animals", out.0.len()));
         known.geese.write(&mut out, flocks.iter().flat_map(|f| &f.geese).map(Animal::row).collect());
         let counts: Vec<_> = flocks.iter().map(|f| f.geese.len()).collect();
