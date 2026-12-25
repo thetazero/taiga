@@ -444,12 +444,14 @@ mod tests {
             let column: Vec<_> = blocks.iter().enumerate().map(|(y, &block)| ([0, y as i32, 0], block)).collect();
             sim.world = world_with(&column);
             sim.animals.all = vec![Animal::at(Kind::Deer, BASE.as_vec3() + Vec3::new(0.9, up, 0.5))];
-            let (all, some) = (sim.loads(), sim.loads_that_strain());
-            assert!(!all.blocks.is_empty(), "{blocks:?} bear it");
-            assert_eq!(!some.blocks.is_empty(), strains, "{blocks:?}");
-            if strains {
-                assert!(all.blocks == some.blocks && all.rails == some.rails, "{blocks:?}");
-            }
+            // Not what the player is on, elsewhere.
+            let here = |on: &Places<IVec3, f32>| {
+                let at = |(p, weight): (&IVec3, &f32)| (crate::torus::off(*p, BASE).to_array(), *weight);
+                on.iter().map(at).filter(|([x, _, z], _)| (*x, *z) == (0, 0)).collect::<Vec<_>>()
+            };
+            let [all, some] = [sim.loads(), sim.loads_that_strain()].map(|on| [here(&on.blocks), here(&on.rails)]);
+            assert_eq!(all[0].len(), 1, "it's on {blocks:?}");
+            assert_eq!(some, if strains { all } else { [vec![], vec![]] }, "{blocks:?}");
         }
     }
 }
