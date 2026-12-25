@@ -140,12 +140,15 @@ fn lodge(day: f64, far: f32) -> (Sim, usize) {
     let at_lake = |i: &usize| lodges[*i].middle.y <= WATER_LEVEL + 1;
     let i =
         (0..lodges.len()).filter(at_lake).min_by_key(|&i| lodges[i].middle.length_squared()).expect("there are some");
-    let l = &lodges[i];
-    let (x, z) = (l.middle.x - l.out.x * far as i32, l.middle.z - l.out.z * far as i32);
-    sim.player.pos = sim.world.prepare(x, z);
-    while !sim.world.is_settled() || !sim.animals.ecology.lodges.all[i].built {
-        tick(&mut sim);
+    let (middle, out) = (lodges[i].middle, lodges[i].out);
+    // It's only built once the land around it is loaded, which isn't all of what's loaded here.
+    for far in [5, far as i32] {
+        sim.player.pos = sim.world.prepare(middle.x - out.x * far, middle.z - out.z * far);
+        common::settle(&mut sim);
+        // It's looked at now and then.
+        (0..120).for_each(|_| tick(&mut sim));
     }
+    assert!(sim.animals.ecology.lodges.all[i].built);
     let l = &sim.animals.ecology.lodges.all[i];
     let at = (l.middle + l.out * 6).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
     sim.animals.spawning = false;
@@ -391,20 +394,4 @@ fn logs_that_beavers_carry_are_not_lost() {
     loaded.animals.spawning = false;
     assert!(until(&mut loaded, 120, |sim| !carries(sim)));
     assert!(pile(&loaded, i) == 1 && lying(&loaded) == 0);
-}
-
-#[test]
-fn debug_beaver() {
-    for day in [12.5, 7.5] {
-        let (mut sim, i) = lodge(day, 45.0);
-        for t in 0..60 * 60 {
-            sim.time = day * DAY;
-            tick(&mut sim);
-            if t % 600 == 0 {
-                let a = &sim.animals.all[0];
-                let l = &sim.animals.ecology.lodges.all[i];
-                println!("{day} {t} out {} pos {} lodge {} {} food {} {}", sim.weather().outdoors(a.pos), a.pos, l.middle, l.out, a.food, a.fetches);
-            }
-        }
-    }
 }
