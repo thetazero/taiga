@@ -109,6 +109,8 @@ const GETS_UP: f32 = 0.7;
 const DIGS_GLADLY: f32 = 0.5;
 /// How far an animal gets at least between looks at whether it goes on to its meal, in blocks, or it's stuck.
 const GETS_ON: f32 = 0.3;
+/// Every how many ticks prey that keeps still listens, and goes on with what it does. `CHOOSES` is a multiple of it.
+const LISTENS: u32 = 10;
 /// Every how many ticks prey looks whether something matters more than what it does.
 const CHOOSES: u32 = 30;
 /// Ticks after it ate until it looks for more.
@@ -119,7 +121,9 @@ const FINDS_NOTHING: f32 = 30.0 * crate::TICK_RATE;
 const FLEEING_TURNS: f32 = 0.3;
 /// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
 const STROLLS: (f32, f32) = (3.0, 8.0);
-const RESTS: (f32, f32) = (2.2, 5.0);
+const RESTS: (f32, f32) = (5.0, 20.0);
+/// The same for those that look for food or for somewhere else to live, if they stay at all.
+const HALTS: (f32, f32) = (2.2, 5.0);
 /// Ticks until it gives up on getting there, as when it fell into a hole on the way.
 const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
 /// How far from the player those that can't get to them wait.
@@ -666,6 +670,11 @@ pub struct Animal {
     /// What it does, if it lives like prey, once it has chosen.
     #[serde(skip)]
     pub(crate) doing: Option<Doing>,
+    /// Whether it kept still in the last tick, with nothing to fear, and how many ticks it has done nothing in since.
+    #[serde(skip)]
+    chills: bool,
+    #[serde(skip)]
+    skipped: u32,
     /// What it's about to eat, and where it was when it last made sure of that.
     meal: Option<(IVec3, Meal)>,
     #[serde(skip)]
@@ -815,9 +824,13 @@ impl Doing {
 
     /// Whether one of a kind looks for what matters the most now, rather than go on with this. Each does so in another tick.
     fn chooses(self, (kind, habit): (Kind, f32), afraid: bool, ticks: u32) -> bool {
-        let apart = (habit * CHOOSES as f32) as u32;
-        !Self::all(kind, afraid).any(|doing| doing == self) || (ticks + apart).is_multiple_of(CHOOSES)
+        !Self::all(kind, afraid).any(|doing| doing == self) || is_turn(habit, ticks, CHOOSES)
     }
+}
+
+/// Whether it's the tick for something that an animal does every so many ticks. They don't all do it at once.
+fn is_turn(habit: f32, ticks: u32, every: u32) -> bool {
+    (ticks + (habit * CHOOSES as f32) as u32).is_multiple_of(every)
 }
 
 /// What's going on around an animal, for what it does.
@@ -1055,6 +1068,8 @@ impl Animal {
             leaves: None,
             stamina: STAMINA,
             doing: None,
+            chills: false,
+            skipped: 0,
             meal: None,
             checked_at: None,
             looked_for: 0,
@@ -1359,6 +1374,34 @@ impl Animal {
         }
     }
 
+    /// Whether it goes on doing nothing in this tick.
+    fn goes_on_chilling(&self, ticks: u32) -> bool {
+        self.chills && self.fear <= 0.0 && !is_turn(self.habit, ticks, LISTENS)
+    }
+
+    /// Do nothing for a tick.
+    fn chill(&mut self) {
+        self.skipped += 1;
+        self.previous_pos = self.pos;
+        self.since_hit += TICK;
+    }
+
+    /// Seconds since the last tick in which it did something.
+    fn since_it_did(&self) -> f32 {
+        TICK * (self.skipped + 1) as f32
+    }
+
+    /// Whether it has something to do where it is for which it needn't move, and nothing goes on with it otherwise.
+    fn may_chill(&self) -> bool {
+        let stays = matches!(self.doing, Some(Doing::Sleeps | Doing::EatsCrops | Doing::Eats | Doing::Strolls));
+        stays
+            && self.on_ground
+            && self.fear <= 0.0
+            && self.raids.is_none()
+            && self.pull.is_none()
+            && self.climb.is_none()
+    }
+
     /// Whether it has been where it went for long enough, or where it gave up on getting there.
     pub(crate) fn sets_off(&mut self, ticks: u32) -> bool {
         if self.is_under_way(Aim::Anywhere) {
@@ -1369,7 +1412,7 @@ impl Animal {
             }
             self.route = None;
         }
-        self.until_turn -= TICK;
+        self.until_turn -= self.since_it_did();
         self.until_turn <= 0.0
     }
 
@@ -1399,7 +1442,11 @@ impl Animal {
             let to = paths::center(end) - self.pos;
             self.heading = heading::yaw(to);
         }
-        self.until_turn = if random.next() < 0.5 { 0.0 } else { random.between(RESTS.0, RESTS.1) };
+        self.until_turn = match self.bound.is_some() || self.finds_nothing {
+            true if random.next() < 0.5 => 0.0,
+            true => random.between(HALTS.0, HALTS.1),
+            false => random.between(RESTS.0, RESTS.1),
+        };
     }
 
     /// It was hurt from here: it fights who did it, if someone did, or runs. It's wild again if that was a player.
@@ -1936,8 +1983,13 @@ impl Sim {
 
     /// The same, where beavers are `felling` these trees.
     pub(crate) fn tick_among(&mut self, animal: &mut Animal, threats: &[Creature], felling: &[IVec3]) {
+        if animal.goes_on_chilling(self.ticks) {
+            return animal.chill();
+        }
         let was_up = animal.raids;
         animal.raids = Raid::next(was_up, None);
+        let before = (animal.pos, animal.velocity);
+        let faced = animal.yaw;
         let threat = animal.hears_any(threats);
         if let Some(threat) = threat {
             animal.fear = animal.fear.max(3.0);
@@ -1965,17 +2017,20 @@ impl Sim {
         }
         animal.doing = now.map(|n| n.0);
         if !afraid {
-            animal.stamina = (animal.stamina + 0.3 * TICK).min(STAMINA);
+            animal.stamina = (animal.stamina + 0.3 * animal.since_it_did()).min(STAMINA);
             if animal.kind == Kind::Deer && !matches!(animal.doing, Some(Doing::GoesToBed | Doing::Sleeps)) {
                 let autumn = season(self.time) == Season::Autumn;
                 let (sound, every) = if autumn { (Sound::Bellow, BELLOWS) } else { (Sound::Grunt, GRUNTS) };
-                self.speak_idly(animal, sound, every);
+                self.speak_idly(animal, sound, every * TICK / animal.since_it_did());
             }
         }
         // Not if it just got hold of a trunk.
         if animal.climb.is_none() {
             animal.step(&self.world, now.map_or(Vec3::ZERO, |n| n.1), animal.hops);
         }
+        animal.chills =
+            animal.may_chill() && before == (animal.pos, animal.velocity) && (animal.yaw - faced).abs() < 1e-3;
+        animal.skipped = 0;
     }
 
     /// Prey does something for a tick: how it moves, or nothing if that's over, or it can't.
@@ -2048,7 +2103,7 @@ impl Sim {
         if (paths::center(crop) - animal.pos).with_y(0.0).length() > 0.9 {
             return animal.walk(&self.world, 1.2);
         }
-        if self.animals.random.next() < TICK / EATS_CROP {
+        if self.animals.random.next() < animal.since_it_did() / EATS_CROP {
             let feeds = self.world.at(crop).unwrap_or_default().worth();
             self.eat_crop(crop);
             animal.food = (animal.food + animal.kind.filled_by(feeds)).min(1.0);
@@ -2071,7 +2126,7 @@ impl Sim {
         if meal == Meal::Nest {
             animal.raids = Raid::next(was_up, Some(p));
         }
-        if self.animals.random.next() < TICK / time {
+        if self.animals.random.next() < animal.since_it_did() / time {
             let feeds = if meal == Meal::Nest {
                 self.make_noise(Sound::Eat, animal.middle());
                 self.take_comb(p) as f32 * Item::Honey.feeds()
@@ -3237,5 +3292,28 @@ mod tests {
         assert_eq!(tick(&mut deer), Some(Doing::Flees));
         deer.fear = 0.0;
         assert_eq!(tick(&mut deer), Some(Doing::Eats));
+    }
+
+    #[test]
+    fn a_calm_deer_does_nothing_most_of_the_time_until_its_scared() {
+        assert!(CHOOSES.is_multiple_of(LISTENS));
+        let mut sim = crate::made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 1.5 * DAY);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let mut deer = Animal::at(Kind::Deer, paths::center(top));
+        deer.food = 1.0;
+        let mut tick = |deer: &mut Animal| {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.tick_prey(deer, &[]);
+            deer.skipped > 0
+        };
+        let all = 60 * crate::TICK_RATE as u32;
+        let idle = (0..all).filter(|_| tick(&mut deer)).count() as u32;
+        assert!(idle > all / 3, "{idle} of {all} ticks");
+        while !tick(&mut deer) {}
+        deer.fear = 1.0;
+        tick(&mut deer);
+        assert_eq!(deer.doing, Some(Doing::Flees), "at once");
     }
 }
