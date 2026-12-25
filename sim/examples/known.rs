@@ -18,7 +18,9 @@ fn main() {
         make(path);
     }
     see(path);
-    fly(path);
+    fly(path, 0, "known land");
+    // From where they start to see what isn't there yet.
+    fly(path, FAR_VIEW - SEES * SIZE, "the edge of it");
 }
 
 fn make(path: &Path) {
@@ -45,14 +47,15 @@ fn see(path: &Path) {
     println!("saved it again in {:.1} s", start.elapsed().as_secs_f32());
 }
 
-fn fly(path: &Path) {
+fn fly(path: &Path, from: i32, over: &str) {
     let (mut sim, _saver) = worlds::open(path, LOAD_RADIUS).unwrap();
     sim.world.see_far(SEES);
     let mut took = Vec::new();
     for tick in 0..(SECONDS * TICK_RATE) as i32 {
         let at = Instant::now();
         // High up, so that nothing is in the way.
-        sim.player.pos = Point::from(glam::Vec3::new(tick as f32 * SPEED / TICK_RATE, 400.0, 0.0));
+        let x = from as f32 + tick as f32 * SPEED / TICK_RATE;
+        sim.player.pos = Point::from(glam::Vec3::new(x, 400.0, 0.0));
         sim.player.previous_pos = sim.player.pos;
         sim.player.velocity = glam::Vec3::ZERO;
         sim.tick(&Input::default());
@@ -65,7 +68,7 @@ fn fly(path: &Path) {
     let [median, late, most] =
         [0.5, 0.99, 1.0].map(|part| took[((took.len() - 1) as f32 * part) as usize].as_secs_f32() * 1000.0);
     println!(
-        "flying at {SPEED} blocks a second: ticks took {median:.1} ms (median), {late:.1} ms (99% are shorter), {most:.1} ms (longest)"
+        "flying over {over} at {SPEED} blocks a second: ticks took {median:.1} ms (median), {late:.1} ms (99% are shorter), {most:.1} ms (longest)"
     );
 }
 
