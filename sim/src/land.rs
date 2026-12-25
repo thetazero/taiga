@@ -789,7 +789,7 @@ impl Land {
         self.terrain.seems_deep(x, z)
     }
 
-    /// Where that leaves out deep water, in the whole world. It takes long. `progress` is as for `rivers::all_deep`.
+    /// Where that leaves out deep water, in the whole world. `progress` is as for `rivers::all_deep`.
     pub(crate) fn also_deep(&self, progress: (&Progress, f32)) -> Option<Vec<Deep>> {
         self.terrain.also_deep(progress)
     }

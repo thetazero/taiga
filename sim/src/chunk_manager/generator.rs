@@ -390,7 +390,7 @@ mod tests {
     fn copper_is_almost_everywhere_but_more_in_some_regions() {
         let seed = 1;
         let mut squares: Vec<_> = (-8..8)
-            .flat_map(|x| (-8..4).map(move |z| (x * 800, z * 800)))
+            .flat_map(|x| (-5..5).map(move |z| (x * 800, z * 800)))
             .map(|(x, z)| (crate::copper::richness(seed, x, z), ChunkPos::of_block(x, z)))
             .collect();
         squares.sort_by(|a, b| a.0.total_cmp(&b.0));

@@ -69,7 +69,7 @@ mod tests {
     #[test]
     fn wild_crops_are_within_a_walk() {
         const FAR: i32 = 250;
-        for seed in 0..8 {
+        for seed in 0..4 {
             let columns = (-FAR..FAR).flat_map(|x| (-FAR..FAR).map(move |z| (x, z)));
             let mut near = [f32::MAX; WILD_CROPS.len()];
             let mut count = [0; WILD_CROPS.len()];

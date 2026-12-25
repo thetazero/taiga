@@ -9,16 +9,17 @@ use crate::coal;
 use crate::copper;
 use crate::craters;
 use crate::iron;
-use crate::lakes::{self, Basin};
+use crate::lakes::Lake;
 use crate::mountains::{self, Mountain};
-use crate::noise::{fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
+use crate::noise::{self, fractal_over, mix, noise_over, place_hash, place_hash01, smoothstep};
+use crate::plan::{SHORES, bend, plan};
 use crate::reeds;
-use crate::rivers::{self, Tier};
+use crate::rivers::{self, Lies, Tier};
 use crate::rock;
 use crate::soil::{self, BARELY, Soil};
 use crate::torus::{self, AROUND, wrap};
 use crate::{Berry, Block, Bush};
-use glam::IVec3;
+use glam::{IVec3, Vec2};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
 
@@ -53,11 +54,15 @@ pub(crate) fn lift(seed: u32, x: i32, z: i32) -> f32 {
 }
 
 /// How far the land has sunk into the ocean, in blocks. The seabed isn't as deep as that: see `seabed`.
-fn sunk(z: f32) -> f32 {
+pub(crate) fn sunk(seed: u32, x: f32, z: f32) -> f32 {
     // From the middle of the ocean, whichever way around the world is shorter.
     let from = (z - OCEAN).rem_euclid(AROUND as f32);
     let from = from.min(AROUND as f32 - from);
-    DEEPEST * smoothstep(SINKS, 0.0, from).powf(STEEPER)
+    if from > SINKS + GULFS {
+        return 0.0;
+    }
+    let from = from + GULFS * fractal_over(seed ^ 0x5EA, x, z, 3400.0, 3);
+    DEEPEST * smoothstep(SINKS, 0.0, from.max(0.0)).powf(STEEPER)
 }
 
 /// The z of the middle of the ocean, and how far from it land starts to sink. It's farther south than where it's warmest,
@@ -67,6 +72,8 @@ const SINKS: f32 = 5800.0;
 /// How far land sinks in the middle, so that only the highest mountains stick out; and how gradually that starts.
 const DEEPEST: f32 = 125.0;
 const STEEPER: f32 = 1.8;
+/// How far the coast is from where it'd be if it were straight, at most: there are gulfs and headlands.
+const GULFS: f32 = 1500.0;
 
 /// How high the ground is where the land would be this high, given how far it has sunk. The deeper in the ocean, the
 /// more it levels out, since there's only so much room below.
@@ -158,24 +165,15 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
         return column;
     }
     let (fx, fz) = (x as f32, z as f32);
-    let shore = Shore::new(seed, fx, fz);
-    let here = lie_by(seed, fx, fz, &shore);
-    let land = |bx, bz| if (bx, bz) == (x, z) { here } else { lie(seed, bx as f32, bz as f32) };
-    let shaped = rivers::shape(seed, x, z, land, shore.basin, |bx, bz| {
-        let (fx, fz) = (bx as f32, bz as f32);
-        let (is_lake, lie) = if (bx, bz) == (x, z) {
-            (shore.is_lake(seed, fx, fz), here)
-        } else {
-            let shore = Shore::new(seed, fx, fz);
-            (shore.is_lake(seed, fx, fz), lie_by(seed, fx, fz, &shore))
-        };
-        is_lake || craters::is_flooded(seed, fx, fz, lie)
+    let here = lay(seed, fx, fz);
+    let shaped = rivers::shape(seed, x, z, |bx, bz| {
+        if (bx, bz) == (x, z) { here.lies() } else { lay(seed, bx as f32, bz as f32).lies() }
     });
-    let (mut height, open) = rugged(seed, fx, fz, &shore, shaped.away, shaped.height);
+    let (mut height, open) = rugged(seed, fx, fz, &here, shaped.away, shaped.height);
     if shaped.away > ISLAND_REACH {
-        height = height.max(island(seed, fx, fz, &shore));
+        height = height.max(here.island);
     }
-    let height = seabed(height, sunk(fz)).clamp(8.0, HEIGHT as f32 - 24.0);
+    let height = seabed(height, here.sunk).clamp(8.0, HEIGHT as f32 - 24.0);
     let level = shaped.level.unwrap_or(WATER_LEVEL).max(WATER_LEVEL);
     let column = Column { height, level, away: shaped.away, spring: shaped.spring, open };
     KNOWN.with_borrow_mut(|known| known[index] = Some((key, column)));
@@ -215,148 +213,212 @@ fn salt(seed: u32, x: i32, z: i32) -> i32 {
     if distance < 1.5 { 3 + (ragged * 2.0) as i32 } else { 2 + (ragged * 2.0) as i32 }
 }
 
-/// How far it is to the big lake of a basin.
-struct Shore {
-    basin: Basin,
-    /// From the shore, less than 0 in the lake. About 500 blocks are 1.
-    from: f32,
-    /// From the shore, 0, up to the edge of the basin, 1.
-    up: f32,
+/// What the land is like somewhere before it's known block by block: lakes and the valleys of rivers are there, but neither
+/// the beds of those nor cliffs.
+#[derive(Clone, Copy)]
+struct Lay {
+    height: f32,
+    /// Whether it's in a big lake, or in the ocean, or in a crater that's as low.
+    is_lake: bool,
+    /// How far the closest smaller lake is, less than 0 in it, and the y of its highest water.
+    pond: Option<(f32, f32)>,
+    /// How much of a mountain range it's in, 0 to 1.
+    range: f32,
+    /// How much it's shaped by lakes and rivers, 0 to 1.
+    by_water: f32,
+    /// How boggy it is, 0 to 1.
+    bog: f32,
+    /// How high the island in a lake is that's here, or far below everything.
+    island: f32,
+    sunk: f32,
 }
 
-impl Shore {
-    fn new(seed: u32, x: f32, z: f32) -> Self {
-        Self::of(lakes::basin(seed, x, z))
-    }
-
-    fn of(basin: Basin) -> Self {
-        let land = basin.shore.max(0.0);
-        Self { basin, from: basin.shore / 500.0, up: (land / (land + basin.inside).max(1.0)).powf(LOWLAND) }
-    }
-
-    /// Whether a column is in the lake, or in the ocean.
-    fn is_lake(&self, seed: u32, x: f32, z: f32) -> bool {
-        self.from < 0.0 || (sunk(z) > 0.0 && hills(seed, x, z, self) < sunk(z))
+impl Lay {
+    fn lies(&self) -> Lies {
+        Lies { height: self.height, is_lake: self.is_lake, pond: self.pond }
     }
 }
 
-/// How much of the land by lakes is low. At 1, it rises evenly.
-const LOWLAND: f32 = 1.5;
-/// How many have islands.
+/// How many big lakes have islands.
 const WITH_ISLANDS: f32 = 0.65;
 /// Islands keep this far from rivers, in blocks.
 const ISLAND_REACH: f32 = 20.0;
 
-/// The height of the land, before rivers.
-pub(crate) fn lie(seed: u32, x: f32, z: f32) -> f32 {
-    lie_in(seed, x, z, lakes::basin(seed, x, z))
-}
-
-/// The same, for who knows already what basin that's in.
-pub(crate) fn lie_in(seed: u32, x: f32, z: f32, basin: Basin) -> f32 {
-    lie_by(seed, x, z, &Shore::of(basin))
-}
-
-fn lie_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
-    let height = smooth_by(seed, x, z, shore);
-    if shore.from < 0.0 { height } else { craters::shape(seed, x, z, lakes::shape(seed, x, z, height)) }
-}
-
-/// The same, without the hollows of smaller lakes, and without craters.
-pub(crate) fn lie_without_hollows(seed: u32, x: f32, z: f32) -> f32 {
-    smooth_by(seed, x, z, &Shore::new(seed, x, z))
-}
-
-/// The same, but `None` in big lakes and the ocean.
-pub(crate) fn dry_land(seed: u32, x: f32, z: f32) -> Option<f32> {
-    let shore = Shore::new(seed, x, z);
-    (!shore.is_lake(seed, x, z)).then(|| smooth_by(seed, x, z, &shore))
-}
-
-/// How far land is over the lakes, before it sinks, without bogs.
-fn hills(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
-    let up = shore.up;
-    let hills = fractal_over(seed, x, z, 130.0, 4) * 13.0 * smoothstep(0.0, 0.2, up);
-    let mut height = 0.5 + 3.5 * smoothstep(0.0, 0.05, shore.from) + 32.0 * up + hills;
-
-    // Ranges, with ridges along them.
-    let range = range_by(seed, x, z, shore);
-    if range > 0.0 {
-        height += mountains::plain(seed, x, z, range);
+fn lay(seed: u32, x: f32, z: f32) -> Lay {
+    type Known = Vec<Option<((u32, u32, u32), Lay)>>;
+    /// How many places each thread remembers. A power of 2.
+    const PLACES: usize = 1 << 13;
+    thread_local! {
+        static KNOWN: RefCell<Known> = RefCell::new(vec![None; PLACES]);
     }
-    // Only lakes are as low as lakes.
-    height.max(0.5 + 0.1 * height.max(0.0))
+    let key = (seed, x.to_bits(), z.to_bits());
+    let index = place_hash(seed ^ 0xC02, (x * 4.0) as i32, (z * 4.0) as i32) as usize % PLACES;
+    if let Some((_, lay)) = KNOWN.with_borrow(|known| known[index].filter(|k| k.0 == key)) {
+        return lay;
+    }
+    let mut lay = lay_without_craters(seed, x, z);
+    if !lay.is_lake {
+        lay.height = craters::shape(seed, x, z, lay.height);
+        lay.is_lake = craters::is_flooded(seed, x, z, lay.height);
+    }
+    KNOWN.with_borrow_mut(|known| known[index] = Some((key, lay)));
+    lay
 }
 
-fn smooth_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
-    let sunk = sunk(z);
-    if shore.from < 0.0 {
-        let deep = 0.1 + shore.basin.deep * smoothstep(0.0, -shore.basin.deepens, shore.basin.shore);
-        return WATER_LEVEL as f32 - deep - sunk;
+fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
+    let laps = torus::laps(x.floor() as i32, z.floor() as i32);
+    let p = Vec2::new(x - laps.x as f32, z - laps.y as f32);
+    let (x, z) = (p.x, p.y);
+    let q = bend(seed, p);
+    let plan = plan(seed);
+    let sunk = sunk(seed, x, z);
+    let base = plan.land(q);
+
+    // The lakes here, and the land that they'd like to have around them.
+    let (mut by_lake, mut sum, mut total) = (0.0_f32, 0.0, 0.0);
+    let (mut shore, mut pond) = (f32::INFINITY, None::<(f32, f32)>);
+    let mut island = f32::MIN;
+    for (_, placed, away) in plan.lakes_by(q) {
+        let (lake, level) = (&placed.lake, WATER_LEVEL as f32 + placed.level);
+        if lake.is_big() {
+            if away < 0.0 {
+                island = island.max(self::island(seed, x, z, lake, away));
+                let height = level - lake.deep(away);
+                return Lay { height, is_lake: true, pond: None, range: 0.0, by_water: 1.0, bog: 0.0, island, sunk };
+            }
+            shore = shore.min(away);
+        } else if pond.is_none_or(|p| away < p.0) {
+            pond = Some((away, level));
+        }
+        if away < 0.0 {
+            // Water is a block deep at least.
+            let height = level.floor() - lake.deep(away);
+            return Lay { height, is_lake: false, pond, range: 0.0, by_water: 1.0, bog: 0.0, island, sunk };
+        }
+        // Some shores are steeper than others.
+        let far = 35.0 + (SHORES - 35.0) * noise::hash01(lake.salt, 1, 0x540);
+        let near = 1.0 - smoothstep(2.0, far, away);
+        if near > 0.0 {
+            by_lake = by_lake.max(near);
+            let counts = near.powi(4);
+            (sum, total) = (sum + counts * (level + 1.2 + 0.08 * away), total + counts);
+        }
     }
-    let mut height = hills(seed, x, z, shore) - sunk;
-    // Bogs end where the sea gets to them.
-    let bog = bog(seed, x, z, shore) * smoothstep(2.0, 0.0, sunk);
+    let (by_river, river) = rivers::valley(seed, p);
+    let counts = by_river.powi(4);
+    let (sum, total) = (sum + counts * river, total + counts);
+    let by_water = by_lake.max(by_river);
+
+    // What there'd be without all that.
+    let hills = hills(seed, x, z, base);
+    let mut land = base;
+    // Neither by lakes nor by rivers. Those in the sea are smaller, so that islands are.
+    let range = match range(seed, x, z) {
+        0.0 => 0.0,
+        range => range * (1.0 - by_water) * (1.0 - 0.6 * smoothstep(8.0, 60.0, sunk)),
+    };
+    let plain = if range > 0.0 { mountains::plain(seed, x, z, range) } else { 0.0 };
+    land += hills * (1.0 - 0.6 * range);
+    if sunk == 0.0 || base > 0.5 {
+        // Only lakes are as low as lakes.
+        land = land.max(0.5 + 0.1 * land.max(0.0));
+    }
+    let bog = bog(seed, x, z, base, shore, range) * smoothstep(2.0, 0.0, sunk);
     if bog > 0.0 {
         // Pools in the middle of it, and away from those, so that they're easy to get out of, hummocks.
         let wet = noise_over(seed ^ 0xB07, x, z, 17.0);
-        let pool = smoothstep(0.22, 0.4, wet) * smoothstep(POOLS, 1.0, bog);
+        // Not by rivers.
+        let pool = smoothstep(0.22, 0.4, wet) * smoothstep(POOLS, 1.0, bog) * smoothstep(0.02, 0.0, by_water);
         let hummock = smoothstep(0.1, -0.1, wet) * noise_over(seed ^ 0xB08, x, z, 9.0).max(0.0);
         let flat = mix([0.6 + 1.2 * hummock, -3.5], pool);
-        height = mix([height, flat], bog);
+        land = mix([land, flat], bog);
     }
-    WATER_LEVEL as f32 + height
+    let mut height = WATER_LEVEL as f32 + land;
+    if by_water > 0.0 {
+        let fits = sum / total;
+        // Rivers don't build land out into the sea.
+        let builds = if fits > height { smoothstep(-2.5, 0.5, land + plain) } else { 1.0 };
+        height = mix([height, fits], by_water * builds);
+    }
+    let height = height + plain;
+    let is_lake = sunk > 0.0 && height < WATER_LEVEL as f32;
+    Lay { height, is_lake, pond, range, by_water, bog, island, sunk }
 }
 
-/// How high an island is, if there's one.
-fn island(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
-    let room = smoothstep(-0.04, -0.09, shore.from);
-    if room == 0.0 || place_hash01(seed ^ 0x153, shore.basin.id.0, shore.basin.id.1) > WITH_ISLANDS {
+/// Whether there's a big lake, the ocean or a flooded crater, and it's so deep, as far as can be told quickly.
+pub(crate) fn is_deep_lake(seed: u32, x: i32, z: i32, deep: i32) -> bool {
+    let (x, z) = (wrap(x) as f32, wrap(z) as f32);
+    let q = bend(seed, Vec2::new(x, z));
+    if let Some((_, placed, away)) = plan(seed).lakes_by(q).find(|(_, l, away)| l.lake.is_big() && *away < 0.0) {
+        let bed = WATER_LEVEL as f32 - placed.lake.deep(away);
+        return bed.max(island(seed, x, z, &placed.lake, away)) as i32 <= WATER_LEVEL - deep;
+    }
+    (sunk(seed, x, z) > 0.0 || craters::is_in(seed, x, z))
+        && rough_height(seed, x as i32, z as i32) as i32 <= WATER_LEVEL - deep
+}
+
+/// The height of the land, before rivers and craters, unless it's in a big lake or the ocean.
+pub(crate) fn dry_land(seed: u32, x: f32, z: f32) -> Option<f32> {
+    let lay = lay_without_craters(seed, x, z);
+    (!lay.is_lake).then_some(lay.height)
+}
+
+/// How high an island is, if there's one in a lake, so far from its shore, less than 0. Huge ones have a few big ones.
+fn island(seed: u32, x: f32, z: f32, lake: &Lake, away: f32) -> f32 {
+    let room = smoothstep(-20.0, -45.0, away);
+    if room == 0.0 || noise::hash01(lake.salt, 0, 0x153) > WITH_ISLANDS {
         return f32::MIN;
     }
-    let shape = noise_over(seed ^ 0x151, x, z, 95.0) + 0.15 * fractal_over(seed ^ 0x152, x, z, 25.0, 2);
-    let island = smoothstep(0.28, 0.75, shape) * room;
-    WATER_LEVEL as f32 - shore.basin.deep + (13.0 + shore.basin.deep) * island - sunk(z)
+    let deep = lake.deep(away);
+    let shape = if lake.is_huge() {
+        fractal_over(seed ^ 0x151, x, z, 420.0, 4) + 0.12
+    } else {
+        noise_over(seed ^ 0x151, x, z, 95.0) + 0.15 * fractal_over(seed ^ 0x152, x, z, 25.0, 2)
+    };
+    WATER_LEVEL as f32 - deep + (13.0 + deep) * smoothstep(0.28, 0.75, shape) * room
+}
+
+/// How much higher hills make land that's so high over the lakes.
+pub(crate) fn hills(seed: u32, x: f32, z: f32, base: f32) -> f32 {
+    fractal_over(seed, x, z, 130.0, 4) * 13.0 * hilly(seed, x, z) * smoothstep(0.0, 12.0, base.abs())
+}
+
+/// How much hillier than usual the land is, and how much steeper small rivers are there.
+pub(crate) fn hilly(seed: u32, x: f32, z: f32) -> f32 {
+    0.45 + smoothstep(-0.3, 0.4, noise_over(seed ^ 0xE3, x, z, 1700.0))
 }
 
 /// Ranges of mountains, 0 (lowland) to 1 (the middle of one).
-fn range(seed: u32, x: f32, z: f32) -> f32 {
+pub(crate) fn range(seed: u32, x: f32, z: f32) -> f32 {
     smoothstep(0.02, 0.42, fractal_over(seed ^ 0x51, x, z, 1000.0, 2))
-}
-
-/// The same, but not by lakes. Those in the sea are smaller, so that islands are.
-fn range_by(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
-    let by_lake = smoothstep(0.02, 0.25, shore.up);
-    if by_lake == 0.0 {
-        return 0.0;
-    }
-    range(seed, x, z) * by_lake * (1.0 - 0.5 * smoothstep(8.0, 50.0, sunk(z)))
 }
 
 /// Make mountains rugged, so far from water, given how high it is without that. Also returns from which y up to which
 /// it's open under a bridge.
-fn rugged(seed: u32, x: f32, z: f32, shore: &Shore, away: f32, height: f32) -> (f32, Option<[i32; 2]>) {
+fn rugged(seed: u32, x: f32, z: f32, lay: &Lay, away: f32, height: f32) -> (f32, Option<[i32; 2]>) {
     let near = smoothstep(8.0, 27.0, away) * craters::spares(seed, x, z);
-    let range = range_by(seed, x, z, shore);
-    if near == 0.0 || range == 0.0 {
+    if near == 0.0 || lay.range == 0.0 {
         return (height, None);
     }
-    let foot = height - mountains::plain(seed, x, z, range);
-    let Mountain { rise, open } = mountains::shape(seed, x, z, |x, z| range_by(seed, x, z, &Shore::new(seed, x, z)));
-    let open = open.filter(|_| near == 1.0).map(|o| [(foot + o[0]) as i32 + 1, (foot + o[1]) as i32]);
+    let foot = height - mountains::plain(seed, x, z, lay.range);
+    let Mountain { rise, open } = mountains::shape(seed, x, z, |x, z| self::lay(seed, x, z).range);
+    // Where the land under them is steep, bridges wouldn't hold.
+    let open =
+        open.filter(|_| near == 1.0 && lay.by_water == 0.0).map(|o| [(foot + o[0]) as i32 + 1, (foot + o[1]) as i32]);
     (mix([height, foot + rise], near), open)
 }
 
-/// How boggy it is, 0 to 1: in lowland that's hardly hilly, away from lakes, but not far up from them.
-fn bog(seed: u32, x: f32, z: f32, shore: &Shore) -> f32 {
-    let mut bog = smoothstep(0.62, 0.4, shore.up) * smoothstep(0.02, 0.1, shore.from);
+/// How boggy it is, 0 to 1: in lowland that's hardly hilly, not right by big lakes, given how high the land is over those, how
+/// far from one, and how mountainous.
+fn bog(seed: u32, x: f32, z: f32, height: f32, shore: f32, range: f32) -> f32 {
+    let mut bog = smoothstep(20.0, 13.0, height) * smoothstep(10.0, 50.0, shore);
     if bog > 0.0 {
         // Water stays on clay, and drains away through sand.
-        let stays = 0.3 - 0.75 * drainage(seed, x, z);
+        let stays = 0.36 - 0.75 * drainage(seed, x, z);
         bog *= smoothstep(-0.1, 0.1, fractal_over(seed ^ 0xB06, x, z, 260.0, 2) + stays);
     }
     if bog > 0.0 {
-        bog *= smoothstep(0.15, 0.0, range(seed, x, z));
+        bog *= smoothstep(0.15, 0.0, range);
         // The hills there'd be.
         bog *= smoothstep(0.5, 0.25, noise_over(seed, x, z, 130.0));
     }
@@ -448,7 +510,7 @@ impl Ground {
 }
 
 /// What the shape of the land does to its soil.
-struct Lies {
+struct Slopes {
     /// How far over the big lakes, and over the water that's nearest.
     up: f32,
     above_water: f32,
@@ -459,7 +521,7 @@ struct Lies {
 }
 
 /// The ground where there's neither water, nor a bank, bog or high mountain. `patch` and `blend` make edges ragged.
-fn earth(seed: u32, x: i32, z: i32, lies: &Lies, forest: f32, patch: f32, blend: f32) -> Ground {
+fn earth(seed: u32, x: i32, z: i32, lies: &Slopes, forest: f32, patch: f32, blend: f32) -> Ground {
     let (fx, fz) = (x as f32, z as f32);
     let drainage = drainage(seed, fx, fz);
     // What `hills` adds: soil and water gather in hollows.
@@ -521,7 +583,7 @@ pub(crate) fn bare_surface(seed: u32, x: i32, z: i32, y: i32) -> Ground {
     }
     let up = y - WATER_LEVEL;
     let above_water = y - column.level;
-    let bog = if up <= 1 && sunk(fz) < 0.2 { bog(seed, fx, fz, &Shore::new(seed, fx, fz)) } else { 0.0 };
+    let bog = if up <= 1 { lay(seed, fx, fz).bog } else { 0.0 };
     let boggy = bog > if above_water < 0 { POOLS } else { BOG };
     if boggy && column.away >= 3.0 {
         let top = if above_water < 0 { Block::Peat } else { Block::BogMoss };
@@ -578,7 +640,7 @@ fn ground_at(
             _ => Ground::new(Block::Grass, Block::Dirt),
         }
     } else {
-        let lies = Lies { up: up as f32, above_water: above_water as f32, steep, away };
+        let lies = Slopes { up: up as f32, above_water: above_water as f32, steep, away };
         // They blend into each other.
         let blend = place_hash01(seed ^ 0xB1E, x, z) - 0.5;
         earth(seed, x, z, &lies, forest(seed, x, z, y), patch, blend)
@@ -617,33 +679,27 @@ impl Glimpse {
 }
 
 /// How high the ground of a column is, as in `glimpse`.
-fn glimpse_height(seed: u32, x: i32, z: i32, shore: &Shore) -> f32 {
-    let (fx, fz) = (x as f32, z as f32);
-    let mut height = smooth_by(seed, fx, fz, shore);
-    if shore.from >= 0.0 {
-        height = craters::shape(seed, fx, fz, height);
-    }
-    let height = rugged(seed, fx, fz, shore, f32::INFINITY, height).0.max(island(seed, fx, fz, shore));
-    seabed(height, sunk(fz)).clamp(8.0, HEIGHT as f32 - 24.0)
+fn glimpse_height(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
+    let height = rugged(seed, x as f32, z as f32, lay, f32::INFINITY, lay.height).0.max(lay.island);
+    seabed(height, lay.sunk).clamp(8.0, HEIGHT as f32 - 24.0)
 }
 
 /// The same, as in `glimpse`.
 pub(crate) fn rough_height(seed: u32, x: i32, z: i32) -> f32 {
     let (x, z) = (wrap(x), wrap(z));
-    glimpse_height(seed, x, z, &Shore::new(seed, x as f32, z as f32))
+    glimpse_height(seed, x, z, &lay(seed, x as f32, z as f32))
 }
 
-/// Much faster than finding out what's really there, because it leaves out rivers and ponds: those take working out
-/// where all the water around comes from.
+/// Faster than finding out what's really there, because it leaves out the beds of rivers, but not their valleys.
 pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
     let (x, z) = (wrap(x), wrap(z));
     let (fx, fz) = (x as f32, z as f32);
-    let shore = Shore::new(seed, fx, fz);
-    let height = glimpse_height(seed, x, z, &shore);
+    let lay = lay(seed, fx, fz);
+    let height = glimpse_height(seed, x, z, &lay);
     let up = height - WATER_LEVEL as f32;
     let (lift, forest) = (lift(seed, x, z), forest(seed, x, z, height as i32));
-    let boggy = up < 2.0 && sunk(fz) < 0.2 && bog(seed, fx, fz, &shore) > BOG;
-    let lies = Lies { up, above_water: up, steep: 0.0, away: f32::INFINITY };
+    let boggy = up < 2.0 && lay.bog > BOG;
+    let lies = Slopes { up, above_water: up, steep: 0.0, away: f32::INFINITY };
     let ground = match () {
         _ if up < 0.0 => Ground::new(Block::Mud, Block::Mud),
         _ if boggy => Ground { on_clay: true, ..Ground::new(Block::BogMoss, Block::Peat) },
@@ -679,12 +735,12 @@ const APART: f32 = 0.776;
 pub(crate) fn lie_for_plants(seed: u32, x: i32, z: i32) -> Lie {
     let (x, z) = (wrap(x), wrap(z));
     let (fx, fz) = (x as f32, z as f32);
-    let rough = |x: i32, z: i32| glimpse_height(seed, x, z, &Shore::new(seed, x as f32, z as f32));
-    let shore = Shore::new(seed, fx, fz);
-    let height = glimpse_height(seed, x, z, &shore);
+    let rough = |x: i32, z: i32| rough_height(seed, x, z);
+    let lay = lay(seed, fx, fz);
+    let height = glimpse_height(seed, x, z, &lay);
     let y = height as i32;
     let up = y - WATER_LEVEL;
-    let boggy = up <= 1 && sunk(fz) < 0.2 && bog(seed, fx, fz, &shore) > BOG;
+    let boggy = up <= 1 && lay.bog > BOG;
     let ground = if boggy && up >= 0 {
         Ground { on_clay: true, ..Ground::new(Block::BogMoss, Block::Peat) }
     } else {

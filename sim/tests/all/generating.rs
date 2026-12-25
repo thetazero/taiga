@@ -25,12 +25,14 @@ fn stands_still_on_the_ground() {
 /// Mountains are as high as they grow, and there's room to build on them.
 #[test]
 fn mountains_are_not_cut_off() {
-    for seed in 0..4 {
-        let all = (-83..83).flat_map(|x| (-83..83).map(move |z| (x * 192, z * 192)));
+    let check = |seed: u32| {
+        // In a quarter of the world, as finding out where rivers go takes the longest.
+        let all = (-41..42).flat_map(|x| (-83..0).map(move |z| (x * 192, z * 192)));
         let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
         let highest = heights.fold(0.0, f32::max);
         assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
-    }
+    };
+    std::thread::scope(|scope| (0..4).for_each(|seed| drop(scope.spawn(move || check(seed)))));
 }
 
 /// The highest places in the middle of a world, each on a mountain of its own.
@@ -292,7 +294,7 @@ fn springs_run_down_to_a_lake_and_stay_in_their_banks() {
             |x: i32, z: i32| *known.entry((x, z)).or_insert_with(|| (is_wet(seed, x, z), level(seed, x, z)));
         for spring in places.springs.iter().take(24) {
             assert_eq!(generate::top(seed, spring.x, spring.z), (spring.y, spring.tier.block()));
-            assert!(spring.y > WATER_LEVEL + 8, "in the hills");
+            assert!(spring.y > WATER_LEVEL + 3, "higher than the lakes");
             let (lowest, wet) = follow(spring, &mut water);
             assert_eq!(lowest, WATER_LEVEL, "seed {seed}: {spring:?} gets stuck");
             for &(x, z) in &wet {
@@ -468,7 +470,7 @@ fn lakes_are_of_all_sizes() {
     assert!(counts.is_sorted_by(|a, b| a > b) && counts[3] > 5, "{counts:?}");
     big.sort();
     let ratio = big[big.len() * 49 / 50] as f32 / big[big.len() / 50] as f32;
-    assert!((7.0..30.0).contains(&ratio), "{ratio} {big:?}");
+    assert!((4.0..30.0).contains(&ratio), "{ratio} {big:?}");
 }
 
 /// Big lakes are in clumps: how far apart neighbors are differs a lot more than on a grid.

@@ -33,8 +33,8 @@ pub const CHUNKS: i32 = AROUND / SIZE;
 /// How wide the squares are that it's guessed for, in chunks.
 const SQUARE: i32 = 4;
 /// How much of that is done once big lakes and the ocean are known, and once their shores are, about.
-const DEEP: f32 = 0.02;
-const SHORES: f32 = 0.05;
+const DEEP: f32 = 0.5;
+const SHORES: f32 = 0.8;
 const _: () = assert!(CHUNKS / 2 % SQUARE == 0);
 
 /// How many blocks high a fall is at most that fish get over. Nearly all of those that rivers are generated with are lower.

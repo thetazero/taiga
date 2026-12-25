@@ -43,7 +43,7 @@ const HONEY: usize = 4;
 const _: () = assert!(matches!(GROW[HONEY], Food::Honey));
 
 /// How much of setting up a new world is done once each of these is found, about, by how long they take.
-const WATER_FOUND: f32 = 0.6;
+const WATER_FOUND: f32 = 0.2;
 const GROUND_FOUND: f32 = 0.8;
 
 /// What the ground is like somewhere.
@@ -74,7 +74,6 @@ impl Survey {
     pub fn of(land: &Land, progress: &Progress, mut done: impl FnMut(&str)) -> Option<Self> {
         let ways = Ways::guess(land, (progress, WATER_FOUND))?;
         done("water");
-        // Where lakes are is known by now, which takes the longest.
         let holes = caves_in_world(land.seed());
         done("caves");
         let n = (CHUNKS / EVERY) as usize;
