@@ -18,6 +18,7 @@ use crate::water::{PART, spills, tilts};
 use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -172,16 +173,66 @@ pub(crate) struct Lies {
     pub pond: Option<(f32, f32)>,
 }
 
-/// The rivers in and by a tile.
-struct Rivers {
-    /// The middle of the tile.
-    middle: Vec2,
-    /// By square, which is only worked out once a column is looked at closely: see `Rivers::squares`.
-    squares: OnceLock<HashMap<Cell, Vec<Reach>>>,
-    reaches: Vec<Reach>,
-    /// Those that get to any square by the tile, and by square, which of them do.
-    valleys: Vec<Valley>,
-    valleys_by: HashMap<Cell, Vec<u16>>,
+/// Things that get to some of the squares in and by a tile. Each is only here once, and squares have its number.
+struct BySquare<T> {
+    all: Box<[T]>,
+    /// Which get to each square: those of the first, by x and then z, then those of the next, and so on.
+    numbers: Box<[u16]>,
+    /// Where those of each square start, and the end.
+    starts: Box<[u16]>,
+    /// The first square, and how many there are along each side.
+    first: IVec2,
+    along: i32,
+}
+
+impl<T> BySquare<T> {
+    /// Of a tile with squares that are this wide, and so many more on each side of it. Each thing comes with the squares that
+    /// it gets to, wherever those are.
+    fn new<S: Iterator<Item = Cell>>(tile: Cell, width: i32, more: i32, things: impl Iterator<Item = (T, S)>) -> Self {
+        let first = corner_and_middle(tile).0 / width - more;
+        let along = TILE / width + 2 * more;
+        let number = |n: usize| u16::try_from(n).expect("a tile isn't that big");
+        let mut by_square = vec![Vec::new(); (along * along) as usize];
+        let mut all = Vec::new();
+        for (thing, squares) in things {
+            let inside = squares.filter_map(|square| nth_square(first, along, square));
+            if inside.map(|square| by_square[square].push(number(all.len()))).count() > 0 {
+                all.push(thing);
+            }
+        }
+        let mut starts = vec![0];
+        let mut end = 0;
+        starts.extend(by_square.iter().map(|some| {
+            end += some.len();
+            number(end)
+        }));
+        Self { all: all.into(), numbers: by_square.concat().into(), starts: starts.into(), first, along }
+    }
+
+    /// What gets to a square, in the order in which it was added.
+    fn at(&self, square: Cell) -> impl ExactSizeIterator<Item = &T> {
+        let nth = nth_square(self.first, self.along, square);
+        let range = nth.map_or(0..0, |i| self.starts[i].into()..self.starts[i + 1].into());
+        self.numbers[range].iter().map(|&nth| &self.all[usize::from(nth)])
+    }
+
+    fn squares(&self) -> impl Iterator<Item = Cell> + use<T> {
+        let (first, along) = (self.first, self.along);
+        (0..along).flat_map(move |x| (0..along).map(move |z| (first.x + x, first.y + z)))
+    }
+}
+
+/// Which one a square is of those from the first on, if it's one of them.
+fn nth_square(first: IVec2, along: i32, square: Cell) -> Option<usize> {
+    let IVec2 { x, y: z } = IVec2::from(square) - first;
+    let inside = (0..along).contains(&x) && (0..along).contains(&z);
+    inside.then_some((x * along + z) as usize)
+}
+
+/// The reaches and springs in a tile and right by it: what a column is like goes by those beside it. They're only needed where
+/// a column is looked at closely, as where land is made.
+struct Reaches {
+    by_square: BySquare<Reach>,
     springs: HashMap<Cell, Spring>,
 }
 
@@ -297,80 +348,76 @@ impl Course {
     }
 }
 
-impl Rivers {
-    /// Those by a tile, which is counted from the corner of the world.
-    fn new(seed: u32, (x, z): Cell) -> Self {
-        let plan = plan(seed);
-        let corner = (IVec2::new(x, z) * TILE - AROUND / 2).as_vec2();
-        let middle = corner + TILE as f32 / 2.0;
-        let mut rivers = Self {
-            middle,
-            squares: OnceLock::new(),
-            reaches: Vec::new(),
-            valleys: Vec::new(),
-            valleys_by: HashMap::default(),
-            springs: HashMap::default(),
-        };
-        let is_near = |p: Vec2, far: f32| (p - middle).abs().max_element() < TILE as f32 / 2.0 + far;
-        let planned = bend(seed, middle);
-        // How far its valley gets, how far it may be from the straight way, and how much farther bends can bring it.
-        const FAR: f32 = VALLEYS[1] + 40.0 + 50.0 + 2.0 * plan::BENDS;
-        for id in plan.near(planned, TILE as f32 / 2.0 + VALLEYS[1] + 60.0) {
-            let from = short(plan.nodes[id as usize].at - planned);
-            let to = from + plan.way(id).unwrap_or_default();
-            let past = from.min(to).max(-from.max(to)).max_element();
-            if past > TILE as f32 / 2.0 + FAR {
-                continue;
-            }
-            let Some(mut course) = Course::new(&plan, seed, id) else { continue };
-            // Next to the tile, which may be across the seam.
-            let laps = course.points[0].0 - middle;
-            let laps = short(laps) - laps;
-            course.points.iter_mut().for_each(|p| p.0 += laps);
-            let (first, level) = course.points[0];
-            if let Some(tier) = course.spring.filter(|_| is_near(first, REACH + 8.0)) {
-                let (x, z) = (first.x.floor() as i32, first.y.floor() as i32);
-                rivers.springs.insert((x, z), Spring { x, y: level.floor() as i32, z, tier });
-                rivers.reaches.push(Reach { ends: [first; 2], levels: [level; 2], half: [tier.pool(); 2], flow: 0 });
-            }
-            rivers.reaches.extend(course.reaches().filter(|r| r.ends.iter().any(|end| is_near(*end, 160.0))));
-            // Its valley doesn't need as many points.
-            let last = course.points.len() - 1;
-            // It starts narrow.
-            let from_spring =
-                |i: usize| if course.spring.is_some() { mix([0.3, 1.0], i as f32 / last as f32) } else { 1.0 };
-            for i in (0..last).step_by(3) {
-                let wide = course.half[1] + (course.valley * from_spring(i)).max(REACH + 4.0);
-                let [(from, a), (to, b)] = [i, (i + 3).min(last)].map(|i| course.points[i]);
-                let valley = Valley { ends: [from, to], levels: [a, b], half: course.half_at(i), wide };
-                let nth = u16::try_from(rivers.valleys.len()).expect("a tile isn't that big");
-                let near = squares(from, to, wide, WIDE).filter(|&s| is_near(corner_of(s, WIDE), WIDE as f32));
-                let count = near.map(|square| rivers.valleys_by.entry(square).or_default().push(nth)).count();
-                if count > 0 {
-                    rivers.valleys.push(valley);
-                }
-            }
-        }
-        rivers.reaches.shrink_to_fit();
-        rivers.valleys.shrink_to_fit();
-        rivers
-    }
+/// The corner of a tile, which is counted from the corner of the world, and its middle.
+fn corner_and_middle((x, z): Cell) -> (IVec2, Vec2) {
+    let corner = IVec2::new(x, z) * TILE - AROUND / 2;
+    (corner, corner.as_vec2() + TILE as f32 / 2.0)
+}
 
-    /// The reaches by each square, and those right by the tile: what a column is like goes by those beside it.
-    fn squares(&self) -> &HashMap<Cell, Vec<Reach>> {
-        self.squares.get_or_init(|| {
-            let mut all: HashMap<Cell, Vec<Reach>> = HashMap::default();
-            for reach in &self.reaches {
-                let far = reach.half[0].max(reach.half[1]) + REACH;
-                for square in squares(reach.ends[0], reach.ends[1], far, SQUARE) {
-                    let off = (corner_of(square, SQUARE) - self.middle).abs().max_element();
-                    if off < TILE as f32 / 2.0 + SQUARE as f32 * 2.0 {
-                        all.entry(square).or_default().push(*reach);
-                    }
-                }
-            }
-            all
+/// The rivers by a tile whose valleys may get into it. They're next to it, though it may be across the seam.
+fn courses(seed: u32, middle: Vec2) -> impl Iterator<Item = Course> {
+    /// How far its valley gets, how far it may be from the straight way, and how much farther bends can bring it.
+    const FAR: f32 = VALLEYS[1] + 40.0 + 50.0 + 2.0 * plan::BENDS;
+    let (plan, planned) = (plan(seed), bend(seed, middle));
+    let near: Vec<_> = plan.near(planned, TILE as f32 / 2.0 + VALLEYS[1] + 60.0).into_iter().collect();
+    near.into_iter().filter_map(move |id| {
+        let from = short(plan.nodes[id as usize].at - planned);
+        let to = from + plan.way(id).unwrap_or_default();
+        let past = from.min(to).max(-from.max(to)).max_element();
+        if past > TILE as f32 / 2.0 + FAR {
+            return None;
+        }
+        let mut course = Course::new(&plan, seed, id)?;
+        let laps = course.points[0].0 - middle;
+        let laps = short(laps) - laps;
+        course.points.iter_mut().for_each(|p| p.0 += laps);
+        Some(course)
+    })
+}
+
+/// Its spring, if that's by the tile with this middle.
+fn spring_of(course: &Course, middle: Vec2) -> Option<Spring> {
+    let (first, level) = course.points[0];
+    let is_near = (first - middle).abs().max_element() < TILE as f32 / 2.0 + REACH + 8.0;
+    let tier = course.spring.filter(|_| is_near)?;
+    Some(Spring { x: first.x.floor() as i32, y: level.floor() as i32, z: first.y.floor() as i32, tier })
+}
+
+/// The valleys in a tile. What looks at the whole world goes by these, so they're kept for all of it.
+fn find_valleys(seed: u32, tile: Cell) -> BySquare<Valley> {
+    let valleys = courses(seed, corner_and_middle(tile).1).flat_map(|course| {
+        // It doesn't need as many points.
+        let last = course.points.len() - 1;
+        (0..last).step_by(3).map(move |i| {
+            // It starts narrow.
+            let grown = if course.spring.is_some() { mix([0.3, 1.0], i as f32 / last as f32) } else { 1.0 };
+            let wide = course.half[1] + (course.valley * grown).max(REACH + 4.0);
+            let [(from, a), (to, b)] = [i, (i + 3).min(last)].map(|i| course.points[i]);
+            let valley = Valley { ends: [from, to], levels: [a, b], half: course.half_at(i), wide };
+            (valley, squares(from, to, wide, WIDE))
         })
+    });
+    BySquare::new(tile, WIDE, 0, valleys)
+}
+
+impl Reaches {
+    fn new(seed: u32, tile: Cell) -> Self {
+        let (_, middle) = corner_and_middle(tile);
+        let mut springs = HashMap::default();
+        let mut all = Vec::new();
+        for course in courses(seed, middle) {
+            if let Some(spring) = spring_of(&course, middle) {
+                springs.insert((spring.x, spring.z), spring);
+                let (first, level) = course.points[0];
+                all.push(Reach { ends: [first; 2], levels: [level; 2], half: [spring.tier.pool(); 2], flow: 0 });
+            }
+            all.extend(course.reaches());
+        }
+        let by_square = all.into_iter().map(|reach| {
+            let far = reach.half[0].max(reach.half[1]) + REACH;
+            (reach, squares(reach.ends[0], reach.ends[1], far, SQUARE))
+        });
+        Self { by_square: BySquare::new(tile, SQUARE, 2, by_square), springs }
     }
 }
 
@@ -393,54 +440,79 @@ fn tile_of(x: i32, z: i32) -> Cell {
     ((x + AROUND / 2).div_euclid(TILE), (z + AROUND / 2).div_euclid(TILE))
 }
 
-/// The rivers by a tile.
-fn rivers(seed: u32, tile: Cell) -> Rc<Arc<Rivers>> {
-    /// Enough for all that several players see, or for a few rows of them around the world: what looks at all of it goes
-    /// row by row, so it needn't work out any of them twice.
-    const MOST_KEPT: usize = 256;
-    /// How many each thread remembers.
-    const LAST_KEPT: usize = 6;
-    type Key = (u32, Cell);
+type Key = (u32, Cell);
+
+/// What's known of some tiles, for all threads.
+struct Tiles<T>(Mutex<Known<T>>);
+
+struct Known<T> {
     /// And when each was last asked for. Whoever needs one that another thread works out waits for it.
-    type Known = (HashMap<Key, (Arc<OnceLock<Arc<Rivers>>>, u64)>, u64);
-    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
-    thread_local! {
-        static LAST: RefCell<Vec<(Key, Rc<Arc<Rivers>>)>> = RefCell::default();
+    tiles: BTreeMap<Key, (Arc<OnceLock<Arc<T>>>, u64)>,
+    asked: u64,
+}
+
+/// What a thread was last asked for.
+type Last<T> = RefCell<Vec<(Key, Rc<Arc<T>>)>>;
+
+impl<T> Tiles<T> {
+    const fn new() -> Self {
+        Self(Mutex::new(Known { tiles: BTreeMap::new(), asked: 0 }))
     }
-    let key = (seed, tile);
-    LAST.with_borrow_mut(|last| {
+
+    /// If there are as many as `most`, the one that wasn't asked for the longest goes.
+    fn get(&self, last: &Last<T>, key: Key, most: usize, new: fn(u32, Cell) -> T) -> Rc<Arc<T>> {
+        /// How many each thread remembers.
+        const LAST: usize = 6;
+        let mut last = last.borrow_mut();
         if let Some((_, found)) = last.iter().rev().find(|(k, _)| *k == key) {
             return found.clone();
         }
         let slot = {
-            let mut known = KNOWN.lock().unwrap();
-            let (known, now) = known.get_or_insert_default();
-            *now += 1;
-            if known.len() >= MOST_KEPT && !known.contains_key(&key) {
-                let oldest = known.iter().min_by_key(|(_, k)| k.1).map(|(key, _)| *key);
-                oldest.map(|key| known.remove(&key));
+            let Known { tiles, asked } = &mut *self.0.lock().unwrap();
+            *asked += 1;
+            if tiles.len() >= most && !tiles.contains_key(&key) {
+                let oldest = tiles.iter().min_by_key(|(_, tile)| tile.1).map(|(key, _)| *key);
+                oldest.map(|key| tiles.remove(&key));
             }
-            let (slot, asked) = known.entry(key).or_default();
-            *asked = *now;
+            let (slot, when) = tiles.entry(key).or_default();
+            *when = *asked;
             slot.clone()
         };
-        let found = Rc::new(slot.get_or_init(|| Arc::new(Rivers::new(seed, tile))).clone());
-        if last.len() >= LAST_KEPT {
+        let found = Rc::new(slot.get_or_init(|| Arc::new(new(key.0, key.1))).clone());
+        if last.len() >= LAST {
             last.remove(0);
         }
         last.push((key, found.clone()));
         found
-    })
+    }
+}
+
+fn valleys(seed: u32, tile: Cell) -> Rc<Arc<BySquare<Valley>>> {
+    /// All those of a world: that's some 11 MB, and what looks at a whole new one does so several times.
+    const MOST: usize = (AROUND / TILE * (AROUND / TILE)) as usize;
+    static KNOWN: Tiles<BySquare<Valley>> = Tiles::new();
+    thread_local! {
+        static LAST: Last<BySquare<Valley>> = RefCell::default();
+    }
+    LAST.with(|last| KNOWN.get(last, (seed, tile), MOST, find_valleys))
+}
+
+fn reaches(seed: u32, tile: Cell) -> Rc<Arc<Reaches>> {
+    /// About as many as five players far from each other see.
+    const MOST: usize = 256;
+    static KNOWN: Tiles<Reaches> = Tiles::new();
+    thread_local! {
+        static LAST: Last<Reaches> = RefCell::default();
+    }
+    LAST.with(|last| KNOWN.get(last, (seed, tile), MOST, Reaches::new))
 }
 
 /// How much a place in the middle of the world is in the valley of a river, 0 to 1, and how high the land is there.
 pub(crate) fn valley(seed: u32, p: Vec2) -> (f32, f32) {
     let at = p.floor().as_ivec2();
-    let rivers = rivers(seed, tile_of(at.x, at.y));
-    let square = (at.x.div_euclid(WIDE), at.y.div_euclid(WIDE));
-    let Some(valleys) = rivers.valleys_by.get(&square) else { return (0.0, 0.0) };
+    let valleys = valleys(seed, tile_of(at.x, at.y));
     let (mut most, mut sum, mut total) = (0.0_f32, 0.0, 0.0);
-    for valley in valleys.iter().map(|&nth| &rivers.valleys[usize::from(nth)]) {
+    for valley in valleys.at((at.x.div_euclid(WIDE), at.y.div_euclid(WIDE))) {
         let along = along(valley.ends, p);
         let away = p.distance(valley.ends[0].lerp(valley.ends[1], along));
         let near = 1.0 - smoothstep(valley.half + 5.0, valley.wide, away);
@@ -528,15 +600,13 @@ fn slopes(away: f32) -> (f32, f32) {
 /// Make a bed and banks of land in the middle of the world, given what columns are like without them.
 pub(crate) fn shape(seed: u32, x: i32, z: i32, lies: impl Fn(i32, i32) -> Lies) -> Shaped {
     let here = lies(x, z);
-    let rivers = rivers(seed, tile_of(x, z));
-    let of = |x: i32, z: i32| {
-        rivers.squares().get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))).map_or(&[][..], |r| &r[..])
-    };
+    let reaches = reaches(seed, tile_of(x, z));
+    let of = |x: i32, z: i32| reaches.by_square.at((x.div_euclid(SQUARE), z.div_euclid(SQUARE)));
     let is_by_pond = here.pond.is_some_and(|p| p.0 < REACH);
-    if of(x, z).is_empty() && !is_by_pond {
+    if of(x, z).len() == 0 && !is_by_pond {
         return Shaped { height: here.height, level: None, away: f32::INFINITY, spring: None, cut: 0.0 };
     }
-    let look = |x: i32, z: i32, lies: Lies| wet(&rivers, of(x, z), seed, (x, z), lies);
+    let look = |x: i32, z: i32, lies: Lies| wet(&reaches.springs, of(x, z), seed, (x, z), lies);
     let shaped = look(x, z, here);
     if shaped.spring.is_some() || shaped.away > 2.5 && !here.pond.is_some_and(|p| p.0 < 4.0) {
         return shaped;
@@ -566,7 +636,13 @@ pub(crate) fn shape(seed: u32, x: i32, z: i32, lies: impl Fn(i32, i32) -> Lies) 
 }
 
 /// What a column is like, given what it'd be without rivers.
-fn wet(rivers: &Rivers, reaches: &[Reach], seed: u32, (x, z): Cell, lies: Lies) -> Shaped {
+fn wet<'a>(
+    springs: &HashMap<Cell, Spring>,
+    reaches: impl ExactSizeIterator<Item = &'a Reach>,
+    seed: u32,
+    (x, z): Cell,
+    lies: Lies,
+) -> Shaped {
     let Lies { height, is_lake, pond } = lies;
     let p = Vec2::new(x as f32, z as f32) + 0.5;
     let mut highest = f32::INFINITY;
@@ -575,7 +651,7 @@ fn wet(rivers: &Rivers, reaches: &[Reach], seed: u32, (x, z): Cell, lies: Lies) 
     let mut wide: f32 = 0.0;
     // How far in the bed it is, which may be that of another than the lowest, and the same from the middle.
     let (mut within, mut middle) = (0.0_f32, (f32::INFINITY, 0.0));
-    let ragged = if reaches.is_empty() { 0.0 } else { noise_over(seed ^ 0x4A6, p.x, p.y, 6.0) };
+    let ragged = if reaches.len() == 0 { 0.0 } else { noise_over(seed ^ 0x4A6, p.x, p.y, 6.0) };
     for reach in reaches {
         let (mut away, level, half) = reach.at(p);
         let from_middle = away + half;
@@ -605,7 +681,7 @@ fn wet(rivers: &Rivers, reaches: &[Reach], seed: u32, (x, z): Cell, lies: Lies) 
     if away == f32::INFINITY && pond.is_none() {
         return Shaped { height, level: None, away, spring: None, cut };
     }
-    if let Some(spring) = rivers.springs.get(&(x, z)) {
+    if let Some(spring) = springs.get(&(x, z)) {
         return Shaped { height: level, level: Some(level as i32), away, spring: Some(spring.tier), cut };
     }
     let deep = deep(within, wide);
@@ -666,9 +742,9 @@ fn tiles_near(x: i32, z: i32, far: i32) -> impl Iterator<Item = (Cell, IVec2)> {
 pub(crate) fn springs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Spring> {
     let mut springs = Vec::new();
     for (tile, laps) in tiles_near(x, z, far) {
-        let rivers = rivers(seed, tile);
+        let reaches = reaches(seed, tile);
         let near = |s: &Spring| (s.x - x).abs().max((s.z - z).abs()) <= far && tile_of(wrap(s.x), wrap(s.z)) == tile;
-        springs.extend(rivers.springs.values().map(|s| s.moved(laps)).filter(near));
+        springs.extend(reaches.springs.values().map(|s| s.moved(laps)).filter(near));
     }
     springs
 }
@@ -689,12 +765,12 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
     let mut seen = HashSet::default();
     let near = |v: i32, corner: i32| (v - corner - SQUARE / 2).abs() <= far + SQUARE;
     for (tile, laps) in tiles_near(x, z, far) {
-        let rivers = rivers(seed, tile);
-        let squares = rivers
+        let reaches = reaches(seed, tile);
+        let by_square = &reaches.by_square;
+        let squares = by_square
             .squares()
-            .iter()
-            .filter(|(square, _)| near(x, square.0 * SQUARE + laps.x) && near(z, square.1 * SQUARE + laps.y));
-        for reach in squares.flat_map(|s| s.1).filter(|r| r.flow > 0) {
+            .filter(|square| near(x, square.0 * SQUARE + laps.x) && near(z, square.1 * SQUARE + laps.y));
+        for reach in squares.flat_map(|square| by_square.at(square)).filter(|r| r.flow > 0) {
             let [from, to] = reach.ends.map(|end| end + laps.as_vec2());
             // It's in all the squares that it's close to.
             if seen.insert([from.x, from.y, to.x, to.y].map(|v| (v * 8.0).round() as i32)) {
@@ -1109,5 +1185,29 @@ mod tests {
             }
         }
         seen.into_iter().map(|s| s.0).collect()
+    }
+
+    #[test]
+    fn what_gets_to_a_square_is_kept_once_and_found_in_order() {
+        let first = corner_and_middle((3, 4)).0 / WIDE;
+        let square = |x: i32, z: i32| (first.x + x, first.y + z);
+        let things = [
+            ('a', vec![square(0, 0), square(9, 9), square(10, 0)]),
+            ('b', vec![square(-1, 0)]),
+            ('c', vec![square(9, 9), square(0, 0)]),
+        ];
+        let kept = BySquare::new((3, 4), WIDE, 0, things.into_iter().map(|(name, at)| (name, at.into_iter())));
+        let at = |x: i32, z: i32| kept.at(square(x, z)).copied().collect::<String>();
+        assert_eq!([at(0, 0), at(9, 9), at(5, 5), at(10, 0), at(-1, 0)], ["ac", "ac", "", "", ""]);
+        assert_eq!(&*kept.all, ['a', 'c'], "the other is all outside");
+    }
+
+    #[test]
+    fn the_tile_that_was_not_asked_for_the_longest_goes_first() {
+        let tiles = Tiles::new();
+        let mut get = |x: i32| drop(tiles.get(&RefCell::default(), (1, (x, 0)), 2, |_, tile| tile));
+        [1, 2, 1, 3].into_iter().for_each(&mut get);
+        let known: Vec<_> = tiles.0.lock().unwrap().tiles.keys().map(|(_, tile)| tile.0).collect();
+        assert_eq!(known, [1, 3]);
     }
 }
