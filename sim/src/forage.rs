@@ -540,12 +540,6 @@ impl World {
         plants.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_edible(g, deepest))
     }
 
-    /// Whether a plant that an animal found is still there, and not under more than so many layers of snow.
-    pub(crate) fn has_plant(&self, p: IVec3, deepest: f32) -> bool {
-        let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
-        plants.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_edible(g, deepest))
-    }
-
     /// Whether a tree that an animal found is still there, with its bark.
     pub(crate) fn has_bark_left(&self, p: IVec3) -> bool {
         let trees = self.forage.trees.get(&ChunkPos::of_block(p.x, p.z));
