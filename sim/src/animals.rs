@@ -2472,8 +2472,9 @@ impl Sim {
             wolf.anger_at(close.who, close.pos, TICK * 2.0);
         }
         let foe = self.watch_foe(wolf, others);
-        let does = self.wolf_does(wolf, hunting, (scary, danger), others, prey);
+        // One that wakes up to hunt notices prey right away.
         wolf.asleep = false;
+        let does = self.wolf_does(wolf, hunting, (scary, danger), others, prey);
         let random = &mut self.animals.random;
         let wanted = match does {
             WolfDoes::Fights => return self.fight(wolf, foe, fire, pack),
