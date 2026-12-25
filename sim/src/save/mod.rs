@@ -32,7 +32,6 @@ use crate::ice::Melting;
 use crate::kills::{Grip, Kill};
 use crate::lairs::Lair;
 use crate::land::Surveyed;
-use crate::lodges::Shown;
 use crate::overview::share;
 use crate::places::{PlaceSet, Places};
 use crate::plants::Growth;
@@ -347,6 +346,7 @@ fn animals(all: &[Animal], names: &BTreeMap<u32, String>) -> Vec<SavedAnimal> {
         kill: a.kill.and_then(kill),
         lair: a.lair.map(|l| l.middle().into()),
         herd: a.herd,
+        banked: a.banked,
     });
     saved.collect()
 }
@@ -482,10 +482,9 @@ impl Sim {
                 .map(|l| Lodge {
                     middle: l.middle,
                     out: l.out,
-                    pile: l.pile,
-                    felled: l.felled.clone(),
-                    outdated: ecology.lodges.dirty.contains(&l.middle),
-                    shown: l.shown.map(|shown| (shown.pile as u32, shown.felled as u32)),
+                    built: l.built,
+                    is_banked: l.is_banked,
+                    ..Lodge::default()
                 })
                 .collect(),
             nests: ecology
@@ -603,8 +602,18 @@ impl Sim {
         sim.world.load_weather(save);
         sim.populations.have_squares(save.squares.clone());
         sim.load_chunks(save, &mut unclear);
+        sim.know_old_lodges(state);
         sim.loaded();
         Ok((sim, unclear))
+    }
+
+    /// In older saves, lodges were built wherever there were chunks, also if a player took them apart since. Those that
+    /// were only half in such land are built as if they were new.
+    fn know_old_lodges(&mut self, state: &State) {
+        let old: Vec<_> = state.lodges.iter().filter(|l| l.pile.is_some()).map(|l| l.middle).collect();
+        for lodge in self.animals.ecology.lodges.all.iter_mut().filter(|l| old.contains(&l.middle)) {
+            lodge.built |= lodge.chunks().all(|pos| self.world.exists(pos));
+        }
     }
 
     /// Once everything has been loaded.
@@ -615,7 +624,6 @@ impl Sim {
         let land = self.world.land.clone();
         self.world.survey(usize::MAX);
         self.animals.ecology.lodges.look_around(&land);
-        self.show_lodges_loaded();
         // What's as it was saved took nothing's place just now.
         self.world.broken.clear();
         self.world.beds_gone.clear();
@@ -738,6 +746,7 @@ impl Sim {
             (animal.carries, animal.herd) = (carried(&a.carries, unclear), a.herd);
             // In older saves, they were still in one.
             animal.leave_herd_if_tame();
+            animal.banked = a.banked;
             (animal.dead_for, animal.cut) = (a.dead_for, a.cut);
             *places.last_mut().expect("it was just put there") = Some(self.animals.all.len());
             self.animals.all.push(animal);
@@ -773,12 +782,8 @@ impl Sim {
         }
         for l in state.lodges.iter().filter(|l| l.out.length_squared() == 1) {
             let mut lodge = crate::lodges::Lodge::new(l.middle, l.out);
-            (lodge.pile, lodge.felled) = (l.pile, l.felled.clone());
-            lodge.shown = l.shown.map(|(pile, felled)| Shown { pile: pile as usize, felled: felled as usize });
+            (lodge.built, lodge.is_banked) = (l.built, l.is_banked);
             ecology.lodges.all.push(lodge);
-            if l.outdated {
-                ecology.lodges.dirty.insert(l.middle);
-            }
         }
         for n in &state.nests {
             let Some(kind) = known(Kind::named(&n.kind).filter(|k| k.nests().is_some()), &n.kind, unclear) else {
@@ -1297,14 +1302,7 @@ mod tests {
             roamers: vec![SavedRoamer { kind: n("ice dragon"), pos: DVec2::splat(900.0), life, ..Default::default() }],
             burrows: vec![Burrow { kind: n("rat"), way: vec![at], cave: Some(false), tunnel: true }],
             areas: vec![Area { at: (0, 0) }],
-            lodges: vec![Lodge {
-                middle: at + IVec3::X * 500,
-                out,
-                pile: 2.0,
-                felled: vec![at.truncate()],
-                outdated: true,
-                shown: Some((1, 0)),
-            }],
+            lodges: vec![Lodge { middle: at + IVec3::X * 500, out, built: true, is_banked: true, pile: None }],
             nests: vec![Nest { kind: n("goose"), mother: 7, pos: DVec2::splat(700.0), y: Some(70), ..Nest::default() }],
             hives: vec![Hive { place: at, side: out, honey: 2.0, gone: true, ..Hive::default() }],
             melting: vec![Ice { at: at + IVec3::Y, heat: 5.0, until: 12_000.0 }],
@@ -1492,6 +1490,20 @@ mod tests {
         assert!(check_version(OLDEST).is_ok() && check_version(VERSION).is_ok());
         assert!(check_version(OLDEST - 1).unwrap_err().contains("older"));
         assert!(check_version(VERSION + 1).unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn lodges_of_older_saves_were_built_where_there_are_chunks() {
+        let mut sim = made::sim(1, 2);
+        sim.world.prepare(0, 0);
+        // At the edge of what there is.
+        let edge = (0..100).find(|x| !sim.world.exists(ChunkPos::of_block(x * SIZE, 0))).unwrap() * SIZE - 2;
+        let mut save = sim.save();
+        let old = |x: i32| Lodge { middle: IVec3::new(x, 50, 0), out: IVec3::X, pile: Some(0.0), ..Lodge::default() };
+        save.state.lodges = vec![old(0), old(edge), old(3000), Lodge { pile: None, ..old(5) }];
+        let loaded = made::load(&save, 2).unwrap();
+        let built: Vec<_> = loaded.animals.ecology.lodges.all.iter().map(|l| l.built).collect();
+        assert_eq!(built, [true, false, false, false]);
     }
 
     #[test]

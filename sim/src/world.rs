@@ -92,8 +92,6 @@ pub struct World {
     pub(crate) broken: Vec<(IVec3, Block)>,
     /// Where the heads of players' beds were that are gone since the last tick.
     pub(crate) beds_gone: Vec<IVec3>,
-    /// What beavers did where there's no chunk yet, to be put in once there is.
-    pub(crate) unmade: HashMap<ChunkPos, Places<IVec3, Block>>,
     /// All trees that stand, by the chunk they stand in, and saplings.
     pub(crate) growing: ByChunk<Vec<Growing>>,
     /// How far along trees were when they were last brought up to date. Kept like `buried`.
@@ -174,7 +172,6 @@ const _: fn(World) = |world| {
         unhung: _,
         broken: _,
         beds_gone: _,
-        unmade: _,
         growing: _,
         tended: _,
         bodies: _,
@@ -317,7 +314,6 @@ impl World {
             borders: ByChunk::default(),
             currents: ByChunk::default(),
             disturbed: HashSet::default(),
-            unmade: HashMap::default(),
             growing: ByChunk::default(),
             tended: ByChunk::default(),
             bodies: Vec::new(),
@@ -419,6 +415,7 @@ impl World {
     }
 
     /// The same, if there's a chunk, loaded or not.
+    #[cfg(test)]
     pub(crate) fn known_block(&self, p: IVec3) -> Option<Block> {
         self.at(p).or_else(|| Some(self.known_chunk(ChunkPos::of_block(p.x, p.z))?.at(p)))
     }
@@ -571,10 +568,6 @@ impl World {
     /// A chunk was just generated, so there's one now.
     fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
         self.land.add_made(pos, &mut made);
-        // Whoever guessed what's here from the seed is told of what beavers did as of an edit.
-        if self.add_unmade(pos, &mut made.chunk) {
-            self.unsurveyed.insert(pos);
-        }
         self.add_trees(pos, &made);
         // Rivers go on as they do in those beside it.
         if self.land.shelf().is_some() {

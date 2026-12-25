@@ -54,6 +54,7 @@ impl Sim {
         for animal in &mut all {
             let was_dead = animal.is_dead();
             if !was_dead {
+                self.hole_up(animal);
                 animal.chill(self.feels(animal.middle()), (STEP / DAY) as f32);
             }
             self.animals.ecology.tally.note_death(animal, was_dead);

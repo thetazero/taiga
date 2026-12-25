@@ -88,9 +88,15 @@ impl Sim {
         }
         let has_bed = animal.life.tame && animal.bed.is_some();
         animal.keeps_in = (has_bed || animal.kind.shelters()) && self.is_colder_out(animal.kind, animal.pos);
+        self.hole_up(animal);
         let days = TICK_RATE as f32 * TICK / DAY as f32;
         animal.chill(self.feels(animal.middle()), days);
         self.scorch(animal);
+    }
+
+    /// A beaver finds out whether it's too cold to cut trees.
+    pub(crate) fn hole_up(&self, animal: &mut Animal) {
+        animal.holes_up = animal.kind.has_lodge() && animal.kind.lives_on_bank(self.weather().outdoors(animal.pos));
     }
 
     /// Whether an animal stays in its shelter because of the weather.

@@ -3,6 +3,7 @@
 //! are, and ice dragons.
 
 use crate::animals::{Animal, Kind, Random};
+use crate::bank::banked_per_eaten;
 use crate::beavers;
 use crate::chunk::SIZE;
 use crate::climate::{Season, WINTER, YEAR, day_of_year, latitude, season};
@@ -74,12 +75,6 @@ const BORN_WITH: f32 = 0.6;
 
 /// How many lodges there are in an area with the most shore.
 const LODGES: f32 = 1.0;
-/// How many beavers live in a lodge on land that isn't loaded, where they're only numbers.
-const FAMILY: usize = 2;
-/// How many times what it needs a beaver eats of what it stored, at most, and how far from the player it fells trees
-/// without being seen, in blocks.
-const STORED_FEAST: f32 = 1.1;
-pub(crate) const UNSEEN: f32 = 100.0;
 /// How likely a beaver without a lodge looks for a place for one in a step.
 const LOOKS_FOR_HOME: f32 = 0.125;
 
@@ -300,9 +295,9 @@ impl Ecology {
     /// Let time pass for all animals that are real. Returns those that were born.
     pub(crate) fn advance(&mut self, all: &mut [Animal], around: &Around, time: f64) -> Vec<Newborn> {
         self.notice_edits();
-        self.discover(around.players, time);
+        self.discover(around.players);
         self.settle_beavers(all);
-        self.count_residents(all, around);
+        self.count_residents(all);
         let last = self.time.get_or_insert(time);
         if time < *last || time > *last + YEAR {
             *last = time;
@@ -346,8 +341,8 @@ impl Ecology {
     }
 
     /// Do a bit of what's slow, every tick, so that it isn't all in one.
-    pub(crate) fn prepare(&mut self, players: &Crowd, time: f64) {
-        self.lodges.search(&self.land, time, players);
+    pub(crate) fn prepare(&mut self, players: &Crowd) {
+        self.lodges.search(&self.land, players);
         // At first, it's all needed at once.
         if self.known.is_empty() {
             return;
@@ -369,7 +364,7 @@ impl Ecology {
     }
 
     /// Find the lodges on land around the players, if it's new.
-    fn discover(&mut self, players: &Crowd, time: f64) {
+    fn discover(&mut self, players: &Crowd) {
         let mut scouted = std::mem::take(&mut self.scouted);
         self.scouted_from.clear();
         // Nobody has seen any of it yet.
@@ -391,11 +386,11 @@ impl Ecology {
             owed += lodges;
             while owed >= 1.0 {
                 owed -= 1.0;
-                searches.push(Search::new(self.shore_in(pos), true));
+                searches.push(Search::new(self.shore_in(pos)));
             }
         }
         if is_first {
-            self.lodges.search_all(&self.land, time, searches);
+            self.lodges.search_all(&self.land, searches);
         } else {
             self.lodges.searches.extend(searches);
         }
@@ -416,18 +411,15 @@ impl Ecology {
             let at = beaver.pos.xz();
             let looks = self.lodges.searches.is_empty() && self.lodges.home(at).is_none();
             if looks && self.random.next() < LOOKS_FOR_HOME {
-                self.lodges.searches.push_back(Search::new(at, false));
+                self.lodges.searches.push_back(Search::new(at));
             }
         }
     }
 
-    fn count_residents(&mut self, all: &[Animal], around: &Around) {
-        for lodge in &mut self.lodges.all {
-            lodge.residents = if (around.is_loaded)(lodge.xz()) { 0 } else { FAMILY };
-        }
+    fn count_residents(&mut self, all: &[Animal]) {
+        self.lodges.all.iter_mut().for_each(|lodge| lodge.residents = 0);
         for beaver in all.iter().filter(|a| a.kind == Kind::Beaver && !a.is_dead()) {
-            if let Some(i) = self.lodges.home(beaver.pos.xz()).filter(|&i| (around.is_loaded)(self.lodges.all[i].xz()))
-            {
+            if let Some(i) = self.lodges.home(beaver.pos.xz()) {
                 self.lodges.all[i].residents += 1;
             }
         }
@@ -451,9 +443,7 @@ impl Ecology {
         born.extend(self.hatch(&mut living, around, time));
         away.retain(|a| !a.is_dead());
         self.dragons = away;
-        self.count_residents(all, around);
-        self.lodges.lack(time);
-        self.lodges.rot(time);
+        self.count_residents(all);
         born
     }
 
@@ -476,18 +466,23 @@ impl Ecology {
         let needs = kind.must_eat() * DAYS;
         // How much it eats, of what it needs.
         let mut gains = 0.0;
-        let lodge = if winter && kind.eats(Food::Branches) { self.lodges.home(at) } else { None };
-        if let Some(i) = lodge {
-            // Under the ice.
-            let wanted = needs * burns;
-            gains = self.lodges.eat(i, if animal.food < 1.0 { wanted * STORED_FEAST } else { wanted }) / needs;
+        if animal.holes_up {
+            // What isn't on a pile. It goes and eats the rest by itself.
+            let wanted = kind.counted(uses * needs);
+            let eaten = animal.banked.min(wanted);
+            animal.banked -= eaten;
+            gains = if wanted > 0.0 { uses * eaten / wanted } else { 0.0 };
         } else if !animal.hibernating && !animal.life.tame {
             // Up to what it uses up meanwhile, and what it lacks.
             let room = (appetite(kind, time) - animal.food) / DAYS * species.endures;
             let wanted = (room + uses).clamp(0.0, FEAST);
             if around.alone || species.eats.iter().any(|f| f.is_fake()) {
                 gains = wanted * finds((around.left)(at, kind));
-                self.ate.push((kind, at, gains * needs));
+                // A share of all that it cuts isn't eaten.
+                let banks = kind.has_lodge() && self.lodges.has_room_for_more(at, animal.banked);
+                let banked = if banks { gains * needs * banked_per_eaten() } else { 0.0 };
+                animal.banked += kind.counted(banked);
+                self.ate.push((kind, at, gains * needs + banked));
             }
         }
         animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, kind.holds());

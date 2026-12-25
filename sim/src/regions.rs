@@ -41,8 +41,9 @@ mod squares;
 
 pub use kinds::{FOODS, KINDS, Kind, Layer};
 
-use crate::animals::Random;
+use crate::animals::{self, Random};
 use crate::background::spawn_in;
+use crate::bank::{BANKED, full_for_one};
 use crate::chunk::{ChunkPos, SIZE};
 use crate::climate::{Season, Weather, YEAR, day_of_year, latitude_warmth, season};
 use crate::generate::WATER_LEVEL;
@@ -52,7 +53,7 @@ use crate::plants::TREE;
 use crate::save::Squares;
 use crate::ways::{CHUNKS, SIDES, Ways};
 use crate::{DAY, Flat, Land};
-use kinds::{FOOD, Food, Goes, HUNTERS, SALMON, layer_of};
+use kinds::{BEAVER, FOOD, Food, Goes, HUNTERS, SALMON, layer_of};
 use lie::{Fits, Survey};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -117,6 +118,9 @@ pub struct Region {
     real: u32,
     /// How many times as much food each kind uses up as where it's warm: see `burns`.
     burns: [f32; KINDS.len()],
+    /// What beavers banked for when it's too cold to cut trees, in kcal, and whether that's now: see `bank`.
+    pub bank: f32,
+    holed_up: bool,
     /// How much each kind likes all others together.
     room: [f32; KINDS.len()],
     /// Which share of its honey was eaten in the last step.
@@ -571,11 +575,12 @@ impl Regions {
     }
 
     /// Let that step pass. What real animals did since it was begun counts too.
-    pub(crate) fn pass_step(&mut self, Passed { time, more, burns, robbed, moves }: &Passed) {
+    pub(crate) fn pass_step(&mut self, Passed { time, more, burns, robbed, banks, moves }: &Passed) {
         let remade = std::mem::take(&mut self.remade);
-        let all = self.all.iter_mut().zip(more).zip(burns).zip(robbed).enumerate();
-        for (_, (((region, more), burns), robbed)) in all.filter(|(i, _)| !remade.contains(i)) {
-            (region.burns, region.robbed) = (*burns, *robbed);
+        let all = self.all.iter_mut().zip(more).zip(burns).zip(robbed).zip(banks).enumerate();
+        for (_, ((((region, more), burns), robbed), bank)) in all.filter(|(i, _)| !remade.contains(i)) {
+            (region.burns, region.robbed, region.holed_up) = (*burns, *robbed, bank.1);
+            region.bank = (region.bank + bank.0).max(0.0);
             // Some that were eaten or left in it may have become real meanwhile.
             region.has.iter_mut().zip(more).for_each(|(has, more)| *has = (*has + more).max(0.0));
             // Or it loaded.
@@ -637,6 +642,8 @@ pub(crate) struct Passed {
     burns: Vec<[f32; KINDS.len()]>,
     /// The same for which share of its honey was eaten.
     robbed: Vec<f32>,
+    /// How much more is banked, and whether beavers live on that.
+    banks: Vec<(f32, bool)>,
     /// Who goes from cave to cave after that.
     moves: Vec<caves::Move>,
 }
@@ -644,6 +651,7 @@ pub(crate) struct Passed {
 impl Step {
     pub fn work_out(mut self) -> Passed {
         let before: Vec<_> = self.all.iter().map(|r| r.has).collect();
+        let banked: Vec<_> = self.all.iter().map(|r| r.bank).collect();
         live(&mut self.all, &self.grows, &self.frost, &self.weather);
         let more = self.all.iter().zip(&before).map(|(region, before)| {
             // Fish are only noted on land while those there eat them.
@@ -652,8 +660,9 @@ impl Step {
         });
         let burns = self.all.iter().map(|r| r.burns).collect();
         let robbed = self.all.iter().map(|r| r.robbed).collect();
+        let banks = self.all.iter().zip(banked).map(|(r, before)| (r.bank - before, r.holed_up)).collect();
         let (more, moves) = (more.collect(), caves::flow(&self.all, &self.weather));
-        Passed { time: self.weather.time, more, burns, robbed, moves }
+        Passed { time: self.weather.time, more, burns, robbed, banks, moves }
     }
 }
 
@@ -671,6 +680,7 @@ fn live(all: &mut [Region], grows: &[[f32; YEAR_DAYS]], frost: &frost::Frost, we
                     let tally = &mut tallies[region.row() / BAND];
                     let before = region.has;
                     let outdoors = weather.outdoors(region.middle().with_y(WATER_LEVEL as f32));
+                    region.holed_up = animals::Kind::Beaver.lives_on_bank(outdoors);
                     for k in 0..KINDS.len() {
                         let (cold, count) = (burns(k, outdoors, false), f64::from(region.count(k)));
                         region.burns[k] = cold * hibernation_uses(k, winter);
@@ -765,6 +775,8 @@ impl Region {
             doors: Arc::default(),
             real: 0,
             burns: [1.0; KINDS.len()],
+            bank: 0.0,
+            holed_up: false,
             room: [0.0; KINDS.len()],
             robbed: 0.0,
         }
@@ -841,6 +853,7 @@ impl Region {
                 self.has[FOOD + k] = kind.starts * self.wide() * self.thrives(k, grows);
             }
         }
+        self.bank = self.full_bank();
     }
 
     /// How well a kind can live here, where things grow this well on average: 0 to about 1, or more where more plants grow than
@@ -884,12 +897,28 @@ impl Region {
         if self.layer == Layer::Caves { self.wide() } else { self.out().max(1) as f32 }
     }
 
-    /// How much one of a kind finds to eat in a day here, in kcal.
+    /// How much is banked once the bank is full, in kcal.
+    fn full_bank(&self) -> f32 {
+        self.count(BEAVER) * full_for_one()
+    }
+
+    /// Whether a kind can't cut anything now, and lives on what it banked.
+    fn is_holed_up(&self, kind: usize) -> bool {
+        kind == BEAVER && self.holed_up
+    }
+
+    /// Which share of what a kind finds isn't eaten, but banked.
+    fn banks(&self, kind: usize) -> f32 {
+        if kind == BEAVER && self.bank < self.full_bank() { BANKED } else { 0.0 }
+    }
+
+    /// How much one of a kind finds in a day here that it eats, in kcal, if it eats all that it doesn't bank.
     fn finds(&self, kind: usize, winter: bool) -> f32 {
         if hibernates(kind, winter) {
             return 0.0;
         }
-        KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * kcal(what)).sum()
+        let all: f32 = KINDS[kind].meals().map(|(what, well)| well * self.per_chunk(what, winter) * kcal(what)).sum();
+        all * (1.0 - self.banks(kind))
     }
 
     /// How many of a kind die in a day here if there's no food, of all.
@@ -904,6 +933,10 @@ impl Region {
 
     /// How well one of a kind is fed here: how much more of them there'd be in a day for each there is, if none were eaten.
     fn feeds(&self, kind: usize, winter: bool) -> f32 {
+        if self.is_holed_up(kind) {
+            // It eats no more than it needs.
+            return if self.bank > 0.0 { 0.0 } else { -self.dies(kind) };
+        }
         let ate = self.finds(kind, winter).min(KINDS[kind].eats_at_most(self.burns[kind]));
         KINDS[kind].keeps * ate / KINDS[kind].kcal - self.dies(kind)
     }
@@ -922,6 +955,7 @@ impl Region {
         let before = self.has;
         let appetites: [f32; KINDS.len()] =
             std::array::from_fn(|k| if self.suits(k) { self.appetite(k, winter) } else { 0.0 });
+        let banks: [f32; KINDS.len()] = std::array::from_fn(|k| self.banks(k));
         // Those that hibernate neither eat nor are eaten.
         let is_out = |k: usize| !hibernates(k, winter);
         for (food, full) in self.full.into_iter().enumerate().filter(|(_, full)| *full > 0.0) {
@@ -935,12 +969,19 @@ impl Region {
             let many = before[FOOD + k];
             let eaters = if is_out(k) { many } else { 0.0 };
             let mut ate = 0.0;
-            for (what, well) in kind.meals() {
+            let (is_holed_up, banks) = (self.is_holed_up(k), banks[k]);
+            if is_holed_up {
+                // What it needs to break even.
+                ate = (eaters * self.dies(k) * STEP * kind.kcal / kind.keeps).min(self.bank);
+                self.bank -= ate;
+            }
+            for (what, well) in kind.meals().filter(|_| !is_holed_up) {
                 let there = if what >= FOOD && !is_out(what - FOOD) { 0.0 } else { before[what] };
                 // There's no more than that.
                 let eaten = (well * there / self.spread() * eaters * appetites[k] * STEP).min(self.has[what].max(0.0));
                 self.has[what] -= eaten;
-                ate += eaten * kcal(what);
+                ate += eaten * kcal(what) * (1.0 - banks);
+                self.bank += eaten * kcal(what) * banks;
                 tally.ate[k][what] += f64::from(eaten * kcal(what));
             }
             let more = kind.keeps * ate / kind.kcal - many * self.dies(k) * STEP;
@@ -1104,6 +1145,44 @@ mod tests {
         assert!((cold / warm - 1.5).abs() < 0.02, "without food: {warm} {cold}");
         let (warm, cold) = (day(1.0, 100.0), day(1.5, 100.0));
         assert!((warm.0 - cold.0).abs() < 1e-3 && cold.1 > 1.1 * warm.1, "with more than enough: {warm:?} {cold:?}");
+    }
+
+    /// Good land with so many beavers, and so many kcal banked.
+    fn beavers(count: f32, bank: f32) -> Region {
+        let mut here = region(Layer::Land);
+        here.set_count(BEAVER, count);
+        here.bank = bank;
+        here
+    }
+
+    #[test]
+    fn beavers_bank_a_share_of_what_they_cut_until_it_is_full() {
+        let step = |bank: f32| {
+            let (mut here, mut tally) = (beavers(10.0, bank), Tally::none());
+            here.pass(0.0, false, &mut tally);
+            let cut = tally.ate[BEAVER].iter().sum::<f64>() as f32;
+            assert!(cut > 0.0);
+            (here.bank - bank) / cut
+        };
+        assert!((step(0.0) - BANKED).abs() < 1e-3);
+        assert_eq!(step(10.0 * full_for_one()), 0.0);
+    }
+
+    #[test]
+    fn beavers_live_on_their_bank_in_the_cold_and_starve_without_one() {
+        for bank in [10.0 * full_for_one(), 0.0] {
+            let (mut here, mut tally) = (beavers(10.0, bank), Tally::none());
+            here.holed_up = true;
+            here.pass(0.0, true, &mut tally);
+            assert_eq!(tally.ate[BEAVER].iter().sum::<f64>(), 0.0, "they can't cut any");
+            if bank > 0.0 {
+                assert!(
+                    (here.count(BEAVER) - 10.0).abs() < 1e-3 && here.bank < bank && here.feeds(BEAVER, true) == 0.0
+                );
+            } else {
+                assert!(here.count(BEAVER) < 10.0 && here.feeds(BEAVER, true) < 0.0);
+            }
+        }
     }
 
     #[test]
