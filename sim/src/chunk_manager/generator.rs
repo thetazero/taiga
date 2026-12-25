@@ -390,17 +390,17 @@ mod tests {
     fn copper_is_almost_everywhere_but_more_in_some_regions() {
         let seed = 1;
         let mut squares: Vec<_> = (-8..8)
-            .flat_map(|x| (-8..4).map(move |z| (x * 800, z * 800)))
+            .flat_map(|x| (-5..5).map(move |z| (x * 800, z * 800)))
             .map(|(x, z)| (crate::copper::richness(seed, x, z), ChunkPos::of_block(x, z)))
             .collect();
         squares.sort_by(|a, b| a.0.total_cmp(&b.0));
         let around = |squares: &[(f32, ChunkPos)]| {
-            let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 5)).collect();
+            let all: Vec<_> = squares.iter().map(|s| copper(seed, s.1, 6)).collect();
             (all.iter().map(|c| c.0).sum::<f32>() / all.len() as f32, all.iter().map(|c| c.1).sum::<u32>())
         };
         let (poor, rich) = (around(&squares[..4]), around(&squares[squares.len() - 4..]));
         assert!(poor.0 > 0.0 && rich.0 > 5.0 * poor.0 && rich.0 < 0.01, "ore: {poor:?}, {rich:?}");
-        // Over 25,000 columns each. More of a square is much quicker than more squares.
+        // Over 35,000 columns each. More of a square is much quicker than more squares.
         assert!((1..30).contains(&poor.1) && (1..40).contains(&rich.1), "nuggets: {poor:?}, {rich:?}");
     }
 

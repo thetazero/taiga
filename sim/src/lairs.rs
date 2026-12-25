@@ -131,8 +131,11 @@ fn height(seed: u32, p: Vec2) -> f32 {
 
 /// A lair at the top of the mountain that a place is on, if that's high enough, and there's room to lie.
 fn peak(seed: u32, from: Vec2, age: f32) -> Option<Lair> {
+    // Not from the lowlands: there are many of those. Whether it's in the mountains at all is much quicker to tell.
+    if generate::range(seed, from.x, from.y) < 0.2 {
+        return None;
+    }
     let mut at = (height(seed, from), from);
-    // Not from the lowlands: there are many of those.
     if at.0 - (WATER_LEVEL as f32) < 20.0 {
         return None;
     }
