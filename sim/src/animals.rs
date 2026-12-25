@@ -2487,7 +2487,7 @@ impl Sim {
             WolfDoes::Sleeps => self.turn_in(wolf),
         };
         wolf.step(&self.world, wanted, wolf.hops);
-        wolf.is_idle = wolf.asleep && wolf.on_ground && wolf.pos == was_at;
+        wolf.is_idle = wolf.asleep && wolf.on_ground && wolf.is_still_since(was_at);
         wolf.skipped = 0;
         None
     }
