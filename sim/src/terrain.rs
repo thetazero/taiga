@@ -5,7 +5,7 @@ use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::chunk_manager::Trees;
 use crate::fish::DEPTH;
-use crate::generate::{self, Tree, WATER_LEVEL};
+use crate::generate::{self, Tree};
 use crate::lairs::{self, Lair};
 use crate::rivers::{self, Deep, Run};
 use crate::{Block, rock};
@@ -32,7 +32,7 @@ pub(crate) trait Terrain: Send + Sync {
     fn seems_deep(&self, x: i32, z: i32) -> bool {
         self.ground(x, z) <= self.level(x, z) - DEPTH
     }
-    /// Where that leaves out deep water, in the whole world. It takes several seconds.
+    /// Where that leaves out deep water, in the whole world.
     fn also_deep(&self) -> Vec<Deep> {
         Vec::new()
     }
@@ -72,7 +72,7 @@ impl Terrain for Generated {
     }
 
     fn seems_deep(&self, x: i32, z: i32) -> bool {
-        generate::glimpse(self.0, x, z).height as i32 <= WATER_LEVEL - DEPTH
+        generate::is_deep_lake(self.0, x, z, DEPTH)
     }
 
     fn also_deep(&self) -> Vec<Deep> {

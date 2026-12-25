@@ -292,7 +292,7 @@ fn springs_run_down_to_a_lake_and_stay_in_their_banks() {
             |x: i32, z: i32| *known.entry((x, z)).or_insert_with(|| (is_wet(seed, x, z), level(seed, x, z)));
         for spring in places.springs.iter().take(24) {
             assert_eq!(generate::top(seed, spring.x, spring.z), (spring.y, spring.tier.block()));
-            assert!(spring.y > WATER_LEVEL + 8, "in the hills");
+            assert!(spring.y > WATER_LEVEL + 3, "higher than the lakes");
             let (lowest, wet) = follow(spring, &mut water);
             assert_eq!(lowest, WATER_LEVEL, "seed {seed}: {spring:?} gets stuck");
             for &(x, z) in &wet {

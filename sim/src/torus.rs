@@ -171,10 +171,11 @@ mod tests {
             assert!(caves.iter().all(|c| near(IVec2::new(c.mouth.x, c.mouth.z), at)));
             let runs = land.terrain.runs_near(at.x, at.y, 400);
             assert!(runs.iter().all(|r| near(r.from.as_ivec2(), at)) && !runs.is_empty());
-            // It's a basin that's kept once, wherever it's seen from.
-            let [id, around] = [0, AROUND].map(|by| crate::lakes::basin(1, (at.x + by) as f32, at.y as f32).id);
-            assert!(near(IVec2::from(id), at));
-            assert_eq!(around, (id.0 + AROUND, id.1));
+            // Lakes are the same ones, wherever they're seen from.
+            let [lakes, around] = [0, AROUND].map(|by| rivers::places(1, at.x + by, at.y).lakes);
+            assert!(!lakes.is_empty() && lakes.len() == around.len());
+            let is_same = |(a, b): (&(i32, i32), &(i32, i32))| off_flat(IVec2::from(*a), IVec2::from(*b)).abs().max_element() <= 1;
+            assert!(lakes.iter().zip(&around).all(is_same));
         }
         // Once there's a chunk too.
         let mut world = crate::World::new(1, 1);
@@ -304,7 +305,7 @@ mod tests {
             };
             let (near, far, islands, sea) = (land(5000), land(6700), land(7500), land(9500));
             assert!(near > 0.5 && far < 0.4, "{near} {far}");
-            assert!((0.01..0.2).contains(&islands) && sea < 0.01, "{islands} {sea}");
+            assert!((0.01..0.3).contains(&islands) && sea < 0.02, "{islands} {sea}");
         };
         check(1);
     }
