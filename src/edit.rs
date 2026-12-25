@@ -637,7 +637,7 @@ mod tests {
         assert_eq!(line("paste 1,-1,2 hut"), Command::Paste(whole));
         let bring =
             Command::BringPlayer(PlayerId(0x1f), path("\"World 1.taiga\"").unwrap().0, Vec3::new(0.5, 1.0, 2.0), None);
-        assert_eq!(line("bring-player 1f \"World 1.taiga\" 0.5,1,2"), bring);
+        assert_eq!(line("bring-player 000000000000001f \"World 1.taiga\" 0.5,1,2"), bring);
         assert_eq!(line("date 1,20 8.5"), Command::Date(1, 20, Some(8.5)));
         assert_eq!(Command::parse("  # nothing"), Ok(None));
     }
