@@ -35,7 +35,8 @@ use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::{Bound, Index};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 mod filed;
@@ -511,6 +512,32 @@ impl Unseen {
     }
 }
 
+/// The threads that make and read chunks.
+struct Generators {
+    todo: Arc<Mutex<Todo>>,
+    /// A message for each that's to be done. Until it's dropped.
+    requests: Option<Sender<()>>,
+    threads: Vec<JoinHandle<()>>,
+}
+
+impl Generators {
+    fn ask(&self) {
+        let requests = self.requests.as_ref().expect("it's only gone once this is dropped");
+        requests.send(()).expect("the generator threads outlive the world");
+    }
+}
+
+impl Drop for Generators {
+    /// Lets them finish the chunks they're at, but no others. They have the land, and with it the world's file, which nobody
+    /// could open again until then.
+    fn drop(&mut self) {
+        self.requests = None;
+        // If one of them crashed, that was told already.
+        *self.todo.lock().unwrap_or_else(PoisonError::into_inner) = Todo::default();
+        self.threads.drain(..).for_each(|thread| drop(thread.join()));
+    }
+}
+
 pub struct ChunkManager {
     land: Arc<Land>,
     load_radius: i32,
@@ -544,8 +571,7 @@ pub struct ChunkManager {
     /// Those that someone asked to have in memory, but that aren't there yet.
     absent: HashSet<ChunkPos>,
     todo: Arc<Mutex<Todo>>,
-    /// A message for each of those.
-    requests: Sender<()>,
+    generators: Generators,
     done: Receiver<(ChunkPos, Done)>,
     /// What happened since that was last told.
     events: Vec<ChunkEvent>,
@@ -559,11 +585,11 @@ pub struct ChunkManager {
 
 impl ChunkManager {
     pub fn new(land: Arc<Land>, load_radius: i32) -> Self {
-        let (manager, requests, done) = Self::idle(land, load_radius);
+        let (mut manager, requests, done) = Self::idle(land, load_radius);
         let requests = Arc::new(Mutex::new(requests));
         for thread in 0..GENERATOR_THREADS {
             let (rx, tx, land, todo) = (requests.clone(), done.clone(), manager.land.clone(), manager.todo.clone());
-            crate::background::spawn("generator", move || {
+            let generator = crate::background::spawn("generator", move || {
                 // This doesn't hold on to it: a tick may wait for it.
                 let next = || todo.lock().unwrap().next(thread);
                 // Until nobody's there for it.
@@ -575,6 +601,7 @@ impl ChunkManager {
                     }
                 }
             });
+            manager.generators.threads.push(generator);
         }
         manager
     }
@@ -588,6 +615,7 @@ impl ChunkManager {
     fn idle(land: Arc<Land>, load_radius: i32) -> (Self, Receiver<()>, Sender<(ChunkPos, Done)>) {
         let (requests, asked) = channel();
         let (does, done) = channel();
+        let todo = Arc::<Mutex<Todo>>::default();
         let manager = Self {
             land,
             load_radius,
@@ -607,8 +635,8 @@ impl ChunkManager {
             far: FarAsked::default(),
             unseen: Unseen::default(),
             absent: HashSet::default(),
-            todo: Arc::default(),
-            requests,
+            todo: todo.clone(),
+            generators: Generators { todo, requests: Some(requests), threads: Vec::new() },
             done,
             events: Vec::new(),
             told_world: 0,
@@ -747,7 +775,7 @@ impl ChunkManager {
         }
         if !self.pending.contains(&pos) && self.far.pending.insert(pos) {
             self.todo.lock().unwrap().far.push_back(vec![Asked { pos, what: Wanted::Kept, since: Instant::now() }]);
-            self.requests.send(()).expect("the generator threads outlive the world");
+            self.generators.ask();
         }
         false
     }
@@ -1072,7 +1100,7 @@ impl ChunkManager {
         }
         for group in order.iter().filter_map(|group| groups.remove(group)) {
             self.todo.lock().unwrap().far.push_back(group);
-            self.requests.send(()).expect("the generator threads outlive the world");
+            self.generators.ask();
         }
     }
 
@@ -1087,12 +1115,12 @@ impl ChunkManager {
             }
             if self.far.pending.contains(&pos) {
                 if self.todo.lock().unwrap().hurry(pos) {
-                    self.requests.send(()).expect("the generator threads outlive the world");
+                    self.generators.ask();
                 }
             } else {
                 let what = self.stored.get(&pos).cloned().map_or(Wanted::There { packs: false }, Wanted::Unpacked);
                 self.todo.lock().unwrap().near.push_back(Asked { pos, what, since });
-                self.requests.send(()).expect("the generator threads outlive the world");
+                self.generators.ask();
             }
         }
         if self.wanted.is_empty() {
@@ -1195,6 +1223,16 @@ mod tests {
         assert!(by(&chunks, 0) && by(&chunks, MARGIN) && by(&chunks, -MARGIN) && !by(&chunks, MARGIN + 1));
         chunks.keep(HashSet::default());
         assert!(!by(&chunks, 0));
+    }
+
+    #[test]
+    fn nobody_has_the_land_any_more_once_the_world_is_gone() {
+        let land = Arc::new(Land::new(1));
+        let mut world = World::on_land(land.clone(), 2);
+        world.stream(&[HERE]);
+        assert!(!world.is_settled(), "chunks are still being made");
+        drop(world);
+        assert_eq!(Arc::strong_count(&land), 1);
     }
 
     /// Go somewhere, and wait until it's loaded. What happened to `HERE` meanwhile, in short.
