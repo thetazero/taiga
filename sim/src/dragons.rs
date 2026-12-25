@@ -14,7 +14,7 @@ mod away;
 mod territory;
 
 use crate::damage::Damage;
-pub(crate) use away::Ground;
+pub(crate) use away::{Colony, Ground};
 use away::{Forecast, Wilds};
 pub(crate) use territory::is_lair;
 

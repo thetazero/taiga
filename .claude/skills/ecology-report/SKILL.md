@@ -15,10 +15,12 @@ Only run what the change is about. If it only changes animals near players, don'
 
 Before is the commit your branch started from, in a worktree of its own. After is your branch. Use the same seed and years for both, and build both: an old binary writes tables that the plots can't read.
 
-    taiga regions FOLDER SEED YEARS
+    taiga regions FOLDER SEED YEARS         # 3 years, unless you say how many
     tools/plot-regions.py FOLDER            # draws into FOLDER
 
-- After 10 years many kinds are still going up or down from the start of the world. That's why the last run is 40.
+- After a few years many kinds are still going up or down from the start of the world, before and after alike. So compare the two on the same day.
+- Ice dragons are in the tables too, and in `dragons.csv` with what became of them. There are only a few dozen, so a few more or fewer is chance.
+- Run it in the background, one world at a time, with nothing else heavy running.
 - `FOLDER` goes under `~/.cache`, not `/tmp`, which is small. Don't commit the tables.
 - Add `trials` after the years if the change is about hunting, fishing or herds.
 - Add `OUT_FOLDER ROW` to the plot command to draw why numbers change in only one band: 0 is where players start, 20 the warm south, 70 the cold north.
@@ -41,7 +43,7 @@ If the tables of the runs far away are the same before and after, say so in one 
 2. A table of all kinds at the end: before, after, and the change in percent. Give the seed, the years and both commits. The counts are in `populations.csv`: compare the same day of the year.
 3. `populations.png`, before and after.
 4. `changes.png`, before and after: how many more there were by enough food, and how many starved, were eaten or froze.
-5. What else shows the change: `eaten.png` for food, `places.png` or `year.gif` for where they live, `herds.png` for herds.
+5. What else shows the change: `dragons.png` for ice dragons, `eaten.png` for food, `places.png` or `year.gif` for where they live, `herds.png` for herds.
 6. If you ran it, the same table for animals near players, with a plot of their counts over the days.
 7. What you didn't run.
 

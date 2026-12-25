@@ -4,14 +4,16 @@
 //! It goes wherever it finds something to eat the soonest, counting the way there and back. So it hunts close to home, and
 //! farther and farther only once there's too little left there. It never goes where it'd get too warm for it.
 
+use super::territory::which;
 use super::{FLIES, HUNTS, WARMEST, melts, territory};
 use crate::animals::{Animal, Kind, Random};
-use crate::climate::{Weather, YEAR, latitude_warmth};
-use crate::ecology::{feast, newcomer, would_hunt};
+use crate::climate::{Weather, YEAR, latitude, latitude_warmth};
+use crate::ecology::{self, Ecology, feast, newcomer, would_hunt};
 use crate::lairs::Lair;
 use crate::regions::Regions;
 use crate::young::Life;
 use crate::{DAY, Flat, Land};
+use std::sync::Arc;
 
 /// How much of what it flies over it sees, 0 to 1: most hides under trees.
 const FINDS: f32 = 0.1;
@@ -233,6 +235,75 @@ pub(super) fn dragon_of(lair: &Lair, food: f32, time: f64) -> Animal {
     dragon
 }
 
+/// All dragons of a new world without players, for reports on what becomes of animals: see `regions::record`.
+pub(crate) struct Colony {
+    ecology: Ecology,
+    land: Arc<Land>,
+    became: Became,
+    born: usize,
+    starved: usize,
+}
+
+impl Colony {
+    /// The columns of `row`.
+    pub const COLUMNS: &str = "dragons,nests,born,starved or old,melted,killed,fights,farthest south";
+
+    pub fn new(seed: u32) -> Self {
+        let land = Arc::new(Land::new(seed));
+        let mut ecology = Ecology::on(land.clone());
+        ecology.dragons = land.lairs().iter().filter(|l| l.is_first()).map(|l| dragon_of(l, 0.8, 0.0)).collect();
+        Self { ecology, land, became: Became::default(), born: 0, starved: 0 }
+    }
+
+    pub fn all(&self) -> &[Animal] {
+        &self.ecology.dragons
+    }
+
+    /// How many there are, and what became of them since the last time.
+    pub fn row(&mut self) -> String {
+        let lairs = self.land.lairs();
+        let own = self.all().iter().filter(|d| d.life.mother == 0).filter_map(|d| d.lair);
+        let nests: Vec<_> = own.filter(|l| which(&lairs, l).is_some()).collect();
+        let south = nests.iter().map(|l| latitude(l.at.z as f32)).fold(-1.0, f32::max);
+        let Became { melted, fights, killed } = std::mem::take(&mut self.became);
+        let (born, starved) = (std::mem::take(&mut self.born), std::mem::take(&mut self.starved));
+        format!("{},{},{born},{starved},{melted},{killed},{fights},{south:.2}", self.all().len(), nests.len())
+    }
+
+    /// Let a day pass for them, among all other animals.
+    pub fn pass(&mut self, regions: &mut Regions, seed: u32, day: usize) {
+        let steps = (DAY / ecology::STEP) as u32;
+        (0..steps).for_each(|step| self.step(regions, seed, day as f64 * DAY + f64::from(step) * ecology::STEP));
+    }
+
+    fn step(&mut self, regions: &mut Regions, seed: u32, time: f64) {
+        let forecast = Forecast::new(&Weather::new(seed, time), time);
+        // One at a time thinks about where to hunt.
+        for _ in 0..(ecology::STEP / STEP) as u32 {
+            let mut wilds = Wilds {
+                regions: Some(&mut *regions),
+                real: &mut Vec::new(),
+                players: &[],
+                forecast: &forecast,
+                time,
+                random: &mut self.ecology.random,
+                may_choose: true,
+            };
+            let more = live_all(&mut self.ecology.dragons, STEP, &mut wilds, &self.land);
+            self.became.melted += more.melted;
+            self.became.fights += more.fights;
+            self.became.killed += more.killed;
+        }
+        let before = self.all().len();
+        let born = self.ecology.step_away(time);
+        self.born += born;
+        self.starved += before + born - self.all().len();
+        let Ecology { dragons, nests, random, .. } = &mut self.ecology;
+        territory::contend(dragons, &mut [], (&self.land, &self.land.lairs()), random, ecology::DAYS);
+        territory::take_eggs_along(nests, dragons.iter());
+    }
+}
+
 /// One brought home something worth this many kcal: its young eat too.
 fn bring(all: &mut [Animal], i: usize, kcal: f32) {
     let life = all[i].life;
@@ -244,10 +315,7 @@ fn bring(all: &mut [Animal], i: usize, kcal: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::climate::{WINTER, latitude};
-    use crate::dragons::territory::which;
-    use crate::ecology::{HEALS, HUNGRY};
-    use crate::regions::real::number;
+    use crate::climate::WINTER;
     use glam::IVec3;
 
     fn dragon(years: f32, food: f32, lair: Lair) -> Animal {
@@ -334,97 +402,5 @@ mod tests {
         let forecast = Forecast::new(&Weather::new(1, 0.0), 0.0);
         let [low, high] = [0.0, 260.0].map(|y| forecast.outdoors(at(0.0, 0.0), y));
         assert!(high < low - 5.0);
-    }
-
-    /// What becomes of all dragons, and of what they hunt, in so many years, with a row for every four:
-    /// `YEARS=33 cargo test --release report_dragons -- --ignored --nocapture`.
-    #[test]
-    #[ignore = "it's a report"]
-    fn report_dragons() {
-        const TURN: f64 = DAY / 32.0;
-        let years = std::env::var("YEARS").map_or(33, |y| y.parse().unwrap());
-        let seed = std::env::var("SEED").map_or(1, |s| s.parse().unwrap());
-        let land = Land::new(seed);
-        let mut regions = Regions::new(&land);
-        let lairs = land.lairs();
-        let mut random = Random(5);
-        let mut all: Vec<_> = lairs.iter().filter(|l| l.is_first()).map(|l| dragon_of(l, 0.8, 0.0)).collect();
-        (0..).zip(&mut all).for_each(|(i, d)| d.life.id = i + 1);
-        let mut eggs: Vec<(f64, u32)> = Vec::new();
-        let (mut time, mut last_id) = (0.0, all.len() as u32);
-        let (mut born, mut starved, mut became) = (0, 0, Became::default());
-        let turns = (YEAR / TURN) as u32;
-        println!("year,dragons,nests,born,melted,starved or old,killed,fights,farthest south,deer,wolves,bears");
-        for turn in 0..=years * turns {
-            if turn % (4 * turns) == 0 {
-                let homes = all.iter().filter(|d| d.life.mother == 0 && which(&lairs, &d.lair.unwrap()).is_some());
-                let south = homes.clone().map(|d| latitude(d.lair.unwrap().at.z as f32)).fold(-1.0, f32::max);
-                let [deer, wolves, bears] =
-                    [Kind::Deer, Kind::Wolf, Kind::Bear].map(|k| regions.count(number(k).unwrap()) as u32);
-                let Became { melted, fights, killed } = std::mem::take(&mut became);
-                println!(
-                    "{},{},{},{born},{melted},{starved},{killed},{fights},{south:.2},{deer},{wolves},{bears}",
-                    turn / turns,
-                    all.len(),
-                    homes.count()
-                );
-                (born, starved) = (0, 0);
-            }
-            time += TURN;
-            if turn % 4 == 0 {
-                let passed = regions.next_step(Weather::new(seed, time)).work_out();
-                regions.pass_step(&passed);
-            }
-            let days = (TURN / DAY) as f32;
-            let forecast = Forecast::new(&Weather::new(seed, time), time);
-            // One at a time thinks about where to hunt.
-            for _ in 0..(TURN / STEP) as u32 {
-                let mut wilds = Wilds {
-                    regions: Some(&mut regions),
-                    real: &mut Vec::new(),
-                    players: &[],
-                    forecast: &forecast,
-                    time,
-                    random: &mut random,
-                    may_choose: true,
-                };
-                let more = live_all(&mut all, STEP, &mut wilds, &land);
-                became.melted += more.melted;
-                became.fights += more.fights;
-                became.killed += more.killed;
-            }
-            for d in &mut all {
-                let most = d.life.health(d.kind);
-                d.life.age += days;
-                d.food -= days / d.kind.species().endures;
-                if d.food > HUNGRY {
-                    d.health = (d.health + HEALS * days * most).min(most);
-                }
-                if d.food <= 0.0 || d.life.is_over(d.kind) {
-                    d.health = 0.0;
-                }
-            }
-            starved += all.extract_if(.., |d| d.is_dead()).count();
-            let young = &Kind::IceDragon.species().young;
-            for i in 0..all.len() {
-                let id = all[i].life.id;
-                let busy = eggs.iter().any(|e| e.1 == id) || all.iter().any(|d| d.life.mother == id);
-                let may = all[i].life.may_breed(Kind::IceDragon) && which(&lairs, &all[i].lair.unwrap()).is_some();
-                if may && !busy && all[i].food > young.fat && random.next() < young.a_day * days {
-                    all[i].food -= young.costs;
-                    eggs.push((time + young.hatches, id));
-                }
-            }
-            for (_, mother) in eggs.extract_if(.., |e| e.0 <= time) {
-                if let Some(lair) = all.iter().find(|d| d.life.id == mother).and_then(|d| d.lair) {
-                    last_id += 1;
-                    let mut new = dragon(0.0, 0.6, lair);
-                    (new.life.mother, new.life.id) = (mother, last_id);
-                    all.push(new);
-                    born += 1;
-                }
-            }
-            territory::contend(&mut all, &mut [], (&land, &lairs), &mut random, days);
-        }
     }
 }
