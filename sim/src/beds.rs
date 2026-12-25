@@ -3,14 +3,19 @@
 //! likes. When the sun is down, or when it's too cold outside for it, it comes home and lies down in it, unless it's too
 //! hungry to sleep. Until it's late, it still gets up to eat, or for someone who holds out food.
 //!
+//! Tame animals only have young if there's another free bed that fits, close to the mother or to the nest: the young has that
+//! from then on. `ecology` tells who expects some, and they look for one here, one after the other, so that no tick takes long
+//! however many there are.
+//!
 //! A goose's bed is also its nest: it lays its eggs there and sits on them, as `nests` and `tame` have it. Without a bed, it
 //! makes a nest on the ground.
 //!
 //! A large bed is known by its first half: the one whose other half is to the east or the south.
 
-use crate::animals::{Animal, Kind, RESTLESS};
+use crate::animals::{Animal, Animals, Kind, RESTLESS};
 use crate::block::WAYS;
 use crate::chunk::Chunk;
+use crate::ecology::Expected;
 use crate::heading;
 use crate::paths::{self, Aim, Through};
 use crate::places::{PlaceSet, same};
@@ -22,6 +27,9 @@ use glam::{IVec3, Vec3};
 const FINDS: f32 = 48.0;
 /// Ticks between looking for one.
 const LOOKS: u32 = TICK_RATE as u32;
+/// Ticks between one that expects young and the next looking for a bed for it. `LOOKS` is no multiple of it, or it'd always be
+/// the same ones that can't look for their own in that tick, as this may use up all the looking there is.
+const LOOKS_FOR_YOUNG: u32 = 7;
 /// How fast it walks home, how close to the middle of its bed it lies down, and how close it stays lying, in blocks.
 const WALKS: f32 = 2.0;
 const LIES: f32 = 0.1;
@@ -152,6 +160,31 @@ impl Sim {
         let cells = beds.iter().flat_map(|(_, cells)| cells.iter().copied()).collect();
         let reached = self.nearest_reached(animal, &cells)?;
         beds.into_iter().find(|(_, cells)| cells.contains(&reached)).map(|(p, _)| p)
+    }
+
+    /// Now and then, let the next tame young that's expected be born or hatch, if there's a free bed for it. If not, it's
+    /// expected again some other time. It counts as looking, so it has to be the first in a tick that does.
+    pub(crate) fn find_bed_for_young(&mut self) {
+        if !self.ticks.is_multiple_of(LOOKS_FOR_YOUNG) {
+            return;
+        }
+        let Some(young) = self.animals.ecology.expected.pop_front() else { return };
+        let bed = match young {
+            Expected::Of(id) => {
+                let mother = self.animals.living().find(|a| a.life.id == id && a.expects_tame());
+                mother.and_then(|mother| self.free_bed(mother))
+            }
+            Expected::In(nest) => {
+                let mut chick = Animal::at(Kind::Goose, paths::center(nest));
+                chick.life.age = 0.0;
+                self.free_bed(&chick)
+            }
+        };
+        let Some(bed) = bed else { return };
+        let Animals { all, ecology, .. } = &mut self.animals;
+        if let Some(new) = ecology.deliver(all, young, bed) {
+            self.bear(&new);
+        }
     }
 
     /// Whether a tame animal that has a bed would be in it now.
@@ -345,6 +378,64 @@ mod tests {
         let new = &sim.animals.all[1];
         assert!(new.life.id > 0 && sim.animals.ecology.nests[0].mother == new.life.id);
         assert!(new.nest.is_some_and(|n| same(n, p)));
+    }
+
+    /// Let a tame young be expected, and everyone look for a bed for it. Returns the beds that those born since have.
+    fn born(sim: &mut Sim, young: Expected) -> Vec<Option<IVec3>> {
+        let before = sim.animals.all.len();
+        sim.animals.ecology.expected.push_back(young);
+        for _ in 0..LOOKS_FOR_YOUNG {
+            sim.ticks += 1;
+            sim.animals.looks.set(0);
+            sim.find_bed_for_young();
+        }
+        assert!(sim.animals.ecology.expected.is_empty());
+        sim.animals.all[before..].iter().map(|a| a.bed).collect()
+    }
+
+    #[test]
+    fn a_tame_deer_has_a_young_only_if_there_is_another_bed_for_it() {
+        let (mut sim, p) = bare(NOON);
+        let (its, near) = (p - IVec3::X * 4, p + IVec3::X * 4);
+        put_large(&mut sim, its);
+        let mut deer = tame(Kind::Deer, p);
+        deer.life.id = 1;
+        sim.animals.all = vec![deer];
+        assert_eq!(born(&mut sim, Expected::Of(1)), [], "she'll have that one herself");
+        sim.animals.all[0].bed = Some(its);
+        assert_eq!(born(&mut sim, Expected::Of(1)), []);
+        sim.world.set(p + IVec3::Z * 3, Block::SmallBed);
+        assert_eq!(born(&mut sim, Expected::Of(1)), [], "it doesn't fit");
+        put_large(&mut sim, near);
+        assert_eq!(born(&mut sim, Expected::Of(1)), [Some(near)]);
+        assert!(sim.animals.all[1].life.tame && sim.animals.all[1].is_young());
+        sim.animals.all[0].food = 0.9;
+        assert_eq!(born(&mut sim, Expected::Of(1)), [], "the first one has it");
+    }
+
+    #[test]
+    fn as_many_eggs_of_a_tame_goose_hatch_as_there_are_beds_for() {
+        let (mut sim, p) = with_eggs();
+        let bed = p + IVec3::X * 3;
+        sim.world.set(bed, Block::SmallBed);
+        assert_eq!(born(&mut sim, Expected::In(p)), [], "they were just laid");
+        let hatches = Kind::Goose.species().young.hatches;
+        sim.animals.ecology.nests[0].eggs = vec![Egg { tame: true, ..Egg::warmed(hatches) }; 2];
+        assert_eq!(born(&mut sim, Expected::In(p)), [Some(bed)]);
+        assert_eq!(born(&mut sim, Expected::In(p)), []);
+        assert_eq!(sim.animals.ecology.nests[0].eggs.len(), 1, "the other waits");
+    }
+
+    #[test]
+    fn only_one_looks_for_a_bed_for_its_young_at_a_time() {
+        let (mut sim, _) = bare(NOON);
+        sim.animals.ecology.expected = (1..=3).map(Expected::Of).collect();
+        let left = (1..=3 * LOOKS_FOR_YOUNG).map(|tick| {
+            sim.ticks = tick;
+            sim.find_bed_for_young();
+            sim.animals.ecology.expected.len() as u32
+        });
+        assert!(left.zip(1..).all(|(left, tick)| left == 3 - tick / LOOKS_FOR_YOUNG));
     }
 
     #[test]

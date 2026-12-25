@@ -95,6 +95,17 @@ impl Life {
 }
 
 impl Animal {
+    /// Whether it's fat enough to have young, and old enough.
+    pub(crate) fn may_have_young(&self) -> bool {
+        let is_fat = self.food >= self.kind.species().young.fat;
+        is_fat && self.life.may_breed(self.kind) && !self.hibernating && !self.is_dead()
+    }
+
+    /// Whether it would have a tame young, not as an egg, if there's a bed for that. It needs one itself first.
+    pub(crate) fn expects_tame(&self) -> bool {
+        self.life.tame && self.bed.is_some() && self.kind.nests().is_none() && self.may_have_young()
+    }
+
     pub fn is_young(&self) -> bool {
         self.life.is_young()
     }

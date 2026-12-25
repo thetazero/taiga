@@ -7,8 +7,9 @@
 //!   very hungry, everyone sees that, and it goes back to the nearest crate with some, however far that is.
 //! - It doesn't know where to shelter from the cold, but for the bed that it has, if someone made one: see `beds`.
 //! - A goose that's fed lays eggs in its bed, or without one in a nest wherever it's kept, also in winter. Each
-//!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones: see
-//!   `nests`.
+//!   takes as much out of it as out of a wild one. It sits on them, and those that nobody takes hatch into tame ones, but
+//!   only if there's a free bed for the gosling: see `nests`.
+//! - A deer only has young if there's a free bed for it: see `beds`.
 //! - A grown deer can be harnessed to a sled. It pulls it wherever it goes, so also to who holds out something to eat,
 //!   and otherwise stands and waits with it.
 //! - A deer that's fed gives milk while it has young: see `milk`.
@@ -484,7 +485,7 @@ mod tests {
         // She has gone off a bit since.
         goose.pos.x += 5.0;
         let life = Life { age: 0.0, id: 0, mother: goose.life.id, ..goose.life };
-        let chick = Newborn { kind: goose.kind, pos: goose.pos.xz(), life };
+        let chick = Newborn { kind: goose.kind, pos: goose.pos.xz(), life, bed: None };
         sim.animals.all = vec![goose];
         sim.bear(&chick);
         let chick = &sim.animals.all[1];

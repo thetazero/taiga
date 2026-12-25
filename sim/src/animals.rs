@@ -1621,6 +1621,7 @@ impl Sim {
         self.tick_burrows();
         self.tick_nests();
         self.animals.looks.set(0);
+        self.find_bed_for_young();
         self.claim_beds();
         self.gather_herds();
         self.move_herds_on();
@@ -2638,7 +2639,7 @@ impl Sim {
 
     /// Put one that was just born into its nest, or by its mother.
     pub(crate) fn bear(&mut self, new: &Newborn) {
-        let Newborn { kind, pos, life } = *new;
+        let Newborn { kind, pos, life, bed } = *new;
         let is_mother = |a: &&Animal| a.life.id > 0 && a.life.id == life.mother && !a.is_dead();
         let mother = self.animals.all.iter().find(is_mother);
         let mut young = if let Some(at) = self.in_nest(new) {
@@ -2672,7 +2673,7 @@ impl Sim {
             };
             Animal::at(kind, at)
         };
-        young.yaw = self.animals.random.between(0.0, std::f32::consts::TAU);
+        (young.yaw, young.bed) = (self.animals.random.between(0.0, std::f32::consts::TAU), bed);
         (young.food, young.health, young.life) = (Newborn::FOOD, life.health(kind), life);
         young.leave_herd_if_tame();
         if !life.tame {
