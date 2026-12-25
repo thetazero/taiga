@@ -2,6 +2,7 @@
 
 use super::{Save, within};
 use crate::Block;
+use crate::dark::Hole;
 use glam::{DVec2, DVec3, IVec2, IVec3, Vec3};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -309,6 +310,8 @@ saved! {
         more_waters: Vec<(u16, u8, u16)>,
         regions: Vec<SavedPiece>,
         fits: Vec<SavedFits>,
+        /// The dark holes in each chunk that has some.
+        holes: Vec<(u16, Vec<Hole>)>,
     }
     /// The waters in a chunk. `columns` is which one is in each, or 255 where there's none.
     SavedWaters { place: u16, count: u8, edges: Vec<SavedEdge>, columns: Vec<u8>, }
@@ -332,6 +335,7 @@ saved! {
     SavedRegion {
         chunk: u32,
         swims: bool,
+        cave: bool,
         food: Vec<f32>,
         animals: Vec<f32>,
         loaded: Vec<f32>,

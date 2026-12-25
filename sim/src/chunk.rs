@@ -141,6 +141,8 @@ pub struct Chunk {
     stamp: u64,
     /// See `walls`.
     walls: u64,
+    /// See `lights`.
+    lights: u64,
 }
 
 /// Another stamp than any chunk has, with room to count up from it.
@@ -158,6 +160,7 @@ impl Default for Chunk {
             lakes: [0; SIZE as usize],
             stamp: new_stamp(),
             walls: new_stamp(),
+            lights: 0,
         }
     }
 }
@@ -176,6 +179,7 @@ impl Chunk {
             lakes: [0; SIZE as usize],
             stamp: new_stamp(),
             walls: new_stamp(),
+            lights: 0,
         }
     }
 
@@ -270,6 +274,11 @@ impl Chunk {
         self.walls
     }
 
+    /// How often something in it changed that decides where it's dark, with `walls`.
+    pub(crate) fn lights(&self) -> u64 {
+        self.lights
+    }
+
     pub(crate) fn lakes(&self) -> &[u16] {
         &self.lakes
     }
@@ -303,7 +312,10 @@ impl Chunk {
         }
         self.stamp += 1;
         let before = std::mem::replace(&mut self.blocks[((x * SIZE + z) * self.stored + y) as usize], block);
-        self.walls += u64::from(before != block && !heat::is_same_wall(before, block));
+        if before != block {
+            self.walls += u64::from(!heat::is_same_wall(before, block));
+            self.lights += u64::from(!crate::dark::is_as_dark(before, block));
+        }
         before
     }
 

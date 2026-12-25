@@ -1,8 +1,8 @@
 //! What becomes of all animals over the years without players, as tables, and what happens to a lake that's fished empty.
 
-use super::kinds::{DEER, PERCH};
+use super::kinds::{DEER, Layer, PERCH};
 use super::lie::Survey;
-use super::{BAND, BANDS, FOOD, FOODS, GROWS_BACK, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, index};
+use super::{BAND, BANDS, FOOD, FOODS, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, grows_back, index};
 use crate::Land;
 use crate::chunk::ChunkPos;
 use crate::ways::CHUNKS;
@@ -58,9 +58,9 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let mut world = Regions::settled(
         seed,
         Survey::kept(&Land::new(seed), &Regions::unsaved(seed), |what| {
-            println!("found the {what}, after {:.1} s", start.elapsed().as_secs_f32());
+            println!("found the {what}, after {:.2} s", start.elapsed().as_secs_f32());
         }),
-        |_| (),
+        |_, _| (),
     );
     println!("{} regions, after {:.1} s", world.all.len(), start.elapsed().as_secs_f32());
     let start = Instant::now();
@@ -209,11 +209,11 @@ fn write_land(folder: &Path, world: &Regions) -> Result<()> {
     let mut grown = vec![[0.0f64; FOOD]; BANDS];
     let mut land = vec![0; (CHUNKS / SIDE * CHUNKS / SIDE) as usize];
     for region in &world.all {
-        let summer = world.grows[region.row()].iter().sum::<f32>();
-        for (all, full) in grown[region.row() / BAND].iter_mut().zip(region.full) {
-            *all += f64::from(full / GROWS_BACK * summer);
+        let summer = world.grows[region.row()].iter().map(|grows| region.grows(*grows)).sum::<f32>();
+        for (food, all) in grown[region.row() / BAND].iter_mut().enumerate() {
+            *all += f64::from(region.full[food] / grows_back(food) * summer);
         }
-        if !region.swims {
+        if region.layer == Layer::Land {
             land[region.square] += region.size;
         }
     }
@@ -255,7 +255,7 @@ fn lake_of(world: &Regions, from: usize) -> Vec<usize> {
     let mut seen: std::collections::HashSet<_> = [(from, 0)].into();
     let mut next = 0;
     while next < lake.len() && lake.len() < LAKE.end {
-        for to in super::spots_beside(&world.ways, true, lake[next]) {
+        for to in super::spots_beside(&world.ways, Layer::Water, lake[next]) {
             if seen.insert(to) {
                 lake.push(to);
             }

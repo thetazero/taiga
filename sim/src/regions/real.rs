@@ -6,7 +6,7 @@
 
 use super::fares::Fares;
 use super::herds::Herd;
-use super::kinds::{FOOD, Food, Goes, KINDS};
+use super::kinds::{FOOD, Food, Goes, KINDS, Layer, layer_of};
 use super::{CHUNKS, Regions, STEPS, chunk, herds, hibernates, index, most};
 use crate::Flat;
 use crate::animals::Kind;
@@ -89,6 +89,12 @@ pub fn kcal_in(kind: Kind) -> f32 {
     number(kind).map_or(if kind == Kind::IceDragon { HATCHED_DRAGON } else { 0.0 }, |k| KINDS[k].kcal)
 }
 
+/// How many kcal are in the biggest that a kind hunts.
+pub fn biggest_prey(kind: Kind) -> f32 {
+    let hunts = number(kind).map_or(&[][..], |k| KINDS[k].hunts);
+    hunts.iter().map(|(prey, _)| KINDS[*prey].kcal).fold(0.0, f32::max)
+}
+
 /// How many kcal one of a kind needs in a day.
 pub fn needs(kind: Kind) -> f32 {
     let of = |k: usize| KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps;
@@ -145,7 +151,7 @@ fn likes(kind: usize, fits: &[f32; FOOD]) -> f32 {
     let eats = KINDS[kind].eats.iter().map(|food| fits[food.0 as usize] * matters(kind, food));
     let eats = eats.fold(0.0, f32::max);
     // Hunters are where their prey is. Fish are wherever there's water.
-    let prey = KINDS[kind].hunts.iter().filter(|h| swims(h.0) == swims(kind));
+    let prey = KINDS[kind].hunts.iter().filter(|h| layer_of(h.0) == layer_of(kind));
     prey.map(|h| likes(h.0, fits)).fold(eats, f32::max).max(PASSING)
 }
 
@@ -165,8 +171,8 @@ impl Regions {
 
     /// The regions that a kind can be in in a chunk. There are several if waters in it are apart.
     fn regions_in(&self, kind: usize, i: usize) -> Vec<usize> {
-        let region = |water: u8| self.region_of(swims(kind), (i, water));
-        let mut regions: Vec<usize> = (0..MOST as u8).map_while(region).collect();
+        let region = |water: u8| self.region_of(layer_of(kind), (i, water));
+        let mut regions: Vec<usize> = (0..u8::MAX).map_while(region).collect();
         regions.sort_unstable();
         regions.dedup();
         regions
@@ -174,15 +180,20 @@ impl Regions {
 
     /// The region that one of a kind is in at a place, if it can be there.
     pub(super) fn region_here(&self, kind: usize, at: Flat) -> Option<usize> {
+        if layer_of(kind) == Layer::Caves {
+            return self.cave_here(at);
+        }
         let (x, z) = (at.x.floor() as i32, at.z.floor() as i32);
         let pos = ChunkPos::of_block(x, z);
         let water = if swims(kind) { self.ways.water_at(pos, in_chunk(x, z))? } else { 0 };
-        self.region_of(swims(kind), (index(pos.x, pos.z), water))
+        self.region_of(layer_of(kind), (index(pos.x, pos.z), water))
     }
 
-    /// Whether one of a kind could get from one place in a chunk to another: fish don't cross a dam.
-    pub fn is_same_water(&self, kind: Kind, a: Flat, b: Flat) -> bool {
-        number(kind).is_none_or(|kind| !swims(kind) || self.region_here(kind, a) == self.region_here(kind, b))
+    /// Whether one of a kind could get from one place near another to that: fish don't cross a dam, and those in a cave stay in
+    /// it.
+    pub fn is_same_place(&self, kind: Kind, a: Flat, b: Flat) -> bool {
+        number(kind)
+            .is_none_or(|kind| layer_of(kind) == Layer::Land || self.region_here(kind, a) == self.region_here(kind, b))
     }
 
     /// How many of a kind there are, as numbers, in the region that one would be in at a place.
@@ -200,9 +211,12 @@ impl Regions {
     /// Note that a chunk is part of the numbers, or isn't.
     fn count_chunk(&mut self, i: usize, real: bool, likes: &[f32; KINDS.len()]) {
         for region in self.all_in(i) {
+            let is_cave = self.all[region].layer == Layer::Caves;
+            let floor = if is_cave { self.floor_in(region, i) } else { 0.0 };
             for kind in 0..KINDS.len() {
                 if self.all[region].suits(kind) {
-                    self.all[region].room[kind] += if real { -likes[kind] } else { likes[kind] };
+                    let likes = if is_cave { floor } else { likes[kind] };
+                    self.all[region].room[kind] += if real { -likes } else { likes };
                 }
             }
             let chunks = &mut self.all[region].real;
@@ -227,8 +241,8 @@ impl Regions {
         let mut last = self.fits_at(0);
         let mut likes = all_likes(&last);
         for i in 0..(CHUNKS * CHUNKS) as usize {
-            let land = self.region_of(false, (i, 0)).map(|region| (region, 0));
-            let waters = (0..MOST as u8).map_while(|water| Some((self.region_of(true, (i, water))?, water)));
+            let land = self.region_of(Layer::Land, (i, 0)).map(|region| (region, 0));
+            let waters = (0..MOST as u8).map_while(|water| Some((self.region_of(Layer::Water, (i, water))?, water)));
             for (region, water) in waters.chain(land) {
                 let first = &mut firsts[region];
                 *first = (*first).min(super::first_of(i, water));
@@ -241,6 +255,11 @@ impl Regions {
             self.count_chunk(i, false, &likes);
         }
         self.firsts = firsts;
+        for cave in 0..self.all.len() {
+            if self.all[cave].layer == Layer::Caves {
+                self.count_cave(cave);
+            }
+        }
         for i in self.real.clone() {
             self.count_chunk(i, true, &self.all_likes(i));
         }
@@ -261,7 +280,8 @@ impl Regions {
                 continue;
             }
             for region in self.regions_in(kind, i) {
-                let share = (likes[kind] / self.all[region].room[kind].max(PASSING)).min(1.0);
+                let its = if layer_of(kind) == Layer::Caves { self.floor_in(region, i) } else { likes[kind] };
+                let share = (its / self.all[region].room[kind].max(PASSING)).min(1.0);
                 // The last chunk gets all that are left.
                 let count = if self.all[region].real + 1 == self.all[region].size {
                     self.all[region].count(kind).ceil()
@@ -279,21 +299,25 @@ impl Regions {
     pub(super) fn somewhere_in(&mut self, kind: usize, (i, region): (usize, usize)) -> Flat {
         let corner = chunk(i);
         let mut in_it = Vec2::new(self.random.next(), self.random.next()) * SIZE as f32;
-        if swims(kind) && self.ways.waters(corner) > 1 {
+        let columns = if layer_of(kind) == Layer::Caves {
+            self.columns_of(region, i)
+        } else if swims(kind) && self.ways.waters(corner) > 1 {
             let is_it = |column: &(i32, i32)| {
                 let water = self.ways.water_at(corner, *column);
-                water.is_some_and(|water| self.region_of(true, (i, water)) == Some(region))
+                water.is_some_and(|water| self.region_of(Layer::Water, (i, water)) == Some(region))
             };
-            let columns: Vec<_> = all_columns().filter(is_it).collect();
-            if let Some(&(x, z)) = columns.get((in_it.x / SIZE as f32 * columns.len() as f32) as usize) {
-                in_it = Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
-            }
+            all_columns().filter(is_it).collect()
+        } else {
+            Vec::new()
+        };
+        if let Some(&(x, z)) = columns.get((in_it.x / SIZE as f32 * columns.len() as f32) as usize) {
+            in_it = Vec2::new(x as f32 + 0.5, z as f32 + 0.5);
         }
         (Vec2::new((corner.x * SIZE) as f32, (corner.z * SIZE) as f32) + in_it).into()
     }
 
     /// So many of a kind in a region become real, in the part of a chunk that some region has: see `become_real`.
-    fn take(&mut self, kind: usize, region: usize, to: (usize, usize), count: f32, heads: &mut Vec<Head>) {
+    pub(super) fn take(&mut self, kind: usize, region: usize, to: (usize, usize), count: f32, heads: &mut Vec<Head>) {
         let (count, left) = become_real(self.all[region].count(kind), count, self.random.next());
         self.all[region].set_count(kind, left);
         for _ in 0..count {
@@ -435,12 +459,12 @@ impl Regions {
     }
 
     /// The region that one of a kind is in at a place, or the nearest that it can be in: those by the shore may just be on the
-    /// wrong side of it, and those in caves under a lake.
+    /// wrong side of it.
     pub(super) fn region_near(&self, kind: usize, at: Flat) -> Option<usize> {
         let pos = ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32);
         let near = |far: i32| {
             let around = (-far..=far).flat_map(|x| (-far..=far).map(move |z| index(pos.x + x, pos.z + z)));
-            around.filter_map(|i| self.region_of(swims(kind), (i, 0))).next()
+            around.filter_map(|i| self.region_of(layer_of(kind), (i, 0))).next()
         };
         self.region_here(kind, at).or_else(|| (0..=NEAR).find_map(near))
     }
@@ -468,14 +492,16 @@ impl Regions {
                 all if all.real == all.size => 0.0,
                 part => part.count(kind) / part.room[kind].max(PASSING),
             };
-            self.likes(kind, i) * self.regions_in(kind, i).into_iter().map(crowded).sum::<f32>()
+            let is_cave = layer_of(kind) == Layer::Caves;
+            let likes = |region: usize| if is_cave { self.floor_in(region, i) } else { self.likes(kind, i) };
+            self.regions_in(kind, i).into_iter().map(|region| likes(region) * crowded(region)).sum::<f32>()
         };
         chunks.map(in_chunk).sum()
     }
 
     /// Those that come to loaded land in a step of `Regions`: herds, and those that leave for it as it's better there, as
-    /// many as in `Region::leave`.
-    pub(crate) fn arrivals(&mut self, fares: &Fares, is_it: impl Fn(Kind, ChunkPos) -> bool) -> Vec<Head> {
+    /// many as in `Region::leave`. At `dusk`, those from other caves do too.
+    pub(crate) fn arrivals(&mut self, fares: &Fares, dusk: bool, is_it: impl Fn(Kind, ChunkPos) -> bool) -> Vec<Head> {
         let mut heads = Vec::new();
         let mut real: Vec<_> = self.real.iter().copied().collect();
         real.sort_unstable();
@@ -494,6 +520,9 @@ impl Regions {
                 }
             }
         }
+        if dusk {
+            self.cave_arrivals(&mut heads);
+        }
         // Those that went to a region that's all loaded.
         for &i in &real {
             for kind in (0..KINDS.len()).filter(|k| goes_alone(k, i)) {
@@ -509,8 +538,17 @@ impl Regions {
 
     /// Real animals ate so much food in a chunk that isn't really there, in kcal. What's gone of real plants is seen there.
     pub fn eaten(&mut self, pos: ChunkPos, food: Food, kcal: f32) {
+        self.eaten_in(self.region_of(food.layer(), (index(pos.x, pos.z), 0)), pos, food, kcal);
+    }
+
+    /// The same at a place: there may be several caves in a chunk.
+    pub(crate) fn eaten_at(&mut self, at: Flat, food: Food, kcal: f32) {
+        self.eaten_in(self.food_here(at, food), chunk_at(at), food, kcal);
+    }
+
+    fn eaten_in(&mut self, region: Option<usize>, pos: ChunkPos, food: Food, kcal: f32) {
         let i = index(pos.x, pos.z);
-        let Some(region) = self.region_of(super::FOODS[food as usize].2, (i, 0)) else { return };
+        let Some(region) = region else { return };
         let here = self.loaded.get_mut(&region).filter(|_| self.real.contains(&i));
         if here.is_some() && food.is_seen() {
             return;
@@ -522,12 +560,33 @@ impl Regions {
     /// How much is left of a food where a chunk is, of all that there can be, 0 to 1. It isn't known where none of it is
     /// counted, as in ponds.
     pub fn left(&self, pos: ChunkPos, food: Food) -> Option<f32> {
-        let region = self.region_of(super::FOODS[food as usize].2, (index(pos.x, pos.z), 0))?;
+        self.left_of(self.region_of(food.layer(), (index(pos.x, pos.z), 0))?, pos, food)
+    }
+
+    /// The same at a place.
+    pub(crate) fn left_at(&self, at: Flat, food: Food) -> Option<f32> {
+        self.left_of(self.food_here(at, food)?, chunk_at(at), food)
+    }
+
+    /// The region whose food one eats at a place.
+    fn food_here(&self, at: Flat, food: Food) -> Option<usize> {
+        let pos = chunk_at(at);
+        match food.layer() {
+            Layer::Caves => self.cave_here(at),
+            layer => self.region_of(layer, (index(pos.x, pos.z), 0)),
+        }
+    }
+
+    fn left_of(&self, region: usize, pos: ChunkPos, food: Food) -> Option<f32> {
         let (full, has) = self.food_of(self.part_at(region, pos), food as usize);
         // Where the ground was looked at and bears none, there's none.
         let none = (food.is_seen() && self.is_read(pos)).then_some(0.0);
         if full > 0.0 { Some((has / full).clamp(0.0, 1.0)) } else { none }
     }
+}
+
+fn chunk_at(at: Flat) -> ChunkPos {
+    ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32)
 }
 
 const _: () = assert!(STEPS == 8 && FOOD == 18);
@@ -730,7 +789,7 @@ mod tests {
         square().filter(|p| p.x < SIDE / 2).for_each(|p| _ = world.load(p, |k| k != Kind::Deer));
         (world.herds[0].size, world.herds[0].from, world.herds[0].spot) = (100.0, index(18, 5), index(2, 5));
         world.count_herds();
-        let came = world.arrivals(&Fares::default(), |_, _| true);
+        let came = world.arrivals(&Fares::default(), false, |_, _| true);
         assert_eq!((came.len(), world.count(DEER)), (100, 0.0));
         let from = herds::middle(index(SIDE / 2 - 1, 5));
         assert!(came.iter().all(|h| h.at.distance(from) < 60.0), "at the edge, on that side");
@@ -770,7 +829,7 @@ mod tests {
         world.at(pos(0, 0), false).unwrap().has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
         let come = |world: &mut Regions| {
             let fares = world.fares();
-            world.arrivals(&fares, |_, _| true).len()
+            world.arrivals(&fares, false, |_, _| true).len()
         };
         let came: usize = (0..200).map(|_| come(&mut world)).sum();
         assert!(came > 0 && (world.count(HARE) + came as f64 - before).abs() < 0.01, "{came}");
@@ -818,18 +877,18 @@ mod tests {
         let mut fish = load(&mut world, 2);
         assert!(fish.len() == 60 && fish.iter().all(|f| f.at.x.floor() as i32 > dam as i32), "all of it is loaded");
         let at = |x: f32| Flat::from(Vec2::new(x, (5 * SIZE + 7) as f32 + 0.5));
-        assert!(world.is_same_water(Kind::Perch, at(dam + 1.5), at(dam + 3.5)));
-        assert!(!world.is_same_water(Kind::Perch, at(dam + 1.5), at(dam - 1.5)));
+        assert!(world.is_same_place(Kind::Perch, at(dam + 1.5), at(dam + 3.5)));
+        assert!(!world.is_same_place(Kind::Perch, at(dam + 1.5), at(dam - 1.5)));
         fish[0].at = at(dam + 1.5);
         (2..12).for_each(|x| world.unload(pos(x, 5), []));
         fish.into_iter().for_each(|f| world.leave(f));
         assert_eq!(sides(&mut world), [0.0, 60.0]);
         // Others don't come through it either.
         let near = world.load(pos(6, 5), |k| k == Kind::Perch).len() as f32;
-        let left = world.region_of(true, (index(7, 5), 0)).unwrap();
+        let left = world.region_of(Layer::Water, (index(7, 5), 0)).unwrap();
         world.all[left].has[..FOOD].iter_mut().for_each(|food| *food *= 0.2);
         let fares = world.fares();
-        let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, |k, _| k == Kind::Perch)).collect();
+        let came: Vec<_> = (0..200).flat_map(|_| world.arrivals(&fares, false, |k, _| k == Kind::Perch)).collect();
         assert!(!came.is_empty() && came.iter().all(|f| f.at.x.floor() as i32 > dam as i32));
         assert_eq!(sides(&mut world), [0.0, 60.0 - near - came.len() as f32]);
     }

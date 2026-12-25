@@ -16,7 +16,7 @@ use crate::places::{PlaceSet, same};
 use crate::regions::kinds::{FOOD, Food};
 use crate::regions::real::grows_as;
 use crate::torus::near;
-use crate::{Block, Bush, Point, World, caves, grass};
+use crate::{Block, Bush, Point, World, grass};
 use glam::IVec3;
 use std::borrow::Cow;
 
@@ -257,17 +257,6 @@ pub(crate) fn new_land(seed: u32, x: i32, z: i32) -> Option<NewLand> {
     Some(NewLand { borne: all, flowers: flowers_on(seed, (x, z), on), trees })
 }
 
-/// The same for fungi on the floors of caves.
-fn fungi_borne(seed: u32, (x, z): (i32, i32), column: &[Block]) -> f32 {
-    let free = |b: Block| matches!(b, Block::Air | Block::CaveFungus);
-    let deep = column.iter().rposition(|b| b.is_ground()).unwrap_or(0).saturating_sub(caves::FUNGI_DEPTH as usize);
-    let floors = column.windows(2).take(deep).filter(|b| free(b[1]) && (b[0].is_stone() || b[0] == Block::Gravel));
-    let mud = column.windows(2).take(deep).filter(|b| free(b[1]) && b[0] == Block::Mud);
-    let [bare, mud] = [(floors.count(), false), (mud.count(), true)]
-        .map(|(count, mud)| if count > 0 { count as f32 * caves::fungi_share(seed, x, z, mud) } else { 0.0 });
-    (bare + mud) * Plant::Fungi.feeds()
-}
-
 /// The plants in a chunk that animals eat.
 fn plants_in(seed: u32, pos: ChunkPos, chunk: &Chunk) -> Vec<Growth> {
     let corner = IVec3::new(pos.x * SIZE, 0, pos.z * SIZE);
@@ -315,8 +304,9 @@ impl World {
         for ((x, z), at) in all_columns().zip(pos.columns()) {
             let column = chunk.under_sky(x, z);
             borne(self.seed(), at, column, chunk.level(x, z), &mut all);
-            all[Food::Fungi as usize] += fungi_borne(self.seed(), at, column);
         }
+        let fungi = self.holes(pos).iter().map(|hole| hole.fungi).sum::<u32>();
+        all[Food::Fungi as usize] += fungi as f32 * Plant::Fungi.feeds();
         add_trees(&mut all, self.trees_in_chunk(pos).iter().filter(|t| has_bark(t)).count() as f32);
         all
     }

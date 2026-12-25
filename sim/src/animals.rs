@@ -153,6 +153,8 @@ pub(crate) const SWIMS: f32 = 0.35;
 /// How deep they're in the water then, in blocks, and how much of a small one is at most.
 const DEEP: f32 = 0.3;
 const SUBMERGED: f32 = 0.4;
+/// After how many seconds out of the water one is heard as it goes in: not each time that it bobs up at the shore.
+const DRIES: f32 = 1.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Kind {
@@ -672,6 +674,9 @@ pub struct Animal {
     dives: bool,
     #[serde(skip)]
     rest: Rest,
+    /// Seconds that it's been out of the water since it last swam.
+    #[serde(skip)]
+    ashore: f32,
     /// Where a beaver is in its lodge, if it is.
     pub(crate) den: Option<Den>,
     /// The tree that it's felling, and seconds until it looks for one.
@@ -949,6 +954,7 @@ impl Animal {
             level: None,
             dives: false,
             rest: Rest::default(),
+            ashore: 0.0,
             den: None,
             felling: None,
             until_fell: 0.0,
@@ -1068,6 +1074,22 @@ impl Animal {
         &self.rest
     }
 
+    /// Whether it's so deep in water that it swims.
+    fn is_deep_in(&self, world: &World) -> bool {
+        world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1))
+    }
+
+    /// Whether it went into the water in this tick, so that it's heard.
+    fn goes_in(&mut self, world: &World) -> bool {
+        // Fish live there, and beavers swim out of their lodge underwater. Where it isn't loaded, nobody knows.
+        if self.kind.swims() || self.den.is_some() || world.at(self.pos.floor().as_ivec3()).is_none() {
+            self.ashore = 0.0;
+            return false;
+        }
+        let (wet, deep) = (world.is_in_water(self.pos), self.is_deep_in(world));
+        plops(&mut self.ashore, wet, deep)
+    }
+
     fn move_by(&mut self, world: &World, wanted: Vec3, may_jump: bool) {
         let cell = (self.pos + Vec3::Y * 0.3).floor().as_ivec3();
         // Where it isn't loaded yet, it waits.
@@ -1080,7 +1102,7 @@ impl Animal {
         let under = self.body().under_snow(world);
         let is_held = self.kind != Kind::CaveSpider && world.is_webbed(&self.body());
         let (wanted, may_jump) = if is_held { (wanted * spiders::HELD, false) } else { (wanted, may_jump) };
-        let swimming = world.is_in_water(self.pos + Vec3::Y * DEEP.min(SUBMERGED * self.size().1));
+        let swimming = self.is_deep_in(world);
         let layers = [self.pos, self.pos + Vec3::NEG_Y * 0.1]
             .iter()
             .find_map(|p| world.snow_at(p.floor().as_ivec3()).filter(|s| !s.1))
@@ -1249,11 +1271,11 @@ impl Animal {
         let gait = self.gait();
         // Of water, those that don't mind it have seen to that.
         let dreads = !matches!(self.kind, Kind::Beaver | Kind::Goose);
-        let in_cave = self.kind.lives_in_caves();
+        let stays_in = self.kind.lives_in_caves() && self.bound.is_none();
         self.pick(world, &gait, Aim::Anywhere, ticks + STROLL_TICKS, |p, way| {
             let to = (paths::center(p) - from).with_y(0.0);
             let wet = dreads && world.at(p).is_some_and(Block::is_water);
-            let outside = in_cave && world.sees_sky(p);
+            let outside = stays_in && world.sees_sky(p);
             -to.distance(ahead * far) - 0.3 * way - if wet || outside { 20.0 } else { 0.0 }
         });
         if let Some(end) = self.route.as_ref().and_then(Route::end) {
@@ -1594,6 +1616,7 @@ impl Sim {
     }
 
     pub(crate) fn tick_animals(&mut self) {
+        self.world.look_for_dark();
         if self.animals.spawning {
             if !self.animals.are_aside() {
                 self.tick_numbers();
@@ -1668,7 +1691,10 @@ impl Sim {
             } else if animal.kind == Kind::CaveSpider {
                 let bites = self.tick_spider(animal, &players, &for_spiders, &spiders);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, spiders::BITE))));
-            } else if animal.kind == Kind::Beetle && animal.fights() {
+            } else if animal.kind == Kind::Beetle && !animal.fights() {
+                let small = animal.kind.is_hunted_by(Kind::Eagle);
+                self.tick_shy(animal, if small { &feared_by_small } else { &feared });
+            } else if animal.kind == Kind::Beetle {
                 let bites = self.tick_beetle(animal, &fought_by_beetles);
                 bitten.extend(bites.map(|i| (i, Biter::of(animal, cave_life::BEETLE_BITE))));
             } else if animal.kind == Kind::Salamander {
@@ -1726,6 +1752,9 @@ impl Sim {
             } else {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 self.tick_prey(animal, if small { &feared_by_small } else { &feared });
+            }
+            if animal.goes_in(&self.world) {
+                self.make_noise(Sound::Leap, animal.pos);
             }
         }
         for alarm in std::mem::take(&mut self.animals.alarms) {
@@ -2732,6 +2761,18 @@ fn nearest(places: &[Point], to: Point) -> Option<Point> {
     places.iter().copied().min_by(|a, b| a.distance(to).total_cmp(&b.distance(to)))
 }
 
+/// Whether an animal that's been out of the water for this long is heard going in, by whether its feet are in water, and
+/// whether it's so deep that it swims.
+fn plops(ashore: &mut f32, wet: bool, deep: bool) -> bool {
+    if deep {
+        return std::mem::take(ashore) >= DRIES;
+    }
+    if !wet {
+        *ashore += TICK;
+    }
+    false
+}
+
 /// How fast what's this fast flees, with so many seconds left until it's tired.
 fn flees_at(kind: Kind, speed: f32, stamina: f32) -> f32 {
     if stamina > 0.0 && !kind.flies() { speed } else { speed.min(TIRED) }
@@ -2863,6 +2904,25 @@ mod tests {
         sim.dig_out(p);
         assert_eq!((sim.world.at(p), sim.chests.len()), (Some(Block::Air), 0));
         assert!(sim.drops.iter().any(|d| d.item == Item::Rock && d.batch.count == 7));
+    }
+
+    #[test]
+    fn an_animal_plops_once_as_it_goes_in_and_not_while_it_bobs() {
+        let mut ashore = 0.0;
+        let mut count = |seconds: f32, wet: bool, deep: bool| {
+            (0..(seconds / TICK).round() as usize).filter(|_| plops(&mut ashore, wet, deep)).count()
+        };
+        let (dry, wades, swims) = ((false, false), (true, false), (true, true));
+        // It was in there from the start.
+        assert_eq!(count(1.0, swims.0, swims.1), 0);
+        assert_eq!(count(DRIES * 1.1, dry.0, dry.1), 0);
+        // Not before it's deep.
+        assert_eq!(count(3.0, wades.0, wades.1), 0);
+        assert_eq!(count(3.0, swims.0, swims.1), 1);
+        for _ in 0..10 {
+            assert_eq!(count(DRIES * 0.5, dry.0, dry.1) + count(0.1, swims.0, swims.1), 0);
+        }
+        assert_eq!(count(3.0, wades.0, wades.1) + count(1.0, swims.0, swims.1), 0, "it never left the water");
     }
 
     #[test]

@@ -57,19 +57,21 @@ fn beavers_go_in_and_out_of_the_water() {
 #[test]
 fn beavers_flee_into_the_water() {
     let (mut sim, feet) = shore();
+    // It's been on land for a bit.
+    (0..70).for_each(|_| tick(&mut sim));
     sim.player.pos = Point::from(feet - Point::from(Vec3::X * 2.5));
     sim.player.pos.y += 0.5;
-    let mut slaps = 0;
+    let mut plops = 0;
     for _ in 0..8 * 60 {
         tick(&mut sim);
-        for noise in sim.noises.iter().filter(|n| n.sound == Sound::Slap) {
-            slaps += 1;
+        for noise in sim.noises.iter().filter(|n| n.sound == Sound::Leap) {
+            plops += 1;
             assert!(noise.at.distance(sim.animals.all[0].pos) < 1.5);
         }
     }
     assert!(swims(&sim), "{} {feet}", sim.animals.all[0].pos);
-    // Not all the time that it flees.
-    assert!((1..=2).contains(&slaps), "{slaps}");
+    // Not all the time that it swims.
+    assert!((1..=2).contains(&plops), "{plops}");
 }
 
 #[test]
@@ -249,8 +251,10 @@ fn beavers_fell_trees_in_autumn() {
 
 #[test]
 fn beavers_get_around_their_lodge() {
+    let (mut sim, i) = lodge(12.5, 30.0);
+    let began = sim.time;
     for (back, aside) in [(-5, 0), (-3, 4), (-3, -4), (0, 5)] {
-        let (mut sim, i) = lodge(12.5, 30.0);
+        sim.time = began;
         let l = &sim.animals.ecology.lodges.all[i];
         let (middle, side) = (l.middle.as_vec3(), IVec3::new(-l.out.z, 0, l.out.x));
         let p = l.middle + l.out * back + side * aside;

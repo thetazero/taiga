@@ -5,10 +5,9 @@
 //! middle of every square of `LAKES`. The rest is there once: `RIVER`, `HOT_SPRING`, `POND`, `BOG`, `HILL`, with a cave
 //! in it, and `MOUNTAIN`.
 
-use crate::caves::{Cave, Floor, Hollow};
+use crate::caves::{Cave, Floor, Hollow, find_dark};
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, all_columns};
 use crate::chunk_manager::Trees;
-use crate::depths::SpiderNest;
 use crate::generate::{BERRIES_RICH, BERRIES_SPARSE, Species, TREE_CELL, Tree, WATER_LEVEL};
 use crate::hash::HashMap;
 use crate::lairs::Lair;
@@ -122,9 +121,10 @@ pub fn cave() -> Cave {
     for (xs, half, height) in [(-18..=2, 2, 4), (-32..=-18, 5, 5)] {
         for (x, z) in xs.flat_map(|dx| (-half..=half).map(move |z| (x + dx, HILL.y + z))) {
             let ceiling = floor + height - 1;
-            hollows.insert((x, z), Hollow { floor, ceiling, open: height_at(x, z) <= ceiling });
+            hollows.insert((x, z), Hollow { floor, ceiling, open: height_at(x, z) <= ceiling, dark: false });
         }
     }
+    find_dark(&mut hollows, (x, HILL.y));
     let at = |x: i32| IVec3::new(x, floor, HILL.y);
     Cave { mouth: at(x), hall: at(x - 25), back: at(x - 25), hollows }
 }
@@ -387,16 +387,8 @@ impl Terrain for Made {
         if near(x, HILL.x) && near(z, HILL.y) { vec![Rc::new(cave())] } else { Vec::new() }
     }
 
-    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor> {
-        self.caves(x, z, width).iter().flat_map(|c| c.floors(SALT, x, z, width)).collect()
-    }
-
     fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
         Arc::default()
-    }
-
-    fn nests(&self, _: i32, _: i32, _: i32) -> Vec<SpiderNest> {
-        Vec::new()
     }
 
     fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {
@@ -477,18 +469,8 @@ impl Terrain for Around {
         Made.caves(x - by.x, z - by.y, width).iter().map(|cave| Rc::new(cave.moved(by))).collect()
     }
 
-    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor> {
-        let by = laps(x, z);
-        let floors = Made.cave_floors(x - by.x, z - by.y, width).into_iter();
-        floors.map(|f| Floor { at: f.at + IVec3::new(by.x, 0, by.y), ..f }).collect()
-    }
-
     fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
         Arc::default()
-    }
-
-    fn nests(&self, _: i32, _: i32, _: i32) -> Vec<SpiderNest> {
-        Vec::new()
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {

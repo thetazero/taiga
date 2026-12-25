@@ -509,7 +509,8 @@ mod tests {
         for turn in 0..33 * turns {
             time += TURN;
             if turn % 4 == 0 {
-                regions.pass_step(&regions.next_step(Weather::new(1, time)).work_out());
+                let passed = regions.next_step(Weather::new(1, time)).work_out();
+                regions.pass_step(&passed);
             }
             let days = (TURN / DAY) as f32;
             let forecast = Forecast::new(&Weather::new(1, time), time);

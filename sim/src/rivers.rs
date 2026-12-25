@@ -255,9 +255,6 @@ impl Stretch {
     }
 }
 
-/// What's to be done for each basin, by the id of it, when all are looked at.
-pub(crate) type Meanwhile<'a> = dyn Fn((i32, i32)) + Sync + 'a;
-
 /// All that's in a basin, by the id of it. It's known by where that is in the middle of the world: the rest is how far
 /// from there the basin is.
 fn rivers(seed: u32, id: (i32, i32)) -> (Arc<Rivers>, IVec2) {
@@ -1273,13 +1270,9 @@ impl Deep {
     }
 }
 
-/// That of the whole world, by basin. `meanwhile` is called with the id of each basin, from several threads, while the
-/// rivers there are known, so that asking for the ground there is quick.
-pub(crate) fn all_deep(seed: u32, meanwhile: &Meanwhile) -> Vec<Deep> {
-    all(seed, |id, rivers| {
-        meanwhile(id);
-        rivers.deep()
-    })
+/// That of the whole world, by basin.
+pub(crate) fn all_deep(seed: u32) -> Vec<Deep> {
+    all(seed, |_, rivers| rivers.deep())
 }
 
 pub fn places(seed: u32, x: i32, z: i32) -> Places {

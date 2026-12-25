@@ -114,11 +114,11 @@ pub(crate) fn bear_is_desperate(food: f32, hibernating: bool, time: f64) -> bool
 }
 
 /// Share what predators of some kind caught, which is worth this many kcal. The first get theirs first, and what they
-/// can't eat is lost.
+/// can't eat is lost: see `Kind::holds`.
 pub(crate) fn feast<'a>(hunter: Kind, kcal: f32, eaters: impl Iterator<Item = &'a mut f32>) {
     let mut left = hunter.filled_by_catch(kcal);
     for food in eaters {
-        let eats = left.min(1.0 - *food);
+        let eats = left.min(hunter.holds() - *food).max(0.0);
         *food += eats;
         left -= eats;
     }
@@ -171,7 +171,8 @@ impl Scouted {
     }
 }
 
-/// A grown one that turns up somewhere, as fed as they usually are at that time of year.
+/// A grown one that turns up somewhere, as fed as they usually are at that time of year. Those that hunt in caves live
+/// off what they caught at some time: see `Kind::holds`.
 pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> Animal {
     let winter = kind.hibernates() && season(time) == Season::Winter;
     let hibernating = winter && random.next() < USUALLY_FAT;
@@ -184,6 +185,9 @@ pub(crate) fn newcomer(kind: Kind, at: Flat, time: f64, random: &mut Random) -> 
     let soon = kind.hibernates() && season(time) == Season::Autumn;
     let differs = if hibernating || soon { SLEEPERS_DIFFER } else { MORE_OR_LESS };
     new.food = (food + random.between(-differs, differs)).clamp(0.1, 1.0);
+    if kind.lives_in_caves() && kind.species().hunts.is_some() {
+        new.food = random.between(PECKISH, kind.holds());
+    }
     (new.hibernating, new.life) = (hibernating, Life::grown(kind, at));
     new
 }
@@ -491,7 +495,7 @@ impl Ecology {
                 self.ate.push((kind, at, gains * needs));
             }
         }
-        animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, 1.0);
+        animal.food = (animal.food + (gains - uses) * DAYS / species.endures).clamp(0.0, kind.holds());
         animal.grazed = (animal.grazed - needs * burns).max(0.0);
         heal(animal);
     }
@@ -997,5 +1001,17 @@ mod tests {
         assert_eq!((laid, e.nests.len(), e.nests[0].birds()), (clutch, 1, clutch));
         assert!(jay[0].life.id > 0 && e.nests[0].mother == jay[0].life.id);
         assert!(e.nests[0].eggs.iter().all(|egg| (0.0..HATCHES).contains(&egg.warmed)));
+    }
+
+    #[test]
+    fn hardly_any_hunter_in_a_cave_that_loads_is_hungry() {
+        let mut random = Random(1);
+        for kind in [Kind::Salamander, Kind::CaveSpider] {
+            let hungry = (0..100).filter(|_| {
+                let new = newcomer(kind, Flat::new(0.0, 0.0), 0.0, &mut random);
+                would_hunt(kind, new.food, 0.0)
+            });
+            assert!(hungry.count() < 5, "{kind:?}");
+        }
     }
 }
