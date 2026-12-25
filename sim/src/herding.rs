@@ -230,7 +230,7 @@ impl Sim {
             self.populations.move_on(tag, true);
             // They look again where they get to.
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
-                (a.finds_nothing, a.looked[Aim::Meal as usize]) = (false, 0);
+                (a.finds_nothing, a.looked[Aim::Meal as usize], a.looked_for) = (false, 0, (0, 0));
             });
         }
     }
