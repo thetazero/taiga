@@ -38,9 +38,14 @@ wait_for() {
 }
 
 # Not the real password, of course.
-docker run -d --name "$name" -e TAIGA_PASSWORD=trial -v "$name:/data" \
+docker run -d --name "$name" -e TAIGA_PASSWORD=trial -v "$name:/data" -p 127.0.0.1::24544 \
   --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges "$image"
 wait_for "with its password" 1
+address=$(docker port "$name" 24544/tcp | head -n 1)
+if ! curl -fsS --max-time 5 "http://$address/metrics" | grep "^taiga_tick_seconds_count"; then
+  echo "It didn't tell how it's doing."
+  exit 1
+fi
 docker stop "$name"
 wait_for "^Saved" 1
 docker start "$name"
@@ -50,4 +55,4 @@ if [ "$(said "Starting a new world")" != 1 ]; then
   echo "Its world was gone after a restart."
   exit 1
 fi
-echo "It runs, and keeps its world."
+echo "It runs, tells how it's doing, and keeps its world."

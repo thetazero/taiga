@@ -8,6 +8,7 @@
 use crate::animals::Animal;
 use crate::chunk::SIZE;
 use crate::key::{Key, Me};
+use crate::metrics;
 use crate::net::{self, Door, Guard, Joined, Refusal};
 use crate::news::{AllRows, News, Question, Teller};
 use crate::overview::Progress;
@@ -658,8 +659,13 @@ impl Server {
         let tick = Duration::from_secs_f32(TICK);
         let start = Instant::now();
         self.tick();
+        let took = start.elapsed();
+        metrics::TICK.add(took);
+        metrics::LATE.add(u64::from(took > tick));
+        metrics::ANIMALS_NOW.set(self.sim.animals.all.len() as u64);
+        metrics::CHUNKS_LOADED.set(self.sim.world.chunks.count() as u64);
         if let Some(tell) = self.tells_ticks {
-            self.took.add(start.elapsed());
+            self.took.add(took);
             if self.took.ticks == TOLD_TICKS {
                 tell(&std::mem::take(&mut self.took));
             }
@@ -705,6 +711,7 @@ impl Server {
                 // Until they have all that's around them, even if it's loaded here.
                 self.sim.as_player(player, |sim| sim.arriving = true);
                 self.connections.push(Connection::new(client, player, news));
+                metrics::PLAYERS.set(self.connections.len() as u64);
                 self.tell_one(self.connections.len() - 1, &[], None);
                 self.log("Someone joined");
             }
@@ -722,6 +729,7 @@ impl Server {
     /// Forget a connection, once all that came from it is done. Returns whose it was.
     fn take_out(&mut self, i: usize) -> PlayerId {
         let mut connection = self.connections.remove(i);
+        metrics::PLAYERS.set(self.connections.len() as u64);
         self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
         connection.player
     }
@@ -813,13 +821,16 @@ impl Server {
                 self.save();
             }
         }
+        let mut lap = metrics::Lap::start();
         if let Some(Err(error)) = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim)) {
             match self.connections.first_mut().filter(|c| c.client == HERE) {
                 Some(here) => here.not_saved = Some(error),
                 None => eprintln!("Couldn't save: {error}"),
             }
         }
+        lap.end(&metrics::SAVING);
         self.tell(&noises);
+        lap.end(&metrics::TELLING);
     }
 
     /// Tell everyone what's new, but those who are still busy with what was.
@@ -850,9 +861,11 @@ impl Server {
 
     fn save(&mut self) {
         self.last_save = Instant::now();
+        let mut lap = metrics::Lap::start();
         if let Some(saver) = &mut self.saver {
             saver.start(&mut self.sim);
         }
+        lap.end(&metrics::SAVING);
     }
 }
 
