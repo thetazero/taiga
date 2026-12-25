@@ -2000,7 +2000,7 @@ impl Sim {
         if on_it && animal.meal.is_some() {
             return animal.meal;
         }
-        animal.meal = None;
+        let before = animal.meal.take();
         if self.ticks < animal.looked[Aim::Meal as usize] {
             return None;
         }
@@ -2037,8 +2037,13 @@ impl Sim {
             if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
                 continue;
             }
-            let found: Vec<_> = find().into_iter().filter(by_water).collect();
             animal.looked[aim as usize] = 0;
+            // Before it looks for food, as that takes long, and it would do so again each tick until it's its turn.
+            if self.has_to_wait(animal) {
+                animal.meal = before.filter(|_| animal.route.as_ref().is_some_and(|r| r.aim == aim));
+                return animal.meal;
+            }
+            let found: Vec<_> = find().into_iter().filter(by_water).collect();
             let goals = || match meal {
                 Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
                 Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),

@@ -806,6 +806,11 @@ impl Sim {
         self.finds_way(animal, aim, (Through::Nothing, true), goal) == Some(true)
     }
 
+    /// Whether an animal can't look for a new way in this tick: it's in the air, or others have looked at so much already.
+    pub(crate) fn has_to_wait(&self, animal: &Animal) -> bool {
+        animal.is_in_the_air() && !animal.kind.swims() || self.animals.looks.get() >= MOST
+    }
+
     /// Set an animal on its way to the nearest of some goals. Returns whether it gets there, or at least `closer`, if it
     /// can tell already.
     pub(crate) fn finds_way(

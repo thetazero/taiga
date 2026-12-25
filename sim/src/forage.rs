@@ -747,6 +747,29 @@ mod tests {
     }
 
     #[test]
+    fn who_has_to_wait_for_their_turn_finds_food_right_after() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let shrub = top + IVec3::X * 2;
+        let growth = Growth { p: shrub, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants = [(ChunkPos::of_block(top.x, top.z), vec![growth])].into_iter().collect();
+        sim.world.set(shrub, Block::Shrub);
+        let mut deer = Animal::at(Kind::Deer, center(top));
+        deer.food = 0.9;
+        let mut finds = |deer: &mut Animal, looks: usize, ticks: u32| {
+            (sim.ticks, _) = (ticks, sim.animals.looks.set(looks));
+            sim.find_meal(deer)
+        };
+        let meal = Some((shrub, Meal::Plant));
+        assert_eq!(finds(&mut deer, usize::MAX, 0), None);
+        assert_eq!(finds(&mut deer, 0, 1), meal);
+        // It's time to look for a new way, but not its turn.
+        assert_eq!(finds(&mut deer, usize::MAX, 10_000), meal, "it stays on its way");
+        deer.route = None;
+        assert_eq!(finds(&mut deer, usize::MAX, 10_001), None);
+    }
+
+    #[test]
     fn deer_dig_deep_for_plants_unless_there_is_bark() {
         let mut sim = made::sim(1, 1);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
