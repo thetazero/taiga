@@ -18,7 +18,7 @@ It only has the land in memory that someone can see, or could until a moment ago
 
 ## Water comes first
 
-The water of the whole world is planned before any land, in `sim/src/plan.rs`: a net of places 128 blocks apart, which takes about half a second. The plan is made in this order:
+The water of the whole world is planned before any land, in `sim/src/plan.rs`: a net of places 128 blocks apart, which takes about a third of a second. `cargo run --release -p taiga-sim --example waters -- FILE.ppm SEED` draws all of it. The plan is made in this order:
 
 1. **The ocean**, with gulfs and headlands.
 2. **Lakes**, the biggest first: 3 to 5 huge ones, then big ones, and small ones that rivers run through.
