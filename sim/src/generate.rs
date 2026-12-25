@@ -86,10 +86,20 @@ fn seabed(height: f32, sunk: f32) -> f32 {
     mix([height, level], smoothstep(0.0, 10.0, sunk))
 }
 
-/// Whether it can be open here under a bridge, given how far the land has sunk into the ocean. Not under water: that part of
-/// the land isn't as deep as it would be, see `seabed`, so the opening could be under all of the world.
-fn is_over_ocean([low, _]: [i32; 2], sunk: f32) -> bool {
-    sunk <= 0.0 || low > WATER_LEVEL
+/// How high the ground is where the land would be this high, given how far it has sunk.
+fn height_at(height: f32, sunk: f32) -> f32 {
+    seabed(height, sunk).clamp(8.0, HEIGHT as f32 - 24.0)
+}
+
+/// The opening under a bridge, given how far the land has sunk. It moves along with the ground, or in the ocean it could be under
+/// all of the world. There's none if too little rock would be left over it.
+fn sunk_opening([low, high]: [i32; 2], top: f32, sunk: f32) -> Option<[i32; 2]> {
+    if sunk <= 0.0 {
+        return Some([low, high]);
+    }
+    let moved = |y: i32| height_at(y as f32, sunk) as i32;
+    let (low, high) = (moved(low - 1) + 1, moved(high));
+    (high > low && height_at(top, sunk) as i32 - high >= mountains::THIN as i32).then_some([low, high])
 }
 
 /// The depth that the ocean gets close to, in blocks.
@@ -179,8 +189,8 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
     if shaped.away > ISLAND_REACH {
         height = height.max(here.island);
     }
-    let height = seabed(height, here.sunk).clamp(8.0, HEIGHT as f32 - 24.0);
-    let open = open.filter(|open| is_over_ocean(*open, here.sunk));
+    let open = open.and_then(|open| sunk_opening(open, height, here.sunk));
+    let height = height_at(height, here.sunk);
     let level = shaped.level.unwrap_or(WATER_LEVEL).max(WATER_LEVEL);
     let column = Column { height, level, away: shaped.away, spring: shaped.spring, open };
     KNOWN.with_borrow_mut(|known| known[index] = Some((key, column)));
@@ -1300,9 +1310,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nothing_is_open_under_the_ocean() {
-        assert!(is_over_ocean([WATER_LEVEL + 1, WATER_LEVEL + 9], 30.0));
-        assert!(!is_over_ocean([-3, 20], 30.0));
-        assert!(is_over_ocean([20, 40], 0.0), "nothing sank here");
+    fn an_opening_under_a_bridge_sinks_no_deeper_than_the_seabed() {
+        assert_eq!(sunk_opening([20, 40], 50.0, 0.0), Some([20, 40]), "nothing sank here");
+        // It stands out of the water, and one can still pass.
+        let [low, high] = sunk_opening([10, 60], 66.0, 30.0).unwrap();
+        assert!(low > 10 && low < WATER_LEVEL && high == 60, "{low}, {high}");
+        assert_eq!(sunk_opening([-17, -9], -4.0, 60.0), None, "it's too thin there");
     }
 }

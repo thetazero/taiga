@@ -59,8 +59,10 @@ fn generate(seed: u32, pos: ChunkPos, trees: &Trees) -> Chunk {
             // Dirt wouldn't hold.
             let ground = if bridge.is_some() { Ground::new(ground.top, Block::Stone) } else { ground };
             (0..=top).for_each(|y| chunk.set(x, y, z, ground.at(top - y)));
+            let level = level(seed, ox + x, oz + z);
             if let Some([low, high]) = bridge {
-                (low..=high).for_each(|y| chunk.set(x, y, z, Block::Air));
+                let filled = |y: i32| if y <= level { Block::Water } else { Block::Air };
+                (low..=high).for_each(|y| chunk.set(x, y, z, filled(y)));
             }
             let copper = copper::ore(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CopperOre));
             let iron = iron::ore(seed, ox + x, oz + z, top).into_iter();
@@ -71,7 +73,6 @@ fn generate(seed: u32, pos: ChunkPos, trees: &Trees) -> Chunk {
                     chunk.set(x, y, z, ore);
                 }
             }
-            let level = level(seed, ox + x, oz + z);
             chunk.set_level(x, z, level);
             for y in top + 1..=level {
                 chunk.set(x, y, z, Block::Water);
