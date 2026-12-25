@@ -174,7 +174,9 @@ mod tests {
             // Lakes are the same ones, wherever they're seen from.
             let [lakes, around] = [0, AROUND].map(|by| rivers::places(1, at.x + by, at.y).lakes);
             assert!(!lakes.is_empty() && lakes.len() == around.len());
-            let is_same = |(a, b): (&(i32, i32), &(i32, i32))| off_flat(IVec2::from(*a), IVec2::from(*b)).abs().max_element() <= 1;
+            let is_same = |(a, b): (&(i32, i32), &(i32, i32))| {
+                off_flat(IVec2::from(*a), IVec2::from(*b)).abs().max_element() <= 1
+            };
             assert!(lakes.iter().zip(&around).all(is_same));
         }
         // Once there's a chunk too.

@@ -1,6 +1,6 @@
 use crate::torus::{AROUND, wrap};
 use glam::{Vec2, Vec3};
-use std::cell::RefCell;
+use std::sync::LazyLock;
 
 /// A well-mixed hash of a column.
 pub fn hash(seed: u32, x: i32, z: i32) -> u32 {
@@ -25,44 +25,31 @@ pub fn place_hash01(seed: u32, x: i32, z: i32) -> f32 {
     hash01(seed, wrap(x), wrap(z))
 }
 
-/// The slopes of `noise` at the corners of a unit square, along x and z.
-#[derive(Clone, Copy)]
-struct Square {
-    seed: u32,
-    x: i32,
-    z: i32,
-    /// After how many it starts over, or 0.
-    around: i32,
-    slopes: [(f32, f32); 4],
-}
+/// Ways that `noise` can slope at a corner, along x and z. A power of 2.
+const SLOPES: usize = 4096;
 
-impl Square {
-    fn new(seed: u32, x: i32, z: i32, around: i32) -> Self {
-        let wrap = |v: i32| if around > 0 { v.rem_euclid(around) } else { v };
-        let slopes = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dz)| {
-            let angle = hash01(seed, wrap(x + dx), wrap(z + dz)) * std::f32::consts::TAU;
-            (angle.cos(), angle.sin())
-        });
-        Self { seed, x, z, around, slopes }
-    }
-}
-
-/// How many squares each thread remembers. A power of 2.
-const SQUARES: usize = 2048;
-
-thread_local! {
-    /// Each is where its hash says. Working out slopes takes long, and the same ones are needed over and over.
-    static KNOWN: RefCell<Vec<Square>> = RefCell::new(vec![Square::new(0, 0, 0, 0); SQUARES]);
-}
-
-fn slopes(seed: u32, x: i32, z: i32, around: i32) -> [(f32, f32); 4] {
-    KNOWN.with_borrow_mut(|known| {
-        let square = &mut known[hash(seed, x, z) as usize % SQUARES];
-        if (square.seed, square.x, square.z, square.around) != (seed, x, z, around) {
-            *square = Square::new(seed, x, z, around);
-        }
-        square.slopes
+/// Working out sines and cosines would take most of the time.
+static SLOPE: LazyLock<[(f32, f32); SLOPES]> = LazyLock::new(|| {
+    std::array::from_fn(|i| {
+        let (sin, cos) = (i as f32 / SLOPES as f32 * std::f32::consts::TAU).sin_cos();
+        (cos, sin)
     })
+});
+
+/// The slopes of `noise` at the corners of a unit square.
+fn slopes(seed: u32, x: i32, z: i32, around: i32) -> [(f32, f32); 4] {
+    // Most of the time it's within that many already, which is quicker to see than to divide.
+    let wrap = |v: i32| if around == 0 || (0..around).contains(&v) { v } else { v.rem_euclid(around) };
+    let (xs, zs) = ([wrap(x), wrap(x + 1)], [wrap(z), wrap(z + 1)]);
+    let all = &*SLOPE;
+    let slope = |x: i32, z: i32| all[hash(seed, x, z) as usize >> (32 - SLOPES.ilog2())];
+    [slope(xs[0], zs[0]), slope(xs[1], zs[0]), slope(xs[0], zs[1]), slope(xs[1], zs[1])]
+}
+
+/// `floor`, which is slow on processors that a game for all of them is built for. For numbers that fit into an `i32`.
+pub(crate) fn floor(v: f32) -> i32 {
+    let whole = v as i32;
+    whole - i32::from(whole as f32 > v)
 }
 
 /// Smooth gradient noise, roughly -1 to 1, with features about one unit across.
@@ -72,9 +59,9 @@ pub fn noise(seed: u32, x: f32, z: f32) -> f32 {
 
 /// The same, but it starts over after so many units, along x and z.
 pub(crate) fn noise_around(seed: u32, x: f32, z: f32, around: i32) -> f32 {
-    let (x0, z0) = (x.floor(), z.floor());
-    let (fx, fz) = (x - x0, z - z0);
-    let [a, b, c, d] = slopes(seed, x0 as i32, z0 as i32, around);
+    let (x0, z0) = (floor(x), floor(z));
+    let (fx, fz) = (x - x0 as f32, z - z0 as f32);
+    let [a, b, c, d] = slopes(seed, x0, z0, around);
     let corner = |(cos, sin): (f32, f32), dx: f32, dz: f32| cos * (fx - dx) + sin * (fz - dz);
     let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
@@ -113,7 +100,7 @@ pub fn mix([a, b]: [f32; 2], t: f32) -> f32 {
 
 /// How many features about this many blocks across there are around the world.
 fn features(across: f32) -> i32 {
-    (AROUND as f32 / across).round() as i32
+    (AROUND as f32 / across + 0.5) as i32
 }
 
 /// `noise` of a place, with features about this many blocks across. It's the same from all the way around the world.
@@ -154,6 +141,21 @@ pub fn smoothstep(from: f32, to: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floors_are_right() {
+        for v in [-2.0, -1.5, -0.001, 0.0, 0.999, 1.0, 15999.5, -16000.0] {
+            assert_eq!(floor(v), v.floor() as i32, "{v}");
+        }
+    }
+
+    #[test]
+    fn noise_starts_over_around_the_world() {
+        for (x, z) in [(0.3, 9.7), (-7.2, 3.1), (24.0, -30.5)] {
+            let here = noise_around(3, x, z, 10);
+            assert!((here - noise_around(3, x + 10.0, z - 20.0, 10)).abs() < 1e-4);
+        }
+    }
 
     #[test]
     fn noise_in_all_directions_is_smooth_and_changes_along_each() {

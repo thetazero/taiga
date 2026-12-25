@@ -9,6 +9,7 @@
 use crate::Block;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::generate::WATER_LEVEL;
+use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, hash01, mix, noise, noise_over, smoothstep};
 use crate::overview::share;
 use crate::plan::{self, Down, Plan, bend, plan, short, unbend};
@@ -17,10 +18,9 @@ use crate::water::{PART, spills, tilts};
 use crate::ways::SIDES;
 use glam::{IVec2, Vec2};
 use std::cell::RefCell;
-use crate::hash::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How far a river goes from one point of its course to the next, in blocks.
 const STEP: f32 = 8.0;
@@ -34,7 +34,7 @@ const RAGGED: f32 = 1.6;
 /// How far out of the water its banks reach, in blocks.
 const REACH: f32 = 28.0;
 /// How wide the valleys of the smallest rivers are, from the water to a side, in blocks.
-const VALLEYS: [f32; 2] = [20.0, 95.0];
+const VALLEYS: [f32; 2] = [32.0, 100.0];
 /// Width of the squares that reaches are looked up by, in blocks, and that valleys are.
 const SQUARE: i32 = 32;
 const WIDE: i32 = 64;
@@ -301,9 +301,10 @@ impl Rivers {
             // Its valley doesn't need as many points.
             let last = course.points.len() - 1;
             // It starts narrow.
-            let from_spring = |i: usize| if course.spring.is_some() { mix([0.3, 1.0], i as f32 / last as f32) } else { 1.0 };
+            let from_spring =
+                |i: usize| if course.spring.is_some() { mix([0.3, 1.0], i as f32 / last as f32) } else { 1.0 };
             for i in (0..last).step_by(3) {
-                let wide = course.half[1] + course.valley * from_spring(i);
+                let wide = course.half[1] + (course.valley * from_spring(i)).max(REACH + 4.0);
                 let [(from, a), (to, b)] = [i, (i + 3).min(last)].map(|i| course.points[i]);
                 let valley = Valley { ends: [from, to], levels: [a, b], half: course.half_at(i), wide };
                 for square in squares(from, to, wide, WIDE) {
@@ -348,10 +349,13 @@ fn tile_of(x: i32, z: i32) -> Cell {
 
 /// The rivers by a tile.
 fn rivers(seed: u32, tile: Cell) -> Rc<Arc<Rivers>> {
-    const MOST_KEPT: usize = 300;
+    /// All those of a world, as what looks at a whole new one does so several times.
+    const MOST_KEPT: usize = (AROUND / TILE * (AROUND / TILE)) as usize;
+    /// How many each thread remembers.
+    const LAST_KEPT: usize = 6;
     type Key = (u32, Cell);
-    /// And when each was last asked for.
-    type Known = (HashMap<Key, (Arc<Rivers>, u64)>, u64);
+    /// And when each was last asked for. Whoever needs one that another thread works out waits for it.
+    type Known = (HashMap<Key, (Arc<OnceLock<Arc<Rivers>>>, u64)>, u64);
     static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
     thread_local! {
         static LAST: RefCell<Vec<(Key, Rc<Arc<Rivers>>)>> = RefCell::default();
@@ -361,30 +365,22 @@ fn rivers(seed: u32, tile: Cell) -> Rc<Arc<Rivers>> {
         if let Some((_, found)) = last.iter().rev().find(|(k, _)| *k == key) {
             return found.clone();
         }
-        let find = || {
+        let slot = {
             let mut known = KNOWN.lock().unwrap();
             let (known, now) = known.get_or_insert_default();
             *now += 1;
-            let found = known.get_mut(&key)?;
-            found.1 = *now;
-            Some(found.0.clone())
-        };
-        // It's quick, so it doesn't matter if two threads do the same.
-        let found = find().unwrap_or_else(|| {
-            let found = Arc::new(Rivers::new(seed, tile));
-            let mut known = KNOWN.lock().unwrap();
-            let (known, now) = known.get_or_insert_default();
-            if known.len() >= MOST_KEPT {
+            if known.len() >= MOST_KEPT && !known.contains_key(&key) {
                 let mut asked: Vec<_> = known.values().map(|k| k.1).collect();
                 let (_, middle, _) = asked.select_nth_unstable(MOST_KEPT / 2);
                 let middle = *middle;
                 known.retain(|_, k| k.1 > middle);
             }
-            known.insert(key, (found.clone(), *now));
-            found
-        });
-        let found = Rc::new(found);
-        if last.len() >= 6 {
+            let (slot, asked) = known.entry(key).or_default();
+            *asked = *now;
+            slot.clone()
+        };
+        let found = Rc::new(slot.get_or_init(|| Arc::new(Rivers::new(seed, tile))).clone());
+        if last.len() >= LAST_KEPT {
             last.remove(0);
         }
         last.push((key, found.clone()));
@@ -487,7 +483,8 @@ fn slopes(away: f32) -> (f32, f32) {
 pub(crate) fn shape(seed: u32, x: i32, z: i32, lies: impl Fn(i32, i32) -> Lies) -> Shaped {
     let here = lies(x, z);
     let rivers = rivers(seed, tile_of(x, z));
-    let of = |x: i32, z: i32| rivers.squares.get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))).map_or(&[][..], |r| &r[..]);
+    let of =
+        |x: i32, z: i32| rivers.squares.get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))).map_or(&[][..], |r| &r[..]);
     let is_by_pond = here.pond.is_some_and(|p| p.0 < REACH);
     if of(x, z).is_empty() && !is_by_pond {
         return Shaped { height: here.height, level: None, away: f32::INFINITY, spring: None, cut: 0.0 };
@@ -623,9 +620,7 @@ pub(crate) fn springs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Spring> {
     let mut springs = Vec::new();
     for (tile, laps) in tiles_near(x, z, far) {
         let rivers = rivers(seed, tile);
-        let near = |s: &Spring| {
-            (s.x - x).abs().max((s.z - z).abs()) <= far && tile_of(wrap(s.x), wrap(s.z)) == tile
-        };
+        let near = |s: &Spring| (s.x - x).abs().max((s.z - z).abs()) <= far && tile_of(wrap(s.x), wrap(s.z)) == tile;
         springs.extend(rivers.springs.values().map(|s| s.moved(laps)).filter(near));
     }
     springs
@@ -648,9 +643,10 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
     let near = |v: i32, corner: i32| (v - corner - SQUARE / 2).abs() <= far + SQUARE;
     for (tile, laps) in tiles_near(x, z, far) {
         let rivers = rivers(seed, tile);
-        let squares = rivers.squares.iter().filter(|(square, _)| {
-            near(x, square.0 * SQUARE + laps.x) && near(z, square.1 * SQUARE + laps.y)
-        });
+        let squares = rivers
+            .squares
+            .iter()
+            .filter(|(square, _)| near(x, square.0 * SQUARE + laps.x) && near(z, square.1 * SQUARE + laps.y));
         for reach in squares.flat_map(|s| s.1).filter(|r| r.flow > 0) {
             let [from, to] = reach.ends.map(|end| end + laps.as_vec2());
             // It's in all the squares that it's close to.
@@ -817,7 +813,10 @@ impl Deep {
         let can_wade = Sill::new(course.half[0], course.flow as f32).cut == 0.0;
         let chunks: HashSet<_> =
             course.points.iter().map(|(p, _)| ChunkPos::of_block(p.x.floor() as i32, p.y.floor() as i32)).collect();
-        for pos in chunks.iter().flat_map(|&c| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z)))) {
+        for pos in chunks
+            .iter()
+            .flat_map(|&c| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| ChunkPos::new(c.x + x, c.z + z))))
+        {
             let corner = IVec2::new(pos.x, pos.z).as_vec2() * SIZE as f32;
             let corners = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE].map(|c| corner + c * SIZE as f32);
             let in_it = |p: Vec2| {
@@ -843,7 +842,8 @@ impl Deep {
         for (x, z) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z))) {
             let corner = Vec2::new(x as f32, z as f32) * SIZE as f32;
             let at = |i: i32| (i as f32 + 0.5) * (SIZE / LOOKS) as f32;
-            if lake.smooth(short(bend(seed, corner + SIZE as f32 / 2.0) - lake.middle)) > lake.half * 0.4 + SIZE as f32 {
+            if lake.smooth(short(bend(seed, corner + SIZE as f32 / 2.0) - lake.middle)) > lake.half * 0.4 + SIZE as f32
+            {
                 continue;
             }
             let spots = (0..LOOKS).flat_map(|a| (0..LOOKS).map(move |b| (at(a), at(b))));
@@ -857,7 +857,13 @@ impl Deep {
             }
             let end = SIZE as f32;
             for side in 0..2 {
-                let goes_on = |i| if side == 0 { is_wet(corner.x + end, corner.y + at(i)) } else { is_wet(corner.x + at(i), corner.y + end) };
+                let goes_on = |i| {
+                    if side == 0 {
+                        is_wet(corner.x + end, corner.y + at(i))
+                    } else {
+                        is_wet(corner.x + at(i), corner.y + end)
+                    }
+                };
                 if (0..LOOKS).any(goes_on) {
                     self.goes_on.insert((pos, side));
                 }
@@ -872,7 +878,8 @@ mod tests {
     use crate::ways::Ways;
 
     fn stretch(half: f32, flow: u32, levels: [f32; 2]) -> Course {
-        let points = (0..=8).map(|i| (Vec2::new(i as f32 * 8.0 - 24.0, 8.0), if i < 4 { levels[0] } else { levels[1] }));
+        let points =
+            (0..=8).map(|i| (Vec2::new(i as f32 * 8.0 - 24.0, 8.0), if i < 4 { levels[0] } else { levels[1] }));
         Course { points: points.collect(), half: [half; 2], flow, spring: None, valley: 30.0 }
     }
 

@@ -166,7 +166,9 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
     }
     let (fx, fz) = (x as f32, z as f32);
     let here = lay(seed, fx, fz);
-    let shaped = rivers::shape(seed, x, z, |bx, bz| if (bx, bz) == (x, z) { here.lies() } else { lay(seed, bx as f32, bz as f32).lies() });
+    let shaped = rivers::shape(seed, x, z, |bx, bz| {
+        if (bx, bz) == (x, z) { here.lies() } else { lay(seed, bx as f32, bz as f32).lies() }
+    });
     let (mut height, open) = rugged(seed, fx, fz, &here, shaped.away, shaped.height);
     if shaped.away > ISLAND_REACH {
         height = height.max(here.island);
@@ -390,7 +392,8 @@ fn rugged(seed: u32, x: f32, z: f32, lay: &Lay, away: f32, height: f32) -> (f32,
     let foot = height - mountains::plain(seed, x, z, lay.range);
     let Mountain { rise, open } = mountains::shape(seed, x, z, |x, z| self::lay(seed, x, z).range);
     // Where the land under them is steep, bridges wouldn't hold.
-    let open = open.filter(|_| near == 1.0 && lay.by_water == 0.0).map(|o| [(foot + o[0]) as i32 + 1, (foot + o[1]) as i32]);
+    let open =
+        open.filter(|_| near == 1.0 && lay.by_water == 0.0).map(|o| [(foot + o[0]) as i32 + 1, (foot + o[1]) as i32]);
     (mix([height, foot + rise], near), open)
 }
 

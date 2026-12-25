@@ -17,7 +17,7 @@ use crate::generate;
 use crate::geothermal;
 use crate::lakes::{self, Lake, SWINGS, scattered};
 use crate::mountains;
-use crate::noise::{fractal_over, hash, hash01, noise_over, smoothstep};
+use crate::noise::{self, fractal_over, hash, hash01, noise_over, smoothstep};
 use crate::rivers::{Tier, least_fall};
 use crate::torus::AROUND;
 use glam::Vec2;
@@ -119,7 +119,8 @@ pub(crate) struct Plan {
 
 /// The short way around the world.
 pub(crate) fn short(off: Vec2) -> Vec2 {
-    off - (off / AROUND as f32).round() * AROUND as f32
+    let laps = |v: f32| noise::floor(v / AROUND as f32 + 0.5) as f32;
+    off - Vec2::new(laps(off.x), laps(off.y)) * AROUND as f32
 }
 
 fn bent(seed: u32, p: Vec2) -> Vec2 {
@@ -197,16 +198,41 @@ fn around(q: Vec2) -> impl Iterator<Item = Id> {
     })
 }
 
-/// How the land would like to be somewhere: how high over the lakes, less than 0 in the ocean, and how much higher mountains
-/// are than that.
-fn wish(seed: u32, p: Vec2) -> (f32, f32) {
+/// How the land would like to be somewhere.
+#[derive(Clone, Copy)]
+struct Wish {
+    /// How high over the lakes, less than 0 in the ocean, and how much higher mountains are than that.
+    land: f32,
+    plain: f32,
+    /// How much of a mountain range it's in, 0 to 1.
+    range: f32,
+    /// How steep small rivers may be.
+    steep: f32,
+}
+
+fn wish(seed: u32, p: Vec2) -> Wish {
     let range = generate::range(seed, p.x, p.y);
     let lowland = smoothstep(-0.3, 0.42, fractal_over(seed ^ 0xE1, p.x, p.y, 2300.0, 3));
     // Here and there, there's a high plain.
     let highland = 26.0 * smoothstep(0.24, 0.4, noise_over(seed ^ 0xE2, p.x, p.y, 3600.0));
     let rise = 2.5 + 33.0 * lowland.powf(1.3) + highland * (1.0 - range) + 10.0 * range;
     let plain = if range > 0.0 { mountains::plain(seed, p.x, p.y, range) } else { 0.0 };
-    (rise - generate::sunk(seed, p.x, p.y), plain)
+    let hilly = 0.6 + 0.9 * smoothstep(-0.3, 0.4, noise_over(seed ^ 0xE3, p.x, p.y, 1700.0));
+    Wish { land: rise - generate::sunk(seed, p.x, p.y), plain, range, steep: STEEP * hilly + 0.003 * plain }
+}
+
+/// Do something for each number up to `count`, in several threads, and return what came of it, in order. Whoever waits for
+/// this can't do anything else yet, so unlike in `overview::share`, they don't give way to others.
+fn all<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    const MOST_THREADS: usize = 6;
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(MOST_THREADS);
+    let each = count.div_ceil(threads).max(1);
+    let part = |i: usize| (i * each..((i + 1) * each).min(count)).map(&work).collect::<Vec<_>>();
+    std::thread::scope(|scope| {
+        let part = &part;
+        let threads: Vec<_> = (0..threads).map(|i| scope.spawn(move || part(i))).collect();
+        threads.into_iter().flat_map(|t| t.join().expect("planning doesn't panic")).collect()
+    })
 }
 
 /// Valleys that are easy to get along: from point to point.
@@ -241,30 +267,30 @@ struct Finder<'a> {
 
 impl Plan {
     fn new(seed: u32) -> Self {
-        let mut nodes = Vec::with_capacity((COUNT * COUNT) as usize);
-        let mut plains = Vec::with_capacity(nodes.capacity());
-        for (row, column) in (0..COUNT).flat_map(|row| (0..COUNT).map(move |column| (row, column))) {
+        let found = all((COUNT * COUNT) as usize, |i| {
+            let (row, column) = (i as i32 / COUNT, i as i32 % COUNT);
             let way = Vec2::from_angle(hash01(seed ^ 0xF1A7, column, row) * TAU);
             let at = short(even(column, row) + way * JITTER * hash01(seed ^ 0xF1A8, column, row).sqrt());
-            let (land, plain) = wish(seed, at);
+            let wish = wish(seed, at);
+            let land = wish.land;
             // Not if mountains may stick out of it.
-            let is_sea = land + plain + 3.0 < 0.0;
-            plains.push(plain);
+            let is_sea = land + wish.plain + 3.0 < 0.0;
             let (level, down) = (0.0, Down::Nowhere);
-            nodes.push(Node { at, land, level, down, flow: 0, spring: None, main: None, lake: None, is_sea });
-        }
+            (Node { at, land, level, down, flow: 0, spring: None, main: None, lake: None, is_sea }, wish)
+        });
+        let (nodes, wishes): (Vec<_>, Vec<_>) = found.into_iter().unzip();
         let squares = vec![Vec::new(); ((AROUND / SQUARE).pow(2)) as usize];
         let mut plan = Self { seed, nodes, lakes: Vec::new(), squares, craters: Vec::new() };
         let guides = plan.place_huge();
         plan.place_lakes(&guides);
-        let hard = |(node, plain): (&Node, &f32)| {
-            let rough = 1.0 + 2.2 * hash01(seed ^ 0xF1A9, node.at.x as i32, node.at.y as i32) + plain / 14.0;
+        let hard = |(node, wish): (&Node, &Wish)| {
+            let rough = 1.0 + 2.2 * hash01(seed ^ 0xF1A9, node.at.x as i32, node.at.y as i32) + wish.plain / 14.0;
             rough * if off_guides(&guides, node.at) < APART as f32 * 0.65 { EASIER } else { 1.0 }
         };
-        let hard: Vec<_> = plan.nodes.iter().zip(&plains).map(hard).collect();
+        let hard: Vec<_> = plan.nodes.iter().zip(&wishes).map(hard).collect();
         let blocked = plan.nodes.iter().map(|n| plan.keeps_dry(n.at)).collect();
         let order = Finder { plan: &mut plan, hard, blocked }.find();
-        plan.fill(&order);
+        plan.fill(&order, &wishes);
         plan
     }
 
@@ -306,9 +332,9 @@ impl Plan {
             }
             // Where most of its water comes from.
             let ways = (0..8).map(|way| TAU * (random(3) + way as f32 / 8.0));
-            let valley = ways.map(|way| Self::valley(seed, &lake, way, i)).find(|valley: &Guides| {
-                valley.iter().flatten().all(|&p| is_land(p) && short(p).length() > 200.0)
-            });
+            let valley = ways
+                .map(|way| Self::valley(seed, &lake, way, i))
+                .find(|valley: &Guides| valley.iter().flatten().all(|&p| is_land(p) && short(p).length() > 200.0));
             let Some(valley) = valley else { continue };
             guides.extend(valley);
             self.lakes.push(Placed { lake, level: 0.0 });
@@ -363,7 +389,8 @@ impl Plan {
         let seed = self.seed;
         let squares = -AROUND / 2 / lakes::SQUARE..AROUND / 2 / lakes::SQUARE;
         let all = squares.clone().flat_map(|x| squares.clone().map(move |z| (x, z)));
-        let mut lakes: Vec<_> = all.flat_map(|(x, z)| scattered(seed, x, z)).collect();
+        let all: Vec<_> = all.collect();
+        let mut lakes = self::all(all.len(), |i| scattered(seed, all[i].0, all[i].1)).concat();
         // The big ones first, but not the biggest of those, so as not to leave out mostly small ones.
         lakes.sort_unstable_by_key(|l| Reverse((l.is_big(), l.salt)));
         let square = |p: Vec2| ((p + AROUND as f32 / 2.0) / WIDE as f32).floor().as_ivec2();
@@ -490,7 +517,7 @@ impl Plan {
     }
 
     /// Decide where springs are, and how high it all is, given the nodes from the lakes up.
-    fn fill(&mut self, order: &[Id]) {
+    fn fill(&mut self, order: &[Id], wishes: &[Wish]) {
         let seed = self.seed;
         // First as if it rained the same everywhere.
         let mut rain = vec![1.6; self.nodes.len()];
@@ -499,7 +526,7 @@ impl Plan {
                 rain[down as usize] += rain[id as usize];
             }
         }
-        self.raise(order, |id| rain[id as usize]);
+        self.raise(order, wishes, |id| rain[id as usize]);
 
         let mut has_water = vec![false; self.nodes.len()];
         let spring = |plan: &mut Self, has_water: &mut Vec<bool>, id: Id, tier: Tier| {
@@ -572,7 +599,7 @@ impl Plan {
             }
         }
         let flows: Vec<_> = self.nodes.iter().map(|n| n.flow as f32).collect();
-        self.raise(order, |id| flows[id as usize]);
+        self.raise(order, wishes, |id| flows[id as usize]);
     }
 
     /// Forget lakes that aren't fed.
@@ -586,7 +613,7 @@ impl Plan {
     }
 
     /// Decide how high each node is, from the lakes up, given how much water comes by.
-    fn raise(&mut self, order: &[Id], flow: impl Fn(Id) -> f32) {
+    fn raise(&mut self, order: &[Id], wishes: &[Wish], flow: impl Fn(Id) -> f32) {
         let seed = self.seed;
         for &id in order {
             let node = self.nodes[id as usize];
@@ -594,28 +621,29 @@ impl Plan {
                 Down::Node(down) => self.nodes[down as usize].level.max(0.0),
                 _ => 0.0,
             };
-            let is_same = matches!(node.down, Down::Node(d) if node.lake.is_some() && self.nodes[d as usize].lake == node.lake);
+            let is_same =
+                matches!(node.down, Down::Node(d) if node.lake.is_some() && self.nodes[d as usize].lake == node.lake);
             let far = self.way(id).map_or(0.0, Vec2::length);
-            let (wished, plain) = wish(seed, node.at);
+            let wish = wishes[id as usize];
             let level = if is_same || node.is_sea {
                 below
             } else {
                 let flow = flow(id);
-                let hilly = 0.6 + 0.9 * smoothstep(-0.3, 0.4, noise_over(seed ^ 0xE3, node.at.x, node.at.y, 1700.0));
                 let least = least_fall(flow);
-                let steep = (STEEP * hilly + 0.003 * plain) / (1.0 + flow / 60.0);
-                below + (wished + 0.18 * plain - below).clamp(least * far, steep.max(least) * far)
+                let steep = wish.steep / (1.0 + flow / 60.0);
+                below + (wish.land + 0.18 * wish.plain - below).clamp(least * far, steep.max(least) * far)
             };
             if let Some(lake) = node.lake {
                 self.lakes[usize::from(lake)].level = level;
             }
             // Between rivers, land is higher, but for low plains, which are flat, and under mountains, which are high enough.
-            let ridge = (3.0 + 9.0 * hash01(seed ^ 0xE4, id as i32, 0)) * smoothstep(4.0, 18.0, wished)
-                * (1.0 - 0.8 * generate::range(seed, node.at.x, node.at.y));
+            let ridge = (3.0 + 9.0 * hash01(seed ^ 0xE4, id as i32, 0))
+                * smoothstep(4.0, 18.0, wish.land)
+                * (1.0 - 0.8 * wish.range);
             let node = &mut self.nodes[id as usize];
             node.level = level;
             node.land = match () {
-                _ if node.is_sea => wished,
+                _ if node.is_sea => wish.land,
                 _ if flow(id) < 1.0 => level + ridge,
                 _ => level + 1.5,
             };
@@ -633,7 +661,7 @@ impl Finder<'_> {
         let mut next = BinaryHeap::new();
         // Far enough apart to compare.
         let key = |far: f32| (far * 16.0) as u64;
-        let ways: Vec<_> = (0..self.plan.nodes.len() as Id).map(|id| beside(id).map(|to| self.look(id, to))).collect();
+        let ways = all(self.plan.nodes.len(), |id| beside(id as Id).map(|to| self.look(id as Id, to)));
         for id in 0..self.plan.nodes.len() as Id {
             if self.plan.nodes[id as usize].is_sea {
                 far[id as usize] = 0.0;
@@ -672,7 +700,9 @@ impl Finder<'_> {
                 while let Some(&at) = done.get(i) {
                     i += 1;
                     for to in beside(at) {
-                        if self.plan.nodes[to as usize].lake == Some(lake) && !std::mem::replace(&mut found[to as usize], true) {
+                        if self.plan.nodes[to as usize].lake == Some(lake)
+                            && !std::mem::replace(&mut found[to as usize], true)
+                        {
                             self.plan.nodes[to as usize].down = Down::Node(at);
                             far[to as usize] = far[id as usize];
                             order.push(to);
@@ -684,7 +714,11 @@ impl Finder<'_> {
             for at in done {
                 for (i, to) in beside(at).into_iter().enumerate() {
                     let node = &self.plan.nodes[to as usize];
-                    if found[to as usize] || self.blocked[to as usize] || node.is_sea || ways[at as usize][i] != Way::Free {
+                    if found[to as usize]
+                        || self.blocked[to as usize]
+                        || node.is_sea
+                        || ways[at as usize][i] != Way::Free
+                    {
                         continue;
                     }
                     let by = short(node.at - self.plan.nodes[at as usize].at).length() * self.hard[to as usize];
@@ -709,9 +743,8 @@ impl Finder<'_> {
 
     /// Find which nodes are in lakes. In smaller ones, only those that are together with the one in its middle can be used.
     fn put_in_lakes(&mut self) {
-        let middles: Vec<_> = (0..self.plan.nodes.len() as Id)
-            .filter_map(|id| Some((id, self.plan.nodes[id as usize].lake?)))
-            .collect();
+        let middles: Vec<_> =
+            (0..self.plan.nodes.len() as Id).filter_map(|id| Some((id, self.plan.nodes[id as usize].lake?))).collect();
         let mut inside = vec![None; self.plan.nodes.len()];
         for (id, node) in self.plan.nodes.iter().enumerate() {
             if let Some((lake, placed, _)) = self.plan.lakes_by(node.at).find(|l| l.2 < 0.0) {

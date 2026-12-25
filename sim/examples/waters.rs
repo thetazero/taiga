@@ -27,12 +27,17 @@ fn main() {
     let started = Instant::now();
     let all = overview::overview((size, size), &AtomicBool::new(false), |p| glimpse(seed, p.x, p.y)).unwrap();
     println!("glimpses took {:.2} s", started.elapsed().as_secs_f32());
-    let share = |is: &dyn Fn(usize) -> bool| 100.0 * (0..all.len()).filter(|&i| is(i)).count() as f32 / all.len() as f32;
+    let share =
+        |is: &dyn Fn(usize) -> bool| 100.0 * (0..all.len()).filter(|&i| is(i)).count() as f32 / all.len() as f32;
     // North of where the ocean starts.
     let inland = |i: usize| (i / size) as f32 / (size as f32) < 0.6;
     let up = |i: usize| all[i].height - WATER_LEVEL as f32;
     let of_land = share(&|i| inland(i) && up(i) >= 0.0) / 100.0;
-    println!("ocean and lakes {:.1}%, lakes inland {:.1}%", share(&|i| up(i) < 0.0), share(&|i| inland(i) && up(i) < 0.0) / 0.6);
+    println!(
+        "ocean and lakes {:.1}%, lakes inland {:.1}%",
+        share(&|i| up(i) < 0.0),
+        share(&|i| inland(i) && up(i) < 0.0) / 0.6
+    );
     println!("of the land inland, bogs {:.1}%", share(&|i| inland(i) && all[i].top == Block::BogMoss) / of_land);
     for (from, to) in [(0.0, 5.0), (5.0, 15.0), (15.0, 30.0), (30.0, 60.0), (60.0, 100.0), (100.0, 400.0)] {
         println!("  {from} to {to} up: {:.1}%", share(&|i| inland(i) && (from..to).contains(&up(i))) / of_land);
@@ -108,7 +113,8 @@ fn close_up(file: &str, seed: u32, size: usize, (x, z): (i32, i32), width: i32) 
                 let odd = if level > WATER_LEVEL { 30.0 + 25.0 * (level % 2) as f32 } else { 0.0 };
                 return [35.0 + odd - 20.0 * dark, 100.0 + odd - 60.0 * dark, 175.0 + odd - 70.0 * dark];
             }
-            let light = 1.0 + (y - ground(seed, x - step.ceil() as i32, z - step.ceil() as i32)) as f32 * 0.09 / step.max(1.0);
+            let light =
+                1.0 + (y - ground(seed, x - step.ceil() as i32, z - step.ceil() as i32)) as f32 * 0.09 / step.max(1.0);
             let color = match top(seed, x, z).1 {
                 Block::BogMoss => [120.0, 95.0, 60.0],
                 Block::Peat | Block::Mud | Block::Clay => [95.0, 80.0, 65.0],

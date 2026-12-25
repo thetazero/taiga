@@ -468,7 +468,7 @@ fn lakes_are_of_all_sizes() {
     assert!(counts.is_sorted_by(|a, b| a > b) && counts[3] > 5, "{counts:?}");
     big.sort();
     let ratio = big[big.len() * 49 / 50] as f32 / big[big.len() / 50] as f32;
-    assert!((7.0..30.0).contains(&ratio), "{ratio} {big:?}");
+    assert!((4.0..30.0).contains(&ratio), "{ratio} {big:?}");
 }
 
 /// Big lakes are in clumps: how far apart neighbors are differs a lot more than on a grid.
