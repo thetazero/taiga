@@ -330,7 +330,8 @@ pub(super) fn contend(
 
 /// The dragon that has always lived in a lair.
 pub(super) fn dragon_of(lair: &Lair, food: f32, time: f64) -> Animal {
-    let life = Life::aged(lair.age + (time / YEAR) as f32);
+    let rested = Life::grown(Kind::IceDragon, lair.middle().xz()).rested;
+    let life = Life { rested, ..Life::aged(lair.age + (time / YEAR) as f32) };
     let mut dragon = Animal::at(Kind::IceDragon, lair.middle());
     (dragon.food, dragon.health, dragon.life) = (food, life.health(Kind::IceDragon), life);
     dragon.lair = Some(*lair);
@@ -541,6 +542,7 @@ mod tests {
             for d in &mut all {
                 let most = d.life.health(d.kind);
                 d.life.age += days;
+                d.life.rested += days;
                 d.food -= days / d.kind.species().endures;
                 if d.food > 0.75 {
                     d.health = (d.health + 0.5 * days * most).min(most);
@@ -554,9 +556,9 @@ mod tests {
             for i in 0..all.len() {
                 let id = all[i].life.id;
                 let busy = eggs.iter().any(|e| e.1 == id) || all.iter().any(|d| d.life.mother == id);
-                let may = all[i].life.may_breed(Kind::IceDragon) && which(&lairs, &all[i].lair.unwrap()).is_some();
-                if may && !busy && all[i].food > young.fat && random.next() < young.a_day * days {
-                    all[i].food -= young.costs;
+                let may = all[i].has_young() && which(&lairs, &all[i].lair.unwrap()).is_some();
+                if may && !busy {
+                    all[i].had_young();
                     eggs.push((time + young.hatches, id));
                 }
             }

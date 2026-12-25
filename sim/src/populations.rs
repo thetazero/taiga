@@ -312,11 +312,6 @@ impl Populations {
         }
     }
 
-    /// How many more of a kind there'd be in a day somewhere for each there is, once that's known.
-    pub(crate) fn grows(&self, at: Flat, kind: Kind) -> Option<f32> {
-        self.regions.as_ref()?.grows(&self.fares, kind, at).or(kind.lives_in_caves().then_some(0.0))
-    }
-
     /// Whether these places are in the same cave, once that's known.
     pub(crate) fn is_same_cave(&self, a: Flat, b: Flat) -> Option<bool> {
         self.regions.as_ref().map(|regions| regions.is_same_place(Kind::Beetle, a, b))
@@ -1177,8 +1172,8 @@ mod tests {
         assert_eq!(sim.wants_out(&beetle), Some(true));
         hall().for_each(|p| _ = sim.world.set(p, crate::Block::Stone));
         assert!(looks(&mut sim, false));
-        // Bats that are left there find no gnats, and have no young.
-        assert_eq!((sim.populations.left(at, Kind::Bat), sim.populations.grows(at, Kind::Bat)), (0.0, Some(0.0)));
+        // Bats that are left there find no gnats.
+        assert_eq!(sim.populations.left(at, Kind::Bat), 0.0);
     }
 
     #[test]
@@ -1550,6 +1545,8 @@ mod tests {
                 );
             }
             if step % every == 0 {
+                println!("longest {:.2} {:.1} ms", sim.time / DAY, longest.as_secs_f32() * 1000.0);
+                longest = std::time::Duration::ZERO;
                 for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
                     let (now, eggs) = all_real(&sim, kind);
                     println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));

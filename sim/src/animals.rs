@@ -839,7 +839,15 @@ impl Animal {
             dead_for: time(*dead_for),
             health: fine(*health),
             food: fine(*food),
-            life: Life { age: fine(*age), id: *id as u32, mother: *mother as u32, tame: is(3), milk: fine(*milk) },
+            life: Life {
+                age: fine(*age),
+                id: *id as u32,
+                mother: *mother as u32,
+                tame: is(3),
+                milk: fine(*milk),
+                // Players can't see it.
+                rested: 0.0,
+            },
             asleep: is(0),
             hibernating: is(1),
             in_nest: is(2),
@@ -2596,7 +2604,6 @@ impl Sim {
             let chunks = &self.world.chunks;
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let left = |p: Flat, kind: Kind| self.populations.left(p, kind);
-            let grows = |p: Flat, kind: Kind| self.populations.grows(p, kind);
             let up = self.positions_up();
             let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
                 self.world.place_for_nest(kind, at, others, &up, false, random)
@@ -2607,7 +2614,6 @@ impl Sim {
                 hunted: &hunted,
                 is_loaded: &is_loaded,
                 left: &left,
-                grows: &grows,
                 nest_place: &nest_place,
                 alone,
             };
