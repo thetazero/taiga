@@ -102,9 +102,15 @@ impl Sim {
         }
     }
 
+    /// How many of those who are up are in bed, and how many are up at all.
+    pub fn in_bed(&self) -> (usize, usize) {
+        self.those_up().fold((0, 0), |(in_bed, all), p| (in_bed + usize::from(p.sleep.is_some()), all + 1))
+    }
+
     /// Whether everyone who's up is asleep, so that time may go by faster.
     pub(crate) fn all_sleep(&self) -> bool {
-        self.those_up().next().is_some() && self.those_up().all(|p| p.sleep.is_some())
+        let (in_bed, all) = self.in_bed();
+        all > 0 && in_bed == all
     }
 
     /// A bed here, its foot first, with its head away from the player, if there's room.

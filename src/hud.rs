@@ -304,6 +304,14 @@ pub fn paint(
         vitals(&mut ui, sim, pain);
         pelts_and_armor(&mut ui, sim);
     }
+    // The inventory's clothes go there.
+    if open.is_none()
+        && let Some(text) = players_in_bed(sim.in_bed())
+    {
+        let bottom = ui.size.y - if has_body { VITALS.y } else { 6.0 };
+        ui.rect(6.0, bottom - 18.0, text.chars().count() as f32 * LETTER + 10.0, 18.0, SHADE);
+        ui.text(11.0, bottom - 13.0, &text, WHITE);
+    }
     time_and_air(&mut ui, sim);
     let stored = sim.stored_in_reach().filter(|_| is_aiming);
     if has_body && !matches!(screen, Screen::Map(_)) {
@@ -335,6 +343,11 @@ pub fn paint(
         Screen::Inventory(open) => inventory(&mut ui, sim, seen, &layout, open),
     }
     ui.out
+}
+
+/// Who the night waits for: how many are in bed, of how many who are up. Only once someone is, and not for one alone.
+fn players_in_bed((in_bed, all): (usize, usize)) -> Option<String> {
+    (in_bed > 0 && all > 1).then(|| format!("{in_bed}/{all} players in bed"))
 }
 
 /// Each in the middle over whoever has it.
@@ -975,6 +988,15 @@ mod tests {
     #[test]
     fn time_is_counted_down_in_minutes_and_seconds() {
         assert_eq!([600, 599, 65, 9].map(countdown), ["10:00", "9:59", "1:05", "0:09"]);
+    }
+
+    #[test]
+    fn players_in_bed_are_counted_once_someone_is_and_nobody_is_alone() {
+        assert_eq!([(0, 2), (0, 1), (1, 1), (0, 0)].map(players_in_bed), [const { None }; 4]);
+        assert_eq!(
+            [(1, 2), (3, 3)].map(players_in_bed).map(Option::unwrap),
+            ["1/2 players in bed", "3/3 players in bed"]
+        );
     }
 
     #[test]

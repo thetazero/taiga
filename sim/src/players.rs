@@ -678,7 +678,9 @@ mod tests {
             sim.go_to_sleep(foot);
             assert!(sim.sleep.is_some());
         };
+        assert_eq!(sim.in_bed(), (0, 2));
         go_to_bed(&mut sim);
+        assert_eq!(sim.in_bed(), (1, 2));
         assert!(!sim.all_sleep());
         friend(&mut sim, go_to_bed);
         assert!(sim.all_sleep());
@@ -686,6 +688,7 @@ mod tests {
         assert!(sim.all_sleep(), "they sleep on");
         // Whoever is dead isn't waited for.
         friend(&mut sim, |sim| (sim.sleep, sim.death) = (None, Some(vitals::FROZE)));
+        assert_eq!(sim.in_bed(), (1, 1));
         assert!(sim.all_sleep());
     }
 
