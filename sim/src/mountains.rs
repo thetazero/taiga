@@ -31,8 +31,10 @@ const NARROW: f32 = 4.5;
 const BRIDGE_CELL: i32 = 64;
 // So that they're whole where the world starts over.
 const _: () = assert!(AROUND % TOWER_CELL == 0 && AROUND % PILLAR == 0 && AROUND % BRIDGE_CELL == 0);
-/// How thick a bridge is in the middle, and how much thicker at its ends.
-const BRIDGE: [f32; 2] = [4.0, 6.0];
+/// How thick a bridge is in the middle.
+pub(crate) const THIN: f32 = 4.0;
+/// The same, and how much thicker it is at its ends.
+const BRIDGE: [f32; 2] = [THIN, 6.0];
 /// How high one is over the bottom, at least.
 const CLEAR: f32 = 16.0;
 
