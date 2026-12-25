@@ -31,6 +31,9 @@ pub(crate) enum InSnow {
     Wades(u8),
     /// The same, but it's on its way down.
     Dives,
+    /// It goes through, and floats in it with its feet this many blocks under the top, or stands on the ground if that's
+    /// higher: as animals do.
+    Swims(f32),
 }
 
 /// How fast someone goes in loose snow who'd go this fast on top of it, when so much of them is under where they float.
@@ -306,8 +309,33 @@ impl Body {
         found
     }
 
+    /// How deep its feet are in loose snow, in blocks.
+    pub fn deep_in_snow(&self, world: &World) -> f32 {
+        let (lo, hi) = self.cells();
+        let tops = columns_between(lo, hi).filter_map(|(x, z)| {
+            let mut top = None;
+            // No deeper than matters.
+            for y in lo.y..=hi.y + 1 {
+                let p = IVec3::new(x, y, z);
+                if world.floats_at(p, 0).is_none() {
+                    break;
+                }
+                let layers = world.snow_at(p).map_or(0, |s| s.0);
+                top = Some(y as f32 + f32::from(layers) / 8.0);
+                if layers < 8 {
+                    break;
+                }
+            }
+            top
+        });
+        tops.map(|top| top - self.pos.y).fold(0.0, f32::max)
+    }
+
     /// How far it is under where it floats in the loose snow that its feet are in.
     pub fn under_snow(&self, world: &World) -> f32 {
+        if let InSnow::Swims(depth) = self.in_snow {
+            return (self.deep_in_snow(world) - depth).max(0.0);
+        }
         let sinks = if let InSnow::Wades(sinks) = self.in_snow { sinks } else { 0 };
         let feet = self.pos.y;
         let (lo, hi) = self.cells();

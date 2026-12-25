@@ -112,7 +112,8 @@ mod tests {
         assert!(hare.rest().goes_on(&world, &hare));
         world.bury(p, 4);
         (0..10).for_each(|_| hare.step(&world, Vec3::ZERO, false));
-        assert!(hare.pos.y > p.y as f32 + 0.2, "{}", hare.pos.y);
+        // With its head out.
+        assert!(hare.pos.y > p.y as f32 + 0.05, "{}", hare.pos.y);
     }
 
     #[test]

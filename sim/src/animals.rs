@@ -154,6 +154,8 @@ pub(crate) const SWIMS: f32 = 0.35;
 /// How deep they're in the water then, in blocks, and how much of a small one is at most.
 const DEEP: f32 = 0.3;
 const SUBMERGED: f32 = 0.4;
+/// How much of one that floats in loose snow is in it: all but its head.
+const HEAD_OUT: f32 = 0.8;
 /// After how many seconds out of the water one is heard as it goes in: not each time that it bobs up at the shore.
 const DRIES: f32 = 1.0;
 
@@ -677,8 +679,6 @@ pub struct Animal {
     #[serde(skip)]
     pub(crate) level: Option<f32>,
     #[serde(skip)]
-    dives: bool,
-    #[serde(skip)]
     rest: Rest,
     /// Seconds that it's been out of the water since it last swam.
     #[serde(skip)]
@@ -954,7 +954,6 @@ impl Animal {
             looked: [0; AIMS],
             hops: false,
             level: None,
-            dives: false,
             rest: Rest::default(),
             ashore: 0.0,
             den: None,
@@ -1022,7 +1021,7 @@ impl Animal {
 
     pub(crate) fn body(&self) -> Body {
         let (width, height) = self.size();
-        let in_snow = if self.dives { InSnow::Dives } else { InSnow::Wades(0) };
+        let in_snow = InSnow::Swims(HEAD_OUT * height);
         Body { pos: self.pos, width, height: height - DUCKS, in_snow, fits_flaps: self.fits_flaps() }
     }
 
@@ -1102,7 +1101,7 @@ impl Animal {
         }
         self.climb_out(world);
         let level = self.level.take();
-        self.dives = level.is_some_and(|level| self.pos.y > level + GAP);
+        let deep = self.body().deep_in_snow(world);
         let under = self.body().under_snow(world);
         let is_held = self.kind != Kind::CaveSpider && world.is_webbed(&self.body());
         let (wanted, may_jump) = if is_held { (wanted * spiders::HELD, false) } else { (wanted, may_jump) };
@@ -1132,25 +1131,20 @@ impl Animal {
             self.velocity.y += (1.5 - self.velocity.y) * eases(8.0);
         } else {
             let fastest = if self.kind.flies() && !self.is_dead() { 3.0 } else { 50.0 };
-            // Loose snow carries what's in it, unless it means to go down.
-            let carried = under > 0.0 && (plunges || !self.dives) && self.velocity.y <= 0.0;
-            let pull = if carried { 0.0 } else { GRAVITY * TICK };
-            self.velocity.y = (self.velocity.y - pull).max(-fastest);
-            if plunges {
-                self.dives = true;
-            } else if self.dives && (under > 0.0 || layers > 0.0) {
-                // No farther than it's going.
-                let left = level.map_or(0.0, |level| self.pos.y - level);
-                self.velocity.y = self.velocity.y.max(-WADES.min(left / TICK));
-            } else if under > 0.0 && self.velocity.y <= 0.0 {
-                let up = level.map_or(under, |level| under.min(level + GAP - self.pos.y).max(0.0));
-                self.pos.y += self.body().free_distance(world, 1, up.min(WADES * TICK));
-                self.velocity.y = -GRAVITY * TICK;
+            // It still jumps out.
+            if deep > 0.0 && !plunges && self.velocity.y <= WADES {
+                // To where it floats in loose snow, or lower if it means to, or until it stands.
+                let up = deep - HEAD_OUT * self.size().1;
+                let up = level.map_or(up, |level| up.min(level + GAP - self.pos.y));
+                self.velocity.y = (up / TICK).clamp(-WADES, WADES);
+            } else if !plunges || deep <= 0.0 {
+                self.velocity.y = (self.velocity.y - GRAVITY * TICK).max(-fastest);
             }
         }
 
         let moving = self.velocity * TICK;
-        self.on_ground = false;
+        // Snow holds it as well as the ground does.
+        self.on_ground = deep > 0.0 && !plunges && moving.y.abs() <= WADES * TICK;
         self.blocked = false;
         self.hops = false;
         for axis in [1, 0, 2] {
@@ -1162,7 +1156,7 @@ impl Animal {
             }
             self.pos.go(axis, free);
             if axis == 1 && plunges {
-                self.velocity.y = broken_fall(self.velocity.y, self.body().under_snow(world) - under);
+                self.velocity.y = broken_fall(self.velocity.y, self.body().deep_in_snow(world) - deep);
             }
             if free != moving[axis] {
                 self.on_ground |= axis == 1 && moving.y < 0.0;
@@ -1193,11 +1187,11 @@ impl Animal {
         self.pos.y = start;
     }
 
-    /// The same, and up to the top of the loose snow that it's in, at once.
+    /// The same, and all the way out of the loose snow that it's in, at once, as when it takes off.
     pub(crate) fn get_on_top(&mut self, world: &World) {
         self.climb_out(world);
-        while let up = self.body().under_snow(world)
-            && up > 0.0
+        while let up = self.body().deep_in_snow(world)
+            && up > GAP
         {
             let up = self.body().free_distance(world, 1, up);
             if up <= 0.0 {

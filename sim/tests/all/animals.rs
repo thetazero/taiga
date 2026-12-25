@@ -476,11 +476,11 @@ fn escapes(fence: Block, snow: f32) -> bool {
 }
 
 #[test]
-fn a_fence_holds_until_the_snow_is_deep() {
+fn a_fence_holds_in_snow_too() {
     for fence in [Block::Fence, Block::Gate, Block::ClayWall] {
         assert!(!escapes(fence, 0.0));
-        assert!(escapes(fence, 8.0));
-        assert!(escapes(fence, 12.0));
+        assert!(!escapes(fence, 8.0));
+        assert!(!escapes(fence, 12.0));
     }
     assert!(escapes(Block::OpenGate, 0.0));
 }

@@ -191,7 +191,7 @@ impl Route {
             let to = center(p) - pos;
             // It falls the rest of the way. In loose snow, it floats over where it goes, but for the end.
             let lowest = match world.is_full_of_loose_snow(p) {
-                true if self.at + 1 == self.points.len() => -2.0 * GAP,
+                true if self.goal == Some(p) => -2.0 * GAP,
                 true => f32::NEG_INFINITY,
                 false => -1.3,
             };
@@ -338,19 +338,6 @@ impl<'a> Ground<'a> {
     }
 }
 
-/// How high the loose snow in a cell and over it is, or the spot there, if there's none.
-fn snow_top(world: &World, p: IVec3, spot: Spot) -> f32 {
-    let mut top = spot.height();
-    for y in p.y..p.y + DEEPEST {
-        let Some(height) = world.floats_at(p.with_y(y), 0) else { break };
-        top = top.max(y as f32 + height);
-        if height < 1.0 {
-            break;
-        }
-    }
-    top
-}
-
 impl Treads<'_> {
     /// The spot that something this wide is on, or in the loose snow over.
     pub(crate) fn under(&self, pos: Point, width: f32) -> Option<IVec3> {
@@ -363,7 +350,8 @@ impl Treads<'_> {
         let far = spots.filter_map(|(p, spot)| {
             // Anywhere in the snow is as good.
             let up = pos.y - spot.height();
-            let up = if up > 0.0 { (pos.y - snow_top(self.world, p, spot)).max(0.0) } else { up };
+            let snowy = |y: i32| self.world.is_full_of_loose_snow(p.with_y(y));
+            let up = if (p.y..pos.y.floor() as i32).all(snowy) { up.min(0.0) } else { up };
             let is_near = up.abs() <= DOWN as f32 + 1.0;
             is_near.then(|| (p, 2.0 * up.abs() + (center(p) - pos).with_y(0.0).length()))
         });
@@ -378,13 +366,6 @@ impl Treads<'_> {
         }
         let snowy = (1..DEEPEST).map(|down| p - IVec3::Y * down).take_while(|p| self.world.is_full_of_loose_snow(*p));
         std::iter::once(p).chain(snowy).find(|p| self.at(*p).is_some())
-    }
-
-    /// Where something this tall ends up that goes to a spot: on top of the loose snow there, if there's room.
-    fn afloat(&self, p: IVec3, tall: f32) -> IVec3 {
-        let Some(spot) = self.at(p) else { return p };
-        let top = snow_top(self.world, p, spot);
-        if fits(spot.ceiling() - top, tall) { p.with_y(top.floor() as i32) } else { p }
     }
 }
 
@@ -618,11 +599,7 @@ impl Reach {
         let first = points.first().copied().unwrap_or(to);
         let from = if ground.is_level(here, first) { here } else { center(self.start) };
         points.pop();
-        let is_walked = !gait.swims && !gait.flies;
-        // What it wants may be deep in the snow.
-        let floats = is_walked && self.goal != Some(to);
-        let end = || if floats { ground.treads.afloat(to, gait.tall) } else { to };
-        points.push(self.ends.get(&to).copied().unwrap_or_else(end));
+        points.push(self.ends.get(&to).copied().unwrap_or(to));
         let arrives = self.found == Some(to);
         Route { aim, points, at: 0, from, goal: self.goal.filter(|_| arrives), arrives, until }
     }
@@ -824,18 +801,16 @@ impl World {
             let up = (0..8).find(|y| !self.at(p + IVec3::Y * (y + 1)).is_some_and(Block::is_water));
             return p + IVec3::Y * up.unwrap_or(0);
         }
+        // As deep in loose snow as it is, or on top of that.
+        if [p, p - IVec3::Y].into_iter().any(|p| self.is_full_of_loose_snow(p)) {
+            return p;
+        }
         // Only what fits through it is in one.
         if self.at(p).is_some_and(Block::is_flap) {
             return p;
         }
         // It may hang over an edge.
-        let treads = Treads::new(self);
-        let Some((under, spot)) = treads.under(pos, STANDS).and_then(|under| Some((under, treads.at(under)?))) else {
-            return p;
-        };
-        // On top of the loose snow there, or as deep in it as it is.
-        let up = (pos.y + 0.1).min(snow_top(self, under, spot)).floor() as i32;
-        under.with_y(up.max(under.y))
+        Treads::new(self).under(pos, STANDS).unwrap_or(p)
     }
 }
 
@@ -885,45 +860,18 @@ impl Animal {
         let on = self.route.as_mut().and_then(|r| r.go_on(world, self.pos));
         let Some((next, way)) = on else { return Vec3::ZERO };
         let is_over = (center(next) - self.pos).with_y(0.0).length() <= ARRIVES;
-        let is_end = self.route.as_ref().is_some_and(|r| r.end() == Some(next));
-        if is_end && world.is_full_of_loose_snow(next) && is_over && self.pos.y > next.y as f32 {
+        // Ways are on the ground. In snow that's deep, it floats over that, and only goes down to what it wants there, or
+        // where something is in its way up here.
+        let is_wanted = self.route.as_ref().is_some_and(|r| r.goal == Some(next)) && is_over;
+        if self.pos.y > next.y as f32 && (is_wanted || self.blocked) {
             self.level = Some(next.y as f32);
+        }
+        if is_wanted && self.level.is_some() {
             // Not onto the edge of what's next to it.
             return ((center(next) - self.pos).with_y(0.0) * 4.0).clamp_length_max(speed);
         }
-        self.level = self.ducks(world, way);
-        if let Some(level) = self.level {
-            // Nothing else lifts it if it isn't in the snow yet.
-            self.hops = level > self.pos.y + STEP;
-            return way * speed;
-        }
         self.hops = next.y as f32 > self.pos.y + STEP || self.can_get_over(world, way);
         way * speed
-    }
-
-    /// How far down it has to go in the snow that it floats in, if there's no room over that here or right ahead.
-    fn ducks(&self, world: &World, way: Vec3) -> Option<f32> {
-        let ((width, tall), leaps) = (self.size(), self.kind.leaps());
-        // As far as it reaches, and a bit ahead.
-        let cells = [0.0, -width / 2.0, width / 2.0 + 0.5].map(|by| (self.pos + way * by).floor().as_ivec3());
-        let is_snowy = |p: &IVec3| (0..2).any(|down| world.floats_at(p - IVec3::Y * down, 0).is_some());
-        if !cells.iter().any(is_snowy) {
-            return None;
-        }
-        let treads = Treads::new(world);
-        let here = treads.at(treads.under(self.pos, 0.0)?)?;
-        let (mut top, mut floor, mut ceiling) = (0.0_f32, 0.0_f32, f32::INFINITY);
-        for p in cells {
-            // Where it gets on the ground.
-            let gets_to = |spot: &&Spot| here.rise(**spot) <= leaps && fits(here.clearance(**spot), tall);
-            let spots = treads.column(p.x, p.z).iter().filter(gets_to);
-            let Some(spot) = spots.min_by(|a, b| here.rise(**a).abs().total_cmp(&here.rise(**b).abs())) else {
-                continue;
-            };
-            top = top.max(snow_top(world, p.with_y(spot.y()), *spot));
-            (floor, ceiling) = (floor.max(spot.height()), ceiling.min(spot.ceiling()));
-        }
-        (top > floor && !fits(ceiling - top, tall)).then_some(floor)
     }
 
     /// Whether what's right ahead isn't too high.
@@ -1002,12 +950,12 @@ impl Sim {
         let gait = animal.gait();
         let ground = Ground::new(&self.world, &gait);
         let here = (animal.pos + Vec3::Y * 0.1).floor().as_ivec3();
-        // Its way goes along the ground under the snow that it floats in, and it goes down where it has to: see `ducks`.
+        // Its way goes along the ground under the snow that it floats in, and it goes down where it has to: see `Animal::walk`.
         let under = || {
             let p = ground.treads.under(animal.pos, 0.0)?;
             Some((p, ground.treads.at(p)?.height()))
         };
-        let floats = self.world.floats_at(here, 0).or_else(|| self.world.floats_at(here - IVec3::Y, 0)).is_some();
+        let floats = [here, here - IVec3::Y].into_iter().any(|p| self.world.is_full_of_loose_snow(p));
         let from = if floats { under() } else { None }.unwrap_or((here, animal.pos.y));
         let height = ground.floor(next).filter(|h| h - from.1 <= gait.leaps).unwrap_or(next.y as f32);
         let mut in_the_way = ground.in_the_way(from, (next, height));
@@ -1269,7 +1217,7 @@ mod tests {
     }
 
     #[test]
-    fn snowfall_changes_no_ways_and_they_stay_on_top_of_it_but_under_a_lintel() {
+    fn snowfall_changes_no_ways_and_they_swim_through_it_but_lower_under_a_lintel() {
         let (mut sim, middle) = bare();
         // The only way is through a doorway.
         wall(&mut sim, middle, -WIDE..=WIDE, 4, Block::Stone);
@@ -1294,9 +1242,9 @@ mod tests {
             deer.step(&sim.world, wanted, deer.hops);
             let up = deer.pos.y - middle.y as f32;
             (lowest, highest) = if deer.pos.x.floor() == 0.0 { (lowest.min(up), highest) } else { (lowest, up) };
-            (deer.pos - center(top)).length() < 0.5
+            (deer.pos - center(top)).with_y(0.0).length() < 0.5
         });
-        assert!(gets_there && lowest < 0.6 && highest > 2.5, "{} {lowest} {highest}", deer.pos);
+        assert!(gets_there && lowest < 0.6 && (1.7..1.9).contains(&highest), "{} {lowest} {highest}", deer.pos);
     }
 
     #[test]
@@ -1355,7 +1303,23 @@ mod tests {
     }
 
     #[test]
-    fn what_floats_on_snow_is_in_the_cell_on_top_of_it() {
+    fn they_wade_on_the_ground_and_swim_with_their_head_out_where_snow_is_deeper() {
+        for (kind, deep) in [(Kind::Deer, 1), (Kind::Deer, 3), (Kind::Hare, 1), (Kind::Bear, 1), (Kind::Wolf, 4)] {
+            let (mut sim, middle) = bare();
+            (-3..=3).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -3..=3, deep, Block::Snow));
+            for from in [0.0, deep as f32] {
+                let mut animal = Animal::at(kind, center(middle) + Vec3::Y * from);
+                (0..60 * 5).for_each(|_| animal.step(&sim.world, Vec3::ZERO, false));
+                let (up, tall) = (animal.pos.y - middle.y as f32, animal.size().1);
+                let expected = (deep as f32 - 0.8 * tall).max(0.0);
+                assert!((up - expected).abs() < 0.01, "{kind:?} in {deep} from {from}: {up}, not {expected}");
+                assert!(animal.on_ground && !animal.is_in_the_air());
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_in_snow_is_in_the_cell_that_it_floats_in() {
         let (mut sim, middle) = bare();
         (-2..=2).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -2..=2, 3, Block::Snow));
         let under = |up: f32| sim.world.cell_under(center(middle) + Vec3::Y * up).y - middle.y;
