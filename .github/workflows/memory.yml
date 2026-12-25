@@ -27,10 +27,6 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 2
-      # The older of the two makes it: it can't open what the newer one saves.
-      - run: git checkout HEAD^1
       - uses: actions/cache@v4
         id: world
         with:
