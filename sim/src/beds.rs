@@ -384,12 +384,11 @@ mod tests {
     fn born(sim: &mut Sim, young: Expected) -> Vec<Option<IVec3>> {
         let before = sim.animals.all.len();
         sim.animals.ecology.expected.push_back(young);
-        for _ in 0..LOOKS_FOR_YOUNG {
+        while !sim.animals.ecology.expected.is_empty() {
             sim.ticks += 1;
             sim.animals.looks.set(0);
             sim.find_bed_for_young();
         }
-        assert!(sim.animals.ecology.expected.is_empty());
         sim.animals.all[before..].iter().map(|a| a.bed).collect()
     }
 
@@ -416,12 +415,12 @@ mod tests {
     #[test]
     fn as_many_eggs_of_a_tame_goose_hatch_as_there_are_beds_for() {
         let (mut sim, p) = with_eggs();
-        let bed = p + IVec3::X * 3;
-        sim.world.set(bed, Block::SmallBed);
+        let beds = [3, 5].map(|x| p + IVec3::X * x);
+        beds.into_iter().for_each(|bed| sim.world.set(bed, Block::SmallBed));
         assert_eq!(born(&mut sim, Expected::In(p)), [], "they were just laid");
         let hatches = Kind::Goose.species().young.hatches;
-        sim.animals.ecology.nests[0].eggs = vec![Egg { tame: true, ..Egg::warmed(hatches) }; 2];
-        assert_eq!(born(&mut sim, Expected::In(p)), [Some(bed)]);
+        sim.animals.ecology.nests[0].eggs = vec![Egg { tame: true, ..Egg::warmed(hatches) }; 3];
+        assert_eq!(born(&mut sim, Expected::In(p)), beds.map(Some));
         assert_eq!(born(&mut sim, Expected::In(p)), []);
         assert_eq!(sim.animals.ecology.nests[0].eggs.len(), 1, "the other waits");
     }

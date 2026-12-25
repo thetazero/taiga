@@ -225,7 +225,7 @@ fn a_tame_goose_sits_on_eggs_that_nobody_takes_until_they_hatch() {
         |sim: &Sim| sim.animals.all.iter().filter(|a| a.is_chick() && a.life.tame).cloned().collect::<Vec<_>>();
     let hatched = (0..400).any(|_| {
         wait(&mut sim, 1.0);
-        !chicks(&sim).is_empty()
+        chicks(&sim).len() == 2
     });
     assert!(hatched, "{:?}", sim.animals.ecology.nests);
     let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();

@@ -583,6 +583,10 @@ impl Ecology {
                 let nest = self.nests.iter_mut().find(|n| n.place.is_some_and(|p| same(p, place)))?;
                 let (kind, pos, mother) = (nest.kind, nest.pos, nest.mother);
                 nest.eggs.remove(nest.eggs.iter().position(|egg| egg.tame && egg.hatches(kind))?);
+                // The next one needs a bed of its own.
+                if nest.eggs.iter().any(|egg| egg.tame && egg.hatches(kind)) {
+                    self.expected.push_back(young);
+                }
                 let is_there = mother > 0 && all.iter().any(|a| a.life.id == mother && !a.is_dead());
                 let mother = if is_there { mother } else { self.takes_to(all.iter_mut(), kind, pos) };
                 Newborn::new(kind, pos, mother, true)
@@ -632,8 +636,9 @@ impl Ecology {
         true
     }
 
-    /// Eggs hatch once they were kept warm for long enough, and those of tame ones once there's a bed too: see `nests`. On land that isn't loaded, nothing becomes of
-    /// those that are still there. What's left of empty nests is gone after winter, if their birds are.
+    /// Eggs hatch once they were kept warm for long enough, and those of tame ones once there's a bed too: see `nests`.
+    /// On land that isn't loaded, nothing becomes of those that are still there. What's left of empty nests is gone after
+    /// winter, if their birds are.
     fn hatch(&mut self, all: &mut [&mut Animal], around: &Around, time: f64) -> Vec<Newborn> {
         let mothers: HashSet<u32> = all.iter().map(|a| a.life.id).filter(|&id| id > 0).collect();
         let (mut born, mut ready) = (Vec::new(), Vec::new());
