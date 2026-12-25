@@ -666,6 +666,9 @@ pub struct Animal {
     /// What it does, if it lives like prey, once it has chosen.
     #[serde(skip)]
     doing: Option<Doing>,
+    /// The tick when it last did that.
+    #[serde(skip)]
+    did_at: u32,
     /// What it's about to eat, and where it was when it last made sure of that.
     meal: Option<(IVec3, Meal)>,
     #[serde(skip)]
@@ -1024,6 +1027,7 @@ impl Animal {
             leaves: None,
             stamina: STAMINA,
             doing: None,
+            did_at: 0,
             meal: None,
             checked_at: None,
             raids: None,
@@ -1920,6 +1924,11 @@ impl Sim {
         if threat.is_some() || !afraid {
             animal.warned_of = None;
         }
+        // What it did before it was up to something else, such as flying, is over.
+        if self.ticks.saturating_sub(animal.did_at) > 1 {
+            animal.doing = None;
+        }
+        animal.did_at = self.ticks;
         let goes_on = animal.doing.filter(|&doing| !Doing::chooses(doing, afraid, self.ticks, animal.habit));
         let mut now = goes_on.and_then(|doing| Some((doing, self.does(animal, doing, threats, was_up)?)));
         for &doing in Doing::all(afraid) {
