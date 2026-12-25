@@ -19,7 +19,7 @@ pub(crate) type Trees<'a> = dyn Fn(i32, i32) -> Vec<Tree> + 'a;
 pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     let pos = wrap_chunk(pos);
     let trees = |x: i32, z: i32| land.trees_in_cell(x, z);
-    let mut chunk = land.terrain.made_up(pos, &trees).unwrap_or_else(|| generate(land.seed(), pos, &trees));
+    let mut chunk = land.terrain.made_up(pos, &trees).unwrap_or_else(|| generate(land, pos, &trees));
     chunk.find_lakes();
     let caves = land.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
     let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
@@ -41,7 +41,8 @@ fn leaves(chunk: &Chunk, x: i32, z: i32) -> i32 {
 // If you want the original to compare with, your design is wrong. See #257 and #465.
 //
 /// `trees` are those in a tree cell, in or around the chunk: where there's land already, those that stand there now.
-fn generate(seed: u32, pos: ChunkPos, trees: &Trees) -> Chunk {
+fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
+    let seed = land.seed();
     let pos = torus::wrap_chunk(pos);
     let mut chunk = Chunk::default();
     let (ox, oz) = (pos.x * SIZE, pos.z * SIZE);
@@ -188,7 +189,7 @@ fn generate(seed: u32, pos: ChunkPos, trees: &Trees) -> Chunk {
         }
     }
     let top = |x: i32, z: i32| tops[((x - ox) * SIZE + z - oz) as usize];
-    for (x, z, high) in lairs::ice(seed, (ox, oz), SIZE, top) {
+    for (x, z, high) in lairs::ice(land, (ox, oz), SIZE, top) {
         (top(x, z) + 1..=top(x, z) + high).for_each(|y| chunk.set(x - ox, y, z - oz, Block::IceBlock));
     }
     // Last, so that all else only has to know of stone.
@@ -418,7 +419,7 @@ mod tests {
             let chunk = generate_new(1, ChunkPos::of_block(x, z));
             all_columns().flat_map(|(x, z)| chunk.column(x, z).to_vec()).filter(|b| *b == Block::IronOre).count()
         };
-        // Where there's a lot, on the other side of where dragons live: finding all of their lairs takes long.
+        // Where there's a lot.
         let mut north: Vec<_> = (-40..40).map(|x| (x * 400, -11_000)).collect();
         north.sort_by(|a, b| crate::iron::richness(1, b.0, b.1).total_cmp(&crate::iron::richness(1, a.0, a.1)));
         let found: Vec<_> = north[..4].iter().map(|&(x, z)| iron(x, z)).collect();

@@ -152,8 +152,36 @@ impl Animal {
 }
 
 impl Sim {
+    /// Of a herd that has too many, those nearest to where the new one goes are that. The young stay with their mothers.
+    fn split_herds(&mut self) {
+        let mut counts: HashMap<u32, u32> = HashMap::default();
+        let deer = self.animals.all.iter().filter(|a| a.keeps_to_herd());
+        deer.filter_map(|a| a.herd).for_each(|tag| *counts.entry(tag).or_default() += 1);
+        let Some(regions) = self.populations.regions_mut() else { return };
+        let mut counts: Vec<_> = counts.into_iter().collect();
+        // Always in the same order.
+        counts.sort_unstable();
+        for (tag, count) in counts {
+            let Some(new) = regions.split_real(tag, count) else { continue };
+            let Some(spot) = regions.herd_spot(new) else { continue };
+            let is_its = |a: &&mut Animal| a.keeps_to_herd() && a.herd == Some(tag);
+            let mut its: Vec<_> = self.animals.all.iter_mut().filter(is_its).collect();
+            its.sort_by(|a, b| a.pos.xz().distance(spot).total_cmp(&b.pos.xz().distance(spot)));
+            its.iter_mut().take(count as usize / 2).for_each(|a| a.herd = Some(new));
+            let herds: HashMap<_, _> =
+                its.iter().filter(|a| a.life.id > 0 && !a.is_young()).map(|a| (a.life.id, a.herd)).collect();
+            for young in its.into_iter().filter(|a| a.is_young()) {
+                young.herd = herds.get(&young.life.mother).copied().unwrap_or(young.herd);
+            }
+        }
+    }
+
     /// Where each herd goes from where it is now.
     pub(crate) fn gather_herds(&mut self) {
+        // Those that are aside are of some herd too.
+        if !self.animals.are_aside() {
+            self.split_herds();
+        }
         let mut herds: HashMap<u32, (Vec<Point>, usize)> = HashMap::default();
         for animal in self.animals.all.iter().filter(|a| a.keeps_to_herd()) {
             if let Some(tag) = animal.herd {
@@ -230,7 +258,7 @@ impl Sim {
             self.populations.move_on(tag, true);
             // They look again where they get to.
             self.animals.all.iter_mut().filter(|a| a.herd == Some(tag)).for_each(|a| {
-                (a.finds_nothing, a.looked[Aim::Meal as usize]) = (false, 0);
+                (a.finds_nothing, a.looked[Aim::Meal as usize], a.looked_for) = (false, 0, (0, 0));
             });
         }
     }
@@ -446,6 +474,34 @@ mod tests {
             spot(&sim) != first
         };
         assert_eq!([1, 3].map(&mut hungry), [false, true]);
+    }
+
+    #[test]
+    fn a_herd_of_over_a_hundred_becomes_two_that_part() {
+        let split = |count: usize| {
+            let mut sim = herd(3.0);
+            let mut regions = GOOD_LAND.clone();
+            let here = ChunkPos::of_block(sim.player.pos.x.floor() as i32, sim.player.pos.z.floor() as i32);
+            let tag = regions.add_real_herd(Kind::Deer, here, count as u32);
+            sim.populations.set(regions, &sim.world.chunks);
+            sim.animals.all[0].herd = Some(tag);
+            sim.animals.all[0].life.id = 1;
+            let deer = sim.animals.all[0].clone();
+            sim.animals.all = vec![deer; count];
+            // The last is a young one, of the first.
+            sim.animals.all[1..].iter_mut().for_each(|a| a.life.id = 0);
+            let young = &mut sim.animals.all[count - 1];
+            (young.life.age, young.life.mother) = (0.0, 1);
+            sim.gather_herds();
+            assert_eq!(sim.animals.all[count - 1].herd, sim.animals.all[0].herd);
+            let regions = sim.populations.regions().unwrap();
+            let all: Vec<_> = regions.herds.iter().map(|h| (of(&sim, h.tag).len(), h.spot)).collect();
+            all
+        };
+        assert_eq!(split(100).len(), 1);
+        let two = split(120);
+        assert!(two.len() == 2 && two[0].0 + two[1].0 == 120 && two[0].0.abs_diff(two[1].0) <= 2, "{two:?}");
+        assert_ne!(two[0].1, two[1].1);
     }
 
     #[test]

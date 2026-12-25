@@ -11,7 +11,6 @@ use crate::overview::Progress;
 use crate::rivers::{self, Deep, Run};
 use crate::{Block, rock};
 use std::rc::Rc;
-use std::sync::Arc;
 
 pub(crate) trait Terrain: Send + Sync {
     /// A chunk in the middle of the world, if it's land that was made up for tests, with these trees. The rest is
@@ -26,6 +25,10 @@ pub(crate) trait Terrain: Send + Sync {
     /// The y and the block of the top of the ground in a column.
     fn top(&self, x: i32, z: i32) -> (i32, Block);
     fn ground(&self, x: i32, z: i32) -> i32;
+    /// The same without rivers or boulders, which is found out quickly, however far it is from everything known.
+    fn rough_ground(&self, x: i32, z: i32) -> i32 {
+        self.ground(x, z)
+    }
     /// The y of the highest block of the water in a column, or close by. Where the ground is as high, it's dry.
     fn level(&self, x: i32, z: i32) -> i32;
     fn is_wet(&self, x: i32, z: i32) -> bool;
@@ -45,8 +48,10 @@ pub(crate) trait Terrain: Send + Sync {
     fn berries(&self, x: i32, z: i32, ground: Block) -> f32;
     /// The caves that may reach into a square, given its lowest corner and its width.
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>>;
-    /// Where dragons live, if any of that may be within so many blocks of a column.
-    fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>>;
+    /// Pick where dragons can nest in a new world. Only for `Land::lairs`, which has them from then on.
+    fn pick_lairs(&self) -> Vec<Lair> {
+        Vec::new()
+    }
     /// The rivers within so many blocks of a column, and some that are farther.
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run>;
 }
@@ -62,6 +67,10 @@ impl Terrain for Generated {
 
     fn ground(&self, x: i32, z: i32) -> i32 {
         generate::ground(self.0, x, z)
+    }
+
+    fn rough_ground(&self, x: i32, z: i32) -> i32 {
+        generate::rough_height(self.0, x, z) as i32
     }
 
     fn level(&self, x: i32, z: i32) -> i32 {
@@ -96,8 +105,8 @@ impl Terrain for Generated {
         caves::near(self.0, x, z, width)
     }
 
-    fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>> {
-        if lairs::may_be_near(z, far) { lairs::all(self.0) } else { Arc::default() }
+    fn pick_lairs(&self) -> Vec<Lair> {
+        lairs::pick(self.0)
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
@@ -139,10 +148,6 @@ impl Terrain for Unknown {
 
     fn caves(&self, _: i32, _: i32, _: i32) -> Vec<Rc<Cave>> {
         Vec::new()
-    }
-
-    fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
-        Arc::default()
     }
 
     fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {

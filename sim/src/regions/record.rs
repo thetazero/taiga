@@ -5,9 +5,10 @@ use super::lie::Survey;
 use super::{BAND, BANDS, FOOD, FOODS, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, grows_back, index};
 use crate::Land;
 use crate::chunk::ChunkPos;
+use crate::dragons::Colony;
 use crate::overview::Progress;
 use crate::ways::CHUNKS;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{BufWriter, Result, Write};
 use std::path::Path;
 use std::time::Instant;
@@ -24,6 +25,8 @@ const WATCHED: usize = 8;
 const HUNTED: std::ops::Range<usize> = 1..4;
 /// A day of the year when all herds are at home.
 const HOME: usize = 4;
+
+const DRAGON: &str = "ice dragon";
 
 type Table = BufWriter<std::fs::File>;
 
@@ -48,6 +51,8 @@ fn table(folder: &Path, name: &str, columns: &str) -> Result<Table> {
 /// - `year.csv`: the same on each day of the last year.
 /// - `herds.csv`: how big each herd is and where, in summer of each year. `chunks` is how big the region is. For each animal, `feeds` is how much more of them there'd be in a day there,
 ///   `could` is the same if nothing had been eaten there, and `hunted` is how many are eaten.
+/// - `dragons.csv`: how many ice dragons there are at the start of each year, how many have a nest, and what became of them
+///   since the last row. They're also in `populations.csv`, `changes.csv` (only how many there are) and `places.csv`.
 ///
 /// And if there are `trials`, which take some minutes:
 /// - `refill.csv`: how many live where nearly a square kilometer near the start is hunted empty after a year.
@@ -74,11 +79,19 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let mut food = table(folder, "food.csv", "day,row,food,kcal,full")?;
     let mut burns = table(folder, "burns.csv", "year,animal,burns")?;
     write_land(folder, &world)?;
+    let mut by_dragons = vec![[0.0f64; KINDS.len()]; BANDS];
+    let mut colony = Colony::new(seed);
+    let mut dragons = table(folder, "dragons.csv", &format!("year,{}", Colony::COLUMNS))?;
     let mut last_year = table(folder, "year.csv", "day,animal,x,z,count")?;
     for day in 0..=years * YEAR_DAYS {
         for (k, kind) in KINDS.iter().enumerate() {
             let regions = world.all.iter().filter(|r| r.has_any(k)).count();
             writeln!(populations, "{day},{},{:.0},{regions}", kind.name, world.count(k))?;
+        }
+        let homes = dragons_in(&colony, |square| square);
+        writeln!(populations, "{day},{DRAGON},{},{}", colony.all().len(), homes.len())?;
+        if day % YEAR_DAYS == 0 {
+            writeln!(dragons, "{},{}", day / YEAR_DAYS, colony.row())?;
         }
         write_food(&mut food, day, &world)?;
         if day % YEAR_DAYS == HOME {
@@ -90,16 +103,23 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
         if day / YEAR_DAYS + 1 == years {
             write_places(&mut last_year, &format!("{},", day % YEAR_DAYS), &world)?;
         }
-        let mut counts = vec![[0.0f64; KINDS.len()]; BANDS];
-        for region in &world.all {
-            let here = (0..KINDS.len()).filter(|k| region.has_any(*k));
-            here.for_each(|k| counts[region.row() / BAND][k] += f64::from(region.count(k)));
+        let counts = by_band(&world);
+        for (row, count) in dragons_in(&colony, |(_, z)| z / BAND * BAND) {
+            writeln!(changes, "{day},{row},{DRAGON},{count},0,0,0,0")?;
         }
+        colony.pass(&mut world, seed, day);
+        // They're what's missing now, as nobody else ate anything meanwhile.
+        let mut hunted = by_band(&world);
+        hunted
+            .iter_mut()
+            .zip(&counts)
+            .for_each(|(left, had)| (0..KINDS.len()).for_each(|k| left[k] = had[k] - left[k]));
         world.pass();
         for (band, counts) in counts.iter().enumerate() {
             let today = std::mem::replace(&mut world.tallies[band], Tally::none());
             for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| counts[*k] > 0.0) {
-                let (grew, starved, eaten, froze) = (today.grew[k], today.starved[k], today.eaten(k), today.froze[k]);
+                let (grew, starved, eaten, froze) =
+                    (today.grew[k], today.starved[k], today.eaten(k) + hunted[band][k], today.froze[k]);
                 let row = band * BAND;
                 writeln!(
                     changes,
@@ -108,6 +128,7 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
                 )?;
             }
             year[band].add(&today);
+            (0..KINDS.len()).for_each(|k| by_dragons[band][k] += hunted[band][k] * f64::from(KINDS[k].kcal));
         }
         if day % YEAR_DAYS == YEAR_DAYS - 1 {
             for (k, kind) in KINDS.iter().enumerate() {
@@ -117,18 +138,47 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
             for (band, tally) in year.iter_mut().enumerate() {
                 write_eaten(&mut eaten, day / YEAR_DAYS, band * BAND, tally)?;
                 *tally = Tally::none();
+                for (kind, kcal) in KINDS.iter().zip(&mut by_dragons[band]).filter(|(_, kcal)| **kcal > 0.0) {
+                    let row = band * BAND;
+                    writeln!(eaten, "{},{row},{DRAGON},{},{:.0}", day / YEAR_DAYS, kind.name, std::mem::take(kcal))?;
+                }
             }
         }
     }
     println!("{years} years in {:.1} s", start.elapsed().as_secs_f32());
     let mut places = table(folder, "places.csv", "animal,x,z,count")?;
     write_places(&mut places, "", &world)?;
+    for ((x, z), count) in dragons_in(&colony, |square| square) {
+        writeln!(places, "{DRAGON},{x},{z},{count}")?;
+    }
     if !trials {
         return Ok(());
     }
     try_hunt(folder, world.clone())?;
     try_refill(folder, world.clone())?;
     try_lake(folder, world)
+}
+
+/// How many of each kind there are in each band.
+fn by_band(world: &Regions) -> Vec<[f64; KINDS.len()]> {
+    let mut counts = vec![[0.0; KINDS.len()]; BANDS];
+    for region in &world.all {
+        let here = (0..KINDS.len()).filter(|k| region.has_any(*k));
+        here.for_each(|k| counts[region.row() / BAND][k] += f64::from(region.count(k)));
+    }
+    counts
+}
+
+/// How many dragons there are in each square, or what those are part of, by where they are. x and z are in squares.
+fn dragons_in<T: Ord>(colony: &Colony, part: impl Fn((usize, usize)) -> T) -> BTreeMap<T, usize> {
+    let mut all = BTreeMap::new();
+    for dragon in colony.all() {
+        let at = ChunkPos::of_block(dragon.pos.x.floor() as i32, dragon.pos.z.floor() as i32);
+        let i = index(at.x, at.z);
+        let (x, z) = (i % CHUNKS as usize, i / CHUNKS as usize);
+        *all.entry(part((x / SIDE as usize, z / SIDE as usize))).or_default() += 1;
+    }
+    all
 }
 
 /// How many there are in each square, with this in front of each row.

@@ -143,6 +143,8 @@ saved! {
         roamers: Vec<SavedRoamer>,
         /// Whether ice dragons were put into the world.
         all_dragons: bool,
+        /// Where they can nest, whether or not one does now. Older saves don't say, so those are picked then.
+        lairs: Option<Vec<SavedLair>>,
         burrows: Vec<Burrow>,
         areas: Vec<Area>,
         lodges: Vec<Lodge>,
@@ -347,6 +349,7 @@ saved! {
     SavedHead { kind: Name, pos: DVec2, herd: Option<u32>, grown: f32, }
     /// What a dragon killed and hasn't eaten yet: which of `State::animals` that is, and how it has it.
     SavedKill { animal: u32, grip: Name, }
+    SavedLair { at: IVec3, age: f32, }
     SavedRoamer { kind: Name, pos: DVec2, food: f32, health: f32, life: Life,
         /// Where a dragon lives, and the kind of animal that it has in its claws.
         lair: Option<DVec3>, prey: Option<Name>, }

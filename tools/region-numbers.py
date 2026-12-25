@@ -16,15 +16,14 @@ from pathlib import Path
 
 FILE = Path(__file__).parent.parent / "sim/src/regions/kinds.rs"
 # How much 1 kcal per square meter and year is at most in a chunk. A chunk is 256 square meters, a year is 13 days of summer
-# long, and what's eaten bare grows back in 8, but for what's in `SLOW`.
+# long, and what's eaten bare grows back in 8, but for what's in `LONGER`.
 AT_MOST = 256 * 8 / 13
 # How well things grow over a year, where they do best.
 SUMMER = 0.7
 # In caves, it's as warm all year.
 BELOW = {"Fungi", "Gnats"}
-# What's eaten there takes longer to grow back, by this many times, and so do trees.
-SLOWER = 1.5
-SLOW = BELOW | {"Trees"}
+# What's eaten there takes longer to grow back, by this many times, and so do trees. Grass takes less.
+LONGER = dict.fromkeys(BELOW | {"Trees"}, 1.5) | {"Grass": 1 / 1.5}
 
 # How well each food grows on good land, of how well it does where it's best. All caves are as good.
 GOOD = {
@@ -44,8 +43,8 @@ FEEDS = {"Berries": 0.25}
 #   Or it's that and how many kcal there are per chunk then, for what's in patches that it goes from one to the next of.
 # - `hunts`: the same, and how many of those there are per chunk then.
 KINDS = [
-    dict(name="deer", goes="Walks", kcal=140000.0, keeps=0.5, dies=0.02, grows=0.03, flows=0,
-         starts=130, supports=0.07, scarce=0.65,
+    dict(name="deer", goes="Walks", kcal=140000.0, keeps=0.5, dies=0.01, grows=0.03, flows=0,
+         starts=130, supports=0.07, scarce=0.325,
          eats={"Grass": 0.9, "Twigs": 0.1}),
     dict(name="hare", goes="Walks", kcal=3600, keeps=0.5, dies=0.04, grows=0.07, flows=1.5,
          starts=2.1, supports=1.0,
@@ -130,7 +129,7 @@ KINDS = [
 ]
 SCARCE = 0.35
 # As `grows` has it for the others. Of these, there's as much as the plants are worth, so who eats them doesn't change that.
-COUNTED = {"Grass": 280.0, "Twigs": 110.0, "Trees": 56.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 17.5}
+COUNTED = {"Grass": 420.0, "Twigs": 110.0, "Trees": 56.0, "Berries": 17.0, "Honey": 11.0, "Fungi": 17.5}
 # How many times as much food each needs as where it's warm, on average over a year and all that there are: see `burns` in
 # `sim/src/cold.rs`. `taiga regions FOLDER 1 2` measures it, in year 1 of `burns.csv`: copy it from there if the climate,
 # `SHIVERS`, what a kind stands or where it shelters changes. These are from before there was more food for the cold, and
@@ -171,7 +170,7 @@ def row(kind, foods):
     eats, hunts = [], []
     for food, part in kind.get("eats", {}).items():
         part, there = part if isinstance(part, tuple) else (part, None)
-        there = there or foods[food] / FEEDS.get(food, 1) * AT_MOST * (SLOWER if food in SLOW else 1) * GOOD[food] * kind.get("scarce", SCARCE)
+        there = there or foods[food] / FEEDS.get(food, 1) * AT_MOST * LONGER.get(food, 1) * GOOD[food] * kind.get("scarce", SCARCE)
         eats.append(f"(Food::{food}, {short(part * needs(kind) / there)})")
     for prey, (part, there) in kind.get("hunts", {}).items():
         hunts.append(f"({prey.upper().replace(' ', '_')}, {short(part * needs(kind) / (there * kcal[prey]))})")

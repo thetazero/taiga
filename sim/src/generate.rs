@@ -92,14 +92,16 @@ fn height_at(height: f32, sunk: f32) -> f32 {
 }
 
 /// The opening under a bridge, given how far the land has sunk. It moves along with the ground, or in the ocean it could be under
-/// all of the world. There's none if too little rock would be left over it.
+/// all of the world. There's none if nothing is left of it under enough rock.
 fn sunk_opening([low, high]: [i32; 2], top: f32, sunk: f32) -> Option<[i32; 2]> {
     if sunk <= 0.0 {
         return Some([low, high]);
     }
     let moved = |y: i32| height_at(y as f32, sunk) as i32;
-    let (low, high) = (moved(low - 1) + 1, moved(high));
-    (high > low && height_at(top, sunk) as i32 - high >= mountains::THIN as i32).then_some([low, high])
+    // Lower where the rock over it would get too thin, so that the middle, where it's thinnest, doesn't close first.
+    let highest = height_at(top, sunk) as i32 - mountains::THIN as i32;
+    let (low, high) = (moved(low - 1) + 1, moved(high).min(highest));
+    (high > low).then_some([low, high])
 }
 
 /// The depth that the ocean gets close to, in blocks.
@@ -153,6 +155,13 @@ pub fn is_wet(seed: u32, x: i32, z: i32) -> bool {
 /// The lowest and highest y of the air under a bridge of rock, if there's one in a column.
 pub fn under_bridge(seed: u32, x: i32, z: i32) -> Option<[i32; 2]> {
     column(seed, x, z).open
+}
+
+/// Whether there's water in a column, also if that's under a bridge of rock.
+pub(crate) fn has_water(seed: u32, x: i32, z: i32) -> bool {
+    let column = column(seed, x, z);
+    let lowest = column.open.map_or(column.height as i32 + 1, |[low, _]| low);
+    lowest <= column.level
 }
 
 #[derive(Clone, Copy)]
@@ -698,7 +707,7 @@ impl Glimpse {
 /// How high the ground of a column is, as in `glimpse`.
 fn glimpse_height(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
     let height = rugged(seed, x as f32, z as f32, lay, f32::INFINITY, lay.height).0.max(lay.island);
-    seabed(height, lay.sunk).clamp(8.0, HEIGHT as f32 - 24.0)
+    height_at(height, lay.sunk)
 }
 
 /// The same, as in `glimpse`.
@@ -1316,5 +1325,8 @@ mod tests {
         let [low, high] = sunk_opening([10, 60], 66.0, 30.0).unwrap();
         assert!(low > 10 && low < WATER_LEVEL && high == 60, "{low}, {high}");
         assert_eq!(sunk_opening([-17, -9], -4.0, 60.0), None, "it's too thin there");
+        // The rock over the middle is the thinnest.
+        let [middle, side] = [36, 33].map(|high| sunk_opening([17, high], 40.5, 20.0));
+        assert!(middle.is_some() && side.is_some(), "{middle:?}, {side:?}");
     }
 }

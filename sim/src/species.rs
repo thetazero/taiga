@@ -237,7 +237,7 @@ const RAT: Species = Species {
 
 const DEER: Species = Species {
     eats: &[Food::Greens, Food::Moss, Food::Bark { below: 0.6 }, Food::Crops],
-    endures: 6.5,
+    endures: 13.0,
     young: Young { a_day: 0.4, ..BORN },
     lives: 12.0,
     stands: -35.0,
