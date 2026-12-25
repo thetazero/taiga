@@ -1200,12 +1200,12 @@ mod tests {
     fn those_that_eat_the_same_leave_less_for_each_other() {
         let deer = |hares: f32| {
             let mut here = region(Layer::Land);
-            here.set_count(DEER, 20.0);
+            here.set_count(DEER, 60.0);
             here.set_count(HARE, hares);
             (0..YEAR_DAYS * STEPS).for_each(|_| here.pass(0.5, false, &mut Tally::none()));
             here.count(DEER)
         };
-        assert!(deer(3000.0) < 0.9 * deer(0.0));
+        assert!(deer(6000.0) < 0.9 * deer(0.0));
     }
 
     #[test]

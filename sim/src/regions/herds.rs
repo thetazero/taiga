@@ -42,8 +42,9 @@ const ALL_HABITS: [Habits; 2] = [
         a_day: 2,
         leaves: 5,
         returns: 19,
-        splits: 300.0,
-        merges: 50.0,
+        splits: 100.0,
+        // Well below half of that, or those that just split would become one again.
+        merges: 20.0,
         room: 5100,
     },
     Habits {
@@ -91,7 +92,7 @@ pub struct Herd {
     /// Where it is on that.
     pub(super) along: usize,
     /// The chunk that it's around, and the one that it was around before.
-    pub(super) spot: usize,
+    pub(crate) spot: usize,
     pub(super) from: usize,
     /// How many of it are real, so not in `size`.
     pub(super) here: u32,
@@ -369,13 +370,41 @@ impl Regions {
         (here < 0.0 && good(best) > here).then_some(best)
     }
 
+    /// So many of a herd, and so many real ones, are another from now on, at another spot. It goes the same way for now.
+    /// Returns its tag.
+    fn split_off(&mut self, i: usize, size: f32, here: u32) -> u32 {
+        let herd = self.herds[i].clone();
+        let spot = self.other_spot(herd.kind, herd.at(), Some(herd.spot)).unwrap_or(herd.spot);
+        let tag = self.next_tag;
+        self.herds.push(Herd { tag, size, here, spot, from: herd.spot, ..herd });
+        self.next_tag += 1;
+        tag
+    }
+
+    /// If so many real ones are too many for the herd with this tag, half of them are another from now on, with the tag
+    /// that's returned.
+    pub(crate) fn split_real(&mut self, tag: u32, real: u32) -> Option<u32> {
+        let i = self.herds.iter().position(|h| h.tag == tag)?;
+        if real as f32 <= habits(self.herds[i].kind).splits {
+            return None;
+        }
+        self.herds[i].here = real - real / 2;
+        Some(self.split_off(i, 0.0, real / 2))
+    }
+
     fn split_herds(&mut self) {
         for i in 0..self.herds.len() {
-            if self.herds[i].size > habits(self.herds[i].kind).splits {
-                self.herds[i].size /= 2.0;
-                // It goes the same way for now.
-                self.herds.push(Herd { tag: self.next_tag, here: 0, ..self.herds[i].clone() });
-                self.next_tag += 1;
+            let Herd { kind, size, here, .. } = self.herds[i];
+            // Those that are real count too, but only the others leave here: see `split_real` for them.
+            let (here, all) = (here as f32, size + here as f32);
+            let parts = (all / habits(kind).splits).ceil();
+            if parts <= 1.0 || size <= 0.0 {
+                continue;
+            }
+            let stays = (all / parts - here).max(0.0);
+            self.herds[i].size = stays;
+            for _ in 1..parts as u32 {
+                self.split_off(i, (size - stays) / (parts - 1.0), 0);
             }
         }
     }
@@ -596,16 +625,25 @@ mod tests {
 
     #[test]
     fn big_herds_split_and_small_ones_that_meet_become_one() {
-        let mut world = strip(habits(DEER).splits + 100.0);
+        let mut world = strip(2.5 * habits(DEER).splits);
         world.split_herds();
-        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [200.0, 200.0]);
+        let third = world.herds[0].size;
+        assert!(world.herds.len() == 3 && world.herds.iter().all(|h| h.size == third), "none is over the most");
+        assert!((third * 3.0 - 250.0).abs() < 0.01);
+        assert!(world.herds[1..].iter().all(|h| h.spot != world.herds[0].spot), "they part");
+        // If some are real, only the others leave.
+        world.herds.truncate(1);
+        (world.herds[0].size, world.herds[0].here) = (60.0, 90);
+        world.split_herds();
+        assert_eq!(world.herds.iter().map(|h| (h.size, h.here)).collect::<Vec<_>>(), [(0.0, 90), (60.0, 0)]);
+        (world.herds[0].size, world.herds[0].here) = (60.0, 0);
         world.merge_herds();
         world.count_herds();
         assert_eq!(world.herds.len(), 2);
-        world.herds.iter_mut().for_each(|h| h.size = 20.0);
+        world.herds.iter_mut().for_each(|h| h.size = 15.0);
         world.merge_herds();
         world.count_herds();
-        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [40.0]);
+        assert_eq!(world.herds.iter().map(|h| h.size).collect::<Vec<_>>(), [30.0]);
     }
 
     #[test]
