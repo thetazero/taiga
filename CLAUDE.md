@@ -5,6 +5,7 @@ A block game about surviving a taiga winter. Design: `docs/design.md`.
 - Rust, wgpu and winit. No Bevy.
 - `sim/` has no graphics in it. It has the server, which runs the world and saves it, and the client's side of talking to it.
 - `server/` runs a world without a game, for others to join.
+- `metrics/` counts things and serves them to Prometheus, and knows nothing of the game. What a server counts is in `sim/src/metrics.rs`.
 - `site/` is the page at https://taiga.losha.dev: a container that `projects/taiga.yml` in thetazero/box runs, pinned by digest.
 - The server at taigaserver.losha.dev is a release's or release candidate's, as a container (`server/Dockerfile`), in `projects/taigaserver.yml` there. Its password is in that file, and may never be in this repo, its issues, PRs or logs, which are public.
 - `src/` draws what `Client` knows, and changes the world only through `Action`. Single player works the same way.

@@ -11,3 +11,20 @@ cargo run --release -p taiga-sim --example ticks -- SAVE [ROUNDS] [HOUR]
 - `HOUR` is what time of day it starts at. Animals do other things at night.
 - Leave out the first rounds: chunks still load then. What was warm in the save takes about 80 seconds to be let go of.
 - It varies a lot with what else the computer does. Build both versions first, then run them in turns.
+
+# Timing new land
+
+How fast land is made, as far as so many chunks around a few places, and how long ticks take while someone flies:
+
+```
+cargo run --release -p taiga-sim --example land -- [SEED] [RADIUS]
+```
+
+What it's like to fly over it as a spectator, so many blocks per second:
+
+```
+cargo run --release -- bench --fly 25 --seconds 20
+```
+
+- It tells how much of the land was there, near and far, besides how long frames took. `--known true` flies over land that was made before.
+- When there's a limit on how much of the CPU a program gets, everything stops for a while once it's used up. Give it whole cores instead, with `taskset`.
