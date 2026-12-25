@@ -14,7 +14,7 @@ use crate::feeding::TREE;
 use crate::fires::Fire;
 use crate::food::Holder;
 use crate::forage::Plant;
-use crate::geese::Flock;
+use crate::geese::{Flock, Plan, Raft};
 use crate::hands::march;
 use crate::hash::HashMap;
 use crate::herding::{Gathering, Headway};
@@ -599,7 +599,7 @@ pub struct Animal {
     pub(crate) pull: Option<f32>,
     /// Where its mother is, if she's near too.
     pub(crate) mother_at: Option<Point>,
-    /// Whether it's on its way to her, or a goose to others.
+    /// Whether it's on its way to her.
     pub(crate) following: bool,
     /// Its mother's burrow, if she's near and has one.
     pub(crate) mother_home: Option<IVec3>,
@@ -1569,6 +1569,10 @@ pub struct Animals {
     pub burrows: Burrows,
     /// Geese that fly high up.
     pub flocks: Vec<Flock>,
+    /// Those that are down, the last `id` that one was given, and what each goose has to know of its own, by its tag.
+    pub(crate) rafts: Vec<Raft>,
+    pub(crate) raft_ids: u32,
+    pub(crate) plans: HashMap<u32, Plan>,
     /// The last `tag` that was given.
     tags: u32,
     pub(crate) random: Random,
@@ -1599,6 +1603,9 @@ impl Animals {
             ecology: Ecology::on(land),
             burrows: Burrows::default(),
             flocks: Vec::new(),
+            rafts: Vec::new(),
+            raft_ids: 0,
+            plans: HashMap::default(),
             tags: 0,
             random: Random(0),
             voices: Random(0),
@@ -1847,7 +1854,6 @@ impl Sim {
         let hunters: Vec<_> = creatures(|a| a.is_feared() && !a.asleep).chain(flying.iter().copied()).collect();
         let fish = noted.iter().filter(|n| n.1.kind.swims());
         let fish: Vec<_> = fish.map(|&(i, a)| (Creature::animal(i, a), !a.asleep && !a.is_young())).collect();
-        let geese: Vec<_> = noted_as(|a| a.kind == Kind::Goose).map(|a| a.pos).collect();
         let [game, for_bears, for_owls, for_eagles, for_pike, for_dragons, for_salamanders] = prey;
         let fought_by_beetles: Vec<_> = players.iter().copied().chain(for_beetles).collect();
         let feared_by_small: Vec<_> = feared.iter().chain(&flying).copied().collect();
@@ -1860,6 +1866,7 @@ impl Sim {
             noted.iter().filter(|n| n.1.kind == Kind::IceDragon).map(|&(i, a)| Rival::of(i, a)).collect();
         let mut bitten = Vec::new();
         self.forget_dug();
+        self.tick_rafts(&feared);
         let mut all = std::mem::take(&mut self.animals.all);
         for animal in &mut all {
             let was_dead = animal.is_dead();
@@ -1922,7 +1929,7 @@ impl Sim {
             } else if animal.is_chick() && animal.kind != Kind::Goose {
                 self.tick_chick(animal, &feared);
             } else if animal.kind == Kind::Goose {
-                self.tick_goose(animal, &feared, &geese);
+                self.tick_goose(animal, &feared);
             } else if animal.kind.is_raptor() {
                 let prey = if animal.kind == Kind::Owl { &for_owls } else { &for_eagles };
                 let struck = self.tick_raptor(animal, &feared, prey);
