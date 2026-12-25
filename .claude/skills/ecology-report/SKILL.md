@@ -24,7 +24,7 @@ Before is the commit your branch started from, in a worktree of its own. After i
 
 This only covers animals far away, as numbers. If the change touches real ones near players, run this before and after:
 
-    DAYS=26 EACH=1 RADIUS=8 cargo test --release report_loaded_land -- --ignored --nocapture
+    DAYS=26 RADIUS=8 cargo test --release report_loaded_land -- --ignored --nocapture
 
 That's the whole game: they walk, hunt and flee. A year of it takes an hour or more, so start it early and in the background. Never skip what animals do to make it quicker: what comes of that isn't true. Its options are in its comment in `sim/src/populations.rs`.
 

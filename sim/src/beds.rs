@@ -80,6 +80,13 @@ pub(crate) struct Search {
 
 #[cfg(test)]
 impl ForYoung {
+    pub const fn none() -> Self {
+        Self {
+            mothers: HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
+            nests: HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
+        }
+    }
+
     pub fn of(mother: u32, bed: IVec3) -> Self {
         Self { mothers: [(mother, bed)].into_iter().collect(), ..Self::default() }
     }

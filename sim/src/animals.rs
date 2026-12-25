@@ -2576,7 +2576,18 @@ impl Sim {
             let chunks = &self.world.chunks;
             let is_loaded = |p: Flat| chunks.is_loaded(&ChunkPos::of_block(p.x.floor() as i32, p.z.floor() as i32));
             let left = |p: Flat, kind: Kind| self.populations.left(p, kind);
-            let around = Around { players: &crowd, hunted: &hunted, is_loaded: &is_loaded, left: &left, beds: &beds };
+            let up = self.positions_up();
+            let nest_place = |kind: Kind, at: Flat, others: &[IVec3], random: &mut Random| {
+                self.world.place_for_nest(kind, at, others, &up, false, random)
+            };
+            let around = Around {
+                players: &crowd,
+                hunted: &hunted,
+                is_loaded: &is_loaded,
+                left: &left,
+                beds: &beds,
+                nest_place: &nest_place,
+            };
             let Animals { all, ecology, .. } = &mut self.animals;
             let born = ecology.advance(all, &around, self.time);
             for (kind, at, kcal) in std::mem::take(&mut ecology.ate) {
