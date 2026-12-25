@@ -177,6 +177,16 @@ impl Route {
         self.goal.or_else(|| self.end())
     }
 
+    /// Whether it ends on the way to its goal, as that's far.
+    pub fn ends_partway(&self) -> bool {
+        self.arrives && self.goal.is_some_and(|goal| self.end() != Some(goal))
+    }
+
+    /// Whether it's at such an end, and has to look for the rest of the way.
+    pub fn is_through_a_part(&self) -> bool {
+        self.next().is_none() && self.ends_partway()
+    }
+
     /// Finish the block that it digs before it looks again, or it would begin another hole each time that who it's after
     /// moves. Not if they're somewhere else by now.
     pub fn keep_digging(&mut self, after: Point, ticks: u32) {
@@ -185,8 +195,8 @@ impl Route {
         }
     }
 
-    /// Go on with it from here: where it goes next, and which way that is.
-    pub fn go_on(&mut self, world: &World, pos: Point) -> Option<(IVec3, Vec3)> {
+    /// Go on with it from here: where it goes next, and which way that is. In loose snow, its feet float so `deep`.
+    pub fn go_on(&mut self, world: &World, pos: Point, deep: f32) -> Option<(IVec3, Vec3)> {
         while let Some(p) = self.next() {
             let to = center(p) - pos;
             // It falls the rest of the way. In loose snow, it floats over where it goes, but for the end.
@@ -195,7 +205,7 @@ impl Route {
                 true => f32::NEG_INFINITY,
                 false => -1.3,
             };
-            if to.with_y(0.0).length() > ARRIVES || !(lowest..0.7).contains(&to.y) {
+            if to.with_y(0.0).length() > ARRIVES || !(lowest..0.7).contains(&rise(world, pos, p, deep)) {
                 break;
             }
             self.at += 1;
@@ -214,6 +224,19 @@ pub(crate) fn along(from: Point, to: Point, at: Point, ahead: f32) -> Point {
     let way = to - from;
     let direction = way.normalize_or_zero();
     from + direction * ((at - from).dot(direction).max(0.0) + ahead).min(way.length())
+}
+
+/// How far up a cell is from where someone is whose feet float so `deep` in loose snow. If it's on top of that, they're
+/// there as soon as they float under it.
+fn rise(world: &World, from: Point, p: IVec3, deep: f32) -> f32 {
+    let up = center(p).y - from.y;
+    let is_on_snow = !world.is_full_of_loose_snow(p) && world.is_full_of_loose_snow(p - IVec3::Y);
+    if is_on_snow { less_deep(up, deep) } else { up }
+}
+
+/// How far up something on or in loose snow is from where someone is, less how deep they float under it.
+fn less_deep(up: f32, deep: f32) -> f32 {
+    if up > 0.0 { (up - deep).max(0.0) } else { up }
 }
 
 pub(crate) fn center(p: IVec3) -> Point {
@@ -364,7 +387,7 @@ impl Treads<'_> {
         if self.world.at(p).is_none_or(|b| !b.is_flap() && footing::filled(b) >= 1.0) {
             return None;
         }
-        let snowy = (1..DEEPEST).map(|down| p - IVec3::Y * down).take_while(|p| self.world.is_full_of_loose_snow(*p));
+        let snowy = (1..=DEEPEST).map(|down| p - IVec3::Y * down).take_while(|p| self.world.is_full_of_loose_snow(*p));
         std::iter::once(p).chain(snowy).find(|p| self.at(*p).is_some())
     }
 }
@@ -857,7 +880,8 @@ impl Animal {
 
     /// Go on with the way it's on: how it moves.
     pub(crate) fn walk(&mut self, world: &World, speed: f32) -> Vec3 {
-        let on = self.route.as_mut().and_then(|r| r.go_on(world, self.pos));
+        let deep = self.floats_deep();
+        let on = self.route.as_mut().and_then(|r| r.go_on(world, self.pos, deep));
         let Some((next, way)) = on else { return Vec3::ZERO };
         let is_over = (center(next) - self.pos).with_y(0.0).length() <= ARRIVES;
         // Ways are on the ground. In snow that's deep, it floats over that, and only goes down to what it wants there, or
@@ -870,8 +894,20 @@ impl Animal {
             // Not onto the edge of what's next to it.
             return ((center(next) - self.pos).with_y(0.0) * 4.0).clamp_length_max(speed);
         }
-        self.hops = next.y as f32 > self.pos.y + STEP || self.can_get_over(world, way);
+        self.hops = self.rise_to(world, next) > STEP || self.can_get_over(world, way);
         way * speed
+    }
+
+    /// How far up a cell is, on top of loose snow from where it floats under that.
+    pub(crate) fn rise_to(&self, world: &World, p: IVec3) -> f32 {
+        rise(world, self.pos, p, self.floats_deep())
+    }
+
+    /// The same for where someone is, who may also be in the snow.
+    pub(crate) fn rise_to_someone(&self, world: &World, at: Point) -> f32 {
+        let (p, up) = ((at + Vec3::Y * 0.1).floor().as_ivec3(), at.y - self.pos.y);
+        let is_snowy = [p, p - IVec3::Y].into_iter().any(|p| world.is_full_of_loose_snow(p));
+        if is_snowy { less_deep(up, self.floats_deep()) } else { up }
     }
 
     /// Whether what's right ahead isn't too high.
@@ -930,7 +966,7 @@ impl Animal {
 
     /// Whether it would look for a way now, rather than go on with the one it's on or wait.
     pub(crate) fn looks_again(&self, aim: Aim, ticks: u32) -> bool {
-        let on_it = self.route.as_ref().is_some_and(|r| r.aim == aim && ticks < r.until);
+        let on_it = self.route.as_ref().is_some_and(|r| r.aim == aim && ticks < r.until && !r.is_through_a_part());
         !on_it && ticks >= self.looked[aim as usize]
     }
 
@@ -1015,7 +1051,8 @@ impl Sim {
         if animal.cant_turn() {
             return is_on_it.then_some(true);
         }
-        if let Some(route) = animal.route.as_ref().filter(|r| r.aim == aim && self.ticks < r.until) {
+        let is_fresh = |r: &&Route| r.aim == aim && self.ticks < r.until && !r.is_through_a_part();
+        if let Some(route) = animal.route.as_ref().filter(is_fresh) {
             return Some(route.arrives || route.next().is_some());
         }
         // It knows that it can't.
@@ -1218,6 +1255,27 @@ mod tests {
     }
 
     #[test]
+    fn it_looks_for_the_rest_of_the_way_as_soon_as_it_is_through_a_part() {
+        let (mut sim, middle) = bare();
+        for (i, x) in (-24..=24).step_by(6).enumerate() {
+            let zs = if i % 2 == 0 { -WIDE..=WIDE - 3 } else { 3 - WIDE..=WIDE };
+            wall(&mut sim, middle + IVec3::X * x, zs, 3, Block::Stone);
+        }
+        let goal = middle + IVec3::X * 28;
+        let mut hare = Animal::at(Kind::Hare, center(middle - IVec3::X * 28));
+        let mut route = way(&sim, &mut hare, Through::Nothing, goal).expect("there's a way");
+        assert!(route.ends_partway() && !route.is_through_a_part() && !hare.looks_again(Aim::Meal, sim.ticks));
+        hare.pos = center(route.end().unwrap());
+        route.at = route.points.len();
+        hare.route = Some(route);
+        assert!(hare.looks_again(Aim::Meal, sim.ticks));
+        sim.animals.looks.set(0);
+        let goals = || PlaceSet::from_iter([goal]);
+        assert_eq!(sim.finds_way(&mut hare, Aim::Meal, (Through::Nothing, false), goals), Some(true));
+        assert!(hare.is_under_way(Aim::Meal));
+    }
+
+    #[test]
     fn it_digs_only_if_it_cannot_walk_there() {
         let (mut sim, middle) = bare();
         wall(&mut sim, middle + IVec3::X * 3, -WIDE..=WIDE - 1, 3, Block::Dirt);
@@ -1343,6 +1401,35 @@ mod tests {
         assert_eq!([0.0, 1.5, 2.95, 3.0].map(under), [0, 1, 3, 3]);
         let hare = Animal::at(Kind::Hare, center(middle + IVec3::X * 6));
         assert!(hare.could_reach(&sim.world, &PlaceSet::from_iter([middle + IVec3::Y * 3])));
+    }
+
+    #[test]
+    fn it_finds_the_way_onto_snow_as_deep_as_it_gets() {
+        let (mut sim, middle) = bare();
+        (-1..=1).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -1..=1, DEEPEST, Block::Snow));
+        let hare = Animal::at(Kind::Hare, center(middle + IVec3::X * 6));
+        assert!(hare.could_reach(&sim.world, &PlaceSet::from_iter([middle + IVec3::Y * DEEPEST])));
+    }
+
+    #[test]
+    fn it_arrives_on_top_of_snow_without_a_jump() {
+        for kind in [Kind::Wolf, Kind::Deer, Kind::Bear] {
+            let (mut sim, middle) = bare();
+            (-6..=6).for_each(|x| wall(&mut sim, middle + IVec3::X * x, -3..=3, 2, Block::Snow));
+            let top = middle + IVec3::new(3, 2, 0);
+            let mut animal = Animal::at(kind, center(middle + IVec3::new(-3, 2, 0)));
+            (0..60).for_each(|_| animal.step(&sim.world, Vec3::ZERO, false));
+            sim.finds_way(&mut animal, Aim::Player, (Through::Soft, true), || PlaceSet::from_iter([top]));
+            assert!(animal.is_under_way(Aim::Player));
+            let arrives = (0..60 * 10).any(|_| {
+                let wanted = animal.walk(&sim.world, 2.0);
+                animal.step(&sim.world, wanted, animal.hops);
+                assert!(!animal.is_in_the_air(), "{kind:?}");
+                !animal.is_under_way(Aim::Player)
+            });
+            assert!(arrives, "{kind:?}: {}", animal.pos);
+            assert!(animal.rise_to_someone(&sim.world, center(top)).abs() < 0.1, "{kind:?}");
+        }
     }
 
     #[test]
