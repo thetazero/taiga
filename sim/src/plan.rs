@@ -38,7 +38,7 @@ const JITTER: f32 = 33.0;
 /// How far around a place nodes decide how high it is, in blocks.
 const SMOOTH: f32 = 205.0;
 /// How far land is bent, in blocks, and how long the bends are.
-const BENDS: f32 = 58.0;
+pub(crate) const BENDS: f32 = 58.0;
 const BEND: f32 = 420.0;
 /// Width of the squares that lakes are looked up by, in blocks.
 const SQUARE: i32 = 128;
@@ -263,6 +263,8 @@ struct Finder<'a> {
     hard: Vec<f32>,
     /// Those that no river comes to.
     blocked: Vec<bool>,
+    /// Those from which a way may lead through such a place.
+    by_dry: Vec<bool>,
 }
 
 impl Plan {
@@ -283,20 +285,27 @@ impl Plan {
         let mut plan = Self { seed, nodes, lakes: Vec::new(), squares, craters: Vec::new() };
         let guides = plan.place_huge();
         plan.place_lakes(&guides);
-        let hard = |(node, wish): (&Node, &Wish)| {
+        let hard = |i: usize| {
+            let (node, wish) = (&plan.nodes[i], &wishes[i]);
             let rough = 1.0 + 2.2 * hash01(seed ^ 0xF1A9, node.at.x as i32, node.at.y as i32) + wish.plain / 14.0;
             rough * if off_guides(&guides, node.at) < APART as f32 * 0.65 { EASIER } else { 1.0 }
         };
-        let hard: Vec<_> = plan.nodes.iter().zip(&wishes).map(hard).collect();
-        let blocked = plan.nodes.iter().map(|n| plan.keeps_dry(n.at)).collect();
-        let order = Finder { plan: &mut plan, hard, blocked }.find();
+        let hard = all(plan.nodes.len(), hard);
+        let by = |far: f32| {
+            let dry = plan.dry(far);
+            plan.nodes.iter().map(|n| dry(n.at)).collect::<Vec<_>>()
+        };
+        // As far as the next node at most, and then some.
+        let (blocked, by_dry) = (by(0.0), by(2.0 * APART as f32));
+        let order = Finder { plan: &mut plan, hard, blocked, by_dry }.find();
         plan.fill(&order, &wishes);
         plan
     }
 
-    /// Whether no river may go there: around where players start, and through craters.
-    fn keeps_dry(&self, q: Vec2) -> bool {
-        short(q - bend(self.seed, Vec2::ZERO)).length() < START || craters::is_by(&self.craters, q)
+    /// Whether a place is this close to where no river may go: around where players start, and through craters.
+    fn dry(&self, far: f32) -> impl Fn(Vec2) -> bool + use<'_> {
+        let start = bend(self.seed, Vec2::ZERO);
+        move |q| short(q - start).length() < START + far || craters::is_by(&self.craters, q, 12.0 + far)
     }
 
     /// The land that nodes would like is close enough for where big things go.
@@ -778,9 +787,10 @@ impl Finder<'_> {
             return Way::Blocked;
         }
         let off = short(b.at - a.at);
+        let dry = self.by_dry[from as usize].then(|| self.plan.dry(0.0));
         for i in 0..=LOOKS {
             let by = off * i as f32 / LOOKS as f32;
-            if self.plan.keeps_dry(a.at + by) {
+            if dry.as_ref().is_some_and(|dry| dry(a.at + by)) {
                 return Way::Blocked;
             }
             for (lake, placed, away) in self.plan.lakes_by(short(a.at + by)) {

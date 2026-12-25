@@ -173,9 +173,12 @@ pub(crate) struct Lies {
 }
 
 /// The rivers in and by a tile.
-#[derive(Default)]
 struct Rivers {
-    squares: HashMap<Cell, Vec<Reach>>,
+    /// The middle of the tile.
+    middle: Vec2,
+    /// By square, which is only worked out once a column is looked at closely: see `Rivers::squares`.
+    squares: OnceLock<HashMap<Cell, Vec<Reach>>>,
+    reaches: Vec<Reach>,
     valleys: HashMap<Cell, Vec<Valley>>,
     springs: HashMap<Cell, Spring>,
 }
@@ -280,11 +283,26 @@ impl Rivers {
     /// Those by a tile, which is counted from the corner of the world.
     fn new(seed: u32, (x, z): Cell) -> Self {
         let plan = plan(seed);
-        let mut rivers = Self::default();
         let corner = (IVec2::new(x, z) * TILE - AROUND / 2).as_vec2();
         let middle = corner + TILE as f32 / 2.0;
+        let mut rivers = Self {
+            middle,
+            squares: OnceLock::new(),
+            reaches: Vec::new(),
+            valleys: HashMap::default(),
+            springs: HashMap::default(),
+        };
         let is_near = |p: Vec2, far: f32| (p - middle).abs().max_element() < TILE as f32 / 2.0 + far;
-        for id in plan.near(bend(seed, middle), TILE as f32 / 2.0 + VALLEYS[1] + 60.0) {
+        let planned = bend(seed, middle);
+        // How far its valley gets, how far it may be from the straight way, and how much farther bends can bring it.
+        const FAR: f32 = VALLEYS[1] + 40.0 + 50.0 + 2.0 * plan::BENDS;
+        for id in plan.near(planned, TILE as f32 / 2.0 + VALLEYS[1] + 60.0) {
+            let from = short(plan.nodes[id as usize].at - planned);
+            let to = from + plan.way(id).unwrap_or_default();
+            let past = from.min(to).max(-from.max(to)).max_element();
+            if past > TILE as f32 / 2.0 + FAR {
+                continue;
+            }
             let Some(mut course) = Course::new(&plan, seed, id) else { continue };
             // Next to the tile, which may be across the seam.
             let laps = course.points[0].0 - middle;
@@ -294,9 +312,9 @@ impl Rivers {
             if let Some(tier) = course.spring.filter(|_| is_near(first, REACH + 8.0)) {
                 let (x, z) = (first.x.floor() as i32, first.y.floor() as i32);
                 rivers.springs.insert((x, z), Spring { x, y: level.floor() as i32, z, tier });
-                rivers.put(Reach { ends: [first; 2], levels: [level; 2], half: [tier.pool(); 2], flow: 0 }, &is_near);
+                rivers.reaches.push(Reach { ends: [first; 2], levels: [level; 2], half: [tier.pool(); 2], flow: 0 });
             }
-            course.reaches().for_each(|reach| rivers.put(reach, &is_near));
+            rivers.reaches.extend(course.reaches().filter(|r| r.ends.iter().any(|end| is_near(*end, 160.0))));
             // Its valley doesn't need as many points.
             let last = course.points.len() - 1;
             // It starts narrow.
@@ -316,14 +334,21 @@ impl Rivers {
         rivers
     }
 
-    fn put(&mut self, reach: Reach, is_near: &impl Fn(Vec2, f32) -> bool) {
-        let far = reach.half[0].max(reach.half[1]) + REACH;
-        for square in squares(reach.ends[0], reach.ends[1], far, SQUARE) {
-            // Also those right by the tile: what a column is like goes by those beside it.
-            if is_near(corner_of(square, SQUARE), SQUARE as f32 * 2.0) {
-                self.squares.entry(square).or_default().push(reach);
+    /// The reaches by each square, and those right by the tile: what a column is like goes by those beside it.
+    fn squares(&self) -> &HashMap<Cell, Vec<Reach>> {
+        self.squares.get_or_init(|| {
+            let mut all: HashMap<Cell, Vec<Reach>> = HashMap::default();
+            for reach in &self.reaches {
+                let far = reach.half[0].max(reach.half[1]) + REACH;
+                for square in squares(reach.ends[0], reach.ends[1], far, SQUARE) {
+                    let off = (corner_of(square, SQUARE) - self.middle).abs().max_element();
+                    if off < TILE as f32 / 2.0 + SQUARE as f32 * 2.0 {
+                        all.entry(square).or_default().push(*reach);
+                    }
+                }
             }
-        }
+            all
+        })
     }
 }
 
@@ -482,8 +507,9 @@ fn slopes(away: f32) -> (f32, f32) {
 pub(crate) fn shape(seed: u32, x: i32, z: i32, lies: impl Fn(i32, i32) -> Lies) -> Shaped {
     let here = lies(x, z);
     let rivers = rivers(seed, tile_of(x, z));
-    let of =
-        |x: i32, z: i32| rivers.squares.get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))).map_or(&[][..], |r| &r[..]);
+    let of = |x: i32, z: i32| {
+        rivers.squares().get(&(x.div_euclid(SQUARE), z.div_euclid(SQUARE))).map_or(&[][..], |r| &r[..])
+    };
     let is_by_pond = here.pond.is_some_and(|p| p.0 < REACH);
     if of(x, z).is_empty() && !is_by_pond {
         return Shaped { height: here.height, level: None, away: f32::INFINITY, spring: None, cut: 0.0 };
@@ -643,7 +669,7 @@ pub fn runs_near(seed: u32, x: i32, z: i32, far: i32) -> Vec<Run> {
     for (tile, laps) in tiles_near(x, z, far) {
         let rivers = rivers(seed, tile);
         let squares = rivers
-            .squares
+            .squares()
             .iter()
             .filter(|(square, _)| near(x, square.0 * SQUARE + laps.x) && near(z, square.1 * SQUARE + laps.y));
         for reach in squares.flat_map(|s| s.1).filter(|r| r.flow > 0) {

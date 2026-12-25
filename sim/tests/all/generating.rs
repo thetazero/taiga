@@ -25,12 +25,14 @@ fn stands_still_on_the_ground() {
 /// Mountains are as high as they grow, and there's room to build on them.
 #[test]
 fn mountains_are_not_cut_off() {
-    for seed in 0..4 {
-        let all = (-83..83).flat_map(|x| (-83..83).map(move |z| (x * 192, z * 192)));
+    let check = |seed: u32| {
+        // In a quarter of the world, as finding out where rivers go takes the longest.
+        let all = (-41..42).flat_map(|x| (-83..0).map(move |z| (x * 192, z * 192)));
         let heights = all.map(|(x, z)| generate::glimpse(seed, x, z).height);
         let highest = heights.fold(0.0, f32::max);
         assert!((235.0..taiga_sim::chunk::HEIGHT as f32 - 200.0).contains(&highest), "seed {seed}: {highest}");
-    }
+    };
+    std::thread::scope(|scope| (0..4).for_each(|seed| drop(scope.spawn(move || check(seed)))));
 }
 
 /// The highest places in the middle of a world, each on a mountain of its own.

@@ -104,9 +104,9 @@ pub(crate) fn sites(seed: u32, room: impl Fn(Vec2) -> f32) -> Vec<Crater> {
     craters
 }
 
-/// Whether a place in the plan is in one of them, or too close for a river.
-pub(crate) fn is_by(craters: &[Crater], q: Vec2) -> bool {
-    craters.iter().any(|c| c.away(q) < 12.0)
+/// Whether a place in the plan is in one of them, or this close.
+pub(crate) fn is_by(craters: &[Crater], q: Vec2, far: f32) -> bool {
+    craters.iter().any(|c| c.away(q) < far)
 }
 
 impl Crater {
