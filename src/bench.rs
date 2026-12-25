@@ -192,7 +192,7 @@ pub fn run(options: &Options) {
     println!("{} animals are near: {}", client.animals.all.len(), kinds.join(", "));
     report(&frames, options.seconds);
     report_worst(&frames);
-    println!("everything was there {settled:.1?} s after that; the player went {went:.0} blocks");
+    println!("everything was there {settled:.1?} s after the first frame; the player went {went:.0} blocks");
     println!("memory: {} now, {} at most", status("VmRSS"), status("VmHWM"));
     let mut threads: Vec<_> = busy_threads()
         .into_iter()
