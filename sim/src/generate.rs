@@ -310,7 +310,7 @@ fn lay_without_craters(seed: u32, x: f32, z: f32) -> Lay {
     let by_water = by_lake.max(by_river);
 
     // What there'd be without all that.
-    let hills = fractal_over(seed, x, z, 130.0, 4) * 13.0 * hilly(seed, x, z) * smoothstep(0.0, 12.0, base.abs());
+    let hills = hills(seed, x, z, base);
     let mut land = base;
     // Neither by lakes nor by rivers. Those in the sea are smaller, so that islands are.
     let range = match range(seed, x, z) {
@@ -376,6 +376,11 @@ fn island(seed: u32, x: f32, z: f32, lake: &Lake, away: f32) -> f32 {
         noise_over(seed ^ 0x151, x, z, 95.0) + 0.15 * fractal_over(seed ^ 0x152, x, z, 25.0, 2)
     };
     WATER_LEVEL as f32 - deep + (13.0 + deep) * smoothstep(0.28, 0.75, shape) * room
+}
+
+/// How much higher hills make land that's so high over the lakes.
+pub(crate) fn hills(seed: u32, x: f32, z: f32, base: f32) -> f32 {
+    fractal_over(seed, x, z, 130.0, 4) * 13.0 * hilly(seed, x, z) * smoothstep(0.0, 12.0, base.abs())
 }
 
 /// How much hillier than usual the land is, and how much steeper small rivers are there.

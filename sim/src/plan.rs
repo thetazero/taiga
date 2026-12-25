@@ -421,11 +421,14 @@ impl Plan {
         for lake in lakes {
             if are_big && !lake.is_big() {
                 are_big = false;
-                self.craters = craters::sites(seed, |q| {
+                let lie = |q: Vec2| {
+                    let (p, land) = (unbend(seed, q, None), wish(seed, q).land);
+                    let is_level = generate::range(seed, p.x, p.y) < 0.05;
+                    is_level.then(|| land + generate::hills(seed, p.x, p.y, land))
+                };
+                self.craters = craters::sites(seed, lie, |q| {
                     let away = |p: &Placed| p.lake.smooth(short(q - p.lake.middle));
-                    let shore = self.lakes.iter().map(away).fold(f32::INFINITY, f32::min);
-                    let is_level = generate::range(seed, q.x, q.y) < 0.05;
-                    if is_level && self.wished(q) > 3.0 { shore.min(off_guides(guides, q)) } else { 0.0 }
+                    self.lakes.iter().map(away).fold(f32::INFINITY, f32::min).min(off_guides(guides, q))
                 });
             }
             // It's quite likely that there's none where the big rivers are, so that's looked at last.
@@ -584,7 +587,9 @@ impl Plan {
                 ups[down as usize].push(id);
             }
         }
-        let mut is_fed = vec![true; self.lakes.len()];
+        // Those that no way down gets to have no nodes by now.
+        let mut is_fed: Vec<_> = self.lakes.iter().map(|l| l.lake.is_big()).collect();
+        self.nodes.iter().filter_map(|n| n.lake).for_each(|lake| is_fed[usize::from(lake)] = true);
         for &id in order {
             let node = self.nodes[id as usize];
             let Some(lake) = node.lake.filter(|_| !has_water[id as usize]) else { continue };
@@ -922,14 +927,17 @@ mod tests {
 
     #[test]
     fn smaller_lakes_are_all_fed_and_level() {
-        let plan = plan(1);
-        let mut fed = vec![false; plan.lakes.len()];
-        for node in plan.nodes.iter() {
-            if let Some(lake) = node.lake {
-                assert_eq!(node.level, plan.lakes[usize::from(lake)].level);
-                fed[usize::from(lake)] |= node.flow > 0;
+        for seed in 0..5 {
+            let plan = plan(seed);
+            let mut fed = vec![false; plan.lakes.len()];
+            for node in plan.nodes.iter() {
+                if let Some(lake) = node.lake {
+                    assert_eq!(node.level, plan.lakes[usize::from(lake)].level);
+                    fed[usize::from(lake)] |= node.flow > 0;
+                }
             }
+            let dry = plan.lakes.iter().zip(fed).filter(|(l, fed)| !fed && !l.lake.is_big()).count();
+            assert_eq!(dry, 0, "seed {seed}");
         }
-        assert!(plan.lakes.iter().zip(fed).all(|(l, fed)| fed || l.lake.is_big()));
     }
 }

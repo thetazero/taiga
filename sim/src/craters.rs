@@ -85,9 +85,14 @@ fn scatter(seed: u32) -> Vec<Crater> {
     plan(seed).craters.iter().map(|c| c.clone().settle(seed)).collect()
 }
 
+/// How high over the big lakes the land around one is at least, in blocks.
+const LOWEST: f32 = 3.0;
+/// How much higher its rim may be on one side than on another, for each block that it's deep.
+const STEEPEST: f32 = 0.8;
+
 /// Choose where they are, before there are rivers, given how much room there is around a place in the plan, in blocks. How
-/// high they are isn't known yet.
-pub(crate) fn sites(seed: u32, room: impl Fn(Vec2) -> f32) -> Vec<Crater> {
+/// high they are isn't known yet. `lie` is about how high the land will be somewhere, if that's no mountain.
+pub(crate) fn sites(seed: u32, lie: impl Fn(Vec2) -> Option<f32>, room: impl Fn(Vec2) -> f32) -> Vec<Crater> {
     let count = COUNT.start() + hash(seed ^ 0xC7A7, 0, 0) % (COUNT.end() - COUNT.start() + 1);
     let mut craters: Vec<Crater> = Vec::new();
     for i in 0..count as i32 {
@@ -97,7 +102,17 @@ pub(crate) fn sites(seed: u32, room: impl Fn(Vec2) -> f32) -> Vec<Crater> {
         };
         let crater = Crater::new(hash(seed ^ 0xC7A9, i, 0));
         let is_apart = |p: &Vec2| craters.iter().all(|c| c.off(*p).length() > APART);
-        let fits = |&(_, q): &(Vec2, Vec2)| room(q) > 2.0 * crater.radius * crater.long.sqrt();
+        let reach = crater.radius * crater.long.sqrt();
+        let fits = |&(_, q): &(Vec2, Vec2)| {
+            let ring = |far: f32| (0..16).map(move |i| q + Vec2::from_angle(i as f32 / 16.0 * TAU) * far * reach);
+            // Neither in the ocean, nor where that's too steep for it to hold together.
+            let is_dry = || ring(1.45).chain([q]).all(|q| lie(q).is_some_and(|l| l > LOWEST));
+            room(q) > 2.0 * reach && is_dry() && {
+                let rim = || ring(1.0).map(|q| lie(q).unwrap_or(0.0));
+                let (low, high) = (rim().fold(f32::INFINITY, f32::min), rim().fold(0.0, f32::max));
+                low > LOWEST && high - low < crater.deep * STEEPEST
+            }
+        };
         let found = (0..TRIES as i32).map(place).filter(is_apart).map(|p| (p, bend(seed, p))).find(fits);
         craters.extend(found.map(|(middle, planned)| Crater { middle, planned, ..crater.clone() }));
     }
@@ -270,7 +285,7 @@ mod tests {
                 for (dx, dz) in steps().flat_map(|x| steps().map(move |z| (x, z))) {
                     let (x, z) = (middle.x as i32 + dx, middle.y as i32 + dz);
                     let p = Vec2::new(x as f32, z as f32);
-                    let mut lakes = plan.lakes_by(crate::plan::bend(seed, p));
+                    let mut lakes = plan.lakes_by(bend(seed, p));
                     // Not pools of bogs around them.
                     if !is_in(seed, p.x, p.y) && !lakes.any(|(_, l, away)| l.lake.is_big() && away < 0.0) {
                         continue;
@@ -285,6 +300,30 @@ mod tests {
             }
         }
         assert!(flooded > 0 && islands > 0, "{flooded} {islands}");
+    }
+
+    #[test]
+    fn they_are_on_dry_land_that_is_not_steep() {
+        let mut bad = Vec::new();
+        for seed in 0..5 {
+            let plan = plan(seed);
+            for c in all(seed).iter() {
+                let ring = (0..16).map(|i| Vec2::from_angle(i as f32 / 16.0 * TAU) * c.radius * c.long.sqrt());
+                let rim: Vec<_> = ring.map(|by| c.middle + by).collect();
+                let is_wet = |p: &Vec2| {
+                    let q = bend(seed, *p);
+                    plan.land(q) < 0.0 || plan.lakes_by(q).any(|(_, l, away)| l.lake.is_big() && away < 0.0)
+                };
+                // In bogs, there may be pools.
+                let height = |p: &Vec2| generate::dry_land(seed, p.x, p.y).unwrap_or(WATER_LEVEL as f32);
+                let (low, high) =
+                    rim.iter().map(height).fold((f32::INFINITY, 0.0_f32), |(a, b), h| (a.min(h), b.max(h)));
+                if rim.iter().any(is_wet) || high - low > c.deep * 1.6 {
+                    bad.push(format!("{seed}: at {}, {} deep, from {low} to {high}", c.middle, c.deep));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]

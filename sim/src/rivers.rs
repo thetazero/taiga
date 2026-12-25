@@ -213,8 +213,24 @@ impl Course {
             // It winds a bit on the way.
             let winds = noise(seed ^ 0x4AB ^ id, t * way.length() / WINDS, 0.5) * WINDING * (4.0 * t * (1.0 - t));
             let smooth = leaves * (t3 - 2.0 * t2 + t) + way * (3.0 * t2 - 2.0 * t3) + arrives * (t3 - t2);
-            smooth + way.perp().normalize_or_zero() * winds
+            (way * t, smooth + way.perp().normalize_or_zero() * winds)
         };
+        // Straighter by lakes that aren't its own, as the lower one of the two would drain the other.
+        let its = [node.lake, below.and_then(|(_, below)| below.lake)];
+        let room = half(node.flow as f32) + RAGGED + 3.0;
+        let is_by = |spot: Vec2| {
+            let mut lakes =
+                plan.lakes_by(short(node.at + spot)).filter(|(i, l, _)| !l.lake.is_big() && !its.contains(&Some(*i)));
+            lakes.any(|(_, _, away)| away < room)
+        };
+        let spot = |t: f32, bends: f32| {
+            let (straight, bent) = spot(t);
+            straight + (bent - straight) * bends
+        };
+        let looks = || (1..2 * count).map(|i| i as f32 / (2 * count) as f32);
+        let fits = |bends: &f32| !looks().any(|t| is_by(spot(t, *bends)));
+        let bends = [1.0, 0.6, 0.3].into_iter().find(fits).unwrap_or(0.0);
+        let spot = |t: f32| spot(t, bends);
         let spots: Vec<_> = (0..=count).map(|i| spot(i as f32 / count as f32)).collect();
         // It's level in lakes, and falls in between.
         let ends_in = below.and_then(|(_, below)| below.lake);
@@ -996,6 +1012,28 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{} {:?}", bad.len(), &bad[..bad.len().min(12)]);
+    }
+
+    /// Nor by smaller ones that they'd drain.
+    #[test]
+    fn rivers_keep_out_of_lakes_that_are_not_theirs() {
+        let (mut bad, mut count) = (Vec::new(), 0);
+        for seed in 1..3 {
+            let plan = plan(seed);
+            for id in 0..plan.nodes.len() as u32 {
+                let Some(course) = Course::new(&plan, seed, id) else { continue };
+                let node = &plan.nodes[id as usize];
+                let below = if let Down::Node(down) = node.down { plan.nodes[down as usize].lake } else { None };
+                let is_in = |p: Vec2, half: f32| {
+                    let mut lakes = plan.lakes_by(bend(seed, p));
+                    lakes.any(|(i, l, away)| !l.lake.is_big() && ![node.lake, below].contains(&Some(i)) && away < half)
+                };
+                count += 1;
+                let first = (0..course.points.len()).find(|&i| is_in(course.points[i].0, course.half_at(i)));
+                bad.extend(first.map(|i| (seed, course.points[i].0.as_ivec2(), course.flow)));
+            }
+        }
+        assert!(bad.is_empty(), "{} of {count} {:?}", bad.len(), &bad[..bad.len().min(12)]);
     }
 
     /// Those around the start of world 1.
