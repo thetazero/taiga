@@ -2,7 +2,7 @@
 //! written, what's in the file is all from that save, or all from the one before.
 
 use crate::hash::HashSet;
-use crate::save::{Chunk, Squares, State, Summary, check_version, from_bytes, to_bytes};
+use crate::save::{Chunk, Far, Squares, State, Summary, check_version, from_bytes, to_bytes};
 use crate::skies;
 use crate::torus::settle_chunk;
 use crate::worlds::RELEASE;
@@ -20,7 +20,10 @@ use std::time::{Duration, SystemTime};
 type Table<K> = TableDefinition<'static, K, &'static [u8]>;
 
 const WORLD: Table<&str> = TableDefinition::new("world");
-const CHUNKS: Table<(i32, i32)> = TableDefinition::new("chunks");
+type Chunks = Table<(i32, i32)>;
+const CHUNKS: Chunks = TableDefinition::new("chunks");
+/// What each looks like from afar. They're written together.
+const FAR: Chunks = TableDefinition::new("far");
 /// By the step, counted around: each takes the place of the oldest.
 const AIR: Table<u32> = TableDefinition::new("air");
 /// The squares that regions are in, by their number.
@@ -40,7 +43,7 @@ const TRY_AGAIN: Duration = Duration::from_millis(200);
 /// Writes a world's file. While there's one, nobody else can write to it.
 pub struct Store(Arc<Shelf>);
 
-/// The chunks in a world's file, for the world that they're of: it only has those in memory that someone can see. It has
+/// The chunks in a world's file, for the world that they're of: it only has those in memory that someone is near. It has
 /// them as of the last save.
 pub(crate) struct Shelf {
     path: PathBuf,
@@ -69,7 +72,7 @@ impl Shelf {
         let file = match ReadOnlyDatabase::open(path) {
             Ok(file) => File::Read(file),
             // It wasn't closed.
-            Err(_) => File::Written(open(path)?),
+            Err(why) => File::Written(open(path).map_err(|error| format!("{error} (and to read it: {why})"))?),
         };
         Ok(Self::new(path, file))
     }
@@ -127,25 +130,30 @@ impl Shelf {
         tried.map_err(|error| format!("couldn't read {}: {error}", self.path.display()))
     }
 
-    /// What's in the file of a chunk, unless there's none.
-    fn bytes(&self, pos: ChunkPos) -> Result<Option<Vec<u8>>, String> {
+    /// What's in a table of a chunk, unless there's nothing.
+    fn bytes(&self, table: Chunks, pos: ChunkPos) -> Result<Option<Vec<u8>>, String> {
         let pos = settle_chunk(pos);
         let read = self.read(|file| {
-            let Some(chunks) = chunks_of(file)? else { return Ok(None) };
+            let Some(chunks) = open_table(file, table)? else { return Ok(None) };
             Ok(chunks.get((pos.x, pos.z)).map_err(text)?.map(|bytes| bytes.value().to_vec()))
         });
         Ok(read?.flatten())
     }
 
     pub fn chunk(&self, pos: ChunkPos) -> Result<Option<Chunk>, String> {
-        self.bytes(pos)?.map(|bytes| from_bytes(&bytes)).transpose()
+        self.bytes(CHUNKS, pos)?.map(|bytes| from_bytes(&bytes)).transpose()
+    }
+
+    /// What it looks like from afar, if that was saved: see `far`.
+    pub(crate) fn saved_far(&self, pos: ChunkPos) -> Result<Option<Far>, String> {
+        self.bytes(FAR, pos)?.map(|bytes| from_bytes(&bytes)).transpose()
     }
 
     /// Whether it's there, which is quicker to tell than what's in it.
     pub fn has(&self, pos: ChunkPos) -> Result<bool, String> {
         let pos = settle_chunk(pos);
         let has = self.read(|file| {
-            let Some(chunks) = chunks_of(file)? else { return Ok(false) };
+            let Some(chunks) = open_table(file, CHUNKS)? else { return Ok(false) };
             Ok(chunks.get((pos.x, pos.z)).map_err(text)?.is_some())
         });
         Ok(has?.unwrap_or(false))
@@ -154,7 +162,7 @@ impl Shelf {
     /// Which chunks are in the file.
     pub fn places(&self) -> Result<Vec<ChunkPos>, String> {
         let places = self.read(|file| {
-            let Some(chunks) = chunks_of(file)? else { return Ok(Vec::new()) };
+            let Some(chunks) = open_table(file, CHUNKS)? else { return Ok(Vec::new()) };
             let all = chunks.range::<(i32, i32)>(..).map_err(text)?;
             all.map(|entry| entry.map(|(pos, _)| pos.value()).map_err(text)).collect::<Result<Vec<_>, _>>()
         });
@@ -164,8 +172,17 @@ impl Shelf {
     /// The next few chunks after one, or the first, as they're in the file. They're in order by x, and then by z. However
     /// many there are, all can be gone through like that without having them all in memory.
     pub fn next(&self, after: Option<(i32, i32)>, count: usize) -> Result<Vec<((i32, i32), Vec<u8>)>, String> {
+        self.next_in(CHUNKS, after, count)
+    }
+
+    fn next_in(
+        &self,
+        table: Chunks,
+        after: Option<(i32, i32)>,
+        count: usize,
+    ) -> Result<Vec<((i32, i32), Vec<u8>)>, String> {
         let next = self.read(|file| {
-            let Some(chunks) = chunks_of(file)? else { return Ok(Vec::new()) };
+            let Some(chunks) = open_table(file, table)? else { return Ok(Vec::new()) };
             let from = after.map_or(Bound::Unbounded, Bound::Excluded);
             let next = chunks.range::<(i32, i32)>((from, Bound::Unbounded)).map_err(text)?.take(count);
             next.map(|entry| {
@@ -208,9 +225,12 @@ pub(crate) fn tell_left_out(what: &str) {
     eprintln!("left out of the save, as it isn't in the game any more: {what}");
 }
 
-/// A world that has no chunks yet may not have the table.
-fn chunks_of(file: &ReadTransaction) -> Result<Option<redb::ReadOnlyTable<(i32, i32), &'static [u8]>>, String> {
-    match file.open_table(CHUNKS) {
+/// A world that has no chunks yet may not have the table, and older ones have no `FAR`.
+fn open_table(
+    file: &ReadTransaction,
+    table: Chunks,
+) -> Result<Option<redb::ReadOnlyTable<(i32, i32), &'static [u8]>>, String> {
+    match file.open_table(table) {
         Err(TableError::TableDoesNotExist(_)) => Ok(None),
         chunks => chunks.map(Some).map_err(text),
     }
@@ -344,6 +364,7 @@ fn write(file: &Database, snapshot: &Snapshot) -> Result<(), String> {
         world.insert(WEATHER, &to_bytes(&snapshot.weather)?[..]).map_err(text)?;
         if snapshot.anew {
             write.delete_table(CHUNKS).map_err(text)?;
+            write.delete_table(FAR).map_err(text)?;
             write.delete_table(AIR).map_err(text)?;
             write.delete_table(SQUARES).map_err(text)?;
             world.remove(COVER).map_err(text)?;
@@ -357,21 +378,25 @@ fn write(file: &Database, snapshot: &Snapshot) -> Result<(), String> {
             air.insert(slot, &to_bytes(&saved)?[..]).map_err(text)?;
         }
         let mut chunks = write.open_table(CHUNKS).map_err(text)?;
-        let mut last = None;
+        let mut far = write.open_table(FAR).map_err(text)?;
         if snapshot.rest.as_ref().is_some_and(|shelf| shelf.is_closed()) {
             return Err("the file with the rest of this world was closed".into());
         }
-        while let Some(shelf) = &snapshot.rest {
-            let some = shelf.next(last, COPIED)?;
-            let Some((pos, _)) = some.last() else { break };
-            last = Some(*pos);
-            for (pos, bytes) in some {
-                chunks.insert(pos, &bytes[..]).map_err(text)?;
+        for (from, to) in [(CHUNKS, &mut chunks), (FAR, &mut far)] {
+            let mut last = None;
+            while let Some(shelf) = &snapshot.rest {
+                let some = shelf.next_in(from, last, COPIED)?;
+                let Some((pos, _)) = some.last() else { break };
+                last = Some(*pos);
+                for (pos, bytes) in some {
+                    to.insert(pos, &bytes[..]).map_err(text)?;
+                }
             }
         }
         // They're newer than those.
-        for (pos, chunk) in snapshot.chunks() {
+        for (pos, chunk, looks) in snapshot.chunks() {
             chunks.insert(pos, &to_bytes(&chunk)?[..]).map_err(text)?;
+            far.insert(pos, &to_bytes(&looks)?[..]).map_err(text)?;
         }
         let mut squares = write.open_table(SQUARES).map_err(text)?;
         let rest = snapshot.rest.as_ref().map(|shelf| shelf.squares()).transpose()?.unwrap_or_default();
