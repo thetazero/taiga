@@ -835,7 +835,7 @@ fn is_turn(habit: f32, ticks: u32, every: u32) -> bool {
 
 /// What's going on around an animal, for what it does.
 #[derive(Clone, Copy)]
-struct Around<'a> {
+struct Scene<'a> {
     threats: &'a [Creature],
     /// The trees that beavers are felling.
     felling: &'a [IVec3],
@@ -2009,11 +2009,11 @@ impl Sim {
         if threat.is_some() || !afraid {
             animal.warned_of = None;
         }
-        let around = Around { threats, felling, was_up };
+        let scene = Scene { threats, felling, was_up };
         let goes_on = animal.doing.filter(|&doing| !doing.chooses((animal.kind, animal.habit), afraid, self.ticks));
-        let mut now = goes_on.and_then(|doing| Some((doing, self.does(animal, doing, around)?)));
+        let mut now = goes_on.and_then(|doing| Some((doing, self.does(animal, doing, scene)?)));
         for doing in Doing::all(animal.kind, afraid) {
-            now = now.or_else(|| Some((doing, self.does(animal, doing, around)?)));
+            now = now.or_else(|| Some((doing, self.does(animal, doing, scene)?)));
         }
         animal.doing = now.map(|n| n.0);
         if !afraid {
@@ -2034,8 +2034,8 @@ impl Sim {
     }
 
     /// Prey does something for a tick: how it moves, or nothing if that's over, or it can't.
-    fn does(&mut self, animal: &mut Animal, doing: Doing, around: Around) -> Option<Vec3> {
-        let Around { threats, felling, was_up } = around;
+    fn does(&mut self, animal: &mut Animal, doing: Doing, scene: Scene) -> Option<Vec3> {
+        let Scene { threats, felling, was_up } = scene;
         animal.asleep &= matches!(doing, Doing::GoesToBed | Doing::Sleeps);
         let is_hungry = animal.food < appetite(animal.kind, self.time);
         match doing {
