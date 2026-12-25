@@ -180,7 +180,21 @@ pub struct Populations {
     loading: bool,
     /// How those on loaded land fared in the last step.
     fares: Fares,
+    /// What's left to look at of the land, if it's being looked at.
+    reading: Option<Reading>,
 }
+
+/// Looking at the land, some of it in each tick: all at once takes longer than there's time for.
+struct Reading {
+    chunks: Vec<ChunkPos>,
+    /// The chunks around players, also those that may load soon, and how much was eaten in those that were looked at.
+    around: Vec<ChunkPos>,
+    shares: HashMap<ChunkPos, Eaten>,
+}
+
+/// How many chunks of loaded land are looked at in a tick, and then how many of those around players.
+const CHUNKS_READ: usize = 8;
+const SHARES: usize = 200;
 
 impl Populations {
     pub fn new(land: Arc<Land>) -> Self {
@@ -191,6 +205,7 @@ impl Populations {
             step: None,
             changed: Vec::new(),
             looks: Looks::default(),
+            reading: None,
             squares: Squares::new(),
             saving: Squares::new(),
             waiting: Vec::new(),
@@ -325,24 +340,73 @@ impl Populations {
 
     /// Look at what grows on loaded land, and at the honey in the nests there: see `regions::reading`. `searched` is where
     /// nests were looked for.
+    #[cfg(test)]
     pub(crate) fn read_land(&mut self, world: &World, hives: &[Hive], searched: &HashSet<ChunkPos>) {
+        let all: Vec<_> = world.chunks.loaded().copied().collect();
+        self.read_chunks(&all, world, hives, searched);
+        self.regions.iter_mut().for_each(Regions::sum_up);
+    }
+
+    /// Begin to do that, and to look at how much was eaten in the chunks around players while they weren't loaded.
+    pub(crate) fn begin_reading(&mut self, world: &World, players: &Crowd) {
+        let near = |p: &Flat| chunk_of(*p).within(world.load_radius() + SOON);
+        // Those who are together have the same around them.
+        let around: HashSet<_> = players.0.iter().flat_map(near).collect();
+        self.reading = Some(Reading {
+            chunks: world.chunks.loaded().copied().collect(),
+            around: if self.regions.is_some() { around.into_iter().collect() } else { Vec::new() },
+            shares: HashMap::default(),
+        });
+    }
+
+    /// Go on with it for a tick, or until it's done, if `all`. Then this returns how much was eaten.
+    pub(crate) fn read_on(
+        &mut self,
+        world: &World,
+        hives: &[Hive],
+        searched: &HashSet<ChunkPos>,
+        all: bool,
+    ) -> Option<HashMap<ChunkPos, Eaten>> {
+        let mut reading = self.reading.take()?;
+        let some = |left: &mut Vec<ChunkPos>, most: usize| {
+            let most = if all { usize::MAX } else { most };
+            left.split_off(left.len().saturating_sub(most))
+        };
+        if !reading.chunks.is_empty() {
+            let chunks = some(&mut reading.chunks, CHUNKS_READ);
+            self.read_chunks(&chunks, world, hives, searched);
+            if reading.chunks.is_empty() {
+                self.regions.iter_mut().for_each(Regions::sum_up);
+            }
+        }
+        if reading.chunks.is_empty() {
+            let around = some(&mut reading.around, SHARES);
+            reading.shares.extend(self.shares(&around));
+            if reading.around.is_empty() {
+                return Some(reading.shares);
+            }
+        }
+        self.reading = Some(reading);
+        None
+    }
+
+    fn read_chunks(&mut self, all: &[ChunkPos], world: &World, hives: &[Hive], searched: &HashSet<ChunkPos>) {
         let Some(regions) = &mut self.regions else { return };
         let honey = honey_by_chunk(hives);
         // What was eaten before it was loaded is only gone once it has caught up.
-        for &pos in world.chunks.loaded().filter(|pos| world.is_snowed(**pos) && searched.contains(*pos)) {
-            let chunk = &world.chunks[&pos];
+        for &pos in all.iter().filter(|pos| world.is_snowed(**pos) && searched.contains(*pos)) {
+            let Some(chunk) = world.chunk(pos) else { continue };
             let (has, holds) = honey.get(&pos).copied().unwrap_or_default();
             let borne = || with_honey(world.borne_in(pos, chunk), holds);
             regions.read_chunk(pos, with_honey(world.standing_in(pos, chunk), has), borne);
         }
-        regions.sum_up();
     }
 
-    /// How much was eaten in the chunks around players while they weren't loaded.
-    pub(crate) fn shares(&self, players: &Crowd, radius: i32) -> HashMap<ChunkPos, Eaten> {
+    /// How much was eaten in these chunks while they weren't loaded, if anything was.
+    pub(crate) fn shares(&self, chunks: &[ChunkPos]) -> HashMap<ChunkPos, Eaten> {
         let Some(regions) = &self.regions else { return HashMap::default() };
-        // Those that may load soon, too.
-        let near = players.0.iter().flat_map(|p| chunk_of(*p).within(radius + SOON));
+        // In those that were read, all that was eaten is gone already.
+        let near = chunks.iter().copied().filter(|pos| !regions.is_read(*pos));
         let time = self.time.unwrap_or(0.0);
         let eaten = |pos, food| 1.0 - regions.left_as_it_loads(pos, food, time);
         let of_chunk = |pos| Eaten {

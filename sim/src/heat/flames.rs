@@ -294,7 +294,8 @@ mod tests {
             world.set(p + IVec3::new(x, 12, z), roof);
         }
         let mut heat = Heat::default();
-        heat.blocks.cover(&world, &[], &[p + IVec3::Y * 10], weather);
+        // Only some are new in each tick.
+        (0..8).for_each(|_| heat.blocks.cover(&world, &[], &[p + IVec3::Y * 10], weather));
         let [blocks, _] = heat.shine_sun(&world, weather);
         let mean = |y: i32| {
             let near = (-4..=4).flat_map(|x| (-4..=4).map(move |z| p + IVec3::new(x, y, z)));

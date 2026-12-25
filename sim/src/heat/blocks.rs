@@ -97,6 +97,9 @@ struct Sweep {
     airs: HashMap<IVec3, Vec<(IVec3, f32)>>,
 }
 
+/// How many sections begin to be simulated at most in a tick, as working out how warm all of one is takes long.
+const NEW: usize = 2;
+
 /// A section, and the cells around it.
 const PADDED: i32 = SIZE + 2;
 
@@ -149,10 +152,12 @@ impl Blocks {
             let corners = cells(0, 2).map(|c| section_of(p + (c * 2 - 1) * MARGIN));
             near.extend(corners.filter(|s| (0..HEIGHT / SIZE).contains(&s.y)));
         }
+        let mut new = 0;
         for s in near {
             if let Some(section) = self.sections.get_mut(&s) {
                 section.unused = 0;
-            } else if world.chunk(ChunkPos::new(s.x, s.z)).is_some() {
+            } else if new < NEW && world.chunk(ChunkPos::new(s.x, s.z)).is_some() {
+                new += 1;
                 let temperatures = cells(0, SIZE).map(|c| pack(world.unheated(weather, s * SIZE + c))).collect();
                 self.sections.insert(s, Section { temperatures, unused: 0 });
             }
