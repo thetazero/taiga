@@ -666,8 +666,9 @@ pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
 pub(crate) struct Lie {
     /// The top of the ground and its y.
     pub ground: (Block, i32),
-    /// How likely there's a tree in its tree cell, and one with bark that animals eat.
+    /// How likely there's a tree in its tree cell, one that's alive, and one with bark that animals eat.
     pub trees: f32,
+    pub living: f32,
     pub barked: f32,
 }
 
@@ -689,7 +690,7 @@ pub(crate) fn lie_for_plants(seed: u32, x: i32, z: i32) -> Lie {
     } else {
         ground_at(seed, x, z, (y, WATER_LEVEL, f32::INFINITY), || rises(height, |dx, dz| rough(x + dx, z + dz)))
     };
-    let mut lie = Lie { ground: (ground.top, y), trees: 0.0, barked: 0.0 };
+    let mut lie = Lie { ground: (ground.top, y), trees: 0.0, living: 0.0, barked: 0.0 };
     if up < 0 || up as f32 + lift(seed, x, z) > TREE_LINE - 5.0 {
         return lie;
     }
@@ -702,6 +703,7 @@ pub(crate) fn lie_for_plants(seed: u32, x: i32, z: i32) -> Lie {
             _ => 1.0,
         };
         lie.trees += share * APART;
+        lie.living += share * APART * (1.0 - dead);
         lie.barked += share * APART * barked * (1.0 - dead);
     }
     lie

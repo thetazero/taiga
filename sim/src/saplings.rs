@@ -2,6 +2,7 @@
 //! there's a `Growing` for each that stands. They get higher by a block at a time, and leaves they lost grow back.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
+use crate::forage::stumps_in;
 use crate::generate::{Species, TREE_CELL, TREE_REACH, Tree};
 use crate::land::Made;
 use crate::noise::{place_hash, place_hash01};
@@ -32,6 +33,9 @@ const BY_LEAVES: f32 = 2.5;
 /// gone by autumn, however long the branch was.
 const MENDS: f32 = 0.4;
 
+/// After how many days that are as warm as trees need it a stump is gone, on average: about half a summer.
+const ROTS: f32 = 6.0;
+
 /// For how much of the time it takes to be as high as a generated young tree one is still a sapling.
 const IS_SAPLING: f64 = 0.5;
 /// Up to how high ones that still grow are slim, in blocks. Full-grown shapes look odd on lower ones.
@@ -58,6 +62,11 @@ pub(crate) struct Growing {
     pub height: i32,
     /// How high it'll be where it has all it needs. 0 if that's just as usual.
     pub most: i32,
+}
+
+/// How likely a stump is to be gone after a `STEP` in which it was this warm, of as warm as trees need it.
+fn rots(warmth: f32) -> f32 {
+    1.0 - (-warmth * (STEP / DAY) as f32 / ROTS).exp()
 }
 
 /// How many `STEP`s there have been by then.
@@ -358,7 +367,7 @@ impl World {
         }
     }
 
-    /// Let a chunk's trees catch up with how long they could have been growing.
+    /// Let a chunk's trees catch up with how long they could have been growing, and its stumps rot.
     pub(crate) fn tend(&mut self, pos: ChunkPos) {
         let now = steps(self.time);
         // Where nothing ever was, it starts now.
@@ -368,11 +377,17 @@ impl World {
         }
         let mut springlike = Vec::new();
         let needs = TREE.at(self.ground_height(pos).as_ivec3());
+        let mut stumps: Vec<_> =
+            self.chunk(pos).filter(|_| from < now).into_iter().flat_map(|c| stumps_in(pos, c)).collect();
         for step in from + 1..=now {
             let soils = self.soils.get(&pos);
             let warmth = soils.map_or(0.0, |soils| soils.warmth((step - 1) as f64 * STEP, STEP, &needs));
             if warmth <= 0.0 {
                 continue;
+            }
+            let seed = self.step_seed(step) ^ 0x5707;
+            for p in stumps.extract_if(.., |p| place_hash01(seed, p.x, p.z) < rots(warmth)) {
+                self.set(p, self.left_without(p));
             }
             if warmth >= SPRINGLIKE {
                 springlike.push(step);
@@ -455,7 +470,7 @@ impl World {
     }
 
     /// What's random in a step of growing.
-    fn step_seed(&self, step: i64) -> u32 {
+    pub(crate) fn step_seed(&self, step: i64) -> u32 {
         self.seed() ^ (step as u32).wrapping_mul(0x9E37_79B1)
     }
 
@@ -743,6 +758,13 @@ mod tests {
                 assert!(heights.len() <= at(Stage::Full) + 3, "{species:?} {heights:?}");
             }
         }
+    }
+
+    #[test]
+    fn stumps_rot_within_a_summer_or_so_and_not_in_the_cold() {
+        let left = |days: f64| (1.0 - rots(1.0)).powf((days * DAY / STEP) as f32);
+        assert!((left(f64::from(ROTS)) - 1.0 / (1f32).exp()).abs() < 0.01 && left(13.0) < 0.15);
+        assert!(rots(0.0) == 0.0 && rots(0.5) < rots(1.0));
     }
 
     #[test]
