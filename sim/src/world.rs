@@ -572,9 +572,7 @@ impl World {
     fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
         self.land.add_made(pos, &mut made);
         // Whoever guessed what's here from the seed is told of what beavers did as of an edit.
-        if self.add_unmade(pos, &mut made.chunk) {
-            self.unsurveyed.insert(pos);
-        }
+        let is_other = self.add_unmade(pos, &mut made.chunk);
         self.add_trees(pos, &made);
         // Rivers go on as they do in those beside it.
         if self.land.shelf().is_some() {
@@ -582,8 +580,12 @@ impl World {
         }
         self.add_borders(pos, made.borders);
         self.currents.or_insert(pos, made.currents);
-        grass::sow(self.seed(), pos, &mut made.chunk);
-        self.chunks.add(pos, made.chunk);
+        if is_other {
+            self.unsurveyed.insert(pos);
+            grass::sow(self.seed(), pos, &mut made.chunk);
+            made.sown = Stored::Whole(Arc::new(made.chunk));
+        }
+        self.chunks.add(pos, made.sown);
     }
 
     /// A chunk from a save. It needn't be saved again.
