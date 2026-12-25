@@ -672,7 +672,7 @@ pub struct Animal {
     pub(crate) doing: Option<Doing>,
     /// Whether it kept still in the last tick, with nothing to fear, and how many ticks it has done nothing in since.
     #[serde(skip)]
-    chills: bool,
+    is_idle: bool,
     #[serde(skip)]
     skipped: u32,
     /// What it's about to eat, and where it was when it last made sure of that.
@@ -1068,7 +1068,7 @@ impl Animal {
             leaves: None,
             stamina: STAMINA,
             doing: None,
-            chills: false,
+            is_idle: false,
             skipped: 0,
             meal: None,
             checked_at: None,
@@ -1375,12 +1375,12 @@ impl Animal {
     }
 
     /// Whether it goes on doing nothing in this tick.
-    fn goes_on_chilling(&self, ticks: u32) -> bool {
-        self.chills && self.fear <= 0.0 && !is_turn(self.habit, ticks, LISTENS)
+    fn stays_idle(&self, ticks: u32) -> bool {
+        self.is_idle && self.fear <= 0.0 && !is_turn(self.habit, ticks, LISTENS)
     }
 
     /// Do nothing for a tick.
-    fn chill(&mut self) {
+    fn idle(&mut self) {
         self.skipped += 1;
         self.previous_pos = self.pos;
         self.since_hit += TICK;
@@ -1392,7 +1392,7 @@ impl Animal {
     }
 
     /// Whether it has something to do where it is for which it needn't move, and nothing goes on with it otherwise.
-    fn may_chill(&self) -> bool {
+    fn may_idle(&self) -> bool {
         let stays = matches!(self.doing, Some(Doing::Sleeps | Doing::EatsCrops | Doing::Eats | Doing::Strolls));
         stays
             && self.on_ground
@@ -1983,8 +1983,8 @@ impl Sim {
 
     /// The same, where beavers are `felling` these trees.
     pub(crate) fn tick_among(&mut self, animal: &mut Animal, threats: &[Creature], felling: &[IVec3]) {
-        if animal.goes_on_chilling(self.ticks) {
-            return animal.chill();
+        if animal.stays_idle(self.ticks) {
+            return animal.idle();
         }
         let was_up = animal.raids;
         animal.raids = Raid::next(was_up, None);
@@ -2028,8 +2028,8 @@ impl Sim {
         if animal.climb.is_none() {
             animal.step(&self.world, now.map_or(Vec3::ZERO, |n| n.1), animal.hops);
         }
-        animal.chills =
-            animal.may_chill() && before == (animal.pos, animal.velocity) && (animal.yaw - faced).abs() < 1e-3;
+        animal.is_idle =
+            animal.may_idle() && before == (animal.pos, animal.velocity) && (animal.yaw - faced).abs() < 1e-3;
         animal.skipped = 0;
     }
 
