@@ -379,10 +379,11 @@ impl Animal {
 
     /// Do nothing for a tick but wait for when it sings, flies or goes to its nest.
     fn sit_idly(&mut self, ticks: u32) {
+        // Those that are tired go to their nests too, or the eggs would get cold.
+        self.until_nest -= TICK;
         if !self.asleep {
             self.until_voice -= TICK;
             self.until_flight -= TICK;
-            self.until_nest -= TICK;
         }
         self.did_at = ticks;
         self.idle();
@@ -832,6 +833,15 @@ impl Sim {
 mod tests {
     use super::*;
     use crate::{Block, made};
+
+    #[test]
+    fn asleep_they_still_wait_no_longer_to_go_to_their_nests() {
+        let mut robin = Animal::at(Kind::Robin, Vec3::ZERO);
+        (robin.asleep, robin.until_nest, robin.until_voice) = (true, 1.0, 1.0);
+        (0..30).for_each(|tick| robin.sit_idly(tick));
+        assert!((robin.until_nest - 0.5).abs() < 1e-3, "{}", robin.until_nest);
+        assert_eq!(robin.until_voice, 1.0);
+    }
 
     #[test]
     fn one_is_aloft_when_the_ground_is_far_below_it() {
