@@ -88,6 +88,7 @@ pub mod made;
 mod meat;
 mod metal;
 pub mod methods;
+pub mod metrics;
 mod milk;
 mod mountains;
 mod names;
@@ -536,6 +537,7 @@ impl Sim {
 
     /// Advance by one `TICK`, in which everyone does what's in their `steps`.
     pub(crate) fn pass(&mut self) {
+        let mut lap = metrics::Lap::start();
         self.world.trim_log();
         self.late_noises = self.noises.split_off(self.heard.min(self.noises.len()));
         (self.noises, self.heard) = (Vec::new(), 0);
@@ -552,6 +554,7 @@ impl Sim {
             false => sim.lie_still(),
         });
         self.let_doze();
+        lap.end(&metrics::MOVING);
         let season = self.season();
         self.time += f64::from(TICK);
         self.world.time = self.time;
@@ -561,6 +564,7 @@ impl Sim {
         let weather = self.weather();
         self.world.pass_weather(&weather, &self.heat);
         self.world.settle_snow();
+        lap.end(&metrics::WEATHER);
         self.each_up(|sim| {
             sim.falling = if sim.player.on_ground { 0.0 } else { -sim.player.velocity.y };
             sim.take_steps();
@@ -580,11 +584,14 @@ impl Sim {
         self.strain_ice(&loads);
         self.each_up(Self::land);
         self.each_up(Self::hear_steps);
+        lap.end(&metrics::MOVING);
         self.stream();
+        lap.end(&metrics::STREAMING);
         if self.flows {
             let centers = self.centers();
             self.world.tick_water(&centers, self.ticks);
         }
+        lap.end(&metrics::WATER);
         self.drop_sticks();
         self.tick_trees();
         self.each_up(|sim| {
@@ -593,7 +600,9 @@ impl Sim {
             }
         });
         self.each(Self::tick_fishing);
+        lap.end(&metrics::HANDS);
         self.tick_animals();
+        lap.end(&metrics::ANIMALS);
         self.heard = self.noises.len();
         self.tick_bolts();
         self.tick_bees();
@@ -605,11 +614,13 @@ impl Sim {
         self.tick_driven();
         self.burn();
         self.tick_torches();
+        lap.end(&metrics::THINGS);
         if self.ticks.is_multiple_of(HEAT_TICKS) {
             self.tick_heat(HEAT_TICKS as f32 * TICK);
         } else {
             self.go_on_with_heat();
         }
+        lap.end(&metrics::HEAT);
         // After all that changes blocks.
         self.drop_broken();
         self.lose_beds();
