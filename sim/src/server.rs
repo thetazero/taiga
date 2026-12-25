@@ -396,13 +396,18 @@ impl Host {
     }
 }
 
+/// Whether a tick took longer than there is for one, so that the next is late.
+fn is_late(tick: Duration) -> bool {
+    tick.as_secs_f32() > TICK
+}
+
 /// How long some ticks took.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 pub struct Took {
     pub ticks: u32,
     pub total: Duration,
     pub longest: Duration,
-    /// How many took longer than a tick is, so that the next was late.
+    /// How many were late.
     pub late: u32,
 }
 
@@ -411,7 +416,7 @@ impl Took {
         self.ticks += 1;
         self.total += tick;
         self.longest = self.longest.max(tick);
-        self.late += u32::from(tick.as_secs_f32() > TICK);
+        self.late += u32::from(is_late(tick));
     }
 }
 
@@ -661,7 +666,7 @@ impl Server {
         self.tick();
         let took = start.elapsed();
         metrics::TICK.add(took);
-        metrics::LATE.add(u64::from(took > tick));
+        metrics::LATE.add(u64::from(is_late(took)));
         metrics::ANIMALS_NOW.set(self.sim.animals.all.len() as u64);
         metrics::CHUNKS_LOADED.set(self.sim.world.chunks.count() as u64);
         if let Some(tell) = self.tells_ticks {
