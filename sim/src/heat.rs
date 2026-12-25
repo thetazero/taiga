@@ -294,7 +294,10 @@ impl Heat {
         if self.unswept >= SWEEP {
             self.blocks.finish(world, weather);
         }
-        self.blocks.cover(world, &rooms, &open_fires, weather);
+        // A player notices those.
+        let fires = warm.iter().filter(|w| w.flame.is_some()).map(|w| w.pos);
+        let at_once: Vec<_> = heads.iter().copied().chain(fires).collect();
+        self.blocks.cover(world, &rooms, &open_fires, &at_once, weather);
         for room in &mut rooms {
             // The air that was already in a room keeps its temperature; the rest came from outside.
             let air = |&p: &IVec3| self.blocks.at(p).unwrap_or_else(|| world.unheated(weather, p));

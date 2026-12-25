@@ -190,11 +190,13 @@ struct Reading {
     /// The chunks around players, also those that may load soon, and how much was eaten in those that were looked at.
     around: Vec<ChunkPos>,
     shares: HashMap<ChunkPos, Eaten>,
+    /// How many of each are looked at in a tick.
+    each: [usize; 2],
 }
 
-/// How many chunks of loaded land are looked at in a tick, and then how many of those around players.
-const CHUNKS_READ: usize = 8;
-const SHARES: usize = 200;
+/// Over how many ticks loaded land is looked at, however much there is, and then what's around players. It has to be done long
+/// before the next step, and before anyone gets through `SOON`.
+const SPREAD: [usize; 2] = [240, 60];
 
 impl Populations {
     pub fn new(land: Arc<Land>) -> Self {
@@ -352,11 +354,10 @@ impl Populations {
         let near = |p: &Flat| chunk_of(*p).within(world.load_radius() + SOON);
         // Those who are together have the same around them.
         let around: HashSet<_> = players.0.iter().flat_map(near).collect();
-        self.reading = Some(Reading {
-            chunks: world.chunks.loaded().copied().collect(),
-            around: if self.regions.is_some() { around.into_iter().collect() } else { Vec::new() },
-            shares: HashMap::default(),
-        });
+        let around: Vec<_> = if self.regions.is_some() { around.into_iter().collect() } else { Vec::new() };
+        let chunks: Vec<_> = world.chunks.loaded().copied().collect();
+        let each = [chunks.len().div_ceil(SPREAD[0]), around.len().div_ceil(SPREAD[1])];
+        self.reading = Some(Reading { chunks, around, shares: HashMap::default(), each });
     }
 
     /// Go on with it for a tick, or until it's done, if `all`. Then this returns how much was eaten.
@@ -373,14 +374,14 @@ impl Populations {
             left.split_off(left.len().saturating_sub(most))
         };
         if !reading.chunks.is_empty() {
-            let chunks = some(&mut reading.chunks, CHUNKS_READ);
+            let chunks = some(&mut reading.chunks, reading.each[0]);
             self.read_chunks(&chunks, world, hives, searched);
             if reading.chunks.is_empty() {
                 self.regions.iter_mut().for_each(Regions::sum_up);
             }
         }
         if reading.chunks.is_empty() {
-            let around = some(&mut reading.around, SHARES);
+            let around = some(&mut reading.around, reading.each[1]);
             reading.shares.extend(self.shares(&around));
             if reading.around.is_empty() {
                 return Some(reading.shares);
@@ -856,6 +857,19 @@ mod tests {
         // Land is only read once nests were looked for.
         while sim.find_hives() {}
         sim.tick_numbers();
+    }
+
+    #[test]
+    fn looking_at_the_land_takes_as_long_however_much_there_is() {
+        for around in [1, 6] {
+            let mut sim = crate::made::sim(1, around);
+            let crowd = sim.whereabouts();
+            sim.populations.begin_reading(&sim.world, &crowd);
+            let is_done =
+                |sim: &mut Sim| sim.populations.read_on(&sim.world, &sim.hives, &sim.searched, false).is_some();
+            let ticks = (1..=1800).find(|_| is_done(&mut sim));
+            assert!(ticks.is_some_and(|ticks| ticks <= SPREAD.iter().sum::<usize>()), "{around}: {ticks:?}");
+        }
     }
 
     #[test]
