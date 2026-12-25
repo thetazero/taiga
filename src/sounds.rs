@@ -745,7 +745,7 @@ pub fn all() -> Vec<Sound> {
         Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Leap, Dip, Strike, Bite, Cut, Eat, Snap, Howl,
         Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
-    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Roar, WingBeat, ColdBreath, Hiss]);
+    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Roar, WingBeat, ColdBreath, Hiss, Chatter]);
     all.push(Seet);
     for (i, kind) in Kind::SONGBIRDS.into_iter().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -811,6 +811,7 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::WingBeat => dragon::wing_beat(random),
         Sound::ColdBreath => dragon::cold_breath(random),
         Sound::Hiss => spider::hiss(random),
+        Sound::Chatter => birds::chatter(random),
     };
     normalize(&mut out);
     out
@@ -866,6 +867,7 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::WingBeat => (0.6, 90.0),
         Sound::ColdBreath => (0.75, 70.0),
         Sound::Hiss => (0.6, 45.0),
+        Sound::Chatter => (0.45, 60.0),
     }
 }
 

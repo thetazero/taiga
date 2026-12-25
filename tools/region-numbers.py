@@ -96,7 +96,7 @@ KINDS = [
     dict(name="eagle", goes="Flies", kcal=7000, keeps=0.1, dies=0.02, grows=0.03, flows=4,
          starts=0.02,
          hunts={"perch": (0.45, 0.18), "salmon": (0.3, 0.1), "goose": (0.2, 0.05), "hare": (0.3, 0.2),
-                "grouse": (0.35, 0.11), "squirrel": (0.03, 0.1)}),
+                "grouse": (0.35, 0.11), "squirrel": (0.015, 0.1)}),
     dict(name="goose", goes="Flies", kcal=5000, keeps=0.5, dies=0.04, grows=0.05, flows=0,
          starts=86, supports=0.12,
          eats={"ShorePlants": 1}),

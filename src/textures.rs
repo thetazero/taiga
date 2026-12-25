@@ -233,6 +233,9 @@ layers! {
     SalamanderSkin,
     SpiderEggs,
     SpiderShell,
+    SquirrelFur,
+    /// The scales of a cone.
+    Cone,
     SpiderLeg,
     /// Of what's made of each wood but spruce: doors, windows, and what's darker than its planks, like posts and ladders.
     PineDoor,
@@ -421,6 +424,7 @@ pub fn layer(block: Block, up: i32) -> u16 {
         Block::Stump => Gnawed,
         Block::Web => Web,
         Block::SpiderEggs => SpiderEggs,
+        _ if block.cones().is_some() => Cone,
         Block::CaveFungus => CaveFungus,
         Block::DragonNest | Block::DragonNest1 => ThickIce,
         _ if block.is_nest() => Nest,
@@ -640,8 +644,8 @@ pub const STRAW: u16 = Straw as u16;
 pub const BLANKET: u16 = Blanket as u16;
 pub const LINEN: u16 = Linen as u16;
 
-/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; and of giant beetles and salamanders.
-pub const FUR: [u16; 23] = [
+/// Of hares, deer and wolves, pale and dark, and of rats, and their skin; of birds; of bears; of fish; of beavers; of owls and eagles, and their beaks; of songbirds; of pike and salmon; of giant beetles and salamanders; and of squirrels.
+pub const FUR: [u16; 24] = [
     HareFur as u16,
     DeerFur as u16,
     WolfFur as u16,
@@ -665,7 +669,10 @@ pub const FUR: [u16; 23] = [
     SalmonScales as u16,
     BeetleShell as u16,
     SalamanderSkin as u16,
+    SquirrelFur as u16,
 ];
+
+pub const CONE: u16 = Cone as u16;
 
 /// Of ice dragons: their backs, their bellies, their wings, their horns and claws, and their eyes.
 pub const DRAGON: [u16; 5] = [DragonScales as u16, DragonBelly as u16, DragonWing as u16, Horn as u16, Beak as u16];
@@ -1082,6 +1089,7 @@ const ICONS: &[(Item, [&str; 8])] = &[
         ["  6666  ", " 6    6 ", "5WWWWWW6", "57555566", " 755556 ", " 755556 ", "  55566 ", ""],
     ),
     (Item::Charcoal, ["", "    xX  ", "  xXXxx ", " xXxxXx ", " xxXxxxx", "xXxxXXx ", " xxxxx  ", ""]),
+    (Item::Cone, ["   BM   ", "  BMbM  ", "  MbMB  ", " BbMBbM ", " MBbMbB ", " bMBbMB ", "  bMbB  ", "   bb   "]),
     (Item::Coal, ["", "  xXX   ", " xXxxXx ", "xXxxxxXx", "xxxxXxxx", " xxXXxxx", "  xxxx  ", ""]),
     (Item::Wax, ["", "", "   ccc  ", "  cFFFt ", " cFFFFt ", " FFFFtt ", " tttttt ", ""]),
     (
@@ -2337,6 +2345,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         EagleFeathers => rough([84, 64, 46], 0.3),
         Beak => rough([226, 172, 52], 0.06),
         Rust => rough([156, 84, 50], 0.1),
+        SquirrelFur => rough([168, 82, 38], 0.14),
+        // Scales in rows, each darker below.
+        Cone => rough(if (y + x / 4 % 2 * 2) % 4 == 3 { [70, 44, 28] } else { [142, 94, 56] }, 0.12),
         Yellow => rough([214, 186, 58], 0.08),
         Olive => rough([112, 116, 58], 0.16),
         BearFur => rough([84, 58, 40], 0.16),

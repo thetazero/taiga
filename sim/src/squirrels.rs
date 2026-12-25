@@ -34,6 +34,9 @@ const GRABS: f32 = 1.3;
 /// How long it stays afraid after it noticed someone, in seconds, and between its scolding.
 const AFRAID: f32 = 6.0;
 const SCOLDS: (f32, f32) = (2.5, 6.0);
+/// From its tree, it sees whoever is this near, in blocks, also if they're quiet, until it's used to them, in seconds.
+const SEES: f32 = 9.0;
+const USED_TO: f32 = 40.0;
 /// How far around the trunk it peeks at whom it scolds, in radians from the far side.
 const PEEKS: f32 = 1.3;
 /// How many seconds it stays up when nothing scares it, and is on the ground before it goes up again.
@@ -61,6 +64,8 @@ pub(crate) struct Climb {
     stays: f32,
     /// How many seconds it goes on peeking.
     peeks: f32,
+    /// For how many more seconds it minds whoever it sees from there.
+    minds: f32,
 }
 
 /// Where its middle is on a trunk, from the middle of that, and which way is away from it there. `half` is half as wide as
@@ -116,7 +121,7 @@ impl Climb {
         let logs = tree.trunk().take_while(|p| world.at(*p).is_some_and(Block::is_log)).count() as i32;
         let side = far_side(from, paths::center(foot)).unwrap_or(0.0);
         let up = random.between(UP.0, UP.1).min(logs as f32 - 1.0);
-        Self { foot, logs, side, up, stays: random.between(STAYS.0, STAYS.1), peeks: 0.0 }
+        Self { foot, logs, side, up, stays: random.between(STAYS.0, STAYS.1), peeks: 0.0, minds: USED_TO }
     }
 
     /// The middle of the trunk, at some height over its lowest log.
@@ -173,7 +178,7 @@ impl Animal {
     fn climb_to(&mut self, world: &World, climb: &mut Climb, side: f32, up: f32, speed: f32) -> bool {
         self.previous_pos = self.pos;
         self.since_hit += TICK;
-        (self.airborne, self.route) = (0.0, None);
+        (self.airborne, self.on_ground, self.route) = (0.0, false, None);
         let now = self.middle();
         let height = now.y - climb.foot.y as f32;
         let log = climb.foot.with_y(now.y.floor() as i32);
@@ -232,17 +237,19 @@ impl Sim {
             squirrel.asleep = false;
         }
         if let Some(climb) = squirrel.climb.take() {
-            return self.tick_on_trunk(squirrel, climb);
+            return self.tick_on_trunk(squirrel, climb, threats);
         }
         squirrel.until_errand -= TICK;
         // It may have been loaded in a tree.
+        let below = (squirrel.pos + Vec3::NEG_Y).floor().as_ivec3();
         if !squirrel.on_ground
+            && !self.world.stops_birds(below)
             && let Some(tree) = self.world.climbable(squirrel.pos, 1).first()
             && self.grab(squirrel, tree)
         {
             return;
         }
-        if squirrel.is_young() || squirrel.is_in_the_air() {
+        if squirrel.is_young() || !squirrel.on_ground {
             return self.tick_prey(squirrel, threats);
         }
         let season = self.season();
@@ -305,9 +312,16 @@ impl Sim {
     }
 
     /// It's on a trunk: it hides behind it, scolds, sleeps, or takes a cone, and gets down again.
-    fn tick_on_trunk(&mut self, squirrel: &mut Animal, mut climb: Climb) {
+    fn tick_on_trunk(&mut self, squirrel: &mut Animal, mut climb: Climb, threats: &[Creature]) {
         let tired = squirrel.is_tired(self.hour());
         squirrel.fear -= TICK;
+        if squirrel.fear > 0.0
+            && climb.minds > 0.0
+            && let Some(seen) = squirrel.nearest(threats, |c| c.pos.distance(squirrel.pos) < SEES)
+        {
+            climb.minds -= TICK;
+            (squirrel.fear, squirrel.flees_from) = (squirrel.fear.max(1.0), seen.pos);
+        }
         let afraid = squirrel.fear > 0.0;
         let (mut side, mut up, mut speed) = (climb.side, climb.up, CLIMBS_CALMLY);
         if afraid {
@@ -443,6 +457,8 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::climate::{YEAR, season};
+    use crate::{DAY, Input, made};
 
     #[test]
     fn it_stays_on_the_bark_all_around() {
@@ -484,5 +500,49 @@ mod tests {
         assert!(hoards(Season::Autumn, 0.9) && !hoards(Season::Autumn, 0.3) && !hoards(Season::Spring, 0.9));
         assert!(eats_hoard(Season::Winter, 0.3) && !eats_hoard(Season::Winter, 0.99));
         assert!(!eats_hoard(Season::Autumn, 0.3));
+    }
+
+    #[test]
+    fn one_hides_behind_a_trunk_and_hoards_cones_once_it_is_calm() {
+        let mut sim = made::sim(1, 3);
+        // At noon in autumn.
+        let noon = |day: &i32| (f64::from(*day) + 0.5) * DAY;
+        sim.time = (0..(YEAR / DAY) as i32).map(|day| noon(&day)).find(|t| season(*t) == Season::Autumn).unwrap();
+        sim.animals.spawning = false;
+        while !sim.world.is_settled() {
+            sim.tick(&Input::default());
+        }
+        let trees = sim.world.climbable(sim.player.pos, 40);
+        let has_room = |t: &&Tree| bears_cones(t) && t.trunk().count() > 7 && sim.world.new_hoard(t).is_some();
+        let tree = *trees.iter().find(has_room).unwrap();
+        let trunk = paths::center(tree.foot());
+        let at = paths::center(sim.world.new_hoard(&tree).unwrap());
+        let mut squirrel = Animal::at(Kind::Squirrel, at);
+        (squirrel.food, squirrel.until_errand) = (0.95, 1e6);
+        sim.animals.all = vec![squirrel];
+        // Someone walks up to it, first from one side and then from the other.
+        let walks = Input { walk: glam::Vec2::Y, ..Input::default() };
+        let mut scolded = false;
+        for from in [Vec3::X, Vec3::NEG_X] {
+            for _ in 0..(6.0 / TICK) as u32 {
+                (sim.player.pos, sim.player.velocity) = (trunk + from * 4.0, Vec3::ZERO);
+                sim.tick(&walks);
+                scolded |= sim.audible().any(|n| n.sound == Sound::Chatter);
+            }
+            let squirrel = &sim.animals.all[0];
+            assert!(squirrel.is_on_trunk() && squirrel.pos.y > trunk.y + 2.0, "{}", squirrel.pos);
+            let climb = squirrel.climb.as_ref().unwrap();
+            assert!(heading::ahead(climb.side).dot(from) < 0.4, "it's on the other side: {}", climb.side);
+        }
+        assert!(scolded);
+        // They leave, and it takes a cone down with it.
+        let mut carried = false;
+        let hoarded = (0..(60.0 / TICK) as u32).any(|_| {
+            sim.player.pos = trunk + Vec3::X * 40.0;
+            sim.tick(&Input::default());
+            carried |= sim.animals.all[0].carries.is_some();
+            !sim.world.hoards_near(trunk, |_| true).is_empty()
+        });
+        assert!(carried && hoarded, "carried: {carried}, at {}", sim.animals.all[0].pos);
     }
 }

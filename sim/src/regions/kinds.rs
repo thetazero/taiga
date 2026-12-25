@@ -220,7 +220,7 @@ pub static KINDS: [Kind; 24] = [
         flows: 1.5, starts: 0.76 },
     Kind { name: "owl", goes: Goes::Flies, kcal: 1400.0, keeps: 0.08, dies: 0.04, grows: 0.05, eats: &[], hunts: &[(RAT, 11.0), (CHIPMUNK, 2.4), (HARE, 0.071), (GROUSE, 0.38), (JAY, 2.1), (GREAT_TIT, 2.9), (WARBLER, 2.9), (CHAFFINCH, 2.9), (ROBIN, 2.9)],
         flows: 12.0, starts: 0.0085 },
-    Kind { name: "eagle", goes: Goes::Flies, kcal: 7000.0, keeps: 0.1, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(PERCH, 3.9), (SALMON, 0.58), (GOOSE, 1.2), (HARE, 0.64), (GROUSE, 4.9), (SQUIRREL, 0.92)],
+    Kind { name: "eagle", goes: Goes::Flies, kcal: 7000.0, keeps: 0.1, dies: 0.02, grows: 0.03, eats: &[], hunts: &[(PERCH, 3.9), (SALMON, 0.58), (GOOSE, 1.2), (HARE, 0.64), (GROUSE, 4.9), (SQUIRREL, 0.46)],
         flows: 4.0, starts: 0.02 },
     Kind { name: "goose", goes: Goes::Flies, kcal: 5000.0, keeps: 0.5, dies: 0.04, grows: 0.05, eats: &[(Food::ShorePlants, 1.1)], hunts: &[],
         flows: 0.0, starts: 86.0 },

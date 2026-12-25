@@ -531,7 +531,7 @@ fn add_block(mesh: &mut Mesh, blocks: &Padded, chunk: ChunkPos, p: IVec3, block:
         }
         return;
     }
-    if block == Block::SpiderEggs {
+    if block == Block::SpiderEggs || block.cones().is_some() {
         return add_parts(mesh, blocks, origin, p, block, buried > 0);
     }
     if block == Block::Web {

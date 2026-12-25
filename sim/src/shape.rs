@@ -145,6 +145,7 @@ pub fn parts(block: Block, at: IVec3, next: impl Fn(IVec3) -> Block) -> Vec<Part
             vec![Part::new(Vec3::new(0.01, 0.0, 0.01), Vec3::splat(0.99))]
         }
         Block::SpiderEggs => spider_eggs(at),
+        _ if let Some(count) = block.cones() => cones(count, at),
         Block::Web => vec![Part::new(Vec3::ZERO, Vec3::ONE)],
         _ if block.torch().is_some() => block.torch().into_iter().map(torch).collect(),
         _ if block.is_campfire() => campfire(at),
@@ -445,6 +446,21 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
 }
 
+/// Cones that a squirrel hoarded: some stand next to each other, not the same everywhere, and the last lies on top.
+fn cones(count: u8, at: IVec3) -> Vec<Part> {
+    let random = |salt: u32| place_hash01(0xC04E ^ salt << 8, at.x, at.z);
+    let places = [(0.36, 0.0, 0.38), (0.62, 0.0, 0.42), (0.47, 0.0, 0.64), (0.49, 0.2, 0.47)];
+    let cone = |(i, (x, y, z)): (usize, (f32, f32, f32))| {
+        let (size, at) = (0.85 + 0.3 * random(i as u32), Vec3::new(x, y, z));
+        // How wide it is, from bottom to tip.
+        [(0.08, 0.0, 0.06), (0.115, 0.02, 0.19), (0.085, 0.17, 0.28), (0.045, 0.26, 0.34)].map(|(half, from, to)| {
+            let wide = Vec3::new(half, 0.0, half);
+            Part::new(at + (Vec3::Y * from - wide) * size, at + (Vec3::Y * to + wide) * size)
+        })
+    };
+    places.into_iter().enumerate().take(count.into()).flat_map(cone).collect()
+}
+
 /// All around it.
 fn torch(torch: Torch) -> Part {
     let (foot, turn) = torch_pose(torch);
@@ -490,10 +506,6 @@ fn plant(block: Block, at: IVec3, above: Block) -> Part {
         },
         Block::Mushroom => (6.0, 10.0),
         Block::CaveFungus => (8.0, 12.0),
-        Block::Cones1 => (3.0, 5.0),
-        Block::Cones2 => (6.0, 5.0),
-        Block::Cones3 => (6.0, 9.0),
-        Block::Cones4 => (8.0, 9.0),
         Block::Shrub => (8.0, 6.0),
         Block::Sedge => (7.0, 12.0),
         Block::TallGrass1 => (6.0, 5.0),

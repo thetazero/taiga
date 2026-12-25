@@ -52,8 +52,11 @@ def table_at_end(before, after):
     print(f"In the whole world on day {days.pop()}\n")
     print("| | Before | After | Change |" + "".join(f" Change, run {i} |" for i in range(2, len(runs) + 1)))
     print("|---|---|---|---|" + "---|" * (len(runs) - 1))
-    for name, count in runs[0][0][0].items():
-        changes = (f" {a[name] / b[name] - 1:+.0%} |" if b[name] else " |" for (b, _), (a, _) in runs)
+    # Those that are new, too.
+    names = runs[0][0][0] | runs[0][1][0]
+    for name in names:
+        count = runs[0][0][0].get(name, 0)
+        changes = (f" {a[name] / b[name] - 1:+.0%} |" if b.get(name) else " |" for (b, _), (a, _) in runs)
         print(f"| {name.capitalize()} | {count:,.0f} | {runs[0][1][0][name]:,.0f} |{''.join(changes)}")
 
 
