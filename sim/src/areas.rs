@@ -1,5 +1,5 @@
 //! What parts of deep caves are like. Each stretch of them has a character of its own: some came down, and are full of rocks;
-//! some are narrow clefts; fungi cover others; and where the ground never thaws, some are full of ice. Most are just rock.
+//! some are narrow clefts; others are muddy; and where the ground never thaws, some are full of ice. Most are just rock.
 
 use crate::climate::latitude_warmth;
 use crate::noise::{mix, noise_over, place_hash01, smoothstep};
@@ -9,10 +9,10 @@ use std::f32::consts::PI;
 /// About how wide one is, in blocks, and how far its edges are from where they'd be if they were straight.
 const WIDE: i32 = 64;
 const RAGGED: f32 = 9.0;
-/// How many of them are fallen, clefts, or full of fungi.
+/// How many of them are fallen, clefts, or muddy.
 const FALLEN: f32 = 0.2;
 const CLEFTS: f32 = 0.2;
-const FUNGI: f32 = 0.16;
+const MUDDY: f32 = 0.16;
 /// How many are full of ice where the ground only just never thaws, and in the far north. `COLD` is how much warmer than
 /// where the player starts that is, in degrees.
 const ICE: [f32; 2] = [0.1, 0.4];
@@ -31,7 +31,7 @@ pub enum Area {
     Plain,
     Fallen,
     Clefts,
-    Fungi,
+    Muddy,
     Ice,
 }
 
@@ -58,7 +58,7 @@ pub fn at(seed: u32, x: i32, z: i32) -> Area {
         r if r < ice => Area::Ice,
         r if r < ice + FALLEN => Area::Fallen,
         r if r < ice + FALLEN + CLEFTS => Area::Clefts,
-        r if r < ice + FALLEN + CLEFTS + FUNGI => Area::Fungi,
+        r if r < ice + FALLEN + CLEFTS + MUDDY => Area::Muddy,
         _ => Area::Plain,
     }
 }
@@ -115,7 +115,7 @@ fn cleft(seed: u32, middle: Vec2) -> Vec2 {
 mod tests {
     use super::*;
 
-    const ALL: [Area; 5] = [Area::Plain, Area::Fallen, Area::Clefts, Area::Fungi, Area::Ice];
+    const ALL: [Area; 5] = [Area::Plain, Area::Fallen, Area::Clefts, Area::Muddy, Area::Ice];
 
     fn shares(z: i32) -> [f32; 5] {
         let columns = (0..120).flat_map(|i| (0..20).map(move |j| (i * 97, z + j * 41)));

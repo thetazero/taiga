@@ -283,9 +283,25 @@ impl Client {
     /// Have a server run a world here, and play it. Waits until it's there. `player` is who to be there, so that
     /// they find their things again, wherever the world is run.
     pub fn start(start: Start, load_radius: i32, player: PlayerId) -> Result<Self, String> {
-        let link = server::start(start, load_radius, player)?;
+        Self::start_telling(start, load_radius, player, |_| true)
+    }
+
+    /// The same. `tell` is told how far it is with loading, of 100, and returns whether to go on.
+    pub fn start_telling(
+        start: Start,
+        load_radius: i32,
+        player: PlayerId,
+        mut tell: impl FnMut(u8) -> bool,
+    ) -> Result<Self, String> {
+        // The land around the player comes last. It's quick, and doesn't start over.
+        let mut most = 0;
+        let mut tell = |part: u8| {
+            most = most.max(part);
+            tell(most)
+        };
+        let link = server::start(start, load_radius, player, &mut tell)?;
         let mut client = Self::of(link, load_radius)?;
-        client.wait(|_| true)?;
+        client.wait(tell)?;
         Ok(client)
     }
 
@@ -313,7 +329,7 @@ impl Client {
     fn wait(&mut self, mut tell: impl FnMut(u8) -> bool) -> Result<(), String> {
         while let Some(part) = self.loading {
             if !tell(part) {
-                return Err("they didn't wait".into());
+                return Err(server::GIVEN_UP.into());
             }
             self.load();
             let news = self.link.wait().ok_or(LOST)?;
@@ -1050,6 +1066,17 @@ mod tests {
         assert!(loaded.time >= time && loaded.waypoints == [Waypoint::new(IVec2::new(3, 4))]);
         drop(loaded);
         assert!(Client::start(Start::Load(folder.join("none.txt")), 2, UNNAMED).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_new_world_that_nobody_waits_for_leaves_nothing_behind() {
+        let folder = std::env::temp_dir().join(format!("taiga-given-up-{}", std::process::id()));
+        let file = crate::worlds::unused(&folder);
+        let start = Start::New(file, 1, Rules::default());
+        // One as big as those that are played, so it's set up with its animals.
+        assert!(Client::start_telling(start, crate::LOAD_RADIUS, UNNAMED, |_| false).is_err());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

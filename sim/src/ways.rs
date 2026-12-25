@@ -13,14 +13,16 @@
 
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkManager, Stored};
+use crate::dark;
 use crate::fish::DEPTH;
-use crate::hash::HashMap;
-use crate::overview::{overview, share};
-use crate::rivers::{Deep, Meanwhile};
+use crate::hash::{HashMap, HashSet};
+use crate::overview::{Progress, share};
+use crate::regions::caves::Holes;
+use crate::rivers::Deep;
 use crate::save::{SavedEdge, SavedWaters};
 use crate::store::Shelf;
 use crate::torus::AROUND;
-use crate::{Block, Land};
+use crate::{Block, Land, torus};
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -30,6 +32,9 @@ use std::sync::atomic::AtomicBool;
 pub const CHUNKS: i32 = AROUND / SIZE;
 /// How wide the squares are that it's guessed for, in chunks.
 const SQUARE: i32 = 4;
+/// How much of that is done once big lakes and the ocean are known, and once their shores are, about.
+const DEEP: f32 = 0.02;
+const SHORES: f32 = 0.05;
 const _: () = assert!(CHUNKS / 2 % SQUARE == 0);
 
 /// How many blocks high a fall is at most that fish get over. Nearly all of those that rivers are generated with are lower.
@@ -283,18 +288,12 @@ impl Ways {
         }
     }
 
-    /// As far as it can be told without generating anything.
-    pub fn guess(land: &Land) -> Self {
-        Self::guess_and(land, &|_| ())
-    }
-
-    /// The same. `meanwhile` is as for `Terrain::also_deep`.
-    pub(crate) fn guess_and(land: &Land, meanwhile: &Meanwhile) -> Self {
+    /// As far as it can be told without generating anything. `progress` is as for `rivers::all_deep`.
+    pub fn guess(land: &Land, (progress, to): (&Progress, f32)) -> Option<Self> {
         let mut ways = Self::all_land();
         let squares = CHUNKS / SQUARE;
         let look = |p: IVec2| land.seems_deep(p.x, p.y);
-        let never = AtomicBool::new(false);
-        let deep = overview((squares as usize, squares as usize), &never, look).expect("it isn't cancelled");
+        let deep = progress.overview(to * DEEP, (squares as usize, squares as usize), look)?;
         let is_deep = |x: i32, z: i32| deep[(z.rem_euclid(squares) * squares + x.rem_euclid(squares)) as usize];
         let corner = |i: i32| i * SQUARE - CHUNKS / 2;
         let chunks = |x: i32, z: i32| {
@@ -307,17 +306,17 @@ impl Ways {
             .for_each(|(x, z)| chunks(x, z).for_each(|pos| ways.set(pos, false, true)));
         // Along shores, each chunk is looked at.
         let shores: Vec<_> = all().filter(|&(x, z)| is_shore(x, z)).flat_map(|(x, z)| chunks(x, z)).collect();
-        let wet = share(shores.len(), &never, |i| {
+        let wet = progress.share(to * SHORES, shores.len(), |i| {
             // The middles of its quarters.
             let [near, far] = [SIZE / 4, SIZE * 3 / 4];
             let spots = [(near, near), (near, far), (far, near), (far, far)];
             spots.iter().filter(|(x, z)| look(IVec2::new(shores[i].x * SIZE + x, shores[i].z * SIZE + z))).count()
         });
-        for (pos, wet) in shores.iter().zip(wet.expect("it isn't cancelled")) {
+        for (pos, wet) in shores.iter().zip(wet?) {
             ways.set(*pos, wet < 4, wet > 0);
         }
-        land.also_deep(meanwhile).iter().for_each(|deep| ways.add(deep));
-        ways
+        land.also_deep((progress, to))?.iter().for_each(|deep| ways.add(deep));
+        Some(ways)
     }
 
     /// Rivers and ponds.
@@ -532,12 +531,57 @@ impl Ways {
     }
 }
 
+fn next_to(pos: ChunkPos, x: i32, z: i32) -> ChunkPos {
+    torus::wrap_chunk(ChunkPos::new(pos.x + x, pos.z + z))
+}
+
 /// The chunks there are in a world: those in memory, and the file that has the rest.
 pub(crate) struct Seen(HashMap<ChunkPos, Stored>, Option<Arc<Shelf>>);
 
 impl Seen {
     pub fn of(chunks: &ChunkManager) -> Self {
         Self(chunks.share_all(), chunks.shelf().cloned())
+    }
+
+    /// The same for what's dark in them. Only for those that are all around known, as light comes in from beside.
+    pub fn change_holes(&self, seed: u32, holes: &mut Holes) {
+        let known: HashSet<ChunkPos> = self.0.keys().copied().chain(self.saved()).collect();
+        let around = |pos: ChunkPos| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| next_to(pos, x, z)));
+        // Those near each other go together, as each needs those beside it. Only a few are ever in memory.
+        let mut squares: HashMap<(i32, i32), Vec<ChunkPos>> = HashMap::default();
+        for pos in known.iter().filter(|pos| around(**pos).all(|pos| known.contains(&pos))) {
+            squares.entry((pos.x.div_euclid(SQUARE), pos.z.div_euclid(SQUARE))).or_default().push(*pos);
+        }
+        let squares: Vec<_> = squares.into_values().collect();
+        let look = |i: usize| {
+            let mut chunks: HashMap<ChunkPos, Option<Arc<Chunk>>> = HashMap::default();
+            let mut found = Vec::new();
+            for &pos in &squares[i] {
+                // Most have nothing under a roof, so what's around them isn't needed.
+                let here = chunks.entry(pos).or_insert_with(|| self.chunk(pos));
+                if here.as_ref().is_some_and(|chunk| dark::has_roofed(chunk)) {
+                    around(pos).for_each(|pos| _ = chunks.entry(pos).or_insert_with(|| self.chunk(pos)));
+                }
+                let get = |x: i32, z: i32| chunks.get(&next_to(pos, x, z))?.as_deref();
+                found.push((pos, dark::holes_in(seed, pos, get)));
+            }
+            found
+        };
+        let found = share(squares.len(), &AtomicBool::new(false), look).expect("nobody cancels it");
+        found.into_iter().flatten().for_each(|(pos, found)| holes.set(pos, &found));
+    }
+
+    /// The chunks in the file.
+    fn saved(&self) -> Vec<ChunkPos> {
+        let Some(shelf) = &self.1 else { return Vec::new() };
+        shelf.places().unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn chunk(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        if let Some(chunk) = self.0.get(&pos) {
+            return Some(chunk.chunk());
+        }
+        self.1.as_ref()?.blocks(pos).unwrap_or_else(|error| panic!("{error}")).map(Arc::new)
     }
 
     /// Have the ways be as they are with those. Between them and others, it's still a guess. It starts threads of its own.

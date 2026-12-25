@@ -2,6 +2,7 @@
 //! This is what the land is like at a place, by the seed. Chunks are made from that in `chunk_manager::generator`.
 
 use crate::boulders;
+use crate::caves;
 use crate::chunk::HEIGHT;
 use crate::climate::latitude;
 use crate::coal;
@@ -626,6 +627,12 @@ fn glimpse_height(seed: u32, x: i32, z: i32, shore: &Shore) -> f32 {
     seabed(height, sunk(fz)).clamp(8.0, HEIGHT as f32 - 24.0)
 }
 
+/// The same, as in `glimpse`.
+pub(crate) fn rough_height(seed: u32, x: i32, z: i32) -> f32 {
+    let (x, z) = (wrap(x), wrap(z));
+    glimpse_height(seed, x, z, &Shore::new(seed, x as f32, z as f32))
+}
+
 /// Much faster than finding out what's really there, because it leaves out rivers and ponds: those take working out
 /// where all the water around comes from.
 pub fn glimpse(seed: u32, x: i32, z: i32) -> Glimpse {
@@ -949,6 +956,9 @@ fn tree_here(seed: u32, cell_x: i32, cell_z: i32) -> Option<Tree> {
     if chance > 0.95 {
         return None;
     }
+    if caves::opens_at(seed, x, z) {
+        return None;
+    }
     let y = ground(seed, x, z);
     if (y - WATER_LEVEL) as f32 + lift(seed, x, z) > TREE_LINE - 5.0 || boulders::at(seed, x, z).is_some() {
         return None;
@@ -1214,7 +1224,7 @@ pub(crate) fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVe
     let lies = |&IVec3 { x, z, .. }: &IVec3| {
         let (top, block) = top(seed, x, z);
         let soft = block.earth().is_some();
-        top == y && soft && !by_water(seed, x, z)
+        top == y && soft && !by_water(seed, x, z) && !caves::opens_at(seed, x, z)
     };
     let blocked = |&IVec3 { x, z, .. }: &IVec3| {
         tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)).is_some_and(|t| t.is_at(x, z))

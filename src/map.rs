@@ -15,6 +15,7 @@ use taiga_sim::cover::Cover;
 use taiga_sim::generate::{self, Glimpse, TREE_CELL, WATER_LEVEL};
 use taiga_sim::geothermal;
 use taiga_sim::land::Afar;
+use taiga_sim::overview::Progress;
 use taiga_sim::torus::{AROUND, closest, wrap_cell};
 use taiga_sim::ways::{CHUNKS, Ways};
 use taiga_sim::{
@@ -912,7 +913,7 @@ pub fn draw_ways(land: &Land, width: usize) -> Vec<[u8; 4]> {
     ];
     /// In chunks.
     const SMALL: usize = 64;
-    let ways = Ways::guess(land);
+    let ways = Ways::guess(land, (&Progress::default(), 1.0)).expect("nobody cancels it");
     let lands = ways.lands();
     let mut sizes = vec![0; lands.iter().max().map_or(0, |last| *last as usize) + 1];
     lands.iter().for_each(|id| sizes[*id as usize] += 1);

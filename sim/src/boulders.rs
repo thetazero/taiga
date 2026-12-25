@@ -1,5 +1,6 @@
 //! Lone boulders that ice once carried here and left behind, from ones to step over to ones as big as a house.
 
+use crate::caves;
 use crate::generate;
 use crate::noise::{noise_over, place_hash, place_hash01, smoothstep};
 use crate::torus::{AROUND, wrap};
@@ -89,6 +90,10 @@ pub(crate) fn at(seed: u32, x: i32, z: i32) -> Option<[i32; 2]> {
     let Vec2 { x: mx, y: mz } = boulder.middle;
     let many = smoothstep(-0.3, 0.4, noise_over(seed ^ 0xB020, mx, mz, 600.0));
     if chance > CHANCE[0] + (CHANCE[1] - CHANCE[0]) * many {
+        return None;
+    }
+    // All of it would be, not only what's over the hole.
+    if caves::opens_near(seed, mx.floor() as i32, mz.floor() as i32, boulder.size) {
         return None;
     }
     let base = generate::boulder_lies(seed, mx.floor() as i32, mz.floor() as i32, boulder.size)?;
