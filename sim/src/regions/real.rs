@@ -95,6 +95,12 @@ pub fn biggest_prey(kind: Kind) -> f32 {
     hunts.iter().map(|(prey, _)| KINDS[*prey].kcal).fold(0.0, f32::max)
 }
 
+/// How many more of a kind there are in a day at most, for each there is.
+#[cfg(test)]
+pub(crate) fn grows_at_most(kind: Kind) -> f32 {
+    number(kind).map_or(0.0, |k| KINDS[k].grows)
+}
+
 /// How many kcal one of a kind needs in a day.
 pub fn needs(kind: Kind) -> f32 {
     let of = |k: usize| KINDS[k].dies * KINDS[k].kcal / KINDS[k].keeps;

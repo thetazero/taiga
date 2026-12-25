@@ -36,20 +36,32 @@ pub struct Life {
     pub tame: bool,
     /// How much milk it has to give, of the most it can: see `milk`.
     pub milk: f32,
+    /// How many days ago it last had young, or if it never did, since when it could have been that.
+    pub rested: f32,
 }
 
 impl Default for Life {
     fn default() -> Self {
-        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0 }
+        Self { age: GROWN, id: 0, mother: 0, tame: false, milk: 0.0, rested: 0.0 }
     }
 }
 
 impl Life {
-    /// Of a grown animal that turned up here. They aren't all the same age.
+    /// Of a grown animal that turned up here. They aren't all the same age, and don't all have young at once.
     pub(crate) fn grown(kind: Kind, at: Flat) -> Self {
         let share = at.luck(0xA6E);
         let age = GROWN + (kind.species().lives * YEAR_DAYS - GROWN) * 0.6 * share;
-        Self { age, ..Self::default() }
+        Self { age, rested: Self::rested(kind, at), ..Self::default() }
+    }
+
+    /// How long ago one had young of which that isn't known. It's not the same for all, or they'd all have some at once.
+    pub(crate) fn rested(kind: Kind, at: Flat) -> f32 {
+        at.luck(0x4E57) * kind.species().young.every
+    }
+
+    /// Of one that was just born, or hatched.
+    pub(crate) fn born(mother: u32, tame: bool) -> Self {
+        Self { age: 0.0, mother, tame, ..Self::default() }
     }
 
     pub fn is_young(&self) -> bool {
@@ -95,6 +107,19 @@ impl Life {
 }
 
 impl Animal {
+    /// Whether it has young now, or lays an egg: if it's fat enough, and hasn't had any for a while.
+    pub(crate) fn may_have_young(&self) -> bool {
+        let young = &self.kind.species().young;
+        let is_ready = self.food >= young.fat && self.life.rested >= young.every;
+        is_ready && self.life.may_breed(self.kind) && !self.hibernating && !self.is_dead()
+    }
+
+    /// It just had one.
+    pub(crate) fn had_young(&mut self) {
+        self.food = (self.food - self.kind.species().young.costs).max(0.0);
+        self.life.rested = 0.0;
+    }
+
     pub fn is_young(&self) -> bool {
         self.life.is_young()
     }
@@ -162,7 +187,55 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::regions::real::grows_at_most;
     use crate::{Block, made};
+
+    #[test]
+    fn the_fat_have_young_once_they_have_rested() {
+        let every = Kind::Hare.species().young.every;
+        for (food, rested, age, hibernating, has) in [
+            (0.7, every, GROWN, false, true),
+            (0.69, every, GROWN, false, false),
+            (0.7, every - 0.01, GROWN, false, false),
+            (0.7, every, GROWN - 0.01, false, false),
+            (0.7, every, GROWN, true, false),
+        ] {
+            let mut hare = Animal::at(Kind::Hare, Vec3::ZERO);
+            (hare.food, hare.hibernating, hare.life) = (food, hibernating, Life { age, rested, ..Life::default() });
+            assert_eq!(hare.may_have_young(), has, "{food} {rested} {age} {hibernating}");
+            if has {
+                hare.had_young();
+                assert!((hare.food - 0.35).abs() < 1e-6 && hare.life.rested == 0.0);
+            }
+        }
+    }
+
+    #[test]
+    fn those_that_turn_up_do_not_all_have_young_at_once() {
+        for kind in [Kind::Hare, Kind::Deer] {
+            let every = kind.species().young.every;
+            let rested: Vec<_> = (0..1000).map(|i| Life::grown(kind, Flat::new(i as f32 * 7.0, 3.0)).rested).collect();
+            assert!(rested.iter().all(|r| (0.0..every).contains(r)), "{kind:?}");
+            let soon = rested.iter().filter(|r| **r > 0.9 * every).count();
+            assert!((60..140).contains(&soon), "{kind:?}: {soon}");
+        }
+    }
+
+    /// How many times as many there are after a year, if all had enough to eat: near players, where those that were born
+    /// then don't have young yet, and as numbers.
+    #[test]
+    fn a_year_makes_about_as_many_near_players_as_far_away() {
+        // Perch would need more than one a day, and they can't eat that much. Dragons are no numbers.
+        let kinds = Kind::ALL.into_iter().filter(|k| k.multiplies() && !matches!(k, Kind::Perch | Kind::IceDragon));
+        for kind in kinds {
+            let every = kind.species().young.every;
+            let born = (0..).map(|i| (i as f32 + 0.5) * every).take_while(|day| *day < YEAR_DAYS);
+            let near: f32 =
+                1.0 + born.map(|day| kind.counts(&Life { age: YEAR_DAYS - day, ..Life::default() })).sum::<f32>();
+            let far = (grows_at_most(kind) * YEAR_DAYS).exp();
+            assert!((0.8..1.25).contains(&(near / far)), "{kind:?}: {near} near, {far} far");
+        }
+    }
 
     #[test]
     fn chicks_wait_under_a_mother_who_is_in_a_tree() {

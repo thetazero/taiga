@@ -312,11 +312,6 @@ impl Populations {
         }
     }
 
-    /// How many more of a kind there'd be in a day somewhere for each there is, once that's known.
-    pub(crate) fn grows(&self, at: Flat, kind: Kind) -> Option<f32> {
-        self.regions.as_ref()?.grows(&self.fares, kind, at).or(kind.lives_in_caves().then_some(0.0))
-    }
-
     /// Whether these places are in the same cave, once that's known.
     pub(crate) fn is_same_cave(&self, a: Flat, b: Flat) -> Option<bool> {
         self.regions.as_ref().map(|regions| regions.is_same_place(Kind::Beetle, a, b))
@@ -1177,8 +1172,8 @@ mod tests {
         assert_eq!(sim.wants_out(&beetle), Some(true));
         hall().for_each(|p| _ = sim.world.set(p, crate::Block::Stone));
         assert!(looks(&mut sim, false));
-        // Bats that are left there find no gnats, and have no young.
-        assert_eq!((sim.populations.left(at, Kind::Bat), sim.populations.grows(at, Kind::Bat)), (0.0, Some(0.0)));
+        // Bats that are left there find no gnats.
+        assert_eq!(sim.populations.left(at, Kind::Bat), 0.0);
     }
 
     #[test]
@@ -1422,6 +1417,7 @@ mod tests {
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
+        use std::time::Duration;
         let env = |name: &str| std::env::var(name).ok();
         let number_of = |name: &str, or: f32| env(name).and_then(|v| v.parse().ok()).unwrap_or(or);
         let (days, radius) = (number_of("DAYS", 2.0), number_of("RADIUS", 10.0) as i32);
@@ -1467,7 +1463,8 @@ mod tests {
             (now - more, eggs - laid)
         };
         let first = Kind::ALL.map(|kind| since(&sim, kind));
-        let (mut last, mut longest) = (sim.populations.time, std::time::Duration::ZERO);
+        // The longest tick since that was last told, and of all.
+        let (mut last, mut longest, mut of_all) = (sim.populations.time, Duration::ZERO, Duration::ZERO);
         let roams = |k: &Kind| is_number(*k) && !k.lives_in_caves() && !matches!(k, Kind::Deer | Kind::Goose);
         let kinds: Vec<_> = Kind::ALL.into_iter().filter(roams).collect();
         let would_be = |sim: &Sim, regions: &Regions, kind: Kind| {
@@ -1550,6 +1547,8 @@ mod tests {
                 );
             }
             if step % every == 0 {
+                println!("longest {:.2} {:.1} ms", sim.time / DAY, longest.as_secs_f32() * 1000.0);
+                longest = Duration::ZERO;
                 for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
                     let (now, eggs) = all_real(&sim, kind);
                     println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));
@@ -1564,6 +1563,7 @@ mod tests {
                 // The world is still being set up at first.
                 if step > crate::TICK_RATE as u32 * 10 {
                     longest = longest.max(start.elapsed());
+                    of_all = of_all.max(longest);
                 }
             }
             if last.is_some() && sim.populations.time != last {
@@ -1572,7 +1572,7 @@ mod tests {
             }
             last = sim.populations.time;
         }
-        println!("the longest tick took {:.1} ms, but for the first 10 seconds", longest.as_secs_f32() * 1000.0);
+        println!("the longest tick took {:.1} ms, but for the first 10 seconds", of_all.as_secs_f32() * 1000.0);
         let nests: Vec<_> = sim.hives.iter().filter(|h| !h.gone).map(|h| format!("{:.1}", h.honey)).collect();
         println!("combs in each bees' nest: {}", nests.join(" "));
         let tally = &sim.animals.ecology.tally;

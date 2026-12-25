@@ -4,8 +4,8 @@ use taiga_sim::animals::Kind;
 use taiga_sim::young::Life;
 use taiga_sim::{Animal, Block, DAY, Input, Point, Sim};
 
-const YOUNG: Life = Life { age: 1.0, id: 0, mother: 7, tame: false, milk: 0.0 };
-const MOTHER: Life = Life { age: 40.0, id: 7, mother: 0, tame: false, milk: 0.0 };
+const YOUNG: Life = Life { age: 1.0, id: 0, mother: 7, tame: false, milk: 0.0, rested: 0.0 };
+const MOTHER: Life = Life { age: 40.0, id: 7, mother: 0, tame: false, milk: 0.0, rested: 0.0 };
 
 /// A wide floor at this hour, with the player up on a pillar if they're `away`.
 fn flat(hour: f64, away: bool) -> (Sim, Point) {
