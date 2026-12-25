@@ -38,8 +38,13 @@ jobs:
           ref: ${{ inputs.version && format('refs/tags/v{0}', inputs.version) }}
       - name: Build
         # What isn't set here is nginx's, as its commit and url would be.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
         run: |
-          docker build -t "$IMAGE:$TAG" site \
+          # Without a release of its own, it's for the newest there is.
+          newest=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq '.[0].tag_name')
+          docker build -t "$IMAGE:$TAG" site --build-arg "VERSION=${VERSION:-${newest#v}}" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
             --label "org.opencontainers.image.url="
@@ -50,6 +55,9 @@ jobs:
           pictures=$(grep -o 'pictures/[a-z-]*\.[a-z0-9]*' page.html | sort -u)
           test "$(grep -c webp <<< "$pictures")" = "$(ls site/pictures/*.webp | wc -l)"
           for picture in font.woff2 $pictures; do curl -fsS "localhost:8080/$picture" -o /dev/null; done
+          downloads=$(grep -o 'https://[^"]*/download/[^"]*' page.html | sort -u)
+          test "$(wc -l <<< "$downloads")" = 3
+          for download in $downloads; do curl -fsSIL --retry 3 "$download" -o /dev/null; done
       - name: Publish
         if: github.event_name != 'pull_request'
         env:

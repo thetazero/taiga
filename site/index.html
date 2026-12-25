@@ -35,6 +35,8 @@
   nav a:hover { background: var(--pointed-at); }
   a:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
 
+  .version { --dot: round(down, 4px, var(--pixel)); font-size: calc(8 * var(--dot)); margin-top: calc(4 * var(--dot)); text-indent: var(--dot); color: var(--yellow); text-shadow: calc(var(--dot) / 2) calc(var(--dot) / 2) #000c; }
+
   /* Heat is on the left of the bar. */
   .heat { --at: 50%; }
   .heat img + img { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--at)) 0 0); }
@@ -47,6 +49,22 @@
   .walker { margin: 12vh 0; }
   /* Back in space. */
   footer { padding: 14vh 16px; text-align: center; }
+  footer .version { margin: 0 0 calc(6 * var(--dot)); }
+  details { --dot: round(down, 2px, var(--pixel)); margin-top: 10vh; font-size: calc(8 * var(--dot)); line-height: 1.5; }
+  summary { display: inline-block; padding: 12px; cursor: pointer; list-style: none; }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: " +"; }
+  details[open] summary::after { content: " -"; }
+  summary:hover, li a:hover { color: var(--yellow); }
+  summary:focus-visible { outline: 2px solid var(--yellow); }
+  details p { margin: 12px 0 28px; }
+  ul { display: grid; gap: var(--gap); max-width: calc(500 * var(--dot)); margin: 0 auto; padding: 0; list-style: none; }
+  li { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0 24px; padding: 10px 16px; background: var(--button); }
+  li b { font-weight: 400; }
+  li b + span { margin-right: auto; }
+  li b + span { opacity: .7; }
+  li a { padding: 8px 0; color: inherit; }
+  li.live b { color: var(--yellow); }
 
   @media (min-width: 1100px) {
     body { --dot: round(down, 3px, var(--pixel)); }
@@ -58,6 +76,7 @@
     .space { padding-top: 4vh; }
     .space video { top: 52%; }
     h1 { --dot: round(down, 10px, var(--pixel)); }
+    .space .version { --dot: round(down, 3px, var(--pixel)); }
   }
   @media (max-width: 700px) {
     .pair, .pair + .pair { grid-template-columns: 1fr; height: auto; }
@@ -67,6 +86,7 @@
     h1 { --dot: round(down, 8px, var(--pixel)); }
     .tall { aspect-ratio: 3 / 4; }
     .walker { margin: 6vh 0; }
+    li b, li b + span { width: 100%; }
   }
 </style>
 <main>
@@ -79,11 +99,12 @@
     </video>
     <div>
       <h1>TAIGA</h1>
+      <p class="version">{version}</p>
     </div>
     <nav aria-label="Download">
-      <a data-system="windows" href="https://github.com/thetazero/taiga/releases/latest">Windows</a>
-      <a data-system="mac" href="https://github.com/thetazero/taiga/releases/latest">Mac</a>
-      <a data-system="linux" href="https://github.com/thetazero/taiga/releases/latest">Linux</a>
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-windows.zip">Windows</a>
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-mac.zip">Mac</a>
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-linux.tar.gz">Linux</a>
     </nav>
   </header>
   <figure class="whole"><img src="pictures/rain.webp" srcset="pictures/rain-small.webp 1200w, pictures/rain.webp 2560w" alt="Two people row on a lake, in the rain, by a wooden house with a red roof, a greenhouse and a pier"></figure>
@@ -106,11 +127,17 @@
   <figure class="whole"><img loading="lazy" src="pictures/buried.webp" srcset="pictures/buried-small.webp 1200w, pictures/buried.webp 2560w" alt="The house is buried in snow up to its roof, and someone digs"></figure>
   <figure class="whole tall"><img loading="lazy" src="pictures/lights.webp" srcset="pictures/lights-small.webp 1200w, pictures/lights.webp 2560w" alt="Northern lights over the house and the mountains, and wolves on the ice"></figure>
   <footer>
+    <p class="version">{version}</p>
     <nav aria-label="Download">
-      <a data-system="windows" href="https://github.com/thetazero/taiga/releases/latest">Windows</a>
-      <a data-system="mac" href="https://github.com/thetazero/taiga/releases/latest">Mac</a>
-      <a data-system="linux" href="https://github.com/thetazero/taiga/releases/latest">Linux</a>
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-windows.zip">Windows</a>
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-mac.zip">Mac</a>
+      <a href="https://github.com/thetazero/taiga/releases/download/v{version}/taiga-{version}-linux.tar.gz">Linux</a>
     </nav>
+    <details>
+      <summary>Other versions</summary>
+      <p>To play together, everyone needs the same version.</p>
+      <ul><li><a href="https://github.com/thetazero/taiga/releases">All of them are on GitHub</a></li></ul>
+    </details>
   </footer>
 </main>
 <script>
@@ -122,17 +149,24 @@
   const heat = document.querySelector('.heat');
   heat.querySelector('input').addEventListener('input', ({ target }) => heat.style.setProperty('--at', `${target.value}%`));
 
-  const links = [...document.querySelectorAll('[data-system]')];
-
-  // The files are named after the version, so ask GitHub for the latest one's. Until it answers, or if it doesn't, the links go to the release's page.
-  fetch('https://api.github.com/repos/thetazero/taiga/releases/latest')
-    .then(answer => answer.ok ? answer.json() : { assets: [] })
-    .then(({ assets }) => {
-      for (const link of links) {
-        const file = assets.find(({ name }) => name.includes(`-${link.dataset.system}.`));
-        if (file) link.href = file.browser_download_url;
+  // Every release is on GitHub. Until it answers, or if it doesn't, there's a link to them.
+  const make = (tag, text, more = {}) => Object.assign(document.createElement(tag), { textContent: text }, more);
+  const versions = document.querySelector('details');
+  versions.addEventListener('toggle', async () => {
+    const answer = await fetch('https://api.github.com/repos/thetazero/taiga/releases?per_page=100').catch(() => null);
+    const releases = answer?.ok ? await answer.json() : [];
+    const lines = releases.map(({ tag_name, published_at, assets }) => {
+      const version = tag_name.slice(1), live = version === '{version}';
+      const line = make('li', '', { className: live ? 'live' : '' });
+      const day = new Date(published_at).toLocaleDateString('en', { year: 'numeric', month: 'short', day: 'numeric' });
+      line.append(make('b', version), make('span', live ? `${day}, on our server` : day));
+      for (const [system, name] of [['windows', 'Windows'], ['mac', 'Mac'], ['linux', 'Linux']]) {
+        const file = assets.find(({ name }) => name.includes(`-${system}.`));
+        if (file) line.append(make('a', name, { href: file.browser_download_url }));
       }
-    })
-    .catch(() => {});
+      return line;
+    });
+    if (lines.length) versions.querySelector('ul').replaceChildren(...lines);
+  }, { once: true });
 </script>
 </html>
