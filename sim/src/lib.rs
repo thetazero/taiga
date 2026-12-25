@@ -37,6 +37,7 @@ mod coal;
 mod cold;
 pub mod copper;
 pub mod cover;
+pub mod crash;
 pub mod craters;
 pub mod crops;
 mod currents;
