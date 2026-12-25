@@ -645,6 +645,7 @@ impl World {
         }
         self.unsurveyed.insert(pos);
         self.chunks.note_change(pos, here, block);
+        self.tread(p, here, block);
         if self.chunks.is_loaded(&pos) {
             self.log_change(p, here.lit_differently(block));
             self.touch_water(p, Some(here), block);
