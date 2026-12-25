@@ -2044,6 +2044,10 @@ impl Sim {
 
     /// An animal eats a plant, or the bark of a tree. Returns how much that feeds.
     fn eat_growth(&mut self, animal: &mut Animal, p: IVec3, is_tree: bool) -> f32 {
+        // Others may have been there first.
+        if is_tree && !self.world.has_bark_left(p) {
+            return 0.0;
+        }
         let plant = self.world.plant_at(p);
         let feeds = if is_tree { TREE } else { self.world.at(p).unwrap_or_default().worth() };
         let uses = if animal.life.tame { 1.0 } else { animal.kind.uses_up() };
