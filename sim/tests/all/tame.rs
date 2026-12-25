@@ -210,6 +210,10 @@ fn a_tame_goose_sits_on_eggs_that_nobody_takes_until_they_hatch() {
     tame(goose);
     goose.life.id = 900_000;
     let place = feet - IVec3::X;
+    // Its own bed, and two for the goslings.
+    for bed in [place, place - IVec3::Z, feet - IVec3::Z] {
+        sim.world.set(bed, Block::SmallBed);
+    }
     let mut nest = Nest::new(Kind::Goose, 0, (place.as_vec3().xz() + 0.5).into());
     // It takes longer than it's warm for without her.
     let egg = Egg { tame: true, ..Egg::warmed(HATCHES - 180.0) };
@@ -221,7 +225,7 @@ fn a_tame_goose_sits_on_eggs_that_nobody_takes_until_they_hatch() {
         |sim: &Sim| sim.animals.all.iter().filter(|a| a.is_chick() && a.life.tame).cloned().collect::<Vec<_>>();
     let hatched = (0..400).any(|_| {
         wait(&mut sim, 1.0);
-        !chicks(&sim).is_empty()
+        chicks(&sim).len() == 2
     });
     assert!(hatched, "{:?}", sim.animals.ecology.nests);
     let mut sim = load(&sim.save().reread().unwrap(), 3).unwrap();

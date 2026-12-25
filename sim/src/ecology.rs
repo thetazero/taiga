@@ -11,6 +11,7 @@ use crate::hash::{HashMap, HashSet};
 use crate::lodges::{Lodges, Search};
 use crate::nests::{Egg, Nest};
 use crate::noise::smoothstep;
+use crate::places::same;
 use crate::players::Crowd;
 use crate::species::{Food, Site};
 use crate::tally::{Tally, Why};
@@ -18,7 +19,7 @@ use crate::torus::wrap_cell;
 use crate::young::Life;
 use crate::{DAY, Flat, Land, climate, heading};
 use glam::{IVec3, Vec2, Vec3Swizzles};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -209,10 +210,25 @@ pub(crate) struct Newborn {
     /// Where its mother is, or its nest.
     pub pos: Flat,
     pub life: Life,
+    /// The one it gets, if it's tame.
+    pub bed: Option<IVec3>,
 }
 
 impl Newborn {
     pub const FOOD: f32 = BORN_WITH;
+
+    fn new(kind: Kind, pos: Flat, mother: u32, tame: bool) -> Self {
+        Self { kind, pos, life: Life { age: 0.0, id: 0, mother, tame, milk: 0.0 }, bed: None }
+    }
+}
+
+/// A tame young that's there once there's a free bed for it: see `beds`.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Expected {
+    /// Of the one with this `Life::id`.
+    Of(u32),
+    /// Out of an egg in the nest that's here.
+    In(IVec3),
 }
 
 /// Finds a place for the nest of a bird that's here, away from the others there are: see `World::place_for_nest`.
@@ -251,6 +267,8 @@ pub struct Ecology {
     pub nests: Vec<Nest>,
     /// Where some were that fell apart.
     pub(crate) old_nests: Vec<IVec3>,
+    /// The next to look for a bed for comes first.
+    pub(crate) expected: VecDeque<Expected>,
     /// What land is like that the player came near since the last step, and where they were when that was last looked
     /// at. It's slow, so that's done in the background.
     scouted: HashMap<AreaPos, Scouted>,
@@ -287,6 +305,7 @@ impl Ecology {
             lodges: Lodges::default(),
             nests: Vec::new(),
             old_nests: Vec::new(),
+            expected: VecDeque::new(),
             scouted: HashMap::default(),
             scouted_from: Vec::new(),
             scout: None,
@@ -496,7 +515,7 @@ impl Ecology {
     }
 
     /// Those that are fat enough have young, at any time of year, unless they hibernate. Wild ones have as many as there'd be
-    /// more of them if they were only numbers, and tame ones as many as they can.
+    /// more of them if they were only numbers. Tame ones have as many as they can, but only once there's a bed: see `expected`.
     fn breed(&mut self, all: &mut [&mut Animal], around: &Around) -> Vec<Newborn> {
         let mut born = Vec::new();
         // A dragon has no more of them as long as one lives with it.
@@ -505,7 +524,7 @@ impl Ecology {
         for mother in all.iter_mut() {
             let kind = mother.kind;
             let young = &kind.species().young;
-            if mother.food < young.fat || mother.is_dead() || !mother.life.may_breed(kind) || mother.hibernating {
+            if !mother.may_have_young() {
                 continue;
             }
             // Only where one lives, not where it just stays.
@@ -524,26 +543,56 @@ impl Ecology {
             if nest.is_some_and(|i| self.nests[i].eggs.len() >= kind.clutch().into()) {
                 continue;
             }
-            let (id, tame) = (self.name(&mut mother.life), mother.life.tame);
+            let id = self.name(&mut mother.life);
+            if mother.life.tame {
+                self.expect(Expected::Of(id));
+                continue;
+            }
             let pos = mother.pos.xz();
             match kind.nests() {
-                None => {
-                    born.push(Newborn { kind, pos, life: Life { age: 0.0, id: 0, mother: id, tame, milk: 0.0 } });
-                }
+                None => born.push(Newborn::new(kind, pos, id, false)),
                 Some(site) => {
                     // Dragons may be out to hunt.
                     let lair = mother.lair.filter(|_| site == Site::Lair).map_or(pos, |l| l.middle().xz());
-                    if !self.lay(kind, id, lair, Egg::of(tame), around.nest_place) {
+                    if !self.lay(kind, id, lair, Egg::of(false), around.nest_place) {
                         continue;
                     }
-                    if !tame {
-                        self.tally.note(kind, Why::Laid);
-                    }
+                    self.tally.note(kind, Why::Laid);
                 }
             }
             mother.food -= young.costs;
         }
         born
+    }
+
+    fn expect(&mut self, young: Expected) {
+        if !self.expected.contains(&young) {
+            self.expected.push_back(young);
+        }
+    }
+
+    /// Let a tame one have the young that it expects, which gets this bed, or an egg hatch that's ready to.
+    pub(crate) fn deliver(&mut self, all: &mut [Animal], young: Expected, bed: IVec3) -> Option<Newborn> {
+        let new = match young {
+            Expected::Of(id) => {
+                let mother = all.iter_mut().find(|a| a.life.id == id && a.expects_tame())?;
+                mother.food -= mother.kind.species().young.costs;
+                Newborn::new(mother.kind, mother.pos.xz(), id, true)
+            }
+            Expected::In(place) => {
+                let nest = self.nests.iter_mut().find(|n| n.place.is_some_and(|p| same(p, place)))?;
+                let (kind, pos, mother) = (nest.kind, nest.pos, nest.mother);
+                nest.eggs.remove(nest.eggs.iter().position(|egg| egg.tame && egg.hatches(kind))?);
+                // The next one needs a bed of its own.
+                if nest.eggs.iter().any(|egg| egg.tame && egg.hatches(kind)) {
+                    self.expected.push_back(young);
+                }
+                let is_there = mother > 0 && all.iter().any(|a| a.life.id == mother && !a.is_dead());
+                let mother = if is_there { mother } else { self.takes_to(all.iter_mut(), kind, pos) };
+                Newborn::new(kind, pos, mother, true)
+            }
+        };
+        Some(Newborn { bed: Some(bed), ..new })
     }
 
     /// Put an egg in the nest of a bird, or in a new one near here if it has none. Returns whether there's a place for
@@ -587,11 +636,12 @@ impl Ecology {
         true
     }
 
-    /// Eggs hatch once they were kept warm for long enough: see `nests`. On land that isn't loaded, nothing becomes of
-    /// those that are still there. What's left of empty nests is gone after winter, if their birds are.
+    /// Eggs hatch once they were kept warm for long enough, and those of tame ones once there's a bed too: see `nests`.
+    /// On land that isn't loaded, nothing becomes of those that are still there. What's left of empty nests is gone after
+    /// winter, if their birds are.
     fn hatch(&mut self, all: &mut [&mut Animal], around: &Around, time: f64) -> Vec<Newborn> {
         let mothers: HashSet<u32> = all.iter().map(|a| a.life.id).filter(|&id| id > 0).collect();
-        let mut born = Vec::new();
+        let (mut born, mut ready) = (Vec::new(), Vec::new());
         // Dragons live on everywhere. Nothing becomes of others before their nest has a place.
         let lives = |n: &Nest| (around.is_loaded)(n.pos) && n.place.is_some() || n.kind == Kind::IceDragon;
         for nest in self.nests.iter_mut().filter(|n| !n.eggs.is_empty() && lives(n)) {
@@ -603,26 +653,30 @@ impl Ecology {
             nest.eggs.iter_mut().for_each(|egg| egg.pass(warm, STEP));
             let bad = nest.eggs.extract_if(.., |egg| egg.is_bad()).filter(|egg| !egg.tame).count();
             self.tally.note_some(kind, Why::Spoiled, bad);
-            for egg in nest.eggs.extract_if(.., |egg| egg.hatches(kind)) {
-                born.push((kind, pos, nest.mother, egg.tame));
+            let hatched = nest.eggs.extract_if(.., |egg| !egg.tame && egg.hatches(kind));
+            born.extend(hatched.map(|_| (kind, pos, nest.mother)));
+            if nest.eggs.iter().any(|egg| egg.hatches(kind)) {
+                ready.extend(nest.place);
             }
         }
+        ready.into_iter().for_each(|place| self.expect(Expected::In(place)));
         if season(time) == Season::Winter {
             let lasts = |n: &Nest| !n.eggs.is_empty() || mothers.contains(&n.mother);
             let left = self.nests.extract_if(.., |n| !lasts(n));
             self.old_nests.extend(left.filter_map(|n| n.place));
         }
-        let hatched = born.into_iter().map(|(kind, pos, mother, tame)| {
+        let hatched = born.into_iter().map(|(kind, pos, mother)| {
+            let all = all.iter_mut().map(|a| &mut **a);
             let mother = if mothers.contains(&mother) { mother } else { self.takes_to(all, kind, pos) };
-            Newborn { kind, pos, life: Life { age: 0.0, id: 0, mother, tame, milk: 0.0 } }
+            Newborn::new(kind, pos, mother, false)
         });
         hatched.collect()
     }
 
     /// Whom one that just hatched without a mother follows: the nearest that's grown, if one is near.
-    fn takes_to(&mut self, all: &mut [&mut Animal], kind: Kind, pos: Flat) -> u32 {
+    fn takes_to<'a>(&mut self, all: impl Iterator<Item = &'a mut Animal>, kind: Kind, pos: Flat) -> u32 {
         let far = |a: &Animal| a.pos.xz().distance(pos);
-        let near = all.iter_mut().filter(|a| a.kind == kind && !a.is_young() && !a.is_dead() && far(a) < TAKES_TO);
+        let near = all.filter(|a| a.kind == kind && !a.is_young() && !a.is_dead() && far(a) < TAKES_TO);
         near.min_by(|a, b| far(a).total_cmp(&far(b))).map_or(0, |bird| self.name(&mut bird.life))
     }
 
@@ -770,11 +824,11 @@ mod tests {
     }
 
     #[test]
-    fn wild_ones_have_young_as_fast_as_numbers_grow_and_tame_ones_faster() {
+    fn wild_ones_have_young_as_fast_as_numbers_grow() {
         let nobody = Crowd::default();
-        let born = |tame: bool, grows: f32| {
+        let born = |grows: f32| {
             let mut e = Ecology::on(made::land(1));
-            let mut all = vec![one(Kind::Hare, 0.9, Life { tame, ..Life::default() })];
+            let mut all = vec![one(Kind::Hare, 0.9, Life::default())];
             let around = Around { grows: &|_, _| Some(grows), ..around(&nobody) };
             let some = (0..5000).map(|_| {
                 all[0].food = 0.9;
@@ -782,27 +836,59 @@ mod tests {
             });
             some.sum::<usize>() as f32 / (5000.0 * DAYS)
         };
-        assert_eq!(born(false, -0.04), 0.0);
-        assert!((0.03..0.12).contains(&born(false, 0.07)));
-        assert!(born(true, 0.07) > 0.5);
+        assert_eq!(born(-0.04), 0.0);
+        assert!((0.03..0.12).contains(&born(0.07)));
+    }
+
+    #[test]
+    fn a_tame_one_has_the_young_that_it_expects_only_once_there_is_a_bed() {
+        let nobody = Crowd::default();
+        let mut e = Ecology::on(made::land(1));
+        let mut all = vec![one(Kind::Deer, 0.9, Life { tame: true, ..Life::default() })];
+        for _ in 0..5000 {
+            assert!(e.breed(&mut all.iter_mut().collect::<Vec<_>>(), &around(&nobody)).is_empty());
+        }
+        let id = all[0].life.id;
+        assert!(id > 0 && e.expected == [Expected::Of(id)], "{:?}", e.expected);
+        assert_eq!(all[0].food, 0.9);
+        all[0].bed = Some(IVec3::ZERO);
+        let mut deliver = |all: &mut [Animal]| e.deliver(all, Expected::Of(id), IVec3::X);
+        let new = deliver(&mut all).unwrap();
+        assert_eq!((new.life.mother, new.life.tame, new.bed), (id, true, Some(IVec3::X)));
+        assert!((all[0].food - (0.9 - Kind::Deer.species().young.costs)).abs() < 1e-6);
+        all[0].food = 0.3;
+        assert!(deliver(&mut all).is_none(), "she got thin");
+        (all[0].food, all[0].life.tame) = (0.9, false);
+        assert!(deliver(&mut all).is_none(), "she's wild again");
     }
 
     #[test]
     fn eggs_hatch_by_how_warm_they_are_and_not_by_what_became_of_their_mother() {
         // Whom what hatches follows, and whether it's tame, from the egg of a tame one.
-        let hatches = |mother: Option<u32>, warm: bool, is_loaded: bool| {
+        let hatches_from = |tame: bool, mother: Option<u32>, warm: bool, is_loaded: bool| {
             let mut e = Ecology::on(made::land(1));
             e.last_id = 5;
             let mut all: Vec<_> =
                 mother.map(|id| one(Kind::Goose, 0.9, Life { id, ..Life::default() })).into_iter().collect();
-            let egg = Egg { warmed: HATCHES - STEP, ..Egg::of(true) };
+            let egg = Egg { warmed: HATCHES - STEP, ..Egg::of(tame) };
             let warm_at = if warm { WINTER } else { f64::NEG_INFINITY };
             let nest = Nest::new(Kind::Goose, 1, Vec2::ZERO.into());
             e.nests.push(Nest { eggs: vec![egg, Egg::of(false)], place: Some(IVec3::ZERO), warm_at, ..nest });
             let nobody = Crowd::default();
             let around = Around { is_loaded: &|_| is_loaded, ..around(&nobody) };
             let born = e.hatch(&mut all.iter_mut().collect::<Vec<_>>(), &around, WINTER);
-            born.first().map(|new| (new.life.mother, new.life.tame))
+            let mut born = born.into_iter().next();
+            if tame {
+                assert!(born.is_none(), "it has no bed yet");
+                born = e.expected.pop_front().and_then(|young| e.deliver(&mut all, young, IVec3::X));
+            }
+            assert_eq!(e.nests[0].eggs.len(), if born.is_some() { 1 } else { 2 });
+            born.map(|new| (new.life.mother, new.life.tame))
+        };
+        let hatches = |mother, warm, is_loaded| {
+            let [wild, tame] = [false, true].map(|tame| hatches_from(tame, mother, warm, is_loaded));
+            assert_eq!(wild, tame.map(|(mother, _)| (mother, false)));
+            tame
         };
         assert_eq!(hatches(Some(1), true, true), Some((1, true)));
         assert_eq!(hatches(Some(0), true, true), Some((6, true)), "another took over");
