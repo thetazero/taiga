@@ -700,7 +700,8 @@ impl Sim {
         self.hands.lifted &= input.dig;
         // They aren't dug with, as the button is held to throw or shoot.
         let dig = if aims { stab } else { input.dig };
-        let animal = self.animal_in_reach().filter(|_| dig);
+        // Going over all animals takes long, so only if it matters.
+        let animal = if dig { self.animal_in_reach() } else { None };
         let strikes = animal.filter(|_| self.hands.until_next_hit <= 0.0);
         self.hands.keep_swinging(if animal.is_some() {
             strikes.is_some()
