@@ -4,7 +4,7 @@
 
 use crate::Block;
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
-use crate::noise::{hash01, mix, noise_over, smoothstep};
+use crate::noise::{floor, hash01, mix, noise_over, smoothstep};
 
 /// How high layers are folded, and about how wide the folds are, in blocks: from whole regions down to a hillside.
 const FOLDS: [(f32, f32); 3] = [(110.0, 600.0), (22.0, 110.0), (2.5, 24.0)];
@@ -43,10 +43,17 @@ impl Column {
     }
 
     pub fn at(&self, y: i32) -> Block {
-        if (y as f32) < self.granite {
-            return Block::Granite;
-        }
-        let thin = ((y as f32 - self.fold) / THIN).floor() as i32;
+        self.of(self.layer(y))
+    }
+
+    /// The thin layer at a y, counted from the bottom, or none in granite.
+    fn layer(&self, y: i32) -> Option<i32> {
+        (y as f32 >= self.granite).then(|| floor((y as f32 - self.fold) / THIN))
+    }
+
+    /// What such a layer is made of.
+    fn of(&self, layer: Option<i32>) -> Block {
+        let Some(thin) = layer else { return Block::Granite };
         let random = |salt: u32, i: i32| hash01(self.seed ^ 0x60D0 ^ salt, i, 0);
         // Here and there, one is unlike those around it.
         let of = if random(0, thin) < 0.2 { random(1, thin) } else { random(2, thin.div_euclid(BED)) };
@@ -76,10 +83,14 @@ pub(crate) fn instead(seed: u32, (x, y, z): (i32, i32, i32), block: Block) -> Bl
 pub(crate) fn lay(seed: u32, chunk: &mut Chunk, pos: ChunkPos) {
     for (x, z) in all_columns() {
         let column = Column::new(seed, pos.x * SIZE + x, pos.z * SIZE + z);
-        for y in 0..chunk.column(x, z).len() as i32 {
-            if chunk.get(x, y, z) == Block::Stone {
-                chunk.set(x, y, z, column.at(y));
+        // Most of what's over each other is in the same layer.
+        let mut last = (None, Block::Granite);
+        for (y, block) in (0..).zip(chunk.column_mut(x, z)).filter(|(_, block)| **block == Block::Stone) {
+            let layer = column.layer(y);
+            if layer != last.0 {
+                last = (layer, column.of(layer));
             }
+            *block = last.1;
         }
     }
 }
