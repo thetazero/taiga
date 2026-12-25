@@ -63,6 +63,7 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 - **While nobody's there**, the world stands still. While anyone is, it goes on, even if they pause.
 - **From the internet**, TCP port 24543 has to be open, or forwarded to that computer. `--port` picks another, which goes after the address: `example.org:25000`. Anyone who can reach it can join, so give it a whitelist, or a password, and a long one, as there's no limit to how often someone can guess. The password itself is never sent, but the connection isn't encrypted, so others on the way could still listen in, or take over. A VPN keeps them out. Only join servers whose owner you trust: while you join, they could pretend to be you on another server.
 - **Your things** are saved with the world, wherever it's run. Every version of the game on your computer is the same player, so they're still yours after an update. What makes you that player is the secret key in `player.key`, next to the folder with your worlds. Never send it to anyone. To be the same player on another computer, copy it there together with `player.txt`, before you play there: worlds that you haven't been in since there were keys know you by the number in that one. Keep a copy of both: without the key, you'd be someone new.
+- **If it crashes**, it leaves a report in the folder `crashes` next to the world, which says what went wrong and in which version, but not the password. It also writes that to its log. In the container, that's `/data/crashes`, so it's still there after a restart.
 - **In a container:** `ghcr.io/thetazero/taiga-server` has the server of the latest release, and one tagged with each version, like `:0.3.0` or `:0.8.0-rc.2`. It needs a password in the environment variable `TAIGA_PASSWORD`, listens on TCP port 24543, and keeps its world in `/data`, which has to belong to user 1000. For a whitelist too, put it there, and its path in `TAIGA_WHITELIST`, like `/data/whitelist.txt`.
 
 | | |
@@ -85,6 +86,9 @@ That's a world you've played alone, by its name in the game. It can also be a fi
 | G | Stress view, on or off: blocks with something under them are gray, and those that reach out sideways go from green to yellow to orange, and are red if they fall |
 | V | With cheats on, leave your body behind and fly through anything, or go back to it. Scroll to change how fast |
 | Esc | Pause, or close or leave what's open |
+| F3 | Where you are, which way you look, frames per second and the block you look at, on or off |
+| F3 + B | Hitboxes, on or off: what can be hit of animals, players, sleds and boats |
+| F3 + G | Chunk borders, on or off: yellow around the chunk you're in, and red at the corners of those next to it |
 | F11 | Full screen |
 
 ## Release

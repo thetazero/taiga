@@ -2135,7 +2135,7 @@ mod tests {
     }
 
     fn serve_guarded(start: Start, guard: Guard) -> (Host, String) {
-        let host = Host::start(start, 2, 0, guard).unwrap();
+        let host = Host::start(start, 2, 0, guard, None).unwrap();
         let port = host.address.rsplit_once(':').unwrap().1.to_string();
         (host, format!("127.0.0.1:{port}"))
     }

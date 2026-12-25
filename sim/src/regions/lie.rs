@@ -6,10 +6,11 @@
 //! could count, so how much of it there is where it's best is up to `FOODS`.
 
 use super::caves::Holes;
+use super::frost::tall_share;
 use super::kinds::{FOOD, Food, Layer};
 use super::reading::seen;
 use super::real::all_likes;
-use super::{chunk, each_piece, index, most};
+use super::{SIDE, chunk, each_piece, index, most};
 use crate::bees::honey_on_new_land;
 use crate::chunk::{ChunkPos, SIZE};
 use crate::dark::Hole;
@@ -27,7 +28,7 @@ use std::sync::atomic::AtomicBool;
 /// What this version of the game is.
 const VERSION: &str = env!("TAIGA_VERSION");
 /// Goes up when a survey that's right by its `Sample` is still not what a new one would be.
-const FORMAT: u32 = 12;
+const FORMAT: u32 = 13;
 
 /// How big water is that's salty, in chunks, but for the rivers that flow into it.
 const SEA: usize = 5000;
@@ -67,6 +68,8 @@ pub(super) struct Survey {
     /// From the corner of the world, not its middle, as `overview` has them.
     spots: Vec<Spot>,
     pub holes: Holes,
+    /// How much of the grass is tall, by row of squares: see `frost`.
+    tall: Vec<f32>,
 }
 
 impl Survey {
@@ -84,7 +87,9 @@ impl Survey {
         };
         let spots = progress.overview(GROUND_FOUND, (n, n), look)?;
         done("ground");
-        Some(Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, holes })
+        let rows = (CHUNKS / SIDE) as usize;
+        let tall = share(rows, &AtomicBool::new(false), |row| tall_share(land.seed(), row)).expect("nobody cancels it");
+        Some(Self { version: VERSION.into(), sample: Sample::of(land), ways, spots, holes, tall })
     }
 
     /// The same, kept in a file, as it takes a while to find out.
@@ -187,6 +192,8 @@ pub(super) struct Fits {
     known: HashMap<usize, [f32; FOOD]>,
     /// Another number if any of that was guessed in another way, or if animals like it less or more.
     pub rules: u64,
+    /// As `Survey` has it.
+    pub tall: Vec<f32>,
 }
 
 /// Some chunks from all over the world: one in each column of them.
@@ -209,12 +216,12 @@ fn rules(sample: &Sample, guess: &dyn Fn(usize, bool) -> [f32; FOOD]) -> u64 {
 impl Fits {
     #[cfg(test)]
     pub fn by(guess: impl Fn(usize) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
-        Self { guess: Arc::new(move |i, _| guess(i)), known: HashMap::default(), rules: 0 }
+        Self { guess: Arc::new(move |i, _| guess(i)), known: HashMap::default(), rules: 0, tall: Vec::new() }
     }
 
     #[cfg(test)]
     pub fn guessed(guess: impl Fn(usize, bool) -> [f32; FOOD] + Send + Sync + 'static) -> Self {
-        Self { guess: Arc::new(guess), known: HashMap::default(), rules: 0 }
+        Self { guess: Arc::new(guess), known: HashMap::default(), rules: 0, tall: Vec::new() }
     }
 
     pub fn at(&self, i: usize, by_water: bool) -> [f32; FOOD] {
@@ -244,7 +251,7 @@ impl Fits {
 /// What the numbers have before anybody was there, where animals can go, and the caves. If water is dug or dries up later, that
 /// only changes what grows by water.
 pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
-    let Survey { ways, spots, holes, sample, .. } = survey;
+    let Survey { ways, spots, holes, sample, tall, .. } = survey;
     let n = (CHUNKS / EVERY) as usize;
     let mut joined = Bits::all(false);
     let all = |_: usize, _: usize| true;
@@ -286,7 +293,7 @@ pub(super) fn fits(survey: Survey) -> (Ways, Fits, Holes) {
         })
     };
     let rules = rules(&sample, &guess);
-    (ways, Fits { guess: Arc::new(guess), known: HashMap::default(), rules }, holes)
+    (ways, Fits { guess: Arc::new(guess), known: HashMap::default(), rules, tall }, holes)
 }
 
 /// Which chunks are in the sea or a big lake: those are all at the lowest level. It doesn't know of water that's higher up.
@@ -358,7 +365,15 @@ mod tests {
         let spot = Spot { height: generate::WATER_LEVEL as f32 + 5.0, wooded: 0.5, grassy: true, wet: false, plants };
         let spots = vec![spot; ((CHUNKS / EVERY) * (CHUNKS / EVERY)) as usize];
         let ways = Ways::all_land();
-        fits(Survey { version: VERSION.into(), sample: Sample::of(&land), ways, spots, holes: Holes::default() }).1
+        fits(Survey {
+            version: VERSION.into(),
+            sample: Sample::of(&land),
+            ways,
+            spots,
+            holes: Holes::default(),
+            tall: Vec::new(),
+        })
+        .1
     }
 
     #[test]
@@ -424,7 +439,14 @@ mod tests {
     fn one_that_was_kept_is_only_right_for_the_same_land() {
         let land = crate::made::world(1, 1).land.clone();
         let (version, sample) = (VERSION.to_string(), Sample::of(&land));
-        let survey = Survey { version, sample, ways: Ways::all_land(), spots: Vec::new(), holes: Holes::default() };
+        let survey = Survey {
+            version,
+            sample,
+            ways: Ways::all_land(),
+            spots: Vec::new(),
+            holes: Holes::default(),
+            tall: Vec::new(),
+        };
         let is_right = |survey: &Survey, land: &Land| Survey::from_bytes(&survey.to_bytes(), land).is_some();
         assert!(is_right(&survey, &land));
         assert!(!is_right(&survey, &Land::new(2)));

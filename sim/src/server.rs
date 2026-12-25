@@ -5,10 +5,11 @@
 //! so. Meanwhile, nothing happens to their player. Once they have everything, they're told that too, and play from then on:
 //! only then does the client show the world. See `Connection::load`.
 
+use crate::animals::Animal;
 use crate::chunk::SIZE;
 use crate::key::{Key, Me};
 use crate::net::{self, Door, Guard, Joined, Refusal};
-use crate::news::{News, Question, Teller};
+use crate::news::{AllRows, News, Question, Teller};
 use crate::overview::Progress;
 use crate::regions::Regions;
 use crate::worlds::{self, Saver};
@@ -45,6 +46,8 @@ const SPARE_TICKS: (u32, u32) = (8, 45);
 const MAX_LEFT: usize = 30;
 /// Why there's no world if whoever wanted it didn't wait.
 pub(crate) const GIVEN_UP: &str = "they didn't wait";
+/// After how many ticks a server tells how long they took: 5 seconds of them.
+const TOLD_TICKS: u32 = 300;
 /// As much as the main thread has on most systems.
 const STACK: usize = 8 << 20;
 
@@ -340,7 +343,14 @@ pub struct Host {
 
 impl Host {
     /// Waits until others can join, which is once the world has its animals.
-    pub fn start(start: Start, load_radius: i32, port: u16, guard: Guard) -> Result<Self, String> {
+    /// `ticks` is what to do with how long ticks took, every few seconds.
+    pub fn start(
+        start: Start,
+        load_radius: i32,
+        port: u16,
+        guard: Guard,
+        ticks: Option<fn(&Took)>,
+    ) -> Result<Self, String> {
         let (to, heard) = channel();
         let (opened, opening) = channel();
         let door = to.clone();
@@ -351,6 +361,7 @@ impl Host {
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(door);
+                server.tells_ticks = ticks;
                 server.open_door(port, guard)?;
                 Ok(server)
             };
@@ -381,6 +392,25 @@ impl Host {
     /// Wait until it has stopped. Returns how saving went.
     pub fn wait(self) -> Result<(), String> {
         self.thread.join().unwrap_or_else(|_| Err("it crashed".into()))
+    }
+}
+
+/// How long some ticks took.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Took {
+    pub ticks: u32,
+    pub total: Duration,
+    pub longest: Duration,
+    /// How many took longer than a tick is, so that the next was late.
+    pub late: u32,
+}
+
+impl Took {
+    fn add(&mut self, tick: Duration) {
+        self.ticks += 1;
+        self.total += tick;
+        self.longest = self.longest.max(tick);
+        self.late += u32::from(tick.as_secs_f32() > TICK);
     }
 }
 
@@ -477,12 +507,14 @@ impl Connection {
 
     /// How far they are, of 100, if they aren't done with loading.
     fn load(&self, sim: &Sim) -> Option<u8> {
-        let (has, all) = self.teller.loaded(sim);
-        self.loading.then(|| (99 * has / all.max(1)) as u8)
+        self.loading.then(|| {
+            let (has, all) = self.teller.loaded(sim);
+            (99 * has / all.max(1)) as u8
+        })
     }
 
     /// Returns whether they're still there.
-    fn tell(&mut self, sim: &Sim, noises: &[Noise]) -> bool {
+    fn tell(&mut self, sim: &Sim, noises: &[Noise], rows: Option<&AllRows>) -> bool {
         if self.finished.is_none() && self.takes_in(sim) {
             return true;
         }
@@ -494,7 +526,7 @@ impl Connection {
             _ if self.told > 1 && self.unseen() > BUSY => usize::from(self.told.is_multiple_of(TRICKLE)),
             _ => CHUNKS,
         };
-        let mut news = self.teller.tell(sim, noises.to_vec(), most);
+        let mut news = self.teller.tell_with(sim, noises.to_vec(), most, rows.filter(|_| self.client != HERE));
         (news.heard, news.loading) = (self.heard, loading);
         news.answers = self.questions.drain(..).map(|question| sim.answer(&question)).collect();
         (news.not_saved, news.finished) = (self.not_saved.take(), self.finished.take());
@@ -520,6 +552,9 @@ pub(crate) struct Server {
     door: Option<Door>,
     /// How long time may go by faster for in each tick while everyone sleeps.
     pub sleep_tick: Duration,
+    /// How long ticks took lately, and who's told of that.
+    took: Took,
+    tells_ticks: Option<fn(&Took)>,
 }
 
 impl Server {
@@ -546,6 +581,8 @@ impl Server {
             heard: None,
             door: None,
             sleep_tick: SLEEP_TICK,
+            took: Took::default(),
+            tells_ticks: None,
         }
     }
 
@@ -619,7 +656,14 @@ impl Server {
             return false;
         }
         let tick = Duration::from_secs_f32(TICK);
+        let start = Instant::now();
         self.tick();
+        if let Some(tell) = self.tells_ticks {
+            self.took.add(start.elapsed());
+            if self.took.ticks == TOLD_TICKS {
+                tell(&std::mem::take(&mut self.took));
+            }
+        }
         self.next += tick;
         if now > self.next + tick * MAX_BEHIND as u32 {
             // Only as far as the client here has already gone.
@@ -661,7 +705,7 @@ impl Server {
                 // Until they have all that's around them, even if it's loaded here.
                 self.sim.as_player(player, |sim| sim.arriving = true);
                 self.connections.push(Connection::new(client, player, news));
-                self.tell_one(self.connections.len() - 1, &[]);
+                self.tell_one(self.connections.len() - 1, &[], None);
                 self.log("Someone joined");
             }
             Heard::Gone(client) => self.part(client),
@@ -717,7 +761,7 @@ impl Server {
             Request::Ask(question) => connection.questions.push(question),
             Request::Finish { .. } if !is_here => {
                 connection.finished = Some(Ok(()));
-                self.tell_one(i, &[]);
+                self.tell_one(i, &[], None);
             }
             Request::Save if is_here => self.save(),
             Request::Finish { leave } => {
@@ -733,7 +777,7 @@ impl Server {
                     self.part_all();
                 }
                 self.connections[i].finished = Some(finished);
-                self.tell_one(i, &[]);
+                self.tell_one(i, &[], None);
             }
             Request::Open if is_here => {
                 let opened = self.open_door(net::PORT, Guard::default());
@@ -780,14 +824,16 @@ impl Server {
 
     /// Tell everyone what's new, but those who are still busy with what was.
     pub fn tell(&mut self, noises: &[Noise]) {
+        let is_any_elsewhere = self.connections.iter().any(|c| c.client != HERE);
+        let rows = is_any_elsewhere.then(|| Arc::new(self.sim.animals.all.iter().map(Animal::row).collect()));
         for i in (0..self.connections.len()).rev() {
             if self.connections[i].unseen() < MAX_UNSEEN {
-                self.tell_one(i, noises);
+                self.tell_one(i, noises, rows.as_ref());
             }
         }
     }
 
-    fn tell_one(&mut self, i: usize, noises: &[Noise]) {
+    fn tell_one(&mut self, i: usize, noises: &[Noise], rows: Option<&AllRows>) {
         let connection = &mut self.connections[i];
         let is_there = self.sim.as_player(connection.player, |sim| {
             sim.count_down();
@@ -795,7 +841,7 @@ impl Server {
                 sim.touch_down();
                 connection.loading = sim.arriving;
             }
-            connection.tell(sim, noises)
+            connection.tell(sim, noises, rows)
         });
         if is_there != Some(true) {
             self.part(self.connections[i].client);
@@ -807,5 +853,18 @@ impl Server {
         if let Some(saver) = &mut self.saver {
             saver.start(&mut self.sim);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticks_are_late_once_they_take_longer_than_there_is() {
+        let mut took = Took::default();
+        [4, 16, 17].into_iter().for_each(|ms| took.add(Duration::from_millis(ms)));
+        let ms = Duration::from_millis;
+        assert_eq!(took, Took { ticks: 3, total: ms(37), longest: ms(17), late: 1 });
     }
 }

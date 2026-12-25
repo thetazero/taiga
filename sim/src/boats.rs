@@ -775,6 +775,14 @@ impl Boat {
     fn hit(&self, from: Point, direction: Vec3) -> Option<(f32, BoatPart)> {
         let back = self.turn(self.yaw).inverse();
         let (from, direction) = (back * (from - self.pos - Vec3::Y * self.lift), back * direction);
+        self.boxes()
+            .into_iter()
+            .filter_map(|(part, min, max)| Some((Part { min, max, capped: false }.hit(from, direction)?.0, part)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+    }
+
+    /// All that can be hit of it, and where that is before it's turned.
+    pub(crate) fn boxes(&self) -> Vec<(BoatPart, Vec3, Vec3)> {
         let mut boxes = Vec::new();
         for (i, s) in self.sections.iter().enumerate() {
             let (z, half) = (self.along(i), s.width as f32 / 2.0);
@@ -806,9 +814,6 @@ impl Boat {
             }
         }
         boxes
-            .into_iter()
-            .filter_map(|(part, min, max)| Some((Part { min, max, capped: false }.hit(from, direction)?.0, part)))
-            .min_by(|a, b| a.0.total_cmp(&b.0))
     }
 
     /// Whether a section can have ribs this wide.
