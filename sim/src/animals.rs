@@ -665,7 +665,7 @@ pub struct Animal {
     stamina: f32,
     /// What it does, if it lives like prey, once it has chosen.
     #[serde(skip)]
-    doing: Option<Doing>,
+    pub(crate) doing: Option<Doing>,
     /// The tick when it last did that.
     #[serde(skip)]
     did_at: u32,
@@ -760,7 +760,14 @@ const TIME_STEPS: f32 = 960.0;
 
 /// What prey does. It goes on with it until that's over, or something matters more.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Doing {
+pub(crate) enum Doing {
+    /// To its lodge, or to the pile there with a log.
+    GoesToLodge,
+    FellsTree,
+    /// To a hoard.
+    BringsCone,
+    EatsFromHoard,
+    RunsUpTree,
     /// To one that was made for it.
     GoesToBed,
     /// Also on its way to its burrow.
@@ -780,30 +787,51 @@ enum Doing {
 }
 
 impl Doing {
-    /// What it may do, from what matters the most. It can always do the last.
-    fn all(afraid: bool) -> &'static [Self] {
+    /// What one of a kind may do, from what matters the most. It can always do the last.
+    fn all(kind: Kind, afraid: bool) -> impl Iterator<Item = Self> {
         use Doing::*;
-        const CALM: [Doing; 11] = [
-            GoesToBed,
-            Sleeps,
-            LeavesBurrow,
-            GoesToFeeder,
-            Follows,
-            KeepsToHerd,
-            EatsCrops,
-            Raids,
-            EatsFodder,
-            Eats,
-            Strolls,
-        ];
-        if afraid { &[LeavesBurrow, Flees] } else { &CALM }
+        let own: &[Self] = match (kind, afraid) {
+            (Kind::Beaver, false) => &[GoesToLodge, FellsTree],
+            (Kind::Beaver, true) => &[GoesToLodge],
+            (Kind::Squirrel, false) => &[BringsCone, EatsFromHoard, RunsUpTree],
+            (Kind::Squirrel, true) => &[RunsUpTree],
+            _ => &[],
+        };
+        let shared: &[Self] = if afraid {
+            &[LeavesBurrow, Flees]
+        } else {
+            &[
+                GoesToBed,
+                Sleeps,
+                LeavesBurrow,
+                GoesToFeeder,
+                Follows,
+                KeepsToHerd,
+                EatsCrops,
+                Raids,
+                EatsFodder,
+                Eats,
+                Strolls,
+            ]
+        };
+        own.iter().chain(shared).copied()
     }
 
-    /// Whether it looks for what matters the most now, rather than go on with this. Each does so in another tick.
-    fn chooses(self, afraid: bool, ticks: u32, habit: f32) -> bool {
+    /// Whether one of a kind looks for what matters the most now, rather than go on with this. Each does so in another tick.
+    fn chooses(self, (kind, habit): (Kind, f32), afraid: bool, ticks: u32) -> bool {
         let apart = (habit * CHOOSES as f32) as u32;
-        !Self::all(afraid).contains(&self) || (ticks + apart).is_multiple_of(CHOOSES)
+        !Self::all(kind, afraid).any(|doing| doing == self) || (ticks + apart).is_multiple_of(CHOOSES)
     }
+}
+
+/// What's going on around an animal, for what it does.
+#[derive(Clone, Copy)]
+struct Scene<'a> {
+    threats: &'a [Creature],
+    /// The trees that beavers are felling.
+    felling: &'a [IVec3],
+    /// How it stood at a nest of bees until now.
+    was_up: Option<Raid>,
 }
 
 /// What an animal goes to eat.
@@ -1914,6 +1942,11 @@ impl Sim {
     }
 
     pub(crate) fn tick_prey(&mut self, animal: &mut Animal, threats: &[Creature]) {
+        self.tick_among(animal, threats, &[]);
+    }
+
+    /// The same, where beavers are `felling` these trees.
+    pub(crate) fn tick_among(&mut self, animal: &mut Animal, threats: &[Creature], felling: &[IVec3]) {
         let was_up = animal.raids;
         animal.raids = Raid::next(was_up, None);
         let threat = animal.hears_any(threats);
@@ -1940,10 +1973,11 @@ impl Sim {
             animal.doing = None;
         }
         animal.did_at = self.ticks;
-        let goes_on = animal.doing.filter(|&doing| !Doing::chooses(doing, afraid, self.ticks, animal.habit));
-        let mut now = goes_on.and_then(|doing| Some((doing, self.does(animal, doing, threats, was_up)?)));
-        for &doing in Doing::all(afraid) {
-            now = now.or_else(|| Some((doing, self.does(animal, doing, threats, was_up)?)));
+        let scene = Scene { threats, felling, was_up };
+        let goes_on = animal.doing.filter(|&doing| !doing.chooses((animal.kind, animal.habit), afraid, self.ticks));
+        let mut now = goes_on.and_then(|doing| Some((doing, self.does(animal, doing, scene)?)));
+        for doing in Doing::all(animal.kind, afraid) {
+            now = now.or_else(|| Some((doing, self.does(animal, doing, scene)?)));
         }
         animal.doing = now.map(|n| n.0);
         if !afraid {
@@ -1954,15 +1988,23 @@ impl Sim {
                 self.speak_idly(animal, sound, every);
             }
         }
-        animal.step(&self.world, now.map_or(Vec3::ZERO, |n| n.1), animal.hops);
+        // Not if it just got hold of a trunk.
+        if animal.climb.is_none() {
+            animal.step(&self.world, now.map_or(Vec3::ZERO, |n| n.1), animal.hops);
+        }
     }
 
-    /// Prey does something for a tick: how it moves, or nothing if that's over, or it can't. `was_up` is how it stood at a
-    /// nest of bees until now.
-    fn does(&mut self, animal: &mut Animal, doing: Doing, threats: &[Creature], was_up: Option<Raid>) -> Option<Vec3> {
+    /// Prey does something for a tick: how it moves, or nothing if that's over, or it can't.
+    fn does(&mut self, animal: &mut Animal, doing: Doing, scene: Scene) -> Option<Vec3> {
+        let Scene { threats, felling, was_up } = scene;
         animal.asleep &= matches!(doing, Doing::GoesToBed | Doing::Sleeps);
         let is_hungry = animal.food < appetite(animal.kind, self.time);
         match doing {
+            Doing::GoesToLodge => self.go_home(animal),
+            Doing::FellsTree => self.fell_for(animal, felling),
+            Doing::BringsCone => self.bring_cone(animal),
+            Doing::EatsFromHoard => self.eat_from_hoard(animal),
+            Doing::RunsUpTree => self.run_up_tree(animal),
             Doing::GoesToBed => self.come_home(animal, threats),
             Doing::Sleeps => {
                 let sleeps = animal.hibernating || animal.is_tired(self.hour());
@@ -3182,10 +3224,13 @@ mod tests {
 
     #[test]
     fn prey_goes_on_with_what_it_does_until_it_is_scared_or_its_time_to_choose() {
-        let chooses = |doing: Doing, afraid, ticks| doing.chooses(afraid, ticks, 0.5);
+        let chooses = |doing: Doing, afraid, ticks| doing.chooses((Kind::Deer, 0.5), afraid, ticks);
         assert_eq!((1..=CHOOSES).filter(|t| chooses(Doing::Eats, false, *t)).count(), 1);
         assert!(chooses(Doing::Eats, true, 1) && chooses(Doing::Flees, false, 1));
         assert!(!chooses(Doing::Flees, true, 1) && !chooses(Doing::Eats, false, 1));
+        let first = |kind| Doing::all(kind, true).next();
+        assert_eq!(first(Kind::Squirrel), Some(Doing::RunsUpTree));
+        assert_eq!(first(Kind::Beaver), Some(Doing::GoesToLodge));
     }
 
     #[test]

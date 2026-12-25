@@ -3,7 +3,7 @@
 //!
 //! They're put into the chunks they're in when they're built or change. Where there's none yet, that waits until there is.
 
-use crate::animals::{Animal, Kind};
+use crate::animals::{Animal, Doing, Kind};
 use crate::body::GAP;
 use crate::burrows::toward;
 use crate::chunk::{Chunk, SIZE, in_chunk};
@@ -940,25 +940,15 @@ impl Sim {
             animal.felling = None;
             return;
         }
-        let home = self.animals.ecology.lodges.home(animal.pos.xz());
-        if let Some(i) = home
-            && let Some(wanted) = self.go_home(animal, i)
-        {
-            animal.asleep = false;
-            animal.fear -= TICK;
-            return animal.step(&self.world, wanted, animal.hops);
-        }
-        if home.is_none() {
+        if self.animals.ecology.lodges.home(animal.pos.xz()).is_none() {
             // There's no pile for it anymore.
             self.drop_log(animal);
         }
-        if let Some(i) = home
-            && let Some(wanted) = self.fell_for(animal, i, felling)
-        {
-            animal.asleep = false;
-            return animal.step(&self.world, wanted, animal.hops);
+        animal.until_fell -= TICK;
+        self.tick_among(animal, threats, felling);
+        if animal.doing != Some(Doing::FellsTree) {
+            animal.felling = None;
         }
-        self.tick_prey(animal, threats);
     }
 
     /// An animal lets go of the log or the cone that it carries, if it does.
@@ -978,7 +968,8 @@ impl Sim {
     }
 
     /// Get to its lodge, if it should, or to the pile with a log: how it moves.
-    fn go_home(&mut self, animal: &mut Animal, i: usize) -> Option<Vec3> {
+    pub(crate) fn go_home(&mut self, animal: &mut Animal) -> Option<Vec3> {
+        let i = self.animals.ecology.lodges.home(animal.pos.xz())?;
         let lodge = &self.animals.ecology.lodges.all[i];
         let surface = lodge.surface();
         let to = toward(animal, surface);
@@ -1017,8 +1008,8 @@ impl Sim {
     }
 
     /// Fell a tree for the pile, if it should, but for those `taken` by other beavers: how it moves.
-    fn fell_for(&mut self, animal: &mut Animal, i: usize, taken: &[IVec3]) -> Option<Vec3> {
-        animal.until_fell -= TICK;
+    pub(crate) fn fell_for(&mut self, animal: &mut Animal, taken: &[IVec3]) -> Option<Vec3> {
+        let i = self.animals.ecology.lodges.home(animal.pos.xz())?;
         // The young don't.
         let fears = animal.is_young() || animal.fear > 0.0 || animal.kind.sleeps(self.hour(), animal.habit);
         let lodge = &self.animals.ecology.lodges.all[i];
