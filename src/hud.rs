@@ -9,7 +9,7 @@ use crate::menu::{Menu, Page};
 use crate::mesh::{self, FACES};
 use crate::models::Model;
 use crate::textures;
-use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3};
+use glam::{IVec2, IVec3, Mat3, Mat4, Vec2, Vec3, Vec4};
 use taiga_sim::character::LONGEST_NAME;
 use taiga_sim::climate::year_and_day;
 use taiga_sim::food::{Batch, Stored};
@@ -118,6 +118,11 @@ const SHUT: f32 = 24.0;
 const PAIN: f32 = 0.6;
 
 pub const LETTER: f32 = 8.0;
+
+/// How far in front of the eye things have to be to have a place on the screen, in blocks.
+const NEAREST: f32 = 0.01;
+/// The outline of what the crosshair is on.
+const EDGE: Color = [0, 0, 0, 150];
 
 /// Draws in units of `scale` pixels, from the top left.
 pub struct Painter {
@@ -364,7 +369,12 @@ fn names(ui: &mut Painter, view_proj: &Mat4, named: &[(Vec3, String)]) {
 /// Where a point of the world is on a screen of this size, and how deep. Behind the eye, it's nowhere.
 fn on_screen(view_proj: &Mat4, size: Vec2, p: Vec3) -> Option<(Vec2, f32)> {
     let p = *view_proj * p.extend(1.0);
-    (p.w > 0.01).then(|| (Vec2::new(p.x / p.w + 1.0, 1.0 - p.y / p.w) / 2.0 * size, p.z / p.w))
+    (p.w > NEAREST).then(|| flattened(p, size))
+}
+
+/// The same for one in clip space that's in front of the eye.
+fn flattened(p: Vec4, size: Vec2) -> (Vec2, f32) {
+    (Vec2::new(p.x / p.w + 1.0, 1.0 - p.y / p.w) / 2.0 * size, p.z / p.w)
 }
 
 /// Like `9:59`.
@@ -425,7 +435,7 @@ fn outline(ui: &mut Painter, eye: Point, part: Part, view_proj: &Mat4) {
         }
         let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(r, u)| face + (right * r + up * u).as_vec3() * half);
         for i in 0..4 {
-            edge(ui, corners[i], corners[(i + 1) % 4], view_proj);
+            edge(ui, corners[i], corners[(i + 1) % 4], EDGE, view_proj);
         }
     }
 }
@@ -447,7 +457,7 @@ fn outline_drawn(ui: &mut Painter, eye: Point, faces: &[mesh::Vertex], view_proj
     for e in &edges {
         // Between two faces that are both seen, there's no outline.
         if edges.iter().filter(|other| is_same(e, other)).count() == 1 {
-            edge(ui, e[0], e[1], view_proj);
+            edge(ui, e[0], e[1], EDGE, view_proj);
         }
     }
 }
@@ -515,18 +525,28 @@ fn outline_litter(ui: &mut Painter, eye: Point, litter: Litter, view_proj: &Mat4
                     continue;
                 }
                 let half = along.as_vec3() * 0.5;
-                edge(ui, place(middle - half), place(middle + half), view_proj);
+                edge(ui, place(middle - half), place(middle + half), EDGE, view_proj);
             }
         }
     }
 }
 
-/// A line between two points in the world.
-fn edge(ui: &mut Painter, a: Vec3, b: Vec3, view_proj: &Mat4) {
-    let [a, b] = [a, b].map(|p| on_screen(view_proj, ui.size, p));
-    if let (Some((a, depth_a)), Some((b, depth_b))) = (a, b) {
-        ui.line([a, b], [depth_a, depth_b], 1.0, [0, 0, 0, 150]);
+/// A line between two points in the world: as much of it as is in front of the eye.
+pub fn edge(ui: &mut Painter, a: Vec3, b: Vec3, color: Color, view_proj: &Mat4) {
+    let Some([a, b]) = in_front([a, b].map(|p| *view_proj * p.extend(1.0))) else { return };
+    let [(a, depth_a), (b, depth_b)] = [a, b].map(|p| flattened(p, ui.size));
+    ui.line([a, b], [depth_a, depth_b], 1.0, color);
+}
+
+/// The part of a line in clip space that isn't behind the eye, nor right at it, if there's any.
+fn in_front([a, b]: [Vec4; 2]) -> Option<[Vec4; 2]> {
+    if a.w.max(b.w) <= NEAREST {
+        return None;
     }
+    let cut = |p: Vec4, other: Vec4| {
+        if p.w >= NEAREST { p } else { p.lerp(other, (NEAREST - p.w) / (other.w - p.w)) }
+    };
+    Some([cut(a, b), cut(b, a)])
 }
 
 /// The edges of the screen turn red when the player is hurt, 0 to 1. The middle stays clear.

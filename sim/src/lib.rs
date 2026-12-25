@@ -69,6 +69,7 @@ pub mod hash;
 pub mod heading;
 pub mod heat;
 mod herding;
+pub mod hitboxes;
 pub mod ice;
 pub mod iron;
 pub mod item;
