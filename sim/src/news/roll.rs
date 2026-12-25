@@ -93,6 +93,18 @@ fn undergoes(animal: &Animal) -> Undergoes {
     ([health, food, cut, life.age, life.milk], [life.tame, asleep, hibernating, in_nest, eaten], home, carries)
 }
 
+/// Places in the list are told in order, each by how many are left out before it, as that mostly takes a single byte.
+fn write_place(out: &mut Out, at: usize, next: &mut usize) {
+    out.uint((at - *next) as u64);
+    *next = at + 1;
+}
+
+fn read_place(from: &mut In, next: &mut usize) -> Option<usize> {
+    let at = next.checked_add(usize::try_from(from.uint()?).ok()?).filter(|at| *at < MOST)?;
+    *next = at + 1;
+    Some(at)
+}
+
 /// Where an animal is in the list. It stays there for as long as it's around.
 struct Slot {
     /// Of the animal that's there, or 0.
@@ -174,7 +186,6 @@ impl Roll {
             slot.is.become_row(row);
             if off != [0; ANIMAL] {
                 let start = out.0.len();
-                out.uint(at as u64);
                 write_some(&mut out, &off);
                 (slot.part, slot.changed) = (start..out.0.len(), now);
             }
@@ -248,7 +259,7 @@ impl RollTold {
             if is_new || passed > 0 && is_turn(at, times) || has_changed && passed != 1 {
                 news.whole.push((at, slot.is.clone()));
             } else if has_changed {
-                news.parts.push(slot.part.clone());
+                news.parts.push((at, slot.part.clone()));
             }
         }
         news
@@ -262,7 +273,7 @@ pub(crate) struct RollNews {
     gone: Vec<usize>,
     /// Those that did something else, as it was packed for everyone, and which parts of that it sees.
     packed: Arc<Vec<u8>>,
-    parts: Vec<Range<usize>>,
+    parts: Vec<(usize, Range<usize>)>,
     /// Those that it hasn't seen yet, or that are told anew.
     whole: Vec<(usize, Believed)>,
 }
@@ -278,12 +289,18 @@ impl RollNews {
         let expect = Animal::expected();
         out.uint(self.passed);
         out.uint(self.gone.len() as u64);
-        self.gone.iter().for_each(|&at| out.uint(at as u64));
+        let mut next = 0;
+        self.gone.iter().for_each(|&at| write_place(out, at, &mut next));
         out.uint(self.parts.len() as u64);
-        self.parts.iter().for_each(|part| out.0.extend(&self.packed[part.clone()]));
+        next = 0;
+        for (at, part) in &self.parts {
+            write_place(out, *at, &mut next);
+            out.0.extend(&self.packed[part.clone()]);
+        }
         out.uint(self.whole.len() as u64);
+        next = 0;
         for (at, is) in &self.whole {
-            out.uint(*at as u64);
+            write_place(out, *at, &mut next);
             is.write(out, &expect);
         }
     }
@@ -301,13 +318,11 @@ impl RollSeen {
         if passed == LONGEST {
             self.0.clear();
         }
-        let gone = (0..from.count()?).map(|_| from.uint()).collect::<Option<Vec<_>>>()?;
-        let mut off: Vec<(usize, Row)> = Vec::new();
-        for _ in 0..from.count()? {
-            off.push((from.uint()? as usize, read_some(from)?));
-        }
-        // In order, as they were packed or not.
-        off.sort_unstable_by_key(|off| off.0);
+        let mut next = 0;
+        let gone = (0..from.count()?).map(|_| read_place(from, &mut next)).collect::<Option<Vec<_>>>()?;
+        next = 0;
+        let off = (0..from.count()?).map(|_| Some((read_place(from, &mut next)?, read_some(from)?)));
+        let off: Vec<(usize, Row)> = off.collect::<Option<_>>()?;
         let mut off = off.into_iter().peekable();
         for (at, is) in self.0.iter_mut().enumerate() {
             let off = off.next_if(|off| off.0 == at).map_or([0; ANIMAL], |off| off.1);
@@ -317,10 +332,11 @@ impl RollSeen {
             }
         }
         for at in gone {
-            *self.0.get_mut(at as usize)? = None;
+            *self.0.get_mut(at)? = None;
         }
+        next = 0;
         for _ in 0..from.count()? {
-            let at = from.uint().map(|at| at as usize).filter(|at| *at < MOST)?;
+            let at = read_place(from, &mut next)?;
             if at >= self.0.len() {
                 self.0.resize(at + 1, None);
             }
