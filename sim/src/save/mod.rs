@@ -1008,7 +1008,7 @@ fn known<T>(found: Option<T>, name: &str, unclear: &mut Vec<String>) -> Option<T
     found
 }
 
-/// The log that a beaver carries.
+/// The log that a beaver carries, or the cone that a squirrel does.
 fn carried(name: &Option<Name>, unclear: &mut Vec<String>) -> Option<Block> {
     name.as_ref().and_then(|name| known(Block::named(name), name, unclear))
 }

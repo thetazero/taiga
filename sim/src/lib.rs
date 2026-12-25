@@ -128,6 +128,7 @@ pub mod sound;
 mod spear;
 pub mod species;
 pub mod spiders;
+mod squirrels;
 mod standoff;
 mod store;
 pub mod stress;

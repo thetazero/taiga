@@ -961,10 +961,11 @@ impl Sim {
         self.tick_prey(animal, threats);
     }
 
-    /// A beaver lets go of the log that it carries, if it does.
+    /// An animal lets go of the log or the cone that it carries, if it does.
     pub(crate) fn drop_log(&mut self, animal: &mut Animal) {
         if let Some(log) = animal.carries.take() {
-            self.drop_item(Item::Block(log), Batch { rot: 0.0, count: 1 }, animal.middle());
+            let item = if log.cones().is_some() { Item::Cone } else { Item::Block(log) };
+            self.drop_item(item, Batch { rot: 0.0, count: 1 }, animal.middle());
         }
     }
 

@@ -267,6 +267,16 @@ const CHIPMUNK: Species = Species {
     ..USUAL
 };
 
+const SQUIRREL: Species = Species {
+    // The seeds in cones, and buds.
+    eats: &[Food::Tidbits],
+    efficiency: 0.2,
+    young: Young { a_day: 0.8, ..BORN },
+    // In its thick winter coat.
+    stands: -35.0,
+    ..USUAL
+};
+
 const GROUSE: Species = Species {
     eats: &[Food::Greens, Food::Berries, Food::Crops, Food::Tidbits],
     efficiency: 0.36,
@@ -357,6 +367,7 @@ const EAGLE: Species = Species {
         GROUSES,
         quick(Kind::Perch, 0.75),
         prey(Kind::Chipmunk),
+        quick(Kind::Squirrel, 0.5),
         JAYS,
         songbird(Kind::GreatTit),
         songbird(Kind::Warbler),
@@ -457,6 +468,7 @@ impl Kind {
             Kind::Deer => &DEER,
             Kind::Wolf => &WOLF,
             Kind::Chipmunk => &CHIPMUNK,
+            Kind::Squirrel => &SQUIRREL,
             Kind::Grouse => &GROUSE,
             Kind::Jay => &JAY,
             Kind::Bear => &BEAR,

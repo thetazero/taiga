@@ -149,7 +149,9 @@ impl Regions {
         // But an older save counted those in caves with the land over them, so all caves are as in a new world then.
         let has_caves = saved.regions.iter().any(|r| r.cave);
         let known = self.all.iter_mut().filter(|region| has_caves || region.layer != Layer::Caves);
-        known.for_each(|region| region.has[FOOD..].fill(0.0));
+        // Kinds that the save doesn't know of live wherever they do in a new world.
+        let counted: Vec<_> = kinds.iter().flatten().copied().collect();
+        known.for_each(|region| counted.iter().for_each(|kind| region.has[FOOD + kind] = 0.0));
         for (at, _) in &regions {
             // Food that the save doesn't know of is as in a new world.
             foods.iter().flatten().for_each(|food| self.all[*at].has[*food] = 0.0);

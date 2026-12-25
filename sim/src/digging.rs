@@ -183,8 +183,17 @@ mod tests {
     use crate::{Item, made};
     use glam::Vec3;
 
-    const WALKERS: [Kind; 8] =
-        [Kind::Hare, Kind::Rat, Kind::Chipmunk, Kind::Deer, Kind::Wolf, Kind::Bear, Kind::Beaver, Kind::Goose];
+    const WALKERS: [Kind; 9] = [
+        Kind::Hare,
+        Kind::Rat,
+        Kind::Chipmunk,
+        Kind::Squirrel,
+        Kind::Deer,
+        Kind::Wolf,
+        Kind::Bear,
+        Kind::Beaver,
+        Kind::Goose,
+    ];
 
     /// A floor of stone with nothing over it, around the cell that's returned.
     fn bare() -> (Sim, IVec3) {

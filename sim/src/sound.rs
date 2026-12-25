@@ -106,6 +106,8 @@ pub enum Sound {
     ColdBreath,
     /// A cave spider felt someone.
     Hiss,
+    /// A squirrel scolds someone from its tree.
+    Chatter,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]

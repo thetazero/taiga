@@ -163,7 +163,7 @@ impl Kind {
             Kind::GreatTit | Kind::Warbler | Kind::Chaffinch | Kind::Robin => 0.002,
             Kind::Bat => 0.002,
             Kind::Jay => 0.01,
-            Kind::Rat | Kind::Chipmunk => 0.03,
+            Kind::Rat | Kind::Chipmunk | Kind::Squirrel => 0.03,
             Kind::Perch => 0.05,
             Kind::Grouse | Kind::Owl => 0.1,
             Kind::Hare | Kind::Goose | Kind::Salamander => 0.4,
