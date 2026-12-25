@@ -45,6 +45,8 @@ const SPARE_TICKS: (u32, u32) = (8, 45);
 const MAX_LEFT: usize = 30;
 /// Why there's no world if whoever wanted it didn't wait.
 pub(crate) const GIVEN_UP: &str = "they didn't wait";
+/// After how many ticks a server tells how long they took: 5 seconds of them.
+const TOLD_TICKS: u32 = 300;
 /// As much as the main thread has on most systems.
 const STACK: usize = 8 << 20;
 
@@ -340,7 +342,14 @@ pub struct Host {
 
 impl Host {
     /// Waits until others can join, which is once the world has its animals.
-    pub fn start(start: Start, load_radius: i32, port: u16, guard: Guard) -> Result<Self, String> {
+    /// `ticks` is what to do with how long ticks took, every few seconds.
+    pub fn start(
+        start: Start,
+        load_radius: i32,
+        port: u16,
+        guard: Guard,
+        ticks: Option<fn(&Took)>,
+    ) -> Result<Self, String> {
         let (to, heard) = channel();
         let (opened, opening) = channel();
         let door = to.clone();
@@ -351,6 +360,7 @@ impl Host {
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(door);
+                server.tells_ticks = ticks;
                 server.open_door(port, guard)?;
                 Ok(server)
             };
@@ -381,6 +391,25 @@ impl Host {
     /// Wait until it has stopped. Returns how saving went.
     pub fn wait(self) -> Result<(), String> {
         self.thread.join().unwrap_or_else(|_| Err("it crashed".into()))
+    }
+}
+
+/// How long some ticks took.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Took {
+    pub ticks: u32,
+    pub total: Duration,
+    pub longest: Duration,
+    /// How many took longer than a tick is, so that the next was late.
+    pub late: u32,
+}
+
+impl Took {
+    fn add(&mut self, tick: Duration) {
+        self.ticks += 1;
+        self.total += tick;
+        self.longest = self.longest.max(tick);
+        self.late += u32::from(tick.as_secs_f32() > TICK);
     }
 }
 
@@ -520,6 +549,9 @@ pub(crate) struct Server {
     door: Option<Door>,
     /// How long time may go by faster for in each tick while everyone sleeps.
     pub sleep_tick: Duration,
+    /// How long ticks took lately, and who's told of that.
+    took: Took,
+    tells_ticks: Option<fn(&Took)>,
 }
 
 impl Server {
@@ -546,6 +578,8 @@ impl Server {
             heard: None,
             door: None,
             sleep_tick: SLEEP_TICK,
+            took: Took::default(),
+            tells_ticks: None,
         }
     }
 
@@ -619,7 +653,14 @@ impl Server {
             return false;
         }
         let tick = Duration::from_secs_f32(TICK);
+        let start = Instant::now();
         self.tick();
+        if let Some(tell) = self.tells_ticks {
+            self.took.add(start.elapsed());
+            if self.took.ticks == TOLD_TICKS {
+                tell(&std::mem::take(&mut self.took));
+            }
+        }
         self.next += tick;
         if now > self.next + tick * MAX_BEHIND as u32 {
             // Only as far as the client here has already gone.
@@ -807,5 +848,18 @@ impl Server {
         if let Some(saver) = &mut self.saver {
             saver.start(&mut self.sim);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticks_are_late_once_they_take_longer_than_there_is() {
+        let mut took = Took::default();
+        [4, 16, 17].map(|ms| took.add(Duration::from_millis(ms)));
+        let ms = Duration::from_millis;
+        assert_eq!(took, Took { ticks: 3, total: ms(37), longest: ms(17), late: 1 });
     }
 }
