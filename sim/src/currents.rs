@@ -86,6 +86,11 @@ pub(crate) fn turned(crossings: &[Crossing]) -> Vec<Crossing> {
     crossings.iter().map(|c| Crossing { flow: -c.flow, ..*c }).collect()
 }
 
+/// What goes over a border of a chunk if that's as the one beside it there has it.
+pub(crate) fn goes_on(side: usize, beside: &Borders) -> Vec<Crossing> {
+    turned(&beside[opposite(side)])
+}
+
 /// The column in a chunk that's by a border.
 pub(crate) fn column_at(pos: ChunkPos, side: usize, along: i32) -> IVec2 {
     let corner = IVec2::new(pos.x, pos.z) * SIZE;
@@ -186,11 +191,12 @@ pub(crate) fn planned(pos: ChunkPos, runs: &[Run], water: impl Fn(i32, i32) -> O
 }
 
 impl World {
-    /// What goes over the borders of a chunk that was just generated: by those that there are, as they have it.
+    /// What goes over the borders of a chunk that was just generated: by those in memory, as they have it now. For the others
+    /// that there are, that's done already: see `goes_on`.
     pub(crate) fn add_borders(&mut self, pos: ChunkPos, mut planned: Borders) {
         for (side, border) in planned.iter_mut().enumerate() {
             if let Some(known) = self.borders.get(&beside(pos, side)) {
-                *border = turned(&known[opposite(side)]);
+                *border = goes_on(side, known);
             }
         }
         self.borders.or_insert(pos, planned);
