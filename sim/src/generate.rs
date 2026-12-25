@@ -678,10 +678,20 @@ impl Glimpse {
     }
 }
 
-/// How high the ground of a column is, as in `glimpse`.
+/// How high the ground of a column is, as in `glimpse`, and whether that's a bridge.
+pub(crate) fn rough_shape(seed: u32, x: i32, z: i32) -> (f32, bool) {
+    let (x, z) = (wrap(x), wrap(z));
+    rough_shape_by(seed, x, z, &lay(seed, x as f32, z as f32))
+}
+
 fn glimpse_height(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
-    let height = rugged(seed, x as f32, z as f32, lay, f32::INFINITY, lay.height).0.max(lay.island);
-    seabed(height, lay.sunk).clamp(8.0, HEIGHT as f32 - 24.0)
+    rough_shape_by(seed, x, z, lay).0
+}
+
+fn rough_shape_by(seed: u32, x: i32, z: i32, lay: &Lay) -> (f32, bool) {
+    let (height, open) = rugged(seed, x as f32, z as f32, lay, f32::INFINITY, lay.height);
+    let height = height.max(lay.island);
+    (seabed(height, lay.sunk).clamp(8.0, HEIGHT as f32 - 24.0), open.is_some())
 }
 
 /// The same, as in `glimpse`.
