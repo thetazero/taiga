@@ -148,7 +148,7 @@ impl Surveyed {
             })
         };
         let Survey { columns, trees, springs, rock } = &*self.survey;
-        for column in columns {
+        for column in columns.iter() {
             far.tops.push(number(column.top));
             far.ys.push(column.y);
             far.grounds.push(column.ground);
@@ -188,7 +188,7 @@ impl Surveyed {
             layers.iter().map(|&(low, b)| Some((low, block(b)?))).collect::<Option<Vec<_>>>().map(Rock)
         };
         let survey = Survey {
-            columns: (0..far.ys.len()).map(column).collect::<Option<_>>()?,
+            columns: Columns::new(&(0..far.ys.len()).map(column).collect::<Option<Vec<_>>>()?),
             trees: far.trees.iter().map(tree).collect::<Option<_>>()?,
             springs: far.springs.iter().map(|&(p, b)| Some((out_of(pos, p), block(b)?))).collect::<Option<_>>()?,
             rock: far.rock.iter().map(rock).collect::<Option<_>>()?,
@@ -286,7 +286,7 @@ impl LandNews {
 }
 
 /// A column of land, as seen from above, without trees, snow and ice.
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Column {
     /// The y of the highest block, and what that is.
     y: u16,
@@ -297,10 +297,82 @@ struct Column {
     level: u16,
 }
 
+/// All columns of a chunk, in the order of `nth_column`. There are as many of these as chunks that anyone can see, so each
+/// number only takes as many bits as it needs: most are much alike within a chunk.
+#[derive(Clone, PartialEq)]
+struct Columns {
+    /// Of the `y` of each column, how much higher that is than its `ground`, its `level`, and which of `tops` it has.
+    numbers: [Numbers; 4],
+    /// The blocks that are the top of any.
+    tops: Box<[Block]>,
+    /// All of those numbers.
+    bits: Box<[u64]>,
+}
+
+/// One number for each column of a chunk.
+#[derive(Clone, Copy, PartialEq)]
+struct Numbers {
+    /// They're counted from this.
+    least: u16,
+    /// How many bits each takes: a power of two, so that none is in two words, or 0 if they're all the same.
+    wide: u8,
+    /// The first of their words.
+    from: u16,
+}
+
+impl Numbers {
+    fn new(all: &[u16], bits: &mut Vec<u64>) -> Self {
+        let (least, most) = (all.iter().min().copied().unwrap_or(0), all.iter().max().copied().unwrap_or(0));
+        let wide = match (most - least).checked_ilog2() {
+            Some(highest) => (highest + 1).next_power_of_two() as usize,
+            None => 0,
+        };
+        let from = bits.len() as u16;
+        if wide > 0 {
+            let word = |some: &[u16]| some.iter().rev().fold(0, |word, &n| word << wide | u64::from(n - least));
+            bits.extend(all.chunks(64 / wide).map(word));
+        }
+        Self { least, wide: wide as u8, from }
+    }
+
+    fn get(self, bits: &[u64], i: usize) -> u16 {
+        if self.wide == 0 {
+            return self.least;
+        }
+        let (wide, at) = (usize::from(self.wide), i * usize::from(self.wide));
+        let word = bits[usize::from(self.from) + at / 64];
+        self.least + (word >> (at % 64) & ((1 << wide) - 1)) as u16
+    }
+}
+
+impl Columns {
+    fn new(all: &[Column]) -> Self {
+        let (mut tops, mut bits) = (Vec::new(), Vec::new());
+        let nth_top = |c: &Column| {
+            let known = tops.iter().position(|top| *top == c.top);
+            known.unwrap_or_else(|| (tops.push(c.top), tops.len() - 1).1) as u16
+        };
+        let nth_tops: Vec<_> = all.iter().map(nth_top).collect();
+        let [ys, built, levels] = [|c: &Column| c.y, |c: &Column| c.y.wrapping_sub(c.ground), |c: &Column| c.level]
+            .map(|number| all.iter().map(number).collect::<Vec<_>>());
+        let numbers = [ys, built, levels, nth_tops].map(|all| Numbers::new(&all, &mut bits));
+        Self { numbers, tops: tops.into(), bits: bits.into() }
+    }
+
+    fn get(&self, i: usize) -> Column {
+        let [y, built, level, top] = self.numbers.map(|numbers| numbers.get(&self.bits, i));
+        Column { y, top: self.tops[usize::from(top)], ground: y.wrapping_sub(built), level }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = Column> {
+        (0..(SIZE * SIZE) as usize).map(|i| self.get(i))
+    }
+}
+
 /// What a chunk is like now.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Survey {
-    columns: Vec<Column>,
+    columns: Columns,
     /// The trees that stand there.
     trees: Vec<Tree>,
     /// Where springs are.
@@ -387,7 +459,7 @@ fn ground_of(column: &[Block]) -> i32 {
 impl Survey {
     /// The columns, first a byte of each and then the next, as those are much alike. And the rest.
     fn to_bytes(&self) -> [Vec<u8>; 2] {
-        let column = |c: &Column| {
+        let column = |c: Column| {
             // Nearly always, that's nothing.
             let built = c.y.wrapping_sub(c.ground);
             let [[a, b], [c, d], [e, f], [g, h]] = [c.y, built, c.level, c.top as u16].map(u16::to_le_bytes);
@@ -410,7 +482,7 @@ impl Survey {
         };
         let columns = (0..ALL).map(column).collect::<Option<Vec<_>>>()?;
         let (trees, springs, rock) = In(rest).get()?;
-        Some(Self { columns, trees, springs, rock })
+        Some(Self { columns: Columns::new(&columns), trees, springs, rock })
     }
 
     fn columns(chunk: &Chunk, is_tree: impl Fn(i32, i32) -> bool) -> Vec<Column> {
@@ -441,7 +513,8 @@ impl Survey {
         let springs = chunk.filled().filter(|(_, block)| block.is_spring());
         let springs = springs.map(|(i, block)| (Chunk::cell(pos, i), block)).collect();
         let rock = Self::rock(chunk, &columns);
-        Self { columns, trees, springs, rock }
+        trees.shrink_to_fit();
+        Self { columns: Columns::new(&columns), trees, springs, rock }
     }
 
     /// As far down as cliffs may go. One can go on past the edge of the chunk, about as far as within it.
@@ -458,7 +531,7 @@ impl Survey {
     }
 
     fn column(&self, x: i32, z: i32) -> Column {
-        self.columns[nth_column(x, z)]
+        self.columns.get(nth_column(x, z))
     }
 }
 
@@ -1194,11 +1267,26 @@ mod tests {
         let chunk = generated_for_a_test(1, ChunkPos::new(2, 3));
         let trees = trees_of(ChunkPos::new(2, 3), &chunk);
         let mut survey = Survey::new(ChunkPos::new(2, 3), &chunk, trees);
-        survey.columns[5].ground = 7;
+        let mut all: Vec<_> = survey.columns.iter().collect();
+        all[5].ground = 7;
+        survey.columns = Columns::new(&all);
         assert!(!survey.trees.is_empty());
         let [columns, rest] = survey.to_bytes();
         assert!(Survey::of_bytes(&columns, &rest) == Some(survey));
         assert!(Survey::of_bytes(&columns[1..], &rest).is_none());
+    }
+
+    #[test]
+    fn columns_are_kept_as_they_are_in_as_few_bits_as_they_need() {
+        let columns = |of: &dyn Fn(u16) -> Column| (0..256).map(of).collect::<Vec<_>>();
+        let flat = columns(&|_| Column { y: 70, top: Block::Dirt, ground: 70, level: 64 });
+        let hill = columns(&|i| Column { y: 70 + i % 9, top: Block::Dirt, ground: 70 + i % 9, level: 64 });
+        // Something high is built, and the ground isn't always the lower of the two.
+        let odd = columns(&|i| Column { y: i * 2, top: Block::ALL[usize::from(i) % 5], ground: 200, level: 511 - i });
+        for (all, words) in [(flat, 0), (hill, 256 * 4 / 64), (odd, 256 * (16 + 16 + 8 + 4) / 64)] {
+            let kept = Columns::new(&all);
+            assert_eq!((kept.iter().collect::<Vec<_>>(), kept.bits.len()), (all, words));
+        }
     }
 
     #[test]
@@ -1250,7 +1338,8 @@ mod tests {
             let chunk = generated_for_a_test(1, pos);
             Survey::new(pos, &chunk, trees_of(pos, &chunk))
         });
-        let built = surveys.into_iter().flat_map(|s| s.columns).filter(|c| c.ground != c.y).count();
+        let built =
+            surveys.into_iter().flat_map(|s| s.columns.iter().collect::<Vec<_>>()).filter(|c| c.ground != c.y).count();
         assert_eq!(built, 0);
     }
 
