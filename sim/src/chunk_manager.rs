@@ -21,6 +21,7 @@
 
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
+use crate::currents::{beside, goes_on};
 use crate::hash::{HashMap, HashSet};
 use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, unpack};
 use crate::places::PlaceSet;
@@ -333,12 +334,26 @@ enum Done {
     Whole,
 }
 
+/// Generate a chunk. Rivers go on as they do in those beside it that are in the file: to read all of those would take a tick
+/// too long.
+fn make(land: &Land, pos: ChunkPos, packs: bool) -> Result<Made, String> {
+    let mut made = generator::make(land, pos, packs);
+    if let Some(shelf) = land.filed.shelf() {
+        for (side, border) in made.borders.iter_mut().enumerate() {
+            if let Some(known) = shelf.borders(wrap_chunk(beside(pos, side)))? {
+                *border = goes_on(side, &known);
+            }
+        }
+    }
+    Ok(made)
+}
+
 /// What a generator thread does.
 fn do_it(land: &Land, Asked { pos, what }: Asked) -> Done {
     let shelf = land.filed.shelf();
     // While it's asked for, `Land` doesn't let go of it.
     let read = |packs: bool| shelf.map(|shelf| shelf.restored(pos, packs, !land.has(pos)));
-    let make = |packs: bool| Done::Made(Box::new(generator::make(land, pos, packs)));
+    let make = |packs: bool| make(land, pos, packs).map_or_else(Done::Failed, |made| Done::Made(Box::new(made)));
     let (read, absent): (_, &dyn Fn() -> Done) = match &what {
         Wanted::Unpacked(Stored::Packed(packed)) => return Done::Unpacked(packed.clone(), packed.unpack()),
         Wanted::Unpacked(Stored::Whole(_)) => return Done::Whole,
@@ -720,7 +735,7 @@ impl ChunkManager {
 
     /// Make a chunk where there's none, right now, to be `add`ed.
     pub(crate) fn make(&self, pos: ChunkPos) -> Option<Made> {
-        (!self.has(&pos)).then(|| generator::make(&self.land, pos, false))
+        (!self.has(&pos)).then(|| make(&self.land, pos, false).unwrap_or_else(|error| panic!("{error}")))
     }
 
     /// There's a chunk now that was just generated. It isn't loaded.

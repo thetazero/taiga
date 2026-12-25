@@ -60,6 +60,8 @@ use std::sync::atomic::AtomicBool;
 const VERSION: u32 = 6;
 /// The oldest that can still be loaded.
 const OLDEST: u32 = 6;
+/// The same for a schematic, which has no chunks in it.
+const OLDEST_SCHEMATIC: u32 = 4;
 
 /// All of a saved world.
 #[derive(Clone, PartialEq, Debug, Default)]
@@ -81,10 +83,16 @@ pub(crate) type Squares = BTreeMap<u32, Arc<[u8]>>;
 
 /// Whether this version of the game can load what was saved as that one.
 pub(crate) fn check_version(version: u32) -> Result<(), String> {
-    match version {
-        ..OLDEST => Err("it's of an older version of the game, which this one can't open".into()),
-        OLDEST..=VERSION => Ok(()),
-        _ => Err("it's of a newer version of the game".into()),
+    check_since(version, OLDEST)
+}
+
+fn check_since(version: u32, oldest: u32) -> Result<(), String> {
+    if version < oldest {
+        Err("it's of an older version of the game, which this one can't open".into())
+    } else if version > VERSION {
+        Err("it's of a newer version of the game".into())
+    } else {
+        Ok(())
     }
 }
 
@@ -572,7 +580,7 @@ impl Sim {
 
     /// Have what's in a schematic be here, where it is in that. Returns what's no longer in the game, and is left out.
     pub(crate) fn load_things(&mut self, things: &State) -> Result<Vec<String>, String> {
-        check_version(things.version)?;
+        check_since(things.version, OLDEST_SCHEMATIC)?;
         let mut unclear = Vec::new();
         self.load_state(things, &mut unclear);
         Ok(unclear)
@@ -856,16 +864,21 @@ impl Sim {
     }
 }
 
+/// What goes over the borders of a chunk.
+fn borders(chunk: &Chunk) -> currents::Borders {
+    let mut borders = currents::Borders::default();
+    for c in chunk.borders.iter().filter(|c| c.side < 4 && i32::from(c.along) < SIZE) {
+        borders[c.side as usize].push(currents::Crossing { along: c.along.into(), y: c.y, flow: c.flow });
+    }
+    borders
+}
+
 impl Restored {
     /// What a save has of a chunk, unless it's not whole. It's packed if it `packs`. What it looks like is only worked out if it's
     /// `new` to `Land`.
     fn of(pos: ChunkPos, chunk: &Chunk, packs: bool, new: bool, unclear: &mut Vec<String>) -> Option<Self> {
         let blocks = packed_of(pos, chunk, unclear)?;
         let trees: Vec<_> = growing(pos, chunk, unclear).collect();
-        let mut borders = currents::Borders::default();
-        for c in chunk.borders.iter().filter(|c| c.side < 4 && i32::from(c.along) < SIZE) {
-            borders[c.side as usize].push(currents::Crossing { along: c.along.into(), y: c.y, flow: c.flow });
-        }
         let mut within = chunk.currents.clone();
         within.sort_unstable();
         let water = |w: &Water| heat::Water { top: w.top, bottom: w.bottom, ice: w.ice, warm: w.warm };
@@ -880,7 +893,7 @@ impl Restored {
             tended: chunk.trees_at,
             stripped: chunk.stripped.iter().map(|&at| out_of(pos, at)).collect(),
             snowed: chunk.snowed,
-            borders,
+            borders: borders(chunk),
             currents: within,
             waters: (waters.len() == (SIZE * SIZE) as usize).then_some(waters),
             buried: buried.map(|&(at, layers)| (out_of(pos, at), layers.min(8))).collect(),
@@ -898,6 +911,11 @@ impl Shelf {
     /// Only its blocks.
     pub fn blocks(&self, pos: ChunkPos) -> Result<Option<Arc<crate::chunk::Chunk>>, String> {
         self.look(pos, blocks_of)
+    }
+
+    /// Only what goes over its borders.
+    pub fn borders(&self, pos: ChunkPos) -> Result<Option<currents::Borders>, String> {
+        self.look(pos, |_, chunk, _| Some(borders(chunk)))
     }
 
     /// What it's like from afar. Its blocks are only read if something that shows is no longer in the game.
@@ -1516,6 +1534,16 @@ mod tests {
         assert!(check_version(OLDEST).is_ok() && check_version(VERSION).is_ok());
         assert!(check_version(OLDEST - 1).unwrap_err().contains("older"));
         assert!(check_version(VERSION + 1).unwrap_err().contains("newer"));
+    }
+
+    #[test]
+    fn schematics_are_pasted_from_versions_whose_worlds_are_too_old() {
+        for (version, is_world, is_schematic) in
+            [(3, false, false), (4, false, true), (5, false, true), (6, true, true), (7, false, false)]
+        {
+            assert_eq!(check_version(version).is_ok(), is_world, "{version}");
+            assert_eq!(check_since(version, OLDEST_SCHEMATIC).is_ok(), is_schematic, "{version}");
+        }
     }
 
     #[test]
