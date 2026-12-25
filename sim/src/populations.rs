@@ -276,6 +276,11 @@ impl Populations {
         }
     }
 
+    /// Some grown ones become real around here once there's room.
+    pub(crate) fn let_come(&mut self, kind: Kind, at: Flat, count: usize) {
+        self.waiting.extend(std::iter::repeat_n(Head { kind, at, herd: None, grown: 1.0 }, count));
+    }
+
     /// How much is left where one is of what its kind eats that isn't really there, 0 to 1.
     pub(crate) fn left(&self, at: Flat, kind: Kind) -> f32 {
         let left = |regions: &Regions| regions.left(chunk_of(at), eats_most(kind)?);
@@ -1221,7 +1226,7 @@ mod tests {
         sim.time = 20.5 * DAY;
         sim.populations.set(regions, &sim.world.chunks);
         let here = chunk_of(sim.player.pos.xz());
-        // Far too many hares and wolves for what grows there, and as many jays as can still lay eggs.
+        // Far too many hares and wolves for what grows there, and enough jays that some are eggs.
         let all = [(Kind::Jay, 2000.0), (Kind::Hare, 3000.0), (Kind::Wolf, 3000.0)];
         for (kind, count) in all {
             let region = sim.populations.regions_mut().unwrap().at(here, false).unwrap();
@@ -1243,7 +1248,10 @@ mod tests {
             assert_eq!(tally.count(kind, Why::Starved), 0, "{kind:?} {tally:?}");
         }
         let jays = |why| tally.count(Kind::Jay, why);
-        assert!([Why::Loaded, Why::Laid, Why::Aged, Why::Unloaded].map(jays).iter().all(|n| *n > 0), "{tally:?}");
+        assert!(
+            [Why::Loaded, Why::Found, Why::Counted, Why::Aged, Why::Unloaded].map(jays).iter().all(|n| *n > 0),
+            "{tally:?}"
+        );
     }
 
     /// What became of all animals over some days near a player, as `Tally` has it, which takes a while:
@@ -1285,7 +1293,9 @@ mod tests {
     /// `DAYS=3 cargo test --release report_loaded_land -- --ignored --nocapture`. With `ALONE=1` it's far quicker: see
     /// `alone`. Of those that go alone, it tells how many would be there if it was as crowded as `around` it, and if
     /// `nobody` was in the world, so that all were only numbers. Of plants, it tells how much is left by the numbers, and how
-    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With `CAVE=1` it's around the nearest cave.
+    /// much is `really` there of what the ground bears. `beside` is what's left where the same regions aren't loaded. With
+    /// `CAVE=1` it's around the nearest cave. `FROM` is the day it starts on. Lines with `count` are how many of a kind there
+    /// are then, and eggs.
     #[test]
     #[ignore = "it's a report"]
     fn report_loaded_land() {
@@ -1302,7 +1312,11 @@ mod tests {
             }
             None => {
                 let mut sim = Sim::new(number_of("SEED", 1.0) as u32, radius);
-                sim.time = env("FROM").map_or(sim.time, |day| day.parse::<f64>().unwrap() * DAY);
+                if let Some(day) = env("FROM") {
+                    sim.time = day.parse::<f64>().unwrap() * DAY;
+                    // With the snow there is by then.
+                    sim = Sim::load(&sim.save(), radius).unwrap();
+                }
                 let regions = Regions::new(&sim.world.land);
                 (sim, regions)
             }
@@ -1403,6 +1417,12 @@ mod tests {
                     regions.left_beside(Food::Berries),
                     start.elapsed().as_secs_f32() * 1000.0 / step.max(1) as f32
                 );
+            }
+            if step % every == 0 {
+                for kind in Kind::ALL.into_iter().filter(|k| is_number(*k)) {
+                    let (now, eggs) = all_real(&sim, kind);
+                    println!("count {:.2} {} {now} {eggs}", sim.time / DAY, kind.name().replace(' ', "_"));
+                }
             }
             sim.vitals = Default::default();
             if is_alone {

@@ -436,43 +436,6 @@ fn huff(random: &mut Random) -> Vec<f32> {
     out
 }
 
-/// A flat tail cracks down on water. Then the beaver dives, and what it threw up rains down.
-fn slap(random: &mut Random) -> Vec<f32> {
-    let mut out = silence(2.3);
-    let mut filters = [(650.0, 0.5), (2600.0, 0.5)].map(|(f, sharpness)| Filter::new(RATE, f, sharpness));
-    let crack = each(0.09, |t| {
-        let x = random.next();
-        let [low, high] = [0, 1].map(|i| filters[i].split(x)[1]);
-        (low + 0.9 * high) * (t / 0.003).min(1.0) * (-(t - 0.006).max(0.0) * 130.0).exp()
-    });
-    add(&mut out, 0.0, &crack, 2.6);
-    add(&mut out, 0.0, &thump(170.0, 0.018), 0.35);
-    let dive = random.between(0.15, 0.22);
-    // The water closes over it.
-    let depth = random.between(70.0, 95.0);
-    add(&mut out, dive + 0.05, &thump(depth, 0.03), 0.4);
-    for _ in 0..7 {
-        let (along, frequency) = (random.between(0.0, 1.0), random.between(350.0, 1100.0));
-        let gulp =
-            each(0.12, |t| (t * frequency * (1.0 + 2.5 * t) * TAU).sin() * (-t * 40.0).exp() * (t * 300.0).min(1.0));
-        add(&mut out, dive + 0.45 * along, &gulp, random.between(0.1, 0.3));
-    }
-    // Drops, rather than an even hiss: at first heavy ones, and in the end only light ones.
-    for _ in 0..620 {
-        let late = random.between(0.0, 1.0).powf(1.5);
-        let frequency = 480.0 * 8.0f32.powf(late) * 2.6f32.powf(random.next());
-        let decay = random.between(0.004, 0.012) * (1.3 - 0.8 * late);
-        let mut filter = Filter::new(RATE, frequency, 1.0);
-        let drop = each(decay * 7.0, |t| filter.split(random.next())[1] * (t * 1500.0).min(1.0) * (-t / decay).exp());
-        let loud = (-2.1 * late).exp() * (0.25 + random.between(0.0, 1.0).powi(4) * 1.6);
-        add(&mut out, dive + 1.75 * late, &drop, 1.2 * loud);
-    }
-    let end = out.len() as f32 / RATE;
-    let mut dull = Filter::new(RATE, 5500.0, 0.6);
-    out.iter_mut().enumerate().for_each(|(i, x)| *x = dull.split(*x)[0] * envelope(i as f32 / RATE, end, 0.0005, 0.3));
-    out
-}
-
 /// One sharp cry, and often a weaker one after it.
 fn yelp(random: &mut Random) -> Vec<f32> {
     let pitch = random.between(920.0, 1200.0);
@@ -782,7 +745,7 @@ pub fn all() -> Vec<Sound> {
         Door, Knock, Groan, Pump, Chuff, Tear, Throw, Shoot, Plop, Leap, Dip, Strike, Bite, Cut, Eat, Snap, Howl,
         Growl, Yelp, Wings, JayCall, GrouseCall, JayScream, Hoot, Scream, Honk, Buzz,
     ];
-    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Slap, Roar, WingBeat, ColdBreath, Hiss]);
+    all.extend([BearGrowl, Huff, Bark, Grunt, Bellow, Roar, WingBeat, ColdBreath, Hiss]);
     all.push(Seet);
     for (i, kind) in Kind::SONGBIRDS.into_iter().enumerate() {
         all.extend([false, true].map(|rattled| Scold(kind, rattled)));
@@ -833,7 +796,6 @@ pub fn make(sound: Sound, variant: usize) -> Vec<f32> {
         Sound::Bark => deer::bark(random),
         Sound::Grunt => deer::grunt(random),
         Sound::Bellow => deer::bellow(random),
-        Sound::Slap => slap(random),
         Sound::Wings => birds::wings(random),
         Sound::JayCall => birds::jay_call(variant, random),
         Sound::GrouseCall => birds::grouse_call(variant, random),
@@ -889,7 +851,6 @@ pub fn loudness(sound: Sound) -> (f32, f32) {
         Sound::Bark => (0.45, 80.0),
         Sound::Grunt => (0.45, 45.0),
         Sound::Bellow => (0.9, 90.0),
-        Sound::Slap => (0.9, 80.0),
         Sound::Wings => (0.55, 30.0),
         Sound::JayCall => (0.45, 120.0),
         Sound::GrouseCall => (0.65, 120.0),
