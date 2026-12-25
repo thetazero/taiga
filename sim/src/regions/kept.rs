@@ -259,6 +259,21 @@ mod tests {
     }
 
     #[test]
+    fn a_kind_that_an_older_save_does_not_know_lives_there_as_in_a_new_world() {
+        let mut world = GOOD_LAND.clone();
+        world.all[7].set_count(HARE, 40.0);
+        let mut saved = world.saved();
+        let last = KINDS.len() - 1;
+        saved.kinds.truncate(last);
+        saved.regions.iter_mut().for_each(|region| region.animals.truncate(last));
+        let mut new = GOOD_LAND.clone();
+        new.all[7].set_count(HARE, 9.0);
+        new.all[7].set_count(last, 12.0);
+        new.restore(&saved);
+        assert_eq!([HARE, last].map(|kind| new.all[7].count(kind)), [40.0, 12.0]);
+    }
+
+    #[test]
     fn as_much_is_left_on_loaded_land_as_beside_it_in_an_older_save() {
         let mut new = GOOD_LAND.clone();
         new.count_real();
