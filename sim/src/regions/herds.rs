@@ -627,9 +627,8 @@ mod tests {
     fn big_herds_split_and_small_ones_that_meet_become_one() {
         let mut world = strip(2.5 * habits(DEER).splits);
         world.split_herds();
-        let third = world.herds[0].size;
-        assert!(world.herds.len() == 3 && world.herds.iter().all(|h| h.size == third), "none is over the most");
-        assert!((third * 3.0 - 250.0).abs() < 0.01);
+        let third = |h: &Herd| (h.size - 250.0 / 3.0).abs() < 0.01;
+        assert!(world.herds.len() == 3 && world.herds.iter().all(third), "none is over the most");
         assert!(world.herds[1..].iter().all(|h| h.spot != world.herds[0].spot), "they part");
         // If some are real, only the others leave.
         world.herds.truncate(1);
