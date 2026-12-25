@@ -1394,7 +1394,7 @@ impl Animal {
     }
 
     /// Whether it hasn't moved from there in this tick, or by so little that nobody sees it: it only ever slows down.
-    fn is_still_since(&self, before: Point) -> bool {
+    pub(crate) fn is_still_since(&self, before: Point) -> bool {
         self.pos.distance(before) < 1e-3 && self.velocity.length() < STILL
     }
 

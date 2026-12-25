@@ -370,7 +370,10 @@ impl World {
 impl Animal {
     /// Do nothing in the next ticks if it sits where it was, with nothing to fear.
     fn may_sit_idly(&mut self, was_at: Point) {
-        self.is_idle = self.pos == was_at && self.airborne == 0.0 && self.fear <= 0.0;
+        self.is_idle = self.is_still_since(was_at) && self.airborne == 0.0 && self.fear <= 0.0;
+        if self.is_idle {
+            self.velocity = Vec3::ZERO;
+        }
         (self.doing, self.skipped) = (None, 0);
     }
 
