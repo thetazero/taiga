@@ -1994,6 +1994,11 @@ impl Sim {
 
     /// The same, where beavers are `felling` these trees.
     pub(crate) fn tick_among(&mut self, animal: &mut Animal, threats: &[Creature], felling: &[IVec3]) {
+        // What it did before it was up to something else, such as flying, is over.
+        if self.ticks.saturating_sub(animal.did_at) > 1 {
+            (animal.doing, animal.is_idle, animal.skipped) = (None, false, 0);
+        }
+        animal.did_at = self.ticks;
         if animal.stays_idle(self.ticks) {
             return animal.idle();
         }
@@ -2020,11 +2025,6 @@ impl Sim {
         if threat.is_some() || !afraid {
             animal.warned_of = None;
         }
-        // What it did before it was up to something else, such as flying, is over.
-        if self.ticks.saturating_sub(animal.did_at) > 1 {
-            animal.doing = None;
-        }
-        animal.did_at = self.ticks;
         let scene = Scene { threats, felling, was_up };
         let goes_on = animal.doing.filter(|&doing| !doing.chooses((animal.kind, animal.habit), afraid, self.ticks));
         let mut now = goes_on.and_then(|doing| Some((doing, self.does(animal, doing, scene)?)));
