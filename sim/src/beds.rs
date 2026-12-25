@@ -165,7 +165,8 @@ impl Sim {
     /// Now and then, let the next tame young that's expected be born or hatch, if there's a free bed for it. If not, it's
     /// expected again some other time. It counts as looking, so it has to be the first in a tick that does.
     pub(crate) fn find_bed_for_young(&mut self) {
-        if !self.ticks.is_multiple_of(LOOKS_FOR_YOUNG) {
+        // The mother may be one of those aside.
+        if !self.ticks.is_multiple_of(LOOKS_FOR_YOUNG) || self.animals.are_aside() {
             return;
         }
         let Some(young) = self.animals.ecology.expected.pop_front() else { return };
@@ -410,6 +411,40 @@ mod tests {
         assert!(sim.animals.all[1].life.tame && sim.animals.all[1].is_young());
         sim.animals.all[0].food = 0.9;
         assert_eq!(born(&mut sim, Expected::Of(1)), [], "the first one has it");
+    }
+
+    #[test]
+    fn no_young_is_born_while_its_mother_may_be_aside() {
+        let (mut sim, p) = bare(NOON);
+        sim.animals.aside = vec![Animal::at(Kind::Deer, paths::center(p))];
+        sim.animals.ecology.expected.push_back(Expected::Of(1));
+        sim.ticks = 0;
+        sim.find_bed_for_young();
+        assert_eq!(sim.animals.ecology.expected.len(), 1);
+        sim.animals.aside.clear();
+        sim.find_bed_for_young();
+        assert!(sim.animals.ecology.expected.is_empty());
+    }
+
+    #[test]
+    fn a_goose_with_a_bed_leaves_eggs_elsewhere_that_only_wait_for_a_bed() {
+        let hatches = Kind::Goose.species().young.hatches;
+        for (warmed, has_bed, stays) in [(0.0, true, true), (hatches, true, false), (hatches, false, true)] {
+            let (mut sim, bed) = with_eggs();
+            let elsewhere = bed + IVec3::X * 4;
+            let nest = &mut sim.animals.ecology.nests[0];
+            (nest.place, nest.pos, nest.shown) = (Some(elsewhere), paths::center(elsewhere).xz(), false);
+            nest.eggs = vec![Egg { tame: true, ..Egg::warmed(warmed) }; 2];
+            sim.animals.all[0].bed = has_bed.then_some(bed);
+            // Nor does she take them back.
+            for _ in 0..2 {
+                sim.ticks = 0;
+                sim.tick_nests();
+            }
+            let nest = &sim.animals.ecology.nests[0];
+            assert_eq!((nest.mother == 1, nest.eggs.len()), (stays, 2), "{warmed} {has_bed}");
+            assert_eq!(sim.animals.all[0].nest.is_some(), stays, "{warmed} {has_bed}");
+        }
     }
 
     #[test]

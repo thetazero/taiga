@@ -154,6 +154,11 @@ impl Nest {
         time - self.warm_at < STAYS_WARM
     }
 
+    /// Whether any of its eggs still has to be kept warm to be ready to hatch.
+    fn needs_warmth(&self) -> bool {
+        self.eggs.iter().any(|egg| egg.is_alive() && !egg.hatches(self.kind))
+    }
+
     /// Whether there are eggs in it that become numbers once its land isn't loaded, or that died.
     pub(crate) fn is_wild(&self) -> bool {
         is_number(self.kind) && self.eggs.iter().any(|egg| !egg.tame)
@@ -466,14 +471,16 @@ impl Sim {
         sitting.iter().any(|a| a.kind == nest.kind && is_there(a)) || self.temperature(p) >= WARM
     }
 
-    /// Eggs in a bed are for the goose that has it now, unless it has others.
+    /// Eggs in a bed are for the goose that has it now, unless it has others. It leaves those that only wait for a bed for the
+    /// gosling, or it could never sleep in its own.
     fn settle_in_beds(&mut self, nests: &mut [Nest]) {
         let Animals { all, ecology, .. } = &mut self.animals;
         for goose in all.iter_mut().filter(|a| a.life.tame && !a.is_dead() && !a.is_young()) {
-            let Some(i) = goose.bed.and_then(|bed| nests.iter().position(|n| n.place.is_some_and(|p| same(p, bed))))
-            else {
-                continue;
-            };
+            let Some(bed) = goose.bed else { continue };
+            let its = |n: &&mut Nest| goose.life.id > 0 && n.mother == goose.life.id;
+            let elsewhere = nests.iter_mut().filter(its).filter(|n| n.place.is_some_and(|p| !same(p, bed)));
+            elsewhere.filter(|n| !n.eggs.is_empty() && !n.needs_warmth()).for_each(|n| n.mother = 0);
+            let Some(i) = nests.iter().position(|n| n.place.is_some_and(|p| same(p, bed))) else { continue };
             let has_others = |n: &Nest| goose.life.id > 0 && n.mother == goose.life.id && !n.eggs.is_empty();
             if nests[i].eggs.is_empty() || nests.iter().any(has_others) {
                 continue;
@@ -503,7 +510,8 @@ impl Sim {
             };
             let has_none = |id: u32| id == 0 || nests.iter().all(|n| n.mother != id);
             let adopts = |a: &&mut &mut Animal| {
-                a.kind == nest.kind && a.pos.distance(middle(p)) < tame::NEST_LEFT && has_none(a.life.id)
+                let is_near = a.kind == nest.kind && a.pos.distance(middle(p)) < tame::NEST_LEFT;
+                is_near && has_none(a.life.id) && (a.bed.is_none() || nest.needs_warmth())
             };
             if let Some(goose) = tame.iter_mut().find(adopts) {
                 nests[i].mother = ecology.name(&mut goose.life);
