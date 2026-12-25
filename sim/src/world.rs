@@ -595,6 +595,11 @@ impl World {
             || self.unsaved().iter().any(|some| some.contains(pos))
     }
 
+    /// Whether a chunk changed since `land` was told what it looks like.
+    pub(crate) fn is_unsurveyed(&self, pos: &ChunkPos) -> bool {
+        self.unsurveyed.contains(pos) || self.flow.is_unsurveyed(pos)
+    }
+
     /// Let go of those of some chunks that nobody in these can see, and of all that's known of them. Those that are only here
     /// stay.
     fn let_go(&mut self, centers: &[ChunkPos], mut some: Vec<ChunkPos>) {

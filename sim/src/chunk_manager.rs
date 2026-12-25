@@ -22,10 +22,9 @@
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
-use crate::land::{Made, Surveyed, blocks_in, pack, unpack};
+use crate::land::{Made, Surveyed, blocks_in, is_whole, names_in, pack, unpack};
 use crate::places::PlaceSet;
 use crate::players::chunks_from;
-use crate::save::{Far, SeenFar};
 use crate::store::Shelf;
 use crate::torus::wrap_chunk;
 use crate::world::Restored;
@@ -167,6 +166,14 @@ impl Packed {
         chunk.set_lakes(self.lakes);
         chunk
     }
+
+    /// What was saved, if it's whole. The names of what's in it that's no longer in the game go to `unclear`: that's air now.
+    pub fn of_saved(blocks: &[u8], lakes: &[u16], mut unclear: impl FnMut(&str)) -> Option<Self> {
+        let packed = Self { blocks: blocks.into(), lakes: lakes.try_into().unwrap_or_default() };
+        let bytes = zstd::decode_all(blocks).ok()?;
+        names_in(&bytes)?.into_iter().filter(|name| Block::named(name).is_none()).for_each(&mut unclear);
+        is_whole(&bytes).then_some(packed)
+    }
 }
 
 impl Stored {
@@ -181,8 +188,17 @@ impl Stored {
         }
     }
 
+    /// Its blocks, compressed, and as `Chunk::lakes`: for a save.
+    pub fn to_saved(&self) -> (Vec<u8>, Vec<u16>) {
+        let packed = match self {
+            Self::Whole(chunk) => &Packed::new(chunk),
+            Self::Packed(packed) => &**packed,
+        };
+        (packed.blocks.to_vec(), packed.lakes.to_vec())
+    }
+
     /// Whether it may have such a block, which is quicker to tell than where.
-    fn may_have(&self, is: impl Fn(Block) -> bool) -> bool {
+    pub fn may_have(&self, is: impl Fn(Block) -> bool) -> bool {
         match self {
             Self::Whole(_) => true,
             Self::Packed(packed) => blocks_in(&packed.bytes()).is_none_or(|blocks| blocks.into_iter().any(is)),
@@ -200,7 +216,7 @@ impl Stored {
 }
 
 fn read_blocks(shelf: &Shelf, pos: ChunkPos) -> Option<Arc<Chunk>> {
-    shelf.blocks(pos).unwrap_or_else(|error| panic!("{error}")).map(Arc::new)
+    shelf.blocks(pos).unwrap_or_else(|error| panic!("{error}"))
 }
 
 /// All chunks that there were in a world at some time, wherever they're kept: see `ChunkManager::all`.
@@ -227,7 +243,7 @@ impl AllChunks {
 
     /// Look at all the others, several at once, though only a few are ever in memory. Then `take` what was seen of some of
     /// them, in order by x and then by z.
-    pub fn look_at_rest<T: Send>(&self, look: impl Fn(ChunkPos, Chunk) -> T + Sync, take: impl FnMut(Vec<T>)) {
+    pub fn look_at_rest<T: Send>(&self, look: impl Fn(ChunkPos, Arc<Chunk>) -> T + Sync, take: impl FnMut(Vec<T>)) {
         let Some(shelf) = &self.shelf else { return };
         let looked = shelf.look_at_all(|pos| self.here.contains_key(&pos), look, take);
         looked.unwrap_or_else(|error| panic!("{error}"));
@@ -308,7 +324,7 @@ impl Todo {
 enum Done {
     Made(Box<Made>),
     Restored(Box<Restored>),
-    Seen(Box<SeenFar>),
+    Seen(Surveyed),
     Failed(String),
     /// There's no such chunk yet.
     Absent,
@@ -330,7 +346,7 @@ fn do_it(land: &Land, Asked { pos, what }: Asked) -> Done {
         Wanted::There { packs } => (read(*packs), &|| make(*packs)),
         Wanted::Seen => {
             return match shelf.map(|shelf| shelf.far(pos)) {
-                Some(Ok(Some(far))) => Done::Seen(Box::new(far)),
+                Some(Ok(Some(surveyed))) => Done::Seen(surveyed),
                 Some(Err(error)) => Done::Failed(error),
                 Some(Ok(None)) | None => make(true),
             };
@@ -463,8 +479,6 @@ pub struct ChunkManager {
     stored: HashMap<ChunkPos, Stored>,
     /// Those of them whose blocks may be let go of, if they still can be by then.
     idle: Queue,
-    /// What chunks look like from afar that the world's file doesn't say yet, though it has them.
-    unsaved_far: HashMap<ChunkPos, Far>,
     /// Those of them that are yet to be packed.
     unpacked: Vec<ChunkPos>,
     /// Whether it only has what a server told of. Then there are no others than those that are loaded.
@@ -543,7 +557,6 @@ impl ChunkManager {
             loaded: HashMap::default(),
             stored: HashMap::default(),
             idle: Queue::default(),
-            unsaved_far: HashMap::default(),
             unpacked: Vec::new(),
             is_told: false,
             dirty: HashSet::default(),
@@ -574,11 +587,6 @@ impl ChunkManager {
     /// From now on, what isn't in memory is in this file.
     pub(crate) fn keep_on(&self, shelf: Arc<Shelf>) {
         self.land.filed.keep_on(shelf);
-    }
-
-    /// What the file is to say of chunks that it already has.
-    pub(crate) fn take_unsaved_far(&mut self) -> HashMap<ChunkPos, Far> {
-        std::mem::take(&mut self.unsaved_far)
     }
 
     /// What a chunk looks like from afar, now that someone sees it or it's in memory. That may be known already.
@@ -903,12 +911,7 @@ impl ChunkManager {
             if matches!(done, Done::Absent | Done::Seen(_)) {
                 match done {
                     // It may have been needed at once meanwhile. That's the one that counts.
-                    Done::Seen(far) if !self.land.has(pos) => {
-                        if !far.is_saved {
-                            self.unsaved_far.insert(pos, far.surveyed.saved());
-                        }
-                        self.know(pos, far.surveyed, false);
-                    }
+                    Done::Seen(surveyed) if !self.land.has(pos) => self.know(pos, surveyed, false),
                     Done::Seen(_) => {}
                     _ => _ = self.absent.insert(pos),
                 }
