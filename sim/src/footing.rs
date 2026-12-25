@@ -21,11 +21,12 @@ use std::sync::{LazyLock, OnceLock};
 
 /// How far up in the topmost block of water they swim.
 const AFLOAT: f32 = 0.55;
-/// Heights are kept in such parts of a block, and room over them in such.
-const HEIGHTS: f32 = 64.0;
-const ROOMS: f32 = 32.0;
-/// How much less room than it's tall is enough, for what's lost to that.
-const SPARE: f32 = 0.04;
+/// Heights and the room over them are kept in such parts of a block, and how far up links are in such.
+const HEIGHTS: f32 = 128.0;
+const RISES: f32 = 64.0;
+/// How much less room than it's tall is enough, for what's lost to that. With that, it's less than `animals::DUCKS`, or
+/// they'd get stuck.
+const SPARE: f32 = 0.005;
 /// Under less than this, nobody fits.
 const LEAST: f32 = 0.2;
 /// The room in areas is known in such parts of a block, and only up to so many of those.
@@ -41,6 +42,8 @@ const AHEAD: usize = 2;
 
 const WET: u8 = 1;
 const FLAP: u8 = 2;
+/// How many bits those take.
+const FLAGS: u32 = 2;
 
 /// What a block is to those who walk.
 #[derive(Clone, Copy, PartialEq)]
@@ -71,15 +74,18 @@ pub(crate) fn filled(block: Block) -> f32 {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct Spot {
     height: u16,
-    room: u8,
-    flags: u8,
+    /// The room over it, and then its flags in the last bits.
+    room_and_flags: u16,
 }
 
 impl Spot {
     fn new(height: f32, ceiling: f32, flags: u8) -> Option<Self> {
         let room = ceiling - height;
-        let room_kept = (room * ROOMS).min(255.0) as u8;
-        (room >= LEAST).then(|| Self { height: (height * HEIGHTS).round() as u16, room: room_kept, flags })
+        let kept = (height * HEIGHTS).round();
+        // Ceilings are the bottoms of blocks, so nothing more is lost.
+        let room_kept = (ceiling * HEIGHTS - kept).clamp(0.0, f32::from(u16::MAX >> FLAGS)) as u16;
+        let room_and_flags = (room_kept << FLAGS) | u16::from(flags);
+        (room >= LEAST).then(|| Self { height: kept as u16, room_and_flags })
     }
 
     pub fn height(self) -> f32 {
@@ -88,7 +94,7 @@ impl Spot {
 
     /// Where the room over it ends.
     pub fn ceiling(self) -> f32 {
-        self.height() + f32::from(self.room) / ROOMS
+        self.height() + f32::from(self.room_and_flags >> FLAGS) / HEIGHTS
     }
 
     /// The y of the cell it's in.
@@ -96,12 +102,16 @@ impl Spot {
         i32::from(self.height) / HEIGHTS as i32
     }
 
+    fn flags(self) -> u8 {
+        (self.room_and_flags & ((1 << FLAGS) - 1)) as u8
+    }
+
     pub fn is_wet(self) -> bool {
-        self.flags & WET != 0
+        self.flags() & WET != 0
     }
 
     pub fn is_flap(self) -> bool {
-        self.flags & FLAP != 0
+        self.flags() & FLAP != 0
     }
 
     /// How far up it is to one beside it.
@@ -257,7 +267,7 @@ fn beside(i: usize, (dx, dz): (i32, i32)) -> Option<usize> {
 /// Whether all get from one spot to another beside it, and back, if they fit in one: then so they do on the way.
 fn is_easy(a: Spot, b: Spot) -> bool {
     let most = if a.is_wet() { EASY_WET } else { EASY };
-    a.flags == b.flags && a.rise(b).abs() <= most && a.tier() == b.tier() && tier(a.clearance(b)) == a.tier()
+    a.flags() == b.flags() && a.rise(b).abs() <= most && a.tier() == b.tier() && tier(a.clearance(b)) == a.tier()
 }
 
 impl Areas {
@@ -288,7 +298,7 @@ impl Areas {
                         }
                     }
                 }
-                all.push(Area { low, high, room: start.tier(), flags: start.flags });
+                all.push(Area { low, high, room: start.tier(), flags: start.flags() });
             }
         }
         Self { of, all }
@@ -302,7 +312,7 @@ pub(crate) struct Link {
     pub to: u16,
     /// Which of `SIDES` the chunk is on that it leads to, if it's another.
     pub side: Option<u8>,
-    /// How far up it is, in `HEIGHTS`, or 0.
+    /// How far up it is, in `RISES`, or 0.
     rise: u8,
     /// In `TIERS`.
     room: u8,
@@ -312,7 +322,7 @@ impl Link {
     /// Whether one gets along it from such an area.
     pub fn takes(&self, gait: &Gait, from: &Area) -> bool {
         let leaps = if from.is_wet() { gait.leaps_out } else { gait.leaps };
-        f32::from(self.rise) / HEIGHTS <= leaps && is_roomy(self.room, gait.tall)
+        f32::from(self.rise) / RISES <= leaps && is_roomy(self.room, gait.tall)
     }
 }
 
@@ -453,7 +463,7 @@ impl World {
                             from,
                             to,
                             side: (!is_same).then_some(side as u8),
-                            rise: (rise.max(0.0) * HEIGHTS) as u8,
+                            rise: (rise.max(0.0) * RISES) as u8,
                             room,
                         });
                     }
@@ -529,6 +539,15 @@ mod tests {
     }
 
     #[test]
+    fn whoever_is_a_bit_too_tall_does_not_fit() {
+        for up in 0..80 {
+            let height = 100.0 + up as f32 / 100.0;
+            let (spot, room) = (Spot::new(height, 101.0, 0).unwrap(), 101.0 - height);
+            assert!(fits(spot.clearance(spot), room) && !fits(spot.clearance(spot), room + 0.01), "{room}");
+        }
+    }
+
+    #[test]
     fn spots_are_on_the_ground_on_water_and_under_roofs() {
         use Block::*;
         let high = |blocks: &[Block]| spots(blocks).iter().map(|s| s.0).collect::<Vec<_>>();
@@ -536,7 +555,7 @@ mod tests {
         assert_eq!(high(&[Stone, Slab]), [1.5]);
         assert_eq!(high(&[Stone, Fence]), [2.5]);
         assert_eq!(high(&[Stone, Water, Water]), [2.55]);
-        assert_eq!(spots(&[Stone, Air, Air, Planks]), [(1.0, 3.0, false), (4.0, 11.97, false)]);
+        assert_eq!(spots(&[Stone, Air, Air, Planks]), [(1.0, 3.0, false), (4.0, 20.0, false)]);
         assert_eq!(high(&[Stone, SpruceLog, SpruceLog]), [3.0], "nobody stands in a trunk");
     }
 

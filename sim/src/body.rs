@@ -306,6 +306,16 @@ impl Body {
                 }
             }
         }
+        if found.is_empty() && matches!(self.in_snow, InSnow::Swims(_)) {
+            // It floats in the snow that its feet are in.
+            for (x, z) in columns_between(lo, hi) {
+                let cell = IVec3::new(x, min.y.floor() as i32, z);
+                let over = (max.min(cell.as_vec3() + 1.0) - min.max(cell.as_vec3())).max(Vec3::ZERO);
+                if over.x * over.z > 0.0 && world.floats_at(base + cell, 0).is_some() {
+                    found.push((base + cell, over.x * over.z));
+                }
+            }
+        }
         found
     }
 

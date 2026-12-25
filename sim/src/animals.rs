@@ -891,6 +891,11 @@ impl Meal {
     fn reach(self) -> f32 {
         if self == Meal::Plant { 0.8 } else { 1.4 }
     }
+
+    /// What it's on its way to then.
+    fn aim(self) -> Aim {
+        if self == Meal::Nest { Aim::Honey } else { Aim::Meal }
+    }
 }
 
 /// Whether an animal that went so many blocks since the last look goes on to its meal. It stands still to eat.
@@ -1189,8 +1194,13 @@ impl Animal {
 
     pub(crate) fn body(&self) -> Body {
         let (width, height) = self.size();
-        let in_snow = InSnow::Swims(HEAD_OUT * height);
+        let in_snow = InSnow::Swims(self.floats_deep());
         Body { pos: self.pos, width, height: height - DUCKS, in_snow, fits_flaps: self.fits_flaps() }
+    }
+
+    /// How far under the top of loose snow its feet are when it floats in it.
+    pub(crate) fn floats_deep(&self) -> f32 {
+        HEAD_OUT * self.size().1
     }
 
     /// How far off it notices things, of what it does while it's awake.
@@ -1307,7 +1317,7 @@ impl Animal {
             // It still jumps out.
             if deep > 0.0 && !plunges && self.velocity.y <= WADES {
                 // To where it floats in loose snow, or lower if it means to, or until it stands.
-                let up = deep - HEAD_OUT * self.size().1;
+                let up = deep - self.floats_deep();
                 let up = level.map_or(up, |level| up.min(level + GAP - self.pos.y));
                 self.velocity.y = (up / TICK).clamp(-WADES, WADES);
             } else if !plunges || deep <= 0.0 {
@@ -1707,6 +1717,13 @@ pub(crate) fn share_catch(all: &mut [Animal], (hunter, life): (Kind, &Life), kca
 pub(crate) fn is_clear(world: &World, from: Point, to: Point) -> bool {
     let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
     !march(from, direction, distance).any(|s| world.at(s.pos).is_none_or(Block::is_solid))
+}
+
+/// The same for whoever bites, as animals and whom they're after are in the loose snow that they float in.
+fn bites_through(world: &World, from: Point, to: Point) -> bool {
+    let (direction, distance) = ((to - from).normalize_or_zero(), from.distance(to));
+    let stops = |p: IVec3| world.at(p).is_none_or(Block::is_solid) && !world.is_loose_snow(p);
+    !march(from, direction, distance).any(|s| stops(s.pos))
 }
 
 /// How much a hit hurts, and how far it reaches.
@@ -2243,28 +2260,62 @@ impl Sim {
     /// Whether an animal goes on with the meal that it chose, rather than look for the best again.
     fn keeps_meal(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
         let went = animal.checked_at.map_or(0.0, |from| from.distance(animal.pos));
-        gets_on(self.gets_at(animal, (p, meal)), went)
-            && match meal {
-                Meal::Plant => self.world.has_plant(p, animal.kind.species().digs),
-                Meal::Tree => self.world.has_bark_left(p),
-                Meal::Nest => self.world.at(p).and_then(Block::combs).is_some_and(|n| n > 0),
-            }
+        gets_on(self.gets_at(animal, (p, meal)), went) && self.has_meal_left(animal, (p, meal))
+    }
+
+    fn has_meal_left(&self, animal: &Animal, (p, meal): (IVec3, Meal)) -> bool {
+        match meal {
+            Meal::Plant => self.world.has_plant(p, animal.kind.species().digs),
+            Meal::Tree => self.world.has_bark_left(p),
+            Meal::Nest => self.world.at(p).and_then(Block::combs).is_some_and(|n| n > 0),
+        }
+    }
+
+    /// Where an animal gets at some of the same kind of meal.
+    fn cells_for(&self, animal: &Animal, meal: Meal, found: &[IVec3]) -> PlaceSet<IVec3> {
+        let reaches = animal.reaches_nests();
+        match meal {
+            Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
+            Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),
+            Meal::Nest => found.iter().flat_map(|p| self.world.below_nest(*p, reaches)).collect(),
+        }
+    }
+
+    /// Set an animal on the rest of the way to its meal, if that's so far that it only planned some of it. Returns
+    /// whether it still gets there.
+    fn finds_rest_of_way(&self, animal: &mut Animal, (p, meal): (IVec3, Meal)) -> bool {
+        let goals = self.cells_for(animal, meal, &[p]);
+        let aim = meal.aim();
+        let gets_there = self.finds_way(animal, aim, (Through::Nothing, false), || goals) != Some(false);
+        if !gets_there {
+            // It may still get to something else.
+            animal.looked[aim as usize] = 0;
+        }
+        gets_there
     }
 
     /// What an animal goes to eat, if it gets to anything. Once it has chosen, it goes there and eats, unless that's gone, or
     /// it's stuck on the way.
     pub(crate) fn find_meal(&self, animal: &mut Animal) -> Option<(IVec3, Meal)> {
-        let on_it =
-            animal.route.as_ref().is_some_and(|r| matches!(r.aim, Aim::Meal | Aim::Honey) && self.ticks < r.until);
-        if on_it && animal.meal.is_some() {
+        let route = animal.route.as_ref().filter(|r| matches!(r.aim, Aim::Meal | Aim::Honey));
+        let is_bound = route.is_some();
+        let is_through = route.is_some_and(|r| r.is_through_a_part());
+        let is_partway = route.is_some_and(|r| r.ends_partway());
+        if animal.meal.is_some() && !is_through && route.is_some_and(|r| self.ticks < r.until) {
             return animal.meal;
         }
-        let is_bound = animal.route.as_ref().is_some_and(|r| matches!(r.aim, Aim::Meal | Aim::Honey));
         if let Some(meal) = animal.meal.filter(|_| is_bound)
-            && self.keeps_meal(animal, meal)
+            // Where a part of the way ends, it isn't stuck.
+            && (is_through && self.has_meal_left(animal, meal) || self.keeps_meal(animal, meal))
+            && (!is_partway || self.finds_rest_of_way(animal, meal))
         {
-            animal.checked_at = Some(animal.pos);
-            animal.go_on_until(self.ticks + LOOKS);
+            if !is_partway {
+                animal.go_on_until(self.ticks + LOOKS);
+            }
+            // Not while it waits for its turn to look.
+            if animal.route.as_ref().is_some_and(|r| self.ticks < r.until && !r.is_through_a_part()) {
+                animal.checked_at = Some(animal.pos);
+            }
             return animal.meal;
         }
         animal.meal = None;
@@ -2302,7 +2353,7 @@ impl Sim {
         // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
         let looked_for = looks_on(std::mem::take(&mut animal.looked_for), self.ticks);
         for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
-            let aim = if meal == Meal::Nest { Aim::Honey } else { Aim::Meal };
+            let aim = meal.aim();
             if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
                 continue;
             }
@@ -2313,12 +2364,8 @@ impl Sim {
                 return None;
             }
             let found: Vec<_> = find().into_iter().filter(by_water).collect();
-            let goals = || match meal {
-                Meal::Plant => paths::columns(found.iter().copied(), 1, 1),
-                Meal::Tree => found.iter().flat_map(|p| paths::beside(*p)).collect(),
-                Meal::Nest => found.iter().flat_map(|p| world.below_nest(*p, reaches)).collect(),
-            };
-            let gets_there = self.finds_way(animal, aim, (Through::Nothing, false), goals);
+            let goals = self.cells_for(animal, meal, &found);
+            let gets_there = self.finds_way(animal, aim, (Through::Nothing, false), || goals);
             // The search for a way takes long if there's none, and others have to look for theirs too.
             if aim == Aim::Honey && gets_there == Some(false) {
                 animal.looked[aim as usize] = gives_up;
@@ -2751,7 +2798,7 @@ impl Sim {
             self.speak(hunter, at.distance(hunter.pos));
         }
         let from = hunter.middle();
-        let is_close = from.distance(seen_at) < PREY_REACH && is_clear(&self.world, from, seen_at);
+        let is_close = from.distance(seen_at) < PREY_REACH && bites_through(&self.world, from, seen_at);
         let bitten = who.filter(|_| hunter.fear <= 0.0).filter(|who| match who {
             Target::Animal(_) => is_close,
             Target::Player(id) => self.as_player(*id, |sim| sim.bite(hunter)) == Some(true),
@@ -2766,7 +2813,7 @@ impl Sim {
         let speed = hunter.speed();
         let to = (at - hunter.pos).with_y(0.0);
         let direction = to.normalize_or_zero();
-        let is_level = (at.y - hunter.pos.y).abs() < 1.0;
+        let is_level = hunter.rise_to_someone(&self.world, at).abs() < 1.0;
         let mut wanted = if hunter.fear > 0.0 && !is_prey {
             let around = Vec3::new(-direction.z, 0.0, direction.x);
             let around = if hunter.heading.sin() > 0.0 { around } else { -around };
@@ -2813,7 +2860,7 @@ impl Sim {
         }
         let wanted = animal.walk(&self.world, speed);
         let to = (paths::center(next) - animal.pos).with_y(0.0);
-        let is_up = next.y as f32 > animal.pos.y + 0.9;
+        let is_up = animal.rise_to(&self.world, next) > 0.9;
         animal.hops &= obstacle.is_none() || is_up;
         // Right up.
         animal.blocked |= to.length() < 0.5 && is_up;
@@ -2858,7 +2905,7 @@ impl Sim {
         let (body, from) = (self.player.body(), wolf.middle());
         let (hurts, reach) = wolf.kind.bite();
         let nearest = body.nearest(from);
-        if from.distance(nearest) > reach || !is_clear(&self.world, from, nearest) {
+        if from.distance(nearest) > reach || !bites_through(&self.world, from, nearest) {
             return false;
         }
         let death = match wolf.kind {
@@ -3149,6 +3196,23 @@ mod tests {
         };
         assert_eq!(skips(0.9), LISTENS as usize - 1);
         assert_eq!(skips(0.0), 0, "it's starving, so it looks for whom to hunt");
+    }
+
+    #[test]
+    fn a_wolf_bites_through_the_loose_snow_it_floats_in_but_not_through_packed_snow() {
+        let mut sim = made::sim(1, 1);
+        let foot = sim.world.prepare(0, 0).floor().as_ivec3();
+        let there = foot + IVec3::X;
+        for p in [foot, foot + IVec3::Y, there, there + IVec3::Y] {
+            sim.world.set(p, Block::Snow);
+        }
+        let mut wolf = Animal::at(Kind::Wolf, paths::center(foot));
+        wolf.pos.y += 2.0 - wolf.floats_deep();
+        sim.player.pos = paths::center(there) + Vec3::Y * 2.0;
+        assert!(sim.bite(&wolf));
+        sim.player.pos = paths::center(there) + Vec3::Y * 2.0;
+        sim.world.set(there + IVec3::Y, Block::PackedSnow);
+        assert!(!sim.bite(&wolf));
     }
 
     #[test]
