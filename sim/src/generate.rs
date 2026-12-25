@@ -86,6 +86,12 @@ fn seabed(height: f32, sunk: f32) -> f32 {
     mix([height, level], smoothstep(0.0, 10.0, sunk))
 }
 
+/// Whether it can be open here under a bridge, given how far the land has sunk into the ocean. Not under water: that part of
+/// the land isn't as deep as it would be, see `seabed`, so the opening could be under all of the world.
+fn is_over_ocean([low, _]: [i32; 2], sunk: f32) -> bool {
+    sunk <= 0.0 || low > WATER_LEVEL
+}
+
 /// The depth that the ocean gets close to, in blocks.
 const SEABED: f32 = 45.0;
 
@@ -174,6 +180,7 @@ fn column(seed: u32, x: i32, z: i32) -> Column {
         height = height.max(here.island);
     }
     let height = seabed(height, here.sunk).clamp(8.0, HEIGHT as f32 - 24.0);
+    let open = open.filter(|open| is_over_ocean(*open, here.sunk));
     let level = shaped.level.unwrap_or(WATER_LEVEL).max(WATER_LEVEL);
     let column = Column { height, level, away: shaped.away, spring: shaped.spring, open };
     KNOWN.with_borrow_mut(|known| known[index] = Some((key, column)));
@@ -1286,4 +1293,16 @@ pub(crate) fn fallen_log(seed: u32, cell_x: i32, cell_z: i32) -> Option<(Vec<IVe
         tree(seed, x.div_euclid(TREE_CELL), z.div_euclid(TREE_CELL)).is_some_and(|t| t.is_at(x, z))
     };
     (cells.iter().all(lies) && !cells.iter().any(blocked)).then_some((cells, block))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_is_open_under_the_ocean() {
+        assert!(is_over_ocean([WATER_LEVEL + 1, WATER_LEVEL + 9], 30.0));
+        assert!(!is_over_ocean([-3, 20], 30.0));
+        assert!(is_over_ocean([20, 40], 0.0), "nothing sank here");
+    }
 }

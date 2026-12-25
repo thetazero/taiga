@@ -209,6 +209,13 @@ mod tests {
     }
 
     #[test]
+    fn a_bridge_on_the_seabed_has_no_hole_through_the_bottom_of_the_world() {
+        // The opening under this one was from -17 to -9.
+        let chunk = generate_new(3, ChunkPos::of_block(15_768, 9_812));
+        assert!(chunk.get(15_768 % SIZE, 0, 9_812 % SIZE).is_rock());
+    }
+
+    #[test]
     fn every_block_is_near_the_start() {
         use Block::*;
         let mut missing = vec![
