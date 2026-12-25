@@ -11,6 +11,9 @@ use std::borrow::Cow;
 /// Of a block, an item, a kind of animal and so on.
 pub type Name = Cow<'static, str>;
 
+/// To be raised when what `Far` has is made differently. Those of others are made again.
+pub(crate) const FAR_VERSION: u32 = 1;
+
 /// How hard to compress it. More hardly makes it any smaller.
 const LEVEL: i32 = 3;
 
@@ -91,6 +94,23 @@ saved! {
         /// The ways into caves with their mouth in it.
         dens: Vec<Vec<IVec3>>,
     }
+
+    /// What a chunk looks like from afar, as `land::Surveyed`: it's made from the chunk, and read without it. It's as of
+    /// `FAR_VERSION`, and only then of any use.
+    Far {
+        version: u32,
+        names: Vec<Name>,
+        /// By column, as `land::Column`. Blocks are by their number in `names`.
+        ys: Vec<u16>,
+        tops: Vec<u16>,
+        grounds: Vec<u16>,
+        levels: Vec<u16>,
+        trees: Vec<FarTree>,
+        springs: Vec<(u32, u16)>,
+        rock: Vec<Vec<(u16, u16)>>,
+        dens: Vec<Vec<IVec3>>,
+    }
+    FarTree { ground: u32, species: Name, height: i32, }
 
     /// For so many columns in a row.
     Water { columns: u16, top: f32, bottom: f32, ice: f32, warm: f32, }

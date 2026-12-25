@@ -251,7 +251,8 @@ impl Left {
 /// A chunk from a save, with all that's kept by chunk, ready to be put where it is. Several can be made at once.
 pub(crate) struct Restored {
     pub blocks: Stored,
-    pub surveyed: Surveyed,
+    /// Unless that's known.
+    pub surveyed: Option<Surveyed>,
     pub has_work: bool,
     pub trees: Vec<Growing>,
     pub tended: Option<i64>,
@@ -546,12 +547,12 @@ impl World {
 
     /// A chunk was just generated, so there's one now.
     fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
-        self.land.add_made(pos, &mut made);
+        self.chunks.know(pos, made.surveyed.take().expect("it's put in its place once"), true);
         // Whoever guessed what's here from the seed is told of what beavers did as of an edit.
         let is_other = self.add_unmade(pos, &mut made.chunk);
         self.add_trees(pos, &made);
         // Rivers go on as they do in those beside it.
-        if self.land.shelf().is_some() {
+        if self.chunks.shelf().is_some() {
             (0..SIDES.len()).for_each(|side| _ = self.fetch(beside(pos, side)));
         }
         self.add_borders(pos, made.borders);
@@ -567,7 +568,9 @@ impl World {
     /// A chunk from a save. It needn't be saved again.
     pub(crate) fn restore(&mut self, pos: ChunkPos, restored: Restored) {
         let Restored { blocks, surveyed, has_work, trees, .. } = restored;
-        self.land.restore(pos, surveyed);
+        if let Some(surveyed) = surveyed {
+            self.chunks.know(pos, surveyed, false);
+        }
         if has_work {
             // It may be from when less had to be held up.
             self.disturbed.insert(pos);
@@ -598,6 +601,11 @@ impl World {
         some.retain(|pos| !self.is_only_here(pos));
         let count = self.chunks.let_go(centers, &some);
         self.tell_of_chunks();
+        self.give_back(count);
+    }
+
+    /// So many chunks aren't in memory any more.
+    fn give_back(&mut self, count: usize) {
         if self.left.add(count) {
             // Those who hold on to memory would wait for it if it gave way.
             background::lead("memory", background::give_back_memory);
@@ -606,16 +614,29 @@ impl World {
 
     /// The same for a few chunks that nobody could see for the longest, as in each tick.
     fn let_go_of_some(&mut self, centers: &[ChunkPos]) {
-        if self.land.shelf().is_some() {
+        if self.chunks.shelf().is_some() {
             let some = self.chunks.find_unseen(centers);
             self.let_go(centers, some);
+            let some = self.chunks.find_idle();
+            self.let_go_of_blocks(centers, some);
         }
+    }
+
+    /// Let go of the blocks of some chunks that nobody in these is near, and of all that's kept by chunk of them, but not of
+    /// what they look like from afar.
+    fn let_go_of_blocks(&mut self, centers: &[ChunkPos], some: Vec<ChunkPos>) {
+        let (stay, go): (Vec<_>, Vec<_>) = some.into_iter().partition(|pos| self.is_only_here(pos));
+        self.chunks.stay_idle(stay);
+        let count = self.chunks.let_go_of_blocks(centers, go);
+        self.tell_of_chunks();
+        self.give_back(count);
     }
 
     /// The same for all chunks at once.
     pub(crate) fn let_go_of_all(&mut self, centers: &[ChunkPos]) {
-        let all = self.chunks.stored();
-        self.let_go(centers, all);
+        let all = self.chunks.not_loaded();
+        self.let_go(centers, all.clone());
+        self.let_go_of_blocks(centers, all);
         self.let_go(centers, Vec::new());
         self.chunks.look_far_again();
     }

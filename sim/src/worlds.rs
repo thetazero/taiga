@@ -224,7 +224,7 @@ impl Saver {
         let mut snapshot = sim.snapshot(self.everything);
         if self.shelf.is_none() {
             // What isn't in memory comes from where it was until now.
-            (snapshot.anew, snapshot.rest) = (true, sim.world.land.shelf().cloned());
+            (snapshot.anew, snapshot.rest) = (true, sim.world.chunks.shelf().cloned());
         }
         self.everything = false;
         // If that thread is gone, `poll` says so.
@@ -273,7 +273,7 @@ impl Saver {
 
     /// Whether this is the file that a world's chunks are read from. A copy of the world may be saved elsewhere.
     fn is_of(&self, sim: &Sim) -> bool {
-        self.shelf.as_ref().is_some_and(|shelf| sim.world.land.shelf().is_some_and(|of| Arc::ptr_eq(of, shelf)))
+        self.shelf.as_ref().is_some_and(|shelf| sim.world.chunks.shelf().is_some_and(|of| Arc::ptr_eq(of, shelf)))
     }
 
     /// Once chunks are in the world's file, they needn't be in memory any more.
@@ -281,9 +281,9 @@ impl Saver {
         self.busy = false;
         self.everything |= saved.is_err();
         let shelf = saved?;
-        let land = &sim.world.land;
-        if land.shelf().is_none() {
-            land.keep_on(shelf.clone());
+        let chunks = &sim.world.chunks;
+        if chunks.shelf().is_none() {
+            chunks.keep_on(shelf.clone());
         }
         self.shelf = Some(shelf);
         if self.is_of(sim) {
@@ -500,6 +500,61 @@ mod tests {
         sim.world.prepare(at.x, at.z);
         assert_eq!([at, up].map(|p| sim.world.at(p)), [Some(Block::Planks), Some(Block::Stone)]);
         drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn known_land_is_seen_from_afar_without_its_blocks_in_old_worlds_too() {
+        const FAR: i32 = 12;
+        let folder = folder("afar");
+        let path = folder.join("world.taiga");
+        let (mut sim, mut saver) = create(&path, 1);
+        let center = sim.centers()[0];
+        let see = |sim: &mut Sim| {
+            sim.world.see_far(FAR);
+            while !(sim.world.is_settled() && sim.world.chunks.has_far()) {
+                sim.stream();
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        see(&mut sim);
+        let at = ChunkPos::new(center.x + FAR - 1, center.z);
+        let (x, z) = (at.x * 16 + 8, at.z * 16 + 8);
+        sim.world.set(glam::IVec3::new(x, 300, z), Block::Planks);
+        sim.world.survey(usize::MAX);
+        let looks = |sim: &Sim| {
+            let columns = center.within(FAR).into_iter().map(|pos| (pos.x * 16 + 8, pos.z * 16 + 8));
+            columns.map(|(x, z)| (sim.world.land.seen(x, z), sim.world.land.tree_in(x, z))).collect::<Vec<_>>()
+        };
+        let before = looks(&sim);
+        saver.finish(&mut sim).unwrap();
+        // It let go of the blocks, but they still see it.
+        assert!(sim.world.land.has(at) && !sim.world.chunks.has(&at));
+        drop((sim, saver));
+
+        let again = |converts: bool| {
+            let (mut sim, mut saver) = open(&path, 2).unwrap();
+            see(&mut sim);
+            assert!(looks(&sim) == before);
+            assert!(sim.world.land.has(at) && !sim.world.chunks.has(&at));
+            assert_eq!(sim.world.known_block(glam::IVec3::new(x, 300, z)), Some(Block::Planks));
+            let snapshot = sim.snapshot(false);
+            assert_eq!(snapshot.far.iter().any(|(pos, _)| *pos == at), converts);
+            saver.finish(&mut sim).unwrap();
+            snapshot
+        };
+        again(false);
+        // One that was saved before there was any of that.
+        let file = redb::Database::open(&path).unwrap();
+        let write = file.begin_write().unwrap();
+        write.delete_table(redb::TableDefinition::<(i32, i32), &[u8]>::new("far")).unwrap();
+        write.commit().unwrap();
+        drop(file);
+        let snapshot = again(true);
+        let mut store = Store::open(&path).unwrap();
+        store.write(&snapshot).unwrap();
+        drop(store);
+        again(false);
         std::fs::remove_dir_all(folder).unwrap();
     }
 
