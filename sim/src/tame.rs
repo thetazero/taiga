@@ -493,6 +493,18 @@ mod tests {
     }
 
     #[test]
+    fn a_chick_starts_in_the_nest_that_its_egg_was_in_also_if_another_goose_takes_it() {
+        let (mut sim, _) = with(Kind::Goose, 0.8);
+        let p = sim.player.pos.floor().as_ivec3();
+        let [hers, left] = [p, p + IVec3::X * 5];
+        [hers, left].into_iter().for_each(|p| sim.world.set(p, Block::Nest));
+        sim.animals.ecology.nests = vec![Nest::at(Kind::Goose, 7, hers), Nest::at(Kind::Goose, 0, left)];
+        let life = Life { age: 0.0, mother: 7, tame: true, ..Life::default() };
+        let chick = Newborn { kind: Kind::Goose, pos: paths::center(left).xz(), life, bed: None };
+        assert_eq!(sim.in_nest(&chick).map(|at| at.floor().as_ivec3()), Some(left));
+    }
+
+    #[test]
     fn small_animals_need_less_hay() {
         // What each needs in a day, in fibers.
         for (kind, fibers) in [(Kind::Deer, 103.7), (Kind::Goose, 4.2)] {

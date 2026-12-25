@@ -427,23 +427,29 @@ mod tests {
     }
 
     #[test]
-    fn a_goose_with_a_bed_leaves_eggs_elsewhere_that_only_wait_for_a_bed() {
+    fn a_goose_with_a_bed_or_that_is_wild_again_leaves_eggs_that_only_wait_for_a_bed() {
         let hatches = Kind::Goose.species().young.hatches;
-        for (warmed, has_bed, stays) in [(0.0, true, true), (hatches, true, false), (hatches, false, true)] {
+        for (warmed, has_bed, tame, stays) in [
+            (0.0, true, true, true),
+            (hatches, true, true, false),
+            (hatches, false, true, true),
+            (hatches, false, false, false),
+            (0.0, false, false, true),
+        ] {
             let (mut sim, bed) = with_eggs();
             let elsewhere = bed + IVec3::X * 4;
             let nest = &mut sim.animals.ecology.nests[0];
             (nest.place, nest.pos, nest.shown) = (Some(elsewhere), paths::center(elsewhere).xz(), false);
             nest.eggs = vec![Egg { tame: true, ..Egg::warmed(warmed) }; 2];
-            sim.animals.all[0].bed = has_bed.then_some(bed);
+            (sim.animals.all[0].bed, sim.animals.all[0].life.tame) = (has_bed.then_some(bed), tame);
             // Nor does she take them back.
             for _ in 0..2 {
                 sim.ticks = 0;
                 sim.tick_nests();
             }
             let nest = &sim.animals.ecology.nests[0];
-            assert_eq!((nest.mother == 1, nest.eggs.len()), (stays, 2), "{warmed} {has_bed}");
-            assert_eq!(sim.animals.all[0].nest.is_some(), stays, "{warmed} {has_bed}");
+            assert_eq!((nest.mother == 1, nest.eggs.len()), (stays, 2), "{warmed} {has_bed} {tame}");
+            assert_eq!(sim.animals.all[0].nest.is_some(), stays, "{warmed} {has_bed} {tame}");
         }
     }
 
