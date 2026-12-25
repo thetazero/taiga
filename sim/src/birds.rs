@@ -3,6 +3,8 @@
 
 use crate::animals::{Animal, Kind, Random};
 use crate::body::{GAP, cells_between};
+use crate::chunk::{ChunkPos, SIZE};
+use crate::generate::Tree;
 use crate::hands::march;
 use crate::herding;
 use crate::paths::{Aim, LOOKS_QUICKLY, along};
@@ -61,6 +63,15 @@ const SHUNS: f32 = 10.0;
 const FIDGETS: f32 = 0.5;
 /// How likely a songbird in a tree goes on to another, rather than to the ground.
 const STAYS_UP: f32 = 0.7;
+/// How far off a songbird first looks for trees where none is in reach, in blocks. It looks twice as far each time, over all
+/// loaded land.
+const LOOKS_FOR_TREES: i32 = 2 * FLIES.1 as i32;
+/// Seconds that it rests on the ground on its way there.
+const RESTS: (f32, f32) = (2.0, 6.0);
+/// How many flights ahead it looks for ground to land on, as there may be water in between.
+const HOPS: u32 = 5;
+/// Seconds until it tries again, a bit to a side, if there was nowhere to land.
+const TRIES_AGAIN: f32 = 2.0;
 
 /// A jay's scream, or how one of a herd warns the others in it.
 pub(crate) struct Alarm {
@@ -130,6 +141,13 @@ impl Kind {
     }
 }
 
+/// Which way a songbird looks for trees: to the top of one, or along a direction.
+#[derive(Clone, Copy)]
+enum Way {
+    To(Point),
+    Along(Vec2),
+}
+
 /// How far a bird gets in a flight that's going somewhere, in blocks, and then some.
 const ONWARD: f32 = 20.0;
 
@@ -166,6 +184,13 @@ impl World {
         let tall = on >= self.ground(x, z)? + ALOFT;
         let y = top as f32 + 1.0 + self.standing_height(x, top + 1, z);
         (is_tree && tall).then(|| Vec3::new(x as f32 + 0.5, y, z as f32 + 0.5)).map(Point::from)
+    }
+
+    /// Whether a bird here sits on a tree, rather than on the ground or a rock.
+    fn is_on_tree(&self, pos: Point) -> bool {
+        let on = pos.floor().as_ivec3();
+        // Under snow.
+        (0..=2).any(|down| self.at(on - IVec3::Y * down).is_some_and(|b| b.is_leaves() || b.is_log()))
     }
 
     /// Whether the top of a tree is of one that a bird lives among.
@@ -253,6 +278,41 @@ impl World {
             None
         };
         home.or_else(|| (0..PLACES).find_map(|_| place()))
+    }
+
+    /// The top of the nearest tree on loaded land that a bird can sit on.
+    fn nearest_treetop(&self, pos: Point) -> Option<Point> {
+        let p = pos.floor().as_ivec3();
+        let loaded = (self.load_radius() + 1) * SIZE;
+        let mut reaches = std::iter::successors(Some(LOOKS_FOR_TREES), |far| (*far < loaded).then_some(far * 2));
+        reaches.find_map(|reach| {
+            let far = |t: &Tree| (t.x - p.x).pow(2) + (t.z - p.z).pow(2);
+            let mut trees = self.trees_around(p.x, p.z, reach);
+            trees.sort_by_key(far);
+            trees.iter().find_map(|t| self.treetop(Vec2::new(t.x as f32 + 0.5, t.z as f32 + 0.5).into()))
+        })
+    }
+
+    /// Where a songbird with no tree in reach goes: to the nearest one, or somewhere on the ground that way, but not past it.
+    fn toward_trees(&self, pos: Point, way: Way, random: &mut Random) -> Option<Point> {
+        let (top, way, left) = match way {
+            Way::To(top) => {
+                let off = top.xz() - pos.xz();
+                (Some(top), off.normalize_or_zero(), off.length())
+            }
+            Way::Along(way) => (None, way, f32::INFINITY),
+        };
+        if left <= FLIES.1 {
+            return top;
+        }
+        let hop = (0..HOPS).find_map(|hop| {
+            // Something may be straight ahead, like a cliff.
+            let way = Vec2::from_angle(random.between(-ASIDE, ASIDE)).rotate(way);
+            let far = random.between(FLIES.0, FLIES.1) + FLIES.1 * hop as f32;
+            if far < left { self.place_to_stand((pos.xz() + way * far).with_y(0.0)) } else { None }
+        });
+        // There's only water on the way.
+        hop.or(top)
     }
 }
 
@@ -390,6 +450,60 @@ impl Sim {
         let (least, most) = if in_tree { SITS } else { FEEDS };
         let stays = random.between(least, most);
         self.fly_to(bird, to, stays, from.is_some())
+    }
+
+    fn is_loaded_at(&self, at: Flat) -> bool {
+        self.world.chunks.is_loaded(&ChunkPos::of_block(at.x.floor() as i32, at.z.floor() as i32))
+    }
+
+    /// Which way a songbird with no tree in reach goes: on to where it's bound, or else to the nearest tree. If there are none on
+    /// loaded land, that's always the same way, until it finds some or leaves loaded land.
+    fn way_to_trees(&self, bird: &mut Animal) -> Way {
+        let here = bird.pos.xz();
+        // Once it's there, it needs a tree there.
+        bird.bound = bird.bound.filter(|to| to.distance(here) > FLIES.1 || !self.is_loaded_at(*to));
+        if let Some(to) = bird.bound {
+            return Way::Along((to - here).normalize_or_zero());
+        }
+        if let Some(top) = self.world.nearest_treetop(bird.pos) {
+            return Way::To(top);
+        }
+        let way = Vec2::from_angle(bird.habit * std::f32::consts::TAU);
+        let on = here + way * FLIES.1;
+        if !self.is_loaded_at(on) {
+            bird.bound = Some(on);
+        }
+        Way::Along(way)
+    }
+
+    /// Set off to where trees are, from where none is in reach. Returns whether it does. If not, it waits before it tries again.
+    fn head_for_trees(&mut self, bird: &mut Animal) -> bool {
+        let way = self.way_to_trees(bird);
+        let any = Way::Along(Vec2::from_angle(self.animals.random.between(0.0, std::f32::consts::TAU)));
+        bird.until_flight = TRIES_AGAIN;
+        // If it can't get there through the air, it may from somewhere else.
+        for way in [way, any] {
+            let random = &mut self.animals.random;
+            let Some(to) = self.world.toward_trees(bird.pos, way, random) else {
+                let here = bird.pos.xz();
+                let ahead = bird.bound.map(|to| here + (to - here).clamp_length_max(FLIES.1));
+                if ahead.is_some_and(|at| !self.is_loaded_at(at)) {
+                    // By the edge, it leaves soon.
+                    return false;
+                }
+                // There's only water that way, so it doesn't go there after all.
+                bird.bound = None;
+                continue;
+            };
+            let (least, most) = if self.world.is_on_tree(to) { SITS } else { RESTS };
+            let stays = random.between(least, most);
+            if self.fly_to(bird, to, stays, false) {
+                return true;
+            }
+            // Finding that out takes long.
+            bird.until_flight = SITS.0;
+        }
+        false
     }
 
     /// Fly to near a chick's mother, if there's a place. Returns whether there is.
@@ -547,15 +661,22 @@ impl Sim {
         }
         // One with chicks that can't fly stays on the ground.
         if bird.until_flight <= 0.0 && (aloft || !bird.leads_chicks) {
+            let lost = bird.kind.is_songbird() && !(aloft && self.world.is_on_tree(bird.pos));
             let in_tree = match bird.kind {
                 _ if bird.leads_chicks => false,
-                kind if kind.is_songbird() => !aloft || self.animals.random.next() < STAYS_UP,
+                kind if kind.is_songbird() => lost || self.animals.random.next() < STAYS_UP,
                 _ => !aloft || raptor || bird.food > CONTENT,
             };
             if self.take_off(bird, None, in_tree) {
                 return;
             }
-            bird.until_flight = SITS.0;
+            if in_tree && lost {
+                if self.head_for_trees(bird) {
+                    return;
+                }
+            } else {
+                bird.until_flight = SITS.0;
+            }
         }
         if aloft || raptor {
             bird.asleep = false;
@@ -635,5 +756,121 @@ mod tests {
         assert!(!is_aloft(&world, ALOFT) && is_aloft(&world, ALOFT + 1));
         // Nowhere that isn't loaded has any.
         assert!(world.is_aloft(Vec3::new(5000.0, 10.0, 0.0).into()));
+    }
+
+    /// A songbird on the ground by day, with no trees within so many blocks.
+    fn robin_far_from_trees(reach: i32) -> Sim {
+        let mut sim = made::sim(1, 5);
+        sim.animals.spawning = false;
+        sim.time = 20.5 * crate::DAY;
+        sim.clear_trees(0, 0, reach);
+        sim.player.pos = sim.world.prepare(0, 0);
+        let mut robin = Animal::at(Kind::Robin, sim.world.place_to_stand(Vec3::new(4.5, 0.0, 4.5).into()).unwrap());
+        robin.until_flight = 0.0;
+        sim.animals.all = vec![robin];
+        sim
+    }
+
+    #[test]
+    fn a_songbird_with_no_tree_in_reach_flies_to_the_nearest() {
+        let mut sim = robin_far_from_trees(45);
+        let start = sim.animals.all[0].pos;
+        let is_there = |sim: &Sim| {
+            sim.animals
+                .all
+                .first()
+                .is_some_and(|a| a.flight.is_none() && sim.world.is_aloft(a.pos) && a.airborne == 0.0)
+        };
+        for _ in 0..90 * crate::TICK_RATE as u32 {
+            sim.animals.all.truncate(1);
+            if is_there(&sim) {
+                break;
+            }
+            sim.tick(&crate::Input::default());
+        }
+        assert!(is_there(&sim) && sim.animals.all[0].pos.distance(start) > 30.0);
+    }
+
+    #[test]
+    fn a_songbird_doesnt_fly_past_the_tree_that_its_going_to() {
+        let mut sim = robin_far_from_trees(0);
+        let from = sim.animals.all[0].pos;
+        let random = &mut sim.animals.random;
+        let top = from + Vec3::new(25.0, 5.0, 0.0);
+        for _ in 0..50 {
+            let to = sim.world.toward_trees(from, Way::To(top), random).unwrap();
+            assert!(to == top || to.xz().distance(from.xz()) < 26.0);
+        }
+        // With nowhere to land on the way, it gets there at once.
+        let lake = Point::from(Vec3::new(5000.0, 80.0, 0.0));
+        let top = lake + Vec3::X * 60.0;
+        assert!(sim.world.toward_trees(lake, Way::To(top), random) == Some(top));
+    }
+
+    #[test]
+    fn a_songbird_that_goes_to_a_better_region_isnt_sent_back_to_the_nearest_trees() {
+        let mut sim = robin_far_from_trees(45);
+        let mut robin = sim.animals.all.remove(0);
+        let to = robin.pos.xz() + Vec2::X * 300.0;
+        robin.bound = Some(to);
+        assert!(matches!(sim.way_to_trees(&mut robin), Way::Along(way) if way.distance(Vec2::X) < 0.01));
+        assert!(robin.bound == Some(to));
+        robin.bound = None;
+        assert!(matches!(sim.way_to_trees(&mut robin), Way::To(_)));
+    }
+
+    #[test]
+    fn a_songbird_that_got_where_it_was_bound_isnt_sent_back_there() {
+        let mut sim = robin_far_from_trees(45);
+        let mut robin = sim.animals.all.remove(0);
+        robin.bound = Some(robin.pos.xz() + Vec2::X * 10.0);
+        assert!(matches!(sim.way_to_trees(&mut robin), Way::To(_)) && robin.bound.is_none());
+    }
+
+    #[test]
+    fn a_songbird_that_only_has_water_ahead_goes_another_way() {
+        let mut sim = robin_far_from_trees(45);
+        let mut robin = sim.animals.all.remove(0);
+        let from = robin.pos;
+        for (x, z) in (6..100).flat_map(|x| (-100..100).map(move |z| (x, z))) {
+            if let Some(ground) = sim.world.ground(x, z) {
+                (1..=2).for_each(|up| sim.world.set(IVec3::new(x, ground + up, z), Block::Water));
+            }
+        }
+        robin.bound = Some(from.xz() + Vec2::X * 300.0);
+        assert!((0..20).any(|_| sim.head_for_trees(&mut robin)) && robin.bound.is_none());
+        assert!(robin.flight.unwrap().to.xz().distance(from.xz()) > FLIES.0 - 1.0);
+    }
+
+    #[test]
+    fn a_songbird_on_a_narrow_rock_is_not_on_a_tree() {
+        let mut world = made::world(1, 1);
+        let top = world.prepare(8, 8).floor().as_ivec3() + IVec3::Y * 6;
+        let sits = Point::from(top.as_vec3() + Vec3::new(0.5, 1.0 + GAP, 0.5));
+        for (block, is_tree) in [(Block::Stone, false), (Block::SpruceLeaves, true), (Block::SpruceLog, true)] {
+            world.set(top, block);
+            assert!(world.is_aloft(sits) && world.is_on_tree(sits) == is_tree, "{block:?}");
+        }
+    }
+
+    #[test]
+    fn with_no_trees_on_loaded_land_a_songbird_keeps_going_the_same_way_until_it_leaves() {
+        let mut sim = robin_far_from_trees(0);
+        // As if there were none.
+        sim.world.growing = Default::default();
+        let mut robin = sim.animals.all.remove(0);
+        let from = robin.pos;
+        for (habit, way) in [(0.0, Vec2::X), (0.25, Vec2::Y)] {
+            (robin.habit, robin.pos) = (habit, from);
+            assert!((0..20).any(|_| sim.head_for_trees(&mut robin)) && robin.bound.is_none());
+            let went = robin.flight.take().unwrap().to.xz() - from.xz();
+            assert!(went.length() > FLIES.0 - 1.0 && went.angle_to(way).abs() < ASIDE + 0.1, "{went}");
+        }
+        // By the edge.
+        let far = |i: i32| from + Vec3::Z * i as f32;
+        let is_loaded = |sim: &Sim, p: Point| sim.world.top(p.x.floor() as i32, p.z.floor() as i32).is_some();
+        robin.pos = far((0..200).find(|i| !is_loaded(&sim, far(*i))).unwrap() - 5);
+        sim.head_for_trees(&mut robin);
+        assert!(robin.bound.is_some_and(|to| !is_loaded(&sim, to.with_y(0.0))));
     }
 }
