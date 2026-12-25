@@ -1321,7 +1321,8 @@ mod tests {
     /// A world elsewhere, and its address.
     fn elsewhere(password: Option<&str>) -> (Host, String) {
         let host =
-            Host::start(Start::Made(1), 1, 0, Guard { password: password.map(String::from), whitelist: None }).unwrap();
+            Host::start(Start::Made(1), 1, 0, Guard { password: password.map(String::from), whitelist: None }, None)
+                .unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
     }
