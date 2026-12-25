@@ -428,7 +428,7 @@ impl ChunkListener for Populations {
         self.changed.extend(events.iter().filter_map(|event| match event {
             ChunkEvent::Loaded(pos) => Some((*pos, None)),
             ChunkEvent::Evicted { pos, chunk, .. } => Some((*pos, Some(chunk.clone()))),
-            ChunkEvent::Generated { .. } | ChunkEvent::Noted { .. } | ChunkEvent::Changed(_) => None,
+            ChunkEvent::Generated(_) | ChunkEvent::Noted { .. } | ChunkEvent::Changed(_) => None,
         }));
     }
 }

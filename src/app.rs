@@ -27,7 +27,7 @@ use taiga_sim::{
     Action, Character, Client, HOTBAR, Input, LOAD_RADIUS, Land, Lookout, Move, OFF_HAND, ON_CURSOR, Refusal, Sim,
     UNNAMED,
 };
-use taiga_sim::{Store, kept, worlds};
+use taiga_sim::{Store, crash, kept, worlds};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, DeviceId, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
@@ -53,6 +53,7 @@ pub fn run(world: Option<&Path>) {
     // Before it goes to another folder.
     let world = world.map(|file| std::path::absolute(file).expect("it's the name of a file"));
     kept::go_there();
+    crash::report_to(crash::FOLDER.into(), "taiga");
     let event_loop = EventLoop::new().expect("couldn't connect to the display");
     event_loop.set_control_flow(ControlFlow::Poll);
     let settings = Settings::load(Path::new(settings::FILE));
@@ -63,8 +64,15 @@ pub fn run(world: Option<&Path>) {
         eprintln!("couldn't open {}: {error}", file.display());
         std::process::exit(1);
     }
-    if app.joining.is_none() && app.identity.character.is_none() {
-        app.show(Page::Character { paused: false }, None);
+    if app.joining.is_none() {
+        if let Some(report) = crash::take_new(Path::new(crash::FOLDER)) {
+            app.show(Page::Crashed, None);
+            if let hud::Screen::Menu(menu) = &mut app.mode {
+                menu.report = report;
+            }
+        } else if app.identity.character.is_none() {
+            app.show(Page::Character { paused: false }, None);
+        }
     }
     event_loop.run_app(&mut app).expect("the window failed");
 }
@@ -328,6 +336,12 @@ impl App {
         self.set_mode(hud::Screen::Menu(menu));
     }
 
+    /// Where to go instead of a page. Who has read about a crash may be new, and then says who they are first.
+    fn after_crash(&self, page: Page) -> Page {
+        let has_read = matches!(&self.mode, hud::Screen::Menu(menu) if menu.page() == Page::Crashed);
+        if has_read && self.identity.character.is_none() { Page::Character { paused: false } } else { page }
+    }
+
     /// Who's here may change while it's open.
     fn tell_menu(&mut self, menu: &mut Menu) {
         (menu.is_guest, menu.is_paused) = (self.client.is_guest(), self.client.can_pause());
@@ -388,6 +402,7 @@ impl App {
     fn act(&mut self, action: menu::Action, event_loop: &ActiveEventLoop) {
         match action {
             menu::Action::Show(page) => {
+                let page = self.after_crash(page);
                 let error = self.save_character().or(self.save_settings());
                 self.show(page, error);
             }
@@ -482,6 +497,13 @@ impl App {
                     (menu.copied, menu.error) = (id.ok(), copied.err());
                 }
             }
+            menu::Action::CopyReport => {
+                let hud::Screen::Menu(menu) = &self.mode else { return };
+                let copied = self.copy(menu.report.clone()).map_err(|error| format!("Couldn't copy it: {error}"));
+                if let hud::Screen::Menu(menu) = &mut self.mode {
+                    (menu.has_copied_report, menu.error) = (copied.is_ok(), copied.err());
+                }
+            }
             menu::Action::Visit(address) => self.join(address, None),
             menu::Action::Open => {
                 if let hud::Screen::Menu(menu) = &mut self.mode {
@@ -541,6 +563,7 @@ impl App {
             return;
         }
         let (key, was) = (self.identity.key.clone(), self.identity.was);
+        password.iter().for_each(|password| crash::hide(password));
         let to = address.clone();
         let (news, _) = load_apart(move |tell| Client::join_telling(&to, &key, was, password.as_deref(), tell));
         self.joining = Some(Joining { address: Some(address), from: Page::Join, failed: "Couldn't join".into(), news });
@@ -1281,6 +1304,16 @@ mod tests {
     }
 
     #[test]
+    fn who_is_new_makes_a_character_also_after_a_crash() {
+        let mut app = new_app(36);
+        assert_eq!(app.after_crash(Page::Main), Page::Main);
+        app.show(Page::Crashed, None);
+        assert_eq!(app.after_crash(Page::Main), Page::Character { paused: false });
+        app.identity.character = Some(Character::default());
+        assert_eq!(app.after_crash(Page::Main), Page::Main);
+    }
+
+    #[test]
     fn the_main_menu_is_there_after_a_world_here() {
         let folder = std::env::temp_dir().join(format!("taiga-leaving-{}", std::process::id()));
         let file = worlds::unused(&folder);
@@ -1321,7 +1354,8 @@ mod tests {
     /// A world elsewhere, and its address.
     fn elsewhere(password: Option<&str>) -> (Host, String) {
         let host =
-            Host::start(Start::Made(1), 1, 0, Guard { password: password.map(String::from), whitelist: None }).unwrap();
+            Host::start(Start::Made(1), 1, 0, Guard { password: password.map(String::from), whitelist: None }, None)
+                .unwrap();
         let address = format!("127.0.0.1:{}", host.address.rsplit_once(':').unwrap().1);
         (host, address)
     }

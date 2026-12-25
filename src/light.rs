@@ -46,6 +46,18 @@ impl Cell {
         }
     }
 
+    /// What a block is, by itself, and how bright a fire is in it.
+    #[inline]
+    fn with_fire(block: Block) -> (Self, u8) {
+        // It's asked for every block around each chunk that's drawn.
+        static ALL: LazyLock<Vec<(Cell, u8)>> = LazyLock::new(|| {
+            // Light is squared when it's drawn.
+            let fire = |block: Block| (f32::from(FULL) * block.glow().sqrt()) as u8;
+            Block::ALL.iter().map(|&block| (Cell::of(block), fire(block))).collect()
+        });
+        ALL[block as usize]
+    }
+
     fn of(block: Block) -> Self {
         match block {
             _ if block.in_spruce() == Block::Window => Cell::Window,
@@ -144,14 +156,13 @@ impl Light {
         let mut fires = Vec::new();
         for (at_x, at_z) in columns() {
             let (chunk, x, z) = column(at_x, at_z);
-            for y in 0..height {
-                let block = chunk.get(x, y, z);
-                if block.glow() > 0.0 {
-                    // Light is squared when it's drawn.
-                    light.fire[cells.len()] = (f32::from(FULL) * block.glow().sqrt()) as u8;
+            let above = std::iter::repeat(&Block::Air);
+            for (y, &block) in (0..height).zip(chunk.column(x, z).iter().chain(above)) {
+                let (mut cell, fire) = Cell::with_fire(block);
+                if fire > 0 {
+                    light.fire[cells.len()] = fire;
                     fires.push(cells.len());
                 }
-                let mut cell = Cell::of(block);
                 if let Cell::Cut(alone) = &mut cell {
                     *alone = light.cut(chunks, IVec3::new(at_x, y, at_z), block);
                 }
@@ -190,12 +201,21 @@ impl Light {
     #[cfg(test)]
     pub fn unlit(chunks: &[Arc<Chunk>; 9]) -> Self {
         let mut light = Self::default();
-        for (x, z) in (0..WIDTH).flat_map(|x| (0..WIDTH).map(move |z| (x, z))) {
-            let (chunk, in_x, in_z) = column(chunks, x, z);
-            for (y, &block) in (0..).zip(chunk.under_sky(in_x, in_z).iter()) {
-                if is_cut(block) {
-                    light.cut(chunks, IVec3::new(x, y, z), block);
+        // Most are the same empty one.
+        let mut without: Option<&Arc<Chunk>> = None;
+        for (chunk, corner) in chunks.iter().zip((0..9).map(|i| IVec3::new(i / 3, 0, i % 3) * SIZE)) {
+            if without.is_some_and(|other| Arc::ptr_eq(chunk, other)) {
+                continue;
+            }
+            let mut has_cut = false;
+            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+                for (y, &block) in (0..).zip(chunk.under_sky(x, z)).filter(|(_, block)| is_cut(**block)) {
+                    has_cut = true;
+                    light.cut(chunks, corner + IVec3::new(x, y, z), block);
                 }
+            }
+            if !has_cut {
+                without = Some(chunk);
             }
         }
         light

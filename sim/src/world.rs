@@ -7,6 +7,7 @@ use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk};
 use crate::chunk_manager::{Arrived, ChunkEvent, ChunkListener, ChunkManager, Stored, gone};
 use crate::cover::{self, Cover};
 use crate::currents::{Borders, Within, beside};
+use crate::footing::Footing;
 use crate::forage::Forage;
 use crate::generate::WATER_LEVEL;
 use crate::grass;
@@ -108,6 +109,8 @@ pub struct World {
     pub(crate) forage: Forage,
     /// How fast the water goes where the player is, if a server told. Only it knows the rest.
     pub(crate) told_current: Vec3,
+    /// Where animals can walk in loaded chunks.
+    pub(crate) footing: Footing,
     /// What's dark in loaded chunks.
     pub(crate) dark: crate::dark::Known,
     /// How bright northern lights are, as a server told: see `climate::aurora`.
@@ -146,6 +149,7 @@ const _: fn(World) = |world| {
         cover: _,
         // Worked out anew from the chunks.
         dark: _,
+        footing: _,
         // The client's own.
         land_news: _,
         // Not at all.
@@ -326,6 +330,7 @@ impl World {
             forage: Forage::default(),
             told_current: Vec3::ZERO,
             dark: Default::default(),
+            footing: Footing::default(),
             told_aurora: 0.0,
             land_news: LandNews::default(),
             start: START,
@@ -535,6 +540,7 @@ impl World {
             chunk.set(x, p.y, z, block);
             // Loaded or not.
             self.chunks.note_change(pos, was, block);
+            self.tread(p, was, block);
         }
         if let Some(before) = before {
             self.match_reeds_top(p, before, block);
@@ -572,9 +578,7 @@ impl World {
     fn add_made(&mut self, pos: ChunkPos, mut made: Made) {
         self.land.add_made(pos, &mut made);
         // Whoever guessed what's here from the seed is told of what beavers did as of an edit.
-        if self.add_unmade(pos, &mut made.chunk) {
-            self.unsurveyed.insert(pos);
-        }
+        let is_other = self.add_unmade(pos, &mut made.chunk);
         self.add_trees(pos, &made);
         // Rivers go on as they do in those beside it.
         if self.land.shelf().is_some() {
@@ -582,8 +586,12 @@ impl World {
         }
         self.add_borders(pos, made.borders);
         self.currents.or_insert(pos, made.currents);
-        grass::sow(self.seed(), pos, &mut made.chunk);
-        self.chunks.add(pos, made.chunk);
+        if is_other {
+            self.unsurveyed.insert(pos);
+            grass::sow(self.seed(), pos, &mut made.chunk);
+            made.sown = Stored::Whole(Arc::new(made.chunk));
+        }
+        self.chunks.add(pos, made.sown);
     }
 
     /// A chunk from a save. It needn't be saved again.
@@ -665,7 +673,7 @@ impl World {
         // First, as that's noted in `snowed`.
         gone(&events).for_each(|(pos, _)| self.fall_behind(pos));
         // What's kept for which chunks goes by its type.
-        let kept: [&mut dyn ChunkListener; 17] = [
+        let kept: [&mut dyn ChunkListener; 18] = [
             &mut self.turners,
             &mut self.animal_beds,
             &mut self.windswept,
@@ -683,6 +691,7 @@ impl World {
             &mut self.forage,
             &mut self.tended,
             &mut self.growing,
+            &mut self.footing,
         ];
         kept.into_iter().for_each(|kept| kept.hear(&events));
     }

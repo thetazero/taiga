@@ -1,5 +1,6 @@
 //! Makes the land of a chunk, from the seed and where it is. Only `ChunkManager` can call it, and does once for each.
 
+use super::Stored;
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE};
 use crate::generate::{
     Ground, LOG_CELL, LONGEST_LOG, STICKS, TREE_CELL, TREE_REACH, Tree, bare_ground, bare_surface, fallen_log, level,
@@ -9,14 +10,15 @@ use crate::land::Made;
 use crate::noise::place_hash01;
 use crate::plants::{is_deep_shade, open_sky};
 use crate::torus::{self, wrap_chunk};
-use crate::{Block, Land, boulders, caves, coal, copper, craters, dark, depths, iron, lairs, rock};
+use crate::{Block, Land, boulders, caves, coal, copper, craters, dark, depths, grass, iron, lairs, rock};
 use glam::IVec3;
+use std::sync::Arc;
 
 /// The trees in a tree cell.
 pub(crate) type Trees<'a> = dyn Fn(i32, i32) -> Vec<Tree> + 'a;
 
-/// A chunk that there isn't yet.
-pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
+/// A chunk that there isn't yet. It's packed if it's not to be loaded.
+pub(super) fn make(land: &Land, pos: ChunkPos, packs: bool) -> Made {
     let pos = wrap_chunk(pos);
     let trees = |x: i32, z: i32| land.trees_in_cell(x, z);
     let mut chunk = land.terrain.made_up(pos, &trees).unwrap_or_else(|| generate(land, pos, &trees));
@@ -24,7 +26,10 @@ pub(super) fn make(land: &Land, pos: ChunkPos) -> Made {
     let caves = land.terrain.caves(pos.x * SIZE, pos.z * SIZE, SIZE);
     let here = caves.iter().filter(|c| ChunkPos::of_block(c.mouth.x, c.mouth.z) == pos);
     let rivers = land.planned_rivers(pos, &chunk);
-    Made::new(pos, chunk, here.filter_map(|c| c.den()).collect(), rivers)
+    let mut sown = chunk.copy();
+    grass::sow(land.seed(), pos, &mut sown);
+    let sown = if packs { Stored::packed(&sown) } else { Stored::Whole(Arc::new(sown)) };
+    Made::new(pos, chunk, sown, here.filter_map(|c| c.den()).collect(), rivers)
 }
 
 /// How high up the highest leaves in a column of a chunk are, or `i32::MIN` if there are none, or it's outside.
@@ -59,11 +64,13 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
             let bridge = under_bridge(seed, ox + x, oz + z);
             // Dirt wouldn't hold.
             let ground = if bridge.is_some() { Ground::new(ground.top, Block::Stone) } else { ground };
-            (0..=top).for_each(|y| chunk.set(x, y, z, ground.at(top - y)));
+            let under = top - ground.reaches() - 1;
+            chunk.fill((x, z), 0..=under, Block::Stone);
+            (under.max(-1) + 1..=top).for_each(|y| chunk.lay(x, y, z, ground.at(top - y)));
             let level = level(seed, ox + x, oz + z);
             if let Some([low, high]) = bridge {
                 let filled = |y: i32| if y <= level { Block::Water } else { Block::Air };
-                (low..=high).for_each(|y| chunk.set(x, y, z, filled(y)));
+                (low..=high).for_each(|y| chunk.lay(x, y, z, filled(y)));
             }
             let copper = copper::ore(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CopperOre));
             let iron = iron::ore(seed, ox + x, oz + z, top).into_iter();
@@ -71,16 +78,14 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
             let coal = coal::seams(seed, ox + x, oz + z, top).into_iter().map(|y| (y, Block::CoalSeam));
             for (y, ore) in copper.chain(iron.map(|y| (y, Block::IronOre))).chain(coal) {
                 if chunk.get(x, y, z) == Block::Stone {
-                    chunk.set(x, y, z, ore);
+                    chunk.lay(x, y, z, ore);
                 }
             }
             chunk.set_level(x, z, level);
-            for y in top + 1..=level {
-                chunk.set(x, y, z, Block::Water);
-            }
+            chunk.fill((x, z), top + 1..=level, Block::Water);
             if let Some([low, high]) = boulder {
                 // Ice brought them from where there's more of it.
-                (low..=high).for_each(|y| chunk.set(x, y, z, Block::Granite));
+                chunk.fill((x, z), low..=high, Block::Granite);
             }
         }
     }
@@ -97,7 +102,7 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
                 for y in hollow.floor - 1..=high.min(hollow.ceiling + 1) {
                     let block = chunk.get(cx, y, cz);
                     if block.is_solid() && !block.is_rock() {
-                        chunk.set(cx, y, cz, Block::Stone);
+                        chunk.lay(cx, y, cz, Block::Stone);
                     }
                 }
             }
@@ -109,7 +114,7 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
             }
             let top = &mut tops[(cx * SIZE + cz) as usize];
             for y in hollow.floor..=hollow.ceiling.max(if hollow.open { *top } else { 0 }) {
-                chunk.set(cx, y, cz, Block::Air);
+                chunk.lay(cx, y, cz, Block::Air);
             }
             if hollow.open {
                 *top = (*top).min(hollow.floor - 1);
@@ -120,10 +125,10 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
             let lying = if bears { Some(Block::CaveFungus) } else { lying };
             // Where that's rock, so it was before.
             if floor != Block::Stone || !chunk.get(cx, hollow.floor - 1, cz).is_rock() {
-                chunk.set(cx, hollow.floor - 1, cz, floor);
+                chunk.lay(cx, hollow.floor - 1, cz, floor);
             }
             if let Some(lying) = lying {
-                chunk.set(cx, hollow.floor, cz, lying);
+                chunk.lay(cx, hollow.floor, cz, lying);
             }
         }
     }
@@ -145,7 +150,7 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
                     // Leaves never replace anything; trunks replace leaves.
                     let old = chunk.get(x, y, z);
                     if old == Block::Air || (old.is_leaves() && !block.is_leaves()) {
-                        chunk.set(x, y, z, block);
+                        chunk.lay(x, y, z, block);
                     }
                 });
             }
@@ -157,7 +162,7 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
         let Some((cells, block)) = fallen_log(seed, cx, cz) else { continue };
         for IVec3 { x, y, z } in cells.into_iter().map(|p| p - IVec3::new(ox, 0, oz)) {
             if (0..SIZE).contains(&x) && (0..SIZE).contains(&z) && chunk.get(x, y, z) == Block::Air {
-                chunk.set(x, y, z, block);
+                chunk.lay(x, y, z, block);
             }
         }
     }
@@ -181,16 +186,16 @@ fn generate(land: &Land, pos: ChunkPos, trees: &Trees) -> Chunk {
                 && chunk.get(x, y + 1, z) == Block::Air
                 && (plant != Block::Reeds || chunk.get(x, y + 2, z) == Block::Air)
             {
-                chunk.set(x, y + 1, z, plant);
+                chunk.lay(x, y + 1, z, plant);
                 if plant == Block::Reeds {
-                    chunk.set(x, y + 2, z, Block::ReedsTop);
+                    chunk.lay(x, y + 2, z, Block::ReedsTop);
                 }
             }
         }
     }
     let top = |x: i32, z: i32| tops[((x - ox) * SIZE + z - oz) as usize];
     for (x, z, high) in lairs::ice(land, (ox, oz), SIZE, top) {
-        (top(x, z) + 1..=top(x, z) + high).for_each(|y| chunk.set(x - ox, y, z - oz, Block::IceBlock));
+        (top(x, z) + 1..=top(x, z) + high).for_each(|y| chunk.lay(x - ox, y, z - oz, Block::IceBlock));
     }
     // Last, so that all else only has to know of stone.
     rock::lay(seed, &mut chunk, pos);
@@ -207,7 +212,7 @@ mod tests {
     const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
     fn generate_new(seed: u32, pos: ChunkPos) -> Chunk {
-        make(&Land::new(seed), pos).chunk
+        make(&Land::new(seed), pos, false).chunk
     }
 
     #[test]

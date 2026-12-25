@@ -526,6 +526,11 @@ impl Ground {
         }
     }
 
+    /// How far down it goes: there's only stone farther down than this.
+    pub(crate) fn reaches(self) -> i32 {
+        (self.deep + CLAY).max(self.coal[1])
+    }
+
     /// What trees find in it, this high over water.
     fn soil(self, above_water: i32) -> Soil {
         let found = (0..soil::ROOTS).map_while(|down| self.at(down).feeds());

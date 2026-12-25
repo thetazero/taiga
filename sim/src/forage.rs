@@ -773,11 +773,13 @@ mod tests {
         sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
         let mut deer = Animal::at(Kind::Deer, center(top));
         deer.food = 0.9;
+        // Any look is the last in its tick.
+        sim.animals.looks.set(crate::paths::MOST - 1);
         assert_eq!(sim.find_meal(&mut deer), None);
         assert!(sim.has_to_wait(&deer) && !deer.finds_nothing, "it has looked as far as it may in one tick");
         for tick in 1..5 {
             sim.ticks = tick;
-            sim.animals.looks.set(0);
+            sim.animals.looks.set(crate::paths::MOST - 1);
             assert_eq!(sim.find_meal(&mut deer), None);
         }
         assert!(deer.finds_nothing);

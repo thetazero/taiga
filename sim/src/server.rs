@@ -7,6 +7,7 @@
 
 use crate::chunk::SIZE;
 use crate::key::{Key, Me};
+use crate::metrics;
 use crate::net::{self, Door, Guard, Joined, Refusal};
 use crate::news::{News, Question, Roll, Teller};
 use crate::overview::Progress;
@@ -45,6 +46,8 @@ const SPARE_TICKS: (u32, u32) = (8, 45);
 const MAX_LEFT: usize = 30;
 /// Why there's no world if whoever wanted it didn't wait.
 pub(crate) const GIVEN_UP: &str = "they didn't wait";
+/// After how many ticks a server tells how long they took: 5 seconds of them.
+const TOLD_TICKS: u32 = 300;
 /// As much as the main thread has on most systems.
 const STACK: usize = 8 << 20;
 
@@ -340,7 +343,14 @@ pub struct Host {
 
 impl Host {
     /// Waits until others can join, which is once the world has its animals.
-    pub fn start(start: Start, load_radius: i32, port: u16, guard: Guard) -> Result<Self, String> {
+    /// `ticks` is what to do with how long ticks took, every few seconds.
+    pub fn start(
+        start: Start,
+        load_radius: i32,
+        port: u16,
+        guard: Guard,
+        ticks: Option<fn(&Took)>,
+    ) -> Result<Self, String> {
         let (to, heard) = channel();
         let (opened, opening) = channel();
         let door = to.clone();
@@ -351,6 +361,7 @@ impl Host {
                 saver.as_mut().map_or(Ok(()), |saver| saver.finish(&mut sim))?;
                 let mut server = Server::apart(sim, saver);
                 server.heard = Some(door);
+                server.tells_ticks = ticks;
                 server.open_door(port, guard)?;
                 Ok(server)
             };
@@ -381,6 +392,30 @@ impl Host {
     /// Wait until it has stopped. Returns how saving went.
     pub fn wait(self) -> Result<(), String> {
         self.thread.join().unwrap_or_else(|_| Err("it crashed".into()))
+    }
+}
+
+/// Whether a tick took longer than there is for one, so that the next is late.
+fn is_late(tick: Duration) -> bool {
+    tick.as_secs_f32() > TICK
+}
+
+/// How long some ticks took.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub struct Took {
+    pub ticks: u32,
+    pub total: Duration,
+    pub longest: Duration,
+    /// How many were late.
+    pub late: u32,
+}
+
+impl Took {
+    fn add(&mut self, tick: Duration) {
+        self.ticks += 1;
+        self.total += tick;
+        self.longest = self.longest.max(tick);
+        self.late += u32::from(is_late(tick));
     }
 }
 
@@ -524,6 +559,9 @@ pub(crate) struct Server {
     door: Option<Door>,
     /// How long time may go by faster for in each tick while everyone sleeps.
     pub sleep_tick: Duration,
+    /// How long ticks took lately, and who's told of that.
+    took: Took,
+    tells_ticks: Option<fn(&Took)>,
 }
 
 impl Server {
@@ -551,6 +589,8 @@ impl Server {
             heard: None,
             door: None,
             sleep_tick: SLEEP_TICK,
+            took: Took::default(),
+            tells_ticks: None,
         }
     }
 
@@ -624,7 +664,19 @@ impl Server {
             return false;
         }
         let tick = Duration::from_secs_f32(TICK);
+        let start = Instant::now();
         self.tick();
+        let took = start.elapsed();
+        metrics::TICK.add(took);
+        metrics::LATE.add(u64::from(is_late(took)));
+        metrics::ANIMALS_NOW.set(self.sim.animals.all.len() as u64);
+        metrics::CHUNKS_LOADED.set(self.sim.world.chunks.count() as u64);
+        if let Some(tell) = self.tells_ticks {
+            self.took.add(took);
+            if self.took.ticks == TOLD_TICKS {
+                tell(&std::mem::take(&mut self.took));
+            }
+        }
         self.next += tick;
         if now > self.next + tick * MAX_BEHIND as u32 {
             // Only as far as the client here has already gone.
@@ -665,7 +717,11 @@ impl Server {
                 self.sim.join(player);
                 // Until they have all that's around them, even if it's loaded here.
                 self.sim.as_player(player, |sim| sim.arriving = true);
+                if self.connections.is_empty() {
+                    self.sim.world.chunks.wait_from_now();
+                }
                 self.connections.push(Connection::new(client, player, news));
+                metrics::PLAYERS.set(self.connections.len() as u64);
                 self.tell_one(self.connections.len() - 1, &[]);
                 self.log("Someone joined");
             }
@@ -683,6 +739,11 @@ impl Server {
     /// Forget a connection, once all that came from it is done. Returns whose it was.
     fn take_out(&mut self, i: usize) -> PlayerId {
         let mut connection = self.connections.remove(i);
+        metrics::PLAYERS.set(self.connections.len() as u64);
+        if self.connections.is_empty() {
+            // The world stands still, so nothing would tell that they're done.
+            metrics::CHUNKS_WAITING.set(0);
+        }
         self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
         connection.player
     }
@@ -774,13 +835,16 @@ impl Server {
                 self.save();
             }
         }
+        let mut lap = metrics::Lap::start();
         if let Some(Err(error)) = self.saver.as_mut().and_then(|saver| saver.poll(&mut self.sim)) {
             match self.connections.first_mut().filter(|c| c.client == HERE) {
                 Some(here) => here.not_saved = Some(error),
                 None => eprintln!("Couldn't save: {error}"),
             }
         }
+        lap.end(&metrics::SAVING);
         self.tell(&noises);
+        lap.end(&metrics::TELLING);
     }
 
     /// Tell everyone what's new, but those who are still busy with what was.
@@ -813,8 +877,23 @@ impl Server {
 
     fn save(&mut self) {
         self.last_save = Instant::now();
+        let mut lap = metrics::Lap::start();
         if let Some(saver) = &mut self.saver {
             saver.start(&mut self.sim);
         }
+        lap.end(&metrics::SAVING);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ticks_are_late_once_they_take_longer_than_there_is() {
+        let mut took = Took::default();
+        [4, 16, 17].into_iter().for_each(|ms| took.add(Duration::from_millis(ms)));
+        let ms = Duration::from_millis;
+        assert_eq!(took, Took { ticks: 3, total: ms(37), longest: ms(17), late: 1 });
     }
 }

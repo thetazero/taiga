@@ -798,6 +798,11 @@ impl Renderer {
         self.device.poll(wgpu::PollType::Poll).expect("the GPU failed");
     }
 
+    /// Whether there's something to draw of a chunk, though it may be out of date.
+    pub fn draws(&self, pos: &ChunkPos) -> bool {
+        self.chunks.contains_key(pos)
+    }
+
     /// Whether every chunk that can be drawn, will be.
     pub fn is_settled(&self) -> bool {
         let near = self.meshing.is_empty() && self.stale.is_empty() && self.near_settled;

@@ -5,6 +5,7 @@
 //! guess: it knows the summaries that it was sent, and nothing of the rest.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
+use crate::chunk_manager::Stored;
 use crate::currents::{self, Borders, Within};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
@@ -140,22 +141,33 @@ impl Surveyed {
     }
 }
 
-/// A chunk that was just generated, with what's known of it.
+/// A chunk that was just generated, with what's known of it. All that takes long is worked out along with it, as the world
+/// waits for whoever puts it in its place.
 pub(crate) struct Made {
+    /// Before grass grew on it.
     pub chunk: Chunk,
+    /// And with that.
+    pub sown: Stored,
+    /// `None` once `Land` has it.
+    surveyed: Option<Surveyed>,
     /// The trees in it.
     pub trees: Vec<Tree>,
-    /// The ways into caves.
-    dens: Vec<Vec<IVec3>>,
     /// Where its rivers come from and go to.
     pub borders: Borders,
     pub currents: Within,
 }
 
 impl Made {
-    pub fn new(pos: ChunkPos, chunk: Chunk, dens: Vec<Vec<IVec3>>, (borders, currents): (Borders, Within)) -> Self {
+    pub fn new(
+        pos: ChunkPos,
+        chunk: Chunk,
+        sown: Stored,
+        dens: Vec<Vec<IVec3>>,
+        (borders, currents): (Borders, Within),
+    ) -> Self {
         let trees = trees_of(wrap_chunk(pos), &chunk);
-        Self { chunk, trees, dens, borders, currents }
+        let surveyed = Some(Surveyed::new(pos, &chunk, trees.clone(), dens));
+        Self { chunk, sown, surveyed, trees, borders, currents }
     }
 }
 
@@ -619,7 +631,7 @@ impl Land {
 
     /// The same, for one that was just generated.
     pub(crate) fn add_made(&self, pos: ChunkPos, made: &mut Made) {
-        let surveyed = Surveyed::new(pos, &made.chunk, made.trees.clone(), std::mem::take(&mut made.dens));
+        let surveyed = made.surveyed.take().expect("it's put in its place once");
         self.add(pos, surveyed, true);
     }
 
@@ -980,7 +992,9 @@ mod tests {
             land.resurvey(pos, &chunk, Vec::new());
         };
         for pos in [a, b, c] {
-            land.add_made(pos, &mut Made::new(pos, generated_for_a_test(1, pos), Vec::new(), Default::default()));
+            let chunk = generated_for_a_test(1, pos);
+            let sown = Stored::packed(&chunk);
+            land.add_made(pos, &mut Made::new(pos, chunk, sown, Vec::new(), Default::default()));
         }
         let mut seen = 0;
         assert!(land.edits(&mut seen).is_empty(), "they're as guessed");

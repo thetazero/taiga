@@ -37,6 +37,7 @@ static SLOPE: LazyLock<[(f32, f32); SLOPES]> = LazyLock::new(|| {
 });
 
 /// The slopes of `noise` at the corners of a unit square.
+#[inline(always)]
 fn slopes(seed: u32, x: i32, z: i32, around: i32) -> [(f32, f32); 4] {
     // Most of the time it's within that many already, which is quicker to see than to divide.
     let wrap = |v: i32| if around == 0 || (0..around).contains(&v) { v } else { v.rem_euclid(around) };
@@ -60,8 +61,12 @@ pub fn noise(seed: u32, x: f32, z: f32) -> f32 {
 /// The same, but it starts over after so many units, along x and z.
 pub(crate) fn noise_around(seed: u32, x: f32, z: f32, around: i32) -> f32 {
     let (x0, z0) = (floor(x), floor(z));
-    let (fx, fz) = (x - x0 as f32, z - z0 as f32);
-    let [a, b, c, d] = slopes(seed, x0, z0, around);
+    within(slopes(seed, x0, z0, around), x - x0 as f32, z - z0 as f32)
+}
+
+/// What noise is in a unit square, given its slopes at the corners, this far from the lowest.
+#[inline]
+fn within([a, b, c, d]: [(f32, f32); 4], fx: f32, fz: f32) -> f32 {
     let corner = |(cos, sin): (f32, f32), dx: f32, dz: f32| cos * (fx - dx) + sin * (fz - dz);
     let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
@@ -122,6 +127,33 @@ pub(crate) fn noise_in(seed: u32, p: Vec3) -> f32 {
     2.0 * mix([along_z(0), along_z(1)], fade.y) - 1.0
 }
 
+/// `noise_over` for places close to each other, one after the other, as along a line: that's quicker, as most have the same
+/// corners around them as the last.
+pub(crate) struct NoiseAlong {
+    seed: u32,
+    around: i32,
+    scale: f32,
+    last: Option<((i32, i32), [(f32, f32); 4])>,
+}
+
+impl NoiseAlong {
+    pub fn new(seed: u32, across: f32) -> Self {
+        let around = features(across);
+        Self { seed, around, scale: around as f32 / AROUND as f32, last: None }
+    }
+
+    pub fn at(&mut self, x: f32, z: f32) -> f32 {
+        let (x, z) = (x * self.scale, z * self.scale);
+        let cell = (floor(x), floor(z));
+        let corners = match self.last {
+            Some((last, corners)) if last == cell => corners,
+            _ => slopes(self.seed, cell.0, cell.1, self.around),
+        };
+        self.last = Some((cell, corners));
+        within(corners, x - cell.0 as f32, z - cell.1 as f32)
+    }
+}
+
 /// Several octaves of that.
 pub fn fractal_over(seed: u32, x: f32, z: f32, across: f32, count: u32) -> f32 {
     let around = features(across);
@@ -154,6 +186,15 @@ mod tests {
         for (x, z) in [(0.3, 9.7), (-7.2, 3.1), (24.0, -30.5)] {
             let here = noise_around(3, x, z, 10);
             assert!((here - noise_around(3, x + 10.0, z - 20.0, 10)).abs() < 1e-4);
+        }
+    }
+
+    #[test]
+    fn noise_along_a_line_is_the_same_as_at_each_place() {
+        let mut along = NoiseAlong::new(5, 56.0);
+        for i in -400..400 {
+            let (x, z) = (15_900.0 + i as f32 * 1.3, 70.0 - i as f32);
+            assert_eq!(along.at(x, z), noise_over(5, x, z, 56.0), "{x} {z}");
         }
     }
 

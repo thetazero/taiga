@@ -2,16 +2,19 @@
 
 use std::path::{Path, PathBuf};
 use taiga_sim::climate::year_and_day;
-use taiga_sim::server::{Host, Start};
-use taiga_sim::{Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, kept, worlds};
+use taiga_sim::server::{Host, Start, Took};
+use taiga_sim::{Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, crash, fits_password, kept, metrics, worlds};
 
 const USAGE: &str = "\
 usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--seed SEED] [--cheats] [--hardcore]
+       [--ticks] [--metrics PORT]
        (runs a world for others to join, until it's stopped with Ctrl+C. WORLD is the name of one that's in the game, or a file
        that ends in .taiga: if there's none in that file, it starts a new one.
        --whitelist is a file that says who can join: an ID on each line, and a name after it. Players copy theirs under Join a
        world. It's read again whenever it changes, and whoever's taken off it is kicked.
-       --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it)";
+       --seed, --cheats and --hardcore are for that. Later, change the last two in the .json file next to it.
+       --ticks tells every 5 seconds how long the ticks took, of which 60 a second have to fit.
+       --metrics is another port than 24544 for http://.../metrics, which tells Prometheus how the server is doing)";
 
 #[derive(PartialEq, Debug)]
 struct Options {
@@ -26,12 +29,24 @@ struct Options {
     seed: Option<u32>,
     /// The same.
     rules: Rules,
+    /// Whether to tell how long ticks take.
+    ticks: bool,
+    /// The port to tell how it's doing at.
+    metrics: u16,
 }
 
 impl Options {
     fn parse(args: &[String]) -> Option<Self> {
-        let mut options =
-            Self { file: None, port: PORT, password: None, whitelist: None, seed: None, rules: Rules::default() };
+        let mut options = Self {
+            file: None,
+            port: PORT,
+            password: None,
+            whitelist: None,
+            seed: None,
+            rules: Rules::default(),
+            ticks: false,
+            metrics: metrics::PORT,
+        };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match arg.as_str() {
@@ -40,6 +55,8 @@ impl Options {
                 "--whitelist" => options.whitelist = Some(args.next()?.into()),
                 "--seed" => options.seed = Some(args.next()?.parse().ok()?),
                 "--cheats" => options.rules.cheats = true,
+                "--metrics" => options.metrics = args.next()?.parse().ok()?,
+                "--ticks" => options.ticks = true,
                 "--hardcore" => options.rules.hardcore = true,
                 file if !file.starts_with('-') && options.file.is_none() => options.file = Some(file.into()),
                 _ => return None,
@@ -47,6 +64,13 @@ impl Options {
         }
         Some(options)
     }
+}
+
+/// `tests/cost.rs` reads this.
+fn tell_ticks(took: &Took) {
+    let ms = |time: std::time::Duration| time.as_secs_f64() * 1000.0;
+    let average = ms(took.total) / f64::from(took.ticks);
+    eprintln!("Ticks: {average:.2} ms on average, {:.1} ms the longest, {} late", ms(took.longest), took.late);
 }
 
 /// Whether it's what a world is called, and not a file.
@@ -88,6 +112,8 @@ fn run(options: Options) -> Result<(), String> {
             }
         }
     };
+    options.password.iter().for_each(|password| crash::hide(password));
+    crash::report_to(file.with_file_name(crash::FOLDER), "taiga-server");
     let start = if file.exists() {
         if options.seed.is_some() {
             return Err(format!("{} has its seed already", file.display()));
@@ -110,8 +136,19 @@ fn run(options: Options) -> Result<(), String> {
         (false, true) => "if you're on its whitelist",
         (false, false) => "without a password",
     };
-    let host = Host::start(start, LOAD_RADIUS, options.port, Guard { password: options.password, whitelist })
-        .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
+    let host = Host::start(
+        start,
+        LOAD_RADIUS,
+        options.port,
+        Guard { password: options.password, whitelist },
+        options.ticks.then_some(tell_ticks),
+    )
+    .map_err(|error| format!("couldn't run {}: {error}", file.display()))?;
+    // Players can do without it.
+    match metrics::serve(options.metrics) {
+        Ok(()) => eprintln!("How it's doing is on port {}, at /metrics.", options.metrics),
+        Err(error) => eprintln!("Couldn't open port {} for /metrics: {error}", options.metrics),
+    }
     ctrlc::set_handler(host.stopper()).map_err(|error| error.to_string())?;
     let (year, day) = year_and_day(host.day);
     eprintln!(
@@ -164,7 +201,9 @@ mod tests {
                 password: None,
                 whitelist: None,
                 seed: None,
-                rules: Rules::default()
+                rules: Rules::default(),
+                ticks: false,
+                metrics: metrics::PORT,
             })
         );
         let all = Options {
@@ -174,9 +213,14 @@ mod tests {
             whitelist: Some("friends.txt".into()),
             seed: Some(7),
             rules: Rules { cheats: true, hardcore: true },
+            ticks: true,
+            metrics: 25001,
         };
         assert_eq!(
-            parse("--port 25000 a.taiga --password owl --whitelist friends.txt --hardcore --cheats --seed 7"),
+            parse(
+                "--port 25000 a.taiga --password owl --whitelist friends.txt --hardcore --cheats --ticks --seed 7 \
+                 --metrics 25001"
+            ),
             Some(all)
         );
         assert!(

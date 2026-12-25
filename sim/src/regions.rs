@@ -377,7 +377,7 @@ impl Regions {
     /// What only goes by the seed.
     fn set_seed(&mut self, seed: u32) {
         (self.random, self.seed) = (Random(seed.wrapping_mul(0x9E37_79B9)), seed);
-        self.frost = Arc::new(frost::Frost::of(seed, &self.grows));
+        self.frost = Arc::new(frost::Frost::of(seed, &self.grows, &self.fits.tall));
     }
 
     /// In a new world, salmon are only in some chunks of water. They get to others once those are joined.
