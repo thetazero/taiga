@@ -1052,7 +1052,12 @@ impl App {
 
     fn key(&mut self, event: &KeyEvent, event_loop: &ActiveEventLoop) {
         if !event.state.is_pressed() {
-            self.keys.remove(&event.physical_key);
+            let was = self.keys.remove(&event.physical_key);
+            if was == Some(KeyCode::F3)
+                && let Some(Screen { renderer, .. }) = &mut self.screen
+            {
+                renderer.debug.release();
+            }
             return;
         }
         let Some(key) = keys::meaning(&event.key_without_modifiers(), event.location, event.physical_key) else {
@@ -1070,6 +1075,14 @@ impl App {
                 let to = window.fullscreen().is_none().then_some(Fullscreen::Borderless(None));
                 window.set_fullscreen(to);
             }
+            return;
+        }
+        let with_f3 = self.keys.values().any(|&k| k == KeyCode::F3);
+        if self.is_playing
+            && let Some(Screen { renderer, .. }) = &mut self.screen
+            && renderer.debug.press(key, with_f3)
+        {
+            self.keys.insert(event.physical_key, key);
             return;
         }
         if let hud::Screen::Menu(menu) = &mut self.mode {

@@ -4,6 +4,7 @@ use crate::SEED;
 use crate::book::Book;
 use crate::cold::Cold;
 use crate::command::Command;
+use crate::debug::Debug;
 use crate::hud::{self, Naming, Open, Screen};
 use crate::map::Map;
 use crate::menu::{Menu, Page};
@@ -110,6 +111,7 @@ pub struct Options {
     settings: Settings,
     hud: Option<Screen>,
     sight: Sight,
+    debug: Debug,
     /// Blocks to put somewhere first, by name, and to fill up to another corner. Fires burn, and beehives have bees. Engines burn and face z. Water gets to flow while waiting.
     put: Vec<(taiga_sim::Block, glam::IVec3, glam::IVec3)>,
     /// What to put in crates, racks, casts and pots after that, or on tables and shelves, where each goes in the next slot: how many of what, and where those are. Charcoal may go
@@ -436,6 +438,17 @@ impl Options {
                 "--group" => options.book.group = Group::ALL.into_iter().find(|g| g.name() == value)?,
                 "--search" => options.book.search = value.clone(),
                 "--only-makeable" => options.book.only_makeable = value.parse().ok()?,
+                // Like `text,hitboxes,chunks`. With `--time`, it knows how many frames there are in a second.
+                "--debug" => {
+                    for part in value.split(',') {
+                        match part {
+                            "text" => options.debug.text = true,
+                            "hitboxes" => options.debug.hitboxes = true,
+                            "chunks" => options.debug.chunks = true,
+                            _ => return None,
+                        }
+                    }
+                }
                 "--stress" => options.see(Sight::Stress, value)?,
                 "--flow" => options.see(Sight::Flow, value)?,
                 "--put" => options.put = boxes(value)?,
@@ -1177,6 +1190,7 @@ pub fn take(options: &mut Options) {
     sim.notice_move();
     let renderer = &mut viewer.renderer;
     renderer.sight = options.sight;
+    renderer.debug = options.debug;
     renderer.flow.renew();
     let updates = match options.sight {
         Sight::Stress => Stress::UPDATES,
