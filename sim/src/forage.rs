@@ -531,15 +531,23 @@ impl World {
     /// The trees around here with bark, or just those that beavers like.
     pub(crate) fn bark_near(&self, at: Point, best: bool) -> Vec<IVec3> {
         let liked = |g: &Growth| !best || matches!(g.block, Block::ThinBirchLog | Block::LarchLog);
-        let is_bark = |g: &Growth| liked(g) && !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block);
-        self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), is_bark)
+        self.growth_near(&self.forage.trees, at, (FINDS, FINDS_UP), |g| liked(g) && self.is_bark(g))
+    }
+
+    /// Whether a plant that an animal found is still there, and not under more than so many layers of snow.
+    pub(crate) fn has_plant(&self, p: IVec3, deepest: f32) -> bool {
+        let plants = self.forage.plants.get(&ChunkPos::of_block(p.x, p.z));
+        plants.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_edible(g, deepest))
     }
 
     /// Whether a tree that an animal found is still there, with its bark.
     pub(crate) fn has_bark_left(&self, p: IVec3) -> bool {
         let trees = self.forage.trees.get(&ChunkPos::of_block(p.x, p.z));
-        let tree = trees.into_iter().flatten().find(|g| same(g.p, p));
-        tree.is_some_and(|g| !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block))
+        trees.into_iter().flatten().find(|g| same(g.p, p)).is_some_and(|g| self.is_bark(g))
+    }
+
+    fn is_bark(&self, g: &Growth) -> bool {
+        !self.forage.is_stripped(g.p) && self.at(g.p) == Some(g.block)
     }
 
     /// Which plant grows here that an animal found.
@@ -754,7 +762,7 @@ mod tests {
     }
 
     #[test]
-    fn a_tree_feeds_only_whoever_gets_to_its_bark_first() {
+    fn food_is_only_there_for_whoever_gets_to_it_first() {
         let mut sim = made::sim(1, 1);
         let p = sim.world.prepare(0, 0).floor().as_ivec3();
         sim.world.set(p, Block::ThinBirchLog);
@@ -763,6 +771,14 @@ mod tests {
         assert!(sim.world.has_bark_left(p));
         sim.world.eat(p, true);
         assert!(!sim.world.has_bark_left(p));
+        let p = p + IVec3::X;
+        sim.world.set(p, Block::Shrub);
+        let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
+        sim.world.forage.plants.clear();
+        sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth);
+        assert!(sim.world.has_plant(p, f32::INFINITY));
+        sim.world.eat(p, false);
+        assert!(!sim.world.has_plant(p, f32::INFINITY));
     }
 
     #[test]
