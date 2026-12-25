@@ -109,6 +109,8 @@ const GETS_UP: f32 = 0.7;
 const DIGS_GLADLY: f32 = 0.5;
 /// How far an animal gets at least between looks at whether it goes on to its meal, in blocks, or it's stuck.
 const GETS_ON: f32 = 0.3;
+/// Slower than this, in blocks per second, an animal stands still.
+const STILL: f32 = 0.02;
 /// Every how many ticks prey that keeps still listens, and goes on with what it does. `CHOOSES` is a multiple of it.
 const LISTENS: u32 = 10;
 /// Every how many ticks prey looks whether something matters more than what it does.
@@ -122,7 +124,8 @@ const FLEEING_TURNS: f32 = 0.3;
 /// How far it goes at a time with nothing to do, in blocks, and how many seconds it may stay there.
 const STROLLS: (f32, f32) = (3.0, 8.0);
 const RESTS: (f32, f32) = (5.0, 20.0);
-/// The same for those that look for food or for somewhere else to live, if they stay at all.
+/// The same for those that look for food, for prey or for somewhere else to live, and those that go in and out of the water, if
+/// they stay at all.
 const HALTS: (f32, f32) = (2.2, 5.0);
 /// Ticks until it gives up on getting there, as when it fell into a hole on the way.
 const STROLL_TICKS: u32 = 40 * crate::TICK_RATE as u32;
@@ -1384,6 +1387,11 @@ impl Animal {
         self.is_idle && self.fear <= 0.0 && !is_turn(self.habit, ticks, LISTENS)
     }
 
+    /// Whether it hasn't moved from there in this tick, or by so little that nobody sees it: it only ever slows down.
+    fn is_still_since(&self, before: Point) -> bool {
+        self.pos.distance(before) < 1e-3 && self.velocity.length() < STILL
+    }
+
     /// Do nothing for a tick.
     fn idle(&mut self) {
         self.skipped += 1;
@@ -1392,13 +1400,17 @@ impl Animal {
     }
 
     /// Seconds since the last tick in which it did something.
-    fn since_it_did(&self) -> f32 {
+    pub(crate) fn since_it_did(&self) -> f32 {
         TICK * (self.skipped + 1) as f32
     }
 
     /// Whether it has something to do where it is for which it needn't move, and nothing goes on with it otherwise.
     fn may_idle(&self) -> bool {
-        let stays = matches!(self.doing, Some(Doing::Sleeps | Doing::EatsCrops | Doing::Eats | Doing::Strolls));
+        let stays = match self.doing {
+            // Before that, it may be digging.
+            Some(Doing::Sleeps) => self.asleep,
+            doing => matches!(doing, Some(Doing::EatsCrops | Doing::Eats | Doing::Strolls)),
+        };
         stays
             && self.on_ground
             && self.fear <= 0.0
@@ -1447,7 +1459,8 @@ impl Animal {
             let to = paths::center(end) - self.pos;
             self.heading = heading::yaw(to);
         }
-        self.until_turn = match self.bound.is_some() || self.finds_nothing {
+        let swims = matches!(self.kind, Kind::Beaver | Kind::Goose);
+        self.until_turn = match self.bound.is_some() || self.finds_nothing || self.fights() || swims {
             true if random.next() < 0.5 => 0.0,
             true => random.between(HALTS.0, HALTS.1),
             false => random.between(RESTS.0, RESTS.1),
@@ -1999,7 +2012,7 @@ impl Sim {
         }
         let was_up = animal.raids;
         animal.raids = Raid::next(was_up, None);
-        let before = (animal.pos, animal.velocity);
+        let before = animal.pos;
         let faced = animal.yaw;
         let threat = animal.hears_any(threats);
         if let Some(threat) = threat {
@@ -2039,8 +2052,10 @@ impl Sim {
         if animal.climb.is_none() {
             animal.step(&self.world, now.map_or(Vec3::ZERO, |n| n.1), animal.hops);
         }
-        animal.is_idle =
-            animal.may_idle() && before == (animal.pos, animal.velocity) && (animal.yaw - faced).abs() < 1e-3;
+        animal.is_idle = animal.may_idle() && animal.is_still_since(before) && (animal.yaw - faced).abs() < 1e-3;
+        if animal.is_idle {
+            animal.velocity = Vec3::ZERO;
+        }
         animal.skipped = 0;
     }
 

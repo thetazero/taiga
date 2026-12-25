@@ -226,7 +226,7 @@ pub(crate) fn columns_between(lo: IVec3, hi: IVec3) -> impl Iterator<Item = (i32
 
 impl Body {
     /// How far it reaches from its position, to both sides.
-    fn reaches(&self) -> (Vec3, Vec3) {
+    pub(crate) fn reaches(&self) -> (Vec3, Vec3) {
         let half = Vec3::new(self.width / 2.0, 0.0, self.width / 2.0);
         (-half, half.with_y(self.height))
     }
