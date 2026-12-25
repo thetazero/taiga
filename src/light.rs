@@ -201,12 +201,21 @@ impl Light {
     #[cfg(test)]
     pub fn unlit(chunks: &[Arc<Chunk>; 9]) -> Self {
         let mut light = Self::default();
-        for (x, z) in (0..WIDTH).flat_map(|x| (0..WIDTH).map(move |z| (x, z))) {
-            let (chunk, in_x, in_z) = column(chunks, x, z);
-            for (y, &block) in (0..).zip(chunk.under_sky(in_x, in_z).iter()) {
-                if is_cut(block) {
-                    light.cut(chunks, IVec3::new(x, y, z), block);
+        // Most are the same empty one.
+        let mut without: Option<&Arc<Chunk>> = None;
+        for (chunk, corner) in chunks.iter().zip((0..9).map(|i| IVec3::new(i / 3, 0, i % 3) * SIZE)) {
+            if without.is_some_and(|other| Arc::ptr_eq(chunk, other)) {
+                continue;
+            }
+            let mut has_cut = false;
+            for (x, z) in (0..SIZE).flat_map(|x| (0..SIZE).map(move |z| (x, z))) {
+                for (y, &block) in (0..).zip(chunk.under_sky(x, z)).filter(|(_, block)| is_cut(**block)) {
+                    has_cut = true;
+                    light.cut(chunks, corner + IVec3::new(x, y, z), block);
                 }
+            }
+            if !has_cut {
+                without = Some(chunk);
             }
         }
         light

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use taiga_sim::climate::year_and_day;
 use taiga_sim::server::{Host, Start, Took};
-use taiga_sim::{Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, fits_password, kept, worlds};
+use taiga_sim::{Guard, LOAD_RADIUS, LONGEST_PASSWORD, PORT, Rules, crash, fits_password, kept, worlds};
 
 const USAGE: &str = "\
 usage: taiga-server [WORLD] [--port PORT] [--password PASSWORD] [--whitelist FILE] [--seed SEED] [--cheats] [--hardcore]
@@ -107,6 +107,8 @@ fn run(options: Options) -> Result<(), String> {
             }
         }
     };
+    options.password.iter().for_each(|password| crash::hide(password));
+    crash::report_to(file.with_file_name(crash::FOLDER), "taiga-server");
     let start = if file.exists() {
         if options.seed.is_some() {
             return Err(format!("{} has its seed already", file.display()));

@@ -66,7 +66,7 @@ const ASHORE: i32 = 4;
 /// Ticks between seeing to all of them.
 const TICKS: u32 = 30;
 /// How far from its middle a bird is in it.
-const IN: f32 = 0.7;
+pub(crate) const IN: f32 = 0.7;
 /// How close to its nest a dragon is to see to it, and how much higher or lower than where it lies that may be, in blocks.
 const BESIDE: f32 = 4.0;
 const UNEVEN: i32 = 3;
@@ -278,7 +278,7 @@ fn reach(kind: Kind) -> i32 {
 }
 
 /// The middle of a nest, where a bird sits.
-fn middle(p: IVec3) -> Point {
+pub(crate) fn middle(p: IVec3) -> Point {
     Point::from(p.as_vec3() + Vec3::new(0.5, 0.06, 0.5))
 }
 
