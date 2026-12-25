@@ -205,6 +205,18 @@ pub(crate) enum Expect {
     By(usize),
 }
 
+impl Expect {
+    /// What a number is expected to be now, that was this and last changed by this much. `now` is the row as far as it's
+    /// known.
+    pub fn next(self, was: i32, step: i32, now: &[i32]) -> i32 {
+        match self {
+            Self::Same => was,
+            Self::Step => was.wrapping_add(step),
+            Self::By(other) => was.wrapping_add(now[other]),
+        }
+    }
+}
+
 /// Told again and again of many things of a kind, each a row of numbers. What they're known by comes first.
 pub(crate) struct Rows<const N: usize> {
     keys: usize,
@@ -222,12 +234,7 @@ impl<const N: usize> Rows<N> {
     /// What the nth number of a row is expected to be. `by` is the row as far as it's known.
     fn expected(&self, old: Option<usize>, last: &[i32; N], n: usize, by: &[i32; N]) -> i32 {
         let Some(old) = old else { return last[n] };
-        let was = self.rows[old][n];
-        match self.expect[n] {
-            Expect::Same => was,
-            Expect::Step => was.wrapping_add(self.steps[old][n]),
-            Expect::By(other) => was.wrapping_add(by[other]),
-        }
+        self.expect[n].next(self.rows[old][n], self.steps[old][n], by)
     }
 
     fn step(&self, old: Option<usize>, now: &[i32; N]) -> [i32; N] {

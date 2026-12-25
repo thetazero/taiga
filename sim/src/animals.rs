@@ -759,7 +759,7 @@ pub struct Animal {
 }
 
 /// For how many seconds after a hit it can be seen.
-const LOOKS_HIT: f32 = 5.0;
+pub(crate) const LOOKS_HIT: f32 = 5.0;
 
 /// How far to a side one strays that's going somewhere, in radians.
 const STRAYS: f32 = 0.7;
@@ -1012,13 +1012,18 @@ impl Animal {
 
     /// For the rows of many, which are known by their kind and tag.
     pub(crate) fn rows() -> Rows<ANIMAL> {
+        Rows::new(2, Self::expected())
+    }
+
+    /// What each number of a row does if it goes on as before.
+    pub(crate) fn expected() -> [Expect; ANIMAL] {
         let mut expect = [Expect::Same; ANIMAL];
         (0..3).for_each(|i| expect[6 + i] = Expect::By(3 + i));
         // It walks on, and time goes by.
         (13..18).for_each(|i| expect[i] = Expect::Step);
         expect[29] = Expect::Step;
         expect[41] = Expect::Step;
-        Rows::new(2, expect)
+        expect
     }
 
     pub fn at(kind: Kind, pos: impl Into<Point>) -> Self {

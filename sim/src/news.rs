@@ -1,13 +1,15 @@
 //! What a server tells a client after each tick, so that it knows as much of the world as it takes to draw and hear it:
 //! what changed since the last time. How that's turned into bytes is in `told`.
 
+mod roll;
 mod told;
 
+pub(crate) use roll::Roll;
+use roll::{RollNews, RollTold};
 #[cfg(test)]
 pub(crate) use told::NewsKnown;
 
 use crate::air::Near;
-use crate::animals::ANIMAL;
 use crate::bees::Hive;
 use crate::changes::LogReader;
 use crate::chunk::{Chunk, SIZE};
@@ -340,38 +342,18 @@ impl Sim {
 
 /// The animals that a client sees.
 pub(crate) enum Shown {
-    /// For one in the same place, which gets them as they are.
+    /// All of them, as they are, for one in the same place.
     Whole(Vec<Animal>),
-    /// For one elsewhere, only what it's told of them: the rows of all animals, which are made once for all players, and
-    /// which of those it sees.
-    Rows(AllRows, Vec<u32>),
+    /// For one elsewhere, only what's new of them.
+    New(RollNews),
 }
 
-/// The row of each animal in a world, in the same order: see `Animal::row`.
-pub(crate) type AllRows = Arc<Vec<[i32; ANIMAL]>>;
-
 impl Shown {
-    /// Those that are at such a place.
-    fn of(all: &[Animal], rows: Option<&AllRows>, is_seen: impl Fn(Point) -> bool) -> Self {
-        // Unless some came or went since.
-        let Some(rows) = rows.filter(|rows| rows.len() == all.len()) else {
-            return Self::Whole(all.iter().filter(|a| is_seen(a.pos)).cloned().collect());
-        };
-        let seen = all.iter().enumerate().filter(|(_, a)| is_seen(a.pos));
-        Self::Rows(rows.clone(), seen.map(|(i, _)| i as u32).collect())
-    }
-
-    fn rows(&self) -> Vec<[i32; ANIMAL]> {
-        match self {
-            Self::Whole(all) => all.iter().map(Animal::row).collect(),
-            Self::Rows(rows, seen) => seen.iter().map(|&i| rows[i as usize]).collect(),
-        }
-    }
-
-    fn animals(self) -> Vec<Animal> {
+    /// What a client learns. What's new of them was made whole when it was read.
+    fn all(self) -> Vec<Animal> {
         match self {
             Self::Whole(all) => all,
-            Self::Rows(..) => self.rows().iter().filter_map(Animal::of_row).collect(),
+            Self::New(_) => unreachable!("only the bytes of these are sent"),
         }
     }
 }
@@ -435,6 +417,7 @@ pub struct Teller {
     land: LandTold,
     skies: SkiesTold,
     cover: CoverTold,
+    roll: RollTold,
 }
 
 impl Teller {
@@ -459,8 +442,8 @@ impl Teller {
         self.tell_with(sim, noises, most, None)
     }
 
-    /// The same, with the rows of all animals if the client is elsewhere.
-    pub(crate) fn tell_with(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize, rows: Option<&AllRows>) -> News {
+    /// The same, with what's known of the animals elsewhere, if the client is.
+    pub(crate) fn tell_with(&mut self, sim: &Sim, noises: Vec<Noise>, most: usize, roll: Option<&Roll>) -> News {
         // Those on sleds are told of with them.
         let chest = sim.open_chest.and_then(|open| match open {
             OpenChest::At(p) => Some((p, sim.chests.get(&p)?.clone())),
@@ -495,7 +478,10 @@ impl Teller {
             here: self.here.news(&sim.heat.here),
             current: sim.player.current(&sim.world),
             aurora: climate::aurora(sim.world.seed(), sim.time),
-            animals: Shown::of(&sim.animals.all, rows, is_seen),
+            animals: match roll {
+                Some(roll) => Shown::New(self.roll.news(roll, is_seen)),
+                None => Shown::Whole(sim.animals.all.iter().filter(|a| is_seen(a.pos)).cloned().collect()),
+            },
             flocks: sim.animals.flocks.clone(),
             noises,
             others: sim.looks(),
@@ -638,7 +624,7 @@ impl News {
         }
         seen.heat.learn(self.rooms.map(|new| new.0), self.here.map(|new| new.0));
         (seen.world.told_current, seen.world.told_aurora) = (self.current, self.aurora);
-        (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals.animals(), self.flocks, self.noises);
+        (seen.animals.all, seen.animals.flocks, seen.noises) = (self.animals.all(), self.flocks, self.noises);
         seen.moved.learn(self.swung);
     }
 }
@@ -651,23 +637,5 @@ impl Sim {
         // Not where the server has them, whatever it says.
         sim.moves = u64::MAX;
         sim
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::animals::Kind;
-
-    #[test]
-    fn a_client_elsewhere_is_told_the_same_of_the_animals_that_it_sees() {
-        let at = |x: f32| Animal::at(Kind::Deer, Vec3::new(x, 60.0, 0.0));
-        let all = [at(3.0), at(300.0), at(5.0)];
-        let rows = Arc::new(all.iter().map(Animal::row).collect());
-        let shown = |rows| Shown::of(&all, rows, |p| p.distance(all[0].pos) < 100.0);
-        assert!(shown(None).rows() == [all[0].row(), all[2].row()]);
-        assert!(shown(Some(&rows)).rows() == shown(None).rows());
-        let learned: Vec<_> = shown(Some(&rows)).animals().iter().map(Animal::row).collect();
-        assert!(learned == shown(None).rows());
     }
 }
