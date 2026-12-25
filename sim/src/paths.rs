@@ -775,6 +775,7 @@ impl Animal {
         if let Some(route) = &mut self.route {
             route.until = tick;
         }
+    }
 
     /// Whether it's in the air, so that it goes on as it does.
     fn cant_turn(&self) -> bool {
