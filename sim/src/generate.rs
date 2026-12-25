@@ -707,7 +707,7 @@ impl Glimpse {
 /// How high the ground of a column is, as in `glimpse`.
 fn glimpse_height(seed: u32, x: i32, z: i32, lay: &Lay) -> f32 {
     let height = rugged(seed, x as f32, z as f32, lay, f32::INFINITY, lay.height).0.max(lay.island);
-    seabed(height, lay.sunk).clamp(8.0, HEIGHT as f32 - 24.0)
+    height_at(height, lay.sunk)
 }
 
 /// The same, as in `glimpse`.
