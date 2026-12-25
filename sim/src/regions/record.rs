@@ -5,6 +5,7 @@ use super::lie::Survey;
 use super::{BAND, BANDS, FOOD, FOODS, KINDS, Regions, SIDE, Tally, YEAR_DAYS, chunk, grows_back, index};
 use crate::Land;
 use crate::chunk::ChunkPos;
+use crate::overview::Progress;
 use crate::ways::CHUNKS;
 use std::collections::VecDeque;
 use std::io::{BufWriter, Result, Write};
@@ -57,9 +58,10 @@ pub fn record(folder: &Path, seed: u32, years: usize, trials: bool) -> Result<()
     let start = Instant::now();
     let mut world = Regions::settled(
         seed,
-        Survey::kept(&Land::new(seed), &Regions::unsaved(seed), |what| {
+        Survey::kept(&Land::new(seed), &Regions::unsaved(seed), &Progress::default(), |what| {
             println!("found the {what}, after {:.2} s", start.elapsed().as_secs_f32());
-        }),
+        })
+        .expect("nobody cancels it"),
         |_, _| (),
     );
     println!("{} regions, after {:.1} s", world.all.len(), start.elapsed().as_secs_f32());
