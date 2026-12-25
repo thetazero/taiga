@@ -299,12 +299,12 @@ mod tests {
     }
 
     #[test]
-    fn whoever_floats_in_snow_weighs_on_what_is_under_it() {
+    fn whoever_floats_in_snow_weighs_on_the_block_of_it_that_its_feet_are_in() {
         let snowy = |y| ([0, y, 0], Block::Snow);
         let world = world_with(&[([0, 0, 0], Block::Planks), snowy(1), snowy(2)]);
         let bear = Animal::at(Kind::Bear, BASE.as_vec3() + Vec3::new(0.5, 1.9, 0.5));
         let parts = parts(&world, &bear);
-        assert!(parts.len() == 1 && parts[0].0 == [0; 3] && (parts[0].1 - 1.0).abs() < 0.01, "{parts:?}");
+        assert!(parts.len() == 1 && parts[0].0 == [0, 1, 0] && (parts[0].1 - 1.0).abs() < 0.01, "{parts:?}");
     }
 
     #[test]
