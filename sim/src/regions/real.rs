@@ -51,8 +51,6 @@ pub(super) const REAL: [Kind; KINDS.len()] = [
 const PASSING: f32 = 0.01;
 /// How far off one gets to where it can live, in chunks, if it was somewhere else when it became a number.
 const NEAR: i32 = 12;
-/// At how many places a herd comes to loaded land.
-const COMES_AT: usize = 4;
 /// Which of `KINDS` a kind is. Ice dragons and frost walkers aren't among them.
 pub fn number(kind: Kind) -> Option<usize> {
     REAL.iter().position(|k| *k == kind)
@@ -359,22 +357,19 @@ impl Regions {
         }
     }
 
-    /// Herds whose spot is on loaded land come there, all of them, from where they were.
+    /// Herds whose spot is on loaded land come there, all of them, at the edge that's nearest to where they were.
     fn bring_herds(&mut self, real: &[usize], is_it: impl Fn(Kind, ChunkPos) -> bool, heads: &mut Vec<Head>) {
-        let edge: Vec<_> =
-            real.iter().copied().filter(|&i| super::beside(i).iter().any(|j| !self.real.contains(j))).collect();
+        let is_edge = |i: &usize| super::beside(*i).iter().any(|j| !self.real.contains(j));
+        let edge: Vec<_> = real.iter().copied().filter(is_edge).collect();
         for herd in 0..self.herds.len() {
             let Herd { kind, size, spot, from, .. } = self.herds[herd];
             if size <= 0.0 || !self.real.contains(&spot) || !is_it(REAL[kind], chunk(spot)) {
                 continue;
             }
             let far = |i: &usize| herds::middle(*i).distance(herds::middle(from));
-            let mut near: Vec<_> = edge.iter().copied().filter(|&i| self.land_of(kind, i).is_some()).collect();
-            near.sort_by(|a, b| far(a).total_cmp(&far(b)));
-            near.truncate(COMES_AT);
-            for (n, &i) in near.iter().enumerate() {
-                let count = (self.herds[herd].size / (near.len() - n) as f32).ceil();
-                self.take_from_herd(herd, i, count, heads);
+            let land = edge.iter().copied().filter(|&i| self.land_of(kind, i).is_some());
+            if let Some(i) = land.min_by(|a, b| far(a).total_cmp(&far(b))) {
+                self.take_from_herd(herd, i, size.ceil(), heads);
             }
         }
     }

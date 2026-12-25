@@ -2708,9 +2708,12 @@ impl Sim {
             _ => pos,
         };
         let until_voice = self.animals.voices.between(0.0, HOWL_INTERVAL.1);
+        // Looking for where to go takes long, so those that come together don't all do it in the same tick.
+        let until_turn = random.between(0.0, RESTS.1);
         let Animal { kind, food, health, hibernating, life, .. } = *r;
         let new = Animal::at(kind, pos);
-        let mut animal = Animal { heading, yaw: heading, until_voice, food, health, hibernating, life, ..new };
+        let mut animal =
+            Animal { heading, yaw: heading, until_voice, until_turn, food, health, hibernating, life, ..new };
         // Big ones don't fit everywhere.
         if !kind.swims() && !kind.flies() && !animal.body().touched(&self.world).is_empty() {
             return None;
@@ -2797,6 +2800,18 @@ mod tests {
         assert!((0.2..0.8).contains(&down.unwrap().up(1.0)));
         assert!(Raid::next(down, nest).unwrap().up(1.0) < 0.9, "it goes on from there");
         assert_eq!(after(up, None, GETS_UP + 0.1), None);
+    }
+
+    #[test]
+    fn those_that_come_together_dont_all_look_for_where_to_go_at_once() {
+        let mut sim = made::sim(1, 1);
+        let (at, count) = (sim.player.pos, 100);
+        let new = Animal::at(Kind::Deer, at);
+        let deer: Vec<_> = (0..count).filter_map(|_| sim.give_place(&new, at.xz())).collect();
+        let first = |ticks: f32| deer.iter().filter(|a| a.until_turn <= ticks * TICK).count();
+        assert_eq!(deer.len(), count);
+        assert!(first(1.0) < 5, "{}", first(1.0));
+        assert_eq!(first(RESTS.1 / TICK + 1.0), count);
     }
 
     #[test]
