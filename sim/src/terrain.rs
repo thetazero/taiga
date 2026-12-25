@@ -1,10 +1,9 @@
 //! What land is like where there are no chunks yet, as far as can be told without making them: from the seed, or as it was
 //! made up for tests, or nothing at all for a client. Where there's a chunk, that's not to be used: `Land` and `World` know what's there.
 
-use crate::caves::{self, Cave, Floor};
+use crate::caves::{self, Cave};
 use crate::chunk::{Chunk, ChunkPos};
 use crate::chunk_manager::Trees;
-use crate::depths::{self, SpiderNest};
 use crate::fish::DEPTH;
 use crate::generate::{self, Tree, WATER_LEVEL};
 use crate::lairs::{self, Lair};
@@ -46,12 +45,8 @@ pub(crate) trait Terrain: Send + Sync {
     fn berries(&self, x: i32, z: i32, ground: Block) -> f32;
     /// The caves that may reach into a square, given its lowest corner and its width.
     fn caves(&self, x: i32, z: i32, width: i32) -> Vec<Rc<Cave>>;
-    /// The floors of caves in a square, given its lowest corner and its width.
-    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor>;
     /// Where dragons live, if any of that may be within so many blocks of a column.
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>>;
-    /// Where cave spiders live in a square, given its lowest corner and its width.
-    fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest>;
     /// The rivers within so many blocks of a column, and some that are farther.
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run>;
 }
@@ -101,20 +96,8 @@ impl Terrain for Generated {
         caves::near(self.0, x, z, width)
     }
 
-    fn cave_floors(&self, x: i32, z: i32, width: i32) -> Vec<Floor> {
-        let mut floors: Vec<_> =
-            caves::near(self.0, x, z, width).iter().flat_map(|c| c.floors(self.0, x, z, width)).collect();
-        floors.extend(depths::near(self.0, x, z, width).iter().flat_map(|s| s.floors(self.0, x, z, width)));
-        floors
-    }
-
     fn lairs(&self, z: i32, far: i32) -> Arc<Vec<Lair>> {
         if lairs::may_be_near(z, far) { lairs::all(self.0) } else { Arc::default() }
-    }
-
-    fn nests(&self, x: i32, z: i32, width: i32) -> Vec<SpiderNest> {
-        let is_in = |n: &SpiderNest| (x..x + width).contains(&n.at.x) && (z..z + width).contains(&n.at.z);
-        depths::near(self.0, x, z, width).iter().flat_map(|s| s.nests.iter().copied()).filter(is_in).collect()
     }
 
     fn runs_near(&self, x: i32, z: i32, far: i32) -> Vec<Run> {
@@ -158,16 +141,8 @@ impl Terrain for Unknown {
         Vec::new()
     }
 
-    fn cave_floors(&self, _: i32, _: i32, _: i32) -> Vec<Floor> {
-        Vec::new()
-    }
-
     fn lairs(&self, _: i32, _: i32) -> Arc<Vec<Lair>> {
         Arc::default()
-    }
-
-    fn nests(&self, _: i32, _: i32, _: i32) -> Vec<SpiderNest> {
-        Vec::new()
     }
 
     fn runs_near(&self, _: i32, _: i32, _: i32) -> Vec<Run> {

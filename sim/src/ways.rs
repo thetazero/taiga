@@ -13,14 +13,16 @@
 
 use crate::chunk::{Chunk, ChunkPos, SIZE, all_columns};
 use crate::chunk_manager::{ChunkManager, Stored};
+use crate::dark;
 use crate::fish::DEPTH;
-use crate::hash::HashMap;
+use crate::hash::{HashMap, HashSet};
 use crate::overview::{overview, share};
+use crate::regions::caves::Holes;
 use crate::rivers::{Deep, Meanwhile};
 use crate::save::{SavedEdge, SavedWaters};
 use crate::store::Shelf;
 use crate::torus::AROUND;
-use crate::{Block, Land};
+use crate::{Block, Land, torus};
 use glam::IVec2;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -532,12 +534,57 @@ impl Ways {
     }
 }
 
+fn next_to(pos: ChunkPos, x: i32, z: i32) -> ChunkPos {
+    torus::wrap_chunk(ChunkPos::new(pos.x + x, pos.z + z))
+}
+
 /// The chunks there are in a world: those in memory, and the file that has the rest.
 pub(crate) struct Seen(HashMap<ChunkPos, Stored>, Option<Arc<Shelf>>);
 
 impl Seen {
     pub fn of(chunks: &ChunkManager) -> Self {
         Self(chunks.share_all(), chunks.shelf().cloned())
+    }
+
+    /// The same for what's dark in them. Only for those that are all around known, as light comes in from beside.
+    pub fn change_holes(&self, seed: u32, holes: &mut Holes) {
+        let known: HashSet<ChunkPos> = self.0.keys().copied().chain(self.saved()).collect();
+        let around = |pos: ChunkPos| (-1..=1).flat_map(move |x| (-1..=1).map(move |z| next_to(pos, x, z)));
+        // Those near each other go together, as each needs those beside it. Only a few are ever in memory.
+        let mut squares: HashMap<(i32, i32), Vec<ChunkPos>> = HashMap::default();
+        for pos in known.iter().filter(|pos| around(**pos).all(|pos| known.contains(&pos))) {
+            squares.entry((pos.x.div_euclid(SQUARE), pos.z.div_euclid(SQUARE))).or_default().push(*pos);
+        }
+        let squares: Vec<_> = squares.into_values().collect();
+        let look = |i: usize| {
+            let mut chunks: HashMap<ChunkPos, Option<Arc<Chunk>>> = HashMap::default();
+            let mut found = Vec::new();
+            for &pos in &squares[i] {
+                // Most have nothing under a roof, so what's around them isn't needed.
+                let here = chunks.entry(pos).or_insert_with(|| self.chunk(pos));
+                if here.as_ref().is_some_and(|chunk| dark::has_roofed(chunk)) {
+                    around(pos).for_each(|pos| _ = chunks.entry(pos).or_insert_with(|| self.chunk(pos)));
+                }
+                let get = |x: i32, z: i32| chunks.get(&next_to(pos, x, z))?.as_deref();
+                found.push((pos, dark::holes_in(seed, pos, get)));
+            }
+            found
+        };
+        let found = share(squares.len(), &AtomicBool::new(false), look).expect("nobody cancels it");
+        found.into_iter().flatten().for_each(|(pos, found)| holes.set(pos, &found));
+    }
+
+    /// The chunks in the file.
+    fn saved(&self) -> Vec<ChunkPos> {
+        let Some(shelf) = &self.1 else { return Vec::new() };
+        shelf.places().unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    fn chunk(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        if let Some(chunk) = self.0.get(&pos) {
+            return Some(chunk.chunk());
+        }
+        self.1.as_ref()?.blocks(pos).unwrap_or_else(|error| panic!("{error}")).map(Arc::new)
     }
 
     /// Have the ways be as they are with those. Between them and others, it's still a guess. It starts threads of its own.

@@ -3,6 +3,7 @@
 //! `KINDS`. How full food makes an animal goes by how much it needs, and by its `Species::efficiency`.
 
 use crate::animals::Kind;
+use crate::ecology::PECKISH;
 use crate::forage::Plant;
 use crate::hands::FLOUR_PER_DOUGH;
 use crate::regions::real;
@@ -80,6 +81,13 @@ impl Kind {
     /// How much fuller what it caught makes it, with so many kcal.
     pub(crate) fn filled_by_catch(self, kcal: f32) -> f32 {
         kcal / (real::needs(self) * self.species().endures)
+    }
+
+    /// How full it gets at most, where 1 is as much as others eat at once. In caves, what's caught is big and hunters need
+    /// little, so they live off the biggest until it's gone. Otherwise they'd waste most of it, and hunt far more than far away.
+    pub(crate) fn holds(self) -> f32 {
+        let biggest = if self.lives_in_caves() { real::biggest_prey(self) } else { 0.0 };
+        (PECKISH + self.filled_by_catch(biggest)).max(1.0)
     }
 
     /// How much an animal is worth to whatever catches it, in kcal: as much as if both were only numbers.
@@ -165,6 +173,17 @@ mod tests {
         let days =
             Kind::IceDragon.filled_by_catch(Kind::Deer.worth(&Life::default())) * Kind::IceDragon.species().endures;
         assert!((2.0..3.0).contains(&days), "{days}");
+    }
+
+    #[test]
+    fn hunters_in_caves_waste_nothing_of_what_they_catch() {
+        for kind in [Kind::Salamander, Kind::CaveSpider] {
+            let mut food = PECKISH;
+            let kcal = Kind::Beetle.worth(&Life::default());
+            crate::ecology::feast(kind, kcal, std::iter::once(&mut food));
+            assert!((food - PECKISH - kind.filled_by_catch(kcal)).abs() < 1e-4, "{kind:?} {food}");
+        }
+        assert_eq!([Kind::Wolf, Kind::Owl, Kind::Bat, Kind::Beetle].map(Kind::holds), [1.0; 4]);
     }
 
     #[test]

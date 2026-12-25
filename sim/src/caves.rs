@@ -1,6 +1,7 @@
 //! Caves: a few rooms in a rocky hillside, with a mouth to walk in by. Few of them go on into the `depths`.
 
 use crate::Block;
+use crate::dark::{self, Span};
 use crate::generate::{self, ROCKY, TREE_CELL, WATER_LEVEL, ground};
 use crate::hash::{HashMap, HashSet};
 use crate::noise::{along, noise_in, noise_over, place_hash, place_hash01, smoothstep};
@@ -14,7 +15,7 @@ use std::rc::Rc;
 /// Caves are kept apart by having at most one per square cell this wide.
 pub(crate) const CELL: i32 = 128;
 /// How far one reaches from its mouth, at most.
-const REACH: i32 = 44;
+const REACH: i32 = 56;
 /// How many places in a cell are looked at for one.
 const TRIES: u32 = 96;
 /// How much the hillside must rise over six blocks.
@@ -37,13 +38,6 @@ const UNEVEN: f32 = 0.35;
 /// How high the floor rises by the walls of rooms, on average, in blocks.
 const RISES: f32 = 1.9;
 
-/// How likely fungi grow on a block of the floor, in the patches where they do and elsewhere.
-const FUNGI: [f32; 2] = [0.17, 0.012];
-/// The same for where they're everywhere, on mud and on rock.
-const GROTTO: [f32; 2] = [0.4, 0.18];
-/// How much of it those patches leave out, from -1 to 1.
-const BARE: f32 = 0.2;
-
 const AROUND: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 
 /// Part of the floor of a cave.
@@ -63,6 +57,8 @@ pub struct Hollow {
     pub ceiling: i32,
     /// Whether there's no roof.
     pub open: bool,
+    /// Whether it's too far in for daylight.
+    pub dark: bool,
 }
 
 impl Hollow {
@@ -71,6 +67,29 @@ impl Hollow {
         let low = self.floor.max(other.floor);
         (self.floor - other.floor).abs() <= 1 && low < self.ceiling.min(other.ceiling)
     }
+
+    /// Whether light gets from here to a column beside it.
+    fn lights(&self, other: &Self) -> bool {
+        self.floor <= other.ceiling && other.floor <= self.ceiling
+    }
+}
+
+/// Find out how far daylight gets in, from the mouth and wherever there's no roof.
+pub(crate) fn find_dark(hollows: &mut HashMap<(i32, i32), Hollow>, mouth: (i32, i32)) {
+    let mut next: Vec<_> = hollows.iter().filter(|(at, h)| h.open || **at == mouth).map(|(at, _)| *at).collect();
+    let mut lit: HashSet<_> = next.iter().copied().collect();
+    for _ in 0..dark::LIT {
+        let mut on = Vec::new();
+        for at in next {
+            for to in AROUND.map(|(dx, dz)| (at.0 + dx, at.1 + dz)) {
+                if hollows.get(&to).is_some_and(|there| hollows[&at].lights(there)) && lit.insert(to) {
+                    on.push(to);
+                }
+            }
+        }
+        next = on;
+    }
+    hollows.iter_mut().for_each(|(at, h)| h.dark = !lit.contains(at));
 }
 
 pub struct Cave {
@@ -127,12 +146,19 @@ impl Cave {
             (x..x + width).contains(&cx) && (z..z + width).contains(&cz) && !hollow.open
         };
         let roofed = self.hollows.iter().filter(is_in);
-        roofed.map(move |(&(x, z), h)| Floor { at: IVec3::new(x, h.floor, z), fungi: fungi(seed, x, z) })
+        roofed.map(move |(&(x, z), h)| {
+            let at = IVec3::new(x, h.floor, z);
+            Floor { at, fungi: h.dark && dark::bears_fungus(seed, at) }
+        })
     }
 
-    /// How many fungi grow in it in a new world, on average.
-    pub(crate) fn fungi_in(&self, seed: u32) -> f32 {
-        self.hollows.iter().filter(|(_, h)| !h.open).map(|(&(x, z), _)| fungi_share(seed, x, z, false)).sum()
+    /// What's dark of it, by column.
+    pub(crate) fn dark(&self) -> impl Iterator<Item = ((i32, i32), Span)> {
+        self.hollows.iter().filter(|(_, h)| h.dark).map(|(&at, h)| {
+            let is_lit = |to: &Hollow| !to.dark && to.lights(h);
+            let mouth = AROUND.iter().any(|(dx, dz)| self.hollows.get(&(at.0 + dx, at.1 + dz)).is_some_and(is_lit));
+            (at, Span::of(at, [h.floor, h.ceiling], mouth))
+        })
     }
 
     /// The same one, as seen from elsewhere around the world.
@@ -308,21 +334,21 @@ fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {
     let room = |middle: Vec2, floor: i32, size: f32| {
         let at = middle.as_ivec2();
         let of_room = |salt: u32| place_hash01(seed ^ 0xCA9 ^ (salt << 12), at.x, at.y);
-        Part::room(middle, floor, 3.4 + size * 2.4, 3.5 + size * 3.0, of_room)
+        Part::room(middle, floor, 5.2 + size * 3.4, 4.5 + size * 3.0, of_room)
     };
     let turned = |angle: f32| Vec2::from_angle(angle).rotate(inward);
     let step = |salt: u32| (random(salt) * 3.0) as i32 - 1;
 
     // A hall, a room to one side of it, and maybe one more, to the other side or farther in.
-    let hall = mouth + turned(random(1) * 0.6 - 0.3) * (10.0 + random(2) * 3.0);
+    let hall = mouth + turned(random(1) * 0.6 - 0.3) * (13.0 + random(2) * 3.0);
     let side = if random(3) < 0.5 { 1.0 } else { -1.0 };
-    let second = hall + turned(side * (0.5 + random(4) * 0.5)) * (10.0 + random(5) * 2.0);
+    let second = hall + turned(side * (0.5 + random(4) * 0.5)) * (14.0 + random(5) * 3.0);
     let second_floor = floor + step(6);
     let mut parts = vec![
         // High enough to get in over the snow.
-        Part::tunnel([mouth, hall], [floor; 2], 3.0, 4.0),
+        Part::tunnel([mouth, hall], [floor; 2], 4.0, 5.0),
         room(hall, floor, random(7)),
-        Part::tunnel([hall, second], [floor, second_floor], 2.2, 3.0),
+        Part::tunnel([hall, second], [floor, second_floor], 3.5, 4.0),
         room(second, second_floor, random(8)),
     ];
     let (from, from_floor, turn) = match random(9) {
@@ -330,9 +356,9 @@ fn parts(seed: u32, mouth: Vec2, inward: Vec2, floor: i32) -> Vec<Part> {
         r if r < 0.7 => (second, second_floor, side * (random(10) * 0.6 - 0.5)),
         _ => return parts,
     };
-    let third = from + turned(turn) * (9.0 + random(11) * 2.0);
+    let third = from + turned(turn) * (13.0 + random(11) * 2.0);
     let third_floor = from_floor + step(12);
-    parts.push(Part::tunnel([from, third], [from_floor, third_floor], 2.2, 3.0));
+    parts.push(Part::tunnel([from, third], [from_floor, third_floor], 3.5, 4.0));
     parts.push(room(third, third_floor, random(13) * 0.6));
     parts
 }
@@ -358,7 +384,7 @@ fn hollows(seed: u32, parts: &[Part], mouth: Vec2) -> Option<HashMap<(i32, i32),
         let high = (part.ends[0].max(part.ends[1]) + reach).ceil().as_ivec2();
         for (x, z) in (low.x..=high.x).flat_map(|x| (low.y..=high.y).map(move |z| (x, z))) {
             if let Some((floor, ceiling)) = part.hollow(seed, x, z) {
-                let hollow = hollows.entry((x, z)).or_insert(Hollow { floor, ceiling, open: false });
+                let hollow = hollows.entry((x, z)).or_insert(Hollow { floor, ceiling, open: false, dark: false });
                 hollow.floor = hollow.floor.min(floor);
                 hollow.ceiling = hollow.ceiling.max(ceiling);
             }
@@ -402,6 +428,7 @@ fn hollows(seed: u32, parts: &[Part], mouth: Vec2) -> Option<HashMap<(i32, i32),
         let near = mouth.distance(Vec2::new(x as f32, z as f32)) < MOUTH;
         near && !h.open && generate::top(seed, x, z).1 == Block::Stone
     });
+    find_dark(&mut hollows, (mouth.x as i32, mouth.y as i32));
     roofed_rock.then_some(hollows)
 }
 
@@ -508,32 +535,16 @@ fn has_way_out(seed: u32, mouth: IVec3, hollows: &HashMap<(i32, i32), Hollow>) -
     false
 }
 
-/// What the floor of a cave is made of, and what lies on it. In some, `grotto`, there's more that fungi grow on.
-pub(crate) fn floor(seed: u32, x: i32, z: i32, grotto: bool) -> (Block, Option<Block>) {
-    if grotto {
+/// What the floor of a cave is made of, and what lies on it, but for fungi: see `dark`. In some, it's mostly mud.
+pub(crate) fn floor(seed: u32, x: i32, z: i32, muddy: bool) -> (Block, Option<Block>) {
+    if muddy {
         let mud = noise_over(seed ^ 0xCAF, x as f32, z as f32, 9.0) > -0.2;
-        let fungi = place_hash01(seed ^ 0xF07, x, z) < GROTTO[usize::from(!mud)];
-        return (if mud { Block::Mud } else { Block::Stone }, fungi.then_some(Block::CaveFungus));
+        return (if mud { Block::Mud } else { Block::Stone }, None);
     }
     let gravel = noise_over(seed ^ 0xCAF, x as f32, z as f32, 5.0) > 0.15;
     let chance = if gravel { 0.1 } else { 0.03 };
     let pebbles = place_hash01(seed ^ 0xCAB, x, z) < chance;
-    let lying = if fungi(seed, x, z) { Some(Block::CaveFungus) } else { pebbles.then_some(Block::Pebbles) };
-    (if gravel { Block::Gravel } else { Block::Stone }, lying)
-}
-
-/// How far under the ground fungi grow, in blocks.
-pub(crate) const FUNGI_DEPTH: i32 = 5;
-
-/// Whether fungi grow in a column, in patches.
-fn fungi(seed: u32, x: i32, z: i32) -> bool {
-    place_hash01(seed ^ 0xF07, x, z) < fungi_share(seed, x, z, false)
-}
-
-/// How much of the floor of caves around a column fungi grow on. They like mud.
-pub(crate) fn fungi_share(seed: u32, x: i32, z: i32, mud: bool) -> f32 {
-    let in_patch = noise_over(seed ^ 0xF06, x as f32, z as f32, 7.0) > BARE;
-    if mud { GROTTO[0] } else { FUNGI[usize::from(!in_patch)] }
+    (if gravel { Block::Gravel } else { Block::Stone }, pebbles.then_some(Block::Pebbles))
 }
 
 #[cfg(test)]
@@ -579,19 +590,9 @@ mod tests {
 
     #[test]
     fn what_one_cannot_walk_to_is_left_out() {
-        let of = |floor: i32| Hollow { floor, ceiling: floor + 3, open: false };
+        let of = |floor: i32| Hollow { floor, ceiling: floor + 3, open: false, dark: false };
         let mut hollows = HashMap::from_iter([((0, 0), of(5)), ((1, 0), of(6)), ((2, 0), of(8)), ((5, 0), of(5))]);
         keep_reached(&mut hollows, (0, 0));
         assert!(hollows.len() == 2 && hollows.contains_key(&(1, 0)));
-    }
-
-    #[test]
-    fn some_fungi_grow_on_floors_in_patches() {
-        let all: Vec<_> = (0..200).flat_map(|x| (0..200).map(move |z| (x, z))).collect();
-        let grow: Vec<_> = all.iter().filter(|(x, z)| fungi(1, *x, *z)).collect();
-        let share = grow.len() as f32 / all.len() as f32;
-        assert!((0.03..0.1).contains(&share), "{share}");
-        let beside = grow.iter().filter(|(x, z)| AROUND.iter().any(|(dx, dz)| fungi(1, x + dx, z + dz))).count();
-        assert!(beside as f32 / grow.len() as f32 > 5.0 * share, "{beside} of {}", grow.len());
     }
 }

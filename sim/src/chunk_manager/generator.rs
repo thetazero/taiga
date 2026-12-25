@@ -9,7 +9,7 @@ use crate::land::Made;
 use crate::noise::place_hash01;
 use crate::plants::{is_deep_shade, open_sky};
 use crate::torus::{self, wrap_chunk};
-use crate::{Block, Land, boulders, caves, coal, copper, craters, depths, iron, lairs, rock};
+use crate::{Block, Land, boulders, caves, coal, copper, craters, dark, depths, iron, lairs, rock};
 use glam::IVec3;
 
 /// The trees in a tree cell.
@@ -99,6 +99,8 @@ fn generate(seed: u32, pos: ChunkPos, trees: &Trees) -> Chunk {
                 continue;
             }
             let (floor, lying) = caves::floor(seed, x, z, false);
+            let bears = hollow.dark && dark::bears_fungus(seed, IVec3::new(x, hollow.floor, z));
+            let lying = if bears { Some(Block::CaveFungus) } else { lying };
             // Where that's rock, so it was before.
             if floor != Block::Stone || !chunk.get(cx, hollow.floor - 1, cz).is_rock() {
                 chunk.set(cx, hollow.floor - 1, cz, floor);

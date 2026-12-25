@@ -2,14 +2,16 @@
 //! With the numbers, which are in `kept`, that's all there is to know about them. So opening a world reads its regions, and
 //! doesn't work out again which there are.
 //!
+//! Of caves, only the holes that they are is saved here: which are joined is quickly found.
+//!
 //! How much of each food there can be in a chunk that nobody was in isn't saved with them. It's in the file of the `Survey`.
 //! Neither is what can be told from the rest at once, like where birds get to.
 
 use super::changes::chunks_of;
 use super::kept::known;
-use super::kinds::{FOOD, FOODS, KINDS};
+use super::kinds::{FOOD, FOODS, KINDS, Layer};
 use super::lie::{self, Fits, Survey};
-use super::reading::seen;
+use super::reading::seen_in;
 use super::real::all_likes;
 use super::{ALL, CHUNKS, LEFT_OVER, NONE, Region, Regions, SQUARES, chunk, first_of};
 use crate::Land;
@@ -24,7 +26,8 @@ use std::sync::atomic::AtomicBool;
 impl Regions {
     /// Those that a save has. It's `None` if it has none, as older ones, or if something about them is wrong.
     pub(crate) fn opened(land: &Land, file: &Path, numbers: &SavedNumbers, squares: &Squares) -> Option<Self> {
-        if !numbers.mapped || squares.len() != SQUARES {
+        // One from before there were caves among them has none.
+        if !numbers.mapped || squares.len() != SQUARES || !numbers.regions.iter().any(|region| region.cave) {
             return None;
         }
         let fits = lie::fits(Survey::kept(land, file, |_| ())).1;
@@ -41,7 +44,7 @@ impl Regions {
         let read = share(all.len(), &AtomicBool::new(false), |i| from_bytes::<SavedSquare>(all[i].1).ok());
         let read: Option<Vec<_>> = read.expect("nobody cancels it").into_iter().collect();
         let mut world = Self::empty(Ways::all_land(), fits);
-        world.all = vec![Region::none(false); numbers.regions.len()];
+        world.all = vec![Region::none(Layer::Land); numbers.regions.len()];
         world.firsts = vec![NONE; world.all.len()];
         world.of_chunk = [(); 2].map(|()| vec![NONE; (CHUNKS * CHUNKS) as usize]);
         let foods = known(&numbers.foods, &FOODS, |f| f.0);
@@ -59,7 +62,7 @@ impl Regions {
         (0..SQUARES).for_each(|square| world.find_around_of(square));
         let is_same = |known: &[Option<usize>], count: usize| known.iter().copied().eq((0..count).map(Some));
         if is_same(&foods, FOOD) && is_same(&kinds, KINDS.len()) && numbers.rules == world.fits.rules {
-            for (region, saved) in world.all.iter_mut().zip(&numbers.regions) {
+            for (region, saved) in world.all.iter_mut().zip(&numbers.regions).filter(|(_, saved)| !saved.cave) {
                 for (food, full) in region.full.iter_mut().enumerate() {
                     let part = |full: &[f32]| full.get(food).copied().unwrap_or(0.0);
                     *full = part(&saved.full) + part(&saved.loaded_full);
@@ -73,6 +76,7 @@ impl Regions {
             world.measure_all();
             world.unsaved.extend(0..SQUARES as u32);
         }
+        world.add_caves();
         for region in &mut world.all {
             (0..FOOD).for_each(|food| region.has[food] = region.full[food] * LEFT_OVER);
         }
@@ -109,7 +113,7 @@ impl Regions {
                 size: piece.size,
                 beside: piece.beside.clone(),
                 waters: piece.waters.clone(),
-                ..Region::none(piece.swims)
+                ..Region::none(if piece.swims { Layer::Water } else { Layer::Land })
             };
             for (kind, room) in kinds.iter().zip(&piece.room) {
                 kind.iter().for_each(|kind| region.room[*kind] = *room);
@@ -118,32 +122,40 @@ impl Regions {
         }
         self.in_square[square].sort_unstable();
         // In which region each spot is, if in any.
-        let id = |swims: bool, region: u16| {
+        let id = |layer: Layer, region: u16| {
             let Some(at) = region.checked_sub(1) else { return Some(NONE) };
-            saved.regions.get(usize::from(at)).filter(|piece| piece.swims == swims).map(|piece| piece.id)
+            saved
+                .regions
+                .get(usize::from(at))
+                .filter(|piece| piece.swims == (layer == Layer::Water))
+                .map(|piece| piece.id)
         };
         for (n, &i) in chunks.iter().enumerate() {
-            for (swims, regions) in [(false, &saved.land), (true, &saved.water)] {
-                let region = id(swims, regions[n])?;
-                let is_there = if swims { self.ways.can_swim(chunk(i)) } else { self.ways.can_walk(chunk(i)) };
+            for (layer, regions) in [(Layer::Land, &saved.land), (Layer::Water, &saved.water)] {
+                let region = id(layer, regions[n])?;
+                let is_there =
+                    if layer == Layer::Water { self.ways.can_swim(chunk(i)) } else { self.ways.can_walk(chunk(i)) };
                 if is_there != (region != NONE) {
                     return None;
                 }
-                self.put_in(swims, (i, 0), region);
+                self.put_in(layer, (i, 0), region);
             }
         }
         for &(place, water, region) in &saved.more_waters {
-            let (i, region) = (chunk_at(place)?, id(true, region)?);
+            let (i, region) = (chunk_at(place)?, id(Layer::Water, region)?);
             if region == NONE || water == 0 || water >= self.ways.waters(chunk(i)) {
                 return None;
             }
-            self.put_in(true, (i, water), region);
+            self.put_in(Layer::Water, (i, water), region);
         }
         // Each water that there is has one.
         for &i in &chunks {
             if (1..self.ways.waters(chunk(i))).any(|water| !self.more_waters.contains_key(&(i, water))) {
                 return None;
             }
+        }
+        for (place, holes) in &saved.holes {
+            self.holes.set(chunk(chunk_at(*place)?), holes);
         }
         for saved in &saved.fits {
             let mut fits = [0.0; FOOD];
@@ -154,9 +166,9 @@ impl Regions {
         Some(())
     }
 
-    fn put_in(&mut self, swims: bool, (i, water): super::Spot, region: u32) {
+    fn put_in(&mut self, layer: Layer, (i, water): super::Spot, region: u32) {
         if water == 0 {
-            self.of_chunk[usize::from(swims)][i] = region;
+            self.of_chunk[layer as usize][i] = region;
         } else {
             self.more_waters.insert((i, water), region);
         }
@@ -189,13 +201,19 @@ impl Regions {
             let more =
                 (1..MOST as u8).map_while(|water| Some((place, water, name(*self.more_waters.get(&(i, water))?))));
             saved.more_waters.extend(more);
+            if !self.holes.of(i).is_empty() {
+                saved.holes.push((place, self.holes.of(i).to_vec()));
+            }
             if let Some(fits) = self.fits.known(i) {
-                saved.fits.push(SavedFits { place, foods: seen().map(|food| (food as u8, fits[food])).collect() });
+                saved.fits.push(SavedFits {
+                    place,
+                    foods: seen_in(Layer::Land).map(|food| (food as u8, fits[food])).collect(),
+                });
             }
             // As if it were unloaded.
             if self.real.contains(&i) {
                 let likes = all_likes(&self.fits_at(i));
-                for region in self.all_in(i) {
+                for region in self.all_in(i).into_iter().filter(|r| self.all[*r].layer != Layer::Caves) {
                     let room = rooms.entry(region as u32).or_insert([0.0; KINDS.len()]);
                     room.iter_mut().zip(likes).for_each(|(room, likes)| *room += likes);
                 }
@@ -207,7 +225,7 @@ impl Regions {
             let room = (0..KINDS.len()).map(|k| if region.suits(k) { region.room[k] + real[k] } else { 0.0 });
             SavedPiece {
                 id,
-                swims: region.swims,
+                swims: region.layer == Layer::Water,
                 size: region.size,
                 beside: region.beside.clone(),
                 waters: region.waters.clone(),
@@ -307,7 +325,7 @@ mod tests {
         );
         assert!(again.ways.differ(&world.ways).next().is_none());
         for (n, (a, b)) in again.all.iter().zip(&world.all).enumerate() {
-            assert_eq!((a.square, a.swims, a.size, a.real), (b.square, b.swims, b.size, b.real));
+            assert_eq!((a.square, a.layer, a.size, a.real), (b.square, b.layer, b.size, b.real));
             assert_eq!((&a.beside, &a.around, &a.waters), (&b.beside, &b.around, &b.waters));
             let near = |a: f32, b: f32| (a - b).abs() <= b.abs().max(1.0) * 1e-3;
             let same = a.room.iter().zip(b.room).all(|(a, b)| near(*a, b));
@@ -328,7 +346,7 @@ mod tests {
         let mut numbers = world.saved();
         let again = |numbers: &SavedNumbers| Regions::of_squares(Fits::by(|_| [0.5; FOOD]), numbers, &squares).unwrap();
         let grass = Food::Grass as usize;
-        let full = |new: &Regions| new.all[new.region_of(false, (index(30, 30), 0)).unwrap()].full[grass];
+        let full = |new: &Regions| new.all[new.region_of(Layer::Land, (index(30, 30), 0)).unwrap()].full[grass];
         let before = full(&again(&numbers));
         numbers.rules = 1;
         let new = again(&numbers);
@@ -364,7 +382,7 @@ mod tests {
         let nuts = Food::Nuts as usize;
         numbers.foods[nuts] = "something else".into();
         let new = Regions::of_squares(fits(), &numbers, &squares).unwrap();
-        let region = new.region_of(false, (index(10, 8), 0)).unwrap();
+        let region = new.region_of(Layer::Land, (index(10, 8), 0)).unwrap();
         let expected = world.whole(region).full[nuts];
         assert!(expected > 0.0 && (new.all[region].full[nuts] / expected - 1.0).abs() < 1e-3);
         assert_eq!(new.unsaved.len(), SQUARES);

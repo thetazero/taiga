@@ -151,6 +151,16 @@ impl Shelf {
         Ok(has?.unwrap_or(false))
     }
 
+    /// Which chunks are in the file.
+    pub fn places(&self) -> Result<Vec<ChunkPos>, String> {
+        let places = self.read(|file| {
+            let Some(chunks) = chunks_of(file)? else { return Ok(Vec::new()) };
+            let all = chunks.range::<(i32, i32)>(..).map_err(text)?;
+            all.map(|entry| entry.map(|(pos, _)| pos.value()).map_err(text)).collect::<Result<Vec<_>, _>>()
+        });
+        Ok(places?.unwrap_or_default().into_iter().map(|(x, z)| ChunkPos::new(x, z)).collect())
+    }
+
     /// The next few chunks after one, or the first, as they're in the file. They're in order by x, and then by z. However
     /// many there are, all can be gone through like that without having them all in memory.
     pub fn next(&self, after: Option<(i32, i32)>, count: usize) -> Result<Vec<((i32, i32), Vec<u8>)>, String> {

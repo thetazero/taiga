@@ -322,6 +322,8 @@ fn write(path: &Path, store: &mut Option<Store>, snapshot: &Snapshot) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::regions::caves::Holes;
+    use crate::ways::Seen;
     use crate::{Block, ChunkPos};
 
     fn folder(name: &str) -> PathBuf {
@@ -497,6 +499,33 @@ mod tests {
         assert!(!sim.world.chunks.has(&far));
         sim.world.prepare(at.x, at.z);
         assert_eq!([at, up].map(|p| sim.world.at(p)), [Some(Block::Planks), Some(Block::Stone)]);
+        drop((sim, saver));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn caves_that_were_dug_on_land_that_is_only_in_the_file_are_found() {
+        let folder = folder("caves");
+        let (mut sim, mut saver) = create(&folder.join("world.taiga"), 1);
+        let middle = glam::IVec3::new(808, 20, 808);
+        let far = ChunkPos::of_block(middle.x, middle.z);
+        for (x, z) in (-16..=16).step_by(16).flat_map(|x| (-16..=16).step_by(16).map(move |z| (x, z))) {
+            sim.world.prepare(middle.x + x, middle.z + z);
+        }
+        let hall = crate::body::cells_between(middle - glam::IVec3::new(4, 0, 4), middle + glam::IVec3::new(4, 3, 4));
+        hall.for_each(|p| sim.world.set(p, Block::Air));
+        let caves = |sim: &Sim| {
+            let mut holes = Holes::default();
+            Seen::of(&sim.world.chunks).change_holes(1, &mut holes);
+            holes.floor_at(far)
+        };
+        let before = caves(&sim);
+        assert!(before >= 81, "{before}");
+        (0..3).for_each(|_| sim.stream());
+        saver.finish(&mut sim).unwrap();
+        sim.let_go_of_chunks();
+        assert!(!sim.world.chunks.has(&far));
+        assert_eq!(caves(&sim), before);
         drop((sim, saver));
         std::fs::remove_dir_all(folder).unwrap();
     }

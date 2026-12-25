@@ -5,9 +5,9 @@
 //! that grew where there's no such ground any more, or no water, is gone. Animals from there go to the rest of their region.
 //! Where nothing was before, it has yet to grow. Loaded land has its own part of that: see `parts`.
 
-use super::kinds::{FOOD, FOODS};
+use super::kinds::{FOOD, Food, Layer};
 use super::parts::Loaded;
-use super::reading::seen;
+use super::reading::seen_in;
 use super::real::all_likes;
 use super::{
     ALL, CHUNKS, KINDS, NONE, Region, Regions, SIDE, Spot, beside, chunk, chunks_in, grows_on, is_by_water, most,
@@ -123,15 +123,17 @@ impl Regions {
         let mut done = HashSet::default();
         for &(i, was_dry) in was_dry {
             let by_water = is_by_water(&self.ways, i);
-            let Some(region) = self.region_of(false, (i, 0)).filter(|_| was_dry == by_water && done.insert(i)) else {
+            let Some(region) = self.region_of(Layer::Land, (i, 0)).filter(|_| was_dry == by_water && done.insert(i))
+            else {
                 continue;
             };
             let [before, now] = [!by_water, by_water].map(|by_water| self.fits.at(i, by_water));
             let is_real = self.real.contains(&i);
-            for food in (0..FOOD).filter(|food| !FOODS[*food].2 && before[*food] != now[*food]) {
+            for food in (0..FOOD).filter(|food| Food::ALL[*food].layer() == Layer::Land && before[*food] != now[*food])
+            {
                 let more = (now[food] - before[food]) * most(food);
                 let here = self.loaded.get_mut(&region).filter(|_| is_real);
-                if here.is_some() && seen().any(|seen| seen == food) {
+                if here.is_some() && seen_in(Layer::Land).any(|seen| seen == food) {
                     continue;
                 }
                 let out = &mut self.all[region];
@@ -158,24 +160,25 @@ impl Regions {
     /// Split a square again after some of its chunks changed. Returns the regions that did.
     fn split_again(&mut self, square: usize, was: &Changed) -> Vec<u32> {
         let mut all = Vec::new();
-        for swims in [false, true] {
-            if !swims && was.iter().all(|(&i, was)| was.walk == self.ways.can_walk(chunk(i))) {
+        for layer in [Layer::Land, Layer::Water] {
+            if layer == Layer::Land && was.iter().all(|(&i, was)| was.walk == self.ways.can_walk(chunk(i))) {
                 continue;
             }
-            if !swims {
+            if layer == Layer::Land {
                 // What was born or died since the day began is only in the regions, and those are counted again.
                 self.size_herds();
             }
-            let near: BTreeSet<u32> = self.in_layer(square, swims).flat_map(|r| self.around_it(r)).collect();
-            let became = self.split_layer(square, swims, was);
-            self.find_borders_of(square, swims, near, &became);
+            let near: BTreeSet<u32> = self.in_layer(square, layer).flat_map(|r| self.around_it(r)).collect();
+            let became = self.split_layer(square, layer, was);
+            self.find_borders_of(square, layer, near, &became);
             all.extend(became.iter().flat_map(|(was, now)| [Some(*was), *now]).flatten());
-            all.extend(self.in_layer(square, swims));
-            if !swims {
+            all.extend(self.in_layer(square, layer));
+            if layer == Layer::Land {
                 for i in squares_around(square) {
                     self.find_around_of(i);
                 }
                 self.keep_herds(|region| became.get(&region).copied().unwrap_or(Some(region)));
+                self.find_doors_in(square);
             }
         }
         self.find_waters_of(square);
@@ -186,29 +189,29 @@ impl Regions {
     }
 
     /// The regions in a square of those that walk, or those that swim.
-    fn in_layer(&self, square: usize, swims: bool) -> impl Iterator<Item = u32> {
-        self.in_square[square].iter().copied().filter(move |&r| self.all[r as usize].swims == swims)
+    fn in_layer(&self, square: usize, layer: Layer) -> impl Iterator<Item = u32> {
+        self.in_square[square].iter().copied().filter(move |&r| self.all[r as usize].layer == layer)
     }
 
     fn around_it(&self, region: u32) -> impl Iterator<Item = u32> {
         self.all[region as usize].beside.iter().map(|b| b.0)
     }
 
-    fn split_layer(&mut self, square: usize, swims: bool, was: &Changed) -> Became {
-        let before = |was: &Was| if swims { was.waters } else { u8::from(was.walk) };
+    fn split_layer(&mut self, square: usize, layer: Layer, was: &Changed) -> Became {
+        let before = |was: &Was| if layer == Layer::Water { was.waters } else { u8::from(was.walk) };
         // Those that had some of what changed.
         let had = was.iter().flat_map(|(&i, was)| (0..before(was)).map(move |water| (i, water)));
-        let mut gone: BTreeSet<u32> = had.filter_map(|spot| self.region_of(swims, spot)).map(|r| r as u32).collect();
-        let pieces = self.pieces_in(square, swims, was, &gone);
+        let mut gone: BTreeSet<u32> = had.filter_map(|spot| self.region_of(layer, spot)).map(|r| r as u32).collect();
+        let pieces = self.pieces_in(square, layer, was, &gone);
         gone.extend(pieces.iter().flat_map(|piece| piece.of.keys()));
-        let lost = self.lost(swims, was);
+        let lost = self.lost(layer, was);
         // Take those apart.
         for i in chunks_of(square) {
-            let of = &mut self.of_chunk[usize::from(swims)][i];
+            let of = &mut self.of_chunk[layer as usize][i];
             if gone.contains(of) || was.contains_key(&i) {
                 *of = NONE;
             }
-            if swims {
+            if layer == Layer::Water {
                 (1..crate::ways::MOST as u8).for_each(|water| {
                     if self.more_waters.get(&(i, water)).is_some_and(|r| gone.contains(r)) {
                         self.more_waters.remove(&(i, water));
@@ -219,7 +222,7 @@ impl Regions {
         self.in_square[square].retain(|r| !gone.contains(r));
         let mut were: BTreeMap<u32, (Region, Loaded)> = BTreeMap::new();
         for &region in &gone {
-            let was = std::mem::replace(&mut self.all[region as usize], Region::none(swims));
+            let was = std::mem::replace(&mut self.all[region as usize], Region::none(layer));
             were.insert(region, (was, self.loaded.remove(&(region as usize)).unwrap_or_default()));
         }
         let ids = self.name(&pieces, &gone);
@@ -229,7 +232,7 @@ impl Regions {
         }
         let mut became: HashMap<u32, (f32, u32)> = HashMap::default();
         for (piece, &id) in pieces.iter().zip(&ids) {
-            let (mut new, mut here) = self.measure(swims, piece);
+            let (mut new, mut here) = self.measure(layer, piece);
             for (from, parts) in &piece.of {
                 let ((was, was_here), all) = (&were[from], &in_all[from]);
                 // If all of it is loaded, what's left of it elsewhere is less than one animal.
@@ -238,7 +241,7 @@ impl Regions {
                     if what < FOOD || new.suits(what - FOOD) {
                         new.has[what] += was.has[what] * parts[out].of(&all[out], what);
                     }
-                    if what >= FOOD || swims || !seen().any(|food| food == what) {
+                    if what >= FOOD || layer == Layer::Water || !seen_in(Layer::Land).any(|food| food == what) {
                         here.has[what] += was_here.has[what] * parts[1].of(&all[1], what);
                     }
                 }
@@ -262,7 +265,7 @@ impl Regions {
             }
             for &(i, water) in &piece.spots {
                 if water == 0 {
-                    self.of_chunk[usize::from(swims)][i] = id;
+                    self.of_chunk[layer as usize][i] = id;
                 } else {
                     self.more_waters.insert((i, water), id);
                 }
@@ -305,20 +308,20 @@ impl Regions {
     }
 
     /// The pieces that there are now of these regions and of what changed.
-    fn pieces_in(&self, square: usize, swims: bool, was: &Changed, gone: &BTreeSet<u32>) -> Vec<Piece> {
+    fn pieces_in(&self, square: usize, layer: Layer, was: &Changed, gone: &BTreeSet<u32>) -> Vec<Piece> {
         let mut seen: HashSet<Spot> = HashSet::default();
         let mut pieces = Vec::new();
-        for start in chunks_of(square).flat_map(|i| (0..spots(&self.ways, swims, i)).map(move |water| (i, water))) {
+        for start in chunks_of(square).flat_map(|i| (0..spots(&self.ways, layer, i)).map(move |water| (i, water))) {
             let changed = was.contains_key(&start.0)
-                || self.region_of(swims, start).is_some_and(|region| gone.contains(&(region as u32)));
+                || self.region_of(layer, start).is_some_and(|region| gone.contains(&(region as u32)));
             if !changed || !seen.insert(start) {
                 continue;
             }
             let mut piece = Piece { spots: vec![start], of: BTreeMap::new() };
-            spread(&self.ways, swims, &mut piece.spots, |_, to| square_of(to.0) == square && seen.insert(to));
+            spread(&self.ways, layer, &mut piece.spots, |_, to| square_of(to.0) == square && seen.insert(to));
             for &spot in &piece.spots {
-                let part = self.part_of(swims, spot);
-                for region in self.regions_before(swims, spot, was) {
+                let part = self.part_of(layer, spot);
+                for region in self.regions_before(layer, spot, was) {
                     piece.of.entry(region).or_default()[usize::from(self.real.contains(&spot.0))].add(&part);
                 }
             }
@@ -328,13 +331,13 @@ impl Regions {
     }
 
     /// The food of each region that was where there's neither its land nor its water any more.
-    fn lost(&self, swims: bool, was: &Changed) -> BTreeMap<u32, [Part; 2]> {
+    fn lost(&self, layer: Layer, was: &Changed) -> BTreeMap<u32, [Part; 2]> {
         let mut lost: BTreeMap<u32, [Part; 2]> = BTreeMap::new();
-        for (&i, was) in was.iter().filter(|(i, _)| spots(&self.ways, swims, **i) == 0) {
-            let count = if swims { was.waters } else { u8::from(was.walk) };
-            let mut part = Part { chunks: 0.0, has: self.can_have(swims, i, count) };
+        for (&i, was) in was.iter().filter(|(i, _)| spots(&self.ways, layer, **i) == 0) {
+            let count = if layer == Layer::Water { was.waters } else { u8::from(was.walk) };
+            let mut part = Part { chunks: 0.0, has: self.can_have(layer, i, count) };
             part.has[FOOD..].fill(0.0);
-            for region in (0..count).filter_map(|water| self.region_of(swims, (i, water))) {
+            for region in (0..count).filter_map(|water| self.region_of(layer, (i, water))) {
                 lost.entry(region as u32).or_default()[usize::from(self.real.contains(&i))].add(&part);
             }
         }
@@ -342,15 +345,15 @@ impl Regions {
     }
 
     /// The regions that were where a spot is now.
-    fn regions_before(&self, swims: bool, (i, water): Spot, was: &Changed) -> Vec<u32> {
+    fn regions_before(&self, layer: Layer, (i, water): Spot, was: &Changed) -> Vec<u32> {
         let waters = match was.get(&i) {
             None => 1 << water,
-            Some(was) if swims => self.ways.were(chunk(i), was, water),
+            Some(was) if layer == Layer::Water => self.ways.were(chunk(i), was, water),
             Some(was) => u8::from(was.walk),
         };
         let mut all: Vec<_> = (0..u8::BITS as u8)
             .filter(|water| waters >> water & 1 == 1)
-            .filter_map(|water| Some(self.region_of(swims, (i, water))? as u32))
+            .filter_map(|water| Some(self.region_of(layer, (i, water))? as u32))
             .collect();
         all.sort_unstable();
         all.dedup();
@@ -358,15 +361,15 @@ impl Regions {
     }
 
     /// How much there can be of everything in a spot.
-    fn part_of(&self, swims: bool, (i, _): Spot) -> Part {
-        Part { chunks: 1.0, has: self.can_have(swims, i, spots(&self.ways, swims, i)) }
+    fn part_of(&self, layer: Layer, (i, _): Spot) -> Part {
+        Part { chunks: 1.0, has: self.can_have(layer, i, spots(&self.ways, layer, i)) }
     }
 
     /// The same if a chunk has so many of them, which share what grows there.
-    fn can_have(&self, swims: bool, i: usize, count: u8) -> [f32; ALL] {
+    fn can_have(&self, layer: Layer, i: usize, count: u8) -> [f32; ALL] {
         let fits = self.fits_at(i);
         let mut all = [0.0; ALL];
-        all[..FOOD].copy_from_slice(&grows_on(&fits, swims, count));
+        all[..FOOD].copy_from_slice(&grows_on(&fits, layer, count));
         all[FOOD..].copy_from_slice(&all_likes(&fits));
         all
     }
@@ -387,7 +390,7 @@ impl Regions {
         }
         let new = |name: Option<u32>| {
             name.or_else(|| self.free.pop()).unwrap_or_else(|| {
-                self.all.push(Region::none(false));
+                self.all.push(Region::none(Layer::Land));
                 self.firsts.push(NONE);
                 self.all.len() as u32 - 1
             })
@@ -396,24 +399,24 @@ impl Regions {
     }
 
     /// How big a piece is, and how much there can be in it: in all of it, and in what's loaded.
-    fn measure(&self, swims: bool, piece: &Piece) -> (Region, Loaded) {
-        let (mut new, mut here) = (Region::none(swims), Loaded::default());
+    fn measure(&self, layer: Layer, piece: &Piece) -> (Region, Loaded) {
+        let (mut new, mut here) = (Region::none(layer), Loaded::default());
         for &(i, water) in &piece.spots {
-            let part = self.part_of(swims, (i, water));
+            let part = self.part_of(layer, (i, water));
             let full = if self.real.contains(&i) { &mut here.full } else { &mut new.full };
             full.iter_mut().zip(part.has).for_each(|(full, more)| *full += more);
         }
         let chunks = chunks_in(&piece.spots);
         new.size = chunks.len() as u32;
-        if !swims {
-            seen().for_each(|food| here.full[food] = 0.0);
+        if layer == Layer::Land {
+            seen_in(Layer::Land).for_each(|food| here.full[food] = 0.0);
         }
         for i in chunks {
             if self.real.contains(&i) {
                 new.real += 1;
                 here.size += 1;
-                if let Some(sight) = self.sights.get(&i).filter(|_| !swims) {
-                    for food in seen() {
+                if let Some(sight) = self.sights.get(&i).filter(|_| layer == Layer::Land) {
+                    for food in seen_in(Layer::Land) {
                         let (full, has) = sight.there(food);
                         (here.full[food], here.has[food]) = (here.full[food] + full, here.has[food] + has);
                     }
@@ -431,10 +434,10 @@ impl Regions {
     }
 
     /// Where the regions in a square touch others. `near` is what they did before.
-    fn find_borders_of(&mut self, square: usize, swims: bool, mut near: BTreeSet<u32>, became: &Became) {
+    fn find_borders_of(&mut self, square: usize, layer: Layer, mut near: BTreeSet<u32>, became: &Became) {
         let mut borders: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-        chunks_of(square).for_each(|i| self.each_border(swims, i, |border| *borders.entry(border).or_default() += 1));
-        let its: BTreeSet<u32> = self.in_layer(square, swims).collect();
+        chunks_of(square).for_each(|i| self.each_border(layer, i, |border| *borders.entry(border).or_default() += 1));
+        let its: BTreeSet<u32> = self.in_layer(square, layer).collect();
         near.extend(borders.keys().map(|b| b.1));
         for &there in near.difference(&its) {
             // It's as long from the other side.
@@ -493,8 +496,8 @@ mod tests {
                 let mut around: Vec<_> = region.around.iter().map(|b| (name(b.0), b.1)).collect();
                 let mut waters: Vec<_> = region.waters.iter().map(|b| name(*b)).collect();
                 (beside.sort_unstable(), around.sort_unstable(), waters.sort_unstable());
-                let (swims, size, square) = (region.swims, region.size, region.square);
-                let text = format!("{} {square} {swims} {size} {beside:?} {around:?} {waters:?}", name(i as u32));
+                let (layer, size, square) = (region.layer, region.size, region.square);
+                let text = format!("{} {square} {layer:?} {size} {beside:?} {around:?} {waters:?}", name(i as u32));
                 (text, region.full.into_iter().chain(region.room).collect())
             })
             .collect();
@@ -581,7 +584,7 @@ mod tests {
         world.set_share(0, Food::Nuts as usize, 0.5);
         // Someone digs a moat through it.
         (0..SIDE).for_each(|x| _ = world.see(pos(x, 10), &lake(0)));
-        let [north, south] = [5, 15].map(|z| world.region_of(false, (index(3, z), 0)).unwrap());
+        let [north, south] = [5, 15].map(|z| world.region_of(Layer::Land, (index(3, z), 0)).unwrap());
         assert_ne!(north, south);
         let left = |z: i32, x: i32, food: Food| world.left(pos(x, z), food).unwrap();
         for z in [5, 15] {
@@ -620,7 +623,7 @@ mod tests {
         (0..SIDE).for_each(|x| _ = world.see(pos(x, 7), &lake(0)));
         let herd = &world.herds[0];
         assert_eq!((herd.size, world.count(DEER)), (50.0, 50.0));
-        assert_eq!(world.region_of(false, (herd.spot, 0)), Some(herd.at()));
+        assert_eq!(world.region_of(Layer::Land, (herd.spot, 0)), Some(herd.at()));
     }
 
     #[test]
