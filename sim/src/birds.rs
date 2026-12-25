@@ -151,6 +151,57 @@ enum Way {
 /// How far a bird gets in a flight that's going somewhere, in blocks, and then some.
 const ONWARD: f32 = 20.0;
 
+/// What a bird does that doesn't fly right now.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum BirdDoes {
+    /// From what it fears, or was warned of.
+    GetsAway,
+    /// For another that sings here.
+    MakesRoom,
+    Nests,
+    StaysUnderSnow,
+    TurnsInUnderSnow,
+    GoesUpToSleep,
+    FollowsMother,
+    /// To another tree, or down to eat.
+    MovesOn,
+    /// In a tree, or wherever a bird of prey is.
+    Sits,
+    /// On the ground, or asleep, like other prey: see `Doing`.
+    GoesAbout,
+}
+
+impl BirdDoes {
+    /// What it may do, from what matters the most. It can always do the last.
+    fn all(scared: bool, tired: bool) -> &'static [Self] {
+        use BirdDoes::*;
+        match (scared, tired) {
+            (false, false) => &[GetsAway, MakesRoom, Nests, FollowsMother, MovesOn, Sits, GoesAbout],
+            (true, false) => &[GetsAway, FollowsMother, MovesOn, Sits, GoesAbout],
+            (false, true) => &[GetsAway, MakesRoom, Nests, StaysUnderSnow, TurnsInUnderSnow, GoesUpToSleep, GoesAbout],
+            (true, true) => &[GetsAway, GoesUpToSleep, GoesAbout],
+        }
+    }
+
+    /// Whether it sings or calls meanwhile.
+    fn has_a_voice(self) -> bool {
+        matches!(self, Self::FollowsMother | Self::MovesOn | Self::Sits | Self::GoesAbout)
+    }
+}
+
+/// How a bird sits, for what it does.
+#[derive(Clone, Copy)]
+struct Perch<'a> {
+    threats: &'a [Creature],
+    aloft: bool,
+    under_snow: bool,
+    tired: bool,
+    /// What it gets away from.
+    from: Option<Point>,
+    /// Who sings here instead.
+    rival: Option<Point>,
+}
+
 impl World {
     /// Whether a bird can't fly through a cell. It gets through leaves.
     pub(crate) fn stops_birds(&self, p: IVec3) -> bool {
@@ -317,6 +368,27 @@ impl World {
 }
 
 impl Animal {
+    /// Do nothing in the next ticks if it sits where it was, with nothing to fear.
+    fn may_sit_idly(&mut self, was_at: Point) {
+        self.is_idle = self.is_still_since(was_at) && self.airborne == 0.0 && self.fear <= 0.0;
+        if self.is_idle {
+            self.velocity = Vec3::ZERO;
+        }
+        (self.doing, self.skipped) = (None, 0);
+    }
+
+    /// Do nothing for a tick but wait for when it sings, flies or goes to its nest.
+    fn sit_idly(&mut self, ticks: u32) {
+        // Those that are tired go to their nests too, or the eggs would get cold.
+        self.until_nest -= TICK;
+        if !self.asleep {
+            self.until_voice -= TICK;
+            self.until_flight -= TICK;
+        }
+        self.did_at = ticks;
+        self.idle();
+    }
+
     /// Fish, and those deep asleep, in their lodge or under the snow, don't hear it, and predators don't mind.
     pub(crate) fn hear_alarm(&mut self, world: &World, alarm: &Alarm) {
         let deaf = self.kind.swims() || self.kind.fights() || self.hibernating || self.den.is_some();
@@ -589,6 +661,10 @@ impl Sim {
         if bird.flight.is_some() {
             return bird.fly(&self.world);
         }
+        if bird.airborne == 0.0 && bird.warned_of.is_none() && bird.stays_idle(self.ticks) {
+            return bird.sit_idly(self.ticks);
+        }
+        bird.is_idle = false;
         // Whatever it sat on is gone.
         if bird.airborne > 0.3 {
             bird.asleep = false;
@@ -598,7 +674,6 @@ impl Sim {
             return bird.step(&self.world, Vec3::ZERO, false);
         }
         let aloft = self.world.is_aloft(bird.pos);
-        let under_snow = self.world.is_under_snow(bird);
         let threat = bird.hears_any(threats);
         if let Some(threat) = threat {
             bird.flees_from = threat.pos;
@@ -608,82 +683,96 @@ impl Sim {
             (bird.asleep, bird.fear) = (false, 0.0);
         }
         let scared = bird.fear > 0.0 || threat.is_some();
-        let seen = threat.map(|t| t.pos);
-        if let Some(from) = seen.or(bird.warned_of).or(scared.then_some(bird.flees_from))
-            && self.take_off(bird, Some(from), true)
-        {
-            return;
-        }
-        if let Some(rival) = bird.yields()
-            && !scared
-            && self.take_off(bird, Some(rival), true)
-        {
-            return;
-        }
         let tired = bird.is_tired(self.hour());
-        if !under_snow && !scared && self.tick_nesting(bird, tired) {
-            return;
-        }
-        if tired {
-            if under_snow && !scared {
-                // Without getting out of it.
-                bird.previous_pos = bird.pos;
-                bird.since_hit += TICK;
-                return;
+        let perch = Perch {
+            threats,
+            aloft,
+            under_snow: self.world.is_under_snow(bird),
+            tired,
+            from: threat.map(|t| t.pos).or(bird.warned_of).or(scared.then_some(bird.flees_from)),
+            rival: bird.yields(),
+        };
+        let does = BirdDoes::all(scared, tired).iter().find(|&&does| self.bird_does(bird, does, perch));
+        if !tired && does.is_some_and(|does| does.has_a_voice()) {
+            if bird.kind.is_songbird() {
+                self.sing(bird, aloft);
+            } else {
+                self.call(bird);
             }
-            if under_snow {
-                // It has nowhere to fly, so it runs.
-                (bird.asleep, bird.fear) = (false, 3.0);
-            } else if !scared && self.turn_in_under_snow(bird, aloft) {
-                return;
+        }
+    }
+
+    /// Returns whether it does that now, rather than what matters less.
+    fn bird_does(&mut self, bird: &mut Animal, does: BirdDoes, perch: Perch) -> bool {
+        let Perch { threats, aloft, under_snow, tired, from, rival } = perch;
+        let raptor = bird.kind.is_raptor();
+        match does {
+            BirdDoes::GetsAway => from.is_some() && self.take_off(bird, from, true),
+            BirdDoes::MakesRoom => rival.is_some() && self.take_off(bird, rival, true),
+            BirdDoes::Nests => !under_snow && self.tick_nesting(bird, tired),
+            BirdDoes::StaysUnderSnow => {
+                if under_snow {
+                    // Without getting out of it.
+                    bird.previous_pos = bird.pos;
+                    bird.since_hit += TICK;
+                    bird.may_sit_idly(bird.pos);
+                }
+                under_snow
             }
-            if !aloft && !bird.asleep && !bird.leads_chicks && self.take_off(bird, None, true) {
-                return;
+            BirdDoes::TurnsInUnderSnow => self.turn_in_under_snow(bird, aloft),
+            BirdDoes::GoesUpToSleep => {
+                if under_snow {
+                    // It has nowhere to fly, so it runs.
+                    (bird.asleep, bird.fear) = (false, 3.0);
+                }
+                !aloft && !bird.asleep && !bird.leads_chicks && self.take_off(bird, None, true)
             }
-            // Here, then.
-            return self.tick_prey(bird, threats);
+            BirdDoes::FollowsMother => {
+                let left = bird.strayed_from().filter(|m| m.distance(bird.pos) > LEFT_BEHIND);
+                left.is_some_and(|mother| self.fly_after(bird, mother))
+            }
+            BirdDoes::MovesOn => self.move_on(bird, aloft),
+            BirdDoes::Sits => {
+                if aloft || raptor {
+                    bird.asleep = false;
+                    let at = bird.pos;
+                    bird.step(&self.world, Vec3::ZERO, false);
+                    bird.may_sit_idly(at);
+                }
+                aloft || raptor
+            }
+            BirdDoes::GoesAbout => {
+                self.tick_prey(bird, threats);
+                true
+            }
         }
-        if bird.kind.is_songbird() {
-            self.sing(bird, aloft);
-        } else {
-            self.call(bird);
-        }
-        // After its mother, if she flew off.
-        if let Some(mother) = bird.strayed_from().filter(|m| m.distance(bird.pos) > LEFT_BEHIND)
-            && self.fly_after(bird, mother)
-        {
-            return;
-        }
+    }
+
+    /// Fly elsewhere, once it has been here for long enough.
+    fn move_on(&mut self, bird: &mut Animal, aloft: bool) -> bool {
         bird.until_flight -= TICK;
         let raptor = bird.kind.is_raptor();
         if raptor && !aloft {
             bird.until_flight = bird.until_flight.min(2.0);
         }
         // One with chicks that can't fly stays on the ground.
-        if bird.until_flight <= 0.0 && (aloft || !bird.leads_chicks) {
-            let lost = bird.kind.is_songbird() && !(aloft && self.world.is_on_tree(bird.pos));
-            let in_tree = match bird.kind {
-                _ if bird.leads_chicks => false,
-                kind if kind.is_songbird() => lost || self.animals.random.next() < STAYS_UP,
-                _ => !aloft || raptor || bird.food > CONTENT,
-            };
-            if self.take_off(bird, None, in_tree) {
-                return;
-            }
-            if in_tree && lost {
-                if self.head_for_trees(bird) {
-                    return;
-                }
-            } else {
-                bird.until_flight = SITS.0;
-            }
+        if bird.until_flight > 0.0 || !aloft && bird.leads_chicks {
+            return false;
         }
-        if aloft || raptor {
-            bird.asleep = false;
-            bird.step(&self.world, Vec3::ZERO, false);
-        } else {
-            self.tick_prey(bird, threats);
+        let lost = bird.kind.is_songbird() && !(aloft && self.world.is_on_tree(bird.pos));
+        let in_tree = match bird.kind {
+            _ if bird.leads_chicks => false,
+            kind if kind.is_songbird() => lost || self.animals.random.next() < STAYS_UP,
+            _ => !aloft || raptor || bird.food > CONTENT,
+        };
+        if self.take_off(bird, None, in_tree) {
+            return true;
         }
+        if in_tree && lost {
+            return self.head_for_trees(bird);
+        }
+        bird.until_flight = SITS.0;
+        false
     }
 
     /// Now and then.
@@ -746,6 +835,15 @@ mod tests {
     use crate::{Block, made};
 
     #[test]
+    fn asleep_they_still_wait_no_longer_to_go_to_their_nests() {
+        let mut robin = Animal::at(Kind::Robin, Vec3::ZERO);
+        (robin.asleep, robin.until_nest, robin.until_voice) = (true, 1.0, 1.0);
+        (0..30).for_each(|tick| robin.sit_idly(tick));
+        assert!((robin.until_nest - 0.5).abs() < 1e-3, "{}", robin.until_nest);
+        assert_eq!(robin.until_voice, 1.0);
+    }
+
+    #[test]
     fn one_is_aloft_when_the_ground_is_far_below_it() {
         let mut world = made::world(1, 1);
         let ground = world.prepare(8, 8).floor().as_ivec3() - glam::IVec3::Y;
@@ -756,6 +854,26 @@ mod tests {
         assert!(!is_aloft(&world, ALOFT) && is_aloft(&world, ALOFT + 1));
         // Nowhere that isn't loaded has any.
         assert!(world.is_aloft(Vec3::new(5000.0, 10.0, 0.0).into()));
+    }
+
+    #[test]
+    fn a_bird_that_sits_does_nothing_most_of_the_time_until_its_warned() {
+        let mut sim = made::sim(1, 1);
+        (sim.animals.spawning, sim.time) = (false, 20.5 * crate::DAY);
+        let mut eagle = Animal::at(Kind::Eagle, sim.world.prepare(0, 0));
+        eagle.until_flight = 30.0;
+        let mut tick = |eagle: &mut Animal| {
+            sim.ticks += 1;
+            sim.tick_bird(eagle, &[]);
+            eagle.skipped > 0
+        };
+        (0..60).for_each(|_| _ = tick(&mut eagle));
+        eagle.until_flight = 1.5;
+        let idle = (0..60).filter(|_| tick(&mut eagle)).count();
+        assert!(idle > 45 && (eagle.until_flight - 0.5).abs() < 0.1, "{idle}, {}", eagle.until_flight);
+        while !tick(&mut eagle) {}
+        eagle.warned_of = Some(eagle.pos + Vec3::X * 5.0);
+        assert!(!tick(&mut eagle) || eagle.flight.is_some(), "at once");
     }
 
     /// A songbird on the ground by day, with no trees within so many blocks.

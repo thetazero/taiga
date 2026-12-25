@@ -280,6 +280,7 @@ mod tests {
     use super::*;
     use crate::chunk::ChunkPos;
     use crate::ways::tests::{lake, river};
+    use std::sync::LazyLock;
 
     fn pos(x: i32, z: i32) -> ChunkPos {
         ChunkPos { x, z }
@@ -291,6 +292,11 @@ mod tests {
 
     /// A river with two lakes, of which some is loaded, and what lives there.
     fn world() -> Regions {
+        static WORLD: LazyLock<Regions> = LazyLock::new(make_world);
+        WORLD.clone()
+    }
+
+    fn make_world() -> Regions {
         let mut ways = Ways::all_land();
         (2..30).for_each(|x| ways.see(pos(x, 5), &river(None)));
         (0..4).for_each(|z| ways.see(pos(2, z), &lake(0)));

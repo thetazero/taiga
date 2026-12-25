@@ -99,7 +99,7 @@ impl Headway {
 impl Gathering {
     /// Of so many around a point, that go to `spot`.
     fn of(count: usize, middle: Point, spot: Option<Flat>) -> Self {
-        let room = room_for(count);
+        let room = room_for(count, (ROOM, ROOM_EACH));
         let way = spot.map(|spot| spot - middle.xz()).filter(|way| way.length() > room).unwrap_or_default();
         let ahead = way.clamp_length_max(room);
         Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: ahead == Vec2::ZERO }
@@ -107,15 +107,15 @@ impl Gathering {
 
     /// The same, for those that go around by here. However near that is, they don't stop there.
     fn by(count: usize, middle: Point, corner: Flat) -> Self {
-        let room = room_for(count);
+        let room = room_for(count, (ROOM, ROOM_EACH));
         let ahead = (corner - middle.xz()).normalize_or_zero() * room;
         Self { at: middle + Vec3::new(ahead.x, 0.0, ahead.y), middle, room, arrived: false }
     }
 }
 
-/// How far from its middle a herd of so many reaches.
-fn room_for(count: usize) -> f32 {
-    ROOM + ROOM_EACH * (count as f32).sqrt()
+/// How far from its middle a herd or flock of so many reaches: at least so far, and so much more the more there are.
+pub(crate) fn room_for(count: usize, (least, each): (f32, f32)) -> f32 {
+    least + each * (count as f32).sqrt()
 }
 
 impl Gathering {
@@ -138,7 +138,7 @@ impl Animal {
         self.herd.map(|herd| Alarm { at: self.pos, danger, herd: Some(herd) })
     }
 
-    /// Whether it goes where its herd does. Geese fly together instead, and swim by each other.
+    /// Whether it goes where its herd does. Geese keep to their flock instead: see `Raft`.
     fn keeps_to_herd(&self) -> bool {
         self.kind == Kind::Deer && !self.life.tame && !self.is_dead()
     }
@@ -198,7 +198,7 @@ impl Sim {
                 let last = before.remove(&tag).filter(|h| h.spot == spot && h.since <= ticks);
                 let mut headway = last.unwrap_or_else(|| Headway::new(spot, ticks));
                 // The middle itself may be in a cliff.
-                let room = room_for(all.len());
+                let room = room_for(all.len(), (ROOM, ROOM_EACH));
                 let looks = |to| {
                     // One at a time, as it takes long.
                     if self.have_looked_enough() || self.world.awaits_footing() {
