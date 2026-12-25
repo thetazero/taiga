@@ -1917,6 +1917,7 @@ impl Sim {
         // It stays where it is until it's down.
         let gets_down =
             was_up.is_some() && animal.fear <= 0.0 && meal.is_none_or(|m| Some(m.0) != was_up.map(|r| r.nest));
+        let is_there = meal.is_some_and(|meal| self.gets_at(animal, meal));
         let random = &mut self.animals.random;
         let wanted = if let Some(wanted) = leaving.or(raid).or(follows) {
             wanted
@@ -1947,7 +1948,7 @@ impl Sim {
                 // Snow may have fallen since it was found.
                 Meal::Plant => EATS_PLANT / animal.kind.species().finds_under(f32::from(self.world.snow_hiding(p))),
             };
-            if !self.gets_at(animal, (p, meal)) {
+            if !is_there {
                 animal.walk(&self.world, 1.2)
             } else {
                 animal.turn_to(to);
