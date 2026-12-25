@@ -446,16 +446,31 @@ fn spider_eggs(at: IVec3) -> Vec<Part> {
     sacs.into_iter().enumerate().flat_map(|(i, (at, wide))| sac(i as u32, at, wide)).collect()
 }
 
-/// Cones that a squirrel hoarded: some stand next to each other, not the same everywhere, and the last lies on top.
+/// Cones that a squirrel hoarded, which lie next to each other and on top, not the same everywhere.
 fn cones(count: u8, at: IVec3) -> Vec<Part> {
     let random = |salt: u32| place_hash01(0xC04E ^ salt << 8, at.x, at.z);
-    let places = [(0.36, 0.0, 0.38), (0.62, 0.0, 0.42), (0.47, 0.0, 0.64), (0.49, 0.2, 0.47)];
-    let cone = |(i, (x, y, z)): (usize, (f32, f32, f32))| {
-        let (size, at) = (0.85 + 0.3 * random(i as u32), Vec3::new(x, y, z));
-        // How wide it is, from bottom to tip.
-        [(0.08, 0.0, 0.06), (0.115, 0.02, 0.19), (0.085, 0.17, 0.28), (0.045, 0.26, 0.34)].map(|(half, from, to)| {
-            let wide = Vec3::new(half, 0.0, half);
-            Part::new(at + (Vec3::Y * from - wide) * size, at + (Vec3::Y * to + wide) * size)
+    // The middle of each, and whether it lies along x.
+    let places =
+        [((0.34, 0.0, 0.4), true), ((0.68, 0.0, 0.44), false), ((0.42, 0.0, 0.7), true), ((0.5, 0.17, 0.52), false)];
+    let cone = |(i, ((x, y, z), along_x)): (usize, ((f32, f32, f32), bool))| {
+        let size = 0.9 + 0.2 * random(i as u32);
+        let turned = if random(i as u32 + 8) < 0.5 { -1.0 } else { 1.0 };
+        let middle = Vec3::new(x, y + 0.1 * size, z);
+        // How wide it is, from its stalk to its tip.
+        let scales = [
+            (0.06, -0.17, -0.13),
+            (0.1, -0.13, -0.04),
+            (0.085, -0.04, 0.0),
+            (0.095, 0.0, 0.07),
+            (0.065, 0.07, 0.13),
+            (0.035, 0.13, 0.18),
+        ];
+        scales.map(|(half, from, to)| {
+            let part = |along: f32, side: f32| {
+                let along = along * turned;
+                middle + if along_x { Vec3::new(along, side, side) } else { Vec3::new(side, side, along) } * size
+            };
+            Part::between(part(from, -half), part(to, half))
         })
     };
     places.into_iter().enumerate().take(count.into()).flat_map(cone).collect()

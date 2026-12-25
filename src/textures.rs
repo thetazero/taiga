@@ -2345,9 +2345,9 @@ fn pixel(layer: Layer, x: i32, y: i32) -> [u8; 4] {
         EagleFeathers => rough([84, 64, 46], 0.3),
         Beak => rough([226, 172, 52], 0.06),
         Rust => rough([156, 84, 50], 0.1),
-        SquirrelFur => rough([168, 82, 38], 0.14),
+        SquirrelFur => rough([160, 78, 38], 0.15),
         // Scales in rows, each darker below.
-        Cone => rough(if (y + x / 4 % 2 * 2) % 4 == 3 { [70, 44, 28] } else { [142, 94, 56] }, 0.12),
+        Cone => rough(if (y + x / 4 % 2 * 2) % 4 == 3 { [88, 58, 36] } else { [142, 100, 62] }, 0.12),
         Yellow => rough([214, 186, 58], 0.08),
         Olive => rough([112, 116, 58], 0.16),
         BearFur => rough([84, 58, 40], 0.16),

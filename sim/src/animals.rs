@@ -499,11 +499,10 @@ impl Kind {
     /// How far off others scare it, of what they do a deer.
     pub(crate) fn wary(self) -> f32 {
         match self {
-            Kind::Hare | Kind::Jay | Kind::Beaver | Kind::Owl | Kind::Goose => 0.7,
+            Kind::Hare | Kind::Squirrel | Kind::Jay | Kind::Beaver | Kind::Owl | Kind::Goose => 0.7,
             // Grouse sit tight.
             Kind::Rat
             | Kind::Chipmunk
-            | Kind::Squirrel
             | Kind::Grouse
             | Kind::GreatTit
             | Kind::Warbler

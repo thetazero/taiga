@@ -260,10 +260,10 @@ fn shape(kind: Kind) -> (&'static [Part], (f32, f32, f32, f32), u16) {
                     part([-1.1, 7.0, -3.0], [-0.7, 7.8, -2.7], DARK),
                     part([0.7, 7.0, -3.0], [1.1, 7.8, -2.7], DARK),
                     // The tail, up behind its back, and bent away at the tip.
-                    part([-0.9, 1.8, 3.0], [0.9, 3.8, 5.2], SQUIRREL),
-                    part([-1.4, 2.8, 4.4], [1.4, 8.2, 7.2], SQUIRREL),
-                    part([-1.2, 7.6, 5.2], [1.2, 10.0, 8.6], SQUIRREL),
-                    part([-0.8, 8.4, 8.4], [0.8, 9.8, 9.6], PALE),
+                    part([-1.0, 1.8, 3.0], [1.0, 3.8, 5.0], SQUIRREL),
+                    part([-1.8, 2.6, 4.2], [1.8, 9.0, 7.4], SQUIRREL),
+                    part([-1.5, 8.6, 4.8], [1.5, 10.6, 8.2], SQUIRREL),
+                    part([-1.1, 8.2, 7.9], [1.1, 9.8, 9.0], SQUIRREL),
                 ]
             },
             (1.6, 1.0, 1.2, 1.8),
