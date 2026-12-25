@@ -764,7 +764,7 @@ mod tests {
         let mut sim = made::sim(1, 2);
         let top = sim.world.prepare(0, 0).floor().as_ivec3();
         // Up in the air.
-        let p = top + IVec3::new(2, 4, 0);
+        let p = top + IVec3::new(2, 2, 0);
         sim.world.set(p, Block::Shrub);
         sim.world.forage.plants.clear();
         let growth = Growth { p, block: Block::Shrub, rank: 0.5 };
