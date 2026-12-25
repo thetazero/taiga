@@ -704,6 +704,15 @@ pub struct Animal {
     pub(crate) lair: Option<Lair>,
     /// Where a dragon is off to hunt.
     pub(crate) hunts_at: Option<Flat>,
+    /// The nest that a dragon is off to, to drive out who lives there, and for how many more seconds it keeps out of the way
+    /// of others: see `dragons::territory`.
+    #[serde(skip)]
+    pub(crate) drives_out: Option<Lair>,
+    #[serde(skip)]
+    pub(crate) gives_way: f32,
+    /// Whether it gave way to one that came to drive it out of its nest.
+    #[serde(skip)]
+    pub(crate) gives_up_nest: bool,
     /// What it has in its claws where no player sees it. Otherwise, that's `kill`.
     pub(crate) carcass: Option<Box<Animal>>,
     /// Whether it's melting.
@@ -968,6 +977,9 @@ impl Animal {
             alarmed: false,
             lair: None,
             hunts_at: None,
+            drives_out: None,
+            gives_way: 0.0,
+            gives_up_nest: false,
             carcass: None,
             too_warm: false,
             kill: None,
@@ -1343,7 +1355,7 @@ struct Others<'a> {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Biter {
     kind: Kind,
-    life: Life,
+    pub life: Life,
     pub who: Who,
     at: Point,
     /// How much health that takes.
@@ -1670,7 +1682,8 @@ impl Sim {
         let felling: Vec<_> = noted_as(|a| a.felling.is_some()).filter_map(|a| a.felling).collect();
         let warm = self.draws_walkers();
         let fires: Vec<_> = self.burning().collect();
-        let dragons: Vec<_> = noted_as(|a| a.kind == Kind::IceDragon).map(Rival::of).collect();
+        let dragons: Vec<_> =
+            noted.iter().filter(|n| n.1.kind == Kind::IceDragon).map(|&(i, a)| Rival::of(i, a)).collect();
         let mut bitten = Vec::new();
         self.forget_dug();
         let mut all = std::mem::take(&mut self.animals.all);
