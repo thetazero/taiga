@@ -196,6 +196,53 @@ impl Stored {
     }
 }
 
+fn read_blocks(shelf: &Shelf, pos: ChunkPos) -> Option<Arc<Chunk>> {
+    shelf.blocks(pos).unwrap_or_else(|error| panic!("{error}")).map(Arc::new)
+}
+
+/// All chunks that there were in a world at some time, wherever they're kept: see `ChunkManager::all`.
+pub(crate) struct AllChunks {
+    here: HashMap<ChunkPos, Stored>,
+    /// What has the rest.
+    shelf: Option<Arc<Shelf>>,
+}
+
+impl AllChunks {
+    pub fn places(&self) -> HashSet<ChunkPos> {
+        let saved = self.shelf.as_ref().map(|shelf| shelf.places().unwrap_or_else(|error| panic!("{error}")));
+        self.here.keys().copied().chain(saved.unwrap_or_default()).collect()
+    }
+
+    pub fn blocks(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        self.here.get(&pos).map(Stored::chunk).or_else(|| read_blocks(self.shelf.as_ref()?, pos))
+    }
+
+    /// Those that were in memory. They're unpacked one at a time.
+    pub fn in_memory(&self) -> impl Iterator<Item = (ChunkPos, Arc<Chunk>)> {
+        self.here.iter().map(|(pos, stored)| (*pos, stored.chunk()))
+    }
+
+    /// Look at all the others, several at once, though only a few are ever in memory. Then `take` what was seen of some of
+    /// them, in order by x and then by z.
+    pub fn look_at_rest<T: Send>(&self, look: impl Fn(ChunkPos, Chunk) -> T + Sync, take: impl FnMut(Vec<T>)) {
+        let Some(shelf) = &self.shelf else { return };
+        let looked = shelf.look_at_all(|pos| self.here.contains_key(&pos), look, take);
+        looked.unwrap_or_else(|error| panic!("{error}"));
+    }
+
+    /// Everywhere that there's such a block.
+    pub fn find(&self, is: impl Fn(Block) -> bool + Sync) -> Vec<(IVec3, Block)> {
+        let of = |pos: ChunkPos, chunk: &Chunk| {
+            let there = chunk.filled().filter(|(_, b)| is(*b));
+            there.map(|(i, b)| (Chunk::cell(pos, i), b)).collect::<Vec<_>>()
+        };
+        let here = self.here.iter().filter(|(_, stored)| stored.may_have(&is));
+        let mut found: Vec<_> = here.flat_map(|(pos, stored)| of(*pos, &stored.chunk())).collect();
+        self.look_at_rest(|pos, chunk| of(pos, &chunk), |some| found.extend(some.into_iter().flatten()));
+        found
+    }
+}
+
 /// What the generator threads are asked for.
 struct Asked {
     pos: ChunkPos,
@@ -521,27 +568,35 @@ impl ChunkManager {
         self.loaded.get(pos).cloned().or_else(|| Some(self.stored.get(pos)?.chunk()))
     }
 
-    /// Everywhere that there's such a block in memory, loaded or not.
-    pub(crate) fn find(&self, is: impl Fn(Block) -> bool) -> Vec<(IVec3, Block)> {
-        let stored = self.stored.iter().filter(|(_, stored)| stored.may_have(&is));
-        let stored = stored.map(|(pos, stored)| (*pos, stored.chunk()));
-        let all = self.loaded.iter().map(|(pos, chunk)| (*pos, chunk.clone())).chain(stored);
-        let mut found = Vec::new();
-        for (pos, chunk) in all {
-            found.extend(chunk.filled().filter(|(_, b)| is(*b)).map(|(i, b)| (Chunk::cell(pos, i), b)));
-        }
-        found
-    }
-
-    /// The same, but it may still have to be unpacked, for another thread.
+    /// One in memory as it is now, loaded or not. It may still have to be unpacked, for another thread.
     pub(crate) fn share(&self, pos: &ChunkPos) -> Option<Stored> {
         self.loaded.get(pos).cloned().map(Stored::Whole).or_else(|| self.stored.get(pos).cloned())
     }
 
-    /// All in memory as they are now, for another thread.
-    pub(crate) fn share_all(&self) -> HashMap<ChunkPos, Stored> {
+    /// All chunks there are, as they are now, for another thread too.
+    pub(crate) fn all(&self) -> AllChunks {
         let loaded = self.loaded.iter().map(|(pos, chunk)| (*pos, Stored::Whole(chunk.clone())));
-        loaded.chain(self.stored.iter().map(|(pos, stored)| (*pos, stored.clone()))).collect()
+        let here = loaded.chain(self.stored.iter().map(|(pos, stored)| (*pos, stored.clone()))).collect();
+        AllChunks { here, shelf: self.shelf().cloned() }
+    }
+
+    /// Whether there's a chunk, wherever it's kept.
+    pub(crate) fn exists(&self, pos: &ChunkPos) -> bool {
+        let is_kept = |shelf: &Arc<Shelf>| shelf.has(*pos).unwrap_or_else(|error| panic!("{error}"));
+        self.has(pos) || self.shelf().is_some_and(is_kept)
+    }
+
+    /// The blocks of a chunk as they are now, wherever it's kept. It takes a moment if it isn't loaded.
+    pub(crate) fn blocks(&self, pos: &ChunkPos) -> Option<Arc<Chunk>> {
+        self.known(pos).or_else(|| read_blocks(self.shelf()?, *pos))
+    }
+
+    /// One that isn't in memory, to be put there with all that's kept by chunk, if there is one.
+    pub(crate) fn read(&self, pos: &ChunkPos) -> Option<Restored> {
+        if self.has(pos) || self.is_absent(pos) {
+            return None;
+        }
+        self.shelf()?.restored(*pos, true).unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// Those that have to be saved again.
