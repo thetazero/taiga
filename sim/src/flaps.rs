@@ -63,6 +63,20 @@ mod tests {
     }
 
     #[test]
+    fn those_that_fit_find_the_way_to_whoever_stands_in_a_flap() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let here = IVec3::new(5, made::GROUND + 20, 5);
+        for p in cells_between(here - IVec3::new(2, 1, 2), here + IVec3::new(5, 3, 2)) {
+            world.set(p, if p.y < here.y { Block::Planks } else { Block::Air });
+        }
+        let flap = here + IVec3::X * 3;
+        world.set(flap, Block::Flap);
+        let finds = |kind| Animal::at(kind, center(here)).could_reach(&world, &PlaceSet::from_iter([flap]));
+        assert_eq!([Kind::Hare, Kind::Deer].map(finds), [true, false]);
+    }
+
+    #[test]
     fn those_that_fit_get_out_through_a_flap_but_not_a_door() {
         for (kind, way_out, gets) in [
             (Kind::Goose, Block::Flap, true),

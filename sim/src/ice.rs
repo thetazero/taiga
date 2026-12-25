@@ -124,7 +124,9 @@ impl World {
         let set = |world: &mut Self, p: IVec3, block: Block| {
             if let Some(chunk) = world.chunks.edit(&pos) {
                 let (x, z) = in_chunk(p.x, p.z);
+                let was = chunk.get(x, p.y, z);
                 chunk.set(x, p.y, z, block);
+                world.tread(p, was, block);
                 // It may be at the edge of the chunk, where it hides what's in the next one.
                 world.log_change(p, false);
             }
