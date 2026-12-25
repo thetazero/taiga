@@ -4,7 +4,6 @@
 use crate::chunk::ChunkPos;
 use crate::climate::YEAR;
 use crate::plants::{FREEZES, Needs};
-use crate::snow::Past;
 use crate::{DAY, World};
 use std::collections::VecDeque;
 
@@ -120,7 +119,7 @@ impl World {
         }
         let mut past = None;
         for &pos in chunks.iter().filter(|pos| !self.soils.contains_key(pos)).collect::<Vec<_>>() {
-            let past = past.get_or_insert_with(|| Past::new(self.seed(), self.time));
+            let past = past.get_or_insert_with(|| self.past());
             let soils = past.ground(self.ground_height(pos), false).soils(self.time);
             self.soils.insert(pos, soils);
         }
@@ -169,6 +168,26 @@ mod tests {
     use super::*;
     use crate::made;
     use crate::plants::GRASS;
+
+    #[test]
+    fn soil_was_as_warm_as_the_weather_that_there_really_was() {
+        let (mut world, pos, start) = (made::world(1, 1), ChunkPos::new(0, 0), 2.0 * DAY);
+        world.time = start;
+        world.prepare(0, 0);
+        let p = world.ground_height(pos);
+        world.skies.keep(start).conjure("storm", p.into(), start);
+        world.time += 300.0;
+        world.keep_up_weather();
+        let soils = |world: &mut World| {
+            world.soils.remove(&pos);
+            world.know_soils(&[pos]);
+            world.soils[&pos].spans.back().unwrap().soil
+        };
+        let real = soils(&mut world);
+        world.skies = crate::skies::Skies::Usual(world.seed());
+        let usual = soils(&mut world);
+        assert!((real - usual).abs() > 0.05, "{real} {usual}");
+    }
 
     #[test]
     fn it_is_known_how_long_it_was_warm_between_any_times() {
