@@ -670,6 +670,9 @@ pub struct Animal {
     meal: Option<(IVec3, Meal)>,
     #[serde(skip)]
     checked_at: Option<Point>,
+    /// How many of the kinds of food that it goes for it has looked for in vain, while it waits for its turn to look on.
+    #[serde(skip)]
+    looked_for: usize,
     /// The bees' nest that a bear is eating from, or just was.
     #[serde(skip)]
     raids: Option<Raid>,
@@ -1026,6 +1029,7 @@ impl Animal {
             doing: None,
             meal: None,
             checked_at: None,
+            looked_for: 0,
             raids: None,
             grazed: 0.0,
             until_meal: 0.0,
@@ -2137,7 +2141,9 @@ impl Sim {
             (true, Meal::Plant, &deep_plants),
         ];
         let gives_up = self.ticks + ((1.0 + animal.habit) * FINDS_NOTHING) as u32;
-        for (_, meal, find) in far.chain(choices).filter(|c| c.0) {
+        // It looks on where it was when it had to wait, or it would never get to the last of them, and so never give up.
+        let looked_for = std::mem::take(&mut animal.looked_for);
+        for (i, (_, meal, find)) in far.chain(choices).enumerate().skip(looked_for).filter(|(_, c)| c.0) {
             let aim = if meal == Meal::Nest { Aim::Honey } else { Aim::Meal };
             if aim == Aim::Honey && self.ticks < animal.looked[aim as usize] {
                 continue;
@@ -2145,6 +2151,7 @@ impl Sim {
             animal.looked[aim as usize] = 0;
             // Before it looks for food, as that takes long, and it would do so again each tick until it's its turn.
             if self.has_to_wait(animal) {
+                animal.looked_for = i;
                 return None;
             }
             let found: Vec<_> = find().into_iter().filter(by_water).collect();
