@@ -88,6 +88,30 @@ fn geese_fly_from_the_player_to_other_water() {
 }
 
 #[test]
+fn a_flock_bursts_up_and_lands_together() {
+    let (mut sim, middle) = pond();
+    for i in 0..6 {
+        add(&mut sim, middle.xz() + Vec2::from_angle(i as f32) * 3.0);
+    }
+    tick(&mut sim, 1);
+    let from = sim.animals.all[0].pos;
+    sim.player.pos = from + Vec3::X * 2.0;
+    tick(&mut sim, 1);
+    sim.player = Player::at(middle - Point::from(Vec3::X * SHORE));
+    // They're up from the next tick on.
+    tick(&mut sim, 1);
+    assert_eq!(geese(&sim).filter(|a| a.airborne > 0.0).count(), 6);
+    let down = (0..12 * 60).any(|_| {
+        tick(&mut sim, 1);
+        geese(&sim).all(|a| a.airborne == 0.0)
+    });
+    let first = sim.animals.all[0].pos;
+    assert!(down && first.distance(from) > 8.0, "{from} {first}");
+    let apart = geese(&sim).map(|a| a.pos.distance(first)).fold(0.0, f32::max);
+    assert!(apart < 16.0, "{apart}");
+}
+
+#[test]
 fn geese_flee_from_what_jays_warn_of() {
     let (mut sim, middle) = pond();
     add(&mut sim, middle.xz() + Vec2::X * 14.0);

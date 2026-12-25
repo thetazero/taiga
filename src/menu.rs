@@ -14,6 +14,8 @@ use taiga_sim::{Character, Inventory, LONGEST_PASSWORD, Nearby, PlayerId, Rules}
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Page {
     Main,
+    /// Tells that the game crashed the last time, when it's started again.
+    Crashed,
     /// Where a world is named, and its seed picked, by looking at it.
     New,
     Load,
@@ -84,6 +86,8 @@ pub enum Action {
     Visit(String),
     /// Copy what the player is known by, to send to whoever has a server.
     CopyId,
+    /// Copy what the game wrote down when it crashed, to send to whoever makes it.
+    CopyReport,
     /// Let others on the local network join this world.
     Open,
     /// Nothing: it only tells the address.
@@ -126,7 +130,10 @@ pub struct Menu {
     pub is_joining: bool,
     /// The player's ID, once they've copied it.
     pub copied: Option<PlayerId>,
-    /// How much of it is there, of 100.
+    /// Of the crash that it tells of, and whether they've copied it.
+    pub report: String,
+    pub has_copied_report: bool,
+    /// How much of the world is there, of 100.
     pub loaded: u8,
     /// Whether the world that's played is elsewhere.
     pub is_guest: bool,
@@ -208,6 +215,13 @@ const PASSWORD_SHOWN: usize = 20;
 
 const WARNING_ROW: f32 = 18.0;
 
+/// What's said after a crash.
+const CRASHED: [&str; 3] = [
+    "The game crashed the last time.",
+    "There's a report that says what went wrong.",
+    "Please send it to whoever gave you the game.",
+];
+
 /// What's said about a world before another release than its own opens it.
 fn warning(world: &Saved) -> Vec<String> {
     let name: String = world.name.chars().take(NAME).collect();
@@ -254,6 +268,8 @@ impl Menu {
             password: String::new(),
             is_joining: false,
             copied: None,
+            report: String::new(),
+            has_copied_report: false,
             loaded: 0,
             is_guest: false,
             is_paused: true,
@@ -289,6 +305,10 @@ impl Menu {
                 button("Settings", Action::Show(Page::Settings { paused: false })),
                 button("Quit", Action::Quit),
             ],
+            Page::Crashed => {
+                let copy = if self.has_copied_report { "Copied: now send it" } else { "Copy the report" };
+                vec![button(copy, Action::CopyReport), button("Go on", Action::Show(Page::Main))]
+            }
             Page::New => {
                 let seed = self.globe.as_ref().map_or(0, Globe::seed);
                 let name = match self.name.trim() {
@@ -418,7 +438,7 @@ impl Menu {
     pub fn back(&self) -> Option<Action> {
         match self.page {
             Page::Main => None,
-            Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
+            Page::Crashed | Page::New | Page::Load | Page::Join => Some(Action::Show(Page::Main)),
             Page::Release => Some(Action::Show(Page::Load)),
             Page::Password => Some(Action::Show(Page::Join)),
             Page::Loading { here } => Some(Action::Show(Self::before_loading(here))),
@@ -676,12 +696,16 @@ impl Menu {
                 ui.text(x + CONTROLS_INDENT, y, does, WHITE);
             }
         }
-        let warning = self.asked.as_ref().map_or_else(Vec::new, warning);
+        let warning = match self.page {
+            Page::Crashed => CRASHED.map(String::from).to_vec(),
+            _ => self.asked.as_ref().map_or_else(Vec::new, warning),
+        };
         if !warning.is_empty() {
             top -= warning.len() as f32 * WARNING_ROW + 10.0;
         }
         let (title, letter) = match self.page {
             Page::Main => ("TAIGA", 6.0),
+            Page::Crashed => ("Sorry", 2.0),
             Page::New => ("New world", 2.0),
             Page::Load => ("Load world", 2.0),
             Page::Release => ("Another version", 2.0),
@@ -843,6 +867,18 @@ mod tests {
         assert!(warning(&world).iter().all(|line| (line.len() + 2) as f32 * LETTER <= 560.0));
         let places = Menu::new(Page::Release, Settings::default()).places(Vec2::new(560.0, 400.0));
         assert!(places[GO_BACK].1.y + BUTTON_HEIGHT <= 400.0);
+    }
+
+    #[test]
+    fn a_crash_is_told_of_and_its_report_can_be_copied() {
+        let mut menu = Menu::new(Page::Crashed, Settings::default());
+        assert!(CRASHED.iter().all(|line| (line.len() + 2) as f32 * LETTER <= 560.0));
+        assert_eq!((menu.selected(), menu.back()), (Action::CopyReport, Some(Action::Show(Page::Main))));
+        let label = menu.buttons().swap_remove(0).label;
+        menu.has_copied_report = true;
+        assert_ne!(menu.buttons().swap_remove(0).label, label);
+        menu.step(1);
+        assert_eq!(menu.selected(), Action::Show(Page::Main));
     }
 
     #[test]

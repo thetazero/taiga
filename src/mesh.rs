@@ -1583,17 +1583,21 @@ mod tests {
         let points = seen(block, around, buried);
         let within = |p: Vec3, part: &Part, by: f32| p.cmpge(part.min - by).all() && p.cmple(part.max + by).all();
         for part in &parts {
-            let inside: Vec<_> = points.iter().filter(|&&p| within(p, part, GAP)).collect();
-            let min = inside.iter().fold(Vec3::MAX, |a, &&b| a.min(b));
-            let max = inside.iter().fold(Vec3::MIN, |a, &&b| a.max(b));
+            let inside = points.iter().filter(|&&p| within(p, part, GAP));
+            let (min, max) = inside.fold((Vec3::MAX, Vec3::MIN), |(min, max), &p| (min.min(p), max.max(p)));
             assert!(
                 (min - part.min).max(part.max - max).max_element() <= GAP,
                 "there's a gap between {part:?} of {block:?} and what's seen: {min} to {max}; next to {around:?} in {buried} snow; see sim/src/shape.rs"
             );
         }
+        // Most are in the same part as the one before.
+        let mut last = 0;
         for &p in &points {
+            let is_in = |i: &usize| within(p, &parts[*i], STICKS_OUT);
+            let found = Some(last).filter(|i| *i < parts.len() && is_in(i)).or_else(|| (0..parts.len()).find(is_in));
+            last = found.unwrap_or_default();
             assert!(
-                parts.iter().any(|part| within(p, part, STICKS_OUT)),
+                found.is_some(),
                 "{block:?} sticks out of its parts at {p}; next to {around:?} in {buried} snow; see sim/src/shape.rs"
             );
         }
