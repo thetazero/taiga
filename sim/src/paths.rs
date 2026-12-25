@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 const MOST: usize = 2000;
 const AROUND_IT: usize = 250;
 /// Ticks between looking for a way, also for whoever is after someone that moves.
-const LOOKS: u32 = 60;
+pub(crate) const LOOKS: u32 = 60;
 pub(crate) const LOOKS_QUICKLY: u32 = 20;
 /// And until the young that can't get to their mother look again: many can't for long, and finding that out takes the most.
 const LOOKS_FOR_MOTHER: u32 = 5 * LOOKS;
@@ -768,6 +768,13 @@ impl Animal {
     pub(crate) fn looks_again(&self, aim: Aim, ticks: u32) -> bool {
         let on_it = self.route.as_ref().is_some_and(|r| r.aim == aim && ticks < r.until);
         !on_it && ticks >= self.looked[aim as usize]
+    }
+
+    /// Keep to the way it's on until this tick, before it looks for a better one.
+    pub(crate) fn go_on_until(&mut self, tick: u32) {
+        if let Some(route) = &mut self.route {
+            route.until = tick;
+        }
     }
 
     /// Whether it's in the air, so that it goes on as it does.

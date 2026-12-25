@@ -798,10 +798,37 @@ mod tests {
         let meal = Some((shrub, Meal::Plant));
         assert_eq!(finds(&mut deer, usize::MAX, 0), None);
         assert_eq!(finds(&mut deer, 0, 1), meal);
-        // It's time to look for a new way, but not its turn.
-        assert_eq!(finds(&mut deer, usize::MAX, 10_000), meal, "it stays on its way");
-        deer.route = None;
-        assert_eq!(finds(&mut deer, usize::MAX, 10_001), None);
+    }
+
+    #[test]
+    fn animals_go_on_to_the_meal_they_chose_unless_its_gone_or_they_are_stuck() {
+        let mut sim = made::sim(1, 1);
+        let top = sim.world.prepare(0, 0).floor().as_ivec3();
+        let (chosen, nearer) = (top + IVec3::X * 6, top - IVec3::X);
+        let growth = |p| Growth { p, block: Block::Shrub, rank: 0.5 };
+        let grow = |sim: &mut Sim, all: &[IVec3]| {
+            sim.world.forage.plants.clear();
+            for &p in all {
+                sim.world.forage.plants.entry(ChunkPos::of_block(p.x, p.z)).or_default().push(growth(p));
+                sim.world.set(p, Block::Shrub);
+            }
+        };
+        let goes_to = |sim: &mut Sim, deer: &mut Animal, tick: u32, p: IVec3| {
+            (sim.ticks, _) = (tick, sim.animals.looks.set(0));
+            sim.find_meal(deer).is_some_and(|m| same(m.0, p))
+        };
+        let mut deer = Animal::at(Kind::Deer, center(top));
+        deer.food = 0.9;
+        grow(&mut sim, &[chosen]);
+        assert!(goes_to(&mut sim, &mut deer, 0, chosen));
+        grow(&mut sim, &[chosen, nearer]);
+        deer.pos += Vec3::X;
+        assert!(goes_to(&mut sim, &mut deer, 1000, chosen), "it's on its way there");
+        assert!(goes_to(&mut sim, &mut deer, 2000, nearer), "it got no farther");
+        deer.pos = center(nearer);
+        assert!(goes_to(&mut sim, &mut deer, 3000, nearer), "it stands there and eats");
+        sim.world.set(nearer, Block::Air);
+        assert!(goes_to(&mut sim, &mut deer, 4000, chosen), "someone else ate it");
     }
 
     #[test]
