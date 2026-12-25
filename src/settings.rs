@@ -219,6 +219,15 @@ impl Identity {
         (was != UNNAMED).then_some(Self { key, was, address, character })
     }
 
+    /// What others can know them by. Only once it's saved, or they'd be someone else the next time.
+    pub fn id_to_share(&self) -> io::Result<PlayerId> {
+        self.id_once_saved(&identity_file())
+    }
+
+    fn id_once_saved(&self, file: &Path) -> io::Result<PlayerId> {
+        self.save_to(file).map(|()| self.key.id())
+    }
+
     pub fn save(&self) -> io::Result<()> {
         self.save_to(&identity_file())
     }
@@ -275,6 +284,21 @@ mod tests {
         // A key that can't be read isn't replaced by another.
         std::fs::write(folder.join("kept/player.key"), "nonsense").unwrap();
         assert!(Identity::load_from(&file).save_to(&file).is_err());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_shared_id_is_still_theirs_the_next_time() {
+        let folder = std::env::temp_dir().join(format!("taiga-shared-{}", std::process::id()));
+        let file = folder.join("player.txt");
+        // Also for someone who played before there were keys.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(&file, "Player: 0000000000000007\nAddress: \n").unwrap();
+        let id = Identity::load_from(&file).id_once_saved(&file).unwrap();
+        assert_eq!(Identity::load_from(&file).key.id(), id);
+        // One that can't be kept isn't told.
+        std::fs::write(folder.join("player.key"), "nonsense").unwrap();
+        assert!(Identity::load_from(&file).id_once_saved(&file).is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

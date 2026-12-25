@@ -473,10 +473,13 @@ impl App {
                 }
             }
             menu::Action::CopyId => {
-                let copied = self.copy(self.identity.key.id().to_string());
+                let id = self.identity.id_to_share();
+                let copied = match &id {
+                    Ok(id) => self.copy(id.to_string()).map_err(|error| format!("Couldn't copy it: {error}")),
+                    Err(error) => Err(format!("Couldn't save who you are: {error}")),
+                };
                 if let hud::Screen::Menu(menu) = &mut self.mode {
-                    menu.copied = Some(self.identity.key.id());
-                    menu.error = copied.err().map(|error| format!("Couldn't copy it: {error}"));
+                    (menu.copied, menu.error) = (id.ok(), copied.err());
                 }
             }
             menu::Action::Visit(address) => self.join(address, None),
