@@ -28,6 +28,8 @@ use std::collections::BinaryHeap;
 /// many for something in a tick, the rest have to wait for the next.
 pub(crate) const MOST: usize = 2000;
 const AROUND_IT: usize = 250;
+/// How many cells one looks at to stroll somewhere, at most.
+const STROLLS_OVER: usize = 60;
 /// How many areas one looks at, at most.
 const MOST_AREAS: usize = 1000;
 /// And around what it wants, to tell whether that's shut in.
@@ -560,6 +562,25 @@ impl Reach {
         Some(Self::spread(gait, (pos, start), (goal, DIGS_ON), |p| goals.contains(&p), most, steps))
     }
 
+    /// Look for a way straight toward a cell, over so many cells at most. It looks at all of those unless it may end there.
+    fn toward(
+        world: &World,
+        gait: &Gait,
+        (pos, width): (Point, f32),
+        (to, may_end): (IVec3, bool),
+        most: usize,
+    ) -> Option<Self> {
+        let ground = Ground::new(world, gait);
+        let start = ground.start(pos, width)?;
+        let none = PlaceSet::default();
+        let steps = |from, go: &mut dyn FnMut(IVec3, u32)| match gait.swims || gait.flies {
+            true => ground.free_steps(from, go),
+            false => ground.steps(from, &none, None, go),
+        };
+        let to = near(to, start);
+        Some(Self::spread(gait, (pos, start), (Some((to, to)), 1), |p| may_end && same(p, to), most, steps))
+    }
+
     /// The cell that scores the most, given how many blocks it is to it, if it's another than this.
     fn best(&self, score: impl Fn(IVec3, f32) -> f32) -> Option<IVec3> {
         let scored = self.seen.iter().map(|&p| (score(p, self.nodes[&p].cost as f32 / 10.0), p));
@@ -884,6 +905,26 @@ impl Animal {
         (ahead.y..ahead.y + 4).take_while(filled).last().is_some_and(|y| top(y) - self.pos.y <= gait.leaps)
     }
 
+    /// Set off to about a point nearby, to a cell that suits it. Where it can't get there, it's as close as it finds.
+    pub(crate) fn amble(&mut self, world: &World, to: Point, until: u32, suits: impl Fn(IVec3) -> bool) {
+        if self.is_in_the_air() {
+            return;
+        }
+        let (gait, cell) = (self.gait(), to.floor().as_ivec3());
+        let treads = Treads::new(world);
+        let spots = treads.column(cell.x, cell.z).iter().filter(|s| footing::fits(s.clearance(**s), gait.tall));
+        let there = spots.map(|s| cell.with_y(s.y())).filter(|p| suits(*p)).min_by_key(|p| (p.y - cell.y).abs());
+        let at = (self.pos, self.size().0);
+        let reach = Reach::toward(world, &gait, at, (there.unwrap_or(cell), there.is_some()), STROLLS_OVER);
+        let score =
+            |p: IVec3, way: f32| -(center(p) - to).with_y(0.0).length() - 0.3 * way - if suits(p) { 0.0 } else { 20.0 };
+        self.route = reach.and_then(|r| {
+            let end = r.found.or_else(|| r.best(score))?;
+            // It's not after anything there.
+            Some(Route { goal: None, arrives: false, ..r.route(world, &gait, Aim::Anywhere, end, until) })
+        });
+    }
+
     /// Go wherever scores the most of the places around it, given how many blocks it is to them.
     pub(crate) fn pick(&mut self, world: &World, gait: &Gait, aim: Aim, until: u32, score: impl Fn(IVec3, f32) -> f32) {
         if self.is_in_the_air() {
@@ -1105,6 +1146,40 @@ mod tests {
             });
             assert!(gets_there, "{kind:?}: {}", animal.pos);
         }
+    }
+
+    #[test]
+    fn it_ambles_to_where_it_wants_and_not_into_water_or_through_walls() {
+        let mut world = made::world(1, 1);
+        world.prepare(0, 0);
+        let middle = IVec3::Y * (made::GROUND + 1);
+        for (x, z) in (-7..=7).flat_map(|x| (-7..=7).map(move |z| (x, z))) {
+            (-2..5).for_each(|y| {
+                let is_lake = x > 3 && y == -1;
+                let block = if is_lake {
+                    Block::Water
+                } else if y < 0 {
+                    Block::Stone
+                } else {
+                    Block::Air
+                };
+                world.set(middle + IVec3::new(x, y, z), block);
+            });
+            // A wall on the other side.
+            if x == -3 {
+                (0..4).for_each(|y| world.set(middle + IVec3::new(x, y, z), Block::Stone));
+            }
+        }
+        let ends = |to: IVec3| {
+            let mut deer = Animal::at(Kind::Deer, center(middle));
+            deer.amble(&world, center(middle + to), 100, |p| !world.at(p).is_some_and(Block::is_water));
+            off(deer.route.as_ref().and_then(Route::end).unwrap(), middle)
+        };
+        assert_eq!(ends(IVec3::Z * 6), IVec3::Z * 6);
+        // Wherever it wants to go up or down.
+        assert_eq!(ends(IVec3::new(2, 2, -5)), IVec3::new(2, 0, -5));
+        assert_eq!(ends(IVec3::X * 6), IVec3::X * 3, "up to the shore");
+        assert_eq!(ends(IVec3::X * -6), IVec3::X * -2, "up to the wall");
     }
 
     #[test]
