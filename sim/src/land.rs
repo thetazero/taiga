@@ -1,18 +1,19 @@
 //! What the land of a world is like, seen from afar: for the map, the far view, and animals where nothing is loaded.
 //!
 //! Where there's a chunk, that's by a short summary of it as it is now, which is kept with it. The chunks themselves are
-//! `ChunkManager`'s. Those that aren't in memory are read from the world's file for that. Where there's none yet, a server guesses from the seed. A client isn't told the seed, and doesn't
-//! guess: it knows the summaries that it was sent, and nothing of the rest.
+//! `ChunkManager`'s, and it says which summaries are kept here. The others are read from the world's file. Where there's no
+//! chunk yet, a server guesses from the seed. A client isn't told the seed, and doesn't guess: it knows the summaries that it
+//! was sent, and nothing of the rest.
 
 use crate::chunk::{Chunk, ChunkPos, HEIGHT, SIZE, in_chunk, nth_column};
-use crate::chunk_manager::Stored;
+use crate::chunk_manager::{Filed, Stored};
 use crate::currents::{self, Borders, Within};
 use crate::generate::{Species, TREE_CELL, Tree};
 use crate::hash::{HashMap, HashSet};
 use crate::lairs::{self, Lair};
 use crate::overview::Progress;
 use crate::rivers::{Deep, STANDS};
-use crate::store::Shelf;
+use crate::save::{self, FAR_VERSION, out_of, within};
 use crate::terrain::{Generated, Terrain, Unknown};
 use crate::torus::{laps, wrap_cell, wrap_chunk};
 use crate::wire::{self, In, Out};
@@ -20,7 +21,7 @@ use crate::{Block, Flat};
 use glam::{IVec2, IVec3, Vec2, Vec3Swizzles};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, OnceLock, RwLock, TryLockError, TryLockResult};
+use std::sync::{Arc, OnceLock, RwLock, TryLockError, TryLockResult};
 
 pub struct Land {
     /// Unless a client was told of it.
@@ -30,14 +31,10 @@ pub struct Land {
     /// As `lairs`, once they're picked or loaded.
     lairs: OnceLock<RwLock<Arc<Vec<Lair>>>>,
     kept: RwLock<Kept>,
-    /// Where the chunks are that aren't in memory, once the world is saved.
-    shelf: OnceLock<Arc<Shelf>>,
-    /// What some of those are like that were asked for, or that there's none.
-    afar: Mutex<HashMap<ChunkPos, Option<Arc<Survey>>>>,
+    /// For the rest.
+    pub(crate) filed: Filed,
 }
 
-/// How many of those are remembered. When there are more, it starts again.
-const AFAR: usize = 2048;
 /// How many of the last chunks that were let go of are known, for whoever is yet to hear of that, besides all that were let go
 /// of at once the last time. That's more than what one player can see.
 const GONE: usize = 1 << 17;
@@ -45,13 +42,13 @@ const GONE: usize = 1 << 17;
 /// All of it by where it is in the middle of the world: see `torus`.
 #[derive(Default)]
 struct Kept {
-    /// Of every chunk in memory.
+    /// Of every chunk in memory, and of those that someone sees from afar.
     surveys: HashMap<ChunkPos, Latest>,
     /// The highest `Latest::number` there is.
     last: u64,
     /// Where each of those is.
     by_number: BTreeMap<u64, ChunkPos>,
-    /// The same for chunks that aren't in memory any more. They may be back since.
+    /// The same for chunks that aren't known here any more. They may be back since.
     gone: BTreeMap<u64, ChunkPos>,
     /// The highest number of those that were too many to know. Whoever heard of less can't go by `gone`.
     forgotten: u64,
@@ -91,7 +88,7 @@ impl Kept {
         self.by_number.range(number + 1..).map(|(_, pos)| (pos, &self.surveys[pos]))
     }
 
-    /// These chunks aren't in memory any more.
+    /// These chunks aren't known here any more.
     fn let_go(&mut self, gone: impl IntoIterator<Item = ChunkPos>) {
         // Not those of now, however many: what's drawn has yet to hear of them.
         while self.gone.len() > GONE {
@@ -131,13 +128,73 @@ impl Kept {
 
 /// What `Land` keeps of a chunk.
 pub(crate) struct Surveyed {
-    survey: Arc<Survey>,
+    pub survey: Arc<Survey>,
     dens: Vec<Vec<IVec3>>,
 }
 
 impl Surveyed {
     pub fn new(pos: ChunkPos, chunk: &Chunk, trees: Vec<Tree>, dens: Vec<Vec<IVec3>>) -> Self {
         Self { survey: Arc::new(Survey::new(wrap_chunk(pos), chunk, in_middle(trees))), dens }
+    }
+
+    /// As it's saved.
+    pub fn saved(&self) -> save::Far {
+        let mut far = save::Far { version: FAR_VERSION, dens: self.dens.clone(), ..Default::default() };
+        let mut numbers: HashMap<Block, u16> = HashMap::default();
+        let mut number = |block: Block| {
+            *numbers.entry(block).or_insert_with(|| {
+                far.names.push(block.name().into());
+                far.names.len() as u16 - 1
+            })
+        };
+        let Survey { columns, trees, springs, rock } = &*self.survey;
+        for column in columns {
+            far.tops.push(number(column.top));
+            far.ys.push(column.y);
+            far.grounds.push(column.ground);
+            far.levels.push(column.level);
+        }
+        let layers = |rock: &Rock, number: &mut dyn FnMut(Block) -> u16| {
+            rock.0.iter().map(|&(low, block)| (low, number(block))).collect::<Vec<_>>()
+        };
+        far.rock = rock.iter().map(|rock| layers(rock, &mut number)).collect();
+        far.springs = springs.iter().map(|&(p, block)| (within(p), number(block))).collect();
+        let tree = |t: &Tree| save::FarTree {
+            ground: within(IVec3::new(t.x, t.y, t.z)),
+            species: t.species.name().into(),
+            height: t.height,
+        };
+        far.trees = trees.iter().map(tree).collect();
+        far
+    }
+
+    /// What was saved, unless it's of another version, or has something in it that's no longer in the game. Then it's to be
+    /// made again from the chunk.
+    pub fn of_saved(pos: ChunkPos, far: save::Far) -> Option<Self> {
+        let pos = wrap_chunk(pos);
+        let blocks = far.names.iter().map(|name| Block::named(name)).collect::<Option<Vec<_>>>()?;
+        let block = |number: u16| blocks.get(usize::from(number)).copied();
+        let all = [&far.ys, &far.tops, &far.grounds, &far.levels];
+        if far.version != FAR_VERSION || all.iter().any(|all| all.len() != (SIZE * SIZE) as usize) {
+            return None;
+        }
+        let column = |i: usize| {
+            Some(Column { y: far.ys[i], top: block(far.tops[i])?, ground: far.grounds[i], level: far.levels[i] })
+        };
+        let tree = |t: &save::FarTree| {
+            let IVec3 { x, y, z } = out_of(pos, t.ground);
+            Some(Tree { x, y, z, height: t.height, species: Species::named(&t.species)? })
+        };
+        let rock = |layers: &Vec<(u16, u16)>| {
+            layers.iter().map(|&(low, b)| Some((low, block(b)?))).collect::<Option<Vec<_>>>().map(Rock)
+        };
+        let survey = Survey {
+            columns: (0..far.ys.len()).map(column).collect::<Option<_>>()?,
+            trees: far.trees.iter().map(tree).collect::<Option<_>>()?,
+            springs: far.springs.iter().map(|&(p, b)| Some((out_of(pos, p), block(b)?))).collect::<Option<_>>()?,
+            rock: far.rock.iter().map(rock).collect::<Option<_>>()?,
+        };
+        Some(Self { survey: Arc::new(survey), dens: far.dens })
     }
 }
 
@@ -149,7 +206,7 @@ pub(crate) struct Made {
     /// And with that.
     pub sown: Stored,
     /// `None` once `Land` has it.
-    surveyed: Option<Surveyed>,
+    pub surveyed: Option<Surveyed>,
     /// The trees in it.
     pub trees: Vec<Tree>,
     /// Where its rivers come from and go to.
@@ -243,7 +300,7 @@ struct Column {
 
 /// What a chunk is like now.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
-struct Survey {
+pub(crate) struct Survey {
     columns: Vec<Column>,
     /// The trees that stand there.
     trees: Vec<Tree>,
@@ -573,29 +630,16 @@ impl Land {
     }
 
     fn with(seed: Option<u32>, terrain: Box<dyn Terrain>) -> Self {
-        let (lairs, shelf) = (OnceLock::new(), OnceLock::new());
-        Self { seed, terrain, lairs, kept: RwLock::default(), shelf, afar: Mutex::default() }
+        Self { seed, terrain, lairs: OnceLock::new(), kept: RwLock::default(), filed: Filed::default() }
     }
 
-    /// From now on, what isn't in memory is in this file.
-    pub(crate) fn keep_on(&self, shelf: Arc<Shelf>) {
-        assert!(self.shelf.set(shelf).is_ok(), "a world is only in one file");
-        self.afar.lock().unwrap().clear();
-    }
-
-    /// The world's file, for the chunks that aren't in memory. There's none if it was never saved.
-    pub(crate) fn shelf(&self) -> Option<&Arc<Shelf>> {
-        self.shelf.get()
-    }
-
-    /// These chunks aren't in memory any more. The world's file has them as they are.
+    /// Nobody sees these chunks any more. The world's file has them as they are.
     pub(crate) fn let_go(&self, gone: &[ChunkPos]) {
         if gone.is_empty() {
             return;
         }
-        let (mut kept, mut afar) = (self.kept.write().unwrap(), self.afar.lock().unwrap());
-        // They may have been read before they were changed.
-        gone.iter().for_each(|pos| drop(afar.remove(&wrap_chunk(*pos))));
+        let mut kept = self.kept.write().unwrap();
+        self.filed.forget(gone);
         kept.let_go(gone.iter().copied().map(wrap_chunk));
     }
 
@@ -609,30 +653,19 @@ impl Land {
         self.seed.expect("clients aren't told the seed")
     }
 
-    /// Whether there's a chunk in memory.
+    /// Whether there's a chunk in memory, or one that someone sees from afar.
     pub fn has(&self, pos: ChunkPos) -> bool {
         self.kept.read().unwrap().surveys.contains_key(&wrap_chunk(pos))
     }
 
-    /// There's a chunk now, or it was loaded. `as_guessed` is as in `Latest`.
-    fn add(&self, pos: ChunkPos, Surveyed { survey, dens }: Surveyed, as_guessed: bool) {
+    /// There's a chunk now, or someone sees it. `as_guessed` is as in `Latest`. Only for `ChunkManager`.
+    pub(crate) fn add(&self, pos: ChunkPos, Surveyed { survey, dens }: Surveyed, as_guessed: bool) {
         let pos = wrap_chunk(pos);
         let kept = &mut *self.kept.write().unwrap();
         kept.put(pos, survey, as_guessed);
         if !dens.is_empty() {
             kept.dens.insert(pos, dens);
         }
-    }
-
-    /// The same, for one from a save.
-    pub(crate) fn restore(&self, pos: ChunkPos, surveyed: Surveyed) {
-        self.add(pos, surveyed, false);
-    }
-
-    /// The same, for one that was just generated.
-    pub(crate) fn add_made(&self, pos: ChunkPos, made: &mut Made) {
-        let surveyed = made.surveyed.take().expect("it's put in its place once");
-        self.add(pos, surveyed, true);
     }
 
     /// The ways into caves with their mouth in a chunk.
@@ -644,23 +677,7 @@ impl Land {
     fn survey(&self, pos: ChunkPos) -> Option<Arc<Survey>> {
         let pos = wrap_chunk(pos);
         let kept = self.kept.read().unwrap().surveys.get(&pos).map(|latest| latest.survey.clone());
-        kept.or_else(|| self.survey_afar(pos))
-    }
-
-    /// The same for one that isn't in memory.
-    fn survey_afar(&self, pos: ChunkPos) -> Option<Arc<Survey>> {
-        let shelf = self.shelf()?;
-        if let Some(known) = self.afar.lock().unwrap().get(&pos) {
-            return known.clone();
-        }
-        // Meanwhile, others can look at the rest.
-        let read = shelf.surveyed(pos).unwrap_or_else(|error| panic!("{error}")).map(|surveyed| surveyed.survey);
-        let mut afar = self.afar.lock().unwrap();
-        if afar.len() >= AFAR {
-            afar.clear();
-        }
-        afar.insert(pos, read.clone());
-        read
+        kept.or_else(|| self.filed.survey(pos))
     }
 
     /// A chunk has changed, and is like this now, with these trees.
@@ -994,7 +1011,8 @@ mod tests {
         for pos in [a, b, c] {
             let chunk = generated_for_a_test(1, pos);
             let sown = Stored::packed(&chunk);
-            land.add_made(pos, &mut Made::new(pos, chunk, sown, Vec::new(), Default::default()));
+            let made = Made::new(pos, chunk, sown, Vec::new(), Default::default());
+            land.add(pos, made.surveyed.unwrap(), true);
         }
         let mut seen = 0;
         assert!(land.edits(&mut seen).is_empty(), "they're as guessed");
@@ -1021,7 +1039,7 @@ mod tests {
         let land = Land::new(1);
         let chunk = generated_for_a_test(1, ChunkPos::new(0, 0));
         let [a, b, c] = [1, 2, 3].map(|x| ChunkPos::new(x, 0));
-        let add = |pos: ChunkPos| land.restore(pos, Surveyed::new(pos, &chunk, Vec::new(), Vec::new()));
+        let add = |pos: ChunkPos| land.add(pos, Surveyed::new(pos, &chunk, Vec::new(), Vec::new()), false);
         [a, b, c].into_iter().for_each(add);
         let (client, mut told, mut drawn) = (Land::told(), LandTold::default(), 0);
         let mut tell = |most: usize| {
@@ -1079,7 +1097,7 @@ mod tests {
         let chunk = generated_for_a_test(1, ChunkPos::new(0, 0));
         (0..30).for_each(|x| {
             let pos = ChunkPos::new(x, 0);
-            land.restore(pos, Surveyed::new(pos, &chunk, Vec::new(), Vec::new()));
+            land.add(pos, Surveyed::new(pos, &chunk, Vec::new(), Vec::new()), false);
         });
         let mut told = LandTold::default();
         let mut next = |x: i32| land.news(&mut told, std::iter::empty(), ChunkPos::new(x, 0), 1).new[0].0.x;
@@ -1136,6 +1154,35 @@ mod tests {
         let [columns, rest] = survey.to_bytes();
         assert!(Survey::of_bytes(&columns, &rest) == Some(survey));
         assert!(Survey::of_bytes(&columns[1..], &rest).is_none());
+    }
+
+    #[test]
+    fn what_a_chunk_looks_like_from_afar_is_saved_as_it_is() {
+        let pos = ChunkPos::new(-2, 3);
+        let mut chunk = generated_for_a_test(1, pos);
+        chunk.set(4, 9, 5, *Block::ALL.iter().find(|b| b.is_spring()).unwrap());
+        // Cliffs, so that rock shows.
+        (0..HEIGHT / 2).for_each(|y| chunk.set(1, y, 1, Block::Granite));
+        let mut survey = Survey::new(pos, &chunk, trees_of(pos, &chunk));
+        let tree = survey.trees[0];
+        let all = [Species::YoungSpruce, Species::YoungBirch, Species::YoungPine, Species::YoungLarch, Species::Dead];
+        survey.trees.extend(all.map(|species| Tree { species, ..tree }));
+        assert!(!survey.springs.is_empty() && !survey.rock.is_empty());
+        let dens = vec![vec![IVec3::new(-30, 40, 50)]];
+        let surveyed = Surveyed { survey: Arc::new(survey), dens };
+        let saved: save::Far = save::from_bytes(&save::to_bytes(&surveyed.saved()).unwrap()).unwrap();
+        let back = Surveyed::of_saved(pos, saved.clone()).unwrap();
+        assert!(back.survey == surveyed.survey && back.dens == surveyed.dens);
+
+        // It's made again if there's something in it that nobody knows, or if it was made otherwise.
+        let of_saved = |change: &dyn Fn(&mut save::Far)| {
+            let mut far = saved.clone();
+            change(&mut far);
+            Surveyed::of_saved(pos, far).is_some()
+        };
+        assert!(!of_saved(&|far| far.names[0] = "cheese".into()));
+        assert!(!of_saved(&|far| far.version += 1));
+        assert!(!of_saved(&|far| _ = far.levels.pop()));
     }
 
     #[test]

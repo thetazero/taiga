@@ -22,9 +22,10 @@
 use crate::by_chunk::ByChunk;
 use crate::chunk::{Chunk, ChunkPos, SIZE};
 use crate::hash::{HashMap, HashSet};
-use crate::land::{Made, blocks_in, pack, unpack};
+use crate::land::{Made, Surveyed, blocks_in, pack, unpack};
 use crate::places::PlaceSet;
 use crate::players::chunks_from;
+use crate::save::{Far, SeenFar};
 use crate::store::Shelf;
 use crate::torus::wrap_chunk;
 use crate::world::Restored;
@@ -36,9 +37,11 @@ use std::ops::{Bound, Index};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
+mod filed;
 // Private, and it has to stay that way.
 mod generator;
 
+pub(crate) use filed::Filed;
 pub(crate) use generator::Trees;
 
 const GENERATOR_THREADS: usize = 3;
@@ -256,6 +259,8 @@ enum Wanted {
     There { packs: bool },
     /// The same, but only if there is one.
     Kept,
+    /// What it looks like from afar. It's generated if there's none yet, but otherwise its blocks aren't read.
+    Seen,
 }
 
 /// Put places in squares that are next to each other, those with the nearest first.
@@ -303,6 +308,7 @@ impl Todo {
 enum Done {
     Made(Box<Made>),
     Restored(Box<Restored>),
+    Seen(Box<SeenFar>),
     Failed(String),
     /// There's no such chunk yet.
     Absent,
@@ -313,12 +319,22 @@ enum Done {
 
 /// What a generator thread does.
 fn do_it(land: &Land, Asked { pos, what }: Asked) -> Done {
-    let read = |packs: bool| land.shelf().map(|shelf| shelf.restored(pos, packs));
+    let shelf = land.filed.shelf();
+    // While it's asked for, `Land` doesn't let go of it.
+    let read = |packs: bool| shelf.map(|shelf| shelf.restored(pos, packs, !land.has(pos)));
+    let make = |packs: bool| Done::Made(Box::new(generator::make(land, pos, packs)));
     let (read, absent): (_, &dyn Fn() -> Done) = match &what {
         Wanted::Unpacked(Stored::Packed(packed)) => return Done::Unpacked(packed.clone(), packed.unpack()),
         Wanted::Unpacked(Stored::Whole(_)) => return Done::Whole,
         Wanted::Kept => (read(true), &|| Done::Absent),
-        Wanted::There { packs } => (read(*packs), &|| Done::Made(Box::new(generator::make(land, pos, *packs)))),
+        Wanted::There { packs } => (read(*packs), &|| make(*packs)),
+        Wanted::Seen => {
+            return match shelf.map(|shelf| shelf.far(pos)) {
+                Some(Ok(Some(far))) => Done::Seen(Box::new(far)),
+                Some(Err(error)) => Done::Failed(error),
+                Some(Ok(None)) | None => make(true),
+            };
+        }
     };
     match read {
         Some(Ok(Some(restored))) => Done::Restored(Box::new(restored)),
@@ -356,10 +372,36 @@ struct FarAsked {
 const UNSEEN_LOOKS: usize = 2;
 const AREA: i32 = 16;
 const LEAVES: usize = 256;
-/// How many that nobody sees are kept, so that going back and forth doesn't read them again. That's some 50 MB.
+/// How many that nobody sees are kept, so that going back and forth doesn't read them again.
 const SPARE: usize = 4096;
+/// The same for the blocks of chunks that nobody is near. That's some 10 MB.
+const SPARE_BLOCKS: usize = 1024;
 
-/// The chunks in memory that nobody can see. They're let go of in about the order in which they went out of sight.
+/// Chunks to let go of, the first that came first.
+#[derive(Default)]
+struct Queue {
+    all: VecDeque<ChunkPos>,
+    has: HashSet<ChunkPos>,
+}
+
+impl Queue {
+    /// It stays where it is if it's there already.
+    fn add(&mut self, pos: ChunkPos) {
+        if self.has.insert(pos) {
+            self.all.push_back(pos);
+        }
+    }
+
+    /// The next few, if there are more than are kept.
+    fn next(&mut self, spare: usize) -> Vec<ChunkPos> {
+        let count = self.all.len().saturating_sub(spare).min(LEAVES);
+        let next: Vec<_> = self.all.drain(..count).collect();
+        next.iter().for_each(|pos| _ = self.has.remove(pos));
+        next
+    }
+}
+
+/// The chunks that are known of though nobody can see them. They're let go of in about the order in which they went out of sight.
 #[derive(Default)]
 struct Unseen {
     /// How many chunks there are in each area that has any. They're looked at one after the other, so that what goes and what's
@@ -368,8 +410,7 @@ struct Unseen {
     /// The last that was looked at.
     looked: (i32, i32),
     /// Those that were out of sight, the longest ago first. They may have come back into sight since.
-    queue: VecDeque<ChunkPos>,
-    queued: HashSet<ChunkPos>,
+    queue: Queue,
 }
 
 impl Unseen {
@@ -378,7 +419,7 @@ impl Unseen {
         (pos.x.div_euclid(AREA), pos.z.div_euclid(AREA))
     }
 
-    /// A chunk is stored now that wasn't.
+    /// A chunk is known of now that wasn't.
     fn came(&mut self, pos: ChunkPos) {
         *self.areas.entry(Self::area(pos)).or_default() += 1;
     }
@@ -393,27 +434,24 @@ impl Unseen {
         }
     }
 
-    /// Where there may be chunks in the next area.
+    /// Where there may be chunks in some areas.
+    fn within(areas: Vec<(i32, i32)>) -> impl Iterator<Item = ChunkPos> {
+        let along = |v: i32| v * AREA..(v + 1) * AREA;
+        let areas = areas.into_iter();
+        areas.flat_map(move |(x, z)| along(x).flat_map(move |x| along(z).map(move |z| ChunkPos::new(x, z))))
+    }
+
+    /// The same in all of them.
+    fn everywhere(&self) -> impl Iterator<Item = ChunkPos> {
+        Self::within(self.areas.keys().copied().collect())
+    }
+
+    /// The same in the next one.
     fn look(&mut self) -> impl Iterator<Item = ChunkPos> + use<> {
         let after = (Bound::Excluded(self.looked), Bound::Unbounded);
         let next = self.areas.range(after).next().or_else(|| self.areas.first_key_value()).map(|(area, _)| *area);
         self.looked = next.unwrap_or_default();
-        let along = |v: i32| v * AREA..(v + 1) * AREA;
-        next.into_iter().flat_map(move |(x, z)| along(x).flat_map(move |x| along(z).map(move |z| ChunkPos::new(x, z))))
-    }
-
-    fn add(&mut self, pos: ChunkPos) {
-        if self.queued.insert(pos) {
-            self.queue.push_back(pos);
-        }
-    }
-
-    /// The next few to let go of, if there are more than are kept.
-    fn next(&mut self) -> Vec<ChunkPos> {
-        let count = self.queue.len().saturating_sub(SPARE).min(LEAVES);
-        let next: Vec<_> = self.queue.drain(..count).collect();
-        next.iter().for_each(|pos| _ = self.queued.remove(pos));
-        next
+        Self::within(next.into_iter().collect())
     }
 }
 
@@ -421,8 +459,12 @@ pub struct ChunkManager {
     land: Arc<Land>,
     load_radius: i32,
     loaded: HashMap<ChunkPos, Arc<Chunk>>,
-    /// All the others.
+    /// The others in memory. Of those that are only seen from afar, `Land` has what they look like, and that's all.
     stored: HashMap<ChunkPos, Stored>,
+    /// Those of them whose blocks may be let go of, if they still can be by then.
+    idle: Queue,
+    /// What chunks look like from afar that the world's file doesn't say yet, though it has them.
+    unsaved_far: HashMap<ChunkPos, Far>,
     /// Those of them that are yet to be packed.
     unpacked: Vec<ChunkPos>,
     /// Whether it only has what a server told of. Then there are no others than those that are loaded.
@@ -500,6 +542,8 @@ impl ChunkManager {
             load_radius,
             loaded: HashMap::default(),
             stored: HashMap::default(),
+            idle: Queue::default(),
+            unsaved_far: HashMap::default(),
             unpacked: Vec::new(),
             is_told: false,
             dirty: HashSet::default(),
@@ -524,7 +568,26 @@ impl ChunkManager {
 
     /// The file that has the chunks that aren't in memory, if there's one.
     pub(crate) fn shelf(&self) -> Option<&Arc<Shelf>> {
-        self.land.shelf()
+        self.land.filed.shelf()
+    }
+
+    /// From now on, what isn't in memory is in this file.
+    pub(crate) fn keep_on(&self, shelf: Arc<Shelf>) {
+        self.land.filed.keep_on(shelf);
+    }
+
+    /// What the file is to say of chunks that it already has.
+    pub(crate) fn take_unsaved_far(&mut self) -> HashMap<ChunkPos, Far> {
+        std::mem::take(&mut self.unsaved_far)
+    }
+
+    /// What a chunk looks like from afar, now that someone sees it or it's in memory. That may be known already.
+    /// `as_guessed` is whether it was just generated.
+    pub(crate) fn know(&mut self, pos: ChunkPos, surveyed: Surveyed, as_guessed: bool) {
+        if !self.land.has(pos) {
+            self.unseen.came(pos);
+        }
+        self.land.add(pos, surveyed, as_guessed);
     }
 
     pub fn load_radius(&self) -> i32 {
@@ -583,7 +646,7 @@ impl ChunkManager {
     /// Whether there's a chunk, wherever it's kept.
     pub(crate) fn exists(&self, pos: &ChunkPos) -> bool {
         let is_kept = |shelf: &Arc<Shelf>| shelf.has(*pos).unwrap_or_else(|error| panic!("{error}"));
-        self.has(pos) || self.shelf().is_some_and(is_kept)
+        self.has(pos) || self.land.has(*pos) || self.shelf().is_some_and(is_kept)
     }
 
     /// The blocks of a chunk as they are now, wherever it's kept. It takes a moment if it isn't loaded.
@@ -596,7 +659,7 @@ impl ChunkManager {
         if self.has(pos) || self.is_absent(pos) {
             return None;
         }
-        self.shelf()?.restored(*pos, true).unwrap_or_else(|error| panic!("{error}"))
+        self.shelf()?.restored(*pos, true, !self.land.has(*pos)).unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// Those that have to be saved again.
@@ -632,7 +695,7 @@ impl ChunkManager {
     /// Whether a chunk is in memory, or known not to be there yet. If neither, it's read in the background, and soon is one of
     /// those: for what can wait. It may be let go of again, so keep asking.
     pub(crate) fn bring(&mut self, pos: ChunkPos) -> bool {
-        if self.has(&pos) || self.absent.contains(&pos) || self.land.shelf().is_none() {
+        if self.has(&pos) || self.absent.contains(&pos) || self.shelf().is_none() {
             return true;
         }
         if !self.pending.contains(&pos) && self.far.pending.insert(pos) {
@@ -670,15 +733,15 @@ impl ChunkManager {
     }
 
     fn store(&mut self, pos: ChunkPos, chunk: Stored) {
-        if self.stored.insert(pos, chunk).is_none() {
-            self.unseen.came(pos);
-        }
+        self.stored.insert(pos, chunk);
+        self.idle.add(pos);
     }
 
-    fn unstore(&mut self, pos: &ChunkPos) -> Option<Stored> {
-        let stored = self.stored.remove(pos)?;
-        self.unseen.went(*pos);
-        Some(stored)
+    /// Whether what's kept by chunk may be needed of one, as it's so close to those that are loaded: rivers and trees go on
+    /// over borders.
+    fn is_by_loaded(&self, centers: &[ChunkPos], pos: ChunkPos) -> bool {
+        let is_by_kept = || pos.within(MARGIN).iter().any(|by| self.kept.contains(by));
+        chunks_from(centers, pos) <= (self.load_radius + 2 * MARGIN).pow(2) || !self.kept.is_empty() && is_by_kept()
     }
 
     /// Whether someone in these chunks sees one, if only from afar, or it's by one that's loaded for what's in it.
@@ -692,29 +755,61 @@ impl ChunkManager {
     /// to be `let_go` of.
     pub(crate) fn find_unseen(&mut self, centers: &[ChunkPos]) -> Vec<ChunkPos> {
         for pos in (0..UNSEEN_LOOKS).flat_map(|_| self.unseen.look()).collect::<Vec<_>>() {
-            if self.stored.contains_key(&pos) && !self.is_seen(centers, pos) {
-                self.unseen.add(pos);
+            if self.land.has(pos) && !self.is_loaded(&pos) && !self.is_seen(centers, pos) {
+                self.unseen.queue.add(pos);
             }
         }
-        self.unseen.next()
+        self.unseen.queue.next(SPARE)
     }
 
-    /// Those that aren't loaded.
-    pub(crate) fn stored(&self) -> Vec<ChunkPos> {
-        self.stored.keys().copied().collect()
+    /// All that are known of, but aren't loaded.
+    pub(crate) fn not_loaded(&self) -> Vec<ChunkPos> {
+        self.unseen.everywhere().filter(|pos| self.land.has(*pos) && !self.is_loaded(pos)).collect()
     }
 
-    /// Have none of these in memory that nobody in `centers` sees, but for those that are loaded. All of them have to be in the
-    /// world's file as they are now. Returns how many it let go of.
-    pub(crate) fn let_go(&mut self, centers: &[ChunkPos], some: &[ChunkPos]) -> usize {
-        // One that's on its way may be from before what was saved.
-        let is_on_way = |pos: &ChunkPos| self.pending.contains(pos) || self.far.pending.contains(pos);
-        let goes = |pos: &ChunkPos| self.stored.contains_key(pos) && !is_on_way(pos) && !self.is_seen(centers, *pos);
-        let gone: Vec<_> = some.iter().copied().filter(goes).collect();
-        for pos in &gone {
-            self.unstore(pos);
+    /// Some whose blocks have been in memory for the longest without being loaded, for `let_go_of_blocks`, unless there are
+    /// only a few.
+    pub(crate) fn find_idle(&mut self) -> Vec<ChunkPos> {
+        self.idle.next(SPARE_BLOCKS)
+    }
+
+    /// These may still be, later.
+    pub(crate) fn stay_idle(&mut self, some: impl IntoIterator<Item = ChunkPos>) {
+        some.into_iter().for_each(|pos| self.idle.add(pos));
+    }
+
+    /// One that's on its way may be from before what was saved.
+    fn is_on_way(&self, pos: &ChunkPos) -> bool {
+        self.pending.contains(pos) || self.far.pending.contains(pos)
+    }
+
+    /// Don't have the blocks of these in memory, or anything else that's kept by chunk, but for what they look like from afar.
+    /// Those that are needed stay. All of them have to be in the world's file as they are now. Returns how many it let go of.
+    pub(crate) fn let_go_of_blocks(&mut self, centers: &[ChunkPos], some: Vec<ChunkPos>) -> usize {
+        let some = some.into_iter().filter(|pos| self.stored.contains_key(pos));
+        let (stay, go): (Vec<_>, Vec<_>) =
+            some.partition(|pos| self.is_on_way(pos) || self.is_by_loaded(centers, *pos));
+        self.stay_idle(stay);
+        go.iter().for_each(|pos| self.drop_blocks(pos));
+        go.len()
+    }
+
+    fn drop_blocks(&mut self, pos: &ChunkPos) {
+        if self.stored.remove(pos).is_some() {
             self.noted.remove(pos);
             self.events.push(ChunkEvent::Noted { pos: *pos, kept: false });
+        }
+    }
+
+    /// Know nothing of these any more that nobody in `centers` sees, but for those that are loaded. All of them have to be in the
+    /// world's file as they are now. Returns how many it let go of.
+    pub(crate) fn let_go(&mut self, centers: &[ChunkPos], some: &[ChunkPos]) -> usize {
+        let is_there = |pos: &ChunkPos| self.land.has(*pos) && !self.is_loaded(pos);
+        let goes = |pos: &ChunkPos| is_there(pos) && !self.is_on_way(pos) && !self.is_seen(centers, *pos);
+        let gone: Vec<_> = some.iter().copied().filter(goes).collect();
+        for pos in &gone {
+            self.drop_blocks(pos);
+            self.unseen.went(*pos);
         }
         self.land.let_go(&gone);
         gone.len()
@@ -747,7 +842,7 @@ impl ChunkManager {
 
     /// Take one that isn't loaded, to `load` it.
     pub fn take_stored(&mut self, pos: &ChunkPos) -> Option<Arc<Chunk>> {
-        Some(self.unstore(pos)?.chunk())
+        Some(self.stored.remove(pos)?.chunk())
     }
 
     /// If it's loaded already, this is what it's like now.
@@ -805,12 +900,24 @@ impl ChunkManager {
         let mut arrived = Arrived::default();
         for (pos, done) in done {
             self.far.pending.remove(&pos);
-            if matches!(done, Done::Absent) {
-                self.absent.insert(pos);
-                // It may be needed after all by now, and nobody else asked for it.
-                self.far.next = 0;
+            if matches!(done, Done::Absent | Done::Seen(_)) {
+                match done {
+                    // It may have been needed at once meanwhile. That's the one that counts.
+                    Done::Seen(far) if !self.land.has(pos) => {
+                        if !far.is_saved {
+                            self.unsaved_far.insert(pos, far.surveyed.saved());
+                        }
+                        self.know(pos, far.surveyed, false);
+                    }
+                    Done::Seen(_) => {}
+                    _ => _ = self.absent.insert(pos),
+                }
+                // Its blocks may be needed after all by now, and nobody else asked for them.
                 if self.pending.remove(&pos) {
                     self.wanted.push(pos);
+                }
+                if self.absent.contains(&pos) || self.is_by_loaded(centers, pos) {
+                    self.far.next = 0;
                 }
                 continue;
             }
@@ -821,7 +928,7 @@ impl ChunkManager {
                 // It may have been needed at once meanwhile. That's the one that counts.
                 Done::Made(made) if !self.has(&pos) => arrived.new.push((pos, *made)),
                 Done::Restored(restored) if !self.has(&pos) => arrived.restored.push((pos, *restored)),
-                Done::Made(_) | Done::Restored(_) | Done::Whole | Done::Absent => {}
+                Done::Made(_) | Done::Restored(_) | Done::Whole | Done::Absent | Done::Seen(_) => {}
                 // To go on without it would be to lose what's there.
                 Done::Failed(error) => panic!("{error}"),
                 Done::Unpacked(packed, chunk) => {
@@ -899,13 +1006,16 @@ impl ChunkManager {
             for i in 0..self.centers.len() {
                 let center = self.centers[i];
                 let pos = ChunkPos::new(center.x + off.x, center.z + off.z);
-                if !self.has(&pos) && !self.pending.contains(&pos) && self.far.pending.insert(pos) {
+                let is_near = self.is_by_loaded(&self.centers, pos);
+                let is_there = if is_near { self.has(&pos) } else { self.land.has(pos) };
+                if !is_there && !self.pending.contains(&pos) && self.far.pending.insert(pos) {
                     let group = (i, off.x.div_euclid(GROUP), off.z.div_euclid(GROUP));
                     let all = groups.entry(group).or_insert_with(|| {
                         order.push(group);
                         Vec::new()
                     });
-                    all.push(Asked { pos, what: Wanted::There { packs: true } });
+                    let what = if is_near { Wanted::There { packs: true } } else { Wanted::Seen };
+                    all.push(Asked { pos, what });
                 }
             }
         }
@@ -1041,15 +1151,15 @@ mod tests {
 
     #[test]
     fn what_was_out_of_sight_the_longest_goes_first_and_only_a_few_at_a_time() {
-        let mut unseen = Unseen::default();
+        let mut queue = Queue::default();
         let at = |i: usize| ChunkPos::new(i as i32 % 100, i as i32 / 100);
-        (0..SPARE).for_each(|i| unseen.add(at(i)));
-        assert!(unseen.next().is_empty(), "so many are kept");
+        (0..SPARE).for_each(|i| queue.add(at(i)));
+        assert!(queue.next(SPARE).is_empty(), "so many are kept");
         // Those that it has already stay where they are.
-        (0..SPARE + LEAVES + 2).for_each(|i| unseen.add(at(i)));
-        assert_eq!(unseen.next(), (0..LEAVES).map(at).collect::<Vec<_>>());
-        assert_eq!(unseen.next(), [at(LEAVES), at(LEAVES + 1)]);
-        assert!(unseen.next().is_empty());
+        (0..SPARE + LEAVES + 2).for_each(|i| queue.add(at(i)));
+        assert_eq!(queue.next(SPARE), (0..LEAVES).map(at).collect::<Vec<_>>());
+        assert_eq!(queue.next(SPARE), [at(LEAVES), at(LEAVES + 1)]);
+        assert!(queue.next(SPARE).is_empty());
     }
 
     #[test]
