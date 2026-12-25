@@ -731,7 +731,12 @@ impl World {
 
     /// Whether something over a cell keeps rain out of it.
     pub(crate) fn is_covered(&self, p: IVec3) -> bool {
-        self.chunks.get(&ChunkPos::of_block(p.x, p.z)).is_some_and(|chunk| chunk.rained_on(p.x, p.z) > p.y)
+        self.rained_on(p.x, p.z).is_some_and(|roof| roof > p.y)
+    }
+
+    /// The y of the highest block in a column that rain lands on, as `Chunk::rained_on`, if it's loaded.
+    pub(crate) fn rained_on(&self, x: i32, z: i32) -> Option<i32> {
+        Some(self.chunks.get(&ChunkPos::of_block(x, z))?.rained_on(x, z))
     }
 
     /// How much of a cell stops the player, from the bottom. What isn't loaded, and

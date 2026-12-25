@@ -27,12 +27,17 @@ const GAP_REACH: f32 = 14.0;
 const GUST_APART: f32 = 10.0;
 /// Ticks between looking for running water.
 const WATER_TICKS: u32 = 20;
+/// And between looking for the way to the open sky.
+const OUTSIDE_TICKS: u32 = 20;
 
 pub struct Audio {
     library: Library,
     random: Random,
     waters: [Option<(IVec3, f32)>; WATERS],
     until_water: u32,
+    /// How much of the wind and rain is heard, 0 to 1, and ticks until that's looked at again.
+    outside: f32,
+    until_outside: u32,
     /// Nothing if there's nothing to play it on.
     output: Option<(cpal::Stream, SyncSender<Message>)>,
     /// Composes what birds sing, which takes too long to do between two frames.
@@ -83,6 +88,8 @@ impl Audio {
             random: Random::new(1),
             waters: [None; WATERS],
             until_water: 0,
+            outside: 1.0,
+            until_outside: 0,
             output: None,
             composer: None,
         }
@@ -98,7 +105,11 @@ impl Audio {
     /// After each tick: play what made a sound.
     pub fn play(&mut self, sim: &Sim) {
         self.until_water = self.until_water.saturating_sub(1);
-        for heard in noises(sim, &mut self.random) {
+        self.until_outside = self.until_outside.checked_sub(1).unwrap_or_else(|| {
+            self.outside = outside(sim);
+            OUTSIDE_TICKS
+        });
+        for heard in noises(sim, self.outside, &mut self.random) {
             if !is_composed(heard.sound) {
                 self.tell(heard.play(self.library.get(heard.sound, heard.variant)));
             } else if let Some(composer) = &self.composer {
@@ -124,22 +135,24 @@ impl Audio {
 
     /// Each frame.
     pub fn update(&self, sim: &Sim, volume: f32) {
-        self.tell(Message::Scene(Scene { waters: self.waters, ..scene(sim, volume) }));
+        self.tell(Message::Scene(Scene { waters: self.waters, ..scene(sim, self.outside, volume) }));
     }
 }
 
 /// What made a sound in the last tick and is close enough.
-fn noises(sim: &Sim, random: &mut Random) -> Vec<Heard> {
+fn noises(sim: &Sim, outside: f32, random: &mut Random) -> Vec<Heard> {
     let ears = sim.player.eye(1.0);
     let mut all = Vec::new();
     for noise in &sim.noises {
         let (gain, reach) = loudness(noise.sound);
+        // What the wind does isn't heard where the wind isn't.
+        let heard = if matches!(noise.sound, Sound::Knock | Sound::Groan) { outside } else { 1.0 };
         if noise.at.distance(ears) < reach {
             all.push(Heard {
                 sound: noise.sound,
                 variant: random.between(0.0, 10_000.0) as usize,
                 at: noise.at.near(ears),
-                gain: gain * noise.loud * random.between(0.85, 1.0),
+                gain: gain * heard * noise.loud * random.between(0.85, 1.0),
                 reach,
                 // Birds have a voice of their own.
                 pitch: if is_composed(noise.sound) { 1.0 } else { random.between(0.93, 1.07) },
@@ -159,7 +172,12 @@ fn nearest<const N: usize>(mut all: Vec<(IVec3, f32)>, ears: Point) -> [Option<(
     std::array::from_fn(|i| all.get(i).map(|&(p, loud)| (near(p, here), loud)))
 }
 
-fn scene(sim: &Sim, volume: f32) -> Scene {
+/// How much of the wind and rain is heard where the player is, 0 to 1.
+fn outside(sim: &Sim) -> f32 {
+    sim.world.outside_heard(sim.player.eye(1.0).floor().as_ivec3())
+}
+
+fn scene(sim: &Sim, outside: f32, volume: f32) -> Scene {
     let ears = sim.player.eye(1.0);
     let mut near: Vec<_> = sim.fires.keys().map(|&p| (p, sim.flames(p) * (1.0 + 1.5 * sim.blown(p)))).collect();
     near.retain(|f| distance(f.0, ears) < FIRE_REACH && f.1 > 0.0);
@@ -170,13 +188,14 @@ fn scene(sim: &Sim, volume: f32) -> Scene {
     let (sin, cos) = sim.player.yaw.sin_cos();
     let right = Vec3::new(cos, 0.0, sin) * GUST_APART;
     let gust = [-right, right].map(|side| sim.weather().gust_part(ears + side));
-    let gaps = gaps(sim, ears);
+    let gaps = gaps(sim, ears).map(|gap| gap.map(|(p, loud, pitch)| (p, loud * outside, pitch)));
     Scene {
         ears: ears.raw(),
         yaw: sim.player.yaw,
         wind,
         gust,
         gaps,
+        outside,
         indoors,
         rain,
         under_roof,
@@ -276,7 +295,7 @@ pub fn write_all(folder: &str) -> std::io::Result<()> {
         let frames: Vec<_> = (0..(seconds * RATE) as usize).map(|_| mixer.frame()).collect();
         std::fs::write(format!("{folder}/{name}.wav"), wav(&frames))
     };
-    let calm = Scene { volume: 1.0, ..Scene::default() };
+    let calm = Scene { outside: 1.0, volume: 1.0, ..Scene::default() };
     for sound in crate::sounds::all() {
         let (gain, reach) = loudness(sound);
         let name = match sound {
@@ -380,8 +399,9 @@ fn record(
     let mut frames = Vec::new();
     for tick in -(before / TICK) as i32..(seconds / TICK) as i32 {
         go_on(sim, tick);
-        mixer.tell(Message::Scene(scene(sim, 1.0)));
-        hear(&mut mixer, sim, library, &mut random);
+        let outside = outside(sim);
+        mixer.tell(Message::Scene(scene(sim, outside, 1.0)));
+        hear(&mut mixer, sim, outside, library, &mut random);
         let heard = (0..(RATE * TICK) as usize).map(|_| mixer.frame());
         if tick < 0 { heard.for_each(drop) } else { frames.extend(heard) }
     }
@@ -389,8 +409,8 @@ fn record(
 }
 
 /// Have a mixer play what made a sound in the last tick.
-fn hear(mixer: &mut Mixer, sim: &Sim, library: &Library, random: &mut Random) {
-    for heard in noises(sim, random) {
+fn hear(mixer: &mut Mixer, sim: &Sim, outside: f32, library: &Library, random: &mut Random) {
+    for heard in noises(sim, outside, random) {
         mixer.tell(heard.play(library.get(heard.sound, heard.variant)));
     }
 }

@@ -42,7 +42,9 @@ pub struct Scene {
     pub wind: f32,
     /// How hard it's blowing right now, 0 to 1, on the left and on the right.
     pub gust: [f32; 2],
-    /// Whether walls keep it out.
+    /// How much of the wind and rain is heard as far in as this, 0 to 1. None is deep in a cave.
+    pub outside: f32,
+    /// Whether walls keep the wind out.
     pub indoors: bool,
     /// 0 to 1, and whether it's heard from under a roof.
     pub rain: f32,
@@ -160,6 +162,8 @@ struct Wind {
     strength: f32,
     /// How much of it walls keep out, 0 to 1.
     muffled: f32,
+    /// How much of it is heard this far in, as in `Scene`.
+    outside: f32,
     /// How hard it's gusting, 0 to 1, for each ear.
     gust: [f32; 2],
     /// Seconds.
@@ -176,6 +180,7 @@ impl Wind {
             random: Random::new(0x817D),
             strength: 0.0,
             muffled: 0.0,
+            outside: 0.0,
             gust: [0.5; 2],
             time: 0.0,
             body: Default::default(),
@@ -193,6 +198,7 @@ impl Wind {
         }
         self.strength += (scene.wind - self.strength) * towards(1.0);
         self.muffled += (f32::from(u8::from(scene.indoors)) - self.muffled) * towards(0.5);
+        self.outside += (scene.outside - self.outside) * towards(0.5);
         let strength = self.strength;
         let storm = ((strength - 0.4) / 0.6).clamp(0.0, 2.0);
         // It whistles around things, up and down.
@@ -209,14 +215,16 @@ impl Wind {
         let through = |most: f32| 1.0 - (1.0 - most) * self.muffled;
         let gains = gusts.map(|gust| {
             let swell = 0.35 + 0.65 * gust;
+            let outside = self.outside;
             // The strongest storms never let up.
             let howls = gust.max(0.6 * (strength - 1.0));
             let body = (0.22 + 1.0 * strength) * swell * through(0.4);
-            (body, 1.6 * storm * howls * howls * through(0.25), 0.14 * storm * swell * through(0.0))
+            let whistle = 1.6 * storm * howls * howls * through(0.25);
+            [body, whistle, 0.14 * storm * swell * through(0.0)].map(|gain| gain * outside)
         });
         for frame in out {
             for side in 0..2 {
-                let (body, whistle, hiss) = gains[side];
+                let [body, whistle, hiss] = gains[side];
                 let x = self.random.next();
                 let [low, band, _] = self.body[side].split(x);
                 let high = self.hiss[side].split(x)[2];
@@ -242,7 +250,7 @@ impl Rain {
 
     fn mix(&mut self, scene: &Scene, rate: f32, out: &mut [[f32; 2]]) {
         let towards = 1.0 - (-(out.len() as f32) / rate / 0.5).exp();
-        self.strength += (scene.rain - self.strength) * towards;
+        self.strength += (scene.rain * scene.outside - self.strength) * towards;
         self.muffled += (f32::from(u8::from(scene.under_roof)) - self.muffled) * towards;
         if self.strength < 0.001 {
             return;
@@ -379,6 +387,7 @@ mod tests {
         yaw: 0.0,
         wind: 0.0,
         gust: [0.5; 2],
+        outside: 1.0,
         indoors: false,
         rain: 0.0,
         under_roof: false,
@@ -450,6 +459,13 @@ mod tests {
         let [out, _] = loudness(Scene { wind: 1.0, ..SCENE });
         let [inside, _] = loudness(Scene { wind: 1.0, indoors: true, ..SCENE });
         assert!((0.2..0.6).contains(&(inside / out)), "{out} {inside}");
+    }
+
+    #[test]
+    fn storms_are_not_heard_deep_in_caves() {
+        let storm = Scene { wind: 2.0, rain: 1.0, ..SCENE };
+        let [near, half, deep] = [1.0, 0.5, 0.0].map(|outside| loudness(Scene { outside, ..storm })[0]);
+        assert!(half < near && deep < 1e-4, "{near} {half} {deep}");
     }
 
     #[test]

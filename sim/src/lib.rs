@@ -93,6 +93,7 @@ pub mod nests;
 pub(crate) mod net;
 pub mod news;
 pub mod noise;
+mod outside;
 pub mod overview;
 mod paths;
 pub mod places;
