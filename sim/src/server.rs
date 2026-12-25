@@ -89,7 +89,8 @@ pub(crate) enum Heard {
 
 /// The world that a server is to run.
 pub enum Start {
-    /// One that isn't saved, to look at behind the main menu. It has no wild animals, so that it's there at once.
+    /// One that isn't saved, to look at behind the main menu. It only has a few animals, which
+    /// are in view.
     Unsaved(u32),
     /// One on `made` land that isn't saved, which starts far sooner: neither the snow nor the animals of the whole world are
     /// worked out. For tests.
@@ -292,7 +293,11 @@ fn open(start: Start, load_radius: i32, progress: &Progress) -> Result<(Sim, Opt
     let is_played = !matches!(start, Start::Unsaved(_));
     let new = if let Start::New(file, ..) = &start { Some(file.clone()) } else { None };
     let (mut sim, saver) = match start {
-        Start::Unsaved(seed) => (Sim::to_play(seed, load_radius), None),
+        Start::Unsaved(seed) => {
+            let mut sim = Sim::to_play(seed, load_radius);
+            sim.put_some_in_view();
+            (sim, None)
+        }
         Start::Made(seed) => return Ok((made::sim(seed, load_radius), None)),
         Start::New(file, seed, rules) => {
             let mut sim = Sim::to_play(seed, load_radius);

@@ -41,6 +41,19 @@ const SOON: i32 = 16;
 const EDGE: f32 = 8.0;
 /// How much of setting them up in a new world is done before ice dragons get their nests, about.
 const SET_UP: f32 = 0.9;
+/// Who's around in the view behind the main menu, and how far from its middle, in blocks.
+const IN_VIEW: [(Kind, usize); 9] = [
+    (Kind::Deer, 4),
+    (Kind::Hare, 4),
+    (Kind::Chipmunk, 3),
+    (Kind::Grouse, 2),
+    (Kind::Jay, 2),
+    (Kind::GreatTit, 3),
+    (Kind::Warbler, 3),
+    (Kind::Chaffinch, 3),
+    (Kind::Robin, 3),
+];
+const VIEW: (f32, f32) = (10.0, 36.0);
 /// Ticks between looking for room for those that had none.
 const TRIES: u32 = 60;
 /// How many chunks are looked at in a tick for whether animals can still go the same ways.
@@ -140,7 +153,7 @@ impl Looks {
 /// The animals of a whole world that's being played.
 pub struct Populations {
     land: Arc<Land>,
-    /// There are none behind the main menu, in most tests, and in tools that don't need them. A world that's played has them
+    /// There are none behind the main menu, which only has the few that are in view, in most tests, and in tools that don't need them. A world that's played has them
     /// from the start: see `Sim::set_up_animals`.
     regions: Option<Regions>,
     /// Where what's found out about the land for them is kept.
@@ -478,6 +491,22 @@ impl Sim {
         self.populations.set_up(&self.world.chunks, progress)?;
         self.settle_dragons();
         progress.reach(1.0)
+    }
+
+    /// Put a few animals around the player right now, for a view of a world that nobody plays. The rest of it has none.
+    pub(crate) fn put_some_in_view(&mut self) {
+        self.prepare_here();
+        let middle = self.player.pos.xz();
+        for kind in IN_VIEW.iter().flat_map(|&(kind, count)| std::iter::repeat_n(kind, count)) {
+            let place = (0..SPOTS).find_map(|_| {
+                let random = &mut self.animals.random;
+                let way = Vec2::from_angle(random.between(0.0, std::f32::consts::TAU));
+                let at = middle + way * random.between(VIEW.0, VIEW.1);
+                let new = newcomer(kind, at, self.time, random);
+                self.give_place(&new, at)
+            });
+            self.animals.all.extend(place);
+        }
     }
 
     /// The numbers, to save. Those that wait for room, or are flying off, are among them once they're loaded. There are none
@@ -1032,6 +1061,14 @@ mod tests {
         bears_eat(&mut sim);
         let (left, robbed) = (sim.hives[0].honey / 20.0, sim.populations.regions().unwrap().robbed(here));
         assert!(robbed > 0.001 && (1.0 - robbed - left).abs() < 1e-3, "{robbed} was eaten, and {left} is left");
+    }
+
+    #[test]
+    fn some_animals_are_in_view_at_once() {
+        let mut sim = Sim::new(1, 2);
+        sim.put_some_in_view();
+        let all: usize = IN_VIEW.iter().map(|some| some.1).sum();
+        assert!(sim.animals.all.len() * 10 >= all * 9, "{} of {all}", sim.animals.all.len());
     }
 
     #[test]
