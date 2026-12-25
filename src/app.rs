@@ -133,8 +133,8 @@ struct App {
     lookout: Option<Lookout>,
     /// The world that the player is about to be in, once it's there.
     joining: Option<Joining>,
-    /// What last loaded a world here. If it was given up on, that world's file is in use until this ends.
-    loader: Option<JoinHandle<()>>,
+    /// What last loaded a world here, and from which page. If it was given up on, that world's file is in use until this ends.
+    loader: Option<(Page, JoinHandle<()>)>,
     /// What's being played, or just the view behind the main menu.
     client: Client,
     /// Whether it's the former, which is saved.
@@ -298,6 +298,14 @@ impl App {
 
     /// Open a page of the menu.
     fn show(&mut self, page: Page, error: Option<String>) {
+        // Going anywhere else gives up on it.
+        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. }));
+        if page == Page::Load
+            && let Some((_, loader)) = self.loader.take_if(|(from, _)| *from == Page::Load)
+        {
+            // Or it couldn't be told when that world was last played, and on which release. It's done within a second or so.
+            let _ = loader.join();
+        }
         let mut menu = Menu::new(page, self.settings);
         menu.error = error;
         menu.address = self.identity.address.clone();
@@ -308,8 +316,6 @@ impl App {
                 new
             });
         }
-        // Going anywhere else gives up on it.
-        self.joining = self.joining.take().filter(|_| matches!(page, Page::Loading { .. }));
         self.lookout = self.lookout.take().filter(|_| page == Page::Join);
         if page == Page::Join && self.lookout.is_none() {
             // Without it, they can still type an address.
@@ -588,10 +594,10 @@ impl App {
         let last = self.loader.take();
         let (news, loader) = load_apart(move |tell| {
             // It may be the same world.
-            last.map(JoinHandle::join);
+            last.map(|(_, loader)| loader.join());
             start(tell).map_err(Refusal::Other)
         });
-        self.loader = Some(loader);
+        self.loader = Some((from, loader));
         self.joining = Some(Joining { address: None, from, failed, news });
         self.show(Page::Loading { here: true }, None);
     }
@@ -1264,6 +1270,10 @@ mod tests {
             app.show(Page::Main, None);
             app.start_from(Page::Load, "Couldn't load it".into(), Start::Load(file.clone()), 1);
         }
+        // The list of worlds can tell of it at once, too.
+        app.show(Page::Load, None);
+        assert_eq!(Store::check(&file), Ok(()));
+        app.start_from(Page::Load, "Couldn't load it".into(), Start::Load(file), 1);
         pass_until(&mut app, is_played);
         drop(app);
         std::fs::remove_dir_all(folder).unwrap();
