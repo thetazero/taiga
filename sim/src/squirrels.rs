@@ -239,6 +239,8 @@ impl Sim {
         if let Some(climb) = squirrel.climb.take() {
             return self.tick_on_trunk(squirrel, climb, threats);
         }
+        // One that was born on a trunk has it from its mother.
+        squirrel.crawl.up = Vec3::Y;
         squirrel.until_errand -= TICK;
         // It may have been loaded in a tree.
         let below = (squirrel.pos + Vec3::NEG_Y).floor().as_ivec3();
@@ -284,7 +286,7 @@ impl Sim {
             return true;
         }
         let mut to = None;
-        if !squirrel.is_under_way(Aim::Tree) && self.ticks >= squirrel.looked[Aim::Tree as usize] {
+        if squirrel.looks_again(Aim::Tree, self.ticks) {
             to = self.tree_for(squirrel, |t| !wants_cones || bears_cones(t));
         }
         let goals = || to.map_or_else(PlaceSet::default, |t| beside(t.foot()));
@@ -375,19 +377,21 @@ impl Sim {
         let has_cones = self.world.tree_at(climb.foot).is_some_and(|t| bears_cones(&t));
         // As few as there are cones left on the land.
         let left = eats_most(squirrel.kind).map_or(0.0, |_| self.populations.left(squirrel.pos.xz(), squirrel.kind));
-        if has_cones && self.animals.random.next() < left && self.hoard_for(squirrel).is_some() {
+        // From up there it doesn't see those on the ground, so it goes by the foot of the tree.
+        if has_cones && self.animals.random.next() < left && self.hoard_for(climb.middle(0.0)).is_some() {
             let food = eats_most(squirrel.kind);
             self.populations.eaten(squirrel.kind, squirrel.pos, food, Item::Cone.feeds());
             squirrel.carries = Some(Block::of_cones(1));
         }
     }
 
-    /// The hoards that one can put a cone in: those near it, or else a new one.
-    fn hoard_for(&self, squirrel: &Animal) -> Option<PlaceSet<IVec3>> {
-        let any = self.world.hoards_near(squirrel.pos, |_| true);
+    /// The hoards near a place on the ground that a cone can go in, or else a new one.
+    fn hoard_for(&self, at: Point) -> Option<PlaceSet<IVec3>> {
+        let any = self.world.hoards_near(at, |_| true);
         if any.is_empty() {
-            let tree = self.tree_for(squirrel, |t| self.world.new_hoard(t).is_some())?;
-            return self.world.new_hoard(&tree).map(|p| PlaceSet::from_iter([p]));
+            let new = self.world.climbable(at, FINDS).into_iter().filter_map(|t| self.world.new_hoard(&t));
+            let far = |p: &IVec3| paths::center(*p).distance(at);
+            return new.min_by(|a, b| far(a).total_cmp(&far(b))).map(|p| PlaceSet::from_iter([p]));
         }
         let with_room: PlaceSet<_> =
             any.into_iter().filter(|&p| self.world.at(p).and_then(with_another).is_some()).collect();
@@ -396,7 +400,7 @@ impl Sim {
 
     /// Bring the cone that it carries to a hoard.
     fn bring_cone(&mut self, squirrel: &mut Animal, threats: &[Creature]) {
-        match self.go_to_hoard(squirrel, |sim, squirrel| sim.hoard_for(squirrel).unwrap_or_default()) {
+        match self.go_to_hoard(squirrel, |sim, squirrel| sim.hoard_for(squirrel.pos).unwrap_or_default()) {
             Some(Some(p)) => {
                 // Something else may be there by now.
                 if let Some(more) = self.world.at(p).and_then(with_another) {
@@ -419,7 +423,8 @@ impl Sim {
         match self.go_to_hoard(squirrel, |sim, squirrel| sim.world.hoards_near(squirrel.pos, |_| true)) {
             Some(Some(p)) => {
                 if let Some(count) = self.world.at(p).and_then(Block::cones) {
-                    self.world.set(p, Block::of_cones(count - 1));
+                    let left = if count > 1 { Block::of_cones(count - 1) } else { self.world.left_without(p) };
+                    self.world.set(p, left);
                     self.make_noise(Sound::Eat, squirrel.middle());
                     squirrel.food = (squirrel.food + squirrel.kind.filled_by(Item::Cone.feeds())).min(1.0);
                 }
@@ -436,8 +441,8 @@ impl Sim {
         squirrel: &mut Animal,
         hoards: impl FnOnce(&Self, &Animal) -> PlaceSet<IVec3>,
     ) -> Option<Option<IVec3>> {
-        let looks = !squirrel.is_under_way(Aim::Store) && self.ticks >= squirrel.looked[Aim::Store as usize];
-        let known = if looks { hoards(self, squirrel) } else { PlaceSet::default() };
+        let known =
+            if squirrel.looks_again(Aim::Store, self.ticks) { hoards(self, squirrel) } else { PlaceSet::default() };
         let is_near = |p: IVec3| (paths::center(p) - squirrel.pos).length() < REACH;
         let end = squirrel.route.as_ref().filter(|r| r.aim == Aim::Store).and_then(|r| r.end());
         let there = end.into_iter().chain(known.iter().copied()).find(|p| is_near(*p));
@@ -446,9 +451,12 @@ impl Sim {
             squirrel.step(&self.world, Vec3::ZERO, false);
             return Some(there);
         }
-        // Until it may look again, it can't tell.
-        self.finds_way(squirrel, Aim::Store, (Through::Nothing, false), || known).filter(|gets| *gets)?;
-        let wanted = squirrel.walk(&self.world, WALKS);
+        let wanted = match self.finds_way(squirrel, Aim::Store, (Through::Nothing, false), || known) {
+            Some(true) => squirrel.walk(&self.world, WALKS),
+            Some(false) => return None,
+            // Others are looking for ways, so it can't tell yet.
+            None => Vec3::ZERO,
+        };
         squirrel.step(&self.world, wanted, squirrel.hops);
         Some(None)
     }
@@ -502,12 +510,9 @@ mod tests {
         assert!(!eats_hoard(Season::Autumn, 0.3));
     }
 
-    #[test]
-    fn one_hides_behind_a_trunk_and_hoards_cones_once_it_is_calm() {
+    /// A squirrel by a tree with cones that it can start a hoard at, on loaded land, and where that would be.
+    fn beside_a_tree() -> (Sim, Animal, Tree, IVec3) {
         let mut sim = made::sim(1, 3);
-        // At noon in autumn.
-        let noon = |day: &i32| (f64::from(*day) + 0.5) * DAY;
-        sim.time = (0..(YEAR / DAY) as i32).map(|day| noon(&day)).find(|t| season(*t) == Season::Autumn).unwrap();
         sim.animals.spawning = false;
         while !sim.world.is_settled() {
             sim.tick(&Input::default());
@@ -515,9 +520,81 @@ mod tests {
         let trees = sim.world.climbable(sim.player.pos, 40);
         let has_room = |t: &&Tree| bears_cones(t) && t.trunk().count() > 7 && sim.world.new_hoard(t).is_some();
         let tree = *trees.iter().find(has_room).unwrap();
+        let hoard = sim.world.new_hoard(&tree).unwrap();
+        let mut squirrel = Animal::at(Kind::Squirrel, paths::center(hoard));
+        squirrel.on_ground = true;
+        (sim, squirrel, tree, hoard)
+    }
+
+    #[test]
+    fn a_cone_gets_to_a_hoard_that_is_farther_than_one_look() {
+        let (mut sim, mut squirrel, _, hoard) = beside_a_tree();
+        // The farthest place that it gets to.
+        let there = (2..=9).rev().flat_map(|x| [-x, x]).map(|x| hoard + IVec3::X * x).find(|p| {
+            let is_free = |p: IVec3| sim.world.at(p) == Some(Block::Air) && sim.world.stops_birds(p - IVec3::Y);
+            is_free(*p) && squirrel.could_reach(&sim.world, &PlaceSet::from_iter([*p]))
+        });
+        let there = there.unwrap();
+        assert!((there.x - hoard.x).abs() >= 6, "{there} is near {hoard}");
+        sim.world.set(there, Block::Cones1);
+        squirrel.carries = Some(Block::Cones1);
+        // It can't tell on a busy tick, and holds on to it.
+        sim.animals.looks.set(usize::MAX);
+        sim.bring_cone(&mut squirrel, &[]);
+        assert!(squirrel.carries.is_some());
+        for _ in 0..(15.0 / TICK) as u32 {
+            sim.animals.looks.set(0);
+            sim.ticks += 1;
+            if squirrel.carries.is_some() {
+                sim.bring_cone(&mut squirrel, &[]);
+            }
+        }
+        assert_eq!(sim.world.at(there), Some(Block::Cones2), "it's at {}", squirrel.pos);
+    }
+
+    #[test]
+    fn it_takes_no_cone_if_the_hoard_at_the_foot_of_its_tree_is_full() {
+        let (mut sim, mut squirrel, tree, hoard) = beside_a_tree();
+        sim.time =
+            (0..(YEAR / DAY) as i32).map(|day| f64::from(day) * DAY).find(|t| season(*t) == Season::Autumn).unwrap();
+        squirrel.food = 1.0;
+        let climb = Climb::on(&sim.world, &tree, squirrel.pos, &mut sim.animals.random);
+        squirrel.pos = climb.middle(UP.1) + Vec3::X;
+        sim.world.set(hoard, Block::Cones4);
+        sim.take_cone(&mut squirrel, &climb);
+        assert_eq!(squirrel.carries, None);
+        sim.world.set(hoard, Block::Cones3);
+        sim.take_cone(&mut squirrel, &climb);
+        assert_eq!(squirrel.carries, Some(Block::Cones1));
+    }
+
+    #[test]
+    fn a_hoard_that_is_eaten_leaves_the_snow_it_was_in() {
+        let (mut sim, mut squirrel, _, hoard) = beside_a_tree();
+        sim.world.set(hoard, Block::Cones2);
+        sim.world.set_layers(hoard, 3);
+        assert!(sim.eat_from_hoard(&mut squirrel));
+        assert_eq!((sim.world.at(hoard), sim.world.buried(hoard)), (Some(Block::Cones1), 3));
+        assert!(sim.eat_from_hoard(&mut squirrel));
+        assert_eq!(sim.world.at(hoard), Some(Block::of_snow(3)));
+    }
+
+    #[test]
+    fn one_born_on_a_trunk_stands_up_on_the_ground() {
+        let (mut sim, mut young, ..) = beside_a_tree();
+        young.crawl.up = Vec3::X;
+        assert!(young.is_on_trunk());
+        sim.tick_squirrel(&mut young, &[]);
+        assert!(!young.is_on_trunk());
+    }
+
+    #[test]
+    fn one_hides_behind_a_trunk_and_hoards_cones_once_it_is_calm() {
+        let (mut sim, mut squirrel, tree, _) = beside_a_tree();
+        // At noon in autumn.
+        let noon = |day: &i32| (f64::from(*day) + 0.5) * DAY;
+        sim.time = (0..(YEAR / DAY) as i32).map(|day| noon(&day)).find(|t| season(*t) == Season::Autumn).unwrap();
         let trunk = paths::center(tree.foot());
-        let at = paths::center(sim.world.new_hoard(&tree).unwrap());
-        let mut squirrel = Animal::at(Kind::Squirrel, at);
         (squirrel.food, squirrel.until_errand) = (0.95, 1e6);
         sim.animals.all = vec![squirrel];
         // Someone walks up to it, first from one side and then from the other.
