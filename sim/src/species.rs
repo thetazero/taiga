@@ -408,8 +408,8 @@ const ICE_DRAGON: Species = Species {
     eats: &[prey(Kind::Deer), prey(Kind::Bear), prey(Kind::Wolf), Food::Player],
     endures: 20.0,
     hunts: Some(Hunt { hours: Hours::All, pack: false }),
-    // Every few years, as long as none of its young live with it.
-    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 143.0) },
+    // This is from egg to egg: a year until it hatches, five that the young lives with it, and about six more.
+    young: Young { fat: 0.8, costs: 0.4, hatches: YEAR, ..hatched(Site::Lair, 287.0) },
     lives: dragons::LIVES,
     // It's made of ice.
     stands: f32::NEG_INFINITY,
