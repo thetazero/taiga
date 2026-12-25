@@ -4,7 +4,7 @@
 use crate::animals::{Animal, Kind};
 use crate::climate::day_of_year;
 use crate::hash::HashSet;
-use crate::paths::Aim;
+use crate::paths::{self, Aim, LOOKS};
 use crate::regions::real::Head;
 use crate::senses::Creature;
 use crate::tally::Why;
@@ -172,6 +172,19 @@ impl World {
     }
 }
 
+impl Animal {
+    /// Toward the middle of its flock, as far as it sees a way from where it is. It needn't get there: that may be on land.
+    fn swim_to_others(&mut self, world: &World, ticks: u32, to: Point) -> Vec3 {
+        if self.route.as_ref().is_none_or(|r| r.aim != Aim::Flock || ticks >= r.until) {
+            // Not all at once.
+            let until = ticks + LOOKS + (self.habit * LOOKS as f32) as u32;
+            let gait = self.gait();
+            self.pick(world, &gait, Aim::Flock, until, |p, way| -paths::center(p).distance(to) - 0.3 * way);
+        }
+        self.walk(world, SWIMS)
+    }
+}
+
 impl Sim {
     /// `others` is where geese are.
     pub(crate) fn tick_goose(&mut self, goose: &mut Animal, threats: &[Creature], others: &[Point]) {
@@ -230,7 +243,7 @@ impl Sim {
         goose.following |= flock.is_some() && !goose.is_young();
         let wanted = match flock {
             _ if let Some(wanted) = follows => wanted,
-            Some(to) if self.gets_to(goose, Aim::Flock, to) => goose.walk(&self.world, SWIMS),
+            Some(to) => goose.swim_to_others(&self.world, self.ticks, to),
             _ => goose.wander_by_water(&self.world, self.ticks, SWIMS, &mut self.animals.random),
         };
         goose.step(&self.world, wanted, goose.hops);

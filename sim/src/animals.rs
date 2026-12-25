@@ -1945,7 +1945,8 @@ impl Sim {
                 let small = animal.kind.is_hunted_by(Kind::Eagle);
                 self.tick_prey(animal, if small { &feared_by_small } else { &feared });
             }
-            if animal.goes_in(&self.world) {
+            // One that has done nothing is still where it was.
+            if animal.skipped == 0 && animal.goes_in(&self.world) {
                 self.make_noise(Sound::Leap, animal.pos);
             }
         }
