@@ -157,6 +157,13 @@ pub fn under_bridge(seed: u32, x: i32, z: i32) -> Option<[i32; 2]> {
     column(seed, x, z).open
 }
 
+/// Whether there's water in a column, also if that's under a bridge of rock.
+pub(crate) fn has_water(seed: u32, x: i32, z: i32) -> bool {
+    let column = column(seed, x, z);
+    let lowest = column.open.map_or(column.height as i32 + 1, |[low, _]| low);
+    lowest <= column.level
+}
+
 #[derive(Clone, Copy)]
 struct Column {
     height: f32,

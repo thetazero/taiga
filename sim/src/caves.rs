@@ -565,7 +565,7 @@ impl Shape {
         let open = hollows.iter().filter(|(at, h)| is_open(**at, h)).map(|(at, _)| *at);
         let is_wet = |(x, z): (i32, i32)| {
             generate::is_wet(seed, x, z)
-                || AROUND.iter().any(|(dx, dz)| generate::is_wet(seed, x + dx, z + dz))
+                || AROUND.iter().any(|(dx, dz)| generate::has_water(seed, x + dx, z + dz))
                 || generate::under_bridge(seed, x, z).is_some()
         };
         if open.into_iter().any(is_wet) {
