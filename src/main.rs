@@ -13,6 +13,7 @@ mod cold;
 mod command;
 mod cover;
 mod crates;
+mod debug;
 mod depths;
 mod donut;
 mod dragons;
