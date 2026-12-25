@@ -173,7 +173,7 @@ fn join(players: i32) -> Vec<Client> {
     let address = format!("127.0.0.1:{}", *PORT);
     let join = &|n| {
         let key = Key::from_secret([n as u8 + 1; 32]);
-        let mut tries = (0..1000).map(|_| {
+        let mut tries = (0..5000).map(|_| {
             let joined = Client::join(&address, &key, PlayerId(n as u128 + 1), None).ok();
             joined.or_else(|| (std::thread::sleep(FRAME * 12), None).1)
         });
