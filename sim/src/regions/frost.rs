@@ -42,14 +42,15 @@ struct Fate {
 pub(super) struct Frost(Vec<[Option<Fate>; FOOD]>);
 
 impl Frost {
-    /// That of a world with this seed, given how well things grow in each row on each day.
-    pub fn of(seed: u32, grows: &[[f32; YEAR_DAYS]]) -> Self {
+    /// That of a world with this seed, given how well things grow in each row on each day, and the `tall_share` of each.
+    pub fn of(seed: u32, grows: &[[f32; YEAR_DAYS]], tall: &[f32]) -> Self {
         let past = &Past::new(seed, YEAR);
         let rows: Vec<_> = grows.iter().enumerate().collect();
         Self(std::thread::scope(|scope| {
             let some = rows.chunks(rows.len().div_ceil(THREADS).max(1));
-            let work =
-                |rows: &[(usize, _)]| rows.iter().map(|row| in_row(seed, past, row.0, row.1)).collect::<Vec<_>>();
+            let work = |rows: &[(usize, _)]| {
+                rows.iter().map(|row| in_row(past, row.0, row.1, tall[row.0])).collect::<Vec<_>>()
+            };
             let some = some.map(|rows| spawn_in(scope, move || work(rows)));
             some.collect::<Vec<_>>().into_iter().flat_map(|t| t.join().expect("it's only sums")).collect()
         }))
@@ -81,7 +82,7 @@ fn step_of(time: f64) -> usize {
 }
 
 /// What becomes of each food in a row, on average over some places.
-fn in_row(seed: u32, past: &Past, row: usize, grows: &[f32; YEAR_DAYS]) -> [Option<Fate>; FOOD] {
+fn in_row(past: &Past, row: usize, grows: &[f32; YEAR_DAYS], share: f32) -> [Option<Fate>; FOOD] {
     let north = row as i32 * SIDE * SIZE;
     let (mut berries, mut tall) = (Vec::new(), Vec::new());
     for place in 0..PLACES {
@@ -95,12 +96,13 @@ fn in_row(seed: u32, past: &Past, row: usize, grows: &[f32; YEAR_DAYS]) -> [Opti
     }
     let mut fates = [const { None }; FOOD];
     fates[Food::Berries as usize] = Some(fate(Food::Berries, &berries, 1.0, grows));
-    fates[Food::Grass as usize] = Some(fate(Food::Grass, &tall, tall_share(seed, north), grows));
+    fates[Food::Grass as usize] = Some(fate(Food::Grass, &tall, share, grows));
     fates
 }
 
-/// How much of the grass in a row that begins this far north is tall.
-fn tall_share(seed: u32, north: i32) -> f32 {
+/// How much of the grass in a row is tall. It takes a while to find out, so a survey keeps it.
+pub(super) fn tall_share(seed: u32, row: usize) -> f32 {
+    let north = row as i32 * SIDE * SIZE;
     let at = |i: i32, looks: i32, wide: i32| (2 * i + 1) * (wide / looks) / 2;
     let columns = (0..LOOKS.0).flat_map(|x| (0..LOOKS.1).map(move |z| (x, z)));
     let grass = columns
@@ -225,7 +227,7 @@ mod tests {
     fn berries_and_tall_grass_go_where_players_start_but_no_berries_in_the_far_south() {
         let past = Past::new(1, YEAR);
         let left = |row: usize, food: Food| {
-            let fates = in_row(1, &past, row, &super::super::growing(super::super::warmth(row)));
+            let fates = in_row(&past, row, &super::super::growing(super::super::warmth(row)), tall_share(1, row));
             fates[food as usize].as_ref().unwrap().keeps.iter().product::<f32>()
         };
         assert_eq!([0, 60, 25].map(|row| left(row, Food::Berries)), [0.0, 0.0, 1.0]);
@@ -241,7 +243,8 @@ mod tests {
     fn report_frost() {
         let env = |name: &str, or: &str| std::env::var(name).unwrap_or(or.into());
         let grows: Vec<_> = (0..100).map(|row| super::super::growing(super::super::warmth(row))).collect();
-        let far = Frost::of(1, &grows);
+        let tall: Vec<_> = (0..100).map(|row| tall_share(1, row)).collect();
+        let far = Frost::of(1, &grows, &tall);
         println!("frost row warmer day berries berries_far grass grass_far");
         for row in env("ROWS", "0,8").split(',').map(|row| row.parse::<i32>().unwrap()) {
             let z = ((row * SIDE + SIDE / 2) * SIZE) as f32;
