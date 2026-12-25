@@ -49,6 +49,8 @@ pub(crate) const WET: u32 = 30;
 /// What a second of digging is worth in tenths of blocks of walking, and getting closer to what it flees from.
 const DIGGING: f32 = 40.0;
 const NEARS: u32 = 60;
+/// How eager those are who dig: walking all around it first wouldn't help, as they know that they can't walk there.
+const DIGS_ON: u32 = 10;
 /// How much speed it loses before it's out of the water, as it jumps.
 const SLOWED: f32 = 2.4;
 /// Half as wide as any of them is, with some room.
@@ -419,16 +421,17 @@ fn bounds(cells: impl Iterator<Item = IVec3>, start: IVec3) -> Option<(IVec3, IV
 }
 
 impl Reach {
-    /// Looks around from a cell, at no more than so many, for one that `is_goal`. They're about in this `goal`.
+    /// Looks around from a cell, at no more than so many, for one that `is_goal`. They're about in this `goal`. The more `eager`,
+    /// the more it looks toward that first, though there may be better ways.
     fn spread(
         gait: &Gait,
         (pos, start): (Point, IVec3),
-        goal: Option<(IVec3, IVec3)>,
+        (goal, eager): (Option<(IVec3, IVec3)>, u32),
         is_goal: impl Fn(IVec3) -> bool,
         most: usize,
         steps: impl Fn(IVec3, &mut dyn FnMut(IVec3, u32)),
     ) -> Self {
-        let left = |p: IVec3| goal.map_or(0, |goal| at_least(gait, p, goal));
+        let left = |p: IVec3| goal.map_or(0, |goal| eager * at_least(gait, p, goal));
         let (mut nodes, mut seen, mut found) = (Places::default(), Vec::new(), None);
         nodes.insert(start, Node { cost: 0, from: start, done: false });
         let mut queue = BinaryHeap::from([(Reverse(left(start)), start.to_array())]);
@@ -472,7 +475,7 @@ impl Reach {
         if gait.swims || gait.flies {
             let goal = bounds(goals.iter().copied(), start);
             let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.free_steps(from, go);
-            return Some(Self::spread(gait, (pos, start), goal, |p| goals.contains(&p), most, steps));
+            return Some(Self::spread(gait, (pos, start), (goal, 1), |p| goals.contains(&p), most, steps));
         }
         Some(Self::walk(&ground, (pos, start), goals, most))
     }
@@ -489,7 +492,7 @@ impl Reach {
         }
         let spread = |goal, is_goal: &dyn Fn(IVec3) -> bool, corridor: Option<&HashSet<Key>>| {
             let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.steps(from, goals, corridor, go);
-            Self::spread(gait, (pos, start), goal, is_goal, most, steps)
+            Self::spread(gait, (pos, start), (goal, 1), is_goal, most, steps)
         };
         let is_goal = |p: IVec3| ends.contains_key(&p) || gait.reaches_in && goals.contains(&p);
         let goal = bounds(goals.iter().copied(), start);
@@ -498,7 +501,8 @@ impl Reach {
         };
         let mut wanted: HashSet<Key> = ends.keys().filter_map(|p| treads.area(*p)).collect();
         if gait.reaches_in {
-            wanted.extend(goals.iter().flat_map(|goal| ground.reaches_from(*goal)).filter_map(|p| treads.area(p)));
+            let out_of_way = goals.iter().filter(|goal| treads.at(**goal).is_none());
+            wanted.extend(out_of_way.flat_map(|goal| ground.reaches_from(*goal)).filter_map(|p| treads.area(p)));
         }
         let left = |key: Key, area: &footing::Area| apart(area.bounds(key.0), goal);
         let crossing = ground.world.cross(gait, first, |key, _| wanted.contains(&key), left, MOST_AREAS);
@@ -539,7 +543,7 @@ impl Reach {
         let start = ground.start(pos, width)?;
         let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.digs(from, goals, go);
         let goal = bounds(goals.iter().copied(), start);
-        Some(Self::spread(gait, (pos, start), goal, |p| goals.contains(&p), most, steps))
+        Some(Self::spread(gait, (pos, start), (goal, DIGS_ON), |p| goals.contains(&p), most, steps))
     }
 
     /// The cell that scores the most, given how many blocks it is to it, if it's another than this.
@@ -737,7 +741,7 @@ impl World {
         let corridor = way.into_iter().collect();
         let steps = |from, go: &mut dyn FnMut(IVec3, u32)| ground.steps(from, &none, Some(&corridor), go);
         let far = |p: IVec3| center(p).xz().distance(to);
-        let reach = Reach::spread(gait, (from, start), Some(bounds), |p| far(p) <= near_it, usize::MAX, steps);
+        let reach = Reach::spread(gait, (from, start), (Some(bounds), 1), |p| far(p) <= near_it, usize::MAX, steps);
         // Or as near as those areas get.
         let cells = reach.cells(reach.found.or_else(|| reach.best(|p, _| -far(p)))?);
         // The end is always one of them.
@@ -826,21 +830,27 @@ impl Animal {
 
     /// How far down it has to go in the snow that it floats in, if there's no room over that here or right ahead.
     fn ducks(&self, world: &World, way: Vec3) -> Option<f32> {
-        let feet = self.pos.floor().as_ivec3();
-        if !world.is_full_of_loose_snow(feet) && !world.is_full_of_loose_snow(feet - IVec3::Y) {
+        let ((width, tall), leaps) = (self.size(), self.kind.leaps());
+        // As far as it reaches, and a bit ahead.
+        let cells = [0.0, -width / 2.0, width / 2.0 + 0.5].map(|by| (self.pos + way * by).floor().as_ivec3());
+        let is_snowy = |p: &IVec3| (0..2).any(|down| world.floats_at(p - IVec3::Y * down, 0).is_some());
+        if !cells.iter().any(is_snowy) {
             return None;
         }
-        let ((width, tall), treads, leaps) = (self.size(), Treads::new(world), self.kind.leaps());
+        let treads = Treads::new(world);
         let here = treads.at(treads.under(self.pos, 0.0)?)?;
-        let ahead = self.pos + way * (width / 2.0 + 0.5);
-        [self.pos, ahead].map(|at| at.floor().as_ivec3()).into_iter().find_map(|p| {
+        let (mut top, mut floor, mut ceiling) = (0.0_f32, 0.0_f32, f32::INFINITY);
+        for p in cells {
             // Where it gets on the ground.
             let gets_to = |spot: &&Spot| here.rise(**spot) <= leaps && fits(here.clearance(**spot), tall);
             let spots = treads.column(p.x, p.z).iter().filter(gets_to);
-            let spot = *spots.min_by(|a, b| here.rise(**a).abs().total_cmp(&here.rise(**b).abs()))?;
-            let is_low = !fits(spot.ceiling() - snow_top(world, p.with_y(spot.y()), spot), tall);
-            is_low.then(|| spot.height())
-        })
+            let Some(spot) = spots.min_by(|a, b| here.rise(**a).abs().total_cmp(&here.rise(**b).abs())) else {
+                continue;
+            };
+            top = top.max(snow_top(world, p.with_y(spot.y()), *spot));
+            (floor, ceiling) = (floor.max(spot.height()), ceiling.min(spot.ceiling()));
+        }
+        (top > floor && !fits(ceiling - top, tall)).then_some(floor)
     }
 
     /// Whether what's right ahead isn't too high.
