@@ -7,12 +7,15 @@
 use std::fmt::Write as _;
 use std::io::{self, Read, Write as _};
 use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-/// How long whoever asks may take to do so, as the others have to wait for them, and how many bytes they may need for it.
+/// How long whoever asks may take to do so, and how many bytes they may need for it.
 const PATIENCE: Duration = Duration::from_secs(2);
 const MOST_ASKED: usize = 8 << 10;
+/// How many can ask at once. More than that get no answer.
+const MOST_AT_ONCE: usize = 32;
 
 /// The first bucket of a histogram is for up to this many microseconds. Each is a fifth longer than the one before it, and the
 /// last is this long.
@@ -185,12 +188,19 @@ impl Page {
 }
 
 /// Tell whoever asks for `/metrics` what's on the page then, in a thread of its own, for as long as the program runs.
-pub fn serve(listener: TcpListener, page: impl Fn() -> String + Send + 'static) -> io::Result<()> {
+pub fn serve(listener: TcpListener, page: impl Fn() -> String + Send + Sync + 'static) -> io::Result<()> {
+    let page = Arc::new(page);
     let run = move || {
         for stream in listener.incoming() {
             match stream {
-                // Whether they got it is up to them.
-                Ok(stream) => _ = answer(stream, &page),
+                // Each has a thread, so nobody waits for one who says nothing. Those have the page too, which counts them.
+                Ok(stream) if Arc::strong_count(&page) <= MOST_AT_ONCE => {
+                    let page = page.clone();
+                    let answer = move || answer(stream, &*page);
+                    // Whether they got it is up to them.
+                    drop(std::thread::Builder::new().name("metrics".into()).spawn(answer));
+                }
+                Ok(_) => {}
                 // As when too many files are open. That may last.
                 Err(_) => std::thread::sleep(PATIENCE),
             }
@@ -285,9 +295,12 @@ mod tests {
             stream.read_to_string(&mut told).unwrap();
             told
         };
-        // Someone who leaves without a word doesn't matter.
+        // Neither someone who leaves without a word matters, nor someone who stays and says nothing.
         drop(TcpStream::connect(address).unwrap());
+        let _silent = TcpStream::connect(address).unwrap();
+        let start = Instant::now();
         let told = ask("/metrics");
+        assert!(start.elapsed() < PATIENCE);
         assert!(told.starts_with("HTTP/1.1 200 OK\r\n") && told.ends_with("\r\n\r\nbears 5\n"), "{told}");
         assert!(ask("/").starts_with("HTTP/1.1 404 "));
     }

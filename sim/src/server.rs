@@ -730,6 +730,10 @@ impl Server {
     fn take_out(&mut self, i: usize) -> PlayerId {
         let mut connection = self.connections.remove(i);
         metrics::PLAYERS.set(self.connections.len() as u64);
+        if self.connections.is_empty() {
+            // The world stands still, so nothing would tell that they're done.
+            metrics::CHUNKS_WAITING.set(0);
+        }
         self.sim.as_player(connection.player, |sim| connection.act(sim, usize::MAX));
         connection.player
     }

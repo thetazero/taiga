@@ -369,7 +369,7 @@ pub struct ChunkManager {
     keeps_others: bool,
     /// Still to be asked for, farthest first.
     wanted: Vec<ChunkPos>,
-    /// Since when those of them are needed that aren't in memory.
+    /// Since when those of them are needed that aren't in memory or asked for.
     since: HashMap<ChunkPos, Instant>,
     /// Asked of the generator threads, but not back yet.
     pending: HashSet<ChunkPos>,
@@ -804,7 +804,8 @@ impl ChunkManager {
         self.wanted.extend(&self.kept);
         self.wanted.reverse();
         let (now, before) = (Instant::now(), std::mem::take(&mut self.since));
-        let missing = self.wanted.iter().filter(|pos| !self.has(pos) && !self.pending.contains(*pos));
+        let is_asked = |pos: &ChunkPos| self.pending.contains(pos) || self.far.pending.contains(pos);
+        let missing = self.wanted.iter().filter(|pos| !self.has(pos) && !is_asked(pos));
         self.since = missing.map(|pos| (*pos, before.get(pos).copied().unwrap_or(now))).collect();
         self.far.next = 0;
         true
