@@ -294,7 +294,6 @@ impl Ways {
         let squares = CHUNKS / SQUARE;
         let look = |p: IVec2| land.seems_deep(p.x, p.y);
         let deep = progress.overview(to * DEEP, (squares as usize, squares as usize), look)?;
-
         let is_deep = |x: i32, z: i32| deep[(z.rem_euclid(squares) * squares + x.rem_euclid(squares)) as usize];
         let corner = |i: i32| i * SQUARE - CHUNKS / 2;
         let chunks = |x: i32, z: i32| {
@@ -316,7 +315,6 @@ impl Ways {
         for (pos, wet) in shores.iter().zip(wet?) {
             ways.set(*pos, wet < 4, wet > 0);
         }
-
         land.also_deep((progress, to))?.iter().for_each(|deep| ways.add(deep));
         Some(ways)
     }

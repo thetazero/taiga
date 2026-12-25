@@ -74,7 +74,6 @@ impl Survey {
     pub fn of(land: &Land, progress: &Progress, mut done: impl FnMut(&str)) -> Option<Self> {
         let ways = Ways::guess(land, (progress, WATER_FOUND))?;
         done("water");
-        // Where lakes are is known by now, which takes the longest.
         let holes = caves_in_world(land.seed());
         done("caves");
         let n = (CHUNKS / EVERY) as usize;
