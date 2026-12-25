@@ -1982,7 +1982,8 @@ impl Sim {
     /// An animal eats a plant, or the bark of a tree. Returns how much that feeds.
     fn eat_growth(&mut self, animal: &mut Animal, p: IVec3, is_tree: bool) -> f32 {
         // Others may have been there first.
-        if is_tree && !self.world.has_bark_left(p) {
+        let is_there = if is_tree { self.world.has_bark_left(p) } else { self.world.has_plant(p, f32::INFINITY) };
+        if !is_there {
             return 0.0;
         }
         let plant = self.world.plant_at(p);
