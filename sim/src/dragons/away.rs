@@ -556,7 +556,7 @@ mod tests {
             for i in 0..all.len() {
                 let id = all[i].life.id;
                 let busy = eggs.iter().any(|e| e.1 == id) || all.iter().any(|d| d.life.mother == id);
-                let may = all[i].has_young() && which(&lairs, &all[i].lair.unwrap()).is_some();
+                let may = all[i].may_have_young() && which(&lairs, &all[i].lair.unwrap()).is_some();
                 if may && !busy {
                     all[i].had_young();
                     eggs.push((time + young.hatches, id));

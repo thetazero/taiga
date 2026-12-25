@@ -248,7 +248,7 @@ impl Sim {
 
     /// Tame geese stay on land, and for the winter, and lay all year.
     pub(crate) fn tick_tame_goose(&mut self, goose: &mut Animal, threats: &[Creature]) {
-        if goose.has_young() && self.is_home_loaded(goose) {
+        if goose.may_have_young() && self.is_home_loaded(goose) {
             self.lay(goose);
         }
         if !goose.asleep && !goose.is_tired(self.hour()) {
@@ -423,9 +423,9 @@ mod tests {
         let eggs = |sim: &Sim| sim.animals.ecology.nests.iter().map(|n| n.eggs.len()).collect::<Vec<_>>();
         sim.animals.ecology.nests.clear();
         (goose.food, goose.life.rested) = (0.8, goose.kind.species().young.every);
-        assert!(goose.has_young());
+        assert!(goose.may_have_young());
         sim.lay(&mut goose);
-        assert!(!goose.has_young() && goose.life.rested == 0.0, "it has to rest");
+        assert!(!goose.may_have_young() && goose.life.rested == 0.0, "it has to rest");
         assert_eq!(eggs(&sim), [1]);
         assert!((goose.food - 0.45).abs() < 1e-3, "as much as it costs wild ones: {}", goose.food);
         goose.pos.x += NEST_LEFT / 2.0;

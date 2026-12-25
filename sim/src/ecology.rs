@@ -503,7 +503,7 @@ impl Ecology {
         let busy: HashSet<u32> = dragons.map(|a| a.life.mother).filter(|&id| id > 0).collect();
         for mother in all.iter_mut() {
             let kind = mother.kind;
-            if !mother.has_young() {
+            if !mother.may_have_young() {
                 continue;
             }
             // Only where one lives, not where it just stays.

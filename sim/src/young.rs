@@ -103,7 +103,7 @@ impl Life {
 
 impl Animal {
     /// Whether it has young now, or lays an egg: if it's fat enough, and hasn't had any for a while.
-    pub(crate) fn has_young(&self) -> bool {
+    pub(crate) fn may_have_young(&self) -> bool {
         let young = &self.kind.species().young;
         let is_ready = self.food >= young.fat && self.life.rested >= young.every;
         is_ready && self.life.may_breed(self.kind) && !self.hibernating && !self.is_dead()
@@ -197,7 +197,7 @@ mod tests {
         ] {
             let mut hare = Animal::at(Kind::Hare, Vec3::ZERO);
             (hare.food, hare.hibernating, hare.life) = (food, hibernating, Life { age, rested, ..Life::default() });
-            assert_eq!(hare.has_young(), has, "{food} {rested} {age} {hibernating}");
+            assert_eq!(hare.may_have_young(), has, "{food} {rested} {age} {hibernating}");
             if has {
                 hare.had_young();
                 assert!((hare.food - 0.35).abs() < 1e-6 && hare.life.rested == 0.0);
